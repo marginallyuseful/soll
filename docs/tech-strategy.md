@@ -1,0 +1,302 @@
+# FileScope — Tech Strategy
+
+## Architecture overview
+
+```
+┌─────────────────────────────────────────────────────┐
+│  Adapters (npm packages)                            │
+│  @filescope/vitest  @filescope/jest  @filescope/... │
+│         │                │                │         │
+│         └────────┬───────┘────────────────┘         │
+│                  │ napi-rs (in-process)              │
+├──────────────────┼──────────────────────────────────┤
+│  Core (Rust)     ▼                                  │
+│  ┌────────────┐ ┌──────────────┐ ┌───────────────┐ │
+│  │ Parser     │ │ Resolver     │ │ Graph engine  │ │
+│  │ (tree-     │→│ (TS module   │→│ (DAG, hashes, │ │
+│  │  sitter)   │ │  resolution) │ │  affected set)│ │
+│  └────────────┘ └──────────────┘ └───────┬───────┘ │
+│                                          │         │
+│                                  ┌───────▼───────┐ │
+│                                  │ Store (SQLite  │ │
+│                                  │  / redb KV)    │ │
+│                                  └───────────────┘ │
+└─────────────────────────────────────────────────────┘
+```
+
+The system splits into two layers:
+
+1. **Core (Rust binary)** — parsing, module resolution, graph construction, affected-set computation, caching.
+2. **Adapters (npm packages)** — tool-specific integration that consumes core output via napi-rs bindings.
+
+---
+
+## Core — Rust binary
+
+### Parser (tree-sitter)
+- Uses tree-sitter with the TypeScript/TSX grammar.
+- Extracts from each file:
+  - Import statements: named imports, default imports, namespace imports, side-effect imports.
+  - Export statements: named exports, default exports, re-exports, wildcard re-exports.
+  - Dynamic imports with literal specifiers (non-literal specifiers trigger file-level fallback).
+- ESM-only for v1. `require()` / `module.exports` are ignored.
+- Non-TS file imports (CSS, JSON, images, `.graphql`) are recorded as file-level edges — no symbol extraction.
+
+### Resolver
+Implements TypeScript-compatible module resolution (`moduleResolution: bundler` semantics):
+
+- **Extension probing:** `.ts`, `.tsx`, `.d.ts`, `.js`, `.jsx`, `/index.ts`, `/index.tsx`, etc.
+- **`package.json` `exports`:** Conditional exports (`import`/`require`/`default`), subpath patterns. Must match TypeScript `bundler` resolution behavior.
+- **`package.json` `main`:** Fallback when `exports` is absent.
+- **tsconfig `paths` / `baseUrl`:** Path alias resolution.
+- **tsconfig project references:** Cross-project resolution for composite builds.
+- **Workspace resolution:** `workspace:*` / `workspace:^` / `workspace:~` protocols resolved to local packages via workspace topology.
+
+Workspace topology is discovered by parsing root and nested `package.json` files, supporting npm/yarn/pnpm workspace configs.
+
+### Wildcard re-export resolution
+`export * from './utils'` is resolved by recursively parsing the target module's exports:
+1. Parse target file → enumerate named exports.
+2. Each named export is treated as an individually re-exported symbol from the source file.
+3. Recursive: if the target itself has `export *`, follow the chain.
+4. Cycle detection applies — circular `export *` chains are a hard error.
+
+### Graph engine
+- Directed acyclic graph (DAG) of file nodes with import/imported-by edges.
+- Symbol-level edges for TS/TSX files where static resolution succeeds.
+- File-level edges for non-TS files and ambiguous TS cases.
+- **Cycle detection:** Hard error on any circular dependency. Reports the full cycle path.
+  - Applies to both file-level and workspace-level dependency cycles.
+- **Affected-set computation:** Full transitive closure from changed files. No depth cutoff.
+  - Input: set of changed files (from git diff or explicit list).
+  - Output: affected files, affected tests (via adapter-provided test file list), affected entry points.
+- **Hashing:** Per-file content hashes (SHA-256 or xxHash). Subgraph hashes for efficient cache invalidation.
+
+### Store
+- Embedded key-value store for graph persistence and caching.
+- Candidates: SQLite (`rusqlite`) or redb (pure Rust).
+  - SQLite: mature, concurrent read support, single-file, widely understood.
+  - redb: zero C dependencies, simpler API, pure Rust.
+- Interface: `key: String → value: Bytes`. Content-hash-based keys.
+- Cache invalidation: files are re-parsed only when their content hash changes.
+- Incremental updates: only re-process files with changed hashes, then update affected graph edges.
+
+---
+
+## Adapters — npm packages
+
+### Architecture
+Each adapter is a separate npm package:
+- `@filescope/vitest` — vitest plugin
+- `@filescope/jest` — jest transformer/runner
+- `@filescope/eslint` — eslint plugin
+- `@filescope/nextjs` — Next.js adapter (entry point discovery for `app/`, `pages/`)
+- Others as needed
+
+Adapters communicate with the Rust core via **napi-rs** (Node-API bindings). This gives:
+- In-process calls — no child process spawn overhead.
+- Direct memory sharing — no JSON serialization round-trip for large graphs.
+- Type-safe Node.js API generated from Rust types.
+
+### Adapter responsibilities
+1. **Test discovery:** Read the tool's own config to determine test file patterns.
+   - vitest adapter reads `vitest.config.ts` → `include`/`exclude` patterns.
+   - jest adapter reads `jest.config.js` → `testMatch`/`testPathIgnorePatterns`.
+   - Follows the exact same semantics as the tool itself.
+2. **Entry point overrides:** Framework adapters contribute additional entry points beyond `package.json` `main`/`exports`.
+   - Next.js: `app/**/page.tsx`, `pages/**/*.tsx`, `app/**/route.ts`, etc.
+   - Custom: user config for arbitrary entry point patterns.
+3. **Affected-set translation:** Convert the core's affected-set output into tool-specific invocations.
+   - vitest: filter test files to only affected ones, pass to vitest's `--testPathPattern` or programmatic API.
+   - eslint: scope lint to affected files + their direct dependents.
+   - Bundler adapters: trigger rebuild for affected entry points only.
+
+### napi-rs binding surface
+The Rust core exposes a minimal API to Node.js:
+
+```
+buildGraph(rootDir: string, options?: GraphOptions): Graph
+getAffectedFiles(graph: Graph, changedFiles: string[]): AffectedSet
+getAffectedTests(graph: Graph, changedFiles: string[], testFiles: string[]): string[]
+getAffectedEntryPoints(graph: Graph, changedFiles: string[], entryPoints: string[]): string[]
+explainAffected(graph: Graph, changedFiles: string[], targetFile: string): Explanation
+```
+
+Options include workspace config overrides, tsconfig path, and cache directory. Exact API shape TBD during implementation.
+
+---
+
+## Distribution
+
+### Rust binary
+- Closed-source. Distributed as prebuilt platform binaries:
+  - macOS: arm64, x64
+  - Linux: arm64, x64 (musl and glibc)
+  - Windows: x64
+- **Standalone installer** (not npm postinstall). Similar model to `rustup` or `proto`:
+  - Shell script for macOS/Linux: `curl -fsSL https://filescope.dev/install.sh | sh`
+  - PowerShell script or MSI for Windows.
+  - Installs to a well-known location (e.g., `~/.filescope/bin/`), adds to PATH.
+  - Version management built in: `filescope self-update`.
+
+### napi-rs bindings
+- Published as an npm package (`@filescope/core` or `@filescope/binding`).
+- Contains platform-specific native modules (one per OS/arch combo).
+- Uses the `optionalDependencies` pattern (like `@esbuild/*`, `@swc/*`) so npm/pnpm/yarn only downloads the binary for the current platform.
+- The napi package bundles the same Rust core — the standalone installer and the npm binding produce functionally identical behavior.
+
+### Adapter packages
+- Published to npm as standard packages.
+- Depend on `@filescope/core` (the napi binding) as a peer or direct dependency.
+- No native code in adapters — pure TypeScript/JavaScript.
+
+---
+
+## Build & release pipeline
+
+### Rust core
+- Cargo workspace for the core crate and napi binding crate.
+- Cross-compilation via `cross` or `cargo-zigbuild` for all target triples.
+- CI produces:
+  - Standalone binaries (tar.gz / zip per platform).
+  - napi `.node` files per platform.
+- Release artifacts uploaded to a CDN (for the installer) and npm (for the binding package).
+
+### Adapter packages
+- TypeScript source, compiled to ESM.
+- Standard npm publish from CI.
+- Versioned independently from the core, but tested against a matrix of core versions.
+
+---
+
+## Performance — zero-copy discipline
+
+Performance is a first-order concern, not an afterthought. The Rust core must be designed for zero-copy data flow wherever possible.
+
+### Principles
+- **Memory-mapped file I/O:** Use `mmap` (via `memmap2`) to read source files. The parser and resolver operate on borrowed slices of the mapped region — no copying file contents into owned `String`s.
+- **Arena allocation:** Graph nodes, edges, and symbol metadata are allocated in typed arenas (e.g., `bumpalo` or `typed-arena`). This eliminates per-node heap allocations, improves cache locality, and makes bulk deallocation free.
+- **String interning:** File paths, module specifiers, and symbol names are interned into a global string table. Graph edges and symbol references store interned IDs (u32), not owned strings. Comparisons become integer equality checks.
+- **Borrowed AST traversal:** tree-sitter nodes are traversed in-place over the memory-mapped source. Import/export extraction produces interned IDs and byte-range spans — no intermediate AST copies.
+- **Parallel file processing:** Use `rayon` for parallel parsing and resolution across files. Each file's parse is independent and operates on its own mmap'd region. The graph merge step is the only synchronization point.
+- **Incremental rebuild:** Only re-parse files whose content hash changed. Unchanged files reuse cached graph edges from the KV store. The store itself uses zero-copy reads where the storage backend supports it (redb's zero-copy `get`).
+- **Serialization:** Graph serialization to the KV store uses a compact binary format (e.g., `rkyv` for zero-copy deserialization, or `postcard` for compact size). Avoid JSON for internal persistence.
+
+### Allocation budget
+The goal is that steady-state operation (incremental rebuild after small change) performs:
+- Zero heap allocations for unchanged files.
+- One mmap + one parse + arena allocation per changed file.
+- One KV store write per changed file's graph edges.
+
+---
+
+## Error handling — source-located diagnostics
+
+Every error the system produces must be traceable to a specific source location. Errors without context are bugs.
+
+### Error structure
+All errors carry:
+- **File path:** Absolute path to the file where the error originated.
+- **Span:** Byte offset range (start, end) into the source file. Converted to line:column for display.
+- **Error code:** Machine-readable identifier (e.g., `E001`, `RESOLVE_FAILED`, `CYCLE_DETECTED`).
+- **Message:** Human-readable description of what went wrong.
+- **Context:** Relevant source snippet (2-3 lines around the error span).
+- **Help:** Optional suggestion for how to fix the issue.
+
+### Display format
+```
+error[CYCLE_DETECTED]: circular dependency detected
+  --> src/utils/helpers.ts:12:1
+   |
+12 | import { format } from '../formatters';
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = cycle: src/utils/helpers.ts → src/formatters/index.ts → src/utils/helpers.ts
+   = help: break the cycle by extracting shared code into a separate module
+
+error[RESOLVE_FAILED]: cannot resolve module specifier
+  --> src/components/App.tsx:3:27
+   |
+ 3 | import { theme } from '@ui/tokens';
+   |                        ^^^^^^^^^^^^
+   |
+   = searched: tsconfig paths, workspace packages, node_modules
+   = help: check that '@ui/tokens' is listed in tsconfig paths or is a workspace package
+```
+
+### Error propagation
+- Rust core uses a structured error type (not `anyhow` string errors). All error variants carry file path + span.
+- Errors are collected, not fatal — the graph build continues past individual file errors, collecting all diagnostics. A file that fails to parse is treated as "opaque" (file-level fallback, all dependents are affected).
+- napi-rs binding surfaces errors as structured JavaScript objects with `file`, `line`, `column`, `code`, `message`, and `help` fields.
+- CLI renders errors in the rustc-style format shown above (using `miette` or `ariadne` for pretty-printing).
+
+---
+
+## CLI — first-class interface
+
+The CLI is not a debug afterthought — it is a primary interface for testing, scripting, and agent consumption.
+
+### Design goals
+- **Machine-readable by default:** All commands output structured JSON. Human-friendly output is opt-in via `--format=pretty`.
+- **Agent-friendly:** JSON output is stable and predictable. Agents (LLMs, CI scripts) can parse it without fragile text scraping. Every command supports `--format=json` (default) and `--format=pretty`.
+- **Fast feedback for development:** `filescope affected` must return results in milliseconds for incremental cases. The CLI is the primary way to test core logic during development — no Node.js or adapter setup required.
+- **Composable:** Output is designed for piping. `filescope affected --base=main --format=json | jq '.testFiles[]'` works naturally.
+
+### Commands
+```
+filescope graph [--root <dir>]               Build/update the import graph
+filescope affected --base <ref> [--head <ref>] Compute affected set from git diff
+filescope affected --files <file,...>          Compute affected set from explicit file list
+filescope explain <file> --base <ref>         Explain why a file is in the affected set
+filescope inspect <file>                     Show imports, exports, and dependents for a file
+filescope diagnostics                        List all fallbacks, ambiguities, and parse errors
+filescope cache status                       Show cache stats (hit rate, stale entries, size)
+filescope cache clear                        Clear the graph cache
+```
+
+### JSON output contract
+All commands return a top-level object with:
+- `ok: boolean` — whether the command succeeded.
+- `data: object` — command-specific result payload.
+- `errors: Error[]` — any diagnostics or errors, each with source location fields.
+- `timing: { totalMs, parseMs, resolveMs, graphMs }` — performance breakdown for profiling.
+
+This makes the CLI the canonical integration point for any consumer that doesn't need the napi-rs in-process binding — CI scripts, AI agents, editor integrations, or manual debugging.
+
+---
+
+## Key technical risks & mitigations
+
+| Risk | Impact | Mitigation |
+|------|--------|------------|
+| tree-sitter TS grammar lags behind new syntax | Parse failures, incorrect graph | Pin grammar version, test against TS nightly, maintain patch fork if needed |
+| `package.json` `exports` edge cases | Wrong resolution, false positives | Comprehensive test suite against Node.js resolution behavior, fuzzing against real-world packages |
+| napi-rs version skew | Binding crashes on some Node versions | Test against Node 18/20/22 in CI, pin napi-rs version |
+| Large monorepo performance | Slow graph build | Incremental parsing, parallel file processing (rayon), efficient KV store |
+| Workspace cycle detection false positives | Blocks valid repos | Clear error messages with cycle path, escape hatch flag if needed (but cycles remain unsupported) |
+
+---
+
+## V1 scope boundary
+
+### In scope
+- TypeScript/TSX parsing (ESM only)
+- Full module resolution (extensions, `exports`, tsconfig paths, workspace protocols)
+- File-level + symbol-level graph for TS files
+- File-level graph for non-TS imports
+- Content-hash caching with embedded KV store
+- Cycle detection (hard error)
+- Affected-set computation (full transitive closure)
+- napi-rs Node binding
+- Vitest and Jest adapters
+- Standalone installer
+- CLI: `filescope affected`, `filescope graph`, `filescope explain`
+
+### Out of scope for v1
+- CommonJS support (`require`, `module.exports`)
+- CSS module class-name-level symbol tracking
+- Runtime tracing / dynamic analysis
+- Remote execution or distributed caching
+- ESLint adapter (fast-follow)
+- IDE extensions
+- `tsc`/`tsserver` semantic enrichment layer
