@@ -231,6 +231,38 @@ Configured via `.cargo/mutants.toml` with per-module examine/exclude globs.
 | 6 | Error propagation | Rust errors become structured JS objects with `file`, `line`, `column`, `code`, `message`, `help` |
 | 7 | Large graph perf | 10k+ file graph completes in <5s |
 
+### xtask (plan/task/verify tooling)
+
+| # | Scenario | Expected |
+|---|----------|----------|
+| 1 | `all_tasks_done` empty slice | Returns false |
+| 2 | `all_tasks_done` mixed statuses | Returns false |
+| 3 | `all_tasks_done` all done | Returns true |
+| 4 | `compute_blocked_by` inverts depends_on | Correct inverse mapping |
+| 5 | `find_task_index` case insensitive | Matches regardless of case |
+| 6 | `is_unblocked` no deps | Returns true |
+| 7 | `is_unblocked` deps all done | Returns true |
+| 8 | `is_unblocked` deps not done | Returns false |
+| 9 | Load valid plan | Parses tasks correctly |
+| 10 | Load missing file | Error containing "failed to read" |
+| 11 | Load malformed JSON | Error containing "failed to parse" |
+| 12 | Save/load round-trip | Identical data after round-trip |
+| 13 | Resolve plan finds todo first | Todo takes priority over done |
+| 14 | Resolve plan falls back to done | Done returned when no todo |
+| 15 | Resolve mutable rejects done | Error for archived plans |
+| 16 | `atomic_move` creates dest dir | Directory created, file moved |
+| 17 | `task list` with status filter | Filters correctly |
+| 18 | `task show` unknown ID | Error "task not found" |
+| 19 | `task start` pending→in-progress | Status and timestamp updated |
+| 20 | `task done` in-progress→done | Status and timestamp updated |
+| 21 | `task done` last task triggers archive | File moved to done/ |
+| 22 | `task next` returns first unblocked | Respects depends_on |
+| 23 | `plan create` scaffolds empty plan | Valid JSON with $schema |
+| 24 | `plan create` rejects duplicate | Error "already exists" |
+| 25 | `plan migrate` routes by completion | Done→done/, incomplete→todo/ |
+| 26 | Verify steps without filter | 3 steps: fmt, clippy, nextest |
+| 27 | Verify steps with filter | Produces -E test expression |
+
 ---
 
 ## 5. OSS Repository Test Suite
@@ -266,7 +298,7 @@ A test helper clones repos at pinned commit hashes to `tests/.repo-cache/`. Exis
 
 ### Task tracking — JSON schema
 
-Tasks are tracked in `tasks/tasks.json`, checked into the repo.
+Tasks are tracked in `plans/todo/<plan-name>.json` (active) or `plans/done/<plan-name>.json` (archived), checked into the repo.
 
 ```json
 {
@@ -301,14 +333,22 @@ Tasks are tracked in `tasks/tasks.json`, checked into the repo.
 }
 ```
 
+### Plan CLI
+
+```bash
+cargo xtask plan list                          # List all plans (todo + done)
+cargo xtask plan create --name <name>          # Create empty plan in plans/todo/
+cargo xtask plan migrate                       # Migrate legacy tasks/*.json to plans/
+```
+
 ### Task CLI
 
 ```bash
-cargo xtask task list [--status pending]    # List tasks, filter by status
-cargo xtask task show <id>                  # Show full task details
-cargo xtask task start <id>                 # Set status to in-progress, record timestamp
-cargo xtask task done <id>                  # Set status to done, record timestamp
-cargo xtask task next                       # First pending task with all deps done
+cargo xtask task list --plan <name> [--status pending]    # List tasks, filter by status
+cargo xtask task show --plan <name> <id>                  # Show full task details
+cargo xtask task start --plan <name> <id>                 # Set status to in-progress, record timestamp
+cargo xtask task done --plan <name> <id>                  # Set status to done, record timestamp (auto-archives when all done)
+cargo xtask task next --plan <name>                       # First pending task with all deps done
 ```
 
 ### Core principles

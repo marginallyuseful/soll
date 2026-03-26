@@ -24,6 +24,11 @@ rust = "1.XX.0"                     # Rust toolchain
 
 Additionally required (installed separately):
 - [Claude Code CLI](https://claude.ai/claude-code) — configured and authenticated
+- `tdd-guard` npm/bun package (for Claude Code TDD enforcement hooks)
+
+### tdd-guard hook setup
+
+The `.claude/hooks.json` file is checked into the repo and configures Claude Code to enforce TDD via `tdd-guard`. It intercepts `Write|Edit|MultiEdit|TodoWrite` operations and validates TDD adherence. No manual setup needed — the hooks file is project-level and activates automatically.
 
 After setup: `cargo build` must succeed.
 
@@ -83,7 +88,7 @@ Start a Claude Code session dedicated to planning. The agent:
 
 1. Reads the feature brief and relevant docs
 2. Asks clarifying questions (questionnaire flow)
-3. Proposes task decomposition in `tasks/tasks.json` format
+3. Proposes task decomposition in `plans/todo/<plan-name>.json` format
 4. Writes test files for each task
 
 The agent follows the **type-first decomposition** order:
@@ -177,7 +182,7 @@ Revise as many times as needed. **Do not proceed until task definitions and test
 **Context boundary: discard the planning session.** Start a new Claude Code session. The planning context is intentionally thrown away so the agent approaches implementation fresh, guided only by:
 
 - `CLAUDE.md` — project-level agent context
-- `tasks/tasks.json` — the reviewed task definitions
+- `plans/todo/<plan-name>.json` — the reviewed task definitions
 - Test files — the reviewed specs
 
 This separation matters because:

@@ -1,0 +1,21 @@
+examine_globs = [
+  "crates/xtask/src/task_model.rs",
+  "crates/xtask/src/task.rs",
+  "crates/xtask/src/plan.rs",
+  "crates/xtask/src/verify.rs",
+]
+
+exclude_globs = [
+  "**/tests/**",
+]
+
+# Thin wrappers that only dispatch + print to stdout, and CWD-dependent functions.
+# Logic is tested via extracted inner functions (collect_list, find_next_task, etc.).
+exclude_re = [
+  "replace run -> ",
+  "replace cmd_list -> ",
+  "replace cmd_next -> ",
+  "replace run_step -> ",
+  "find_workspace_root",
+  "in cmd_next$",
+]

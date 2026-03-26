@@ -1,0 +1,120 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "FileScope Task Plan",
+  "description": "A plan containing SMART tasks for AI agent implementation via TDD.",
+  "type": "object",
+  "required": ["tasks", "phases"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "tasks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id", "title", "status", "depends_on", "objective",
+          "context_files", "interface_contract", "test_file",
+          "test_filter", "verify_command", "deliverables", "smart"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Z]+-\\d+$",
+            "description": "Unique task ID. Format: COMPONENT-NNN (e.g. PARSER-001)."
+          },
+          "title": {
+            "type": "string",
+            "description": "Brief imperative title (e.g. 'Define parser types')."
+          },
+          "status": {
+            "type": "string",
+            "enum": ["pending", "in-progress", "done", "blocked"]
+          },
+          "depends_on": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "Task IDs that must be done before this task can start. [SMART: Relevant]"
+          },
+          "objective": {
+            "type": "string",
+            "description": "1-2 sentence SMART objective. What this task produces and why. [SMART: Actionable]"
+          },
+          "context_files": {
+            "type": "array",
+            "items": { "type": "string" },
+            "minItems": 1,
+            "description": "Files the implementor must read. Must be sufficient to implement without guessing. [SMART: Specific + Actionable]"
+          },
+          "interface_contract": {
+            "type": "string",
+            "description": "Exact Rust type/trait/function signatures. Zero room for design decisions at implementation time. [SMART: Specific]"
+          },
+          "test_file": {
+            "type": "string",
+            "description": "Path to the pre-written test file that serves as the spec. [SMART: Measurable]"
+          },
+          "test_filter": {
+            "type": "string",
+            "description": "cargo nextest filter expression for this task's tests. [SMART: Measurable]"
+          },
+          "verify_command": {
+            "type": "string",
+            "description": "Full command to verify this task. Must exit 0 when done. [SMART: Measurable]"
+          },
+          "deliverables": {
+            "type": "array",
+            "items": { "type": "string" },
+            "minItems": 1,
+            "description": "Exact file paths this task produces or modifies. [SMART: Specific]"
+          },
+          "smart": {
+            "type": "object",
+            "required": ["specific", "measurable", "actionable", "relevant", "timebound"],
+            "description": "Explicit SMART criteria checklist for this task.",
+            "properties": {
+              "specific": {
+                "type": "string",
+                "description": "What exact files, types, and signatures does this task produce?"
+              },
+              "measurable": {
+                "type": "string",
+                "description": "How is done verified? (e.g. 'cargo xtask verify --filter X exits 0')"
+              },
+              "actionable": {
+                "type": "string",
+                "description": "Can this be completed from context_files alone, with no guessing?"
+              },
+              "relevant": {
+                "type": "string",
+                "description": "What downstream task consumes this task's output?"
+              },
+              "timebound": {
+                "type": "string",
+                "description": "Is this completable in a single agent session? (should always be yes)"
+              }
+            },
+            "additionalProperties": false
+          },
+          "notes": { "type": ["string", "null"] },
+          "assignee": { "type": ["string", "null"] },
+          "started_at": { "type": ["string", "null"], "format": "date-time" },
+          "completed_at": { "type": ["string", "null"], "format": "date-time" }
+        },
+        "additionalProperties": false
+      }
+    },
+    "phases": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "name", "task_ids"],
+        "properties": {
+          "id": { "type": "integer" },
+          "name": { "type": "string" },
+          "task_ids": { "type": "array", "items": { "type": "string" } }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}
