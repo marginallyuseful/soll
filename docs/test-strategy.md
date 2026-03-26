@@ -1,0 +1,375 @@
+# FileScope — Test Strategy
+
+Testing strategy optimized for AI agent (Claude Code) feedback loops, using TDD-guard-enforced red-green-refactor cycles.
+
+---
+
+## 1. Toolchain
+
+| Tool | Role |
+|------|------|
+| cargo-nextest | Test runner — parallel execution, JSON output, integrates with tdd-guard-rust |
+| tdd-guard + tdd-guard-rust | Claude Code hooks enforcing red-green-refactor cycle |
+| proptest | Property-based testing for graph invariants, resolver determinism |
+| cargo-mutants | Mutation testing — QA gate for the test suite itself |
+| cargo clippy | Lint gate (`-D warnings`) |
+| cargo fmt | Format gate (`--check`) |
+| bacon / watchexec | File watching for manual dev (not used by agents) |
+
+### Setup
+
+**tdd-guard + tdd-guard-rust + cargo-nextest:**
+
+```bash
+# Install cargo-nextest
+cargo install cargo-nextest --locked
+
+# Install tdd-guard (Claude Code hook)
+cargo install tdd-guard-rust --locked
+
+# Configure tdd-guard in .claude/hooks.json (project-level)
+# tdd-guard-rust hooks into pre-tool and post-tool events
+# to enforce RED → GREEN → REFACTOR cycle
+```
+
+**cargo-mutants:**
+
+```bash
+cargo install cargo-mutants --locked
+```
+
+Configuration in `.cargo/mutants.toml`:
+
+```toml
+# Target critical crates/modules for mutation testing
+examine_globs = [
+  "crates/resolver/src/**/*.rs",
+  "crates/graph/src/**/*.rs",
+  "crates/parser/src/**/*.rs",
+]
+
+# Exclude test files and generated code
+exclude_globs = [
+  "**/tests/**",
+  "**/test_*.rs",
+  "**/benches/**",
+]
+```
+
+---
+
+## 2. Verification Pipeline
+
+Single unified command:
+
+```bash
+cargo xtask verify [--filter <test-filter>]
+```
+
+Under the hood, runs sequentially:
+
+1. `cargo fmt --check`
+2. `cargo clippy -- -D warnings`
+3. `cargo nextest run [-E 'test(<filter>)']`
+
+### Agent TDD loop
+
+```
+1. Confirm RED:    cargo xtask verify --filter <target>    → must FAIL
+2. Implement
+3. Confirm GREEN:  cargo xtask verify --filter <target>    → must PASS
+4. Full verify:    cargo xtask verify                      → all tests pass
+```
+
+### CI gate
+
+CI runs the full pipeline plus mutation testing:
+
+```bash
+cargo xtask verify
+cargo mutants --test-tool=nextest
+```
+
+---
+
+## 3. Test Layers
+
+### Layer 1 — Unit tests
+
+In-module `#[cfg(test)]` blocks. No I/O, deterministic, fast (<10ms each). Explicit assertions — no snapshot frameworks.
+
+### Layer 2 — Property-based tests (proptest)
+
+Fuzz invariants that must hold for all inputs:
+
+- Graph is always a DAG (no cycles after construction)
+- Resolver is deterministic (same input → same output)
+- Affected-set is monotonic (adding a changed file never shrinks the set)
+- Affected-set is idempotent (computing twice yields same result)
+
+### Layer 3 — Oracle tests
+
+Resolver output compared against `tsc --traceResolution` on fixture files. The TypeScript compiler is the oracle — FileScope must agree with it on every resolution.
+
+### Layer 4 — Integration tests
+
+Full pipeline against real OSS repos. Build graph → assert no errors → assert workspace discovery → assert cross-package resolution → assert affected-set pruning → assert performance.
+
+### Layer 5 (cross-cutting) — Mutation testing
+
+cargo-mutants runs against each component to verify the test suite catches real bugs. Missed mutants in critical code (resolver, graph engine) are treated as test gaps to fix.
+
+Configured via `.cargo/mutants.toml` with per-module examine/exclude globs.
+
+---
+
+## 4. Component Test Scenarios
+
+### Parser
+
+| # | Scenario | Input | Expected |
+|---|----------|-------|----------|
+| 1 | Named import | `import { a } from './mod'` | `Import { names: ["a"], source: "./mod" }` |
+| 2 | Default import | `import A from './mod'` | `Import { default: "A", source: "./mod" }` |
+| 3 | Namespace import | `import * as M from './mod'` | `Import { namespace: "M", source: "./mod" }` |
+| 4 | Side-effect import | `import './mod'` | `Import { side_effect: true, source: "./mod" }` |
+| 5 | Dynamic import (literal) | `import('./mod')` | `DynamicImport { source: "./mod" }` |
+| 6 | Dynamic import (non-literal) | `import(x)` | File-level fallback flagged |
+| 7 | Named export | `export { a, b }` | `Export { names: ["a", "b"] }` |
+| 8 | Default export | `export default function f(){}` | `Export { default: "f" }` |
+| 9 | Wildcard re-export | `export * from './utils'` | `ReExport { wildcard: true, source: "./utils" }` |
+| 10 | Named re-export | `export { a } from './utils'` | `ReExport { names: ["a"], source: "./utils" }` |
+| 11 | Type-only import | `import type { T } from './mod'` | `Import { type_only: true, names: ["T"], source: "./mod" }` |
+| 12 | TSX file | `<Component />` in `.tsx` | Parses without error, imports extracted |
+| 13 | Non-TS import (CSS) | `import './styles.css'` | File-level edge, no symbol extraction |
+| 14 | Non-TS import (JSON) | `import data from './data.json'` | File-level edge, no symbol extraction |
+| 15 | Malformed file | Syntax errors | Graceful fallback, file-level treatment, diagnostic emitted |
+
+### Resolver
+
+| # | Scenario | Input | Expected |
+|---|----------|-------|----------|
+| 1 | Relative `.ts` | `./foo` → `./foo.ts` exists | Resolves to `./foo.ts` |
+| 2 | Relative `.tsx` | `./Comp` → `./Comp.tsx` exists | Resolves to `./Comp.tsx` |
+| 3 | Relative `.d.ts` | `./types` → `./types.d.ts` exists | Resolves to `./types.d.ts` |
+| 4 | Index file | `./utils` → `./utils/index.ts` exists | Resolves to `./utils/index.ts` |
+| 5 | `exports` (simple) | `"exports": "./dist/index.js"` | Resolves to package dist entry |
+| 6 | `exports` (conditional) | `"import"` / `"require"` / `"default"` | Selects `import` condition |
+| 7 | `exports` (subpath) | `"./utils"` in exports map | Resolves subpath |
+| 8 | `exports` (wildcard) | `"./*": "./src/*.js"` | Resolves wildcard pattern |
+| 9 | `main` fallback | No `exports`, has `"main"` | Falls back to main field |
+| 10 | tsconfig `paths` | `@utils/*` → `src/utils/*` | Resolves alias |
+| 11 | tsconfig `baseUrl` | `utils/foo` with baseUrl `src` | Resolves relative to baseUrl |
+| 12 | Project references | `composite: true`, cross-project import | Resolves via project reference |
+| 13 | `workspace:*` | `"dep": "workspace:*"` | Resolves to local package |
+| 14 | `workspace:^` | `"dep": "workspace:^"` | Resolves to local package |
+| 15 | `workspace:~` | `"dep": "workspace:~"` | Resolves to local package |
+| 16 | Unresolvable specifier | `import 'nonexistent'` | Error with file path + span |
+| 17 | Circular tsconfig extends | `a extends b extends a` | Error, cycle reported |
+
+### Graph Engine
+
+| # | Scenario | Expected |
+|---|----------|----------|
+| 1 | Simple edge | A imports B → edge A→B in graph |
+| 2 | Transitive closure | A→B→C, change C → affected: {A, B, C} |
+| 3 | Diamond dependency | A→B, A→C, B→D, C→D, change D → affected: {A, B, C, D} |
+| 4 | Disconnected subgraph | A→B, C→D, change D → affected: {C, D} only |
+| 5 | Cycle detection (file) | A→B→A → hard error with cycle path |
+| 6 | Cycle detection (workspace) | pkg-a→pkg-b→pkg-a → hard error |
+| 7 | Affected tests | Change util → affected includes test files importing util |
+| 8 | Affected entry points | Change util → affected includes entry points depending on util |
+| 9 | Content hash invalidation | File changes → hash changes → edges recomputed |
+| 10 | Incremental no-change | No file changes → no recomputation |
+| 11 | File-level fallback | Dynamic import → file-level edge, all dependents affected |
+
+**Property tests (proptest):**
+
+- DAG property: no cycles exist after graph construction
+- Transitive closure completeness: affected set includes all reachable nodes
+- Monotonicity: `affected(S) ⊆ affected(S ∪ {f})` for any file f
+- Idempotency: `affected(S) == affected(affected(S) ∩ changed)`
+- No false negatives: ambiguous imports (non-literal dynamic imports, unresolvable specifiers) always produce file-level edges that include all dependents — never exclude
+
+### Store
+
+| # | Scenario | Expected |
+|---|----------|----------|
+| 1 | Put/get round-trip | Store value, retrieve identical value |
+| 2 | Missing key | Returns `None`, no error |
+| 3 | Overwrite | New value replaces old |
+| 4 | Cache invalidation | Hash changes → cached entry invalidated |
+| 5 | Incremental update | Only changed files re-stored |
+| 6 | Empty store | Operations on fresh store succeed |
+| 7 | Concurrent reads | Multiple readers don't block |
+
+### CLI
+
+| # | Scenario | Expected |
+|---|----------|----------|
+| 1 | `filescope graph` | JSON with `ok`, `data`, `errors`, `timing` |
+| 2 | `filescope affected` | Affected set in `{ ok, data, errors, timing }` envelope |
+| 3 | `filescope affected --explain` | Includes fallback rationale per affected file |
+| 4 | `filescope inspect` | File's imports, exports, dependents |
+| 5 | `filescope diagnostics` | Fallbacks, ambiguities, parse errors |
+| 6 | `filescope cache status` | Hit rate, stale entries, size |
+| 7 | `filescope cache clear` | Cache cleared, confirmation in response |
+| 8 | JSON contract | Every command returns `{ ok, data, errors, timing }` |
+| 9 | Error output | Errors include file path, span, code, message, help |
+| 10 | `--format=pretty` | Human-readable rustc-style output |
+| 11 | Timing fields | `totalMs`, `parseMs`, `resolveMs`, `graphMs` present |
+
+### napi Bindings
+
+| # | Scenario | Expected |
+|---|----------|----------|
+| 1 | `buildGraph` | Returns graph object to JS |
+| 2 | `getAffectedFiles` | Returns affected file list |
+| 3 | `getAffectedTests` | Returns affected test file list |
+| 4 | `getAffectedEntryPoints` | Returns affected entry point list |
+| 5 | `explainAffected` | Returns explanation object |
+| 6 | Error propagation | Rust errors become structured JS objects with `file`, `line`, `column`, `code`, `message`, `help` |
+| 7 | Large graph perf | 10k+ file graph completes in <5s |
+
+---
+
+## 5. OSS Repository Test Suite
+
+All repos must pass — failures are bugs. Repos are checked out on demand (not git submodules).
+
+### Repo cache
+
+A test helper clones repos at pinned commit hashes to `tests/.repo-cache/`. Existing clones are reused across runs. The cache directory is `.gitignore`d.
+
+### Target repos
+
+| Repo | What it tests |
+|------|---------------|
+| Effect-TS | 35+ pkgs, pnpm, `workspace:^`, rich exports, wildcard exports, barrel files |
+| Turborepo kitchen-sink | Multi-framework, dual ESM/CJS, `workspace:*`, tsconfig inheritance |
+| Radix UI Primitives | 30+ pkgs, tsconfig paths, inter-component deps |
+| tRPC | Type-only cross-package refs, complex exports |
+| shadcn/ui | Workspace aliases, exports patterns |
+| Remix / React Router | tsconfig path edge cases |
+
+### Integration test pattern (per repo)
+
+1. Build graph → assert no errors
+2. Assert workspace discovery (expected package count)
+3. Assert cross-package resolution (sampled imports resolve)
+4. Assert affected-set pruning: affected set < total file count
+5. Assert performance: full graph build <30s
+
+---
+
+## 6. Task Decomposition System
+
+### Task tracking — JSON schema
+
+Tasks are tracked in `tasks/tasks.json`, checked into the repo.
+
+```json
+{
+  "$schema": "...",
+  "tasks": [
+    {
+      "id": "PARSER-001",
+      "title": "Define parser types",
+      "status": "pending | in-progress | done | blocked",
+      "depends_on": ["CORE-001", "CORE-003"],
+      "blocked_by": [],
+      "objective": "SMART objective (1-2 sentences)",
+      "context_files": ["src/parser/types.rs", "docs/tech-strategy.md"],
+      "interface_contract": "Exact Rust type/trait signatures as a string",
+      "test_file": "src/parser/tests.rs",
+      "test_filter": "parser::tests::",
+      "verify_command": "cargo xtask verify --filter parser::tests",
+      "deliverables": ["src/parser/types.rs"],
+      "notes": "Optional edge cases, links to docs",
+      "assignee": null,
+      "started_at": null,
+      "completed_at": null
+    }
+  ],
+  "phases": [
+    {
+      "id": 0,
+      "name": "Foundation",
+      "task_ids": ["CORE-001", "CORE-002", "CORE-003"]
+    }
+  ]
+}
+```
+
+### Task CLI
+
+```bash
+cargo xtask task list [--status pending]    # List tasks, filter by status
+cargo xtask task show <id>                  # Show full task details
+cargo xtask task start <id>                 # Set status to in-progress, record timestamp
+cargo xtask task done <id>                  # Set status to done, record timestamp
+cargo xtask task next                       # First pending task with all deps done
+```
+
+### Core principles
+
+- **Atomic testable unit**: one task = one testable artifact
+- **Type-first decomposition**: types → errors → traits → impls → integration
+- **Test-contract specification**: pre-written test files ARE the spec
+- **No design decisions at implementation time**: all design is embedded in interface contracts
+- **Machine-verifiable done**: `cargo xtask verify` exits 0
+
+### SMART checklist
+
+Every task must satisfy:
+
+- **S**pecific — names exact files, types, test filter
+- **M**easurable — done = `cargo xtask verify` exits 0
+- **A**ctionable — completable from listed context files alone
+- **R**elevant — produces artifact consumed by downstream task
+- **T**imebound — single agent session scope
+
+### Agent workflow
+
+1. `cargo xtask task next` — select first pending task with all deps done
+2. Read `context_files` + `test_file`
+3. `cargo xtask verify --filter <test_filter>` — confirm RED
+4. Implement deliverables
+5. `cargo xtask verify --filter <test_filter>` — confirm GREEN
+6. `cargo xtask verify` — full pipeline passes
+7. `cargo xtask task done <id>`
+
+### Phase overview
+
+| Phase | Name | Focus |
+|-------|------|-------|
+| 0 | Foundation | Error types, string interner, common types |
+| 1 | Parser | Types → import extraction → export extraction → entry point |
+| 2 | Resolver | Types → extension probing → exports → tsconfig → workspace → reexports → oracle |
+| 3 | Graph Engine | Types → DAG construction → cycle detection → affected-set → hashing → property tests |
+| 4 | Store | Trait → backend → cache invalidation |
+| 5 | CLI | Args → output contract → commands |
+| 6 | napi Bindings | Surface → type conversion → Node.js tests |
+| 7 | Integration | OSS repo tests → E2E smoke |
+
+---
+
+## 7. Test Fixture Strategy
+
+- **Inline string fixtures** for parser unit tests — source code as string literals in the test
+- **File-based fixtures** in `tests/fixtures/` for multi-file resolver and graph tests (small synthetic projects)
+- **OSS repos** checked out on demand to `tests/.repo-cache/` via the test helper (cached across runs, `.gitignore`d)
+
+---
+
+## 8. Coverage and Quality Gates
+
+No percentage targets. Quality gates:
+
+- Every public function has at least one test
+- Every error variant is exercised
+- All graph invariants are property-tested
+- All CLI commands have JSON output tests
+- All OSS repos build without errors
+- cargo-mutants: **zero missed mutants** in resolver and graph engine (critical path)
+- Other components: missed mutants tracked, not blocking

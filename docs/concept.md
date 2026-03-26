@@ -77,14 +77,17 @@ FileScope is a static-first tooling layer that builds a file-level import graph 
 - Non-goal: Replacing the TypeScript compiler's semantic model in the fast path. Semantic enrichment is optional and separate.
 
 ## Distribution
-- Closed-source Rust binary, distributed as prebuilt platform binaries (macOS arm64/x64, Linux arm64/x64, Windows x64).
+- Closed-source Rust binary, distributed as prebuilt platform binaries (macOS arm64/x64, Linux arm64/x64 musl/glibc, Windows x64).
 - Adapter/plugin packages (npm) are the public integration surface for developer tools.
 
 ## Outputs to consumers (examples)
-- `filescope graph.json` (file nodes, imports, imported_by, exports where resolvable)
-- `filescope hashes.json` (file content hashes, subgraph hashes)
-- CLI: `filescope affected --base=main` → JSON with affected files/tests/entries and `--explain` text about fallbacks
-- Machine API: JSON endpoints consumers can consume in CI workflows or IDE integrations
+- `filescope graph` → JSON with file nodes, imports, imported_by, exports where resolvable
+- `filescope affected --base=main` → JSON with affected files, tests, entry points
+- `filescope affected --base=main --explain` → includes fallback rationale showing why each file is in the affected set
+- `filescope inspect <file>` → JSON with imports, exports, and dependents for a single file
+- `filescope diagnostics` → JSON listing all fallbacks, ambiguities, and parse errors
+
+All CLI commands output structured JSON by default (`--format=json`). The CLI's JSON output is the canonical machine API — CI scripts, AI agents, and editor integrations consume it directly. No separate API server.
 
 ## Error modes & UX
 - Graceful conservative fallback: ambiguous cases produce a transparent note and expand to file-level.

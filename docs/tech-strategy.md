@@ -152,10 +152,29 @@ Options include workspace config overrides, tsconfig path, and cache directory. 
 
 ---
 
+## Cargo workspace layout
+
+```
+Cargo.toml                  # workspace root
+crates/
+  parser/                   # tree-sitter parsing, import/export extraction
+  resolver/                 # TypeScript module resolution
+  graph/                    # DAG construction, affected-set, hashing
+  store/                    # KV store trait + backend (SQLite or redb)
+  cli/                      # filescope binary, JSON output contract
+  core/                     # shared types, error types, string interner
+  napi/                     # napi-rs Node.js bindings
+  xtask/                    # cargo xtask verify, cargo xtask task
+```
+
+Each crate maps to a component from the architecture overview. The `core` crate contains shared types (error structures, interned string IDs, span types) that all other crates depend on.
+
+---
+
 ## Build & release pipeline
 
 ### Rust core
-- Cargo workspace for the core crate and napi binding crate.
+- Cargo workspace for all crates listed above.
 - Cross-compilation via `cross` or `cargo-zigbuild` for all target triples.
 - CI produces:
   - Standalone binaries (tar.gz / zip per platform).
@@ -247,7 +266,7 @@ The CLI is not a debug afterthought — it is a primary interface for testing, s
 filescope graph [--root <dir>]               Build/update the import graph
 filescope affected --base <ref> [--head <ref>] Compute affected set from git diff
 filescope affected --files <file,...>          Compute affected set from explicit file list
-filescope explain <file> --base <ref>         Explain why a file is in the affected set
+filescope affected --base <ref> --explain     Include fallback rationale in affected output
 filescope inspect <file>                     Show imports, exports, and dependents for a file
 filescope diagnostics                        List all fallbacks, ambiguities, and parse errors
 filescope cache status                       Show cache stats (hit rate, stale entries, size)
@@ -277,6 +296,26 @@ This makes the CLI the canonical integration point for any consumer that doesn't
 
 ---
 
+## Alternatives considered
+
+### Go instead of Rust (leveraging tsgo)
+
+**Context:** Microsoft is rewriting the TypeScript compiler and typechecker in Go (`tsgo`). Since FileScope targets TypeScript as its primary language, Go could potentially allow reuse of tsgo's module resolution and parsing infrastructure.
+
+**Decision:** Rust remains the better choice.
+
+**Rationale:**
+
+1. **FileScope doesn't need the typechecker.** The core design is static-first: tree-sitter handles AST parsing, and module resolution is implemented from scratch. tsgo's typechecker solves a problem FileScope explicitly scopes out of the fast path.
+2. **Module resolution reuse is impractical.** tsgo's resolver is tightly coupled to its internal VFS and program model — it is not designed as a standalone reusable library. FileScope would re-implement resolution semantics regardless of language choice.
+3. **Node.js interop is stronger in Rust.** napi-rs provides zero-copy, in-process Node.js bindings with type-safe generated APIs. Go's CGO-based Node bindings carry the goroutine scheduler and GC overhead, making them heavier and less ergonomic. Since npm adapter packages are a primary distribution channel, this matters.
+4. **tree-sitter has first-class Rust bindings.** Using tree-sitter from Go is possible but less natural and less well-supported.
+5. **Zero-copy discipline favors Rust.** The performance strategy (mmap, arena allocation, string interning, borrowed traversal) aligns with Rust's ownership model. Go's GC and value semantics work against these patterns.
+
+**Where Go could help:** If FileScope later adds an optional `tsc`/`tsserver` semantic enrichment layer, embedding tsgo as a library would be trivial from Go. This remains a possible future consideration for a precision-mode sidecar, but does not justify switching the core engine.
+
+---
+
 ## V1 scope boundary
 
 ### In scope
@@ -288,15 +327,15 @@ This makes the CLI the canonical integration point for any consumer that doesn't
 - Cycle detection (hard error)
 - Affected-set computation (full transitive closure)
 - napi-rs Node binding
-- Vitest and Jest adapters
+- Vitest, Jest, and ESLint adapters
 - Standalone installer
-- CLI: `filescope affected`, `filescope graph`, `filescope explain`
+- CLI: `filescope graph`, `filescope affected` (with `--explain`), `filescope inspect`, `filescope diagnostics`, `filescope cache`
 
 ### Out of scope for v1
 - CommonJS support (`require`, `module.exports`)
 - CSS module class-name-level symbol tracking
 - Runtime tracing / dynamic analysis
 - Remote execution or distributed caching
-- ESLint adapter (fast-follow)
+- ESLint adapter (v1, lower priority than vitest/jest)
 - IDE extensions
 - `tsc`/`tsserver` semantic enrichment layer
