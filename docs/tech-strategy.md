@@ -13,7 +13,7 @@
 │  Core (Rust)     ▼                                  │
 │  ┌────────────┐ ┌──────────────┐ ┌───────────────┐ │
 │  │ Parser     │ │ Resolver     │ │ Graph engine  │ │
-│  │ (tree-     │→│ (TS module   │→│ (DAG, hashes, │ │
+│  │ (tree-     │→│ (per-lang    │→│ (DAG, hashes, │ │
 │  │  sitter)   │ │  resolution) │ │  affected set)│ │
 │  └────────────┘ └──────────────┘ └───────┬───────┘ │
 │                                          │         │
@@ -29,11 +29,23 @@ The system splits into two layers:
 1. **Core (Rust binary)** — parsing, module resolution, graph construction, affected-set computation, caching.
 2. **Adapters (npm packages)** — tool-specific integration that consumes core output via napi-rs bindings.
 
+### Supported languages
+
+FileScope supports multiple source languages. Rust is a first-class target alongside TypeScript — the project dogfoods on its own Cargo workspace. The parser and resolver are language-aware; the graph engine, store, CLI, and napi layers are language-agnostic.
+
+| Language | Parser grammar | Resolver | Workspace discovery |
+|----------|---------------|----------|-------------------|
+| TypeScript / TSX | tree-sitter-typescript | TS `bundler` resolution | `package.json` workspaces (npm/yarn/pnpm) |
+| Rust | tree-sitter-rust | Cargo module resolution | `Cargo.toml` `[workspace]` members |
+
 ---
 
 ## Core — Rust binary
 
 ### Parser (tree-sitter)
+Uses tree-sitter with per-language grammars. The parser is language-aware: it selects the grammar based on file extension and produces a uniform import/export representation consumed by the resolver and graph engine.
+
+**TypeScript / TSX:**
 - Uses tree-sitter with the TypeScript/TSX grammar.
 - Extracts from each file:
   - Import statements: named imports, default imports, namespace imports, side-effect imports.
@@ -42,8 +54,20 @@ The system splits into two layers:
 - ESM-only for v1. `require()` / `module.exports` are ignored.
 - Non-TS file imports (CSS, JSON, images, `.graphql`) are recorded as file-level edges — no symbol extraction.
 
+**Rust:**
+- Uses tree-sitter with the Rust grammar.
+- Extracts from each file:
+  - `use` declarations: `use crate::`, `use super::`, `use self::`, `use <extern_crate>::`, grouped imports (`use foo::{bar, baz}`).
+  - `mod` declarations: `mod foo;` (file-based module) and inline `mod foo { ... }` (ignored for graph edges — contained in parent).
+  - `pub use` re-exports: treated the same as wildcard re-exports in TS — the re-exported symbols are resolved by following the target module.
+  - `extern crate` declarations (rare in edition 2021+, but supported).
+- Macro-generated imports (`include!`, proc-macro-generated `use` statements) are not statically resolvable — file-level fallback with diagnostic.
+- `#[cfg(test)]` modules and `#[test]` functions are tagged for test discovery.
+
 ### Resolver
-Implements TypeScript-compatible module resolution (`moduleResolution: bundler` semantics):
+Per-language module resolution. Each language backend implements the same trait — given a specifier and origin file, produce a resolved file path (or error with source location).
+
+**TypeScript resolver** (`moduleResolution: bundler` semantics):
 
 - **Extension probing:** `.ts`, `.tsx`, `.d.ts`, `.js`, `.jsx`, `/index.ts`, `/index.tsx`, etc.
 - **`package.json` `exports`:** Conditional exports (`import`/`require`/`default`), subpath patterns. Must match TypeScript `bundler` resolution behavior.
@@ -52,19 +76,38 @@ Implements TypeScript-compatible module resolution (`moduleResolution: bundler` 
 - **tsconfig project references:** Cross-project resolution for composite builds.
 - **Workspace resolution:** `workspace:*` / `workspace:^` / `workspace:~` protocols resolved to local packages via workspace topology.
 
-Workspace topology is discovered by parsing root and nested `package.json` files, supporting npm/yarn/pnpm workspace configs.
+TypeScript workspace topology is discovered by parsing root and nested `package.json` files, supporting npm/yarn/pnpm workspace configs.
 
-### Wildcard re-export resolution
+**Rust resolver** (Cargo/edition 2021 module semantics):
+
+- **`mod` declarations:** `mod foo;` resolves to `foo.rs` or `foo/mod.rs` relative to the declaring file's directory. Edition 2018+ path semantics (no `mod.rs` required for nested modules, but `mod.rs` is supported).
+- **`use` paths:** `crate::` resolves from the crate root (`lib.rs` or `main.rs`). `super::` resolves to the parent module. `self::` resolves within the current module.
+- **External crates:** `use <crate_name>::` resolves to the dependency's `lib.rs` via `Cargo.toml` `[dependencies]`. Crate renames (`package = "..."` or `[dependencies.alias]`) are respected.
+- **Cargo workspace topology:** Discovered by parsing the root `Cargo.toml` `[workspace]` members/exclude globs. Path dependencies (`path = "../foo"`) resolve to local crates.
+- **`#[path = "..."]` attribute:** Explicit module path overrides are respected.
+- **Build script outputs / generated code:** Not statically resolvable — file-level fallback with diagnostic.
+
+### Re-export resolution
+
+**TypeScript — wildcard re-exports:**
 `export * from './utils'` is resolved by recursively parsing the target module's exports:
 1. Parse target file → enumerate named exports.
 2. Each named export is treated as an individually re-exported symbol from the source file.
 3. Recursive: if the target itself has `export *`, follow the chain.
 4. Cycle detection applies — circular `export *` chains are a hard error.
 
+**Rust — `pub use` re-exports:**
+`pub use foo::bar;` and `pub use foo::*;` follow the same recursive resolution strategy:
+1. Resolve the target module path.
+2. Enumerate its public symbols (items with `pub` visibility).
+3. Glob re-exports (`pub use foo::*;`) enumerate all `pub` items from the target.
+4. Cycle detection applies.
+
 ### Graph engine
 - Directed acyclic graph (DAG) of file nodes with import/imported-by edges.
-- Symbol-level edges for TS/TSX files where static resolution succeeds.
-- File-level edges for non-TS files and ambiguous TS cases.
+- Language-agnostic: the graph stores resolved file paths and symbol IDs regardless of source language. Mixed-language graphs are supported (e.g., a repo with both Rust and TypeScript).
+- Symbol-level edges for TS/TSX and Rust files where static resolution succeeds.
+- File-level edges for non-TS/non-Rust files and ambiguous cases.
 - **Cycle detection:** Hard error on any circular dependency. Reports the full cycle path.
   - Applies to both file-level and workspace-level dependency cycles.
 - **Affected-set computation:** Full transitive closure from changed files. No depth cutoff.
@@ -158,7 +201,7 @@ Options include workspace config overrides, tsconfig path, and cache directory. 
 Cargo.toml                  # workspace root
 crates/
   parser/                   # tree-sitter parsing, import/export extraction
-  resolver/                 # TypeScript module resolution
+  resolver/                 # Per-language module resolution (TypeScript + Rust)
   graph/                    # DAG construction, affected-set, hashing
   store/                    # KV store trait + backend (SQLite or redb)
   cli/                      # filescope binary, JSON output contract
@@ -289,6 +332,8 @@ This makes the CLI the canonical integration point for any consumer that doesn't
 | Risk | Impact | Mitigation |
 |------|--------|------------|
 | tree-sitter TS grammar lags behind new syntax | Parse failures, incorrect graph | Pin grammar version, test against TS nightly, maintain patch fork if needed |
+| Rust macro-generated imports not statically visible | Missed edges, false negatives | File-level fallback for files using proc macros that generate `use`/`mod` statements. Diagnostic emitted. |
+| Rust edition differences in module resolution | Wrong file lookup for `mod` declarations | Support edition 2015 `mod.rs` style and edition 2018+ flat style; detect edition from `Cargo.toml` |
 | `package.json` `exports` edge cases | Wrong resolution, false positives | Comprehensive test suite against Node.js resolution behavior, fuzzing against real-world packages |
 | napi-rs version skew | Binding crashes on some Node versions | Test against Node 18/20/22 in CI, pin napi-rs version |
 | Large monorepo performance | Slow graph build | Incremental parsing, parallel file processing (rayon), efficient KV store |
@@ -320,9 +365,11 @@ This makes the CLI the canonical integration point for any consumer that doesn't
 
 ### In scope
 - TypeScript/TSX parsing (ESM only)
-- Full module resolution (extensions, `exports`, tsconfig paths, workspace protocols)
-- File-level + symbol-level graph for TS files
-- File-level graph for non-TS imports
+- Rust parsing (`use`, `mod`, `pub use`, `extern crate`)
+- Full TypeScript module resolution (extensions, `exports`, tsconfig paths, workspace protocols)
+- Full Rust module resolution (`mod` declarations, `use` paths, Cargo workspace topology, path dependencies)
+- File-level + symbol-level graph for TS and Rust files
+- File-level graph for non-TS/non-Rust imports
 - Content-hash caching with embedded KV store
 - Cycle detection (hard error)
 - Affected-set computation (full transitive closure)
@@ -339,3 +386,6 @@ This makes the CLI the canonical integration point for any consumer that doesn't
 - ESLint adapter (v1, lower priority than vitest/jest)
 - IDE extensions
 - `tsc`/`tsserver` semantic enrichment layer
+- Rust proc-macro expansion (file-level fallback is used instead)
+- Rust `build.rs` generated code tracking
+- Languages beyond TypeScript and Rust
