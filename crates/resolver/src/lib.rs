@@ -1,0 +1,15 @@
+//! Module resolution for filescope.
+//!
+//! Provides the [`Resolve`](types::Resolve) trait and supporting types that
+//! map raw import specifiers to concrete file paths or external package
+//! markers. Language-specific resolvers (TypeScript, Rust) implement
+//! this trait.
+
+pub mod barrel;
+pub mod extension_probing;
+pub mod package_json;
+pub mod pnpm_discovery;
+pub mod types;
+pub mod typescript;
+
+pub use types::*;

@@ -1,0 +1,22 @@
+[package]
+name = "filescope-napi"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib", "lib"]
+
+[dependencies]
+filescope-core = { path = "../core" }
+filescope-graph = { path = "../graph" }
+filescope-parser = { path = "../parser" }
+filescope-resolver = { path = "../resolver" }
+napi = { version = "2", features = ["napi4"] }
+napi-derive = "2"
+
+[build-dependencies]
+napi-build = "2"
+
+[dev-dependencies]
+tempfile = "3"

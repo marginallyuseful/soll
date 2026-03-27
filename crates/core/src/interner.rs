@@ -1,0 +1,76 @@
+use std::collections::HashMap;
+use std::path::Path;
+
+/// Opaque handle returned by [`Interner::intern`].
+///
+/// Stores a `u32` index into the interner's string table. Two `InternId`s
+/// are equal if and only if they refer to the same string, enabling O(1)
+/// equality checks on file paths, symbol names, and module specifiers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct InternId(pub u32);
+
+/// Deduplicating string table that maps strings to compact [`InternId`] handles.
+///
+/// Intern a string once with [`intern`](Interner::intern), then pass the
+/// lightweight `InternId` everywhere. Resolve back to `&str` with
+/// [`resolve`](Interner::resolve). Not thread-safe — use one per thread or
+/// wrap externally.
+#[derive(Default)]
+pub struct Interner {
+    map: HashMap<String, InternId>,
+    strings: Vec<String>,
+}
+
+impl Interner {
+    /// Creates an empty interner.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Returns the [`InternId`] for `s`, inserting it if not already present.
+    pub fn intern(&mut self, s: &str) -> InternId {
+        if let Some(&id) = self.map.get(s) {
+            return id;
+        }
+        let id = InternId(self.strings.len() as u32);
+        self.strings.push(s.to_owned());
+        self.map.insert(s.to_owned(), id);
+        id
+    }
+
+    /// Resolves an [`InternId`] back to the original string slice.
+    ///
+    /// # Panics
+    /// Panics if `id` was not produced by this interner.
+    pub fn resolve(&self, id: InternId) -> &str {
+        &self.strings[id.0 as usize]
+    }
+
+    /// Returns the number of unique strings interned so far.
+    pub fn len(&self) -> usize {
+        self.strings.len()
+    }
+
+    /// Returns `true` when no strings have been interned.
+    pub fn is_empty(&self) -> bool {
+        self.strings.is_empty()
+    }
+
+    /// Returns the [`InternId`] for `s` if it has already been interned,
+    /// or `None` if the string is not in the table.
+    pub fn lookup(&self, s: &str) -> Option<InternId> {
+        self.map.get(s).copied()
+    }
+}
+
+/// Convenience extension for interning filesystem paths.
+pub trait InternerExt {
+    /// Interns the lossy UTF-8 representation of `path`.
+    fn intern_path(&mut self, path: &Path) -> InternId;
+}
+
+impl InternerExt for Interner {
+    fn intern_path(&mut self, path: &Path) -> InternId {
+        self.intern(&path.to_string_lossy())
+    }
+}

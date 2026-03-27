@@ -1,0 +1,214 @@
+//! napi-exported functions for graph construction and querying.
+//!
+//! Each exported function delegates to an inner pure-Rust function that
+//! is also accessible for unit testing without the napi runtime.
+//! The `#[napi]` wrappers are excluded from test builds (`#[cfg(not(test))]`)
+//! to avoid linking against napi FFI symbols that are only available at
+//! Node.js runtime.
+
+use std::path::PathBuf;
+use std::sync::Mutex;
+
+use filescope_core::workspace::WorkspaceTopology;
+use filescope_graph::build::{GraphBuildResult, GraphBuilder};
+use filescope_resolver::typescript::TypeScriptResolver;
+
+use crate::conversions::{
+    diagnostics_to_js, test_case_kind_to_string, JsAffectedFile, JsAffectedResult,
+    JsAffectedTestCase, JsGraphResult,
+};
+
+/// Input for the internal graph-build function, used by both the napi
+/// wrapper and unit tests.
+pub struct BuildGraphInput {
+    /// Workspace root directory (absolute path).
+    pub root: String,
+    /// Explicit list of file paths to include in the graph.
+    pub files: Vec<String>,
+    /// Optional glob pattern for test file detection override.
+    pub test_pattern: Option<String>,
+}
+
+/// Module-level state holding the last built graph result.
+///
+/// Stored so that `getAffectedFiles` and `getAffectedTestCases` can
+/// operate on the graph built by the most recent `buildGraph` call
+/// without requiring the caller to pass the graph back in.
+static LAST_BUILD: Mutex<Option<GraphBuildResult>> = Mutex::new(None);
+
+/// Core graph-building logic, independent of the napi runtime.
+///
+/// Parses each file in `input.files`, resolves imports using a
+/// `TypeScriptResolver` with an empty topology, and builds the
+/// `ImportGraph`. Returns a [`JsGraphResult`] with node/edge counts
+/// and any diagnostics collected.
+pub fn build_graph_inner(input: BuildGraphInput) -> JsGraphResult {
+    let files: Vec<PathBuf> = input.files.iter().map(PathBuf::from).collect();
+
+    let topology = WorkspaceTopology::new(PathBuf::from(&input.root), vec![]);
+    let resolver = TypeScriptResolver::new(topology);
+
+    let result = GraphBuilder::new().build(&files, &resolver);
+
+    let file_count = result.graph.node_count() as u32;
+    let edge_count = result.graph.edge_count() as u32;
+    let diagnostics = diagnostics_to_js(&result.diagnostics);
+
+    if let Ok(mut guard) = LAST_BUILD.lock() {
+        *guard = Some(result);
+    }
+
+    JsGraphResult {
+        file_count,
+        edge_count,
+        diagnostics,
+    }
+}
+
+/// Core affected-files logic, independent of the napi runtime.
+pub fn get_affected_files_inner(changed_files: &[String]) -> Option<JsAffectedResult> {
+    let guard = LAST_BUILD.lock().ok()?;
+    let build_result = guard.as_ref()?;
+
+    let changed_ids: Vec<filescope_core::FileId> = changed_files
+        .iter()
+        .filter_map(|path| {
+            build_result
+                .interner
+                .lookup(path.as_str())
+                .map(filescope_core::FileId::new)
+        })
+        .collect();
+
+    let affected =
+        filescope_graph::affected::AffectedSet::compute(&changed_ids, &build_result.graph);
+
+    let affected_files: Vec<JsAffectedFile> = affected
+        .all_files()
+        .iter()
+        .filter_map(|&id| build_result.graph.node(id))
+        .map(|node| JsAffectedFile {
+            path: node.path.to_string_lossy().to_string(),
+            is_test_file: node.is_test_file,
+        })
+        .collect();
+
+    let affected_test_files: Vec<JsAffectedFile> = affected
+        .test_files()
+        .iter()
+        .filter_map(|&id| build_result.graph.node(id))
+        .map(|node| JsAffectedFile {
+            path: node.path.to_string_lossy().to_string(),
+            is_test_file: true,
+        })
+        .collect();
+
+    Some(JsAffectedResult {
+        affected_files,
+        affected_test_files,
+        diagnostics: vec![],
+    })
+}
+
+/// Core affected-tests logic (only test files in the affected set).
+pub fn get_affected_tests_inner(changed_files: &[String]) -> Option<JsAffectedResult> {
+    let result = get_affected_files_inner(changed_files)?;
+    Some(JsAffectedResult {
+        affected_files: result.affected_test_files.clone(),
+        affected_test_files: result.affected_test_files,
+        diagnostics: result.diagnostics,
+    })
+}
+
+/// Core affected-test-cases logic at symbol granularity.
+pub fn get_affected_test_cases_inner(changed_files: &[String]) -> Vec<JsAffectedTestCase> {
+    let guard = match LAST_BUILD.lock() {
+        Ok(g) => g,
+        Err(_) => return vec![],
+    };
+    let build_result = match guard.as_ref() {
+        Some(r) => r,
+        None => return vec![],
+    };
+
+    let changed_ids: Vec<filescope_core::FileId> = changed_files
+        .iter()
+        .filter_map(|path| {
+            build_result
+                .interner
+                .lookup(path.as_str())
+                .map(filescope_core::FileId::new)
+        })
+        .collect();
+
+    let affected =
+        filescope_graph::affected::AffectedSet::compute(&changed_ids, &build_result.graph);
+
+    let cases = affected.affected_test_cases(
+        &build_result.parsed_files,
+        &build_result.graph,
+        &build_result.interner,
+    );
+
+    cases
+        .into_iter()
+        .map(|tc| {
+            let symbol_names: Vec<String> = tc
+                .affected_symbols
+                .iter()
+                .map(|sym| build_result.interner.resolve(sym.0).to_string())
+                .collect();
+            JsAffectedTestCase {
+                file_path: build_result
+                    .graph
+                    .node(tc.file_id)
+                    .map(|n| n.path.to_string_lossy().to_string())
+                    .unwrap_or_default(),
+                test_name: tc.test_name,
+                kind: test_case_kind_to_string(tc.kind),
+                affected_symbols: symbol_names,
+            }
+        })
+        .collect()
+}
+
+// ── napi-exported functions (excluded from test builds) ──────────────────────
+
+/// Builds the import graph from the provided options.
+#[cfg(not(test))]
+#[napi_derive::napi]
+pub fn build_graph(options: crate::conversions::JsGraphOptions) -> napi::Result<JsGraphResult> {
+    let input = BuildGraphInput {
+        root: options.root,
+        files: options.include,
+        test_pattern: options.test_pattern,
+    };
+    Ok(build_graph_inner(input))
+}
+
+/// Returns all files transitively affected by the given changed files.
+#[cfg(not(test))]
+#[napi_derive::napi]
+pub fn get_affected_files(changed_files: Vec<String>) -> napi::Result<JsAffectedResult> {
+    get_affected_files_inner(&changed_files).ok_or_else(|| {
+        napi::Error::from_reason("no graph built yet — call buildGraph first".to_string())
+    })
+}
+
+/// Returns only the affected test files for the given changed files.
+#[cfg(not(test))]
+#[napi_derive::napi]
+pub fn get_affected_tests(changed_files: Vec<String>) -> napi::Result<JsAffectedResult> {
+    get_affected_tests_inner(&changed_files).ok_or_else(|| {
+        napi::Error::from_reason("no graph built yet — call buildGraph first".to_string())
+    })
+}
+
+/// Returns affected test cases at symbol granularity.
+#[cfg(not(test))]
+#[napi_derive::napi]
+pub fn get_affected_test_cases(
+    changed_files: Vec<String>,
+) -> napi::Result<Vec<crate::conversions::JsAffectedTestCase>> {
+    Ok(get_affected_test_cases_inner(&changed_files))
+}

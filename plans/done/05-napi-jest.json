@@ -1,0 +1,299 @@
+{
+  "$schema": "../tasks.schema.json",
+  "tasks": [
+    {
+      "id": "NAPI-001",
+      "title": "Scaffold napi crate",
+      "status": "done",
+      "depends_on": [
+        "GRAPH-005"
+      ],
+      "objective": "Set up the napi crate with Cargo.toml (napi-rs dependencies), build.rs for napi-build, and lib.rs with napi module registration. This is the bridge between the Rust graph engine and the Node.js Jest adapter.",
+      "context_files": [
+        "docs/briefs/03-full-loop-jest.md",
+        "docs/tech-strategy.md",
+        "Cargo.toml"
+      ],
+      "interface_contract": "// crates/napi/Cargo.toml\n// [dependencies]\n// napi = { version = \"2\", features = [\"napi4\"] }\n// napi-derive = \"2\"\n// filescope-core = { path = \"../core\" }\n// filescope-parser = { path = \"../parser\" }\n// filescope-resolver = { path = \"../resolver\" }\n// filescope-graph = { path = \"../graph\" }\n//\n// [build-dependencies]\n// napi-build = \"2\"\n//\n// [lib]\n// crate-type = [\"cdylib\"]\n\n// crates/napi/build.rs\n// extern crate napi_build;\n// fn main() { napi_build::setup(); }\n\n// crates/napi/src/lib.rs\n// #[macro_use] extern crate napi_derive;\n// pub mod conversions;\n// pub mod graph_api;",
+      "test_file": "crates/napi/tests/scaffold_tests.rs",
+      "test_filter": "test(napi_scaffold)",
+      "verify_command": "cargo xtask verify --filter napi_scaffold",
+      "deliverables": [
+        "crates/napi/Cargo.toml",
+        "crates/napi/build.rs",
+        "crates/napi/src/lib.rs",
+        "crates/napi/src/conversions.rs",
+        "crates/napi/src/graph_api.rs",
+        "crates/napi/tests/scaffold_tests.rs"
+      ],
+      "smart": {
+        "specific": "Produces napi Cargo.toml with napi-rs deps, build.rs, lib.rs with module declarations, and stub files.",
+        "measurable": "cargo xtask verify --filter napi_scaffold exits 0.",
+        "actionable": "Yes — napi-rs scaffold is well-documented; standard crate setup.",
+        "relevant": "All napi function tasks (NAPI-002 through NAPI-004) build on this scaffold.",
+        "timebound": "Yes — scaffold only, completable in one agent session."
+      },
+      "notes": "napi crate uses cdylib crate-type for Node.js addon compilation.",
+      "started_at": "2026-03-27T06:58:28.545810Z",
+      "completed_at": "2026-03-27T07:01:50.296560Z"
+    },
+    {
+      "id": "NAPI-002",
+      "title": "Define JS-facing types and conversions",
+      "status": "done",
+      "depends_on": [
+        "NAPI-001"
+      ],
+      "objective": "Define the napi-compatible types that are exposed to JavaScript and implement conversions from internal Rust types. These types form the public API contract of the Node.js addon.",
+      "context_files": [
+        "docs/briefs/03-full-loop-jest.md",
+        "crates/graph/src/types.rs",
+        "crates/graph/src/affected.rs",
+        "crates/core/src/error.rs",
+        "crates/napi/src/lib.rs"
+      ],
+      "interface_contract": "// crates/napi/src/conversions.rs\n\n#[napi(object)]\npub struct JsGraphOptions {\n    pub root: String,\n    pub include: Vec<String>,\n    pub test_pattern: Option<String>,\n}\n\n#[napi(object)]\npub struct JsAffectedFile {\n    pub path: String,\n    pub is_test_file: bool,\n}\n\n#[napi(object)]\npub struct JsAffectedTestCase {\n    pub file_path: String,\n    pub test_name: String,\n    pub kind: String,\n    pub affected_symbols: Vec<String>,\n}\n\n#[napi(object)]\npub struct JsDiagnostic {\n    pub code: String,\n    pub message: String,\n    pub file: Option<String>,\n    pub help: Option<String>,\n}\n\n#[napi(object)]\npub struct JsGraphResult {\n    pub file_count: u32,\n    pub edge_count: u32,\n    pub diagnostics: Vec<JsDiagnostic>,\n}\n\n#[napi(object)]\npub struct JsAffectedResult {\n    pub affected_files: Vec<JsAffectedFile>,\n    pub affected_test_files: Vec<JsAffectedFile>,\n    pub diagnostics: Vec<JsDiagnostic>,\n}\n\n// Conversion impls: From<Diagnostic> for JsDiagnostic, etc.",
+      "test_file": "crates/napi/tests/conversion_tests.rs",
+      "test_filter": "test(napi_conversion)",
+      "verify_command": "cargo xtask verify --filter napi_conversion",
+      "deliverables": [
+        "crates/napi/src/conversions.rs",
+        "crates/napi/tests/conversion_tests.rs"
+      ],
+      "smart": {
+        "specific": "Produces conversions.rs with napi-decorated JS-facing types and From impls for converting internal types.",
+        "measurable": "cargo xtask verify --filter napi_conversion exits 0.",
+        "actionable": "Yes — napi object derive is straightforward; conversions are field-by-field mapping.",
+        "relevant": "All napi functions (NAPI-003, NAPI-004) return these types to JavaScript.",
+        "timebound": "Yes — type definitions with derive macros and simple conversions, completable in one agent session."
+      },
+      "started_at": "2026-03-27T07:02:17.769608Z",
+      "completed_at": "2026-03-27T08:29:56.486511Z"
+    },
+    {
+      "id": "NAPI-003",
+      "title": "Implement buildGraph napi function",
+      "status": "done",
+      "depends_on": [
+        "NAPI-002",
+        "GRAPH-003"
+      ],
+      "objective": "Implement the buildGraph napi function that takes JsGraphOptions, discovers workspace files, builds the import graph, and returns JsGraphResult. The graph is rebuilt each call (no persistent state for initial loop).",
+      "context_files": [
+        "crates/napi/src/conversions.rs",
+        "crates/graph/src/build.rs",
+        "crates/resolver/src/pnpm_discovery.rs",
+        "crates/resolver/src/typescript.rs"
+      ],
+      "interface_contract": "// crates/napi/src/graph_api.rs\n\nuse std::sync::Mutex;\nuse once_cell::sync::Lazy;\n\n// Module-level state to hold the last built graph (for getAffected* calls)\nstatic LAST_BUILD: Lazy<Mutex<Option<GraphBuildResult>>> = Lazy::new(|| Mutex::new(None));\n\n#[napi]\npub fn build_graph(options: JsGraphOptions) -> napi::Result<JsGraphResult> {\n    // 1. Discover workspace via PnpmWorkspaceDiscovery\n    // 2. Collect all TS files matching include patterns\n    // 3. Build graph via GraphBuilder\n    // 4. Store result in LAST_BUILD\n    // 5. Return JsGraphResult with counts and diagnostics\n}",
+      "test_file": "crates/napi/tests/graph_api_tests.rs",
+      "test_filter": "test(napi_build_graph)",
+      "verify_command": "cargo xtask verify --filter napi_build_graph",
+      "deliverables": [
+        "crates/napi/src/graph_api.rs",
+        "crates/napi/tests/graph_api_tests.rs"
+      ],
+      "smart": {
+        "specific": "Produces graph_api.rs with build_graph napi function that constructs ImportGraph from workspace files and returns JsGraphResult.",
+        "measurable": "cargo xtask verify --filter napi_build_graph exits 0.",
+        "actionable": "Yes — composes PnpmWorkspaceDiscovery, GraphBuilder, and conversion types (all prior deliverables).",
+        "relevant": "build_graph is the entry point called by the Jest adapter (NAPI-005). Must be called before getAffected* functions.",
+        "timebound": "Yes — composition of existing components with napi wrapper, completable in one agent session."
+      },
+      "notes": "Graph is rebuilt each call — no incremental updates for initial loop. LAST_BUILD mutex is a simple approach.",
+      "started_at": "2026-03-27T08:30:04.211259Z",
+      "completed_at": "2026-03-27T08:37:41.067220Z"
+    },
+    {
+      "id": "NAPI-004",
+      "title": "Implement getAffectedFiles/Tests/TestCases",
+      "status": "done",
+      "depends_on": [
+        "NAPI-003"
+      ],
+      "objective": "Implement the getAffectedFiles, getAffectedTests, and getAffectedTestCases napi functions that compute affected sets from the last built graph. These are the main query functions consumed by the Jest adapter.",
+      "context_files": [
+        "crates/napi/src/graph_api.rs",
+        "crates/napi/src/conversions.rs",
+        "crates/graph/src/affected.rs"
+      ],
+      "interface_contract": "// crates/napi/src/graph_api.rs (extended)\n\n#[napi]\npub fn get_affected_files(changed_files: Vec<String>) -> napi::Result<JsAffectedResult> {\n    // 1. Lock LAST_BUILD\n    // 2. Look up FileIds for changed_files in interner\n    // 3. Compute AffectedSet\n    // 4. Convert to JsAffectedResult\n}\n\n#[napi]\npub fn get_affected_tests(changed_files: Vec<String>) -> napi::Result<JsAffectedResult> {\n    // Same as get_affected_files but returns only test files\n}\n\n#[napi]\npub fn get_affected_test_cases(changed_files: Vec<String>) -> napi::Result<Vec<JsAffectedTestCase>> {\n    // 1. Compute affected set\n    // 2. Call affected_test_cases for symbol granularity\n    // 3. Convert to Vec<JsAffectedTestCase>\n}",
+      "test_file": "crates/napi/tests/affected_api_tests.rs",
+      "test_filter": "test(napi_affected)",
+      "verify_command": "cargo xtask verify --filter napi_affected",
+      "deliverables": [
+        "crates/napi/src/graph_api.rs",
+        "crates/napi/tests/affected_api_tests.rs"
+      ],
+      "smart": {
+        "specific": "Produces three napi functions (get_affected_files, get_affected_tests, get_affected_test_cases) in graph_api.rs.",
+        "measurable": "cargo xtask verify --filter napi_affected exits 0.",
+        "actionable": "Yes — AffectedSet computation is a prior deliverable; these functions are thin napi wrappers.",
+        "relevant": "These functions are called by the Jest adapter (NAPI-006, NAPI-007) to determine which tests to run.",
+        "timebound": "Yes — three wrapper functions with conversion logic, completable in one agent session."
+      },
+      "started_at": "2026-03-27T08:37:49.849829Z",
+      "completed_at": "2026-03-27T08:39:05.363017Z"
+    },
+    {
+      "id": "NAPI-005",
+      "title": "Create @file-scopr/jest package scaffold",
+      "status": "done",
+      "depends_on": [
+        "NAPI-004"
+      ],
+      "objective": "Create the @file-scopr/jest TypeScript package with package.json, tsconfig, and the entry point src/index.ts that exports the getAffectedTests function. This package is the Jest integration that developers use.",
+      "context_files": [
+        "docs/briefs/03-full-loop-jest.md"
+      ],
+      "interface_contract": "// packages/jest/package.json\n// { \"name\": \"@file-scopr/jest\", \"main\": \"dist/index.js\", \"types\": \"dist/index.d.ts\",\n//   \"dependencies\": { \"@file-scopr/native\": \"workspace:*\" } }\n\n// packages/jest/src/index.ts\nexport interface FileScoprConfig {\n  root: string;\n  include: string[];\n  changedFiles: string[];\n  testPattern?: string;\n  granularity?: 'file' | 'symbol';\n}\n\nexport interface AffectedTestResult {\n  testPathPattern: string;\n  testNamePattern?: string;\n  affectedTestFiles: string[];\n  affectedTestCases?: Array<{ file: string; name: string; kind: string; symbols: string[] }>;\n  skipped: number;\n}\n\nexport function getAffectedTests(config: FileScoprConfig): AffectedTestResult;",
+      "test_file": "packages/jest/src/__tests__/index.test.ts",
+      "test_filter": "test(jest_scaffold)",
+      "verify_command": "cd packages/jest && npx jest --testNamePattern jest_scaffold",
+      "deliverables": [
+        "packages/jest/package.json",
+        "packages/jest/tsconfig.json",
+        "packages/jest/src/index.ts",
+        "packages/jest/src/__tests__/index.test.ts"
+      ],
+      "smart": {
+        "specific": "Produces @file-scopr/jest package with package.json, tsconfig, and src/index.ts with type definitions and function stub.",
+        "measurable": "cd packages/jest && npx jest --testNamePattern jest_scaffold exits 0.",
+        "actionable": "Yes — standard TypeScript package scaffold; types defined in interface_contract.",
+        "relevant": "Jest adapter package is the end-user integration point. NAPI-006 and NAPI-007 implement the actual logic.",
+        "timebound": "Yes — package scaffold with type stubs, completable in one agent session."
+      },
+      "started_at": "2026-03-27T08:39:15.829875Z",
+      "completed_at": "2026-03-27T08:40:51.337329Z"
+    },
+    {
+      "id": "NAPI-006",
+      "title": "Implement Jest file-granularity mode",
+      "status": "done",
+      "depends_on": [
+        "NAPI-005"
+      ],
+      "objective": "Implement the file-granularity mode of getAffectedTests: call buildGraph and getAffectedTests via napi, then format the result as a Jest-compatible testPathPattern regex that matches only the affected test files.",
+      "context_files": [
+        "docs/briefs/03-full-loop-jest.md",
+        "packages/jest/src/index.ts",
+        "crates/napi/src/graph_api.rs"
+      ],
+      "interface_contract": "// packages/jest/src/index.ts (file granularity implementation)\n//\n// When config.granularity === 'file' (default):\n// 1. Call native.buildGraph({ root, include, testPattern })\n// 2. Call native.getAffectedTests(changedFiles)\n// 3. Build testPathPattern regex from affected test file paths\n//    e.g. '(apps/automerge/__tests__/env.test.ts|apps/automerge/__tests__/logger.test.ts)'\n// 4. Return { testPathPattern, affectedTestFiles, skipped: totalTests - affectedTests }\n//\n// Edge cases:\n// - No changed files → testPathPattern = '$^' (matches nothing), skipped = totalTests\n// - New file not in graph → fall back to all tests in that package",
+      "test_file": "packages/jest/src/__tests__/file-granularity.test.ts",
+      "test_filter": "test(file_granularity)",
+      "verify_command": "cd packages/jest && npx jest --testNamePattern file_granularity",
+      "deliverables": [
+        "packages/jest/src/index.ts",
+        "packages/jest/src/__tests__/file-granularity.test.ts"
+      ],
+      "smart": {
+        "specific": "Implements file-granularity mode in getAffectedTests: calls napi, builds testPathPattern regex, handles edge cases.",
+        "measurable": "cd packages/jest && npx jest --testNamePattern file_granularity exits 0.",
+        "actionable": "Yes — napi functions are prior deliverables; Jest pattern format is well-documented.",
+        "relevant": "File granularity is the primary Jest integration mode. Test cases J1-J5.",
+        "timebound": "Yes — napi call + regex formatting, completable in one agent session."
+      },
+      "started_at": "2026-03-27T08:41:02.226567Z",
+      "completed_at": "2026-03-27T08:42:19.367815Z"
+    },
+    {
+      "id": "NAPI-007",
+      "title": "Implement Jest symbol-granularity mode",
+      "status": "done",
+      "depends_on": [
+        "NAPI-006",
+        "GRAPH-006"
+      ],
+      "objective": "Implement the symbol-granularity mode of getAffectedTests: call getAffectedTestCases via napi to get specific test case names, then format both testPathPattern (file filter) and testNamePattern (test case filter) for Jest.",
+      "context_files": [
+        "docs/briefs/03-full-loop-jest.md",
+        "packages/jest/src/index.ts",
+        "crates/napi/src/graph_api.rs",
+        "crates/graph/src/affected.rs"
+      ],
+      "interface_contract": "// packages/jest/src/index.ts (symbol granularity implementation)\n//\n// When config.granularity === 'symbol':\n// 1. Call native.buildGraph({ root, include, testPattern })\n// 2. Call native.getAffectedTestCases(changedFiles)\n// 3. Build testPathPattern from affected test file paths (same as file mode)\n// 4. Build testNamePattern regex from affected test case names\n//    e.g. '(logs messages|handles errors)'\n// 5. Return { testPathPattern, testNamePattern, affectedTestFiles, affectedTestCases, skipped }\n//\n// Edge cases:\n// - Test case name contains regex special chars → escape them\n// - No affected test cases in a file → exclude the file from testPathPattern\n// - describe block affected → all inner it/test blocks included",
+      "test_file": "packages/jest/src/__tests__/symbol-granularity.test.ts",
+      "test_filter": "test(symbol_granularity)",
+      "verify_command": "cd packages/jest && npx jest --testNamePattern symbol_granularity",
+      "deliverables": [
+        "packages/jest/src/index.ts",
+        "packages/jest/src/__tests__/symbol-granularity.test.ts"
+      ],
+      "smart": {
+        "specific": "Implements symbol-granularity mode: calls getAffectedTestCases, builds testNamePattern regex with escaping, handles edge cases.",
+        "measurable": "cd packages/jest && npx jest --testNamePattern symbol_granularity exits 0.",
+        "actionable": "Yes — getAffectedTestCases napi function is a prior deliverable; regex building extends file-mode logic.",
+        "relevant": "Symbol granularity enables running only specific test cases, not entire test files. Test cases J6-J10.",
+        "timebound": "Yes — extends file-mode with testNamePattern, completable in one agent session."
+      },
+      "notes": "Test case names must be regex-escaped. describe block scoping: if a describe is affected, all inner tests are affected.",
+      "started_at": "2026-03-27T08:42:34.329510Z",
+      "completed_at": "2026-03-27T08:43:29.190120Z"
+    },
+    {
+      "id": "NAPI-008",
+      "title": "Integration test against target repo",
+      "status": "done",
+      "depends_on": [
+        "NAPI-007",
+        "RESOLVER-008"
+      ],
+      "objective": "Create an integration test that clones the target repo at a pinned commit, runs the full pipeline (parse → resolve → graph → affected set), and verifies correctness against known expected results from the brief's test cases.",
+      "context_files": [
+        "docs/briefs/03-full-loop-jest.md"
+      ],
+      "interface_contract": "// tests/integration/target_repo.rs\n//\n// #[test] fn parse_all_files_zero_errors()\n// - Parse all ~787 TS files → zero parse errors\n//\n// #[test] fn resolve_all_workspace_imports()\n// - Resolve all workspace-internal imports → zero resolution errors\n//\n// #[test] fn build_graph_valid()\n// - Build graph → ~787 nodes, edges > 0, no unexpected isolated files\n//\n// #[test] fn affected_set_logger_change()\n// - Change libs/logger/src/logger.ts → affected set includes ~15+ apps\n//\n// #[test] fn affected_set_contained()\n// - Change app-local file → affected set stays within that app\n//\n// #[test] fn affected_set_disconnected()\n// - Change one app → another unrelated app is NOT affected\n//\n// #[test] fn affected_test_cases_symbol_granularity()\n// - Change logger → only test cases using PLogger symbols are affected\n//\n// #[test] fn performance_under_10s()\n// - Full graph build completes in <10s\n//\n// All tests are #[ignore] by default (require repo clone). Run with:\n// cargo nextest run --run-ignored=only -p integration-tests",
+      "test_file": "tests/integration/target_repo.rs",
+      "test_filter": "test(target_repo)",
+      "verify_command": "cargo nextest run --run-ignored=only --filter 'test(target_repo)'",
+      "deliverables": [
+        "tests/integration/target_repo.rs"
+      ],
+      "smart": {
+        "specific": "Produces integration test file with 8 tests covering parse, resolve, graph, affected set, and performance against the target repo.",
+        "measurable": "cargo nextest run --run-ignored=only --filter 'test(target_repo)' exits 0 (when repo is cloned).",
+        "actionable": "Yes — test expectations derived from brief's test cases (G1-G10, J1-J10). Tests are #[ignore] for CI.",
+        "relevant": "Integration tests validate the full pipeline end-to-end against real-world data. This is the ultimate acceptance test.",
+        "timebound": "Yes — test file with known expectations, completable in one agent session."
+      },
+      "notes": "Tests require the target repo to be cloned at tests/.repo-cache/target-repo. They are #[ignore] by default.",
+      "started_at": "2026-03-27T08:43:47.799759Z",
+      "completed_at": "2026-03-27T08:45:05.637689Z"
+    }
+  ],
+  "phases": [
+    {
+      "id": 0,
+      "name": "napi Scaffold",
+      "task_ids": [
+        "NAPI-001",
+        "NAPI-002"
+      ]
+    },
+    {
+      "id": 1,
+      "name": "napi Functions",
+      "task_ids": [
+        "NAPI-003",
+        "NAPI-004"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "Jest Adapter",
+      "task_ids": [
+        "NAPI-005",
+        "NAPI-006",
+        "NAPI-007"
+      ]
+    },
+    {
+      "id": 3,
+      "name": "Integration",
+      "task_ids": [
+        "NAPI-008"
+      ]
+    }
+  ]
+}

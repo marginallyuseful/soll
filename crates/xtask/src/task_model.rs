@@ -257,13 +257,16 @@ pub fn find_task_index(tasks: &[Task], id: &str) -> Option<usize> {
     tasks.iter().position(|t| t.id.to_uppercase() == id_upper)
 }
 
-/// Check if a task is unblocked: all depends_on entries have status Done.
+/// Check if a task is unblocked: all depends_on entries that exist in the
+/// current plan have status Done. Dependencies referencing tasks outside the
+/// plan (cross-plan deps) are assumed satisfied — those plans are already
+/// archived as done.
 pub fn is_unblocked(task: &Task, tasks: &[Task]) -> bool {
     task.depends_on.iter().all(|dep_id| {
-        tasks
-            .iter()
-            .find(|t| t.id == *dep_id)
-            .is_some_and(|t| t.status == TaskStatus::Done)
+        match tasks.iter().find(|t| t.id == *dep_id) {
+            Some(t) => t.status == TaskStatus::Done,
+            None => true, // cross-plan dependency, assumed done
+        }
     })
 }
 
@@ -460,6 +463,16 @@ pub(crate) mod tests {
             t
         }];
         assert!(!is_unblocked(&tasks[1], &tasks));
+    }
+
+    #[test]
+    fn is_unblocked_cross_plan_dep_assumed_done() {
+        let tasks = vec![{
+            let mut t = make_task("T-001", TaskStatus::Pending);
+            t.depends_on = vec!["CORE-005".to_string()];
+            t
+        }];
+        assert!(is_unblocked(&tasks[0], &tasks));
     }
 
     // -- plan_file_path --

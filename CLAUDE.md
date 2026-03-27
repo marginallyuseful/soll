@@ -62,6 +62,13 @@ Runs sequentially: `cargo fmt --check` → `cargo clippy -- -D warnings` → `ca
 
 `.claude/hooks.json` configures `tdd-guard` to enforce TDD on `Write|Edit|MultiEdit|TodoWrite` operations. `tdd-guard-rust` is available via mise for Rust test reporting.
 
+## Rust coding conventions
+
+- **Inline docblocks on all structs and methods** — no exceptions.
+- Each docblock must explain **why** something exists and **how** to use it.
+- **Avoid cloning as much as possible.** Prefer borrowing, references, and lifetimes over `.clone()`.
+- **Every crate must have a README.md** covering: why the crate exists, where it sits in the architecture, how to use it, and how to develop it.
+
 ## Workflow: Planning session (Phase 2)
 
 When asked to plan a feature:

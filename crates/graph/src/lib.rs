@@ -1,0 +1,16 @@
+//! Import graph construction, affected-set computation, and content hashing.
+//!
+//! This crate builds and queries the directed acyclic graph (DAG) of file
+//! dependencies. It consumes resolved imports from `filescope-parser` and
+//! `filescope-resolver`, constructs forward (imports) and reverse (imported_by)
+//! indices, and provides cycle detection and affected-set computation.
+
+pub mod affected;
+pub mod build;
+pub mod cycles;
+pub mod hash;
+pub mod types;
+
+pub use affected::{AffectedSet, AffectedTestCase};
+pub use build::{GraphBuildResult, GraphBuilder};
+pub use types::{ContentHash, FileEdge, FileNode, ImportGraph};

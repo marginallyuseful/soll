@@ -1,0 +1,16 @@
+[package]
+name = "filescope-resolver"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+filescope-core = { path = "../core" }
+filescope-parser = { path = "../parser" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml = "0.9"
+glob = "0.3"
+
+[dev-dependencies]
+tempfile = "3"

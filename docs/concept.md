@@ -16,6 +16,7 @@ FileScope is a static-first tooling layer that builds a file-level import graph 
 - Explainable diagnostics showing when and why the system fell back from symbol-level to file-level scoping.
 
 ## Key constraints and design decisions
+- Git-repo assumption: FileScope assumes it always runs inside a git repository. All file paths throughout the system (graph nodes, cache keys, diagnostic locations, CLI output, napi API) are expressed relative to the git root. This makes graphs and caches portable across machines and worktrees — the same cache is valid regardless of where the repo is checked out. Absolute paths never appear in persisted data or user-facing output.
 - Static-first only: parsing and resolution are entirely static; no runtime tracing is required for core functionality.
 - Parser choice: tree-sitter for TS/TSX to get fast, reliable ASTs; semantic gaps are expected and handled by conservative fallbacks.
 - Resolver requirement: implement TypeScript-like module resolution (extensions order, index files, package.json exports, tsconfig paths/baseUrl, project references) separate from the parser.

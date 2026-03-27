@@ -105,6 +105,7 @@ TypeScript workspace topology is discovered by parsing root and nested `package.
 
 ### Graph engine
 - Directed acyclic graph (DAG) of file nodes with import/imported-by edges.
+- **All file paths are git-root-relative.** Graph nodes, edge endpoints, and symbol locations use paths relative to the repository root (discovered via `git rev-parse --show-toplevel` or equivalent). No absolute paths are stored in the graph or persisted to the cache. This makes the graph portable across machines and worktrees.
 - Language-agnostic: the graph stores resolved file paths and symbol IDs regardless of source language. Mixed-language graphs are supported (e.g., a repo with both Rust and TypeScript).
 - Symbol-level edges for TS/TSX and Rust files where static resolution succeeds.
 - File-level edges for non-TS/non-Rust files and ambiguous cases.
@@ -121,6 +122,7 @@ TypeScript workspace topology is discovered by parsing root and nested `package.
   - SQLite: mature, concurrent read support, single-file, widely understood.
   - redb: zero C dependencies, simpler API, pure Rust.
 - Interface: `key: String → value: Bytes`. Content-hash-based keys.
+- **All stored paths are git-root-relative.** Because paths are never absolute, the cache remains valid when the repo is cloned to a different location, checked out in a different worktree, or used in CI with a different workspace prefix.
 - Cache invalidation: files are re-parsed only when their content hash changes.
 - Incremental updates: only re-process files with changed hashes, then update affected graph edges.
 
@@ -155,7 +157,7 @@ Adapters communicate with the Rust core via **napi-rs** (Node-API bindings). Thi
    - Bundler adapters: trigger rebuild for affected entry points only.
 
 ### napi-rs binding surface
-The Rust core exposes a minimal API to Node.js:
+The Rust core exposes a minimal API to Node.js. All file path arguments and return values are **git-root-relative** — callers must not pass absolute paths.
 
 ```
 buildGraph(rootDir: string, options?: GraphOptions): Graph
@@ -238,7 +240,7 @@ Performance is a first-order concern, not an afterthought. The Rust core must be
 ### Principles
 - **Memory-mapped file I/O:** Use `mmap` (via `memmap2`) to read source files. The parser and resolver operate on borrowed slices of the mapped region — no copying file contents into owned `String`s.
 - **Arena allocation:** Graph nodes, edges, and symbol metadata are allocated in typed arenas (e.g., `bumpalo` or `typed-arena`). This eliminates per-node heap allocations, improves cache locality, and makes bulk deallocation free.
-- **String interning:** File paths, module specifiers, and symbol names are interned into a global string table. Graph edges and symbol references store interned IDs (u32), not owned strings. Comparisons become integer equality checks.
+- **String interning:** File paths (always git-root-relative), module specifiers, and symbol names are interned into a global string table. Graph edges and symbol references store interned IDs (u32), not owned strings. Comparisons become integer equality checks.
 - **Borrowed AST traversal:** tree-sitter nodes are traversed in-place over the memory-mapped source. Import/export extraction produces interned IDs and byte-range spans — no intermediate AST copies.
 - **Parallel file processing:** Use `rayon` for parallel parsing and resolution across files. Each file's parse is independent and operates on its own mmap'd region. The graph merge step is the only synchronization point.
 - **Incremental rebuild:** Only re-parse files whose content hash changed. Unchanged files reuse cached graph edges from the KV store. The store itself uses zero-copy reads where the storage backend supports it (redb's zero-copy `get`).
@@ -258,7 +260,7 @@ Every error the system produces must be traceable to a specific source location.
 
 ### Error structure
 All errors carry:
-- **File path:** Absolute path to the file where the error originated.
+- **File path:** Git-root-relative path to the file where the error originated.
 - **Span:** Byte offset range (start, end) into the source file. Converted to line:column for display.
 - **Error code:** Machine-readable identifier (e.g., `E001`, `RESOLVE_FAILED`, `CYCLE_DETECTED`).
 - **Message:** Human-readable description of what went wrong.
