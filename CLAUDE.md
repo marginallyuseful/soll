@@ -97,3 +97,7 @@ Agent loop:
 5. `cargo xtask verify --filter <test_filter>` — confirm GREEN (tests pass)
 6. `cargo xtask verify` — full pipeline passes
 7. `cargo xtask task done --plan <name> <TASK-ID>`
+
+## General instructions
+
+* Use deno for one-off and inline scripting 

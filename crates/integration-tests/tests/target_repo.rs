@@ -1,13 +1,16 @@
-/// Integration tests against the target repo (pnpm monorepo with ~787 TS files).
-///
-/// All tests in this module are `#[ignore]` because they require the target
-/// repo to be cloned at `tests/.repo-cache/target-repo`. Run with:
-///
-/// ```bash
-/// gh repo clone Personio-Internal/github -- --depth 1 tests/.repo-cache/target-repo
-/// cargo nextest run --run-ignored=only -p integration-tests
-/// ```
-use std::path::{Path, PathBuf};
+//! Integration tests against the target repo (pnpm monorepo with ~787 TS files).
+//!
+//! All tests in this module are `#[ignore]` because they require the target
+//! repo to be cloned at `tests/.repo-cache/target-repo`. Run with:
+//!
+//! ```bash
+//! gh repo clone Personio-Internal/github -- --depth 1 tests/.repo-cache/target-repo
+//! cargo nextest run --run-ignored=only -p integration-tests
+//! ```
+//!
+//! Note: this fixture is only available in internal CI.  The tests skip
+//! gracefully (via early return) when optional paths inside the repo are absent.
+use std::path::PathBuf;
 
 use filescope_core::workspace::WorkspaceDiscovery;
 use filescope_graph::affected::AffectedSet;
@@ -15,7 +18,9 @@ use filescope_graph::build::GraphBuilder;
 use filescope_resolver::pnpm_discovery::PnpmWorkspaceDiscovery;
 use filescope_resolver::typescript::TypeScriptResolver;
 
-/// Returns the path to the cloned target repo, or skips the test.
+use integration_tests::suite::{collect_ts_files, discover_workspace};
+
+/// Returns the path to the cloned target repo, or panics with setup instructions.
 fn target_repo() -> PathBuf {
     let path =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/.repo-cache/target-repo");
@@ -29,39 +34,11 @@ fn target_repo() -> PathBuf {
     path
 }
 
-/// Collect all `.ts` files (excluding `.d.ts`) under the given root.
-fn collect_ts_files(root: &Path) -> Vec<PathBuf> {
-    let mut files = Vec::new();
-    collect_ts_files_recursive(root, &mut files);
-    files
-}
-
-fn collect_ts_files_recursive(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            // Skip node_modules and dist directories
-            let name = path.file_name().unwrap_or_default().to_string_lossy();
-            if name == "node_modules" || name == "dist" || name == ".git" {
-                continue;
-            }
-            collect_ts_files_recursive(&path, out);
-        } else if let Some(ext) = path.extension() {
-            if ext == "ts" && !path.to_string_lossy().ends_with(".d.ts") {
-                out.push(path);
-            }
-        }
-    }
-}
-
 #[test]
 #[ignore = "requires target repo clone at tests/.repo-cache/target-repo"]
 fn target_repo_parse_all_files_zero_errors() {
     let repo = target_repo();
-    let files = collect_ts_files(&repo);
+    let files = collect_ts_files(&repo, &[]);
 
     assert!(
         !files.is_empty(),
@@ -91,7 +68,7 @@ fn target_repo_parse_all_files_zero_errors() {
 #[ignore = "requires target repo clone at tests/.repo-cache/target-repo"]
 fn target_repo_build_graph_expected_size() {
     let repo = target_repo();
-    let files = collect_ts_files(&repo);
+    let files = collect_ts_files(&repo, &[]);
     let topology = discover_workspace(&repo);
     let resolver = TypeScriptResolver::new(topology);
     let result = GraphBuilder::new().build(&files, &resolver);
@@ -114,7 +91,7 @@ fn target_repo_build_graph_expected_size() {
 #[ignore = "requires target repo clone at tests/.repo-cache/target-repo"]
 fn target_repo_affected_set_logger_change() {
     let repo = target_repo();
-    let files = collect_ts_files(&repo);
+    let files = collect_ts_files(&repo, &[]);
     let topology = discover_workspace(&repo);
     let resolver = TypeScriptResolver::new(topology);
     let result = GraphBuilder::new().build(&files, &resolver);
@@ -147,7 +124,7 @@ fn target_repo_affected_set_logger_change() {
 #[ignore = "requires target repo clone at tests/.repo-cache/target-repo"]
 fn target_repo_affected_set_disconnected_apps() {
     let repo = target_repo();
-    let files = collect_ts_files(&repo);
+    let files = collect_ts_files(&repo, &[]);
     let topology = discover_workspace(&repo);
     let resolver = TypeScriptResolver::new(topology);
     let result = GraphBuilder::new().build(&files, &resolver);
@@ -188,7 +165,7 @@ fn target_repo_affected_set_disconnected_apps() {
 #[ignore = "requires target repo clone at tests/.repo-cache/target-repo"]
 fn target_repo_performance_under_10s() {
     let repo = target_repo();
-    let files = collect_ts_files(&repo);
+    let files = collect_ts_files(&repo, &[]);
     let topology = discover_workspace(&repo);
     let resolver = TypeScriptResolver::new(topology);
 
@@ -210,7 +187,7 @@ fn target_repo_no_unexpected_cycles() {
     use filescope_graph::cycles::detect_cycles;
 
     let repo = target_repo();
-    let files = collect_ts_files(&repo);
+    let files = collect_ts_files(&repo, &[]);
     let topology = discover_workspace(&repo);
     let resolver = TypeScriptResolver::new(topology);
     let result = GraphBuilder::new().build(&files, &resolver);
@@ -226,12 +203,4 @@ fn target_repo_no_unexpected_cycles() {
         result.graph.edge_count()
     );
     // No assertion: cycles may be present in real repos. This is informational.
-}
-
-fn discover_workspace(root: &Path) -> filescope_core::workspace::WorkspaceTopology {
-    let discovery = PnpmWorkspaceDiscovery::new();
-    match discovery.discover(root) {
-        Ok(topology) => topology,
-        Err(_) => filescope_core::workspace::WorkspaceTopology::new(root.to_path_buf(), vec![]),
-    }
 }
