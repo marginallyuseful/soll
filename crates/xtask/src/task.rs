@@ -145,16 +145,35 @@ fn cmd_done(workspace_root: &Path, path: &Path, id: &str) -> Result<(), String> 
         false
     };
 
-    let confirmation = serde_json::json!({
-        "action": "done",
-        "id": file.tasks[idx].id,
-        "title": file.tasks[idx].title,
-        "started_at": file.tasks[idx].started_at,
-        "completed_at": file.tasks[idx].completed_at,
-        "archived": archived,
-    });
+    let confirmation = build_done_confirmation(&file.tasks[idx], archived);
     println!("{}", serde_json::to_string_pretty(&confirmation).unwrap());
     Ok(())
+}
+
+/// Builds the JSON confirmation output for `cargo xtask task done`.
+///
+/// When `archived` is true (all tasks complete, plan moved to done/),
+/// includes a `post_plan_verification` object prompting the agent to
+/// run the full post-plan verification suite.
+fn build_done_confirmation(task: &task_model::Task, archived: bool) -> serde_json::Value {
+    let mut confirmation = serde_json::json!({
+        "action": "done",
+        "id": task.id,
+        "title": task.title,
+        "started_at": task.started_at,
+        "completed_at": task.completed_at,
+        "archived": archived,
+    });
+
+    if archived {
+        confirmation["post_plan_verification"] = serde_json::json!({
+            "required": true,
+            "command": "cargo xtask verify --post-plan",
+            "message": "All tasks done. Run post-plan verification.",
+        });
+    }
+
+    confirmation
 }
 
 /// Find the next unblocked pending task, returning its index (if any).
@@ -372,5 +391,27 @@ mod tests {
         let next = find_next_task(&info).unwrap();
         assert!(next.is_some());
         assert_eq!(next.unwrap().id, "T-002");
+    }
+
+    #[test]
+    fn build_done_confirmation_includes_post_plan_when_archived() {
+        let task = make_task("T-001", TaskStatus::Done);
+        let confirmation = build_done_confirmation(&task, true);
+        let ppv = confirmation
+            .get("post_plan_verification")
+            .expect("should have post_plan_verification");
+        assert_eq!(ppv["required"], true);
+        assert_eq!(ppv["command"], "cargo xtask verify --post-plan");
+        assert!(ppv["message"]
+            .as_str()
+            .unwrap()
+            .contains("post-plan verification"));
+    }
+
+    #[test]
+    fn build_done_confirmation_excludes_post_plan_when_not_archived() {
+        let task = make_task("T-001", TaskStatus::Done);
+        let confirmation = build_done_confirmation(&task, false);
+        assert!(confirmation.get("post_plan_verification").is_none());
     }
 }

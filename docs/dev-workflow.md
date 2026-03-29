@@ -210,6 +210,31 @@ The `tdd-guard` hooks enforce the red-green-refactor cycle — the agent cannot 
 
 ---
 
+## Post-plan verification
+
+When the last task in a plan is marked done, `cargo xtask task done` reports `"archived": true` and includes a `post_plan_verification` block. At that point, run:
+
+```bash
+cargo xtask verify --post-plan
+```
+
+This extends the standard pipeline with two additional steps:
+
+1. **OSS integration tests** — `cargo nextest run -p integration-tests --run-ignored=all`
+2. **Full-crate mutation testing** — `cargo mutants --test-tool=nextest --file 'crates/*/src/**/*.rs'`
+
+### Mutant-fixing loop
+
+If surviving mutants are found:
+
+1. Add killing tests or document equivalence (if the mutant is genuinely equivalent)
+2. Re-run `cargo xtask verify --post-plan`
+3. Repeat until clean
+
+Only report "plan complete" after post-plan verification passes. This step happens before the agent reports completion to the human.
+
+---
+
 ## Implementation review
 
 After the agent completes a task (or a batch), review:

@@ -62,7 +62,7 @@
       "interface_contract": "CLI: deno run --allow-read --allow-env tools/tsc-oracle.ts --root <path> --changed <rel-path> [--exclude-prefix <prefix>]... | Output JSON: { edges: Record<string, string[]>, affected: string[], files: string[] } where all paths are repo-root-relative. Collects .ts files matching filescope's logic (skip node_modules, dist, .git, .d.ts, .tsx). Resolves imports via ts.resolveModuleName with nearest tsconfig.json compilerOptions. Computes affected set via BFS on reverse edges.",
       "test_file": "tools/tsc-oracle.test.ts",
       "test_filter": "oracle",
-      "verify_command": "deno test --allow-read --allow-env tools/tsc-oracle.test.ts",
+      "verify_command": "deno test --allow-read --allow-env --allow-write tools/tsc-oracle.test.ts",
       "deliverables": [
         "tools/tsc-oracle.ts",
         "tools/tsc-oracle.test.ts"

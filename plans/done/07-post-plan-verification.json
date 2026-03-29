@@ -4,7 +4,7 @@
     {
       "id": "XTASK-001",
       "title": "Add --post-plan flag to cargo xtask verify",
-      "status": "pending",
+      "status": "done",
       "depends_on": [],
       "objective": "Extend build_verify_steps with a post_plan parameter that appends OSS integration tests and full-crate mutation testing steps, and validate that --post-plan is incompatible with --filter.",
       "context_files": [
@@ -27,14 +27,13 @@
         "timebound": "Yes — single file modification with clear scope, completable in one agent session."
       },
       "notes": "The --file flag on cargo-mutants overrides examine_globs from .cargo/mutants.toml, so the existing xtask-scoped config is not applied during post-plan runs. build_verify_steps return type changes from Vec<VerifyStep> to Result<Vec<VerifyStep>, String> to support the incompatibility validation.",
-      "assignee": null,
-      "started_at": null,
-      "completed_at": null
+      "started_at": "2026-03-29T03:54:15.503361Z",
+      "completed_at": "2026-03-29T03:55:42.417252Z"
     },
     {
       "id": "XTASK-002",
       "title": "Add build_done_confirmation helper with post_plan_verification field",
-      "status": "pending",
+      "status": "done",
       "depends_on": [],
       "objective": "Extract a build_done_confirmation helper from cmd_done that includes a post_plan_verification field when the plan is archived, prompting the agent to run post-plan verification.",
       "context_files": [
@@ -56,16 +55,17 @@
         "relevant": "XTASK-003 and XTASK-004 document this behavior. The agent reads this JSON output to know when to run post-plan verification.",
         "timebound": "Yes — small refactor of existing function, completable in one agent session."
       },
-      "notes": null,
-      "assignee": null,
-      "started_at": null,
-      "completed_at": null
+      "started_at": "2026-03-29T03:55:49.109178Z",
+      "completed_at": "2026-03-29T03:56:49.109975Z"
     },
     {
       "id": "XTASK-003",
       "title": "Update CLAUDE.md with post-plan verification rules",
-      "status": "pending",
-      "depends_on": ["XTASK-001", "XTASK-002"],
+      "status": "done",
+      "depends_on": [
+        "XTASK-001",
+        "XTASK-002"
+      ],
       "objective": "Add --post-plan flag documentation to the Verification section and a post-plan verification subsection after the Phase 3 agent loop in CLAUDE.md.",
       "context_files": [
         "CLAUDE.md",
@@ -86,16 +86,17 @@
         "relevant": "Agents read CLAUDE.md to know the workflow — this ensures post-plan verification is part of the defined process.",
         "timebound": "Yes — documentation edit, completable in one agent session."
       },
-      "notes": null,
-      "assignee": null,
-      "started_at": null,
-      "completed_at": null
+      "started_at": "2026-03-29T03:56:57.209495Z",
+      "completed_at": "2026-03-29T03:57:19.145637Z"
     },
     {
       "id": "XTASK-004",
       "title": "Update dev-workflow.md with post-plan verification section",
-      "status": "pending",
-      "depends_on": ["XTASK-001", "XTASK-002"],
+      "status": "done",
+      "depends_on": [
+        "XTASK-001",
+        "XTASK-002"
+      ],
       "objective": "Add a 'Post-plan verification' section to dev-workflow.md between Phase 3 and 'Implementation review', documenting what the command runs and the iterative mutant-fixing loop.",
       "context_files": [
         "docs/dev-workflow.md",
@@ -116,22 +117,26 @@
         "relevant": "Human developers read dev-workflow.md to understand the end-to-end process.",
         "timebound": "Yes — documentation edit, completable in one agent session."
       },
-      "notes": null,
-      "assignee": null,
-      "started_at": null,
-      "completed_at": null
+      "started_at": "2026-03-29T03:57:25.012569Z",
+      "completed_at": "2026-03-29T03:57:48.018698Z"
     }
   ],
   "phases": [
     {
       "id": 1,
       "name": "Implementation — xtask changes",
-      "task_ids": ["XTASK-001", "XTASK-002"]
+      "task_ids": [
+        "XTASK-001",
+        "XTASK-002"
+      ]
     },
     {
       "id": 2,
       "name": "Documentation — workflow updates",
-      "task_ids": ["XTASK-003", "XTASK-004"]
+      "task_ids": [
+        "XTASK-003",
+        "XTASK-004"
+      ]
     }
   ]
 }

@@ -54,6 +54,7 @@ Task schema: `plans/tasks.schema.json`
 
 ```bash
 cargo xtask verify [--filter <test-filter>]
+cargo xtask verify --post-plan    # + OSS integration tests + full-crate mutation testing
 ```
 
 Runs sequentially: `cargo fmt --check` → `cargo clippy -- -D warnings` → `cargo nextest run`.
@@ -97,6 +98,12 @@ Agent loop:
 5. `cargo xtask verify --filter <test_filter>` — confirm GREEN (tests pass)
 6. `cargo xtask verify` — full pipeline passes
 7. `cargo xtask task done --plan <name> <TASK-ID>`
+
+### Post-plan verification
+
+- When `cargo xtask task done` reports `"archived": true`, run `cargo xtask verify --post-plan`
+- For surviving mutants: add killing tests or document equivalence, re-run until clean
+- Only report "plan complete" after post-plan verification passes
 
 ## General instructions
 
