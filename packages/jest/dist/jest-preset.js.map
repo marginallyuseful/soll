@@ -1,0 +1,1 @@
+{"version":3,"file":"jest-preset.js","sourceRoot":"","sources":["../src/jest-preset.ts"],"names":[],"mappings":";AAAA;;;;;;GAMG;AAEH,MAAM,CAAC,OAAO,GAAG;IACf,aAAa,EAAE,OAAO,CAAC,OAAO,CAAC,aAAa,CAAC;IAC7C,YAAY,EAAE,CAAC,OAAO,CAAC,OAAO,CAAC,gBAAgB,CAAC,CAAC;CAClD,CAAC"}

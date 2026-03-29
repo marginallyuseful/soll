@@ -4,16 +4,31 @@
   "description": "Jest integration for file-scopr — scope test runs to affected files",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
+  "exports": {
+    ".": "./dist/index.js",
+    "./jest-preset": "./dist/jest-preset.js",
+    "./sequencer": "./dist/sequencer.js",
+    "./watch-plugin": "./dist/watch-plugin.js"
+  },
+  "files": [
+    "dist",
+    "jest-preset.js"
+  ],
   "scripts": {
     "build": "tsc",
     "test": "jest",
     "typecheck": "tsc --noEmit"
   },
-  "dependencies": {},
+  "peerDependencies": {
+    "@jest/test-sequencer": "^29.0.0",
+    "jest": "^29.0.0"
+  },
   "devDependencies": {
-    "@types/jest": "^29.0.0",
+    "@jest/test-result": "^30.3.0",
+"@types/jest": "^29.0.0",
     "@types/node": "^20.0.0",
     "jest": "^29.0.0",
+    "jest-watcher": "^30.3.0",
     "ts-jest": "^29.0.0",
     "typescript": "^5.0.0"
   },
