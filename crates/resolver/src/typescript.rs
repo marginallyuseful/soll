@@ -12,7 +12,17 @@ use filescope_core::interner::Interner;
 use filescope_core::workspace::WorkspaceTopology;
 
 use crate::extension_probing::probe_extensions;
-use crate::types::{Resolve, ResolvedModule};
+use crate::types::{PackageJson, Resolve, ResolvedModule};
+
+/// Strips the `./` prefix from an entry point path if present.
+///
+/// Package.json `exports` fields commonly use `./` prefixes (e.g.
+/// `"./src/index.ts"`). When joining with a package directory path,
+/// this prefix produces non-canonical paths like `packages/server/./src/index.ts`.
+/// This helper normalizes them before joining.
+fn strip_dot_slash(entry: &str) -> &str {
+    entry.strip_prefix("./").unwrap_or(entry)
+}
 
 /// Resolves a workspace package name to its local filesystem path.
 ///
@@ -34,14 +44,32 @@ pub fn resolve_workspace_specifier(
 ///
 /// Prefers `source_entry` (from `types`/`typings` or source probing) over
 /// `main_entry` (from `main` field). Falls back to the package directory
-/// when neither is available.
+/// when neither is available. Strips `./` prefix from entry values before
+/// joining. Verifies source_entry file existence and falls back to
+/// main_entry if the source file does not exist on disk.
 pub fn resolve_workspace_package(specifier: &str, topology: &WorkspaceTopology) -> Option<PathBuf> {
     let pkg = topology.find_by_name(specifier)?;
-    let entry = pkg.source_entry.as_ref().or(pkg.main_entry.as_ref());
-    Some(match entry {
-        Some(e) => pkg.path.join(e),
-        None => pkg.path.clone(),
-    })
+
+    // Try source_entry first, verify existence on disk.
+    if let Some(entry) = &pkg.source_entry {
+        let clean = strip_dot_slash(entry);
+        let path = pkg.path.join(clean);
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+
+    // Fall back to main_entry.
+    if let Some(entry) = &pkg.main_entry {
+        let clean = strip_dot_slash(entry);
+        let path = pkg.path.join(clean);
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+
+    // Final fallback: package directory itself.
+    Some(pkg.path.clone())
 }
 
 /// Full TypeScript module resolver.
@@ -89,17 +117,90 @@ impl Resolve for TypeScriptResolver {
             .with_file(from_file.display().to_string()));
         }
 
-        // 2. Workspace package — topology lookup.
+        // 2. Workspace package — exact name match.
         if let Some(path) = resolve_workspace_package(specifier, &self.topology) {
             let file_id = FileId::new(interner.intern(path.to_string_lossy().as_ref()));
             return Ok(ResolvedModule::Source { file_id, path });
         }
 
-        // 3. External package.
+        // 3. Workspace package subpath — e.g. `@scope/pkg/sub/path`.
+        if let Some(resolved) = resolve_workspace_subpath(specifier, &self.topology, interner) {
+            return Ok(resolved);
+        }
+
+        // 4. External package.
         Ok(ResolvedModule::External {
             package_name: specifier.to_string(),
         })
     }
+}
+
+/// Splits a bare specifier into a workspace package name prefix and a subpath suffix.
+///
+/// For scoped packages (`@scope/name/sub/path`), splits after the second `/` segment.
+/// For unscoped packages (`name/sub/path`), splits after the first `/` segment.
+/// Returns `None` if the specifier has no subpath (i.e. is an exact package name).
+fn split_package_subpath(specifier: &str) -> Option<(&str, &str)> {
+    if let Some(rest) = specifier.strip_prefix('@') {
+        // Scoped: @scope/name/sub → split after second `/`
+        let second_slash = rest
+            .find('/')
+            .and_then(|i| rest[i + 1..].find('/').map(|j| i + 1 + j));
+        second_slash.map(|pos| {
+            let split = pos + 1; // +1 for the '@' prefix
+            (&specifier[..split], &specifier[split + 1..])
+        })
+    } else {
+        // Unscoped: name/sub → split after first `/`
+        specifier
+            .find('/')
+            .map(|pos| (&specifier[..pos], &specifier[pos + 1..]))
+    }
+}
+
+/// Resolves a workspace package subpath import like `@scope/pkg/adapters/fetch`.
+///
+/// Splits the specifier into a package name prefix and subpath, then:
+/// 1. Looks up the package in the workspace topology.
+/// 2. Tries resolving via the package's `exports` field — types-only first,
+///    then general export resolution.
+/// 3. Falls back to filesystem probing relative to the package root.
+/// 4. Returns `None` if nothing resolves (caller falls through to External).
+fn resolve_workspace_subpath(
+    specifier: &str,
+    topology: &WorkspaceTopology,
+    interner: &mut Interner,
+) -> Option<ResolvedModule> {
+    let (pkg_name, subpath) = split_package_subpath(specifier)?;
+    let pkg = topology.find_by_name(pkg_name)?;
+
+    // Try exports map: look up `./subpath` (exports keys use `./` prefix).
+    let pkg_json_path = pkg.path.join("package.json");
+    if let Ok(pkg_json) = PackageJson::from_path(&pkg_json_path) {
+        let exports_key = format!("./{subpath}");
+        // Prefer types-only export (source), then fall back to general export.
+        let exported = pkg_json
+            .resolve_export_types_only(&exports_key)
+            .or_else(|| pkg_json.resolve_export(&exports_key));
+        if let Some(exported) = exported {
+            let target = pkg.path.join(strip_dot_slash(&exported));
+            if let Some(path) = probe_extensions(&target) {
+                let path = normalize_path(&path);
+                let file_id = FileId::new(interner.intern(path.to_string_lossy().as_ref()));
+                return Some(ResolvedModule::Source { file_id, path });
+            }
+        }
+    }
+
+    // Fallback: filesystem probe relative to package root.
+    let target = pkg.path.join(subpath);
+    if let Some(path) = probe_extensions(&target) {
+        let path = normalize_path(&path);
+        let file_id = FileId::new(interner.intern(path.to_string_lossy().as_ref()));
+        return Some(ResolvedModule::Source { file_id, path });
+    }
+
+    None
 }
 
 /// Normalizes a path by resolving `.` and `..` components without touching

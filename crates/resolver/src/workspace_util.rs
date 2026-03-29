@@ -17,10 +17,18 @@ use crate::types::PackageJson;
 /// Probes for conventional source entry points when no `types`/`typings`
 /// field is declared.
 ///
-/// Checks `src/index.ts` and `src/index.tsx` relative to the package root.
-/// Called during discovery (not at resolve time) to avoid per-import filesystem hits.
-fn probe_source_entry(pkg_dir: &Path) -> Option<String> {
-    for candidate in &["src/index.ts", "src/index.tsx"] {
+/// Checks common source entry locations relative to the package root,
+/// in priority order: `src/`, `lib/`, then root. Called during discovery
+/// (not at resolve time) to avoid per-import filesystem hits.
+pub fn probe_source_entry(pkg_dir: &Path) -> Option<String> {
+    for candidate in &[
+        "src/index.ts",
+        "src/index.tsx",
+        "lib/index.ts",
+        "lib/index.tsx",
+        "index.ts",
+        "index.tsx",
+    ] {
         if pkg_dir.join(candidate).is_file() {
             return Some(candidate.to_string());
         }

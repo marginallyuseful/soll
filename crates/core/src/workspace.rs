@@ -9,11 +9,15 @@ use crate::error::DiagnosticBag;
 /// that participates in the monorepo's dependency graph.
 #[derive(Debug, Clone)]
 pub struct WorkspacePackage {
+    /// The `"name"` field from `package.json`.
     pub name: String,
+    /// Absolute path to the package directory.
     pub path: PathBuf,
+    /// The `"main"` entry point from `package.json`, if present.
     pub main_entry: Option<String>,
-    /// Source-preferred entry point (from `types`/`typings` field or source probing).
-    /// Takes priority over `main_entry` during workspace package resolution.
+    /// Source-preferred entry point (from `types`/`typings`, `exports["."]["types"]`,
+    /// or source probing). When present, resolvers should prefer this over `main_entry`
+    /// because it points to a source file rather than a dist artifact.
     pub source_entry: Option<String>,
 }
 

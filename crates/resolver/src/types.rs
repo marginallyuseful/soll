@@ -39,7 +39,7 @@ pub trait Resolve {
 /// Parsed representation of a `package.json` manifest.
 ///
 /// Captures the fields relevant to module resolution: `name`, `main`,
-/// `types`, `exports`, and dependency maps. Other fields are ignored.
+/// `exports`, and dependency maps. Other fields are ignored.
 #[derive(Debug, Clone)]
 pub struct PackageJson {
     /// The `"name"` field, if present.
@@ -148,8 +148,9 @@ impl PackageJson {
     /// Returns the source-preferred entry point for this package.
     ///
     /// Checks (in order): top-level `"types"` field, then `exports["."]["types"]`
-    /// condition. Returns `None` when no source entry is declared — callers
-    /// should fall back to source probing or `entry_point()`.
+    /// condition (including nested `"import"` / `"require"` / `"default"` branches).
+    /// Returns `None` when no source entry is declared — callers should fall back
+    /// to source probing or `entry_point()`.
     pub fn source_entry_point(&self) -> Option<&str> {
         if let Some(types) = &self.types {
             return Some(types.as_str());
@@ -157,6 +158,20 @@ impl PackageJson {
         self.exports
             .as_ref()
             .and_then(|e| resolve_exports_types_only(e, "."))
+    }
+
+    /// Resolves a subpath through the `exports` field, looking only at
+    /// `"types"` conditions (including nested ones inside `"import"` /
+    /// `"require"` / `"default"` branches).
+    ///
+    /// Returns `None` when the subpath has no types condition — callers
+    /// should fall back to [`resolve_export()`](Self::resolve_export) for
+    /// general export resolution.
+    pub fn resolve_export_types_only(&self, subpath: &str) -> Option<String> {
+        self.exports
+            .as_ref()
+            .and_then(|e| resolve_exports_types_only(e, subpath))
+            .map(String::from)
     }
 
     /// Returns `true` if `name` appears in `dependencies` or
@@ -214,10 +229,11 @@ fn resolve_to_string(field: &ExportsField) -> Option<&str> {
 }
 
 /// Resolves an [`ExportsField`] to a string value, looking only at the `"types"`
-/// condition.
+/// condition (including nested `"import"` / `"require"` / `"default"` branches).
 ///
-/// Used by [`PackageJson::source_entry_point()`] to extract the source entry
-/// from conditional exports without falling back to `"import"` or `"default"`.
+/// Used by [`PackageJson::source_entry_point()`] and [`PackageJson::resolve_export_types_only()`]
+/// to extract source entry points from conditional exports without falling back
+/// to `"import"` or `"default"` for the final resolved value.
 fn resolve_exports_types_only<'a>(field: &'a ExportsField, subpath: &str) -> Option<&'a str> {
     match field {
         ExportsField::String(_) => None,
@@ -234,11 +250,35 @@ fn resolve_exports_types_only<'a>(field: &'a ExportsField, subpath: &str) -> Opt
     }
 }
 
-/// Extracts a string from the `"types"` condition only.
+/// Extracts a string from the `"types"` condition, descending into
+/// `"import"`, `"require"`, and `"default"` branches to find nested
+/// `"types"` conditions.
+///
+/// Resolution order:
+/// 1. Direct `"types"` key at the current level
+/// 2. `"import"` branch -> recursive `resolve_types_condition`
+/// 3. `"require"` branch -> recursive `resolve_types_condition`
+/// 4. `"default"` branch -> recursive `resolve_types_condition`
 fn resolve_types_condition(field: &ExportsField) -> Option<&str> {
     match field {
         ExportsField::String(_) => None,
-        ExportsField::Map(map) => map.get("types").and_then(|entry| resolve_to_string(entry)),
+        ExportsField::Map(map) => {
+            // 1. Direct "types" condition at this level
+            if let Some(entry) = map.get("types") {
+                if let Some(s) = resolve_to_string(entry) {
+                    return Some(s);
+                }
+            }
+            // 2. Descend into "import", "require", "default" branches
+            for condition in &["import", "require", "default"] {
+                if let Some(entry) = map.get(*condition) {
+                    if let Some(s) = resolve_types_condition(entry) {
+                        return Some(s);
+                    }
+                }
+            }
+            None
+        }
         ExportsField::Array(arr) => arr.iter().find_map(|e| resolve_types_condition(e)),
     }
 }

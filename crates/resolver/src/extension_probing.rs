@@ -2,7 +2,7 @@
 //!
 //! Given a bare specifier like `./utils`, tries candidate extensions
 //! (`.ts`, `.tsx`, `.d.ts`, `/index.ts`, `/index.tsx`) until a file is
-//! found on disk. Also handles JS→TS extension remapping for modern
+//! found on disk. Also handles JS->TS extension remapping for modern
 //! ESM-style TypeScript projects that use `.js` extensions in import
 //! specifiers. Implements the probing order defined by TypeScript's
 //! `bundler` module resolution.
@@ -10,8 +10,13 @@
 use std::path::{Path, PathBuf};
 
 /// File extensions tried when resolving a TypeScript import without an
-/// explicit extension. Ordered by priority — `.ts` is tried first.
+/// explicit extension. Ordered by priority -- `.ts` is tried first.
 pub const TYPESCRIPT_EXTENSIONS: &[&str] = &[".ts", ".tsx", ".d.ts"];
+
+/// TypeScript-family extensions that indicate the specifier already has a
+/// concrete extension and should be checked as-is before any probing.
+/// Ordered longest-first so `.d.mts` is matched before `.mts`, etc.
+pub const TS_EXTENSIONS: &[&str] = &[".d.mts", ".d.cts", ".d.ts", ".mts", ".cts", ".tsx", ".ts"];
 
 /// Index file names tried when the base path is a directory.
 /// Checked after extension probing fails.
@@ -33,8 +38,9 @@ pub const JS_REMAP: &[(&str, &[&str])] = &[
 /// Probes the filesystem for a TypeScript file matching `base`.
 ///
 /// Tries, in order:
+/// 0. If `base` already has a recognized TS extension, check it as-is.
 /// 1. If `base` has a JS-family extension (`.js`, `.jsx`, `.mjs`, `.cjs`),
-///    strip it and probe TS counterparts (e.g. `.js` → `.ts`, `.tsx`, `.d.ts`).
+///    strip it and probe TS counterparts (e.g. `.js` -> `.ts`, `.tsx`, `.d.ts`).
 ///    For `.js`, also tries index files in the stripped stem as a directory.
 ///    Returns `None` immediately if no TS match is found (does not fall through).
 /// 2. Otherwise (extensionless specifier): `base.ts`, `base.tsx`, `base.d.ts`
@@ -43,6 +49,17 @@ pub const JS_REMAP: &[(&str, &[&str])] = &[
 /// Returns the first path that exists on disk, or `None` if no match is found.
 pub fn probe_extensions(base: &Path) -> Option<PathBuf> {
     let base_str = base.as_os_str().to_string_lossy();
+
+    // 0. If base already has a recognized TS extension, check it as-is.
+    //    This handles explicit-extension imports like `./auth.ts` used with
+    //    moduleResolution "node16" / "nodenext" / "bundler".
+    if has_ts_extension(&base_str) {
+        return if base.is_file() {
+            Some(base.to_path_buf())
+        } else {
+            None
+        };
+    }
 
     // 1. Check if base has a JS-family extension that needs remapping.
     for &(js_ext, ts_exts) in JS_REMAP {
@@ -63,13 +80,13 @@ pub fn probe_extensions(base: &Path) -> Option<PathBuf> {
                     }
                 }
             }
-            // Had a JS ext but no TS match found — don't fall through to
+            // Had a JS ext but no TS match found -- don't fall through to
             // extensionless probing (that would incorrectly try foo.js.ts).
             return None;
         }
     }
 
-    // 2. Extensionless specifier — try appending each extension to the base path.
+    // 2. Extensionless specifier -- try appending each extension to the base path.
     for ext in TYPESCRIPT_EXTENSIONS {
         let candidate = PathBuf::from(format!("{}{}", base_str, ext));
         if candidate.is_file() {
@@ -86,4 +103,13 @@ pub fn probe_extensions(base: &Path) -> Option<PathBuf> {
     }
 
     None
+}
+
+/// Returns `true` if `path` ends with a recognized TypeScript extension.
+///
+/// Used by [`probe_extensions`] to short-circuit probing when the import
+/// specifier already includes an explicit `.ts`, `.tsx`, `.d.ts`, `.mts`,
+/// `.cts`, `.d.mts`, or `.d.cts` extension.
+fn has_ts_extension(path: &str) -> bool {
+    TS_EXTENSIONS.iter().any(|ext| path.ends_with(ext))
 }

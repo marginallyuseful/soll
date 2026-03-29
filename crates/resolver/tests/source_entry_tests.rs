@@ -288,48 +288,222 @@ fn source_entry_discovery_no_source_entry_when_nothing_found() {
 
 #[test]
 fn source_entry_resolve_prefers_source_over_main() {
-    let root = PathBuf::from("/workspace");
+    let dir = tempdir().unwrap();
+    let pkg_dir = dir.path().join("packages/server");
+    fs::create_dir_all(pkg_dir.join("src")).unwrap();
+    fs::create_dir_all(pkg_dir.join("dist")).unwrap();
+    fs::write(pkg_dir.join("src/index.ts"), "export {}").unwrap();
+    fs::write(pkg_dir.join("dist/index.cjs"), "module.exports = {}").unwrap();
+
+    let root = dir.path().to_path_buf();
     let packages = vec![WorkspacePackage {
         name: "@trpc/server".to_string(),
-        path: PathBuf::from("/workspace/packages/server"),
+        path: pkg_dir.clone(),
         main_entry: Some("dist/index.cjs".to_string()),
         source_entry: Some("src/index.ts".to_string()),
     }];
     let topology = WorkspaceTopology::new(root, packages);
     let result = resolve_workspace_package("@trpc/server", &topology);
-    assert_eq!(
-        result,
-        Some(PathBuf::from("/workspace/packages/server/src/index.ts"))
-    );
+    assert_eq!(result, Some(pkg_dir.join("src/index.ts")));
 }
 
 #[test]
 fn source_entry_resolve_falls_back_to_main() {
-    let root = PathBuf::from("/workspace");
+    let dir = tempdir().unwrap();
+    let pkg_dir = dir.path().join("packages/server");
+    fs::create_dir_all(pkg_dir.join("dist")).unwrap();
+    fs::write(pkg_dir.join("dist/index.cjs"), "module.exports = {}").unwrap();
+
+    let root = dir.path().to_path_buf();
     let packages = vec![WorkspacePackage {
         name: "@trpc/server".to_string(),
-        path: PathBuf::from("/workspace/packages/server"),
+        path: pkg_dir.clone(),
         main_entry: Some("dist/index.cjs".to_string()),
         source_entry: None,
     }];
     let topology = WorkspaceTopology::new(root, packages);
     let result = resolve_workspace_package("@trpc/server", &topology);
-    assert_eq!(
-        result,
-        Some(PathBuf::from("/workspace/packages/server/dist/index.cjs"))
-    );
+    assert_eq!(result, Some(pkg_dir.join("dist/index.cjs")));
 }
 
 #[test]
 fn source_entry_resolve_falls_back_to_package_dir() {
-    let root = PathBuf::from("/workspace");
+    let dir = tempdir().unwrap();
+    let pkg_dir = dir.path().join("packages/server");
+    fs::create_dir_all(&pkg_dir).unwrap();
+
+    let root = dir.path().to_path_buf();
     let packages = vec![WorkspacePackage {
         name: "@trpc/server".to_string(),
-        path: PathBuf::from("/workspace/packages/server"),
+        path: pkg_dir.clone(),
         main_entry: None,
         source_entry: None,
     }];
     let topology = WorkspaceTopology::new(root, packages);
     let result = resolve_workspace_package("@trpc/server", &topology);
-    assert_eq!(result, Some(PathBuf::from("/workspace/packages/server")));
+    assert_eq!(result, Some(pkg_dir));
+}
+
+// -- DAR-002: Nested conditional exports in resolve_types_condition --
+
+#[test]
+fn source_entry_point_nested_import_types_condition() {
+    // Exports like { ".": { "import": { "types": "./src/index.d.mts", "default": "./dist/index.mjs" } } }
+    // should resolve source_entry_point() to the nested types value.
+    let dir = tempdir().unwrap();
+    let pkg_path = dir.path().join("package.json");
+    fs::write(
+        &pkg_path,
+        r#"{ "exports": { ".": { "import": { "types": "./src/index.d.mts", "default": "./dist/index.mjs" } } } }"#,
+    )
+    .unwrap();
+    let pkg = PackageJson::from_path(&pkg_path).unwrap();
+    assert_eq!(pkg.source_entry_point(), Some("./src/index.d.mts"));
+}
+
+#[test]
+fn source_entry_point_nested_require_types_condition() {
+    // Exports like { ".": { "require": { "types": "./src/index.d.cts", "default": "./dist/index.cjs" } } }
+    // should resolve source_entry_point() to the nested types value.
+    let dir = tempdir().unwrap();
+    let pkg_path = dir.path().join("package.json");
+    fs::write(
+        &pkg_path,
+        r#"{ "exports": { ".": { "require": { "types": "./src/index.d.cts", "default": "./dist/index.cjs" } } } }"#,
+    )
+    .unwrap();
+    let pkg = PackageJson::from_path(&pkg_path).unwrap();
+    assert_eq!(pkg.source_entry_point(), Some("./src/index.d.cts"));
+}
+
+#[test]
+fn source_entry_point_top_level_types_preferred_over_nested() {
+    // When both top-level "types" and nested "import" → "types" exist,
+    // the direct "types" condition should win.
+    let dir = tempdir().unwrap();
+    let pkg_path = dir.path().join("package.json");
+    fs::write(
+        &pkg_path,
+        r#"{ "exports": { ".": { "types": "./src/index.d.ts", "import": { "types": "./src/index.d.mts", "default": "./dist/index.mjs" } } } }"#,
+    )
+    .unwrap();
+    let pkg = PackageJson::from_path(&pkg_path).unwrap();
+    // Direct "types" at the condition level takes priority
+    assert_eq!(pkg.source_entry_point(), Some("./src/index.d.ts"));
+}
+
+#[test]
+fn source_entry_point_nested_default_types_condition() {
+    // Exports like { ".": { "default": { "types": "./src/index.d.ts", "default": "./dist/index.js" } } }
+    // should also find the nested types.
+    let dir = tempdir().unwrap();
+    let pkg_path = dir.path().join("package.json");
+    fs::write(
+        &pkg_path,
+        r#"{ "exports": { ".": { "default": { "types": "./src/index.d.ts", "default": "./dist/index.js" } } } }"#,
+    )
+    .unwrap();
+    let pkg = PackageJson::from_path(&pkg_path).unwrap();
+    assert_eq!(pkg.source_entry_point(), Some("./src/index.d.ts"));
+}
+
+// -- DAR-004: Broader source probing candidates --
+
+#[test]
+fn source_entry_discovery_probes_lib_index_ts() {
+    // Packages with lib/index.ts but no src/index.ts should get source_entry.
+    let dir = tempdir().unwrap();
+    fs::write(
+        dir.path().join("pnpm-workspace.yaml"),
+        "packages:\n  - 'libs/*'",
+    )
+    .unwrap();
+    let pkg_dir = dir.path().join("libs/utils");
+    fs::create_dir_all(pkg_dir.join("lib")).unwrap();
+    fs::write(pkg_dir.join("lib/index.ts"), "export {}").unwrap();
+    fs::write(
+        pkg_dir.join("package.json"),
+        r#"{ "name": "@scope/utils", "main": "dist/index.cjs" }"#,
+    )
+    .unwrap();
+
+    let discovery = PnpmWorkspaceDiscovery::new();
+    let topology = discovery.discover(dir.path()).unwrap();
+    let pkg = topology.find_by_name("@scope/utils").unwrap();
+    assert_eq!(pkg.source_entry.as_deref(), Some("lib/index.ts"));
+}
+
+#[test]
+fn source_entry_discovery_probes_root_index_ts() {
+    // Packages with index.ts at root (but no src/ or lib/) should get source_entry.
+    let dir = tempdir().unwrap();
+    fs::write(
+        dir.path().join("pnpm-workspace.yaml"),
+        "packages:\n  - 'libs/*'",
+    )
+    .unwrap();
+    let pkg_dir = dir.path().join("libs/config");
+    fs::create_dir_all(&pkg_dir).unwrap();
+    fs::write(pkg_dir.join("index.ts"), "export {}").unwrap();
+    fs::write(
+        pkg_dir.join("package.json"),
+        r#"{ "name": "@scope/config", "main": "dist/index.cjs" }"#,
+    )
+    .unwrap();
+
+    let discovery = PnpmWorkspaceDiscovery::new();
+    let topology = discovery.discover(dir.path()).unwrap();
+    let pkg = topology.find_by_name("@scope/config").unwrap();
+    assert_eq!(pkg.source_entry.as_deref(), Some("index.ts"));
+}
+
+#[test]
+fn source_entry_discovery_src_preferred_over_lib() {
+    // When both src/index.ts and lib/index.ts exist, src/ should win.
+    let dir = tempdir().unwrap();
+    fs::write(
+        dir.path().join("pnpm-workspace.yaml"),
+        "packages:\n  - 'libs/*'",
+    )
+    .unwrap();
+    let pkg_dir = dir.path().join("libs/core");
+    fs::create_dir_all(pkg_dir.join("src")).unwrap();
+    fs::create_dir_all(pkg_dir.join("lib")).unwrap();
+    fs::write(pkg_dir.join("src/index.ts"), "export {}").unwrap();
+    fs::write(pkg_dir.join("lib/index.ts"), "export {}").unwrap();
+    fs::write(
+        pkg_dir.join("package.json"),
+        r#"{ "name": "@scope/core", "main": "dist/index.cjs" }"#,
+    )
+    .unwrap();
+
+    let discovery = PnpmWorkspaceDiscovery::new();
+    let topology = discovery.discover(dir.path()).unwrap();
+    let pkg = topology.find_by_name("@scope/core").unwrap();
+    assert_eq!(pkg.source_entry.as_deref(), Some("src/index.ts"));
+}
+
+#[test]
+fn source_entry_discovery_lib_preferred_over_root() {
+    // When both lib/index.ts and root index.ts exist, lib/ should win.
+    let dir = tempdir().unwrap();
+    fs::write(
+        dir.path().join("pnpm-workspace.yaml"),
+        "packages:\n  - 'libs/*'",
+    )
+    .unwrap();
+    let pkg_dir = dir.path().join("libs/helpers");
+    fs::create_dir_all(pkg_dir.join("lib")).unwrap();
+    fs::write(pkg_dir.join("lib/index.ts"), "export {}").unwrap();
+    fs::write(pkg_dir.join("index.ts"), "export {}").unwrap();
+    fs::write(
+        pkg_dir.join("package.json"),
+        r#"{ "name": "@scope/helpers", "main": "dist/index.cjs" }"#,
+    )
+    .unwrap();
+
+    let discovery = PnpmWorkspaceDiscovery::new();
+    let topology = discovery.discover(dir.path()).unwrap();
+    let pkg = topology.find_by_name("@scope/helpers").unwrap();
+    assert_eq!(pkg.source_entry.as_deref(), Some("lib/index.ts"));
 }
