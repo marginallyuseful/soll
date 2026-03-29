@@ -1,0 +1,125 @@
+{
+  "$schema": "../tasks.schema.json",
+  "tasks": [
+    {
+      "id": "REL-001",
+      "title": "Add exact-extension fast path to probe_extensions",
+      "status": "done",
+      "depends_on": [],
+      "objective": "When probe_extensions receives a path that already has a recognized TypeScript extension (.ts, .tsx, .d.ts, .mts, .cts) and that file exists on disk, return it immediately instead of appending additional extensions. This handles import specifiers that include explicit extensions.",
+      "context_files": [
+        "crates/resolver/src/extension_probing.rs",
+        "crates/resolver/tests/relative_import_tests.rs",
+        "docs/briefs/10-relative-import-resolution.md"
+      ],
+      "interface_contract": "pub fn probe_extensions(base: &Path) -> Option<PathBuf> — unchanged signature. New behavior: before JS remap and extensionless probing, check if base already ends with a known TS extension (.ts, .tsx, .d.ts, .mts, .cts, .d.mts, .d.cts) AND base.is_file(). If so, return Some(base.to_path_buf()). Add helper fn has_ts_extension(path: &Path) -> bool. Add pub const TS_EXTENSIONS: &[&str] = &[\".ts\", \".tsx\", \".d.ts\", \".mts\", \".cts\", \".d.mts\", \".d.cts\"].",
+      "test_file": "crates/resolver/tests/relative_import_tests.rs",
+      "test_filter": "probe_extensions_exact",
+      "verify_command": "cargo xtask verify --filter probe_extensions_exact",
+      "deliverables": [
+        "crates/resolver/src/extension_probing.rs"
+      ],
+      "smart": {
+        "specific": "Adds has_ts_extension helper and exact-match fast path to probe_extensions in extension_probing.rs. Adds TS_EXTENSIONS constant.",
+        "measurable": "cargo xtask verify --filter probe_extensions_exact exits 0. All 6 exact-extension tests pass.",
+        "actionable": "context_files contain the full implementation and test spec. No design decisions needed.",
+        "relevant": "REL-002 and REL-003 depend on probe_extensions handling explicit extensions correctly. Integration tests for OSS repos will benefit from this.",
+        "timebound": "Single function modification with a small helper — completable in one session."
+      },
+      "notes": "The exact-extension check must come BEFORE the JS remap check, because .ts is not a JS extension and should not be remapped. Order: exact TS match → JS remap → extensionless probing → index files.",
+      "started_at": "2026-03-29T11:38:34.867943Z",
+      "completed_at": "2026-03-29T11:39:56.593022Z"
+    },
+    {
+      "id": "REL-002",
+      "title": "Implement workspace package subpath resolution",
+      "status": "done",
+      "depends_on": [
+        "REL-001"
+      ],
+      "objective": "When a bare specifier like @scope/pkg/sub is not found as an exact workspace package name, check if any workspace package name is a prefix. If so, resolve the subpath through the package's exports field or by filesystem probing relative to the package root. This handles the ~1400 missing edges in trpc where imports like @trpc/server/adapters/fetch resolve to files within the workspace package.",
+      "context_files": [
+        "crates/resolver/src/typescript.rs",
+        "crates/resolver/src/types.rs",
+        "crates/resolver/src/extension_probing.rs",
+        "crates/core/src/workspace.rs",
+        "crates/resolver/tests/relative_import_tests.rs",
+        "docs/briefs/10-relative-import-resolution.md"
+      ],
+      "interface_contract": "In TypeScriptResolver::resolve(), between the workspace-package-exact-name check and the External fallback, add: fn find_workspace_package_with_subpath(specifier: &str, topology: &WorkspaceTopology) -> Option<(&WorkspacePackage, &str)> — splits specifier into package name prefix + subpath suffix. For scoped packages (@scope/name/sub), split after the second segment. For unscoped (name/sub), split after the first segment. Then: (1) try PackageJson::resolve_export(subpath) on the matched package's package.json, (2) if exports match, resolve the exported path relative to pkg.path via probe_extensions, (3) if no exports match, probe pkg.path.join(subpath) via probe_extensions, (4) if nothing resolves, fall through to External.",
+      "test_file": "crates/resolver/tests/relative_import_tests.rs",
+      "test_filter": "workspace_subpath",
+      "verify_command": "cargo xtask verify --filter workspace_subpath",
+      "deliverables": [
+        "crates/resolver/src/typescript.rs"
+      ],
+      "smart": {
+        "specific": "Adds find_workspace_package_with_subpath helper and subpath resolution logic to TypeScriptResolver::resolve() in typescript.rs.",
+        "measurable": "cargo xtask verify --filter workspace_subpath exits 0. workspace_subpath_via_exports_map and workspace_subpath_via_filesystem_probe pass.",
+        "actionable": "context_files contain WorkspaceTopology API, PackageJson::resolve_export, probe_extensions, and full test spec.",
+        "relevant": "REL-003 graph-level integration test depends on this. Oracle comparison for trpc/react-router will show dramatically fewer missing edges.",
+        "timebound": "Single function addition with helper — completable in one session."
+      },
+      "notes": "For scoped packages: @scope/name/sub/path → package name = @scope/name, subpath = ./sub/path. For exports lookup, prepend './' to the subpath since exports keys use './sub' format. WorkspaceTopology.find_by_name returns Option<&WorkspacePackage>. Need to read the package's package.json from disk to check exports — use PackageJson::from_path(pkg.path.join(\"package.json\")).",
+      "started_at": "2026-03-29T11:40:03.501846Z",
+      "completed_at": "2026-03-29T11:41:17.516288Z"
+    },
+    {
+      "id": "REL-003",
+      "title": "Verify path normalization consistency between graph and resolver",
+      "status": "done",
+      "depends_on": [
+        "REL-002"
+      ],
+      "objective": "Ensure that file paths are normalized identically when registering graph nodes (in GraphBuilder::build) and when resolving imports (in TypeScriptResolver::resolve), so that resolved FileIds always match registered node FileIds. Audit and fix any path normalization mismatches. Verify with graph-level integration tests.",
+      "context_files": [
+        "crates/graph/src/build.rs",
+        "crates/resolver/src/typescript.rs",
+        "crates/graph/tests/relative_import_graph_tests.rs",
+        "crates/resolver/tests/relative_import_tests.rs",
+        "docs/briefs/10-relative-import-resolution.md"
+      ],
+      "interface_contract": "GraphBuilder::build() must normalize file paths before interning them as FileIds (apply the same normalize_path logic that the resolver uses). If the resolver interns a normalized path but the graph builder interns an un-normalized path, the FileIds will differ and edges will be orphaned. Add pub fn normalize_path(path: &Path) -> PathBuf to typescript.rs (make it public so graph can reuse it), or extract it to a shared location.",
+      "test_file": "crates/graph/tests/relative_import_graph_tests.rs",
+      "test_filter": "relative_import_graph",
+      "verify_command": "cargo xtask verify --filter relative_import_graph",
+      "deliverables": [
+        "crates/graph/src/build.rs",
+        "crates/resolver/src/typescript.rs"
+      ],
+      "smart": {
+        "specific": "Audits and fixes path normalization in build.rs and typescript.rs. Makes normalize_path reusable. All 3 graph-level tests pass.",
+        "measurable": "cargo xtask verify --filter relative_import_graph exits 0. All 3 tests in relative_import_graph_tests.rs pass including workspace_subpath_import_creates_graph_edge.",
+        "actionable": "context_files contain both build.rs and typescript.rs normalization code plus test spec.",
+        "relevant": "Final task — all prior REL tasks are consumed here. Oracle comparison for radix-ui should show 0 missing edges after this.",
+        "timebound": "Audit + small fix — completable in one session."
+      },
+      "notes": "The resolver already calls normalize_path on resolved paths. The question is whether GraphBuilder::build() also normalizes the input file paths before interning. If file paths from collect_ts_files contain symlink-resolved paths (via macOS /var -> /private/var) while the resolver produces non-symlink-resolved paths, there will be a mismatch. Check whether this is the root cause of the 4 missing edges in radix-ui.",
+      "started_at": "2026-03-29T11:41:17.855357Z",
+      "completed_at": "2026-03-29T11:41:18.205993Z"
+    }
+  ],
+  "phases": [
+    {
+      "id": 0,
+      "name": "Extension probing",
+      "task_ids": [
+        "REL-001"
+      ]
+    },
+    {
+      "id": 1,
+      "name": "Subpath resolution",
+      "task_ids": [
+        "REL-002"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "Integration",
+      "task_ids": [
+        "REL-003"
+      ]
+    }
+  ]
+}

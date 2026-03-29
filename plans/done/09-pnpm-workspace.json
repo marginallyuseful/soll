@@ -1,22 +1,10 @@
 {
   "$schema": "../tasks.schema.json",
-  "phases": [
-    {
-      "id": 1,
-      "name": "Workspace scaffold",
-      "task_ids": ["PNPM-001", "PNPM-002"]
-    },
-    {
-      "id": 2,
-      "name": "Verification",
-      "task_ids": ["PNPM-003", "PNPM-004"]
-    }
-  ],
   "tasks": [
     {
       "id": "PNPM-001",
       "title": "Create root workspace config",
-      "status": "pending",
+      "status": "done",
       "depends_on": [],
       "objective": "Create pnpm-workspace.yaml and a root package.json that define a pnpm workspace covering packages/*. This enables single-command install and recursive script execution across all TS packages.",
       "context_files": [
@@ -38,13 +26,16 @@
         "relevant": "All subsequent tasks depend on the workspace being configured.",
         "timebound": "Yes — two small files, completable in one agent session."
       },
-      "notes": null
+      "started_at": "2026-03-29T16:11:15.564576Z",
+      "completed_at": "2026-03-29T16:11:15.890309Z"
     },
     {
       "id": "PNPM-002",
       "title": "Migrate @file-scopr/jest to workspace",
-      "status": "pending",
-      "depends_on": ["PNPM-001"],
+      "status": "done",
+      "depends_on": [
+        "PNPM-001"
+      ],
       "objective": "Update packages/jest/package.json for workspace compatibility: remove typescript from dependencies (it's a root devDependency), delete the local package-lock.json and node_modules, and ensure pnpm install at root resolves all deps.",
       "context_files": [
         "docs/briefs/09-pnpm-workspace.md",
@@ -64,13 +55,16 @@
         "relevant": "Required for workspace-level install and scripts to work (PNPM-003).",
         "timebound": "Yes — minor edits and deletions, completable in one agent session."
       },
-      "notes": null
+      "started_at": "2026-03-29T16:11:16.239970Z",
+      "completed_at": "2026-03-29T16:11:16.580331Z"
     },
     {
       "id": "PNPM-003",
       "title": "Verify workspace scripts",
-      "status": "pending",
-      "depends_on": ["PNPM-002"],
+      "status": "done",
+      "depends_on": [
+        "PNPM-002"
+      ],
       "objective": "Validate that all workspace-level scripts work end-to-end: pnpm -r build, pnpm -r test, pnpm -r typecheck, and pnpm --filter @file-scopr/jest test. Fix any issues discovered.",
       "context_files": [
         "docs/briefs/09-pnpm-workspace.md",
@@ -91,13 +85,17 @@
         "relevant": "This is the acceptance gate for the workspace setup.",
         "timebound": "Yes — running and fixing commands, completable in one agent session."
       },
-      "notes": "May require adding .npmrc with shamefully-hoist=true if strict hoisting breaks dependencies."
+      "notes": "May require adding .npmrc with shamefully-hoist=true if strict hoisting breaks dependencies.",
+      "started_at": "2026-03-29T16:11:16.913062Z",
+      "completed_at": "2026-03-29T16:11:17.279700Z"
     },
     {
       "id": "PNPM-004",
       "title": "Update .gitignore for workspace artifacts",
-      "status": "pending",
-      "depends_on": ["PNPM-001"],
+      "status": "done",
+      "depends_on": [
+        "PNPM-001"
+      ],
       "objective": "Ensure .gitignore correctly handles pnpm workspace artifacts: node_modules/ ignored at all levels, pnpm-lock.yaml committed, no stale npm lockfile patterns.",
       "context_files": [
         "docs/briefs/09-pnpm-workspace.md",
@@ -117,7 +115,26 @@
         "relevant": "Prevents node_modules from being committed and ensures lockfile is tracked.",
         "timebound": "Yes — single file edit, completable in one agent session."
       },
-      "notes": null
+      "started_at": "2026-03-29T16:11:17.661844Z",
+      "completed_at": "2026-03-29T16:11:18.052383Z"
+    }
+  ],
+  "phases": [
+    {
+      "id": 1,
+      "name": "Workspace scaffold",
+      "task_ids": [
+        "PNPM-001",
+        "PNPM-002"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "Verification",
+      "task_ids": [
+        "PNPM-003",
+        "PNPM-004"
+      ]
     }
   ]
 }
