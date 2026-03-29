@@ -6,6 +6,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use fs2::FileExt;
+
 /// A pinned clone of a remote git repository used as an integration-test fixture.
 ///
 /// Call [`RepoFixture::ensure`] to obtain an instance.  The clone is placed under
@@ -52,11 +54,22 @@ impl RepoFixture {
 
         let root = cache_root.join(name);
 
+        // Acquire a per-repo file lock to prevent TOCTOU races when nextest
+        // runs multiple test processes in parallel.
+        let lock_path = cache_root.join(format!("{name}.lock"));
+        let lock_file = std::fs::File::create(&lock_path)
+            .unwrap_or_else(|e| panic!("failed to create lock file {}: {e}", lock_path.display()));
+        lock_file
+            .lock_exclusive()
+            .unwrap_or_else(|e| panic!("failed to acquire lock on {}: {e}", lock_path.display()));
+
         if !root.exists() {
             Self::clone_at(url, commit, &root);
         } else {
             Self::ensure_at_commit(commit, &root);
         }
+
+        // Lock released on `lock_file` drop.
 
         RepoFixture {
             name,
@@ -90,11 +103,22 @@ impl RepoFixture {
 
         let root = cache_root.join(name);
 
+        // Acquire a per-repo file lock to prevent TOCTOU races when nextest
+        // runs multiple test processes in parallel.
+        let lock_path = cache_root.join(format!("{name}.lock"));
+        let lock_file = std::fs::File::create(&lock_path)
+            .unwrap_or_else(|e| panic!("failed to create lock file {}: {e}", lock_path.display()));
+        lock_file
+            .lock_exclusive()
+            .unwrap_or_else(|e| panic!("failed to acquire lock on {}: {e}", lock_path.display()));
+
         if !root.exists() {
             Self::gh_clone_at(url, commit, &root, gh_account);
         } else {
             Self::ensure_at_commit(commit, &root);
         }
+
+        // Lock released on `lock_file` drop.
 
         RepoFixture {
             name,

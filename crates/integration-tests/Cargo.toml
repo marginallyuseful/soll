@@ -14,3 +14,4 @@ filescope-core = { path = "../core" }
 filescope-graph = { path = "../graph" }
 filescope-parser = { path = "../parser" }
 filescope-resolver = { path = "../resolver" }
+fs2 = "0.4"
