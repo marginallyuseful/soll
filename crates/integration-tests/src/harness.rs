@@ -21,6 +21,11 @@ pub struct RepoFixture {
     pub commit: &'static str,
     /// Absolute path to the cloned repository root on disk.
     pub root: PathBuf,
+    /// Optional gh CLI account name to switch to before cloning private repos.
+    ///
+    /// When set, the harness runs `gh auth switch --user <account>` and uses
+    /// `gh repo clone` instead of `git clone`.
+    pub gh_account: Option<&'static str>,
 }
 
 impl RepoFixture {
@@ -58,6 +63,45 @@ impl RepoFixture {
             url,
             commit,
             root,
+            gh_account: None,
+        }
+    }
+
+    /// Like [`RepoFixture::ensure`], but switches to the given `gh` CLI account
+    /// before cloning via `gh repo clone` instead of `git clone`.
+    ///
+    /// Use this for private repositories that require authentication through a
+    /// specific GitHub account. The account name corresponds to a `gh auth login`
+    /// profile (e.g. `"mario-nebl_personio"`).
+    pub fn ensure_with_gh(
+        name: &'static str,
+        url: &'static str,
+        commit: &'static str,
+        gh_account: &'static str,
+    ) -> Self {
+        let cache_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../.repo-cache");
+
+        std::fs::create_dir_all(&cache_root).unwrap_or_else(|e| {
+            panic!(
+                "failed to create repo cache dir {}: {e}",
+                cache_root.display()
+            )
+        });
+
+        let root = cache_root.join(name);
+
+        if !root.exists() {
+            Self::gh_clone_at(url, commit, &root, gh_account);
+        } else {
+            Self::ensure_at_commit(commit, &root);
+        }
+
+        RepoFixture {
+            name,
+            url,
+            commit,
+            root,
+            gh_account: Some(gh_account),
         }
     }
 
@@ -75,6 +119,44 @@ impl RepoFixture {
         assert!(
             status.success(),
             "git clone --filter=blob:none {url} {dest_str} failed (exit {status})"
+        );
+
+        let status = Command::new("git")
+            .args(["-C", dest_str, "checkout", commit])
+            .status()
+            .expect("git checkout failed");
+
+        assert!(
+            status.success(),
+            "git -C {dest_str} checkout {commit} failed (exit {status})"
+        );
+    }
+
+    /// Switches to `gh_account`, then clones `url` via `gh repo clone` into `dest`
+    /// and checks out `commit`.
+    fn gh_clone_at(url: &str, commit: &str, dest: &Path, gh_account: &str) {
+        let dest_str = dest
+            .to_str()
+            .unwrap_or_else(|| panic!("non-UTF-8 clone path: {}", dest.display()));
+
+        let status = Command::new("gh")
+            .args(["auth", "switch", "--user", gh_account])
+            .status()
+            .unwrap_or_else(|e| panic!("gh is not available on PATH — install gh ({e})"));
+
+        assert!(
+            status.success(),
+            "gh auth switch --user {gh_account} failed (exit {status})"
+        );
+
+        let status = Command::new("gh")
+            .args(["repo", "clone", url, dest_str, "--", "--filter=blob:none"])
+            .status()
+            .unwrap_or_else(|e| panic!("gh repo clone failed ({e})"));
+
+        assert!(
+            status.success(),
+            "gh repo clone {url} {dest_str} failed (exit {status})"
         );
 
         let status = Command::new("git")

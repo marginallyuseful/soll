@@ -1,51 +1,45 @@
 //! Integration tests against the target repo (pnpm monorepo with ~787 TS files).
 //!
 //! All tests in this module are `#[ignore]` because they require the target
-//! repo to be cloned at `tests/.repo-cache/target-repo`. Run with:
+//! repo to be cloned via `gh repo clone`. Run with:
 //!
 //! ```bash
-//! gh repo clone Personio-Internal/github -- --depth 1 tests/.repo-cache/target-repo
-//! cargo nextest run --run-ignored=only -p integration-tests
+//! cargo nextest run -p integration-tests --run-ignored=all -E 'test(target_repo)'
 //! ```
 //!
-//! Note: this fixture is only available in internal CI.  The tests skip
-//! gracefully (via early return) when optional paths inside the repo are absent.
-use std::path::PathBuf;
+//! Note: this fixture is only available when the `mario-nebl_personio` gh account
+//! is configured.  The tests skip gracefully (via early return) when optional
+//! paths inside the repo are absent.
 
-use filescope_core::workspace::WorkspaceDiscovery;
 use filescope_graph::affected::AffectedSet;
 use filescope_graph::build::GraphBuilder;
-use filescope_resolver::pnpm_discovery::PnpmWorkspaceDiscovery;
 use filescope_resolver::typescript::TypeScriptResolver;
 
+use integration_tests::harness::RepoFixture;
 use integration_tests::suite::{collect_ts_files, discover_workspace};
 
-/// Returns the path to the cloned target repo, or panics with setup instructions.
-fn target_repo() -> PathBuf {
-    let path =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/.repo-cache/target-repo");
-    if !path.exists() {
-        panic!(
-            "target repo not cloned at {}.\n\
-             Run: gh repo clone Personio-Internal/github -- --depth 1 tests/.repo-cache/target-repo",
-            path.display()
-        );
-    }
-    path
+/// Returns a [`RepoFixture`] for the target repo, cloning via gh if needed.
+fn target_repo() -> RepoFixture {
+    RepoFixture::ensure_with_gh(
+        "target-repo",
+        "Personio-Internal/github",
+        "HEAD",
+        "mario-nebl_personio",
+    )
 }
 
 #[test]
-#[ignore = "requires target repo clone at tests/.repo-cache/target-repo"]
+#[ignore = "requires gh account mario-nebl_personio"]
 fn target_repo_parse_all_files_zero_errors() {
-    let repo = target_repo();
-    let files = collect_ts_files(&repo, &[]);
+    let fixture = target_repo();
+    let files = collect_ts_files(&fixture.root, &[]);
 
     assert!(
         !files.is_empty(),
         "expected TS files in target repo, found none"
     );
 
-    let topology = discover_workspace(&repo);
+    let topology = discover_workspace(&fixture.root);
     let resolver = TypeScriptResolver::new(topology);
     let result = GraphBuilder::new().build(&files, &resolver);
 
@@ -65,11 +59,11 @@ fn target_repo_parse_all_files_zero_errors() {
 }
 
 #[test]
-#[ignore = "requires target repo clone at tests/.repo-cache/target-repo"]
+#[ignore = "requires gh account mario-nebl_personio"]
 fn target_repo_build_graph_expected_size() {
-    let repo = target_repo();
-    let files = collect_ts_files(&repo, &[]);
-    let topology = discover_workspace(&repo);
+    let fixture = target_repo();
+    let files = collect_ts_files(&fixture.root, &[]);
+    let topology = discover_workspace(&fixture.root);
     let resolver = TypeScriptResolver::new(topology);
     let result = GraphBuilder::new().build(&files, &resolver);
 
@@ -88,18 +82,17 @@ fn target_repo_build_graph_expected_size() {
 }
 
 #[test]
-#[ignore = "requires target repo clone at tests/.repo-cache/target-repo"]
+#[ignore = "requires gh account mario-nebl_personio"]
 fn target_repo_affected_set_logger_change() {
-    let repo = target_repo();
-    let files = collect_ts_files(&repo, &[]);
-    let topology = discover_workspace(&repo);
+    let fixture = target_repo();
+    let files = collect_ts_files(&fixture.root, &[]);
+    let topology = discover_workspace(&fixture.root);
     let resolver = TypeScriptResolver::new(topology);
     let result = GraphBuilder::new().build(&files, &resolver);
 
     // Find the logger file
-    let logger_path = repo.join("libs/logger/src/logger.ts");
+    let logger_path = fixture.root.join("libs/logger/src/logger.ts");
     if !logger_path.exists() {
-        // Try common alternative locations
         eprintln!("logger.ts not found at expected path, skipping affected-set check");
         return;
     }
@@ -121,16 +114,18 @@ fn target_repo_affected_set_logger_change() {
 }
 
 #[test]
-#[ignore = "requires target repo clone at tests/.repo-cache/target-repo"]
+#[ignore = "requires gh account mario-nebl_personio"]
 fn target_repo_affected_set_disconnected_apps() {
-    let repo = target_repo();
-    let files = collect_ts_files(&repo, &[]);
-    let topology = discover_workspace(&repo);
+    let fixture = target_repo();
+    let files = collect_ts_files(&fixture.root, &[]);
+    let topology = discover_workspace(&fixture.root);
     let resolver = TypeScriptResolver::new(topology);
     let result = GraphBuilder::new().build(&files, &resolver);
 
     // Find an app-local file (e.g. in apps/automerge)
-    let app_file = repo.join("apps/automerge/src/lambda/automerge-handler.ts");
+    let app_file = fixture
+        .root
+        .join("apps/automerge/src/lambda/automerge-handler.ts");
     if !app_file.exists() {
         eprintln!("automerge handler not found, skipping test");
         return;
@@ -142,7 +137,7 @@ fn target_repo_affected_set_disconnected_apps() {
         .map(filescope_core::FileId::new);
 
     // Find a completely separate app file
-    let other_app = repo.join("apps/github-backup/src/index.ts");
+    let other_app = fixture.root.join("apps/github-backup/src/index.ts");
     if !other_app.exists() {
         return;
     }
@@ -162,11 +157,11 @@ fn target_repo_affected_set_disconnected_apps() {
 }
 
 #[test]
-#[ignore = "requires target repo clone at tests/.repo-cache/target-repo"]
+#[ignore = "requires gh account mario-nebl_personio"]
 fn target_repo_performance_under_10s() {
-    let repo = target_repo();
-    let files = collect_ts_files(&repo, &[]);
-    let topology = discover_workspace(&repo);
+    let fixture = target_repo();
+    let files = collect_ts_files(&fixture.root, &[]);
+    let topology = discover_workspace(&fixture.root);
     let resolver = TypeScriptResolver::new(topology);
 
     let start = std::time::Instant::now();
@@ -182,13 +177,13 @@ fn target_repo_performance_under_10s() {
 }
 
 #[test]
-#[ignore = "requires target repo clone at tests/.repo-cache/target-repo"]
+#[ignore = "requires gh account mario-nebl_personio"]
 fn target_repo_no_unexpected_cycles() {
     use filescope_graph::cycles::detect_cycles;
 
-    let repo = target_repo();
-    let files = collect_ts_files(&repo, &[]);
-    let topology = discover_workspace(&repo);
+    let fixture = target_repo();
+    let files = collect_ts_files(&fixture.root, &[]);
+    let topology = discover_workspace(&fixture.root);
     let resolver = TypeScriptResolver::new(topology);
     let result = GraphBuilder::new().build(&files, &resolver);
 

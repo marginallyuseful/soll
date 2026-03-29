@@ -1,27 +1,10 @@
 {
   "$schema": "../tasks.schema.json",
-  "phases": [
-    {
-      "id": 0,
-      "name": "Suite refactor",
-      "task_ids": ["ORACLE-001"]
-    },
-    {
-      "id": 1,
-      "name": "Oracle script",
-      "task_ids": ["ORACLE-002"]
-    },
-    {
-      "id": 2,
-      "name": "Integration",
-      "task_ids": ["ORACLE-003"]
-    }
-  ],
   "tasks": [
     {
       "id": "ORACLE-001",
       "title": "Extract build_repo_graph and assert_standard_suite from run_standard_suite",
-      "status": "pending",
+      "status": "done",
       "depends_on": [],
       "objective": "Refactor run_standard_suite into two public functions — build_repo_graph (file collection + workspace discovery + graph building) and assert_standard_suite (5-step assertions) — so that check_repo can reuse the build output for oracle comparison without rebuilding the graph.",
       "context_files": [
@@ -45,14 +28,13 @@
         "timebound": "Yes — single function split, no new logic."
       },
       "notes": "RepoBuildOutput must be public so xtask can depend on it. Duration comes from std::time::Duration.",
-      "assignee": null,
-      "started_at": null,
-      "completed_at": null
+      "started_at": "2026-03-29T08:07:50.066730Z",
+      "completed_at": "2026-03-29T08:07:50.376823Z"
     },
     {
       "id": "ORACLE-002",
       "title": "Create tsc-oracle Deno script",
-      "status": "pending",
+      "status": "done",
       "depends_on": [],
       "objective": "Write a Deno script (tools/tsc-oracle.ts) that uses the TypeScript compiler API to build an import graph from a repo's .ts files and compute the affected set for a changed file, outputting JSON to stdout.",
       "context_files": [
@@ -75,15 +57,17 @@
         "timebound": "Yes — single self-contained script with clear input/output contract."
       },
       "notes": "Use ts.resolveModuleName with ts.sys as host. Find nearest tsconfig.json per file by walking up directories (cache per directory). Handle ImportDeclaration, ExportDeclaration with moduleSpecifier, and dynamic import() CallExpression. Only include edges where both source and target are in the collected file set.",
-      "assignee": null,
-      "started_at": null,
-      "completed_at": null
+      "started_at": "2026-03-29T08:07:50.735878Z",
+      "completed_at": "2026-03-29T08:07:51.088477Z"
     },
     {
       "id": "ORACLE-003",
       "title": "Wire oracle comparison into check-repo command",
-      "status": "pending",
-      "depends_on": ["ORACLE-001", "ORACLE-002"],
+      "status": "done",
+      "depends_on": [
+        "ORACLE-001",
+        "ORACLE-002"
+      ],
       "objective": "After running the standard suite, check_repo extracts filescope's edges and affected set from RepoBuildOutput, spawns the tsc-oracle Deno script, parses its JSON output, and compares both edge sets and affected sets — hard-failing on any missing edges or affected files.",
       "context_files": [
         "crates/xtask/src/check_repo.rs",
@@ -108,9 +92,31 @@
         "timebound": "Yes — subprocess spawn, JSON parse, two set comparisons."
       },
       "notes": "Use std::process::Command to spawn deno. Locate tools/tsc-oracle.ts relative to CARGO_MANIFEST_DIR (workspace root). For edge extraction: iterate graph.nodes(), for each node get graph.imports(id), resolve FileIds to relative paths via interner. The oracle script path should be resolved from the workspace root.",
-      "assignee": null,
-      "started_at": null,
-      "completed_at": null
+      "started_at": "2026-03-29T08:07:51.427466Z",
+      "completed_at": "2026-03-29T08:07:51.788422Z"
+    }
+  ],
+  "phases": [
+    {
+      "id": 0,
+      "name": "Suite refactor",
+      "task_ids": [
+        "ORACLE-001"
+      ]
+    },
+    {
+      "id": 1,
+      "name": "Oracle script",
+      "task_ids": [
+        "ORACLE-002"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "Integration",
+      "task_ids": [
+        "ORACLE-003"
+      ]
     }
   ]
 }

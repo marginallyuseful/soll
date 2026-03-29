@@ -54,6 +54,49 @@ Uses tree-sitter with per-language grammars. The parser is language-aware: it se
 - ESM-only for v1. `require()` / `module.exports` are ignored.
 - Non-TS file imports (CSS, JSON, images, `.graphql`) are recorded as file-level edges — no symbol extraction.
 
+**Tree-sitter grammar maintenance (TypeScript):**
+
+The upstream `tree-sitter/tree-sitter-typescript` grammar may lag behind TypeScript's syntax evolution. FileScope uses an **optimistic patching** strategy with a **git submodule** to stay current:
+
+**Submodule location:** `vendor/tree-sitter-typescript/` (tracks `marionebl/tree-sitter-typescript:master`).
+
+`crates/parser/Cargo.toml` depends on the submodule via a path dependency:
+```toml
+tree-sitter-typescript = { path = "../../vendor/tree-sitter-typescript" }
+```
+
+**Strategy:**
+
+1. **Fork:** `marionebl/tree-sitter-typescript` carries patches for newer TS syntax (e.g. `satisfies`, `using`/`await using`, `const` type parameters, variance modifiers).
+2. **Consume:** The fork is vendored as a git submodule at `vendor/tree-sitter-typescript/`, consumed via Cargo path dependency. This gives instant rebuild on local edits — no git fetch or registry round-trip.
+3. **Contribute upstream:** Each patch is submitted as a PR to `tree-sitter/tree-sitter-typescript`. The fork rebases on upstream regularly.
+4. **Converge:** When upstream merges a fix, the fork drops the patch. Once all patches land upstream, the dependency can move back to crates.io.
+
+**Local iteration workflow:**
+
+1. Edit grammar files in `vendor/tree-sitter-typescript/` (e.g. `typescript/grammar.js`).
+2. Regenerate the parser: `cd vendor/tree-sitter-typescript && tree-sitter generate`.
+3. Build and test file-scopr: `cargo run -p xtask -- verify`.
+4. Changes in the submodule show up as a dirty submodule in `git status`.
+
+**Upstream PR workflow:**
+
+1. `cd vendor/tree-sitter-typescript && git checkout -b fix/my-syntax-fix`.
+2. Make changes, commit, push to the fork.
+3. File a PR against `tree-sitter/tree-sitter-typescript`.
+4. Back in file-scopr root: `git add vendor/tree-sitter-typescript && git commit` to pin the new submodule commit.
+
+**CI setup:**
+
+Run `git submodule update --init --recursive` before any build step. This ensures the submodule is checked out at the pinned commit.
+
+**When a new TypeScript syntax construct causes parse errors:**
+
+- Identify the failing construct from integration test diagnostics.
+- Patch the grammar in `vendor/tree-sitter-typescript/` (add/modify grammar rules, regenerate `src/parser.c`).
+- Add a parser edge-case test in `crates/parser/tests/edge_case_tests.rs` to prevent regression.
+- Open an upstream PR with the same fix.
+
 **Rust:**
 - Uses tree-sitter with the Rust grammar.
 - Extracts from each file:

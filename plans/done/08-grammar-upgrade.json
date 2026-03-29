@@ -1,0 +1,121 @@
+{
+  "$schema": "../tasks.schema.json",
+  "tasks": [
+    {
+      "id": "PARSER-010",
+      "title": "Add tree-sitter-typescript fork as git submodule with Cargo path dependency",
+      "status": "done",
+      "depends_on": [],
+      "objective": "Replace the fragile /tmp/ts-grammar path dependency with a git submodule pointing to marionebl/tree-sitter-typescript:main, enabling fast local iteration and clean upstream PR workflow.",
+      "context_files": [
+        "crates/parser/Cargo.toml",
+        "docs/tech-strategy.md",
+        "docs/briefs/08-grammar-upgrade.md"
+      ],
+      "interface_contract": "git submodule add -b main https://github.com/marionebl/tree-sitter-typescript vendor/tree-sitter-typescript | crates/parser/Cargo.toml line 10: tree-sitter-typescript = { path = \"../../vendor/tree-sitter-typescript\" } | Cargo.lock regenerated automatically",
+      "test_file": "crates/parser/tests/edge_case_tests.rs",
+      "test_filter": "edge_case",
+      "verify_command": "cargo run -p xtask -- verify",
+      "deliverables": [
+        "crates/parser/Cargo.toml",
+        "Cargo.lock",
+        ".gitmodules",
+        "vendor/tree-sitter-typescript"
+      ],
+      "smart": {
+        "specific": "Adds .gitmodules with submodule at vendor/tree-sitter-typescript, updates crates/parser/Cargo.toml to path dependency, regenerates Cargo.lock.",
+        "measurable": "cargo run -p xtask -- verify exits 0. All existing parser tests pass with the new grammar.",
+        "actionable": "Yes — single submodule add + one line change in Cargo.toml.",
+        "relevant": "Unblocks INTEG-001 (effect-ts suite) and all future TypeScript grammar evolution.",
+        "timebound": "Yes — two commands + one file edit."
+      },
+      "notes": "The submodule approach gives fast local iteration (edit in-place, build instantly) + clean upstream PR workflow (cd into submodule, push, file PR against tree-sitter/tree-sitter-typescript).",
+      "started_at": "2026-03-29T04:25:49.701182Z",
+      "completed_at": "2026-03-29T04:28:19.849421Z"
+    },
+    {
+      "id": "PARSER-011",
+      "title": "Document grammar maintenance workflow in tech-strategy.md",
+      "status": "done",
+      "depends_on": [
+        "PARSER-010"
+      ],
+      "objective": "Update the 'Tree-sitter grammar maintenance' section in docs/tech-strategy.md to reflect the submodule approach, covering local iteration, upstream PR workflow, and CI setup.",
+      "context_files": [
+        "docs/tech-strategy.md",
+        "docs/briefs/08-grammar-upgrade.md",
+        ".gitmodules"
+      ],
+      "interface_contract": "Update docs/tech-strategy.md § 'Tree-sitter grammar maintenance (TypeScript)' to document: submodule location vendor/tree-sitter-typescript/, local iteration workflow (edit submodule → build file-scopr → test), upstream PR workflow (branch in submodule → push to fork → file PR against upstream), CI requirement (git submodule update --init --recursive before build).",
+      "test_file": "docs/tech-strategy.md",
+      "test_filter": "",
+      "verify_command": "cargo run -p xtask -- verify",
+      "deliverables": [
+        "docs/tech-strategy.md"
+      ],
+      "smart": {
+        "specific": "Updates the grammar maintenance section in docs/tech-strategy.md with submodule location, local iteration, upstream PR, and CI instructions.",
+        "measurable": "cargo run -p xtask -- verify exits 0 (no regression). Section accurately describes the submodule workflow.",
+        "actionable": "Yes — docs-only change, content is fully specified in the plan.",
+        "relevant": "Documents the maintenance workflow for future grammar patches.",
+        "timebound": "Yes — single documentation section update."
+      },
+      "started_at": "2026-03-29T04:28:25.440166Z",
+      "completed_at": "2026-03-29T04:29:04.977227Z"
+    },
+    {
+      "id": "INTEG-001",
+      "title": "Verify effect-ts integration suite passes with zero ParseErrors",
+      "status": "done",
+      "depends_on": [
+        "PARSER-010"
+      ],
+      "objective": "Run the effect-ts integration suite and confirm zero ParseErrors, validating that the grammar upgrade resolves all 9 parse failures identified in the oracle comparison report.",
+      "context_files": [
+        "crates/integration-tests/tests/oss_repos.rs",
+        "crates/integration-tests/src/suite.rs",
+        "docs/briefs/08-grammar-upgrade.md"
+      ],
+      "interface_contract": "No code changes. Run: cargo nextest run -p integration-tests --run-ignored=all -E 'test(effect_ts)' — must exit 0 with zero ParseErrors. Update docs/briefs/08-grammar-upgrade.md with verification result.",
+      "test_file": "crates/integration-tests/tests/oss_repos.rs",
+      "test_filter": "effect_ts",
+      "verify_command": "cargo nextest run -p integration-tests --run-ignored=all -E 'test(effect_ts)'",
+      "deliverables": [
+        "docs/briefs/08-grammar-upgrade.md"
+      ],
+      "smart": {
+        "specific": "Runs effect-ts integration test, confirms zero ParseErrors, documents result in brief.",
+        "measurable": "cargo nextest run -p integration-tests --run-ignored=all -E 'test(effect_ts)' exits 0.",
+        "actionable": "Yes — no code changes, just run the suite and record result.",
+        "relevant": "Validates the grammar upgrade resolves the 9 parse failures from the oracle report.",
+        "timebound": "Yes — single test run + brief annotation."
+      },
+      "notes": "If the suite fails, the fork needs additional patches — iterate in vendor/tree-sitter-typescript.",
+      "started_at": "2026-03-29T05:54:21.108487Z",
+      "completed_at": "2026-03-29T05:56:01.393867Z"
+    }
+  ],
+  "phases": [
+    {
+      "id": 0,
+      "name": "Submodule setup",
+      "task_ids": [
+        "PARSER-010"
+      ]
+    },
+    {
+      "id": 1,
+      "name": "Documentation",
+      "task_ids": [
+        "PARSER-011"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "Integration verification",
+      "task_ids": [
+        "INTEG-001"
+      ]
+    }
+  ]
+}
