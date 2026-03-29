@@ -1,0 +1,137 @@
+{
+  "$schema": "../tasks.schema.json",
+  "tasks": [
+    {
+      "id": "XTASK-001",
+      "title": "Add --post-plan flag to cargo xtask verify",
+      "status": "pending",
+      "depends_on": [],
+      "objective": "Extend build_verify_steps with a post_plan parameter that appends OSS integration tests and full-crate mutation testing steps, and validate that --post-plan is incompatible with --filter.",
+      "context_files": [
+        "crates/xtask/src/verify.rs",
+        "CLAUDE.md",
+        "docs/dev-workflow.md"
+      ],
+      "interface_contract": "#[derive(Args)]\npub struct VerifyArgs {\n    #[arg(long)]\n    pub filter: Option<String>,\n    #[arg(long)]\n    pub mutants: bool,\n    #[arg(long)]\n    pub post_plan: bool,\n}\n\nfn build_verify_steps(filter: Option<&str>, mutants: bool, post_plan: bool) -> Result<Vec<VerifyStep>, String>",
+      "test_file": "crates/xtask/src/verify.rs",
+      "test_filter": "verify::tests",
+      "verify_command": "cargo xtask verify --filter verify::tests",
+      "deliverables": [
+        "crates/xtask/src/verify.rs"
+      ],
+      "smart": {
+        "specific": "Adds post_plan: bool field to VerifyArgs, adds third parameter to build_verify_steps, appends OSS integration test step (cargo nextest run -p integration-tests --run-ignored=all) and full-crate mutants step (cargo mutants --test-tool=nextest --file 'crates/*/src/**/*.rs') when post_plan is true, returns error when both --post-plan and --filter are set. Updates all 7 existing call sites in tests to pass false.",
+        "measurable": "cargo xtask verify --filter verify::tests exits 0 with 5 new tests passing: verify_steps_post_plan_appends_integration_and_mutants, verify_steps_post_plan_integration_step_targets_correct_package, verify_steps_post_plan_mutants_step_uses_file_glob_override, verify_steps_post_plan_with_mutants_flag_has_both_mutant_steps, verify_steps_without_post_plan_has_no_integration_step.",
+        "actionable": "Yes — verify.rs contains all relevant code, interface_contract specifies the exact signature change.",
+        "relevant": "XTASK-003 and XTASK-004 document this flag. The agent workflow depends on this command for post-plan verification.",
+        "timebound": "Yes — single file modification with clear scope, completable in one agent session."
+      },
+      "notes": "The --file flag on cargo-mutants overrides examine_globs from .cargo/mutants.toml, so the existing xtask-scoped config is not applied during post-plan runs. build_verify_steps return type changes from Vec<VerifyStep> to Result<Vec<VerifyStep>, String> to support the incompatibility validation.",
+      "assignee": null,
+      "started_at": null,
+      "completed_at": null
+    },
+    {
+      "id": "XTASK-002",
+      "title": "Add build_done_confirmation helper with post_plan_verification field",
+      "status": "pending",
+      "depends_on": [],
+      "objective": "Extract a build_done_confirmation helper from cmd_done that includes a post_plan_verification field when the plan is archived, prompting the agent to run post-plan verification.",
+      "context_files": [
+        "crates/xtask/src/task.rs",
+        "crates/xtask/src/task_model.rs",
+        "CLAUDE.md"
+      ],
+      "interface_contract": "fn build_done_confirmation(task: &task_model::Task, archived: bool) -> serde_json::Value\n\n// When archived is true, the returned JSON includes:\n// \"post_plan_verification\": {\n//   \"required\": true,\n//   \"command\": \"cargo xtask verify --post-plan\",\n//   \"message\": \"All tasks done. Run post-plan verification.\"\n// }\n// When archived is false, no post_plan_verification field is present.",
+      "test_file": "crates/xtask/src/task.rs",
+      "test_filter": "task::tests",
+      "verify_command": "cargo xtask verify --filter task::tests",
+      "deliverables": [
+        "crates/xtask/src/task.rs"
+      ],
+      "smart": {
+        "specific": "Extracts build_done_confirmation(task, archived) -> serde_json::Value helper, updates cmd_done to use it, adds post_plan_verification object to JSON output when archived is true.",
+        "measurable": "cargo xtask verify --filter task::tests exits 0 with 2 new tests passing: build_done_confirmation_includes_post_plan_when_archived, build_done_confirmation_excludes_post_plan_when_not_archived.",
+        "actionable": "Yes — task.rs contains cmd_done and all test infrastructure, interface_contract specifies the exact output shape.",
+        "relevant": "XTASK-003 and XTASK-004 document this behavior. The agent reads this JSON output to know when to run post-plan verification.",
+        "timebound": "Yes — small refactor of existing function, completable in one agent session."
+      },
+      "notes": null,
+      "assignee": null,
+      "started_at": null,
+      "completed_at": null
+    },
+    {
+      "id": "XTASK-003",
+      "title": "Update CLAUDE.md with post-plan verification rules",
+      "status": "pending",
+      "depends_on": ["XTASK-001", "XTASK-002"],
+      "objective": "Add --post-plan flag documentation to the Verification section and a post-plan verification subsection after the Phase 3 agent loop in CLAUDE.md.",
+      "context_files": [
+        "CLAUDE.md",
+        "crates/xtask/src/verify.rs",
+        "crates/xtask/src/task.rs"
+      ],
+      "interface_contract": "Verification section gains: cargo xtask verify --post-plan    # + OSS integration tests + full-crate mutation testing\n\nNew subsection after agent loop step 7:\n- When cargo xtask task done reports \"archived\": true, run cargo xtask verify --post-plan\n- For surviving mutants: add killing tests or document equivalence, re-run until clean\n- Only report \"plan complete\" after post-plan verification passes",
+      "test_file": "CLAUDE.md",
+      "test_filter": "n/a",
+      "verify_command": "cargo xtask verify",
+      "deliverables": [
+        "CLAUDE.md"
+      ],
+      "smart": {
+        "specific": "Adds --post-plan line to Verification code block and a 'Post-plan verification' subsection after the agent loop in CLAUDE.md.",
+        "measurable": "CLAUDE.md contains the new sections; cargo xtask verify (full pipeline) still passes.",
+        "actionable": "Yes — CLAUDE.md content is fully specified in the plan.",
+        "relevant": "Agents read CLAUDE.md to know the workflow — this ensures post-plan verification is part of the defined process.",
+        "timebound": "Yes — documentation edit, completable in one agent session."
+      },
+      "notes": null,
+      "assignee": null,
+      "started_at": null,
+      "completed_at": null
+    },
+    {
+      "id": "XTASK-004",
+      "title": "Update dev-workflow.md with post-plan verification section",
+      "status": "pending",
+      "depends_on": ["XTASK-001", "XTASK-002"],
+      "objective": "Add a 'Post-plan verification' section to dev-workflow.md between Phase 3 and 'Implementation review', documenting what the command runs and the iterative mutant-fixing loop.",
+      "context_files": [
+        "docs/dev-workflow.md",
+        "crates/xtask/src/verify.rs",
+        "CLAUDE.md"
+      ],
+      "interface_contract": "New section 'Post-plan verification' between Phase 3 and 'Implementation review' documenting:\n- What cargo xtask verify --post-plan runs (OSS integration tests + full-crate mutation testing)\n- The iterative mutant-fixing loop\n- That this step happens before the agent reports completion",
+      "test_file": "docs/dev-workflow.md",
+      "test_filter": "n/a",
+      "verify_command": "cargo xtask verify",
+      "deliverables": [
+        "docs/dev-workflow.md"
+      ],
+      "smart": {
+        "specific": "Adds a 'Post-plan verification' section to dev-workflow.md with subsections for the command, mutant-fixing loop, and completion gate.",
+        "measurable": "dev-workflow.md contains the new section; cargo xtask verify (full pipeline) still passes.",
+        "actionable": "Yes — section content is fully specified in the plan.",
+        "relevant": "Human developers read dev-workflow.md to understand the end-to-end process.",
+        "timebound": "Yes — documentation edit, completable in one agent session."
+      },
+      "notes": null,
+      "assignee": null,
+      "started_at": null,
+      "completed_at": null
+    }
+  ],
+  "phases": [
+    {
+      "id": 1,
+      "name": "Implementation — xtask changes",
+      "task_ids": ["XTASK-001", "XTASK-002"]
+    },
+    {
+      "id": 2,
+      "name": "Documentation — workflow updates",
+      "task_ids": ["XTASK-003", "XTASK-004"]
+    }
+  ]
+}

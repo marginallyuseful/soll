@@ -9,7 +9,7 @@ use std::process::Command;
 /// A pinned clone of a remote git repository used as an integration-test fixture.
 ///
 /// Call [`RepoFixture::ensure`] to obtain an instance.  The clone is placed under
-/// `<workspace-root>/tests/.repo-cache/<name>/` and is reused across test runs.
+/// `<workspace-root>/.repo-cache/<name>/` and is reused across test runs.
 /// All integration tests that hold a `RepoFixture` must be `#[ignore]` so that
 /// they only run when explicitly enabled with `--run-ignored`.
 pub struct RepoFixture {
@@ -36,7 +36,7 @@ impl RepoFixture {
     /// Panics if `git` is unavailable on `PATH`, if the clone fails, or if the
     /// checkout fails — each with a message that includes the failing command.
     pub fn ensure(name: &'static str, url: &'static str, commit: &'static str) -> Self {
-        let cache_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/.repo-cache");
+        let cache_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../.repo-cache");
 
         std::fs::create_dir_all(&cache_root).unwrap_or_else(|e| {
             panic!(

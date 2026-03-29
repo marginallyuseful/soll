@@ -6,5 +6,6 @@
 //! - [`repos`] — pinned OSS repository constants
 
 pub mod harness;
+pub mod parse_helper;
 pub mod repos;
 pub mod suite;

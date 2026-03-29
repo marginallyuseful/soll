@@ -1,3 +1,4 @@
+mod check_repo;
 mod plan;
 mod task;
 mod task_model;
@@ -31,6 +32,8 @@ enum Command {
     },
     /// Run verification pipeline (fmt + clippy + nextest)
     Verify(verify::VerifyArgs),
+    /// Run the standard integration suite against an arbitrary git repository
+    CheckRepo(check_repo::CheckRepoArgs),
 }
 
 fn main() {
@@ -40,6 +43,7 @@ fn main() {
         Command::Task { plan, command } => task::run(&plan, command),
         Command::Plan { command } => plan::run(command),
         Command::Verify(args) => verify::run(args),
+        Command::CheckRepo(args) => check_repo::run(args),
     };
 
     if let Err(e) = result {

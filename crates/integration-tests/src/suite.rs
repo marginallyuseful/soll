@@ -3,30 +3,41 @@
 //! Call [`run_standard_suite`] from any `#[ignore]` test to verify that a
 //! cloned repository passes all baseline assertions without duplicating logic
 //! across per-repo test functions.
+//!
+//! For callers that need the intermediate build output (e.g. oracle comparison),
+//! use [`build_repo_graph`] followed by [`assert_standard_suite`] separately.
 
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use filescope_core::workspace::WorkspaceDiscovery;
 use filescope_core::FileId;
 use filescope_graph::affected::AffectedSet;
-use filescope_graph::build::GraphBuilder;
+use filescope_graph::build::{GraphBuildResult, GraphBuilder};
 use filescope_resolver::pnpm_discovery::PnpmWorkspaceDiscovery;
 use filescope_resolver::typescript::TypeScriptResolver;
 
 use crate::harness::{RepoFixture, RepoSpec};
 
-/// Runs the 5-step standard suite against `fixture` using `spec` as the expected values.
+/// Intermediate output from [`build_repo_graph`] that captures everything
+/// needed for downstream assertions and oracle comparison.
+pub struct RepoBuildOutput {
+    /// All `.ts` source files collected from the repository.
+    pub files: Vec<PathBuf>,
+    /// The fully constructed graph, interner, parsed files, and diagnostics.
+    pub result: GraphBuildResult,
+    /// Number of workspace packages discovered (before topology is consumed).
+    pub package_count: usize,
+    /// Wall-clock time spent building the graph.
+    pub elapsed: Duration,
+}
+
+/// Collects files, discovers the workspace, and builds the import graph.
 ///
-/// Steps:
-/// 1. **Parse** — build the graph; assert zero `ParseError` diagnostics.
-/// 2. **Workspace** — workspace discovery yields ≥ `spec.min_packages` packages.
-/// 3. **Resolution sample** — if `spec.sampled_resolution` is `Some`, assert the named
-///    import edge is present in the graph (skipped with a warning if the importer is absent).
-/// 4. **Affected-set pruning** — `|affected(changed_file)| / |total_files|` ≤
-///    `spec.max_affected_fraction` (skipped with a warning if the file is absent).
-/// 5. **Performance** — graph build completed in ≤ `spec.max_build_secs` seconds.
-pub fn run_standard_suite(fixture: &RepoFixture, spec: &RepoSpec) {
+/// This is the "build" half of the standard suite — it performs file collection,
+/// workspace discovery, and graph construction but runs no assertions.  Use
+/// [`assert_standard_suite`] to verify the output afterwards.
+pub fn build_repo_graph(fixture: &RepoFixture, spec: &RepoSpec) -> RepoBuildOutput {
     let files = collect_ts_files(&fixture.root, spec.exclude_path_prefixes);
     assert!(
         !files.is_empty(),
@@ -34,20 +45,37 @@ pub fn run_standard_suite(fixture: &RepoFixture, spec: &RepoSpec) {
         fixture.name
     );
 
-    // Discover the workspace topology once; capture package count before topology
-    // is consumed by TypeScriptResolver.
     let topology = discover_workspace(&fixture.root);
     let package_count = topology.packages().len();
 
     let resolver = TypeScriptResolver::new(topology);
 
-    // Build the graph and capture elapsed time (steps 1 + 5).
     let start = Instant::now();
     let result = GraphBuilder::new().build(&files, &resolver);
     let elapsed = start.elapsed();
 
+    RepoBuildOutput {
+        files,
+        result,
+        package_count,
+        elapsed,
+    }
+}
+
+/// Runs the 5-step assertion suite against a pre-built [`RepoBuildOutput`].
+///
+/// Steps:
+/// 1. **Parse** — assert zero `ParseError` diagnostics.
+/// 2. **Workspace** — workspace discovery yielded ≥ `spec.min_packages` packages.
+/// 3. **Resolution sample** — if `spec.sampled_resolution` is `Some`, assert the named
+///    import edge is present in the graph (skipped with a warning if the importer is absent).
+/// 4. **Affected-set pruning** — `|affected(changed_file)| / |total_files|` ≤
+///    `spec.max_affected_fraction` (skipped with a warning if the file is absent).
+/// 5. **Performance** — graph build completed in ≤ `spec.max_build_secs` seconds.
+pub fn assert_standard_suite(fixture: &RepoFixture, spec: &RepoSpec, output: &RepoBuildOutput) {
     // Step 1: zero parse errors.
-    let parse_errors: Vec<_> = result
+    let parse_errors: Vec<_> = output
+        .result
         .diagnostics
         .diagnostics()
         .iter()
@@ -64,30 +92,37 @@ pub fn run_standard_suite(fixture: &RepoFixture, spec: &RepoSpec) {
 
     // Step 2: workspace package count.
     assert!(
-        package_count >= spec.min_packages,
+        output.package_count >= spec.min_packages,
         "[{}] expected ≥{} workspace packages, discovered {}",
         fixture.name,
         spec.min_packages,
-        package_count
+        output.package_count
     );
 
     // Step 3: cross-package resolution sample.
     if let Some((importer_rel, expected_rel)) = spec.sampled_resolution {
         let importer_path = fixture.root.join(importer_rel);
-        let importer_id = result
+        let importer_id = output
+            .result
             .interner
             .lookup(importer_path.to_string_lossy().as_ref())
             .map(FileId::new);
 
         if let Some(from_id) = importer_id {
             let expected_path = fixture.root.join(expected_rel);
-            let expected_id = result
+            let expected_id = output
+                .result
                 .interner
                 .lookup(expected_path.to_string_lossy().as_ref())
                 .map(FileId::new);
 
             if let Some(to_id) = expected_id {
-                let edge_exists = result.graph.imports(from_id).iter().any(|e| e.to == to_id);
+                let edge_exists = output
+                    .result
+                    .graph
+                    .imports(from_id)
+                    .iter()
+                    .any(|e| e.to == to_id);
                 assert!(
                     edge_exists,
                     "[{}] expected import edge from '{}' to '{}' but none found",
@@ -109,15 +144,16 @@ pub fn run_standard_suite(fixture: &RepoFixture, spec: &RepoSpec) {
 
     // Step 4: affected-set pruning.
     let changed_path = fixture.root.join(spec.changed_file_rel);
-    let changed_id = result
+    let changed_id = output
+        .result
         .interner
         .lookup(changed_path.to_string_lossy().as_ref())
         .map(FileId::new);
 
     if let Some(id) = changed_id {
-        let affected = AffectedSet::compute(&[id], &result.graph);
+        let affected = AffectedSet::compute(&[id], &output.result.graph);
         let affected_count = affected.all_files().len();
-        let total = files.len();
+        let total = output.files.len();
         let fraction = affected_count as f64 / total as f64;
 
         assert!(
@@ -139,12 +175,21 @@ pub fn run_standard_suite(fixture: &RepoFixture, spec: &RepoSpec) {
 
     // Step 5: performance.
     assert!(
-        elapsed.as_secs() < spec.max_build_secs,
+        output.elapsed.as_secs() < spec.max_build_secs,
         "[{}] graph build took {}ms, expected <{}s",
         fixture.name,
-        elapsed.as_millis(),
+        output.elapsed.as_millis(),
         spec.max_build_secs
     );
+}
+
+/// Runs the 5-step standard suite against `fixture` using `spec` as the expected values.
+///
+/// Convenience wrapper that calls [`build_repo_graph`] then [`assert_standard_suite`].
+/// See [`assert_standard_suite`] for the full step descriptions.
+pub fn run_standard_suite(fixture: &RepoFixture, spec: &RepoSpec) {
+    let output = build_repo_graph(fixture, spec);
+    assert_standard_suite(fixture, spec, &output);
 }
 
 /// Collects all `.ts` source files (excluding `.d.ts`) under `root`.

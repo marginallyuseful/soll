@@ -1,0 +1,116 @@
+{
+  "$schema": "../tasks.schema.json",
+  "phases": [
+    {
+      "id": 0,
+      "name": "Suite refactor",
+      "task_ids": ["ORACLE-001"]
+    },
+    {
+      "id": 1,
+      "name": "Oracle script",
+      "task_ids": ["ORACLE-002"]
+    },
+    {
+      "id": 2,
+      "name": "Integration",
+      "task_ids": ["ORACLE-003"]
+    }
+  ],
+  "tasks": [
+    {
+      "id": "ORACLE-001",
+      "title": "Extract build_repo_graph and assert_standard_suite from run_standard_suite",
+      "status": "pending",
+      "depends_on": [],
+      "objective": "Refactor run_standard_suite into two public functions — build_repo_graph (file collection + workspace discovery + graph building) and assert_standard_suite (5-step assertions) — so that check_repo can reuse the build output for oracle comparison without rebuilding the graph.",
+      "context_files": [
+        "crates/integration-tests/src/suite.rs",
+        "crates/integration-tests/src/harness.rs",
+        "crates/integration-tests/tests/oss_repos.rs",
+        "crates/graph/src/build.rs"
+      ],
+      "interface_contract": "pub struct RepoBuildOutput { pub files: Vec<PathBuf>, pub result: GraphBuildResult, pub package_count: usize, pub elapsed: Duration } | pub fn build_repo_graph(fixture: &RepoFixture, spec: &RepoSpec) -> RepoBuildOutput | pub fn assert_standard_suite(fixture: &RepoFixture, spec: &RepoSpec, output: &RepoBuildOutput) | pub fn run_standard_suite(fixture: &RepoFixture, spec: &RepoSpec) delegates to build + assert unchanged",
+      "test_file": "crates/integration-tests/tests/oss_repos.rs",
+      "test_filter": "oss_repos",
+      "verify_command": "cargo run -p xtask -- verify",
+      "deliverables": [
+        "crates/integration-tests/src/suite.rs"
+      ],
+      "smart": {
+        "specific": "Adds RepoBuildOutput struct, build_repo_graph fn, assert_standard_suite fn to suite.rs. run_standard_suite remains public and delegates to both.",
+        "measurable": "cargo run -p xtask -- verify exits 0. All existing oss_repos tests compile unchanged.",
+        "actionable": "Yes — pure refactor of existing code in suite.rs. All logic is already there, just split into two functions.",
+        "relevant": "ORACLE-003 needs build_repo_graph to extract edges and affected set for oracle comparison.",
+        "timebound": "Yes — single function split, no new logic."
+      },
+      "notes": "RepoBuildOutput must be public so xtask can depend on it. Duration comes from std::time::Duration.",
+      "assignee": null,
+      "started_at": null,
+      "completed_at": null
+    },
+    {
+      "id": "ORACLE-002",
+      "title": "Create tsc-oracle Deno script",
+      "status": "pending",
+      "depends_on": [],
+      "objective": "Write a Deno script (tools/tsc-oracle.ts) that uses the TypeScript compiler API to build an import graph from a repo's .ts files and compute the affected set for a changed file, outputting JSON to stdout.",
+      "context_files": [
+        "crates/integration-tests/src/suite.rs",
+        "tools/"
+      ],
+      "interface_contract": "CLI: deno run --allow-read --allow-env tools/tsc-oracle.ts --root <path> --changed <rel-path> [--exclude-prefix <prefix>]... | Output JSON: { edges: Record<string, string[]>, affected: string[], files: string[] } where all paths are repo-root-relative. Collects .ts files matching filescope's logic (skip node_modules, dist, .git, .d.ts, .tsx). Resolves imports via ts.resolveModuleName with nearest tsconfig.json compilerOptions. Computes affected set via BFS on reverse edges.",
+      "test_file": "tools/tsc-oracle.test.ts",
+      "test_filter": "oracle",
+      "verify_command": "deno test --allow-read --allow-env tools/tsc-oracle.test.ts",
+      "deliverables": [
+        "tools/tsc-oracle.ts",
+        "tools/tsc-oracle.test.ts"
+      ],
+      "smart": {
+        "specific": "Creates tools/tsc-oracle.ts (Deno script using npm:typescript@5) and tools/tsc-oracle.test.ts with tests against a small inline fixture.",
+        "measurable": "deno test --allow-read --allow-env tools/tsc-oracle.test.ts exits 0. Script produces valid JSON on a real repo.",
+        "actionable": "Yes — TypeScript compiler API is well-documented. File collection logic mirrors collect_ts_files in suite.rs.",
+        "relevant": "ORACLE-003 spawns this script to get ground-truth edges and affected set.",
+        "timebound": "Yes — single self-contained script with clear input/output contract."
+      },
+      "notes": "Use ts.resolveModuleName with ts.sys as host. Find nearest tsconfig.json per file by walking up directories (cache per directory). Handle ImportDeclaration, ExportDeclaration with moduleSpecifier, and dynamic import() CallExpression. Only include edges where both source and target are in the collected file set.",
+      "assignee": null,
+      "started_at": null,
+      "completed_at": null
+    },
+    {
+      "id": "ORACLE-003",
+      "title": "Wire oracle comparison into check-repo command",
+      "status": "pending",
+      "depends_on": ["ORACLE-001", "ORACLE-002"],
+      "objective": "After running the standard suite, check_repo extracts filescope's edges and affected set from RepoBuildOutput, spawns the tsc-oracle Deno script, parses its JSON output, and compares both edge sets and affected sets — hard-failing on any missing edges or affected files.",
+      "context_files": [
+        "crates/xtask/src/check_repo.rs",
+        "crates/integration-tests/src/suite.rs",
+        "crates/integration-tests/src/harness.rs",
+        "crates/graph/src/types.rs",
+        "crates/graph/src/build.rs",
+        "tools/tsc-oracle.ts"
+      ],
+      "interface_contract": "In check_repo::run: (1) call build_repo_graph then assert_standard_suite, (2) extract filescope edges as HashMap<String, BTreeSet<String>> from graph + interner, (3) extract affected set as BTreeSet<String>, (4) spawn deno run tools/tsc-oracle.ts with --root fixture.root --changed changed_file and --exclude-prefix flags, (5) parse JSON stdout into OracleOutput { edges, affected, files }, (6) compare edges — report extra/missing, (7) compare affected — hard fail if oracle has files filescope missed, extra filescope files are OK (conservative).",
+      "test_file": "crates/xtask/src/check_repo.rs",
+      "test_filter": "check_repo",
+      "verify_command": "cargo run -p xtask -- verify",
+      "deliverables": [
+        "crates/xtask/src/check_repo.rs"
+      ],
+      "smart": {
+        "specific": "Modifies check_repo.rs to call build_repo_graph/assert_standard_suite instead of run_standard_suite, adds oracle spawn + JSON parse + comparison logic with edge diff and affected diff.",
+        "measurable": "cargo run -p xtask -- verify exits 0. Manual test: cargo run -p xtask -- check-repo with a cached repo prints oracle comparison results.",
+        "actionable": "Yes — RepoBuildOutput exposes graph and interner. Oracle JSON contract is defined. Comparison is set difference.",
+        "relevant": "End goal — validates filescope's import graph against tsc ground truth.",
+        "timebound": "Yes — subprocess spawn, JSON parse, two set comparisons."
+      },
+      "notes": "Use std::process::Command to spawn deno. Locate tools/tsc-oracle.ts relative to CARGO_MANIFEST_DIR (workspace root). For edge extraction: iterate graph.nodes(), for each node get graph.imports(id), resolve FileIds to relative paths via interner. The oracle script path should be resolved from the workspace root.",
+      "assignee": null,
+      "started_at": null,
+      "completed_at": null
+    }
+  ]
+}

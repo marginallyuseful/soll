@@ -1158,6 +1158,9 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "clap",
+ "filescope-core",
+ "filescope-graph",
+ "integration-tests",
  "serde",
  "serde_json",
  "tempfile",
