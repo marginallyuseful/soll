@@ -1,0 +1,167 @@
+{
+  "$schema": "../tasks.schema.json",
+  "tasks": [
+    {
+      "id": "WSD-001",
+      "title": "Extract shared glob expansion helper",
+      "status": "done",
+      "depends_on": [],
+      "objective": "Extract the glob expansion + package.json reading logic from PnpmWorkspaceDiscovery into a shared `expand_workspace_globs` function in a new `workspace_util` module, so both pnpm and package.json discovery can reuse it.",
+      "context_files": [
+        "crates/resolver/src/pnpm_discovery.rs",
+        "crates/resolver/src/types.rs",
+        "crates/core/src/workspace.rs",
+        "docs/briefs/09-npm-workspace-discovery.md"
+      ],
+      "interface_contract": "pub fn expand_workspace_globs(root: &Path, patterns: &[String]) -> Result<Vec<WorkspacePackage>, DiagnosticBag> — takes a root directory and a list of glob patterns, expands each pattern against root, reads package.json from matching directories, and returns a Vec<WorkspacePackage>. Skips directories without package.json or without a name field. PnpmWorkspaceDiscovery::discover delegates to this function after extracting patterns from YAML.",
+      "test_file": "crates/resolver/tests/pnpm_discovery_tests.rs",
+      "test_filter": "pnpm",
+      "verify_command": "cargo xtask verify --filter pnpm",
+      "deliverables": [
+        "crates/resolver/src/workspace_util.rs",
+        "crates/resolver/src/pnpm_discovery.rs",
+        "crates/resolver/src/lib.rs"
+      ],
+      "smart": {
+        "specific": "Creates crates/resolver/src/workspace_util.rs with pub fn expand_workspace_globs. Refactors PnpmWorkspaceDiscovery to delegate glob expansion to it. Adds pub mod workspace_util to lib.rs.",
+        "measurable": "cargo xtask verify --filter pnpm exits 0 — all existing pnpm discovery tests pass unchanged",
+        "actionable": "context_files contain the full PnpmWorkspaceDiscovery implementation and all referenced types",
+        "relevant": "Consumed by WSD-002 (PackageJsonWorkspaceDiscovery uses expand_workspace_globs)",
+        "timebound": "Pure refactor extracting ~30 lines into a helper, single session"
+      },
+      "notes": "The glob expansion logic is lines 75-104 of pnpm_discovery.rs. Extract the for-loop over patterns into the helper. The helper should use the same error handling pattern (DiagnosticBag with WorkspaceDiscoveryFailed).",
+      "started_at": "2026-03-29T08:29:52.293603Z",
+      "completed_at": "2026-03-29T08:32:15.355858Z"
+    },
+    {
+      "id": "WSD-002",
+      "title": "Implement PackageJsonWorkspaceDiscovery",
+      "status": "done",
+      "depends_on": [
+        "WSD-001"
+      ],
+      "objective": "Implement a new WorkspaceDiscovery strategy that reads workspace patterns from root package.json, supporting both the array form ([\"packages/*\"]) and Yarn's object form ({ \"packages\": [...] }).",
+      "context_files": [
+        "crates/resolver/src/workspace_util.rs",
+        "crates/resolver/src/pnpm_discovery.rs",
+        "crates/core/src/workspace.rs",
+        "crates/resolver/src/types.rs",
+        "docs/briefs/09-npm-workspace-discovery.md"
+      ],
+      "interface_contract": "pub struct PackageJsonWorkspaceDiscovery; impl PackageJsonWorkspaceDiscovery { pub fn new() -> Self } impl Default for PackageJsonWorkspaceDiscovery { ... } impl WorkspaceDiscovery for PackageJsonWorkspaceDiscovery { fn discover(&self, root: &Path) -> Result<WorkspaceTopology, DiagnosticBag> } — Reads root/package.json, extracts \"workspaces\" field (array or object-with-packages form), delegates to expand_workspace_globs. Returns WorkspaceDiscoveryFailed diagnostic when package.json is missing or has no workspaces field.",
+      "test_file": "crates/resolver/tests/package_json_discovery_tests.rs",
+      "test_filter": "package_json_discovery",
+      "verify_command": "cargo xtask verify --filter package_json_discovery",
+      "deliverables": [
+        "crates/resolver/src/package_json_discovery.rs",
+        "crates/resolver/src/lib.rs"
+      ],
+      "smart": {
+        "specific": "Creates crates/resolver/src/package_json_discovery.rs with PackageJsonWorkspaceDiscovery struct implementing WorkspaceDiscovery. Adds pub mod package_json_discovery to lib.rs.",
+        "measurable": "cargo xtask verify --filter package_json_discovery exits 0",
+        "actionable": "context_files contain expand_workspace_globs helper, WorkspaceDiscovery trait, and all types needed",
+        "relevant": "Consumed by WSD-003 (CompositeWorkspaceDiscovery dispatches to this)",
+        "timebound": "Single struct + trait impl with pattern extraction, single session"
+      },
+      "notes": "Array form: { \"workspaces\": [\"packages/*\", \"apps/*\"] }. Yarn object form: { \"workspaces\": { \"packages\": [\"packages/*\"] } }. Use serde_json::Value for parsing since PackageJson type doesn't have a workspaces field.",
+      "started_at": "2026-03-29T08:32:22.256920Z",
+      "completed_at": "2026-03-29T08:33:11.918648Z"
+    },
+    {
+      "id": "WSD-003",
+      "title": "Implement CompositeWorkspaceDiscovery",
+      "status": "done",
+      "depends_on": [
+        "WSD-002"
+      ],
+      "objective": "Implement a composite discovery strategy that tries pnpm first (when pnpm-workspace.yaml exists), falls back to package.json workspaces, and returns empty topology when neither strategy finds packages.",
+      "context_files": [
+        "crates/resolver/src/pnpm_discovery.rs",
+        "crates/resolver/src/package_json_discovery.rs",
+        "crates/core/src/workspace.rs",
+        "docs/briefs/09-npm-workspace-discovery.md"
+      ],
+      "interface_contract": "pub struct CompositeWorkspaceDiscovery; impl CompositeWorkspaceDiscovery { pub fn new() -> Self } impl Default for CompositeWorkspaceDiscovery { ... } impl WorkspaceDiscovery for CompositeWorkspaceDiscovery { fn discover(&self, root: &Path) -> Result<WorkspaceTopology, DiagnosticBag> } — Checks if root/pnpm-workspace.yaml exists: if so, delegates to PnpmWorkspaceDiscovery. Otherwise delegates to PackageJsonWorkspaceDiscovery. If PackageJsonWorkspaceDiscovery returns Err (no package.json or no workspaces field), returns Ok(empty topology).",
+      "test_file": "crates/resolver/tests/composite_discovery_tests.rs",
+      "test_filter": "composite_discovery",
+      "verify_command": "cargo xtask verify --filter composite_discovery",
+      "deliverables": [
+        "crates/resolver/src/composite_discovery.rs",
+        "crates/resolver/src/lib.rs"
+      ],
+      "smart": {
+        "specific": "Creates crates/resolver/src/composite_discovery.rs with CompositeWorkspaceDiscovery implementing WorkspaceDiscovery. Adds pub mod composite_discovery to lib.rs.",
+        "measurable": "cargo xtask verify --filter composite_discovery exits 0",
+        "actionable": "context_files contain both discovery strategies and the WorkspaceDiscovery trait",
+        "relevant": "Consumed by WSD-004 (integration tests switch to CompositeWorkspaceDiscovery)",
+        "timebound": "Simple dispatch logic with file existence check, single session"
+      },
+      "notes": "Priority order: pnpm-workspace.yaml > package.json workspaces > empty topology. The composite should never return Err — it should always gracefully fall back to empty topology.",
+      "started_at": "2026-03-29T08:33:15.739210Z",
+      "completed_at": "2026-03-29T08:34:02.493793Z"
+    },
+    {
+      "id": "WSD-004",
+      "title": "Wire composite discovery into integration tests",
+      "status": "done",
+      "depends_on": [
+        "WSD-003"
+      ],
+      "objective": "Replace PnpmWorkspaceDiscovery with CompositeWorkspaceDiscovery in the integration test suite, and update the shadcn-ui test spec to require min_packages >= 1 now that npm workspace discovery works.",
+      "context_files": [
+        "crates/integration-tests/src/suite.rs",
+        "crates/integration-tests/tests/oss_repos.rs",
+        "crates/resolver/src/composite_discovery.rs",
+        "docs/briefs/09-npm-workspace-discovery.md"
+      ],
+      "interface_contract": "suite.rs::discover_workspace uses CompositeWorkspaceDiscovery instead of PnpmWorkspaceDiscovery. shadcn_ui test in oss_repos.rs sets min_packages: 1 (was 0). Import changes: use filescope_resolver::composite_discovery::CompositeWorkspaceDiscovery replaces use filescope_resolver::pnpm_discovery::PnpmWorkspaceDiscovery.",
+      "test_file": "crates/integration-tests/tests/oss_repos.rs",
+      "test_filter": "shadcn_ui",
+      "verify_command": "cargo nextest run -p integration-tests --run-ignored=all -E 'test(shadcn_ui)'",
+      "deliverables": [
+        "crates/integration-tests/src/suite.rs",
+        "crates/integration-tests/tests/oss_repos.rs"
+      ],
+      "smart": {
+        "specific": "Updates suite.rs to import and use CompositeWorkspaceDiscovery. Updates shadcn_ui spec to min_packages: 1 and removes the comment about discovery returning 0.",
+        "measurable": "cargo nextest run -p integration-tests --run-ignored=all -E 'test(shadcn_ui)' exits 0",
+        "actionable": "context_files contain the integration test suite and the new composite discovery module",
+        "relevant": "Final integration task — validates the full feature end-to-end on a real npm workspace repo",
+        "timebound": "Two file edits (import swap + spec update), single session"
+      },
+      "notes": "All other OSS integration tests must continue to pass. The pnpm-based repos (Effect-TS, Turborepo, Radix UI, tRPC, React Router) should be unaffected since CompositeWorkspaceDiscovery tries pnpm first.",
+      "started_at": "2026-03-29T08:34:06.390983Z",
+      "completed_at": "2026-03-29T08:34:49.449841Z"
+    }
+  ],
+  "phases": [
+    {
+      "id": 0,
+      "name": "Refactor — extract shared glob expansion",
+      "task_ids": [
+        "WSD-001"
+      ]
+    },
+    {
+      "id": 1,
+      "name": "New discovery strategy",
+      "task_ids": [
+        "WSD-002"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "Composite dispatch",
+      "task_ids": [
+        "WSD-003"
+      ]
+    },
+    {
+      "id": 3,
+      "name": "Integration wiring",
+      "task_ids": [
+        "WSD-004"
+      ]
+    }
+  ]
+}

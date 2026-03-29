@@ -8,10 +8,10 @@ use std::path::Path;
 
 use filescope_core::{
     error::{Diagnostic, DiagnosticBag, ErrorCode},
-    workspace::{WorkspaceDiscovery, WorkspacePackage, WorkspaceTopology},
+    workspace::{WorkspaceDiscovery, WorkspaceTopology},
 };
 
-use crate::types::PackageJson;
+use crate::workspace_util::expand_workspace_globs;
 
 /// pnpm workspace discovery implementation.
 ///
@@ -70,38 +70,7 @@ impl WorkspaceDiscovery for PnpmWorkspaceDiscovery {
             })
             .unwrap_or_default();
 
-        let mut packages = Vec::new();
-
-        for pattern in &patterns {
-            let glob_pattern = format!("{}/{}", root.display(), pattern);
-            let entries = glob::glob(&glob_pattern).map_err(|e| {
-                let mut bag = DiagnosticBag::new();
-                bag.push(Diagnostic::new(
-                    ErrorCode::WorkspaceDiscoveryFailed,
-                    format!("invalid glob pattern '{}': {}", pattern, e),
-                ));
-                bag
-            })?;
-
-            for entry in entries.flatten() {
-                if !entry.is_dir() {
-                    continue;
-                }
-                let pkg_json_path = entry.join("package.json");
-                if !pkg_json_path.is_file() {
-                    continue;
-                }
-                if let Ok(pkg) = PackageJson::from_path(&pkg_json_path) {
-                    if let Some(name) = pkg.name {
-                        packages.push(WorkspacePackage {
-                            name,
-                            path: entry,
-                            main_entry: pkg.main,
-                        });
-                    }
-                }
-            }
-        }
+        let packages = expand_workspace_globs(root, &patterns)?;
 
         Ok(WorkspaceTopology::new(root.to_path_buf(), packages))
     }

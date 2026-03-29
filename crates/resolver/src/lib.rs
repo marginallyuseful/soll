@@ -6,10 +6,13 @@
 //! this trait.
 
 pub mod barrel;
+pub mod composite_discovery;
 pub mod extension_probing;
 pub mod package_json;
+pub mod package_json_discovery;
 pub mod pnpm_discovery;
 pub mod types;
 pub mod typescript;
+pub mod workspace_util;
 
 pub use types::*;

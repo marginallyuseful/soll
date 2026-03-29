@@ -14,7 +14,7 @@ use filescope_core::workspace::WorkspaceDiscovery;
 use filescope_core::FileId;
 use filescope_graph::affected::AffectedSet;
 use filescope_graph::build::{GraphBuildResult, GraphBuilder};
-use filescope_resolver::pnpm_discovery::PnpmWorkspaceDiscovery;
+use filescope_resolver::composite_discovery::CompositeWorkspaceDiscovery;
 use filescope_resolver::typescript::TypeScriptResolver;
 
 use crate::harness::{RepoFixture, RepoSpec};
@@ -236,12 +236,12 @@ fn collect_ts_files_recursive(
     }
 }
 
-/// Discovers the pnpm workspace topology rooted at `root`.
+/// Discovers workspace topology rooted at `root` using composite strategy.
 ///
-/// Falls back to an empty topology (single implicit root package) when
-/// discovery fails so that graph building can proceed regardless.
+/// Tries pnpm first, then package.json workspaces, and falls back to an
+/// empty topology when neither finds packages.
 pub fn discover_workspace(root: &Path) -> filescope_core::workspace::WorkspaceTopology {
-    let discovery = PnpmWorkspaceDiscovery::new();
+    let discovery = CompositeWorkspaceDiscovery::new();
     match discovery.discover(root) {
         Ok(topology) => topology,
         Err(_) => filescope_core::workspace::WorkspaceTopology::new(root.to_path_buf(), vec![]),

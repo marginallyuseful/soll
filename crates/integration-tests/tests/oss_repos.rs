@@ -148,8 +148,8 @@ fn shadcn_ui() {
     let fixture = RepoFixture::ensure(name, url, commit);
 
     let spec = RepoSpec {
-        // shadcn-ui uses npm, not pnpm — discovery returns 0 packages.
-        min_packages: 0,
+        // shadcn-ui uses npm workspaces — composite discovery finds packages.
+        min_packages: 1,
         sampled_resolution: None,
         // CLI package entry point.
         changed_file_rel: "packages/shadcn/src/index.ts",

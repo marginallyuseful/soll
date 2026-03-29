@@ -1,0 +1,118 @@
+//! npm/Yarn workspace discovery via `package.json` `"workspaces"` field.
+//!
+//! Reads the root `package.json`, extracts workspace glob patterns from
+//! either the array form (`"workspaces": ["packages/*"]`) or Yarn's object
+//! form (`"workspaces": { "packages": ["packages/*"] }`), and delegates to
+//! [`expand_workspace_globs`](crate::workspace_util::expand_workspace_globs).
+
+use std::path::Path;
+
+use filescope_core::{
+    error::{Diagnostic, DiagnosticBag, ErrorCode},
+    workspace::{WorkspaceDiscovery, WorkspaceTopology},
+};
+
+use crate::workspace_util::expand_workspace_globs;
+
+/// Discovers workspace packages from the `"workspaces"` field in a root
+/// `package.json`, supporting both the array form and Yarn's object form.
+///
+/// Array form: `{ "workspaces": ["packages/*", "apps/*"] }`
+/// Object form: `{ "workspaces": { "packages": ["packages/*"] } }`
+pub struct PackageJsonWorkspaceDiscovery;
+
+impl PackageJsonWorkspaceDiscovery {
+    /// Creates a new instance.
+    pub fn new() -> Self {
+        Self
+    }
+}
+
+impl Default for PackageJsonWorkspaceDiscovery {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl WorkspaceDiscovery for PackageJsonWorkspaceDiscovery {
+    /// Reads `root/package.json`, extracts workspace patterns, and discovers
+    /// packages via glob expansion. Returns a `WorkspaceDiscoveryFailed`
+    /// diagnostic when `package.json` is missing, unreadable, or lacks a
+    /// valid `workspaces` field.
+    fn discover(&self, root: &Path) -> Result<WorkspaceTopology, DiagnosticBag> {
+        let pkg_json_path = root.join("package.json");
+        let content = std::fs::read_to_string(&pkg_json_path).map_err(|e| {
+            let mut bag = DiagnosticBag::new();
+            bag.push(
+                Diagnostic::new(
+                    ErrorCode::WorkspaceDiscoveryFailed,
+                    format!("failed to read package.json: {}", e),
+                )
+                .with_file(pkg_json_path.display().to_string()),
+            );
+            bag
+        })?;
+
+        let raw: serde_json::Value = serde_json::from_str(&content).map_err(|e| {
+            let mut bag = DiagnosticBag::new();
+            bag.push(
+                Diagnostic::new(
+                    ErrorCode::WorkspaceDiscoveryFailed,
+                    format!("invalid JSON in package.json: {}", e),
+                )
+                .with_file(pkg_json_path.display().to_string()),
+            );
+            bag
+        })?;
+
+        let patterns = extract_workspace_patterns(&raw).ok_or_else(|| {
+            let mut bag = DiagnosticBag::new();
+            bag.push(
+                Diagnostic::new(
+                    ErrorCode::WorkspaceDiscoveryFailed,
+                    "package.json has no valid workspaces field".to_string(),
+                )
+                .with_file(pkg_json_path.display().to_string()),
+            );
+            bag
+        })?;
+
+        let packages = expand_workspace_globs(root, &patterns)?;
+
+        Ok(WorkspaceTopology::new(root.to_path_buf(), packages))
+    }
+}
+
+/// Extracts workspace glob patterns from a parsed `package.json` value.
+///
+/// Supports two forms:
+/// - **Array**: `"workspaces": ["packages/*", "apps/*"]`
+/// - **Object** (Yarn): `"workspaces": { "packages": ["packages/*"] }`
+///
+/// Returns `None` when the `workspaces` field is absent or has an
+/// unrecognised shape.
+fn extract_workspace_patterns(raw: &serde_json::Value) -> Option<Vec<String>> {
+    let workspaces = raw.get("workspaces")?;
+
+    // Array form: ["packages/*", "apps/*"]
+    if let Some(arr) = workspaces.as_array() {
+        let patterns: Vec<String> = arr
+            .iter()
+            .filter_map(|v| v.as_str().map(String::from))
+            .collect();
+        return Some(patterns);
+    }
+
+    // Object form (Yarn): { "packages": ["packages/*"] }
+    if let Some(obj) = workspaces.as_object() {
+        if let Some(pkgs) = obj.get("packages").and_then(|v| v.as_array()) {
+            let patterns: Vec<String> = pkgs
+                .iter()
+                .filter_map(|v| v.as_str().map(String::from))
+                .collect();
+            return Some(patterns);
+        }
+    }
+
+    None
+}
