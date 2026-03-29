@@ -49,7 +49,8 @@ pub fn parse_fixture_file(fixture: &RepoFixture, rel_path: &str) -> FixtureParse
     let mut diagnostics = DiagnosticBag::new();
     let file_id = FileId::new(interner.intern(&abs_path.to_string_lossy()));
 
-    let parsed = parse_typescript(&source, file_id, &mut interner, &mut diagnostics);
+    let is_tsx = abs_path.extension().is_some_and(|ext| ext == "tsx");
+    let parsed = parse_typescript(&source, file_id, is_tsx, &mut interner, &mut diagnostics);
 
     FixtureParse {
         parsed,

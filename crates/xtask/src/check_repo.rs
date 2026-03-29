@@ -50,6 +50,10 @@ pub struct CheckRepoArgs {
     #[arg(long, default_value_t = 60)]
     max_build_secs: u64,
 
+    /// Maximum number of parse errors to tolerate (tree-sitter grammar limitations).
+    #[arg(long, default_value_t = 0)]
+    max_parse_errors: usize,
+
     /// Relative path prefixes to exclude from file collection (repeatable).
     #[arg(long)]
     exclude_prefix: Vec<String>,
@@ -321,6 +325,7 @@ pub fn run(args: CheckRepoArgs) -> Result<(), String> {
         changed_file_rel: changed_file,
         max_affected_fraction: args.max_affected_fraction,
         max_build_secs: args.max_build_secs,
+        max_parse_errors: args.max_parse_errors,
         exclude_path_prefixes: exclude_prefixes,
     };
 

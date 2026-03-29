@@ -7,7 +7,13 @@ fn parser_scaffold_returns_empty_parsed_file() {
     let mut diagnostics = DiagnosticBag::new();
     let file_id = FileId::new(InternId(0));
 
-    let result = parse_typescript("const x = 1;", file_id, &mut interner, &mut diagnostics);
+    let result = parse_typescript(
+        "const x = 1;",
+        file_id,
+        false,
+        &mut interner,
+        &mut diagnostics,
+    );
 
     assert_eq!(result.file_id, file_id);
     assert!(result.imports.is_empty());

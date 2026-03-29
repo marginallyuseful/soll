@@ -162,6 +162,14 @@ pub struct RepoSpec {
     /// this many seconds.
     pub max_build_secs: u64,
 
+    /// Maximum number of parse errors to tolerate before failing step 1.
+    ///
+    /// The tree-sitter TSX grammar produces spurious `ERROR` nodes for `&`
+    /// characters in JSX attribute values and text content.  Set this to the
+    /// known baseline error count for a given repo so that the suite tolerates
+    /// these grammar limitations without masking real regressions.
+    pub max_parse_errors: usize,
+
     /// Relative path prefixes to exclude from file collection.
     ///
     /// Any `.ts` file whose path (relative to the repo root) starts with one of

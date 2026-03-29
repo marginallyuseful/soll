@@ -84,8 +84,15 @@ impl GraphBuilder {
                 is_test_file,
             });
 
-            let parsed =
-                parse_typescript(&source, file_id, &mut self.interner, &mut self.diagnostics);
+            let is_tsx = file_path.extension().is_some_and(|ext| ext == "tsx");
+
+            let parsed = parse_typescript(
+                &source,
+                file_id,
+                is_tsx,
+                &mut self.interner,
+                &mut self.diagnostics,
+            );
             parsed_files.insert(file_id, parsed);
         }
 

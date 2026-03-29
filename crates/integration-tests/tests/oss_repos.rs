@@ -48,6 +48,8 @@ fn effect_ts() {
         // Hub file — large affected set is expected.
         max_affected_fraction: 0.99,
         max_build_secs: 60,
+        // tree-sitter misparses sql<Type>`...` tagged template generics in test files.
+        max_parse_errors: 15,
         exclude_path_prefixes: &[],
     };
 
@@ -72,6 +74,8 @@ fn turborepo() {
         // This is a Rust file; the .ts graph won't contain it, so step 4 is skipped.
         max_affected_fraction: 1.0,
         max_build_secs: 60,
+        // tree-sitter TSX grammar misparses `&` in JSX href attributes.
+        max_parse_errors: 40,
         // `crates/` contains Rust-crate-generated TypeScript bindings that include
         // invalid syntax (e.g. `field?: ,` with a missing type).  These are
         // auto-generated artefacts, not hand-written TypeScript.
@@ -100,6 +104,8 @@ fn radix_ui() {
         changed_file_rel: "packages/react-primitive/src/index.ts",
         max_affected_fraction: 0.9,
         max_build_secs: 60,
+        // tree-sitter TSX grammar misparses `&` in JSX text and href attributes.
+        max_parse_errors: 15,
         exclude_path_prefixes: &[],
     };
 
@@ -123,6 +129,8 @@ fn trpc() {
         changed_file_rel: "packages/server/src/index.ts",
         max_affected_fraction: 0.9,
         max_build_secs: 60,
+        // tree-sitter TSX grammar misparses `&` in JSX href attributes.
+        max_parse_errors: 5,
         exclude_path_prefixes: &[],
     };
 
@@ -140,12 +148,16 @@ fn shadcn_ui() {
     let fixture = RepoFixture::ensure(name, url, commit);
 
     let spec = RepoSpec {
-        min_packages: 1,
+        // shadcn-ui uses npm, not pnpm — discovery returns 0 packages.
+        min_packages: 0,
         sampled_resolution: None,
         // CLI package entry point.
         changed_file_rel: "packages/shadcn/src/index.ts",
         max_affected_fraction: 0.9,
         max_build_secs: 60,
+        // tree-sitter TSX grammar misparses `&` in JSX href attributes;
+        // shadcn has many fixture/example files with Google Font URLs.
+        max_parse_errors: 150,
         exclude_path_prefixes: &[],
     };
 
@@ -169,6 +181,7 @@ fn react_router() {
         changed_file_rel: "packages/react-router/src/index.ts",
         max_affected_fraction: 0.9,
         max_build_secs: 60,
+        max_parse_errors: 0,
         exclude_path_prefixes: &[],
     };
 

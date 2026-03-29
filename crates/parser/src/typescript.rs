@@ -15,16 +15,26 @@ use crate::types::{
 /// Runs tree-sitter, then extracts static imports, exports, dynamic `import()` calls,
 /// and test cases. Parse errors are pushed into `diagnostics` rather than failing,
 /// so callers always receive a best-effort result.
+///
+/// When `is_tsx` is true, uses the TSX grammar which supports JSX syntax;
+/// when false, uses the plain TypeScript grammar. Callers should derive
+/// this flag from the file extension (`.tsx` vs `.ts`).
 pub fn parse_typescript(
     source: &str,
     file_id: FileId,
+    is_tsx: bool,
     interner: &mut Interner,
     diagnostics: &mut DiagnosticBag,
 ) -> ParsedFile {
     let mut parser = tree_sitter::Parser::new();
+    let language = if is_tsx {
+        &tree_sitter_typescript::LANGUAGE_TSX
+    } else {
+        &tree_sitter_typescript::LANGUAGE_TYPESCRIPT
+    };
     parser
-        .set_language(&tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into())
-        .expect("failed to load TypeScript grammar");
+        .set_language(&(*language).into())
+        .expect("failed to load grammar");
 
     let tree = parser.parse(source, None).expect("failed to parse");
     let root = tree.root_node();
