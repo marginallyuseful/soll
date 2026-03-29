@@ -9,16 +9,19 @@ fn make_topology() -> WorkspaceTopology {
             name: "@scope/logger".to_string(),
             path: PathBuf::from("/workspace/libs/logger"),
             main_entry: Some("src/index.ts".to_string()),
+            source_entry: None,
         },
         WorkspacePackage {
             name: "@scope/env-config".to_string(),
             path: PathBuf::from("/workspace/libs/env-config"),
             main_entry: Some("src/index.ts".to_string()),
+            source_entry: None,
         },
         WorkspacePackage {
             name: "@scope/no-main".to_string(),
             path: PathBuf::from("/workspace/libs/no-main"),
             main_entry: None,
+            source_entry: None,
         },
     ];
     WorkspaceTopology::new(root, packages)

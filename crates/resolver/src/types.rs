@@ -39,13 +39,16 @@ pub trait Resolve {
 /// Parsed representation of a `package.json` manifest.
 ///
 /// Captures the fields relevant to module resolution: `name`, `main`,
-/// `exports`, and dependency maps. Other fields are ignored.
+/// `types`, `exports`, and dependency maps. Other fields are ignored.
 #[derive(Debug, Clone)]
 pub struct PackageJson {
     /// The `"name"` field, if present.
     pub name: Option<String>,
     /// The `"main"` entry point, if present.
     pub main: Option<String>,
+    /// The `"types"` (or `"typings"`) field, if present.
+    /// When both `"types"` and `"typings"` are declared, `"types"` wins.
+    pub types: Option<String>,
     /// The `"exports"` field, if present. See [`ExportsField`] for the
     /// recursive structure.
     pub exports: Option<ExportsField>,
@@ -97,6 +100,11 @@ impl PackageJson {
 
         let name = raw.get("name").and_then(|v| v.as_str()).map(String::from);
         let main = raw.get("main").and_then(|v| v.as_str()).map(String::from);
+        let types = raw
+            .get("types")
+            .or_else(|| raw.get("typings"))
+            .and_then(|v| v.as_str())
+            .map(String::from);
         let exports = raw.get("exports").map(parse_exports_field);
         let dependencies = parse_string_map(raw.get("dependencies"));
         let dev_dependencies = parse_string_map(raw.get("devDependencies"));
@@ -104,6 +112,7 @@ impl PackageJson {
         Ok(Self {
             name,
             main,
+            types,
             exports,
             dependencies,
             dev_dependencies,
@@ -136,6 +145,20 @@ impl PackageJson {
             .map(String::from)
     }
 
+    /// Returns the source-preferred entry point for this package.
+    ///
+    /// Checks (in order): top-level `"types"` field, then `exports["."]["types"]`
+    /// condition. Returns `None` when no source entry is declared — callers
+    /// should fall back to source probing or `entry_point()`.
+    pub fn source_entry_point(&self) -> Option<&str> {
+        if let Some(types) = &self.types {
+            return Some(types.as_str());
+        }
+        self.exports
+            .as_ref()
+            .and_then(|e| resolve_exports_types_only(e, "."))
+    }
+
     /// Returns `true` if `name` appears in `dependencies` or
     /// `devDependencies` with a `workspace:` protocol prefix.
     pub fn is_workspace_dep(&self, name: &str) -> bool {
@@ -146,7 +169,7 @@ impl PackageJson {
 }
 
 /// Conditions checked (in priority order) when resolving conditional exports.
-const CONDITION_PRIORITY: &[&str] = &["import", "default"];
+const CONDITION_PRIORITY: &[&str] = &["types", "import", "default"];
 
 /// Resolves an [`ExportsField`] to a string value for the given `subpath`.
 ///
@@ -187,6 +210,36 @@ fn resolve_to_string(field: &ExportsField) -> Option<&str> {
             None
         }
         ExportsField::Array(arr) => arr.iter().find_map(|e| resolve_to_string(e)),
+    }
+}
+
+/// Resolves an [`ExportsField`] to a string value, looking only at the `"types"`
+/// condition.
+///
+/// Used by [`PackageJson::source_entry_point()`] to extract the source entry
+/// from conditional exports without falling back to `"import"` or `"default"`.
+fn resolve_exports_types_only<'a>(field: &'a ExportsField, subpath: &str) -> Option<&'a str> {
+    match field {
+        ExportsField::String(_) => None,
+        ExportsField::Map(map) => {
+            if let Some(entry) = map.get(subpath) {
+                resolve_types_condition(entry)
+            } else {
+                None
+            }
+        }
+        ExportsField::Array(arr) => arr
+            .iter()
+            .find_map(|e| resolve_exports_types_only(e, subpath)),
+    }
+}
+
+/// Extracts a string from the `"types"` condition only.
+fn resolve_types_condition(field: &ExportsField) -> Option<&str> {
+    match field {
+        ExportsField::String(_) => None,
+        ExportsField::Map(map) => map.get("types").and_then(|entry| resolve_to_string(entry)),
+        ExportsField::Array(arr) => arr.iter().find_map(|e| resolve_types_condition(e)),
     }
 }
 

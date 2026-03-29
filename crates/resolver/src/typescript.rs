@@ -32,13 +32,14 @@ pub fn resolve_workspace_specifier(
 /// Resolves a bare specifier (e.g. `@scope/logger`) to its entry point
 /// within the workspace.
 ///
-/// If the package has a `main` entry (e.g. `"src/index.ts"`), returns
-/// the full path to that file. Otherwise, returns the package directory
-/// itself as a fallback.
+/// Prefers `source_entry` (from `types`/`typings` or source probing) over
+/// `main_entry` (from `main` field). Falls back to the package directory
+/// when neither is available.
 pub fn resolve_workspace_package(specifier: &str, topology: &WorkspaceTopology) -> Option<PathBuf> {
     let pkg = topology.find_by_name(specifier)?;
-    Some(match &pkg.main_entry {
-        Some(main) => pkg.path.join(main),
+    let entry = pkg.source_entry.as_ref().or(pkg.main_entry.as_ref());
+    Some(match entry {
+        Some(e) => pkg.path.join(e),
         None => pkg.path.clone(),
     })
 }

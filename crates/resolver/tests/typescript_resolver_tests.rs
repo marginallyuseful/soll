@@ -49,11 +49,13 @@ fn make_workspace(root: &Path) -> WorkspaceTopology {
                 name: "@scope/logger".to_string(),
                 path: logger_dir,
                 main_entry: Some("src/index.ts".to_string()),
+                source_entry: None,
             },
             WorkspacePackage {
                 name: "@scope/env-config".to_string(),
                 path: env_dir,
                 main_entry: Some("src/index.ts".to_string()),
+                source_entry: None,
             },
         ],
     )

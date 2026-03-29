@@ -7,16 +7,19 @@ fn sample_packages() -> Vec<WorkspacePackage> {
             name: "@scope/logger".to_string(),
             path: PathBuf::from("libs/logger"),
             main_entry: Some("src/index.ts".to_string()),
+            source_entry: None,
         },
         WorkspacePackage {
             name: "@scope/env-config".to_string(),
             path: PathBuf::from("libs/env-config"),
             main_entry: Some("src/index.ts".to_string()),
+            source_entry: None,
         },
         WorkspacePackage {
             name: "@scope/automerge".to_string(),
             path: PathBuf::from("apps/automerge"),
             main_entry: None,
+            source_entry: None,
         },
     ]
 }
@@ -71,6 +74,7 @@ fn workspace_package_clone() {
         name: "@scope/logger".to_string(),
         path: PathBuf::from("libs/logger"),
         main_entry: Some("src/index.ts".to_string()),
+        source_entry: None,
     };
     let cloned = pkg.clone();
     assert_eq!(cloned.name, pkg.name);

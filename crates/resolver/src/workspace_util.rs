@@ -14,6 +14,20 @@ use filescope_core::{
 
 use crate::types::PackageJson;
 
+/// Probes for conventional source entry points when no `types`/`typings`
+/// field is declared.
+///
+/// Checks `src/index.ts` and `src/index.tsx` relative to the package root.
+/// Called during discovery (not at resolve time) to avoid per-import filesystem hits.
+fn probe_source_entry(pkg_dir: &Path) -> Option<String> {
+    for candidate in &["src/index.ts", "src/index.tsx"] {
+        if pkg_dir.join(candidate).is_file() {
+            return Some(candidate.to_string());
+        }
+    }
+    None
+}
+
 /// Expands glob patterns against a workspace root and discovers packages.
 ///
 /// For each positive pattern, constructs a glob rooted at `root`, iterates
@@ -72,11 +86,16 @@ pub fn expand_workspace_globs(
                 continue;
             }
             if let Ok(pkg) = PackageJson::from_path(&pkg_json_path) {
-                if let Some(name) = pkg.name {
+                if let Some(ref name) = pkg.name {
+                    let source_entry = pkg
+                        .source_entry_point()
+                        .map(String::from)
+                        .or_else(|| probe_source_entry(&entry));
                     packages.push(WorkspacePackage {
-                        name,
+                        name: name.clone(),
                         path: entry,
-                        main_entry: pkg.main,
+                        main_entry: pkg.main.clone(),
+                        source_entry,
                     });
                 }
             }

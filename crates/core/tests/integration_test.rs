@@ -28,6 +28,7 @@ fn integration_re_exports_accessible() {
         name: "test".into(),
         path: PathBuf::from("test"),
         main_entry: None,
+        source_entry: None,
     };
     let _topology = WorkspaceTopology::new(PathBuf::from("/"), vec![]);
 }
@@ -60,6 +61,7 @@ fn integration_end_to_end_workflow() {
             name: "@scope/logger".to_string(),
             path: PathBuf::from("libs/logger"),
             main_entry: Some("src/index.ts".to_string()),
+            source_entry: None,
         }],
     );
     assert_eq!(topology.len(), 1);

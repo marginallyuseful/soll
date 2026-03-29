@@ -12,6 +12,9 @@ pub struct WorkspacePackage {
     pub name: String,
     pub path: PathBuf,
     pub main_entry: Option<String>,
+    /// Source-preferred entry point (from `types`/`typings` field or source probing).
+    /// Takes priority over `main_entry` during workspace package resolution.
+    pub source_entry: Option<String>,
 }
 
 /// Indexed view of all packages in a workspace, keyed by name for fast lookup.
