@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use crate::error::DiagnosticBag;
+use crate::vfs::Vfs;
 
 /// A single package (project) discovered inside a workspace.
 ///
@@ -82,5 +83,8 @@ impl WorkspaceTopology {
 /// [`DiagnosticBag`] so that partial results can still be used.
 pub trait WorkspaceDiscovery {
     /// Discovers all packages under `root` and returns the workspace topology.
-    fn discover(&self, root: &Path) -> Result<WorkspaceTopology, DiagnosticBag>;
+    ///
+    /// Filesystem access goes through the provided [`Vfs`] trait object,
+    /// enabling in-memory testing without touching the real disk.
+    fn discover(&self, root: &Path, vfs: &dyn Vfs) -> Result<WorkspaceTopology, DiagnosticBag>;
 }

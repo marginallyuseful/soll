@@ -1,3 +1,4 @@
+use filescope_core::vfs::OsFs;
 use filescope_core::WorkspaceDiscovery;
 use filescope_resolver::package_json_discovery::PackageJsonWorkspaceDiscovery;
 use std::fs;
@@ -33,7 +34,7 @@ fn package_json_discovery_array_form_single_pattern() {
         &[("packages/ui", "@scope/ui")],
     );
     let discovery = PackageJsonWorkspaceDiscovery::new();
-    let topology = discovery.discover(dir.path()).unwrap();
+    let topology = discovery.discover(dir.path(), &OsFs).unwrap();
     assert_eq!(topology.len(), 1);
     let pkg = topology.find_by_name("@scope/ui").unwrap();
     assert_eq!(pkg.name, "@scope/ui");
@@ -49,7 +50,7 @@ fn package_json_discovery_array_form_multiple_patterns() {
         &[("packages/ui", "@scope/ui"), ("apps/web", "@scope/web")],
     );
     let discovery = PackageJsonWorkspaceDiscovery::new();
-    let topology = discovery.discover(dir.path()).unwrap();
+    let topology = discovery.discover(dir.path(), &OsFs).unwrap();
     assert_eq!(topology.len(), 2);
     assert!(topology.find_by_name("@scope/ui").is_some());
     assert!(topology.find_by_name("@scope/web").is_some());
@@ -66,7 +67,7 @@ fn package_json_discovery_yarn_object_form() {
         &[("packages/utils", "@scope/utils")],
     );
     let discovery = PackageJsonWorkspaceDiscovery::new();
-    let topology = discovery.discover(dir.path()).unwrap();
+    let topology = discovery.discover(dir.path(), &OsFs).unwrap();
     assert_eq!(topology.len(), 1);
     assert!(topology.find_by_name("@scope/utils").is_some());
 }
@@ -80,7 +81,7 @@ fn package_json_discovery_yarn_object_form_multiple_patterns() {
         &[("packages/core", "@scope/core"), ("apps/api", "@scope/api")],
     );
     let discovery = PackageJsonWorkspaceDiscovery::new();
-    let topology = discovery.discover(dir.path()).unwrap();
+    let topology = discovery.discover(dir.path(), &OsFs).unwrap();
     assert_eq!(topology.len(), 2);
     assert!(topology.find_by_name("@scope/core").is_some());
     assert!(topology.find_by_name("@scope/api").is_some());
@@ -93,7 +94,7 @@ fn package_json_discovery_missing_file() {
     let dir = tempdir().unwrap();
     // No package.json at all
     let discovery = PackageJsonWorkspaceDiscovery::new();
-    let result = discovery.discover(dir.path());
+    let result = discovery.discover(dir.path(), &OsFs);
     assert!(result.is_err());
 }
 
@@ -106,7 +107,7 @@ fn package_json_discovery_no_workspaces_field() {
     )
     .unwrap();
     let discovery = PackageJsonWorkspaceDiscovery::new();
-    let result = discovery.discover(dir.path());
+    let result = discovery.discover(dir.path(), &OsFs);
     assert!(result.is_err());
 }
 
@@ -119,7 +120,7 @@ fn package_json_discovery_workspaces_wrong_type() {
     )
     .unwrap();
     let discovery = PackageJsonWorkspaceDiscovery::new();
-    let result = discovery.discover(dir.path());
+    let result = discovery.discover(dir.path(), &OsFs);
     assert!(result.is_err());
 }
 
@@ -134,7 +135,7 @@ fn package_json_discovery_empty_workspaces_array() {
     )
     .unwrap();
     let discovery = PackageJsonWorkspaceDiscovery::new();
-    let topology = discovery.discover(dir.path()).unwrap();
+    let topology = discovery.discover(dir.path(), &OsFs).unwrap();
     assert!(topology.is_empty());
 }
 
@@ -154,7 +155,7 @@ fn package_json_discovery_skips_dirs_without_package_json() {
     fs::create_dir_all(&without_pkg).unwrap();
 
     let discovery = PackageJsonWorkspaceDiscovery::new();
-    let topology = discovery.discover(dir.path()).unwrap();
+    let topology = discovery.discover(dir.path(), &OsFs).unwrap();
     assert_eq!(topology.len(), 1);
     assert!(topology.find_by_name("@scope/a").is_some());
 }
@@ -168,7 +169,7 @@ fn package_json_discovery_workspace_root_path() {
         &[("packages/a", "a")],
     );
     let discovery = PackageJsonWorkspaceDiscovery::new();
-    let topology = discovery.discover(dir.path()).unwrap();
+    let topology = discovery.discover(dir.path(), &OsFs).unwrap();
     assert_eq!(topology.root(), dir.path());
 }
 

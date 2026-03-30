@@ -7,6 +7,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use filescope_core::vfs::Vfs;
 use filescope_core::{DiagnosticBag, FileId, Interner, InternerExt, SymbolId};
 use filescope_parser::{parse_typescript, ExportKind, ParsedFile};
 use filescope_resolver::types::{Resolve, ResolvedModule};
@@ -57,13 +58,18 @@ impl GraphBuilder {
     /// Unresolved imports produce diagnostics but do not halt the build.
     /// External imports (third-party packages) are skipped — only
     /// workspace-internal edges appear in the graph.
-    pub fn build(mut self, files: &[PathBuf], resolver: &impl Resolve) -> GraphBuildResult {
+    pub fn build(
+        mut self,
+        files: &[PathBuf],
+        resolver: &impl Resolve,
+        vfs: &dyn Vfs,
+    ) -> GraphBuildResult {
         let mut graph = ImportGraph::new();
         let mut parsed_files = HashMap::new();
 
         // Phase 1: Parse all files and register nodes.
         for file_path in files {
-            let source = match std::fs::read_to_string(file_path) {
+            let source = match vfs.read_to_string(file_path) {
                 Ok(s) => s,
                 Err(e) => {
                     self.diagnostics.push(filescope_core::Diagnostic::new(
@@ -127,7 +133,7 @@ impl GraphBuilder {
                 .collect();
 
             for (specifier_str, symbols, is_type_only) in edge_specs.iter() {
-                match resolver.resolve(specifier_str, &file_path, &mut self.interner) {
+                match resolver.resolve(specifier_str, &file_path, &mut self.interner, vfs) {
                     Ok(ResolvedModule::Source {
                         file_id: target, ..
                     }) => {

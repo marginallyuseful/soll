@@ -1,3 +1,4 @@
+use filescope_core::vfs::OsFs;
 use filescope_core::workspace::{WorkspacePackage, WorkspaceTopology};
 use filescope_core::Interner;
 use filescope_resolver::types::{Resolve, ResolvedModule};
@@ -74,7 +75,9 @@ fn typescript_resolver_relative_import_with_probing() {
     let from = dir
         .path()
         .join("apps/automerge/src/clients/github-pull-request.ts");
-    let result = resolver.resolve("../logger", &from, &mut interner).unwrap();
+    let result = resolver
+        .resolve("../logger", &from, &mut interner, &OsFs)
+        .unwrap();
 
     match result {
         ResolvedModule::Source { path, .. } => {
@@ -95,7 +98,12 @@ fn typescript_resolver_relative_import_subdirectory() {
     let index_ts = dir.path().join("apps/automerge/src/index.ts");
     fs::write(&index_ts, "").unwrap();
     let result = resolver
-        .resolve("./clients/github-pull-request", &index_ts, &mut interner)
+        .resolve(
+            "./clients/github-pull-request",
+            &index_ts,
+            &mut interner,
+            &OsFs,
+        )
         .unwrap();
 
     match result {
@@ -121,7 +129,7 @@ fn typescript_resolver_relative_import_index_file() {
     let from = dir.path().join("apps/automerge/src/clients/foo.ts");
     fs::write(&from, "").unwrap();
     let result = resolver
-        .resolve("../queries", &from, &mut interner)
+        .resolve("../queries", &from, &mut interner, &OsFs)
         .unwrap();
 
     match result {
@@ -141,7 +149,7 @@ fn typescript_resolver_relative_import_not_found() {
 
     let from = dir.path().join("apps/automerge/src/index.ts");
     fs::write(&from, "").unwrap();
-    let result = resolver.resolve("./nonexistent", &from, &mut interner);
+    let result = resolver.resolve("./nonexistent", &from, &mut interner, &OsFs);
     assert!(result.is_err());
 }
 
@@ -157,7 +165,7 @@ fn typescript_resolver_workspace_package_logger() {
     let from = dir.path().join("apps/automerge/src/index.ts");
     fs::write(&from, "").unwrap();
     let result = resolver
-        .resolve("@scope/logger", &from, &mut interner)
+        .resolve("@scope/logger", &from, &mut interner, &OsFs)
         .unwrap();
 
     match result {
@@ -178,7 +186,7 @@ fn typescript_resolver_workspace_package_env_config() {
     let from = dir.path().join("apps/automerge/src/env.ts");
     fs::write(&from, "").unwrap();
     let result = resolver
-        .resolve("@scope/env-config", &from, &mut interner)
+        .resolve("@scope/env-config", &from, &mut interner, &OsFs)
         .unwrap();
 
     match result {
@@ -200,7 +208,9 @@ fn typescript_resolver_external_package() {
 
     let from = dir.path().join("apps/automerge/src/index.ts");
     fs::write(&from, "").unwrap();
-    let result = resolver.resolve("zod", &from, &mut interner).unwrap();
+    let result = resolver
+        .resolve("zod", &from, &mut interner, &OsFs)
+        .unwrap();
 
     assert_eq!(
         result,
@@ -220,7 +230,7 @@ fn typescript_resolver_scoped_external_package() {
     let from = dir.path().join("apps/automerge/src/index.ts");
     fs::write(&from, "").unwrap();
     let result = resolver
-        .resolve("@octokit/graphql", &from, &mut interner)
+        .resolve("@octokit/graphql", &from, &mut interner, &OsFs)
         .unwrap();
 
     assert_eq!(
@@ -241,7 +251,7 @@ fn typescript_resolver_external_with_subpath() {
     let from = dir.path().join("apps/automerge/src/index.ts");
     fs::write(&from, "").unwrap();
     let result = resolver
-        .resolve("@actions/core", &from, &mut interner)
+        .resolve("@actions/core", &from, &mut interner, &OsFs)
         .unwrap();
 
     assert_eq!(
@@ -263,7 +273,9 @@ fn typescript_resolver_as_dyn_resolve() {
 
     let from = dir.path().join("apps/automerge/src/index.ts");
     fs::write(&from, "").unwrap();
-    let result = resolver.resolve("zod", &from, &mut interner).unwrap();
+    let result = resolver
+        .resolve("zod", &from, &mut interner, &OsFs)
+        .unwrap();
     assert_eq!(
         result,
         ResolvedModule::External {

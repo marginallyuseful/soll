@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::fs;
 use tempfile::tempdir;
 
+use filescope_core::vfs::OsFs;
 use filescope_core::workspace::WorkspaceTopology;
 use filescope_core::{DiagnosticBag, FileId, Interner, ModuleSpecifier, Span};
 use filescope_parser::types::{ExportKind, ExportRecord, ExportedName, ParsedFile};
@@ -89,7 +90,7 @@ fn barrel_resolve_barrel_single_level() {
     let topology = WorkspaceTopology::new(root.to_path_buf(), vec![]);
     let resolver = TypeScriptResolver::new(topology);
 
-    let mut barrel = BarrelResolver::new(&parsed_files, &resolver, &mut interner);
+    let mut barrel = BarrelResolver::new(&parsed_files, &resolver, &mut interner, &OsFs);
     let mut diags = DiagnosticBag::new();
 
     let sources = barrel.resolve_barrel(index_id, &mut diags);
@@ -194,7 +195,7 @@ fn barrel_resolve_barrel_two_levels() {
     let topology = WorkspaceTopology::new(root.to_path_buf(), vec![]);
     let resolver = TypeScriptResolver::new(topology);
 
-    let mut barrel = BarrelResolver::new(&parsed_files, &resolver, &mut interner);
+    let mut barrel = BarrelResolver::new(&parsed_files, &resolver, &mut interner, &OsFs);
     let mut diags = DiagnosticBag::new();
 
     let sources = barrel.resolve_barrel(index_id, &mut diags);
@@ -251,7 +252,7 @@ fn barrel_resolve_barrel_cycle_protection() {
     let topology = WorkspaceTopology::new(root.to_path_buf(), vec![]);
     let resolver = TypeScriptResolver::new(topology);
 
-    let mut barrel = BarrelResolver::new(&parsed_files, &resolver, &mut interner);
+    let mut barrel = BarrelResolver::new(&parsed_files, &resolver, &mut interner, &OsFs);
     let mut diags = DiagnosticBag::new();
 
     // Should not infinite-loop; returns whatever was found before hitting the cycle.
@@ -298,7 +299,7 @@ fn barrel_resolve_barrel_no_reexports() {
     let topology = WorkspaceTopology::new(root.to_path_buf(), vec![]);
     let resolver = TypeScriptResolver::new(topology);
 
-    let mut barrel = BarrelResolver::new(&parsed_files, &resolver, &mut interner);
+    let mut barrel = BarrelResolver::new(&parsed_files, &resolver, &mut interner, &OsFs);
     let mut diags = DiagnosticBag::new();
 
     let sources = barrel.resolve_barrel(index_id, &mut diags);
@@ -368,7 +369,7 @@ fn barrel_resolve_symbol_origin() {
     let topology = WorkspaceTopology::new(root.to_path_buf(), vec![]);
     let resolver = TypeScriptResolver::new(topology);
 
-    let mut barrel = BarrelResolver::new(&parsed_files, &resolver, &mut interner);
+    let mut barrel = BarrelResolver::new(&parsed_files, &resolver, &mut interner, &OsFs);
     let mut diags = DiagnosticBag::new();
 
     let origin = barrel.resolve_symbol_origin("PLogger", index_id, &mut diags);
@@ -436,7 +437,7 @@ fn barrel_resolve_symbol_origin_not_found() {
     let topology = WorkspaceTopology::new(root.to_path_buf(), vec![]);
     let resolver = TypeScriptResolver::new(topology);
 
-    let mut barrel = BarrelResolver::new(&parsed_files, &resolver, &mut interner);
+    let mut barrel = BarrelResolver::new(&parsed_files, &resolver, &mut interner, &OsFs);
     let mut diags = DiagnosticBag::new();
 
     let origin = barrel.resolve_symbol_origin("NonExistent", index_id, &mut diags);

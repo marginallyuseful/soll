@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
+use filescope_core::vfs::{OsFs, Vfs};
 use filescope_core::Interner;
 use filescope_graph::GraphBuilder;
 use filescope_resolver::types::{Resolve, ResolvedModule};
@@ -37,6 +38,7 @@ impl Resolve for FakeResolver {
         specifier: &str,
         _from_file: &std::path::Path,
         interner: &mut Interner,
+        _vfs: &dyn Vfs,
     ) -> Result<ResolvedModule, filescope_core::Diagnostic> {
         if let Some(path) = self.source_paths.get(specifier) {
             let file_id = filescope_core::FileId::new(interner.intern(path.as_str()));
@@ -70,7 +72,7 @@ fn write_file(dir: &std::path::Path, name: &str, content: &str) -> PathBuf {
 #[test]
 fn graph_build_empty_file_list() {
     let resolver = FakeResolver::new();
-    let result = GraphBuilder::new().build(&[], &resolver);
+    let result = GraphBuilder::new().build(&[], &resolver, &OsFs);
 
     assert_eq!(result.graph.node_count(), 0);
     assert_eq!(result.graph.edge_count(), 0);
@@ -83,7 +85,7 @@ fn graph_build_single_file_no_imports() {
     let file = write_file(dir.path(), "index.ts", "export const x = 1;");
 
     let resolver = FakeResolver::new();
-    let result = GraphBuilder::new().build(&[file], &resolver);
+    let result = GraphBuilder::new().build(&[file], &resolver, &OsFs);
 
     assert_eq!(result.graph.node_count(), 1);
     assert_eq!(result.graph.edge_count(), 0);
@@ -98,7 +100,7 @@ fn graph_build_two_files_with_import() {
     let mut resolver = FakeResolver::new();
     resolver.add_source("./utils", utils.to_str().unwrap());
 
-    let result = GraphBuilder::new().build(&[app.clone(), utils.clone()], &resolver);
+    let result = GraphBuilder::new().build(&[app.clone(), utils.clone()], &resolver, &OsFs);
 
     assert_eq!(result.graph.node_count(), 2);
     assert_eq!(result.graph.edge_count(), 1);
@@ -132,7 +134,7 @@ fn graph_build_external_import_no_edge() {
     let mut resolver = FakeResolver::new();
     resolver.add_external("zod");
 
-    let result = GraphBuilder::new().build(&[file], &resolver);
+    let result = GraphBuilder::new().build(&[file], &resolver, &OsFs);
 
     assert_eq!(result.graph.node_count(), 1);
     // External imports don't create graph edges
@@ -149,7 +151,7 @@ fn graph_build_unresolved_import_produces_diagnostic() {
     );
 
     let resolver = FakeResolver::new();
-    let result = GraphBuilder::new().build(&[file], &resolver);
+    let result = GraphBuilder::new().build(&[file], &resolver, &OsFs);
 
     assert!(result.diagnostics.has_errors());
     assert_eq!(result.diagnostics.len(), 1);
@@ -161,7 +163,7 @@ fn graph_build_test_file_detection_test_suffix() {
     let file = write_file(dir.path(), "app.test.ts", "test('works', () => {});");
 
     let resolver = FakeResolver::new();
-    let result = GraphBuilder::new().build(&[file.clone()], &resolver);
+    let result = GraphBuilder::new().build(&[file.clone()], &resolver, &OsFs);
 
     let file_id = filescope_core::FileId::new(
         result
@@ -179,7 +181,7 @@ fn graph_build_test_file_detection_spec_suffix() {
     let file = write_file(dir.path(), "app.spec.ts", "");
 
     let resolver = FakeResolver::new();
-    let result = GraphBuilder::new().build(&[file.clone()], &resolver);
+    let result = GraphBuilder::new().build(&[file.clone()], &resolver, &OsFs);
 
     let file_id = filescope_core::FileId::new(
         result
@@ -197,7 +199,7 @@ fn graph_build_test_file_detection_tests_dir() {
     let file = write_file(dir.path(), "__tests__/app.ts", "");
 
     let resolver = FakeResolver::new();
-    let result = GraphBuilder::new().build(&[file.clone()], &resolver);
+    let result = GraphBuilder::new().build(&[file.clone()], &resolver, &OsFs);
 
     let file_id = filescope_core::FileId::new(
         result
@@ -215,7 +217,7 @@ fn graph_build_non_test_file() {
     let file = write_file(dir.path(), "src/utils.ts", "");
 
     let resolver = FakeResolver::new();
-    let result = GraphBuilder::new().build(&[file.clone()], &resolver);
+    let result = GraphBuilder::new().build(&[file.clone()], &resolver, &OsFs);
 
     let file_id = filescope_core::FileId::new(
         result
@@ -239,7 +241,7 @@ fn graph_build_preserves_parsed_files() {
     let mut resolver = FakeResolver::new();
     resolver.add_external("./other");
 
-    let result = GraphBuilder::new().build(&[file], &resolver);
+    let result = GraphBuilder::new().build(&[file], &resolver, &OsFs);
 
     assert_eq!(result.parsed_files.len(), 1);
 }
@@ -257,7 +259,7 @@ fn graph_build_type_only_import_edge() {
     let mut resolver = FakeResolver::new();
     resolver.add_source("./types", types_file.to_str().unwrap());
 
-    let result = GraphBuilder::new().build(&[consumer.clone(), types_file], &resolver);
+    let result = GraphBuilder::new().build(&[consumer.clone(), types_file], &resolver, &OsFs);
 
     let consumer_id = filescope_core::FileId::new(
         result
@@ -287,7 +289,7 @@ fn graph_build_multiple_imports_from_same_file() {
     let mut resolver = FakeResolver::new();
     resolver.add_source("./lib", lib.to_str().unwrap());
 
-    let result = GraphBuilder::new().build(&[consumer.clone(), lib], &resolver);
+    let result = GraphBuilder::new().build(&[consumer.clone(), lib], &resolver, &OsFs);
 
     let consumer_id = filescope_core::FileId::new(
         result
@@ -320,6 +322,7 @@ fn graph_build_diamond_dependency() {
     let result = GraphBuilder::new().build(
         &[main.clone(), a.clone(), b.clone(), shared.clone()],
         &resolver,
+        &OsFs,
     );
 
     assert_eq!(result.graph.node_count(), 4);
@@ -345,7 +348,7 @@ fn graph_build_dynamic_import_creates_edge() {
     let mut resolver = FakeResolver::new();
     resolver.add_source("./lazy", lazy.to_str().unwrap());
 
-    let result = GraphBuilder::new().build(&[main.clone(), lazy], &resolver);
+    let result = GraphBuilder::new().build(&[main.clone(), lazy], &resolver, &OsFs);
 
     let main_id = filescope_core::FileId::new(
         result

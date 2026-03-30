@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 
+use filescope_core::vfs::OsFs;
 use filescope_core::{FileId, Interner};
 use filescope_graph::hash::hash_graph_files;
 use filescope_graph::types::{ContentHash, FileNode, ImportGraph};
@@ -10,14 +11,14 @@ fn content_hash_from_file_reads_and_hashes() {
     let path = dir.path().join("test.ts");
     std::fs::write(&path, "export const x = 1;").unwrap();
 
-    let hash = ContentHash::from_file(&path).unwrap();
+    let hash = ContentHash::from_file(&path, &OsFs).unwrap();
     let expected = ContentHash::from_bytes(b"export const x = 1;");
     assert_eq!(hash, expected);
 }
 
 #[test]
 fn content_hash_from_file_nonexistent_returns_error() {
-    let result = ContentHash::from_file(std::path::Path::new("/nonexistent/file.ts"));
+    let result = ContentHash::from_file(std::path::Path::new("/nonexistent/file.ts"), &OsFs);
     assert!(result.is_err());
 }
 
@@ -88,7 +89,7 @@ fn content_hash_hash_graph_files_computes_all() {
         is_test_file: false,
     });
 
-    let hashes = hash_graph_files(&graph);
+    let hashes = hash_graph_files(&graph, &OsFs);
 
     assert_eq!(hashes.len(), 2);
     assert_eq!(hashes[&id_a], ContentHash::from_bytes(b"const a = 1;"));
@@ -107,13 +108,13 @@ fn content_hash_hash_graph_files_skips_missing() {
         is_test_file: false,
     });
 
-    let hashes = hash_graph_files(&graph);
+    let hashes = hash_graph_files(&graph, &OsFs);
     assert!(hashes.is_empty());
 }
 
 #[test]
 fn content_hash_hash_graph_files_empty_graph() {
     let graph = ImportGraph::new();
-    let hashes = hash_graph_files(&graph);
+    let hashes = hash_graph_files(&graph, &OsFs);
     assert!(hashes.is_empty());
 }

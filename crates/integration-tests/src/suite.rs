@@ -10,6 +10,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use filescope_core::vfs::OsFs;
 use filescope_core::workspace::WorkspaceDiscovery;
 use filescope_core::FileId;
 use filescope_graph::affected::AffectedSet;
@@ -45,13 +46,14 @@ pub fn build_repo_graph(fixture: &RepoFixture, spec: &RepoSpec) -> RepoBuildOutp
         fixture.name
     );
 
-    let topology = discover_workspace(&fixture.root);
+    let vfs = OsFs;
+    let topology = discover_workspace(&fixture.root, &vfs);
     let package_count = topology.packages().len();
 
     let resolver = TypeScriptResolver::new(topology);
 
     let start = Instant::now();
-    let result = GraphBuilder::new().build(&files, &resolver);
+    let result = GraphBuilder::new().build(&files, &resolver, &vfs);
     let elapsed = start.elapsed();
 
     RepoBuildOutput {
@@ -240,9 +242,14 @@ fn collect_ts_files_recursive(
 ///
 /// Tries pnpm first, then package.json workspaces, and falls back to an
 /// empty topology when neither finds packages.
-pub fn discover_workspace(root: &Path) -> filescope_core::workspace::WorkspaceTopology {
+/// The `vfs` parameter provides filesystem access — use [`OsFs`](filescope_core::vfs::OsFs)
+/// for real filesystem access or [`MemoryFs`](filescope_core::vfs::MemoryFs) for testing.
+pub fn discover_workspace(
+    root: &Path,
+    vfs: &dyn filescope_core::vfs::Vfs,
+) -> filescope_core::workspace::WorkspaceTopology {
     let discovery = CompositeWorkspaceDiscovery::new();
-    match discovery.discover(root) {
+    match discovery.discover(root, vfs) {
         Ok(topology) => topology,
         Err(_) => filescope_core::workspace::WorkspaceTopology::new(root.to_path_buf(), vec![]),
     }

@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use filescope_core::vfs::Vfs;
 use filescope_core::{Diagnostic, ErrorCode, FileId, Interner};
 
 /// The outcome of resolving an import specifier.
@@ -28,11 +29,15 @@ pub enum ResolvedModule {
 pub trait Resolve {
     /// Resolves `specifier` as seen from `from_file` and returns either a
     /// workspace source file or an external package marker.
+    ///
+    /// Filesystem access goes through the provided [`Vfs`] trait object,
+    /// enabling in-memory testing without touching the real disk.
     fn resolve(
         &self,
         specifier: &str,
         from_file: &Path,
         interner: &mut Interner,
+        vfs: &dyn Vfs,
     ) -> Result<ResolvedModule, Diagnostic>;
 }
 
@@ -79,13 +84,14 @@ pub enum ExportsField {
 }
 
 impl PackageJson {
-    /// Reads and parses a `package.json` file from disk.
+    /// Reads and parses a `package.json` file via the given [`Vfs`].
     ///
     /// Returns an [`IoError`](ErrorCode::IoError) diagnostic if the file
     /// cannot be read, or a [`MalformedPackageJson`](ErrorCode::MalformedPackageJson)
-    /// diagnostic if the JSON is invalid.
-    pub fn from_path(path: &Path) -> Result<Self, Diagnostic> {
-        let content = std::fs::read_to_string(path).map_err(|e| {
+    /// diagnostic if the JSON is invalid. Filesystem access goes through
+    /// the provided [`Vfs`] trait object, enabling in-memory testing.
+    pub fn from_path(path: &Path, vfs: &dyn Vfs) -> Result<Self, Diagnostic> {
+        let content = vfs.read_to_string(path).map_err(|e| {
             Diagnostic::new(
                 ErrorCode::IoError,
                 format!("failed to read {}: {}", path.display(), e),

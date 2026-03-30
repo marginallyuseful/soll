@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use filescope_core::error::{Diagnostic, ErrorCode};
 use filescope_core::ids::FileId;
 use filescope_core::interner::Interner;
+use filescope_core::vfs::Vfs;
 use filescope_core::workspace::WorkspaceTopology;
 
 use crate::extension_probing::probe_extensions;
@@ -47,14 +48,18 @@ pub fn resolve_workspace_specifier(
 /// when neither is available. Strips `./` prefix from entry values before
 /// joining. Verifies source_entry file existence and falls back to
 /// main_entry if the source file does not exist on disk.
-pub fn resolve_workspace_package(specifier: &str, topology: &WorkspaceTopology) -> Option<PathBuf> {
+pub fn resolve_workspace_package(
+    specifier: &str,
+    topology: &WorkspaceTopology,
+    vfs: &dyn Vfs,
+) -> Option<PathBuf> {
     let pkg = topology.find_by_name(specifier)?;
 
-    // Try source_entry first, verify existence on disk.
+    // Try source_entry first, verify existence via VFS.
     if let Some(entry) = &pkg.source_entry {
         let clean = strip_dot_slash(entry);
         let path = pkg.path.join(clean);
-        if path.is_file() {
+        if vfs.is_file(&path) {
             return Some(path);
         }
     }
@@ -63,7 +68,7 @@ pub fn resolve_workspace_package(specifier: &str, topology: &WorkspaceTopology) 
     if let Some(entry) = &pkg.main_entry {
         let clean = strip_dot_slash(entry);
         let path = pkg.path.join(clean);
-        if path.is_file() {
+        if vfs.is_file(&path) {
             return Some(path);
         }
     }
@@ -96,6 +101,7 @@ impl Resolve for TypeScriptResolver {
         specifier: &str,
         from_file: &Path,
         interner: &mut Interner,
+        vfs: &dyn Vfs,
     ) -> Result<ResolvedModule, Diagnostic> {
         // 1. Relative specifier — extension probing.
         // Bare `"."` (current directory) is treated the same as `"./"` and
@@ -103,7 +109,7 @@ impl Resolve for TypeScriptResolver {
         if specifier.starts_with("./") || specifier.starts_with("../") || specifier == "." {
             let base_dir = from_file.parent().unwrap_or(Path::new("."));
             let resolved_base = base_dir.join(specifier);
-            if let Some(path) = probe_extensions(&resolved_base) {
+            if let Some(path) = probe_extensions(&resolved_base, vfs) {
                 let path = normalize_path(&path);
                 let file_id = FileId::new(interner.intern(path.to_string_lossy().as_ref()));
                 return Ok(ResolvedModule::Source { file_id, path });
@@ -120,13 +126,14 @@ impl Resolve for TypeScriptResolver {
         }
 
         // 2. Workspace package — exact name match.
-        if let Some(path) = resolve_workspace_package(specifier, &self.topology) {
+        if let Some(path) = resolve_workspace_package(specifier, &self.topology, vfs) {
             let file_id = FileId::new(interner.intern(path.to_string_lossy().as_ref()));
             return Ok(ResolvedModule::Source { file_id, path });
         }
 
         // 3. Workspace package subpath — e.g. `@scope/pkg/sub/path`.
-        if let Some(resolved) = resolve_workspace_subpath(specifier, &self.topology, interner) {
+        if let Some(resolved) = resolve_workspace_subpath(specifier, &self.topology, interner, vfs)
+        {
             return Ok(resolved);
         }
 
@@ -172,13 +179,14 @@ fn resolve_workspace_subpath(
     specifier: &str,
     topology: &WorkspaceTopology,
     interner: &mut Interner,
+    vfs: &dyn Vfs,
 ) -> Option<ResolvedModule> {
     let (pkg_name, subpath) = split_package_subpath(specifier)?;
     let pkg = topology.find_by_name(pkg_name)?;
 
     // Try exports map: look up `./subpath` (exports keys use `./` prefix).
     let pkg_json_path = pkg.path.join("package.json");
-    if let Ok(pkg_json) = PackageJson::from_path(&pkg_json_path) {
+    if let Ok(pkg_json) = PackageJson::from_path(&pkg_json_path, vfs) {
         let exports_key = format!("./{subpath}");
         // Prefer types-only export (source), then fall back to general export.
         let exported = pkg_json
@@ -186,7 +194,7 @@ fn resolve_workspace_subpath(
             .or_else(|| pkg_json.resolve_export(&exports_key));
         if let Some(exported) = exported {
             let target = pkg.path.join(strip_dot_slash(&exported));
-            if let Some(path) = probe_extensions(&target) {
+            if let Some(path) = probe_extensions(&target, vfs) {
                 let path = normalize_path(&path);
                 let file_id = FileId::new(interner.intern(path.to_string_lossy().as_ref()));
                 return Some(ResolvedModule::Source { file_id, path });
@@ -196,7 +204,7 @@ fn resolve_workspace_subpath(
 
     // Fallback: filesystem probe relative to package root.
     let target = pkg.path.join(subpath);
-    if let Some(path) = probe_extensions(&target) {
+    if let Some(path) = probe_extensions(&target, vfs) {
         let path = normalize_path(&path);
         let file_id = FileId::new(interner.intern(path.to_string_lossy().as_ref()));
         return Some(ResolvedModule::Source { file_id, path });

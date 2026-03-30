@@ -1,3 +1,4 @@
+use filescope_core::vfs::OsFs;
 use filescope_core::WorkspaceDiscovery;
 use filescope_resolver::composite_discovery::CompositeWorkspaceDiscovery;
 use std::fs;
@@ -23,7 +24,7 @@ fn composite_discovery_pnpm_workspace() {
     .unwrap();
 
     let discovery = CompositeWorkspaceDiscovery::new();
-    let topology = discovery.discover(dir.path()).unwrap();
+    let topology = discovery.discover(dir.path(), &OsFs).unwrap();
     assert_eq!(topology.len(), 1);
     assert!(topology.find_by_name("@scope/core").is_some());
 }
@@ -48,7 +49,7 @@ fn composite_discovery_npm_workspace() {
     .unwrap();
 
     let discovery = CompositeWorkspaceDiscovery::new();
-    let topology = discovery.discover(dir.path()).unwrap();
+    let topology = discovery.discover(dir.path(), &OsFs).unwrap();
     assert_eq!(topology.len(), 1);
     assert!(topology.find_by_name("@scope/ui").is_some());
 }
@@ -81,7 +82,7 @@ fn composite_discovery_pnpm_takes_priority_over_npm() {
     fs::write(npm_pkg.join("package.json"), r#"{ "name": "npm-b" }"#).unwrap();
 
     let discovery = CompositeWorkspaceDiscovery::new();
-    let topology = discovery.discover(dir.path()).unwrap();
+    let topology = discovery.discover(dir.path(), &OsFs).unwrap();
     // Only pnpm packages should be found
     assert_eq!(topology.len(), 1);
     assert!(topology.find_by_name("pnpm-a").is_some());
@@ -94,7 +95,7 @@ fn composite_discovery_pnpm_takes_priority_over_npm() {
 fn composite_discovery_empty_dir_returns_empty_topology() {
     let dir = tempdir().unwrap();
     let discovery = CompositeWorkspaceDiscovery::new();
-    let topology = discovery.discover(dir.path()).unwrap();
+    let topology = discovery.discover(dir.path(), &OsFs).unwrap();
     assert!(topology.is_empty());
     assert_eq!(topology.root(), dir.path());
 }
@@ -111,7 +112,7 @@ fn composite_discovery_package_json_without_workspaces_returns_empty() {
     .unwrap();
 
     let discovery = CompositeWorkspaceDiscovery::new();
-    let topology = discovery.discover(dir.path()).unwrap();
+    let topology = discovery.discover(dir.path(), &OsFs).unwrap();
     assert!(topology.is_empty());
 }
 

@@ -7,6 +7,7 @@
 pub mod error;
 pub mod ids;
 pub mod interner;
+pub mod vfs;
 pub mod workspace;
 
 pub use error::{Diagnostic, DiagnosticBag, ErrorCode, Span};

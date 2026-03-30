@@ -9,6 +9,7 @@ use std::path::Path;
 
 use filescope_core::{
     error::{Diagnostic, DiagnosticBag, ErrorCode},
+    vfs::Vfs,
     workspace::{WorkspaceDiscovery, WorkspaceTopology},
 };
 
@@ -39,9 +40,9 @@ impl WorkspaceDiscovery for PackageJsonWorkspaceDiscovery {
     /// packages via glob expansion. Returns a `WorkspaceDiscoveryFailed`
     /// diagnostic when `package.json` is missing, unreadable, or lacks a
     /// valid `workspaces` field.
-    fn discover(&self, root: &Path) -> Result<WorkspaceTopology, DiagnosticBag> {
+    fn discover(&self, root: &Path, vfs: &dyn Vfs) -> Result<WorkspaceTopology, DiagnosticBag> {
         let pkg_json_path = root.join("package.json");
-        let content = std::fs::read_to_string(&pkg_json_path).map_err(|e| {
+        let content = vfs.read_to_string(&pkg_json_path).map_err(|e| {
             let mut bag = DiagnosticBag::new();
             bag.push(
                 Diagnostic::new(
@@ -77,7 +78,7 @@ impl WorkspaceDiscovery for PackageJsonWorkspaceDiscovery {
             bag
         })?;
 
-        let packages = expand_workspace_globs(root, &patterns)?;
+        let packages = expand_workspace_globs(root, &patterns, vfs)?;
 
         Ok(WorkspaceTopology::new(root.to_path_buf(), packages))
     }
