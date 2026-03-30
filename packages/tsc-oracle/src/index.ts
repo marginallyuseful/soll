@@ -12,6 +12,285 @@ import * as os from "os";
 import ts from "typescript";
 
 // ---------------------------------------------------------------------------
+// Workspace package resolution
+// ---------------------------------------------------------------------------
+
+/**
+ * A discovered workspace package with its source entry point.
+ *
+ * Used by `buildWorkspacePackageMap` to provide a fallback resolution path
+ * for bare package specifiers that `ts.resolveModuleName` treats as external
+ * library imports (i.e., resolved through node_modules symlinks).
+ */
+export interface WorkspacePackage {
+  /** Absolute path to the package directory. */
+  dir: string;
+  /**
+   * Absolute path to the `.ts`/`.tsx` source entry point, if discoverable.
+   * `null` when no source entry can be found.
+   */
+  sourceEntry: string | null;
+  /** Raw `exports` map from package.json, if present. */
+  exports: Record<string, unknown> | null;
+}
+
+const SOURCE_ENTRY_PROBES = [
+  "src/index.ts",
+  "src/index.tsx",
+  "lib/index.ts",
+  "lib/index.tsx",
+  "index.ts",
+  "index.tsx",
+];
+
+/**
+ * Scans `root` for all workspace `package.json` files and builds a map from
+ * package name to its source entry metadata.
+ *
+ * Skips `node_modules`, `dist`, and `.git` directories. Used by `buildGraph`
+ * to resolve cross-package workspace imports to source entry points rather
+ * than dist artifacts.
+ */
+export function buildWorkspacePackageMap(root: string): Map<string, WorkspacePackage> {
+  const map = new Map<string, WorkspacePackage>();
+  scanForPackages(root, map);
+  return map;
+}
+
+function scanForPackages(dir: string, map: Map<string, WorkspacePackage>): void {
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+
+  const pkgJsonPath = path.join(dir, "package.json");
+  if (fs.existsSync(pkgJsonPath)) {
+    try {
+      const pkgJson = JSON.parse(fs.readFileSync(pkgJsonPath, "utf8")) as Record<string, unknown>;
+      if (pkgJson.name && typeof pkgJson.name === "string") {
+        const rawExports =
+          pkgJson.exports && typeof pkgJson.exports === "object"
+            ? (pkgJson.exports as Record<string, unknown>)
+            : null;
+        map.set(pkgJson.name, {
+          dir,
+          sourceEntry: findSourceEntry(dir, pkgJson),
+          exports: rawExports,
+        });
+      }
+    } catch {
+      // ignore malformed package.json
+    }
+  }
+
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    if (SKIP_DIRS.has(entry.name)) continue;
+    scanForPackages(path.join(dir, entry.name), map);
+  }
+}
+
+/**
+ * Determines the `.ts`/`.tsx` source entry point for a package given its
+ * directory and parsed `package.json`.
+ *
+ * Resolution order mirrors `crates/resolver/src/workspace_util.rs`:
+ * 1. `exports["."]` (string or `{types}` condition pointing to a `.ts` file)
+ * 2. `types` field
+ * 3. `main` field (if it ends in `.ts`/`.tsx`)
+ * 4. Probe: `src/index.ts`, `src/index.tsx`, `lib/index.ts`, `lib/index.tsx`, `index.ts`, `index.tsx`
+ */
+export function findSourceEntry(pkgDir: string, pkgJson: Record<string, unknown>): string | null {
+  if (pkgJson.exports && typeof pkgJson.exports === "object") {
+    const exportsMap = pkgJson.exports as Record<string, unknown>;
+    const dot = exportsMap["."];
+    if (dot !== undefined) {
+      const entry = resolveExportsEntry(pkgDir, dot);
+      if (entry) return entry;
+    }
+  }
+
+  if (typeof pkgJson.types === "string") {
+    const candidate = path.join(pkgDir, pkgJson.types);
+    if (isSourceTs(candidate)) return candidate;
+  }
+
+  if (typeof pkgJson.main === "string") {
+    const candidate = path.join(pkgDir, pkgJson.main);
+    if (isSourceTs(candidate)) return candidate;
+  }
+
+  for (const probe of SOURCE_ENTRY_PROBES) {
+    const candidate = path.join(pkgDir, probe);
+    if (fs.existsSync(candidate)) return candidate;
+  }
+
+  return null;
+}
+
+/**
+ * Resolves an `exports` map entry value to an absolute `.ts`/`.tsx` path.
+ *
+ * Handles both string values (`"./src/index.ts"`) and conditional objects
+ * (`{ "types": "./src/index.d.ts", "import": "./src/index.ts" }`).
+ * Returns `null` when the entry does not resolve to a source TypeScript file.
+ */
+function resolveExportsEntry(pkgDir: string, entry: unknown): string | null {
+  if (typeof entry === "string") {
+    const candidate = path.join(pkgDir, entry);
+    return isSourceTs(candidate) ? candidate : null;
+  }
+  if (entry && typeof entry === "object") {
+    const obj = entry as Record<string, unknown>;
+    for (const key of ["types", "import", "require", "default"]) {
+      if (typeof obj[key] === "string") {
+        const candidate = path.join(pkgDir, obj[key] as string);
+        if (isSourceTs(candidate)) return candidate;
+      }
+    }
+  }
+  return null;
+}
+
+/** Returns true if `absPath` is an existing `.ts`/`.tsx` source file (not `.d.ts`). */
+function isSourceTs(absPath: string): boolean {
+  const isTs =
+    (absPath.endsWith(".ts") && !absPath.endsWith(".d.ts")) ||
+    (absPath.endsWith(".tsx") && !absPath.endsWith(".d.tsx"));
+  return isTs && fs.existsSync(absPath);
+}
+
+/**
+ * Splits a bare module specifier into its package name and subpath.
+ *
+ * Examples:
+ * - `"@scope/name"` → `{ pkgName: "@scope/name", subpath: "." }`
+ * - `"@scope/name/sub"` → `{ pkgName: "@scope/name", subpath: "./sub" }`
+ * - `"pkg"` → `{ pkgName: "pkg", subpath: "." }`
+ * - `"pkg/sub"` → `{ pkgName: "pkg", subpath: "./sub" }`
+ */
+function splitSpecifier(spec: string): { pkgName: string; subpath: string } {
+  if (spec.startsWith("@")) {
+    const parts = spec.split("/");
+    if (parts.length <= 2) return { pkgName: spec, subpath: "." };
+    return { pkgName: `${parts[0]}/${parts[1]}`, subpath: "./" + parts.slice(2).join("/") };
+  }
+  const slashIdx = spec.indexOf("/");
+  if (slashIdx === -1) return { pkgName: spec, subpath: "." };
+  return { pkgName: spec.slice(0, slashIdx), subpath: "./" + spec.slice(slashIdx + 1) };
+}
+
+/**
+ * Resolves a subpath export specifier (e.g. `"./utils"`) against a package's
+ * `exports` map, supporting exact matches and `*` wildcard patterns.
+ *
+ * Returns an absolute `.ts`/`.tsx` path if found, otherwise `null`.
+ */
+function resolveSubpathFromExports(pkg: WorkspacePackage, subpath: string): string | null {
+  if (!pkg.exports) return null;
+
+  const exact = pkg.exports[subpath];
+  if (exact !== undefined) {
+    return resolveExportsEntry(pkg.dir, exact);
+  }
+
+  for (const [pattern, value] of Object.entries(pkg.exports)) {
+    if (!pattern.includes("*")) continue;
+    const starIdx = pattern.indexOf("*");
+    const prefix = pattern.slice(0, starIdx);
+    const suffix = pattern.slice(starIdx + 1);
+    if (subpath.startsWith(prefix) && subpath.endsWith(suffix)) {
+      const wildcard = subpath.slice(prefix.length, subpath.length - suffix.length || undefined);
+      if (typeof value === "string") {
+        const resolved = value.replace("*", wildcard);
+        const candidate = path.join(pkg.dir, resolved);
+        if (isSourceTs(candidate)) return candidate;
+      }
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Probes conventional source locations for a subpath within a package directory.
+ *
+ * Tries `src/<sub>.ts`, `src/<sub>.tsx`, `src/<sub>/index.ts`, etc.
+ * Returns an absolute path if found, otherwise `null`.
+ */
+function probeSubpath(pkgDir: string, subpath: string): string | null {
+  const base = subpath.startsWith("./") ? subpath.slice(2) : subpath;
+  const probes = [
+    `src/${base}.ts`,
+    `src/${base}.tsx`,
+    `src/${base}/index.ts`,
+    `src/${base}/index.tsx`,
+    `${base}.ts`,
+    `${base}.tsx`,
+  ];
+  for (const probe of probes) {
+    const candidate = path.join(pkgDir, probe);
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
+
+
+    // Also try index files for .js (e.g. `./utils/index.js` → `utils/index.ts`)
+    if (jsExt === ".js") {
+      const stemPath = path.join(baseDir, stem);
+      for (const index of ["index.ts", "index.tsx"]) {
+        const candidate = path.join(stemPath, index);
+        const rel = path.relative(root, candidate);
+        if (fileSet.has(rel) && rel !== selfRel) return rel;
+      }
+    }
+
+    // Had a JS ext but no TS match — don't fall through.
+    return null;
+  }
+  return null;
+}
+
+/**
+ * Resolves a bare package specifier to an in-repo source file using the
+ * workspace package map.
+ *
+ * Used as a fallback when `ts.resolveModuleName` marks a resolution as an
+ * external library import (which happens for workspace packages resolved
+ * through node_modules symlinks).
+ *
+ * Returns a repo-root-relative path if the specifier maps to a known
+ * workspace package source entry that is present in `fileSet`, otherwise `null`.
+ */
+function resolveWorkspaceSpecifier(
+  spec: string,
+  workspaceMap: Map<string, WorkspacePackage>,
+  root: string,
+  fileSet: Set<string>,
+  selfRel: string
+): string | null {
+  const { pkgName, subpath } = splitSpecifier(spec);
+  const pkg = workspaceMap.get(pkgName);
+  if (!pkg) return null;
+
+  let targetAbs: string | null = null;
+
+  if (subpath === ".") {
+    targetAbs = pkg.sourceEntry;
+  } else {
+    targetAbs = resolveSubpathFromExports(pkg, subpath) ?? probeSubpath(pkg.dir, subpath);
+  }
+
+  if (!targetAbs) return null;
+  const rel = path.relative(root, targetAbs);
+  return fileSet.has(rel) && rel !== selfRel ? rel : null;
+}
+
+// ---------------------------------------------------------------------------
 // CLI argument parsing
 // ---------------------------------------------------------------------------
 
@@ -219,7 +498,9 @@ export interface OracleOutput {
  *
  * For each file, parses it with the TypeScript compiler and resolves each
  * import specifier using `ts.resolveModuleName` with the nearest tsconfig.
- * External library imports are excluded — only intra-repo edges are recorded.
+ * External library imports that resolve outside the file set are re-attempted
+ * via the workspace package map, so cross-package workspace imports are
+ * included even when they are flagged as external by TypeScript.
  *
  * @param root       Absolute path to the repository root.
  * @param relFiles   Repo-root-relative paths of all source files to include.
@@ -231,6 +512,7 @@ export function buildGraph(
   changedRel: string
 ): OracleOutput {
   const fileSet = new Set(relFiles);
+  const workspaceMap = buildWorkspacePackageMap(root);
   const edges: Record<string, string[]> = {};
   const reverseEdges: Record<string, string[]> = {};
 
@@ -255,13 +537,29 @@ export function buildGraph(
     const targets = new Set<string>();
 
     for (const spec of specifiers) {
+      let targetRel: string | null = null;
+
       const resolved = ts.resolveModuleName(spec, absPath, compilerOptions, ts.sys);
       if (resolved.resolvedModule && !resolved.resolvedModule.isExternalLibraryImport) {
         const resolvedAbs = resolved.resolvedModule.resolvedFileName;
         const resolvedRel = path.relative(root, resolvedAbs);
         if (fileSet.has(resolvedRel) && resolvedRel !== rel) {
-          targets.add(resolvedRel);
+          targetRel = resolvedRel;
         }
+      }
+
+      // Workspace source-entry fallback: when tsc resolves to a dist artifact
+      // or flags the import as external (node_modules symlink), re-resolve
+      // using the workspace package map to find the source entry point.
+      if (targetRel === null && !spec.startsWith(".")) {
+        targetRel = resolveWorkspaceSpecifier(spec, workspaceMap, root, fileSet, rel);
+      }
+
+
+      }
+
+      if (targetRel !== null) {
+        targets.add(targetRel);
       }
     }
 

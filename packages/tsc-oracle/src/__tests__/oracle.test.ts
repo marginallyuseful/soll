@@ -10,6 +10,8 @@ import {
   collectTsFiles,
   extractImports,
   buildGraph,
+  buildWorkspacePackageMap,
+  findSourceEntry,
   createTempFixture,
 } from "../index";
 
@@ -134,6 +136,142 @@ test("buildGraph handles missing changed file gracefully", () => {
     const files = collectTsFiles(root, []);
     const output = buildGraph(root, files, "nonexistent.ts");
     expect(output.affected).toEqual([]);
+  } finally {
+    cleanupFixture(root);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// buildWorkspacePackageMap
+// ---------------------------------------------------------------------------
+
+test("buildWorkspacePackageMap finds packages with exports['.'] source entry", () => {
+  const root = createTempFixture({
+    "packages/a/package.json": JSON.stringify({
+      name: "@test/a",
+      exports: { ".": "./src/index.ts" },
+    }),
+    "packages/a/src/index.ts": "export const a = 1;",
+  });
+
+  try {
+    const map = buildWorkspacePackageMap(root);
+    const pkg = map.get("@test/a");
+    expect(pkg).toBeDefined();
+    expect(pkg!.sourceEntry).toBe(path.join(root, "packages/a/src/index.ts"));
+  } finally {
+    cleanupFixture(root);
+  }
+});
+
+test("buildWorkspacePackageMap finds packages with main pointing to .ts", () => {
+  const root = createTempFixture({
+    "packages/b/package.json": JSON.stringify({ name: "@test/b", main: "./src/index.ts" }),
+    "packages/b/src/index.ts": "export const b = 2;",
+  });
+
+  try {
+    const map = buildWorkspacePackageMap(root);
+    const pkg = map.get("@test/b");
+    expect(pkg?.sourceEntry).toBe(path.join(root, "packages/b/src/index.ts"));
+  } finally {
+    cleanupFixture(root);
+  }
+});
+
+test("buildWorkspacePackageMap probes src/index.ts when no explicit entry", () => {
+  const root = createTempFixture({
+    "packages/c/package.json": JSON.stringify({ name: "@test/c" }),
+    "packages/c/src/index.ts": "export const c = 3;",
+  });
+
+  try {
+    const map = buildWorkspacePackageMap(root);
+    const pkg = map.get("@test/c");
+    expect(pkg?.sourceEntry).toBe(path.join(root, "packages/c/src/index.ts"));
+  } finally {
+    cleanupFixture(root);
+  }
+});
+
+test("buildWorkspacePackageMap does not descend into node_modules or dist", () => {
+  const root = createTempFixture({
+    "node_modules/@external/pkg/package.json": JSON.stringify({ name: "@external/pkg" }),
+    "node_modules/@external/pkg/index.ts": "export const x = 1;",
+    "dist/some/package.json": JSON.stringify({ name: "dist-pkg" }),
+  });
+
+  try {
+    const map = buildWorkspacePackageMap(root);
+    expect(map.has("@external/pkg")).toBe(false);
+    expect(map.has("dist-pkg")).toBe(false);
+  } finally {
+    cleanupFixture(root);
+  }
+});
+
+test("findSourceEntry prefers exports['.'] over main", () => {
+  const root = createTempFixture({
+    "src/index.ts": "export const x = 1;",
+    "src/other.ts": "export const y = 2;",
+  });
+
+  try {
+    const entry = findSourceEntry(root, {
+      name: "pkg",
+      exports: { ".": "./src/index.ts" },
+      main: "./src/other.ts",
+    });
+    expect(entry).toBe(path.join(root, "src/index.ts"));
+  } finally {
+    cleanupFixture(root);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// buildGraph — workspace cross-package resolution
+// ---------------------------------------------------------------------------
+
+test("buildGraph resolves bare workspace package imports to source entry", () => {
+  const root = createTempFixture({
+    "packages/ui/package.json": JSON.stringify({ name: "@test/ui", main: "./src/index.ts" }),
+    "packages/ui/src/index.ts": "export const ui = 1;",
+    "packages/app/package.json": JSON.stringify({ name: "@test/app" }),
+    "packages/app/src/main.ts": `import { ui } from "@test/ui";\nexport const app = ui;`,
+  });
+
+  try {
+    const files = collectTsFiles(root, []);
+    const output = buildGraph(root, files, "packages/ui/src/index.ts");
+
+    expect(output.edges["packages/app/src/main.ts"]).toContain(
+      "packages/ui/src/index.ts"
+    );
+    expect(output.affected).toContain("packages/app/src/main.ts");
+  } finally {
+    cleanupFixture(root);
+  }
+});
+
+
+test("buildGraph resolves workspace imports with exports['.'] pointing directly to .ts", () => {
+  const root = createTempFixture({
+    "packages/schema/package.json": JSON.stringify({
+      name: "@test/schema",
+      exports: { ".": "./src/index.ts", "./*": "./src/*.ts" },
+    }),
+    "packages/schema/src/index.ts": "export const Schema = {};",
+    "packages/consumer/src/a.ts": `import { Schema } from "@test/schema";\nexport const x = Schema;`,
+  });
+
+  try {
+    const files = collectTsFiles(root, []);
+    const output = buildGraph(root, files, "packages/schema/src/index.ts");
+
+    expect(output.edges["packages/consumer/src/a.ts"]).toContain(
+      "packages/schema/src/index.ts"
+    );
+    expect(output.affected).toContain("packages/consumer/src/a.ts");
   } finally {
     cleanupFixture(root);
   }
