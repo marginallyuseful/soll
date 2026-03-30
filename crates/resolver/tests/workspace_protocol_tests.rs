@@ -1,3 +1,4 @@
+use filescope_core::vfs::OsFs;
 use filescope_core::workspace::{WorkspacePackage, WorkspaceTopology};
 use filescope_resolver::typescript::{resolve_workspace_package, resolve_workspace_specifier};
 use std::fs;
@@ -63,14 +64,14 @@ fn workspace_protocol_resolve_specifier_not_found() {
 #[test]
 fn workspace_protocol_resolve_package_with_main() {
     let (dir, topology) = make_topology_on_disk();
-    let result = resolve_workspace_package("@scope/logger", &topology);
+    let result = resolve_workspace_package("@scope/logger", &topology, &OsFs);
     assert_eq!(result, Some(dir.path().join("libs/logger/src/index.ts")));
 }
 
 #[test]
 fn workspace_protocol_resolve_package_env_config() {
     let (dir, topology) = make_topology_on_disk();
-    let result = resolve_workspace_package("@scope/env-config", &topology);
+    let result = resolve_workspace_package("@scope/env-config", &topology, &OsFs);
     assert_eq!(
         result,
         Some(dir.path().join("libs/env-config/src/index.ts"))
@@ -80,7 +81,7 @@ fn workspace_protocol_resolve_package_env_config() {
 #[test]
 fn workspace_protocol_resolve_package_no_main() {
     let (dir, topology) = make_topology_on_disk();
-    let result = resolve_workspace_package("@scope/no-main", &topology);
+    let result = resolve_workspace_package("@scope/no-main", &topology, &OsFs);
     // Without a main entry, returns the package directory itself.
     assert_eq!(result, Some(dir.path().join("libs/no-main")));
 }
@@ -88,7 +89,7 @@ fn workspace_protocol_resolve_package_no_main() {
 #[test]
 fn workspace_protocol_resolve_package_not_found() {
     let (_dir, topology) = make_topology_on_disk();
-    let result = resolve_workspace_package("@scope/nonexistent", &topology);
+    let result = resolve_workspace_package("@scope/nonexistent", &topology, &OsFs);
     assert_eq!(result, None);
 }
 
@@ -96,7 +97,7 @@ fn workspace_protocol_resolve_package_not_found() {
 fn workspace_protocol_resolve_package_external() {
     let (_dir, topology) = make_topology_on_disk();
     // Third-party packages are not in the topology.
-    let result = resolve_workspace_package("zod", &topology);
+    let result = resolve_workspace_package("zod", &topology, &OsFs);
     assert_eq!(result, None);
 }
 
@@ -118,7 +119,7 @@ fn workspace_protocol_source_entry_dot_slash_prefix_stripped() {
         source_entry: Some("./src/index.ts".to_string()),
     }];
     let topology = WorkspaceTopology::new(root, packages);
-    let result = resolve_workspace_package("@trpc/server", &topology).unwrap();
+    let result = resolve_workspace_package("@trpc/server", &topology, &OsFs).unwrap();
     // Path must NOT contain "./" — should be <pkg_dir>/src/index.ts, not <pkg_dir>/./src/index.ts
     assert_eq!(result, pkg_dir.join("src/index.ts"));
     assert!(
@@ -144,7 +145,7 @@ fn workspace_protocol_main_entry_dot_slash_prefix_stripped() {
         source_entry: None,
     }];
     let topology = WorkspaceTopology::new(root, packages);
-    let result = resolve_workspace_package("@trpc/server", &topology).unwrap();
+    let result = resolve_workspace_package("@trpc/server", &topology, &OsFs).unwrap();
     assert_eq!(result, pkg_dir.join("dist/index.cjs"));
     assert!(
         !result.to_string_lossy().contains("/./"),
@@ -169,7 +170,7 @@ fn workspace_protocol_entry_without_dot_slash_unchanged() {
         source_entry: Some("src/index.ts".to_string()),
     }];
     let topology = WorkspaceTopology::new(root, packages);
-    let result = resolve_workspace_package("@scope/pkg", &topology).unwrap();
+    let result = resolve_workspace_package("@scope/pkg", &topology, &OsFs).unwrap();
     assert_eq!(result, pkg_dir.join("src/index.ts"));
 }
 
@@ -190,7 +191,7 @@ fn workspace_protocol_nonexistent_source_entry_falls_back_to_main() {
         source_entry: Some("src/index.ts".to_string()),
     }];
     let topology = WorkspaceTopology::new(root, packages);
-    let result = resolve_workspace_package("@trpc/server", &topology).unwrap();
+    let result = resolve_workspace_package("@trpc/server", &topology, &OsFs).unwrap();
     // source_entry doesn't exist -> falls back to main_entry
     assert_eq!(result, pkg_dir.join("dist/index.cjs"));
 }
@@ -212,7 +213,7 @@ fn workspace_protocol_nonexistent_source_and_main_falls_back_to_dir() {
         source_entry: Some("src/index.ts".to_string()),
     }];
     let topology = WorkspaceTopology::new(root, packages);
-    let result = resolve_workspace_package("@trpc/server", &topology).unwrap();
+    let result = resolve_workspace_package("@trpc/server", &topology, &OsFs).unwrap();
     // Both entries missing -> falls back to package directory
     assert_eq!(result, pkg_dir);
 }

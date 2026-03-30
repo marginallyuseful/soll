@@ -97,13 +97,15 @@ fn workspace_discovery_trait_is_object_safe() {
         fn discover(
             &self,
             _root: &std::path::Path,
+            _vfs: &dyn filescope_core::vfs::Vfs,
         ) -> Result<WorkspaceTopology, filescope_core::error::DiagnosticBag> {
             Ok(WorkspaceTopology::new(PathBuf::from("/mock"), vec![]))
         }
     }
 
     let discovery: &dyn WorkspaceDiscovery = &MockDiscovery;
-    let result = discovery.discover(std::path::Path::new("/test"));
+    let fs = filescope_core::vfs::MemoryFs::new();
+    let result = discovery.discover(std::path::Path::new("/test"), &fs);
     assert!(result.is_ok());
     let topology = result.unwrap();
     assert!(topology.is_empty());

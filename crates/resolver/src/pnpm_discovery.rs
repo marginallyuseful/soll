@@ -8,6 +8,7 @@ use std::path::Path;
 
 use filescope_core::{
     error::{Diagnostic, DiagnosticBag, ErrorCode},
+    vfs::Vfs,
     workspace::{WorkspaceDiscovery, WorkspaceTopology},
 };
 
@@ -34,9 +35,9 @@ impl Default for PnpmWorkspaceDiscovery {
 }
 
 impl WorkspaceDiscovery for PnpmWorkspaceDiscovery {
-    fn discover(&self, root: &Path) -> Result<WorkspaceTopology, DiagnosticBag> {
+    fn discover(&self, root: &Path, vfs: &dyn Vfs) -> Result<WorkspaceTopology, DiagnosticBag> {
         let yaml_path = root.join("pnpm-workspace.yaml");
-        let content = std::fs::read_to_string(&yaml_path).map_err(|e| {
+        let content = vfs.read_to_string(&yaml_path).map_err(|e| {
             let mut bag = DiagnosticBag::new();
             bag.push(
                 Diagnostic::new(
@@ -70,7 +71,7 @@ impl WorkspaceDiscovery for PnpmWorkspaceDiscovery {
             })
             .unwrap_or_default();
 
-        let packages = expand_workspace_globs(root, &patterns)?;
+        let packages = expand_workspace_globs(root, &patterns, vfs)?;
 
         Ok(WorkspaceTopology::new(root.to_path_buf(), packages))
     }

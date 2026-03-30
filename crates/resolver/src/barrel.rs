@@ -10,6 +10,7 @@ use std::path::Path;
 use filescope_core::error::DiagnosticBag;
 use filescope_core::ids::FileId;
 use filescope_core::interner::Interner;
+use filescope_core::vfs::Vfs;
 use filescope_parser::types::{ExportKind, ParsedFile};
 
 use crate::types::Resolve;
@@ -25,19 +26,25 @@ pub struct BarrelResolver<'a> {
     parsed_files: &'a HashMap<FileId, ParsedFile>,
     resolver: &'a TypeScriptResolver,
     interner: &'a mut Interner,
+    vfs: &'a dyn Vfs,
 }
 
 impl<'a> BarrelResolver<'a> {
     /// Creates a new barrel resolver.
+    ///
+    /// The `vfs` parameter is passed through to the underlying resolver
+    /// for filesystem access during re-export chain resolution.
     pub fn new(
         parsed_files: &'a HashMap<FileId, ParsedFile>,
         resolver: &'a TypeScriptResolver,
         interner: &'a mut Interner,
+        vfs: &'a dyn Vfs,
     ) -> Self {
         Self {
             parsed_files,
             resolver,
             interner,
+            vfs,
         }
     }
 
@@ -104,7 +111,7 @@ impl<'a> BarrelResolver<'a> {
             let specifier_str = spec.resolve(self.interner).to_string();
             match self
                 .resolver
-                .resolve(&specifier_str, from_path, self.interner)
+                .resolve(&specifier_str, from_path, self.interner, self.vfs)
             {
                 Ok(crate::types::ResolvedModule::Source {
                     file_id: target, ..
@@ -168,7 +175,7 @@ impl<'a> BarrelResolver<'a> {
             let specifier_str = spec.resolve(self.interner).to_string();
             match self
                 .resolver
-                .resolve(&specifier_str, from_path, self.interner)
+                .resolve(&specifier_str, from_path, self.interner, self.vfs)
             {
                 Ok(crate::types::ResolvedModule::Source {
                     file_id: target, ..

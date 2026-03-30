@@ -11,6 +11,7 @@
 //! is configured.  The tests skip gracefully (via early return) when optional
 //! paths inside the repo are absent.
 
+use filescope_core::vfs::OsFs;
 use filescope_graph::affected::AffectedSet;
 use filescope_graph::build::GraphBuilder;
 use filescope_resolver::typescript::TypeScriptResolver;
@@ -39,9 +40,9 @@ fn target_repo_parse_all_files_zero_errors() {
         "expected TS files in target repo, found none"
     );
 
-    let topology = discover_workspace(&fixture.root);
+    let topology = discover_workspace(&fixture.root, &OsFs);
     let resolver = TypeScriptResolver::new(topology);
-    let result = GraphBuilder::new().build(&files, &resolver);
+    let result = GraphBuilder::new().build(&files, &resolver, &OsFs);
 
     let parse_errors: Vec<_> = result
         .diagnostics
@@ -63,9 +64,9 @@ fn target_repo_parse_all_files_zero_errors() {
 fn target_repo_build_graph_expected_size() {
     let fixture = target_repo();
     let files = collect_ts_files(&fixture.root, &[]);
-    let topology = discover_workspace(&fixture.root);
+    let topology = discover_workspace(&fixture.root, &OsFs);
     let resolver = TypeScriptResolver::new(topology);
-    let result = GraphBuilder::new().build(&files, &resolver);
+    let result = GraphBuilder::new().build(&files, &resolver, &OsFs);
 
     let node_count = result.graph.node_count();
 
@@ -86,9 +87,9 @@ fn target_repo_build_graph_expected_size() {
 fn target_repo_affected_set_logger_change() {
     let fixture = target_repo();
     let files = collect_ts_files(&fixture.root, &[]);
-    let topology = discover_workspace(&fixture.root);
+    let topology = discover_workspace(&fixture.root, &OsFs);
     let resolver = TypeScriptResolver::new(topology);
-    let result = GraphBuilder::new().build(&files, &resolver);
+    let result = GraphBuilder::new().build(&files, &resolver, &OsFs);
 
     // Find the logger file
     let logger_path = fixture.root.join("libs/logger/src/logger.ts");
@@ -118,9 +119,9 @@ fn target_repo_affected_set_logger_change() {
 fn target_repo_affected_set_disconnected_apps() {
     let fixture = target_repo();
     let files = collect_ts_files(&fixture.root, &[]);
-    let topology = discover_workspace(&fixture.root);
+    let topology = discover_workspace(&fixture.root, &OsFs);
     let resolver = TypeScriptResolver::new(topology);
-    let result = GraphBuilder::new().build(&files, &resolver);
+    let result = GraphBuilder::new().build(&files, &resolver, &OsFs);
 
     // Find an app-local file (e.g. in apps/automerge)
     let app_file = fixture
@@ -161,11 +162,11 @@ fn target_repo_affected_set_disconnected_apps() {
 fn target_repo_performance_under_10s() {
     let fixture = target_repo();
     let files = collect_ts_files(&fixture.root, &[]);
-    let topology = discover_workspace(&fixture.root);
+    let topology = discover_workspace(&fixture.root, &OsFs);
     let resolver = TypeScriptResolver::new(topology);
 
     let start = std::time::Instant::now();
-    let result = GraphBuilder::new().build(&files, &resolver);
+    let result = GraphBuilder::new().build(&files, &resolver, &OsFs);
     let elapsed = start.elapsed();
 
     assert!(
@@ -183,9 +184,9 @@ fn target_repo_no_unexpected_cycles() {
 
     let fixture = target_repo();
     let files = collect_ts_files(&fixture.root, &[]);
-    let topology = discover_workspace(&fixture.root);
+    let topology = discover_workspace(&fixture.root, &OsFs);
     let resolver = TypeScriptResolver::new(topology);
-    let result = GraphBuilder::new().build(&files, &resolver);
+    let result = GraphBuilder::new().build(&files, &resolver, &OsFs);
 
     let cycles = detect_cycles(&result.graph);
 

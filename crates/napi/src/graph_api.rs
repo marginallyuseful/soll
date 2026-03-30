@@ -9,6 +9,7 @@
 use std::path::PathBuf;
 use std::sync::Mutex;
 
+use filescope_core::vfs::OsFs;
 use filescope_core::workspace::WorkspaceTopology;
 use filescope_graph::build::{GraphBuildResult, GraphBuilder};
 use filescope_resolver::typescript::TypeScriptResolver;
@@ -48,7 +49,8 @@ pub fn build_graph_inner(input: BuildGraphInput) -> JsGraphResult {
     let topology = WorkspaceTopology::new(PathBuf::from(&input.root), vec![]);
     let resolver = TypeScriptResolver::new(topology);
 
-    let result = GraphBuilder::new().build(&files, &resolver);
+    let vfs = OsFs;
+    let result = GraphBuilder::new().build(&files, &resolver, &vfs);
 
     let file_count = result.graph.node_count() as u32;
     let edge_count = result.graph.edge_count() as u32;

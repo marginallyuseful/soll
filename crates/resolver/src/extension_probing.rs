@@ -7,6 +7,7 @@
 //! specifiers. Implements the probing order defined by TypeScript's
 //! `bundler` module resolution.
 
+use filescope_core::vfs::Vfs;
 use std::path::{Path, PathBuf};
 
 /// File extensions tried when resolving a TypeScript import without an
@@ -47,14 +48,17 @@ pub const JS_REMAP: &[(&str, &[&str])] = &[
 /// 3. `base/index.ts`, `base/index.tsx`
 ///
 /// Returns the first path that exists on disk, or `None` if no match is found.
-pub fn probe_extensions(base: &Path) -> Option<PathBuf> {
+///
+/// Filesystem access goes through the provided [`Vfs`] trait object,
+/// enabling in-memory testing without touching the real disk.
+pub fn probe_extensions(base: &Path, vfs: &dyn Vfs) -> Option<PathBuf> {
     let base_str = base.as_os_str().to_string_lossy();
 
     // 0. If base already has a recognized TS extension, check it as-is.
     //    This handles explicit-extension imports like `./auth.ts` used with
     //    moduleResolution "node16" / "nodenext" / "bundler".
     if has_ts_extension(&base_str) {
-        return if base.is_file() {
+        return if vfs.is_file(base) {
             Some(base.to_path_buf())
         } else {
             None
@@ -66,7 +70,7 @@ pub fn probe_extensions(base: &Path) -> Option<PathBuf> {
         if let Some(stem) = base_str.strip_suffix(js_ext) {
             for ts_ext in ts_exts {
                 let candidate = PathBuf::from(format!("{}{}", stem, ts_ext));
-                if candidate.is_file() {
+                if vfs.is_file(&candidate) {
                     return Some(candidate);
                 }
             }
@@ -75,7 +79,7 @@ pub fn probe_extensions(base: &Path) -> Option<PathBuf> {
                 let stem_path = Path::new(stem);
                 for index in INDEX_FILES {
                     let candidate = stem_path.join(index);
-                    if candidate.is_file() {
+                    if vfs.is_file(&candidate) {
                         return Some(candidate);
                     }
                 }
@@ -89,7 +93,7 @@ pub fn probe_extensions(base: &Path) -> Option<PathBuf> {
     // 2. Extensionless specifier -- try appending each extension to the base path.
     for ext in TYPESCRIPT_EXTENSIONS {
         let candidate = PathBuf::from(format!("{}{}", base_str, ext));
-        if candidate.is_file() {
+        if vfs.is_file(&candidate) {
             return Some(candidate);
         }
     }
@@ -97,7 +101,7 @@ pub fn probe_extensions(base: &Path) -> Option<PathBuf> {
     // 3. Try index files inside the base path as a directory.
     for index in INDEX_FILES {
         let candidate = base.join(index);
-        if candidate.is_file() {
+        if vfs.is_file(&candidate) {
             return Some(candidate);
         }
     }

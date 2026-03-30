@@ -3,6 +3,7 @@
 /// Verifies that the graph builder and resolver produce matching FileIds so that
 /// resolved imports always connect to registered graph nodes.
 use filescope_core::ids::FileId;
+use filescope_core::vfs::OsFs;
 use filescope_core::workspace::WorkspaceTopology;
 use filescope_graph::build::GraphBuilder;
 use filescope_resolver::typescript::TypeScriptResolver;
@@ -26,7 +27,7 @@ fn resolver_and_graph_builder_produce_matching_file_ids() {
 
     let files = vec![src.join("main.ts"), src.join("utils.ts")];
 
-    let result = GraphBuilder::new().build(&files, &resolver);
+    let result = GraphBuilder::new().build(&files, &resolver, &OsFs);
 
     // The graph should have an edge from main.ts to utils.ts.
     let main_id = result
@@ -72,7 +73,7 @@ fn resolver_and_graph_builder_match_with_parent_dir_paths() {
 
     let files = vec![src_a.join("foo.ts"), src_b.join("bar.ts")];
 
-    let result = GraphBuilder::new().build(&files, &resolver);
+    let result = GraphBuilder::new().build(&files, &resolver, &OsFs);
 
     // Check that the edge exists (foo.ts -> bar.ts).
     let foo_id = result
@@ -157,7 +158,7 @@ fn workspace_subpath_import_creates_graph_edge() {
         server_dir.join("src/adapters/fetch.ts"),
     ];
 
-    let result = GraphBuilder::new().build(&files, &resolver);
+    let result = GraphBuilder::new().build(&files, &resolver, &OsFs);
 
     // main.ts should have an edge to adapters/fetch.ts.
     let main_id = result

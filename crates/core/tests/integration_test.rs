@@ -80,12 +80,17 @@ fn integration_end_to_end_workflow() {
 fn integration_workspace_discovery_trait_usable() {
     struct NullDiscovery;
     impl WorkspaceDiscovery for NullDiscovery {
-        fn discover(&self, root: &Path) -> Result<WorkspaceTopology, DiagnosticBag> {
+        fn discover(
+            &self,
+            root: &Path,
+            _vfs: &dyn filescope_core::vfs::Vfs,
+        ) -> Result<WorkspaceTopology, DiagnosticBag> {
             Ok(WorkspaceTopology::new(root.to_path_buf(), vec![]))
         }
     }
 
     let discovery = NullDiscovery;
-    let result = discovery.discover(Path::new("/test"));
+    let fs = filescope_core::vfs::MemoryFs::new();
+    let result = discovery.discover(Path::new("/test"), &fs);
     assert!(result.is_ok());
 }

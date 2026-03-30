@@ -7,6 +7,7 @@
 ///
 /// Graph-level integration tests for REL-003 live in
 /// `crates/graph/tests/relative_import_graph_tests.rs`.
+use filescope_core::vfs::OsFs;
 use filescope_core::workspace::{WorkspacePackage, WorkspaceTopology};
 use filescope_core::Interner;
 use filescope_resolver::extension_probing::probe_extensions;
@@ -28,7 +29,7 @@ fn probe_extensions_exact_ts_extension_exists() {
 
     // When the base path already has a .ts extension and the file exists,
     // probe_extensions should return it directly without appending more extensions.
-    let result = probe_extensions(&target);
+    let result = probe_extensions(&target, &OsFs);
     assert_eq!(result, Some(target));
 }
 
@@ -38,7 +39,7 @@ fn probe_extensions_exact_tsx_extension_exists() {
     let target = dir.path().join("Component.tsx");
     fs::write(&target, "export default function C() {}").unwrap();
 
-    let result = probe_extensions(&target);
+    let result = probe_extensions(&target, &OsFs);
     assert_eq!(result, Some(target));
 }
 
@@ -48,7 +49,7 @@ fn probe_extensions_exact_dts_extension_exists() {
     let target = dir.path().join("types.d.ts");
     fs::write(&target, "export type Foo = string;").unwrap();
 
-    let result = probe_extensions(&target);
+    let result = probe_extensions(&target, &OsFs);
     assert_eq!(result, Some(target));
 }
 
@@ -58,7 +59,7 @@ fn probe_extensions_exact_mts_extension_exists() {
     let target = dir.path().join("utils.mts");
     fs::write(&target, "export const x = 1;").unwrap();
 
-    let result = probe_extensions(&target);
+    let result = probe_extensions(&target, &OsFs);
     assert_eq!(result, Some(target));
 }
 
@@ -68,7 +69,7 @@ fn probe_extensions_exact_cts_extension_exists() {
     let target = dir.path().join("utils.cts");
     fs::write(&target, "export const x = 1;").unwrap();
 
-    let result = probe_extensions(&target);
+    let result = probe_extensions(&target, &OsFs);
     assert_eq!(result, Some(target));
 }
 
@@ -78,7 +79,7 @@ fn probe_extensions_exact_ts_extension_not_found() {
     let target = dir.path().join("nonexistent.ts");
 
     // File doesn't exist — should return None, not try nonexistent.ts.ts
-    let result = probe_extensions(&target);
+    let result = probe_extensions(&target, &OsFs);
     assert_eq!(result, None);
 }
 
@@ -88,7 +89,7 @@ fn probe_extensions_extensionless_still_works() {
     let dir = tempdir().unwrap();
     fs::write(dir.path().join("utils.ts"), "").unwrap();
 
-    let result = probe_extensions(&dir.path().join("utils"));
+    let result = probe_extensions(&dir.path().join("utils"), &OsFs);
     assert_eq!(result, Some(dir.path().join("utils.ts")));
 }
 
@@ -98,7 +99,7 @@ fn probe_extensions_js_remap_still_works() {
     let dir = tempdir().unwrap();
     fs::write(dir.path().join("utils.ts"), "").unwrap();
 
-    let result = probe_extensions(&dir.path().join("utils.js"));
+    let result = probe_extensions(&dir.path().join("utils.js"), &OsFs);
     assert_eq!(result, Some(dir.path().join("utils.ts")));
 }
 
@@ -177,7 +178,7 @@ fn workspace_subpath_via_exports_map() {
 
     let from = dir.path().join("apps/web/src/main.ts");
     let result = resolver
-        .resolve("@scope/server/adapters/fetch", &from, &mut interner)
+        .resolve("@scope/server/adapters/fetch", &from, &mut interner, &OsFs)
         .unwrap();
 
     match result {
@@ -201,7 +202,12 @@ fn workspace_subpath_via_filesystem_probe() {
     // @scope/client/src/utils/helper — no matching exports entry, but file exists.
     let from = dir.path().join("apps/web/src/main.ts");
     let result = resolver
-        .resolve("@scope/client/src/utils/helper", &from, &mut interner)
+        .resolve(
+            "@scope/client/src/utils/helper",
+            &from,
+            &mut interner,
+            &OsFs,
+        )
         .unwrap();
 
     match result {
@@ -222,7 +228,7 @@ fn workspace_subpath_not_found_falls_back_to_external() {
     // @scope/server/nonexistent — subpath doesn't exist in exports or filesystem.
     let from = dir.path().join("apps/web/src/main.ts");
     let result = resolver
-        .resolve("@scope/server/nonexistent", &from, &mut interner)
+        .resolve("@scope/server/nonexistent", &from, &mut interner, &OsFs)
         .unwrap();
 
     assert_eq!(
@@ -243,7 +249,7 @@ fn workspace_exact_name_still_works() {
     // Exact workspace package name should still resolve to the package entry point.
     let from = dir.path().join("apps/web/src/main.ts");
     let result = resolver
-        .resolve("@scope/server", &from, &mut interner)
+        .resolve("@scope/server", &from, &mut interner, &OsFs)
         .unwrap();
 
     match result {
@@ -264,7 +270,7 @@ fn non_workspace_scoped_package_still_external() {
     // @other/pkg is not a workspace package — should remain External.
     let from = dir.path().join("apps/web/src/main.ts");
     let result = resolver
-        .resolve("@other/pkg/sub", &from, &mut interner)
+        .resolve("@other/pkg/sub", &from, &mut interner, &OsFs)
         .unwrap();
 
     assert_eq!(
@@ -308,7 +314,7 @@ fn workspace_subpath_unscoped_package() {
 
     let from = dir.path().join("apps/web/src/main.ts");
     let result = resolver
-        .resolve("utils/src/helpers/format", &from, &mut interner)
+        .resolve("utils/src/helpers/format", &from, &mut interner, &OsFs)
         .unwrap();
 
     match result {
@@ -337,7 +343,7 @@ fn bare_dot_resolves_to_index_in_same_directory() {
     fs::write(dir.path().join("src/consumer.ts"), "").unwrap();
 
     let from = dir.path().join("src/consumer.ts");
-    let result = resolver.resolve(".", &from, &mut interner).unwrap();
+    let result = resolver.resolve(".", &from, &mut interner, &OsFs).unwrap();
 
     match result {
         ResolvedModule::Source { path, .. } => {
@@ -363,7 +369,7 @@ fn bare_dot_resolves_to_index_tsx_in_same_directory() {
     fs::write(dir.path().join("src/consumer.tsx"), "").unwrap();
 
     let from = dir.path().join("src/consumer.tsx");
-    let result = resolver.resolve(".", &from, &mut interner).unwrap();
+    let result = resolver.resolve(".", &from, &mut interner, &OsFs).unwrap();
 
     match result {
         ResolvedModule::Source { path, .. } => {
@@ -392,7 +398,9 @@ fn relative_import_with_parent_dir_components() {
 
     // From src/a/foo.ts, import ../b/bar should resolve to src/b/bar.ts
     let from = dir.path().join("src/a/foo.ts");
-    let result = resolver.resolve("../b/bar", &from, &mut interner).unwrap();
+    let result = resolver
+        .resolve("../b/bar", &from, &mut interner, &OsFs)
+        .unwrap();
 
     match result {
         ResolvedModule::Source { path, .. } => {
@@ -420,7 +428,9 @@ fn relative_import_with_dot_components() {
 
     // From src/main.ts, import ./utils should resolve cleanly.
     let from = dir.path().join("src/main.ts");
-    let result = resolver.resolve("./utils", &from, &mut interner).unwrap();
+    let result = resolver
+        .resolve("./utils", &from, &mut interner, &OsFs)
+        .unwrap();
 
     match result {
         ResolvedModule::Source { path, .. } => {

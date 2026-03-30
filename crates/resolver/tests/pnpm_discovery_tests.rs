@@ -1,3 +1,4 @@
+use filescope_core::vfs::OsFs;
 use filescope_core::WorkspaceDiscovery;
 use filescope_resolver::pnpm_discovery::PnpmWorkspaceDiscovery;
 use std::fs;
@@ -30,7 +31,7 @@ fn pnpm_discovery_single_package() {
         &[("libs/logger", "@scope/logger")],
     );
     let discovery = PnpmWorkspaceDiscovery::new();
-    let topology = discovery.discover(dir.path()).unwrap();
+    let topology = discovery.discover(dir.path(), &OsFs).unwrap();
     assert_eq!(topology.len(), 1);
     let pkg = topology.find_by_name("@scope/logger").unwrap();
     assert_eq!(pkg.name, "@scope/logger");
@@ -46,7 +47,7 @@ fn pnpm_discovery_multiple_patterns() {
         &[("libs/logger", "@scope/logger"), ("apps/web", "@scope/web")],
     );
     let discovery = PnpmWorkspaceDiscovery::new();
-    let topology = discovery.discover(dir.path()).unwrap();
+    let topology = discovery.discover(dir.path(), &OsFs).unwrap();
     assert_eq!(topology.len(), 2);
     assert!(topology.find_by_name("@scope/logger").is_some());
     assert!(topology.find_by_name("@scope/web").is_some());
@@ -64,7 +65,7 @@ fn pnpm_discovery_nested_patterns() {
         ],
     );
     let discovery = PnpmWorkspaceDiscovery::new();
-    let topology = discovery.discover(dir.path()).unwrap();
+    let topology = discovery.discover(dir.path(), &OsFs).unwrap();
     assert_eq!(topology.len(), 2);
     assert!(topology.find_by_name("@scope/core").is_some());
     assert!(topology.find_by_name("@scope/button").is_some());
@@ -74,7 +75,7 @@ fn pnpm_discovery_nested_patterns() {
 fn pnpm_discovery_no_yaml_file() {
     let dir = tempdir().unwrap();
     let discovery = PnpmWorkspaceDiscovery::new();
-    let result = discovery.discover(dir.path());
+    let result = discovery.discover(dir.path(), &OsFs);
     assert!(result.is_err());
 }
 
@@ -83,7 +84,7 @@ fn pnpm_discovery_empty_packages() {
     let dir = tempdir().unwrap();
     fs::write(dir.path().join("pnpm-workspace.yaml"), "packages: []").unwrap();
     let discovery = PnpmWorkspaceDiscovery::new();
-    let topology = discovery.discover(dir.path()).unwrap();
+    let topology = discovery.discover(dir.path(), &OsFs).unwrap();
     assert!(topology.is_empty());
 }
 
@@ -107,7 +108,7 @@ fn pnpm_discovery_skips_dirs_without_package_json() {
     fs::create_dir_all(&without_pkg).unwrap();
 
     let discovery = PnpmWorkspaceDiscovery::new();
-    let topology = discovery.discover(dir.path()).unwrap();
+    let topology = discovery.discover(dir.path(), &OsFs).unwrap();
     assert_eq!(topology.len(), 1);
     assert!(topology.find_by_name("@scope/logger").is_some());
 }
@@ -117,7 +118,7 @@ fn pnpm_discovery_workspace_root_path() {
     let dir = tempdir().unwrap();
     setup_workspace(dir.path(), "packages:\n  - 'libs/*'", &[("libs/a", "a")]);
     let discovery = PnpmWorkspaceDiscovery::new();
-    let topology = discovery.discover(dir.path()).unwrap();
+    let topology = discovery.discover(dir.path(), &OsFs).unwrap();
     assert_eq!(topology.root(), dir.path());
 }
 
@@ -139,7 +140,7 @@ fn pnpm_discovery_package_without_name() {
     .unwrap();
 
     let discovery = PnpmWorkspaceDiscovery::new();
-    let topology = discovery.discover(dir.path()).unwrap();
+    let topology = discovery.discover(dir.path(), &OsFs).unwrap();
     // Packages without names are skipped since they can't be looked up.
     assert!(topology.is_empty());
 }
@@ -165,7 +166,7 @@ fn pnpm_discovery_target_repo_structure() {
         ],
     );
     let discovery = PnpmWorkspaceDiscovery::new();
-    let topology = discovery.discover(dir.path()).unwrap();
+    let topology = discovery.discover(dir.path(), &OsFs).unwrap();
     assert_eq!(topology.len(), 7);
     assert!(topology.find_by_name("@scope/logger").is_some());
     assert!(topology.find_by_name("@scope/automerge").is_some());

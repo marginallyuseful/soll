@@ -10,6 +10,7 @@ use std::path::Path;
 
 use filescope_core::{
     error::DiagnosticBag,
+    vfs::Vfs,
     workspace::{WorkspaceDiscovery, WorkspaceTopology},
 };
 
@@ -43,12 +44,12 @@ impl WorkspaceDiscovery for CompositeWorkspaceDiscovery {
     /// 1. If `pnpm-workspace.yaml` exists, delegates to [`PnpmWorkspaceDiscovery`].
     /// 2. Otherwise, delegates to [`PackageJsonWorkspaceDiscovery`].
     /// 3. If neither succeeds, returns an empty topology.
-    fn discover(&self, root: &Path) -> Result<WorkspaceTopology, DiagnosticBag> {
-        if root.join("pnpm-workspace.yaml").is_file() {
-            return PnpmWorkspaceDiscovery::new().discover(root);
+    fn discover(&self, root: &Path, vfs: &dyn Vfs) -> Result<WorkspaceTopology, DiagnosticBag> {
+        if vfs.is_file(&root.join("pnpm-workspace.yaml")) {
+            return PnpmWorkspaceDiscovery::new().discover(root, vfs);
         }
 
-        match PackageJsonWorkspaceDiscovery::new().discover(root) {
+        match PackageJsonWorkspaceDiscovery::new().discover(root, vfs) {
             Ok(topology) => Ok(topology),
             Err(_) => Ok(WorkspaceTopology::new(root.to_path_buf(), Vec::new())),
         }

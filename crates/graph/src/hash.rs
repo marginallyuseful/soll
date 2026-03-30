@@ -6,6 +6,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 
+use filescope_core::vfs::Vfs;
 use filescope_core::FileId;
 
 use crate::types::{ContentHash, ImportGraph};
@@ -13,9 +14,10 @@ use crate::types::{ContentHash, ImportGraph};
 impl ContentHash {
     /// Computes a SHA-256 hash of the file at `path`.
     ///
-    /// Returns an `io::Error` if the file cannot be read.
-    pub fn from_file(path: &Path) -> std::io::Result<Self> {
-        let data = std::fs::read(path)?;
+    /// Reads the file via the provided [`Vfs`] trait object, enabling
+    /// in-memory testing without touching the real disk.
+    pub fn from_file(path: &Path, vfs: &dyn Vfs) -> std::io::Result<Self> {
+        let data = vfs.read(path)?;
         Ok(Self::from_bytes(&data))
     }
 
@@ -27,13 +29,13 @@ impl ContentHash {
 
 /// Computes content hashes for all files in the graph.
 ///
-/// Reads each file from disk and computes its SHA-256 hash. Files that
-/// cannot be read (e.g. deleted since the graph was built) are silently
-/// skipped.
-pub fn hash_graph_files(graph: &ImportGraph) -> HashMap<FileId, ContentHash> {
+/// Reads each file via the provided [`Vfs`] trait object and computes its
+/// SHA-256 hash. Files that cannot be read (e.g. deleted since the graph
+/// was built) are silently skipped.
+pub fn hash_graph_files(graph: &ImportGraph, vfs: &dyn Vfs) -> HashMap<FileId, ContentHash> {
     let mut hashes = HashMap::new();
     for node in graph.nodes() {
-        if let Ok(hash) = ContentHash::from_file(&node.path) {
+        if let Ok(hash) = ContentHash::from_file(&node.path, vfs) {
             hashes.insert(node.file_id, hash);
         }
     }

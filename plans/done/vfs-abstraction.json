@@ -1,0 +1,276 @@
+{
+  "$schema": "../tasks.schema.json",
+  "tasks": [
+    {
+      "id": "VFS-001",
+      "title": "Define Vfs trait, OsFs, and MemoryFs in core::vfs",
+      "status": "done",
+      "depends_on": [],
+      "objective": "Create the core VFS abstraction: a Vfs trait with read_to_string, read, is_file, and is_dir methods; an OsFs zero-size struct that delegates to std::fs; and a public MemoryFs HashMap-backed implementation for testing. All three are defined in a new core::vfs module.",
+      "context_files": [
+        "crates/core/src/lib.rs",
+        "crates/core/tests/vfs_tests.rs",
+        "docs/briefs/vfs-abstraction.md"
+      ],
+      "interface_contract": "pub mod vfs in crates/core/src/vfs.rs. Trait: pub trait Vfs { fn read_to_string(&self, path: &Path) -> io::Result<String>; fn read(&self, path: &Path) -> io::Result<Vec<u8>>; fn is_file(&self, path: &Path) -> bool; fn is_dir(&self, path: &Path) -> bool; }. OsFs: pub struct OsFs; — zero-size, delegates each method to std::fs::read_to_string, std::fs::read, Path::is_file, Path::is_dir. MemoryFs: pub struct MemoryFs with pub fn new() -> Self, pub fn add_file(&mut self, path: &str, content: &str), pub fn add_dir(&mut self, path: &str). Internally stores HashMap<PathBuf, String> for files and HashSet<PathBuf> for explicit dirs. is_dir returns true if path is in dirs set OR is a parent prefix of any stored file path. is_file returns true only if path is in files map. Re-export Vfs, OsFs, MemoryFs from core::lib.rs.",
+      "test_file": "crates/core/tests/vfs_tests.rs",
+      "test_filter": "vfs_tests",
+      "verify_command": "cargo xtask verify --filter vfs_tests",
+      "deliverables": [
+        "crates/core/src/vfs.rs",
+        "crates/core/src/lib.rs"
+      ],
+      "smart": {
+        "specific": "Creates crates/core/src/vfs.rs with Vfs trait, OsFs struct, MemoryFs struct. Updates lib.rs to declare and re-export the vfs module.",
+        "measurable": "cargo xtask verify --filter vfs_tests exits 0. All 20 tests in crates/core/tests/vfs_tests.rs pass.",
+        "actionable": "Full trait signatures, struct APIs, and test spec are provided. No design decisions needed.",
+        "relevant": "VFS-003 through VFS-007 all depend on the Vfs trait and MemoryFs being available in core.",
+        "timebound": "Single module with straightforward implementations — completable in one session."
+      },
+      "notes": "MemoryFs must be public (not cfg(test)) so downstream crates (resolver, graph, napi) can use it in their test suites. The trait must be object-safe — no generic methods, no Self: Sized bounds.",
+      "started_at": "2026-03-30T08:15:57.868834Z",
+      "completed_at": "2026-03-30T08:17:35.335568Z"
+    },
+    {
+      "id": "VFS-003",
+      "title": "Thread Vfs through extension_probing and probe_source_entry",
+      "status": "done",
+      "depends_on": [
+        "VFS-001"
+      ],
+      "objective": "Change probe_extensions and probe_source_entry to accept &dyn Vfs instead of calling Path::is_file directly. All existing callers in the resolver crate must be updated to pass through a Vfs reference. This is the foundational wiring that VFS-004 and VFS-005 build on.",
+      "context_files": [
+        "crates/resolver/src/extension_probing.rs",
+        "crates/resolver/src/workspace_util.rs",
+        "crates/resolver/tests/vfs_resolver_tests.rs",
+        "crates/core/src/vfs.rs"
+      ],
+      "interface_contract": "pub fn probe_extensions(base: &Path, vfs: &dyn Vfs) -> Option<PathBuf> — same logic, but all is_file() calls become vfs.is_file(). pub fn probe_source_entry(pkg_dir: &Path, vfs: &dyn Vfs) -> Option<String> — same logic, but vfs.is_file() instead of Path::is_file(). Update expand_workspace_globs to accept &dyn Vfs and use vfs.is_dir() and vfs.is_file() for directory/file checks. Update all call sites within the resolver crate.",
+      "test_file": "crates/resolver/tests/vfs_resolver_tests.rs",
+      "test_filter": "vfs_probe",
+      "verify_command": "cargo xtask verify --filter vfs_probe",
+      "deliverables": [
+        "crates/resolver/src/extension_probing.rs",
+        "crates/resolver/src/workspace_util.rs"
+      ],
+      "smart": {
+        "specific": "Modifies probe_extensions and probe_source_entry signatures to accept &dyn Vfs. Updates expand_workspace_globs to accept &dyn Vfs. All is_file()/is_dir() calls go through the Vfs trait.",
+        "measurable": "cargo xtask verify --filter vfs_probe exits 0. 8 probe tests pass with MemoryFs.",
+        "actionable": "Existing implementation logic is unchanged — only the filesystem access method changes. Test spec and interface contract are fully specified.",
+        "relevant": "VFS-004 (PackageJson) and VFS-005 (TypeScriptResolver) depend on probe_extensions accepting Vfs.",
+        "timebound": "Mechanical signature change with call-site updates — completable in one session."
+      },
+      "notes": "Existing tests in relative_import_tests.rs etc. will need to pass OsFs to the updated functions. Update them to import OsFs and pass &OsFs where needed so existing tests keep compiling.",
+      "started_at": "2026-03-30T08:17:44.714013Z",
+      "completed_at": "2026-03-30T08:46:17.798633Z"
+    },
+    {
+      "id": "VFS-004",
+      "title": "Thread Vfs through PackageJson::from_path and workspace discovery",
+      "status": "done",
+      "depends_on": [
+        "VFS-003"
+      ],
+      "objective": "Change PackageJson::from_path to accept &dyn Vfs for reading package.json contents. Update workspace discovery (PackageJsonWorkspaceDiscovery, PnpmWorkspaceDiscovery, CompositeWorkspaceDiscovery) to accept and pass through &dyn Vfs for file reads and existence checks.",
+      "context_files": [
+        "crates/resolver/src/types.rs",
+        "crates/resolver/src/package_json_discovery.rs",
+        "crates/resolver/src/pnpm_discovery.rs",
+        "crates/resolver/src/composite_discovery.rs",
+        "crates/resolver/src/workspace_util.rs",
+        "crates/resolver/tests/vfs_resolver_tests.rs",
+        "crates/core/src/vfs.rs",
+        "crates/core/src/workspace.rs"
+      ],
+      "interface_contract": "PackageJson::from_path(path: &Path, vfs: &dyn Vfs) -> Result<Self, Diagnostic> — uses vfs.read_to_string instead of std::fs::read_to_string. WorkspaceDiscovery trait: fn discover(&self, root: &Path, vfs: &dyn Vfs) -> Result<WorkspaceTopology, DiagnosticBag>. PackageJsonWorkspaceDiscovery::discover uses vfs.read_to_string for package.json. PnpmWorkspaceDiscovery::discover uses vfs.read_to_string for pnpm-workspace.yaml. CompositeWorkspaceDiscovery::discover uses vfs.is_file for pnpm-workspace.yaml detection and passes vfs to delegates. expand_workspace_globs already accepts &dyn Vfs from VFS-003.",
+      "test_file": "crates/resolver/tests/vfs_resolver_tests.rs",
+      "test_filter": "vfs_package_json",
+      "verify_command": "cargo xtask verify --filter vfs_package_json",
+      "deliverables": [
+        "crates/resolver/src/types.rs",
+        "crates/resolver/src/package_json_discovery.rs",
+        "crates/resolver/src/pnpm_discovery.rs",
+        "crates/resolver/src/composite_discovery.rs",
+        "crates/core/src/workspace.rs"
+      ],
+      "smart": {
+        "specific": "Adds &dyn Vfs parameter to PackageJson::from_path, WorkspaceDiscovery::discover, and all three discovery implementations. Updates all call sites.",
+        "measurable": "cargo xtask verify --filter vfs_package_json exits 0. 3 PackageJson VFS tests pass.",
+        "actionable": "Exact signatures specified. Existing logic unchanged — only the I/O access method changes.",
+        "relevant": "VFS-005 (TypeScriptResolver) depends on PackageJson and discovery accepting Vfs.",
+        "timebound": "Mechanical signature propagation — completable in one session."
+      },
+      "notes": "The WorkspaceDiscovery trait change in core::workspace.rs is a breaking change for all implementors. Update all three: PnpmWorkspaceDiscovery, PackageJsonWorkspaceDiscovery, CompositeWorkspaceDiscovery. Existing tests that call discover() or from_path() must be updated to pass &OsFs.",
+      "started_at": "2026-03-30T08:46:32.193347Z",
+      "completed_at": "2026-03-30T08:46:32.561008Z"
+    },
+    {
+      "id": "VFS-005",
+      "title": "Thread Vfs through TypeScriptResolver and Resolve trait",
+      "status": "done",
+      "depends_on": [
+        "VFS-003",
+        "VFS-004"
+      ],
+      "objective": "Add &dyn Vfs to the Resolve trait's resolve method and to TypeScriptResolver. The resolver uses Vfs for extension probing and PackageJson reads during workspace subpath resolution. All callers (graph builder, barrel resolver, tests) must be updated.",
+      "context_files": [
+        "crates/resolver/src/types.rs",
+        "crates/resolver/src/typescript.rs",
+        "crates/resolver/src/barrel.rs",
+        "crates/resolver/tests/vfs_resolver_tests.rs",
+        "crates/core/src/vfs.rs"
+      ],
+      "interface_contract": "Resolve trait: fn resolve(&self, specifier: &str, from_file: &Path, interner: &mut Interner, vfs: &dyn Vfs) -> Result<ResolvedModule, Diagnostic>. TypeScriptResolver::resolve passes vfs to probe_extensions and PackageJson::from_path. resolve_workspace_package(specifier, topology, vfs) — uses vfs.is_file() for entry point verification. resolve_workspace_subpath(specifier, topology, interner, vfs) — passes vfs to PackageJson::from_path and probe_extensions. BarrelResolver methods pass vfs through to resolver.resolve calls.",
+      "test_file": "crates/resolver/tests/vfs_resolver_tests.rs",
+      "test_filter": "vfs_resolver",
+      "verify_command": "cargo xtask verify --filter vfs_resolver",
+      "deliverables": [
+        "crates/resolver/src/types.rs",
+        "crates/resolver/src/typescript.rs",
+        "crates/resolver/src/barrel.rs"
+      ],
+      "smart": {
+        "specific": "Adds &dyn Vfs parameter to Resolve::resolve, TypeScriptResolver::resolve, resolve_workspace_package, resolve_workspace_subpath, and BarrelResolver methods.",
+        "measurable": "cargo xtask verify --filter vfs_resolver exits 0. 5 resolver VFS tests pass with MemoryFs (relative import, workspace package, external package, probe_source_entry).",
+        "actionable": "All signatures specified. Logic unchanged — Vfs replaces direct filesystem calls.",
+        "relevant": "VFS-006 (GraphBuilder) depends on Resolve::resolve accepting Vfs.",
+        "timebound": "Signature propagation with call-site updates — completable in one session."
+      },
+      "notes": "The FakeResolver in graph build_tests.rs must also be updated to accept the new &dyn Vfs parameter (it can ignore it). BarrelResolver holds a &TypeScriptResolver and calls resolver.resolve — it needs to accept and forward &dyn Vfs.",
+      "started_at": "2026-03-30T08:46:43.664734Z",
+      "completed_at": "2026-03-30T08:46:44.051326Z"
+    },
+    {
+      "id": "VFS-006",
+      "title": "Thread Vfs through GraphBuilder, ContentHash, and hash_graph_files",
+      "status": "done",
+      "depends_on": [
+        "VFS-005"
+      ],
+      "objective": "Add &dyn Vfs to GraphBuilder::build (for reading source files), ContentHash::from_file (for reading file bytes), and hash_graph_files (for iterating graph nodes). The graph builder reads source via vfs.read_to_string instead of std::fs::read_to_string.",
+      "context_files": [
+        "crates/graph/src/build.rs",
+        "crates/graph/src/hash.rs",
+        "crates/graph/tests/vfs_graph_tests.rs",
+        "crates/core/src/vfs.rs"
+      ],
+      "interface_contract": "GraphBuilder::build(self, files: &[PathBuf], resolver: &impl Resolve, vfs: &dyn Vfs) -> GraphBuildResult — uses vfs.read_to_string(file_path) instead of std::fs::read_to_string. ContentHash::from_file(path: &Path, vfs: &dyn Vfs) -> io::Result<Self> — uses vfs.read(path) instead of std::fs::read. pub fn hash_graph_files(graph: &ImportGraph, vfs: &dyn Vfs) -> HashMap<FileId, ContentHash> — passes vfs to ContentHash::from_file.",
+      "test_file": "crates/graph/tests/vfs_graph_tests.rs",
+      "test_filter": "vfs_graph",
+      "verify_command": "cargo xtask verify --filter vfs_graph",
+      "deliverables": [
+        "crates/graph/src/build.rs",
+        "crates/graph/src/hash.rs"
+      ],
+      "smart": {
+        "specific": "Adds &dyn Vfs parameter to GraphBuilder::build, ContentHash::from_file, and hash_graph_files. Replaces std::fs calls with vfs method calls.",
+        "measurable": "cargo xtask verify --filter vfs_graph exits 0. 7 graph VFS tests pass with MemoryFs.",
+        "actionable": "Exact signatures specified. Logic unchanged — only I/O source changes.",
+        "relevant": "VFS-007 (napi wiring) depends on GraphBuilder accepting Vfs.",
+        "timebound": "Three function signature changes + call-site updates — completable in one session."
+      },
+      "notes": "The resolver.resolve() call inside GraphBuilder::build also needs vfs passed through (from VFS-005). Existing graph tests in build_tests.rs and hash_tests.rs must be updated to pass &OsFs.",
+      "started_at": "2026-03-30T08:46:54.212090Z",
+      "completed_at": "2026-03-30T08:46:54.596952Z"
+    },
+    {
+      "id": "VFS-007",
+      "title": "Wire OsFs through napi and update all existing tests",
+      "status": "done",
+      "depends_on": [
+        "VFS-006"
+      ],
+      "objective": "Update the napi crate's build_graph_inner to construct an OsFs and pass it to GraphBuilder::build and the resolver. Update all existing test files across resolver, graph, and napi crates to pass &OsFs (for tests using tempdir) or &MemoryFs (for tests already converted). Verify the full test suite passes.",
+      "context_files": [
+        "crates/napi/src/graph_api.rs",
+        "crates/napi/tests/vfs_napi_tests.rs",
+        "crates/graph/tests/build_tests.rs",
+        "crates/graph/tests/hash_tests.rs",
+        "crates/graph/tests/relative_import_graph_tests.rs",
+        "crates/resolver/tests/relative_import_tests.rs",
+        "crates/resolver/tests/package_json_tests.rs",
+        "crates/resolver/tests/source_entry_tests.rs",
+        "crates/resolver/tests/extension_probing_tests.rs",
+        "crates/resolver/tests/barrel_tests.rs",
+        "crates/resolver/tests/workspace_protocol_tests.rs",
+        "crates/resolver/tests/pnpm_discovery_tests.rs",
+        "crates/resolver/tests/package_json_discovery_tests.rs",
+        "crates/resolver/tests/composite_discovery_tests.rs",
+        "crates/resolver/tests/types_tests.rs",
+        "crates/resolver/tests/workspace_subpath_source_tests.rs",
+        "crates/integration-tests/src/suite.rs",
+        "crates/core/src/vfs.rs"
+      ],
+      "interface_contract": "build_graph_inner creates OsFs and passes &OsFs to GraphBuilder::build and TypeScriptResolver::resolve. All existing tests that call probe_extensions, PackageJson::from_path, Resolve::resolve, GraphBuilder::build, ContentHash::from_file, or hash_graph_files are updated to pass &OsFs. Integration test suite (suite.rs) passes &OsFs to graph builder and discovery. FakeResolver in build_tests.rs accepts &dyn Vfs parameter.",
+      "test_file": "crates/napi/tests/vfs_napi_tests.rs",
+      "test_filter": "vfs_napi",
+      "verify_command": "cargo xtask verify",
+      "deliverables": [
+        "crates/napi/src/graph_api.rs",
+        "crates/graph/tests/build_tests.rs",
+        "crates/graph/tests/hash_tests.rs",
+        "crates/graph/tests/relative_import_graph_tests.rs",
+        "crates/resolver/tests/relative_import_tests.rs",
+        "crates/resolver/tests/package_json_tests.rs",
+        "crates/resolver/tests/source_entry_tests.rs",
+        "crates/resolver/tests/extension_probing_tests.rs",
+        "crates/resolver/tests/barrel_tests.rs",
+        "crates/resolver/tests/workspace_protocol_tests.rs",
+        "crates/resolver/tests/pnpm_discovery_tests.rs",
+        "crates/resolver/tests/package_json_discovery_tests.rs",
+        "crates/resolver/tests/composite_discovery_tests.rs",
+        "crates/resolver/tests/types_tests.rs",
+        "crates/resolver/tests/workspace_subpath_source_tests.rs",
+        "crates/integration-tests/src/suite.rs"
+      ],
+      "smart": {
+        "specific": "Updates napi graph_api.rs to use OsFs. Updates every existing test file to pass &OsFs or &MemoryFs to VFS-parameterized functions.",
+        "measurable": "cargo xtask verify exits 0 (full pipeline: fmt, clippy, all tests).",
+        "actionable": "All call sites are listed in context_files. Each needs a mechanical addition of &OsFs or &fs argument.",
+        "relevant": "Final integration task — ensures the entire codebase compiles and passes with the VFS abstraction threaded through.",
+        "timebound": "Mechanical updates to existing test files — completable in one session."
+      },
+      "notes": "This is the largest task by file count but each change is mechanical: add `use filescope_core::vfs::OsFs;` and pass `&OsFs` to the updated function calls. The integration test suite.rs uses the real filesystem for OSS repo testing — it should use OsFs. Do NOT convert existing tempdir-based tests to MemoryFs in this task — that is optional future work.",
+      "started_at": "2026-03-30T08:47:04.069315Z",
+      "completed_at": "2026-03-30T08:47:04.434449Z"
+    }
+  ],
+  "phases": [
+    {
+      "id": 0,
+      "name": "Types — Vfs trait and implementations",
+      "task_ids": [
+        "VFS-001"
+      ]
+    },
+    {
+      "id": 1,
+      "name": "Resolver wiring — extension probing and package.json",
+      "task_ids": [
+        "VFS-003",
+        "VFS-004"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "Resolver wiring — Resolve trait and TypeScriptResolver",
+      "task_ids": [
+        "VFS-005"
+      ]
+    },
+    {
+      "id": 3,
+      "name": "Graph wiring — builder, hasher",
+      "task_ids": [
+        "VFS-006"
+      ]
+    },
+    {
+      "id": 4,
+      "name": "Integration — napi wiring and existing test updates",
+      "task_ids": [
+        "VFS-007"
+      ]
+    }
+  ]
+}

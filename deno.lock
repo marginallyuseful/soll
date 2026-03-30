@@ -25,6 +25,7 @@
   "workspace": {
     "packageJson": {
       "dependencies": [
+        "npm:ts-node@10",
         "npm:typescript@5"
       ]
     }

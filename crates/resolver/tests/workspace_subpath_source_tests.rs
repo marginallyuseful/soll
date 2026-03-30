@@ -1,3 +1,4 @@
+use filescope_core::vfs::OsFs;
 use filescope_core::workspace::{WorkspacePackage, WorkspaceTopology};
 use filescope_core::Interner;
 use filescope_resolver::types::{PackageJson, Resolve, ResolvedModule};
@@ -49,7 +50,12 @@ fn workspace_subpath_source_prefers_types_condition() {
 
     let from_file = dir.path().join("packages/client/src/index.ts");
     let result = resolver
-        .resolve("@trpc/server/adapters/fetch", &from_file, &mut interner)
+        .resolve(
+            "@trpc/server/adapters/fetch",
+            &from_file,
+            &mut interner,
+            &OsFs,
+        )
         .unwrap();
 
     match result {
@@ -103,7 +109,12 @@ fn workspace_subpath_source_plain_string_falls_through_without_types() {
 
     let from_file = dir.path().join("packages/client/src/index.ts");
     let result = resolver
-        .resolve("@trpc/server/adapters/fetch", &from_file, &mut interner)
+        .resolve(
+            "@trpc/server/adapters/fetch",
+            &from_file,
+            &mut interner,
+            &OsFs,
+        )
         .unwrap();
 
     match result {
@@ -155,7 +166,7 @@ fn workspace_subpath_source_nested_import_types() {
 
     let from_file = dir.path().join("packages/client/src/index.ts");
     let result = resolver
-        .resolve("@trpc/server/utils", &from_file, &mut interner)
+        .resolve("@trpc/server/utils", &from_file, &mut interner, &OsFs)
         .unwrap();
 
     match result {
@@ -198,7 +209,12 @@ fn workspace_subpath_source_filesystem_fallback_still_works() {
 
     let from_file = dir.path().join("packages/client/src/index.ts");
     let result = resolver
-        .resolve("@trpc/server/adapters/fetch", &from_file, &mut interner)
+        .resolve(
+            "@trpc/server/adapters/fetch",
+            &from_file,
+            &mut interner,
+            &OsFs,
+        )
         .unwrap();
 
     match result {
@@ -227,7 +243,7 @@ fn workspace_subpath_source_resolve_export_types_only_method() {
         }"#,
     )
     .unwrap();
-    let pkg = PackageJson::from_path(&pkg_path).unwrap();
+    let pkg = PackageJson::from_path(&pkg_path, &OsFs).unwrap();
 
     // Subpath with types condition → returns types path
     assert_eq!(
