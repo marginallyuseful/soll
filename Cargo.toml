@@ -5,3 +5,7 @@ members = ["crates/*"]
 [workspace.package]
 edition = "2021"
 license = "LicenseRef-Proprietary"
+
+[workspace.lints.clippy]
+todo = "deny"
+unimplemented = "deny"

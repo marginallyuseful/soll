@@ -9,6 +9,15 @@
             "command": "tdd-guard"
           }
         ]
+      },
+      {
+        "matcher": "Write|Edit|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "deno run --allow-read .claude/scripts/no-todo-comments.ts"
+          }
+        ]
       }
     ]
   }

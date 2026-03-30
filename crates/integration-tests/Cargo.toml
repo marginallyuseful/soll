@@ -6,6 +6,9 @@ license.workspace = true
 # Shared test infrastructure lives in src/; integration tests are in tests/.
 publish = false
 
+[lints]
+workspace = true
+
 [lib]
 name = "integration_tests"
 
