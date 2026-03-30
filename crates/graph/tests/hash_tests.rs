@@ -26,7 +26,7 @@ fn content_hash_from_file_nonexistent_returns_error() {
 fn content_hash_to_hex_length() {
     let hash = ContentHash::from_bytes(b"hello");
     let hex = hash.to_hex();
-    // SHA-256 produces 32 bytes = 64 hex chars
+    // BLAKE3 produces 32 bytes = 64 hex chars
     assert_eq!(hex.len(), 64);
 }
 
@@ -54,12 +54,12 @@ fn content_hash_to_hex_is_lowercase_hex() {
 }
 
 #[test]
-fn content_hash_known_sha256_value() {
-    // SHA-256("hello world") is a well-known value
+fn content_hash_known_blake3_value() {
+    // BLAKE3("hello world") — verified against the blake3 crate reference implementation.
     let hash = ContentHash::from_bytes(b"hello world");
     assert_eq!(
         hash.to_hex(),
-        "b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9"
+        "d74981efa70a0c880b8d8c1985d075dbcbf679b99a5f9914e5aaf96b831a9e24"
     );
 }
 

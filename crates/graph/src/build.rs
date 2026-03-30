@@ -167,11 +167,191 @@ impl Default for GraphBuilder {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+    use std::path::PathBuf;
+
+    use filescope_core::vfs::MemoryFs;
+    use filescope_core::{Diagnostic, Interner, InternerExt};
+    use filescope_resolver::types::{Resolve, ResolvedModule};
+
+    use super::{is_test_file_path, GraphBuilder};
+
+    /// Minimal resolver that maps specifier strings to paths using a lookup closure.
+    struct FnResolver<F>(F)
+    where
+        F: Fn(&str) -> Option<PathBuf>;
+
+    impl<F> Resolve for FnResolver<F>
+    where
+        F: Fn(&str) -> Option<PathBuf>,
+    {
+        fn resolve(
+            &self,
+            specifier: &str,
+            _from_file: &Path,
+            interner: &mut Interner,
+            _vfs: &dyn filescope_core::vfs::Vfs,
+        ) -> Result<ResolvedModule, Diagnostic> {
+            match (self.0)(specifier) {
+                Some(path) => {
+                    let file_id = filescope_core::FileId::new(interner.intern_path(&path));
+                    Ok(ResolvedModule::Source { file_id, path })
+                }
+                None => Ok(ResolvedModule::External {
+                    package_name: specifier.to_string(),
+                }),
+            }
+        }
+    }
+
+    // --- is_test_file_path ---
+
+    #[test]
+    fn test_file_dot_test_ts() {
+        assert!(is_test_file_path(Path::new("src/foo.test.ts")));
+    }
+
+    #[test]
+    fn test_file_dot_spec_ts() {
+        assert!(is_test_file_path(Path::new("src/foo.spec.ts")));
+    }
+
+    #[test]
+    fn test_file_dot_test_tsx() {
+        assert!(is_test_file_path(Path::new("src/foo.test.tsx")));
+    }
+
+    #[test]
+    fn test_file_dot_spec_tsx() {
+        assert!(is_test_file_path(Path::new("src/foo.spec.tsx")));
+    }
+
+    #[test]
+    fn test_file_under_tests_dir() {
+        assert!(is_test_file_path(Path::new("src/__tests__/foo.ts")));
+    }
+
+    #[test]
+    fn regular_ts_is_not_test_file() {
+        assert!(!is_test_file_path(Path::new("src/foo.ts")));
+    }
+
+    #[test]
+    fn regular_tsx_is_not_test_file() {
+        assert!(!is_test_file_path(Path::new("src/foo.tsx")));
+    }
+
+    // --- re-export edges ---
+
+    #[test]
+    fn reexport_wildcard_creates_edge() {
+        let mut fs = MemoryFs::new();
+        fs.add_file("src/a.ts", "export * from './b';");
+        fs.add_file("src/b.ts", "export const x = 1;");
+
+        let resolver = FnResolver(|spec: &str| {
+            if spec == "./b" {
+                Some(PathBuf::from("src/b.ts"))
+            } else {
+                None
+            }
+        });
+
+        let result = GraphBuilder::new().build(
+            &[PathBuf::from("src/a.ts"), PathBuf::from("src/b.ts")],
+            &resolver,
+            &fs,
+        );
+
+        assert_eq!(
+            result.graph.edge_count(),
+            1,
+            "wildcard re-export must create an edge"
+        );
+    }
+
+    #[test]
+    fn reexport_named_creates_edge() {
+        let mut fs = MemoryFs::new();
+        fs.add_file("src/a.ts", "export { x } from './b';");
+        fs.add_file("src/b.ts", "export const x = 1;");
+
+        let resolver = FnResolver(|spec: &str| {
+            if spec == "./b" {
+                Some(PathBuf::from("src/b.ts"))
+            } else {
+                None
+            }
+        });
+
+        let result = GraphBuilder::new().build(
+            &[PathBuf::from("src/a.ts"), PathBuf::from("src/b.ts")],
+            &resolver,
+            &fs,
+        );
+
+        assert_eq!(
+            result.graph.edge_count(),
+            1,
+            "named re-export must create an edge"
+        );
+    }
+
+    #[test]
+    fn reexport_namespace_creates_edge() {
+        let mut fs = MemoryFs::new();
+        fs.add_file("src/a.ts", "export * as ns from './b';");
+        fs.add_file("src/b.ts", "export const x = 1;");
+
+        let resolver = FnResolver(|spec: &str| {
+            if spec == "./b" {
+                Some(PathBuf::from("src/b.ts"))
+            } else {
+                None
+            }
+        });
+
+        let result = GraphBuilder::new().build(
+            &[PathBuf::from("src/a.ts"), PathBuf::from("src/b.ts")],
+            &resolver,
+            &fs,
+        );
+
+        assert_eq!(
+            result.graph.edge_count(),
+            1,
+            "namespace re-export must create an edge"
+        );
+    }
+
+    #[test]
+    fn tsx_file_parsed_without_error() {
+        let mut fs = MemoryFs::new();
+        fs.add_file(
+            "src/comp.tsx",
+            "import React from 'react';\nexport const A = () => <div/>;",
+        );
+
+        let resolver = FnResolver(|_spec: &str| None);
+
+        let result = GraphBuilder::new().build(&[PathBuf::from("src/comp.tsx")], &resolver, &fs);
+
+        // A .tsx file must be parsed as TSX (not plain TS) — no parse errors for JSX.
+        assert!(
+            result.diagnostics.diagnostics().is_empty(),
+            "tsx file should parse without errors: {:?}",
+            result.diagnostics.diagnostics()
+        );
+    }
+}
+
 /// Returns `true` if the file path matches common test file patterns.
 ///
 /// Detects: `*.test.ts`, `*.spec.ts`, `*.test.tsx`, `*.spec.tsx`, and
 /// files under `__tests__/` directories.
-fn is_test_file_path(path: &Path) -> bool {
+pub(crate) fn is_test_file_path(path: &Path) -> bool {
     let path_str = path.to_string_lossy();
 
     // Check __tests__ directory

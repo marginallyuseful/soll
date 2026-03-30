@@ -377,3 +377,75 @@ fn parse_string_map(value: Option<&serde_json::Value>) -> HashMap<String, String
         })
         .unwrap_or_default()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_pkg(exports: ExportsField) -> PackageJson {
+        PackageJson {
+            name: None,
+            main: None,
+            types: None,
+            exports: Some(exports),
+            dependencies: HashMap::new(),
+            dev_dependencies: HashMap::new(),
+        }
+    }
+
+    // --- resolve_exports_value: String variant subpath guard ---
+
+    #[test]
+    fn string_exports_root_subpath_resolves() {
+        let pkg = make_pkg(ExportsField::String("./dist/index.js".to_string()));
+        assert_eq!(pkg.resolve_export("."), Some("./dist/index.js".to_string()));
+    }
+
+    #[test]
+    fn string_exports_non_root_subpath_returns_none() {
+        // Exercises the `subpath == "."` guard: a non-"." subpath must NOT match
+        // a bare String exports value. Kills the mutant that makes the guard always true.
+        let pkg = make_pkg(ExportsField::String("./dist/index.js".to_string()));
+        assert_eq!(pkg.resolve_export("./utils"), None);
+        assert_eq!(pkg.resolve_export("./foo/bar"), None);
+    }
+
+    #[test]
+    fn map_exports_exact_subpath_resolves() {
+        let mut map = HashMap::new();
+        map.insert(
+            "./utils".to_string(),
+            ExportsField::String("./dist/utils.js".to_string()),
+        );
+        let pkg = make_pkg(ExportsField::Map(map));
+        assert_eq!(
+            pkg.resolve_export("./utils"),
+            Some("./dist/utils.js".to_string())
+        );
+    }
+
+    #[test]
+    fn map_exports_unknown_subpath_returns_none() {
+        let mut map = HashMap::new();
+        map.insert(
+            ".".to_string(),
+            ExportsField::String("./dist/index.js".to_string()),
+        );
+        let pkg = make_pkg(ExportsField::Map(map));
+        assert_eq!(pkg.resolve_export("./unknown"), None);
+    }
+
+    #[test]
+    fn wildcard_exports_pattern_resolves_with_substitution() {
+        let mut map = HashMap::new();
+        map.insert(
+            "./features/*".to_string(),
+            ExportsField::String("./dist/features/*.js".to_string()),
+        );
+        let pkg = make_pkg(ExportsField::Map(map));
+        assert_eq!(
+            pkg.resolve_export("./features/auth"),
+            Some("./dist/features/auth.js".to_string())
+        );
+    }
+}

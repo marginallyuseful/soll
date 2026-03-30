@@ -74,3 +74,28 @@ impl InternerExt for Interner {
         self.intern(&path.to_string_lossy())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lookup_returns_none_for_unknown_string() {
+        let interner = Interner::new();
+        assert_eq!(interner.lookup("foo"), None);
+    }
+
+    #[test]
+    fn lookup_returns_same_id_as_intern() {
+        let mut interner = Interner::new();
+        let id = interner.intern("bar");
+        assert_eq!(interner.lookup("bar"), Some(id));
+    }
+
+    #[test]
+    fn lookup_returns_none_after_different_string_interned() {
+        let mut interner = Interner::new();
+        interner.intern("baz");
+        assert_eq!(interner.lookup("qux"), None);
+    }
+}

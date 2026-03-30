@@ -842,3 +842,203 @@ fn collect_identifiers(
         collect_identifiers(child, source, imported_symbols, found);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use filescope_core::{DiagnosticBag, FileId, InternId, Interner};
+
+    use super::*;
+    use crate::types::{ExportKind, TestCaseKind};
+
+    fn file_id() -> FileId {
+        FileId::new(InternId(0))
+    }
+
+    fn parse(src: &str) -> (ParsedFile, Interner) {
+        let mut interner = Interner::new();
+        let mut diags = DiagnosticBag::new();
+        let file = parse_typescript(src, file_id(), false, &mut interner, &mut diags);
+        (file, interner)
+    }
+
+    // --- strip_quotes: single-quoted strings ---
+
+    #[test]
+    fn single_quoted_specifier_is_stripped() {
+        // Kills the `||` → `&&` mutant in strip_quotes: single-quoted strings
+        // are only handled by the second condition joined with `||`.
+        let (file, interner) = parse("import './foo';");
+        assert_eq!(interner.resolve(file.imports[0].specifier.0), "./foo");
+    }
+
+    #[test]
+    fn double_quoted_specifier_is_stripped() {
+        let (file, interner) = parse("import \"./bar\";");
+        assert_eq!(interner.resolve(file.imports[0].specifier.0), "./bar");
+    }
+
+    // --- extract_import_statement: type-only ---
+
+    #[test]
+    fn import_type_sets_is_type_only() {
+        // Kills the `||` → `&&` mutant on the `"type"` keyword check.
+        let (file, _) = parse("import type { Foo } from './types';");
+        assert!(file.imports[0].is_type_only);
+    }
+
+    #[test]
+    fn regular_import_is_not_type_only() {
+        let (file, _) = parse("import { Foo } from './types';");
+        assert!(!file.imports[0].is_type_only);
+    }
+
+    // --- extract_named_imports: aliased import ---
+
+    #[test]
+    fn aliased_import_captures_both_names() {
+        // Kills the `||` → `&&` mutant on the `"as"` keyword check.
+        let (file, interner) = parse("import { foo as bar } from './mod';");
+        let names = &file.imports[0].names;
+        assert_eq!(names.len(), 1);
+        assert_eq!(interner.resolve(names[0].imported.0), "foo");
+        assert_eq!(interner.resolve(names[0].local.0), "bar");
+    }
+
+    #[test]
+    fn non_aliased_import_uses_same_name_for_both() {
+        let (file, interner) = parse("import { baz } from './mod';");
+        let names = &file.imports[0].names;
+        assert_eq!(names.len(), 1);
+        assert_eq!(interner.resolve(names[0].imported.0), "baz");
+        assert_eq!(interner.resolve(names[0].local.0), "baz");
+    }
+
+    // --- extract_export_clause: aliased export ---
+
+    #[test]
+    fn aliased_export_captures_both_names() {
+        // Kills the `||` → `&&` mutant on the `"as"` keyword check in export_clause.
+        let (file, interner) = parse("export { foo as bar };");
+        let export = &file.exports[0];
+        assert!(matches!(&export.kind, ExportKind::Named));
+        assert_eq!(interner.resolve(file.exports[0].names[0].local.0), "foo");
+        assert_eq!(interner.resolve(file.exports[0].names[0].exported.0), "bar");
+    }
+
+    // --- extract_export_statement: re-export kinds ---
+
+    #[test]
+    fn reexport_named_has_correct_kind() {
+        let (file, interner) = parse("export { a, b } from './src';");
+        assert!(
+            matches!(&file.exports[0].kind, ExportKind::ReExportNamed { source } if interner.resolve(source.0) == "./src")
+        );
+    }
+
+    #[test]
+    fn reexport_wildcard_has_correct_kind() {
+        let (file, interner) = parse("export * from './src';");
+        assert!(
+            matches!(&file.exports[0].kind, ExportKind::ReExportWildcard { source } if interner.resolve(source.0) == "./src")
+        );
+    }
+
+    #[test]
+    fn reexport_namespace_has_correct_kind() {
+        let (file, interner) = parse("export * as ns from './src';");
+        match &file.exports[0].kind {
+            ExportKind::ReExportNamespace { source, namespace } => {
+                assert_eq!(interner.resolve(source.0), "./src");
+                assert_eq!(interner.resolve(namespace.0), "ns");
+            }
+            other => panic!("expected ReExportNamespace, got {:?}", other),
+        }
+    }
+
+    // --- try_extract_and_recurse_test_call: function_expression callback ---
+
+    #[test]
+    fn test_call_with_function_expression_is_extracted() {
+        // Kills the `||` → `&&` or deletion mutant on `"function_expression"` in
+        // try_extract_and_recurse_test_call and find_symbols_in_call.
+        let (file, _) = parse("test('my test', function() {});");
+        assert_eq!(file.test_cases.len(), 1);
+        assert_eq!(file.test_cases[0].kind, TestCaseKind::Test);
+        assert_eq!(file.test_cases[0].name, "my test");
+    }
+
+    #[test]
+    fn test_call_with_arrow_function_is_extracted() {
+        let (file, _) = parse("test('arrow test', () => {});");
+        assert_eq!(file.test_cases.len(), 1);
+        assert_eq!(file.test_cases[0].kind, TestCaseKind::Test);
+    }
+
+    #[test]
+    fn symbols_in_function_expression_callback_are_captured() {
+        // Kills the `||` → `&&` mutant in find_symbols_in_call for function_expression.
+        let (file, interner) =
+            parse("import { doWork } from './work';\ntest('x', function() { doWork(); });");
+        assert_eq!(file.test_cases.len(), 1);
+        let syms: Vec<&str> = file.test_cases[0]
+            .symbols_used
+            .iter()
+            .map(|s| interner.resolve(s.0))
+            .collect();
+        assert!(
+            syms.contains(&"doWork"),
+            "expected doWork in symbols, got {:?}",
+            syms
+        );
+    }
+
+    #[test]
+    fn symbols_in_arrow_callback_are_captured() {
+        let (file, interner) =
+            parse("import { compute } from './math';\ntest('y', () => { compute(); });");
+        assert_eq!(file.test_cases.len(), 1);
+        let syms: Vec<&str> = file.test_cases[0]
+            .symbols_used
+            .iter()
+            .map(|s| interner.resolve(s.0))
+            .collect();
+        assert!(
+            syms.contains(&"compute"),
+            "expected compute in symbols, got {:?}",
+            syms
+        );
+    }
+
+    // --- extract_test_cases_recursive: nested describe/it ---
+
+    #[test]
+    fn nested_it_inside_describe_is_extracted() {
+        // Kills the `&&` → `||` mutant in extract_test_cases_recursive.
+        let (file, _) = parse("describe('suite', () => { it('case', () => {}); });");
+        assert_eq!(file.test_cases.len(), 2);
+        assert_eq!(file.test_cases[0].kind, TestCaseKind::Describe);
+        assert_eq!(file.test_cases[0].name, "suite");
+        assert_eq!(file.test_cases[1].kind, TestCaseKind::It);
+        assert_eq!(file.test_cases[1].name, "case");
+    }
+
+    // --- TSX: JSX syntax parsed without error ---
+
+    #[test]
+    fn tsx_jsx_parses_without_error() {
+        let mut interner = Interner::new();
+        let mut diags = DiagnosticBag::new();
+        parse_typescript(
+            "const A = () => <div/>;",
+            file_id(),
+            true,
+            &mut interner,
+            &mut diags,
+        );
+        assert!(
+            diags.diagnostics().is_empty(),
+            "TSX should parse JSX without errors: {:?}",
+            diags.diagnostics()
+        );
+    }
+}

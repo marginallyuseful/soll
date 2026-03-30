@@ -118,3 +118,100 @@ pub fn probe_extensions(base: &Path, vfs: &dyn Vfs) -> Option<PathBuf> {
 fn has_ts_extension(path: &str) -> bool {
     TS_EXTENSIONS.iter().any(|ext| path.ends_with(ext))
 }
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+
+    use filescope_core::vfs::MemoryFs;
+
+    use super::probe_extensions;
+
+    fn fs_with(paths: &[&str]) -> MemoryFs {
+        let mut fs = MemoryFs::new();
+        for &p in paths {
+            fs.add_file(p, "");
+        }
+        fs
+    }
+
+    #[test]
+    fn extensionless_resolves_to_ts_not_tsx_when_both_exist() {
+        // When both `./foo.ts` and `./foo.tsx` exist, `.ts` must win (first in TYPESCRIPT_EXTENSIONS).
+        let fs = fs_with(&["src/foo.ts", "src/foo.tsx"]);
+        let result = probe_extensions(Path::new("src/foo"), &fs);
+        assert_eq!(result, Some(PathBuf::from("src/foo.ts")));
+    }
+
+    #[test]
+    fn extensionless_resolves_tsx_when_only_tsx_exists() {
+        let fs = fs_with(&["src/foo.tsx"]);
+        let result = probe_extensions(Path::new("src/foo"), &fs);
+        assert_eq!(result, Some(PathBuf::from("src/foo.tsx")));
+    }
+
+    #[test]
+    fn js_extension_remaps_to_ts() {
+        let fs = fs_with(&["src/utils.ts"]);
+        let result = probe_extensions(Path::new("src/utils.js"), &fs);
+        assert_eq!(result, Some(PathBuf::from("src/utils.ts")));
+    }
+
+    #[test]
+    fn js_extension_remaps_to_tsx_when_ts_absent() {
+        let fs = fs_with(&["src/comp.tsx"]);
+        let result = probe_extensions(Path::new("src/comp.js"), &fs);
+        assert_eq!(result, Some(PathBuf::from("src/comp.tsx")));
+    }
+
+    #[test]
+    fn mjs_extension_remaps_to_mts() {
+        let fs = fs_with(&["src/mod.mts"]);
+        let result = probe_extensions(Path::new("src/mod.mjs"), &fs);
+        assert_eq!(result, Some(PathBuf::from("src/mod.mts")));
+    }
+
+    #[test]
+    fn explicit_ts_extension_returns_as_is() {
+        let fs = fs_with(&["src/auth.ts"]);
+        let result = probe_extensions(Path::new("src/auth.ts"), &fs);
+        assert_eq!(result, Some(PathBuf::from("src/auth.ts")));
+    }
+
+    #[test]
+    fn explicit_ts_extension_missing_file_returns_none() {
+        let fs = MemoryFs::new();
+        let result = probe_extensions(Path::new("src/missing.ts"), &fs);
+        assert_eq!(result, None);
+    }
+
+    #[test]
+    fn index_file_resolution_for_directory() {
+        let fs = fs_with(&["src/utils/index.ts"]);
+        let result = probe_extensions(Path::new("src/utils"), &fs);
+        assert_eq!(result, Some(PathBuf::from("src/utils/index.ts")));
+    }
+
+    #[test]
+    fn js_extension_index_fallback() {
+        // import './utils/index.js' where actual file is utils/index.ts
+        let fs = fs_with(&["src/utils/index.ts"]);
+        let result = probe_extensions(Path::new("src/utils/index.js"), &fs);
+        assert_eq!(result, Some(PathBuf::from("src/utils/index.ts")));
+    }
+
+    #[test]
+    fn no_match_returns_none() {
+        let fs = MemoryFs::new();
+        let result = probe_extensions(Path::new("src/missing"), &fs);
+        assert_eq!(result, None);
+    }
+
+    #[test]
+    fn js_extension_no_ts_match_returns_none() {
+        // Has a .js file but no .ts counterpart — must return None, not try extensionless probing.
+        let fs = MemoryFs::new();
+        let result = probe_extensions(Path::new("src/lib.js"), &fs);
+        assert_eq!(result, None);
+    }
+}
