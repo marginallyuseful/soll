@@ -253,6 +253,46 @@ test("buildGraph resolves bare workspace package imports to source entry", () =>
   }
 });
 
+test("buildGraph resolves wildcard exports subpath workspace imports", () => {
+  const root = createTempFixture({
+    "packages/lib/package.json": JSON.stringify({
+      name: "@test/lib",
+      exports: { ".": "./src/index.ts", "./*": "./src/*.ts" },
+    }),
+    "packages/lib/src/index.ts": "export const x = 1;",
+    "packages/lib/src/utils.ts": "export const utils = () => {};",
+    "packages/app/src/main.ts": `import { utils } from "@test/lib/utils";\nexport const app = utils;`,
+  });
+
+  try {
+    const files = collectTsFiles(root, []);
+    const output = buildGraph(root, files, "packages/lib/src/utils.ts");
+
+    expect(output.edges["packages/app/src/main.ts"]).toContain(
+      "packages/lib/src/utils.ts"
+    );
+    expect(output.affected).toContain("packages/app/src/main.ts");
+  } finally {
+    cleanupFixture(root);
+  }
+});
+
+test("buildGraph resolves .js extension imports to .ts source files (NodeNext ESM style)", () => {
+  const root = createTempFixture({
+    "packages/a/src/main.ts": `import { util } from "./util.js";\nexport const x = util;`,
+    "packages/a/src/util.ts": `export const util = 1;`,
+  });
+
+  try {
+    const files = collectTsFiles(root, []);
+    const output = buildGraph(root, files, "packages/a/src/util.ts");
+
+    expect(output.edges["packages/a/src/main.ts"]).toContain("packages/a/src/util.ts");
+    expect(output.affected).toContain("packages/a/src/main.ts");
+  } finally {
+    cleanupFixture(root);
+  }
+});
 
 test("buildGraph resolves workspace imports with exports['.'] pointing directly to .ts", () => {
   const root = createTempFixture({

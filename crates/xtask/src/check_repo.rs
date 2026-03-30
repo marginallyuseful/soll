@@ -162,35 +162,26 @@ fn workspace_root() -> PathBuf {
         .to_path_buf()
 }
 
-/// Spawns the tsc-oracle CLI via `ts-node --transpile-only` and parses its JSON output.
+/// Spawns the tsc-oracle CLI via `node dist/cli.js` and parses its JSON output.
 ///
-/// Uses the workspace root's `node_modules/.bin/ts-node` to run
-/// `packages/tsc-oracle/src/cli.ts` without a pre-build step.
+/// Uses the pre-built `packages/tsc-oracle/dist/cli.js` artifact. Run
+/// `pnpm --filter @file-scopr/tsc-oracle build` to rebuild after source changes.
 fn run_oracle(
     root: &std::path::Path,
     changed_file_rel: &str,
     exclude_prefixes: &[&str],
 ) -> Result<OracleOutput, String> {
     let ws = workspace_root();
-    let ts_node = ws.join("node_modules/.bin/ts-node");
-    let oracle_cli = ws.join("packages/tsc-oracle/src/cli.ts");
-    let tsconfig = ws.join("packages/tsc-oracle/tsconfig.json");
+    let oracle_cli = ws.join("packages/tsc-oracle/dist/cli.js");
 
-    if !ts_node.exists() {
-        return Err(format!(
-            "ts-node not found at {}; run `pnpm install`",
-            ts_node.display()
-        ));
-    }
     if !oracle_cli.exists() {
         return Err(format!(
-            "tsc-oracle CLI not found at {}",
+            "tsc-oracle dist not found at {}; run `pnpm --filter @file-scopr/tsc-oracle build`",
             oracle_cli.display()
         ));
     }
 
-    let mut cmd = Command::new(&ts_node);
-    cmd.args(["--transpile-only", "--project", &tsconfig.to_string_lossy()]);
+    let mut cmd = Command::new("node");
     cmd.arg(&oracle_cli);
     cmd.args(["--root", &root.to_string_lossy()]);
     cmd.args(["--changed", changed_file_rel]);

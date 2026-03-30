@@ -237,7 +237,47 @@ function probeSubpath(pkgDir: string, subpath: string): string | null {
   return null;
 }
 
+/**
+ * JS-to-TS extension remapping table.
+ *
+ * Mirrors `crates/resolver/src/extension_probing.rs` `JS_REMAP`. Projects
+ * using `moduleResolution: "NodeNext"` or `"bundler"` write `.js` extensions
+ * in import specifiers even though the source files are `.ts`.
+ */
+const JS_REMAP: Array<[string, string[]]> = [
+  [".js", [".ts", ".tsx", ".d.ts"]],
+  [".jsx", [".tsx", ".d.ts"]],
+  [".mjs", [".mts", ".d.mts"]],
+  [".cjs", [".cts", ".d.cts"]],
+];
 
+/**
+ * Resolves a relative import with a JS-family extension to its TypeScript
+ * source counterpart.
+ *
+ * When `ts.resolveModuleName` fails to substitute `.js` → `.ts` (e.g. because
+ * it cannot confirm ESM mode from the `package.json` `type` field), this
+ * function probes the corresponding `.ts`/`.tsx` file directly on disk.
+ *
+ * Returns a repo-root-relative path if a match is found in `fileSet`, otherwise `null`.
+ */
+function resolveJsExtension(
+  spec: string,
+  containingFile: string,
+  root: string,
+  fileSet: Set<string>,
+  selfRel: string
+): string | null {
+  for (const [jsExt, tsExts] of JS_REMAP) {
+    if (!spec.endsWith(jsExt)) continue;
+    const stem = spec.slice(0, spec.length - jsExt.length);
+    const baseDir = path.dirname(containingFile);
+
+    for (const tsExt of tsExts) {
+      const candidate = path.join(baseDir, stem + tsExt);
+      const rel = path.relative(root, candidate);
+      if (fileSet.has(rel) && rel !== selfRel) return rel;
+    }
 
     // Also try index files for .js (e.g. `./utils/index.js` → `utils/index.ts`)
     if (jsExt === ".js") {
@@ -555,7 +595,13 @@ export function buildGraph(
         targetRel = resolveWorkspaceSpecifier(spec, workspaceMap, root, fileSet, rel);
       }
 
-
+      // JS-extension fallback: NodeNext/Node16 projects import `.js` files
+      // that map to `.ts` source files. `ts.resolveModuleName` only performs
+      // this substitution when it can confirm ESM mode from the package.json
+      // `type` field; it silently fails for CJS-defaulting contexts. Mirror
+      // filescope's `JS_REMAP` table and probe the TS counterparts directly.
+      if (targetRel === null && spec.startsWith(".")) {
+        targetRel = resolveJsExtension(spec, absPath, root, fileSet, rel);
       }
 
       if (targetRel !== null) {
