@@ -1,0 +1,21 @@
+[package]
+name = "filescope-cli"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "filescope"
+path = "src/main.rs"
+
+[dependencies]
+filescope-core = { path = "../core" }
+filescope-graph = { path = "../graph" }
+filescope-lockfile = { path = "../lockfile" }
+clap = { version = "4", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+filescope-core = { path = "../core" }
+filescope-graph = { path = "../graph" }
+filescope-lockfile = { path = "../lockfile" }

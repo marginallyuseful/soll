@@ -43,6 +43,30 @@ pub struct AffectedTestCase {
 }
 
 impl AffectedSet {
+    /// Computes the affected set from both changed source files and changed external packages.
+    ///
+    /// Changed packages are resolved to source files via the `external_imported_by`
+    /// reverse index, then the standard BFS propagation continues from those seed files.
+    /// This ensures that any file importing a changed package (directly or transitively
+    /// through other source files) is included in the result.
+    ///
+    /// Equivalent to [`compute`](AffectedSet::compute) when `changed_packages` is empty.
+    pub fn compute_with_deps(
+        changed_files: &[FileId],
+        changed_packages: &HashSet<String>,
+        graph: &ImportGraph,
+    ) -> Self {
+        // Resolve changed packages to source files.
+        let mut seed_files: Vec<FileId> = changed_files.to_vec();
+        for pkg_name in changed_packages {
+            for &file_id in graph.files_importing_external(pkg_name) {
+                seed_files.push(file_id);
+            }
+        }
+        // Reuse the standard BFS from the combined seed set.
+        Self::compute(&seed_files, graph)
+    }
+
     /// Computes the affected set from a set of changed file ids.
     ///
     /// Uses BFS on the reverse (imported_by) index to find all transitive

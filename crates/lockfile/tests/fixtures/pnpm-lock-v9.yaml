@@ -1,0 +1,71 @@
+lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+
+  .:
+    dependencies:
+      lodash:
+        specifier: ^4.17.21
+        version: 4.17.21
+    devDependencies:
+      typescript:
+        specifier: ^5.0.0
+        version: 5.6.3
+
+  packages/app:
+    dependencies:
+      react:
+        specifier: ^18.3.0
+        version: 18.3.0(@types/react@18.3.0)
+      lodash:
+        specifier: ^4.17.21
+        version: 4.17.21
+
+packages:
+
+  lodash@4.17.21:
+    resolution: {integrity: sha512-v2kDEe57lecTulaDIuNTPy3Ry4gLGJ6Z1O3vE1krgXZNrsQ+LFTGHVxVjcXPs17LhbZkREb8jQ7IOQfw4hY4w==}
+    engines: {node: '>=0.10.0'}
+
+  react@18.3.0(@types/react@18.3.0):
+    resolution: {integrity: sha512-react1==}
+    engines: {node: '>=0.10.0'}
+    peerDependencies:
+      '@types/react': ^18.0.0
+    dependencies:
+      loose-envify: 1.4.0
+    dev: false
+
+  loose-envify@1.4.0:
+    resolution: {integrity: sha512-loose==}
+    engines: {node: '>=0.10.0'}
+    dependencies:
+      js-tokens: 4.0.0
+
+  js-tokens@4.0.0:
+    resolution: {integrity: sha512-js-tokens==}
+
+  typescript@5.6.3:
+    resolution: {integrity: sha512-typescript==}
+    engines: {node: '>=14.17'}
+    dev: true
+
+snapshots:
+
+  lodash@4.17.21: {}
+
+  react@18.3.0(@types/react@18.3.0):
+    dependencies:
+      loose-envify: 1.4.0
+
+  loose-envify@1.4.0:
+    dependencies:
+      js-tokens: 4.0.0
+
+  js-tokens@4.0.0: {}
+
+  typescript@5.6.3: {}

@@ -2,6 +2,21 @@ use filescope_core::{FileId, SymbolId};
 use std::collections::HashMap;
 use std::path::PathBuf;
 
+/// A node representing an external (third-party) package in the graph.
+///
+/// External nodes are added when source files import packages from `node_modules/`.
+/// They form a separate sub-graph that connects to source file nodes via
+/// [`add_file_to_external_edge`](ImportGraph::add_file_to_external_edge) and to
+/// each other via [`add_external_to_external_edge`](ImportGraph::add_external_to_external_edge).
+///
+/// External nodes never have edges pointing back to `FileNode`s — the
+/// `node_modules/` boundary is preserved.
+#[derive(Debug, Clone)]
+pub struct ExternalNode {
+    /// The package name (e.g. `"lodash"`, `"@trpc/server"`).
+    pub name: String,
+}
+
 /// A node in the import graph representing a single source file.
 ///
 /// Each file in the workspace gets exactly one `FileNode`. The `is_test_file`
@@ -36,11 +51,15 @@ pub struct FileEdge {
 }
 
 /// The central import graph: a directed graph with forward (imports) and
-/// reverse (imported_by) adjacency indices.
+/// reverse (imported_by) adjacency indices, plus an external package sub-graph.
 ///
 /// Consumed by cycle detection, affected-set computation, and the napi layer.
-/// Both indices are maintained in sync by [`add_edge`](ImportGraph::add_edge)
+/// Both file-edge indices are maintained in sync by [`add_edge`](ImportGraph::add_edge)
 /// so that forward and reverse lookups are O(1) per file.
+///
+/// External packages are represented as [`ExternalNode`]s. The reverse index
+/// `external_imported_by` maps each package name to the source files that import
+/// it, enabling affected-set BFS to propagate from changed packages to source files.
 #[derive(Debug, Default)]
 pub struct ImportGraph {
     /// All file nodes keyed by their interned file id.
@@ -51,6 +70,14 @@ pub struct ImportGraph {
     imported_by: HashMap<FileId, Vec<FileEdge>>,
     /// Total number of edges in the graph.
     edge_count: usize,
+    /// All external package nodes keyed by package name.
+    external_nodes: HashMap<String, ExternalNode>,
+    /// Reverse index: package name → source files that import it.
+    /// Used to seed the affected-set BFS when a package's composite hash changes.
+    external_imported_by: HashMap<String, Vec<FileId>>,
+    /// Reverse index: package name → external packages that depend on it.
+    /// Supports multi-hop external → external → file propagation.
+    external_deps_rev: HashMap<String, Vec<String>>,
 }
 
 /// Sentinel empty slice returned when a file has no edges in a given direction.
@@ -119,6 +146,64 @@ impl ImportGraph {
     /// Returns the total number of directed edges in the graph.
     pub fn edge_count(&self) -> usize {
         self.edge_count
+    }
+
+    /// Adds an external package node to the graph.
+    ///
+    /// If a node with the same name already exists, it is replaced. Idempotent
+    /// for duplicate insertions of the same package.
+    pub fn add_external_node(&mut self, node: ExternalNode) {
+        self.external_nodes.insert(node.name.clone(), node);
+    }
+
+    /// Records that a source file imports an external package.
+    ///
+    /// Adds an entry to the reverse index so that [`files_importing_external`]
+    /// can efficiently return all files that import a given package.
+    ///
+    /// [`files_importing_external`]: ImportGraph::files_importing_external
+    pub fn add_file_to_external_edge(&mut self, file_id: FileId, package_name: &str) {
+        self.external_imported_by
+            .entry(package_name.to_string())
+            .or_default()
+            .push(file_id);
+    }
+
+    /// Records that an external package depends on another external package.
+    ///
+    /// Used to populate the reverse index so that changes to a transitive
+    /// dependency can propagate to all packages (and ultimately source files)
+    /// that depend on it.
+    pub fn add_external_to_external_edge(&mut self, from_package: &str, to_package: &str) {
+        self.external_deps_rev
+            .entry(to_package.to_string())
+            .or_default()
+            .push(from_package.to_string());
+    }
+
+    /// Returns all source files that directly import the given external package.
+    ///
+    /// Returns an empty slice if no files import this package or if the package
+    /// is not in the graph. O(1) lookup via the reverse index.
+    pub fn files_importing_external(&self, package_name: &str) -> &[FileId] {
+        self.external_imported_by
+            .get(package_name)
+            .map_or(&[], |v| v.as_slice())
+    }
+
+    /// Returns all external packages that depend on the given external package.
+    ///
+    /// Used during affected-set computation to propagate changes through the
+    /// external package dependency graph before resolving back to source files.
+    pub fn externals_depending_on(&self, package_name: &str) -> &[String] {
+        self.external_deps_rev
+            .get(package_name)
+            .map_or(&[], |v| v.as_slice())
+    }
+
+    /// Returns the number of external nodes in the graph.
+    pub fn external_node_count(&self) -> usize {
+        self.external_nodes.len()
     }
 }
 

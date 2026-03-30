@@ -13,4 +13,4 @@ pub mod types;
 
 pub use affected::{AffectedSet, AffectedTestCase};
 pub use build::{GraphBuildResult, GraphBuilder};
-pub use types::{ContentHash, FileEdge, FileNode, ImportGraph};
+pub use types::{ContentHash, ExternalNode, FileEdge, FileNode, ImportGraph};

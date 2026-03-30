@@ -1,0 +1,447 @@
+{
+  "$schema": "../tasks.schema.json",
+  "tasks": [
+    {
+      "id": "LOCK-001",
+      "title": "Define lockfile types and scaffold crate",
+      "status": "done",
+      "depends_on": [],
+      "objective": "Create the lockfile crate with core types: PackageSnapshot, ParsedLockfile, PackageCompositeHash, LockfileFormat enum. Scaffold Cargo.toml with blake3 and serde dependencies, lib.rs with module declarations.",
+      "context_files": [
+        "docs/briefs/12-lockfile-dependency-changes.md",
+        "crates/core/src/lib.rs",
+        "crates/core/src/vfs.rs",
+        "Cargo.toml"
+      ],
+      "interface_contract": "// crates/lockfile/src/types.rs\nuse std::collections::BTreeMap;\n\n/// Identifies the lockfile format for parser dispatch.\n#[derive(Debug, Clone, Copy, PartialEq, Eq)]\npub enum LockfileFormat {\n    Npm,\n    Pnpm,\n    YarnClassic,\n    YarnBerry,\n    Bun,\n}\n\n/// Snapshot of a single package's identity in a lockfile.\n#[derive(Debug, Clone, PartialEq, Eq)]\npub struct PackageSnapshot {\n    pub name: String,\n    pub version: String,\n    pub integrity: Option<String>,\n    pub resolved_deps: BTreeMap<String, String>,\n}\n\n/// Parsed lockfile: all package snapshots extracted from a lockfile.\n#[derive(Debug, Clone)]\npub struct ParsedLockfile {\n    pub format: LockfileFormat,\n    pub packages: std::collections::HashMap<String, PackageSnapshot>,\n}\n\n/// BLAKE3 composite hash of a package's identity plus its transitive dependency tree.\n#[derive(Debug, Clone, PartialEq, Eq, Hash)]\npub struct PackageCompositeHash(pub [u8; 32]);\n\nimpl std::fmt::Display for PackageCompositeHash {\n    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result;\n}\n\nimpl PackageCompositeHash {\n    pub fn from_bytes(data: &[u8]) -> Self;\n}",
+      "test_file": "crates/lockfile/tests/types_tests.rs",
+      "test_filter": "test(lockfile_types)",
+      "verify_command": "cargo xtask verify --filter lockfile_types",
+      "deliverables": [
+        "crates/lockfile/Cargo.toml",
+        "crates/lockfile/src/lib.rs",
+        "crates/lockfile/src/types.rs",
+        "crates/lockfile/tests/types_tests.rs"
+      ],
+      "smart": {
+        "specific": "Produces crates/lockfile/src/types.rs with PackageSnapshot, ParsedLockfile, PackageCompositeHash, LockfileFormat types. Scaffolds crate with Cargo.toml and lib.rs.",
+        "measurable": "cargo xtask verify --filter lockfile_types exits 0.",
+        "actionable": "Yes — all type signatures specified in interface_contract.",
+        "relevant": "All downstream lockfile tasks (LOCK-002 through LOCK-012) depend on these types.",
+        "timebound": "Yes — type definitions and crate scaffold only."
+      },
+      "started_at": "2026-03-30T12:53:39.631800Z",
+      "completed_at": "2026-03-30T12:53:40.007601Z"
+    },
+    {
+      "id": "LOCK-002",
+      "title": "Define LockfileParser trait and parser dispatch",
+      "status": "done",
+      "depends_on": [
+        "LOCK-001"
+      ],
+      "objective": "Define the LockfileParser port trait and the parser_for_path dispatch function that selects the correct adapter by filename. This is the extensibility point for adding new lockfile formats.",
+      "context_files": [
+        "docs/briefs/12-lockfile-dependency-changes.md",
+        "crates/lockfile/src/types.rs",
+        "crates/core/src/vfs.rs"
+      ],
+      "interface_contract": "// crates/lockfile/src/parser.rs\nuse crate::types::ParsedLockfile;\nuse std::path::Path;\n\n/// Port: lockfile parsing contract.\n/// Each lockfile format implements this trait as an adapter.\npub trait LockfileParser {\n    /// Parses lockfile content into a structured representation.\n    fn parse(&self, content: &str) -> Result<ParsedLockfile, crate::LockfileError>;\n}\n\n/// Detects lockfile format from filename and returns the appropriate parser.\n/// Returns None for unrecognized filenames.\npub fn parser_for_path(path: &Path) -> Option<Box<dyn LockfileParser>>;\n\n/// Detects LockfileFormat from a filename.\npub fn detect_format(path: &Path) -> Option<crate::types::LockfileFormat>;\n\n// crates/lockfile/src/error.rs\n#[derive(Debug, thiserror::Error)]\npub enum LockfileError {\n    #[error(\"unsupported lockfile format: {0}\")]\n    UnsupportedFormat(String),\n    #[error(\"parse error: {0}\")]\n    Parse(String),\n    #[error(\"io error: {0}\")]\n    Io(#[from] std::io::Error),\n}",
+      "test_file": "crates/lockfile/tests/parser_dispatch_tests.rs",
+      "test_filter": "test(lockfile_parser_dispatch)",
+      "verify_command": "cargo xtask verify --filter lockfile_parser_dispatch",
+      "deliverables": [
+        "crates/lockfile/src/parser.rs",
+        "crates/lockfile/src/error.rs",
+        "crates/lockfile/tests/parser_dispatch_tests.rs"
+      ],
+      "smart": {
+        "specific": "Produces parser.rs with LockfileParser trait, parser_for_path(), detect_format(). Produces error.rs with LockfileError.",
+        "measurable": "cargo xtask verify --filter lockfile_parser_dispatch exits 0.",
+        "actionable": "Yes — trait and dispatch function signatures specified. Format detection is filename-based.",
+        "relevant": "LOCK-003 through LOCK-007 implement adapters for this trait.",
+        "timebound": "Yes — trait definition and match-based dispatch only."
+      },
+      "notes": "For yarn.lock, detect_format should return YarnClassic by default; the parser itself distinguishes v1 vs berry by checking for __metadata key.",
+      "started_at": "2026-03-30T12:54:09.789672Z",
+      "completed_at": "2026-03-30T12:54:10.171449Z"
+    },
+    {
+      "id": "LOCK-003",
+      "title": "Implement npm lockfile parser",
+      "status": "done",
+      "depends_on": [
+        "LOCK-002"
+      ],
+      "objective": "Implement LockfileParser for package-lock.json (v2/v3 packages key, v1 dependencies key). Extract package name from node_modules/ path prefix, version, integrity, and dependencies. Filter out workspace link: entries.",
+      "context_files": [
+        "docs/briefs/12-lockfile-dependency-changes.md",
+        "crates/lockfile/src/types.rs",
+        "crates/lockfile/src/parser.rs"
+      ],
+      "interface_contract": "// crates/lockfile/src/parsers/npm.rs\npub struct NpmLockfileParser;\n\nimpl LockfileParser for NpmLockfileParser {\n    fn parse(&self, content: &str) -> Result<ParsedLockfile, LockfileError>;\n}\n\n// Handles:\n// - v2/v3: \"packages\" key with \"node_modules/<name>\" paths\n// - v1: \"dependencies\" key with nested structure\n// - Extracts: name, version, integrity, dependencies, peerDependencies\n// - Filters: entries with \"link\": true or file: protocol",
+      "test_file": "crates/lockfile/tests/npm_parser_tests.rs",
+      "test_filter": "test(lockfile_parse_npm)",
+      "verify_command": "cargo xtask verify --filter lockfile_parse_npm",
+      "deliverables": [
+        "crates/lockfile/src/parsers/npm.rs",
+        "crates/lockfile/src/parsers/mod.rs",
+        "crates/lockfile/tests/npm_parser_tests.rs",
+        "crates/lockfile/tests/fixtures/package-lock-v2.json",
+        "crates/lockfile/tests/fixtures/package-lock-v1.json"
+      ],
+      "smart": {
+        "specific": "Produces npm.rs implementing LockfileParser. Test fixtures for v1 and v2/v3 formats.",
+        "measurable": "cargo xtask verify --filter lockfile_parse_npm exits 0.",
+        "actionable": "Yes — npm lockfile format is well-documented JSON. serde_json parsing.",
+        "relevant": "Consumed by LOCK-008 (composite hashing) and LOCK-009 (diff).",
+        "timebound": "Yes — single parser implementation with two format variants."
+      },
+      "started_at": "2026-03-30T12:55:55.022802Z",
+      "completed_at": "2026-03-30T12:55:55.399936Z"
+    },
+    {
+      "id": "LOCK-004",
+      "title": "Implement pnpm lockfile parser",
+      "status": "done",
+      "depends_on": [
+        "LOCK-002"
+      ],
+      "objective": "Implement LockfileParser for pnpm-lock.yaml (v6 and v9). Extract package name/version from key format, integrity from resolution object, dependencies map. Parse importers section for per-workspace resolution. Filter workspace link: entries.",
+      "context_files": [
+        "docs/briefs/12-lockfile-dependency-changes.md",
+        "crates/lockfile/src/types.rs",
+        "crates/lockfile/src/parser.rs",
+        "pnpm-lock.yaml"
+      ],
+      "interface_contract": "// crates/lockfile/src/parsers/pnpm.rs\npub struct PnpmLockfileParser;\n\nimpl LockfileParser for PnpmLockfileParser {\n    fn parse(&self, content: &str) -> Result<ParsedLockfile, LockfileError>;\n}\n\n// Handles:\n// - v9: packages keyed by \"name@version\"\n// - v6: packages keyed by \"/name/version\"\n// - Extracts: name, version, integrity, dependencies, peerDependencies\n// - Peer deps encoded in version suffix: \"29.7.0(@types/node@20.19.37)\"\n// - Filters: link: protocol entries (workspace packages)",
+      "test_file": "crates/lockfile/tests/pnpm_parser_tests.rs",
+      "test_filter": "test(lockfile_parse_pnpm)",
+      "verify_command": "cargo xtask verify --filter lockfile_parse_pnpm",
+      "deliverables": [
+        "crates/lockfile/src/parsers/pnpm.rs",
+        "crates/lockfile/tests/pnpm_parser_tests.rs",
+        "crates/lockfile/tests/fixtures/pnpm-lock-v9.yaml",
+        "crates/lockfile/tests/fixtures/pnpm-lock-v6.yaml"
+      ],
+      "smart": {
+        "specific": "Produces pnpm.rs implementing LockfileParser. Test fixtures for v6 and v9 formats.",
+        "measurable": "cargo xtask verify --filter lockfile_parse_pnpm exits 0.",
+        "actionable": "Yes — pnpm lockfile format is YAML. serde_yaml parsing. Real pnpm-lock.yaml in repo root for reference.",
+        "relevant": "Consumed by LOCK-008 (composite hashing) and LOCK-009 (diff).",
+        "timebound": "Yes — single parser implementation with two key format variants."
+      },
+      "started_at": "2026-03-30T12:57:30.859761Z",
+      "completed_at": "2026-03-30T12:57:31.254963Z"
+    },
+    {
+      "id": "LOCK-005",
+      "title": "Implement yarn classic lockfile parser",
+      "status": "done",
+      "depends_on": [
+        "LOCK-002"
+      ],
+      "objective": "Implement LockfileParser for yarn.lock v1 (custom format). Parse name@range keys, extract version, integrity, and dependencies. For peer deps, accept an optional node_modules path to read package.json files and extract peerDependencies declarations.",
+      "context_files": [
+        "docs/briefs/12-lockfile-dependency-changes.md",
+        "crates/lockfile/src/types.rs",
+        "crates/lockfile/src/parser.rs"
+      ],
+      "interface_contract": "// crates/lockfile/src/parsers/yarn_classic.rs\npub struct YarnClassicParser;\n\nimpl LockfileParser for YarnClassicParser {\n    fn parse(&self, content: &str) -> Result<ParsedLockfile, LockfileError>;\n}\n\n// Handles:\n// - Entries: \"name@range:\\n  version \"x.y.z\"\\n  resolved \"url\"\\n  integrity sha512-...\"\n// - Multi-range keys: \"name@^1.0.0, name@^1.2.0:\"\n// - dependencies block: indented key-value pairs\n// - Scoped packages: \"@scope/name@range:\"\n// - Does NOT parse peer deps from lockfile (not present in v1 format)",
+      "test_file": "crates/lockfile/tests/yarn_classic_parser_tests.rs",
+      "test_filter": "test(lockfile_parse_yarn_classic)",
+      "verify_command": "cargo xtask verify --filter lockfile_parse_yarn_classic",
+      "deliverables": [
+        "crates/lockfile/src/parsers/yarn_classic.rs",
+        "crates/lockfile/tests/yarn_classic_parser_tests.rs",
+        "crates/lockfile/tests/fixtures/yarn-v1.lock"
+      ],
+      "smart": {
+        "specific": "Produces yarn_classic.rs implementing LockfileParser with custom line-based parser for yarn v1 format.",
+        "measurable": "cargo xtask verify --filter lockfile_parse_yarn_classic exits 0.",
+        "actionable": "Yes — yarn v1 format is well-documented. Custom parser for indented key-value format.",
+        "relevant": "Consumed by LOCK-008 (composite hashing) and LOCK-009 (diff).",
+        "timebound": "Yes — single parser for one format."
+      },
+      "notes": "Peer dep enrichment from node_modules/ is handled in LOCK-008 during composite hash computation, not here.",
+      "started_at": "2026-03-30T12:59:03.168881Z",
+      "completed_at": "2026-03-30T12:59:03.523567Z"
+    },
+    {
+      "id": "LOCK-006",
+      "title": "Implement yarn berry lockfile parser",
+      "status": "done",
+      "depends_on": [
+        "LOCK-002"
+      ],
+      "objective": "Implement LockfileParser for yarn.lock v2+ (berry). Parse YAML format with structured keys, extract name from key pattern, version, checksum, dependencies and peerDependencies. Distinguish from v1 by __metadata key presence.",
+      "context_files": [
+        "docs/briefs/12-lockfile-dependency-changes.md",
+        "crates/lockfile/src/types.rs",
+        "crates/lockfile/src/parser.rs"
+      ],
+      "interface_contract": "// crates/lockfile/src/parsers/yarn_berry.rs\npub struct YarnBerryParser;\n\nimpl LockfileParser for YarnBerryParser {\n    fn parse(&self, content: &str) -> Result<ParsedLockfile, LockfileError>;\n}\n\n/// Detects whether a yarn.lock file is v1 (classic) or v2+ (berry).\npub fn is_berry(content: &str) -> bool;\n\n// Handles:\n// - Keys: \"name@protocol:range\" or \"name@protocol:range, name@protocol:range\"\n// - __metadata key at top level indicates berry format\n// - Extracts: name, version, checksum, dependencies, peerDependencies\n// - Virtual packages: resolution field contains peer info",
+      "test_file": "crates/lockfile/tests/yarn_berry_parser_tests.rs",
+      "test_filter": "test(lockfile_parse_yarn_berry)",
+      "verify_command": "cargo xtask verify --filter lockfile_parse_yarn_berry",
+      "deliverables": [
+        "crates/lockfile/src/parsers/yarn_berry.rs",
+        "crates/lockfile/tests/yarn_berry_parser_tests.rs",
+        "crates/lockfile/tests/fixtures/yarn-berry.lock"
+      ],
+      "smart": {
+        "specific": "Produces yarn_berry.rs implementing LockfileParser for yarn v2+ YAML format with is_berry() detection.",
+        "measurable": "cargo xtask verify --filter lockfile_parse_yarn_berry exits 0.",
+        "actionable": "Yes — yarn berry lockfile is YAML. serde_yaml parsing with structured key extraction.",
+        "relevant": "Consumed by LOCK-008 (composite hashing) and LOCK-009 (diff).",
+        "timebound": "Yes — single parser for one format."
+      },
+      "started_at": "2026-03-30T13:00:11.569949Z",
+      "completed_at": "2026-03-30T13:00:11.943683Z"
+    },
+    {
+      "id": "LOCK-007",
+      "title": "Implement bun lockfile parser",
+      "status": "done",
+      "depends_on": [
+        "LOCK-002"
+      ],
+      "objective": "Implement LockfileParser for bun.lock (JSONC text format). Parse array-based package entries: [resolved, registry_url, metadata_object, integrity]. Extract dependencies and peerDependencies from metadata object at position [2]. Strip JSONC comments before parsing.",
+      "context_files": [
+        "docs/briefs/12-lockfile-dependency-changes.md",
+        "crates/lockfile/src/types.rs",
+        "crates/lockfile/src/parser.rs"
+      ],
+      "interface_contract": "// crates/lockfile/src/parsers/bun.rs\npub struct BunLockfileParser;\n\nimpl LockfileParser for BunLockfileParser {\n    fn parse(&self, content: &str) -> Result<ParsedLockfile, LockfileError>;\n}\n\n// Handles:\n// - JSONC format (strip // and /* */ comments before JSON parse)\n// - packages: { \"name\": [\"name@version\", \"registry_url\", { deps, peerDeps }, \"integrity\"] }\n// - Extracts: name, version from resolved string, integrity, dependencies, peerDependencies\n// - Metadata object at array[2] contains dependencies and peerDependencies maps",
+      "test_file": "crates/lockfile/tests/bun_parser_tests.rs",
+      "test_filter": "test(lockfile_parse_bun)",
+      "verify_command": "cargo xtask verify --filter lockfile_parse_bun",
+      "deliverables": [
+        "crates/lockfile/src/parsers/bun.rs",
+        "crates/lockfile/tests/bun_parser_tests.rs",
+        "crates/lockfile/tests/fixtures/bun.lock"
+      ],
+      "smart": {
+        "specific": "Produces bun.rs implementing LockfileParser for bun.lock JSONC format with comment stripping.",
+        "measurable": "cargo xtask verify --filter lockfile_parse_bun exits 0.",
+        "actionable": "Yes — bun.lock is JSONC with well-documented array structure.",
+        "relevant": "Consumed by LOCK-008 (composite hashing) and LOCK-009 (diff).",
+        "timebound": "Yes — single parser for one format."
+      },
+      "started_at": "2026-03-30T13:01:25.110942Z",
+      "completed_at": "2026-03-30T13:01:25.491668Z"
+    },
+    {
+      "id": "LOCK-008",
+      "title": "Implement composite dependency hashing",
+      "status": "done",
+      "depends_on": [
+        "LOCK-003",
+        "LOCK-004",
+        "LOCK-005",
+        "LOCK-006",
+        "LOCK-007"
+      ],
+      "objective": "Implement bottom-up BLAKE3 composite hashing over the parsed lockfile dependency graph. Each package's composite hash covers its own identity plus the composite hashes of all its resolved dependencies. Use Tarjan's SCC for cycle handling. For yarn v1, optionally enrich peer deps from node_modules/ package.json files.",
+      "context_files": [
+        "docs/briefs/12-lockfile-dependency-changes.md",
+        "crates/lockfile/src/types.rs",
+        "crates/core/src/vfs.rs"
+      ],
+      "interface_contract": "// crates/lockfile/src/composite.rs\nuse crate::types::{PackageCompositeHash, ParsedLockfile};\nuse std::collections::HashMap;\n\n/// Computes composite hashes for all packages by walking the dependency\n/// graph bottom-up (topological order). Leaf packages hash their own\n/// identity; parents hash identity + composite hashes of deps.\n/// Uses Tarjan's SCC for cycle handling (packages in an SCC are hashed\n/// together, sorted by name for determinism).\npub fn compute_composite_hashes(\n    lockfile: &ParsedLockfile,\n) -> HashMap<String, PackageCompositeHash>;\n\n/// Enriches a ParsedLockfile's resolved_deps with peer dependency\n/// information read from node_modules/<pkg>/package.json.\n/// Used for yarn v1 where peer deps are not in the lockfile.\n/// Silently skips packages whose node_modules entry doesn't exist.\npub fn enrich_peer_deps(\n    lockfile: &mut ParsedLockfile,\n    node_modules_root: &std::path::Path,\n    vfs: &dyn filescope_core::Vfs,\n);",
+      "test_file": "crates/lockfile/tests/composite_hash_tests.rs",
+      "test_filter": "test(lockfile_composite)",
+      "verify_command": "cargo xtask verify --filter lockfile_composite",
+      "deliverables": [
+        "crates/lockfile/src/composite.rs",
+        "crates/lockfile/tests/composite_hash_tests.rs"
+      ],
+      "smart": {
+        "specific": "Produces composite.rs with compute_composite_hashes() using BLAKE3 and Tarjan's SCC, plus enrich_peer_deps() for yarn v1.",
+        "measurable": "cargo xtask verify --filter lockfile_composite exits 0.",
+        "actionable": "Yes — algorithm (topo sort + bottom-up hash) is fully specified. BLAKE3 via blake3 crate.",
+        "relevant": "Consumed by LOCK-009 (diff) which compares composite hashes.",
+        "timebound": "Yes — one function with well-defined algorithm."
+      },
+      "notes": "Test cases should cover: leaf package, linear chain A→B→C, diamond dependency, cycle (SCC), missing dep (graceful handling).",
+      "started_at": "2026-03-30T13:03:05.274427Z",
+      "completed_at": "2026-03-30T13:03:05.642585Z"
+    },
+    {
+      "id": "LOCK-009",
+      "title": "Implement lockfile diff",
+      "status": "done",
+      "depends_on": [
+        "LOCK-008"
+      ],
+      "objective": "Implement diff_lockfiles() that compares two sets of composite hashes and returns the set of package names that changed (added, removed, or hash differs).",
+      "context_files": [
+        "docs/briefs/12-lockfile-dependency-changes.md",
+        "crates/lockfile/src/types.rs",
+        "crates/lockfile/src/composite.rs"
+      ],
+      "interface_contract": "// crates/lockfile/src/diff.rs\nuse crate::types::PackageCompositeHash;\nuse std::collections::{HashMap, HashSet};\n\n/// Computes the set of package names whose composite hash changed\n/// between two lockfile snapshots. Includes packages that were\n/// added (in new but not old), removed (in old but not new),\n/// or modified (different composite hash).\npub fn diff_lockfiles(\n    old: &HashMap<String, PackageCompositeHash>,\n    new: &HashMap<String, PackageCompositeHash>,\n) -> HashSet<String>;",
+      "test_file": "crates/lockfile/tests/diff_tests.rs",
+      "test_filter": "test(lockfile_diff)",
+      "verify_command": "cargo xtask verify --filter lockfile_diff",
+      "deliverables": [
+        "crates/lockfile/src/diff.rs",
+        "crates/lockfile/tests/diff_tests.rs"
+      ],
+      "smart": {
+        "specific": "Produces diff.rs with diff_lockfiles() returning HashSet<String> of changed package names.",
+        "measurable": "cargo xtask verify --filter lockfile_diff exits 0.",
+        "actionable": "Yes — straightforward set comparison of HashMap keys and values.",
+        "relevant": "Consumed by LOCK-011 (affected set integration).",
+        "timebound": "Yes — simple set comparison function."
+      },
+      "notes": "Test cases: identical lockfiles (empty diff), package added, package removed, package version changed, transitive dep change propagates via composite hash.",
+      "started_at": "2026-03-30T13:03:56.590079Z",
+      "completed_at": "2026-03-30T13:03:56.959401Z"
+    },
+    {
+      "id": "LOCK-010",
+      "title": "Add ExternalEdge and ExternalNode to ImportGraph",
+      "status": "done",
+      "depends_on": [
+        "LOCK-001"
+      ],
+      "objective": "Extend ImportGraph with ExternalNode (representing an external package) and ExternalEdge (FileNode→ExternalNode or ExternalNode→ExternalNode). Add reverse index for external edges so the BFS can propagate from changed external packages back to source files.",
+      "context_files": [
+        "docs/briefs/12-lockfile-dependency-changes.md",
+        "crates/graph/src/types.rs",
+        "crates/graph/src/build.rs",
+        "crates/graph/src/affected.rs"
+      ],
+      "interface_contract": "// additions to crates/graph/src/types.rs\n\n/// A node representing an external (third-party) package in the graph.\n#[derive(Debug, Clone)]\npub struct ExternalNode {\n    pub name: String,\n}\n\n/// A directed edge from a source file to an external package,\n/// or between two external packages.\n#[derive(Debug, Clone)]\npub struct ExternalEdge {\n    pub package_name: String,\n}\n\n// additions to ImportGraph impl\nimpl ImportGraph {\n    /// Adds an external package node to the graph.\n    pub fn add_external_node(&mut self, node: ExternalNode);\n\n    /// Records that a source file imports an external package.\n    pub fn add_file_to_external_edge(&mut self, file_id: FileId, package_name: &str);\n\n    /// Records that an external package depends on another external package.\n    pub fn add_external_to_external_edge(&mut self, from_package: &str, to_package: &str);\n\n    /// Returns all source files that directly import the given external package.\n    pub fn files_importing_external(&self, package_name: &str) -> &[FileId];\n\n    /// Returns all external packages that depend on the given external package.\n    pub fn externals_depending_on(&self, package_name: &str) -> &[String];\n\n    /// Returns the number of external nodes in the graph.\n    pub fn external_node_count(&self) -> usize;\n}",
+      "test_file": "crates/graph/tests/external_edge_tests.rs",
+      "test_filter": "test(external_edge)",
+      "verify_command": "cargo xtask verify --filter external_edge",
+      "deliverables": [
+        "crates/graph/src/types.rs",
+        "crates/graph/tests/external_edge_tests.rs"
+      ],
+      "smart": {
+        "specific": "Extends types.rs with ExternalNode, ExternalEdge, and reverse indices on ImportGraph.",
+        "measurable": "cargo xtask verify --filter external_edge exits 0.",
+        "actionable": "Yes — extends existing ImportGraph with new HashMap indices. All existing tests must still pass.",
+        "relevant": "Consumed by LOCK-011 (affected set with deps) and LOCK-012 (CLI).",
+        "timebound": "Yes — additive changes to existing types."
+      },
+      "notes": "Must not break existing FileEdge-based tests. ExternalNode→FileNode edges are explicitly disallowed (node_modules boundary).",
+      "started_at": "2026-03-30T13:05:42.294485Z",
+      "completed_at": "2026-03-30T13:05:42.664323Z"
+    },
+    {
+      "id": "LOCK-011",
+      "title": "Extend affected-set computation for external package changes",
+      "status": "done",
+      "depends_on": [
+        "LOCK-009",
+        "LOCK-010"
+      ],
+      "objective": "Extend AffectedSet::compute to accept changed external packages. When an external package is marked changed, BFS walks ExternalEdge connections in reverse to find all source files that import (directly or transitively) from any changed package, then continues normal reverse-graph BFS from those files.",
+      "context_files": [
+        "docs/briefs/12-lockfile-dependency-changes.md",
+        "crates/graph/src/affected.rs",
+        "crates/graph/src/types.rs",
+        "crates/lockfile/src/diff.rs"
+      ],
+      "interface_contract": "// additions to crates/graph/src/affected.rs\nimpl AffectedSet {\n    /// Computes affected set from both changed files and changed external packages.\n    /// Changed packages are resolved to source files via the external edge reverse\n    /// index, then normal BFS propagation continues.\n    pub fn compute_with_deps(\n        changed_files: &[FileId],\n        changed_packages: &std::collections::HashSet<String>,\n        graph: &ImportGraph,\n    ) -> Self;\n}",
+      "test_file": "crates/graph/tests/affected_with_deps_tests.rs",
+      "test_filter": "test(affected_with_deps)",
+      "verify_command": "cargo xtask verify --filter affected_with_deps",
+      "deliverables": [
+        "crates/graph/src/affected.rs",
+        "crates/graph/tests/affected_with_deps_tests.rs"
+      ],
+      "smart": {
+        "specific": "Adds compute_with_deps() to AffectedSet that handles both file and package changes in one BFS pass.",
+        "measurable": "cargo xtask verify --filter affected_with_deps exits 0.",
+        "actionable": "Yes — extends existing BFS with external package seed. Algorithm fully specified in brief.",
+        "relevant": "Consumed by LOCK-012 (CLI integration).",
+        "timebound": "Yes — extends existing BFS with one additional seed source."
+      },
+      "notes": "Test cases: file-only changes (backward compat), package-only changes, mixed changes, transitive external→external→file propagation.",
+      "started_at": "2026-03-30T13:06:56.402462Z",
+      "completed_at": "2026-03-30T13:06:56.814690Z"
+    },
+    {
+      "id": "LOCK-012",
+      "title": "Add lockfile CLI flags and wire end-to-end",
+      "status": "done",
+      "depends_on": [
+        "LOCK-011"
+      ],
+      "objective": "Add --lockfile-old, --lockfile-new, and --lockfile-diff CLI flags to the filescope affected command. Wire the full pipeline: parse lockfiles → compute composite hashes → diff → feed changed packages into compute_with_deps. The --lockfile-diff variant reads old version from git show HEAD:<path>.",
+      "context_files": [
+        "docs/briefs/12-lockfile-dependency-changes.md",
+        "crates/cli/src/main.rs",
+        "crates/lockfile/src/lib.rs",
+        "crates/graph/src/affected.rs"
+      ],
+      "interface_contract": "// CLI flags (clap derive)\n/// --lockfile-old <PATH>  Path to the old lockfile for comparison\n/// --lockfile-new <PATH>  Path to the new lockfile for comparison\n/// --lockfile-diff <PATH> Compare lockfile at PATH against git HEAD version\n\n// Wire: parse both lockfiles → compute_composite_hashes → diff_lockfiles → compute_with_deps",
+      "test_file": "crates/cli/tests/lockfile_cli_tests.rs",
+      "test_filter": "test(lockfile_cli)",
+      "verify_command": "cargo xtask verify --filter lockfile_cli",
+      "deliverables": [
+        "crates/cli/src/main.rs",
+        "crates/cli/tests/lockfile_cli_tests.rs"
+      ],
+      "smart": {
+        "specific": "Adds lockfile CLI flags and wires parse→hash→diff→affected pipeline end-to-end.",
+        "measurable": "cargo xtask verify --filter lockfile_cli exits 0.",
+        "actionable": "Yes — all components exist from prior tasks. This is integration wiring.",
+        "relevant": "Final task — makes the feature available to end users.",
+        "timebound": "Yes — clap flag additions and function composition."
+      },
+      "notes": "The --lockfile-diff flag requires shelling out to git show HEAD:<path> to get the old version. Use std::process::Command.",
+      "started_at": "2026-03-30T13:09:01.394909Z",
+      "completed_at": "2026-03-30T13:09:01.740693Z"
+    }
+  ],
+  "phases": [
+    {
+      "id": 1,
+      "name": "Types and traits",
+      "task_ids": [
+        "LOCK-001",
+        "LOCK-002"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "Lockfile parsers",
+      "task_ids": [
+        "LOCK-003",
+        "LOCK-004",
+        "LOCK-005",
+        "LOCK-006",
+        "LOCK-007"
+      ]
+    },
+    {
+      "id": 3,
+      "name": "Composite hashing and diff",
+      "task_ids": [
+        "LOCK-008",
+        "LOCK-009"
+      ]
+    },
+    {
+      "id": 4,
+      "name": "Graph integration",
+      "task_ids": [
+        "LOCK-010",
+        "LOCK-011"
+      ]
+    },
+    {
+      "id": 5,
+      "name": "CLI integration",
+      "task_ids": [
+        "LOCK-012"
+      ]
+    }
+  ]
+}
