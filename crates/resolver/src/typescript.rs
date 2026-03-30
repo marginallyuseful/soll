@@ -175,6 +175,8 @@ fn split_package_subpath(specifier: &str) -> Option<(&str, &str)> {
 ///    then general export resolution.
 /// 3. Falls back to filesystem probing relative to the package root.
 /// 4. Returns `None` if nothing resolves (caller falls through to External).
+///
+/// All filesystem access goes through the provided [`Vfs`] implementation.
 fn resolve_workspace_subpath(
     specifier: &str,
     topology: &WorkspaceTopology,

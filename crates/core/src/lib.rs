@@ -13,4 +13,5 @@ pub mod workspace;
 pub use error::{Diagnostic, DiagnosticBag, ErrorCode, Span};
 pub use ids::{FileId, ModuleSpecifier, SymbolId};
 pub use interner::{InternId, Interner, InternerExt};
+pub use vfs::{MemoryFs, OsFs, Vfs};
 pub use workspace::{WorkspaceDiscovery, WorkspacePackage, WorkspaceTopology};

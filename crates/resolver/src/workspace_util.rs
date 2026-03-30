@@ -53,7 +53,7 @@ pub fn probe_source_entry(pkg_dir: &Path, vfs: &dyn Vfs) -> Option<String> {
 /// Filesystem access goes through the provided [`Vfs`] trait object,
 /// enabling in-memory testing without touching the real disk. Note that
 /// glob expansion still uses the real filesystem (via the `glob` crate)
-/// since `Vfs` does not expose directory listing — only existence checks
+/// since `Vfs` does not expose directory listing -- only existence checks
 /// and file reads are virtualized.
 pub fn expand_workspace_globs(
     root: &Path,

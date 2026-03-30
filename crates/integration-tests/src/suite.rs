@@ -242,7 +242,7 @@ fn collect_ts_files_recursive(
 ///
 /// Tries pnpm first, then package.json workspaces, and falls back to an
 /// empty topology when neither finds packages.
-/// The `vfs` parameter provides filesystem access — use [`OsFs`](filescope_core::vfs::OsFs)
+/// The `vfs` parameter provides filesystem access -- use [`OsFs`](filescope_core::vfs::OsFs)
 /// for real filesystem access or [`MemoryFs`](filescope_core::vfs::MemoryFs) for testing.
 pub fn discover_workspace(
     root: &Path,

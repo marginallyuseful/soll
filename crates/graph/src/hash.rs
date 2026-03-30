@@ -12,7 +12,7 @@ use filescope_core::FileId;
 use crate::types::{ContentHash, ImportGraph};
 
 impl ContentHash {
-    /// Computes a SHA-256 hash of the file at `path`.
+    /// Computes a SHA-256 hash of the file at `path` via the provided [`Vfs`].
     ///
     /// Reads the file via the provided [`Vfs`] trait object, enabling
     /// in-memory testing without touching the real disk.

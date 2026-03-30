@@ -25,7 +25,8 @@ pub enum ResolvedModule {
 ///
 /// Implementations provide language-specific resolution logic (e.g.
 /// TypeScript `bundler` resolution, Rust module paths). The trait is
-/// object-safe so resolvers can be used behind `dyn Resolve`.
+/// object-safe so resolvers can be used behind `dyn Resolve`. All
+/// filesystem access goes through the provided [`Vfs`] reference.
 pub trait Resolve {
     /// Resolves `specifier` as seen from `from_file` and returns either a
     /// workspace source file or an external package marker.

@@ -7,8 +7,9 @@
 //! specifiers. Implements the probing order defined by TypeScript's
 //! `bundler` module resolution.
 
-use filescope_core::vfs::Vfs;
 use std::path::{Path, PathBuf};
+
+use filescope_core::vfs::Vfs;
 
 /// File extensions tried when resolving a TypeScript import without an
 /// explicit extension. Ordered by priority -- `.ts` is tried first.

@@ -80,7 +80,8 @@ impl WorkspaceTopology {
 ///
 /// Implementations walk the filesystem starting at `root`, locate package
 /// manifests, and return a [`WorkspaceTopology`]. Errors are reported via
-/// [`DiagnosticBag`] so that partial results can still be used.
+/// [`DiagnosticBag`] so that partial results can still be used. All
+/// filesystem access goes through the provided [`Vfs`] reference.
 pub trait WorkspaceDiscovery {
     /// Discovers all packages under `root` and returns the workspace topology.
     ///
