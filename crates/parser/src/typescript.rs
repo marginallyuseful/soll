@@ -366,6 +366,27 @@ fn extract_reexport(
     let source_str = find_import_source(node, source)?;
     let source_specifier = ModuleSpecifier::new(interner.intern(source_str));
 
+    // Check for namespace re-export: export * as Foo from 'x'
+    let ns_export = children.iter().find(|c| c.kind() == "namespace_export");
+    if let Some(ns_node) = ns_export {
+        let mut walker = ns_node.walk();
+        let ns_name = ns_node
+            .children(&mut walker)
+            .find(|c| c.kind() == "identifier")
+            .map(|c| &source[c.byte_range()]);
+        if let Some(name) = ns_name {
+            return Some(ExportRecord {
+                kind: ExportKind::ReExportNamespace {
+                    source: source_specifier,
+                    namespace: SymbolId::new(interner.intern(name)),
+                },
+                names: vec![],
+                is_type_only,
+                span,
+            });
+        }
+    }
+
     // Check for wildcard: export * from 'x'
     let has_wildcard = children.iter().any(|c| c.kind() == "*");
 

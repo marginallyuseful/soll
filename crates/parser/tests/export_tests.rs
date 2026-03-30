@@ -217,6 +217,67 @@ fn named_reexport() {
     assert_eq!(reexports[0].names[1].local.resolve(&interner), "bar");
 }
 
+// === Namespace re-exports ===
+
+#[test]
+fn namespace_reexport() {
+    let (parsed, interner, _) = parse("export * as Foo from './module';");
+    let reexports: Vec<_> = parsed
+        .exports
+        .iter()
+        .filter(|e| matches!(e.kind, ExportKind::ReExportNamespace { .. }))
+        .collect();
+    assert_eq!(reexports.len(), 1);
+    if let ExportKind::ReExportNamespace { source, namespace } = reexports[0].kind {
+        assert_eq!(source.resolve(&interner), "./module");
+        assert_eq!(namespace.resolve(&interner), "Foo");
+    } else {
+        panic!("expected ReExportNamespace");
+    }
+    assert!(reexports[0].names.is_empty());
+}
+
+#[test]
+fn namespace_reexport_type_only() {
+    let (parsed, interner, _) = parse("export type * as Types from './types';");
+    let reexports: Vec<_> = parsed
+        .exports
+        .iter()
+        .filter(|e| matches!(e.kind, ExportKind::ReExportNamespace { .. }))
+        .collect();
+    assert_eq!(reexports.len(), 1);
+    assert!(reexports[0].is_type_only);
+    if let ExportKind::ReExportNamespace { source, namespace } = reexports[0].kind {
+        assert_eq!(source.resolve(&interner), "./types");
+        assert_eq!(namespace.resolve(&interner), "Types");
+    } else {
+        panic!("expected ReExportNamespace");
+    }
+}
+
+#[test]
+fn namespace_reexport_multiple() {
+    let source = r#"
+export * as Foo from './foo';
+export * as Bar from './bar';
+"#;
+    let (parsed, interner, _) = parse(source);
+    let reexports: Vec<_> = parsed
+        .exports
+        .iter()
+        .filter(|e| matches!(e.kind, ExportKind::ReExportNamespace { .. }))
+        .collect();
+    assert_eq!(reexports.len(), 2);
+    if let ExportKind::ReExportNamespace { source, namespace } = reexports[0].kind {
+        assert_eq!(source.resolve(&interner), "./foo");
+        assert_eq!(namespace.resolve(&interner), "Foo");
+    }
+    if let ExportKind::ReExportNamespace { source, namespace } = reexports[1].kind {
+        assert_eq!(source.resolve(&interner), "./bar");
+        assert_eq!(namespace.resolve(&interner), "Bar");
+    }
+}
+
 #[test]
 fn named_reexport_with_alias() {
     let (parsed, interner, _) = parse("export { foo as myFoo } from './module';");

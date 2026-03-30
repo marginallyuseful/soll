@@ -43,7 +43,12 @@ impl RepoFixture {
     /// Panics if `git` is unavailable on `PATH`, if the clone fails, or if the
     /// checkout fails — each with a message that includes the failing command.
     pub fn ensure(name: &'static str, url: &'static str, commit: &'static str) -> Self {
-        let cache_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../.repo-cache");
+        let cache_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("CARGO_MANIFEST_DIR has no parent")
+            .parent()
+            .expect("CARGO_MANIFEST_DIR grandparent missing")
+            .join(".repo-cache");
 
         std::fs::create_dir_all(&cache_root).unwrap_or_else(|e| {
             panic!(
@@ -92,7 +97,12 @@ impl RepoFixture {
         commit: &'static str,
         gh_account: &'static str,
     ) -> Self {
-        let cache_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../.repo-cache");
+        let cache_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("CARGO_MANIFEST_DIR has no parent")
+            .parent()
+            .expect("CARGO_MANIFEST_DIR grandparent missing")
+            .join(".repo-cache");
 
         std::fs::create_dir_all(&cache_root).unwrap_or_else(|e| {
             panic!(

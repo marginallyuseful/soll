@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use filescope_core::{DiagnosticBag, FileId, Interner, InternerExt, SymbolId};
-use filescope_parser::{parse_typescript, ParsedFile};
+use filescope_parser::{parse_typescript, ExportKind, ParsedFile};
 use filescope_resolver::types::{Resolve, ResolvedModule};
 
 use crate::types::{FileEdge, FileNode, ImportGraph};
@@ -114,6 +114,15 @@ impl GraphBuilder {
                 .chain(parsed.dynamic_imports.iter().map(|d| {
                     let spec = self.interner.resolve(d.specifier.0).to_string();
                     (spec, Vec::new(), false)
+                }))
+                .chain(parsed.exports.iter().filter_map(|exp| match &exp.kind {
+                    ExportKind::ReExportNamed { source }
+                    | ExportKind::ReExportWildcard { source }
+                    | ExportKind::ReExportNamespace { source, .. } => {
+                        let spec = self.interner.resolve(source.0).to_string();
+                        Some((spec, Vec::new(), exp.is_type_only))
+                    }
+                    _ => None,
                 }))
                 .collect();
 

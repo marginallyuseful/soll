@@ -73,6 +73,9 @@ pub enum ExportsField {
     Map(HashMap<String, ExportsField>),
     /// An ordered array of fallback export entries.
     Array(Vec<ExportsField>),
+    /// Explicit JSON `null` value — used in export map exclusion patterns,
+    /// e.g. `"./internal/*": null` to block resolution of internal paths.
+    Null,
 }
 
 impl PackageJson {
@@ -124,9 +127,9 @@ impl PackageJson {
     /// The target repo declares `"main": "src/index.ts"` for source-level
     /// entry points. When `main` is absent, falls back to the `exports`
     /// field's root entry (`"."`).
-    pub fn entry_point(&self) -> Option<&str> {
+    pub fn entry_point(&self) -> Option<String> {
         if let Some(main) = &self.main {
-            return Some(main.as_str());
+            return Some(main.clone());
         }
         self.exports
             .as_ref()
@@ -137,12 +140,12 @@ impl PackageJson {
     ///
     /// For a string exports value, only `"."` matches. For a map, the
     /// subpath is looked up as a key. Conditional exports are resolved
-    /// by preferring `import`, then `default`.
+    /// by preferring `import`, then `default`. Wildcard pattern keys
+    /// (containing `*`) are matched after exact key lookup fails.
     pub fn resolve_export(&self, subpath: &str) -> Option<String> {
         self.exports
             .as_ref()
             .and_then(|e| resolve_exports_value(e, subpath))
-            .map(String::from)
     }
 
     /// Returns the source-preferred entry point for this package.
@@ -151,9 +154,9 @@ impl PackageJson {
     /// condition (including nested `"import"` / `"require"` / `"default"` branches).
     /// Returns `None` when no source entry is declared — callers should fall back
     /// to source probing or `entry_point()`.
-    pub fn source_entry_point(&self) -> Option<&str> {
+    pub fn source_entry_point(&self) -> Option<String> {
         if let Some(types) = &self.types {
-            return Some(types.as_str());
+            return Some(types.clone());
         }
         self.exports
             .as_ref()
@@ -162,7 +165,8 @@ impl PackageJson {
 
     /// Resolves a subpath through the `exports` field, looking only at
     /// `"types"` conditions (including nested ones inside `"import"` /
-    /// `"require"` / `"default"` branches).
+    /// `"require"` / `"default"` branches). Wildcard pattern keys are
+    /// matched after exact key lookup fails.
     ///
     /// Returns `None` when the subpath has no types condition — callers
     /// should fall back to [`resolve_export()`](Self::resolve_export) for
@@ -171,7 +175,6 @@ impl PackageJson {
         self.exports
             .as_ref()
             .and_then(|e| resolve_exports_types_only(e, subpath))
-            .map(String::from)
     }
 
     /// Returns `true` if `name` appears in `dependencies` or
@@ -189,21 +192,36 @@ const CONDITION_PRIORITY: &[&str] = &["types", "import", "default"];
 /// Resolves an [`ExportsField`] to a string value for the given `subpath`.
 ///
 /// - `String`: matches only if `subpath == "."`.
-/// - `Map`: looks up `subpath` as a key. If the value is itself a
-///   conditional map, resolves using [`CONDITION_PRIORITY`].
+/// - `Map`: looks up `subpath` as an exact key first, then falls back to
+///   wildcard pattern keys (sorted longest-first for specificity).
 /// - `Array`: tries each entry in order, returning the first match.
-fn resolve_exports_value<'a>(field: &'a ExportsField, subpath: &str) -> Option<&'a str> {
+fn resolve_exports_value(field: &ExportsField, subpath: &str) -> Option<String> {
     match field {
-        ExportsField::String(s) if subpath == "." => Some(s.as_str()),
+        ExportsField::String(s) if subpath == "." => Some(s.clone()),
         ExportsField::String(_) => None,
+        ExportsField::Null => None,
         ExportsField::Map(map) => {
+            // Exact key lookup first.
             if let Some(entry) = map.get(subpath) {
-                resolve_to_string(entry)
-            } else {
-                // The map itself might be a conditional map (no subpath keys).
-                // Try resolving it directly if looking for ".".
-                None
+                return resolve_to_string(entry);
             }
+            // Wildcard pattern fallback, longest pattern key wins.
+            // A null entry for a matching pattern blocks resolution (returns None).
+            let mut patterns: Vec<&String> = map.keys().filter(|k| k.contains('*')).collect();
+            patterns.sort_by_key(|k| std::cmp::Reverse(k.len()));
+            for pattern_key in patterns {
+                if let Some(matched) = match_exports_pattern(pattern_key, subpath) {
+                    if let Some(entry) = map.get(pattern_key.as_str()) {
+                        if matches!(entry, ExportsField::Null) {
+                            return None;
+                        }
+                        if let Some(value) = resolve_to_string(entry) {
+                            return Some(substitute_pattern(&value, matched));
+                        }
+                    }
+                }
+            }
+            None
         }
         ExportsField::Array(arr) => arr.iter().find_map(|e| resolve_exports_value(e, subpath)),
     }
@@ -211,9 +229,10 @@ fn resolve_exports_value<'a>(field: &'a ExportsField, subpath: &str) -> Option<&
 
 /// Extracts a string from an [`ExportsField`], resolving conditional maps
 /// by checking [`CONDITION_PRIORITY`] in order.
-fn resolve_to_string(field: &ExportsField) -> Option<&str> {
+fn resolve_to_string(field: &ExportsField) -> Option<String> {
     match field {
-        ExportsField::String(s) => Some(s.as_str()),
+        ExportsField::String(s) => Some(s.clone()),
+        ExportsField::Null => None,
         ExportsField::Map(map) => {
             for cond in CONDITION_PRIORITY {
                 if let Some(entry) = map.get(*cond) {
@@ -224,7 +243,7 @@ fn resolve_to_string(field: &ExportsField) -> Option<&str> {
             }
             None
         }
-        ExportsField::Array(arr) => arr.iter().find_map(|e| resolve_to_string(e)),
+        ExportsField::Array(arr) => arr.iter().find_map(resolve_to_string),
     }
 }
 
@@ -234,15 +253,27 @@ fn resolve_to_string(field: &ExportsField) -> Option<&str> {
 /// Used by [`PackageJson::source_entry_point()`] and [`PackageJson::resolve_export_types_only()`]
 /// to extract source entry points from conditional exports without falling back
 /// to `"import"` or `"default"` for the final resolved value.
-fn resolve_exports_types_only<'a>(field: &'a ExportsField, subpath: &str) -> Option<&'a str> {
+fn resolve_exports_types_only(field: &ExportsField, subpath: &str) -> Option<String> {
     match field {
-        ExportsField::String(_) => None,
+        ExportsField::String(_) | ExportsField::Null => None,
         ExportsField::Map(map) => {
+            // Exact key lookup first.
             if let Some(entry) = map.get(subpath) {
-                resolve_types_condition(entry)
-            } else {
-                None
+                return resolve_types_condition(entry);
             }
+            // Wildcard pattern fallback, longest pattern key wins.
+            let mut patterns: Vec<&String> = map.keys().filter(|k| k.contains('*')).collect();
+            patterns.sort_by_key(|k| std::cmp::Reverse(k.len()));
+            for pattern_key in patterns {
+                if let Some(matched) = match_exports_pattern(pattern_key, subpath) {
+                    if let Some(entry) = map.get(pattern_key.as_str()) {
+                        if let Some(value) = resolve_types_condition(entry) {
+                            return Some(substitute_pattern(&value, matched));
+                        }
+                    }
+                }
+            }
+            None
         }
         ExportsField::Array(arr) => arr
             .iter()
@@ -259,9 +290,9 @@ fn resolve_exports_types_only<'a>(field: &'a ExportsField, subpath: &str) -> Opt
 /// 2. `"import"` branch -> recursive `resolve_types_condition`
 /// 3. `"require"` branch -> recursive `resolve_types_condition`
 /// 4. `"default"` branch -> recursive `resolve_types_condition`
-fn resolve_types_condition(field: &ExportsField) -> Option<&str> {
+fn resolve_types_condition(field: &ExportsField) -> Option<String> {
     match field {
-        ExportsField::String(_) => None,
+        ExportsField::String(_) | ExportsField::Null => None,
         ExportsField::Map(map) => {
             // 1. Direct "types" condition at this level
             if let Some(entry) = map.get("types") {
@@ -279,8 +310,31 @@ fn resolve_types_condition(field: &ExportsField) -> Option<&str> {
             }
             None
         }
-        ExportsField::Array(arr) => arr.iter().find_map(|e| resolve_types_condition(e)),
+        ExportsField::Array(arr) => arr.iter().find_map(resolve_types_condition),
     }
+}
+
+/// Matches a wildcard `pattern_key` (containing exactly one `*`) against `subpath`.
+///
+/// Returns the slice of `subpath` that corresponds to the `*` wildcard on success,
+/// or `None` if the pattern does not match.
+fn match_exports_pattern<'a>(pattern_key: &str, subpath: &'a str) -> Option<&'a str> {
+    let star = pattern_key.find('*')?;
+    let prefix = &pattern_key[..star];
+    let suffix = &pattern_key[star + 1..];
+    let rest = subpath.strip_prefix(prefix)?;
+    if suffix.is_empty() {
+        Some(rest)
+    } else {
+        rest.strip_suffix(suffix)
+    }
+}
+
+/// Substitutes the `*` wildcard in `value` with `matched`.
+///
+/// Used after [`match_exports_pattern`] to produce the final resolved path.
+fn substitute_pattern(value: &str, matched: &str) -> String {
+    value.replacen('*', matched, 1)
 }
 
 /// Recursively converts a `serde_json::Value` into an [`ExportsField`].
@@ -298,6 +352,7 @@ fn parse_exports_field(value: &serde_json::Value) -> ExportsField {
             let items = arr.iter().map(parse_exports_field).collect();
             ExportsField::Array(items)
         }
+        serde_json::Value::Null => ExportsField::Null,
         _ => ExportsField::String(String::new()),
     }
 }

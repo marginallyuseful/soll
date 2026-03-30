@@ -97,7 +97,6 @@ pub fn expand_workspace_globs(
                 if let Some(ref name) = pkg.name {
                     let source_entry = pkg
                         .source_entry_point()
-                        .map(String::from)
                         .or_else(|| probe_source_entry(&entry));
                     packages.push(WorkspacePackage {
                         name: name.clone(),

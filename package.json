@@ -6,6 +6,7 @@
     "typecheck": "pnpm -r typecheck"
   },
   "devDependencies": {
+    "ts-node": "^10.0.0",
     "typescript": "^5.0.0"
   }
 }

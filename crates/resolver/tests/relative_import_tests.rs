@@ -320,6 +320,60 @@ fn workspace_subpath_unscoped_package() {
 }
 
 // ============================================================
+// REL-004: Bare `.` directory specifier
+// ============================================================
+
+#[test]
+fn bare_dot_resolves_to_index_in_same_directory() {
+    // Covers `import * as Foo from '.'` — a bare current-directory specifier
+    // that TypeScript resolves the same as `'./index'`.
+    let dir = tempdir().unwrap();
+    let topology = WorkspaceTopology::new(dir.path().to_path_buf(), vec![]);
+    let resolver = TypeScriptResolver::new(topology);
+    let mut interner = Interner::new();
+
+    fs::create_dir_all(dir.path().join("src")).unwrap();
+    fs::write(dir.path().join("src/index.ts"), "export const x = 1;").unwrap();
+    fs::write(dir.path().join("src/consumer.ts"), "").unwrap();
+
+    let from = dir.path().join("src/consumer.ts");
+    let result = resolver.resolve(".", &from, &mut interner).unwrap();
+
+    match result {
+        ResolvedModule::Source { path, .. } => {
+            assert_eq!(path, dir.path().join("src/index.ts"));
+        }
+        other => panic!("expected Source, got {:?}", other),
+    }
+}
+
+#[test]
+fn bare_dot_resolves_to_index_tsx_in_same_directory() {
+    let dir = tempdir().unwrap();
+    let topology = WorkspaceTopology::new(dir.path().to_path_buf(), vec![]);
+    let resolver = TypeScriptResolver::new(topology);
+    let mut interner = Interner::new();
+
+    fs::create_dir_all(dir.path().join("src")).unwrap();
+    fs::write(
+        dir.path().join("src/index.tsx"),
+        "export default function C() {}",
+    )
+    .unwrap();
+    fs::write(dir.path().join("src/consumer.tsx"), "").unwrap();
+
+    let from = dir.path().join("src/consumer.tsx");
+    let result = resolver.resolve(".", &from, &mut interner).unwrap();
+
+    match result {
+        ResolvedModule::Source { path, .. } => {
+            assert_eq!(path, dir.path().join("src/index.tsx"));
+        }
+        other => panic!("expected Source, got {:?}", other),
+    }
+}
+
+// ============================================================
 // REL-003: Path normalization consistency (resolver-side)
 // ============================================================
 

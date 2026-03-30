@@ -37,6 +37,11 @@ pub enum ExportKind {
     ReExportNamed { source: ModuleSpecifier },
     /// `export * from './mod'`
     ReExportWildcard { source: ModuleSpecifier },
+    /// `export * as Foo from './mod'` — namespace re-export binding.
+    ReExportNamespace {
+        source: ModuleSpecifier,
+        namespace: SymbolId,
+    },
 }
 
 /// A single named binding inside an export clause.

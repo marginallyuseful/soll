@@ -98,7 +98,9 @@ impl Resolve for TypeScriptResolver {
         interner: &mut Interner,
     ) -> Result<ResolvedModule, Diagnostic> {
         // 1. Relative specifier — extension probing.
-        if specifier.starts_with("./") || specifier.starts_with("../") {
+        // Bare `"."` (current directory) is treated the same as `"./"` and
+        // resolves to `index.ts` / `index.tsx` in the importing file's directory.
+        if specifier.starts_with("./") || specifier.starts_with("../") || specifier == "." {
             let base_dir = from_file.parent().unwrap_or(Path::new("."));
             let resolved_base = base_dir.join(specifier);
             if let Some(path) = probe_extensions(&resolved_base) {

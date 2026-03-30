@@ -1,6 +1,8 @@
 /target
 /mutants.out
 /.repo-cache/
-/claude/.worktrees/
+/.claude/.worktrees/
 node_modules/
 **/node_modules/
+packages/tsc-oracle/dist/
+mutants.out.old/

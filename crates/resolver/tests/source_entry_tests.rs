@@ -61,7 +61,7 @@ fn source_entry_point_returns_types_when_present() {
     )
     .unwrap();
     let pkg = PackageJson::from_path(&pkg_path).unwrap();
-    assert_eq!(pkg.source_entry_point(), Some("src/index.ts"));
+    assert_eq!(pkg.source_entry_point(), Some("src/index.ts".to_string()));
 }
 
 #[test]
@@ -85,7 +85,7 @@ fn source_entry_point_from_exports_types_condition() {
     )
     .unwrap();
     let pkg = PackageJson::from_path(&pkg_path).unwrap();
-    assert_eq!(pkg.source_entry_point(), Some("./src/index.ts"));
+    assert_eq!(pkg.source_entry_point(), Some("./src/index.ts".to_string()));
 }
 
 #[test]
@@ -99,7 +99,7 @@ fn source_entry_point_types_field_preferred_over_exports_types() {
     .unwrap();
     let pkg = PackageJson::from_path(&pkg_path).unwrap();
     // Top-level types field takes priority over exports types condition
-    assert_eq!(pkg.source_entry_point(), Some("src/index.ts"));
+    assert_eq!(pkg.source_entry_point(), Some("src/index.ts".to_string()));
 }
 
 #[test]
@@ -128,7 +128,7 @@ fn source_entry_entry_point_still_prefers_main() {
     .unwrap();
     let pkg = PackageJson::from_path(&pkg_path).unwrap();
     // entry_point() still returns main, not types
-    assert_eq!(pkg.entry_point(), Some("dist/index.cjs"));
+    assert_eq!(pkg.entry_point(), Some("dist/index.cjs".to_string()));
 }
 
 #[test]
@@ -358,7 +358,10 @@ fn source_entry_point_nested_import_types_condition() {
     )
     .unwrap();
     let pkg = PackageJson::from_path(&pkg_path).unwrap();
-    assert_eq!(pkg.source_entry_point(), Some("./src/index.d.mts"));
+    assert_eq!(
+        pkg.source_entry_point(),
+        Some("./src/index.d.mts".to_string())
+    );
 }
 
 #[test]
@@ -373,7 +376,10 @@ fn source_entry_point_nested_require_types_condition() {
     )
     .unwrap();
     let pkg = PackageJson::from_path(&pkg_path).unwrap();
-    assert_eq!(pkg.source_entry_point(), Some("./src/index.d.cts"));
+    assert_eq!(
+        pkg.source_entry_point(),
+        Some("./src/index.d.cts".to_string())
+    );
 }
 
 #[test]
@@ -389,7 +395,10 @@ fn source_entry_point_top_level_types_preferred_over_nested() {
     .unwrap();
     let pkg = PackageJson::from_path(&pkg_path).unwrap();
     // Direct "types" at the condition level takes priority
-    assert_eq!(pkg.source_entry_point(), Some("./src/index.d.ts"));
+    assert_eq!(
+        pkg.source_entry_point(),
+        Some("./src/index.d.ts".to_string())
+    );
 }
 
 #[test]
@@ -404,7 +413,10 @@ fn source_entry_point_nested_default_types_condition() {
     )
     .unwrap();
     let pkg = PackageJson::from_path(&pkg_path).unwrap();
-    assert_eq!(pkg.source_entry_point(), Some("./src/index.d.ts"));
+    assert_eq!(
+        pkg.source_entry_point(),
+        Some("./src/index.d.ts".to_string())
+    );
 }
 
 // -- DAR-004: Broader source probing candidates --

@@ -162,24 +162,36 @@ fn workspace_root() -> PathBuf {
         .to_path_buf()
 }
 
-/// Spawns the tsc-oracle Deno script and parses its JSON output.
+/// Spawns the tsc-oracle CLI via `ts-node --transpile-only` and parses its JSON output.
+///
+/// Uses the workspace root's `node_modules/.bin/ts-node` to run
+/// `packages/tsc-oracle/src/cli.ts` without a pre-build step.
 fn run_oracle(
     root: &std::path::Path,
     changed_file_rel: &str,
     exclude_prefixes: &[&str],
 ) -> Result<OracleOutput, String> {
-    let oracle_script = workspace_root().join("tools/tsc-oracle.ts");
+    let ws = workspace_root();
+    let ts_node = ws.join("node_modules/.bin/ts-node");
+    let oracle_cli = ws.join("packages/tsc-oracle/src/cli.ts");
+    let tsconfig = ws.join("packages/tsc-oracle/tsconfig.json");
 
-    if !oracle_script.exists() {
+    if !ts_node.exists() {
         return Err(format!(
-            "tsc-oracle script not found at {}",
-            oracle_script.display()
+            "ts-node not found at {}; run `pnpm install`",
+            ts_node.display()
+        ));
+    }
+    if !oracle_cli.exists() {
+        return Err(format!(
+            "tsc-oracle CLI not found at {}",
+            oracle_cli.display()
         ));
     }
 
-    let mut cmd = Command::new("deno");
-    cmd.args(["run", "--allow-read", "--allow-env"]);
-    cmd.arg(&oracle_script);
+    let mut cmd = Command::new(&ts_node);
+    cmd.args(["--transpile-only", "--project", &tsconfig.to_string_lossy()]);
+    cmd.arg(&oracle_cli);
     cmd.args(["--root", &root.to_string_lossy()]);
     cmd.args(["--changed", changed_file_rel]);
 
@@ -189,7 +201,7 @@ fn run_oracle(
 
     let output = cmd
         .output()
-        .map_err(|e| format!("failed to spawn deno: {e}"))?;
+        .map_err(|e| format!("failed to spawn ts-node: {e}"))?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
