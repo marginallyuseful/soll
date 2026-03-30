@@ -77,6 +77,12 @@ export interface AffectedTestResult {
  */
 export function getAffectedTests(config: FileScoprConfig): AffectedTestResult {
   const { computeAffectedFileResult } = require("./file-granularity");
+  const { computeSymbolGranularityResult } = require("./symbol-granularity");
+  const {
+    buildGraph,
+    getAffectedTests: nativeGetAffectedTests,
+    getAffectedTestCases,
+  } = require("./native");
 
   // Count test files in include list for computing `skipped`.
   const testFileRegex = config.testPattern
@@ -86,9 +92,33 @@ export function getAffectedTests(config: FileScoprConfig): AffectedTestResult {
     testFileRegex.test(f)
   ).length;
 
-  // TODO(NAPI-007): load native addon and compute real affected set.
-  // For now, return a result driven by the pure file-granularity module.
-  const affectedTestFiles: string[] = [];
+  // Build the import graph via the native addon.
+  buildGraph({
+    root: config.root,
+    include: config.include,
+    testPattern: config.testPattern,
+  });
+
+  if (config.granularity === "symbol") {
+    const cases = getAffectedTestCases(config.changedFiles);
+    const affectedTestCases = cases.map(
+      (tc: { filePath: string; testName: string; kind: string; affectedSymbols: string[] }) => ({
+        file: tc.filePath,
+        name: tc.testName,
+        kind: tc.kind,
+        symbols: tc.affectedSymbols,
+      })
+    );
+    return computeSymbolGranularityResult({
+      affectedTestCases,
+      totalTestFileCount,
+    });
+  }
+
+  const result = nativeGetAffectedTests(config.changedFiles);
+  const affectedTestFiles: string[] = result.affectedTestFiles.map(
+    (f: { path: string }) => f.path
+  );
 
   return computeAffectedFileResult({ affectedTestFiles, totalTestFileCount });
 }
