@@ -86,7 +86,15 @@ function scanForPackages(dir: string, map: Map<string, WorkspacePackage>): void 
   }
 
   for (const entry of entries) {
-    if (!entry.isDirectory()) continue;
+    let isDir = entry.isDirectory();
+    if (!isDir && entry.isSymbolicLink()) {
+      try {
+        isDir = fs.statSync(path.join(dir, entry.name)).isDirectory();
+      } catch {
+        continue;
+      }
+    }
+    if (!isDir) continue;
     if (SKIP_DIRS.has(entry.name)) continue;
     scanForPackages(path.join(dir, entry.name), map);
   }
@@ -417,10 +425,23 @@ function collectRecursive(
       continue;
     }
 
-    if (entry.isDirectory()) {
+    // Follow symlinks: use stat (not lstat) to resolve the target type.
+    let isDir = entry.isDirectory();
+    let isFile = entry.isFile();
+    if (entry.isSymbolicLink()) {
+      try {
+        const st = fs.statSync(full);
+        isDir = st.isDirectory();
+        isFile = st.isFile();
+      } catch {
+        continue; // broken symlink — skip
+      }
+    }
+
+    if (isDir) {
       if (SKIP_DIRS.has(entry.name)) continue;
       collectRecursive(root, full, excludePrefixes, out);
-    } else if (entry.isFile()) {
+    } else if (isFile) {
       const name = entry.name;
       const isTs = name.endsWith(".ts") && !name.endsWith(".d.ts");
       const isTsx = name.endsWith(".tsx") && !name.endsWith(".d.tsx");
