@@ -1,3 +1,13 @@
+jest.mock("../native", () => ({
+  buildGraph: jest.fn(),
+  getAffectedTests: jest.fn(() => ({
+    affectedFiles: [],
+    affectedTestFiles: [],
+    diagnostics: [],
+  })),
+  getAffectedTestCases: jest.fn(() => []),
+}));
+
 import { getAffectedTests, FileScoprConfig, AffectedTestResult } from "../index";
 
 describe("jest_scaffold — package exports and types", () => {

@@ -12,6 +12,7 @@
   },
   "files": [
     "dist",
+    "native",
     "jest-preset.js"
   ],
   "scripts": {
