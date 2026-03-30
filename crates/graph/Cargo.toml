@@ -8,7 +8,7 @@ license.workspace = true
 filescope-core = { path = "../core" }
 filescope-parser = { path = "../parser" }
 filescope-resolver = { path = "../resolver" }
-blake3 = "1"
+xxhash-rust = { version = "0.8", features = ["xxh3"] }
 
 [dev-dependencies]
 proptest = "1"

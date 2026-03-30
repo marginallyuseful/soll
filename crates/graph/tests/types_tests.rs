@@ -212,8 +212,8 @@ fn graph_types_content_hash_from_bytes() {
     let data = b"hello world";
     let hash = ContentHash::from_bytes(data);
 
-    // SHA-256 of "hello world"
-    assert_eq!(hash.0.len(), 32);
+    // xxHash3-64 produces 8 bytes
+    assert_eq!(hash.0.len(), 8);
     // Deterministic: same input produces same hash
     let hash2 = ContentHash::from_bytes(data);
     assert_eq!(hash.0, hash2.0);
@@ -230,10 +230,10 @@ fn graph_types_content_hash_different_inputs_differ() {
 #[test]
 fn graph_types_content_hash_empty_input() {
     let hash = ContentHash::from_bytes(b"");
-    // SHA-256 of empty string is a well-known value
-    assert_eq!(hash.0.len(), 32);
+    // xxHash3-64 produces 8 bytes
+    assert_eq!(hash.0.len(), 8);
     // Ensure it's not all zeros (i.e., the hash was actually computed)
-    assert_ne!(hash.0, [0u8; 32]);
+    assert_ne!(hash.0, [0u8; 8]);
 }
 
 #[test]

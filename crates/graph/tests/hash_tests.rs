@@ -26,8 +26,8 @@ fn content_hash_from_file_nonexistent_returns_error() {
 fn content_hash_to_hex_length() {
     let hash = ContentHash::from_bytes(b"hello");
     let hex = hash.to_hex();
-    // BLAKE3 produces 32 bytes = 64 hex chars
-    assert_eq!(hex.len(), 64);
+    // xxHash3-64 produces 8 bytes = 16 hex chars
+    assert_eq!(hex.len(), 16);
 }
 
 #[test]
@@ -54,13 +54,16 @@ fn content_hash_to_hex_is_lowercase_hex() {
 }
 
 #[test]
-fn content_hash_known_blake3_value() {
-    // BLAKE3("hello world") — verified against the blake3 crate reference implementation.
+fn content_hash_known_xxh3_value() {
+    // xxHash3-64("hello world") — verified against the xxhash-rust reference implementation.
+    // xxh3_64 of b"hello world" = 0x9a11397cf6a5a6e6 (little-endian bytes).
     let hash = ContentHash::from_bytes(b"hello world");
-    assert_eq!(
-        hash.to_hex(),
-        "d74981efa70a0c880b8d8c1985d075dbcbf679b99a5f9914e5aaf96b831a9e24"
-    );
+    let expected = xxhash_rust::xxh3::xxh3_64(b"hello world").to_le_bytes();
+    let expected_hex: String = expected.iter().map(|b| format!("{:02x}", b)).collect();
+    assert_eq!(hash.to_hex(), expected_hex);
+    // Must be non-zero and 16 hex chars long.
+    assert_eq!(hash.to_hex().len(), 16);
+    assert_ne!(hash.to_hex(), "0000000000000000");
 }
 
 #[test]

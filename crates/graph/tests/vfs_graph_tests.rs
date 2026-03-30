@@ -137,7 +137,7 @@ fn vfs_content_hash_from_file() {
     fs.add_file("src/index.ts", "export const x = 1;");
 
     let hash = ContentHash::from_file(Path::new("src/index.ts"), &fs).unwrap();
-    assert_eq!(hash.to_hex().len(), 64); // SHA-256 hex
+    assert_eq!(hash.to_hex().len(), 16); // xxHash3-64 hex
 }
 
 #[test]
