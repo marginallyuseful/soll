@@ -13,6 +13,7 @@ use filescope_core::vfs::Vfs;
 use filescope_core::workspace::WorkspaceTopology;
 
 use crate::extension_probing::probe_extensions;
+use crate::tsconfig::TsconfigStore;
 use crate::types::{PackageJson, Resolve, ResolvedModule};
 
 /// Strips the `./` prefix from an entry point path if present.
@@ -79,19 +80,42 @@ pub fn resolve_workspace_package(
 
 /// Full TypeScript module resolver.
 ///
-/// Handles three categories of import specifiers:
+/// Handles four categories of import specifiers:
 /// 1. **Relative** (`./` or `../`) — resolved via extension probing.
-/// 2. **Workspace package** — resolved via the workspace topology.
-/// 3. **External** — marked as third-party with no filesystem resolution.
+/// 2. **tsconfig paths** — alias expansion via `compilerOptions.paths`.
+/// 3. **Workspace package** — resolved via the workspace topology.
+/// 4. **External** — marked as third-party with no filesystem resolution.
 pub struct TypeScriptResolver {
     topology: WorkspaceTopology,
+    /// Optional tsconfig paths store for alias resolution. When present,
+    /// bare specifiers are checked against tsconfig `paths` before falling
+    /// through to workspace package lookup.
+    tsconfig_store: Option<TsconfigStore>,
 }
 
 impl TypeScriptResolver {
-    /// Creates a resolver with the given workspace topology for package
-    /// lookups.
+    /// Creates a resolver with workspace topology only (no tsconfig paths).
+    ///
+    /// Bare specifiers that don't match a workspace package are classified
+    /// as external. Use [`with_tsconfig`](Self::with_tsconfig) to enable
+    /// path alias resolution.
     pub fn new(topology: WorkspaceTopology) -> Self {
-        Self { topology }
+        Self {
+            topology,
+            tsconfig_store: None,
+        }
+    }
+
+    /// Creates a resolver with both workspace topology and tsconfig paths.
+    ///
+    /// Path aliases from `tsconfig.json` are resolved after relative imports
+    /// and before workspace package lookup, matching TypeScript's resolution
+    /// order.
+    pub fn with_tsconfig(topology: WorkspaceTopology, tsconfig_store: TsconfigStore) -> Self {
+        Self {
+            topology,
+            tsconfig_store: Some(tsconfig_store),
+        }
     }
 }
 
@@ -123,6 +147,20 @@ impl Resolve for TypeScriptResolver {
                 ),
             )
             .with_file(from_file.display().to_string()));
+        }
+
+        // 1.5. tsconfig paths — alias expansion.
+        if let Some(store) = &self.tsconfig_store {
+            if let Some(config) = store.paths_for_file(from_file, vfs) {
+                let candidates = config.resolve_candidates(specifier);
+                for candidate in candidates {
+                    if let Some(path) = probe_extensions(&candidate, vfs) {
+                        let path = normalize_path(&path);
+                        let file_id = FileId::new(interner.intern(path.to_string_lossy().as_ref()));
+                        return Ok(ResolvedModule::Source { file_id, path });
+                    }
+                }
+            }
         }
 
         // 2. Workspace package — exact name match.

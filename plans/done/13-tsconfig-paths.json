@@ -1,0 +1,198 @@
+{
+  "$schema": "../tasks.schema.json",
+  "tasks": [
+    {
+      "id": "PATHS-001",
+      "title": "Define TsconfigPaths struct and parse tsconfig.json with extends",
+      "status": "done",
+      "depends_on": [],
+      "objective": "Define the TsconfigPaths struct holding baseUrl and paths entries, and implement parse_tsconfig_paths() that reads tsconfig.json via Vfs, follows extends chains, and extracts compilerOptions.paths and compilerOptions.baseUrl.",
+      "context_files": [
+        "crates/resolver/src/types.rs",
+        "crates/core/src/vfs.rs",
+        "crates/core/src/error.rs",
+        "crates/resolver/src/lib.rs"
+      ],
+      "interface_contract": "pub struct TsconfigPaths { pub base_url: PathBuf, pub paths: Vec<(String, Vec<String>)> }\npub fn parse_tsconfig_paths(tsconfig_path: &Path, vfs: &dyn Vfs) -> Result<TsconfigPaths, Diagnostic>;\nFollows extends chain up to depth 10. Child paths fully overrides parent paths. Child baseUrl overrides parent baseUrl. baseUrl defaults to tsconfig directory. Uses serde_json for parsing. Add pub mod tsconfig to lib.rs.",
+      "test_file": "crates/resolver/tests/tsconfig_parse_tests.rs",
+      "test_filter": "tsconfig_parse",
+      "verify_command": "cargo xtask verify --filter tsconfig_parse",
+      "deliverables": [
+        "crates/resolver/src/tsconfig.rs",
+        "crates/resolver/src/lib.rs",
+        "crates/resolver/tests/tsconfig_parse_tests.rs"
+      ],
+      "smart": {
+        "specific": "Creates crates/resolver/src/tsconfig.rs with TsconfigPaths struct and parse_tsconfig_paths function. Adds pub mod tsconfig to lib.rs.",
+        "measurable": "cargo xtask verify --filter tsconfig_parse exits 0 with all parsing tests green.",
+        "actionable": "context_files provide Vfs trait, Diagnostic type, and serde_json patterns from PackageJson.",
+        "relevant": "TsconfigPaths is consumed by PATHS-002 (discovery), PATHS-003 (matching), and PATHS-004 (integration).",
+        "timebound": "Single agent session."
+      },
+      "started_at": "2026-03-30T20:23:35.454671Z",
+      "completed_at": "2026-03-30T20:27:06.546270Z"
+    },
+    {
+      "id": "PATHS-002",
+      "title": "Implement TsconfigStore with directory walk-up discovery and caching",
+      "status": "done",
+      "depends_on": [
+        "PATHS-001"
+      ],
+      "objective": "Implement TsconfigStore that discovers the nearest tsconfig.json by walking up directories from a source file, parses it via parse_tsconfig_paths, and caches results per directory using RefCell<HashMap> for interior mutability.",
+      "context_files": [
+        "crates/resolver/src/tsconfig.rs",
+        "crates/core/src/vfs.rs",
+        "crates/resolver/src/typescript.rs"
+      ],
+      "interface_contract": "pub struct TsconfigStore { cache: RefCell<HashMap<PathBuf, Option<Arc<TsconfigPaths>>>> }\nimpl TsconfigStore { pub fn new() -> Self; pub fn paths_for_file(&self, from_file: &Path, vfs: &dyn Vfs) -> Option<Arc<TsconfigPaths>>; }\nWalks from from_file parent upward looking for tsconfig.json. Caches None for directories with no tsconfig. All I/O via Vfs.",
+      "test_file": "crates/resolver/tests/tsconfig_discovery_tests.rs",
+      "test_filter": "tsconfig_discovery",
+      "verify_command": "cargo xtask verify --filter tsconfig_discovery",
+      "deliverables": [
+        "crates/resolver/src/tsconfig.rs",
+        "crates/resolver/tests/tsconfig_discovery_tests.rs"
+      ],
+      "smart": {
+        "specific": "Adds TsconfigStore struct with paths_for_file method to crates/resolver/src/tsconfig.rs.",
+        "measurable": "cargo xtask verify --filter tsconfig_discovery exits 0 with all discovery tests green.",
+        "actionable": "context_files provide parse_tsconfig_paths (from PATHS-001), Vfs trait, and TypeScriptResolver pattern.",
+        "relevant": "TsconfigStore is composed into TypeScriptResolver in PATHS-004.",
+        "timebound": "Single agent session."
+      },
+      "started_at": "2026-03-30T20:27:11.380314Z",
+      "completed_at": "2026-03-30T20:29:29.464453Z"
+    },
+    {
+      "id": "PATHS-003",
+      "title": "Implement path pattern matching and candidate resolution",
+      "status": "done",
+      "depends_on": [
+        "PATHS-001"
+      ],
+      "objective": "Add resolve_candidates method to TsconfigPaths that matches a bare specifier against paths patterns (exact and wildcard), substitutes wildcards, and returns candidate file paths resolved relative to baseUrl.",
+      "context_files": [
+        "crates/resolver/src/tsconfig.rs",
+        "crates/resolver/src/types.rs",
+        "crates/resolver/src/extension_probing.rs"
+      ],
+      "interface_contract": "impl TsconfigPaths { pub fn resolve_candidates(&self, specifier: &str) -> Vec<PathBuf>; }\nfn match_paths_pattern<'a>(pattern: &str, specifier: &'a str) -> Option<&'a str>;\nfn substitute_paths_wildcard(template: &str, captured: &str) -> String;\nLongest pattern wins. Exact patterns take priority over wildcards. Candidates resolved relative to base_url.",
+      "test_file": "crates/resolver/tests/tsconfig_matching_tests.rs",
+      "test_filter": "tsconfig_matching",
+      "verify_command": "cargo xtask verify --filter tsconfig_matching",
+      "deliverables": [
+        "crates/resolver/src/tsconfig.rs",
+        "crates/resolver/tests/tsconfig_matching_tests.rs"
+      ],
+      "smart": {
+        "specific": "Adds resolve_candidates, match_paths_pattern, substitute_paths_wildcard to tsconfig.rs.",
+        "measurable": "cargo xtask verify --filter tsconfig_matching exits 0 with all matching tests green.",
+        "actionable": "context_files provide TsconfigPaths struct (from PATHS-001) and match_exports_pattern as a pattern reference.",
+        "relevant": "resolve_candidates is called by TypeScriptResolver in PATHS-004 to generate probe targets.",
+        "timebound": "Single agent session."
+      },
+      "started_at": "2026-03-30T20:29:29.833262Z",
+      "completed_at": "2026-03-30T20:31:15.323845Z"
+    },
+    {
+      "id": "PATHS-004",
+      "title": "Integrate tsconfig paths into TypeScriptResolver resolution chain",
+      "status": "done",
+      "depends_on": [
+        "PATHS-001",
+        "PATHS-002",
+        "PATHS-003"
+      ],
+      "objective": "Add Optional TsconfigStore field to TypeScriptResolver, add with_tsconfig constructor, and insert path alias resolution step between relative imports and workspace package lookup in the resolve() method. Update production call sites.",
+      "context_files": [
+        "crates/resolver/src/typescript.rs",
+        "crates/resolver/src/tsconfig.rs",
+        "crates/resolver/src/extension_probing.rs",
+        "crates/resolver/src/lib.rs",
+        "crates/napi/src/graph_api.rs",
+        "crates/integration-tests/src/suite.rs"
+      ],
+      "interface_contract": "pub struct TypeScriptResolver { topology: WorkspaceTopology, tsconfig_store: Option<TsconfigStore> }\nimpl TypeScriptResolver { pub fn new(topology: WorkspaceTopology) -> Self (tsconfig_store: None); pub fn with_tsconfig(topology: WorkspaceTopology, tsconfig_store: TsconfigStore) -> Self; }\nIn resolve(): after relative-import check, if tsconfig_store is Some, call paths_for_file then resolve_candidates, probe each candidate with probe_extensions, return Source on first hit. Update napi and integration-tests call sites to use with_tsconfig.",
+      "test_file": "crates/resolver/tests/tsconfig_resolver_tests.rs",
+      "test_filter": "tsconfig_resolver",
+      "verify_command": "cargo xtask verify --filter tsconfig_resolver",
+      "deliverables": [
+        "crates/resolver/src/typescript.rs",
+        "crates/napi/src/graph_api.rs",
+        "crates/integration-tests/src/suite.rs",
+        "crates/resolver/tests/tsconfig_resolver_tests.rs"
+      ],
+      "smart": {
+        "specific": "Modifies TypeScriptResolver struct and resolve() in typescript.rs. Updates napi and integration-tests call sites. Adds tsconfig_resolver_tests.rs.",
+        "measurable": "cargo xtask verify --filter tsconfig_resolver exits 0 AND cargo xtask verify exits 0 (all existing tests still pass).",
+        "actionable": "context_files provide all pieces: TsconfigStore, resolve_candidates, probe_extensions, and existing resolver code.",
+        "relevant": "This is the core integration point that enables tsconfig paths for all downstream consumers.",
+        "timebound": "Single agent session."
+      },
+      "started_at": "2026-03-30T20:31:15.655757Z",
+      "completed_at": "2026-03-30T20:33:49.924924Z"
+    },
+    {
+      "id": "PATHS-005",
+      "title": "Add end-to-end integration tests for tsconfig paths resolution",
+      "status": "done",
+      "depends_on": [
+        "PATHS-004"
+      ],
+      "objective": "Add comprehensive MemoryFs-based integration tests covering realistic monorepo layouts with nested tsconfigs, extends chains, baseUrl variations, and interaction with workspace package resolution.",
+      "context_files": [
+        "crates/resolver/src/typescript.rs",
+        "crates/resolver/src/tsconfig.rs",
+        "crates/resolver/tests/vfs_resolver_tests.rs",
+        "crates/resolver/tests/tsconfig_resolver_tests.rs"
+      ],
+      "interface_contract": "No new production code. Test-only: exercises TypeScriptResolver::with_tsconfig with MemoryFs across realistic scenarios. All tests use the pattern from vfs_resolver_tests.rs (MemoryFs setup, TypeScriptResolver::with_tsconfig, assert ResolvedModule variants).",
+      "test_file": "crates/resolver/tests/tsconfig_e2e_tests.rs",
+      "test_filter": "tsconfig_e2e",
+      "verify_command": "cargo xtask verify --filter tsconfig_e2e",
+      "deliverables": [
+        "crates/resolver/tests/tsconfig_e2e_tests.rs"
+      ],
+      "smart": {
+        "specific": "Creates crates/resolver/tests/tsconfig_e2e_tests.rs with 9+ integration test functions.",
+        "measurable": "cargo xtask verify --filter tsconfig_e2e exits 0 AND cargo xtask verify exits 0.",
+        "actionable": "context_files provide the full API surface and test patterns to follow.",
+        "relevant": "Validates the complete feature works end-to-end before post-plan verification.",
+        "timebound": "Single agent session."
+      },
+      "started_at": "2026-03-30T20:33:50.229159Z",
+      "completed_at": "2026-03-30T20:35:04.071893Z"
+    }
+  ],
+  "phases": [
+    {
+      "id": 1,
+      "name": "Types & Parsing",
+      "task_ids": [
+        "PATHS-001"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "Discovery & Matching",
+      "task_ids": [
+        "PATHS-002",
+        "PATHS-003"
+      ]
+    },
+    {
+      "id": 3,
+      "name": "Integration",
+      "task_ids": [
+        "PATHS-004"
+      ]
+    },
+    {
+      "id": 4,
+      "name": "End-to-End Validation",
+      "task_ids": [
+        "PATHS-005"
+      ]
+    }
+  ]
+}

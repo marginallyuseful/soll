@@ -11,6 +11,7 @@ pub mod extension_probing;
 pub mod package_json;
 pub mod package_json_discovery;
 pub mod pnpm_discovery;
+pub mod tsconfig;
 pub mod types;
 pub mod typescript;
 pub mod workspace_util;

@@ -49,7 +49,8 @@ pub fn build_graph_inner(input: BuildGraphInput, vfs: &dyn Vfs) -> JsGraphResult
     let files: Vec<PathBuf> = input.files.iter().map(PathBuf::from).collect();
 
     let topology = WorkspaceTopology::new(PathBuf::from(&input.root), vec![]);
-    let resolver = TypeScriptResolver::new(topology);
+    let tsconfig_store = filescope_resolver::tsconfig::TsconfigStore::new();
+    let resolver = TypeScriptResolver::with_tsconfig(topology, tsconfig_store);
 
     let result = GraphBuilder::new().build(&files, &resolver, vfs);
 

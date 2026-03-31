@@ -50,7 +50,8 @@ pub fn build_repo_graph(fixture: &RepoFixture, spec: &RepoSpec) -> RepoBuildOutp
     let topology = discover_workspace(&fixture.root, &vfs);
     let package_count = topology.packages().len();
 
-    let resolver = TypeScriptResolver::new(topology);
+    let tsconfig_store = filescope_resolver::tsconfig::TsconfigStore::new();
+    let resolver = TypeScriptResolver::with_tsconfig(topology, tsconfig_store);
 
     let start = Instant::now();
     let result = GraphBuilder::new().build(&files, &resolver, &vfs);
