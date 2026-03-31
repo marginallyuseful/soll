@@ -105,7 +105,8 @@ Agent loop:
 4. Implement the deliverables
 5. `cargo xtask verify --filter <test_filter>` — confirm GREEN (tests pass)
 6. `cargo xtask verify` — full pipeline passes
-7. `cargo xtask task done --plan <name> <TASK-ID>`
+7. **Before marking done**: search all files you created or modified for `TODO`, `FIXME`, `HACK`, or `XXX` comments. If any exist, the task is **not done** — either implement the missing functionality or escalate to the user. Never mark a task as done with open TODO/FIXME comments in deliverable code.
+8. `cargo xtask task done --plan <name> <TASK-ID>`
 
 ### Post-plan verification
 
