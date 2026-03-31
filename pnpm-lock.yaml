@@ -15,8 +15,13 @@ importers:
         specifier: ^5.0.0
         version: 5.9.3
 
+  crates/napi: {}
+
   packages/jest:
     dependencies:
+      '@file-scopr/native':
+        specifier: workspace:*
+        version: link:../../crates/napi
       '@jest/test-sequencer':
         specifier: ^29.0.0
         version: 29.7.0

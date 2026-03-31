@@ -1,2 +1,4 @@
 dist/
 node_modules/
+tests/.oss-cache/
+native/*.node

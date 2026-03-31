@@ -1,0 +1,17 @@
+{
+  "name": "@file-scopr/native",
+  "version": "0.1.0",
+  "description": "Compiled napi-rs binary for file-scopr — graph engine exposed to Node.js",
+  "main": "index.js",
+  "types": "index.d.ts",
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "*.node"
+  ],
+  "scripts": {
+    "build": "cargo build --manifest-path ../../Cargo.toml -p filescope-napi && node ../../scripts/copy-native.js"
+  },
+  "devDependencies": {},
+  "license": "UNLICENSED"
+}

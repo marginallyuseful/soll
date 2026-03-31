@@ -15,9 +15,13 @@
     "native",
     "jest-preset.js"
   ],
+  "dependencies": {
+    "@file-scopr/native": "workspace:*"
+  },
   "scripts": {
     "build": "tsc",
     "test": "jest",
+    "test:oss": "FILESCOPE_OSS=1 jest --testPathPattern=\\.oss\\.test --testTimeout=180000 --runInBand",
     "typecheck": "tsc --noEmit"
   },
   "peerDependencies": {
