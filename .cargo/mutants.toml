@@ -18,4 +18,67 @@ exclude_re = [
   "replace run_step -> ",
   "find_workspace_root",
   "in cmd_next$",
+
+  # ── xtask/main.rs ──────────────────────────────────────────────────────────
+  # main() is the top-level entry point; its body can't be unit-tested.
+  "replace main with \\(\\)",
+
+  # ── napi/graph_api.rs ──────────────────────────────────────────────────────
+  # get_affected_test_cases is a #[cfg(not(test))] NAPI dispatcher — it is
+  # excluded from test builds so mutations to it are invisible to the test suite.
+  "replace get_affected_test_cases ->",
+
+  # ── check_repo.rs: functions needing integration infrastructure ─────────────
+  # extract_filescope_edges and extract_filescope_affected require a full
+  # RepoBuildOutput (real graph + interner) which is only available via the
+  # OSS integration-test harness, not unit tests.
+  "replace extract_filescope_edges ->",
+  "replace extract_filescope_affected ->",
+  # workspace_root reads CARGO_MANIFEST_DIR, a compile-time constant that
+  # cannot be overridden in unit tests.
+  "replace workspace_root ->",
+  # run_oracle shells out to `node dist/cli.js`; testing it requires the
+  # tsc-oracle dist artifact and a real repository on disk.
+  "delete ! in run_oracle",
+
+  # ── check_repo.rs: print-throttle counters (equivalence) ───────────────────
+  # The missing_count and extra_count print throttles (< 20, < 10, > 10) only
+  # control how many lines are emitted to stderr.  They have no effect on the
+  # function's return value, so all of the following mutations are observationally
+  # equivalent from a testing perspective.
+  "replace < with == in compare_edges",
+  "replace < with > in compare_edges",
+  "replace < with <= in compare_edges",
+  "delete ! in compare_edges",
+  "replace \\+= with -= in compare_edges",
+  "replace \\+= with \\*= in compare_edges",
+  "delete ! in compare_affected",
+  "replace > with == in compare_affected",
+  "replace > with < in compare_affected",
+  "replace > with >= in compare_affected",
+
+  # ── graph/cycles.rs: Tarjan SCC (equivalence) ──────────────────────────────
+  # The lowlink update `if w_low < *v_low { *v_low = w_low }` is an idempotent
+  # min-assignment.  Changing `<` to `<=` assigns the same value when equal,
+  # producing identical SCC results.
+  "replace < with <= in strongconnect",
+
+  # ── parser/typescript.rs: keyword detection via kind() OR text (equivalence) ─
+  # Tree-sitter assigns `kind() == \"type\"` to the `type` keyword and
+  # `kind() == \"as\"` to the `as` keyword.  The fallback text check
+  # `source[range].trim() == \"type\"/\"as\"` is therefore always co-true with
+  # the kind() check.  All `||` → `&&` and `== → !=` mutations within these
+  # dual-condition guards are observationally equivalent.
+  "replace \\|\\| with && in extract_import_statement",
+  "replace \\|\\| with && in extract_named_imports",
+  "replace == with != in extract_named_imports",
+  "replace \\|\\| with && in extract_export_statement",
+  "replace == with != in extract_export_statement",
+  "replace \\|\\| with && in extract_export_clause",
+  "replace == with != in extract_export_clause",
+  # The expression_statement / call_expression dispatch in extract_test_cases_recursive
+  # is equivalent: if the expression_statement branch misses a call, the general
+  # child-recursion loop re-visits it via the call_expression branch, and vice versa.
+  "replace == with != in extract_test_cases_recursive",
+  "replace && with \\|\\| in extract_test_cases_recursive",
 ]

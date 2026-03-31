@@ -133,3 +133,37 @@ fn napi_affected_test_cases_empty_when_no_test_files() {
     let cases = get_affected_test_cases_inner(&["project/lib.ts".to_string()]);
     assert!(cases.is_empty());
 }
+
+/// Kills `replace get_affected_test_cases_inner -> Vec<JsAffectedTestCase> with vec![]`.
+///
+/// When a lib file is changed and a test file imports a symbol from it, the
+/// affected test cases referencing that symbol must be returned.
+/// With the whole-function replacement mutant the result is always `vec![]`.
+#[test]
+fn napi_affected_test_cases_non_empty_when_lib_changes_and_test_uses_symbol() {
+    let mut fs = MemoryFs::new();
+    fs.add_file("project/lib.ts", "export const doWork = () => {};");
+    fs.add_file(
+        "project/lib.test.ts",
+        "import { doWork } from './lib';\ntest('it works', () => { doWork(); });",
+    );
+
+    build_graph_inner(
+        BuildGraphInput {
+            root: "project".to_string(),
+            files: vec![
+                "project/lib.ts".to_string(),
+                "project/lib.test.ts".to_string(),
+            ],
+            test_pattern: None,
+        },
+        &fs,
+    );
+
+    let cases = get_affected_test_cases_inner(&["project/lib.ts".to_string()]);
+    assert!(
+        !cases.is_empty(),
+        "expected at least one affected test case when lib changes; \
+         check that the resolver builds an edge from lib.test.ts to lib.ts"
+    );
+}

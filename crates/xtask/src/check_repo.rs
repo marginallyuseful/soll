@@ -373,3 +373,133 @@ pub fn run(args: CheckRepoArgs) -> Result<(), String> {
     eprintln!("[{name}] Oracle comparison passed!");
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::path::Path;
+
+    use super::{compare_affected, compare_edges, name_from_url, strip_root};
+
+    // ── name_from_url ────────────────────────────────────────────────────────
+
+    /// Kills `replace name_from_url -> String with String::new()` and
+    /// `replace name_from_url -> String with "xyzzy".into()`.
+    #[test]
+    fn name_from_url_extracts_last_path_segment() {
+        assert_eq!(
+            name_from_url("https://github.com/Effect-TS/effect"),
+            "effect"
+        );
+    }
+
+    #[test]
+    fn name_from_url_strips_dot_git_suffix() {
+        assert_eq!(name_from_url("https://github.com/org/myrepo.git"), "myrepo");
+    }
+
+    #[test]
+    fn name_from_url_handles_trailing_slash() {
+        assert_eq!(name_from_url("https://github.com/org/repo/"), "repo");
+    }
+
+    // ── strip_root ───────────────────────────────────────────────────────────
+
+    /// Kills `replace strip_root -> Option<String> with None`,
+    /// `with Some(String::new())`, and `with Some("xyzzy".into())`.
+    #[test]
+    fn strip_root_strips_matching_prefix() {
+        let result = strip_root("/workspace/src/foo.ts", Path::new("/workspace"));
+        assert_eq!(result, Some("src/foo.ts".to_string()));
+    }
+
+    #[test]
+    fn strip_root_returns_none_for_non_matching_prefix() {
+        let result = strip_root("/other/src/foo.ts", Path::new("/workspace"));
+        assert!(result.is_none());
+    }
+
+    #[test]
+    fn strip_root_exact_match_returns_empty_string() {
+        let result = strip_root("/workspace", Path::new("/workspace"));
+        assert_eq!(result, Some(String::new()));
+    }
+
+    // ── compare_edges ────────────────────────────────────────────────────────
+
+    /// Kills `replace compare_edges -> Result<(), String> with Ok(())` and
+    /// the `delete !` mutant that skips counting missing edges.
+    /// Also kills the `missing_count += 1` → `*= 1` and `-= 1` mutants.
+    #[test]
+    fn compare_edges_returns_ok_when_filescope_matches_oracle() {
+        let mut filescope: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        filescope
+            .entry("a.ts".into())
+            .or_default()
+            .insert("b.ts".into());
+
+        let mut oracle: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        oracle.insert("a.ts".into(), vec!["b.ts".into()]);
+
+        assert!(compare_edges(&filescope, &oracle).is_ok());
+    }
+
+    /// Kills `replace > with ==`, `replace > with <`, `replace > with >=`
+    /// on the `missing_count > 0` guard, the `delete !` on contains check,
+    /// and the `+=` → `*=` / `-=` mutations on missing_count.
+    #[test]
+    fn compare_edges_returns_err_when_oracle_has_edge_missing_in_filescope() {
+        let filescope: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+
+        let mut oracle: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        oracle.insert("a.ts".into(), vec!["b.ts".into()]);
+
+        let result = compare_edges(&filescope, &oracle);
+        assert!(result.is_err(), "expected Err when oracle edge is missing");
+    }
+
+    #[test]
+    fn compare_edges_returns_ok_when_filescope_has_extra_edges_not_in_oracle() {
+        let mut filescope: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        filescope
+            .entry("a.ts".into())
+            .or_default()
+            .insert("b.ts".into());
+        filescope
+            .entry("a.ts".into())
+            .or_default()
+            .insert("c.ts".into()); // extra
+
+        let mut oracle: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        oracle.insert("a.ts".into(), vec!["b.ts".into()]);
+
+        assert!(compare_edges(&filescope, &oracle).is_ok());
+    }
+
+    // ── compare_affected ─────────────────────────────────────────────────────
+
+    /// Kills `replace compare_affected -> Result<(), String> with Ok(())`.
+    #[test]
+    fn compare_affected_returns_ok_when_filescope_matches_oracle() {
+        let filescope: BTreeSet<String> = ["a.ts".into(), "b.ts".into()].into();
+        let oracle = vec!["a.ts".into(), "b.ts".into()];
+        assert!(compare_affected(&filescope, &oracle).is_ok());
+    }
+
+    /// Kills `delete !` on the `if !missing.is_empty()` return guard (line 289)
+    /// and `replace compare_affected -> Result<(), String> with Ok(())`.
+    #[test]
+    fn compare_affected_returns_err_when_oracle_has_file_missing_in_filescope() {
+        let filescope: BTreeSet<String> = BTreeSet::new();
+        let oracle = vec!["missing.ts".into()];
+        let result = compare_affected(&filescope, &oracle);
+        assert!(result.is_err(), "expected Err when oracle file is missing");
+    }
+
+    #[test]
+    fn compare_affected_returns_ok_when_filescope_has_extra_files_not_in_oracle() {
+        let filescope: BTreeSet<String> = ["a.ts".into(), "extra.ts".into()].into();
+        let oracle = vec!["a.ts".into()];
+        assert!(compare_affected(&filescope, &oracle).is_ok());
+    }
+}

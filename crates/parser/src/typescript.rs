@@ -1022,6 +1022,41 @@ mod tests {
         assert_eq!(file.test_cases[1].name, "case");
     }
 
+    // --- strip_quotes: mismatched quotes must not be stripped ---
+
+    /// Kills `replace && with || in strip_quotes` at the first `&&`:
+    /// a string starting with `"` but ending with `'` must be returned unchanged.
+    #[test]
+    fn mismatched_double_open_single_close_not_stripped() {
+        assert_eq!(strip_quotes("\"hello'"), "\"hello'");
+    }
+
+    /// Kills `replace && with || in strip_quotes` at the second `&&`:
+    /// a string starting with `'` but ending with `"` must be returned unchanged.
+    #[test]
+    fn mismatched_single_open_double_close_not_stripped() {
+        assert_eq!(strip_quotes("'hello\""), "'hello\"");
+    }
+
+    // --- try_extract_and_recurse_test_call: function_expression callback ---
+
+    /// Kills `replace == with != in try_extract_and_recurse_test_call` on the
+    /// `arg.kind() == "function_expression"` guard.
+    ///
+    /// When a `describe` uses a `function()` callback and the callback body
+    /// contains a nested `it(...)`, the nested test must be extracted.
+    /// With the mutant (`!= "function_expression"`), we would skip recursing
+    /// into function_expression callbacks and miss the inner `it`.
+    #[test]
+    fn nested_it_inside_describe_with_function_expression_callback() {
+        let (file, _) = parse("describe('suite', function() { it('case', () => {}); });");
+        assert_eq!(file.test_cases.len(), 2, "expected describe + nested it");
+        assert_eq!(file.test_cases[0].kind, TestCaseKind::Describe);
+        assert_eq!(file.test_cases[0].name, "suite");
+        assert_eq!(file.test_cases[1].kind, TestCaseKind::It);
+        assert_eq!(file.test_cases[1].name, "case");
+    }
+
     // --- TSX: JSX syntax parsed without error ---
 
     #[test]

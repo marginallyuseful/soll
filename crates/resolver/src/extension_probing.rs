@@ -214,4 +214,18 @@ mod tests {
         let result = probe_extensions(Path::new("src/lib.js"), &fs);
         assert_eq!(result, None);
     }
+
+    /// Kills `replace == with != in probe_extensions` on the `if js_ext == ".js"` guard.
+    ///
+    /// `.mjs` imports must NOT fall back to index file probing (only `.js` does).
+    /// If the guard were inverted to `!= ".js"`, `.mjs` would incorrectly probe
+    /// `INDEX_FILES` and resolve `src/mod/index.ts` here.
+    #[test]
+    fn mjs_extension_does_not_use_index_file_fallback() {
+        // INDEX_FILES contains "index.ts" / "index.tsx".  Add one so the inverted
+        // guard would incorrectly return Some, while the correct guard returns None.
+        let fs = fs_with(&["src/mod/index.ts"]);
+        let result = probe_extensions(Path::new("src/mod.mjs"), &fs);
+        assert_eq!(result, None);
+    }
 }
