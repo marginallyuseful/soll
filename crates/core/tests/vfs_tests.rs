@@ -4,7 +4,7 @@
 /// - VFS-001: Vfs trait definition and OsFs implementation
 /// - VFS-002: MemoryFs implementation (HashMap-backed in-memory filesystem)
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use filescope_core::vfs::{MemoryFs, OsFs, Vfs};
 
@@ -86,6 +86,30 @@ fn osfs_is_dir_false_for_file() {
 fn osfs_is_dir_false_for_missing() {
     let fs = OsFs;
     assert!(!fs.is_dir(Path::new("/nonexistent/dir")));
+}
+
+#[test]
+fn osfs_read_dir_lists_children() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.ts"), "").unwrap();
+    std::fs::write(dir.path().join("b.ts"), "").unwrap();
+    std::fs::create_dir(dir.path().join("sub")).unwrap();
+
+    let fs = OsFs;
+    let mut entries = fs.read_dir(dir.path()).unwrap();
+    entries.sort();
+
+    assert_eq!(entries.len(), 3);
+    assert!(entries.contains(&dir.path().join("a.ts")));
+    assert!(entries.contains(&dir.path().join("b.ts")));
+    assert!(entries.contains(&dir.path().join("sub")));
+}
+
+#[test]
+fn osfs_read_dir_missing_returns_error() {
+    let fs = OsFs;
+    let result = fs.read_dir(Path::new("/nonexistent/dir"));
+    assert!(result.is_err());
 }
 
 // ============================================================
@@ -172,6 +196,39 @@ fn memoryfs_add_dir_makes_is_dir_true() {
 
     assert!(fs.is_dir(Path::new("packages/server")));
     assert!(fs.is_dir(Path::new("packages")));
+}
+
+#[test]
+fn memoryfs_read_dir_lists_files_and_subdirs() {
+    let mut fs = MemoryFs::new();
+    fs.add_file("root/a.ts", "");
+    fs.add_file("root/b.ts", "");
+    fs.add_file("root/sub/c.ts", "");
+
+    let mut entries = fs.read_dir(Path::new("root")).unwrap();
+    entries.sort();
+
+    assert_eq!(entries.len(), 3);
+    assert!(entries.contains(&PathBuf::from("root/a.ts")));
+    assert!(entries.contains(&PathBuf::from("root/b.ts")));
+    assert!(entries.contains(&PathBuf::from("root/sub")));
+}
+
+#[test]
+fn memoryfs_read_dir_missing_returns_error() {
+    let fs = MemoryFs::new();
+    let result = fs.read_dir(Path::new("nonexistent"));
+    assert!(result.is_err());
+    assert_eq!(result.unwrap_err().kind(), io::ErrorKind::NotFound);
+}
+
+#[test]
+fn memoryfs_read_dir_empty_dir() {
+    let mut fs = MemoryFs::new();
+    fs.add_dir("empty");
+
+    let entries = fs.read_dir(Path::new("empty")).unwrap();
+    assert!(entries.is_empty());
 }
 
 #[test]

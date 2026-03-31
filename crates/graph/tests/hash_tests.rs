@@ -1,24 +1,24 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use filescope_core::vfs::OsFs;
+use filescope_core::vfs::MemoryFs;
 use filescope_core::{FileId, Interner};
 use filescope_graph::hash::hash_graph_files;
 use filescope_graph::types::{ContentHash, FileNode, ImportGraph};
 
 #[test]
 fn content_hash_from_file_reads_and_hashes() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("test.ts");
-    std::fs::write(&path, "export const x = 1;").unwrap();
+    let mut fs = MemoryFs::new();
+    fs.add_file("test.ts", "export const x = 1;");
 
-    let hash = ContentHash::from_file(&path, &OsFs).unwrap();
+    let hash = ContentHash::from_file(Path::new("test.ts"), &fs).unwrap();
     let expected = ContentHash::from_bytes(b"export const x = 1;");
     assert_eq!(hash, expected);
 }
 
 #[test]
 fn content_hash_from_file_nonexistent_returns_error() {
-    let result = ContentHash::from_file(std::path::Path::new("/nonexistent/file.ts"), &OsFs);
+    let fs = MemoryFs::new();
+    let result = ContentHash::from_file(Path::new("nonexistent.ts"), &fs);
     assert!(result.is_err());
 }
 
@@ -68,31 +68,28 @@ fn content_hash_known_xxh3_value() {
 
 #[test]
 fn content_hash_hash_graph_files_computes_all() {
-    let dir = tempfile::tempdir().unwrap();
-
-    let path_a = dir.path().join("a.ts");
-    let path_b = dir.path().join("b.ts");
-    std::fs::write(&path_a, "const a = 1;").unwrap();
-    std::fs::write(&path_b, "const b = 2;").unwrap();
+    let mut fs = MemoryFs::new();
+    fs.add_file("a.ts", "const a = 1;");
+    fs.add_file("b.ts", "const b = 2;");
 
     let mut graph = ImportGraph::new();
     let mut interner = Interner::new();
 
-    let id_a = FileId::new(interner.intern(path_a.to_str().unwrap()));
-    let id_b = FileId::new(interner.intern(path_b.to_str().unwrap()));
+    let id_a = FileId::new(interner.intern("a.ts"));
+    let id_b = FileId::new(interner.intern("b.ts"));
 
     graph.add_node(FileNode {
         file_id: id_a,
-        path: path_a.clone(),
+        path: PathBuf::from("a.ts"),
         is_test_file: false,
     });
     graph.add_node(FileNode {
         file_id: id_b,
-        path: path_b.clone(),
+        path: PathBuf::from("b.ts"),
         is_test_file: false,
     });
 
-    let hashes = hash_graph_files(&graph, &OsFs);
+    let hashes = hash_graph_files(&graph, &fs);
 
     assert_eq!(hashes.len(), 2);
     assert_eq!(hashes[&id_a], ContentHash::from_bytes(b"const a = 1;"));
@@ -101,23 +98,25 @@ fn content_hash_hash_graph_files_computes_all() {
 
 #[test]
 fn content_hash_hash_graph_files_skips_missing() {
+    let fs = MemoryFs::new();
     let mut graph = ImportGraph::new();
     let mut interner = Interner::new();
 
-    let id = FileId::new(interner.intern("/nonexistent/missing.ts"));
+    let id = FileId::new(interner.intern("missing.ts"));
     graph.add_node(FileNode {
         file_id: id,
-        path: PathBuf::from("/nonexistent/missing.ts"),
+        path: PathBuf::from("missing.ts"),
         is_test_file: false,
     });
 
-    let hashes = hash_graph_files(&graph, &OsFs);
+    let hashes = hash_graph_files(&graph, &fs);
     assert!(hashes.is_empty());
 }
 
 #[test]
 fn content_hash_hash_graph_files_empty_graph() {
+    let fs = MemoryFs::new();
     let graph = ImportGraph::new();
-    let hashes = hash_graph_files(&graph, &OsFs);
+    let hashes = hash_graph_files(&graph, &fs);
     assert!(hashes.is_empty());
 }

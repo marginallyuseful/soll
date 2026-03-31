@@ -1,60 +1,59 @@
-use filescope_core::vfs::OsFs;
+use filescope_core::vfs::MemoryFs;
 use filescope_core::workspace::{WorkspacePackage, WorkspaceTopology};
 use filescope_core::Interner;
 use filescope_resolver::types::{Resolve, ResolvedModule};
 use filescope_resolver::typescript::TypeScriptResolver;
-use std::fs;
-use std::path::Path;
-use tempfile::tempdir;
+use std::path::PathBuf;
 
-fn make_workspace(root: &Path) -> WorkspaceTopology {
+fn make_workspace(fs: &mut MemoryFs) -> WorkspaceTopology {
     // Create libs/logger with package.json and source file.
-    let logger_dir = root.join("libs/logger");
-    fs::create_dir_all(logger_dir.join("src")).unwrap();
-    fs::write(
-        logger_dir.join("package.json"),
+    fs.add_file(
+        "project/libs/logger/package.json",
         r#"{ "name": "@scope/logger", "main": "src/index.ts" }"#,
-    )
-    .unwrap();
-    fs::write(logger_dir.join("src/index.ts"), "export class PLogger {}").unwrap();
+    );
+    fs.add_file(
+        "project/libs/logger/src/index.ts",
+        "export class PLogger {}",
+    );
 
     // Create libs/env-config with package.json and source file.
-    let env_dir = root.join("libs/env-config");
-    fs::create_dir_all(env_dir.join("src")).unwrap();
-    fs::write(
-        env_dir.join("package.json"),
+    fs.add_file(
+        "project/libs/env-config/package.json",
         r#"{ "name": "@scope/env-config", "main": "src/index.ts" }"#,
-    )
-    .unwrap();
-    fs::write(env_dir.join("src/index.ts"), "export const config = {};").unwrap();
+    );
+    fs.add_file(
+        "project/libs/env-config/src/index.ts",
+        "export const config = {};",
+    );
 
     // Create app source files.
-    let app_dir = root.join("apps/automerge/src");
-    fs::create_dir_all(app_dir.join("clients")).unwrap();
-    fs::write(app_dir.join("logger.ts"), "export const log = () => {};").unwrap();
-    fs::write(
-        app_dir.join("clients/github-pull-request.ts"),
+    fs.add_file(
+        "project/apps/automerge/src/logger.ts",
+        "export const log = () => {};",
+    );
+    fs.add_file(
+        "project/apps/automerge/src/clients/github-pull-request.ts",
         "export class GitHubPR {}",
-    )
-    .unwrap();
+    );
 
     // Create a queries directory with index.ts
-    let queries_dir = app_dir.join("queries");
-    fs::create_dir_all(&queries_dir).unwrap();
-    fs::write(queries_dir.join("index.ts"), "export const q = {};").unwrap();
+    fs.add_file(
+        "project/apps/automerge/src/queries/index.ts",
+        "export const q = {};",
+    );
 
     WorkspaceTopology::new(
-        root.to_path_buf(),
+        PathBuf::from("project"),
         vec![
             WorkspacePackage {
                 name: "@scope/logger".to_string(),
-                path: logger_dir,
+                path: PathBuf::from("project/libs/logger"),
                 main_entry: Some("src/index.ts".to_string()),
                 source_entry: None,
             },
             WorkspacePackage {
                 name: "@scope/env-config".to_string(),
-                path: env_dir,
+                path: PathBuf::from("project/libs/env-config"),
                 main_entry: Some("src/index.ts".to_string()),
                 source_entry: None,
             },
@@ -66,22 +65,20 @@ fn make_workspace(root: &Path) -> WorkspaceTopology {
 
 #[test]
 fn typescript_resolver_relative_import_with_probing() {
-    let dir = tempdir().unwrap();
-    let topology = make_workspace(dir.path());
+    let mut fs = MemoryFs::new();
+    let topology = make_workspace(&mut fs);
     let resolver = TypeScriptResolver::new(topology);
     let mut interner = Interner::new();
 
     // From apps/automerge/src/clients/github-pull-request.ts, import ../logger
-    let from = dir
-        .path()
-        .join("apps/automerge/src/clients/github-pull-request.ts");
+    let from = PathBuf::from("project/apps/automerge/src/clients/github-pull-request.ts");
     let result = resolver
-        .resolve("../logger", &from, &mut interner, &OsFs)
+        .resolve("../logger", &from, &mut interner, &fs)
         .unwrap();
 
     match result {
         ResolvedModule::Source { path, .. } => {
-            assert_eq!(path, dir.path().join("apps/automerge/src/logger.ts"));
+            assert_eq!(path, PathBuf::from("project/apps/automerge/src/logger.ts"));
         }
         other => panic!("expected Source, got {:?}", other),
     }
@@ -89,20 +86,20 @@ fn typescript_resolver_relative_import_with_probing() {
 
 #[test]
 fn typescript_resolver_relative_import_subdirectory() {
-    let dir = tempdir().unwrap();
-    let topology = make_workspace(dir.path());
+    let mut fs = MemoryFs::new();
+    let topology = make_workspace(&mut fs);
     let resolver = TypeScriptResolver::new(topology);
     let mut interner = Interner::new();
 
     // From apps/automerge/src/index.ts, import ./clients/github-pull-request
-    let index_ts = dir.path().join("apps/automerge/src/index.ts");
-    fs::write(&index_ts, "").unwrap();
+    let index_ts = PathBuf::from("project/apps/automerge/src/index.ts");
+    fs.add_file("project/apps/automerge/src/index.ts", "");
     let result = resolver
         .resolve(
             "./clients/github-pull-request",
             &index_ts,
             &mut interner,
-            &OsFs,
+            &fs,
         )
         .unwrap();
 
@@ -110,8 +107,7 @@ fn typescript_resolver_relative_import_subdirectory() {
         ResolvedModule::Source { path, .. } => {
             assert_eq!(
                 path,
-                dir.path()
-                    .join("apps/automerge/src/clients/github-pull-request.ts")
+                PathBuf::from("project/apps/automerge/src/clients/github-pull-request.ts")
             );
         }
         other => panic!("expected Source, got {:?}", other),
@@ -120,21 +116,24 @@ fn typescript_resolver_relative_import_subdirectory() {
 
 #[test]
 fn typescript_resolver_relative_import_index_file() {
-    let dir = tempdir().unwrap();
-    let topology = make_workspace(dir.path());
+    let mut fs = MemoryFs::new();
+    let topology = make_workspace(&mut fs);
     let resolver = TypeScriptResolver::new(topology);
     let mut interner = Interner::new();
 
     // From apps/automerge/src/clients/foo.ts, import ../queries (resolves to queries/index.ts)
-    let from = dir.path().join("apps/automerge/src/clients/foo.ts");
-    fs::write(&from, "").unwrap();
+    let from = PathBuf::from("project/apps/automerge/src/clients/foo.ts");
+    fs.add_file("project/apps/automerge/src/clients/foo.ts", "");
     let result = resolver
-        .resolve("../queries", &from, &mut interner, &OsFs)
+        .resolve("../queries", &from, &mut interner, &fs)
         .unwrap();
 
     match result {
         ResolvedModule::Source { path, .. } => {
-            assert_eq!(path, dir.path().join("apps/automerge/src/queries/index.ts"));
+            assert_eq!(
+                path,
+                PathBuf::from("project/apps/automerge/src/queries/index.ts")
+            );
         }
         other => panic!("expected Source, got {:?}", other),
     }
@@ -142,14 +141,14 @@ fn typescript_resolver_relative_import_index_file() {
 
 #[test]
 fn typescript_resolver_relative_import_not_found() {
-    let dir = tempdir().unwrap();
-    let topology = make_workspace(dir.path());
+    let mut fs = MemoryFs::new();
+    let topology = make_workspace(&mut fs);
     let resolver = TypeScriptResolver::new(topology);
     let mut interner = Interner::new();
 
-    let from = dir.path().join("apps/automerge/src/index.ts");
-    fs::write(&from, "").unwrap();
-    let result = resolver.resolve("./nonexistent", &from, &mut interner, &OsFs);
+    let from = PathBuf::from("project/apps/automerge/src/index.ts");
+    fs.add_file("project/apps/automerge/src/index.ts", "");
+    let result = resolver.resolve("./nonexistent", &from, &mut interner, &fs);
     assert!(result.is_err());
 }
 
@@ -157,20 +156,20 @@ fn typescript_resolver_relative_import_not_found() {
 
 #[test]
 fn typescript_resolver_workspace_package_logger() {
-    let dir = tempdir().unwrap();
-    let topology = make_workspace(dir.path());
+    let mut fs = MemoryFs::new();
+    let topology = make_workspace(&mut fs);
     let resolver = TypeScriptResolver::new(topology);
     let mut interner = Interner::new();
 
-    let from = dir.path().join("apps/automerge/src/index.ts");
-    fs::write(&from, "").unwrap();
+    let from = PathBuf::from("project/apps/automerge/src/index.ts");
+    fs.add_file("project/apps/automerge/src/index.ts", "");
     let result = resolver
-        .resolve("@scope/logger", &from, &mut interner, &OsFs)
+        .resolve("@scope/logger", &from, &mut interner, &fs)
         .unwrap();
 
     match result {
         ResolvedModule::Source { path, .. } => {
-            assert_eq!(path, dir.path().join("libs/logger/src/index.ts"));
+            assert_eq!(path, PathBuf::from("project/libs/logger/src/index.ts"));
         }
         other => panic!("expected Source, got {:?}", other),
     }
@@ -178,20 +177,20 @@ fn typescript_resolver_workspace_package_logger() {
 
 #[test]
 fn typescript_resolver_workspace_package_env_config() {
-    let dir = tempdir().unwrap();
-    let topology = make_workspace(dir.path());
+    let mut fs = MemoryFs::new();
+    let topology = make_workspace(&mut fs);
     let resolver = TypeScriptResolver::new(topology);
     let mut interner = Interner::new();
 
-    let from = dir.path().join("apps/automerge/src/env.ts");
-    fs::write(&from, "").unwrap();
+    let from = PathBuf::from("project/apps/automerge/src/env.ts");
+    fs.add_file("project/apps/automerge/src/env.ts", "");
     let result = resolver
-        .resolve("@scope/env-config", &from, &mut interner, &OsFs)
+        .resolve("@scope/env-config", &from, &mut interner, &fs)
         .unwrap();
 
     match result {
         ResolvedModule::Source { path, .. } => {
-            assert_eq!(path, dir.path().join("libs/env-config/src/index.ts"));
+            assert_eq!(path, PathBuf::from("project/libs/env-config/src/index.ts"));
         }
         other => panic!("expected Source, got {:?}", other),
     }
@@ -201,16 +200,14 @@ fn typescript_resolver_workspace_package_env_config() {
 
 #[test]
 fn typescript_resolver_external_package() {
-    let dir = tempdir().unwrap();
-    let topology = make_workspace(dir.path());
+    let mut fs = MemoryFs::new();
+    let topology = make_workspace(&mut fs);
     let resolver = TypeScriptResolver::new(topology);
     let mut interner = Interner::new();
 
-    let from = dir.path().join("apps/automerge/src/index.ts");
-    fs::write(&from, "").unwrap();
-    let result = resolver
-        .resolve("zod", &from, &mut interner, &OsFs)
-        .unwrap();
+    let from = PathBuf::from("project/apps/automerge/src/index.ts");
+    fs.add_file("project/apps/automerge/src/index.ts", "");
+    let result = resolver.resolve("zod", &from, &mut interner, &fs).unwrap();
 
     assert_eq!(
         result,
@@ -222,15 +219,15 @@ fn typescript_resolver_external_package() {
 
 #[test]
 fn typescript_resolver_scoped_external_package() {
-    let dir = tempdir().unwrap();
-    let topology = make_workspace(dir.path());
+    let mut fs = MemoryFs::new();
+    let topology = make_workspace(&mut fs);
     let resolver = TypeScriptResolver::new(topology);
     let mut interner = Interner::new();
 
-    let from = dir.path().join("apps/automerge/src/index.ts");
-    fs::write(&from, "").unwrap();
+    let from = PathBuf::from("project/apps/automerge/src/index.ts");
+    fs.add_file("project/apps/automerge/src/index.ts", "");
     let result = resolver
-        .resolve("@octokit/graphql", &from, &mut interner, &OsFs)
+        .resolve("@octokit/graphql", &from, &mut interner, &fs)
         .unwrap();
 
     assert_eq!(
@@ -243,15 +240,15 @@ fn typescript_resolver_scoped_external_package() {
 
 #[test]
 fn typescript_resolver_external_with_subpath() {
-    let dir = tempdir().unwrap();
-    let topology = make_workspace(dir.path());
+    let mut fs = MemoryFs::new();
+    let topology = make_workspace(&mut fs);
     let resolver = TypeScriptResolver::new(topology);
     let mut interner = Interner::new();
 
-    let from = dir.path().join("apps/automerge/src/index.ts");
-    fs::write(&from, "").unwrap();
+    let from = PathBuf::from("project/apps/automerge/src/index.ts");
+    fs.add_file("project/apps/automerge/src/index.ts", "");
     let result = resolver
-        .resolve("@actions/core", &from, &mut interner, &OsFs)
+        .resolve("@actions/core", &from, &mut interner, &fs)
         .unwrap();
 
     assert_eq!(
@@ -266,16 +263,14 @@ fn typescript_resolver_external_with_subpath() {
 
 #[test]
 fn typescript_resolver_as_dyn_resolve() {
-    let dir = tempdir().unwrap();
-    let topology = make_workspace(dir.path());
+    let mut fs = MemoryFs::new();
+    let topology = make_workspace(&mut fs);
     let resolver: Box<dyn Resolve> = Box::new(TypeScriptResolver::new(topology));
     let mut interner = Interner::new();
 
-    let from = dir.path().join("apps/automerge/src/index.ts");
-    fs::write(&from, "").unwrap();
-    let result = resolver
-        .resolve("zod", &from, &mut interner, &OsFs)
-        .unwrap();
+    let from = PathBuf::from("project/apps/automerge/src/index.ts");
+    fs.add_file("project/apps/automerge/src/index.ts", "");
+    let result = resolver.resolve("zod", &from, &mut interner, &fs).unwrap();
     assert_eq!(
         result,
         ResolvedModule::External {

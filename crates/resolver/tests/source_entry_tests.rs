@@ -1,52 +1,45 @@
-use filescope_core::vfs::OsFs;
+use filescope_core::vfs::MemoryFs;
 use filescope_core::workspace::{WorkspacePackage, WorkspaceTopology};
 use filescope_core::WorkspaceDiscovery;
 use filescope_resolver::pnpm_discovery::PnpmWorkspaceDiscovery;
 use filescope_resolver::types::PackageJson;
 use filescope_resolver::typescript::resolve_workspace_package;
-use std::fs;
-use std::path::PathBuf;
-use tempfile::tempdir;
+use std::path::{Path, PathBuf};
 
 // -- SER-001: PackageJson types field parsing --
 
 #[test]
 fn source_entry_types_field_parsed() {
-    let dir = tempdir().unwrap();
-    let pkg_path = dir.path().join("package.json");
-    fs::write(&pkg_path, r#"{ "types": "src/index.ts" }"#).unwrap();
-    let pkg = PackageJson::from_path(&pkg_path, &OsFs).unwrap();
+    let mut fs = MemoryFs::new();
+    fs.add_file("project/package.json", r#"{ "types": "src/index.ts" }"#);
+    let pkg = PackageJson::from_path(Path::new("project/package.json"), &fs).unwrap();
     assert_eq!(pkg.types.as_deref(), Some("src/index.ts"));
 }
 
 #[test]
 fn source_entry_typings_field_parsed_as_types() {
-    let dir = tempdir().unwrap();
-    let pkg_path = dir.path().join("package.json");
-    fs::write(&pkg_path, r#"{ "typings": "src/index.ts" }"#).unwrap();
-    let pkg = PackageJson::from_path(&pkg_path, &OsFs).unwrap();
+    let mut fs = MemoryFs::new();
+    fs.add_file("project/package.json", r#"{ "typings": "src/index.ts" }"#);
+    let pkg = PackageJson::from_path(Path::new("project/package.json"), &fs).unwrap();
     assert_eq!(pkg.types.as_deref(), Some("src/index.ts"));
 }
 
 #[test]
 fn source_entry_types_preferred_over_typings() {
-    let dir = tempdir().unwrap();
-    let pkg_path = dir.path().join("package.json");
-    fs::write(
-        &pkg_path,
+    let mut fs = MemoryFs::new();
+    fs.add_file(
+        "project/package.json",
         r#"{ "types": "src/index.ts", "typings": "lib/index.d.ts" }"#,
-    )
-    .unwrap();
-    let pkg = PackageJson::from_path(&pkg_path, &OsFs).unwrap();
+    );
+    let pkg = PackageJson::from_path(Path::new("project/package.json"), &fs).unwrap();
     assert_eq!(pkg.types.as_deref(), Some("src/index.ts"));
 }
 
 #[test]
 fn source_entry_no_types_field() {
-    let dir = tempdir().unwrap();
-    let pkg_path = dir.path().join("package.json");
-    fs::write(&pkg_path, r#"{ "name": "foo" }"#).unwrap();
-    let pkg = PackageJson::from_path(&pkg_path, &OsFs).unwrap();
+    let mut fs = MemoryFs::new();
+    fs.add_file("project/package.json", r#"{ "name": "foo" }"#);
+    let pkg = PackageJson::from_path(Path::new("project/package.json"), &fs).unwrap();
     assert_eq!(pkg.types, None);
 }
 
@@ -54,23 +47,20 @@ fn source_entry_no_types_field() {
 
 #[test]
 fn source_entry_point_returns_types_when_present() {
-    let dir = tempdir().unwrap();
-    let pkg_path = dir.path().join("package.json");
-    fs::write(
-        &pkg_path,
+    let mut fs = MemoryFs::new();
+    fs.add_file(
+        "project/package.json",
         r#"{ "types": "src/index.ts", "main": "dist/index.cjs" }"#,
-    )
-    .unwrap();
-    let pkg = PackageJson::from_path(&pkg_path, &OsFs).unwrap();
+    );
+    let pkg = PackageJson::from_path(Path::new("project/package.json"), &fs).unwrap();
     assert_eq!(pkg.source_entry_point(), Some("src/index.ts".to_string()));
 }
 
 #[test]
 fn source_entry_point_returns_none_when_no_types() {
-    let dir = tempdir().unwrap();
-    let pkg_path = dir.path().join("package.json");
-    fs::write(&pkg_path, r#"{ "main": "dist/index.cjs" }"#).unwrap();
-    let pkg = PackageJson::from_path(&pkg_path, &OsFs).unwrap();
+    let mut fs = MemoryFs::new();
+    fs.add_file("project/package.json", r#"{ "main": "dist/index.cjs" }"#);
+    let pkg = PackageJson::from_path(Path::new("project/package.json"), &fs).unwrap();
     assert_eq!(pkg.source_entry_point(), None);
 }
 
@@ -78,41 +68,35 @@ fn source_entry_point_returns_none_when_no_types() {
 
 #[test]
 fn source_entry_point_from_exports_types_condition() {
-    let dir = tempdir().unwrap();
-    let pkg_path = dir.path().join("package.json");
-    fs::write(
-        &pkg_path,
+    let mut fs = MemoryFs::new();
+    fs.add_file(
+        "project/package.json",
         r#"{ "exports": { ".": { "types": "./src/index.ts", "import": "./dist/index.mjs" } } }"#,
-    )
-    .unwrap();
-    let pkg = PackageJson::from_path(&pkg_path, &OsFs).unwrap();
+    );
+    let pkg = PackageJson::from_path(Path::new("project/package.json"), &fs).unwrap();
     assert_eq!(pkg.source_entry_point(), Some("./src/index.ts".to_string()));
 }
 
 #[test]
 fn source_entry_point_types_field_preferred_over_exports_types() {
-    let dir = tempdir().unwrap();
-    let pkg_path = dir.path().join("package.json");
-    fs::write(
-        &pkg_path,
+    let mut fs = MemoryFs::new();
+    fs.add_file(
+        "project/package.json",
         r#"{ "types": "src/index.ts", "exports": { ".": { "types": "./types/index.d.ts", "import": "./dist/index.mjs" } } }"#,
-    )
-    .unwrap();
-    let pkg = PackageJson::from_path(&pkg_path, &OsFs).unwrap();
+    );
+    let pkg = PackageJson::from_path(Path::new("project/package.json"), &fs).unwrap();
     // Top-level types field takes priority over exports types condition
     assert_eq!(pkg.source_entry_point(), Some("src/index.ts".to_string()));
 }
 
 #[test]
 fn source_entry_point_none_when_no_types_anywhere() {
-    let dir = tempdir().unwrap();
-    let pkg_path = dir.path().join("package.json");
-    fs::write(
-        &pkg_path,
+    let mut fs = MemoryFs::new();
+    fs.add_file(
+        "project/package.json",
         r#"{ "exports": { ".": { "import": "./dist/index.mjs", "default": "./dist/index.js" } } }"#,
-    )
-    .unwrap();
-    let pkg = PackageJson::from_path(&pkg_path, &OsFs).unwrap();
+    );
+    let pkg = PackageJson::from_path(Path::new("project/package.json"), &fs).unwrap();
     assert_eq!(pkg.source_entry_point(), None);
 }
 
@@ -120,28 +104,24 @@ fn source_entry_point_none_when_no_types_anywhere() {
 
 #[test]
 fn source_entry_entry_point_still_prefers_main() {
-    let dir = tempdir().unwrap();
-    let pkg_path = dir.path().join("package.json");
-    fs::write(
-        &pkg_path,
+    let mut fs = MemoryFs::new();
+    fs.add_file(
+        "project/package.json",
         r#"{ "main": "dist/index.cjs", "exports": { ".": { "types": "./src/index.ts", "import": "./dist/index.mjs" } } }"#,
-    )
-    .unwrap();
-    let pkg = PackageJson::from_path(&pkg_path, &OsFs).unwrap();
+    );
+    let pkg = PackageJson::from_path(Path::new("project/package.json"), &fs).unwrap();
     // entry_point() still returns main, not types
     assert_eq!(pkg.entry_point(), Some("dist/index.cjs".to_string()));
 }
 
 #[test]
 fn source_entry_resolve_export_uses_types_condition() {
-    let dir = tempdir().unwrap();
-    let pkg_path = dir.path().join("package.json");
-    fs::write(
-        &pkg_path,
+    let mut fs = MemoryFs::new();
+    fs.add_file(
+        "project/package.json",
         r#"{ "exports": { ".": { "types": "./src/index.ts", "import": "./dist/index.mjs", "require": "./dist/index.cjs" } } }"#,
-    )
-    .unwrap();
-    let pkg = PackageJson::from_path(&pkg_path, &OsFs).unwrap();
+    );
+    let pkg = PackageJson::from_path(Path::new("project/package.json"), &fs).unwrap();
     // resolve_export now returns the types condition first
     assert_eq!(pkg.resolve_export("."), Some("./src/index.ts".to_string()));
 }
@@ -174,22 +154,15 @@ fn source_entry_workspace_package_source_entry_none() {
 
 #[test]
 fn source_entry_discovery_from_types_field() {
-    let dir = tempdir().unwrap();
-    fs::write(
-        dir.path().join("pnpm-workspace.yaml"),
-        "packages:\n  - 'libs/*'",
-    )
-    .unwrap();
-    let pkg_dir = dir.path().join("libs/server");
-    fs::create_dir_all(&pkg_dir).unwrap();
-    fs::write(
-        pkg_dir.join("package.json"),
+    let mut fs = MemoryFs::new();
+    fs.add_file("project/pnpm-workspace.yaml", "packages:\n  - 'libs/*'");
+    fs.add_file(
+        "project/libs/server/package.json",
         r#"{ "name": "@trpc/server", "main": "dist/index.cjs", "types": "src/index.ts" }"#,
-    )
-    .unwrap();
+    );
 
     let discovery = PnpmWorkspaceDiscovery::new();
-    let topology = discovery.discover(dir.path(), &OsFs).unwrap();
+    let topology = discovery.discover(Path::new("project"), &fs).unwrap();
     let pkg = topology.find_by_name("@trpc/server").unwrap();
     assert_eq!(pkg.source_entry.as_deref(), Some("src/index.ts"));
     assert_eq!(pkg.main_entry.as_deref(), Some("dist/index.cjs"));
@@ -197,90 +170,62 @@ fn source_entry_discovery_from_types_field() {
 
 #[test]
 fn source_entry_discovery_from_exports_types_condition() {
-    let dir = tempdir().unwrap();
-    fs::write(
-        dir.path().join("pnpm-workspace.yaml"),
-        "packages:\n  - 'libs/*'",
-    )
-    .unwrap();
-    let pkg_dir = dir.path().join("libs/server");
-    fs::create_dir_all(&pkg_dir).unwrap();
-    fs::write(
-        pkg_dir.join("package.json"),
+    let mut fs = MemoryFs::new();
+    fs.add_file("project/pnpm-workspace.yaml", "packages:\n  - 'libs/*'");
+    fs.add_file(
+        "project/libs/server/package.json",
         r#"{ "name": "@trpc/server", "main": "dist/index.cjs", "exports": { ".": { "types": "./src/index.ts", "import": "./dist/index.mjs" } } }"#,
-    )
-    .unwrap();
+    );
 
     let discovery = PnpmWorkspaceDiscovery::new();
-    let topology = discovery.discover(dir.path(), &OsFs).unwrap();
+    let topology = discovery.discover(Path::new("project"), &fs).unwrap();
     let pkg = topology.find_by_name("@trpc/server").unwrap();
     assert_eq!(pkg.source_entry.as_deref(), Some("./src/index.ts"));
 }
 
 #[test]
 fn source_entry_discovery_probes_src_index_ts() {
-    let dir = tempdir().unwrap();
-    fs::write(
-        dir.path().join("pnpm-workspace.yaml"),
-        "packages:\n  - 'libs/*'",
-    )
-    .unwrap();
-    let pkg_dir = dir.path().join("libs/server");
-    fs::create_dir_all(pkg_dir.join("src")).unwrap();
-    fs::write(pkg_dir.join("src/index.ts"), "export {}").unwrap();
-    fs::write(
-        pkg_dir.join("package.json"),
+    let mut fs = MemoryFs::new();
+    fs.add_file("project/pnpm-workspace.yaml", "packages:\n  - 'libs/*'");
+    fs.add_file("project/libs/server/src/index.ts", "export {}");
+    fs.add_file(
+        "project/libs/server/package.json",
         r#"{ "name": "@trpc/server", "main": "dist/index.cjs" }"#,
-    )
-    .unwrap();
+    );
 
     let discovery = PnpmWorkspaceDiscovery::new();
-    let topology = discovery.discover(dir.path(), &OsFs).unwrap();
+    let topology = discovery.discover(Path::new("project"), &fs).unwrap();
     let pkg = topology.find_by_name("@trpc/server").unwrap();
     assert_eq!(pkg.source_entry.as_deref(), Some("src/index.ts"));
 }
 
 #[test]
 fn source_entry_discovery_probes_src_index_tsx() {
-    let dir = tempdir().unwrap();
-    fs::write(
-        dir.path().join("pnpm-workspace.yaml"),
-        "packages:\n  - 'libs/*'",
-    )
-    .unwrap();
-    let pkg_dir = dir.path().join("libs/button");
-    fs::create_dir_all(pkg_dir.join("src")).unwrap();
-    fs::write(pkg_dir.join("src/index.tsx"), "export {}").unwrap();
-    fs::write(
-        pkg_dir.join("package.json"),
+    let mut fs = MemoryFs::new();
+    fs.add_file("project/pnpm-workspace.yaml", "packages:\n  - 'libs/*'");
+    fs.add_file("project/libs/button/src/index.tsx", "export {}");
+    fs.add_file(
+        "project/libs/button/package.json",
         r#"{ "name": "@ui/button", "main": "dist/index.js" }"#,
-    )
-    .unwrap();
+    );
 
     let discovery = PnpmWorkspaceDiscovery::new();
-    let topology = discovery.discover(dir.path(), &OsFs).unwrap();
+    let topology = discovery.discover(Path::new("project"), &fs).unwrap();
     let pkg = topology.find_by_name("@ui/button").unwrap();
     assert_eq!(pkg.source_entry.as_deref(), Some("src/index.tsx"));
 }
 
 #[test]
 fn source_entry_discovery_no_source_entry_when_nothing_found() {
-    let dir = tempdir().unwrap();
-    fs::write(
-        dir.path().join("pnpm-workspace.yaml"),
-        "packages:\n  - 'libs/*'",
-    )
-    .unwrap();
-    let pkg_dir = dir.path().join("libs/config");
-    fs::create_dir_all(&pkg_dir).unwrap();
-    fs::write(
-        pkg_dir.join("package.json"),
+    let mut fs = MemoryFs::new();
+    fs.add_file("project/pnpm-workspace.yaml", "packages:\n  - 'libs/*'");
+    fs.add_file(
+        "project/libs/config/package.json",
         r#"{ "name": "@scope/config", "main": "dist/index.cjs" }"#,
-    )
-    .unwrap();
+    );
 
     let discovery = PnpmWorkspaceDiscovery::new();
-    let topology = discovery.discover(dir.path(), &OsFs).unwrap();
+    let topology = discovery.discover(Path::new("project"), &fs).unwrap();
     let pkg = topology.find_by_name("@scope/config").unwrap();
     assert_eq!(pkg.source_entry, None);
 }
@@ -289,59 +234,58 @@ fn source_entry_discovery_no_source_entry_when_nothing_found() {
 
 #[test]
 fn source_entry_resolve_prefers_source_over_main() {
-    let dir = tempdir().unwrap();
-    let pkg_dir = dir.path().join("packages/server");
-    fs::create_dir_all(pkg_dir.join("src")).unwrap();
-    fs::create_dir_all(pkg_dir.join("dist")).unwrap();
-    fs::write(pkg_dir.join("src/index.ts"), "export {}").unwrap();
-    fs::write(pkg_dir.join("dist/index.cjs"), "module.exports = {}").unwrap();
+    let mut fs = MemoryFs::new();
+    fs.add_file("project/packages/server/src/index.ts", "export {}");
+    fs.add_file(
+        "project/packages/server/dist/index.cjs",
+        "module.exports = {}",
+    );
 
-    let root = dir.path().to_path_buf();
+    let pkg_dir = PathBuf::from("project/packages/server");
     let packages = vec![WorkspacePackage {
         name: "@trpc/server".to_string(),
         path: pkg_dir.clone(),
         main_entry: Some("dist/index.cjs".to_string()),
         source_entry: Some("src/index.ts".to_string()),
     }];
-    let topology = WorkspaceTopology::new(root, packages);
-    let result = resolve_workspace_package("@trpc/server", &topology, &OsFs);
+    let topology = WorkspaceTopology::new(PathBuf::from("project"), packages);
+    let result = resolve_workspace_package("@trpc/server", &topology, &fs);
     assert_eq!(result, Some(pkg_dir.join("src/index.ts")));
 }
 
 #[test]
 fn source_entry_resolve_falls_back_to_main() {
-    let dir = tempdir().unwrap();
-    let pkg_dir = dir.path().join("packages/server");
-    fs::create_dir_all(pkg_dir.join("dist")).unwrap();
-    fs::write(pkg_dir.join("dist/index.cjs"), "module.exports = {}").unwrap();
+    let mut fs = MemoryFs::new();
+    fs.add_file(
+        "project/packages/server/dist/index.cjs",
+        "module.exports = {}",
+    );
 
-    let root = dir.path().to_path_buf();
+    let pkg_dir = PathBuf::from("project/packages/server");
     let packages = vec![WorkspacePackage {
         name: "@trpc/server".to_string(),
         path: pkg_dir.clone(),
         main_entry: Some("dist/index.cjs".to_string()),
         source_entry: None,
     }];
-    let topology = WorkspaceTopology::new(root, packages);
-    let result = resolve_workspace_package("@trpc/server", &topology, &OsFs);
+    let topology = WorkspaceTopology::new(PathBuf::from("project"), packages);
+    let result = resolve_workspace_package("@trpc/server", &topology, &fs);
     assert_eq!(result, Some(pkg_dir.join("dist/index.cjs")));
 }
 
 #[test]
 fn source_entry_resolve_falls_back_to_package_dir() {
-    let dir = tempdir().unwrap();
-    let pkg_dir = dir.path().join("packages/server");
-    fs::create_dir_all(&pkg_dir).unwrap();
+    let fs = MemoryFs::new();
 
-    let root = dir.path().to_path_buf();
+    let pkg_dir = PathBuf::from("project/packages/server");
     let packages = vec![WorkspacePackage {
         name: "@trpc/server".to_string(),
         path: pkg_dir.clone(),
         main_entry: None,
         source_entry: None,
     }];
-    let topology = WorkspaceTopology::new(root, packages);
-    let result = resolve_workspace_package("@trpc/server", &topology, &OsFs);
+    let topology = WorkspaceTopology::new(PathBuf::from("project"), packages);
+    let result = resolve_workspace_package("@trpc/server", &topology, &fs);
     assert_eq!(result, Some(pkg_dir));
 }
 
@@ -351,14 +295,12 @@ fn source_entry_resolve_falls_back_to_package_dir() {
 fn source_entry_point_nested_import_types_condition() {
     // Exports like { ".": { "import": { "types": "./src/index.d.mts", "default": "./dist/index.mjs" } } }
     // should resolve source_entry_point() to the nested types value.
-    let dir = tempdir().unwrap();
-    let pkg_path = dir.path().join("package.json");
-    fs::write(
-        &pkg_path,
+    let mut fs = MemoryFs::new();
+    fs.add_file(
+        "project/package.json",
         r#"{ "exports": { ".": { "import": { "types": "./src/index.d.mts", "default": "./dist/index.mjs" } } } }"#,
-    )
-    .unwrap();
-    let pkg = PackageJson::from_path(&pkg_path, &OsFs).unwrap();
+    );
+    let pkg = PackageJson::from_path(Path::new("project/package.json"), &fs).unwrap();
     assert_eq!(
         pkg.source_entry_point(),
         Some("./src/index.d.mts".to_string())
@@ -369,14 +311,12 @@ fn source_entry_point_nested_import_types_condition() {
 fn source_entry_point_nested_require_types_condition() {
     // Exports like { ".": { "require": { "types": "./src/index.d.cts", "default": "./dist/index.cjs" } } }
     // should resolve source_entry_point() to the nested types value.
-    let dir = tempdir().unwrap();
-    let pkg_path = dir.path().join("package.json");
-    fs::write(
-        &pkg_path,
+    let mut fs = MemoryFs::new();
+    fs.add_file(
+        "project/package.json",
         r#"{ "exports": { ".": { "require": { "types": "./src/index.d.cts", "default": "./dist/index.cjs" } } } }"#,
-    )
-    .unwrap();
-    let pkg = PackageJson::from_path(&pkg_path, &OsFs).unwrap();
+    );
+    let pkg = PackageJson::from_path(Path::new("project/package.json"), &fs).unwrap();
     assert_eq!(
         pkg.source_entry_point(),
         Some("./src/index.d.cts".to_string())
@@ -387,14 +327,12 @@ fn source_entry_point_nested_require_types_condition() {
 fn source_entry_point_top_level_types_preferred_over_nested() {
     // When both top-level "types" and nested "import" → "types" exist,
     // the direct "types" condition should win.
-    let dir = tempdir().unwrap();
-    let pkg_path = dir.path().join("package.json");
-    fs::write(
-        &pkg_path,
+    let mut fs = MemoryFs::new();
+    fs.add_file(
+        "project/package.json",
         r#"{ "exports": { ".": { "types": "./src/index.d.ts", "import": { "types": "./src/index.d.mts", "default": "./dist/index.mjs" } } } }"#,
-    )
-    .unwrap();
-    let pkg = PackageJson::from_path(&pkg_path, &OsFs).unwrap();
+    );
+    let pkg = PackageJson::from_path(Path::new("project/package.json"), &fs).unwrap();
     // Direct "types" at the condition level takes priority
     assert_eq!(
         pkg.source_entry_point(),
@@ -406,14 +344,12 @@ fn source_entry_point_top_level_types_preferred_over_nested() {
 fn source_entry_point_nested_default_types_condition() {
     // Exports like { ".": { "default": { "types": "./src/index.d.ts", "default": "./dist/index.js" } } }
     // should also find the nested types.
-    let dir = tempdir().unwrap();
-    let pkg_path = dir.path().join("package.json");
-    fs::write(
-        &pkg_path,
+    let mut fs = MemoryFs::new();
+    fs.add_file(
+        "project/package.json",
         r#"{ "exports": { ".": { "default": { "types": "./src/index.d.ts", "default": "./dist/index.js" } } } }"#,
-    )
-    .unwrap();
-    let pkg = PackageJson::from_path(&pkg_path, &OsFs).unwrap();
+    );
+    let pkg = PackageJson::from_path(Path::new("project/package.json"), &fs).unwrap();
     assert_eq!(
         pkg.source_entry_point(),
         Some("./src/index.d.ts".to_string())
@@ -425,23 +361,16 @@ fn source_entry_point_nested_default_types_condition() {
 #[test]
 fn source_entry_discovery_probes_lib_index_ts() {
     // Packages with lib/index.ts but no src/index.ts should get source_entry.
-    let dir = tempdir().unwrap();
-    fs::write(
-        dir.path().join("pnpm-workspace.yaml"),
-        "packages:\n  - 'libs/*'",
-    )
-    .unwrap();
-    let pkg_dir = dir.path().join("libs/utils");
-    fs::create_dir_all(pkg_dir.join("lib")).unwrap();
-    fs::write(pkg_dir.join("lib/index.ts"), "export {}").unwrap();
-    fs::write(
-        pkg_dir.join("package.json"),
+    let mut fs = MemoryFs::new();
+    fs.add_file("project/pnpm-workspace.yaml", "packages:\n  - 'libs/*'");
+    fs.add_file("project/libs/utils/lib/index.ts", "export {}");
+    fs.add_file(
+        "project/libs/utils/package.json",
         r#"{ "name": "@scope/utils", "main": "dist/index.cjs" }"#,
-    )
-    .unwrap();
+    );
 
     let discovery = PnpmWorkspaceDiscovery::new();
-    let topology = discovery.discover(dir.path(), &OsFs).unwrap();
+    let topology = discovery.discover(Path::new("project"), &fs).unwrap();
     let pkg = topology.find_by_name("@scope/utils").unwrap();
     assert_eq!(pkg.source_entry.as_deref(), Some("lib/index.ts"));
 }
@@ -449,23 +378,16 @@ fn source_entry_discovery_probes_lib_index_ts() {
 #[test]
 fn source_entry_discovery_probes_root_index_ts() {
     // Packages with index.ts at root (but no src/ or lib/) should get source_entry.
-    let dir = tempdir().unwrap();
-    fs::write(
-        dir.path().join("pnpm-workspace.yaml"),
-        "packages:\n  - 'libs/*'",
-    )
-    .unwrap();
-    let pkg_dir = dir.path().join("libs/config");
-    fs::create_dir_all(&pkg_dir).unwrap();
-    fs::write(pkg_dir.join("index.ts"), "export {}").unwrap();
-    fs::write(
-        pkg_dir.join("package.json"),
+    let mut fs = MemoryFs::new();
+    fs.add_file("project/pnpm-workspace.yaml", "packages:\n  - 'libs/*'");
+    fs.add_file("project/libs/config/index.ts", "export {}");
+    fs.add_file(
+        "project/libs/config/package.json",
         r#"{ "name": "@scope/config", "main": "dist/index.cjs" }"#,
-    )
-    .unwrap();
+    );
 
     let discovery = PnpmWorkspaceDiscovery::new();
-    let topology = discovery.discover(dir.path(), &OsFs).unwrap();
+    let topology = discovery.discover(Path::new("project"), &fs).unwrap();
     let pkg = topology.find_by_name("@scope/config").unwrap();
     assert_eq!(pkg.source_entry.as_deref(), Some("index.ts"));
 }
@@ -473,25 +395,17 @@ fn source_entry_discovery_probes_root_index_ts() {
 #[test]
 fn source_entry_discovery_src_preferred_over_lib() {
     // When both src/index.ts and lib/index.ts exist, src/ should win.
-    let dir = tempdir().unwrap();
-    fs::write(
-        dir.path().join("pnpm-workspace.yaml"),
-        "packages:\n  - 'libs/*'",
-    )
-    .unwrap();
-    let pkg_dir = dir.path().join("libs/core");
-    fs::create_dir_all(pkg_dir.join("src")).unwrap();
-    fs::create_dir_all(pkg_dir.join("lib")).unwrap();
-    fs::write(pkg_dir.join("src/index.ts"), "export {}").unwrap();
-    fs::write(pkg_dir.join("lib/index.ts"), "export {}").unwrap();
-    fs::write(
-        pkg_dir.join("package.json"),
+    let mut fs = MemoryFs::new();
+    fs.add_file("project/pnpm-workspace.yaml", "packages:\n  - 'libs/*'");
+    fs.add_file("project/libs/core/src/index.ts", "export {}");
+    fs.add_file("project/libs/core/lib/index.ts", "export {}");
+    fs.add_file(
+        "project/libs/core/package.json",
         r#"{ "name": "@scope/core", "main": "dist/index.cjs" }"#,
-    )
-    .unwrap();
+    );
 
     let discovery = PnpmWorkspaceDiscovery::new();
-    let topology = discovery.discover(dir.path(), &OsFs).unwrap();
+    let topology = discovery.discover(Path::new("project"), &fs).unwrap();
     let pkg = topology.find_by_name("@scope/core").unwrap();
     assert_eq!(pkg.source_entry.as_deref(), Some("src/index.ts"));
 }
@@ -499,24 +413,17 @@ fn source_entry_discovery_src_preferred_over_lib() {
 #[test]
 fn source_entry_discovery_lib_preferred_over_root() {
     // When both lib/index.ts and root index.ts exist, lib/ should win.
-    let dir = tempdir().unwrap();
-    fs::write(
-        dir.path().join("pnpm-workspace.yaml"),
-        "packages:\n  - 'libs/*'",
-    )
-    .unwrap();
-    let pkg_dir = dir.path().join("libs/helpers");
-    fs::create_dir_all(pkg_dir.join("lib")).unwrap();
-    fs::write(pkg_dir.join("lib/index.ts"), "export {}").unwrap();
-    fs::write(pkg_dir.join("index.ts"), "export {}").unwrap();
-    fs::write(
-        pkg_dir.join("package.json"),
+    let mut fs = MemoryFs::new();
+    fs.add_file("project/pnpm-workspace.yaml", "packages:\n  - 'libs/*'");
+    fs.add_file("project/libs/helpers/lib/index.ts", "export {}");
+    fs.add_file("project/libs/helpers/index.ts", "export {}");
+    fs.add_file(
+        "project/libs/helpers/package.json",
         r#"{ "name": "@scope/helpers", "main": "dist/index.cjs" }"#,
-    )
-    .unwrap();
+    );
 
     let discovery = PnpmWorkspaceDiscovery::new();
-    let topology = discovery.discover(dir.path(), &OsFs).unwrap();
+    let topology = discovery.discover(Path::new("project"), &fs).unwrap();
     let pkg = topology.find_by_name("@scope/helpers").unwrap();
     assert_eq!(pkg.source_entry.as_deref(), Some("lib/index.ts"));
 }

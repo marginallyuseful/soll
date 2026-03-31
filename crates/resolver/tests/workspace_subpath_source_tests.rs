@@ -1,10 +1,9 @@
-use filescope_core::vfs::OsFs;
+use filescope_core::vfs::MemoryFs;
 use filescope_core::workspace::{WorkspacePackage, WorkspaceTopology};
 use filescope_core::Interner;
 use filescope_resolver::types::{PackageJson, Resolve, ResolvedModule};
 use filescope_resolver::typescript::TypeScriptResolver;
-use std::fs;
-use tempfile::tempdir;
+use std::path::{Path, PathBuf};
 
 // -- DAR-003: Source-aware subpath export resolution --
 
@@ -13,16 +12,14 @@ fn workspace_subpath_source_prefers_types_condition() {
     // Subpath export with a direct "types" condition should resolve to the
     // source (types) path, not the dist path.
     // { "./adapters/fetch": { "types": "./src/adapters/fetch.d.ts", "import": "./dist/adapters/fetch.mjs" } }
-    let dir = tempdir().unwrap();
-    let pkg_dir = dir.path().join("packages/server");
-    fs::create_dir_all(pkg_dir.join("src/adapters")).unwrap();
-    fs::write(
-        pkg_dir.join("src/adapters/fetch.d.ts"),
+    let mut fs = MemoryFs::new();
+    let pkg_dir = PathBuf::from("project/packages/server");
+    fs.add_file(
+        "project/packages/server/src/adapters/fetch.d.ts",
         "export declare function handler(): void;",
-    )
-    .unwrap();
-    fs::write(
-        pkg_dir.join("package.json"),
+    );
+    fs.add_file(
+        "project/packages/server/package.json",
         r#"{
             "name": "@trpc/server",
             "exports": {
@@ -30,31 +27,28 @@ fn workspace_subpath_source_prefers_types_condition() {
                 "./adapters/fetch": { "types": "./src/adapters/fetch.d.ts", "import": "./dist/adapters/fetch.mjs" }
             }
         }"#,
-    )
-    .unwrap();
+    );
 
     // Also create a source entry file so root resolution works
-    fs::create_dir_all(pkg_dir.join("src")).unwrap();
-    fs::write(pkg_dir.join("src/index.d.ts"), "export {}").unwrap();
+    fs.add_file("project/packages/server/src/index.d.ts", "export {}");
 
-    let root = dir.path().to_path_buf();
     let packages = vec![WorkspacePackage {
         name: "@trpc/server".to_string(),
         path: pkg_dir.clone(),
         main_entry: None,
         source_entry: Some("src/index.d.ts".to_string()),
     }];
-    let topology = WorkspaceTopology::new(root, packages);
+    let topology = WorkspaceTopology::new(PathBuf::from("project"), packages);
     let resolver = TypeScriptResolver::new(topology);
     let mut interner = Interner::new();
 
-    let from_file = dir.path().join("packages/client/src/index.ts");
+    let from_file = PathBuf::from("project/packages/client/src/index.ts");
     let result = resolver
         .resolve(
             "@trpc/server/adapters/fetch",
             &from_file,
             &mut interner,
-            &OsFs,
+            &fs,
         )
         .unwrap();
 
@@ -75,17 +69,15 @@ fn workspace_subpath_source_plain_string_falls_through_without_types() {
     // file, extension probing remaps JS->TS. If no TS counterpart exists,
     // the import falls through to filesystem probing or External.
     // This verifies that types-only lookup correctly returns None for plain strings.
-    let dir = tempdir().unwrap();
-    let pkg_dir = dir.path().join("packages/server");
-    fs::create_dir_all(pkg_dir.join("dist/adapters")).unwrap();
+    let mut fs = MemoryFs::new();
+    let pkg_dir = PathBuf::from("project/packages/server");
     // Create a .ts file that the JS remap will find
-    fs::write(
-        pkg_dir.join("dist/adapters/fetch.ts"),
+    fs.add_file(
+        "project/packages/server/dist/adapters/fetch.ts",
         "export function handler() {}",
-    )
-    .unwrap();
-    fs::write(
-        pkg_dir.join("package.json"),
+    );
+    fs.add_file(
+        "project/packages/server/package.json",
         r#"{
             "name": "@trpc/server",
             "exports": {
@@ -93,27 +85,25 @@ fn workspace_subpath_source_plain_string_falls_through_without_types() {
                 "./adapters/fetch": "./dist/adapters/fetch.js"
             }
         }"#,
-    )
-    .unwrap();
+    );
 
-    let root = dir.path().to_path_buf();
     let packages = vec![WorkspacePackage {
         name: "@trpc/server".to_string(),
         path: pkg_dir.clone(),
         main_entry: None,
         source_entry: None,
     }];
-    let topology = WorkspaceTopology::new(root, packages);
+    let topology = WorkspaceTopology::new(PathBuf::from("project"), packages);
     let resolver = TypeScriptResolver::new(topology);
     let mut interner = Interner::new();
 
-    let from_file = dir.path().join("packages/client/src/index.ts");
+    let from_file = PathBuf::from("project/packages/client/src/index.ts");
     let result = resolver
         .resolve(
             "@trpc/server/adapters/fetch",
             &from_file,
             &mut interner,
-            &OsFs,
+            &fs,
         )
         .unwrap();
 
@@ -130,19 +120,17 @@ fn workspace_subpath_source_plain_string_falls_through_without_types() {
 
 #[test]
 fn workspace_subpath_source_nested_import_types() {
-    // Subpath export with nested import → types condition should resolve to
+    // Subpath export with nested import -> types condition should resolve to
     // the source (types) path.
     // { "./utils": { "import": { "types": "./src/utils.d.ts", "default": "./dist/utils.mjs" } } }
-    let dir = tempdir().unwrap();
-    let pkg_dir = dir.path().join("packages/server");
-    fs::create_dir_all(pkg_dir.join("src")).unwrap();
-    fs::write(
-        pkg_dir.join("src/utils.d.ts"),
+    let mut fs = MemoryFs::new();
+    let pkg_dir = PathBuf::from("project/packages/server");
+    fs.add_file(
+        "project/packages/server/src/utils.d.ts",
         "export declare function util(): void;",
-    )
-    .unwrap();
-    fs::write(
-        pkg_dir.join("package.json"),
+    );
+    fs.add_file(
+        "project/packages/server/package.json",
         r#"{
             "name": "@trpc/server",
             "exports": {
@@ -150,23 +138,21 @@ fn workspace_subpath_source_nested_import_types() {
                 "./utils": { "import": { "types": "./src/utils.d.ts", "default": "./dist/utils.mjs" } }
             }
         }"#,
-    )
-    .unwrap();
+    );
 
-    let root = dir.path().to_path_buf();
     let packages = vec![WorkspacePackage {
         name: "@trpc/server".to_string(),
         path: pkg_dir.clone(),
         main_entry: None,
         source_entry: None,
     }];
-    let topology = WorkspaceTopology::new(root, packages);
+    let topology = WorkspaceTopology::new(PathBuf::from("project"), packages);
     let resolver = TypeScriptResolver::new(topology);
     let mut interner = Interner::new();
 
-    let from_file = dir.path().join("packages/client/src/index.ts");
+    let from_file = PathBuf::from("project/packages/client/src/index.ts");
     let result = resolver
-        .resolve("@trpc/server/utils", &from_file, &mut interner, &OsFs)
+        .resolve("@trpc/server/utils", &from_file, &mut interner, &fs)
         .unwrap();
 
     match result {
@@ -182,38 +168,34 @@ fn workspace_subpath_source_nested_import_types() {
 #[test]
 fn workspace_subpath_source_filesystem_fallback_still_works() {
     // When exports don't match the subpath, filesystem probing should still work.
-    let dir = tempdir().unwrap();
-    let pkg_dir = dir.path().join("packages/server");
-    fs::create_dir_all(pkg_dir.join("adapters")).unwrap();
-    fs::write(
-        pkg_dir.join("adapters/fetch.ts"),
+    let mut fs = MemoryFs::new();
+    let pkg_dir = PathBuf::from("project/packages/server");
+    fs.add_file(
+        "project/packages/server/adapters/fetch.ts",
         "export function handler() {}",
-    )
-    .unwrap();
-    fs::write(
-        pkg_dir.join("package.json"),
+    );
+    fs.add_file(
+        "project/packages/server/package.json",
         r#"{ "name": "@trpc/server" }"#,
-    )
-    .unwrap();
+    );
 
-    let root = dir.path().to_path_buf();
     let packages = vec![WorkspacePackage {
         name: "@trpc/server".to_string(),
         path: pkg_dir.clone(),
         main_entry: None,
         source_entry: None,
     }];
-    let topology = WorkspaceTopology::new(root, packages);
+    let topology = WorkspaceTopology::new(PathBuf::from("project"), packages);
     let resolver = TypeScriptResolver::new(topology);
     let mut interner = Interner::new();
 
-    let from_file = dir.path().join("packages/client/src/index.ts");
+    let from_file = PathBuf::from("project/packages/client/src/index.ts");
     let result = resolver
         .resolve(
             "@trpc/server/adapters/fetch",
             &from_file,
             &mut interner,
-            &OsFs,
+            &fs,
         )
         .unwrap();
 
@@ -231,26 +213,24 @@ fn workspace_subpath_source_filesystem_fallback_still_works() {
 fn workspace_subpath_source_resolve_export_types_only_method() {
     // PackageJson::resolve_export_types_only() should return only the types
     // condition value for a given subpath, not the general export.
-    let dir = tempdir().unwrap();
-    let pkg_path = dir.path().join("package.json");
-    fs::write(
-        &pkg_path,
+    let mut fs = MemoryFs::new();
+    fs.add_file(
+        "project/package.json",
         r#"{
             "exports": {
                 "./adapters/fetch": { "types": "./src/adapters/fetch.d.ts", "import": "./dist/adapters/fetch.mjs" },
                 "./utils": { "import": "./dist/utils.mjs" }
             }
         }"#,
-    )
-    .unwrap();
-    let pkg = PackageJson::from_path(&pkg_path, &OsFs).unwrap();
+    );
+    let pkg = PackageJson::from_path(Path::new("project/package.json"), &fs).unwrap();
 
-    // Subpath with types condition → returns types path
+    // Subpath with types condition -> returns types path
     assert_eq!(
         pkg.resolve_export_types_only("./adapters/fetch"),
         Some("./src/adapters/fetch.d.ts".to_string())
     );
 
-    // Subpath without types condition → returns None
+    // Subpath without types condition -> returns None
     assert_eq!(pkg.resolve_export_types_only("./utils"), None);
 }

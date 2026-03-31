@@ -3,40 +3,42 @@
 /// Verifies that the graph builder and resolver produce matching FileIds so that
 /// resolved imports always connect to registered graph nodes.
 use filescope_core::ids::FileId;
-use filescope_core::vfs::OsFs;
+use filescope_core::vfs::MemoryFs;
 use filescope_core::workspace::WorkspaceTopology;
 use filescope_graph::build::GraphBuilder;
 use filescope_resolver::typescript::TypeScriptResolver;
-use std::fs;
-use tempfile::tempdir;
+use std::path::PathBuf;
 
 #[test]
 fn resolver_and_graph_builder_produce_matching_file_ids() {
     // Verifies that when the graph builder registers nodes using absolute paths
     // and the resolver resolves relative imports, the FileIds match.
-    let dir = tempdir().unwrap();
+    let mut fs = MemoryFs::new();
 
-    // Create a small project.
-    let src = dir.path().join("src");
-    fs::create_dir_all(&src).unwrap();
-    fs::write(src.join("main.ts"), r#"import { helper } from "./utils";"#).unwrap();
-    fs::write(src.join("utils.ts"), "export const helper = 1;").unwrap();
+    fs.add_file(
+        "project/src/main.ts",
+        r#"import { helper } from "./utils";"#,
+    );
+    fs.add_file("project/src/utils.ts", "export const helper = 1;");
 
-    let topology = WorkspaceTopology::new(dir.path().to_path_buf(), vec![]);
+    let topology = WorkspaceTopology::new(PathBuf::from("project"), vec![]);
     let resolver = TypeScriptResolver::new(topology);
 
-    let files = vec![src.join("main.ts"), src.join("utils.ts")];
+    let files = vec![
+        PathBuf::from("project/src/main.ts"),
+        PathBuf::from("project/src/utils.ts"),
+    ];
 
-    let result = GraphBuilder::new().build(&files, &resolver, &OsFs);
+    let result = GraphBuilder::new().build(&files, &resolver, &fs);
 
     // The graph should have an edge from main.ts to utils.ts.
     let main_id = result
         .interner
-        .lookup(src.join("main.ts").to_string_lossy().as_ref())
+        .lookup("project/src/main.ts")
         .map(FileId::new);
     let utils_id = result
         .interner
-        .lookup(src.join("utils.ts").to_string_lossy().as_ref())
+        .lookup("project/src/utils.ts")
         .map(FileId::new);
 
     assert!(main_id.is_some(), "main.ts should be in the interner");
@@ -59,30 +61,29 @@ fn resolver_and_graph_builder_produce_matching_file_ids() {
 fn resolver_and_graph_builder_match_with_parent_dir_paths() {
     // When resolved paths contain .. components, the graph builder and resolver
     // should still produce matching FileIds.
-    let dir = tempdir().unwrap();
+    let mut fs = MemoryFs::new();
 
-    let src_a = dir.path().join("src/a");
-    let src_b = dir.path().join("src/b");
-    fs::create_dir_all(&src_a).unwrap();
-    fs::create_dir_all(&src_b).unwrap();
-    fs::write(src_a.join("foo.ts"), r#"import { bar } from "../b/bar";"#).unwrap();
-    fs::write(src_b.join("bar.ts"), "export const bar = 1;").unwrap();
+    fs.add_file("project/src/a/foo.ts", r#"import { bar } from "../b/bar";"#);
+    fs.add_file("project/src/b/bar.ts", "export const bar = 1;");
 
-    let topology = WorkspaceTopology::new(dir.path().to_path_buf(), vec![]);
+    let topology = WorkspaceTopology::new(PathBuf::from("project"), vec![]);
     let resolver = TypeScriptResolver::new(topology);
 
-    let files = vec![src_a.join("foo.ts"), src_b.join("bar.ts")];
+    let files = vec![
+        PathBuf::from("project/src/a/foo.ts"),
+        PathBuf::from("project/src/b/bar.ts"),
+    ];
 
-    let result = GraphBuilder::new().build(&files, &resolver, &OsFs);
+    let result = GraphBuilder::new().build(&files, &resolver, &fs);
 
     // Check that the edge exists (foo.ts -> bar.ts).
     let foo_id = result
         .interner
-        .lookup(src_a.join("foo.ts").to_string_lossy().as_ref())
+        .lookup("project/src/a/foo.ts")
         .map(FileId::new);
     let bar_id = result
         .interner
-        .lookup(src_b.join("bar.ts").to_string_lossy().as_ref())
+        .lookup("project/src/b/bar.ts")
         .map(FileId::new);
 
     assert!(foo_id.is_some(), "foo.ts should be in the interner");
@@ -107,13 +108,10 @@ fn workspace_subpath_import_creates_graph_edge() {
     // graph edge from the importing file to the resolved file within the package.
     use filescope_core::workspace::WorkspacePackage;
 
-    let dir = tempdir().unwrap();
+    let mut fs = MemoryFs::new();
 
-    // Create @scope/server package with a subpath file.
-    let server_dir = dir.path().join("packages/server");
-    fs::create_dir_all(server_dir.join("src/adapters")).unwrap();
-    fs::write(
-        server_dir.join("package.json"),
+    fs.add_file(
+        "project/packages/server/package.json",
         r#"{
             "name": "@scope/server",
             "main": "src/index.ts",
@@ -122,29 +120,25 @@ fn workspace_subpath_import_creates_graph_edge() {
                 "./adapters/fetch": "./src/adapters/fetch.ts"
             }
         }"#,
-    )
-    .unwrap();
-    fs::write(server_dir.join("src/index.ts"), "export const server = {};").unwrap();
-    fs::write(
-        server_dir.join("src/adapters/fetch.ts"),
+    );
+    fs.add_file(
+        "project/packages/server/src/index.ts",
+        "export const server = {};",
+    );
+    fs.add_file(
+        "project/packages/server/src/adapters/fetch.ts",
         "export const fetchAdapter = {};",
-    )
-    .unwrap();
-
-    // Create app file that imports a subpath.
-    let app_dir = dir.path().join("apps/web/src");
-    fs::create_dir_all(&app_dir).unwrap();
-    fs::write(
-        app_dir.join("main.ts"),
+    );
+    fs.add_file(
+        "project/apps/web/src/main.ts",
         r#"import { fetchAdapter } from "@scope/server/adapters/fetch";"#,
-    )
-    .unwrap();
+    );
 
     let topology = WorkspaceTopology::new(
-        dir.path().to_path_buf(),
+        PathBuf::from("project"),
         vec![WorkspacePackage {
             name: "@scope/server".to_string(),
-            path: server_dir.clone(),
+            path: PathBuf::from("project/packages/server"),
             main_entry: Some("src/index.ts".to_string()),
             source_entry: Some("src/index.ts".to_string()),
         }],
@@ -153,26 +147,21 @@ fn workspace_subpath_import_creates_graph_edge() {
     let resolver = TypeScriptResolver::new(topology);
 
     let files = vec![
-        app_dir.join("main.ts"),
-        server_dir.join("src/index.ts"),
-        server_dir.join("src/adapters/fetch.ts"),
+        PathBuf::from("project/apps/web/src/main.ts"),
+        PathBuf::from("project/packages/server/src/index.ts"),
+        PathBuf::from("project/packages/server/src/adapters/fetch.ts"),
     ];
 
-    let result = GraphBuilder::new().build(&files, &resolver, &OsFs);
+    let result = GraphBuilder::new().build(&files, &resolver, &fs);
 
     // main.ts should have an edge to adapters/fetch.ts.
     let main_id = result
         .interner
-        .lookup(app_dir.join("main.ts").to_string_lossy().as_ref())
+        .lookup("project/apps/web/src/main.ts")
         .map(FileId::new);
     let fetch_id = result
         .interner
-        .lookup(
-            server_dir
-                .join("src/adapters/fetch.ts")
-                .to_string_lossy()
-                .as_ref(),
-        )
+        .lookup("project/packages/server/src/adapters/fetch.ts")
         .map(FileId::new);
 
     assert!(main_id.is_some(), "main.ts should be in the interner");

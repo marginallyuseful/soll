@@ -42,19 +42,18 @@ pub fn probe_source_entry(pkg_dir: &Path, vfs: &dyn Vfs) -> Option<String> {
 
 /// Expands glob patterns against a workspace root and discovers packages.
 ///
-/// For each positive pattern, constructs a glob rooted at `root`, iterates
-/// matching directories, reads `package.json`, and collects entries that have
-/// a `name` field. Directories without `package.json` or without a `name` are
-/// silently skipped.
+/// For each positive pattern, constructs a glob rooted at `root`, walks the
+/// directory tree via [`Vfs::read_dir`], and matches paths against the
+/// compiled glob pattern. Reads `package.json` from matching directories
+/// and collects entries that have a `name` field. Directories without
+/// `package.json` or without a `name` are silently skipped.
 ///
 /// Negation patterns (prefixed with `!`) are collected and used to exclude
 /// matching directories from the results. A directory is excluded when any
 /// negation pattern matches its path relative to `root`.
-/// Filesystem access goes through the provided [`Vfs`] trait object,
-/// enabling in-memory testing without touching the real disk. Note that
-/// glob expansion still uses the real filesystem (via the `glob` crate)
-/// since `Vfs` does not expose directory listing -- only existence checks
-/// and file reads are virtualized.
+///
+/// All filesystem access goes through the provided [`Vfs`] trait object,
+/// enabling fully in-memory testing without touching the real disk.
 pub fn expand_workspace_globs(
     root: &Path,
     patterns: &[String],
@@ -83,7 +82,7 @@ pub fn expand_workspace_globs(
             continue;
         }
         let glob_pattern = format!("{}/{}", root.display(), pattern);
-        let entries = glob::glob(&glob_pattern).map_err(|e| {
+        let compiled = glob::Pattern::new(&glob_pattern).map_err(|e| {
             let mut bag = DiagnosticBag::new();
             bag.push(Diagnostic::new(
                 ErrorCode::WorkspaceDiscoveryFailed,
@@ -92,7 +91,17 @@ pub fn expand_workspace_globs(
             bag
         })?;
 
-        for entry in entries.flatten() {
+        let match_opts = glob::MatchOptions {
+            case_sensitive: true,
+            require_literal_separator: true,
+            require_literal_leading_dot: false,
+        };
+
+        let candidates = walk_dirs(root, vfs);
+        for entry in candidates {
+            if !compiled.matches_path_with(&entry, match_opts) {
+                continue;
+            }
             if !vfs.is_dir(&entry) {
                 continue;
             }
@@ -120,4 +129,25 @@ pub fn expand_workspace_globs(
     }
 
     Ok(packages)
+}
+
+/// Recursively walks all directories under `root` using the VFS.
+///
+/// Returns a flat list of all directory paths reachable from `root`,
+/// including `root` itself. Used by [`expand_workspace_globs`] to
+/// enumerate candidate directories for glob matching.
+fn walk_dirs(root: &Path, vfs: &dyn Vfs) -> Vec<std::path::PathBuf> {
+    let mut result = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        if let Ok(children) = vfs.read_dir(&dir) {
+            for child in children {
+                if vfs.is_dir(&child) {
+                    result.push(child.clone());
+                    stack.push(child);
+                }
+            }
+        }
+    }
+    result
 }

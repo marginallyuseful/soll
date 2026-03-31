@@ -247,7 +247,6 @@ dependencies = [
  "filescope-parser",
  "filescope-resolver",
  "proptest",
- "tempfile",
  "xxhash-rust",
 ]
 
@@ -262,7 +261,6 @@ dependencies = [
  "napi",
  "napi-build",
  "napi-derive",
- "tempfile",
 ]
 
 [[package]]
@@ -284,7 +282,6 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_yaml",
- "tempfile",
 ]
 
 [[package]]

@@ -1,8 +1,7 @@
 use std::collections::HashMap;
-use std::fs;
-use tempfile::tempdir;
+use std::path::PathBuf;
 
-use filescope_core::vfs::OsFs;
+use filescope_core::vfs::MemoryFs;
 use filescope_core::workspace::WorkspaceTopology;
 use filescope_core::{DiagnosticBag, FileId, Interner, ModuleSpecifier, Span};
 use filescope_parser::types::{ExportKind, ExportRecord, ExportedName, ParsedFile};
@@ -28,30 +27,14 @@ fn span() -> Span {
 /// libs/logger/src/logger.ts exports PLogger
 #[test]
 fn barrel_resolve_barrel_single_level() {
-    let dir = tempdir().unwrap();
-    let root = dir.path();
-
-    // Create files on disk for the resolver.
-    fs::create_dir_all(root.join("libs/logger/src")).unwrap();
-    fs::write(root.join("libs/logger/src/index.ts"), "").unwrap();
-    fs::write(root.join("libs/logger/src/logger.ts"), "").unwrap();
+    let mut fs = MemoryFs::new();
+    fs.add_file("project/libs/logger/src/index.ts", "");
+    fs.add_file("project/libs/logger/src/logger.ts", "");
 
     let mut interner = Interner::new();
 
-    let index_id = FileId::new(
-        interner.intern(
-            root.join("libs/logger/src/index.ts")
-                .to_string_lossy()
-                .as_ref(),
-        ),
-    );
-    let logger_id = FileId::new(
-        interner.intern(
-            root.join("libs/logger/src/logger.ts")
-                .to_string_lossy()
-                .as_ref(),
-        ),
-    );
+    let index_id = FileId::new(interner.intern("project/libs/logger/src/index.ts"));
+    let logger_id = FileId::new(interner.intern("project/libs/logger/src/logger.ts"));
 
     let logger_spec = ModuleSpecifier::new(interner.intern("./logger"));
 
@@ -87,10 +70,10 @@ fn barrel_resolve_barrel_single_level() {
     parsed_files.insert(index_id, index_file);
     parsed_files.insert(logger_id, logger_file);
 
-    let topology = WorkspaceTopology::new(root.to_path_buf(), vec![]);
+    let topology = WorkspaceTopology::new(PathBuf::from("project"), vec![]);
     let resolver = TypeScriptResolver::new(topology);
 
-    let mut barrel = BarrelResolver::new(&parsed_files, &resolver, &mut interner, &OsFs);
+    let mut barrel = BarrelResolver::new(&parsed_files, &resolver, &mut interner, &fs);
     let mut diags = DiagnosticBag::new();
 
     let sources = barrel.resolve_barrel(index_id, &mut diags);
@@ -101,37 +84,16 @@ fn barrel_resolve_barrel_single_level() {
 
 #[test]
 fn barrel_resolve_barrel_two_levels() {
-    let dir = tempdir().unwrap();
-    let root = dir.path();
-
-    fs::create_dir_all(root.join("libs/env-config/src")).unwrap();
-    fs::write(root.join("libs/env-config/src/index.ts"), "").unwrap();
-    fs::write(root.join("libs/env-config/src/env-config.ts"), "").unwrap();
-    fs::write(root.join("libs/env-config/src/schemas.ts"), "").unwrap();
+    let mut fs = MemoryFs::new();
+    fs.add_file("project/libs/env-config/src/index.ts", "");
+    fs.add_file("project/libs/env-config/src/env-config.ts", "");
+    fs.add_file("project/libs/env-config/src/schemas.ts", "");
 
     let mut interner = Interner::new();
 
-    let index_id = FileId::new(
-        interner.intern(
-            root.join("libs/env-config/src/index.ts")
-                .to_string_lossy()
-                .as_ref(),
-        ),
-    );
-    let config_id = FileId::new(
-        interner.intern(
-            root.join("libs/env-config/src/env-config.ts")
-                .to_string_lossy()
-                .as_ref(),
-        ),
-    );
-    let schemas_id = FileId::new(
-        interner.intern(
-            root.join("libs/env-config/src/schemas.ts")
-                .to_string_lossy()
-                .as_ref(),
-        ),
-    );
+    let index_id = FileId::new(interner.intern("project/libs/env-config/src/index.ts"));
+    let config_id = FileId::new(interner.intern("project/libs/env-config/src/env-config.ts"));
+    let schemas_id = FileId::new(interner.intern("project/libs/env-config/src/schemas.ts"));
 
     let config_spec = ModuleSpecifier::new(interner.intern("./env-config"));
     let schemas_spec = ModuleSpecifier::new(interner.intern("./schemas"));
@@ -192,10 +154,10 @@ fn barrel_resolve_barrel_two_levels() {
     parsed_files.insert(config_id, config_file);
     parsed_files.insert(schemas_id, schemas_file);
 
-    let topology = WorkspaceTopology::new(root.to_path_buf(), vec![]);
+    let topology = WorkspaceTopology::new(PathBuf::from("project"), vec![]);
     let resolver = TypeScriptResolver::new(topology);
 
-    let mut barrel = BarrelResolver::new(&parsed_files, &resolver, &mut interner, &OsFs);
+    let mut barrel = BarrelResolver::new(&parsed_files, &resolver, &mut interner, &fs);
     let mut diags = DiagnosticBag::new();
 
     let sources = barrel.resolve_barrel(index_id, &mut diags);
@@ -206,19 +168,14 @@ fn barrel_resolve_barrel_two_levels() {
 
 #[test]
 fn barrel_resolve_barrel_cycle_protection() {
-    let dir = tempdir().unwrap();
-    let root = dir.path();
-
-    fs::create_dir_all(root.join("libs/cycle/src")).unwrap();
-    fs::write(root.join("libs/cycle/src/a.ts"), "").unwrap();
-    fs::write(root.join("libs/cycle/src/b.ts"), "").unwrap();
+    let mut fs = MemoryFs::new();
+    fs.add_file("project/libs/cycle/src/a.ts", "");
+    fs.add_file("project/libs/cycle/src/b.ts", "");
 
     let mut interner = Interner::new();
 
-    let a_id =
-        FileId::new(interner.intern(root.join("libs/cycle/src/a.ts").to_string_lossy().as_ref()));
-    let b_id =
-        FileId::new(interner.intern(root.join("libs/cycle/src/b.ts").to_string_lossy().as_ref()));
+    let a_id = FileId::new(interner.intern("project/libs/cycle/src/a.ts"));
+    let b_id = FileId::new(interner.intern("project/libs/cycle/src/b.ts"));
 
     let b_spec = ModuleSpecifier::new(interner.intern("./b"));
     let a_spec = ModuleSpecifier::new(interner.intern("./a"));
@@ -249,10 +206,10 @@ fn barrel_resolve_barrel_cycle_protection() {
     parsed_files.insert(a_id, a_file);
     parsed_files.insert(b_id, b_file);
 
-    let topology = WorkspaceTopology::new(root.to_path_buf(), vec![]);
+    let topology = WorkspaceTopology::new(PathBuf::from("project"), vec![]);
     let resolver = TypeScriptResolver::new(topology);
 
-    let mut barrel = BarrelResolver::new(&parsed_files, &resolver, &mut interner, &OsFs);
+    let mut barrel = BarrelResolver::new(&parsed_files, &resolver, &mut interner, &fs);
     let mut diags = DiagnosticBag::new();
 
     // Should not infinite-loop; returns whatever was found before hitting the cycle.
@@ -263,21 +220,12 @@ fn barrel_resolve_barrel_cycle_protection() {
 
 #[test]
 fn barrel_resolve_barrel_no_reexports() {
-    let dir = tempdir().unwrap();
-    let root = dir.path();
-
-    fs::create_dir_all(root.join("libs/simple/src")).unwrap();
-    fs::write(root.join("libs/simple/src/index.ts"), "").unwrap();
+    let mut fs = MemoryFs::new();
+    fs.add_file("project/libs/simple/src/index.ts", "");
 
     let mut interner = Interner::new();
 
-    let index_id = FileId::new(
-        interner.intern(
-            root.join("libs/simple/src/index.ts")
-                .to_string_lossy()
-                .as_ref(),
-        ),
-    );
+    let index_id = FileId::new(interner.intern("project/libs/simple/src/index.ts"));
 
     let sym = filescope_core::SymbolId::new(interner.intern("foo"));
     let index_file = make_parsed_file(
@@ -296,10 +244,10 @@ fn barrel_resolve_barrel_no_reexports() {
     let mut parsed_files = HashMap::new();
     parsed_files.insert(index_id, index_file);
 
-    let topology = WorkspaceTopology::new(root.to_path_buf(), vec![]);
+    let topology = WorkspaceTopology::new(PathBuf::from("project"), vec![]);
     let resolver = TypeScriptResolver::new(topology);
 
-    let mut barrel = BarrelResolver::new(&parsed_files, &resolver, &mut interner, &OsFs);
+    let mut barrel = BarrelResolver::new(&parsed_files, &resolver, &mut interner, &fs);
     let mut diags = DiagnosticBag::new();
 
     let sources = barrel.resolve_barrel(index_id, &mut diags);
@@ -308,29 +256,14 @@ fn barrel_resolve_barrel_no_reexports() {
 
 #[test]
 fn barrel_resolve_symbol_origin() {
-    let dir = tempdir().unwrap();
-    let root = dir.path();
-
-    fs::create_dir_all(root.join("libs/logger/src")).unwrap();
-    fs::write(root.join("libs/logger/src/index.ts"), "").unwrap();
-    fs::write(root.join("libs/logger/src/logger.ts"), "").unwrap();
+    let mut fs = MemoryFs::new();
+    fs.add_file("project/libs/logger/src/index.ts", "");
+    fs.add_file("project/libs/logger/src/logger.ts", "");
 
     let mut interner = Interner::new();
 
-    let index_id = FileId::new(
-        interner.intern(
-            root.join("libs/logger/src/index.ts")
-                .to_string_lossy()
-                .as_ref(),
-        ),
-    );
-    let logger_id = FileId::new(
-        interner.intern(
-            root.join("libs/logger/src/logger.ts")
-                .to_string_lossy()
-                .as_ref(),
-        ),
-    );
+    let index_id = FileId::new(interner.intern("project/libs/logger/src/index.ts"));
+    let logger_id = FileId::new(interner.intern("project/libs/logger/src/logger.ts"));
 
     let logger_spec = ModuleSpecifier::new(interner.intern("./logger"));
 
@@ -366,10 +299,10 @@ fn barrel_resolve_symbol_origin() {
     parsed_files.insert(index_id, index_file);
     parsed_files.insert(logger_id, logger_file);
 
-    let topology = WorkspaceTopology::new(root.to_path_buf(), vec![]);
+    let topology = WorkspaceTopology::new(PathBuf::from("project"), vec![]);
     let resolver = TypeScriptResolver::new(topology);
 
-    let mut barrel = BarrelResolver::new(&parsed_files, &resolver, &mut interner, &OsFs);
+    let mut barrel = BarrelResolver::new(&parsed_files, &resolver, &mut interner, &fs);
     let mut diags = DiagnosticBag::new();
 
     let origin = barrel.resolve_symbol_origin("PLogger", index_id, &mut diags);
@@ -378,29 +311,14 @@ fn barrel_resolve_symbol_origin() {
 
 #[test]
 fn barrel_resolve_symbol_origin_not_found() {
-    let dir = tempdir().unwrap();
-    let root = dir.path();
-
-    fs::create_dir_all(root.join("libs/logger/src")).unwrap();
-    fs::write(root.join("libs/logger/src/index.ts"), "").unwrap();
-    fs::write(root.join("libs/logger/src/logger.ts"), "").unwrap();
+    let mut fs = MemoryFs::new();
+    fs.add_file("project/libs/logger/src/index.ts", "");
+    fs.add_file("project/libs/logger/src/logger.ts", "");
 
     let mut interner = Interner::new();
 
-    let index_id = FileId::new(
-        interner.intern(
-            root.join("libs/logger/src/index.ts")
-                .to_string_lossy()
-                .as_ref(),
-        ),
-    );
-    let logger_id = FileId::new(
-        interner.intern(
-            root.join("libs/logger/src/logger.ts")
-                .to_string_lossy()
-                .as_ref(),
-        ),
-    );
+    let index_id = FileId::new(interner.intern("project/libs/logger/src/index.ts"));
+    let logger_id = FileId::new(interner.intern("project/libs/logger/src/logger.ts"));
 
     let logger_spec = ModuleSpecifier::new(interner.intern("./logger"));
 
@@ -434,10 +352,10 @@ fn barrel_resolve_symbol_origin_not_found() {
     parsed_files.insert(index_id, index_file);
     parsed_files.insert(logger_id, logger_file);
 
-    let topology = WorkspaceTopology::new(root.to_path_buf(), vec![]);
+    let topology = WorkspaceTopology::new(PathBuf::from("project"), vec![]);
     let resolver = TypeScriptResolver::new(topology);
 
-    let mut barrel = BarrelResolver::new(&parsed_files, &resolver, &mut interner, &OsFs);
+    let mut barrel = BarrelResolver::new(&parsed_files, &resolver, &mut interner, &fs);
     let mut diags = DiagnosticBag::new();
 
     let origin = barrel.resolve_symbol_origin("NonExistent", index_id, &mut diags);

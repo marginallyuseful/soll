@@ -108,7 +108,7 @@ impl Resolve for TypeScriptResolver {
         // resolves to `index.ts` / `index.tsx` in the importing file's directory.
         if specifier.starts_with("./") || specifier.starts_with("../") || specifier == "." {
             let base_dir = from_file.parent().unwrap_or(Path::new("."));
-            let resolved_base = base_dir.join(specifier);
+            let resolved_base = normalize_path(&base_dir.join(specifier));
             if let Some(path) = probe_extensions(&resolved_base, vfs) {
                 let path = normalize_path(&path);
                 let file_id = FileId::new(interner.intern(path.to_string_lossy().as_ref()));

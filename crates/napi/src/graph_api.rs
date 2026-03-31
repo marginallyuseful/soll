@@ -9,7 +9,7 @@
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-use filescope_core::vfs::OsFs;
+use filescope_core::vfs::{OsFs, Vfs};
 use filescope_core::workspace::WorkspaceTopology;
 use filescope_graph::build::{GraphBuildResult, GraphBuilder};
 use filescope_resolver::typescript::TypeScriptResolver;
@@ -41,16 +41,17 @@ static LAST_BUILD: Mutex<Option<GraphBuildResult>> = Mutex::new(None);
 ///
 /// Parses each file in `input.files`, resolves imports using a
 /// `TypeScriptResolver` with an empty topology, and builds the
-/// `ImportGraph`. Returns a [`JsGraphResult`] with node/edge counts
-/// and any diagnostics collected.
-pub fn build_graph_inner(input: BuildGraphInput) -> JsGraphResult {
+/// `ImportGraph`. The `vfs` parameter controls filesystem access,
+/// enabling in-memory testing without touching the real disk.
+/// Returns a [`JsGraphResult`] with node/edge counts and any
+/// diagnostics collected.
+pub fn build_graph_inner(input: BuildGraphInput, vfs: &dyn Vfs) -> JsGraphResult {
     let files: Vec<PathBuf> = input.files.iter().map(PathBuf::from).collect();
 
     let topology = WorkspaceTopology::new(PathBuf::from(&input.root), vec![]);
     let resolver = TypeScriptResolver::new(topology);
 
-    let vfs = OsFs;
-    let result = GraphBuilder::new().build(&files, &resolver, &vfs);
+    let result = GraphBuilder::new().build(&files, &resolver, vfs);
 
     let file_count = result.graph.node_count() as u32;
     let edge_count = result.graph.edge_count() as u32;
@@ -185,7 +186,7 @@ pub fn build_graph(options: crate::conversions::JsGraphOptions) -> napi::Result<
         files: options.include,
         test_pattern: options.test_pattern,
     };
-    Ok(build_graph_inner(input))
+    Ok(build_graph_inner(input, &OsFs))
 }
 
 /// Returns all files transitively affected by the given changed files.

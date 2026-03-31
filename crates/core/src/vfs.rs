@@ -30,6 +30,13 @@ pub trait Vfs {
 
     /// Returns `true` if `path` points to an existing directory.
     fn is_dir(&self, path: &Path) -> bool;
+
+    /// Lists immediate children of a directory.
+    ///
+    /// Returns a `Vec<PathBuf>` containing the full paths of files and
+    /// directories directly inside `dir`. The order is unspecified.
+    /// Returns `io::ErrorKind::NotFound` when `dir` does not exist.
+    fn read_dir(&self, dir: &Path) -> io::Result<Vec<PathBuf>>;
 }
 
 /// Production filesystem implementation that delegates to `std::fs`.
@@ -54,6 +61,14 @@ impl Vfs for OsFs {
 
     fn is_dir(&self, path: &Path) -> bool {
         path.is_dir()
+    }
+
+    fn read_dir(&self, dir: &Path) -> io::Result<Vec<PathBuf>> {
+        let mut entries = Vec::new();
+        for entry in std::fs::read_dir(dir)? {
+            entries.push(entry?.path());
+        }
+        Ok(entries)
     }
 }
 
@@ -136,9 +151,30 @@ impl Default for MemoryFs {
     }
 }
 
+/// Normalizes a path by resolving `.` and `..` components purely lexically,
+/// without touching the filesystem.
+///
+/// This mirrors what the OS does for real paths, ensuring that
+/// `a/b/../c` and `a/c` compare equal inside [`MemoryFs`].
+fn normalize(path: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut parts: Vec<std::ffi::OsString> = Vec::new();
+    for c in path.components() {
+        match c {
+            Component::ParentDir => {
+                parts.pop();
+            }
+            Component::CurDir => {}
+            _ => parts.push(c.as_os_str().to_owned()),
+        }
+    }
+    parts.iter().collect()
+}
+
 impl Vfs for MemoryFs {
     fn read_to_string(&self, path: &Path) -> io::Result<String> {
-        self.files.get(path).cloned().ok_or_else(|| {
+        let key = normalize(path);
+        self.files.get(&key).cloned().ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::NotFound,
                 format!("{}: not found", path.display()),
@@ -147,8 +183,9 @@ impl Vfs for MemoryFs {
     }
 
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
+        let key = normalize(path);
         self.files
-            .get(path)
+            .get(&key)
             .map(|s| s.as_bytes().to_vec())
             .ok_or_else(|| {
                 io::Error::new(
@@ -159,10 +196,34 @@ impl Vfs for MemoryFs {
     }
 
     fn is_file(&self, path: &Path) -> bool {
-        self.files.contains_key(path)
+        self.files.contains_key(&normalize(path))
     }
 
     fn is_dir(&self, path: &Path) -> bool {
-        self.dirs.contains(path)
+        self.dirs.contains(&normalize(path))
+    }
+
+    fn read_dir(&self, dir: &Path) -> io::Result<Vec<PathBuf>> {
+        let norm_dir = normalize(dir);
+        if !self.dirs.contains(&norm_dir) {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("{}: not a directory", dir.display()),
+            ));
+        }
+        let mut children = HashSet::new();
+        // Collect files whose parent is `dir`.
+        for path in self.files.keys() {
+            if path.parent() == Some(norm_dir.as_path()) {
+                children.insert(path.clone());
+            }
+        }
+        // Collect sub-directories whose parent is `dir`.
+        for d in &self.dirs {
+            if d.parent() == Some(norm_dir.as_path()) && d != &norm_dir {
+                children.insert(d.clone());
+            }
+        }
+        Ok(children.into_iter().collect())
     }
 }

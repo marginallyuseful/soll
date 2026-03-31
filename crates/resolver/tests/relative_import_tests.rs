@@ -7,15 +7,13 @@
 ///
 /// Graph-level integration tests for REL-003 live in
 /// `crates/graph/tests/relative_import_graph_tests.rs`.
-use filescope_core::vfs::OsFs;
+use filescope_core::vfs::MemoryFs;
 use filescope_core::workspace::{WorkspacePackage, WorkspaceTopology};
 use filescope_core::Interner;
 use filescope_resolver::extension_probing::probe_extensions;
 use filescope_resolver::types::{Resolve, ResolvedModule};
 use filescope_resolver::typescript::TypeScriptResolver;
-use std::fs;
-use std::path::Path;
-use tempfile::tempdir;
+use std::path::PathBuf;
 
 // ============================================================
 // REL-001: Exact-extension fast path in probe_extensions
@@ -23,96 +21,88 @@ use tempfile::tempdir;
 
 #[test]
 fn probe_extensions_exact_ts_extension_exists() {
-    let dir = tempdir().unwrap();
-    let target = dir.path().join("utils.ts");
-    fs::write(&target, "export const x = 1;").unwrap();
+    let mut fs = MemoryFs::new();
+    fs.add_file("project/utils.ts", "export const x = 1;");
 
     // When the base path already has a .ts extension and the file exists,
     // probe_extensions should return it directly without appending more extensions.
-    let result = probe_extensions(&target, &OsFs);
-    assert_eq!(result, Some(target));
+    let result = probe_extensions(&PathBuf::from("project/utils.ts"), &fs);
+    assert_eq!(result, Some(PathBuf::from("project/utils.ts")));
 }
 
 #[test]
 fn probe_extensions_exact_tsx_extension_exists() {
-    let dir = tempdir().unwrap();
-    let target = dir.path().join("Component.tsx");
-    fs::write(&target, "export default function C() {}").unwrap();
+    let mut fs = MemoryFs::new();
+    fs.add_file("project/Component.tsx", "export default function C() {}");
 
-    let result = probe_extensions(&target, &OsFs);
-    assert_eq!(result, Some(target));
+    let result = probe_extensions(&PathBuf::from("project/Component.tsx"), &fs);
+    assert_eq!(result, Some(PathBuf::from("project/Component.tsx")));
 }
 
 #[test]
 fn probe_extensions_exact_dts_extension_exists() {
-    let dir = tempdir().unwrap();
-    let target = dir.path().join("types.d.ts");
-    fs::write(&target, "export type Foo = string;").unwrap();
+    let mut fs = MemoryFs::new();
+    fs.add_file("project/types.d.ts", "export type Foo = string;");
 
-    let result = probe_extensions(&target, &OsFs);
-    assert_eq!(result, Some(target));
+    let result = probe_extensions(&PathBuf::from("project/types.d.ts"), &fs);
+    assert_eq!(result, Some(PathBuf::from("project/types.d.ts")));
 }
 
 #[test]
 fn probe_extensions_exact_mts_extension_exists() {
-    let dir = tempdir().unwrap();
-    let target = dir.path().join("utils.mts");
-    fs::write(&target, "export const x = 1;").unwrap();
+    let mut fs = MemoryFs::new();
+    fs.add_file("project/utils.mts", "export const x = 1;");
 
-    let result = probe_extensions(&target, &OsFs);
-    assert_eq!(result, Some(target));
+    let result = probe_extensions(&PathBuf::from("project/utils.mts"), &fs);
+    assert_eq!(result, Some(PathBuf::from("project/utils.mts")));
 }
 
 #[test]
 fn probe_extensions_exact_cts_extension_exists() {
-    let dir = tempdir().unwrap();
-    let target = dir.path().join("utils.cts");
-    fs::write(&target, "export const x = 1;").unwrap();
+    let mut fs = MemoryFs::new();
+    fs.add_file("project/utils.cts", "export const x = 1;");
 
-    let result = probe_extensions(&target, &OsFs);
-    assert_eq!(result, Some(target));
+    let result = probe_extensions(&PathBuf::from("project/utils.cts"), &fs);
+    assert_eq!(result, Some(PathBuf::from("project/utils.cts")));
 }
 
 #[test]
 fn probe_extensions_exact_ts_extension_not_found() {
-    let dir = tempdir().unwrap();
-    let target = dir.path().join("nonexistent.ts");
+    let fs = MemoryFs::new();
 
     // File doesn't exist — should return None, not try nonexistent.ts.ts
-    let result = probe_extensions(&target, &OsFs);
+    let result = probe_extensions(&PathBuf::from("project/nonexistent.ts"), &fs);
     assert_eq!(result, None);
 }
 
 #[test]
 fn probe_extensions_extensionless_still_works() {
     // Existing behavior must be preserved: extensionless probing still appends .ts etc.
-    let dir = tempdir().unwrap();
-    fs::write(dir.path().join("utils.ts"), "").unwrap();
+    let mut fs = MemoryFs::new();
+    fs.add_file("project/utils.ts", "");
 
-    let result = probe_extensions(&dir.path().join("utils"), &OsFs);
-    assert_eq!(result, Some(dir.path().join("utils.ts")));
+    let result = probe_extensions(&PathBuf::from("project/utils"), &fs);
+    assert_eq!(result, Some(PathBuf::from("project/utils.ts")));
 }
 
 #[test]
 fn probe_extensions_js_remap_still_works() {
     // Existing behavior: .js → .ts remapping still works.
-    let dir = tempdir().unwrap();
-    fs::write(dir.path().join("utils.ts"), "").unwrap();
+    let mut fs = MemoryFs::new();
+    fs.add_file("project/utils.ts", "");
 
-    let result = probe_extensions(&dir.path().join("utils.js"), &OsFs);
-    assert_eq!(result, Some(dir.path().join("utils.ts")));
+    let result = probe_extensions(&PathBuf::from("project/utils.js"), &fs);
+    assert_eq!(result, Some(PathBuf::from("project/utils.ts")));
 }
 
 // ============================================================
 // REL-002: Workspace package subpath resolution
 // ============================================================
 
-fn make_subpath_workspace(root: &Path) -> WorkspaceTopology {
+fn make_subpath_workspace(fs: &mut MemoryFs) -> WorkspaceTopology {
     // Create @scope/server package with subpath files.
-    let server_dir = root.join("packages/server");
-    fs::create_dir_all(server_dir.join("src/adapters")).unwrap();
-    fs::write(
-        server_dir.join("package.json"),
+    fs.add_file(
+        "project/packages/server/package.json",
         r#"{
             "name": "@scope/server",
             "main": "src/index.ts",
@@ -121,47 +111,45 @@ fn make_subpath_workspace(root: &Path) -> WorkspaceTopology {
                 "./adapters/fetch": "./src/adapters/fetch.ts"
             }
         }"#,
-    )
-    .unwrap();
-    fs::write(server_dir.join("src/index.ts"), "export const server = {};").unwrap();
-    fs::write(
-        server_dir.join("src/adapters/fetch.ts"),
+    );
+    fs.add_file(
+        "project/packages/server/src/index.ts",
+        "export const server = {};",
+    );
+    fs.add_file(
+        "project/packages/server/src/adapters/fetch.ts",
         "export const fetchAdapter = {};",
-    )
-    .unwrap();
+    );
 
     // Create @scope/client package (simple, no subpath exports).
-    let client_dir = root.join("packages/client");
-    fs::create_dir_all(client_dir.join("src/utils")).unwrap();
-    fs::write(
-        client_dir.join("package.json"),
+    fs.add_file(
+        "project/packages/client/package.json",
         r#"{ "name": "@scope/client", "main": "src/index.ts" }"#,
-    )
-    .unwrap();
-    fs::write(client_dir.join("src/index.ts"), "export const client = {};").unwrap();
-    fs::write(
-        client_dir.join("src/utils/helper.ts"),
+    );
+    fs.add_file(
+        "project/packages/client/src/index.ts",
+        "export const client = {};",
+    );
+    fs.add_file(
+        "project/packages/client/src/utils/helper.ts",
         "export const help = {};",
-    )
-    .unwrap();
+    );
 
     // Create app that imports from these packages.
-    let app_dir = root.join("apps/web/src");
-    fs::create_dir_all(&app_dir).unwrap();
-    fs::write(app_dir.join("main.ts"), "").unwrap();
+    fs.add_file("project/apps/web/src/main.ts", "");
 
     WorkspaceTopology::new(
-        root.to_path_buf(),
+        PathBuf::from("project"),
         vec![
             WorkspacePackage {
                 name: "@scope/server".to_string(),
-                path: server_dir,
+                path: PathBuf::from("project/packages/server"),
                 main_entry: Some("src/index.ts".to_string()),
                 source_entry: Some("src/index.ts".to_string()),
             },
             WorkspacePackage {
                 name: "@scope/client".to_string(),
-                path: client_dir,
+                path: PathBuf::from("project/packages/client"),
                 main_entry: Some("src/index.ts".to_string()),
                 source_entry: Some("src/index.ts".to_string()),
             },
@@ -171,21 +159,21 @@ fn make_subpath_workspace(root: &Path) -> WorkspaceTopology {
 
 #[test]
 fn workspace_subpath_via_exports_map() {
-    let dir = tempdir().unwrap();
-    let topology = make_subpath_workspace(dir.path());
+    let mut fs = MemoryFs::new();
+    let topology = make_subpath_workspace(&mut fs);
     let resolver = TypeScriptResolver::new(topology);
     let mut interner = Interner::new();
 
-    let from = dir.path().join("apps/web/src/main.ts");
+    let from = PathBuf::from("project/apps/web/src/main.ts");
     let result = resolver
-        .resolve("@scope/server/adapters/fetch", &from, &mut interner, &OsFs)
+        .resolve("@scope/server/adapters/fetch", &from, &mut interner, &fs)
         .unwrap();
 
     match result {
         ResolvedModule::Source { path, .. } => {
             assert_eq!(
                 path,
-                dir.path().join("packages/server/src/adapters/fetch.ts")
+                PathBuf::from("project/packages/server/src/adapters/fetch.ts")
             );
         }
         other => panic!("expected Source, got {:?}", other),
@@ -194,25 +182,23 @@ fn workspace_subpath_via_exports_map() {
 
 #[test]
 fn workspace_subpath_via_filesystem_probe() {
-    let dir = tempdir().unwrap();
-    let topology = make_subpath_workspace(dir.path());
+    let mut fs = MemoryFs::new();
+    let topology = make_subpath_workspace(&mut fs);
     let resolver = TypeScriptResolver::new(topology);
     let mut interner = Interner::new();
 
     // @scope/client/src/utils/helper — no matching exports entry, but file exists.
-    let from = dir.path().join("apps/web/src/main.ts");
+    let from = PathBuf::from("project/apps/web/src/main.ts");
     let result = resolver
-        .resolve(
-            "@scope/client/src/utils/helper",
-            &from,
-            &mut interner,
-            &OsFs,
-        )
+        .resolve("@scope/client/src/utils/helper", &from, &mut interner, &fs)
         .unwrap();
 
     match result {
         ResolvedModule::Source { path, .. } => {
-            assert_eq!(path, dir.path().join("packages/client/src/utils/helper.ts"));
+            assert_eq!(
+                path,
+                PathBuf::from("project/packages/client/src/utils/helper.ts")
+            );
         }
         other => panic!("expected Source, got {:?}", other),
     }
@@ -220,15 +206,15 @@ fn workspace_subpath_via_filesystem_probe() {
 
 #[test]
 fn workspace_subpath_not_found_falls_back_to_external() {
-    let dir = tempdir().unwrap();
-    let topology = make_subpath_workspace(dir.path());
+    let mut fs = MemoryFs::new();
+    let topology = make_subpath_workspace(&mut fs);
     let resolver = TypeScriptResolver::new(topology);
     let mut interner = Interner::new();
 
     // @scope/server/nonexistent — subpath doesn't exist in exports or filesystem.
-    let from = dir.path().join("apps/web/src/main.ts");
+    let from = PathBuf::from("project/apps/web/src/main.ts");
     let result = resolver
-        .resolve("@scope/server/nonexistent", &from, &mut interner, &OsFs)
+        .resolve("@scope/server/nonexistent", &from, &mut interner, &fs)
         .unwrap();
 
     assert_eq!(
@@ -241,20 +227,20 @@ fn workspace_subpath_not_found_falls_back_to_external() {
 
 #[test]
 fn workspace_exact_name_still_works() {
-    let dir = tempdir().unwrap();
-    let topology = make_subpath_workspace(dir.path());
+    let mut fs = MemoryFs::new();
+    let topology = make_subpath_workspace(&mut fs);
     let resolver = TypeScriptResolver::new(topology);
     let mut interner = Interner::new();
 
     // Exact workspace package name should still resolve to the package entry point.
-    let from = dir.path().join("apps/web/src/main.ts");
+    let from = PathBuf::from("project/apps/web/src/main.ts");
     let result = resolver
-        .resolve("@scope/server", &from, &mut interner, &OsFs)
+        .resolve("@scope/server", &from, &mut interner, &fs)
         .unwrap();
 
     match result {
         ResolvedModule::Source { path, .. } => {
-            assert_eq!(path, dir.path().join("packages/server/src/index.ts"));
+            assert_eq!(path, PathBuf::from("project/packages/server/src/index.ts"));
         }
         other => panic!("expected Source, got {:?}", other),
     }
@@ -262,15 +248,15 @@ fn workspace_exact_name_still_works() {
 
 #[test]
 fn non_workspace_scoped_package_still_external() {
-    let dir = tempdir().unwrap();
-    let topology = make_subpath_workspace(dir.path());
+    let mut fs = MemoryFs::new();
+    let topology = make_subpath_workspace(&mut fs);
     let resolver = TypeScriptResolver::new(topology);
     let mut interner = Interner::new();
 
     // @other/pkg is not a workspace package — should remain External.
-    let from = dir.path().join("apps/web/src/main.ts");
+    let from = PathBuf::from("project/apps/web/src/main.ts");
     let result = resolver
-        .resolve("@other/pkg/sub", &from, &mut interner, &OsFs)
+        .resolve("@other/pkg/sub", &from, &mut interner, &fs)
         .unwrap();
 
     assert_eq!(
@@ -283,28 +269,23 @@ fn non_workspace_scoped_package_still_external() {
 
 #[test]
 fn workspace_subpath_unscoped_package() {
-    let dir = tempdir().unwrap();
+    let mut fs = MemoryFs::new();
 
     // Create unscoped "utils" package with a subpath file.
-    let utils_dir = dir.path().join("packages/utils");
-    fs::create_dir_all(utils_dir.join("src/helpers")).unwrap();
-    fs::write(
-        utils_dir.join("package.json"),
+    fs.add_file(
+        "project/packages/utils/package.json",
         r#"{ "name": "utils", "main": "src/index.ts" }"#,
-    )
-    .unwrap();
-    fs::write(utils_dir.join("src/index.ts"), "").unwrap();
-    fs::write(utils_dir.join("src/helpers/format.ts"), "").unwrap();
+    );
+    fs.add_file("project/packages/utils/src/index.ts", "");
+    fs.add_file("project/packages/utils/src/helpers/format.ts", "");
 
-    let app_dir = dir.path().join("apps/web/src");
-    fs::create_dir_all(&app_dir).unwrap();
-    fs::write(app_dir.join("main.ts"), "").unwrap();
+    fs.add_file("project/apps/web/src/main.ts", "");
 
     let topology = WorkspaceTopology::new(
-        dir.path().to_path_buf(),
+        PathBuf::from("project"),
         vec![WorkspacePackage {
             name: "utils".to_string(),
-            path: utils_dir.clone(),
+            path: PathBuf::from("project/packages/utils"),
             main_entry: Some("src/index.ts".to_string()),
             source_entry: Some("src/index.ts".to_string()),
         }],
@@ -312,14 +293,17 @@ fn workspace_subpath_unscoped_package() {
     let resolver = TypeScriptResolver::new(topology);
     let mut interner = Interner::new();
 
-    let from = dir.path().join("apps/web/src/main.ts");
+    let from = PathBuf::from("project/apps/web/src/main.ts");
     let result = resolver
-        .resolve("utils/src/helpers/format", &from, &mut interner, &OsFs)
+        .resolve("utils/src/helpers/format", &from, &mut interner, &fs)
         .unwrap();
 
     match result {
         ResolvedModule::Source { path, .. } => {
-            assert_eq!(path, utils_dir.join("src/helpers/format.ts"));
+            assert_eq!(
+                path,
+                PathBuf::from("project/packages/utils/src/helpers/format.ts")
+            );
         }
         other => panic!("expected Source, got {:?}", other),
     }
@@ -333,21 +317,20 @@ fn workspace_subpath_unscoped_package() {
 fn bare_dot_resolves_to_index_in_same_directory() {
     // Covers `import * as Foo from '.'` — a bare current-directory specifier
     // that TypeScript resolves the same as `'./index'`.
-    let dir = tempdir().unwrap();
-    let topology = WorkspaceTopology::new(dir.path().to_path_buf(), vec![]);
+    let mut fs = MemoryFs::new();
+    fs.add_file("project/src/index.ts", "export const x = 1;");
+    fs.add_file("project/src/consumer.ts", "");
+
+    let topology = WorkspaceTopology::new(PathBuf::from("project"), vec![]);
     let resolver = TypeScriptResolver::new(topology);
     let mut interner = Interner::new();
 
-    fs::create_dir_all(dir.path().join("src")).unwrap();
-    fs::write(dir.path().join("src/index.ts"), "export const x = 1;").unwrap();
-    fs::write(dir.path().join("src/consumer.ts"), "").unwrap();
-
-    let from = dir.path().join("src/consumer.ts");
-    let result = resolver.resolve(".", &from, &mut interner, &OsFs).unwrap();
+    let from = PathBuf::from("project/src/consumer.ts");
+    let result = resolver.resolve(".", &from, &mut interner, &fs).unwrap();
 
     match result {
         ResolvedModule::Source { path, .. } => {
-            assert_eq!(path, dir.path().join("src/index.ts"));
+            assert_eq!(path, PathBuf::from("project/src/index.ts"));
         }
         other => panic!("expected Source, got {:?}", other),
     }
@@ -355,25 +338,20 @@ fn bare_dot_resolves_to_index_in_same_directory() {
 
 #[test]
 fn bare_dot_resolves_to_index_tsx_in_same_directory() {
-    let dir = tempdir().unwrap();
-    let topology = WorkspaceTopology::new(dir.path().to_path_buf(), vec![]);
+    let mut fs = MemoryFs::new();
+    fs.add_file("project/src/index.tsx", "export default function C() {}");
+    fs.add_file("project/src/consumer.tsx", "");
+
+    let topology = WorkspaceTopology::new(PathBuf::from("project"), vec![]);
     let resolver = TypeScriptResolver::new(topology);
     let mut interner = Interner::new();
 
-    fs::create_dir_all(dir.path().join("src")).unwrap();
-    fs::write(
-        dir.path().join("src/index.tsx"),
-        "export default function C() {}",
-    )
-    .unwrap();
-    fs::write(dir.path().join("src/consumer.tsx"), "").unwrap();
-
-    let from = dir.path().join("src/consumer.tsx");
-    let result = resolver.resolve(".", &from, &mut interner, &OsFs).unwrap();
+    let from = PathBuf::from("project/src/consumer.tsx");
+    let result = resolver.resolve(".", &from, &mut interner, &fs).unwrap();
 
     match result {
         ResolvedModule::Source { path, .. } => {
-            assert_eq!(path, dir.path().join("src/index.tsx"));
+            assert_eq!(path, PathBuf::from("project/src/index.tsx"));
         }
         other => panic!("expected Source, got {:?}", other),
     }
@@ -385,27 +363,24 @@ fn bare_dot_resolves_to_index_tsx_in_same_directory() {
 
 #[test]
 fn relative_import_with_parent_dir_components() {
-    let dir = tempdir().unwrap();
-    let topology = WorkspaceTopology::new(dir.path().to_path_buf(), vec![]);
+    let mut fs = MemoryFs::new();
+    fs.add_file("project/src/a/foo.ts", "");
+    fs.add_file("project/src/b/bar.ts", "");
+
+    let topology = WorkspaceTopology::new(PathBuf::from("project"), vec![]);
     let resolver = TypeScriptResolver::new(topology);
     let mut interner = Interner::new();
 
-    // Create files: src/a/foo.ts and src/b/bar.ts
-    fs::create_dir_all(dir.path().join("src/a")).unwrap();
-    fs::create_dir_all(dir.path().join("src/b")).unwrap();
-    fs::write(dir.path().join("src/a/foo.ts"), "").unwrap();
-    fs::write(dir.path().join("src/b/bar.ts"), "").unwrap();
-
     // From src/a/foo.ts, import ../b/bar should resolve to src/b/bar.ts
-    let from = dir.path().join("src/a/foo.ts");
+    let from = PathBuf::from("project/src/a/foo.ts");
     let result = resolver
-        .resolve("../b/bar", &from, &mut interner, &OsFs)
+        .resolve("../b/bar", &from, &mut interner, &fs)
         .unwrap();
 
     match result {
         ResolvedModule::Source { path, .. } => {
             // The resolved path must be normalized (no .. components).
-            assert_eq!(path, dir.path().join("src/b/bar.ts"));
+            assert_eq!(path, PathBuf::from("project/src/b/bar.ts"));
             assert!(
                 !path.to_string_lossy().contains(".."),
                 "resolved path should not contain '..' components"
@@ -417,24 +392,23 @@ fn relative_import_with_parent_dir_components() {
 
 #[test]
 fn relative_import_with_dot_components() {
-    let dir = tempdir().unwrap();
-    let topology = WorkspaceTopology::new(dir.path().to_path_buf(), vec![]);
+    let mut fs = MemoryFs::new();
+    fs.add_file("project/src/utils.ts", "");
+    fs.add_file("project/src/main.ts", "");
+
+    let topology = WorkspaceTopology::new(PathBuf::from("project"), vec![]);
     let resolver = TypeScriptResolver::new(topology);
     let mut interner = Interner::new();
 
-    fs::create_dir_all(dir.path().join("src")).unwrap();
-    fs::write(dir.path().join("src/utils.ts"), "").unwrap();
-    fs::write(dir.path().join("src/main.ts"), "").unwrap();
-
     // From src/main.ts, import ./utils should resolve cleanly.
-    let from = dir.path().join("src/main.ts");
+    let from = PathBuf::from("project/src/main.ts");
     let result = resolver
-        .resolve("./utils", &from, &mut interner, &OsFs)
+        .resolve("./utils", &from, &mut interner, &fs)
         .unwrap();
 
     match result {
         ResolvedModule::Source { path, .. } => {
-            assert_eq!(path, dir.path().join("src/utils.ts"));
+            assert_eq!(path, PathBuf::from("project/src/utils.ts"));
         }
         other => panic!("expected Source, got {:?}", other),
     }

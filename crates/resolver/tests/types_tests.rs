@@ -1,4 +1,4 @@
-use filescope_core::vfs::OsFs;
+use filescope_core::vfs::MemoryFs;
 use filescope_core::{Diagnostic, ErrorCode, FileId, Interner};
 use filescope_resolver::types::{ExportsField, PackageJson, Resolve, ResolvedModule};
 use std::path::{Path, PathBuf};
@@ -50,19 +50,17 @@ fn resolver_types_resolved_module_source_vs_external() {
 
 #[test]
 fn resolver_types_package_json_from_path_valid() {
-    let dir = tempfile::tempdir().unwrap();
-    let pkg_path = dir.path().join("package.json");
-    std::fs::write(
-        &pkg_path,
+    let mut fs = MemoryFs::new();
+    fs.add_file(
+        "project/package.json",
         r#"{
             "name": "@scope/logger",
             "main": "src/index.ts",
             "dependencies": { "zod": "^3.0.0" },
             "devDependencies": { "jest": "^29.0.0" }
         }"#,
-    )
-    .unwrap();
-    let pkg = PackageJson::from_path(&pkg_path, &OsFs).unwrap();
+    );
+    let pkg = PackageJson::from_path(Path::new("project/package.json"), &fs).unwrap();
     assert_eq!(pkg.name.as_deref(), Some("@scope/logger"));
     assert_eq!(pkg.main.as_deref(), Some("src/index.ts"));
     assert!(pkg.exports.is_none());
@@ -72,10 +70,9 @@ fn resolver_types_package_json_from_path_valid() {
 
 #[test]
 fn resolver_types_package_json_from_path_minimal() {
-    let dir = tempfile::tempdir().unwrap();
-    let pkg_path = dir.path().join("package.json");
-    std::fs::write(&pkg_path, r#"{}"#).unwrap();
-    let pkg = PackageJson::from_path(&pkg_path, &OsFs).unwrap();
+    let mut fs = MemoryFs::new();
+    fs.add_file("project/package.json", r#"{}"#);
+    let pkg = PackageJson::from_path(Path::new("project/package.json"), &fs).unwrap();
     assert!(pkg.name.is_none());
     assert!(pkg.main.is_none());
     assert!(pkg.exports.is_none());
@@ -85,7 +82,8 @@ fn resolver_types_package_json_from_path_minimal() {
 
 #[test]
 fn resolver_types_package_json_from_path_missing_file() {
-    let result = PackageJson::from_path(Path::new("/nonexistent/package.json"), &OsFs);
+    let fs = MemoryFs::new();
+    let result = PackageJson::from_path(Path::new("project/package.json"), &fs);
     assert!(result.is_err());
     let diag = result.unwrap_err();
     assert_eq!(diag.code, ErrorCode::IoError);
@@ -93,10 +91,9 @@ fn resolver_types_package_json_from_path_missing_file() {
 
 #[test]
 fn resolver_types_package_json_from_path_malformed_json() {
-    let dir = tempfile::tempdir().unwrap();
-    let pkg_path = dir.path().join("package.json");
-    std::fs::write(&pkg_path, "not json").unwrap();
-    let result = PackageJson::from_path(&pkg_path, &OsFs);
+    let mut fs = MemoryFs::new();
+    fs.add_file("project/package.json", "not json");
+    let result = PackageJson::from_path(Path::new("project/package.json"), &fs);
     assert!(result.is_err());
     let diag = result.unwrap_err();
     assert_eq!(diag.code, ErrorCode::MalformedPackageJson);
@@ -106,10 +103,12 @@ fn resolver_types_package_json_from_path_malformed_json() {
 
 #[test]
 fn resolver_types_exports_field_string() {
-    let dir = tempfile::tempdir().unwrap();
-    let pkg_path = dir.path().join("package.json");
-    std::fs::write(&pkg_path, r#"{ "exports": "./dist/index.js" }"#).unwrap();
-    let pkg = PackageJson::from_path(&pkg_path, &OsFs).unwrap();
+    let mut fs = MemoryFs::new();
+    fs.add_file(
+        "project/package.json",
+        r#"{ "exports": "./dist/index.js" }"#,
+    );
+    let pkg = PackageJson::from_path(Path::new("project/package.json"), &fs).unwrap();
     match pkg.exports.unwrap() {
         ExportsField::String(s) => assert_eq!(s, "./dist/index.js"),
         other => panic!("expected String, got {:?}", other),
@@ -118,14 +117,12 @@ fn resolver_types_exports_field_string() {
 
 #[test]
 fn resolver_types_exports_field_map() {
-    let dir = tempfile::tempdir().unwrap();
-    let pkg_path = dir.path().join("package.json");
-    std::fs::write(
-        &pkg_path,
+    let mut fs = MemoryFs::new();
+    fs.add_file(
+        "project/package.json",
         r#"{ "exports": { ".": "./dist/index.js", "./utils": "./dist/utils.js" } }"#,
-    )
-    .unwrap();
-    let pkg = PackageJson::from_path(&pkg_path, &OsFs).unwrap();
+    );
+    let pkg = PackageJson::from_path(Path::new("project/package.json"), &fs).unwrap();
     match pkg.exports.unwrap() {
         ExportsField::Map(map) => {
             assert_eq!(map.len(), 2);
@@ -140,14 +137,12 @@ fn resolver_types_exports_field_map() {
 
 #[test]
 fn resolver_types_exports_field_conditional() {
-    let dir = tempfile::tempdir().unwrap();
-    let pkg_path = dir.path().join("package.json");
-    std::fs::write(
-        &pkg_path,
+    let mut fs = MemoryFs::new();
+    fs.add_file(
+        "project/package.json",
         r#"{ "exports": { ".": { "import": "./dist/esm/index.js", "require": "./dist/cjs/index.js" } } }"#,
-    )
-    .unwrap();
-    let pkg = PackageJson::from_path(&pkg_path, &OsFs).unwrap();
+    );
+    let pkg = PackageJson::from_path(Path::new("project/package.json"), &fs).unwrap();
     match pkg.exports.unwrap() {
         ExportsField::Map(map) => match map.get(".").unwrap() {
             ExportsField::Map(cond) => match cond.get("import").unwrap() {
@@ -162,14 +157,12 @@ fn resolver_types_exports_field_conditional() {
 
 #[test]
 fn resolver_types_exports_field_array() {
-    let dir = tempfile::tempdir().unwrap();
-    let pkg_path = dir.path().join("package.json");
-    std::fs::write(
-        &pkg_path,
+    let mut fs = MemoryFs::new();
+    fs.add_file(
+        "project/package.json",
         r#"{ "exports": ["./dist/a.js", "./dist/b.js"] }"#,
-    )
-    .unwrap();
-    let pkg = PackageJson::from_path(&pkg_path, &OsFs).unwrap();
+    );
+    let pkg = PackageJson::from_path(Path::new("project/package.json"), &fs).unwrap();
     match pkg.exports.unwrap() {
         ExportsField::Array(arr) => {
             assert_eq!(arr.len(), 2);
@@ -203,10 +196,11 @@ impl Resolve for AlwaysExternalResolver {
 
 #[test]
 fn resolver_types_resolve_trait_is_object_safe() {
+    let fs = MemoryFs::new();
     let resolver: Box<dyn Resolve> = Box::new(AlwaysExternalResolver);
     let mut interner = Interner::new();
     let result = resolver
-        .resolve("react", Path::new("src/app.ts"), &mut interner, &OsFs)
+        .resolve("react", Path::new("src/app.ts"), &mut interner, &fs)
         .unwrap();
     assert_eq!(
         result,
@@ -220,10 +214,9 @@ fn resolver_types_resolve_trait_is_object_safe() {
 
 #[test]
 fn resolver_types_package_json_workspace_protocol() {
-    let dir = tempfile::tempdir().unwrap();
-    let pkg_path = dir.path().join("package.json");
-    std::fs::write(
-        &pkg_path,
+    let mut fs = MemoryFs::new();
+    fs.add_file(
+        "project/package.json",
         r#"{
             "name": "@scope/app",
             "dependencies": {
@@ -232,9 +225,8 @@ fn resolver_types_package_json_workspace_protocol() {
                 "zod": "^3.0.0"
             }
         }"#,
-    )
-    .unwrap();
-    let pkg = PackageJson::from_path(&pkg_path, &OsFs).unwrap();
+    );
+    let pkg = PackageJson::from_path(Path::new("project/package.json"), &fs).unwrap();
     assert_eq!(
         pkg.dependencies.get("@scope/logger").unwrap(),
         "workspace:*"

@@ -1,37 +1,33 @@
-use filescope_core::vfs::OsFs;
+use filescope_core::vfs::MemoryFs;
 use filescope_core::WorkspaceDiscovery;
 use filescope_resolver::pnpm_discovery::PnpmWorkspaceDiscovery;
-use std::fs;
-use tempfile::tempdir;
+use std::path::Path;
 
 /// Helper to create a minimal pnpm workspace.
 fn setup_workspace(
-    root: &std::path::Path,
+    fs: &mut MemoryFs,
     yaml: &str,
     packages: &[(&str, &str)], // (relative_path, package_name)
 ) {
-    fs::write(root.join("pnpm-workspace.yaml"), yaml).unwrap();
+    fs.add_file("project/pnpm-workspace.yaml", yaml);
     for (rel_path, pkg_name) in packages {
-        let pkg_dir = root.join(rel_path);
-        fs::create_dir_all(&pkg_dir).unwrap();
-        fs::write(
-            pkg_dir.join("package.json"),
-            format!(r#"{{ "name": "{}", "main": "src/index.ts" }}"#, pkg_name),
-        )
-        .unwrap();
+        fs.add_file(
+            &format!("project/{}/package.json", rel_path),
+            &format!(r#"{{ "name": "{}", "main": "src/index.ts" }}"#, pkg_name),
+        );
     }
 }
 
 #[test]
 fn pnpm_discovery_single_package() {
-    let dir = tempdir().unwrap();
+    let mut fs = MemoryFs::new();
     setup_workspace(
-        dir.path(),
+        &mut fs,
         "packages:\n  - 'libs/*'",
         &[("libs/logger", "@scope/logger")],
     );
     let discovery = PnpmWorkspaceDiscovery::new();
-    let topology = discovery.discover(dir.path(), &OsFs).unwrap();
+    let topology = discovery.discover(Path::new("project"), &fs).unwrap();
     assert_eq!(topology.len(), 1);
     let pkg = topology.find_by_name("@scope/logger").unwrap();
     assert_eq!(pkg.name, "@scope/logger");
@@ -40,14 +36,14 @@ fn pnpm_discovery_single_package() {
 
 #[test]
 fn pnpm_discovery_multiple_patterns() {
-    let dir = tempdir().unwrap();
+    let mut fs = MemoryFs::new();
     setup_workspace(
-        dir.path(),
+        &mut fs,
         "packages:\n  - 'libs/*'\n  - 'apps/*'",
         &[("libs/logger", "@scope/logger"), ("apps/web", "@scope/web")],
     );
     let discovery = PnpmWorkspaceDiscovery::new();
-    let topology = discovery.discover(dir.path(), &OsFs).unwrap();
+    let topology = discovery.discover(Path::new("project"), &fs).unwrap();
     assert_eq!(topology.len(), 2);
     assert!(topology.find_by_name("@scope/logger").is_some());
     assert!(topology.find_by_name("@scope/web").is_some());
@@ -55,9 +51,9 @@ fn pnpm_discovery_multiple_patterns() {
 
 #[test]
 fn pnpm_discovery_nested_patterns() {
-    let dir = tempdir().unwrap();
+    let mut fs = MemoryFs::new();
     setup_workspace(
-        dir.path(),
+        &mut fs,
         "packages:\n  - 'packages/**'",
         &[
             ("packages/core", "@scope/core"),
@@ -65,7 +61,7 @@ fn pnpm_discovery_nested_patterns() {
         ],
     );
     let discovery = PnpmWorkspaceDiscovery::new();
-    let topology = discovery.discover(dir.path(), &OsFs).unwrap();
+    let topology = discovery.discover(Path::new("project"), &fs).unwrap();
     assert_eq!(topology.len(), 2);
     assert!(topology.find_by_name("@scope/core").is_some());
     assert!(topology.find_by_name("@scope/button").is_some());
@@ -73,74 +69,60 @@ fn pnpm_discovery_nested_patterns() {
 
 #[test]
 fn pnpm_discovery_no_yaml_file() {
-    let dir = tempdir().unwrap();
+    let mut fs = MemoryFs::new();
+    fs.add_dir("project");
     let discovery = PnpmWorkspaceDiscovery::new();
-    let result = discovery.discover(dir.path(), &OsFs);
+    let result = discovery.discover(Path::new("project"), &fs);
     assert!(result.is_err());
 }
 
 #[test]
 fn pnpm_discovery_empty_packages() {
-    let dir = tempdir().unwrap();
-    fs::write(dir.path().join("pnpm-workspace.yaml"), "packages: []").unwrap();
+    let mut fs = MemoryFs::new();
+    fs.add_file("project/pnpm-workspace.yaml", "packages: []");
     let discovery = PnpmWorkspaceDiscovery::new();
-    let topology = discovery.discover(dir.path(), &OsFs).unwrap();
+    let topology = discovery.discover(Path::new("project"), &fs).unwrap();
     assert!(topology.is_empty());
 }
 
 #[test]
 fn pnpm_discovery_skips_dirs_without_package_json() {
-    let dir = tempdir().unwrap();
-    fs::write(
-        dir.path().join("pnpm-workspace.yaml"),
-        "packages:\n  - 'libs/*'",
-    )
-    .unwrap();
+    let mut fs = MemoryFs::new();
+    fs.add_file("project/pnpm-workspace.yaml", "packages:\n  - 'libs/*'");
     // Create one dir with package.json and one without.
-    let with_pkg = dir.path().join("libs/logger");
-    fs::create_dir_all(&with_pkg).unwrap();
-    fs::write(
-        with_pkg.join("package.json"),
+    fs.add_file(
+        "project/libs/logger/package.json",
         r#"{ "name": "@scope/logger" }"#,
-    )
-    .unwrap();
-    let without_pkg = dir.path().join("libs/orphan");
-    fs::create_dir_all(&without_pkg).unwrap();
+    );
+    fs.add_dir("project/libs/orphan");
 
     let discovery = PnpmWorkspaceDiscovery::new();
-    let topology = discovery.discover(dir.path(), &OsFs).unwrap();
+    let topology = discovery.discover(Path::new("project"), &fs).unwrap();
     assert_eq!(topology.len(), 1);
     assert!(topology.find_by_name("@scope/logger").is_some());
 }
 
 #[test]
 fn pnpm_discovery_workspace_root_path() {
-    let dir = tempdir().unwrap();
-    setup_workspace(dir.path(), "packages:\n  - 'libs/*'", &[("libs/a", "a")]);
+    let mut fs = MemoryFs::new();
+    setup_workspace(&mut fs, "packages:\n  - 'libs/*'", &[("libs/a", "a")]);
     let discovery = PnpmWorkspaceDiscovery::new();
-    let topology = discovery.discover(dir.path(), &OsFs).unwrap();
-    assert_eq!(topology.root(), dir.path());
+    let topology = discovery.discover(Path::new("project"), &fs).unwrap();
+    assert_eq!(topology.root(), Path::new("project"));
 }
 
 #[test]
 fn pnpm_discovery_package_without_name() {
-    let dir = tempdir().unwrap();
-    fs::write(
-        dir.path().join("pnpm-workspace.yaml"),
-        "packages:\n  - 'libs/*'",
-    )
-    .unwrap();
-    let pkg_dir = dir.path().join("libs/unnamed");
-    fs::create_dir_all(&pkg_dir).unwrap();
+    let mut fs = MemoryFs::new();
+    fs.add_file("project/pnpm-workspace.yaml", "packages:\n  - 'libs/*'");
     // Package.json without a name field.
-    fs::write(
-        pkg_dir.join("package.json"),
+    fs.add_file(
+        "project/libs/unnamed/package.json",
         r#"{ "main": "src/index.ts" }"#,
-    )
-    .unwrap();
+    );
 
     let discovery = PnpmWorkspaceDiscovery::new();
-    let topology = discovery.discover(dir.path(), &OsFs).unwrap();
+    let topology = discovery.discover(Path::new("project"), &fs).unwrap();
     // Packages without names are skipped since they can't be looked up.
     assert!(topology.is_empty());
 }
@@ -148,9 +130,9 @@ fn pnpm_discovery_package_without_name() {
 #[test]
 fn pnpm_discovery_target_repo_structure() {
     // Simulates the target repo structure from the brief.
-    let dir = tempdir().unwrap();
+    let mut fs = MemoryFs::new();
     setup_workspace(
-        dir.path(),
+        &mut fs,
         "packages:\n  - 'libs/*'\n  - 'apps/*'\n  - 'actions/*'\n  - 'configs/*'",
         &[
             ("libs/logger", "@scope/logger"),
@@ -166,7 +148,7 @@ fn pnpm_discovery_target_repo_structure() {
         ],
     );
     let discovery = PnpmWorkspaceDiscovery::new();
-    let topology = discovery.discover(dir.path(), &OsFs).unwrap();
+    let topology = discovery.discover(Path::new("project"), &fs).unwrap();
     assert_eq!(topology.len(), 7);
     assert!(topology.find_by_name("@scope/logger").is_some());
     assert!(topology.find_by_name("@scope/automerge").is_some());

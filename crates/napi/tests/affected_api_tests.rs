@@ -1,18 +1,8 @@
-use std::path::PathBuf;
-
+use filescope_core::vfs::MemoryFs;
 use filescope_napi::graph_api::{
     build_graph_inner, get_affected_files_inner, get_affected_test_cases_inner,
     get_affected_tests_inner, BuildGraphInput,
 };
-
-fn write_file(dir: &std::path::Path, name: &str, content: &str) -> PathBuf {
-    let path = dir.join(name);
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).unwrap();
-    }
-    std::fs::write(&path, content).unwrap();
-    path
-}
 
 #[test]
 fn napi_affected_no_graph_built_returns_none() {
@@ -26,14 +16,17 @@ fn napi_affected_no_graph_built_returns_none() {
 
 #[test]
 fn napi_affected_empty_changed_returns_empty() {
-    let dir = tempfile::tempdir().unwrap();
-    let file = write_file(dir.path(), "a.ts", "export const x = 1;");
+    let mut fs = MemoryFs::new();
+    fs.add_file("project/a.ts", "export const x = 1;");
 
-    build_graph_inner(BuildGraphInput {
-        root: dir.path().to_string_lossy().to_string(),
-        files: vec![file.to_string_lossy().to_string()],
-        test_pattern: None,
-    });
+    build_graph_inner(
+        BuildGraphInput {
+            root: "project".to_string(),
+            files: vec!["project/a.ts".to_string()],
+            test_pattern: None,
+        },
+        &fs,
+    );
 
     let result = get_affected_files_inner(&[]).unwrap();
     assert!(result.affected_files.is_empty());
@@ -42,41 +35,47 @@ fn napi_affected_empty_changed_returns_empty() {
 
 #[test]
 fn napi_affected_known_file_is_affected() {
-    let dir = tempfile::tempdir().unwrap();
-    let file = write_file(dir.path(), "a.ts", "export const x = 1;");
-    let file_path = file.to_string_lossy().to_string();
+    let mut fs = MemoryFs::new();
+    fs.add_file("project/a.ts", "export const x = 1;");
 
-    build_graph_inner(BuildGraphInput {
-        root: dir.path().to_string_lossy().to_string(),
-        files: vec![file_path.clone()],
-        test_pattern: None,
-    });
+    build_graph_inner(
+        BuildGraphInput {
+            root: "project".to_string(),
+            files: vec!["project/a.ts".to_string()],
+            test_pattern: None,
+        },
+        &fs,
+    );
 
-    let result = get_affected_files_inner(&[file_path.clone()]).unwrap();
+    let result = get_affected_files_inner(&["project/a.ts".to_string()]).unwrap();
     assert_eq!(result.affected_files.len(), 1);
-    assert_eq!(result.affected_files[0].path, file_path);
+    assert_eq!(result.affected_files[0].path, "project/a.ts");
 }
 
 #[test]
 fn napi_affected_test_files_separated() {
-    let dir = tempfile::tempdir().unwrap();
-    let lib = write_file(dir.path(), "lib.ts", "export const x = 1;");
-    let test = write_file(
-        dir.path(),
-        "lib.test.ts",
+    let mut fs = MemoryFs::new();
+    fs.add_file("project/lib.ts", "export const x = 1;");
+    fs.add_file(
+        "project/lib.test.ts",
         "import { x } from './lib'; test('x', () => {});",
     );
-    let lib_path = lib.to_string_lossy().to_string();
 
-    build_graph_inner(BuildGraphInput {
-        root: dir.path().to_string_lossy().to_string(),
-        files: vec![lib_path.clone(), test.to_string_lossy().to_string()],
-        test_pattern: None,
-    });
+    build_graph_inner(
+        BuildGraphInput {
+            root: "project".to_string(),
+            files: vec![
+                "project/lib.ts".to_string(),
+                "project/lib.test.ts".to_string(),
+            ],
+            test_pattern: None,
+        },
+        &fs,
+    );
 
     // The resolver won't resolve the relative './lib' import since it uses absolute paths,
     // but both files get registered as nodes.
-    let result = get_affected_tests_inner(&[lib_path]).unwrap();
+    let result = get_affected_tests_inner(&["project/lib.ts".to_string()]).unwrap();
 
     // lib.test.ts is a test file — it should appear in affected_test_files if affected
     let all_test_files: Vec<&str> = result
@@ -90,19 +89,23 @@ fn napi_affected_test_files_separated() {
 
 #[test]
 fn napi_affected_get_affected_tests_returns_only_test_files() {
-    let dir = tempfile::tempdir().unwrap();
-    let lib = write_file(dir.path(), "lib.ts", "export const x = 1;");
-    let test = write_file(dir.path(), "lib.test.ts", "");
-    let lib_path = lib.to_string_lossy().to_string();
-    let test_path = test.to_string_lossy().to_string();
+    let mut fs = MemoryFs::new();
+    fs.add_file("project/lib.ts", "export const x = 1;");
+    fs.add_file("project/lib.test.ts", "");
 
-    build_graph_inner(BuildGraphInput {
-        root: dir.path().to_string_lossy().to_string(),
-        files: vec![lib_path.clone(), test_path.clone()],
-        test_pattern: None,
-    });
+    build_graph_inner(
+        BuildGraphInput {
+            root: "project".to_string(),
+            files: vec![
+                "project/lib.ts".to_string(),
+                "project/lib.test.ts".to_string(),
+            ],
+            test_pattern: None,
+        },
+        &fs,
+    );
 
-    let result = get_affected_tests_inner(&[test_path.clone()]).unwrap();
+    let result = get_affected_tests_inner(&["project/lib.test.ts".to_string()]).unwrap();
 
     // Changing a test file means it and its dependents are affected
     let has_test = result.affected_test_files.iter().any(|f| f.is_test_file);
@@ -115,16 +118,18 @@ fn napi_affected_get_affected_tests_returns_only_test_files() {
 
 #[test]
 fn napi_affected_test_cases_empty_when_no_test_files() {
-    let dir = tempfile::tempdir().unwrap();
-    let lib = write_file(dir.path(), "lib.ts", "export const x = 1;");
-    let lib_path = lib.to_string_lossy().to_string();
+    let mut fs = MemoryFs::new();
+    fs.add_file("project/lib.ts", "export const x = 1;");
 
-    build_graph_inner(BuildGraphInput {
-        root: dir.path().to_string_lossy().to_string(),
-        files: vec![lib_path.clone()],
-        test_pattern: None,
-    });
+    build_graph_inner(
+        BuildGraphInput {
+            root: "project".to_string(),
+            files: vec!["project/lib.ts".to_string()],
+            test_pattern: None,
+        },
+        &fs,
+    );
 
-    let cases = get_affected_test_cases_inner(&[lib_path]);
+    let cases = get_affected_test_cases_inner(&["project/lib.ts".to_string()]);
     assert!(cases.is_empty());
 }
