@@ -145,17 +145,34 @@ fn cmd_done(workspace_root: &Path, path: &Path, id: &str) -> Result<(), String> 
         false
     };
 
-    let confirmation = build_done_confirmation(&file.tasks[idx], archived);
+    let untested_plans = if archived {
+        task_model::plans_since_last_mutants(workspace_root)?
+    } else {
+        vec![]
+    };
+
+    let confirmation = build_done_confirmation(&file.tasks[idx], archived, &untested_plans);
     println!("{}", serde_json::to_string_pretty(&confirmation).unwrap());
     Ok(())
 }
+
+/// Threshold: run mutation testing every N archived plans.
+const MUTANTS_INTERVAL: usize = 5;
 
 /// Builds the JSON confirmation output for `cargo xtask task done`.
 ///
 /// When `archived` is true (all tasks complete, plan moved to done/),
 /// includes a `post_plan_verification` object prompting the agent to
-/// run the full post-plan verification suite.
-fn build_done_confirmation(task: &task_model::Task, archived: bool) -> serde_json::Value {
+/// run post-plan verification. When the number of untested plans reaches
+/// the interval threshold, the confirmation signals that mutation testing
+/// is due.
+fn build_done_confirmation(
+    task: &task_model::Task,
+    archived: bool,
+    untested_plans: &[String],
+) -> serde_json::Value {
+    let mutants_due = untested_plans.len() >= MUTANTS_INTERVAL;
+
     let mut confirmation = serde_json::json!({
         "action": "done",
         "id": task.id,
@@ -166,10 +183,27 @@ fn build_done_confirmation(task: &task_model::Task, archived: bool) -> serde_jso
     });
 
     if archived {
+        let command = if mutants_due {
+            "cargo xtask verify --post-plan --mutants"
+        } else {
+            "cargo xtask verify --post-plan"
+        };
+        let count = untested_plans.len();
+        let message = if mutants_due {
+            format!(
+                "All tasks done. {count} plans since last mutation testing — mutants due. Run post-plan verification with --mutants."
+            )
+        } else {
+            format!(
+                "All tasks done. {count}/{MUTANTS_INTERVAL} plans until next mutation testing. Run post-plan verification."
+            )
+        };
         confirmation["post_plan_verification"] = serde_json::json!({
             "required": true,
-            "command": "cargo xtask verify --post-plan",
-            "message": "All tasks done. Run post-plan verification.",
+            "command": command,
+            "mutants_due": mutants_due,
+            "plans_since_last_mutants": untested_plans,
+            "message": message,
         });
     }
 
@@ -396,12 +430,18 @@ mod tests {
     #[test]
     fn build_done_confirmation_includes_post_plan_when_archived() {
         let task = make_task("T-001", TaskStatus::Done);
-        let confirmation = build_done_confirmation(&task, true);
+        let untested = vec!["plan-a".to_string()];
+        let confirmation = build_done_confirmation(&task, true, &untested);
         let ppv = confirmation
             .get("post_plan_verification")
             .expect("should have post_plan_verification");
         assert_eq!(ppv["required"], true);
         assert_eq!(ppv["command"], "cargo xtask verify --post-plan");
+        assert_eq!(ppv["mutants_due"], false);
+        assert_eq!(
+            ppv["plans_since_last_mutants"],
+            serde_json::json!(["plan-a"])
+        );
         assert!(ppv["message"]
             .as_str()
             .unwrap()
@@ -409,9 +449,34 @@ mod tests {
     }
 
     #[test]
+    fn build_done_confirmation_mutants_due_at_threshold() {
+        let task = make_task("T-001", TaskStatus::Done);
+        let untested: Vec<String> = (1..=5).map(|i| format!("plan-{i}")).collect();
+        let confirmation = build_done_confirmation(&task, true, &untested);
+        let ppv = confirmation
+            .get("post_plan_verification")
+            .expect("should have post_plan_verification");
+        assert_eq!(ppv["mutants_due"], true);
+        assert_eq!(ppv["command"], "cargo xtask verify --post-plan --mutants");
+        assert!(ppv["message"].as_str().unwrap().contains("mutants due"));
+    }
+
+    #[test]
+    fn build_done_confirmation_mutants_not_due_below_threshold() {
+        let task = make_task("T-001", TaskStatus::Done);
+        let untested: Vec<String> = (1..=4).map(|i| format!("plan-{i}")).collect();
+        let confirmation = build_done_confirmation(&task, true, &untested);
+        let ppv = confirmation
+            .get("post_plan_verification")
+            .expect("should have post_plan_verification");
+        assert_eq!(ppv["mutants_due"], false);
+        assert_eq!(ppv["command"], "cargo xtask verify --post-plan");
+    }
+
+    #[test]
     fn build_done_confirmation_excludes_post_plan_when_not_archived() {
         let task = make_task("T-001", TaskStatus::Done);
-        let confirmation = build_done_confirmation(&task, false);
+        let confirmation = build_done_confirmation(&task, false, &[]);
         assert!(confirmation.get("post_plan_verification").is_none());
     }
 }

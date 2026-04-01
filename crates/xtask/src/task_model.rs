@@ -270,6 +270,83 @@ pub fn is_unblocked(task: &Task, tasks: &[Task]) -> bool {
     })
 }
 
+// -- Mutants watermark --
+// Tracks when the last successful mutation testing run happened.
+// Stored as an RFC 3339 timestamp in `plans/.mutants-watermark`.
+// Plans archived after this timestamp are "untested by mutants".
+
+/// Path to the mutants watermark file.
+pub fn mutants_watermark_path(workspace_root: &Path) -> PathBuf {
+    workspace_root.join("plans").join(".mutants-watermark")
+}
+
+/// Read the last mutation testing timestamp. Returns `None` if the file
+/// is missing or malformed (meaning mutants have never been run).
+pub fn read_mutants_watermark(workspace_root: &Path) -> Option<DateTime<Utc>> {
+    fs::read_to_string(mutants_watermark_path(workspace_root))
+        .ok()
+        .and_then(|s| DateTime::parse_from_rfc3339(s.trim()).ok())
+        .map(|dt| dt.with_timezone(&Utc))
+}
+
+/// Stamp the watermark with the current time (called after a successful mutants run).
+pub fn stamp_mutants_watermark(workspace_root: &Path) -> Result<DateTime<Utc>, String> {
+    let now = Utc::now();
+    fs::write(
+        mutants_watermark_path(workspace_root),
+        format!("{}\n", now.to_rfc3339()),
+    )
+    .map_err(|e| format!("failed to write mutants watermark: {e}"))?;
+    Ok(now)
+}
+
+/// Derives the archive time of a plan from its tasks' `completed_at` timestamps.
+/// Returns the maximum `completed_at` across all tasks, or `None` if no task
+/// has a completion timestamp.
+pub fn plan_archived_at(file: &TasksFile) -> Option<DateTime<Utc>> {
+    file.tasks.iter().filter_map(|t| t.completed_at).max()
+}
+
+/// Returns the names of plans in `plans/done/` that were archived after
+/// the mutants watermark. If no watermark exists, all done plans are returned.
+pub fn plans_since_last_mutants(workspace_root: &Path) -> Result<Vec<String>, String> {
+    let watermark = read_mutants_watermark(workspace_root);
+    let done_dir = plans_done_dir(workspace_root);
+
+    if !done_dir.exists() {
+        return Ok(vec![]);
+    }
+
+    let mut untested = Vec::new();
+    let entries = fs::read_dir(&done_dir)
+        .map_err(|e| format!("failed to read {}: {e}", done_dir.display()))?;
+
+    for entry in entries {
+        let entry = entry.map_err(|e| format!("readdir error: {e}"))?;
+        let path = entry.path();
+        if path.extension().is_some_and(|ext| ext == "json") {
+            let file = load(&path)?;
+            let archived_at = plan_archived_at(&file);
+            let after_watermark = match (watermark, archived_at) {
+                (Some(wm), Some(at)) => at > wm,
+                (None, _) => true,  // no watermark = never run = all untested
+                (_, None) => false, // no timestamp on plan = can't determine, skip
+            };
+            if after_watermark {
+                let name = path
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("unknown")
+                    .to_string();
+                untested.push(name);
+            }
+        }
+    }
+
+    untested.sort();
+    Ok(untested)
+}
+
 /// Find the workspace root by walking up from CWD looking for a Cargo.toml with [workspace].
 pub fn find_workspace_root() -> Result<PathBuf, String> {
     let mut dir = std::env::current_dir().map_err(|e| format!("cannot get cwd: {e}"))?;
@@ -581,6 +658,108 @@ pub(crate) mod tests {
         let tmp = setup_workspace(&file, "active", PlanLocation::Todo);
         let info = resolve_plan_mutable(tmp.path(), "active").unwrap();
         assert_eq!(info.location, PlanLocation::Todo);
+    }
+
+    // -- mutants watermark --
+
+    #[test]
+    fn read_mutants_watermark_missing_file_returns_none() {
+        let tmp = TempDir::new().unwrap();
+        assert!(read_mutants_watermark(tmp.path()).is_none());
+    }
+
+    #[test]
+    fn stamp_and_read_watermark_round_trips() {
+        let tmp = TempDir::new().unwrap();
+        fs::create_dir_all(tmp.path().join("plans")).unwrap();
+        let stamped = stamp_mutants_watermark(tmp.path()).unwrap();
+        let read_back = read_mutants_watermark(tmp.path()).unwrap();
+        // Timestamps should match to the second (rfc3339 serialization may truncate sub-second).
+        assert!((stamped - read_back).num_seconds().abs() <= 1);
+    }
+
+    #[test]
+    fn mutants_watermark_path_is_in_plans_dir() {
+        let root = Path::new("/workspace");
+        assert_eq!(
+            mutants_watermark_path(root),
+            PathBuf::from("/workspace/plans/.mutants-watermark")
+        );
+    }
+
+    #[test]
+    fn plan_archived_at_returns_max_completed_at() {
+        let mut t1 = make_task("T-001", TaskStatus::Done);
+        t1.completed_at = Some(Utc::now() - chrono::Duration::hours(2));
+        let mut t2 = make_task("T-002", TaskStatus::Done);
+        let later = Utc::now();
+        t2.completed_at = Some(later);
+        let file = make_tasks_file(vec![t1, t2]);
+        let archived = plan_archived_at(&file).unwrap();
+        assert!((archived - later).num_seconds().abs() <= 1);
+    }
+
+    #[test]
+    fn plan_archived_at_returns_none_when_no_completed_at() {
+        let file = make_tasks_file(vec![make_task("T-001", TaskStatus::Pending)]);
+        assert!(plan_archived_at(&file).is_none());
+    }
+
+    #[test]
+    fn plans_since_last_mutants_no_watermark_returns_all_done() {
+        let tmp = TempDir::new().unwrap();
+        let done_dir = tmp.path().join("plans/done");
+        fs::create_dir_all(&done_dir).unwrap();
+        // Create a done plan with completed_at
+        let mut t = make_task("T-001", TaskStatus::Done);
+        t.completed_at = Some(Utc::now());
+        let file = make_tasks_file(vec![t]);
+        save(&done_dir.join("plan-a.json"), &file).unwrap();
+
+        let untested = plans_since_last_mutants(tmp.path()).unwrap();
+        assert_eq!(untested, vec!["plan-a"]);
+    }
+
+    #[test]
+    fn plans_since_last_mutants_filters_by_watermark() {
+        let tmp = TempDir::new().unwrap();
+        let done_dir = tmp.path().join("plans/done");
+        fs::create_dir_all(&done_dir).unwrap();
+
+        // Plan archived before watermark
+        let mut t_old = make_task("T-001", TaskStatus::Done);
+        t_old.completed_at = Some(Utc::now() - chrono::Duration::hours(2));
+        let old_file = make_tasks_file(vec![t_old]);
+        save(&done_dir.join("old-plan.json"), &old_file).unwrap();
+
+        // Stamp watermark
+        fs::create_dir_all(tmp.path().join("plans")).unwrap();
+        stamp_mutants_watermark(tmp.path()).unwrap();
+
+        // Plan archived after watermark
+        let mut t_new = make_task("T-002", TaskStatus::Done);
+        t_new.completed_at = Some(Utc::now() + chrono::Duration::hours(1));
+        let new_file = make_tasks_file(vec![t_new]);
+        save(&done_dir.join("new-plan.json"), &new_file).unwrap();
+
+        let untested = plans_since_last_mutants(tmp.path()).unwrap();
+        assert_eq!(untested, vec!["new-plan"]);
+    }
+
+    #[test]
+    fn plans_since_last_mutants_empty_done_dir_returns_empty() {
+        let tmp = TempDir::new().unwrap();
+        let done_dir = tmp.path().join("plans/done");
+        fs::create_dir_all(&done_dir).unwrap();
+        let untested = plans_since_last_mutants(tmp.path()).unwrap();
+        assert!(untested.is_empty());
+    }
+
+    #[test]
+    fn plans_since_last_mutants_no_done_dir_returns_empty() {
+        let tmp = TempDir::new().unwrap();
+        let untested = plans_since_last_mutants(tmp.path()).unwrap();
+        assert!(untested.is_empty());
     }
 
     // -- atomic_move --

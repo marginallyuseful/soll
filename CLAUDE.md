@@ -54,10 +54,13 @@ Task schema: `plans/tasks.schema.json`
 
 ```bash
 cargo xtask verify [--filter <test-filter>]
-cargo xtask verify --post-plan    # + OSS integration tests + full-crate mutation testing
+cargo xtask verify --post-plan    # + OSS integration tests
+cargo xtask verify --mutants      # + mutation testing (resets mutation counter)
 ```
 
 Runs sequentially: `cargo fmt --check` → `cargo clippy -- -D warnings` → `cargo nextest run`.
+
+Mutation testing runs every 5th plan (not every post-plan). A watermark timestamp in `plans/.mutants-watermark` records the last successful run. When `cargo xtask task done` archives a plan, the confirmation output lists untested plans (archived after the watermark) and signals whether `--mutants` is due.
 
 ## TDD Guard
 
@@ -110,8 +113,8 @@ Agent loop:
 
 ### Post-plan verification
 
-- When `cargo xtask task done` reports `"archived": true`, run `cargo xtask verify --post-plan`
-- For surviving mutants: add killing tests or document equivalence, re-run until clean
+- When `cargo xtask task done` reports `"archived": true`, run the command from `post_plan_verification.command`
+- If `mutants_due` is true, the command includes `--mutants` — for surviving mutants: add killing tests or document equivalence, re-run until clean
 - Only report "plan complete" after post-plan verification passes
 
 ## General instructions

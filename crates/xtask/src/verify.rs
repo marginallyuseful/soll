@@ -1,3 +1,4 @@
+use crate::task_model;
 use clap::Args;
 use std::process::Command;
 
@@ -11,7 +12,7 @@ pub struct VerifyArgs {
     #[arg(long)]
     pub mutants: bool,
 
-    /// Run post-plan verification: OSS integration tests + full-crate mutation testing
+    /// Run post-plan verification: OSS integration tests
     #[arg(long)]
     pub post_plan: bool,
 }
@@ -103,16 +104,6 @@ fn build_verify_steps(
                 "--run-ignored=all".into(),
             ],
         });
-        steps.push(VerifyStep {
-            label: "cargo mutants --test-tool=nextest --file 'crates/*/src/**/*.rs'".to_string(),
-            args: vec![
-                "cargo".into(),
-                "mutants".into(),
-                "--test-tool=nextest".into(),
-                "--file".into(),
-                "crates/*/src/**/*.rs".into(),
-            ],
-        });
     }
 
     Ok(steps)
@@ -123,6 +114,15 @@ pub fn run(args: VerifyArgs) -> Result<(), String> {
     for step in &steps {
         run_step(&step.label, &step.args)?;
     }
+
+    // Stamp the mutants watermark after a successful mutants run.
+    if args.mutants {
+        if let Ok(workspace_root) = task_model::find_workspace_root() {
+            let ts = task_model::stamp_mutants_watermark(&workspace_root)?;
+            eprintln!("--- mutants watermark stamped: {ts} ---");
+        }
+    }
+
     Ok(())
 }
 
@@ -215,17 +215,17 @@ mod tests {
     }
 
     #[test]
-    fn verify_steps_post_plan_appends_integration_and_mutants() {
+    fn verify_steps_post_plan_appends_integration_only() {
         let steps = build_verify_steps(None, false, true).unwrap();
-        assert!(
-            steps.len() >= 5,
-            "post_plan should add at least integration + mutants steps"
-        );
+        assert_eq!(steps.len(), 4, "post_plan should add integration step only");
         let labels: Vec<&str> = steps.iter().map(|s| s.label.as_str()).collect();
         assert!(labels.iter().any(|l| l.contains("integration-tests")));
-        assert!(labels
-            .iter()
-            .any(|l| l.contains("mutants") && l.contains("--file")));
+        assert!(
+            !labels
+                .iter()
+                .any(|l| l.contains("mutants") && l.contains("--file")),
+            "post-plan should not include full-crate mutants"
+        );
     }
 
     #[test]
@@ -245,17 +245,16 @@ mod tests {
     }
 
     #[test]
-    fn verify_steps_post_plan_mutants_step_uses_file_glob_override() {
+    fn verify_steps_post_plan_has_no_mutants_step() {
         let steps = build_verify_steps(None, false, true).unwrap();
-        let mutants_step = steps.iter().find(|s| s.label.contains("--file")).unwrap();
-        assert!(mutants_step.args.contains(&"--file".to_string()));
-        assert!(mutants_step
-            .args
-            .contains(&"crates/*/src/**/*.rs".to_string()));
+        assert!(
+            steps.iter().all(|s| !s.label.contains("mutants")),
+            "post-plan should not include any mutants step"
+        );
     }
 
     #[test]
-    fn verify_steps_post_plan_with_mutants_flag_has_both_mutant_steps() {
+    fn verify_steps_post_plan_with_mutants_flag_has_one_mutant_step() {
         let steps = build_verify_steps(None, true, true).unwrap();
         let mutant_steps: Vec<&VerifyStep> = steps
             .iter()
@@ -263,8 +262,8 @@ mod tests {
             .collect();
         assert_eq!(
             mutant_steps.len(),
-            2,
-            "should have both scoped mutants and full-crate mutants"
+            1,
+            "should have only the scoped mutants step from --mutants flag"
         );
     }
 
