@@ -9,8 +9,11 @@
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-use filescope_core::vfs::{OsFs, Vfs};
+#[cfg(not(test))]
+use filescope_core::vfs::OsFs;
+use filescope_core::vfs::Vfs;
 use filescope_core::workspace::WorkspaceTopology;
+use filescope_discovery::{DiscoveryOptions, GitSourceDiscovery, SourceDiscovery};
 use filescope_graph::facts_pipeline::{FactsPipelineBuilder, GraphBuildResult};
 
 use crate::conversions::{
@@ -24,9 +27,13 @@ pub struct BuildGraphInput {
     /// Workspace root directory (absolute path).
     pub root: String,
     /// Explicit list of file paths to include in the graph.
+    /// When empty, files are discovered automatically via git.
     pub files: Vec<String>,
     /// Optional glob pattern for test file detection override.
     pub test_pattern: Option<String>,
+    /// Base ref for change detection (e.g., "main", "HEAD~1").
+    /// When provided, the discovery layer computes changed files.
+    pub base_ref: Option<String>,
 }
 
 /// Module-level state holding the last built graph result.
@@ -38,16 +45,30 @@ static LAST_BUILD: Mutex<Option<GraphBuildResult>> = Mutex::new(None);
 
 /// Core graph-building logic, independent of the napi runtime.
 ///
-/// Parses each file in `input.files`, resolves imports using a
-/// `TypeScriptResolver` with an empty topology, and builds the
-/// `ImportGraph`. The `vfs` parameter controls filesystem access,
-/// enabling in-memory testing without touching the real disk.
+/// When `input.files` is non-empty, those files are used directly.
+/// When `input.files` is empty, files are discovered automatically
+/// via git (tracked files in CI, tracked + untracked locally).
+/// The `vfs` parameter controls filesystem access for the graph
+/// pipeline (discovery always uses the real filesystem).
 /// Returns a [`JsGraphResult`] with node/edge counts and any
 /// diagnostics collected.
 pub fn build_graph_inner(input: BuildGraphInput, vfs: &dyn Vfs) -> JsGraphResult {
-    let files: Vec<PathBuf> = input.files.iter().map(PathBuf::from).collect();
-
     let root = PathBuf::from(&input.root);
+
+    let files: Vec<PathBuf> = if input.files.is_empty() {
+        // Auto-discover files via git.
+        let options = DiscoveryOptions {
+            base_ref: input.base_ref.clone(),
+            ..Default::default()
+        };
+        match GitSourceDiscovery::new().discover(&root, &options) {
+            Ok(snapshot) => snapshot.all_files,
+            Err(_) => vec![],
+        }
+    } else {
+        input.files.iter().map(PathBuf::from).collect()
+    };
+
     let topology = WorkspaceTopology::new(root.clone(), vec![]);
 
     let result = FactsPipelineBuilder::new().build(&files, &root, &topology, vfs);
@@ -177,6 +198,8 @@ pub fn get_affected_test_cases_inner(changed_files: &[String]) -> Vec<JsAffected
 // ── napi-exported functions (excluded from test builds) ──────────────────────
 
 /// Builds the import graph from the provided options.
+///
+/// When `include` is empty, files are discovered automatically via git.
 #[cfg(not(test))]
 #[napi_derive::napi]
 pub fn build_graph(options: crate::conversions::JsGraphOptions) -> napi::Result<JsGraphResult> {
@@ -184,6 +207,7 @@ pub fn build_graph(options: crate::conversions::JsGraphOptions) -> napi::Result<
         root: options.root,
         files: options.include,
         test_pattern: options.test_pattern,
+        base_ref: None,
     };
     Ok(build_graph_inner(input, &OsFs))
 }

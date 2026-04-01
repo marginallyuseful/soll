@@ -9,6 +9,7 @@ fn napi_build_graph_empty_file_list() {
             root: "project".to_string(),
             files: vec![],
             test_pattern: None,
+            base_ref: None,
         },
         &fs,
     );
@@ -28,6 +29,7 @@ fn napi_build_graph_single_file() {
             root: "project".to_string(),
             files: vec!["project/index.ts".to_string()],
             test_pattern: None,
+            base_ref: None,
         },
         &fs,
     );
@@ -47,6 +49,7 @@ fn napi_build_graph_two_files_with_import() {
             root: "project".to_string(),
             files: vec!["project/app.ts".to_string(), "project/utils.ts".to_string()],
             test_pattern: None,
+            base_ref: None,
         },
         &fs,
     );
@@ -65,6 +68,7 @@ fn napi_build_graph_unresolvable_import_produces_diagnostic() {
             root: "project".to_string(),
             files: vec!["project/broken.ts".to_string()],
             test_pattern: None,
+            base_ref: None,
         },
         &fs,
     );
@@ -91,6 +95,7 @@ fn napi_build_graph_returns_counts() {
                 "project/c.ts".to_string(),
             ],
             test_pattern: None,
+            base_ref: None,
         },
         &fs,
     );

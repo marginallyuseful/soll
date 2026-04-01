@@ -24,6 +24,7 @@ fn napi_affected_empty_changed_returns_empty() {
             root: "project".to_string(),
             files: vec!["project/a.ts".to_string()],
             test_pattern: None,
+            base_ref: None,
         },
         &fs,
     );
@@ -43,6 +44,7 @@ fn napi_affected_known_file_is_affected() {
             root: "project".to_string(),
             files: vec!["project/a.ts".to_string()],
             test_pattern: None,
+            base_ref: None,
         },
         &fs,
     );
@@ -69,6 +71,7 @@ fn napi_affected_test_files_separated() {
                 "project/lib.test.ts".to_string(),
             ],
             test_pattern: None,
+            base_ref: None,
         },
         &fs,
     );
@@ -101,6 +104,7 @@ fn napi_affected_get_affected_tests_returns_only_test_files() {
                 "project/lib.test.ts".to_string(),
             ],
             test_pattern: None,
+            base_ref: None,
         },
         &fs,
     );
@@ -126,6 +130,7 @@ fn napi_affected_test_cases_empty_when_no_test_files() {
             root: "project".to_string(),
             files: vec!["project/lib.ts".to_string()],
             test_pattern: None,
+            base_ref: None,
         },
         &fs,
     );
@@ -157,6 +162,7 @@ fn napi_affected_test_cases_non_empty_when_lib_changes_and_test_uses_symbol() {
                 "project/lib.test.ts".to_string(),
             ],
             test_pattern: None,
+            base_ref: None,
         },
         &fs,
     );

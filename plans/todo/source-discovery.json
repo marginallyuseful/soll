@@ -175,7 +175,7 @@
     {
       "id": "DISC-006",
       "title": "NAPI integration",
-      "status": "pending",
+      "status": "done",
       "depends_on": [
         "DISC-004",
         "DISC-005"
@@ -203,7 +203,9 @@
         "actionable": "Yes — clear conditional: if files empty, run discovery.",
         "relevant": "Primary consumer path for NAPI binding.",
         "timebound": "Yes — small conditional addition, one session."
-      }
+      },
+      "started_at": "2026-04-01T16:01:10.030163Z",
+      "completed_at": "2026-04-01T16:05:41.198398Z"
     },
     {
       "id": "DISC-007",
