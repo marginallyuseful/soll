@@ -292,6 +292,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "filescope-facts"
+version = "0.1.0"
+dependencies = [
+ "filescope-core",
+ "filescope-parser",
+ "streaming-iterator",
+ "tree-sitter",
+ "tree-sitter-typescript",
+ "xxhash-rust",
+]
+
+[[package]]
 name = "filescope-graph"
 version = "0.1.0"
 dependencies = [

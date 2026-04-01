@@ -1,0 +1,19 @@
+[package]
+name = "filescope-facts"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+filescope-core = { path = "../core" }
+filescope-parser = { path = "../parser" }
+xxhash-rust = { version = "0.8", features = ["xxh3"] }
+tree-sitter = "0.24"
+tree-sitter-typescript = { path = "../../vendor/tree-sitter-typescript" }
+streaming-iterator = "0.1"
+
+[dev-dependencies]
+xxhash-rust = { version = "0.8", features = ["xxh3"] }

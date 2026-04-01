@@ -1,0 +1,98 @@
+//! Single-file fact extraction.
+//!
+//! [`extract_file_fact`] is the leaf operation of the extraction pipeline:
+//! given a path and supporting context, it classifies the file, reads it,
+//! hashes its contents, parses it for imports/exports, and assembles the
+//! result into a [`FileFact`].
+//!
+//! Keeping this function as a pure transformation (no mutation of shared
+//! state, no I/O side effects beyond the `Vfs` read) makes the extraction
+//! step safe to parallelize across files.
+
+use std::path::Path;
+
+use filescope_core::{
+    category::Language, Diagnostic, DiagnosticBag, ErrorCode, FileCategory, FileId, Interner,
+    RootRelativePath, Vfs,
+};
+
+use crate::types::{ContentHash, FileFact};
+
+/// Extracts a [`FileFact`] from a single file.
+///
+/// Returns `None` when the file should not be analyzed — either because it is
+/// not a TypeScript-family source file, the path is outside the project root,
+/// or the VFS cannot read it (in the last case an [`ErrorCode::IoError`]
+/// diagnostic is also pushed).
+///
+/// # Arguments
+///
+/// - `path` — absolute path to the file on the virtual filesystem.
+/// - `root` — absolute path to the project root; used to compute the
+///   root-relative path stored in the returned [`FileFact`].
+/// - `file_id` — pre-interned identifier for this file.
+/// - `interner` — shared string interner; passed through to the parser so
+///   module specifiers are interned into the same table.
+/// - `vfs` — virtual filesystem used to read file content; injected so tests
+///   can use [`filescope_core::MemoryFs`] without touching the real disk.
+/// - `diagnostics` — sink for non-fatal errors encountered during extraction.
+pub fn extract_file_fact(
+    path: &Path,
+    root: &Path,
+    file_id: FileId,
+    interner: &mut Interner,
+    vfs: &dyn Vfs,
+    diagnostics: &mut DiagnosticBag,
+) -> Option<FileFact> {
+    // Step 1: classify the file. Only TypeScript-family Source files are parsed;
+    // anything else (Data, Config, Unknown) is skipped silently.
+    let category = FileCategory::from_path(path);
+    let language = match category {
+        FileCategory::Source(lang) if lang.is_typescript_family() => lang,
+        // Non-source or non-TS files have no import graph; skip without a
+        // diagnostic because callers may legitimately pass any path from a
+        // directory walk.
+        _ => return None,
+    };
+
+    // Step 2: compute the root-relative path before performing I/O so we can
+    // bail cheaply if the path escapes the project root.
+    let rel_path = RootRelativePath::from_absolute(path, root)?;
+
+    // Step 3: read the file content. An I/O failure is a real error (the file
+    // was expected to exist) so we record a diagnostic and return None.
+    let content = match vfs.read_to_string(path) {
+        Ok(s) => s,
+        Err(err) => {
+            diagnostics.push(
+                Diagnostic::new(
+                    ErrorCode::IoError,
+                    format!("cannot read {}: {}", path.display(), err),
+                )
+                .with_file(path.to_string_lossy().into_owned()),
+            );
+            return None;
+        }
+    };
+
+    // Step 4: hash the content for incremental cache invalidation.
+    let content_hash = ContentHash::from_bytes(content.as_bytes());
+
+    // Step 5: determine whether to use the TSX grammar (supports JSX).
+    let is_tsx = matches!(
+        language,
+        Language::TypeScriptReact | Language::JavaScriptReact
+    );
+
+    // Step 6: parse the file for imports, exports, dynamic imports, and test cases.
+    let parsed =
+        filescope_parser::parse_typescript(&content, file_id, is_tsx, interner, diagnostics);
+
+    Some(FileFact {
+        file_id,
+        path: rel_path,
+        category,
+        content_hash,
+        parsed,
+    })
+}
