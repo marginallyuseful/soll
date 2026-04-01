@@ -9,6 +9,7 @@ Rust workspace with crates under `crates/`. See `docs/tech-strategy.md` for full
 ```
 crates/
   core/       # shared types, error types, string interner
+  discovery/  # source file discovery & change detection (git, watcher)
   parser/     # tree-sitter parsing (TS/TSX + Rust)
   resolver/   # per-language module resolution
   graph/      # DAG construction, affected-set, hashing

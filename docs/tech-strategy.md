@@ -11,6 +11,11 @@
 │                  │ napi-rs (in-process)              │
 ├──────────────────┼──────────────────────────────────┤
 │  Core (Rust)     ▼                                  │
+│  ┌────────────┐                                     │
+│  │ Discovery  │ (git ls-files / status / watcher)   │
+│  │            │→ SourceSnapshot { files, changed }   │
+│  └─────┬──────┘                                     │
+│        ▼                                            │
 │  ┌────────────┐ ┌──────────────┐ ┌───────────────┐ │
 │  │ Parser     │ │ Resolver     │ │ Graph engine  │ │
 │  │ (tree-     │→│ (per-lang    │→│ (DAG, hashes, │ │
@@ -41,6 +46,37 @@ FileScope supports multiple source languages. Rust is a first-class target along
 ---
 
 ## Core — Rust binary
+
+### Discovery (source files & change detection)
+
+Automatic file discovery is the default entry point for all FileScope operations. Users should not need to pass file lists — FileScope finds its own inputs from git.
+
+**Design:** Discovery is a separate component from fact collection (parsing). It answers "which files exist?" and "which files changed?", producing a `SourceSnapshot` that feeds into the parsing pipeline. This separation enables swappable backends without touching the analysis pipeline.
+
+**`SourceDiscovery` trait:**
+```rust
+pub trait SourceDiscovery {
+    fn discover(&self, root: &Path, options: &DiscoveryOptions) -> Result<SourceSnapshot, DiscoveryError>;
+}
+```
+
+**Implementations:**
+
+| Backend | Mode | Source | Use case |
+|---------|------|--------|----------|
+| `GitSourceDiscovery` | `GitTracked` | `git ls-files` | CI (clean checkout) |
+| `GitSourceDiscovery` | `GitAll` | `git ls-files` + `git status` (dirty + untracked) | Local development |
+| `GitSourceDiscovery` | `Auto` | CI env detection → `GitTracked` or `GitAll` | Default — just works |
+| `ExplicitSources` | `Explicit` | User-provided `Vec<PathBuf>` | Override / opt-out |
+| `WatcherDiscovery` | — | Watchman / inotify / FSEvents | Future: incremental |
+
+**Performance target:** Sub-second for 50k+ files. `git ls-files` is already fast (reads the index, no disk stat). Untracked file detection (`--others --exclude-standard`) adds a stat pass but is bounded by the working tree, not repo history.
+
+**Change detection:** When a `base_ref` is provided (e.g., `"main"`), discovery computes `git diff --name-only <base>...HEAD` to produce the changed-file set. This replaces the need for callers to run their own git diff and pass `--changed`.
+
+**Override semantics:** When users provide an explicit file list (via `--files` in CLI, or `include` in the NAPI binding), discovery is skipped entirely. The explicit list is used as-is. This is the escape hatch for unusual setups (generated file lists, non-git repos, custom filters).
+
+**Crate:** `crates/discovery/` — depends only on `core`. Does not depend on `parser`, `resolver`, `graph`, or `facts`.
 
 ### Parser (tree-sitter)
 Uses tree-sitter with per-language grammars. The parser is language-aware: it selects the grammar based on file extension and produces a uniform import/export representation consumed by the resolver and graph engine.
@@ -204,13 +240,13 @@ The Rust core exposes a minimal API to Node.js. All file path arguments and retu
 
 ```
 buildGraph(rootDir: string, options?: GraphOptions): Graph
-getAffectedFiles(graph: Graph, changedFiles: string[]): AffectedSet
-getAffectedTests(graph: Graph, changedFiles: string[], testFiles: string[]): string[]
-getAffectedEntryPoints(graph: Graph, changedFiles: string[], entryPoints: string[]): string[]
-explainAffected(graph: Graph, changedFiles: string[], targetFile: string): Explanation
+getAffectedFiles(graph: Graph, changedFiles?: string[]): AffectedSet
+getAffectedTests(graph: Graph, changedFiles?: string[], testFiles?: string[]): string[]
+getAffectedEntryPoints(graph: Graph, changedFiles?: string[], entryPoints?: string[]): string[]
+explainAffected(graph: Graph, changedFiles?: string[], targetFile: string): Explanation
 ```
 
-Options include workspace config overrides, tsconfig path, and cache directory. Exact API shape TBD during implementation.
+**Plug-and-play defaults:** `buildGraph(rootDir)` with no options discovers source files automatically via git. `getAffectedFiles(graph)` with no `changedFiles` computes the changed set from `git diff` against the configured base ref. Explicit file lists override automatic discovery when provided. Options include workspace config overrides, tsconfig path, base ref for change detection, and cache directory. Exact API shape TBD during implementation.
 
 ---
 
@@ -245,6 +281,7 @@ Options include workspace config overrides, tsconfig path, and cache directory. 
 ```
 Cargo.toml                  # workspace root
 crates/
+  discovery/                # source file discovery & change detection (git, watcher)
   parser/                   # tree-sitter parsing, import/export extraction
   resolver/                 # Per-language module resolution (TypeScript + Rust)
   graph/                    # DAG construction, affected-set, hashing
@@ -351,15 +388,18 @@ The CLI is not a debug afterthought — it is a primary interface for testing, s
 
 ### Commands
 ```
-filescope graph [--root <dir>]               Build/update the import graph
-filescope affected --base <ref> [--head <ref>] Compute affected set from git diff
-filescope affected --files <file,...>          Compute affected set from explicit file list
+filescope graph [--root <dir>]               Build/update the import graph (discovers files automatically)
+filescope affected --base <ref> [--head <ref>] Compute affected set (discovers files & changes automatically)
+filescope affected --files <file,...>          Override: explicit source file list (skip discovery)
+filescope affected --changed <file,...>        Override: explicit changed file list (skip change detection)
 filescope affected --base <ref> --explain     Include fallback rationale in affected output
-filescope inspect <file>                     Show imports, exports, and dependents for a file
+filescope inspect <file>                     Show imports, exports, and dependents for a single file
 filescope diagnostics                        List all fallbacks, ambiguities, and parse errors
 filescope cache status                       Show cache stats (hit rate, stale entries, size)
 filescope cache clear                        Clear the graph cache
 ```
+
+**Discovery defaults:** When `--files` is not provided, FileScope discovers source files via git (tracked files in CI, tracked + dirty + untracked locally). When `--changed` is not provided, FileScope computes changes via `git diff` against `--base`. Explicit flags override automatic discovery for custom workflows.
 
 ### JSON output contract
 All commands return a top-level object with:

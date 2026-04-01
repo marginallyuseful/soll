@@ -17,6 +17,7 @@ FileScope is a static-first tooling layer that builds a file-level import graph 
 
 ## Key constraints and design decisions
 - Git-repo assumption: FileScope assumes it always runs inside a git repository. All file paths throughout the system (graph nodes, cache keys, diagnostic locations, CLI output, napi API) are expressed relative to the git root. This makes graphs and caches portable across machines and worktrees — the same cache is valid regardless of where the repo is checked out. Absolute paths never appear in persisted data or user-facing output.
+- Plug-and-play file discovery: FileScope discovers its own source files and changed files by default — users should never have to pass file lists for the common case. In CI (clean checkout), discovery uses `git ls-files` to find all tracked files. Locally, it additionally includes dirty (modified/staged) and untracked files so the graph reflects the developer's working tree. Changed-file detection uses `git diff` against a configurable base ref. Explicit file lists and changed-file overrides are supported as opt-out escape hatches, not the default path. Discovery must be sub-second even for large monorepos (50k+ files) since it is a precondition for all downstream analysis.
 - Static-first only: parsing and resolution are entirely static; no runtime tracing is required for core functionality.
 - Parser choice: tree-sitter for TS/TSX to get fast, reliable ASTs; semantic gaps are expected and handled by conservative fallbacks.
 - Resolver requirement: implement TypeScript-like module resolution (extensions order, index files, package.json exports, tsconfig paths/baseUrl, project references) separate from the parser.
@@ -82,9 +83,11 @@ FileScope is a static-first tooling layer that builds a file-level import graph 
 - Adapter/plugin packages (npm) are the public integration surface for developer tools.
 
 ## Outputs to consumers (examples)
-- `filescope graph` → JSON with file nodes, imports, imported_by, exports where resolvable
-- `filescope affected --base=main` → JSON with affected files, tests, entry points
+- `filescope graph` → JSON with file nodes, imports, imported_by, exports where resolvable (discovers files automatically)
+- `filescope affected --base=main` → JSON with affected files, tests, entry points (discovers files and computes changes automatically)
 - `filescope affected --base=main --explain` → includes fallback rationale showing why each file is in the affected set
+- `filescope affected --files src/a.ts src/b.ts` → explicit file list override (opt-out from automatic discovery)
+- `filescope affected --changed src/a.ts` → explicit changed-file override (opt-out from automatic change detection)
 - `filescope inspect <file>` → JSON with imports, exports, and dependents for a single file
 - `filescope diagnostics` → JSON listing all fallbacks, ambiguities, and parse errors
 
