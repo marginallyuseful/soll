@@ -80,7 +80,7 @@ fn pipeline_empty_pipeline_produces_no_edges() {
         &fs,
         &mut diag,
     );
-    let mut graph = BaseGraphBuilder::build(&facts, &mut interner);
+    let mut graph = BaseGraphBuilder::build(&facts, Path::new("/p"), &mut interner);
 
     let topology = WorkspaceTopology::empty();
     let pipeline = Pipeline::new();
@@ -112,7 +112,7 @@ fn pipeline_specifier_reducer_creates_edges() {
         &fs,
         &mut diag,
     );
-    let mut graph = BaseGraphBuilder::build(&facts, &mut interner);
+    let mut graph = BaseGraphBuilder::build(&facts, Path::new("/p"), &mut interner);
 
     let topology = WorkspaceTopology::empty();
     let pipeline = Pipeline::new().add_specifier_reducer(SimpleResolver);
@@ -143,7 +143,7 @@ fn pipeline_enrichment_reducer_modifies_nodes() {
         &fs,
         &mut diag,
     );
-    let mut graph = BaseGraphBuilder::build(&facts, &mut interner);
+    let mut graph = BaseGraphBuilder::build(&facts, Path::new("/p"), &mut interner);
 
     let topology = WorkspaceTopology::empty();
     let pipeline = Pipeline::new().add_enrichment_reducer(TestMarker);

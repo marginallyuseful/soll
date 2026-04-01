@@ -9,7 +9,7 @@
 //! builder. This separation keeps each pipeline stage single-responsibility and
 //! makes the node-creation step safe to run without any resolver context.
 
-use std::path::PathBuf;
+use std::path::Path;
 
 use filescope_core::Interner;
 use filescope_facts::types::FactsMap;
@@ -27,20 +27,19 @@ impl BaseGraphBuilder {
     /// Build a base graph from facts.
     ///
     /// Iterates the `FactsMap` and inserts one [`FileNode`] per
-    /// [`FileFact`](filescope_facts::types::FileFact). The `is_test_file` flag
-    /// is set to `false` for all nodes; an enrichment reducer is responsible
-    /// for updating that flag based on file-naming conventions.
+    /// [`FileFact`](filescope_facts::types::FileFact). Node paths are
+    /// reconstructed as absolute paths by joining the root-relative path
+    /// onto `root`, matching the path format used by the interner.
     ///
-    /// The `interner` parameter is accepted for consistency with the reducer
-    /// pipeline signature; this implementation does not intern anything because
-    /// all `FileId`s have already been interned during fact extraction.
-    pub fn build(facts: &FactsMap, _interner: &mut Interner) -> ImportGraph {
+    /// The `is_test_file` flag is set to `false` for all nodes; an enrichment
+    /// reducer is responsible for updating that flag.
+    pub fn build(facts: &FactsMap, root: &Path, _interner: &mut Interner) -> ImportGraph {
         let mut graph = ImportGraph::new();
 
         for (_file_id, fact) in facts.iter() {
             graph.add_node(FileNode {
                 file_id: fact.file_id,
-                path: PathBuf::from(fact.path.as_str()),
+                path: fact.path.to_path(root),
                 is_test_file: false,
             });
         }

@@ -1,18 +1,32 @@
 //! Convenience builder that wires the full facts → base graph → reducer pipeline.
 //!
-//! [`FactsPipelineBuilder`] is the drop-in replacement for the old
-//! [`GraphBuilder`](crate::build::GraphBuilder). It produces the same
-//! [`GraphBuildResult`](crate::build::GraphBuildResult) but via the new
-//! architecture: fact extraction → base graph → reducer pipeline.
+//! [`FactsPipelineBuilder`] is the primary graph construction API. It replaces
+//! the former `GraphBuilder` with a facts-based architecture: fact extraction →
+//! base graph → reducer pipeline.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use filescope_core::{DiagnosticBag, Interner, Vfs, WorkspaceTopology};
+use filescope_core::{DiagnosticBag, FileId, Interner, Vfs, WorkspaceTopology};
 use filescope_facts::collection::collect_facts;
+use filescope_parser::types::ParsedFile;
 
 use crate::base_build::BaseGraphBuilder;
-use crate::build::GraphBuildResult;
 use crate::reducer::builtins::content_hash::ContentHashReducer;
+use crate::types::ImportGraph;
+
+/// The output of graph construction: the fully constructed graph plus
+/// all intermediate data needed for downstream analysis.
+pub struct GraphBuildResult {
+    /// The constructed import graph with forward and reverse indices.
+    pub graph: ImportGraph,
+    /// All parsed files keyed by their interned file id.
+    pub parsed_files: HashMap<FileId, ParsedFile>,
+    /// Any diagnostics produced during parsing or resolution.
+    pub diagnostics: DiagnosticBag,
+    /// The interner containing all interned strings from this build.
+    pub interner: Interner,
+}
 use crate::reducer::builtins::extension_probe::ExtensionProbeReducer;
 use crate::reducer::builtins::test_classifier::TestClassifierReducer;
 use crate::reducer::builtins::workspace::WorkspaceReducer;
@@ -56,7 +70,7 @@ impl FactsPipelineBuilder {
         let facts = collect_facts(files, root, &mut self.interner, vfs, &mut self.diagnostics);
 
         // Phase 2: Build base graph (nodes only, no edges).
-        let mut graph = BaseGraphBuilder::build(&facts, &mut self.interner);
+        let mut graph = BaseGraphBuilder::build(&facts, root, &mut self.interner);
 
         // Phase 3: Run the reducer pipeline.
         let pipeline = Pipeline::new()

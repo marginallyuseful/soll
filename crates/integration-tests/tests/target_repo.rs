@@ -13,8 +13,7 @@
 
 use filescope_core::vfs::OsFs;
 use filescope_graph::affected::AffectedSet;
-use filescope_graph::build::GraphBuilder;
-use filescope_resolver::typescript::TypeScriptResolver;
+use filescope_graph::facts_pipeline::FactsPipelineBuilder;
 
 use integration_tests::harness::RepoFixture;
 use integration_tests::suite::{collect_ts_files, discover_workspace};
@@ -29,20 +28,19 @@ fn target_repo() -> RepoFixture {
     )
 }
 
+/// Helper: build graph for target repo using the new pipeline.
+fn build_target(fixture: &RepoFixture) -> filescope_graph::GraphBuildResult {
+    let files = collect_ts_files(&fixture.root, &[]);
+    assert!(!files.is_empty(), "expected TS files in target repo");
+    let topology = discover_workspace(&fixture.root, &OsFs);
+    FactsPipelineBuilder::new().build(&files, &fixture.root, &topology, &OsFs)
+}
+
 #[test]
 #[ignore = "requires gh account mario-nebl_personio"]
 fn target_repo_parse_all_files_zero_errors() {
     let fixture = target_repo();
-    let files = collect_ts_files(&fixture.root, &[]);
-
-    assert!(
-        !files.is_empty(),
-        "expected TS files in target repo, found none"
-    );
-
-    let topology = discover_workspace(&fixture.root, &OsFs);
-    let resolver = TypeScriptResolver::new(topology);
-    let result = GraphBuilder::new().build(&files, &resolver, &OsFs);
+    let result = build_target(&fixture);
 
     let parse_errors: Vec<_> = result
         .diagnostics
@@ -63,14 +61,9 @@ fn target_repo_parse_all_files_zero_errors() {
 #[ignore = "requires gh account mario-nebl_personio"]
 fn target_repo_build_graph_expected_size() {
     let fixture = target_repo();
-    let files = collect_ts_files(&fixture.root, &[]);
-    let topology = discover_workspace(&fixture.root, &OsFs);
-    let resolver = TypeScriptResolver::new(topology);
-    let result = GraphBuilder::new().build(&files, &resolver, &OsFs);
+    let result = build_target(&fixture);
 
     let node_count = result.graph.node_count();
-
-    // Target repo has ~787 TS files
     assert!(
         node_count >= 700,
         "expected at least 700 nodes, got {}",
@@ -86,12 +79,8 @@ fn target_repo_build_graph_expected_size() {
 #[ignore = "requires gh account mario-nebl_personio"]
 fn target_repo_affected_set_logger_change() {
     let fixture = target_repo();
-    let files = collect_ts_files(&fixture.root, &[]);
-    let topology = discover_workspace(&fixture.root, &OsFs);
-    let resolver = TypeScriptResolver::new(topology);
-    let result = GraphBuilder::new().build(&files, &resolver, &OsFs);
+    let result = build_target(&fixture);
 
-    // Find the logger file
     let logger_path = fixture.root.join("libs/logger/src/logger.ts");
     if !logger_path.exists() {
         eprintln!("logger.ts not found at expected path, skipping affected-set check");
@@ -105,7 +94,6 @@ fn target_repo_affected_set_logger_change() {
 
     if let Some(id) = logger_id {
         let affected = AffectedSet::compute(&[id], &result.graph);
-        // Logger should affect many apps (~15+)
         assert!(
             affected.all_files().len() >= 2,
             "logger change should affect multiple files, got {}",
@@ -118,12 +106,8 @@ fn target_repo_affected_set_logger_change() {
 #[ignore = "requires gh account mario-nebl_personio"]
 fn target_repo_affected_set_disconnected_apps() {
     let fixture = target_repo();
-    let files = collect_ts_files(&fixture.root, &[]);
-    let topology = discover_workspace(&fixture.root, &OsFs);
-    let resolver = TypeScriptResolver::new(topology);
-    let result = GraphBuilder::new().build(&files, &resolver, &OsFs);
+    let result = build_target(&fixture);
 
-    // Find an app-local file (e.g. in apps/automerge)
     let app_file = fixture
         .root
         .join("apps/automerge/src/lambda/automerge-handler.ts");
@@ -137,7 +121,6 @@ fn target_repo_affected_set_disconnected_apps() {
         .lookup(app_file.to_string_lossy().as_ref())
         .map(filescope_core::FileId::new);
 
-    // Find a completely separate app file
     let other_app = fixture.root.join("apps/github-backup/src/index.ts");
     if !other_app.exists() {
         return;
@@ -163,10 +146,9 @@ fn target_repo_performance_under_10s() {
     let fixture = target_repo();
     let files = collect_ts_files(&fixture.root, &[]);
     let topology = discover_workspace(&fixture.root, &OsFs);
-    let resolver = TypeScriptResolver::new(topology);
 
     let start = std::time::Instant::now();
-    let result = GraphBuilder::new().build(&files, &resolver, &OsFs);
+    let result = FactsPipelineBuilder::new().build(&files, &fixture.root, &topology, &OsFs);
     let elapsed = start.elapsed();
 
     assert!(
@@ -183,20 +165,13 @@ fn target_repo_no_unexpected_cycles() {
     use filescope_graph::cycles::detect_cycles;
 
     let fixture = target_repo();
-    let files = collect_ts_files(&fixture.root, &[]);
-    let topology = discover_workspace(&fixture.root, &OsFs);
-    let resolver = TypeScriptResolver::new(topology);
-    let result = GraphBuilder::new().build(&files, &resolver, &OsFs);
+    let result = build_target(&fixture);
 
     let cycles = detect_cycles(&result.graph);
-
-    // TypeScript allows circular imports but we want to know if the graph has any
-    // This test documents the cycle count rather than asserting zero
     eprintln!(
         "Graph has {} cycles across {} nodes and {} edges",
         cycles.len(),
         result.graph.node_count(),
         result.graph.edge_count()
     );
-    // No assertion: cycles may be present in real repos. This is informational.
 }

@@ -14,9 +14,8 @@ use filescope_core::vfs::OsFs;
 use filescope_core::workspace::WorkspaceDiscovery;
 use filescope_core::FileId;
 use filescope_graph::affected::AffectedSet;
-use filescope_graph::build::{GraphBuildResult, GraphBuilder};
+use filescope_graph::facts_pipeline::{FactsPipelineBuilder, GraphBuildResult};
 use filescope_resolver::composite_discovery::CompositeWorkspaceDiscovery;
-use filescope_resolver::typescript::TypeScriptResolver;
 
 use crate::harness::{RepoFixture, RepoSpec};
 
@@ -50,11 +49,8 @@ pub fn build_repo_graph(fixture: &RepoFixture, spec: &RepoSpec) -> RepoBuildOutp
     let topology = discover_workspace(&fixture.root, &vfs);
     let package_count = topology.packages().len();
 
-    let tsconfig_store = filescope_resolver::tsconfig::TsconfigStore::new();
-    let resolver = TypeScriptResolver::with_tsconfig(topology, tsconfig_store);
-
     let start = Instant::now();
-    let result = GraphBuilder::new().build(&files, &resolver, &vfs);
+    let result = FactsPipelineBuilder::new().build(&files, &fixture.root, &topology, &vfs);
     let elapsed = start.elapsed();
 
     RepoBuildOutput {

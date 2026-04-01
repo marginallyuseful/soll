@@ -11,8 +11,7 @@ use std::sync::Mutex;
 
 use filescope_core::vfs::{OsFs, Vfs};
 use filescope_core::workspace::WorkspaceTopology;
-use filescope_graph::build::{GraphBuildResult, GraphBuilder};
-use filescope_resolver::typescript::TypeScriptResolver;
+use filescope_graph::facts_pipeline::{FactsPipelineBuilder, GraphBuildResult};
 
 use crate::conversions::{
     diagnostics_to_js, test_case_kind_to_string, JsAffectedFile, JsAffectedResult,
@@ -48,11 +47,10 @@ static LAST_BUILD: Mutex<Option<GraphBuildResult>> = Mutex::new(None);
 pub fn build_graph_inner(input: BuildGraphInput, vfs: &dyn Vfs) -> JsGraphResult {
     let files: Vec<PathBuf> = input.files.iter().map(PathBuf::from).collect();
 
-    let topology = WorkspaceTopology::new(PathBuf::from(&input.root), vec![]);
-    let tsconfig_store = filescope_resolver::tsconfig::TsconfigStore::new();
-    let resolver = TypeScriptResolver::with_tsconfig(topology, tsconfig_store);
+    let root = PathBuf::from(&input.root);
+    let topology = WorkspaceTopology::new(root.clone(), vec![]);
 
-    let result = GraphBuilder::new().build(&files, &resolver, vfs);
+    let result = FactsPipelineBuilder::new().build(&files, &root, &topology, vfs);
 
     let file_count = result.graph.node_count() as u32;
     let edge_count = result.graph.edge_count() as u32;

@@ -1,5 +1,5 @@
 use filescope_core::{FileId, Interner, SymbolId};
-use filescope_graph::{ContentHash, EdgeKind, FileEdge, FileNode, ImportGraph};
+use filescope_graph::{EdgeKind, FileEdge, FileNode, ImportGraph};
 use std::path::PathBuf;
 
 /// Helper: create an interner pre-loaded with some file paths and symbols.
@@ -209,35 +209,6 @@ fn graph_types_nodes_iterator() {
 
     let nodes: Vec<_> = graph.nodes().collect();
     assert_eq!(nodes.len(), 2);
-}
-
-#[test]
-fn graph_types_content_hash_from_bytes() {
-    let data = b"hello world";
-    let hash = ContentHash::from_bytes(data);
-
-    // xxHash3-64 produces 8 bytes
-    assert_eq!(hash.0.len(), 8);
-    // Deterministic: same input produces same hash
-    let hash2 = ContentHash::from_bytes(data);
-    assert_eq!(hash.0, hash2.0);
-}
-
-#[test]
-fn graph_types_content_hash_different_inputs_differ() {
-    let hash_a = ContentHash::from_bytes(b"file content A");
-    let hash_b = ContentHash::from_bytes(b"file content B");
-
-    assert_ne!(hash_a.0, hash_b.0);
-}
-
-#[test]
-fn graph_types_content_hash_empty_input() {
-    let hash = ContentHash::from_bytes(b"");
-    // xxHash3-64 produces 8 bytes
-    assert_eq!(hash.0.len(), 8);
-    // Ensure it's not all zeros (i.e., the hash was actually computed)
-    assert_ne!(hash.0, [0u8; 8]);
 }
 
 #[test]

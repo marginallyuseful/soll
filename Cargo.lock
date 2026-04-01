@@ -315,7 +315,6 @@ dependencies = [
  "filescope-parser",
  "filescope-resolver",
  "proptest",
- "xxhash-rust",
 ]
 
 [[package]]
