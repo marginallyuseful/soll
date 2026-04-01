@@ -12,7 +12,7 @@ use filescope_core::{DiagnosticBag, FileId, Interner, InternerExt, SymbolId};
 use filescope_parser::{parse_typescript, ExportKind, ParsedFile};
 use filescope_resolver::types::{Resolve, ResolvedModule};
 
-use crate::types::{FileEdge, FileNode, ImportGraph};
+use crate::types::{EdgeKind, FileEdge, FileNode, ImportGraph};
 
 /// Builds an [`ImportGraph`] from a set of source files.
 ///
@@ -142,6 +142,7 @@ impl GraphBuilder {
                             to: target,
                             symbols: symbols.to_vec(),
                             is_type_only: *is_type_only,
+                            kind: EdgeKind::Resolved,
                         });
                     }
                     Ok(ResolvedModule::External { .. }) => {}

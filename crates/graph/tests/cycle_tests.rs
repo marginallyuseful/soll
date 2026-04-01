@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use filescope_core::{FileId, Interner};
 use filescope_graph::cycles::{cycles_to_diagnostics, detect_cycles};
-use filescope_graph::types::{FileEdge, FileNode, ImportGraph};
+use filescope_graph::types::{EdgeKind, FileEdge, FileNode, ImportGraph};
 
 /// Helper: intern a path and create a FileNode.
 fn add_node(graph: &mut ImportGraph, interner: &mut Interner, path: &str) -> FileId {
@@ -22,6 +22,7 @@ fn add_edge(graph: &mut ImportGraph, from: FileId, to: FileId) {
         to,
         symbols: vec![],
         is_type_only: false,
+        kind: EdgeKind::Resolved,
     });
 }
 

@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use filescope_core::Span;
 use filescope_core::{FileId, Interner, SymbolId};
 use filescope_graph::affected::AffectedSet;
-use filescope_graph::types::{FileEdge, FileNode, ImportGraph};
+use filescope_graph::types::{EdgeKind, FileEdge, FileNode, ImportGraph};
 use filescope_parser::types::{
     ExportKind, ExportRecord, ExportedName, ImportRecord, ImportedName, ParsedFile, TestCaseKind,
     TestCaseRecord,
@@ -33,6 +33,7 @@ fn add_edge_with_symbols(
         to,
         symbols,
         is_type_only: false,
+        kind: EdgeKind::Resolved,
     });
 }
 

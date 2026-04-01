@@ -2,7 +2,7 @@
 
 use filescope_core::ids::FileId;
 use filescope_core::interner::{Interner, InternerExt};
-use filescope_graph::types::{ExternalNode, FileEdge, FileNode, ImportGraph};
+use filescope_graph::types::{EdgeKind, ExternalNode, FileEdge, FileNode, ImportGraph};
 use std::path::PathBuf;
 
 fn make_file_id(interner: &mut Interner, path: &str) -> FileId {
@@ -138,6 +138,7 @@ fn external_edge_existing_file_edges_unaffected() {
         to: id_b,
         symbols: vec![],
         is_type_only: false,
+        kind: EdgeKind::Resolved,
     });
     graph.add_external_node(ExternalNode {
         name: "lodash".to_string(),

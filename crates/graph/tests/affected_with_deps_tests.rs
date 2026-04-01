@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use filescope_core::ids::FileId;
 use filescope_core::interner::{Interner, InternerExt};
 use filescope_graph::affected::AffectedSet;
-use filescope_graph::types::{ExternalNode, FileEdge, FileNode, ImportGraph};
+use filescope_graph::types::{EdgeKind, ExternalNode, FileEdge, FileNode, ImportGraph};
 
 fn make_file_id(interner: &mut Interner, path: &str) -> FileId {
     FileId::new(interner.intern_path(&PathBuf::from(path)))
@@ -40,6 +40,7 @@ fn affected_with_deps_file_only_changes_backward_compat() {
         to: id_a,
         symbols: vec![],
         is_type_only: false,
+        kind: EdgeKind::Resolved,
     });
 
     let affected = AffectedSet::compute_with_deps(&[id_a], &HashSet::new(), &graph);
@@ -91,6 +92,7 @@ fn affected_with_deps_package_change_propagates_to_importers_of_importers() {
         to: id_a,
         symbols: vec![],
         is_type_only: false,
+        kind: EdgeKind::Resolved,
     });
 
     let affected = AffectedSet::compute_with_deps(&[], &pkg_set(&["react"]), &graph);
@@ -123,6 +125,7 @@ fn affected_with_deps_mixed_file_and_package_changes() {
         to: id_a,
         symbols: vec![],
         is_type_only: false,
+        kind: EdgeKind::Resolved,
     });
 
     // Changed: file a and package lodash.

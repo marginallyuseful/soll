@@ -1,5 +1,5 @@
 use filescope_core::{FileId, Interner, SymbolId};
-use filescope_graph::{ContentHash, FileEdge, FileNode, ImportGraph};
+use filescope_graph::{ContentHash, EdgeKind, FileEdge, FileNode, ImportGraph};
 use std::path::PathBuf;
 
 /// Helper: create an interner pre-loaded with some file paths and symbols.
@@ -75,6 +75,7 @@ fn graph_types_add_edge_creates_forward_and_reverse_indices() {
         to: to_id,
         symbols: vec![sym_id],
         is_type_only: false,
+        kind: EdgeKind::Resolved,
     };
     graph.add_edge(edge);
 
@@ -120,6 +121,7 @@ fn graph_types_type_only_edge() {
         to: to_id,
         symbols: vec![sym_id],
         is_type_only: true,
+        kind: EdgeKind::Resolved,
     });
 
     let imports = graph.imports(from_id);
@@ -152,12 +154,14 @@ fn graph_types_multiple_edges_from_same_file() {
         to: to_a,
         symbols: vec![],
         is_type_only: false,
+        kind: EdgeKind::Resolved,
     });
     graph.add_edge(FileEdge {
         from: from_id,
         to: to_b,
         symbols: vec![],
         is_type_only: false,
+        kind: EdgeKind::Resolved,
     });
 
     assert_eq!(graph.edge_count(), 2);
@@ -262,6 +266,7 @@ fn graph_types_edge_with_multiple_symbols() {
         to: to_id,
         symbols: vec![sym_a, sym_b, sym_c],
         is_type_only: false,
+        kind: EdgeKind::Resolved,
     });
 
     let imports = graph.imports(from_id);

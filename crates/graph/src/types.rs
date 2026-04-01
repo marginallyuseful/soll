@@ -2,6 +2,50 @@ use filescope_core::{FileId, SymbolId};
 use std::collections::HashMap;
 use std::path::PathBuf;
 
+/// Classification of an import edge in the graph.
+///
+/// Consumers can use `EdgeKind` to filter or annotate edges during graph
+/// traversal — for example, to exclude `TypeOnly` edges from runtime
+/// dependency analysis or to flag `Unresolved` specifiers for diagnostics.
+///
+/// The `Default` impl returns `Resolved` so that call sites constructing
+/// `FileEdge` without an explicit kind remain backward-compatible.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum EdgeKind {
+    /// Successfully resolved to a source file.
+    ///
+    /// This is the most common variant and the `Default` value. Use it when
+    /// the resolver found a concrete file for the import specifier.
+    #[default]
+    Resolved,
+
+    /// Specifier could not be resolved to any known source file.
+    ///
+    /// The edge is still recorded so that diagnostics tooling can report
+    /// unresolved imports without a second pass over the source.
+    Unresolved,
+
+    /// Type-only import (`import type { … }` or `export type { … }`).
+    ///
+    /// These edges carry no runtime dependency; they are erased by the
+    /// TypeScript compiler before emit. Consumers that build runtime graphs
+    /// (e.g. bundlers) may skip edges with this kind.
+    TypeOnly,
+
+    /// Dynamic `import()` expression.
+    ///
+    /// The target is known at build time (a string-literal specifier) but the
+    /// load happens at runtime. Bundlers may split on these edges; affected-set
+    /// computation still follows them.
+    Dynamic,
+
+    /// Side-effect-only import (`import './styles.css'` or `import './polyfill'`).
+    ///
+    /// No symbols are imported; the import is kept purely for its side effects.
+    /// The `symbols` vec on the associated `FileEdge` will always be empty.
+    SideEffect,
+}
+
 /// A node representing an external (third-party) package in the graph.
 ///
 /// External nodes are added when source files import packages from `node_modules/`.
@@ -38,6 +82,11 @@ pub struct FileNode {
 /// When `symbols` is empty, this is a file-level edge (e.g. side-effect import
 /// or non-TS file import). When `is_type_only` is true, the import only brings
 /// in type information (e.g. `import type { Foo } from './bar'`).
+///
+/// The `kind` field classifies the edge for consumers that need to distinguish
+/// resolved from unresolved, dynamic, type-only, or side-effect imports.
+/// Existing construction sites that do not set `kind` should use
+/// `kind: EdgeKind::Resolved` (the `Default`) for backward compatibility.
 #[derive(Debug, Clone)]
 pub struct FileEdge {
     /// The file that contains the import statement.
@@ -48,6 +97,11 @@ pub struct FileEdge {
     pub symbols: Vec<SymbolId>,
     /// Whether this is a type-only import (`import type`).
     pub is_type_only: bool,
+    /// Classification of this edge (resolved, unresolved, type-only, dynamic, side-effect).
+    ///
+    /// Defaults to `EdgeKind::Resolved` for backward compatibility with
+    /// construction sites that predate this field.
+    pub kind: EdgeKind,
 }
 
 /// The central import graph: a directed graph with forward (imports) and

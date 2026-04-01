@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use filescope_core::{FileId, Interner};
 use filescope_graph::affected::AffectedSet;
-use filescope_graph::types::{FileEdge, FileNode, ImportGraph};
+use filescope_graph::types::{EdgeKind, FileEdge, FileNode, ImportGraph};
 use proptest::prelude::*;
 
 /// Build a random graph from a list of edges over `num_nodes` nodes.
@@ -29,6 +29,7 @@ fn build_graph(num_nodes: usize, edges: &[(usize, usize)]) -> (ImportGraph, Inte
                 to: ids[to],
                 symbols: vec![],
                 is_type_only: false,
+                kind: EdgeKind::Resolved,
             });
         }
     }
