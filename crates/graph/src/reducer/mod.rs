@@ -8,6 +8,7 @@
 //! 2. **GraphReducers** — transform the graph structure (e.g. cycle breaking, barrel collapsing).
 //! 3. **EnrichmentReducers** — attach metadata to nodes/edges (e.g. test classification, hashes).
 
+pub mod builtins;
 pub mod pipeline;
 pub mod traits;
 pub mod types;
