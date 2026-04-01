@@ -10,6 +10,7 @@ path = "src/main.rs"
 
 [dependencies]
 filescope-core = { path = "../core" }
+filescope-discovery = { path = "../discovery" }
 filescope-graph = { path = "../graph" }
 filescope-lockfile = { path = "../lockfile" }
 clap = { version = "4", features = ["derive"] }

@@ -210,7 +210,7 @@
     {
       "id": "DISC-007",
       "title": "CLI integration",
-      "status": "pending",
+      "status": "done",
       "depends_on": [
         "DISC-006"
       ],
@@ -236,7 +236,9 @@
         "actionable": "Yes — CLI already has AffectedArgs pattern, just extending it.",
         "relevant": "Primary consumer path for CLI binary.",
         "timebound": "Yes — argument additions + conditional, one session."
-      }
+      },
+      "started_at": "2026-04-01T16:06:01.760980Z",
+      "completed_at": "2026-04-01T16:11:46.509218Z"
     }
   ],
   "phases": [

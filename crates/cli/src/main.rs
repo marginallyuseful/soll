@@ -1,17 +1,21 @@
 //! FileScope CLI — static import graph analyzer for TypeScript/Rust projects.
 //!
 //! The `filescope` binary exposes the `affected` sub-command for computing which
-//! source files are affected by a set of changes. The lockfile flags extend this
-//! to include changes detected by comparing two lockfile snapshots.
+//! source files are affected by a set of changes. Source files and changed files
+//! are discovered automatically via git by default; explicit overrides are
+//! available via `--files` and `--changed`.
 //!
 //! # Usage
 //!
 //! ```text
-//! # Source-file-only affected set:
+//! # Zero-config: discover files and changes automatically
+//! filescope affected --base main
+//!
+//! # Override: explicit changed files
 //! filescope affected --changed a.ts b.ts
 //!
-//! # Include lockfile changes (explicit old/new):
-//! filescope affected --changed a.ts --lockfile-old old.lock --lockfile-new new.lock
+//! # Override: explicit source file list
+//! filescope affected --files src/a.ts src/b.ts --base main
 //!
 //! # Include lockfile changes (diff against git HEAD):
 //! filescope affected --changed a.ts --lockfile-diff pnpm-lock.yaml
@@ -23,6 +27,7 @@ use std::process;
 
 use clap::{Args, Parser, Subcommand};
 
+use filescope_discovery::{DiscoveryOptions, ExplicitSources, GitSourceDiscovery, SourceDiscovery};
 use filescope_lockfile::composite::compute_composite_hashes;
 use filescope_lockfile::diff::diff_lockfiles;
 use filescope_lockfile::parser::parser_for_path;
@@ -48,9 +53,26 @@ enum Command {
 /// Arguments for the `affected` sub-command.
 #[derive(Args, Debug)]
 struct AffectedArgs {
-    /// Source files that changed (git-root-relative paths).
+    /// Explicit source file list (overrides automatic git discovery).
+    ///
+    /// When provided, only these files are included in the graph.
+    /// When omitted, files are discovered automatically via git.
+    #[arg(long, num_args = 0..)]
+    files: Vec<PathBuf>,
+
+    /// Source files that changed (overrides automatic change detection).
+    ///
+    /// When provided, these are used as the changed-file set instead of
+    /// computing changes from `--base`.
     #[arg(long, num_args = 0..)]
     changed: Vec<PathBuf>,
+
+    /// Base ref for automatic change detection (e.g., "main", "HEAD~1").
+    ///
+    /// When provided without `--changed`, the discovery layer computes
+    /// changed files via `git diff` against this ref.
+    #[arg(long)]
+    base: Option<String>,
 
     /// Path to the old lockfile for comparison.
     ///
@@ -88,16 +110,52 @@ fn main() {
 
 /// Runs the `affected` sub-command.
 ///
-/// Computes changed packages from lockfile flags (if any), then would feed
-/// them into the affected-set BFS. In this initial implementation we print
-/// the changed packages as JSON to stdout — full graph integration requires
-/// a running graph build which is out of scope for this CLI task.
+/// Discovers source files and changed files via git by default. When `--files`
+/// is provided, uses those files instead of automatic discovery. When `--changed`
+/// is provided, uses those as the changed set instead of computing from `--base`.
 fn run_affected(args: AffectedArgs) -> Result<(), String> {
+    let cwd = std::env::current_dir().map_err(|e| format!("cannot determine cwd: {e}"))?;
     let changed_packages = resolve_changed_packages(&args)?;
 
-    // Output changed packages as JSON lines (consumed by tooling).
+    // Discover or use explicit source files.
+    let discovery_options = DiscoveryOptions {
+        base_ref: args.base.clone(),
+        ..Default::default()
+    };
+
+    let snapshot = if args.files.is_empty() {
+        GitSourceDiscovery::new()
+            .discover(&cwd, &discovery_options)
+            .map_err(|e| format!("discovery failed: {e}"))?
+    } else {
+        let explicit = if args.changed.is_empty() {
+            ExplicitSources::new(args.files.clone())
+        } else {
+            ExplicitSources::new(args.files.clone()).with_changed(args.changed.clone())
+        };
+        explicit
+            .discover(&cwd, &discovery_options)
+            .map_err(|e| format!("discovery failed: {e}"))?
+    };
+
+    // If --changed was provided, override the discovered changed files.
+    let changed_files: Vec<String> = if !args.changed.is_empty() {
+        args.changed
+            .iter()
+            .map(|p| p.display().to_string())
+            .collect()
+    } else {
+        snapshot
+            .changed_files
+            .unwrap_or_default()
+            .iter()
+            .map(|p| p.display().to_string())
+            .collect()
+    };
+
     let output = serde_json::json!({
-        "changed_files": args.changed.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
+        "discovered_files": snapshot.all_files.len(),
+        "changed_files": changed_files,
         "changed_packages": changed_packages.iter().cloned().collect::<Vec<_>>(),
     });
     println!("{output}");
