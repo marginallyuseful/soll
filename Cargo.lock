@@ -311,6 +311,7 @@ name = "filescope-graph"
 version = "0.1.0"
 dependencies = [
  "filescope-core",
+ "filescope-facts",
  "filescope-parser",
  "filescope-resolver",
  "proptest",

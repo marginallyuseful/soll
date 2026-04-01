@@ -10,6 +10,7 @@ workspace = true
 [dependencies]
 filescope-core = { path = "../core" }
 filescope-parser = { path = "../parser" }
+filescope-facts = { path = "../facts" }
 filescope-resolver = { path = "../resolver" }
 xxhash-rust = { version = "0.8", features = ["xxh3"] }
 
