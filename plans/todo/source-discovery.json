@@ -1,0 +1,271 @@
+{
+  "$schema": "../tasks.schema.json",
+  "tasks": [
+    {
+      "id": "DISC-001",
+      "title": "Create discovery crate with types and error",
+      "status": "done",
+      "depends_on": [],
+      "objective": "Create crates/discovery/ crate with SourceSnapshot, DiscoveryMode, DiscoveryOptions, and DiscoveryError types so downstream tasks have a stable type foundation.",
+      "context_files": [
+        "crates/facts/Cargo.toml",
+        "crates/lockfile/src/error.rs",
+        "crates/facts/README.md",
+        "crates/facts/src/lib.rs",
+        "docs/briefs/17-source-discovery.md"
+      ],
+      "interface_contract": "#[derive(Debug, Clone)] pub struct SourceSnapshot { pub all_files: Vec<PathBuf>, pub changed_files: Option<Vec<PathBuf>> }\n#[derive(Debug, Clone, Default)] pub enum DiscoveryMode { #[default] Auto, GitTracked, GitAll }\n#[derive(Debug, Clone, Default)] pub struct DiscoveryOptions { pub mode: DiscoveryMode, pub base_ref: Option<String>, pub extensions: Option<Vec<String>>, pub exclude: Vec<String> }\n#[derive(Debug, thiserror::Error)] pub enum DiscoveryError { #[error(\"git error: {0}\")] Git(#[from] Box<dyn std::error::Error + Send + Sync>), #[error(\"io error: {0}\")] Io(#[from] std::io::Error), #[error(\"invalid base ref '{ref_name}': {reason}\")] InvalidBaseRef { ref_name: String, reason: String } }",
+      "test_file": "crates/discovery/tests/types_tests.rs",
+      "test_filter": "test(types_tests::)",
+      "verify_command": "cargo xtask verify --filter types_tests",
+      "deliverables": [
+        "crates/discovery/Cargo.toml",
+        "crates/discovery/src/lib.rs",
+        "crates/discovery/src/types.rs",
+        "crates/discovery/src/error.rs",
+        "crates/discovery/tests/types_tests.rs",
+        "crates/discovery/README.md"
+      ],
+      "smart": {
+        "specific": "Produces crates/discovery/ with Cargo.toml, src/lib.rs, src/types.rs (SourceSnapshot, DiscoveryMode, DiscoveryOptions), src/error.rs (DiscoveryError), tests/types_tests.rs, README.md.",
+        "measurable": "cargo xtask verify --filter types_tests exits 0.",
+        "actionable": "Yes — pure data types with no external dependencies beyond thiserror, all signatures specified.",
+        "relevant": "Every subsequent DISC task depends on these types.",
+        "timebound": "Yes — small data types, completable in one session."
+      },
+      "started_at": "2026-04-01T15:26:27.219388Z",
+      "completed_at": "2026-04-01T15:33:20.592467Z"
+    },
+    {
+      "id": "DISC-002",
+      "title": "Define SourceDiscovery trait, ExplicitSources, is_ci, filter helpers",
+      "status": "pending",
+      "depends_on": [
+        "DISC-001"
+      ],
+      "objective": "Define the SourceDiscovery trait (public contract), ExplicitSources impl (override path), is_ci() function, and shared filter helpers so that git-based implementations can build against stable interfaces.",
+      "context_files": [
+        "crates/discovery/src/lib.rs",
+        "crates/discovery/src/types.rs",
+        "crates/discovery/src/error.rs",
+        "crates/core/src/vfs.rs",
+        "crates/core/src/workspace.rs",
+        "docs/briefs/17-source-discovery.md"
+      ],
+      "interface_contract": "pub trait SourceDiscovery { fn discover(&self, root: &Path, options: &DiscoveryOptions) -> Result<SourceSnapshot, DiscoveryError>; }\npub struct ExplicitSources { files: Vec<PathBuf>, changed: Option<Vec<PathBuf>> }\nimpl ExplicitSources { pub fn new(files: Vec<PathBuf>) -> Self; pub fn with_changed(self, changed: Vec<PathBuf>) -> Self; }\nimpl SourceDiscovery for ExplicitSources {}\npub fn is_ci() -> bool;\npub(crate) fn filter_by_extensions(files: Vec<PathBuf>, extensions: &[String]) -> Vec<PathBuf>;\npub(crate) fn filter_by_excludes(files: Vec<PathBuf>, root: &Path, excludes: &[String]) -> Vec<PathBuf>;\npub(crate) fn apply_filters(files: Vec<PathBuf>, root: &Path, options: &DiscoveryOptions) -> Vec<PathBuf>;",
+      "test_file": "crates/discovery/tests/explicit_tests.rs",
+      "test_filter": "test(explicit_tests::) | test(ci_tests::) | test(filter_tests::)",
+      "verify_command": "cargo xtask verify --filter \"explicit_tests|ci_tests|filter_tests\"",
+      "deliverables": [
+        "crates/discovery/src/traits.rs",
+        "crates/discovery/src/explicit.rs",
+        "crates/discovery/src/ci.rs",
+        "crates/discovery/src/filter.rs",
+        "crates/discovery/tests/explicit_tests.rs",
+        "crates/discovery/tests/ci_tests.rs",
+        "crates/discovery/tests/filter_tests.rs"
+      ],
+      "smart": {
+        "specific": "Produces traits.rs (SourceDiscovery), explicit.rs (ExplicitSources), ci.rs (is_ci), filter.rs (filter helpers), plus 3 test files.",
+        "measurable": "cargo xtask verify --filter 'explicit_tests|ci_tests|filter_tests' exits 0.",
+        "actionable": "Yes — trait definitions and simple impls, all signatures specified.",
+        "relevant": "DISC-003..007 all depend on the trait and filter helpers.",
+        "timebound": "Yes — trait + thin impls, one session."
+      }
+    },
+    {
+      "id": "DISC-003",
+      "title": "Implement GitSourceDiscovery (GitTracked mode via gix index)",
+      "status": "pending",
+      "depends_on": [
+        "DISC-002"
+      ],
+      "objective": "Implement SourceDiscovery for GitSourceDiscovery handling GitTracked mode by reading the git index via gix, with extension and exclusion filtering.",
+      "context_files": [
+        "crates/discovery/src/lib.rs",
+        "crates/discovery/src/types.rs",
+        "crates/discovery/src/traits.rs",
+        "crates/discovery/src/filter.rs",
+        "docs/briefs/17-source-discovery.md"
+      ],
+      "interface_contract": "pub struct GitSourceDiscovery;\nimpl GitSourceDiscovery { pub fn new() -> Self; }\nimpl SourceDiscovery for GitSourceDiscovery { fn discover(&self, root: &Path, options: &DiscoveryOptions) -> Result<SourceSnapshot, DiscoveryError>; }\n// For GitTracked: gix::open(root) → repo.index() → iterate entries → root.join(path) → apply_filters → SourceSnapshot { all_files, changed_files: None }",
+      "test_file": "crates/discovery/tests/git_tracked_tests.rs",
+      "test_filter": "test(git_tracked_tests::)",
+      "verify_command": "cargo xtask verify --filter git_tracked_tests",
+      "deliverables": [
+        "crates/discovery/src/git.rs",
+        "crates/discovery/tests/git_tracked_tests.rs"
+      ],
+      "smart": {
+        "specific": "Produces git.rs with GitSourceDiscovery supporting GitTracked mode via gix index iteration.",
+        "measurable": "cargo xtask verify --filter git_tracked_tests exits 0.",
+        "actionable": "Yes — uses gix::open + repo.index(), tests create real temp git repos.",
+        "relevant": "DISC-004/005 extend this for GitAll and changed detection.",
+        "timebound": "Yes — one mode implementation, one session."
+      }
+    },
+    {
+      "id": "DISC-004",
+      "title": "Extend GitSourceDiscovery (GitAll + Auto via gix status)",
+      "status": "pending",
+      "depends_on": [
+        "DISC-003"
+      ],
+      "objective": "Extend GitSourceDiscovery to handle GitAll mode (tracked + modified + untracked with dedup via gix status API) and Auto mode (delegates to GitTracked in CI, GitAll locally via is_ci()).",
+      "context_files": [
+        "crates/discovery/src/git.rs",
+        "crates/discovery/src/ci.rs",
+        "crates/discovery/src/filter.rs",
+        "crates/discovery/src/types.rs"
+      ],
+      "interface_contract": "// Extends GitSourceDiscovery::discover:\n// GitAll: repo.index() entries + repo.status() with UntrackedFiles::Files → collect Modification + DirectoryContents → deduplicate → apply_filters\n// Auto: is_ci() → GitTracked, else → GitAll",
+      "test_file": "crates/discovery/tests/git_all_tests.rs",
+      "test_filter": "test(git_all_tests::)",
+      "verify_command": "cargo xtask verify --filter git_all_tests",
+      "deliverables": [
+        "crates/discovery/src/git.rs",
+        "crates/discovery/tests/git_all_tests.rs"
+      ],
+      "smart": {
+        "specific": "Extends git.rs to handle GitAll and Auto modes with deduplication via gix status.",
+        "measurable": "cargo xtask verify --filter git_all_tests exits 0.",
+        "actionable": "Yes — builds on DISC-003, uses gix status API.",
+        "relevant": "CLI and NAPI default to Auto mode.",
+        "timebound": "Yes — incremental addition to existing struct, one session."
+      }
+    },
+    {
+      "id": "DISC-005",
+      "title": "Add changed-file detection via gix tree diff",
+      "status": "pending",
+      "depends_on": [
+        "DISC-003"
+      ],
+      "objective": "Implement changed_files population in SourceSnapshot by resolving the base ref, computing merge-base, and diffing trees via gix when base_ref is provided.",
+      "context_files": [
+        "crates/discovery/src/git.rs",
+        "crates/discovery/src/types.rs",
+        "crates/discovery/src/error.rs",
+        "crates/discovery/src/filter.rs"
+      ],
+      "interface_contract": "// Extends GitSourceDiscovery::discover:\n// When options.base_ref is Some(ref):\n//   1. repo.rev_parse_single(base_ref) → base commit\n//   2. Diff base tree vs HEAD tree (or merge-base if needed)\n//   3. Collect changed paths → convert to absolute → apply_filters\n//   4. snapshot.changed_files = Some(filtered)\n// When base_ref is None: changed_files remains None\n// Invalid ref → DiscoveryError::InvalidBaseRef",
+      "test_file": "crates/discovery/tests/changed_tests.rs",
+      "test_filter": "test(changed_tests::)",
+      "verify_command": "cargo xtask verify --filter changed_tests",
+      "deliverables": [
+        "crates/discovery/src/git.rs",
+        "crates/discovery/tests/changed_tests.rs"
+      ],
+      "smart": {
+        "specific": "Extends git.rs to populate changed_files via gix tree diff when base_ref is provided.",
+        "measurable": "cargo xtask verify --filter changed_tests exits 0.",
+        "actionable": "Yes — single new code path using gix rev_parse + diff_tree_to_tree.",
+        "relevant": "CLI --base and NAPI base_ref consume this for affected-set computation.",
+        "timebound": "Yes — one code path addition, one session."
+      }
+    },
+    {
+      "id": "DISC-006",
+      "title": "NAPI integration",
+      "status": "pending",
+      "depends_on": [
+        "DISC-004",
+        "DISC-005"
+      ],
+      "objective": "Make files/include optional in JsGraphOptions. When absent, run GitSourceDiscovery before calling FactsPipelineBuilder. Add base_ref option. Maintain backward compatibility.",
+      "context_files": [
+        "crates/napi/src/graph_api.rs",
+        "crates/napi/src/conversions.rs",
+        "crates/napi/Cargo.toml",
+        "crates/discovery/src/lib.rs",
+        "crates/discovery/src/git.rs",
+        "crates/discovery/src/explicit.rs"
+      ],
+      "interface_contract": "// BuildGraphInput gains: pub base_ref: Option<String>\n// In build_graph_inner: if files.is_empty() { GitSourceDiscovery::new().discover(root, options) } else { use files as-is }\n// Store snapshot.changed_files for get_affected_files_inner if present",
+      "test_file": "crates/napi/tests/discovery_integration_tests.rs",
+      "test_filter": "test(discovery_integration)",
+      "verify_command": "cargo xtask verify --filter discovery_integration",
+      "deliverables": [
+        "crates/napi/src/graph_api.rs",
+        "crates/napi/Cargo.toml"
+      ],
+      "smart": {
+        "specific": "Modifies graph_api.rs to auto-discover when files is empty, adds base_ref to BuildGraphInput.",
+        "measurable": "cargo xtask verify --filter discovery_integration exits 0.",
+        "actionable": "Yes — clear conditional: if files empty, run discovery.",
+        "relevant": "Primary consumer path for NAPI binding.",
+        "timebound": "Yes — small conditional addition, one session."
+      }
+    },
+    {
+      "id": "DISC-007",
+      "title": "CLI integration",
+      "status": "pending",
+      "depends_on": [
+        "DISC-006"
+      ],
+      "objective": "Wire GitSourceDiscovery as default file source for filescope affected. Add --files for explicit override and --base for base ref. Keep --changed for explicit changed-file override.",
+      "context_files": [
+        "crates/cli/src/main.rs",
+        "crates/cli/Cargo.toml",
+        "crates/discovery/src/lib.rs",
+        "crates/discovery/src/git.rs",
+        "crates/discovery/src/explicit.rs"
+      ],
+      "interface_contract": "// AffectedArgs gains: --files Vec<PathBuf>, --base Option<String>\n// In run_affected:\n//   if args.files.is_empty() { GitSourceDiscovery::new().discover(root, options) }\n//   else { ExplicitSources::new(args.files) }\n//   if !args.changed.is_empty() { override snapshot.changed_files }",
+      "test_file": "crates/cli/tests/discovery_cli_tests.rs",
+      "test_filter": "test(discovery_cli)",
+      "verify_command": "cargo xtask verify --filter discovery_cli",
+      "deliverables": [
+        "crates/cli/src/main.rs",
+        "crates/cli/Cargo.toml"
+      ],
+      "smart": {
+        "specific": "Modifies main.rs to add --files and --base flags, wires discovery as default.",
+        "measurable": "cargo xtask verify --filter discovery_cli exits 0.",
+        "actionable": "Yes — CLI already has AffectedArgs pattern, just extending it.",
+        "relevant": "Primary consumer path for CLI binary.",
+        "timebound": "Yes — argument additions + conditional, one session."
+      }
+    }
+  ],
+  "phases": [
+    {
+      "id": 1,
+      "name": "Foundation types + crate scaffold",
+      "task_ids": [
+        "DISC-001"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "Trait, ExplicitSources, is_ci, filter helpers",
+      "task_ids": [
+        "DISC-002"
+      ]
+    },
+    {
+      "id": 3,
+      "name": "Git tracked files via gix index",
+      "task_ids": [
+        "DISC-003"
+      ]
+    },
+    {
+      "id": 4,
+      "name": "GitAll/Auto + changed detection",
+      "task_ids": [
+        "DISC-004",
+        "DISC-005"
+      ]
+    },
+    {
+      "id": 5,
+      "name": "NAPI + CLI integration",
+      "task_ids": [
+        "DISC-006",
+        "DISC-007"
+      ]
+    }
+  ]
+}
