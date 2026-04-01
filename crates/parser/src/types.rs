@@ -99,7 +99,7 @@ pub struct TestCaseRecord {
 ///
 /// Produced by [`parse_typescript`](crate::typescript::parse_typescript) and
 /// consumed by the graph crate to build the import DAG.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct ParsedFile {
     pub file_id: FileId,
     pub imports: Vec<ImportRecord>,
