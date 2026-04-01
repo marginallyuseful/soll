@@ -2,36 +2,51 @@
 
 ## Architecture overview
 
-```
-┌─────────────────────────────────────────────────────┐
-│  Adapters (npm packages)                            │
-│  @filescope/vitest  @filescope/jest  @filescope/... │
-│         │                │                │         │
-│         └────────┬───────┘────────────────┘         │
-│                  │ napi-rs (in-process)             │
-├──────────────────┼──────────────────────────────────┤
-│  Core (Rust)     ▼                                  │
-│  ┌────────────┐                                     │
-│  │ Discovery  │ (git ls-files / status / watcher)   │
-│  │            │→ SourceSnapshot { files, changed }  │
-│  └─────┬──────┘                                     │
-│        ▼                                            │
-│  ┌────────────┐ ┌──────────────┐ ┌───────────────┐  │
-│  │ Parser     │ │ Resolver     │ │ Graph engine  │  │
-│  │ (tree-     │→│ (per-lang    │→│ (DAG, hashes, │  │
-│  │  sitter)   │ │  resolution) │ │  affected set)│  │
-│  └────────────┘ └──────────────┘ └───────┬───────┘  │
-│                                          │          │
-│                                  ┌───────▼───────┐  │
-│                                  │ Store (SQLite │  │
-│                                  │  / redb KV)   │  │
-│                                  └───────────────┘  │
-└─────────────────────────────────────────────────────┘
+```mermaid
+graph TD
+    subgraph Adapters ["Adapters (npm packages)"]
+        vitest["@filescope/vitest"]
+        jest["@filescope/jest"]
+        other["@filescope/..."]
+    end
+
+    vitest & jest & other -->|napi-rs in-process| napi
+
+    subgraph Core ["Core (Rust)"]
+        napi["napi / cli"]
+
+        napi --> discovery
+
+        discovery["Discovery\n(git ls-files / status / watcher)"]
+        discovery -->|"SourceSnapshot { files, changed }"| facts
+
+        facts["Facts\n(tree-sitter parsing per file)"]
+        facts -->|"FileFact { path, hash, parsed }"| factsmap
+
+        factsmap["FactsMap\n(HashMap&lt;FileId, FileFact&gt;)"]
+        factsmap --> pipeline
+
+        subgraph pipeline ["Reducer Pipeline"]
+            direction TB
+            base["BaseGraphBuilder\n(nodes from FactsMap, no edges)"]
+            base --> spec
+            spec["Specifier Reducers\n(ExtensionProbe, Workspace)"]
+            spec -->|"resolve imports → edges"| graphr
+            graphr["Graph Reducers\n(structural transforms)"]
+            graphr --> enrich
+            enrich["Enrichment Reducers\n(TestClassifier, ContentHash)"]
+        end
+
+        pipeline -->|"ImportGraph\n(nodes + edges + metadata)"| graph
+
+        graph["Graph Engine\n(DAG, affected-set, hashing)"]
+        graph <--> store["Store\n(KV cache)"]
+    end
 ```
 
 The system splits into two layers:
 
-1. **Core (Rust binary)** — parsing, module resolution, graph construction, affected-set computation, caching.
+1. **Core (Rust binary)** — discovery, fact extraction, reducer pipeline, graph construction, affected-set computation, caching.
 2. **Adapters (npm packages)** — tool-specific integration that consumes core output via napi-rs bindings.
 
 ### Supported languages
