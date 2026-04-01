@@ -111,7 +111,7 @@
     {
       "id": "DISC-004",
       "title": "Extend GitSourceDiscovery (GitAll + Auto via gix status)",
-      "status": "pending",
+      "status": "done",
       "depends_on": [
         "DISC-003"
       ],
@@ -136,12 +136,14 @@
         "actionable": "Yes — builds on DISC-003, uses gix status API.",
         "relevant": "CLI and NAPI default to Auto mode.",
         "timebound": "Yes — incremental addition to existing struct, one session."
-      }
+      },
+      "started_at": "2026-04-01T15:47:47.058227Z",
+      "completed_at": "2026-04-01T16:00:47.689197Z"
     },
     {
       "id": "DISC-005",
       "title": "Add changed-file detection via gix tree diff",
-      "status": "pending",
+      "status": "done",
       "depends_on": [
         "DISC-003"
       ],
@@ -166,7 +168,9 @@
         "actionable": "Yes — single new code path using gix rev_parse + diff_tree_to_tree.",
         "relevant": "CLI --base and NAPI base_ref consume this for affected-set computation.",
         "timebound": "Yes — one code path addition, one session."
-      }
+      },
+      "started_at": "2026-04-01T15:47:54.848158Z",
+      "completed_at": "2026-04-01T15:54:01.566513Z"
     },
     {
       "id": "DISC-006",
