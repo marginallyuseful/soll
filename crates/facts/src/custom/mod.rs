@@ -4,6 +4,9 @@
 //! eventually user-supplied plugins) to attach extra fact kinds beyond the
 //! built-in import/export extraction.
 
+/// Extractor configuration loading from `filescope.toml`.
+pub mod config;
+
 /// Tree-sitter query runner for executing `.scm` queries against source code.
 pub mod query_runner;
 

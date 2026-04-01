@@ -100,6 +100,18 @@ pub enum BuiltinTemplate {
 }
 
 impl BuiltinTemplate {
+    /// Return the kebab-case name for this template.
+    ///
+    /// Used as the key in `<builtin:NAME>` sentinel paths and for display
+    /// in error messages.
+    pub fn name(&self) -> &'static str {
+        match self {
+            BuiltinTemplate::JestMock => "jest-mock",
+            BuiltinTemplate::DynamicRequire => "dynamic-require",
+            BuiltinTemplate::ReactLazy => "react-lazy",
+        }
+    }
+
     /// Return the `.scm` S-expression query source for this template.
     ///
     /// The returned string is suitable for passing directly to
