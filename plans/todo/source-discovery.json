@@ -78,7 +78,7 @@
     {
       "id": "DISC-003",
       "title": "Implement GitSourceDiscovery (GitTracked mode via gix index)",
-      "status": "pending",
+      "status": "done",
       "depends_on": [
         "DISC-002"
       ],
@@ -104,7 +104,9 @@
         "actionable": "Yes — uses gix::open + repo.index(), tests create real temp git repos.",
         "relevant": "DISC-004/005 extend this for GitAll and changed detection.",
         "timebound": "Yes — one mode implementation, one session."
-      }
+      },
+      "started_at": "2026-04-01T15:39:28.773984Z",
+      "completed_at": "2026-04-01T15:46:20.067912Z"
     },
     {
       "id": "DISC-004",

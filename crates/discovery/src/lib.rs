@@ -28,10 +28,12 @@ pub mod ci;
 pub mod error;
 pub mod explicit;
 pub(crate) mod filter;
+pub mod git;
 pub mod traits;
 pub mod types;
 
 pub use error::DiscoveryError;
 pub use explicit::ExplicitSources;
+pub use git::GitSourceDiscovery;
 pub use traits::SourceDiscovery;
 pub use types::{DiscoveryMode, DiscoveryOptions, SourceSnapshot};
