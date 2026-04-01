@@ -1,0 +1,819 @@
+{
+  "$schema": "../tasks.schema.json",
+  "tasks": [
+    {
+      "id": "FCORE-001",
+      "title": "Define FileCategory, Language, DataLanguage enums",
+      "status": "done",
+      "depends_on": [],
+      "objective": "Create classification enums for file types so that fact extraction can dispatch per-language logic and selectors can filter by category. Lives in core to avoid circular deps.",
+      "context_files": [
+        "crates/core/src/lib.rs",
+        "crates/core/Cargo.toml",
+        "crates/parser/src/typescript.rs",
+        "docs/tech-strategy.md"
+      ],
+      "interface_contract": "#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]\npub enum Language {\n    TypeScript,\n    TypeScriptReact,\n    JavaScript,\n    JavaScriptReact,\n    Rust,\n}\n\n#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]\npub enum DataLanguage {\n    Json,\n    Yaml,\n    Toml,\n}\n\n#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]\npub enum FileCategory {\n    Source(Language),\n    Data(DataLanguage),\n    Config,\n    Unknown,\n}\n\nimpl FileCategory {\n    /// Classify a file by its extension.\n    pub fn from_path(path: &std::path::Path) -> Self;\n}\n\nimpl Language {\n    /// Whether this language uses tree-sitter TypeScript grammar.\n    pub fn is_typescript_family(&self) -> bool;\n}",
+      "test_file": "crates/core/tests/category_tests.rs",
+      "test_filter": "test(category)",
+      "verify_command": "cargo xtask verify --filter category",
+      "deliverables": [
+        "crates/core/src/category.rs",
+        "crates/core/tests/category_tests.rs"
+      ],
+      "smart": {
+        "specific": "Produces crates/core/src/category.rs with Language, DataLanguage, FileCategory enums and from_path classifier.",
+        "measurable": "cargo xtask verify --filter category exits 0.",
+        "actionable": "Yes — extension mapping is well-defined, interface_contract provides all signatures.",
+        "relevant": "FACT-002 and FACT-003 use FileCategory to dispatch extraction. FactSelector uses it for filtering.",
+        "timebound": "Yes — small enum file, completable in one agent session."
+      },
+      "started_at": "2026-04-01T10:34:23.506200Z",
+      "completed_at": "2026-04-01T10:34:23.831471Z"
+    },
+    {
+      "id": "FCORE-002",
+      "title": "Define FactSelector struct",
+      "status": "done",
+      "depends_on": [
+        "FCORE-001"
+      ],
+      "objective": "Create a query struct that filters FileFacts by category and language, so downstream consumers (reducers, CLI) can select subsets of the FactsMap without coupling to its internals.",
+      "context_files": [
+        "crates/core/src/lib.rs",
+        "crates/core/src/category.rs"
+      ],
+      "interface_contract": "#[derive(Debug, Clone, Default)]\npub struct FactSelector {\n    categories: Option<Vec<FileCategory>>,\n    languages: Option<Vec<Language>>,\n}\n\nimpl FactSelector {\n    pub fn new() -> Self;\n    pub fn with_categories(self, categories: Vec<FileCategory>) -> Self;\n    pub fn with_languages(self, languages: Vec<Language>) -> Self;\n    /// Returns true if the given category passes this selector's filters.\n    pub fn matches(&self, category: FileCategory) -> bool;\n}",
+      "test_file": "crates/core/tests/selector_tests.rs",
+      "test_filter": "test(selector)",
+      "verify_command": "cargo xtask verify --filter selector",
+      "deliverables": [
+        "crates/core/src/selector.rs",
+        "crates/core/tests/selector_tests.rs"
+      ],
+      "smart": {
+        "specific": "Produces crates/core/src/selector.rs with FactSelector and builder + matches methods.",
+        "measurable": "cargo xtask verify --filter selector exits 0.",
+        "actionable": "Yes — depends only on FileCategory from FCORE-001, signatures fully specified.",
+        "relevant": "FactsMap::select() uses FactSelector. Reducers use it to filter input facts.",
+        "timebound": "Yes — single small struct, completable in one agent session."
+      },
+      "started_at": "2026-04-01T10:42:12.594112Z",
+      "completed_at": "2026-04-01T10:42:12.927175Z"
+    },
+    {
+      "id": "FCORE-003",
+      "title": "Define RootRelativePath newtype",
+      "status": "done",
+      "depends_on": [],
+      "objective": "Create a validated newtype for paths relative to workspace root, used as the canonical key in FactsMap and for deterministic hashing. Eliminates ambiguity between absolute and relative paths.",
+      "context_files": [
+        "crates/core/src/lib.rs",
+        "crates/core/Cargo.toml"
+      ],
+      "interface_contract": "#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]\npub struct RootRelativePath(String);\n\nimpl RootRelativePath {\n    /// Create from a known-relative string. Does not validate.\n    pub fn new(path: impl Into<String>) -> Self;\n    pub fn as_str(&self) -> &str;\n    /// Strip `root` prefix from `absolute` to produce a relative path. Returns None if not under root.\n    pub fn from_absolute(absolute: &std::path::Path, root: &std::path::Path) -> Option<Self>;\n    /// Join this relative path onto a root to get an absolute path.\n    pub fn to_path(&self, root: &std::path::Path) -> std::path::PathBuf;\n}\n\nimpl std::fmt::Display for RootRelativePath {\n    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result;\n}\n\nimpl AsRef<str> for RootRelativePath {\n    fn as_ref(&self) -> &str;\n}",
+      "test_file": "crates/core/tests/path_tests.rs",
+      "test_filter": "test(path)",
+      "verify_command": "cargo xtask verify --filter path",
+      "deliverables": [
+        "crates/core/src/path.rs",
+        "crates/core/tests/path_tests.rs"
+      ],
+      "smart": {
+        "specific": "Produces crates/core/src/path.rs with RootRelativePath newtype, from_absolute, to_path, Display, AsRef.",
+        "measurable": "cargo xtask verify --filter path exits 0.",
+        "actionable": "Yes — pure path manipulation, no external deps, signatures fully specified.",
+        "relevant": "FileFact uses RootRelativePath. FactsMap may key by it. Deterministic across machines.",
+        "timebound": "Yes — single newtype file, completable in one agent session."
+      },
+      "started_at": "2026-04-01T10:34:24.717343Z",
+      "completed_at": "2026-04-01T10:34:25.052295Z"
+    },
+    {
+      "id": "FACT-001",
+      "title": "Scaffold facts crate",
+      "status": "done",
+      "depends_on": [
+        "FCORE-001",
+        "FCORE-002",
+        "FCORE-003"
+      ],
+      "objective": "Create the crates/facts/ directory with Cargo.toml, lib.rs, and README.md so that subsequent FACT tasks have a compilation target. Depends on core types being merged first.",
+      "context_files": [
+        "Cargo.toml",
+        "crates/core/Cargo.toml",
+        "crates/parser/Cargo.toml",
+        "crates/core/README.md"
+      ],
+      "interface_contract": "// crates/facts/Cargo.toml\n[package]\nname = \"filescope-facts\"\n\n[dependencies]\nfilescope-core = { path = \"../core\" }\nfilescope-parser = { path = \"../parser\" }\nxxhash-rust = { version = \"0.8\", features = [\"xxh3\"] }\n\n// crates/facts/src/lib.rs\npub mod types;\npub mod extract;\npub mod collection;\npub mod custom;",
+      "test_file": "crates/facts/tests/scaffold_test.rs",
+      "test_filter": "test(scaffold)",
+      "verify_command": "cargo xtask verify --filter scaffold",
+      "deliverables": [
+        "crates/facts/Cargo.toml",
+        "crates/facts/src/lib.rs",
+        "crates/facts/README.md",
+        "crates/facts/tests/scaffold_test.rs"
+      ],
+      "smart": {
+        "specific": "Produces crates/facts/ with Cargo.toml, lib.rs (module declarations), README.md, and a smoke test.",
+        "measurable": "cargo xtask verify --filter scaffold exits 0 (crate compiles).",
+        "actionable": "Yes — boilerplate crate scaffolding, deps are known.",
+        "relevant": "All FACT-002+ tasks need this crate to exist. Unblocks two parallel tracks.",
+        "timebound": "Yes — boilerplate, completable in one agent session."
+      },
+      "started_at": "2026-04-01T10:47:02.419673Z",
+      "completed_at": "2026-04-01T10:47:02.762730Z"
+    },
+    {
+      "id": "FACT-002",
+      "title": "Define FileFact, ContentHash, FactsMap types",
+      "status": "done",
+      "depends_on": [
+        "FACT-001"
+      ],
+      "objective": "Define the core data structures for per-file facts: FileFact (parsed + classified + hashed), ContentHash (moved from graph), and FactsMap (indexed collection). These are the foundation the entire reducer pipeline consumes.",
+      "context_files": [
+        "crates/facts/src/lib.rs",
+        "crates/graph/src/types.rs",
+        "crates/graph/src/hash.rs",
+        "crates/core/src/category.rs",
+        "crates/core/src/selector.rs",
+        "crates/core/src/path.rs",
+        "crates/parser/src/types.rs"
+      ],
+      "interface_contract": "/// xxHash3-64 fingerprint for file content. Moved from graph crate.\n#[derive(Debug, Clone, PartialEq, Eq, Hash)]\npub struct ContentHash(pub [u8; 8]);\n\nimpl ContentHash {\n    pub fn from_bytes(data: &[u8]) -> Self;\n    pub fn to_hex(&self) -> String;\n}\n\n/// Pure per-file extraction result. Contains everything known about a single file\n/// without any cross-file resolution.\n#[derive(Debug)]\npub struct FileFact {\n    pub file_id: FileId,\n    pub path: RootRelativePath,\n    pub category: FileCategory,\n    pub content_hash: ContentHash,\n    pub parsed: ParsedFile,\n}\n\n/// Collection of FileFacts keyed by FileId. The primary input to the reducer pipeline.\n#[derive(Debug, Default)]\npub struct FactsMap {\n    facts: HashMap<FileId, FileFact>,\n}\n\nimpl FactsMap {\n    pub fn new() -> Self;\n    pub fn insert(&mut self, fact: FileFact);\n    pub fn get(&self, file_id: FileId) -> Option<&FileFact>;\n    pub fn iter(&self) -> impl Iterator<Item = (&FileId, &FileFact)>;\n    pub fn len(&self) -> usize;\n    pub fn is_empty(&self) -> bool;\n    pub fn select(&self, selector: &FactSelector) -> Vec<&FileFact>;\n}",
+      "test_file": "crates/facts/tests/types_tests.rs",
+      "test_filter": "test(facts_types)",
+      "verify_command": "cargo xtask verify --filter facts_types",
+      "deliverables": [
+        "crates/facts/src/types.rs",
+        "crates/facts/tests/types_tests.rs"
+      ],
+      "smart": {
+        "specific": "Produces crates/facts/src/types.rs with ContentHash, FileFact, FactsMap and all listed methods.",
+        "measurable": "cargo xtask verify --filter facts_types exits 0.",
+        "actionable": "Yes — ContentHash logic copied from graph/hash.rs, new types follow specified signatures.",
+        "relevant": "Every downstream task (FACT-003+, FGRAPH-002, RED-*) consumes FactsMap or FileFact.",
+        "timebound": "Yes — types + basic methods, completable in one agent session."
+      },
+      "started_at": "2026-04-01T10:51:53.788076Z",
+      "completed_at": "2026-04-01T10:51:54.103541Z"
+    },
+    {
+      "id": "FACT-003",
+      "title": "Implement single-file fact extraction",
+      "status": "done",
+      "depends_on": [
+        "FACT-002"
+      ],
+      "objective": "Implement a pure function that takes a single file path and produces a FileFact: read content, hash it, classify by extension, parse with tree-sitter. No cross-file resolution — purely local.",
+      "context_files": [
+        "crates/facts/src/types.rs",
+        "crates/parser/src/lib.rs",
+        "crates/parser/src/typescript.rs",
+        "crates/core/src/category.rs",
+        "crates/core/src/vfs.rs"
+      ],
+      "interface_contract": "/// Extract facts from a single file. Returns None if the file cannot be read\n/// or is not a supported language.\npub fn extract_file_fact(\n    path: &std::path::Path,\n    root: &std::path::Path,\n    file_id: FileId,\n    interner: &mut Interner,\n    vfs: &dyn Vfs,\n    diagnostics: &mut DiagnosticBag,\n) -> Option<FileFact>;",
+      "test_file": "crates/facts/tests/extract_tests.rs",
+      "test_filter": "test(extract)",
+      "verify_command": "cargo xtask verify --filter extract",
+      "deliverables": [
+        "crates/facts/src/extract.rs",
+        "crates/facts/tests/extract_tests.rs"
+      ],
+      "smart": {
+        "specific": "Produces crates/facts/src/extract.rs with extract_file_fact function.",
+        "measurable": "cargo xtask verify --filter extract exits 0.",
+        "actionable": "Yes — calls parser::parse_typescript, FileCategory::from_path, ContentHash::from_bytes. All deps available.",
+        "relevant": "FACT-004 calls this in a loop to build the full FactsMap.",
+        "timebound": "Yes — single function composing existing crate APIs, completable in one agent session."
+      },
+      "started_at": "2026-04-01T11:08:01.443886Z",
+      "completed_at": "2026-04-01T11:08:01.765269Z"
+    },
+    {
+      "id": "FACT-004",
+      "title": "Implement FactsMap collection from file set",
+      "status": "done",
+      "depends_on": [
+        "FACT-003"
+      ],
+      "objective": "Implement bulk fact collection: iterate a file set, call extract_file_fact for each, accumulate into a FactsMap. This is the entry point that replaces the parse phase of the old GraphBuilder.",
+      "context_files": [
+        "crates/facts/src/extract.rs",
+        "crates/facts/src/types.rs",
+        "crates/graph/src/build.rs",
+        "crates/core/src/vfs.rs"
+      ],
+      "interface_contract": "/// Collect facts for all files in the set. Skips files that fail extraction\n/// (diagnostics are accumulated). Returns a populated FactsMap.\npub fn collect_facts(\n    files: &[std::path::PathBuf],\n    root: &std::path::Path,\n    interner: &mut Interner,\n    vfs: &dyn Vfs,\n    diagnostics: &mut DiagnosticBag,\n) -> FactsMap;",
+      "test_file": "crates/facts/tests/collection_tests.rs",
+      "test_filter": "test(collection)",
+      "verify_command": "cargo xtask verify --filter collection",
+      "deliverables": [
+        "crates/facts/src/collection.rs",
+        "crates/facts/tests/collection_tests.rs"
+      ],
+      "smart": {
+        "specific": "Produces crates/facts/src/collection.rs with collect_facts function.",
+        "measurable": "cargo xtask verify --filter collection exits 0.",
+        "actionable": "Yes — loops over files calling extract_file_fact, inserts into FactsMap.",
+        "relevant": "FGRAPH-002 (BaseGraphBuilder) and EQUIV-001 (FactsPipelineBuilder) consume FactsMap from this function.",
+        "timebound": "Yes — simple loop + accumulation, completable in one agent session."
+      },
+      "started_at": "2026-04-01T11:12:38.836784Z",
+      "completed_at": "2026-04-01T11:12:39.154226Z"
+    },
+    {
+      "id": "FACT-005",
+      "title": "Write purity proptests for fact extraction",
+      "status": "done",
+      "depends_on": [
+        "FACT-004"
+      ],
+      "objective": "Write proptest-based tests verifying that fact extraction is deterministic: same file content always produces the same FileFact (content_hash, category, parse result). Guards against accidental non-determinism.",
+      "context_files": [
+        "crates/facts/src/extract.rs",
+        "crates/facts/src/collection.rs",
+        "crates/facts/src/types.rs",
+        "crates/core/src/vfs.rs"
+      ],
+      "interface_contract": "// No new production code. Test-only file using proptest.\n// Tests:\n// - extract_file_fact(same_content) produces identical ContentHash\n// - extract_file_fact(same_content) produces identical ParsedFile imports/exports\n// - collect_facts(same_files) produces identical FactsMap\n// - ContentHash::from_bytes is deterministic for arbitrary byte slices",
+      "test_file": "crates/facts/tests/proptest_facts.rs",
+      "test_filter": "test(proptest_facts)",
+      "verify_command": "cargo xtask verify --filter proptest_facts",
+      "deliverables": [
+        "crates/facts/tests/proptest_facts.rs"
+      ],
+      "smart": {
+        "specific": "Produces crates/facts/tests/proptest_facts.rs with determinism property tests.",
+        "measurable": "cargo xtask verify --filter proptest_facts exits 0.",
+        "actionable": "Yes — uses proptest crate with MemoryFs to generate random TS source and verify determinism.",
+        "relevant": "Guards the purity invariant that caching relies on. Gate for Phase 4.",
+        "timebound": "Yes — test-only file, completable in one agent session."
+      },
+      "started_at": "2026-04-01T13:24:50.891233Z",
+      "completed_at": "2026-04-01T13:24:51.218457Z"
+    },
+    {
+      "id": "FACT-006",
+      "title": "Implement tree-sitter query runner",
+      "status": "done",
+      "depends_on": [
+        "FACT-002"
+      ],
+      "objective": "Create a reusable engine that executes tree-sitter S-expression queries (.scm) against source code and returns structured matches. This enables custom user-defined extractors beyond the built-in parser.",
+      "context_files": [
+        "crates/facts/src/types.rs",
+        "crates/parser/src/typescript.rs",
+        "crates/core/src/category.rs"
+      ],
+      "interface_contract": "/// A single capture from a tree-sitter query match.\n#[derive(Debug, Clone, PartialEq, Eq)]\npub struct QueryCapture {\n    pub capture_name: String,\n    pub text: String,\n    pub span: Span,\n}\n\n/// Executes a compiled tree-sitter query against source code.\npub struct QueryRunner {\n    query_source: String,\n    language: Language,\n}\n\nimpl QueryRunner {\n    /// Compile a .scm query for the given language. Returns Err if query syntax is invalid.\n    pub fn new(query_source: &str, language: Language) -> Result<Self, String>;\n    /// Run the compiled query against source bytes. Returns all captures.\n    pub fn run(&self, source: &[u8]) -> Vec<QueryCapture>;\n}",
+      "test_file": "crates/facts/tests/query_runner_tests.rs",
+      "test_filter": "test(query_runner)",
+      "verify_command": "cargo xtask verify --filter query_runner",
+      "deliverables": [
+        "crates/facts/src/custom/mod.rs",
+        "crates/facts/src/custom/query_runner.rs",
+        "crates/facts/tests/query_runner_tests.rs"
+      ],
+      "smart": {
+        "specific": "Produces crates/facts/src/custom/query_runner.rs with QueryCapture, QueryRunner.",
+        "measurable": "cargo xtask verify --filter query_runner exits 0.",
+        "actionable": "Yes — wraps tree-sitter Query + QueryCursor APIs. Language→tree_sitter::Language dispatch via category.rs.",
+        "relevant": "FACT-007 (templates) and FACT-008 (config loading) build on QueryRunner.",
+        "timebound": "Yes — thin wrapper around tree-sitter query API, completable in one agent session."
+      },
+      "started_at": "2026-04-01T11:04:41.733340Z",
+      "completed_at": "2026-04-01T11:04:45.228408Z"
+    },
+    {
+      "id": "FACT-007",
+      "title": "Create built-in query templates",
+      "status": "done",
+      "depends_on": [
+        "FACT-006"
+      ],
+      "objective": "Ship built-in .scm query templates for common patterns: jest.mock() calls, dynamic require(), and React.lazy() imports. These detect edges the static parser misses.",
+      "context_files": [
+        "crates/facts/src/custom/query_runner.rs",
+        "crates/parser/src/typescript.rs"
+      ],
+      "interface_contract": "/// A named built-in query template.\n#[derive(Debug, Clone, Copy, PartialEq, Eq)]\npub enum BuiltinTemplate {\n    JestMock,\n    DynamicRequire,\n    ReactLazy,\n}\n\nimpl BuiltinTemplate {\n    /// Return the .scm query source for this template.\n    pub fn query_source(&self) -> &'static str;\n    /// Return the Language this template targets.\n    pub fn language(&self) -> Language;\n    /// Return all built-in templates.\n    pub fn all() -> &'static [BuiltinTemplate];\n}",
+      "test_file": "crates/facts/tests/template_tests.rs",
+      "test_filter": "test(template)",
+      "verify_command": "cargo xtask verify --filter template",
+      "deliverables": [
+        "crates/facts/src/custom/templates.rs",
+        "crates/facts/src/custom/queries/jest_mock.scm",
+        "crates/facts/src/custom/queries/dynamic_require.scm",
+        "crates/facts/src/custom/queries/react_lazy.scm",
+        "crates/facts/tests/template_tests.rs"
+      ],
+      "smart": {
+        "specific": "Produces templates.rs with BuiltinTemplate enum and 3 .scm query files.",
+        "measurable": "cargo xtask verify --filter template exits 0.",
+        "actionable": "Yes — write S-expressions matching known AST patterns, test with QueryRunner.",
+        "relevant": "FACT-008 uses templates as defaults. Reducers can use them for edge enrichment.",
+        "timebound": "Yes — 3 small query files + enum, completable in one agent session."
+      },
+      "started_at": "2026-04-01T11:19:30.274808Z",
+      "completed_at": "2026-04-01T11:19:30.584311Z"
+    },
+    {
+      "id": "FACT-008",
+      "title": "Implement extractor loading from filescope.toml",
+      "status": "done",
+      "depends_on": [
+        "FACT-007"
+      ],
+      "objective": "Load custom tree-sitter extractors from a [extractors] section in filescope.toml. Merges user-defined .scm queries with built-in templates. Enables project-specific fact extraction without code changes.",
+      "context_files": [
+        "crates/facts/src/custom/query_runner.rs",
+        "crates/facts/src/custom/templates.rs"
+      ],
+      "interface_contract": "/// Configuration for a custom extractor.\n#[derive(Debug, Clone)]\npub struct ExtractorConfig {\n    pub name: String,\n    pub query_file: std::path::PathBuf,\n    pub language: Language,\n}\n\n/// Load extractor configs from filescope.toml. Returns built-in templates\n/// merged with any user-defined extractors.\npub fn load_extractors(\n    config_path: &std::path::Path,\n    vfs: &dyn Vfs,\n) -> Result<Vec<ExtractorConfig>, String>;\n\n/// Build QueryRunners from a list of ExtractorConfigs.\npub fn build_runners(\n    configs: &[ExtractorConfig],\n    vfs: &dyn Vfs,\n) -> Result<Vec<(String, QueryRunner)>, String>;",
+      "test_file": "crates/facts/tests/config_tests.rs",
+      "test_filter": "test(extractor_config)",
+      "verify_command": "cargo xtask verify --filter extractor_config",
+      "deliverables": [
+        "crates/facts/src/custom/config.rs",
+        "crates/facts/tests/config_tests.rs"
+      ],
+      "smart": {
+        "specific": "Produces crates/facts/src/custom/config.rs with ExtractorConfig, load_extractors, build_runners.",
+        "measurable": "cargo xtask verify --filter extractor_config exits 0.",
+        "actionable": "Yes — TOML parsing of known schema, merges with BuiltinTemplate::all().",
+        "relevant": "End-to-end custom extractor story. Used by FactsPipelineBuilder to wire extractors.",
+        "timebound": "Yes — config parsing + merge logic, completable in one agent session."
+      },
+      "started_at": "2026-04-01T13:24:51.582311Z",
+      "completed_at": "2026-04-01T13:24:51.947913Z"
+    },
+    {
+      "id": "FGRAPH-001",
+      "title": "Add EdgeKind enum, extend FileEdge",
+      "status": "done",
+      "depends_on": [
+        "FACT-005"
+      ],
+      "objective": "Add an EdgeKind enum to classify import edges (resolved, unresolved, type-only, dynamic, side-effect). Extend FileEdge with a `kind` field defaulting to Resolved so the old GraphBuilder continues to work unchanged.",
+      "context_files": [
+        "crates/graph/src/types.rs",
+        "crates/graph/src/build.rs",
+        "crates/parser/src/types.rs"
+      ],
+      "interface_contract": "/// Classification of an import edge in the graph.\n#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]\npub enum EdgeKind {\n    /// Successfully resolved to a source file.\n    #[default]\n    Resolved,\n    /// Specifier could not be resolved.\n    Unresolved,\n    /// Type-only import (import type { ... }).\n    TypeOnly,\n    /// Dynamic import() expression.\n    Dynamic,\n    /// Side-effect import (import './styles.css').\n    SideEffect,\n}\n\n// FileEdge extended with:\npub struct FileEdge {\n    pub from: FileId,\n    pub to: FileId,\n    pub symbols: Vec<SymbolId>,\n    pub is_type_only: bool,\n    pub kind: EdgeKind,  // NEW — defaults to Resolved\n}",
+      "test_file": "crates/graph/tests/edge_kind_tests.rs",
+      "test_filter": "test(edge_kind)",
+      "verify_command": "cargo xtask verify --filter edge_kind",
+      "deliverables": [
+        "crates/graph/src/types.rs",
+        "crates/graph/tests/edge_kind_tests.rs"
+      ],
+      "smart": {
+        "specific": "Adds EdgeKind enum to graph/src/types.rs, extends FileEdge with kind field, updates all FileEdge construction sites.",
+        "measurable": "cargo xtask verify --filter edge_kind exits 0 AND cargo xtask verify passes (no regressions).",
+        "actionable": "Yes — add enum + one field + Default. Grep all FileEdge { constructions and add kind: EdgeKind::Resolved.",
+        "relevant": "BaseGraphBuilder (FGRAPH-002) and reducers classify edges by kind. Old builder gets default Resolved.",
+        "timebound": "Yes — enum + field addition + mechanical updates, completable in one agent session."
+      },
+      "started_at": "2026-04-01T13:35:26.103548Z",
+      "completed_at": "2026-04-01T13:35:26.415001Z"
+    },
+    {
+      "id": "FGRAPH-002",
+      "title": "Implement BaseGraphBuilder",
+      "status": "done",
+      "depends_on": [
+        "FGRAPH-001"
+      ],
+      "objective": "Implement BaseGraphBuilder that constructs an ImportGraph from a FactsMap. Creates nodes from FileFacts and unresolved edges from import records. No resolution — that's the reducer pipeline's job.",
+      "context_files": [
+        "crates/graph/src/types.rs",
+        "crates/graph/src/build.rs",
+        "crates/facts/src/types.rs",
+        "crates/parser/src/types.rs"
+      ],
+      "interface_contract": "/// Builds a base ImportGraph from extracted facts.\n/// Creates FileNodes and unresolved FileEdges (EdgeKind::Unresolved).\n/// Resolution is deferred to the reducer pipeline.\npub struct BaseGraphBuilder;\n\nimpl BaseGraphBuilder {\n    /// Build a base graph from facts. Every import record becomes an\n    /// Unresolved edge with `to` set to the interned specifier's FileId placeholder.\n    pub fn build(\n        facts: &FactsMap,\n        interner: &mut Interner,\n    ) -> ImportGraph;\n}",
+      "test_file": "crates/graph/tests/base_build_tests.rs",
+      "test_filter": "test(base_build)",
+      "verify_command": "cargo xtask verify --filter base_build",
+      "deliverables": [
+        "crates/graph/src/base_build.rs",
+        "crates/graph/tests/base_build_tests.rs"
+      ],
+      "smart": {
+        "specific": "Produces crates/graph/src/base_build.rs with BaseGraphBuilder::build().",
+        "measurable": "cargo xtask verify --filter base_build exits 0.",
+        "actionable": "Yes — iterates FactsMap, creates FileNode per FileFact, FileEdge per ImportRecord.",
+        "relevant": "RED-001+ (reducer pipeline) transforms the base graph into a fully resolved graph.",
+        "timebound": "Yes — single builder function, completable in one agent session."
+      },
+      "started_at": "2026-04-01T13:44:33.805971Z",
+      "completed_at": "2026-04-01T13:44:34.139488Z"
+    },
+    {
+      "id": "RED-001",
+      "title": "Define SpecifierResolution and ReducerContext",
+      "status": "done",
+      "depends_on": [
+        "FGRAPH-002"
+      ],
+      "objective": "Define the shared types that all reducers operate on: SpecifierResolution (the result of resolving a single specifier) and ReducerContext (mutable graph + immutable facts + utilities).",
+      "context_files": [
+        "crates/graph/src/types.rs",
+        "crates/graph/src/base_build.rs",
+        "crates/facts/src/types.rs",
+        "crates/resolver/src/types.rs",
+        "crates/core/src/vfs.rs"
+      ],
+      "interface_contract": "/// Result of attempting to resolve a single import specifier.\n#[derive(Debug, Clone, PartialEq, Eq)]\npub enum SpecifierResolution {\n    /// Resolved to a source file in the workspace.\n    Resolved { file_id: FileId, path: std::path::PathBuf },\n    /// Resolved to an external (third-party) package.\n    External { package_name: String },\n    /// Could not be resolved.\n    Unresolved,\n    /// This reducer does not handle this specifier; pass to next.\n    Skip,\n}\n\n/// Shared context passed to all reducers during pipeline execution.\npub struct ReducerContext<'a> {\n    pub graph: &'a mut ImportGraph,\n    pub facts: &'a FactsMap,\n    pub interner: &'a mut Interner,\n    pub vfs: &'a dyn Vfs,\n    pub root: &'a std::path::Path,\n    pub diagnostics: &'a mut DiagnosticBag,\n    pub topology: &'a WorkspaceTopology,\n}",
+      "test_file": "crates/graph/tests/reducer_types_tests.rs",
+      "test_filter": "test(reducer_types)",
+      "verify_command": "cargo xtask verify --filter reducer_types",
+      "deliverables": [
+        "crates/graph/src/reducer/mod.rs",
+        "crates/graph/src/reducer/types.rs",
+        "crates/graph/tests/reducer_types_tests.rs"
+      ],
+      "smart": {
+        "specific": "Produces crates/graph/src/reducer/types.rs with SpecifierResolution and ReducerContext.",
+        "measurable": "cargo xtask verify --filter reducer_types exits 0.",
+        "actionable": "Yes — pure type definitions, no logic. All referenced types exist from prior tasks.",
+        "relevant": "RED-002 (traits) and RED-003 (pipeline) use these types as parameters.",
+        "timebound": "Yes — type definitions only, completable in one agent session."
+      },
+      "started_at": "2026-04-01T13:50:12.959463Z",
+      "completed_at": "2026-04-01T13:50:13.286219Z"
+    },
+    {
+      "id": "RED-002",
+      "title": "Define SpecifierReducer, GraphReducer, EnrichmentReducer traits",
+      "status": "done",
+      "depends_on": [
+        "RED-001"
+      ],
+      "objective": "Define the three reducer trait families: SpecifierReducer (resolves a single specifier), GraphReducer (transforms the whole graph), EnrichmentReducer (adds metadata to nodes/edges). These are the extension points for the pipeline.",
+      "context_files": [
+        "crates/graph/src/reducer/types.rs",
+        "crates/graph/src/types.rs"
+      ],
+      "interface_contract": "/// Resolves a single import specifier to a file, external package, or nothing.\n/// Multiple SpecifierReducers are tried in order; first non-Skip wins.\npub trait SpecifierReducer: std::fmt::Debug {\n    fn resolve_specifier(\n        &self,\n        specifier: &str,\n        from_file: &std::path::Path,\n        ctx: &mut ReducerContext<'_>,\n    ) -> SpecifierResolution;\n}\n\n/// Transforms the graph as a whole (e.g. cycle breaking, barrel collapsing).\npub trait GraphReducer: std::fmt::Debug {\n    fn reduce(&self, ctx: &mut ReducerContext<'_>);\n}\n\n/// Enriches nodes/edges with metadata (e.g. content hashes, test classification).\npub trait EnrichmentReducer: std::fmt::Debug {\n    fn enrich(&self, ctx: &mut ReducerContext<'_>);\n}",
+      "test_file": "crates/graph/tests/reducer_traits_tests.rs",
+      "test_filter": "test(reducer_traits)",
+      "verify_command": "cargo xtask verify --filter reducer_traits",
+      "deliverables": [
+        "crates/graph/src/reducer/traits.rs",
+        "crates/graph/tests/reducer_traits_tests.rs"
+      ],
+      "smart": {
+        "specific": "Produces crates/graph/src/reducer/traits.rs with three trait definitions.",
+        "measurable": "cargo xtask verify --filter reducer_traits exits 0.",
+        "actionable": "Yes — trait definitions with method signatures. Test with no-op mock impls.",
+        "relevant": "RED-003 (Pipeline) composes these. RED-004-007 implement them.",
+        "timebound": "Yes — three small traits, completable in one agent session."
+      },
+      "started_at": "2026-04-01T13:50:13.622779Z",
+      "completed_at": "2026-04-01T13:50:13.928080Z"
+    },
+    {
+      "id": "RED-003",
+      "title": "Implement Pipeline executor",
+      "status": "done",
+      "depends_on": [
+        "RED-002"
+      ],
+      "objective": "Implement the Pipeline that chains reducers: first run all SpecifierReducers on every unresolved edge, then run GraphReducers, then EnrichmentReducers. Builder pattern for registration.",
+      "context_files": [
+        "crates/graph/src/reducer/types.rs",
+        "crates/graph/src/reducer/traits.rs",
+        "crates/graph/src/types.rs",
+        "crates/graph/src/base_build.rs"
+      ],
+      "interface_contract": "/// Composable pipeline of reducers that transforms a base ImportGraph\n/// into a fully resolved, enriched graph.\n#[derive(Debug)]\npub struct Pipeline {\n    specifier_reducers: Vec<Box<dyn SpecifierReducer>>,\n    graph_reducers: Vec<Box<dyn GraphReducer>>,\n    enrichment_reducers: Vec<Box<dyn EnrichmentReducer>>,\n}\n\nimpl Pipeline {\n    pub fn new() -> Self;\n    pub fn add_specifier_reducer(mut self, reducer: impl SpecifierReducer + 'static) -> Self;\n    pub fn add_graph_reducer(mut self, reducer: impl GraphReducer + 'static) -> Self;\n    pub fn add_enrichment_reducer(mut self, reducer: impl EnrichmentReducer + 'static) -> Self;\n    /// Execute all reducers in order: specifier → graph → enrichment.\n    pub fn execute(&self, ctx: &mut ReducerContext<'_>);\n}\n\nimpl Default for Pipeline {\n    fn default() -> Self;\n}",
+      "test_file": "crates/graph/tests/pipeline_tests.rs",
+      "test_filter": "test(pipeline)",
+      "verify_command": "cargo xtask verify --filter pipeline",
+      "deliverables": [
+        "crates/graph/src/reducer/pipeline.rs",
+        "crates/graph/tests/pipeline_tests.rs"
+      ],
+      "smart": {
+        "specific": "Produces crates/graph/src/reducer/pipeline.rs with Pipeline struct and execute method.",
+        "measurable": "cargo xtask verify --filter pipeline exits 0.",
+        "actionable": "Yes — iterates reducers in order, passes ReducerContext. Test with mock reducers.",
+        "relevant": "RED-004-007 (built-in reducers) plug into this. EQUIV-001 wires the default pipeline.",
+        "timebound": "Yes — iteration + delegation, completable in one agent session."
+      },
+      "started_at": "2026-04-01T13:50:14.257566Z",
+      "completed_at": "2026-04-01T13:50:14.583330Z"
+    },
+    {
+      "id": "RED-004",
+      "title": "Implement ExtensionProbeReducer",
+      "status": "done",
+      "depends_on": [
+        "RED-003"
+      ],
+      "objective": "Port the extension probing logic from resolver/extension_probing.rs into a SpecifierReducer. Resolves extensionless and JS-extension specifiers to TypeScript files.",
+      "context_files": [
+        "crates/resolver/src/extension_probing.rs",
+        "crates/graph/src/reducer/traits.rs",
+        "crates/graph/src/reducer/types.rs",
+        "crates/graph/src/reducer/pipeline.rs"
+      ],
+      "interface_contract": "/// SpecifierReducer that resolves imports by probing TypeScript extensions.\n/// Handles: extensionless, .js→.ts remapping, index file fallback.\n#[derive(Debug)]\npub struct ExtensionProbeReducer;\n\nimpl ExtensionProbeReducer {\n    pub fn new() -> Self;\n}\n\nimpl SpecifierReducer for ExtensionProbeReducer {\n    fn resolve_specifier(\n        &self,\n        specifier: &str,\n        from_file: &std::path::Path,\n        ctx: &mut ReducerContext<'_>,\n    ) -> SpecifierResolution;\n}",
+      "test_file": "crates/graph/tests/extension_probe_reducer_tests.rs",
+      "test_filter": "test(extension_probe_reducer)",
+      "verify_command": "cargo xtask verify --filter extension_probe_reducer",
+      "deliverables": [
+        "crates/graph/src/reducer/builtins/mod.rs",
+        "crates/graph/src/reducer/builtins/extension_probe.rs",
+        "crates/graph/tests/extension_probe_reducer_tests.rs"
+      ],
+      "smart": {
+        "specific": "Produces extension_probe.rs implementing SpecifierReducer with probe_extensions logic.",
+        "measurable": "cargo xtask verify --filter extension_probe_reducer exits 0.",
+        "actionable": "Yes — port probe_extensions() into resolve_specifier(), same logic, new interface.",
+        "relevant": "Default pipeline needs this for TypeScript resolution. EQUIV tests verify parity.",
+        "timebound": "Yes — port of existing logic, completable in one agent session."
+      },
+      "started_at": "2026-04-01T13:53:58.477796Z",
+      "completed_at": "2026-04-01T13:53:58.814241Z"
+    },
+    {
+      "id": "RED-005",
+      "title": "Implement WorkspaceReducer",
+      "status": "done",
+      "depends_on": [
+        "RED-003"
+      ],
+      "objective": "Port workspace package resolution from resolver/typescript.rs into a SpecifierReducer. Resolves bare specifiers (e.g. '@scope/pkg') to workspace package entry points.",
+      "context_files": [
+        "crates/resolver/src/typescript.rs",
+        "crates/resolver/src/types.rs",
+        "crates/graph/src/reducer/traits.rs",
+        "crates/graph/src/reducer/types.rs",
+        "crates/core/src/workspace.rs"
+      ],
+      "interface_contract": "/// SpecifierReducer that resolves bare package specifiers to workspace packages.\n/// Handles: workspace package lookup, subpath exports, entry point resolution.\n#[derive(Debug)]\npub struct WorkspaceReducer;\n\nimpl WorkspaceReducer {\n    pub fn new() -> Self;\n}\n\nimpl SpecifierReducer for WorkspaceReducer {\n    fn resolve_specifier(\n        &self,\n        specifier: &str,\n        from_file: &std::path::Path,\n        ctx: &mut ReducerContext<'_>,\n    ) -> SpecifierResolution;\n}",
+      "test_file": "crates/graph/tests/workspace_reducer_tests.rs",
+      "test_filter": "test(workspace_reducer)",
+      "verify_command": "cargo xtask verify --filter workspace_reducer",
+      "deliverables": [
+        "crates/graph/src/reducer/builtins/workspace.rs",
+        "crates/graph/tests/workspace_reducer_tests.rs"
+      ],
+      "smart": {
+        "specific": "Produces workspace.rs implementing SpecifierReducer with workspace resolution logic.",
+        "measurable": "cargo xtask verify --filter workspace_reducer exits 0.",
+        "actionable": "Yes — port resolve_workspace_package/subpath into resolve_specifier, topology from ReducerContext.",
+        "relevant": "Default pipeline needs this for monorepo support. EQUIV tests verify parity.",
+        "timebound": "Yes — port of existing logic, completable in one agent session."
+      },
+      "started_at": "2026-04-01T13:53:59.155457Z",
+      "completed_at": "2026-04-01T13:53:59.500343Z"
+    },
+    {
+      "id": "RED-006",
+      "title": "Implement TestClassifierReducer",
+      "status": "done",
+      "depends_on": [
+        "RED-003"
+      ],
+      "objective": "Implement an EnrichmentReducer that classifies graph nodes as test files based on path patterns (*.test.ts, *.spec.ts, __tests__/). Replaces the inline logic in the old GraphBuilder.",
+      "context_files": [
+        "crates/graph/src/build.rs",
+        "crates/graph/src/types.rs",
+        "crates/graph/src/reducer/traits.rs",
+        "crates/graph/src/reducer/types.rs"
+      ],
+      "interface_contract": "/// EnrichmentReducer that sets `is_test_file` on FileNodes based on path patterns.\n#[derive(Debug)]\npub struct TestClassifierReducer;\n\nimpl TestClassifierReducer {\n    pub fn new() -> Self;\n}\n\nimpl EnrichmentReducer for TestClassifierReducer {\n    fn enrich(&self, ctx: &mut ReducerContext<'_>);\n}\n\n/// Exposed for testing: checks if a path matches test file patterns.\npub fn is_test_file_path(path: &std::path::Path) -> bool;",
+      "test_file": "crates/graph/tests/test_classifier_tests.rs",
+      "test_filter": "test(test_classifier)",
+      "verify_command": "cargo xtask verify --filter test_classifier",
+      "deliverables": [
+        "crates/graph/src/reducer/builtins/test_classifier.rs",
+        "crates/graph/tests/test_classifier_tests.rs"
+      ],
+      "smart": {
+        "specific": "Produces test_classifier.rs implementing EnrichmentReducer with path-based test detection.",
+        "measurable": "cargo xtask verify --filter test_classifier exits 0.",
+        "actionable": "Yes — port is_test_file_path() from build.rs, iterate graph nodes and set flag.",
+        "relevant": "Default pipeline needs this. Affected-set computation depends on is_test_file.",
+        "timebound": "Yes — simple pattern matching, completable in one agent session."
+      },
+      "started_at": "2026-04-01T13:53:59.825564Z",
+      "completed_at": "2026-04-01T13:54:00.160115Z"
+    },
+    {
+      "id": "RED-007",
+      "title": "Implement ContentHash enrichment reducer",
+      "status": "done",
+      "depends_on": [
+        "RED-003"
+      ],
+      "objective": "Move content hash computation into an EnrichmentReducer. Reads hashes from FactsMap (already computed during extraction) and attaches them to graph nodes. Updates the graph crate's ContentHash import path.",
+      "context_files": [
+        "crates/graph/src/hash.rs",
+        "crates/graph/src/types.rs",
+        "crates/facts/src/types.rs",
+        "crates/graph/src/reducer/traits.rs",
+        "crates/graph/src/reducer/types.rs"
+      ],
+      "interface_contract": "/// EnrichmentReducer that attaches ContentHash from FactsMap to graph nodes.\n#[derive(Debug)]\npub struct ContentHashReducer;\n\nimpl ContentHashReducer {\n    pub fn new() -> Self;\n}\n\nimpl EnrichmentReducer for ContentHashReducer {\n    fn enrich(&self, ctx: &mut ReducerContext<'_>);\n}",
+      "test_file": "crates/graph/tests/content_hash_reducer_tests.rs",
+      "test_filter": "test(content_hash_reducer)",
+      "verify_command": "cargo xtask verify --filter content_hash_reducer",
+      "deliverables": [
+        "crates/graph/src/reducer/builtins/content_hash.rs",
+        "crates/graph/tests/content_hash_reducer_tests.rs"
+      ],
+      "smart": {
+        "specific": "Produces content_hash.rs implementing EnrichmentReducer. Re-exports ContentHash from facts crate.",
+        "measurable": "cargo xtask verify --filter content_hash_reducer exits 0.",
+        "actionable": "Yes — reads pre-computed hashes from FactsMap, stores on graph. No new hashing logic.",
+        "relevant": "Completes the hash story: extraction in facts, attachment in graph via reducer.",
+        "timebound": "Yes — thin reducer reading existing data, completable in one agent session."
+      },
+      "started_at": "2026-04-01T13:54:00.515364Z",
+      "completed_at": "2026-04-01T13:54:00.854092Z"
+    },
+    {
+      "id": "EQUIV-001",
+      "title": "Implement FactsPipelineBuilder convenience constructor",
+      "status": "done",
+      "depends_on": [
+        "RED-004",
+        "RED-005",
+        "RED-006",
+        "RED-007"
+      ],
+      "objective": "Create a convenience builder that wires up the full facts-based pipeline: collect_facts → BaseGraphBuilder → Pipeline with all 4 built-in reducers. Drop-in replacement for the old GraphBuilder.",
+      "context_files": [
+        "crates/graph/src/build.rs",
+        "crates/graph/src/base_build.rs",
+        "crates/graph/src/reducer/pipeline.rs",
+        "crates/graph/src/reducer/builtins/extension_probe.rs",
+        "crates/graph/src/reducer/builtins/workspace.rs",
+        "crates/graph/src/reducer/builtins/test_classifier.rs",
+        "crates/graph/src/reducer/builtins/content_hash.rs",
+        "crates/facts/src/collection.rs"
+      ],
+      "interface_contract": "/// Convenience builder that wires the full facts → base graph → reducer pipeline.\n/// Produces the same result as the old GraphBuilder but via the new architecture.\npub struct FactsPipelineBuilder {\n    interner: Interner,\n    diagnostics: DiagnosticBag,\n}\n\nimpl FactsPipelineBuilder {\n    pub fn new() -> Self;\n    pub fn build(\n        mut self,\n        files: &[std::path::PathBuf],\n        root: &std::path::Path,\n        topology: &WorkspaceTopology,\n        vfs: &dyn Vfs,\n    ) -> GraphBuildResult;\n}\n\nimpl Default for FactsPipelineBuilder {\n    fn default() -> Self;\n}",
+      "test_file": "crates/graph/tests/facts_pipeline_tests.rs",
+      "test_filter": "test(facts_pipeline)",
+      "verify_command": "cargo xtask verify --filter facts_pipeline",
+      "deliverables": [
+        "crates/graph/src/facts_pipeline.rs",
+        "crates/graph/tests/facts_pipeline_tests.rs"
+      ],
+      "smart": {
+        "specific": "Produces crates/graph/src/facts_pipeline.rs with FactsPipelineBuilder.",
+        "measurable": "cargo xtask verify --filter facts_pipeline exits 0.",
+        "actionable": "Yes — composes collect_facts + BaseGraphBuilder + Pipeline with default reducers.",
+        "relevant": "EQUIV-002/003 test this against the old GraphBuilder for equivalence.",
+        "timebound": "Yes — wiring/composition, completable in one agent session."
+      },
+      "started_at": "2026-04-01T13:58:11.165314Z",
+      "completed_at": "2026-04-01T13:58:11.489986Z"
+    },
+    {
+      "id": "EQUIV-002",
+      "title": "Write fixture-based equivalence tests",
+      "status": "done",
+      "depends_on": [
+        "EQUIV-001"
+      ],
+      "objective": "Write tests that run both the old GraphBuilder and the new FactsPipelineBuilder on the same fixture files, then assert the resulting ImportGraphs are structurally identical (same nodes, same edges, same hashes).",
+      "context_files": [
+        "crates/graph/src/build.rs",
+        "crates/graph/src/facts_pipeline.rs",
+        "crates/graph/src/types.rs",
+        "crates/graph/tests/base_build_tests.rs"
+      ],
+      "interface_contract": "// No new production code. Test-only file.\n// Tests must cover:\n// - Simple: A imports B (relative)\n// - Transitive: A → B → C\n// - Type-only imports\n// - Dynamic imports\n// - Side-effect imports\n// - Workspace package imports\n// - Extension probing (.js → .ts)\n// - Index file resolution\n// - External package detection\n// - Test file classification\n// - Content hashes match\n// Each test: build with GraphBuilder, build with FactsPipelineBuilder, assert_eq on graph structure.",
+      "test_file": "crates/graph/tests/equivalence_tests.rs",
+      "test_filter": "test(equivalence)",
+      "verify_command": "cargo xtask verify --filter equivalence",
+      "deliverables": [
+        "crates/graph/tests/equivalence_tests.rs"
+      ],
+      "smart": {
+        "specific": "Produces crates/graph/tests/equivalence_tests.rs with 10+ fixture-based comparison tests.",
+        "measurable": "cargo xtask verify --filter equivalence exits 0.",
+        "actionable": "Yes — uses MemoryFs fixtures, runs both builders, compares node/edge sets.",
+        "relevant": "Definitive correctness proof that the new pipeline matches the old builder.",
+        "timebound": "Yes — test file using existing APIs, completable in one agent session."
+      },
+      "started_at": "2026-04-01T14:00:17.652931Z",
+      "completed_at": "2026-04-01T14:00:17.987373Z"
+    },
+    {
+      "id": "EQUIV-003",
+      "title": "Write equivalence proptests",
+      "status": "done",
+      "depends_on": [
+        "EQUIV-002"
+      ],
+      "objective": "Write proptest-based equivalence tests that generate random TypeScript file sets and verify both pipelines produce identical graphs. Catches edge cases that hand-written fixtures miss.",
+      "context_files": [
+        "crates/graph/tests/equivalence_tests.rs",
+        "crates/graph/src/build.rs",
+        "crates/graph/src/facts_pipeline.rs",
+        "crates/core/src/vfs.rs"
+      ],
+      "interface_contract": "// No new production code. Test-only file using proptest.\n// Strategy: generate random sets of TypeScript files with random import statements.\n// For each generated set:\n// 1. Build with GraphBuilder\n// 2. Build with FactsPipelineBuilder\n// 3. Assert identical node sets, edge sets, and content hashes\n// Proptest config: 256 cases, max shrink iters 1024.",
+      "test_file": "crates/graph/tests/equivalence_proptest.rs",
+      "test_filter": "test(equivalence_proptest)",
+      "verify_command": "cargo xtask verify --filter equivalence_proptest",
+      "deliverables": [
+        "crates/graph/tests/equivalence_proptest.rs"
+      ],
+      "smart": {
+        "specific": "Produces crates/graph/tests/equivalence_proptest.rs with property-based equivalence tests.",
+        "measurable": "cargo xtask verify --filter equivalence_proptest exits 0.",
+        "actionable": "Yes — generate random MemoryFs content, run both builders, compare. Strategy from proptest crate.",
+        "relevant": "Final verification — if this passes, the new pipeline is a proven drop-in replacement.",
+        "timebound": "Yes — test file, completable in one agent session."
+      },
+      "started_at": "2026-04-01T14:00:18.313670Z",
+      "completed_at": "2026-04-01T14:00:18.647726Z"
+    }
+  ],
+  "phases": [
+    {
+      "id": 0,
+      "name": "Foundation Types (core)",
+      "task_ids": [
+        "FCORE-001",
+        "FCORE-002",
+        "FCORE-003"
+      ]
+    },
+    {
+      "id": 1,
+      "name": "Facts Crate Scaffold",
+      "task_ids": [
+        "FACT-001"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "FileFact + FactsMap",
+      "task_ids": [
+        "FACT-002",
+        "FACT-003",
+        "FACT-004",
+        "FACT-005"
+      ]
+    },
+    {
+      "id": 3,
+      "name": "Custom Extractors",
+      "task_ids": [
+        "FACT-006",
+        "FACT-007",
+        "FACT-008"
+      ]
+    },
+    {
+      "id": 4,
+      "name": "Base Graph + Edge Kinds",
+      "task_ids": [
+        "FGRAPH-001",
+        "FGRAPH-002"
+      ]
+    },
+    {
+      "id": 5,
+      "name": "Reducer Framework",
+      "task_ids": [
+        "RED-001",
+        "RED-002",
+        "RED-003"
+      ]
+    },
+    {
+      "id": 6,
+      "name": "Built-in Reducers",
+      "task_ids": [
+        "RED-004",
+        "RED-005",
+        "RED-006",
+        "RED-007"
+      ]
+    },
+    {
+      "id": 7,
+      "name": "Equivalence Proof",
+      "task_ids": [
+        "EQUIV-001",
+        "EQUIV-002",
+        "EQUIV-003"
+      ]
+    }
+  ]
+}
