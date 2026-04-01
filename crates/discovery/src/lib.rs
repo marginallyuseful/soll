@@ -11,17 +11,27 @@
 //! # How to use
 //!
 //! ```rust
-//! use filescope_discovery::{DiscoveryOptions, SourceSnapshot};
+//! use filescope_discovery::{DiscoveryOptions, ExplicitSources, SourceDiscovery};
+//! use std::path::{Path, PathBuf};
 //!
-//! // Configure discovery with defaults (Auto mode, no change detection).
-//! let opts = DiscoveryOptions::default();
+//! let sources = ExplicitSources::new(vec![
+//!     PathBuf::from("/project/src/main.ts"),
+//!     PathBuf::from("/project/src/utils.ts"),
+//! ]);
 //!
-//! // In the future, pass `opts` to a discoverer implementation:
-//! // let snapshot = GitDiscoverer::new(root).discover(&opts)?;
+//! let options = DiscoveryOptions::default();
+//! let snapshot = sources.discover(Path::new("/project"), &options).unwrap();
+//! assert_eq!(snapshot.all_files.len(), 2);
 //! ```
 
+pub mod ci;
 pub mod error;
+pub mod explicit;
+pub(crate) mod filter;
+pub mod traits;
 pub mod types;
 
 pub use error::DiscoveryError;
+pub use explicit::ExplicitSources;
+pub use traits::SourceDiscovery;
 pub use types::{DiscoveryMode, DiscoveryOptions, SourceSnapshot};

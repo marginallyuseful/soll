@@ -39,7 +39,7 @@
     {
       "id": "DISC-002",
       "title": "Define SourceDiscovery trait, ExplicitSources, is_ci, filter helpers",
-      "status": "pending",
+      "status": "done",
       "depends_on": [
         "DISC-001"
       ],
@@ -71,7 +71,9 @@
         "actionable": "Yes — trait definitions and simple impls, all signatures specified.",
         "relevant": "DISC-003..007 all depend on the trait and filter helpers.",
         "timebound": "Yes — trait + thin impls, one session."
-      }
+      },
+      "started_at": "2026-04-01T15:33:45.364046Z",
+      "completed_at": "2026-04-01T15:39:16.892262Z"
     },
     {
       "id": "DISC-003",
