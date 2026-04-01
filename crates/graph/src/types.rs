@@ -171,6 +171,14 @@ impl ImportGraph {
         self.nodes.get(&id)
     }
 
+    /// Returns a mutable reference to the node for the given file id.
+    ///
+    /// Used by enrichment reducers to update node metadata (e.g. `is_test_file`)
+    /// after the graph structure has been finalized.
+    pub fn node_mut(&mut self, id: FileId) -> Option<&mut FileNode> {
+        self.nodes.get_mut(&id)
+    }
+
     /// Returns the forward edges (files imported by `id`).
     ///
     /// Returns an empty slice if `id` has no outgoing edges.

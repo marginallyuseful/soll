@@ -50,6 +50,17 @@ impl WorkspaceTopology {
         }
     }
 
+    /// Creates an empty topology with no packages, rooted at the current directory.
+    ///
+    /// Useful in tests and as a default when no workspace discovery has been run.
+    pub fn empty() -> Self {
+        Self {
+            root: PathBuf::new(),
+            packages: Vec::new(),
+            by_name: HashMap::new(),
+        }
+    }
+
     /// Returns all packages in discovery order.
     pub fn packages(&self) -> &[WorkspacePackage] {
         &self.packages

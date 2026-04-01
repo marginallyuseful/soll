@@ -1,0 +1,58 @@
+//! Shared types used by all reducers in the pipeline.
+//!
+//! [`SpecifierResolution`] is the result of a single specifier resolution attempt.
+//! [`ReducerContext`] bundles mutable graph state with immutable facts and utilities
+//! so reducers have a single parameter to thread through.
+
+use std::path::{Path, PathBuf};
+
+use filescope_core::{DiagnosticBag, FileId, Interner, Vfs, WorkspaceTopology};
+use filescope_facts::types::FactsMap;
+
+use crate::types::ImportGraph;
+
+/// Result of attempting to resolve a single import specifier.
+///
+/// Returned by [`super::traits::SpecifierReducer::resolve_specifier`].
+/// The pipeline tries each reducer in order; the first non-[`Skip`] result wins.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SpecifierResolution {
+    /// Resolved to a source file in the workspace.
+    Resolved {
+        /// Interned file ID of the resolved target.
+        file_id: FileId,
+        /// Absolute path to the resolved file.
+        path: PathBuf,
+    },
+    /// Resolved to an external (third-party) package.
+    External {
+        /// Package name (e.g. `"react"`, `"@scope/pkg"`).
+        package_name: String,
+    },
+    /// Could not be resolved by any reducer.
+    Unresolved,
+    /// This reducer does not handle this specifier; pass to the next one.
+    Skip,
+}
+
+/// Shared context passed to all reducers during pipeline execution.
+///
+/// Bundles mutable references to the graph and interner with immutable
+/// references to facts, filesystem, workspace topology, and diagnostics.
+/// Reducers receive this as their sole parameter, keeping signatures uniform.
+pub struct ReducerContext<'a> {
+    /// The import graph being built. Reducers add edges, modify nodes, etc.
+    pub graph: &'a mut ImportGraph,
+    /// Extracted per-file facts. Immutable during pipeline execution.
+    pub facts: &'a FactsMap,
+    /// String interner for interning new paths/specifiers discovered during reduction.
+    pub interner: &'a mut Interner,
+    /// Virtual filesystem for reading files during resolution.
+    pub vfs: &'a dyn Vfs,
+    /// Absolute path to the workspace root.
+    pub root: &'a Path,
+    /// Sink for non-fatal errors encountered during reduction.
+    pub diagnostics: &'a mut DiagnosticBag,
+    /// Workspace package topology for resolving bare specifiers.
+    pub topology: &'a WorkspaceTopology,
+}

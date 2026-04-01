@@ -10,6 +10,7 @@ pub mod base_build;
 pub mod build;
 pub mod cycles;
 pub mod hash;
+pub mod reducer;
 pub mod types;
 
 pub use affected::{AffectedSet, AffectedTestCase};
