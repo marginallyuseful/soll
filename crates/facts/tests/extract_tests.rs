@@ -1,0 +1,175 @@
+//! Integration tests for single-file fact extraction.
+//!
+//! Verifies that `extract_file_fact` correctly classifies files by language,
+//! computes content hashes, parses imports, and handles error cases (missing file,
+//! file outside root). All tests use `MemoryFs` to avoid disk I/O.
+
+use std::path::Path;
+
+use filescope_core::category::{FileCategory, Language};
+use filescope_core::{DiagnosticBag, ErrorCode, FileId, Interner, MemoryFs};
+use filescope_facts::extract::extract_file_fact;
+use filescope_facts::types::ContentHash;
+
+/// Builds a `FileId` by interning the given path string.
+fn make_file_id(path: &str, interner: &mut Interner) -> FileId {
+    FileId::new(interner.intern(path))
+}
+
+#[test]
+fn extract_ts_file_returns_some_with_correct_category_hash_and_imports() {
+    let mut fs = MemoryFs::new();
+    let root = Path::new("/project");
+    let file_path = Path::new("/project/src/index.ts");
+    let src = "import { foo } from './utils';";
+    fs.add_file("/project/src/index.ts", src);
+
+    let mut interner = Interner::new();
+    let mut diagnostics = DiagnosticBag::new();
+    let file_id = make_file_id("/project/src/index.ts", &mut interner);
+
+    let fact = extract_file_fact(
+        file_path,
+        root,
+        file_id,
+        &mut interner,
+        &fs,
+        &mut diagnostics,
+    );
+
+    assert!(fact.is_some(), "expected Some for a valid .ts file");
+    let fact = fact.unwrap();
+
+    assert_eq!(fact.category, FileCategory::Source(Language::TypeScript));
+    assert_eq!(fact.content_hash, ContentHash::from_bytes(src.as_bytes()));
+    assert_eq!(fact.path.as_str(), "src/index.ts");
+    assert_eq!(fact.parsed.imports.len(), 1);
+    assert!(diagnostics.is_empty());
+}
+
+#[test]
+fn extract_tsx_file_returns_some_with_tsx_language() {
+    let mut fs = MemoryFs::new();
+    let root = Path::new("/project");
+    let file_path = Path::new("/project/src/App.tsx");
+    let src = "export default function App() { return <div />; }";
+    fs.add_file("/project/src/App.tsx", src);
+
+    let mut interner = Interner::new();
+    let mut diagnostics = DiagnosticBag::new();
+    let file_id = make_file_id("/project/src/App.tsx", &mut interner);
+
+    let fact = extract_file_fact(
+        file_path,
+        root,
+        file_id,
+        &mut interner,
+        &fs,
+        &mut diagnostics,
+    );
+
+    assert!(fact.is_some(), "expected Some for a valid .tsx file");
+    assert_eq!(
+        fact.unwrap().category,
+        FileCategory::Source(Language::TypeScriptReact)
+    );
+}
+
+#[test]
+fn extract_json_file_returns_none() {
+    let mut fs = MemoryFs::new();
+    let root = Path::new("/project");
+    let file_path = Path::new("/project/package.json");
+    fs.add_file("/project/package.json", r#"{"name":"test"}"#);
+
+    let mut interner = Interner::new();
+    let mut diagnostics = DiagnosticBag::new();
+    let file_id = make_file_id("/project/package.json", &mut interner);
+
+    let fact = extract_file_fact(
+        file_path,
+        root,
+        file_id,
+        &mut interner,
+        &fs,
+        &mut diagnostics,
+    );
+
+    assert!(fact.is_none(), "expected None for .json file");
+    assert!(diagnostics.is_empty());
+}
+
+#[test]
+fn extract_file_not_under_root_returns_none() {
+    let mut fs = MemoryFs::new();
+    let root = Path::new("/project");
+    let file_path = Path::new("/other/src/index.ts");
+    fs.add_file("/other/src/index.ts", "export const x = 1;");
+
+    let mut interner = Interner::new();
+    let mut diagnostics = DiagnosticBag::new();
+    let file_id = make_file_id("/other/src/index.ts", &mut interner);
+
+    let fact = extract_file_fact(
+        file_path,
+        root,
+        file_id,
+        &mut interner,
+        &fs,
+        &mut diagnostics,
+    );
+
+    assert!(fact.is_none(), "expected None when file is outside root");
+}
+
+#[test]
+fn extract_nonexistent_file_returns_none_with_diagnostic() {
+    let fs = MemoryFs::new();
+    let root = Path::new("/project");
+    let file_path = Path::new("/project/src/missing.ts");
+
+    let mut interner = Interner::new();
+    let mut diagnostics = DiagnosticBag::new();
+    let file_id = make_file_id("/project/src/missing.ts", &mut interner);
+
+    let fact = extract_file_fact(
+        file_path,
+        root,
+        file_id,
+        &mut interner,
+        &fs,
+        &mut diagnostics,
+    );
+
+    assert!(fact.is_none(), "expected None for nonexistent file");
+    assert_eq!(diagnostics.len(), 1);
+    assert_eq!(diagnostics.diagnostics()[0].code, ErrorCode::IoError);
+}
+
+#[test]
+fn extract_js_file_returns_some_with_javascript_language() {
+    let mut fs = MemoryFs::new();
+    let root = Path::new("/project");
+    let file_path = Path::new("/project/src/utils.js");
+    let src = "export function add(a, b) { return a + b; }";
+    fs.add_file("/project/src/utils.js", src);
+
+    let mut interner = Interner::new();
+    let mut diagnostics = DiagnosticBag::new();
+    let file_id = make_file_id("/project/src/utils.js", &mut interner);
+
+    let fact = extract_file_fact(
+        file_path,
+        root,
+        file_id,
+        &mut interner,
+        &fs,
+        &mut diagnostics,
+    );
+
+    assert!(fact.is_some(), "expected Some for a valid .js file");
+    assert_eq!(
+        fact.unwrap().category,
+        FileCategory::Source(Language::JavaScript)
+    );
+}

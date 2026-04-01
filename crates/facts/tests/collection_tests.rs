@@ -1,0 +1,106 @@
+//! Integration tests for batch fact collection.
+//!
+//! Verifies that `collect_facts` correctly aggregates per-file extraction
+//! results, skips non-TS files without emitting diagnostics, and records
+//! a diagnostic (while still returning other facts) when a file cannot be read.
+//!
+//! All tests use `MemoryFs` to avoid disk I/O.
+
+use std::path::{Path, PathBuf};
+
+use filescope_core::{DiagnosticBag, Interner, MemoryFs};
+use filescope_facts::collection::collect_facts;
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+/// Builds a `MemoryFs` pre-loaded with all provided `(path, content)` pairs.
+fn make_fs(entries: &[(&str, &str)]) -> MemoryFs {
+    let mut fs = MemoryFs::new();
+    for (path, content) in entries {
+        fs.add_file(path, content);
+    }
+    fs
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+#[test]
+fn collect_facts_empty_list_returns_empty_map() {
+    // Passing an empty file set must produce an empty FactsMap with zero
+    // diagnostics — no extraction logic should run at all.
+    let fs = MemoryFs::new();
+    let mut interner = Interner::new();
+    let mut diagnostics = DiagnosticBag::new();
+    let root = Path::new("/project");
+
+    let map = collect_facts(&[], root, &mut interner, &fs, &mut diagnostics);
+
+    assert_eq!(map.len(), 0, "empty input must yield empty map");
+    assert!(diagnostics.is_empty(), "no diagnostics for empty input");
+}
+
+#[test]
+fn collect_facts_two_ts_files_returns_map_with_len_two() {
+    // The happy-path case: two distinct TypeScript source files both land in
+    // the FactsMap with no diagnostics.
+    let fs = make_fs(&[
+        ("/project/src/a.ts", "export const a = 1;"),
+        ("/project/src/b.ts", "export const b = 2;"),
+    ]);
+    let mut interner = Interner::new();
+    let mut diagnostics = DiagnosticBag::new();
+    let root = Path::new("/project");
+    let files = vec![
+        PathBuf::from("/project/src/a.ts"),
+        PathBuf::from("/project/src/b.ts"),
+    ];
+
+    let map = collect_facts(&files, root, &mut interner, &fs, &mut diagnostics);
+
+    assert_eq!(map.len(), 2, "expected two facts for two TS files");
+    assert!(diagnostics.is_empty(), "no diagnostics for valid TS files");
+}
+
+#[test]
+fn collect_facts_skips_json_files_without_diagnostic() {
+    // Non-TS files (JSON, TOML, …) should be skipped silently: no entry in the
+    // map, no diagnostic, because callers may pass any paths from a directory
+    // walk and it is not an error to include non-source files.
+    let fs = make_fs(&[("/project/package.json", r#"{"name":"test"}"#)]);
+    let mut interner = Interner::new();
+    let mut diagnostics = DiagnosticBag::new();
+    let root = Path::new("/project");
+    let files = vec![PathBuf::from("/project/package.json")];
+
+    let map = collect_facts(&files, root, &mut interner, &fs, &mut diagnostics);
+
+    assert_eq!(map.len(), 0, "JSON file must not produce a fact");
+    assert!(
+        diagnostics.is_empty(),
+        "skipping non-TS files must be silent"
+    );
+}
+
+#[test]
+fn collect_facts_nonexistent_file_adds_diagnostic_and_returns_other_facts() {
+    // When one file in a batch cannot be read the function must:
+    //  1. Emit exactly one diagnostic for the missing file.
+    //  2. Still return facts for any other valid files in the batch.
+    let fs = make_fs(&[("/project/src/ok.ts", "export const x = 1;")]);
+    let mut interner = Interner::new();
+    let mut diagnostics = DiagnosticBag::new();
+    let root = Path::new("/project");
+    let files = vec![
+        PathBuf::from("/project/src/ok.ts"),
+        PathBuf::from("/project/src/missing.ts"), // not in MemoryFs
+    ];
+
+    let map = collect_facts(&files, root, &mut interner, &fs, &mut diagnostics);
+
+    assert_eq!(map.len(), 1, "valid file must still produce a fact");
+    assert_eq!(diagnostics.len(), 1, "one diagnostic for the missing file");
+}
