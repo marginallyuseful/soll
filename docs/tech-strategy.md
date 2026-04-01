@@ -8,24 +8,24 @@
 │  @filescope/vitest  @filescope/jest  @filescope/... │
 │         │                │                │         │
 │         └────────┬───────┘────────────────┘         │
-│                  │ napi-rs (in-process)              │
+│                  │ napi-rs (in-process)             │
 ├──────────────────┼──────────────────────────────────┤
 │  Core (Rust)     ▼                                  │
 │  ┌────────────┐                                     │
 │  │ Discovery  │ (git ls-files / status / watcher)   │
-│  │            │→ SourceSnapshot { files, changed }   │
+│  │            │→ SourceSnapshot { files, changed }  │
 │  └─────┬──────┘                                     │
 │        ▼                                            │
-│  ┌────────────┐ ┌──────────────┐ ┌───────────────┐ │
-│  │ Parser     │ │ Resolver     │ │ Graph engine  │ │
-│  │ (tree-     │→│ (per-lang    │→│ (DAG, hashes, │ │
-│  │  sitter)   │ │  resolution) │ │  affected set)│ │
-│  └────────────┘ └──────────────┘ └───────┬───────┘ │
-│                                          │         │
-│                                  ┌───────▼───────┐ │
-│                                  │ Store (SQLite  │ │
-│                                  │  / redb KV)    │ │
-│                                  └───────────────┘ │
+│  ┌────────────┐ ┌──────────────┐ ┌───────────────┐  │
+│  │ Parser     │ │ Resolver     │ │ Graph engine  │  │
+│  │ (tree-     │→│ (per-lang    │→│ (DAG, hashes, │  │
+│  │  sitter)   │ │  resolution) │ │  affected set)│  │
+│  └────────────┘ └──────────────┘ └───────┬───────┘  │
+│                                          │          │
+│                                  ┌───────▼───────┐  │
+│                                  │ Store (SQLite │  │
+│                                  │  / redb KV)   │  │
+│                                  └───────────────┘  │
 └─────────────────────────────────────────────────────┘
 ```
 
