@@ -217,10 +217,7 @@ fn affected_cli_affected_data_serialises_to_expected_shape() {
     use filescope_cli::affected::{AffectedData, AffectedFiles};
 
     let data = AffectedData {
-        files: AffectedFiles::Simple(vec![
-            "src/a.ts".to_string(),
-            "src/b.ts".to_string(),
-        ]),
+        files: AffectedFiles::Simple(vec!["src/a.ts".to_string(), "src/b.ts".to_string()]),
         test_files: vec!["src/b.test.ts".to_string()],
         changed_files: vec!["src/a.ts".to_string()],
         changed_packages: vec![],
