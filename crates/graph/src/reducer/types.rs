@@ -4,6 +4,7 @@
 //! [`ReducerContext`] bundles mutable graph state with immutable facts and utilities
 //! so reducers have a single parameter to thread through.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use filescope_core::{DiagnosticBag, FileId, Interner, Vfs, WorkspaceTopology};
@@ -55,4 +56,12 @@ pub struct ReducerContext<'a> {
     pub diagnostics: &'a mut DiagnosticBag,
     /// Workspace package topology for resolving bare specifiers.
     pub topology: &'a WorkspaceTopology,
+    /// Optional pre-built set of all known file paths in the workspace.
+    ///
+    /// When `Some`, extension-probing reducers use O(1) set membership
+    /// tests instead of per-path VFS stat calls. Built from the discovery
+    /// snapshot in the CLI and passed through the pipeline via
+    /// [`FactsPipelineBuilder::build`]. `None` in tests or contexts where
+    /// the file set is not available.
+    pub file_set: Option<&'a HashSet<PathBuf>>,
 }

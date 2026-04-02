@@ -126,6 +126,10 @@ pub struct Timing {
     pub topology_ms: u64,
     /// Time spent in `collect_facts` (parsing all source files) in milliseconds.
     pub facts_ms: u64,
+    /// Time spent in the parallel parse sub-phase within `collect_facts` in milliseconds.
+    pub facts_parallel_ms: u64,
+    /// Time spent in the sequential merge sub-phase within `collect_facts` in milliseconds.
+    pub facts_merge_ms: u64,
     /// Time spent constructing the base graph (nodes only) in milliseconds.
     pub base_graph_ms: u64,
     /// Per-reducer timing for the specifier-resolution phase.

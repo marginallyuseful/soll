@@ -53,6 +53,19 @@ pub struct FileParseTime {
     pub duration_us: u64,
 }
 
+/// Sub-phase timing breakdown returned by [`collect_facts`].
+///
+/// Separates the parallel parse phase (rayon worker tasks) from the sequential
+/// merge phase (re-interning + id remapping) so callers can identify which
+/// sub-phase dominates the facts collection cost.
+#[derive(Debug, Clone)]
+pub struct CollectFactsTiming {
+    /// Wall-clock time spent in the parallel parse phase (rayon par_iter) in milliseconds.
+    pub parse_parallel_ms: u64,
+    /// Wall-clock time spent in the sequential merge phase (interner remapping) in milliseconds.
+    pub merge_sequential_ms: u64,
+}
+
 /// Aggregate parse timing collected during [`collect_facts`].
 ///
 /// Carries per-file timing for files above the p95 threshold, plus summary
@@ -94,7 +107,10 @@ pub struct ParseTimingProfile {
 ///
 /// # Returns
 ///
-/// A [`FactsMap`] containing one entry per successfully extracted file.
+/// A tuple of:
+/// - [`FactsMap`] — one entry per successfully extracted file.
+/// - [`ParseTimingProfile`] — p50/p95 percentiles and per-file outliers.
+/// - [`CollectFactsTiming`] — wall-clock sub-phase breakdown (parse vs merge).
 pub fn collect_facts(
     files: &[PathBuf],
     root: &Path,
@@ -102,7 +118,7 @@ pub fn collect_facts(
     vfs: &dyn Vfs,
     diagnostics: &mut DiagnosticBag,
     registry: &FactCollectorRegistry,
-) -> (FactsMap, ParseTimingProfile) {
+) -> (FactsMap, ParseTimingProfile, CollectFactsTiming) {
     let root_prefix = format!("{}/", root.display());
 
     // Phase 1: parallel extraction — each file gets its own local Interner and
@@ -115,6 +131,7 @@ pub fn collect_facts(
         DiagnosticBag,
         Option<(String, u128)>,
     );
+    let parse_start = Instant::now();
     let results: Vec<ExtractResult> = files
         .par_iter()
         .map(|path| {
@@ -143,9 +160,11 @@ pub fn collect_facts(
             (fact, local_interner, local_diagnostics, timing)
         })
         .collect();
+    let parse_parallel_ms = parse_start.elapsed().as_millis() as u64;
 
     // Phase 2: sequential merge — re-intern all strings and remap InternId
     // values from each local interner into the shared one, then collect facts.
+    let merge_start = Instant::now();
     let mut map = FactsMap::new();
     let mut timings: Vec<(String, u128)> = Vec::new();
     for (fact, local_interner, local_diags, timing) in results {
@@ -161,9 +180,14 @@ pub fn collect_facts(
             timings.push(t);
         }
     }
+    let merge_sequential_ms = merge_start.elapsed().as_millis() as u64;
 
     let profile = build_timing_profile(&timings);
-    (map, profile)
+    let sub_timing = CollectFactsTiming {
+        parse_parallel_ms,
+        merge_sequential_ms,
+    };
+    (map, profile, sub_timing)
 }
 
 /// Computes the [`ParseTimingProfile`] from raw per-file timings.

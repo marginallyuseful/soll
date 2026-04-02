@@ -7,8 +7,10 @@
 //! specifiers. Implements the probing order defined by TypeScript's
 //! `bundler` module resolution.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+use filescope_core::path::normalize_path;
 use filescope_core::vfs::Vfs;
 
 /// File extensions tried when resolving a TypeScript import without an
@@ -103,6 +105,78 @@ pub fn probe_extensions(base: &Path, vfs: &dyn Vfs) -> Option<PathBuf> {
     for index in INDEX_FILES {
         let candidate = base.join(index);
         if vfs.is_file(&candidate) {
+            return Some(candidate);
+        }
+    }
+
+    None
+}
+
+/// Probes a pre-built file existence set for a TypeScript file matching `base`.
+///
+/// Mirrors [`probe_extensions`] but uses a [`HashSet<PathBuf>`] for O(1)
+/// membership testing instead of per-path VFS stat calls. This avoids
+/// repeated syscalls when the full file list is already available from
+/// discovery (e.g., the git index snapshot).
+///
+/// The `base` path is normalized via [`normalize_path`] at entry so that
+/// `..` segments produced by `dir.join("../sibling")` are resolved before
+/// the set lookup. Each candidate is also normalized before testing.
+///
+/// Probing order matches [`probe_extensions`]:
+/// 0. If `base` already has a recognized TS extension, check it as-is.
+/// 1. JS-family → TS-family extension remapping (no fall-through on JS miss).
+/// 2. Extensionless: append `.ts`, `.tsx`, `.d.ts`.
+/// 3. Index file: `base/index.ts`, `base/index.tsx`.
+pub fn probe_extensions_with_set(base: &Path, file_set: &HashSet<PathBuf>) -> Option<PathBuf> {
+    let base = normalize_path(base);
+    let base_str = base.as_os_str().to_string_lossy().into_owned();
+
+    // 0. If base already has a recognized TS extension, check it as-is.
+    if has_ts_extension(&base_str) {
+        return if file_set.contains(&base) {
+            Some(base)
+        } else {
+            None
+        };
+    }
+
+    // 1. Check if base has a JS-family extension that needs remapping.
+    for &(js_ext, ts_exts) in JS_REMAP {
+        if let Some(stem) = base_str.strip_suffix(js_ext) {
+            for ts_ext in ts_exts {
+                let candidate = normalize_path(&PathBuf::from(format!("{}{}", stem, ts_ext)));
+                if file_set.contains(&candidate) {
+                    return Some(candidate);
+                }
+            }
+            // Also try index files for .js (e.g. import "./utils/index.js")
+            if js_ext == ".js" {
+                let stem_path = Path::new(stem);
+                for index in INDEX_FILES {
+                    let candidate = normalize_path(&stem_path.join(index));
+                    if file_set.contains(&candidate) {
+                        return Some(candidate);
+                    }
+                }
+            }
+            // Had a JS ext but no TS match found — don't fall through.
+            return None;
+        }
+    }
+
+    // 2. Extensionless specifier — try appending each extension to the base path.
+    for ext in TYPESCRIPT_EXTENSIONS {
+        let candidate = normalize_path(&PathBuf::from(format!("{}{}", base_str, ext)));
+        if file_set.contains(&candidate) {
+            return Some(candidate);
+        }
+    }
+
+    // 3. Try index files inside the base path as a directory.
+    for index in INDEX_FILES {
+        let candidate = normalize_path(&base.join(index));
+        if file_set.contains(&candidate) {
             return Some(candidate);
         }
     }

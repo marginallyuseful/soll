@@ -8,6 +8,8 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+use rayon::prelude::*;
+
 use filescope_core::{
     error::{Diagnostic, DiagnosticBag, ErrorCode},
     vfs::Vfs,
@@ -95,6 +97,9 @@ pub fn expand_workspace_globs(
         require_literal_leading_dot: false,
     };
 
+    // Collect all candidate directories that match any positive pattern and
+    // are not excluded. Then resolve PackageJson + source entry in parallel.
+    let mut filtered_candidates: Vec<PathBuf> = Vec::new();
     for pattern in patterns {
         if pattern.starts_with('!') {
             continue;
@@ -116,22 +121,37 @@ pub fn expand_workspace_globs(
             if exclusions.iter().any(|ex| ex.matches_path(entry)) {
                 continue;
             }
-            let pkg_json_path = entry.join("package.json");
-            if let Ok(pkg) = PackageJson::from_path(&pkg_json_path, vfs) {
-                if let Some(ref name) = pkg.name {
-                    let source_entry = pkg
-                        .source_entry_point()
-                        .or_else(|| probe_source_entry(entry, vfs));
-                    packages.push(WorkspacePackage {
-                        name: name.clone(),
-                        path: entry.clone(),
-                        main_entry: pkg.main.clone(),
-                        source_entry,
-                    });
-                }
-            }
+            filtered_candidates.push(entry.clone());
         }
     }
+
+    // Deduplicate candidates that matched multiple patterns.
+    filtered_candidates.sort_unstable();
+    filtered_candidates.dedup();
+
+    // Read PackageJson and probe source entries in parallel using rayon.
+    // Each candidate directory is independent, so no synchronisation is needed.
+    let mut discovered: Vec<WorkspacePackage> = filtered_candidates
+        .par_iter()
+        .filter_map(|entry| {
+            let pkg_json_path = entry.join("package.json");
+            let pkg = PackageJson::from_path(&pkg_json_path, vfs).ok()?;
+            let name = pkg.name.clone()?;
+            let source_entry = pkg
+                .source_entry_point()
+                .or_else(|| probe_source_entry(entry, vfs));
+            Some(WorkspacePackage {
+                name,
+                path: entry.clone(),
+                main_entry: pkg.main.clone(),
+                source_entry,
+            })
+        })
+        .collect();
+
+    // Sort for deterministic output order.
+    discovered.sort_by(|a, b| a.path.cmp(&b.path));
+    packages.extend(discovered);
 
     Ok(packages)
 }

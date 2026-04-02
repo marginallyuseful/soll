@@ -16,9 +16,11 @@
 //! When `files_override` is `None`, [`GitSourceDiscovery`] is used to find
 //! all tracked files under `root`.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+use filescope_core::path::normalize_path;
 use filescope_core::vfs::Vfs;
 use filescope_core::workspace::WorkspaceTopology;
 use filescope_discovery::types::{DiscoveryMode, SourceSnapshot};
@@ -131,7 +133,20 @@ pub fn build_graph_with_mode(
     let topology_ms = topology_start.elapsed().as_millis() as u64;
 
     // Phase 3: Run the full facts pipeline — returns granular BuildTiming.
-    let (result, build_timing) = run_pipeline(&snapshot.all_files, root, &topology, vfs, registry);
+    // Build a normalized file set for O(1) extension-probe lookups.
+    let file_set: HashSet<PathBuf> = snapshot
+        .all_files
+        .iter()
+        .map(|p| normalize_path(p))
+        .collect();
+    let (result, build_timing) = run_pipeline(
+        &snapshot.all_files,
+        root,
+        &topology,
+        vfs,
+        registry,
+        &file_set,
+    );
 
     let total_ms = total_start.elapsed().as_millis() as u64;
     let parse_timing = result.parse_timing.clone();
@@ -193,8 +208,13 @@ fn run_pipeline(
     topology: &WorkspaceTopology,
     vfs: &dyn Vfs,
     registry: FactCollectorRegistry,
+    file_set: &HashSet<PathBuf>,
 ) -> (GraphBuildResult, BuildTiming) {
-    FactsPipelineBuilder::new()
-        .with_registry(registry)
-        .build(files, root, topology, vfs)
+    FactsPipelineBuilder::new().with_registry(registry).build(
+        files,
+        root,
+        topology,
+        vfs,
+        Some(file_set),
+    )
 }

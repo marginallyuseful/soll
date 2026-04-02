@@ -9,7 +9,8 @@ use filescope_graph::facts_pipeline::FactsPipelineBuilder;
 fn facts_pipeline_empty_files_produces_empty_graph() {
     let fs = MemoryFs::new();
     let topology = WorkspaceTopology::empty();
-    let (result, _timing) = FactsPipelineBuilder::new().build(&[], Path::new("/p"), &topology, &fs);
+    let (result, _timing) =
+        FactsPipelineBuilder::new().build(&[], Path::new("/p"), &topology, &fs, None);
     assert_eq!(result.graph.node_count(), 0);
     assert_eq!(result.graph.edge_count(), 0);
 }
@@ -20,8 +21,13 @@ fn facts_pipeline_single_file_creates_one_node() {
     fs.add_file("/p/src/a.ts", "export const a = 1;");
     let topology = WorkspaceTopology::empty();
 
-    let (result, _timing) =
-        FactsPipelineBuilder::new().build(&["/p/src/a.ts".into()], Path::new("/p"), &topology, &fs);
+    let (result, _timing) = FactsPipelineBuilder::new().build(
+        &["/p/src/a.ts".into()],
+        Path::new("/p"),
+        &topology,
+        &fs,
+        None,
+    );
     assert_eq!(result.graph.node_count(), 1);
 }
 
@@ -37,6 +43,7 @@ fn facts_pipeline_resolves_relative_imports() {
         Path::new("/p"),
         &topology,
         &fs,
+        None,
     );
     assert_eq!(result.graph.node_count(), 2);
     assert!(result.graph.edge_count() > 0, "should have resolved edges");
@@ -53,6 +60,7 @@ fn facts_pipeline_classifies_test_files() {
         Path::new("/p"),
         &topology,
         &fs,
+        None,
     );
     let node = result.graph.nodes().next().unwrap();
     assert!(node.is_test_file, "test file should be classified");
@@ -71,6 +79,7 @@ fn facts_pipeline_handles_external_packages_without_panic() {
         Path::new("/p"),
         &topology,
         &fs,
+        None,
     );
     assert_eq!(result.graph.node_count(), 1);
 }
@@ -97,6 +106,7 @@ fn facts_pipeline_build_returns_timing() {
         Path::new("/p"),
         &topology,
         &fs,
+        None,
     );
 
     // Timing values are u64, so can't be negative.

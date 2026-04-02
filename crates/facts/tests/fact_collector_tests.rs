@@ -725,7 +725,7 @@ test('hello', () => {});
         let mut diagnostics = DiagnosticBag::new();
         let registry = FactCollectorRegistry::new().with_defaults();
 
-        let (facts, _profile) = filescope_facts::collection::collect_facts(
+        let (facts, _profile, _sub_timing) = filescope_facts::collection::collect_facts(
             &[file_path.clone()],
             root,
             &mut interner,

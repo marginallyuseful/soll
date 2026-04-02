@@ -6,6 +6,7 @@
 //! is stable before metadata is attached.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::time::Instant;
 
 use super::traits::{EnrichmentReducer, GraphReducer, SpecifierReducer};
@@ -178,9 +179,26 @@ impl Pipeline {
             .map(|r| (r.name(), 0u128))
             .collect();
 
+        // Per-(dir, specifier) resolution cache so that duplicate imports from
+        // the same directory (e.g. two files both importing `./utils`) go through
+        // the reducer chain only once. The cache key is `(parent_dir, specifier)`
+        // because the resolution is purely a function of those two values.
+        let mut resolution_cache: HashMap<(PathBuf, String), SpecifierResolution> = HashMap::new();
+
         for (from_file_id, from_path, specifier, is_type_only, symbols) in resolved_work {
-            let resolution =
-                self.resolve_specifier_timed(&specifier, &from_path, ctx, &mut spec_timing_ns);
+            // Compute the cache key from the file's parent directory.
+            let dir = from_path.parent().map(PathBuf::from).unwrap_or_default();
+            let cache_key = (dir, specifier.clone());
+
+            let resolution = if let Some(cached) = resolution_cache.get(&cache_key) {
+                // Cache hit — clone the cached result and attribute 0ns timing.
+                cached.clone()
+            } else {
+                let result =
+                    self.resolve_specifier_timed(&specifier, &from_path, ctx, &mut spec_timing_ns);
+                resolution_cache.insert(cache_key, result.clone());
+                result
+            };
             match resolution {
                 SpecifierResolution::Resolved { file_id, .. } => {
                     ctx.graph.add_edge(FileEdge {

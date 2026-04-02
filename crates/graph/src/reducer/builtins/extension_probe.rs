@@ -8,7 +8,7 @@ use std::path::Path;
 
 use filescope_core::path::normalize_path;
 use filescope_core::{FileId, InternerExt};
-use filescope_resolver::extension_probing::probe_extensions;
+use filescope_resolver::extension_probing::{probe_extensions, probe_extensions_with_set};
 
 use crate::reducer::traits::SpecifierReducer;
 use crate::reducer::types::{ReducerContext, SpecifierResolution};
@@ -61,7 +61,15 @@ impl SpecifierReducer for ExtensionProbeReducer {
             dir.join(specifier)
         };
 
-        match probe_extensions(&base, ctx.vfs) {
+        // Use the pre-built file set for O(1) lookups when available,
+        // falling back to VFS stat calls when the set is absent.
+        let resolved = if let Some(set) = ctx.file_set {
+            probe_extensions_with_set(&base, set)
+        } else {
+            probe_extensions(&base, ctx.vfs)
+        };
+
+        match resolved {
             Some(resolved_path) => {
                 let resolved_path = normalize_path(&resolved_path);
                 let file_id = FileId::new(ctx.interner.intern_path(&resolved_path));

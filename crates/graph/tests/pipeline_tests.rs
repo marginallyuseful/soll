@@ -83,7 +83,7 @@ fn pipeline_empty_pipeline_produces_no_edges() {
     let mut interner = Interner::new();
     let mut diag = DiagnosticBag::new();
     let registry = FactCollectorRegistry::new();
-    let (facts, _profile) = collect_facts(
+    let (facts, _profile, _sub_timing) = collect_facts(
         &["/p/src/a.ts".into()],
         Path::new("/p"),
         &mut interner,
@@ -103,6 +103,7 @@ fn pipeline_empty_pipeline_produces_no_edges() {
         root: Path::new("/p"),
         diagnostics: &mut diag,
         topology: &topology,
+        file_set: None,
     };
     pipeline.execute(&mut ctx);
     assert_eq!(graph.edge_count(), 0);
@@ -117,7 +118,7 @@ fn pipeline_specifier_reducer_creates_edges() {
     let mut interner = Interner::new();
     let mut diag = DiagnosticBag::new();
     let registry = FactCollectorRegistry::new();
-    let (facts, _profile) = collect_facts(
+    let (facts, _profile, _sub_timing) = collect_facts(
         &["/p/src/a.ts".into(), "/p/src/b.ts".into()],
         Path::new("/p"),
         &mut interner,
@@ -137,6 +138,7 @@ fn pipeline_specifier_reducer_creates_edges() {
         root: Path::new("/p"),
         diagnostics: &mut diag,
         topology: &topology,
+        file_set: None,
     };
     pipeline.execute(&mut ctx);
     assert!(graph.edge_count() > 0, "resolver should have created edges");
@@ -150,7 +152,7 @@ fn pipeline_enrichment_reducer_modifies_nodes() {
     let mut interner = Interner::new();
     let mut diag = DiagnosticBag::new();
     let registry = FactCollectorRegistry::new();
-    let (facts, _profile) = collect_facts(
+    let (facts, _profile, _sub_timing) = collect_facts(
         &["/p/src/app.test.ts".into()],
         Path::new("/p"),
         &mut interner,
@@ -170,6 +172,7 @@ fn pipeline_enrichment_reducer_modifies_nodes() {
         root: Path::new("/p"),
         diagnostics: &mut diag,
         topology: &topology,
+        file_set: None,
     };
     pipeline.execute(&mut ctx);
 

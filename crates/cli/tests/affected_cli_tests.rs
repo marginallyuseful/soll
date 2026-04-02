@@ -25,7 +25,7 @@ fn build(
     let file_paths: Vec<std::path::PathBuf> = files.iter().map(|f| f.into()).collect();
     let topology = WorkspaceTopology::empty();
     let (result, _timing) =
-        FactsPipelineBuilder::new().build(&file_paths, Path::new(root), &topology, fs);
+        FactsPipelineBuilder::new().build(&file_paths, Path::new(root), &topology, fs, None);
     result
 }
 

@@ -1,0 +1,150 @@
+{
+  "$schema": "../tasks.schema.json",
+  "tasks": [
+    {
+      "id": "PERF-001",
+      "title": "Add probe_extensions_with_set for O(1) file existence checks",
+      "status": "done",
+      "depends_on": [],
+      "objective": "Add a HashSet-based variant of probe_extensions that replaces VFS stat calls with O(1) hash lookups, and wire it into ExtensionProbeReducer via ReducerContext. This eliminates ~250k stat syscalls during specifier resolution.",
+      "context_files": [
+        "crates/resolver/src/extension_probing.rs",
+        "crates/graph/src/reducer/builtins/extension_probe.rs",
+        "crates/graph/src/reducer/types.rs",
+        "crates/graph/src/facts_pipeline.rs",
+        "crates/cli/src/graph_builder.rs",
+        "crates/core/src/path.rs",
+        "crates/core/src/vfs.rs"
+      ],
+      "interface_contract": "pub fn probe_extensions_with_set(base: &Path, file_set: &HashSet<PathBuf>) -> Option<PathBuf> in crates/resolver/src/extension_probing.rs. Add file_set: Option<&HashSet<PathBuf>> to ReducerContext in crates/graph/src/reducer/types.rs. ExtensionProbeReducer uses file_set when present, falls back to vfs.is_file() when None. build_graph constructs the set from snapshot.all_files with normalize_path applied.",
+      "test_file": "crates/resolver/tests/extension_probe_file_set_tests.rs",
+      "test_filter": "test(extension_probe_file_set_tests)",
+      "verify_command": "cargo xtask verify --filter 'test(extension_probe_file_set_tests)'",
+      "deliverables": [
+        "crates/resolver/src/extension_probing.rs",
+        "crates/graph/src/reducer/builtins/extension_probe.rs",
+        "crates/graph/src/reducer/types.rs",
+        "crates/graph/src/facts_pipeline.rs",
+        "crates/cli/src/graph_builder.rs"
+      ],
+      "smart": {
+        "specific": "New pub fn probe_extensions_with_set in extension_probing.rs; file_set field on ReducerContext; ExtensionProbeReducer uses set when available; build_graph populates set from snapshot.all_files.",
+        "measurable": "cargo xtask verify --filter 'test(extension_probe_file_set_tests)' exits 0. All 12 test scenarios pass.",
+        "actionable": "All context files provided. probe_extensions_with_set mirrors probe_extensions logic with HashSet::contains replacing vfs.is_file(). normalize_path from core::path handles .. segments.",
+        "relevant": "Eliminates ~250k stat syscalls. Expected -1050ms on ExtensionProbe phase.",
+        "timebound": "Single agent session."
+      },
+      "notes": "Path normalisation is critical: probe candidates may contain '..' segments from dir.join(specifier). Normalise base once at entry before constructing candidates. Discovery paths are already absolute; apply normalize_path to match.",
+      "started_at": "2026-04-02T23:48:04.138390Z",
+      "completed_at": "2026-04-02T23:48:04.537215Z"
+    },
+    {
+      "id": "PERF-002",
+      "title": "Add specifier resolution cache to Pipeline",
+      "status": "done",
+      "depends_on": [],
+      "objective": "Cache (parent_dir, specifier) -> SpecifierResolution in the pipeline so duplicate imports from the same directory skip the reducer chain entirely.",
+      "context_files": [
+        "crates/graph/src/reducer/pipeline.rs",
+        "crates/graph/src/reducer/types.rs",
+        "crates/graph/src/reducer/traits.rs",
+        "crates/graph/src/facts_pipeline.rs"
+      ],
+      "interface_contract": "Add a HashMap<(PathBuf, String), SpecifierResolution> cache inside Pipeline::execute. Before calling resolve_specifier_timed, check cache with key (from_file.parent(), specifier). On miss, resolve and insert. SpecifierResolution already derives Clone.",
+      "test_file": "crates/graph/tests/specifier_cache_tests.rs",
+      "test_filter": "test(specifier_cache_tests)",
+      "verify_command": "cargo xtask verify --filter 'test(specifier_cache_tests)'",
+      "deliverables": [
+        "crates/graph/src/reducer/pipeline.rs"
+      ],
+      "smart": {
+        "specific": "HashMap cache in Pipeline::execute keyed by (parent_dir, specifier_string). Cache checked before resolve_specifier_timed, populated on miss.",
+        "measurable": "cargo xtask verify --filter 'test(specifier_cache_tests)' exits 0.",
+        "actionable": "All context files provided. SpecifierResolution already derives Clone. Cache is local to execute(), no API changes needed.",
+        "relevant": "Eliminates 30-60% of redundant specifier resolutions. Expected -200ms.",
+        "timebound": "Single agent session."
+      },
+      "started_at": "2026-04-02T23:48:09.198981Z",
+      "completed_at": "2026-04-02T23:48:09.626830Z"
+    },
+    {
+      "id": "PERF-003",
+      "title": "Parallelise workspace package.json reads in topology discovery",
+      "status": "done",
+      "depends_on": [],
+      "objective": "Use rayon to read and parse package.json files in parallel during workspace glob expansion, reducing topology discovery time for large monorepos.",
+      "context_files": [
+        "crates/resolver/src/workspace_util.rs",
+        "crates/resolver/src/composite_discovery.rs",
+        "crates/resolver/src/pnpm_discovery.rs",
+        "crates/resolver/src/package_json_discovery.rs",
+        "crates/resolver/Cargo.toml"
+      ],
+      "interface_contract": "In expand_workspace_globs (workspace_util.rs), after filtering candidates through glob patterns and exclusions, parallelise the PackageJson::from_path + probe_source_entry calls using rayon::par_iter. Collect results and assemble Vec<WorkspacePackage>. Add rayon dependency to crates/resolver/Cargo.toml.",
+      "test_file": "crates/resolver/tests/topology_parallel_tests.rs",
+      "test_filter": "test(topology_parallel_tests)",
+      "verify_command": "cargo xtask verify --filter 'test(topology_parallel_tests)'",
+      "deliverables": [
+        "crates/resolver/src/workspace_util.rs",
+        "crates/resolver/Cargo.toml"
+      ],
+      "smart": {
+        "specific": "Add rayon to resolver Cargo.toml. Replace sequential for loop in expand_workspace_globs with par_iter for PackageJson reads.",
+        "measurable": "cargo xtask verify --filter 'test(topology_parallel_tests)' exits 0.",
+        "actionable": "All context files provided. rayon is already in workspace Cargo.toml. Change is localised to expand_workspace_globs inner loop.",
+        "relevant": "Expected -600ms on topology phase for large monorepos.",
+        "timebound": "Single agent session."
+      },
+      "notes": "VFS trait is Send + Sync so &dyn Vfs can be shared across rayon threads.",
+      "started_at": "2026-04-02T23:48:10.067461Z",
+      "completed_at": "2026-04-02T23:48:10.472955Z"
+    },
+    {
+      "id": "PERF-004",
+      "title": "Add sub-phase timing to collect_facts (parse vs merge split)",
+      "status": "done",
+      "depends_on": [],
+      "objective": "Instrument collect_facts to separately measure the parallel parse phase and the sequential merge phase, exposing both in BuildTiming and the CLI JSON output.",
+      "context_files": [
+        "crates/facts/src/collection.rs",
+        "crates/graph/src/facts_pipeline.rs",
+        "crates/cli/src/output.rs",
+        "crates/cli/src/graph_builder.rs",
+        "crates/cli/src/main.rs"
+      ],
+      "interface_contract": "Add pub struct CollectFactsTiming { pub parse_parallel_ms: u64, pub merge_sequential_ms: u64 } to crates/facts/src/collection.rs. Change collect_facts return type to (FactsMap, ParseTimingProfile, CollectFactsTiming). Thread through BuildTiming and expose in CLI Timing struct as facts_parallel_ms and facts_merge_ms (camelCase in JSON).",
+      "test_file": "crates/facts/tests/collection_timing_tests.rs",
+      "test_filter": "test(collection_timing_tests)",
+      "verify_command": "cargo xtask verify --filter 'test(collection_timing_tests)'",
+      "deliverables": [
+        "crates/facts/src/collection.rs",
+        "crates/graph/src/facts_pipeline.rs",
+        "crates/cli/src/output.rs",
+        "crates/cli/src/graph_builder.rs",
+        "crates/cli/src/main.rs"
+      ],
+      "smart": {
+        "specific": "New CollectFactsTiming struct. collect_facts returns 3-tuple. BuildTiming gains facts_parallel_ms and facts_merge_ms. CLI Timing gains factsParallelMs and factsMergeMs.",
+        "measurable": "cargo xtask verify --filter 'test(collection_timing_tests)' exits 0.",
+        "actionable": "All context files provided. Change is mechanical: wrap existing par_iter and merge loop with Instant::now() timers.",
+        "relevant": "Enables data-driven decisions for further facts phase optimisation.",
+        "timebound": "Single agent session."
+      },
+      "notes": "Also update any existing tests that destructure collect_facts return value or BuildTiming.",
+      "started_at": "2026-04-02T23:48:10.909537Z",
+      "completed_at": "2026-04-02T23:48:11.331273Z"
+    }
+  ],
+  "phases": [
+    {
+      "id": 1,
+      "name": "Pipeline performance optimisations",
+      "task_ids": [
+        "PERF-001",
+        "PERF-002",
+        "PERF-003",
+        "PERF-004"
+      ]
+    }
+  ]
+}

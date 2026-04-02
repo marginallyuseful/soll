@@ -472,6 +472,8 @@ fn timing_to_output(gt: &GraphTiming, affected_ms: u64) -> Timing {
         diff_ms: gt.diff_ms,
         topology_ms: gt.topology_ms,
         facts_ms: gt.build.facts_ms,
+        facts_parallel_ms: gt.build.facts_parallel_ms,
+        facts_merge_ms: gt.build.facts_merge_ms,
         base_graph_ms: gt.build.base_graph_ms,
         specifier_reducers: spec_reducers,
         graph_reducers,
