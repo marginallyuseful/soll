@@ -491,12 +491,67 @@ fn collect_dynamic_imports_stmt(
         Statement::ForStatement(f) => {
             collect_dynamic_imports_stmt(&f.body, interner, out);
         }
+        Statement::ForInStatement(f) => {
+            collect_dynamic_imports_expr(&f.right, interner, out);
+            collect_dynamic_imports_stmt(&f.body, interner, out);
+        }
+        Statement::ForOfStatement(f) => {
+            collect_dynamic_imports_expr(&f.right, interner, out);
+            collect_dynamic_imports_stmt(&f.body, interner, out);
+        }
         Statement::WhileStatement(w) => {
+            collect_dynamic_imports_expr(&w.test, interner, out);
             collect_dynamic_imports_stmt(&w.body, interner, out);
+        }
+        Statement::DoWhileStatement(d) => {
+            collect_dynamic_imports_stmt(&d.body, interner, out);
+            collect_dynamic_imports_expr(&d.test, interner, out);
+        }
+        Statement::SwitchStatement(sw) => {
+            collect_dynamic_imports_expr(&sw.discriminant, interner, out);
+            for case in &sw.cases {
+                if let Some(test) = &case.test {
+                    collect_dynamic_imports_expr(test, interner, out);
+                }
+                for s in &case.consequent {
+                    collect_dynamic_imports_stmt(s, interner, out);
+                }
+            }
+        }
+        Statement::ThrowStatement(t) => {
+            collect_dynamic_imports_expr(&t.argument, interner, out);
+        }
+        Statement::LabeledStatement(l) => {
+            collect_dynamic_imports_stmt(&l.body, interner, out);
         }
         Statement::TryStatement(t) => {
             for s in &t.block.body {
                 collect_dynamic_imports_stmt(s, interner, out);
+            }
+            if let Some(handler) = &t.handler {
+                for s in &handler.body.body {
+                    collect_dynamic_imports_stmt(s, interner, out);
+                }
+            }
+            if let Some(finalizer) = &t.finalizer {
+                for s in &finalizer.body {
+                    collect_dynamic_imports_stmt(s, interner, out);
+                }
+            }
+        }
+        Statement::ExportDefaultDeclaration(exp) => {
+            if let Some(e) = exp.declaration.as_expression() {
+                collect_dynamic_imports_expr(e, interner, out);
+            }
+        }
+        Statement::ExportNamedDeclaration(exp) => {
+            // Handle `export const x = import('./foo')` etc.
+            if let Some(oxc_ast::ast::Declaration::VariableDeclaration(v)) = &exp.declaration {
+                for declarator in &v.declarations {
+                    if let Some(init) = &declarator.init {
+                        collect_dynamic_imports_expr(init, interner, out);
+                    }
+                }
             }
         }
         _ => {}
@@ -547,6 +602,89 @@ fn collect_dynamic_imports_expr(
             collect_dynamic_imports_expr(&cond.test, interner, out);
             collect_dynamic_imports_expr(&cond.consequent, interner, out);
             collect_dynamic_imports_expr(&cond.alternate, interner, out);
+        }
+        Expression::AssignmentExpression(assign) => {
+            collect_dynamic_imports_expr(&assign.right, interner, out);
+        }
+        Expression::LogicalExpression(logic) => {
+            collect_dynamic_imports_expr(&logic.left, interner, out);
+            collect_dynamic_imports_expr(&logic.right, interner, out);
+        }
+        Expression::BinaryExpression(bin) => {
+            collect_dynamic_imports_expr(&bin.left, interner, out);
+            collect_dynamic_imports_expr(&bin.right, interner, out);
+        }
+        Expression::UnaryExpression(un) => {
+            collect_dynamic_imports_expr(&un.argument, interner, out);
+        }
+        Expression::ParenthesizedExpression(paren) => {
+            collect_dynamic_imports_expr(&paren.expression, interner, out);
+        }
+        Expression::SequenceExpression(seq) => {
+            for e in &seq.expressions {
+                collect_dynamic_imports_expr(e, interner, out);
+            }
+        }
+        Expression::NewExpression(new_expr) => {
+            collect_dynamic_imports_expr(&new_expr.callee, interner, out);
+            for arg in &new_expr.arguments {
+                collect_dynamic_imports_arg(arg, interner, out);
+            }
+        }
+        Expression::ObjectExpression(obj) => {
+            for prop in &obj.properties {
+                if let oxc_ast::ast::ObjectPropertyKind::ObjectProperty(p) = prop {
+                    collect_dynamic_imports_expr(&p.value, interner, out);
+                }
+            }
+        }
+        Expression::ArrayExpression(arr) => {
+            for elem in &arr.elements {
+                if let oxc_ast::ast::ArrayExpressionElement::SpreadElement(s) = elem {
+                    collect_dynamic_imports_expr(&s.argument, interner, out);
+                } else if let Some(expr) = elem.as_expression() {
+                    collect_dynamic_imports_expr(expr, interner, out);
+                }
+            }
+        }
+        Expression::TemplateLiteral(tpl) => {
+            for e in &tpl.expressions {
+                collect_dynamic_imports_expr(e, interner, out);
+            }
+        }
+        Expression::TaggedTemplateExpression(tagged) => {
+            collect_dynamic_imports_expr(&tagged.tag, interner, out);
+            for e in &tagged.quasi.expressions {
+                collect_dynamic_imports_expr(e, interner, out);
+            }
+        }
+        Expression::YieldExpression(y) => {
+            if let Some(arg) = &y.argument {
+                collect_dynamic_imports_expr(arg, interner, out);
+            }
+        }
+        Expression::ClassExpression(cls) => {
+            for item in &cls.body.body {
+                if let oxc_ast::ast::ClassElement::MethodDefinition(m) = item {
+                    if let Some(body) = &m.value.body {
+                        for s in &body.statements {
+                            collect_dynamic_imports_stmt(s, interner, out);
+                        }
+                    }
+                }
+            }
+        }
+        Expression::TSAsExpression(ts) => {
+            collect_dynamic_imports_expr(&ts.expression, interner, out);
+        }
+        Expression::TSSatisfiesExpression(ts) => {
+            collect_dynamic_imports_expr(&ts.expression, interner, out);
+        }
+        Expression::TSNonNullExpression(ts) => {
+            collect_dynamic_imports_expr(&ts.expression, interner, out);
+        }
+        Expression::TSTypeAssertion(ts) => {
+            collect_dynamic_imports_expr(&ts.expression, interner, out);
         }
         _ => {}
     }
