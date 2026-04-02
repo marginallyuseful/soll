@@ -18,7 +18,11 @@ use std::path::{Path, PathBuf};
 /// Implementations provide the I/O layer that the parser, resolver, and graph
 /// engine use to access source files. The trait is object-safe — pass it as
 /// `&dyn Vfs` to avoid generic type propagation.
-pub trait Vfs {
+///
+/// The `Send + Sync` bounds allow `&dyn Vfs` to be shared across rayon worker
+/// threads during parallel fact collection. Both built-in implementations
+/// (`OsFs` and `MemoryFs`) are safe to share immutably from multiple threads.
+pub trait Vfs: Send + Sync {
     /// Reads the entire contents of a file as a UTF-8 string.
     fn read_to_string(&self, path: &Path) -> io::Result<String>;
 

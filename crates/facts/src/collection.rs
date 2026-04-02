@@ -2,7 +2,7 @@
 //!
 //! [`collect_facts`] is the entry point for extracting facts from a list of
 //! files in a single pass. It wraps [`crate::extract::extract_file_fact`],
-//! iterning each path to a [`FileId`] and accumulating the results into a
+//! interning each path to a [`FileId`] and accumulating the results into a
 //! [`FactsMap`]. Files that cannot be extracted (wrong language, missing from
 //! the VFS, outside root) are silently skipped or produce diagnostics depending
 //! on the failure mode — the same behaviour as the underlying extractor.
@@ -12,15 +12,32 @@
 //! Separating batch orchestration from single-file extraction keeps each layer
 //! testable in isolation. The extractor owns "what to do with one file"; this
 //! module owns "how to run the extractor across many files and collect results".
+//!
+//! # Parallelism strategy
+//!
+//! Extraction is embarrassingly parallel: each file is independent. We use
+//! rayon to parse files concurrently. Because [`Interner`] and [`DiagnosticBag`]
+//! are not thread-safe, each rayon task uses its own local copies. After all
+//! tasks complete, a sequential merge pass re-interns strings from every local
+//! interner into the shared one, remapping [`InternId`] values in the facts,
+//! and merges diagnostics. The merge cost is proportional to the number of
+//! unique strings interned, which is small compared to parse time for large
+//! codebases.
 
 use std::path::{Path, PathBuf};
 
-use filescope_core::ids::FileId;
-use filescope_core::interner::InternerExt;
+use filescope_core::ids::{FileId, ModuleSpecifier, SymbolId};
+use filescope_core::interner::{InternId, InternerExt};
 use filescope_core::{DiagnosticBag, Interner, Vfs};
+use filescope_parser::types::{
+    DynamicImportRecord, ExportKind, ExportRecord, ExportedName, ImportRecord, ImportedName,
+    ParsedFile, TestCaseRecord,
+};
+use rayon::prelude::*;
 
+use crate::custom::registry::FactCollectorRegistry;
 use crate::extract::extract_file_fact;
-use crate::types::FactsMap;
+use crate::types::{FactsMap, FileFact};
 
 /// Collect facts for all files in the set.
 ///
@@ -52,22 +69,234 @@ pub fn collect_facts(
     interner: &mut Interner,
     vfs: &dyn Vfs,
     diagnostics: &mut DiagnosticBag,
+    registry: &FactCollectorRegistry,
 ) -> FactsMap {
+    // Phase 1: parallel extraction — each file gets its own local Interner and
+    // DiagnosticBag so there is no sharing or locking between rayon threads.
+    // `vfs` is immutably shared across threads because `Vfs: Send + Sync`.
+    let results: Vec<(Option<FileFact>, Interner, DiagnosticBag)> = files
+        .par_iter()
+        .map(|path| {
+            let mut local_interner = Interner::new();
+            let mut local_diagnostics = DiagnosticBag::new();
+            // Intern the path using the local interner to produce a local FileId.
+            // The FileId will be remapped to the shared interner's ID space in Phase 2.
+            let file_id = FileId::new(local_interner.intern_path(path));
+            let fact = extract_file_fact(
+                path,
+                root,
+                file_id,
+                &mut local_interner,
+                vfs,
+                &mut local_diagnostics,
+                registry,
+            );
+            (fact, local_interner, local_diagnostics)
+        })
+        .collect();
+
+    // Phase 2: sequential merge — re-intern all strings and remap InternId
+    // values from each local interner into the shared one, then collect facts.
     let mut map = FactsMap::new();
-
-    for path in files {
-        // Intern the absolute path to obtain a stable FileId for this file.
-        // The FileId is used as the map key and is referenced throughout the
-        // downstream pipeline to avoid repeated string comparisons.
-        let file_id = FileId::new(interner.intern_path(path));
-
-        // Delegate all per-file logic to extract_file_fact. It handles
-        // classification, VFS reads, hashing, and parsing. We only decide
-        // what to do with the result (insert or skip).
-        if let Some(fact) = extract_file_fact(path, root, file_id, interner, vfs, diagnostics) {
+    for (fact, local_interner, local_diags) in results {
+        // Merge diagnostics from this file's local bag into the shared bag.
+        diagnostics.extend(local_diags);
+        if let Some(mut fact) = fact {
+            // Remap every InternId in the fact from the local interner's ID
+            // space into the shared interner's ID space before inserting.
+            remap_fact(&mut fact, &local_interner, interner);
             map.insert(fact);
         }
     }
-
     map
+}
+
+// ---------------------------------------------------------------------------
+// Remap helpers
+// ---------------------------------------------------------------------------
+
+/// Resolves `local_id` via `local` and re-interns it in `shared`, returning
+/// the new id in the shared interner's ID space.
+///
+/// This is the core operation of the merge phase: every `InternId` produced by
+/// a local interner must be translated before it can be used alongside IDs from
+/// the shared interner or other local interners.
+fn remap_intern_id(local_id: InternId, local: &Interner, shared: &mut Interner) -> InternId {
+    let s = local.resolve(local_id);
+    shared.intern(s)
+}
+
+/// Remaps the `InternId` inside a [`FileId`].
+fn remap_file_id(id: FileId, local: &Interner, shared: &mut Interner) -> FileId {
+    FileId::new(remap_intern_id(id.0, local, shared))
+}
+
+/// Remaps the `InternId` inside a [`SymbolId`].
+fn remap_symbol_id(id: SymbolId, local: &Interner, shared: &mut Interner) -> SymbolId {
+    SymbolId::new(remap_intern_id(id.0, local, shared))
+}
+
+/// Remaps the `InternId` inside a [`ModuleSpecifier`].
+fn remap_module_specifier(
+    spec: ModuleSpecifier,
+    local: &Interner,
+    shared: &mut Interner,
+) -> ModuleSpecifier {
+    ModuleSpecifier::new(remap_intern_id(spec.0, local, shared))
+}
+
+/// Remaps an [`ImportedName`] by re-interning both `local` and `imported` symbols.
+fn remap_imported_name(
+    name: ImportedName,
+    local_interner: &Interner,
+    shared: &mut Interner,
+) -> ImportedName {
+    ImportedName {
+        local: remap_symbol_id(name.local, local_interner, shared),
+        imported: remap_symbol_id(name.imported, local_interner, shared),
+    }
+}
+
+/// Remaps an [`ExportedName`] by re-interning both `local` and `exported` symbols.
+fn remap_exported_name(
+    name: ExportedName,
+    local_interner: &Interner,
+    shared: &mut Interner,
+) -> ExportedName {
+    ExportedName {
+        local: remap_symbol_id(name.local, local_interner, shared),
+        exported: remap_symbol_id(name.exported, local_interner, shared),
+    }
+}
+
+/// Remaps an [`ImportRecord`], re-interning the specifier and all symbol names.
+fn remap_import_record(
+    mut rec: ImportRecord,
+    local_interner: &Interner,
+    shared: &mut Interner,
+) -> ImportRecord {
+    rec.specifier = remap_module_specifier(rec.specifier, local_interner, shared);
+    rec.names = rec
+        .names
+        .into_iter()
+        .map(|n| remap_imported_name(n, local_interner, shared))
+        .collect();
+    rec.default = rec
+        .default
+        .map(|s| remap_symbol_id(s, local_interner, shared));
+    rec.namespace = rec
+        .namespace
+        .map(|s| remap_symbol_id(s, local_interner, shared));
+    rec
+}
+
+/// Remaps an [`ExportRecord`], re-interning the kind and all exported names.
+fn remap_export_record(
+    mut rec: ExportRecord,
+    local_interner: &Interner,
+    shared: &mut Interner,
+) -> ExportRecord {
+    rec.kind = match rec.kind {
+        ExportKind::Named => ExportKind::Named,
+        ExportKind::Default => ExportKind::Default,
+        ExportKind::ReExportNamed { source } => ExportKind::ReExportNamed {
+            source: remap_module_specifier(source, local_interner, shared),
+        },
+        ExportKind::ReExportWildcard { source } => ExportKind::ReExportWildcard {
+            source: remap_module_specifier(source, local_interner, shared),
+        },
+        ExportKind::ReExportNamespace { source, namespace } => ExportKind::ReExportNamespace {
+            source: remap_module_specifier(source, local_interner, shared),
+            namespace: remap_symbol_id(namespace, local_interner, shared),
+        },
+    };
+    rec.names = rec
+        .names
+        .into_iter()
+        .map(|n| remap_exported_name(n, local_interner, shared))
+        .collect();
+    rec
+}
+
+/// Remaps a [`DynamicImportRecord`], re-interning the specifier.
+fn remap_dynamic_import(
+    mut rec: DynamicImportRecord,
+    local_interner: &Interner,
+    shared: &mut Interner,
+) -> DynamicImportRecord {
+    rec.specifier = remap_module_specifier(rec.specifier, local_interner, shared);
+    rec
+}
+
+/// Remaps a [`TestCaseRecord`], re-interning all used symbol IDs.
+fn remap_test_case(
+    mut rec: TestCaseRecord,
+    local_interner: &Interner,
+    shared: &mut Interner,
+) -> TestCaseRecord {
+    rec.symbols_used = rec
+        .symbols_used
+        .into_iter()
+        .map(|s| remap_symbol_id(s, local_interner, shared))
+        .collect();
+    rec
+}
+
+/// Remaps a [`ParsedFile`], re-interning all `InternId`-based fields.
+fn remap_parsed_file(
+    parsed: ParsedFile,
+    local_interner: &Interner,
+    shared: &mut Interner,
+) -> ParsedFile {
+    ParsedFile {
+        file_id: remap_file_id(parsed.file_id, local_interner, shared),
+        imports: parsed
+            .imports
+            .into_iter()
+            .map(|r| remap_import_record(r, local_interner, shared))
+            .collect(),
+        exports: parsed
+            .exports
+            .into_iter()
+            .map(|r| remap_export_record(r, local_interner, shared))
+            .collect(),
+        dynamic_imports: parsed
+            .dynamic_imports
+            .into_iter()
+            .map(|r| remap_dynamic_import(r, local_interner, shared))
+            .collect(),
+        test_cases: parsed
+            .test_cases
+            .into_iter()
+            .map(|r| remap_test_case(r, local_interner, shared))
+            .collect(),
+    }
+}
+
+/// Remaps every [`InternId`]-containing field in a [`FileFact`] from the
+/// `local` interner's ID space into the `shared` interner's ID space.
+///
+/// This must be called on every fact produced by a rayon worker before it is
+/// inserted into the shared [`FactsMap`], because `InternId` values from
+/// different interners are not compatible with one another.
+fn remap_fact(fact: &mut FileFact, local: &Interner, shared: &mut Interner) {
+    // Remap the primary file_id — this becomes the FactsMap key.
+    fact.file_id = remap_file_id(fact.file_id, local, shared);
+    // Remap all InternIds inside the parsed data in-place by replacing the
+    // parsed field with a fully remapped version.
+    let parsed = std::mem::replace(
+        &mut fact.parsed,
+        ParsedFile {
+            file_id: fact.file_id,
+            imports: Vec::new(),
+            exports: Vec::new(),
+            dynamic_imports: Vec::new(),
+            test_cases: Vec::new(),
+        },
+    );
+    fact.parsed = remap_parsed_file(parsed, local, shared);
+    // Ensure the parsed file_id is consistent with the fact file_id after
+    // remapping (remap_parsed_file re-interns it from the local interner,
+    // which will yield the same shared id since the string is identical).
+    fact.parsed.file_id = fact.file_id;
 }
