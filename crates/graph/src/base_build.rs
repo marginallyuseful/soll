@@ -42,6 +42,7 @@ impl BaseGraphBuilder {
                 file_id: fact.file_id,
                 path: fact.path.clone(),
                 is_test_file: false,
+                is_barrel: false,
             });
         }
 

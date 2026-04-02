@@ -193,6 +193,7 @@ fn affected_cli_changed_package_propagates_to_importing_files() {
         file_id,
         path: RootRelativePath::new("src/app.ts"),
         is_test_file: false,
+        is_barrel: false,
     });
     graph.add_external_node(ExternalNode {
         name: "lodash".to_string(),

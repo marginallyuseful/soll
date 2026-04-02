@@ -32,6 +32,7 @@ pub struct GraphBuildResult {
     /// Per-file parse timing profile with p95 outliers.
     pub parse_timing: ParseTimingProfile,
 }
+use crate::reducer::builtins::barrel_classifier::BarrelClassifierReducer;
 use crate::reducer::builtins::extension_probe::ExtensionProbeReducer;
 use crate::reducer::builtins::test_classifier::TestClassifierReducer;
 use crate::reducer::builtins::workspace::WorkspaceReducer;
@@ -134,6 +135,7 @@ impl FactsPipelineBuilder {
             .add_specifier_reducer(ExtensionProbeReducer::new())
             .add_specifier_reducer(WorkspaceReducer::new())
             .add_enrichment_reducer(TestClassifierReducer::new())
+            .add_enrichment_reducer(BarrelClassifierReducer::new())
             .add_enrichment_reducer(ContentHashReducer::new());
 
         let pipeline_timing = {

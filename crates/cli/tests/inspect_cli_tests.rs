@@ -253,6 +253,118 @@ fn inspect_cli_diagnostics_present_data_still_returned_for_valid_file() {
     );
 }
 
+// ── re-export edge and barrel flag tests ─────────────────────────────────────
+
+#[test]
+fn inspect_cli_reexport_named_creates_forward_edge() {
+    let mut fs = MemoryFs::new();
+    fs.add_file("/p/src/a.ts", "export const x = 1;");
+    fs.add_file("/p/src/index.ts", "export { x } from './a';");
+
+    let result = build(&fs, &["/p/src/a.ts", "/p/src/index.ts"]);
+
+    let (data, errors) = inspect_file("src/index.ts", Path::new("/p"), &result);
+    assert!(errors.is_empty());
+    let data = data.expect("data must be present");
+
+    let edge_to_a = data
+        .imports
+        .iter()
+        .find(|e| e.path.ends_with("src/a.ts"))
+        .expect("forward edge to src/a.ts must exist for named re-export");
+
+    assert!(
+        edge_to_a.symbols.contains(&"x".to_string()),
+        "named re-export edge must carry symbol 'x'; got {:?}",
+        edge_to_a.symbols
+    );
+}
+
+#[test]
+fn inspect_cli_reexport_wildcard_creates_forward_edge() {
+    let mut fs = MemoryFs::new();
+    fs.add_file("/p/src/a.ts", "export const x = 1;");
+    fs.add_file("/p/src/index.ts", "export * from './a';");
+
+    let result = build(&fs, &["/p/src/a.ts", "/p/src/index.ts"]);
+
+    let (data, errors) = inspect_file("src/index.ts", Path::new("/p"), &result);
+    assert!(errors.is_empty());
+    let data = data.expect("data must be present");
+
+    let edge_to_a = data
+        .imports
+        .iter()
+        .find(|e| e.path.ends_with("src/a.ts"))
+        .expect("forward edge to src/a.ts must exist for wildcard re-export");
+
+    assert!(
+        edge_to_a.symbols.is_empty(),
+        "wildcard re-export edge must have empty symbols; got {:?}",
+        edge_to_a.symbols
+    );
+}
+
+#[test]
+fn inspect_cli_reexport_barrel_file_flagged_as_barrel() {
+    let mut fs = MemoryFs::new();
+    fs.add_file("/p/src/a.ts", "export const x = 1;");
+    fs.add_file("/p/src/index.ts", "export { x } from './a';");
+
+    let result = build(&fs, &["/p/src/a.ts", "/p/src/index.ts"]);
+
+    let (data, errors) = inspect_file("src/index.ts", Path::new("/p"), &result);
+    assert!(errors.is_empty());
+    let data = data.expect("data must be present");
+
+    assert!(
+        data.is_barrel,
+        "pure re-export file must have is_barrel: true"
+    );
+}
+
+#[test]
+fn inspect_cli_reexport_non_barrel_not_flagged() {
+    let mut fs = MemoryFs::new();
+    fs.add_file("/p/src/a.ts", "export const x = 1;");
+
+    let result = build(&fs, &["/p/src/a.ts"]);
+
+    let (data, errors) = inspect_file("src/a.ts", Path::new("/p"), &result);
+    assert!(errors.is_empty());
+    let data = data.expect("data must be present");
+
+    assert!(
+        !data.is_barrel,
+        "file with local exports must have is_barrel: false"
+    );
+}
+
+#[test]
+fn inspect_cli_reexport_type_only_edge_kind() {
+    let mut fs = MemoryFs::new();
+    fs.add_file("/p/src/a.ts", "export type T = string;");
+    fs.add_file("/p/src/index.ts", "export type { T } from './a';");
+
+    let result = build(&fs, &["/p/src/a.ts", "/p/src/index.ts"]);
+
+    let (data, errors) = inspect_file("src/index.ts", Path::new("/p"), &result);
+    assert!(errors.is_empty());
+    let data = data.expect("data must be present");
+
+    let edge_to_a = data
+        .imports
+        .iter()
+        .find(|e| e.path.ends_with("src/a.ts"))
+        .expect("forward edge to src/a.ts must exist for type-only re-export");
+
+    assert_eq!(
+        edge_to_a.kind, "TypeOnly",
+        "type-only re-export edge must have kind 'TypeOnly'; got '{}'",
+        edge_to_a.kind
+    );
+}
+
 #[test]
 fn inspect_cli_cli_response_err_envelope_for_file_not_found() {
     use filescope_cli::output::CliResponse;

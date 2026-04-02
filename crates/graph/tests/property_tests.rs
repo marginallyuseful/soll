@@ -17,6 +17,7 @@ fn build_graph(num_nodes: usize, edges: &[(usize, usize)]) -> (ImportGraph, Inte
             file_id,
             path: RootRelativePath::new(path),
             is_test_file: false,
+            is_barrel: false,
         });
         ids.push(file_id);
     }

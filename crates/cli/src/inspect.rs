@@ -49,6 +49,10 @@ pub struct InspectData {
     pub path: String,
     /// Whether the file is classified as a test file.
     pub is_test_file: bool,
+    /// Whether the file is a barrel file (only contains re-exports, no local logic).
+    ///
+    /// Set by the `BarrelClassifierReducer`. Serialises as `isBarrel` in JSON.
+    pub is_barrel: bool,
     /// Forward edges: files this file imports.
     pub imports: Vec<InspectEdge>,
     /// Reverse edges: files that import this file.
@@ -140,6 +144,7 @@ pub fn inspect_file(
 
     let file_id = node.file_id;
     let is_test_file = node.is_test_file;
+    let is_barrel = node.is_barrel;
 
     // Collect forward edges (files this file imports).
     // Prefer the node's root-relative path; fall back to stripping root from
@@ -198,6 +203,7 @@ pub fn inspect_file(
         Some(InspectData {
             path: file_path.to_string(),
             is_test_file,
+            is_barrel,
             imports,
             imported_by,
         }),

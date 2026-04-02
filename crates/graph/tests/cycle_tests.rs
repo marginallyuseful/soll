@@ -10,6 +10,7 @@ fn add_node(graph: &mut ImportGraph, interner: &mut Interner, path: &str) -> Fil
         file_id,
         path: RootRelativePath::new(path),
         is_test_file: false,
+        is_barrel: false,
     });
     file_id
 }

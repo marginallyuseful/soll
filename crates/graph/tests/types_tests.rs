@@ -22,6 +22,7 @@ fn graph_types_add_single_node() {
         file_id,
         path: RootRelativePath::new("src/index.ts"),
         is_test_file: false,
+        is_barrel: false,
     };
 
     let mut graph = ImportGraph::new();
@@ -42,6 +43,7 @@ fn graph_types_add_test_file_node() {
         file_id,
         path: RootRelativePath::new("src/__tests__/index.test.ts"),
         is_test_file: true,
+        is_barrel: false,
     };
 
     let mut graph = ImportGraph::new();
@@ -63,11 +65,13 @@ fn graph_types_add_edge_creates_forward_and_reverse_indices() {
         file_id: from_id,
         path: RootRelativePath::new("src/app.ts"),
         is_test_file: false,
+        is_barrel: false,
     });
     graph.add_node(FileNode {
         file_id: to_id,
         path: RootRelativePath::new("src/utils.ts"),
         is_test_file: false,
+        is_barrel: false,
     });
 
     let edge = FileEdge {
@@ -109,11 +113,13 @@ fn graph_types_type_only_edge() {
         file_id: from_id,
         path: RootRelativePath::new("src/handler.ts"),
         is_test_file: false,
+        is_barrel: false,
     });
     graph.add_node(FileNode {
         file_id: to_id,
         path: RootRelativePath::new("src/types.ts"),
         is_test_file: false,
+        is_barrel: false,
     });
 
     graph.add_edge(FileEdge {
@@ -146,6 +152,7 @@ fn graph_types_multiple_edges_from_same_file() {
             file_id: id,
             path: RootRelativePath::new(path),
             is_test_file: false,
+            is_barrel: false,
         });
     }
 
@@ -200,11 +207,13 @@ fn graph_types_nodes_iterator() {
         file_id: id_a,
         path: RootRelativePath::new("a.ts"),
         is_test_file: false,
+        is_barrel: false,
     });
     graph.add_node(FileNode {
         file_id: id_b,
         path: RootRelativePath::new("b.ts"),
         is_test_file: true,
+        is_barrel: false,
     });
 
     let nodes: Vec<_> = graph.nodes().collect();
@@ -225,11 +234,13 @@ fn graph_types_edge_with_multiple_symbols() {
         file_id: from_id,
         path: RootRelativePath::new("src/consumer.ts"),
         is_test_file: false,
+        is_barrel: false,
     });
     graph.add_node(FileNode {
         file_id: to_id,
         path: RootRelativePath::new("src/lib.ts"),
         is_test_file: false,
+        is_barrel: false,
     });
 
     graph.add_edge(FileEdge {

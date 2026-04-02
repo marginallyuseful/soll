@@ -1,0 +1,246 @@
+{
+  "$schema": "../tasks.schema.json",
+  "tasks": [
+    {
+      "id": "REEX-001",
+      "title": "Add is_barrel flag to FileNode and StarExportInBarrel ErrorCode",
+      "status": "done",
+      "depends_on": [],
+      "objective": "Extend FileNode with an is_barrel: bool field (default false) and add ErrorCode::StarExportInBarrel variant to core::error. These types are consumed by subsequent tasks for barrel detection and diagnostics.",
+      "context_files": [
+        "crates/graph/src/types.rs",
+        "crates/core/src/error.rs",
+        "crates/core/src/lib.rs",
+        "docs/briefs/20-reexport-edges.md"
+      ],
+      "interface_contract": "In crates/graph/src/types.rs: add `pub is_barrel: bool` to FileNode (default false). In crates/core/src/error.rs: add `StarExportInBarrel` variant to ErrorCode enum. Update all FileNode construction sites (BaseGraphBuilder, tests) to include is_barrel: false. Re-export ErrorCode from core::lib.rs if not already.",
+      "test_file": "crates/graph/tests/reexport_types_tests.rs",
+      "test_filter": "reexport_types",
+      "verify_command": "cargo xtask verify --filter reexport_types",
+      "deliverables": [
+        "crates/graph/src/types.rs",
+        "crates/core/src/error.rs",
+        "crates/graph/tests/reexport_types_tests.rs"
+      ],
+      "smart": {
+        "specific": "Adds is_barrel: bool to FileNode struct and StarExportInBarrel to ErrorCode enum. Creates test file verifying default values.",
+        "measurable": "cargo xtask verify --filter reexport_types exits 0",
+        "actionable": "Field addition and enum variant — fully specified, no design decisions",
+        "relevant": "REEX-003 (barrel classifier) and REEX-004 (star-export diagnostic) consume these types",
+        "timebound": "Trivial type changes — completable in one session"
+      },
+      "notes": "All existing FileNode construction sites must be updated to include is_barrel: false to maintain compilation. Check BaseGraphBuilder::build and test files.",
+      "started_at": "2026-04-02T22:41:25.808922Z",
+      "completed_at": "2026-04-02T22:41:26.236460Z"
+    },
+    {
+      "id": "REEX-002",
+      "title": "Extend pipeline to create edges from re-export statements",
+      "status": "done",
+      "depends_on": [],
+      "objective": "Modify the pipeline's specifier-resolution phase to also collect work items from fact.parsed.exports for ExportKind variants with a source specifier (ReExportNamed, ReExportWildcard, ReExportNamespace), creating graph edges identical to regular imports.",
+      "context_files": [
+        "crates/graph/src/reducer/pipeline.rs",
+        "crates/parser/src/types.rs",
+        "crates/graph/src/types.rs",
+        "crates/graph/tests/pipeline_tests.rs",
+        "docs/briefs/20-reexport-edges.md"
+      ],
+      "interface_contract": "In Pipeline::execute, after collecting import_work from fact.parsed.imports (lines 96-116), add a second pass over fact.parsed.exports. For each ExportRecord whose kind is ReExportNamed { source }, ReExportWildcard { source }, or ReExportNamespace { source, namespace }: create a work item with from_file_id = fact.file_id, specifier = source, is_type_only = export_record.is_type_only, symbols = export_record.names.iter().map(|n| n.local) for ReExportNamed, empty vec for ReExportWildcard, vec![namespace] for ReExportNamespace. These work items join the same resolved_work vec and go through the same specifier resolution loop.",
+      "test_file": "crates/graph/tests/reexport_pipeline_tests.rs",
+      "test_filter": "reexport_pipeline",
+      "verify_command": "cargo xtask verify --filter reexport_pipeline",
+      "deliverables": [
+        "crates/graph/src/reducer/pipeline.rs",
+        "crates/graph/tests/reexport_pipeline_tests.rs"
+      ],
+      "smart": {
+        "specific": "Modifies Pipeline::execute to iterate fact.parsed.exports alongside imports. Creates test file with cases for ReExportNamed, ReExportWildcard, ReExportNamespace, and export type re-exports.",
+        "measurable": "cargo xtask verify --filter reexport_pipeline exits 0",
+        "actionable": "Pipeline code, parser types, and test patterns are fully specified. The change is additive — appending to the existing import_work vec.",
+        "relevant": "This is the core bug fix. REEX-003 and REEX-005 depend on re-export edges existing in the graph.",
+        "timebound": "Single function modification with clear pattern to follow from existing import handling — completable in one session"
+      },
+      "notes": "The ExportRecord's specifier is a ModuleSpecifier (SymbolId), same type as ImportRecord::specifier — so it resolves identically via ctx.interner. filescope_parser::types must be accessible from the graph crate (check Cargo.toml dependency).",
+      "started_at": "2026-04-02T22:41:26.696484Z",
+      "completed_at": "2026-04-02T22:41:27.194173Z"
+    },
+    {
+      "id": "REEX-003",
+      "title": "Implement BarrelClassifierReducer enrichment reducer",
+      "status": "done",
+      "depends_on": [
+        "REEX-001",
+        "REEX-002"
+      ],
+      "objective": "Create an enrichment reducer that detects barrel files and sets is_barrel = true on their FileNode. A barrel file is one where every export is a re-export (ReExportNamed, ReExportWildcard, ReExportNamespace) and there are no local Named/Default exports with implementations.",
+      "context_files": [
+        "crates/graph/src/reducer/builtins/test_classifier.rs",
+        "crates/graph/src/reducer/traits.rs",
+        "crates/graph/src/reducer/types.rs",
+        "crates/parser/src/types.rs",
+        "crates/graph/src/types.rs",
+        "docs/briefs/20-reexport-edges.md"
+      ],
+      "interface_contract": "New file: crates/graph/src/reducer/builtins/barrel_classifier.rs. pub struct BarrelClassifierReducer; impl Default, impl EnrichmentReducer with name() -> 'BarrelClassifier'. In enrich(): for each fact in ctx.facts, check if all exports are re-exports (ExportKind::ReExportNamed|ReExportWildcard|ReExportNamespace) and there are no Named/Default exports. If so, set is_barrel = true on the corresponding FileNode. Register in builtins/mod.rs. Wire into FactsPipelineBuilder (wherever TestClassifierReducer is added).",
+      "test_file": "crates/graph/tests/barrel_classifier_tests.rs",
+      "test_filter": "barrel_classifier",
+      "verify_command": "cargo xtask verify --filter barrel_classifier",
+      "deliverables": [
+        "crates/graph/src/reducer/builtins/barrel_classifier.rs",
+        "crates/graph/src/reducer/builtins/mod.rs",
+        "crates/graph/tests/barrel_classifier_tests.rs"
+      ],
+      "smart": {
+        "specific": "Creates BarrelClassifierReducer in builtins/, registers it, and adds tests for: pure re-export barrel, mixed (re-export + local export = not barrel), file with only imports (not barrel), star re-export barrel, empty file (not barrel).",
+        "measurable": "cargo xtask verify --filter barrel_classifier exits 0",
+        "actionable": "TestClassifierReducer provides the exact pattern to follow. ExportKind variants are fully specified in parser types.",
+        "relevant": "REEX-004 (star-export diagnostic) and REEX-005 (symbol-aware propagation) depend on is_barrel being set correctly.",
+        "timebound": "Follows existing enrichment reducer pattern — completable in one session"
+      },
+      "notes": "The reducer needs access to parsed exports via ctx.facts. Ensure the fact map is keyed by FileId and that ParsedFile::exports is accessible.",
+      "started_at": "2026-04-02T22:49:39.601942Z",
+      "completed_at": "2026-04-02T22:49:40.073768Z"
+    },
+    {
+      "id": "REEX-004",
+      "title": "Emit StarExportInBarrel diagnostic for star re-exports in barrel files",
+      "status": "done",
+      "depends_on": [
+        "REEX-003"
+      ],
+      "objective": "Extend the BarrelClassifierReducer to emit a StarExportInBarrel diagnostic when a barrel file contains export * from '...' statements. This warns users that symbol-level affected analysis cannot trace through star exports.",
+      "context_files": [
+        "crates/graph/src/reducer/builtins/barrel_classifier.rs",
+        "crates/core/src/error.rs",
+        "crates/parser/src/types.rs",
+        "crates/graph/src/reducer/types.rs",
+        "docs/briefs/20-reexport-edges.md"
+      ],
+      "interface_contract": "In the barrel classification pass: after determining a file is a barrel, check if any of its exports are ExportKind::ReExportWildcard. If so, push a Diagnostic with code ErrorCode::StarExportInBarrel, message 'star export in barrel file prevents symbol-level affected analysis: export * from <specifier>', file = the barrel file path, help = 'replace with named re-exports: export { Foo, Bar } from ...' to ctx.diagnostics.",
+      "test_file": "crates/graph/tests/star_export_diagnostic_tests.rs",
+      "test_filter": "star_export_diagnostic",
+      "verify_command": "cargo xtask verify --filter star_export_diagnostic",
+      "deliverables": [
+        "crates/graph/src/reducer/builtins/barrel_classifier.rs",
+        "crates/graph/tests/star_export_diagnostic_tests.rs"
+      ],
+      "smart": {
+        "specific": "Adds diagnostic emission to barrel classifier for star exports. Tests verify: barrel with star export emits diagnostic, barrel without star export emits none, non-barrel with star export emits none.",
+        "measurable": "cargo xtask verify --filter star_export_diagnostic exits 0",
+        "actionable": "Diagnostic construction pattern is well-established in codebase. ErrorCode variant exists from REEX-001.",
+        "relevant": "Provides user-visible warning that complements the symbol-aware propagation limitation in REEX-005.",
+        "timebound": "Small addition to existing reducer — completable in one session"
+      },
+      "notes": "The specifier in the diagnostic message should be resolved via ctx.interner for human-readable output.",
+      "started_at": "2026-04-02T23:00:27.626513Z",
+      "completed_at": "2026-04-02T23:00:28.005939Z"
+    },
+    {
+      "id": "REEX-005",
+      "title": "Symbol-aware affected propagation through barrel files",
+      "status": "done",
+      "depends_on": [
+        "REEX-002",
+        "REEX-003"
+      ],
+      "objective": "Modify AffectedSet::compute to perform symbol-level filtering when propagating through barrel nodes, including nested barrel chains (barrel → barrel → impl). Augment BFS state from HashSet<FileId> to HashMap<FileId, Option<HashSet<SymbolId>>> where None = unconditional propagation and Some(symbols) = symbol-filtered. When a barrel is reached, only propagate matching symbols; star exports collapse to unconditional. Fall back to marking all importers when the barrel has any ReExportWildcard edges.",
+      "context_files": [
+        "crates/graph/src/affected.rs",
+        "crates/graph/src/types.rs",
+        "crates/parser/src/types.rs",
+        "crates/graph/tests/affected_tests.rs",
+        "docs/briefs/20-reexport-edges.md"
+      ],
+      "interface_contract": "Change BFS state from `HashSet<FileId>` to `HashMap<FileId, Option<HashSet<SymbolId>>>` where `None` = unconditional propagation (non-barrel or star-export fallback) and `Some(syms)` = only these symbols are affected through this node. When processing barrel node `current`: (1) look up current's affected_symbols from the visited map, (2) for each reverse edge (importer→current), compute symbol intersection: if current has `None` (unconditional) OR edge symbols is empty, enqueue importer unconditionally; otherwise intersect importer's edge symbols with current's affected_symbols, (3) when enqueueing through a barrel, set the importer's affected_symbols to the intersection (or None if importer is not a barrel). When processing non-barrel node: enqueue all importers unconditionally (current behaviour). The `all_files()` and `test_files()` methods return the keys of the visited map. Also update compute_with_deps.",
+      "test_file": "crates/graph/tests/barrel_affected_tests.rs",
+      "test_filter": "barrel_affected",
+      "verify_command": "cargo xtask verify --filter barrel_affected",
+      "deliverables": [
+        "crates/graph/src/affected.rs",
+        "crates/graph/tests/barrel_affected_tests.rs"
+      ],
+      "smart": {
+        "specific": "Modifies AffectedSet::compute BFS to filter through barrels at symbol level, including nested chains. Tests: (1) change behind named-reexport barrel only affects consumers of that symbol, (2) change behind star-export barrel affects all consumers, (3) non-barrel propagation unchanged, (4) consumer importing multiple symbols — only affected if relevant symbol traces to changed file, (5) nested barrel chain: impl → barrel → barrel → consumer propagates correctly, (6) nested chain with star export at intermediate level collapses to unconditional.",
+        "measurable": "cargo xtask verify --filter barrel_affected exits 0",
+        "actionable": "affected.rs is self-contained. The BFS loop is 10 lines. Symbol intersection logic is straightforward HashSet operations.",
+        "relevant": "This is the key user-facing behaviour change. Downstream CLI and napi consumers automatically benefit.",
+        "timebound": "Focused modification to one function with clear algorithm — completable in one session"
+      },
+      "notes": "Must handle: (1) barrel re-exporting from multiple sources — each changed source independently filters its symbol set, (2) nested barrel chains — symbol tracking propagates through multiple barrel levels, (3) star export at any level collapses to unconditional from that point. compute_with_deps delegates to compute.",
+      "started_at": "2026-04-02T23:22:15.909595Z",
+      "completed_at": "2026-04-02T23:22:16.547746Z"
+    },
+    {
+      "id": "REEX-006",
+      "title": "CLI integration tests for inspect re-export edges and isBarrel flag",
+      "status": "done",
+      "depends_on": [
+        "REEX-002",
+        "REEX-003"
+      ],
+      "objective": "Add integration tests to the CLI inspect test suite verifying that re-export statements produce forward edges and that barrel files are flagged with isBarrel: true in the JSON output.",
+      "context_files": [
+        "crates/cli/tests/inspect_cli_tests.rs",
+        "crates/cli/src/inspect.rs",
+        "docs/briefs/20-reexport-edges.md"
+      ],
+      "interface_contract": "Add is_barrel: bool to InspectData (crates/cli/src/inspect.rs), populated from FileNode.is_barrel. Add tests in inspect_cli_tests.rs: (1) inspect_cli_reexport_named_creates_forward_edge — barrel with `export { X } from './a'` shows edge to a.ts with symbol X, (2) inspect_cli_reexport_wildcard_creates_forward_edge — `export * from './a'` shows edge with empty symbols, (3) inspect_cli_barrel_file_flagged_as_barrel — pure re-export file has is_barrel: true, (4) inspect_cli_non_barrel_not_flagged — file with local exports has is_barrel: false, (5) inspect_cli_reexport_type_only_edge_kind — `export type { T } from './a'` shows TypeOnly edge.",
+      "test_file": "crates/cli/tests/inspect_cli_tests.rs",
+      "test_filter": "inspect_cli_reexport",
+      "verify_command": "cargo xtask verify --filter inspect_cli_reexport",
+      "deliverables": [
+        "crates/cli/src/inspect.rs",
+        "crates/cli/tests/inspect_cli_tests.rs"
+      ],
+      "smart": {
+        "specific": "Adds is_barrel to InspectData, populates from FileNode.is_barrel, and adds 5 integration tests covering re-export edges and barrel flag in CLI output.",
+        "measurable": "cargo xtask verify --filter inspect_cli_reexport exits 0",
+        "actionable": "Existing inspect_cli_tests.rs provides exact patterns for MemoryFs-based testing. InspectData change is one field addition.",
+        "relevant": "End-to-end verification that the pipeline changes surface correctly through the CLI contract.",
+        "timebound": "Mechanical test additions following established patterns — completable in one session"
+      },
+      "notes": "The build() helper in inspect_cli_tests.rs uses FactsPipelineBuilder which should already include the BarrelClassifierReducer after REEX-003 wires it in.",
+      "started_at": "2026-04-02T23:05:50.498698Z",
+      "completed_at": "2026-04-02T23:06:04.528734Z"
+    }
+  ],
+  "phases": [
+    {
+      "id": 1,
+      "name": "Types",
+      "task_ids": [
+        "REEX-001"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "Pipeline — re-export edge creation",
+      "task_ids": [
+        "REEX-002"
+      ]
+    },
+    {
+      "id": 3,
+      "name": "Barrel detection and diagnostics",
+      "task_ids": [
+        "REEX-003",
+        "REEX-004"
+      ]
+    },
+    {
+      "id": 4,
+      "name": "Affected-set propagation",
+      "task_ids": [
+        "REEX-005"
+      ]
+    },
+    {
+      "id": 5,
+      "name": "CLI integration",
+      "task_ids": [
+        "REEX-006"
+      ]
+    }
+  ]
+}

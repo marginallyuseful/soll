@@ -65,7 +65,9 @@ pub struct ExternalNode {
 ///
 /// Each file in the workspace gets exactly one `FileNode`. The `is_test_file`
 /// flag enables downstream consumers (e.g. the Jest adapter) to filter the
-/// affected set to only test files.
+/// affected set to only test files. The `is_barrel` flag marks files that only
+/// re-export from other modules, enabling symbol-level affected-set filtering
+/// and star-export diagnostics.
 ///
 /// `path` is stored as a `RootRelativePath` — a forward-slash-separated string
 /// relative to the workspace root. This guarantees that the graph never contains
@@ -82,6 +84,13 @@ pub struct FileNode {
     pub path: RootRelativePath,
     /// Whether this file is a test file (e.g. `*.test.ts`, `*.spec.ts`).
     pub is_test_file: bool,
+    /// Whether this file is a barrel file (only contains re-exports, no local logic).
+    ///
+    /// Set by the `BarrelClassifierReducer` enrichment reducer. When `true`,
+    /// affected-set computation can filter symbol-by-symbol through this node
+    /// instead of marking all importers as affected unconditionally.
+    /// Defaults to `false`.
+    pub is_barrel: bool,
 }
 
 /// A directed edge in the import graph from one file to another.

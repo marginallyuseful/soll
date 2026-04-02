@@ -12,6 +12,7 @@ use super::traits::{EnrichmentReducer, GraphReducer, SpecifierReducer};
 use super::types::{ReducerContext, SpecifierResolution};
 use crate::types::{EdgeKind, FileEdge};
 use filescope_core::FileId;
+use filescope_parser::types::ExportKind;
 
 /// Per-reducer wall-clock timing for a single pipeline execution.
 ///
@@ -114,6 +115,51 @@ impl Pipeline {
                     .collect::<Vec<_>>()
             })
             .collect();
+
+        // Re-export pass: collect work items for re-export statements.
+        //
+        // Re-export statements (`export { a } from './a'`, `export * from './a'`,
+        // `export * as A from './a'`) carry a source specifier just like imports.
+        // They are appended to the same work vec so they flow through the
+        // identical resolution loop — no special-casing required.
+        let reexport_work: Vec<_> = ctx
+            .facts
+            .iter()
+            .flat_map(|(_fid, fact)| {
+                let from_file_id = fact.file_id;
+                let from_path = fact.path.to_path(&root);
+                fact.parsed
+                    .exports
+                    .iter()
+                    .filter_map(move |exp| match &exp.kind {
+                        ExportKind::ReExportNamed { source } => Some((
+                            from_file_id,
+                            from_path.clone(),
+                            *source,
+                            exp.is_type_only,
+                            exp.names.iter().map(|n| n.local).collect::<Vec<_>>(),
+                        )),
+                        ExportKind::ReExportWildcard { source } => Some((
+                            from_file_id,
+                            from_path.clone(),
+                            *source,
+                            exp.is_type_only,
+                            vec![],
+                        )),
+                        ExportKind::ReExportNamespace { source, namespace } => Some((
+                            from_file_id,
+                            from_path.clone(),
+                            *source,
+                            exp.is_type_only,
+                            vec![*namespace],
+                        )),
+                        ExportKind::Named | ExportKind::Default => None,
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+
+        let import_work: Vec<_> = import_work.into_iter().chain(reexport_work).collect();
 
         // Resolve specifier IDs to strings using the interner.
         let resolved_work: Vec<_> = import_work

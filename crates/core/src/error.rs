@@ -35,6 +35,12 @@ pub enum ErrorCode {
     MalformedPackageJson,
     WorkspaceDiscoveryFailed,
     IoError,
+    /// A barrel file contains `export * from '…'` which prevents symbol-level
+    /// affected-set analysis through that re-export.
+    ///
+    /// Emitted by the barrel classifier enrichment reducer so consumers can
+    /// warn about star re-exports or fall back to coarse-grained propagation.
+    StarExportInBarrel,
 }
 
 /// A single structured error or warning produced during analysis.

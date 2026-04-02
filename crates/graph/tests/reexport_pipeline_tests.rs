@@ -1,0 +1,270 @@
+//! Tests for re-export edge creation in the Pipeline specifier-resolution phase.
+//!
+//! Re-export statements (`export { a } from './a'`, `export * from './a'`,
+//! `export * as A from './a'`) create edges in the same way as import statements.
+//! These tests verify that the pipeline's specifier phase handles all three
+//! re-export shapes and produces the expected `FileEdge`s.
+
+use std::path::Path;
+
+use filescope_core::{DiagnosticBag, Interner, MemoryFs, WorkspaceTopology};
+use filescope_facts::collection::collect_facts;
+use filescope_facts::custom::registry::FactCollectorRegistry;
+use filescope_graph::base_build::BaseGraphBuilder;
+use filescope_graph::reducer::pipeline::Pipeline;
+use filescope_graph::reducer::traits::SpecifierReducer;
+use filescope_graph::reducer::types::{ReducerContext, SpecifierResolution};
+
+/// A test resolver that handles relative specifiers by looking them up in facts.
+#[derive(Debug)]
+struct SimpleResolver;
+
+impl SpecifierReducer for SimpleResolver {
+    fn name(&self) -> &str {
+        "SimpleResolver"
+    }
+
+    fn resolve_specifier(
+        &self,
+        specifier: &str,
+        from_file: &Path,
+        ctx: &mut ReducerContext<'_>,
+    ) -> SpecifierResolution {
+        if !specifier.starts_with("./") && !specifier.starts_with("../") {
+            return SpecifierResolution::External {
+                package_name: specifier.to_string(),
+            };
+        }
+        let dir = from_file.parent().unwrap_or(Path::new(""));
+        let target = dir.join(specifier.trim_start_matches("./"));
+        let target_ts = format!("{}.ts", target.display());
+        let target_path = Path::new(&target_ts);
+
+        for (_fid, fact) in ctx.facts.iter() {
+            if fact.path.as_str() == target_path.to_string_lossy().as_ref() {
+                return SpecifierResolution::Resolved {
+                    file_id: fact.file_id,
+                    path: target_path.to_path_buf(),
+                };
+            }
+        }
+        SpecifierResolution::Unresolved
+    }
+}
+
+#[test]
+fn reexport_pipeline_named_reexport_creates_edge() {
+    let mut fs = MemoryFs::new();
+    fs.add_file("/p/src/a.ts", "export const a = 1;");
+    fs.add_file("/p/src/index.ts", "export { a } from './a';");
+
+    let mut interner = Interner::new();
+    let mut diag = DiagnosticBag::new();
+    let registry = FactCollectorRegistry::new();
+    let (facts, _profile) = collect_facts(
+        &["/p/src/a.ts".into(), "/p/src/index.ts".into()],
+        Path::new("/p"),
+        &mut interner,
+        &fs,
+        &mut diag,
+        &registry,
+    );
+    let mut graph = BaseGraphBuilder::build(&facts, Path::new("/p"), &mut interner);
+
+    let topology = WorkspaceTopology::empty();
+    let pipeline = Pipeline::new().add_specifier_reducer(SimpleResolver);
+    let mut ctx = ReducerContext {
+        graph: &mut graph,
+        facts: &facts,
+        interner: &mut interner,
+        vfs: &fs,
+        root: Path::new("/p"),
+        diagnostics: &mut diag,
+        topology: &topology,
+    };
+    pipeline.execute(&mut ctx);
+
+    assert!(
+        graph.edge_count() > 0,
+        "named re-export should create at least one edge"
+    );
+}
+
+#[test]
+fn reexport_pipeline_wildcard_reexport_creates_edge() {
+    let mut fs = MemoryFs::new();
+    fs.add_file("/p/src/a.ts", "export const a = 1;");
+    fs.add_file("/p/src/index.ts", "export * from './a';");
+
+    let mut interner = Interner::new();
+    let mut diag = DiagnosticBag::new();
+    let registry = FactCollectorRegistry::new();
+    let (facts, _profile) = collect_facts(
+        &["/p/src/a.ts".into(), "/p/src/index.ts".into()],
+        Path::new("/p"),
+        &mut interner,
+        &fs,
+        &mut diag,
+        &registry,
+    );
+    let mut graph = BaseGraphBuilder::build(&facts, Path::new("/p"), &mut interner);
+
+    let topology = WorkspaceTopology::empty();
+    let pipeline = Pipeline::new().add_specifier_reducer(SimpleResolver);
+    let mut ctx = ReducerContext {
+        graph: &mut graph,
+        facts: &facts,
+        interner: &mut interner,
+        vfs: &fs,
+        root: Path::new("/p"),
+        diagnostics: &mut diag,
+        topology: &topology,
+    };
+    pipeline.execute(&mut ctx);
+
+    assert!(
+        graph.edge_count() > 0,
+        "wildcard re-export should create at least one edge"
+    );
+}
+
+#[test]
+fn reexport_pipeline_namespace_reexport_creates_edge() {
+    let mut fs = MemoryFs::new();
+    fs.add_file("/p/src/a.ts", "export const a = 1;");
+    fs.add_file("/p/src/index.ts", "export * as A from './a';");
+
+    let mut interner = Interner::new();
+    let mut diag = DiagnosticBag::new();
+    let registry = FactCollectorRegistry::new();
+    let (facts, _profile) = collect_facts(
+        &["/p/src/a.ts".into(), "/p/src/index.ts".into()],
+        Path::new("/p"),
+        &mut interner,
+        &fs,
+        &mut diag,
+        &registry,
+    );
+    let mut graph = BaseGraphBuilder::build(&facts, Path::new("/p"), &mut interner);
+
+    let topology = WorkspaceTopology::empty();
+    let pipeline = Pipeline::new().add_specifier_reducer(SimpleResolver);
+    let mut ctx = ReducerContext {
+        graph: &mut graph,
+        facts: &facts,
+        interner: &mut interner,
+        vfs: &fs,
+        root: Path::new("/p"),
+        diagnostics: &mut diag,
+        topology: &topology,
+    };
+    pipeline.execute(&mut ctx);
+
+    assert!(
+        graph.edge_count() > 0,
+        "namespace re-export should create at least one edge"
+    );
+}
+
+#[test]
+fn reexport_pipeline_type_only_reexport_creates_type_only_edge() {
+    let mut fs = MemoryFs::new();
+    fs.add_file("/p/src/a.ts", "export type T = string;");
+    fs.add_file("/p/src/index.ts", "export type { T } from './a';");
+
+    let mut interner = Interner::new();
+    let mut diag = DiagnosticBag::new();
+    let registry = FactCollectorRegistry::new();
+    let (facts, _profile) = collect_facts(
+        &["/p/src/a.ts".into(), "/p/src/index.ts".into()],
+        Path::new("/p"),
+        &mut interner,
+        &fs,
+        &mut diag,
+        &registry,
+    );
+    let mut graph = BaseGraphBuilder::build(&facts, Path::new("/p"), &mut interner);
+
+    let topology = WorkspaceTopology::empty();
+    let pipeline = Pipeline::new().add_specifier_reducer(SimpleResolver);
+    let mut ctx = ReducerContext {
+        graph: &mut graph,
+        facts: &facts,
+        interner: &mut interner,
+        vfs: &fs,
+        root: Path::new("/p"),
+        diagnostics: &mut diag,
+        topology: &topology,
+    };
+    pipeline.execute(&mut ctx);
+
+    let index_fact = facts
+        .iter()
+        .find(|(_, f)| f.path.as_str().contains("index"))
+        .map(|(_, f)| f)
+        .expect("index.ts fact should exist");
+
+    let edges = graph.imports(index_fact.file_id);
+    assert!(
+        !edges.is_empty(),
+        "type-only re-export should create at least one edge"
+    );
+    assert!(
+        edges.iter().all(|e| e.is_type_only),
+        "all edges from index.ts should be type-only"
+    );
+}
+
+#[test]
+fn reexport_pipeline_mixed_import_and_reexport() {
+    let mut fs = MemoryFs::new();
+    fs.add_file("/p/src/a.ts", "export const x = 1;");
+    fs.add_file("/p/src/b.ts", "export const y = 2;");
+    fs.add_file(
+        "/p/src/index.ts",
+        "import { x } from './a';\nexport { y } from './b';",
+    );
+
+    let mut interner = Interner::new();
+    let mut diag = DiagnosticBag::new();
+    let registry = FactCollectorRegistry::new();
+    let (facts, _profile) = collect_facts(
+        &[
+            "/p/src/a.ts".into(),
+            "/p/src/b.ts".into(),
+            "/p/src/index.ts".into(),
+        ],
+        Path::new("/p"),
+        &mut interner,
+        &fs,
+        &mut diag,
+        &registry,
+    );
+    let mut graph = BaseGraphBuilder::build(&facts, Path::new("/p"), &mut interner);
+
+    let topology = WorkspaceTopology::empty();
+    let pipeline = Pipeline::new().add_specifier_reducer(SimpleResolver);
+    let mut ctx = ReducerContext {
+        graph: &mut graph,
+        facts: &facts,
+        interner: &mut interner,
+        vfs: &fs,
+        root: Path::new("/p"),
+        diagnostics: &mut diag,
+        topology: &topology,
+    };
+    pipeline.execute(&mut ctx);
+
+    let index_fact = facts
+        .iter()
+        .find(|(_, f)| f.path.as_str().contains("index"))
+        .map(|(_, f)| f)
+        .expect("index.ts fact should exist");
+
+    let edges = graph.imports(index_fact.file_id);
+    assert_eq!(
+        edges.len(),
+        2,
+        "index.ts should have edges to both a.ts (import) and b.ts (re-export)"
+    );
+}
