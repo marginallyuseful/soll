@@ -14,7 +14,11 @@ name = "integration_tests"
 
 [dependencies]
 filescope-core = { path = "../core" }
+filescope-facts = { path = "../facts" }
 filescope-graph = { path = "../graph" }
 filescope-parser = { path = "../parser" }
 filescope-resolver = { path = "../resolver" }
 fs2 = "0.4"
+oxc_allocator = "=0.123.0"
+oxc_parser = "=0.123.0"
+oxc_span = "=0.123.0"

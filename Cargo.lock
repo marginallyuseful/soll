@@ -1346,10 +1346,14 @@ name = "integration-tests"
 version = "0.1.0"
 dependencies = [
  "filescope-core",
+ "filescope-facts",
  "filescope-graph",
  "filescope-parser",
  "filescope-resolver",
  "fs2",
+ "oxc_allocator",
+ "oxc_parser",
+ "oxc_span",
 ]
 
 [[package]]
