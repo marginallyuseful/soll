@@ -104,17 +104,18 @@ pub fn extract_file_fact(
     // leaf nodes with an empty ParsedFile so they still appear in the graph
     // for change detection via content_hash.
     if content.len() > MAX_PARSE_SIZE {
+        let rel_str = rel_path.as_str();
         diagnostics.push(
             Diagnostic::new(
                 ErrorCode::ParseSkipped,
                 format!(
                     "skipped parsing {} ({} bytes exceeds {} byte threshold)",
-                    path.display(),
+                    rel_str,
                     content.len(),
                     MAX_PARSE_SIZE,
                 ),
             )
-            .with_file(path.to_string_lossy().into_owned()),
+            .with_file(rel_str.to_owned()),
         );
         return Some(FileFact {
             file_id,
