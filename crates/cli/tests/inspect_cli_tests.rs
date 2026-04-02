@@ -28,10 +28,10 @@ fn inspect_cli_unknown_file_returns_file_not_found_error() {
 
     let result = build(&fs, &["/p/src/a.ts"]);
 
-    let outcome = inspect_file("src/missing.ts", Path::new("/p"), &result);
-    assert!(!outcome.ok, "must be !ok for unknown file");
-    assert_eq!(outcome.errors.len(), 1);
-    assert_eq!(outcome.errors[0].code, "FILE_NOT_FOUND");
+    let (data, errors) = inspect_file("src/missing.ts", Path::new("/p"), &result);
+    assert!(data.is_none(), "must have no data for unknown file");
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0].code, "FILE_NOT_FOUND");
 }
 
 #[test]
@@ -41,10 +41,9 @@ fn inspect_cli_known_file_returns_ok_with_data() {
 
     let result = build(&fs, &["/p/src/a.ts"]);
 
-    let outcome = inspect_file("src/a.ts", Path::new("/p"), &result);
-    assert!(outcome.ok, "must be ok for known file");
-    assert!(outcome.errors.is_empty());
-    let data = outcome.data.expect("data must be present");
+    let (data, errors) = inspect_file("src/a.ts", Path::new("/p"), &result);
+    assert!(errors.is_empty(), "must have no errors for known file");
+    let data = data.expect("data must be present");
     assert_eq!(data.path, "src/a.ts");
 }
 
@@ -56,9 +55,9 @@ fn inspect_cli_forward_edges_list_imports() {
 
     let result = build(&fs, &["/p/src/a.ts", "/p/src/b.ts"]);
 
-    let outcome = inspect_file("src/b.ts", Path::new("/p"), &result);
-    assert!(outcome.ok);
-    let data = outcome.data.expect("data must be present");
+    let (data, errors) = inspect_file("src/b.ts", Path::new("/p"), &result);
+    assert!(errors.is_empty());
+    let data = data.expect("data must be present");
     assert_eq!(data.path, "src/b.ts");
     assert!(
         !data.imports.is_empty(),
@@ -79,9 +78,9 @@ fn inspect_cli_reverse_edges_list_imported_by() {
 
     let result = build(&fs, &["/p/src/a.ts", "/p/src/b.ts"]);
 
-    let outcome = inspect_file("src/a.ts", Path::new("/p"), &result);
-    assert!(outcome.ok);
-    let data = outcome.data.expect("data must be present");
+    let (data, errors) = inspect_file("src/a.ts", Path::new("/p"), &result);
+    assert!(errors.is_empty());
+    let data = data.expect("data must be present");
     assert_eq!(data.path, "src/a.ts");
     assert!(
         !data.imported_by.is_empty(),
@@ -101,9 +100,9 @@ fn inspect_cli_is_test_file_false_for_non_test() {
 
     let result = build(&fs, &["/p/src/utils.ts"]);
 
-    let outcome = inspect_file("src/utils.ts", Path::new("/p"), &result);
-    assert!(outcome.ok);
-    let data = outcome.data.expect("data must be present");
+    let (data, errors) = inspect_file("src/utils.ts", Path::new("/p"), &result);
+    assert!(errors.is_empty());
+    let data = data.expect("data must be present");
     assert!(!data.is_test_file, "utils.ts must not be a test file");
 }
 
@@ -114,9 +113,9 @@ fn inspect_cli_is_test_file_true_for_test_file() {
 
     let result = build(&fs, &["/p/src/utils.test.ts"]);
 
-    let outcome = inspect_file("src/utils.test.ts", Path::new("/p"), &result);
-    assert!(outcome.ok);
-    let data = outcome.data.expect("data must be present");
+    let (data, errors) = inspect_file("src/utils.test.ts", Path::new("/p"), &result);
+    assert!(errors.is_empty());
+    let data = data.expect("data must be present");
     assert!(data.is_test_file, "utils.test.ts must be a test file");
 }
 
@@ -128,9 +127,9 @@ fn inspect_cli_edge_kind_is_resolved_for_relative_import() {
 
     let result = build(&fs, &["/p/src/a.ts", "/p/src/b.ts"]);
 
-    let outcome = inspect_file("src/b.ts", Path::new("/p"), &result);
-    assert!(outcome.ok);
-    let data = outcome.data.expect("data must be present");
+    let (data, errors) = inspect_file("src/b.ts", Path::new("/p"), &result);
+    assert!(errors.is_empty());
+    let data = data.expect("data must be present");
     let edge = data
         .imports
         .iter()
@@ -149,9 +148,9 @@ fn inspect_cli_file_with_no_imports_has_empty_imports_list() {
 
     let result = build(&fs, &["/p/src/leaf.ts"]);
 
-    let outcome = inspect_file("src/leaf.ts", Path::new("/p"), &result);
-    assert!(outcome.ok);
-    let data = outcome.data.expect("data must be present");
+    let (data, errors) = inspect_file("src/leaf.ts", Path::new("/p"), &result);
+    assert!(errors.is_empty());
+    let data = data.expect("data must be present");
     assert!(data.imports.is_empty(), "leaf.ts must have no imports");
     assert!(
         data.imported_by.is_empty(),
@@ -168,9 +167,9 @@ fn inspect_cli_multiple_importers_all_listed_in_imported_by() {
 
     let result = build(&fs, &["/p/src/shared.ts", "/p/src/c1.ts", "/p/src/c2.ts"]);
 
-    let outcome = inspect_file("src/shared.ts", Path::new("/p"), &result);
-    assert!(outcome.ok);
-    let data = outcome.data.expect("data must be present");
+    let (data, errors) = inspect_file("src/shared.ts", Path::new("/p"), &result);
+    assert!(errors.is_empty());
+    let data = data.expect("data must be present");
     let importers: Vec<&str> = data.imported_by.iter().map(|e| e.path.as_str()).collect();
     assert!(
         importers.contains(&"src/c1.ts"),

@@ -30,19 +30,16 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::process;
-use std::time::Instant;
 
 use clap::{Args, Parser, Subcommand};
 
 use filescope_cli::affected::{AffectedData, AffectedFiles};
 use filescope_cli::explain::explain_affected;
-use filescope_cli::inspect::inspect_file;
+use filescope_cli::graph_builder::build_graph;
+use filescope_cli::inspect::{inspect_file, InspectData};
 use filescope_cli::output::{CliError, CliResponse, Timing};
 use filescope_core::vfs::OsFs;
-use filescope_core::WorkspaceTopology;
-use filescope_discovery::{DiscoveryOptions, ExplicitSources, GitSourceDiscovery, SourceDiscovery};
 use filescope_graph::affected::AffectedSet;
-use filescope_graph::facts_pipeline::FactsPipelineBuilder;
 use filescope_lockfile::composite::compute_composite_hashes;
 use filescope_lockfile::diff::diff_lockfiles;
 use filescope_lockfile::parser::parser_for_path;
@@ -186,30 +183,25 @@ fn main() {
 /// Returns `Ok(1)` when `--strict` is set and soft errors are present.
 /// Returns `Err(msg)` on a hard failure that prevented graph construction.
 fn run_affected(args: AffectedArgs) -> Result<i32, String> {
-    let start = Instant::now();
     let cwd = std::env::current_dir().map_err(|e| format!("cannot determine cwd: {e}"))?;
     let changed_packages = resolve_changed_packages(&args)?;
 
-    // Discover or use explicit source files.
-    let discovery_options = DiscoveryOptions {
-        base_ref: args.base.clone(),
-        ..Default::default()
+    // Determine files_override from --files flag.
+    let files_override = if args.files.is_empty() {
+        None
+    } else {
+        Some(args.files.clone())
     };
 
-    let snapshot = if args.files.is_empty() {
-        GitSourceDiscovery::new()
-            .discover(&cwd, &discovery_options)
-            .map_err(|e| format!("discovery failed: {e}"))?
-    } else {
-        let explicit = if args.changed.is_empty() {
-            ExplicitSources::new(args.files.clone())
-        } else {
-            ExplicitSources::new(args.files.clone()).with_changed(args.changed.clone())
-        };
-        explicit
-            .discover(&cwd, &discovery_options)
-            .map_err(|e| format!("discovery failed: {e}"))?
-    };
+    // Build the import graph using the shared build_graph helper.
+    // Pass base_ref for git-based change detection when --files is not set.
+    let graph_input = build_graph(&cwd, files_override, args.base.as_deref(), &OsFs)?;
+
+    let snapshot = graph_input.snapshot;
+    let build_result = graph_input.result;
+    let graph = &build_result.graph;
+    let interner = &build_result.interner;
+    let timing = graph_input.timing;
 
     // Determine the changed files (seed set for affected-set BFS).
     let changed_file_paths: Vec<PathBuf> = if !args.changed.is_empty() {
@@ -217,15 +209,6 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
     } else {
         snapshot.changed_files.clone().unwrap_or_default()
     };
-
-    // Build the import graph from all discovered source files.
-    let vfs = OsFs;
-    let topology = WorkspaceTopology::empty();
-    let build_result =
-        FactsPipelineBuilder::new().build(&snapshot.all_files, &cwd, &topology, &vfs);
-
-    let graph = &build_result.graph;
-    let interner = &build_result.interner;
 
     // Collect soft errors from the graph build diagnostics.
     let mut errors: Vec<CliError> = build_result
@@ -315,17 +298,16 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
         edge_count: graph.edge_count(),
     };
 
-    let elapsed_ms = start.elapsed().as_millis() as u64;
     let has_errors = !errors.is_empty();
 
     let response = CliResponse::ok(
         data,
         errors,
         Timing {
-            total_ms: elapsed_ms,
-            parse_ms: 0,
-            resolve_ms: 0,
-            graph_ms: 0,
+            total_ms: timing.total_ms,
+            parse_ms: timing.parse_ms,
+            resolve_ms: timing.resolve_ms,
+            graph_ms: timing.graph_ms,
         },
     );
     response.print();
@@ -339,40 +321,52 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
 
 /// Runs the `inspect` sub-command.
 ///
-/// Builds the full import graph via git auto-discovery, looks up the target
-/// file, and prints the JSON envelope containing forward and reverse edges.
-/// Returns `Err(1)` on `FILE_NOT_FOUND` or when `--strict` is set and errors
-/// are non-empty.
+/// Builds the full import graph via [`build_graph`] with auto-discovery,
+/// looks up the target file via [`inspect_file`], and prints a
+/// [`CliResponse<InspectData>`] JSON envelope containing forward and reverse
+/// edges. Returns `Err(1)` on `FILE_NOT_FOUND` or when `--strict` is set and
+/// errors are non-empty.
 fn run_inspect(args: InspectArgs) -> Result<(), i32> {
     let cwd = std::env::current_dir().map_err(|e| {
         eprintln!("error: cannot determine cwd: {e}");
         1i32
     })?;
 
-    // Auto-discover all source files via git.
-    let options = DiscoveryOptions::default();
-    let snapshot = GitSourceDiscovery::new()
-        .discover(&cwd, &options)
-        .map_err(|e| {
-            eprintln!("error: discovery failed: {e}");
-            1i32
-        })?;
-
-    let topology = WorkspaceTopology::empty();
-    let result = FactsPipelineBuilder::new().build(&snapshot.all_files, &cwd, &topology, &OsFs);
+    // Build the full graph using auto-discovery (no files_override, no base_ref).
+    let graph_input = build_graph(&cwd, None, None, &OsFs).map_err(|e| {
+        let response: CliResponse<InspectData> = CliResponse::err(vec![CliError {
+            code: "DISCOVERY_FAILED".to_string(),
+            message: e,
+            file: None,
+            line: None,
+            column: None,
+            help: None,
+        }]);
+        response.print();
+        1i32
+    })?;
 
     let file_str = args.file.to_string_lossy();
-    let outcome = inspect_file(&file_str, &cwd, &result);
+    let (data, errors) = inspect_file(&file_str, &cwd, &graph_input.result);
 
-    let json = serde_json::to_string(&outcome).unwrap_or_else(|e| {
-        format!(r#"{{"ok":false,"errors":[{{"code":"SERIALIZE_ERROR","message":"{e}"}}]}}"#)
-    });
-    println!("{json}");
+    let has_errors = !errors.is_empty();
+    let ok = data.is_some();
 
-    if !outcome.ok {
+    let timing = Timing {
+        total_ms: graph_input.timing.total_ms,
+        parse_ms: graph_input.timing.parse_ms,
+        resolve_ms: graph_input.timing.resolve_ms,
+        graph_ms: graph_input.timing.graph_ms,
+    };
+
+    if ok {
+        CliResponse::ok(data, errors, timing).print();
+    } else {
+        CliResponse::<InspectData>::err(errors).print();
         return Err(1);
     }
-    if args.strict && !outcome.errors.is_empty() {
+
+    if args.strict && has_errors {
         return Err(1);
     }
     Ok(())

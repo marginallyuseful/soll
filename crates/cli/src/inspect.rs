@@ -1,8 +1,8 @@
 //! Logic for the `filescope inspect <file>` sub-command.
 //!
 //! Exposes [`inspect_file`] as a pure function that takes a [`GraphBuildResult`]
-//! and a target file path, and returns an [`InspectOutcome`] describing the
-//! file's forward (imports) and reverse (importedBy) edges in the graph.
+//! and a target file path, and returns `(Option<InspectData>, Vec<CliError>)`
+//! so the caller can wrap it in a [`CliResponse`](crate::output::CliResponse).
 //!
 //! The function is a separate module so it can be tested without the binary
 //! entry point, using [`MemoryFs`]-backed graphs.
@@ -12,6 +12,8 @@ use std::path::Path;
 use filescope_graph::facts_pipeline::GraphBuildResult;
 use filescope_graph::types::EdgeKind;
 use serde::Serialize;
+
+use crate::output::CliError;
 
 // ── Output types ─────────────────────────────────────────────────────────────
 
@@ -50,34 +52,6 @@ pub struct InspectData {
     pub imports: Vec<InspectEdge>,
     /// Reverse edges: files that import this file.
     pub imported_by: Vec<InspectEdge>,
-}
-
-/// An error entry in the inspect response.
-///
-/// Modelled as a structured value so JSON consumers can match on `code`
-/// without parsing the human-readable `message`.
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct InspectError {
-    /// Machine-readable error code (e.g. `"FILE_NOT_FOUND"`).
-    pub code: String,
-    /// Human-readable description of the error.
-    pub message: String,
-}
-
-/// The top-level envelope returned by [`inspect_file`].
-///
-/// Mirrors the JSON envelope used across all CLI sub-commands:
-/// `{ ok, data, errors }`.
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct InspectOutcome {
-    /// `true` when the file was found and data is populated.
-    pub ok: bool,
-    /// Populated on success; `None` when `ok` is false.
-    pub data: Option<InspectData>,
-    /// Non-empty when an error occurred (e.g. `FILE_NOT_FOUND`).
-    pub errors: Vec<InspectError>,
 }
 
 // ── Core logic ───────────────────────────────────────────────────────────────
@@ -132,12 +106,19 @@ fn edge_kind_str(kind: EdgeKind) -> &'static str {
 /// Inspects a single file in a pre-built import graph.
 ///
 /// Looks up `file_path` (git-root-relative) in `result.graph` and returns its
-/// forward and reverse edges. If the file is not in the graph, returns an
-/// [`InspectOutcome`] with `ok: false` and a `FILE_NOT_FOUND` error.
+/// forward and reverse edges as `(Some(data), vec![])` on success, or
+/// `(None, errors)` when the file is not found in the graph.
+///
+/// The caller is responsible for wrapping the result in a
+/// [`CliResponse`](crate::output::CliResponse) envelope.
 ///
 /// `root` is the workspace root used to strip absolute paths back to
 /// git-root-relative paths in edge output.
-pub fn inspect_file(file_path: &str, root: &Path, result: &GraphBuildResult) -> InspectOutcome {
+pub fn inspect_file(
+    file_path: &str,
+    root: &Path,
+    result: &GraphBuildResult,
+) -> (Option<InspectData>, Vec<CliError>) {
     // Resolve the target file path to its canonical normalised absolute path.
     let abs_path = normalize_path(&root.join(file_path));
 
@@ -154,14 +135,17 @@ pub fn inspect_file(file_path: &str, root: &Path, result: &GraphBuildResult) -> 
     let node = match node {
         Some(n) => n,
         None => {
-            return InspectOutcome {
-                ok: false,
-                data: None,
-                errors: vec![InspectError {
+            return (
+                None,
+                vec![CliError {
                     code: "FILE_NOT_FOUND".to_string(),
                     message: format!("file not found in graph: {file_path}"),
+                    file: Some(file_path.to_string()),
+                    line: None,
+                    column: None,
+                    help: None,
                 }],
-            };
+            );
         }
     };
 
@@ -241,14 +225,13 @@ pub fn inspect_file(file_path: &str, root: &Path, result: &GraphBuildResult) -> 
         })
         .collect();
 
-    InspectOutcome {
-        ok: true,
-        data: Some(InspectData {
+    (
+        Some(InspectData {
             path: file_path.to_string(),
             is_test_file,
             imports,
             imported_by,
         }),
-        errors: vec![],
-    }
+        vec![],
+    )
 }
