@@ -12,6 +12,7 @@ use filescope_core::{
     vfs::Vfs,
     workspace::WorkspacePackage,
 };
+use ignore::gitignore::{Gitignore, GitignoreBuilder};
 
 use crate::types::PackageJson;
 
@@ -131,18 +132,56 @@ pub fn expand_workspace_globs(
     Ok(packages)
 }
 
-/// Recursively walks all directories under `root` using the VFS.
+/// Builds a [`Gitignore`] matcher from the `.gitignore` file at `root`,
+/// reading its content through the VFS so that in-memory tests work.
+///
+/// Returns an empty matcher (matches nothing) when the file is missing
+/// or unreadable — the walk then degrades to visiting every directory.
+fn build_gitignore(root: &Path, vfs: &dyn Vfs) -> Gitignore {
+    let gitignore_path = root.join(".gitignore");
+    let content = match vfs.read_to_string(&gitignore_path) {
+        Ok(c) => c,
+        Err(_) => return Gitignore::empty(),
+    };
+    let mut builder = GitignoreBuilder::new(root);
+    for line in content.lines() {
+        // add_line errors are non-fatal (malformed patterns); skip them.
+        let _ = builder.add_line(Some(gitignore_path.clone()), line);
+    }
+    builder.build().unwrap_or_else(|_| Gitignore::empty())
+}
+
+/// Recursively walks all directories under `root` using the VFS,
+/// skipping `.git` unconditionally and any directory matched by the
+/// root `.gitignore`.
 ///
 /// Returns a flat list of all directory paths reachable from `root`,
-/// including `root` itself. Used by [`expand_workspace_globs`] to
-/// enumerate candidate directories for glob matching.
+/// excluding ignored subtrees that can never contain workspace packages.
+/// Used by [`expand_workspace_globs`] to enumerate candidate
+/// directories for glob matching.
 fn walk_dirs(root: &Path, vfs: &dyn Vfs) -> Vec<std::path::PathBuf> {
+    let gitignore = build_gitignore(root, vfs);
     let mut result = Vec::new();
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
         if let Ok(children) = vfs.read_dir(&dir) {
             for child in children {
                 if vfs.is_dir(&child) {
+                    // Always skip .git — it is never a workspace package.
+                    let is_dot_git = child
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(|name| name == ".git");
+                    if is_dot_git {
+                        continue;
+                    }
+                    // Skip directories matched by .gitignore (is_dir=true).
+                    if gitignore
+                        .matched_path_or_any_parents(&child, true /* is_dir */)
+                        .is_ignore()
+                    {
+                        continue;
+                    }
                     result.push(child.clone());
                     stack.push(child);
                 }
