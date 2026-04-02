@@ -27,7 +27,7 @@ pub mod types;
 
 /// Single-file fact extraction.
 ///
-/// Given a file path and its source text, `extract` runs the tree-sitter parser
+/// Given a file path and its source text, `extract` runs the oxc parser
 /// and produces a `FileFact` containing the imports, exports, and content hash
 /// for that file.  This is the hot path — every changed file goes through here
 /// on every incremental build.
@@ -41,9 +41,10 @@ pub mod extract;
 /// directly.
 pub mod collection;
 
-/// User-defined and language-specific extension points.
+/// Fact collector plugin system.
 ///
-/// `custom` provides traits and helpers that allow downstream crates (and
-/// eventually user-supplied plugins) to attach extra fact kinds beyond the
-/// built-in import/export extraction.
+/// `custom` provides the [`FactCollector`](custom::traits::FactCollector) trait
+/// and built-in implementations (TestCase, JestMock, DynamicRequire, ReactLazy)
+/// that walk the oxc AST after core parsing to extract additional facts.
+/// Collectors are opt-in via [`FactCollectorRegistry`](custom::registry::FactCollectorRegistry).
 pub mod custom;

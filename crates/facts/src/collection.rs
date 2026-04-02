@@ -43,7 +43,7 @@ use crate::types::{FactsMap, FileFact};
 /// Per-file parse timing entry for profiling output.
 ///
 /// Captures the wall-clock duration for extracting facts from a single file,
-/// including I/O, hashing, and tree-sitter parsing. Only files above the p95
+/// including I/O, hashing, and oxc parsing. Only files above the p95
 /// threshold are surfaced in the CLI output to keep the envelope compact.
 #[derive(Debug, Clone)]
 pub struct FileParseTime {

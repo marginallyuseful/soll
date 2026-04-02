@@ -23,7 +23,7 @@ use crate::custom::registry::FactCollectorRegistry;
 use crate::custom::traits::CollectorContext;
 use crate::types::{ContentHash, FileFact};
 
-/// Maximum file size in bytes before tree-sitter parsing is skipped.
+/// Maximum file size in bytes before oxc parsing is skipped.
 ///
 /// Files above this threshold are treated as leaf nodes with no imports or
 /// exports. This avoids spending hundreds of milliseconds parsing bundled
@@ -100,7 +100,7 @@ pub fn extract_file_fact(
     // Step 4: hash the content for incremental cache invalidation.
     let content_hash = ContentHash::from_bytes(content.as_bytes());
 
-    // Step 5: skip tree-sitter parsing for oversized files. Bundled output
+    // Step 5: skip oxc parsing for oversized files. Bundled output
     // files (e.g. dist/index.js) can be megabytes and take hundreds of ms
     // to parse, yet they never have meaningful import edges. Treat them as
     // leaf nodes with an empty ParsedFile so they still appear in the graph

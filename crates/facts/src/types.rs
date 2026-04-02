@@ -71,7 +71,7 @@ impl ContentHash {
 /// Pure per-file extraction result.
 ///
 /// Contains everything known about a single file from static analysis without
-/// any cross-file resolution. The `parsed` field holds the raw tree-sitter
+/// any cross-file resolution. The `parsed` field holds the raw oxc parser
 /// output (imports, exports, test cases); `content_hash` is the xxHash3-64
 /// fingerprint used for cache invalidation.
 ///
