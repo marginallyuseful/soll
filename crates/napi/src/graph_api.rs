@@ -12,9 +12,9 @@ use std::sync::Mutex;
 #[cfg(not(test))]
 use filescope_core::vfs::OsFs;
 use filescope_core::vfs::Vfs;
-use filescope_core::workspace::WorkspaceTopology;
 use filescope_discovery::{DiscoveryOptions, GitSourceDiscovery, SourceDiscovery};
 use filescope_graph::facts_pipeline::{FactsPipelineBuilder, GraphBuildResult};
+use filescope_resolver::composite_discovery::discover_topology;
 
 use crate::conversions::{
     diagnostics_to_js, test_case_kind_to_string, JsAffectedFile, JsAffectedResult,
@@ -69,7 +69,7 @@ pub fn build_graph_inner(input: BuildGraphInput, vfs: &dyn Vfs) -> JsGraphResult
         input.files.iter().map(PathBuf::from).collect()
     };
 
-    let topology = WorkspaceTopology::new(root.clone(), vec![]);
+    let topology = discover_topology(&root, vfs);
 
     let result = FactsPipelineBuilder::new().build(&files, &root, &topology, vfs);
 

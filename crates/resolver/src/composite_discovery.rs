@@ -17,6 +17,20 @@ use filescope_core::{
 use crate::package_json_discovery::PackageJsonWorkspaceDiscovery;
 use crate::pnpm_discovery::PnpmWorkspaceDiscovery;
 
+/// Runs composite workspace discovery rooted at `root` using `vfs` for all
+/// filesystem access. Returns an empty topology when discovery fails or finds
+/// no packages — never returns an error.
+///
+/// Call sites in the CLI and napi layer use this function as the single
+/// source of truth for topology construction. Do not call
+/// `WorkspaceTopology::new(root, vec![])` at call sites — use this function
+/// instead so that real workspace packages are always discovered.
+pub fn discover_topology(root: &Path, vfs: &dyn Vfs) -> WorkspaceTopology {
+    CompositeWorkspaceDiscovery::new()
+        .discover(root, vfs)
+        .unwrap_or_else(|_| WorkspaceTopology::new(root.to_path_buf(), Vec::new()))
+}
+
 /// Tries pnpm workspace discovery first, falls back to package.json
 /// workspaces, and returns an empty topology when neither finds packages.
 ///
