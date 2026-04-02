@@ -27,18 +27,3 @@ pub mod dynamic_require;
 
 /// `ReactLazyCollector` — detects `import()` expression patterns.
 pub mod react_lazy;
-
-/// Extractor configuration loading from `filescope.toml`.
-///
-/// Kept until FC-006 removes the tree-sitter extractor system.
-pub mod config;
-
-/// Tree-sitter query runner for executing `.scm` queries against source code.
-///
-/// Kept until FC-006 removes the tree-sitter extractor system.
-pub mod query_runner;
-
-/// Built-in query templates for common dynamic-import patterns.
-///
-/// Kept until FC-006 removes the tree-sitter extractor system.
-pub mod templates;

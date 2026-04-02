@@ -16,11 +16,6 @@ oxc_parser = "=0.123.0"
 oxc_span = "=0.123.0"
 rayon = "1"
 xxhash-rust = { version = "0.8", features = ["xxh3"] }
-tree-sitter = "0.24"
-tree-sitter-typescript = { path = "../../vendor/tree-sitter-typescript" }
-streaming-iterator = "0.1"
-toml = "0.8"
-serde = { version = "1", features = ["derive"] }
 
 [dev-dependencies]
 xxhash-rust = { version = "0.8", features = ["xxh3"] }
