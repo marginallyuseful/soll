@@ -5,5 +5,7 @@
 //! without depending on the binary target. The actual `filescope` binary
 //! entry-point lives in `main.rs`.
 
+pub mod affected;
 pub mod graph_builder;
+pub mod inspect;
 pub mod output;

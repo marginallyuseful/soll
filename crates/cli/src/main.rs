@@ -1,9 +1,9 @@
 //! FileScope CLI — static import graph analyzer for TypeScript/Rust projects.
 //!
-//! The `filescope` binary exposes the `affected` sub-command for computing which
-//! source files are affected by a set of changes. Source files and changed files
-//! are discovered automatically via git by default; explicit overrides are
-//! available via `--files` and `--changed`.
+//! The `filescope` binary exposes sub-commands for computing affected files and
+//! inspecting individual file edges. Source files and changed files are discovered
+//! automatically via git by default; explicit overrides are available via `--files`
+//! and `--changed`.
 //!
 //! # Usage
 //!
@@ -19,15 +19,29 @@
 //!
 //! # Include lockfile changes (diff against git HEAD):
 //! filescope affected --changed a.ts --lockfile-diff pnpm-lock.yaml
+//!
+//! # Fail with exit code 1 if any soft errors are present:
+//! filescope affected --changed a.ts --strict
+//!
+//! # Inspect a single file's edges:
+//! filescope inspect src/components/Button.tsx
 //! ```
 
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::process;
+use std::time::Instant;
 
 use clap::{Args, Parser, Subcommand};
 
+use filescope_cli::affected::AffectedData;
+use filescope_cli::inspect::inspect_file;
+use filescope_cli::output::{CliError, CliResponse, Timing};
+use filescope_core::vfs::OsFs;
+use filescope_core::WorkspaceTopology;
 use filescope_discovery::{DiscoveryOptions, ExplicitSources, GitSourceDiscovery, SourceDiscovery};
+use filescope_graph::affected::AffectedSet;
+use filescope_graph::facts_pipeline::FactsPipelineBuilder;
 use filescope_lockfile::composite::compute_composite_hashes;
 use filescope_lockfile::diff::diff_lockfiles;
 use filescope_lockfile::parser::parser_for_path;
@@ -48,6 +62,8 @@ struct Cli {
 enum Command {
     /// Compute the set of source files affected by a change.
     Affected(AffectedArgs),
+    /// Inspect a single file: show its forward (imports) and reverse (importedBy) edges.
+    Inspect(InspectArgs),
 }
 
 /// Arguments for the `affected` sub-command.
@@ -94,26 +110,69 @@ struct AffectedArgs {
     /// `--lockfile-old` / `--lockfile-new`.
     #[arg(long, conflicts_with_all = ["lockfile_old", "lockfile_new"])]
     lockfile_diff: Option<PathBuf>,
+
+    /// Treat soft errors (unresolved imports, etc.) as hard failures.
+    ///
+    /// When set, the command exits with code 1 if the `errors` array in
+    /// the JSON envelope is non-empty, even if the graph was built successfully.
+    #[arg(long)]
+    strict: bool,
+}
+
+/// Arguments for the `inspect` sub-command.
+#[derive(Args, Debug)]
+struct InspectArgs {
+    /// Git-root-relative path to the file to inspect.
+    file: PathBuf,
+
+    /// Exit 1 if the errors array is non-empty.
+    ///
+    /// Without `--strict`, the command exits 0 even when errors are present
+    /// (e.g. unresolved imports). With `--strict`, any non-empty errors array
+    /// causes exit 1.
+    #[arg(long)]
+    strict: bool,
 }
 
 fn main() {
     let cli = Cli::parse();
     match cli.command {
         Command::Affected(args) => {
-            if let Err(e) = run_affected(args) {
-                eprintln!("error: {e}");
-                process::exit(1);
+            let strict = args.strict;
+            match run_affected(args) {
+                Ok(exit_code) => process::exit(exit_code),
+                Err(e) => {
+                    let response: CliResponse<AffectedData> = CliResponse::err(vec![CliError {
+                        code: "HARD_FAILURE".to_string(),
+                        message: e,
+                        file: None,
+                        line: None,
+                        column: None,
+                        help: None,
+                    }]);
+                    response.print();
+                    if strict {
+                        process::exit(1);
+                    }
+                    process::exit(1);
+                }
+            }
+        }
+        Command::Inspect(args) => {
+            if let Err(exit_code) = run_inspect(args) {
+                process::exit(exit_code);
             }
         }
     }
 }
 
-/// Runs the `affected` sub-command.
+/// Runs the `affected` sub-command and returns an exit code.
 ///
-/// Discovers source files and changed files via git by default. When `--files`
-/// is provided, uses those files instead of automatic discovery. When `--changed`
-/// is provided, uses those as the changed set instead of computing from `--base`.
-fn run_affected(args: AffectedArgs) -> Result<(), String> {
+/// Returns `Ok(0)` on success (even when the affected set is empty).
+/// Returns `Ok(1)` when `--strict` is set and soft errors are present.
+/// Returns `Err(msg)` on a hard failure that prevented graph construction.
+fn run_affected(args: AffectedArgs) -> Result<i32, String> {
+    let start = Instant::now();
     let cwd = std::env::current_dir().map_err(|e| format!("cannot determine cwd: {e}"))?;
     let changed_packages = resolve_changed_packages(&args)?;
 
@@ -138,27 +197,157 @@ fn run_affected(args: AffectedArgs) -> Result<(), String> {
             .map_err(|e| format!("discovery failed: {e}"))?
     };
 
-    // If --changed was provided, override the discovered changed files.
-    let changed_files: Vec<String> = if !args.changed.is_empty() {
-        args.changed
-            .iter()
-            .map(|p| p.display().to_string())
-            .collect()
+    // Determine the changed files (seed set for affected-set BFS).
+    let changed_file_paths: Vec<PathBuf> = if !args.changed.is_empty() {
+        args.changed.clone()
     } else {
-        snapshot
-            .changed_files
-            .unwrap_or_default()
-            .iter()
-            .map(|p| p.display().to_string())
-            .collect()
+        snapshot.changed_files.clone().unwrap_or_default()
     };
 
-    let output = serde_json::json!({
-        "discovered_files": snapshot.all_files.len(),
-        "changed_files": changed_files,
-        "changed_packages": changed_packages.iter().cloned().collect::<Vec<_>>(),
+    // Build the import graph from all discovered source files.
+    let vfs = OsFs;
+    let topology = WorkspaceTopology::empty();
+    let build_result =
+        FactsPipelineBuilder::new().build(&snapshot.all_files, &cwd, &topology, &vfs);
+
+    let graph = &build_result.graph;
+    let interner = &build_result.interner;
+
+    // Collect soft errors from the graph build diagnostics.
+    let mut errors: Vec<CliError> = build_result
+        .diagnostics
+        .diagnostics()
+        .iter()
+        .map(|d| CliError {
+            code: "DIAGNOSTIC".to_string(),
+            message: d.message.clone(),
+            file: d.file.clone(),
+            line: None,
+            column: None,
+            help: None,
+        })
+        .collect();
+
+    // Resolve changed file paths to FileIds via the interner.
+    let mut changed_ids: Vec<filescope_core::FileId> = Vec::new();
+    for path in &changed_file_paths {
+        let abs = if path.is_absolute() {
+            path.clone()
+        } else {
+            cwd.join(path)
+        };
+        let path_str = abs.to_string_lossy();
+        match interner.lookup(&path_str) {
+            Some(id) => changed_ids.push(filescope_core::FileId::new(id)),
+            None => {
+                errors.push(CliError {
+                    code: "CHANGED_FILE_NOT_IN_GRAPH".to_string(),
+                    message: format!("changed file not in graph: {}", path.display()),
+                    file: Some(path.display().to_string()),
+                    line: None,
+                    column: None,
+                    help: None,
+                });
+            }
+        }
+    }
+
+    // Compute the affected set from changed files and changed packages.
+    let affected = AffectedSet::compute_with_deps(&changed_ids, &changed_packages, graph);
+
+    // Build the root-relative path strings for all affected files.
+    let mut files: Vec<String> = affected
+        .all_files()
+        .iter()
+        .filter_map(|&fid| graph.node(fid))
+        .map(|node| node.path.to_string_lossy().into_owned())
+        .collect();
+    files.sort();
+
+    let mut test_files: Vec<String> = affected
+        .test_files()
+        .iter()
+        .filter_map(|&fid| graph.node(fid))
+        .map(|node| node.path.to_string_lossy().into_owned())
+        .collect();
+    test_files.sort();
+
+    let changed_file_strings: Vec<String> = changed_file_paths
+        .iter()
+        .map(|p| p.display().to_string())
+        .collect();
+
+    let changed_package_strings: Vec<String> = changed_packages.iter().cloned().collect();
+
+    let data = AffectedData {
+        files,
+        test_files,
+        changed_files: changed_file_strings,
+        changed_packages: changed_package_strings,
+        node_count: graph.node_count(),
+        edge_count: graph.edge_count(),
+    };
+
+    let elapsed_ms = start.elapsed().as_millis() as u64;
+    let has_errors = !errors.is_empty();
+
+    let response = CliResponse::ok(
+        data,
+        errors,
+        Timing {
+            total_ms: elapsed_ms,
+            parse_ms: 0,
+            resolve_ms: 0,
+            graph_ms: 0,
+        },
+    );
+    response.print();
+
+    if args.strict && has_errors {
+        Ok(1)
+    } else {
+        Ok(0)
+    }
+}
+
+/// Runs the `inspect` sub-command.
+///
+/// Builds the full import graph via git auto-discovery, looks up the target
+/// file, and prints the JSON envelope containing forward and reverse edges.
+/// Returns `Err(1)` on `FILE_NOT_FOUND` or when `--strict` is set and errors
+/// are non-empty.
+fn run_inspect(args: InspectArgs) -> Result<(), i32> {
+    let cwd = std::env::current_dir().map_err(|e| {
+        eprintln!("error: cannot determine cwd: {e}");
+        1i32
+    })?;
+
+    // Auto-discover all source files via git.
+    let options = DiscoveryOptions::default();
+    let snapshot = GitSourceDiscovery::new()
+        .discover(&cwd, &options)
+        .map_err(|e| {
+            eprintln!("error: discovery failed: {e}");
+            1i32
+        })?;
+
+    let topology = WorkspaceTopology::empty();
+    let result = FactsPipelineBuilder::new().build(&snapshot.all_files, &cwd, &topology, &OsFs);
+
+    let file_str = args.file.to_string_lossy();
+    let outcome = inspect_file(&file_str, &cwd, &result);
+
+    let json = serde_json::to_string(&outcome).unwrap_or_else(|e| {
+        format!(r#"{{"ok":false,"errors":[{{"code":"SERIALIZE_ERROR","message":"{e}"}}]}}"#)
     });
-    println!("{output}");
+    println!("{json}");
+
+    if !outcome.ok {
+        return Err(1);
+    }
+    if args.strict && !outcome.errors.is_empty() {
+        return Err(1);
+    }
     Ok(())
 }
 

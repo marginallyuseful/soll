@@ -45,7 +45,16 @@ impl SpecifierReducer for ExtensionProbeReducer {
         }
 
         let dir = from_file.parent().unwrap_or(Path::new(""));
-        let base = dir.join(specifier);
+        // Strip the leading `./` prefix before joining so that
+        // `dir.join("./a")` does not produce `dir/./a` (which differs from
+        // `dir/a` in the string interner even though both refer to the same file).
+        // We only strip `./` (current-directory prefix); `../` traversal is preserved
+        // so that `import '../sibling'` continues to resolve correctly.
+        let base = if let Some(stripped) = specifier.strip_prefix("./") {
+            dir.join(stripped)
+        } else {
+            dir.join(specifier)
+        };
 
         match probe_extensions(&base, ctx.vfs) {
             Some(resolved_path) => {
