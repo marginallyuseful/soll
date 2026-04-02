@@ -34,7 +34,8 @@ use std::time::Instant;
 
 use clap::{Args, Parser, Subcommand};
 
-use filescope_cli::affected::AffectedData;
+use filescope_cli::affected::{AffectedData, AffectedFiles};
+use filescope_cli::explain::explain_affected;
 use filescope_cli::inspect::inspect_file;
 use filescope_cli::output::{CliError, CliResponse, Timing};
 use filescope_core::vfs::OsFs;
@@ -117,6 +118,19 @@ struct AffectedArgs {
     /// the JSON envelope is non-empty, even if the graph was built successfully.
     #[arg(long)]
     strict: bool,
+
+    /// Annotate each affected file with the reason it was included.
+    ///
+    /// When set, the `files` array in the output switches from plain strings
+    /// to objects with `path`, `reason`, and `via` fields.
+    #[arg(long)]
+    explain: bool,
+
+    /// Truncate the `via` import chain to the last N hops (closest to the file).
+    ///
+    /// Requires `--explain`. When `N` is 0, `via` is empty for all entries.
+    #[arg(long, requires = "explain")]
+    explain_depth: Option<usize>,
 }
 
 /// Arguments for the `inspect` sub-command.
@@ -255,14 +269,27 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
     // Compute the affected set from changed files and changed packages.
     let affected = AffectedSet::compute_with_deps(&changed_ids, &changed_packages, graph);
 
-    // Build the root-relative path strings for all affected files.
-    let mut files: Vec<String> = affected
-        .all_files()
-        .iter()
-        .filter_map(|&fid| graph.node(fid))
-        .map(|node| node.path.to_string_lossy().into_owned())
-        .collect();
-    files.sort();
+    // Build the files list — annotated when --explain is set, plain otherwise.
+    let files = if args.explain {
+        let entries = explain_affected(
+            &changed_ids,
+            &changed_packages,
+            graph,
+            interner,
+            &cwd,
+            args.explain_depth,
+        );
+        AffectedFiles::Explained(entries)
+    } else {
+        let mut paths: Vec<String> = affected
+            .all_files()
+            .iter()
+            .filter_map(|&fid| graph.node(fid))
+            .map(|node| node.path.to_string_lossy().into_owned())
+            .collect();
+        paths.sort();
+        AffectedFiles::Simple(paths)
+    };
 
     let mut test_files: Vec<String> = affected
         .test_files()

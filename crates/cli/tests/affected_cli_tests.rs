@@ -214,10 +214,13 @@ fn affected_cli_changed_package_propagates_to_importing_files() {
 #[test]
 fn affected_cli_affected_data_serialises_to_expected_shape() {
     // Import the AffectedData type from the cli crate.
-    use filescope_cli::affected::AffectedData;
+    use filescope_cli::affected::{AffectedData, AffectedFiles};
 
     let data = AffectedData {
-        files: vec!["src/a.ts".to_string(), "src/b.ts".to_string()],
+        files: AffectedFiles::Simple(vec![
+            "src/a.ts".to_string(),
+            "src/b.ts".to_string(),
+        ]),
         test_files: vec!["src/b.test.ts".to_string()],
         changed_files: vec!["src/a.ts".to_string()],
         changed_packages: vec![],
@@ -265,11 +268,11 @@ fn affected_cli_affected_data_serialises_to_expected_shape() {
 /// `ok`, `data`, `errors`, and `timing` fields.
 #[test]
 fn affected_cli_cli_response_envelope_has_required_keys() {
-    use filescope_cli::affected::AffectedData;
+    use filescope_cli::affected::{AffectedData, AffectedFiles};
     use filescope_cli::output::{CliResponse, Timing};
 
     let data = AffectedData {
-        files: vec![],
+        files: AffectedFiles::Simple(vec![]),
         test_files: vec![],
         changed_files: vec![],
         changed_packages: vec![],
