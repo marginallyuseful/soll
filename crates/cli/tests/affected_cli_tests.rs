@@ -24,7 +24,9 @@ fn build(
 ) -> filescope_graph::facts_pipeline::GraphBuildResult {
     let file_paths: Vec<std::path::PathBuf> = files.iter().map(|f| f.into()).collect();
     let topology = WorkspaceTopology::empty();
-    FactsPipelineBuilder::new().build(&file_paths, Path::new(root), &topology, fs)
+    let (result, _timing) =
+        FactsPipelineBuilder::new().build(&file_paths, Path::new(root), &topology, fs);
+    result
 }
 
 // ---------------------------------------------------------------------------
@@ -284,9 +286,7 @@ fn affected_cli_cli_response_envelope_has_required_keys() {
         errors: vec![],
         timing: Timing {
             total_ms: 42,
-            parse_ms: 0,
-            resolve_ms: 0,
-            graph_ms: 0,
+            ..Timing::default()
         },
     };
 

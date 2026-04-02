@@ -32,6 +32,10 @@ impl Default for ContentHashReducer {
 }
 
 impl EnrichmentReducer for ContentHashReducer {
+    fn name(&self) -> &str {
+        "ContentHash"
+    }
+
     fn enrich(&self, _ctx: &mut ReducerContext<'_>) {
         // ContentHash is already available in FactsMap per file.
         // When FileNode gains a content_hash field, this reducer will

@@ -26,6 +26,10 @@ impl Default for TestClassifierReducer {
 }
 
 impl EnrichmentReducer for TestClassifierReducer {
+    fn name(&self) -> &str {
+        "TestClassifier"
+    }
+
     fn enrich(&self, ctx: &mut ReducerContext<'_>) {
         let test_ids: Vec<_> = ctx
             .graph

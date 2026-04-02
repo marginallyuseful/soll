@@ -50,7 +50,8 @@ pub fn build_repo_graph(fixture: &RepoFixture, spec: &RepoSpec) -> RepoBuildOutp
     let package_count = topology.packages().len();
 
     let start = Instant::now();
-    let result = FactsPipelineBuilder::new().build(&files, &fixture.root, &topology, &vfs);
+    let (result, _timing) =
+        FactsPipelineBuilder::new().build(&files, &fixture.root, &topology, &vfs);
     let elapsed = start.elapsed();
 
     RepoBuildOutput {

@@ -5,10 +5,29 @@
 //! that edges exist before graph transforms run, and that the graph structure
 //! is stable before metadata is attached.
 
+use std::collections::HashMap;
+use std::time::Instant;
+
 use super::traits::{EnrichmentReducer, GraphReducer, SpecifierReducer};
 use super::types::{ReducerContext, SpecifierResolution};
 use crate::types::{EdgeKind, FileEdge};
 use filescope_core::FileId;
+
+/// Per-reducer wall-clock timing for a single pipeline execution.
+///
+/// Returned by [`Pipeline::execute`] so callers can surface per-reducer
+/// durations in the CLI timing envelope. Each `Vec` entry is `(name, ms)`.
+pub struct PipelineTiming {
+    /// Per-reducer durations for specifier reducers, accumulated across all import resolutions.
+    ///
+    /// Each entry is `(reducer_name, total_ms)` where `total_ms` is summed across all
+    /// specifiers tried against that reducer during the specifier phase.
+    pub specifier_reducers: Vec<(String, u64)>,
+    /// Per-reducer durations for graph reducers.
+    pub graph_reducers: Vec<(String, u64)>,
+    /// Per-reducer durations for enrichment reducers.
+    pub enrichment_reducers: Vec<(String, u64)>,
+}
 
 /// Composable pipeline of reducers that transforms a base [`ImportGraph`]
 /// into a fully resolved, enriched graph.
@@ -60,12 +79,15 @@ impl Pipeline {
     ///
     /// **Specifier phase**: for each file in the facts map, for each import
     /// record, tries each specifier reducer in order. The first non-Skip
-    /// result is used to create an edge in the graph.
+    /// result is used to create an edge in the graph. Per-reducer time is
+    /// accumulated across all import resolutions using a `HashMap<name, Duration>`.
     ///
     /// **Graph phase**: each graph reducer transforms the graph in place.
     ///
     /// **Enrichment phase**: each enrichment reducer annotates the graph.
-    pub fn execute(&self, ctx: &mut ReducerContext<'_>) {
+    ///
+    /// Returns [`PipelineTiming`] with per-reducer wall-clock measurements.
+    pub fn execute(&self, ctx: &mut ReducerContext<'_>) -> PipelineTiming {
         // Phase 1: Resolve specifiers and create edges.
         // Collect import records first to avoid borrow conflicts.
         // We need interner to resolve specifier strings, so collect specifier IDs
@@ -102,8 +124,17 @@ impl Pipeline {
             })
             .collect();
 
+        // Accumulate per-reducer time across all specifier resolutions.
+        // HashMap key is reducer name; value is accumulated nanoseconds.
+        let mut spec_timing_ns: HashMap<&str, u128> = self
+            .specifier_reducers
+            .iter()
+            .map(|r| (r.name(), 0u128))
+            .collect();
+
         for (from_file_id, from_path, specifier, is_type_only, symbols) in resolved_work {
-            let resolution = self.resolve_specifier(&specifier, &from_path, ctx);
+            let resolution =
+                self.resolve_specifier_timed(&specifier, &from_path, ctx, &mut spec_timing_ns);
             match resolution {
                 SpecifierResolution::Resolved { file_id, .. } => {
                     ctx.graph.add_edge(FileEdge {
@@ -143,26 +174,58 @@ impl Pipeline {
             }
         }
 
-        // Phase 2: Graph transforms.
+        // Convert accumulated specifier timing to the output format.
+        let specifier_reducers: Vec<(String, u64)> = self
+            .specifier_reducers
+            .iter()
+            .map(|r| {
+                let ns = spec_timing_ns.get(r.name()).copied().unwrap_or(0);
+                (r.name().to_owned(), (ns / 1_000_000) as u64)
+            })
+            .collect();
+
+        // Phase 2: Graph transforms — time each reducer individually.
+        let mut graph_reducers: Vec<(String, u64)> = Vec::with_capacity(self.graph_reducers.len());
         for reducer in &self.graph_reducers {
+            let start = Instant::now();
             reducer.reduce(ctx);
+            let ms = start.elapsed().as_millis() as u64;
+            graph_reducers.push((reducer.name().to_owned(), ms));
         }
 
-        // Phase 3: Enrichment.
+        // Phase 3: Enrichment — time each reducer individually.
+        let mut enrichment_reducers: Vec<(String, u64)> =
+            Vec::with_capacity(self.enrichment_reducers.len());
         for reducer in &self.enrichment_reducers {
+            let start = Instant::now();
             reducer.enrich(ctx);
+            let ms = start.elapsed().as_millis() as u64;
+            enrichment_reducers.push((reducer.name().to_owned(), ms));
+        }
+
+        PipelineTiming {
+            specifier_reducers,
+            graph_reducers,
+            enrichment_reducers,
         }
     }
 
-    /// Try each specifier reducer in order; return the first non-Skip result.
-    fn resolve_specifier(
-        &self,
+    /// Try each specifier reducer in order, accumulating time per reducer.
+    ///
+    /// Measures nanoseconds spent in each reducer and adds them to `timing_ns`
+    /// keyed by the reducer's name. Returns the first non-Skip result.
+    fn resolve_specifier_timed<'a>(
+        &'a self,
         specifier: &str,
         from_file: &std::path::Path,
         ctx: &mut ReducerContext<'_>,
+        timing_ns: &mut HashMap<&'a str, u128>,
     ) -> SpecifierResolution {
         for reducer in &self.specifier_reducers {
+            let start = Instant::now();
             let result = reducer.resolve_specifier(specifier, from_file, ctx);
+            let elapsed_ns = start.elapsed().as_nanos();
+            *timing_ns.entry(reducer.name()).or_insert(0) += elapsed_ns;
             if result != SpecifierResolution::Skip {
                 return result;
             }

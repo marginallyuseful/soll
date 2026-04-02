@@ -3,7 +3,7 @@
 //! These tests verify that `CliResponse`, `CliError`, and `Timing` serialise
 //! correctly to the camelCase JSON envelope defined in the tech-strategy spec.
 
-use filescope_cli::output::{CliError, CliResponse, Timing};
+use filescope_cli::output::{CliError, CliResponse, ReducerGroupTiming, ReducerTiming, Timing};
 
 /// Verifies that `CliResponse::ok` serialises with `ok: true`, the provided
 /// data, errors, and timing fields present in the JSON output.
@@ -11,9 +11,26 @@ use filescope_cli::output::{CliError, CliResponse, Timing};
 fn cli_output_ok_response_serialises_correctly() {
     let timing = Timing {
         total_ms: 42,
-        parse_ms: 10,
-        resolve_ms: 15,
-        graph_ms: 17,
+        discovery_ms: 5,
+        topology_ms: 3,
+        facts_ms: 20,
+        base_graph_ms: 2,
+        specifier_reducers: ReducerGroupTiming {
+            total_ms: 8,
+            items: vec![ReducerTiming {
+                name: "ExtensionProbe".to_string(),
+                ms: 8,
+            }],
+        },
+        graph_reducers: ReducerGroupTiming::default(),
+        enrichment_reducers: ReducerGroupTiming {
+            total_ms: 4,
+            items: vec![ReducerTiming {
+                name: "TestClassifier".to_string(),
+                ms: 4,
+            }],
+        },
+        affected_ms: 0,
     };
     let errors = vec![CliError {
         code: "W001".to_string(),
@@ -30,9 +47,19 @@ fn cli_output_ok_response_serialises_correctly() {
     assert_eq!(value["data"][0], "src/a.ts");
     assert_eq!(value["errors"][0]["code"], "W001");
     assert_eq!(value["timing"]["totalMs"], 42);
-    assert_eq!(value["timing"]["parseMs"], 10);
-    assert_eq!(value["timing"]["resolveMs"], 15);
-    assert_eq!(value["timing"]["graphMs"], 17);
+    assert_eq!(value["timing"]["discoveryMs"], 5);
+    assert_eq!(value["timing"]["topologyMs"], 3);
+    assert_eq!(value["timing"]["factsMs"], 20);
+    assert_eq!(value["timing"]["baseGraphMs"], 2);
+    assert_eq!(value["timing"]["specifierReducers"]["totalMs"], 8);
+    assert_eq!(
+        value["timing"]["specifierReducers"]["items"][0]["name"],
+        "ExtensionProbe"
+    );
+    assert_eq!(value["timing"]["specifierReducers"]["items"][0]["ms"], 8);
+    assert_eq!(value["timing"]["graphReducers"]["totalMs"], 0);
+    assert_eq!(value["timing"]["enrichmentReducers"]["totalMs"], 4);
+    assert_eq!(value["timing"]["affectedMs"], 0);
 }
 
 /// Verifies that `CliResponse::err` serialises with `ok: false` and
@@ -110,9 +137,17 @@ fn cli_output_cli_error_optional_fields_present_when_some() {
 fn cli_output_timing_default_produces_all_zeros() {
     let timing = Timing::default();
     assert_eq!(timing.total_ms, 0);
-    assert_eq!(timing.parse_ms, 0);
-    assert_eq!(timing.resolve_ms, 0);
-    assert_eq!(timing.graph_ms, 0);
+    assert_eq!(timing.discovery_ms, 0);
+    assert_eq!(timing.topology_ms, 0);
+    assert_eq!(timing.facts_ms, 0);
+    assert_eq!(timing.base_graph_ms, 0);
+    assert_eq!(timing.specifier_reducers.total_ms, 0);
+    assert!(timing.specifier_reducers.items.is_empty());
+    assert_eq!(timing.graph_reducers.total_ms, 0);
+    assert!(timing.graph_reducers.items.is_empty());
+    assert_eq!(timing.enrichment_reducers.total_ms, 0);
+    assert!(timing.enrichment_reducers.items.is_empty());
+    assert_eq!(timing.affected_ms, 0);
 }
 
 /// Verifies that `Timing` serialises to camelCase keys as required by the
@@ -121,25 +156,86 @@ fn cli_output_timing_default_produces_all_zeros() {
 fn cli_output_timing_serialises_to_camel_case() {
     let timing = Timing {
         total_ms: 100,
-        parse_ms: 20,
-        resolve_ms: 30,
-        graph_ms: 50,
+        discovery_ms: 10,
+        topology_ms: 5,
+        facts_ms: 60,
+        base_graph_ms: 3,
+        specifier_reducers: ReducerGroupTiming {
+            total_ms: 15,
+            items: vec![
+                ReducerTiming {
+                    name: "ExtensionProbe".to_string(),
+                    ms: 10,
+                },
+                ReducerTiming {
+                    name: "Workspace".to_string(),
+                    ms: 5,
+                },
+            ],
+        },
+        graph_reducers: ReducerGroupTiming::default(),
+        enrichment_reducers: ReducerGroupTiming {
+            total_ms: 7,
+            items: vec![
+                ReducerTiming {
+                    name: "TestClassifier".to_string(),
+                    ms: 3,
+                },
+                ReducerTiming {
+                    name: "ContentHash".to_string(),
+                    ms: 4,
+                },
+            ],
+        },
+        affected_ms: 0,
     };
     let value = serde_json::to_value(&timing).expect("serialisation must succeed");
 
     assert!(value.get("totalMs").is_some(), "totalMs must be camelCase");
-    assert!(value.get("parseMs").is_some(), "parseMs must be camelCase");
     assert!(
-        value.get("resolveMs").is_some(),
-        "resolveMs must be camelCase"
+        value.get("discoveryMs").is_some(),
+        "discoveryMs must be camelCase"
     );
-    assert!(value.get("graphMs").is_some(), "graphMs must be camelCase");
+    assert!(
+        value.get("topologyMs").is_some(),
+        "topologyMs must be camelCase"
+    );
+    assert!(value.get("factsMs").is_some(), "factsMs must be camelCase");
+    assert!(
+        value.get("baseGraphMs").is_some(),
+        "baseGraphMs must be camelCase"
+    );
+    assert!(
+        value.get("specifierReducers").is_some(),
+        "specifierReducers must be camelCase"
+    );
+    assert!(
+        value.get("graphReducers").is_some(),
+        "graphReducers must be camelCase"
+    );
+    assert!(
+        value.get("enrichmentReducers").is_some(),
+        "enrichmentReducers must be camelCase"
+    );
+    assert!(
+        value.get("affectedMs").is_some(),
+        "affectedMs must be camelCase"
+    );
+
+    // Verify nested reducer group timing has camelCase keys.
+    let spec_reducers = &value["specifierReducers"];
+    assert!(spec_reducers.get("totalMs").is_some());
+    assert!(spec_reducers.get("items").is_some());
+
+    // Verify reducer timing items have correct keys.
+    let first_item = &spec_reducers["items"][0];
+    assert!(first_item.get("name").is_some());
+    assert!(first_item.get("ms").is_some());
 
     // Snake_case variants must be absent.
     assert!(value.get("total_ms").is_none());
-    assert!(value.get("parse_ms").is_none());
-    assert!(value.get("resolve_ms").is_none());
-    assert!(value.get("graph_ms").is_none());
+    assert!(value.get("discovery_ms").is_none());
+    assert!(value.get("topology_ms").is_none());
 }
 
 /// Verifies that the full JSON envelope structure matches the tech-strategy
@@ -160,4 +256,6 @@ fn cli_output_full_envelope_structure_matches_spec() {
     assert!(value.get("ok").is_some());
     let timing_val = &value["timing"];
     assert!(timing_val.get("totalMs").is_some());
+    assert!(timing_val.get("discoveryMs").is_some());
+    assert!(timing_val.get("specifierReducers").is_some());
 }

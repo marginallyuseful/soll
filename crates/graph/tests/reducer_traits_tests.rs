@@ -9,6 +9,10 @@ use std::path::Path;
 struct NoopSpecifierReducer;
 
 impl SpecifierReducer for NoopSpecifierReducer {
+    fn name(&self) -> &str {
+        "NoopSpecifier"
+    }
+
     fn resolve_specifier(
         &self,
         _specifier: &str,
@@ -24,6 +28,10 @@ impl SpecifierReducer for NoopSpecifierReducer {
 struct NoopGraphReducer;
 
 impl GraphReducer for NoopGraphReducer {
+    fn name(&self) -> &str {
+        "NoopGraph"
+    }
+
     fn reduce(&self, _ctx: &mut ReducerContext<'_>) {}
 }
 
@@ -32,6 +40,10 @@ impl GraphReducer for NoopGraphReducer {
 struct NoopEnrichmentReducer;
 
 impl EnrichmentReducer for NoopEnrichmentReducer {
+    fn name(&self) -> &str {
+        "NoopEnrichment"
+    }
+
     fn enrich(&self, _ctx: &mut ReducerContext<'_>) {}
 }
 

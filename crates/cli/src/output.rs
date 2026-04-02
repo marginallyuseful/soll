@@ -32,22 +32,77 @@ pub struct CliError {
     pub help: Option<String>,
 }
 
-/// Performance breakdown for a single CLI invocation.
+/// Wall-clock duration for a single named reducer.
 ///
-/// All fields default to `0`. Callers fill in the fields they measure;
-/// unmeasured phases stay at zero so consumers can always deserialise
-/// the full struct.
+/// Appears inside [`ReducerGroupTiming::items`] to let consumers identify
+/// which reducer consumed the most time within its group.
+#[derive(Debug, Serialize, Default, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct ReducerTiming {
+    /// Human-readable reducer name (e.g. `"ExtensionProbe"`, `"TestClassifier"`).
+    pub name: String,
+    /// Wall-clock duration for this reducer in milliseconds.
+    pub ms: u64,
+}
+
+/// Aggregate timing for one group of reducers (specifier, graph, or enrichment).
+///
+/// `total_ms` is the sum of all `items[].ms` values. `items` is in insertion
+/// order (the order reducers were added to the pipeline).
+#[derive(Debug, Serialize, Default, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct ReducerGroupTiming {
+    /// Total time across all reducers in this group in milliseconds.
+    pub total_ms: u64,
+    /// Per-reducer breakdown in insertion order.
+    pub items: Vec<ReducerTiming>,
+}
+
+/// Hierarchical performance breakdown for a single CLI invocation.
+///
+/// Replaces the former flat `Timing` struct with a per-phase breakdown.
+/// All fields default to `0` / empty. Callers fill in the fields they measure;
+/// unmeasured phases stay at zero so consumers can always deserialise the
+/// full struct.
+///
+/// ## JSON shape
+///
+/// ```json
+/// {
+///   "timing": {
+///     "totalMs": 14200,
+///     "discoveryMs": 350,
+///     "topologyMs": 40,
+///     "factsMs": 12010,
+///     "baseGraphMs": 5,
+///     "specifierReducers": { "totalMs": 1200, "items": [...] },
+///     "graphReducers":    { "totalMs": 0,    "items": [] },
+///     "enrichmentReducers": { "totalMs": 80, "items": [...] },
+///     "affectedMs": 15
+///   }
+/// }
+/// ```
 #[derive(Debug, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Timing {
     /// Wall-clock time for the entire command in milliseconds.
     pub total_ms: u64,
-    /// Time spent in the parser phase in milliseconds.
-    pub parse_ms: u64,
-    /// Time spent in the resolver phase in milliseconds.
-    pub resolve_ms: u64,
-    /// Time spent constructing the import graph in milliseconds.
-    pub graph_ms: u64,
+    /// Time spent discovering source files (git or explicit) in milliseconds.
+    pub discovery_ms: u64,
+    /// Time spent discovering workspace topology in milliseconds.
+    pub topology_ms: u64,
+    /// Time spent in `collect_facts` (parsing all source files) in milliseconds.
+    pub facts_ms: u64,
+    /// Time spent constructing the base graph (nodes only) in milliseconds.
+    pub base_graph_ms: u64,
+    /// Per-reducer timing for the specifier-resolution phase.
+    pub specifier_reducers: ReducerGroupTiming,
+    /// Per-reducer timing for the graph-transform phase.
+    pub graph_reducers: ReducerGroupTiming,
+    /// Per-reducer timing for the enrichment phase.
+    pub enrichment_reducers: ReducerGroupTiming,
+    /// Time spent computing the affected set (BFS over the graph) in milliseconds.
+    pub affected_ms: u64,
 }
 
 /// Top-level JSON envelope returned by every CLI command.

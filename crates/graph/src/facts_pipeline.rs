@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use filescope_core::{DiagnosticBag, FileId, Interner, Vfs, WorkspaceTopology};
 use filescope_facts::collection::collect_facts;
@@ -30,8 +31,21 @@ pub struct GraphBuildResult {
 use crate::reducer::builtins::extension_probe::ExtensionProbeReducer;
 use crate::reducer::builtins::test_classifier::TestClassifierReducer;
 use crate::reducer::builtins::workspace::WorkspaceReducer;
-use crate::reducer::pipeline::Pipeline;
+use crate::reducer::pipeline::{Pipeline, PipelineTiming};
 use crate::reducer::types::ReducerContext;
+
+/// Per-phase wall-clock timing returned by [`FactsPipelineBuilder::build`].
+///
+/// Lets callers surface granular pipeline timing in the CLI output envelope
+/// without embedding measurement logic in unrelated layers.
+pub struct BuildTiming {
+    /// Time spent in `collect_facts` (parsing all source files) in milliseconds.
+    pub facts_ms: u64,
+    /// Time spent in `BaseGraphBuilder::build` (constructing base graph nodes) in milliseconds.
+    pub base_graph_ms: u64,
+    /// Per-reducer timing from the [`Pipeline::execute`] call.
+    pub pipeline: PipelineTiming,
+}
 
 /// Convenience builder that wires up the full facts-based pipeline.
 ///
@@ -59,27 +73,34 @@ impl FactsPipelineBuilder {
     /// Runs the full pipeline: fact extraction → base graph → specifier
     /// resolution (extension probing + workspace) → test classification
     /// → content hash enrichment.
+    ///
+    /// Returns the graph result together with a [`BuildTiming`] breakdown
+    /// so callers can surface per-phase durations in output envelopes.
     pub fn build(
         mut self,
         files: &[PathBuf],
         root: &Path,
         topology: &WorkspaceTopology,
         vfs: &dyn Vfs,
-    ) -> GraphBuildResult {
-        // Phase 1: Extract facts from all files.
+    ) -> (GraphBuildResult, BuildTiming) {
+        // Phase 1: Extract facts from all files — measure wall-clock time.
+        let facts_start = Instant::now();
         let facts = collect_facts(files, root, &mut self.interner, vfs, &mut self.diagnostics);
+        let facts_ms = facts_start.elapsed().as_millis() as u64;
 
-        // Phase 2: Build base graph (nodes only, no edges).
+        // Phase 2: Build base graph (nodes only, no edges) — measure wall-clock time.
+        let base_graph_start = Instant::now();
         let mut graph = BaseGraphBuilder::build(&facts, root, &mut self.interner);
+        let base_graph_ms = base_graph_start.elapsed().as_millis() as u64;
 
-        // Phase 3: Run the reducer pipeline.
+        // Phase 3: Run the reducer pipeline — returns per-reducer timing.
         let pipeline = Pipeline::new()
             .add_specifier_reducer(ExtensionProbeReducer::new())
             .add_specifier_reducer(WorkspaceReducer::new())
             .add_enrichment_reducer(TestClassifierReducer::new())
             .add_enrichment_reducer(ContentHashReducer::new());
 
-        {
+        let pipeline_timing = {
             let mut ctx = ReducerContext {
                 graph: &mut graph,
                 facts: &facts,
@@ -89,8 +110,8 @@ impl FactsPipelineBuilder {
                 diagnostics: &mut self.diagnostics,
                 topology,
             };
-            pipeline.execute(&mut ctx);
-        }
+            pipeline.execute(&mut ctx)
+        };
 
         // Collect parsed files from facts for backward compatibility.
         let parsed_files = facts
@@ -98,12 +119,20 @@ impl FactsPipelineBuilder {
             .map(|(fid, fact)| (*fid, fact.parsed.clone()))
             .collect();
 
-        GraphBuildResult {
+        let result = GraphBuildResult {
             graph,
             parsed_files,
             diagnostics: self.diagnostics,
             interner: self.interner,
-        }
+        };
+
+        let timing = BuildTiming {
+            facts_ms,
+            base_graph_ms,
+            pipeline: pipeline_timing,
+        };
+
+        (result, timing)
     }
 }
 

@@ -14,6 +14,10 @@ use filescope_graph::reducer::types::{ReducerContext, SpecifierResolution};
 struct SimpleResolver;
 
 impl SpecifierReducer for SimpleResolver {
+    fn name(&self) -> &str {
+        "SimpleResolver"
+    }
+
     fn resolve_specifier(
         &self,
         specifier: &str,
@@ -49,6 +53,10 @@ impl SpecifierReducer for SimpleResolver {
 struct TestMarker;
 
 impl EnrichmentReducer for TestMarker {
+    fn name(&self) -> &str {
+        "TestMarker"
+    }
+
     fn enrich(&self, ctx: &mut ReducerContext<'_>) {
         // Collect file_ids first to avoid borrow conflict
         let test_ids: Vec<_> = ctx

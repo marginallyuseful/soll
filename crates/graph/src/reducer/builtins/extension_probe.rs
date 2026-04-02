@@ -33,6 +33,10 @@ impl Default for ExtensionProbeReducer {
 }
 
 impl SpecifierReducer for ExtensionProbeReducer {
+    fn name(&self) -> &str {
+        "ExtensionProbe"
+    }
+
     fn resolve_specifier(
         &self,
         specifier: &str,

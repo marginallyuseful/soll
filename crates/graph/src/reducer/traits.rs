@@ -19,6 +19,12 @@ use super::types::{ReducerContext, SpecifierResolution};
 /// reducer does not handle the given specifier kind (e.g. a workspace reducer
 /// skipping relative paths).
 pub trait SpecifierReducer: std::fmt::Debug {
+    /// Returns the human-readable name of this reducer for timing output.
+    ///
+    /// The name appears in the `specifierReducers.items[].name` field of the
+    /// JSON timing envelope. Use a short PascalCase identifier (e.g. `"ExtensionProbe"`).
+    fn name(&self) -> &str;
+
     /// Attempt to resolve `specifier` imported from `from_file`.
     fn resolve_specifier(
         &self,
@@ -33,6 +39,12 @@ pub trait SpecifierReducer: std::fmt::Debug {
 /// `GraphReducer`s run after all specifier reducers have resolved edges.
 /// They receive the full graph and may add, remove, or modify edges and nodes.
 pub trait GraphReducer: std::fmt::Debug {
+    /// Returns the human-readable name of this reducer for timing output.
+    ///
+    /// The name appears in the `graphReducers.items[].name` field of the
+    /// JSON timing envelope. Use a short PascalCase identifier.
+    fn name(&self) -> &str;
+
     /// Apply this reducer's transformation to the graph.
     fn reduce(&self, ctx: &mut ReducerContext<'_>);
 }
@@ -42,6 +54,12 @@ pub trait GraphReducer: std::fmt::Debug {
 /// `EnrichmentReducer`s run last in the pipeline, after the graph structure is
 /// finalized. They read from facts and write metadata to graph nodes/edges.
 pub trait EnrichmentReducer: std::fmt::Debug {
+    /// Returns the human-readable name of this reducer for timing output.
+    ///
+    /// The name appears in the `enrichmentReducers.items[].name` field of the
+    /// JSON timing envelope. Use a short PascalCase identifier (e.g. `"TestClassifier"`).
+    fn name(&self) -> &str;
+
     /// Enrich the graph with this reducer's metadata.
     fn enrich(&self, ctx: &mut ReducerContext<'_>);
 }

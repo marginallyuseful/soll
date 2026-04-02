@@ -30,14 +30,15 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::process;
+use std::time::Instant;
 
 use clap::{Args, Parser, Subcommand};
 
 use filescope_cli::affected::{AffectedData, AffectedFiles};
 use filescope_cli::explain::explain_affected;
-use filescope_cli::graph_builder::build_graph;
+use filescope_cli::graph_builder::{build_graph, GraphTiming};
 use filescope_cli::inspect::{inspect_file, InspectData};
-use filescope_cli::output::{CliError, CliResponse, Timing};
+use filescope_cli::output::{CliError, CliResponse, ReducerGroupTiming, ReducerTiming, Timing};
 use filescope_core::vfs::OsFs;
 use filescope_graph::affected::AffectedSet;
 use filescope_lockfile::composite::compute_composite_hashes;
@@ -249,8 +250,10 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
         }
     }
 
-    // Compute the affected set from changed files and changed packages.
+    // Compute the affected set from changed files and changed packages — time it.
+    let affected_start = Instant::now();
     let affected = AffectedSet::compute_with_deps(&changed_ids, &changed_packages, graph);
+    let affected_ms = affected_start.elapsed().as_millis() as u64;
 
     // Build the files list — annotated when --explain is set, plain otherwise.
     let files = if args.explain {
@@ -300,16 +303,7 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
 
     let has_errors = !errors.is_empty();
 
-    let response = CliResponse::ok(
-        data,
-        errors,
-        Timing {
-            total_ms: timing.total_ms,
-            parse_ms: timing.parse_ms,
-            resolve_ms: timing.resolve_ms,
-            graph_ms: timing.graph_ms,
-        },
-    );
+    let response = CliResponse::ok(data, errors, timing_to_output(&timing, affected_ms));
     response.print();
 
     if args.strict && has_errors {
@@ -352,12 +346,8 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
     let has_errors = !errors.is_empty();
     let ok = data.is_some();
 
-    let timing = Timing {
-        total_ms: graph_input.timing.total_ms,
-        parse_ms: graph_input.timing.parse_ms,
-        resolve_ms: graph_input.timing.resolve_ms,
-        graph_ms: graph_input.timing.graph_ms,
-    };
+    // Inspect has no affected-set computation, so affected_ms is 0.
+    let timing = timing_to_output(&graph_input.timing, 0);
 
     if ok {
         CliResponse::ok(data, errors, timing).print();
@@ -370,6 +360,46 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
         return Err(1);
     }
     Ok(())
+}
+
+/// Maps a [`GraphTiming`] and an `affected_ms` value to the output [`Timing`] struct.
+///
+/// Converts per-reducer `Vec<(String, u64)>` tuples into [`ReducerGroupTiming`]
+/// values with aggregated `total_ms` and individual `items`. Called by both
+/// `run_affected` (with a real `affected_ms`) and `run_inspect` (with `0`).
+fn timing_to_output(gt: &GraphTiming, affected_ms: u64) -> Timing {
+    let spec_reducers = reducer_group(&gt.build.pipeline.specifier_reducers);
+    let graph_reducers = reducer_group(&gt.build.pipeline.graph_reducers);
+    let enrichment_reducers = reducer_group(&gt.build.pipeline.enrichment_reducers);
+
+    Timing {
+        total_ms: gt.total_ms,
+        discovery_ms: gt.discovery_ms,
+        topology_ms: gt.topology_ms,
+        facts_ms: gt.build.facts_ms,
+        base_graph_ms: gt.build.base_graph_ms,
+        specifier_reducers: spec_reducers,
+        graph_reducers,
+        enrichment_reducers,
+        affected_ms,
+    }
+}
+
+/// Converts a `Vec<(name, ms)>` slice into a [`ReducerGroupTiming`].
+///
+/// Sums `ms` values to produce `total_ms`; preserves insertion order in `items`.
+fn reducer_group(items: &[(String, u64)]) -> ReducerGroupTiming {
+    let total_ms = items.iter().map(|(_, ms)| ms).sum();
+    ReducerGroupTiming {
+        total_ms,
+        items: items
+            .iter()
+            .map(|(name, ms)| ReducerTiming {
+                name: name.clone(),
+                ms: *ms,
+            })
+            .collect(),
+    }
 }
 
 /// Resolves the set of changed external packages from lockfile arguments.

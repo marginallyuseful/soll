@@ -23,7 +23,7 @@ use filescope_core::vfs::Vfs;
 use filescope_core::workspace::WorkspaceTopology;
 use filescope_discovery::types::SourceSnapshot;
 use filescope_discovery::{DiscoveryOptions, ExplicitSources, GitSourceDiscovery, SourceDiscovery};
-use filescope_graph::facts_pipeline::{FactsPipelineBuilder, GraphBuildResult};
+use filescope_graph::facts_pipeline::{BuildTiming, FactsPipelineBuilder, GraphBuildResult};
 use filescope_resolver::composite_discovery;
 
 /// Output of a single graph construction run.
@@ -45,17 +45,17 @@ pub struct GraphInput {
 /// Per-phase wall-clock timing breakdown in milliseconds.
 ///
 /// Populated by [`build_graph`] from [`std::time::Instant`] measurements.
-/// All values are non-negative because `u64` cannot underflow.
+/// All values are non-negative because `u64` cannot underflow. The reducer
+/// group fields carry per-reducer breakdowns from the pipeline.
 pub struct GraphTiming {
-    /// Total elapsed time for the entire [`build_graph`] call.
+    /// Total elapsed time for the entire [`build_graph`] call in milliseconds.
     pub total_ms: u64,
-    /// Time spent in fact extraction (parsing source files).
-    pub parse_ms: u64,
-    /// Time spent running the reducer pipeline (extension probing, workspace
-    /// resolution, test classification, content hashing).
-    pub resolve_ms: u64,
-    /// Time spent building the base graph from extracted facts.
-    pub graph_ms: u64,
+    /// Time spent in source file discovery (git or explicit) in milliseconds.
+    pub discovery_ms: u64,
+    /// Time spent in workspace topology discovery in milliseconds.
+    pub topology_ms: u64,
+    /// Granular timing from the facts pipeline phases.
+    pub build: BuildTiming,
 }
 
 /// Builds the import graph from the workspace root.
@@ -86,16 +86,19 @@ pub fn build_graph(
 ) -> Result<GraphInput, String> {
     let total_start = Instant::now();
 
-    // Phase 1: Discover source files.
+    // Phase 1: Discover source files — measure wall-clock time.
+    let discovery_start = Instant::now();
     let snapshot = discover_sources(root, files_override, base_ref)?;
+    let discovery_ms = discovery_start.elapsed().as_millis() as u64;
 
     // Phase 2: Discover workspace topology so the resolver can map bare
-    // specifiers (e.g. "@scope/utils") to on-disk paths.
+    // specifiers (e.g. "@scope/utils") to on-disk paths — measure wall-clock time.
+    let topology_start = Instant::now();
     let topology = composite_discovery::discover_topology(root, vfs);
+    let topology_ms = topology_start.elapsed().as_millis() as u64;
 
-    // Phase 3: Run the full facts pipeline, measuring each sub-phase.
-    let (result, parse_ms, resolve_ms, graph_ms) =
-        run_pipeline(&snapshot.all_files, root, &topology, vfs);
+    // Phase 3: Run the full facts pipeline — returns granular BuildTiming.
+    let (result, build_timing) = run_pipeline(&snapshot.all_files, root, &topology, vfs);
 
     let total_ms = total_start.elapsed().as_millis() as u64;
 
@@ -105,9 +108,9 @@ pub fn build_graph(
         snapshot,
         timing: GraphTiming {
             total_ms,
-            parse_ms,
-            resolve_ms,
-            graph_ms,
+            discovery_ms,
+            topology_ms,
+            build: build_timing,
         },
     })
 }
@@ -139,27 +142,15 @@ fn discover_sources(
     }
 }
 
-/// Runs the [`FactsPipelineBuilder`] pipeline and returns timing breakdowns.
+/// Runs the [`FactsPipelineBuilder`] pipeline and returns the result with timing.
 ///
-/// The pipeline cannot be decomposed into individually timed phases via the
-/// public API, so we approximate by measuring the total duration and
-/// attributing it entirely to `parse_ms` for now (the pipeline fuses fact
-/// extraction and reduction). Sub-phase timing will become more granular once
-/// the pipeline exposes instrumentation hooks.
-///
-/// Returns `(result, parse_ms, resolve_ms, graph_ms)`.
+/// Returns `(result, build_timing)` where `build_timing` contains per-phase
+/// and per-reducer breakdowns from the full facts pipeline.
 fn run_pipeline(
     files: &[PathBuf],
     root: &Path,
     topology: &WorkspaceTopology,
     vfs: &dyn Vfs,
-) -> (GraphBuildResult, u64, u64, u64) {
-    let pipeline_start = Instant::now();
-    let result = FactsPipelineBuilder::new().build(files, root, topology, vfs);
-    let pipeline_ms = pipeline_start.elapsed().as_millis() as u64;
-
-    // The current FactsPipelineBuilder fuses all phases into a single call.
-    // Attribute the entire pipeline duration to parse_ms; graph_ms and
-    // resolve_ms remain zero until the pipeline exposes phase-level timing.
-    (result, pipeline_ms, 0, 0)
+) -> (GraphBuildResult, BuildTiming) {
+    FactsPipelineBuilder::new().build(files, root, topology, vfs)
 }

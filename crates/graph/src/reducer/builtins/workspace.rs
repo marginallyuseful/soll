@@ -33,6 +33,10 @@ impl Default for WorkspaceReducer {
 }
 
 impl SpecifierReducer for WorkspaceReducer {
+    fn name(&self) -> &str {
+        "Workspace"
+    }
+
     fn resolve_specifier(
         &self,
         specifier: &str,

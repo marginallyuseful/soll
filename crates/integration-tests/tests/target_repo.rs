@@ -33,7 +33,9 @@ fn build_target(fixture: &RepoFixture) -> filescope_graph::GraphBuildResult {
     let files = collect_ts_files(&fixture.root, &[]);
     assert!(!files.is_empty(), "expected TS files in target repo");
     let topology = discover_workspace(&fixture.root, &OsFs);
-    FactsPipelineBuilder::new().build(&files, &fixture.root, &topology, &OsFs)
+    let (result, _timing) =
+        FactsPipelineBuilder::new().build(&files, &fixture.root, &topology, &OsFs);
+    result
 }
 
 #[test]
@@ -148,7 +150,8 @@ fn target_repo_performance_under_10s() {
     let topology = discover_workspace(&fixture.root, &OsFs);
 
     let start = std::time::Instant::now();
-    let result = FactsPipelineBuilder::new().build(&files, &fixture.root, &topology, &OsFs);
+    let (result, _timing) =
+        FactsPipelineBuilder::new().build(&files, &fixture.root, &topology, &OsFs);
     let elapsed = start.elapsed();
 
     assert!(

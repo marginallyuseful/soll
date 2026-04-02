@@ -16,7 +16,9 @@ use filescope_graph::facts_pipeline::FactsPipelineBuilder;
 fn build(fs: &MemoryFs, files: &[&str]) -> filescope_graph::facts_pipeline::GraphBuildResult {
     let paths: Vec<PathBuf> = files.iter().map(|s| PathBuf::from(s)).collect();
     let topology = WorkspaceTopology::empty();
-    FactsPipelineBuilder::new().build(&paths, Path::new("/p"), &topology, fs)
+    let (result, _timing) =
+        FactsPipelineBuilder::new().build(&paths, Path::new("/p"), &topology, fs);
+    result
 }
 
 // ── inspect_cli tests ────────────────────────────────────────────────────────
