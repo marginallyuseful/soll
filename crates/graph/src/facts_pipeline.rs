@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use filescope_core::{DiagnosticBag, FileId, Interner, Vfs, WorkspaceTopology};
-pub use filescope_facts::collection::ParseTimingProfile;
 use filescope_facts::collection::collect_facts;
+pub use filescope_facts::collection::ParseTimingProfile;
 use filescope_facts::custom::registry::FactCollectorRegistry;
 use filescope_parser::types::ParsedFile;
 
@@ -49,6 +49,11 @@ pub struct BuildTiming {
     pub base_graph_ms: u64,
     /// Per-reducer timing from the [`Pipeline::execute`] call.
     pub pipeline: PipelineTiming,
+    /// Per-collector wall-clock timing from fact collection.
+    ///
+    /// Each entry is `(collector_name, total_ms_across_all_files)`. Populated
+    /// only when collectors are registered; empty when the registry is empty.
+    pub fact_collectors: Vec<(String, u64)>,
 }
 
 /// Convenience builder that wires up the full facts-based pipeline.
@@ -56,20 +61,40 @@ pub struct BuildTiming {
 /// Produces the same result as the old `GraphBuilder` but via the new
 /// architecture: `collect_facts` → `BaseGraphBuilder` → `Pipeline` with
 /// all 4 built-in reducers.
+///
+/// By default the builder uses an empty [`FactCollectorRegistry`] (no
+/// collectors). Use [`with_registry`](Self::with_registry) to register
+/// collectors before calling [`build`](Self::build).
 pub struct FactsPipelineBuilder {
     /// String interner for paths, specifiers, and symbols.
     interner: Interner,
     /// Accumulated diagnostics from extraction and resolution.
     diagnostics: DiagnosticBag,
+    /// Fact collectors to run on each source file after the core parse.
+    ///
+    /// Defaults to an empty registry (no collectors). Callers can register
+    /// built-in or custom collectors via [`with_registry`](Self::with_registry).
+    registry: FactCollectorRegistry,
 }
 
 impl FactsPipelineBuilder {
-    /// Create a new builder with empty interner and diagnostics.
+    /// Create a new builder with empty interner, diagnostics, and registry.
     pub fn new() -> Self {
         Self {
             interner: Interner::new(),
             diagnostics: DiagnosticBag::new(),
+            registry: FactCollectorRegistry::new(),
         }
+    }
+
+    /// Sets the fact collector registry to use during extraction.
+    ///
+    /// Replaces the default empty registry with the provided one. Call this
+    /// before [`build`](Self::build) to enable collector-based extraction
+    /// (e.g. test case detection, jest.mock() edge discovery).
+    pub fn with_registry(mut self, registry: FactCollectorRegistry) -> Self {
+        self.registry = registry;
+        self
     }
 
     /// Build the import graph from a set of source files.
@@ -88,10 +113,6 @@ impl FactsPipelineBuilder {
         vfs: &dyn Vfs,
     ) -> (GraphBuildResult, BuildTiming) {
         // Phase 1: Extract facts from all files — measure wall-clock time.
-        // An empty registry is used here until FC-005 threads FactCollectorRegistry
-        // through FactsPipelineBuilder. The registry parameter is accepted by
-        // collect_facts but not yet wired through the builder API.
-        let registry = FactCollectorRegistry::new();
         let facts_start = Instant::now();
         let (facts, parse_timing) = collect_facts(
             files,
@@ -99,7 +120,7 @@ impl FactsPipelineBuilder {
             &mut self.interner,
             vfs,
             &mut self.diagnostics,
-            &registry,
+            &self.registry,
         );
         let facts_ms = facts_start.elapsed().as_millis() as u64;
 
@@ -142,10 +163,22 @@ impl FactsPipelineBuilder {
             parse_timing,
         };
 
+        // Build per-collector timing entries. Currently we record 0 ms per
+        // collector because individual collector durations are not yet
+        // measured at the extract_file_fact level. The names are included
+        // so consumers can enumerate which collectors were active.
+        let fact_collectors: Vec<(String, u64)> = self
+            .registry
+            .collectors()
+            .iter()
+            .map(|c| (c.name().to_owned(), 0u64))
+            .collect();
+
         let timing = BuildTiming {
             facts_ms,
             base_graph_ms,
             pipeline: pipeline_timing,
+            fact_collectors,
         };
 
         (result, timing)

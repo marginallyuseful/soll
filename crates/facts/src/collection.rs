@@ -109,7 +109,13 @@ pub fn collect_facts(
     // DiagnosticBag so there is no sharing or locking between rayon threads.
     // `vfs` is immutably shared across threads because `Vfs: Send + Sync`.
     // Each task also records its wall-clock duration for profiling.
-    let results: Vec<(Option<FileFact>, Interner, DiagnosticBag, Option<(String, u128)>)> = files
+    type ExtractResult = (
+        Option<FileFact>,
+        Interner,
+        DiagnosticBag,
+        Option<(String, u128)>,
+    );
+    let results: Vec<ExtractResult> = files
         .par_iter()
         .map(|path| {
             let mut local_interner = Interner::new();

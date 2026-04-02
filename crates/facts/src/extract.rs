@@ -2,8 +2,8 @@
 //!
 //! [`extract_file_fact`] is the leaf operation of the extraction pipeline:
 //! given a path and supporting context, it classifies the file, reads it,
-//! hashes its contents, parses it for imports/exports, and assembles the
-//! result into a [`FileFact`].
+//! hashes its contents, parses it for imports/exports, runs registered fact
+//! collectors, and assembles the result into a [`FileFact`].
 //!
 //! Keeping this function as a pure transformation (no mutation of shared
 //! state, no I/O side effects beyond the `Vfs` read) makes the extraction
@@ -16,8 +16,11 @@ use filescope_core::{
     RootRelativePath, Vfs,
 };
 use filescope_parser::types::ParsedFile;
+use oxc_parser::Parser;
+use oxc_span::SourceType;
 
 use crate::custom::registry::FactCollectorRegistry;
+use crate::custom::traits::CollectorContext;
 use crate::types::{ContentHash, FileFact};
 
 /// Maximum file size in bytes before tree-sitter parsing is skipped.
@@ -53,8 +56,7 @@ const MAX_PARSE_SIZE: usize = 50 * 1024;
 /// - `diagnostics` — sink for non-fatal errors encountered during extraction.
 /// - `registry` — fact collectors to run after the core parse. Each collector
 ///   walks the oxc AST and contributes additional facts (test cases, dynamic
-///   imports). Pass an empty registry to skip all collectors. Collector
-///   invocation is implemented in FC-005.
+///   imports). Pass an empty registry to skip all collectors.
 pub fn extract_file_fact(
     path: &Path,
     root: &Path,
@@ -62,7 +64,7 @@ pub fn extract_file_fact(
     interner: &mut Interner,
     vfs: &dyn Vfs,
     diagnostics: &mut DiagnosticBag,
-    _registry: &FactCollectorRegistry,
+    registry: &FactCollectorRegistry,
 ) -> Option<FileFact> {
     // Step 1: classify the file. Only TypeScript-family Source files are parsed;
     // anything else (Data, Config, Unknown) is skipped silently.
@@ -138,19 +140,49 @@ pub fn extract_file_fact(
         Language::TypeScriptReact | Language::JavaScriptReact
     );
 
-    // Step 7: parse the file for imports, exports, dynamic imports, and test cases.
+    // Step 6: parse the file for imports, exports, and dynamic imports.
     // Record the diagnostic count before parsing so that any diagnostics the
     // parser pushes can be annotated with the root-relative file path. The
     // parser operates on a raw source string and has no knowledge of the file
     // system location, so the caller is responsible for this annotation.
     let diag_count_before = diagnostics.len();
-    let parsed =
+    let mut parsed =
         filescope_parser::parse_typescript(&content, file_id, is_tsx, interner, diagnostics);
     // Attach the root-relative file path to every diagnostic the parser added.
     let rel_path_str = rel_path.as_str().to_owned();
     for diag in &mut diagnostics.diagnostics_mut()[diag_count_before..] {
         if diag.file.is_none() {
             diag.file = Some(rel_path_str.clone());
+        }
+    }
+
+    // Step 7: run fact collectors if the registry is non-empty.
+    // Re-parse with oxc to get the Program AST for collectors. parse_typescript
+    // allocates its own arena and drops it before returning, so collectors need
+    // their own Allocator + parse pass. The double-parse is intentional and cheap
+    // (~15-50 µs per file for oxc).
+    if !registry.is_empty() {
+        let allocator = oxc_allocator::Allocator::default();
+        let source_type = if is_tsx {
+            SourceType::tsx()
+        } else {
+            SourceType::ts()
+        };
+        let parser_ret = Parser::new(&allocator, &content, source_type).parse();
+
+        let ctx = CollectorContext {
+            program: &parser_ret.program,
+            source: &content,
+            path: &rel_path,
+            file_id,
+            is_tsx,
+            imports: &parsed.imports,
+        };
+
+        for collector in registry.collectors() {
+            let output = collector.collect(&ctx, interner, diagnostics);
+            parsed.dynamic_imports.extend(output.dynamic_imports);
+            parsed.test_cases.extend(output.test_cases);
         }
     }
 

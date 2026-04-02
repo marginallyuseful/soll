@@ -30,6 +30,7 @@ fn cli_output_ok_response_serialises_correctly() {
                 ms: 4,
             }],
         },
+        fact_collectors: ReducerGroupTiming::default(),
         affected_ms: 0,
         ..Timing::default()
     };
@@ -188,6 +189,7 @@ fn cli_output_timing_serialises_to_camel_case() {
                 },
             ],
         },
+        fact_collectors: ReducerGroupTiming::default(),
         affected_ms: 0,
         ..Timing::default()
     };

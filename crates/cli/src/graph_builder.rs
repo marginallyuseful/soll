@@ -23,6 +23,7 @@ use filescope_core::vfs::Vfs;
 use filescope_core::workspace::WorkspaceTopology;
 use filescope_discovery::types::SourceSnapshot;
 use filescope_discovery::{DiscoveryOptions, ExplicitSources, GitSourceDiscovery, SourceDiscovery};
+use filescope_facts::custom::registry::FactCollectorRegistry;
 use filescope_graph::facts_pipeline::{
     BuildTiming, FactsPipelineBuilder, GraphBuildResult, ParseTimingProfile,
 };
@@ -77,6 +78,8 @@ pub struct GraphTiming {
 ///   `git diff <base_ref>...HEAD`. Ignored when `files_override` is `Some`.
 /// - `vfs` — filesystem abstraction; pass `&OsFs` in production,
 ///   `&MemoryFs` in tests.
+/// - `registry` — fact collector registry to use during extraction. Pass an
+///   empty registry to skip all collectors (core import/export only).
 ///
 /// # Errors
 ///
@@ -87,6 +90,7 @@ pub fn build_graph(
     files_override: Option<Vec<PathBuf>>,
     base_ref: Option<&str>,
     vfs: &dyn Vfs,
+    registry: FactCollectorRegistry,
 ) -> Result<GraphInput, String> {
     let total_start = Instant::now();
 
@@ -104,7 +108,7 @@ pub fn build_graph(
     let topology_ms = topology_start.elapsed().as_millis() as u64;
 
     // Phase 3: Run the full facts pipeline — returns granular BuildTiming.
-    let (result, build_timing) = run_pipeline(&snapshot.all_files, root, &topology, vfs);
+    let (result, build_timing) = run_pipeline(&snapshot.all_files, root, &topology, vfs, registry);
 
     let total_ms = total_start.elapsed().as_millis() as u64;
     let parse_timing = result.parse_timing.clone();
@@ -159,6 +163,9 @@ fn run_pipeline(
     root: &Path,
     topology: &WorkspaceTopology,
     vfs: &dyn Vfs,
+    registry: FactCollectorRegistry,
 ) -> (GraphBuildResult, BuildTiming) {
-    FactsPipelineBuilder::new().build(files, root, topology, vfs)
+    FactsPipelineBuilder::new()
+        .with_registry(registry)
+        .build(files, root, topology, vfs)
 }

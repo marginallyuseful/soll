@@ -108,6 +108,7 @@ pub struct ParseProfile {
 ///     "specifierReducers": { "totalMs": 1200, "items": [...] },
 ///     "graphReducers":    { "totalMs": 0,    "items": [] },
 ///     "enrichmentReducers": { "totalMs": 80, "items": [...] },
+///     "factCollectors": { "totalMs": 0, "items": [{ "name": "TestCase", "ms": 0 }] },
 ///     "affectedMs": 15
 ///   }
 /// }
@@ -131,6 +132,12 @@ pub struct Timing {
     pub graph_reducers: ReducerGroupTiming,
     /// Per-reducer timing for the enrichment phase.
     pub enrichment_reducers: ReducerGroupTiming,
+    /// Per-collector timing from the fact collector pipeline.
+    ///
+    /// Each item corresponds to one registered [`FactCollector`] and carries
+    /// the total wall-clock time that collector consumed across all files.
+    /// Empty when no collectors are registered.
+    pub fact_collectors: ReducerGroupTiming,
     /// Time spent computing the affected set (BFS over the graph) in milliseconds.
     pub affected_ms: u64,
     /// Per-file parse timing profile with p95 outliers.

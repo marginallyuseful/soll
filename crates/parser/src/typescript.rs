@@ -1,5 +1,3 @@
-use std::collections::HashSet;
-
 use filescope_core::{
     Diagnostic, DiagnosticBag, ErrorCode, FileId, Interner, LineColumn, ModuleSpecifier, Span,
     SymbolId,
@@ -15,14 +13,19 @@ use oxc_span::SourceType;
 
 use crate::types::{
     DynamicImportRecord, ExportKind, ExportRecord, ExportedName, ImportRecord, ImportedName,
-    ParsedFile, TestCaseKind, TestCaseRecord,
+    ParsedFile,
 };
 
 /// Parses a TypeScript/TSX source string into a [`ParsedFile`].
 ///
 /// Uses oxc_parser for fast, accurate parsing. Extracts static imports, exports,
-/// dynamic `import()` calls, and test cases. Parse errors are pushed into
-/// `diagnostics` rather than failing, so callers always receive a best-effort result.
+/// and dynamic `import()` calls. Parse errors are pushed into `diagnostics` rather
+/// than failing, so callers always receive a best-effort result.
+///
+/// Test case extraction is no longer performed here — it is delegated to
+/// [`filescope_facts::custom::test_case::TestCaseCollector`] which runs after
+/// the core parse via the [`FactCollectorRegistry`] pipeline. The returned
+/// [`ParsedFile`] always has `test_cases: Vec::new()`.
 ///
 /// When `is_tsx` is true, uses the TSX source type which supports JSX syntax;
 /// when false, uses the plain TypeScript source type. Callers should derive
@@ -110,35 +113,14 @@ pub fn parse_typescript(
         collect_dynamic_imports_stmt(stmt, interner, &mut dynamic_imports);
     }
 
-    // Build the set of imported symbol names for test-case symbol tracking.
-    let imported_symbols: HashSet<String> = imports
-        .iter()
-        .flat_map(|imp| {
-            let mut syms = Vec::new();
-            for name in &imp.names {
-                syms.push(interner.resolve(name.local.0).to_string());
-            }
-            if let Some(default) = imp.default {
-                syms.push(interner.resolve(default.0).to_string());
-            }
-            if let Some(ns) = imp.namespace {
-                syms.push(interner.resolve(ns.0).to_string());
-            }
-            syms
-        })
-        .collect();
-
-    let mut test_cases = Vec::new();
-    for stmt in &program.body {
-        collect_test_cases_stmt(stmt, interner, &imported_symbols, &mut test_cases);
-    }
-
     ParsedFile {
         file_id,
         imports,
         exports,
         dynamic_imports,
-        test_cases,
+        // Test case extraction is delegated to TestCaseCollector via the
+        // FactCollectorRegistry pipeline in extract_file_fact (FC-005).
+        test_cases: Vec::new(),
     }
 }
 
@@ -725,308 +707,6 @@ fn collect_dynamic_imports_arg(
     }
 }
 
-// ── Test case extraction ──────────────────────────────────────────────────────
-
-/// Recursively walks a [`Statement`] looking for `describe`, `it`, or `test`
-/// call expressions.
-fn collect_test_cases_stmt(
-    stmt: &Statement<'_>,
-    interner: &mut Interner,
-    imported_symbols: &HashSet<String>,
-    out: &mut Vec<TestCaseRecord>,
-) {
-    match stmt {
-        Statement::ExpressionStatement(s) => {
-            collect_test_cases_expr(&s.expression, interner, imported_symbols, out);
-        }
-        Statement::BlockStatement(b) => {
-            for s in &b.body {
-                collect_test_cases_stmt(s, interner, imported_symbols, out);
-            }
-        }
-        Statement::VariableDeclaration(v) => {
-            for declarator in &v.declarations {
-                if let Some(init) = &declarator.init {
-                    collect_test_cases_expr(init, interner, imported_symbols, out);
-                }
-            }
-        }
-        _ => {}
-    }
-}
-
-/// Recursively walks an [`Expression`] looking for test framework calls.
-///
-/// When a matching `describe`, `it`, or `test` call is found, the record is pushed
-/// and the callback body is also recursed to capture nested test cases.
-fn collect_test_cases_expr(
-    expr: &Expression<'_>,
-    interner: &mut Interner,
-    imported_symbols: &HashSet<String>,
-    out: &mut Vec<TestCaseRecord>,
-) {
-    if let Expression::CallExpression(call) = expr {
-        if let Some((kind, name)) = try_extract_test_call_kind_name(call) {
-            let span = Span {
-                start: call.span.start,
-                end: call.span.end,
-            };
-            let symbols_used =
-                collect_symbols_in_callback(&call.arguments, imported_symbols, interner);
-            out.push(TestCaseRecord {
-                kind,
-                name,
-                symbols_used,
-                span,
-            });
-
-            // Recurse into the callback body for nested describe/it/test blocks.
-            recurse_into_callback_for_tests(&call.arguments, interner, imported_symbols, out);
-            return;
-        }
-
-        // Not a test call — walk arguments for any nested test calls.
-        for arg in &call.arguments {
-            collect_test_cases_arg(arg, interner, imported_symbols, out);
-        }
-    }
-}
-
-/// Checks whether a call expression is a Jest/Vitest test framework call.
-///
-/// Returns `(kind, name)` when the callee is a bare identifier in
-/// `{"describe", "it", "test"}` and the first argument is a string literal.
-fn try_extract_test_call_kind_name(
-    call: &oxc_ast::ast::CallExpression<'_>,
-) -> Option<(TestCaseKind, String)> {
-    let kind = if let Expression::Identifier(id) = &call.callee {
-        match id.name.as_str() {
-            "describe" => TestCaseKind::Describe,
-            "it" => TestCaseKind::It,
-            "test" => TestCaseKind::Test,
-            _ => return None,
-        }
-    } else {
-        return None;
-    };
-
-    // First argument must be a string literal (the test name).
-    let name = call.arguments.first().and_then(|arg| {
-        if let Argument::StringLiteral(lit) = arg {
-            Some(lit.value.as_str().to_string())
-        } else {
-            None
-        }
-    })?;
-
-    Some((kind, name))
-}
-
-/// Collects all imported symbol identifiers referenced inside a test callback.
-///
-/// Scans the second argument of a test call (the callback body) for identifier
-/// references that match a known imported symbol name.
-fn collect_symbols_in_callback(
-    arguments: &oxc_allocator::Vec<'_, Argument<'_>>,
-    imported_symbols: &HashSet<String>,
-    interner: &mut Interner,
-) -> Vec<SymbolId> {
-    let mut found: HashSet<String> = HashSet::new();
-
-    // The callback is the second argument (index 1): `test('name', () => { … })`.
-    if let Some(callback_arg) = arguments.get(1) {
-        collect_identifiers_in_arg(callback_arg, imported_symbols, &mut found);
-    }
-
-    found
-        .into_iter()
-        .map(|name| SymbolId::new(interner.intern(&name)))
-        .collect()
-}
-
-/// Recurses into the callback body of a test call to extract nested test cases.
-fn recurse_into_callback_for_tests(
-    arguments: &oxc_allocator::Vec<'_, Argument<'_>>,
-    interner: &mut Interner,
-    imported_symbols: &HashSet<String>,
-    out: &mut Vec<TestCaseRecord>,
-) {
-    if let Some(callback_arg) = arguments.get(1) {
-        match callback_arg {
-            Argument::ArrowFunctionExpression(arrow) => {
-                for s in &arrow.body.statements {
-                    collect_test_cases_stmt(s, interner, imported_symbols, out);
-                }
-            }
-            Argument::FunctionExpression(f) => {
-                if let Some(body) = &f.body {
-                    for s in &body.statements {
-                        collect_test_cases_stmt(s, interner, imported_symbols, out);
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-}
-
-/// Walks an [`Argument`] looking for nested test calls.
-fn collect_test_cases_arg(
-    arg: &Argument<'_>,
-    interner: &mut Interner,
-    imported_symbols: &HashSet<String>,
-    out: &mut Vec<TestCaseRecord>,
-) {
-    match arg {
-        Argument::ArrowFunctionExpression(arrow) => {
-            for s in &arrow.body.statements {
-                collect_test_cases_stmt(s, interner, imported_symbols, out);
-            }
-        }
-        Argument::FunctionExpression(f) => {
-            if let Some(body) = &f.body {
-                for s in &body.statements {
-                    collect_test_cases_stmt(s, interner, imported_symbols, out);
-                }
-            }
-        }
-        _ => {}
-    }
-}
-
-// ── Symbol identifier collection ──────────────────────────────────────────────
-
-/// Recursively collects identifier names from a callback argument that match
-/// any of the imported symbol names.
-fn collect_identifiers_in_arg(
-    arg: &Argument<'_>,
-    imported_symbols: &HashSet<String>,
-    found: &mut HashSet<String>,
-) {
-    match arg {
-        Argument::ArrowFunctionExpression(arrow) => {
-            for s in &arrow.body.statements {
-                collect_identifiers_in_stmt(s, imported_symbols, found);
-            }
-        }
-        Argument::FunctionExpression(f) => {
-            if let Some(body) = &f.body {
-                for s in &body.statements {
-                    collect_identifiers_in_stmt(s, imported_symbols, found);
-                }
-            }
-        }
-        _ => {}
-    }
-}
-
-/// Recursively collects identifier references from a statement.
-fn collect_identifiers_in_stmt(
-    stmt: &Statement<'_>,
-    imported_symbols: &HashSet<String>,
-    found: &mut HashSet<String>,
-) {
-    match stmt {
-        Statement::ExpressionStatement(s) => {
-            collect_identifiers_in_expr(&s.expression, imported_symbols, found);
-        }
-        Statement::BlockStatement(b) => {
-            for s in &b.body {
-                collect_identifiers_in_stmt(s, imported_symbols, found);
-            }
-        }
-        Statement::ReturnStatement(r) => {
-            if let Some(e) = &r.argument {
-                collect_identifiers_in_expr(e, imported_symbols, found);
-            }
-        }
-        Statement::VariableDeclaration(v) => {
-            for declarator in &v.declarations {
-                if let Some(init) = &declarator.init {
-                    collect_identifiers_in_expr(init, imported_symbols, found);
-                }
-            }
-        }
-        _ => {}
-    }
-}
-
-/// Recursively collects identifier references from an expression.
-fn collect_identifiers_in_expr(
-    expr: &Expression<'_>,
-    imported_symbols: &HashSet<String>,
-    found: &mut HashSet<String>,
-) {
-    match expr {
-        Expression::Identifier(id) => {
-            let name = id.name.as_str();
-            if imported_symbols.contains(name) {
-                found.insert(name.to_string());
-            }
-        }
-        Expression::CallExpression(call) => {
-            collect_identifiers_in_expr(&call.callee, imported_symbols, found);
-            for arg in &call.arguments {
-                collect_identifiers_in_arg_for_symbols(arg, imported_symbols, found);
-            }
-        }
-        Expression::NewExpression(new_expr) => {
-            collect_identifiers_in_expr(&new_expr.callee, imported_symbols, found);
-            for arg in &new_expr.arguments {
-                collect_identifiers_in_arg_for_symbols(arg, imported_symbols, found);
-            }
-        }
-        Expression::StaticMemberExpression(member) => {
-            collect_identifiers_in_expr(&member.object, imported_symbols, found);
-        }
-        Expression::ComputedMemberExpression(member) => {
-            collect_identifiers_in_expr(&member.object, imported_symbols, found);
-        }
-        Expression::ArrowFunctionExpression(arrow) => {
-            for s in &arrow.body.statements {
-                collect_identifiers_in_stmt(s, imported_symbols, found);
-            }
-        }
-        Expression::FunctionExpression(f) => {
-            if let Some(body) = &f.body {
-                for s in &body.statements {
-                    collect_identifiers_in_stmt(s, imported_symbols, found);
-                }
-            }
-        }
-        _ => {}
-    }
-}
-
-/// Recursively collects identifier references from a call argument.
-fn collect_identifiers_in_arg_for_symbols(
-    arg: &Argument<'_>,
-    imported_symbols: &HashSet<String>,
-    found: &mut HashSet<String>,
-) {
-    match arg {
-        Argument::Identifier(id) => {
-            let name = id.name.as_str();
-            if imported_symbols.contains(name) {
-                found.insert(name.to_string());
-            }
-        }
-        Argument::CallExpression(call) => {
-            collect_identifiers_in_expr(&call.callee, imported_symbols, found);
-            for a in &call.arguments {
-                collect_identifiers_in_arg_for_symbols(a, imported_symbols, found);
-            }
-        }
-        Argument::NewExpression(new_expr) => {
-            collect_identifiers_in_expr(&new_expr.callee, imported_symbols, found);
-            for a in &new_expr.arguments {
-                collect_identifiers_in_arg_for_symbols(a, imported_symbols, found);
-            }
-        }
-        _ => {}
-    }
-}
-
 // ── Offset-to-line-column helper ──────────────────────────────────────────────
 
 /// Converts a byte offset into a 1-based [`LineColumn`] position.
@@ -1052,7 +732,7 @@ mod tests {
     use filescope_core::{DiagnosticBag, FileId, InternId, Interner};
 
     use super::*;
-    use crate::types::{ExportKind, TestCaseKind};
+    use crate::types::ExportKind;
 
     fn file_id() -> FileId {
         FileId::new(InternId(0))
@@ -1144,74 +824,15 @@ mod tests {
         }
     }
 
+    /// Verifies that parse_typescript no longer extracts test cases —
+    /// that responsibility is now handled by TestCaseCollector (FC-005).
     #[test]
-    fn test_call_with_function_expression_is_extracted() {
-        let (file, _) = parse("test('my test', function() {});");
-        assert_eq!(file.test_cases.len(), 1);
-        assert_eq!(file.test_cases[0].kind, TestCaseKind::Test);
-        assert_eq!(file.test_cases[0].name, "my test");
-    }
-
-    #[test]
-    fn test_call_with_arrow_function_is_extracted() {
-        let (file, _) = parse("test('arrow test', () => {});");
-        assert_eq!(file.test_cases.len(), 1);
-        assert_eq!(file.test_cases[0].kind, TestCaseKind::Test);
-    }
-
-    #[test]
-    fn symbols_in_function_expression_callback_are_captured() {
-        let (file, interner) =
-            parse("import { doWork } from './work';\ntest('x', function() { doWork(); });");
-        assert_eq!(file.test_cases.len(), 1);
-        let syms: Vec<&str> = file.test_cases[0]
-            .symbols_used
-            .iter()
-            .map(|s| interner.resolve(s.0))
-            .collect();
+    fn test_cases_are_not_extracted_by_parse_typescript() {
+        let (file, _) = parse("test('my test', function() {}); describe('suite', () => {});");
         assert!(
-            syms.contains(&"doWork"),
-            "expected doWork in symbols, got {:?}",
-            syms
+            file.test_cases.is_empty(),
+            "parse_typescript must not extract test cases; use TestCaseCollector instead"
         );
-    }
-
-    #[test]
-    fn symbols_in_arrow_callback_are_captured() {
-        let (file, interner) =
-            parse("import { compute } from './math';\ntest('y', () => { compute(); });");
-        assert_eq!(file.test_cases.len(), 1);
-        let syms: Vec<&str> = file.test_cases[0]
-            .symbols_used
-            .iter()
-            .map(|s| interner.resolve(s.0))
-            .collect();
-        assert!(
-            syms.contains(&"compute"),
-            "expected compute in symbols, got {:?}",
-            syms
-        );
-    }
-
-    #[test]
-    fn nested_it_inside_describe_is_extracted() {
-        let (file, _) = parse("describe('suite', () => { it('case', () => {}); });");
-        assert_eq!(file.test_cases.len(), 2);
-        assert_eq!(file.test_cases[0].kind, TestCaseKind::Describe);
-        assert_eq!(file.test_cases[0].name, "suite");
-        assert_eq!(file.test_cases[1].kind, TestCaseKind::It);
-        assert_eq!(file.test_cases[1].name, "case");
-    }
-
-    /// Nested `it` inside `describe` with a `function()` callback.
-    #[test]
-    fn nested_it_inside_describe_with_function_expression_callback() {
-        let (file, _) = parse("describe('suite', function() { it('case', () => {}); });");
-        assert_eq!(file.test_cases.len(), 2, "expected describe + nested it");
-        assert_eq!(file.test_cases[0].kind, TestCaseKind::Describe);
-        assert_eq!(file.test_cases[0].name, "suite");
-        assert_eq!(file.test_cases[1].kind, TestCaseKind::It);
-        assert_eq!(file.test_cases[1].name, "case");
     }
 
     #[test]

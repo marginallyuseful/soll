@@ -39,10 +39,14 @@ use filescope_cli::explain::explain_affected;
 use filescope_cli::graph_builder::{build_graph, GraphTiming};
 use filescope_cli::inspect::{inspect_file, InspectData};
 use filescope_cli::output::{
-    CliError, CliResponse, FileTimingEntry, ParseProfile, ReducerGroupTiming, ReducerTiming,
-    Timing,
+    CliError, CliResponse, FileTimingEntry, ParseProfile, ReducerGroupTiming, ReducerTiming, Timing,
 };
 use filescope_core::vfs::OsFs;
+use filescope_facts::custom::dynamic_require::DynamicRequireCollector;
+use filescope_facts::custom::jest_mock::JestMockCollector;
+use filescope_facts::custom::react_lazy::ReactLazyCollector;
+use filescope_facts::custom::registry::FactCollectorRegistry;
+use filescope_facts::custom::test_case::TestCaseCollector;
 use filescope_graph::affected::AffectedSet;
 use filescope_lockfile::composite::compute_composite_hashes;
 use filescope_lockfile::diff::diff_lockfiles;
@@ -132,6 +136,19 @@ struct AffectedArgs {
     /// Requires `--explain`. When `N` is 0, `via` is empty for all entries.
     #[arg(long, requires = "explain")]
     explain_depth: Option<usize>,
+
+    /// Comma-separated list of fact collectors to activate.
+    ///
+    /// Available values: `test-case`, `jest-mock`, `dynamic-require`,
+    /// `react-lazy`, `all`, `none`.
+    ///
+    /// - `all` — activates all four built-in collectors.
+    /// - `none` — explicitly disables all collectors (same as omitting the flag).
+    /// - Omitting the flag — no collectors run (core import/export only).
+    ///
+    /// Example: `--collectors test-case,jest-mock`
+    #[arg(long)]
+    collectors: Option<String>,
 }
 
 /// Arguments for the `inspect` sub-command.
@@ -147,6 +164,17 @@ struct InspectArgs {
     /// causes exit 1.
     #[arg(long)]
     strict: bool,
+
+    /// Comma-separated list of fact collectors to activate.
+    ///
+    /// Available values: `test-case`, `jest-mock`, `dynamic-require`,
+    /// `react-lazy`, `all`, `none`.
+    ///
+    /// - `all` — activates all four built-in collectors.
+    /// - `none` — explicitly disables all collectors (same as omitting the flag).
+    /// - Omitting the flag — no collectors run (core import/export only).
+    #[arg(long)]
+    collectors: Option<String>,
 }
 
 fn main() {
@@ -197,9 +225,12 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
         Some(args.files.clone())
     };
 
+    // Build a fact collector registry from the --collectors flag.
+    let registry = build_registry_from_flag(args.collectors.as_deref());
+
     // Build the import graph using the shared build_graph helper.
     // Pass base_ref for git-based change detection when --files is not set.
-    let graph_input = build_graph(&cwd, files_override, args.base.as_deref(), &OsFs)?;
+    let graph_input = build_graph(&cwd, files_override, args.base.as_deref(), &OsFs, registry)?;
 
     let snapshot = graph_input.snapshot;
     let build_result = graph_input.result;
@@ -329,8 +360,11 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
         1i32
     })?;
 
+    // Build a fact collector registry from the --collectors flag.
+    let registry = build_registry_from_flag(args.collectors.as_deref());
+
     // Build the full graph using auto-discovery (no files_override, no base_ref).
-    let graph_input = build_graph(&cwd, None, None, &OsFs).map_err(|e| {
+    let graph_input = build_graph(&cwd, None, None, &OsFs, registry).map_err(|e| {
         let response: CliResponse<InspectData> = CliResponse::err(vec![CliError {
             code: "DISCOVERY_FAILED".to_string(),
             message: e,
@@ -386,6 +420,7 @@ fn timing_to_output(gt: &GraphTiming, affected_ms: u64) -> Timing {
     let spec_reducers = reducer_group(&gt.build.pipeline.specifier_reducers);
     let graph_reducers = reducer_group(&gt.build.pipeline.graph_reducers);
     let enrichment_reducers = reducer_group(&gt.build.pipeline.enrichment_reducers);
+    let fact_collectors = reducer_group(&gt.build.fact_collectors);
 
     let parse_profile = ParseProfile {
         file_count: gt.parse_timing.file_count,
@@ -411,6 +446,7 @@ fn timing_to_output(gt: &GraphTiming, affected_ms: u64) -> Timing {
         specifier_reducers: spec_reducers,
         graph_reducers,
         enrichment_reducers,
+        fact_collectors,
         affected_ms,
         parse_profile,
     }
@@ -431,6 +467,43 @@ fn reducer_group(items: &[(String, u64)]) -> ReducerGroupTiming {
             })
             .collect(),
     }
+}
+
+/// Builds a [`FactCollectorRegistry`] from the value of the `--collectors` CLI flag.
+///
+/// Parses a comma-separated list of collector names. Recognised values:
+/// - `all` — registers all four built-in collectors.
+/// - `none` — returns an empty registry (same as omitting the flag).
+/// - `test-case` — registers [`TestCaseCollector`].
+/// - `jest-mock` — registers [`JestMockCollector`].
+/// - `dynamic-require` — registers [`DynamicRequireCollector`].
+/// - `react-lazy` — registers [`ReactLazyCollector`].
+///
+/// Unknown names are silently ignored. When `flag` is `None` or `"none"`,
+/// returns an empty registry so no collectors run.
+fn build_registry_from_flag(flag: Option<&str>) -> FactCollectorRegistry {
+    let Some(value) = flag else {
+        return FactCollectorRegistry::new();
+    };
+
+    let names: Vec<&str> = value.split(',').map(str::trim).collect();
+
+    if names.contains(&"all") {
+        return FactCollectorRegistry::new().with_defaults();
+    }
+
+    let mut registry = FactCollectorRegistry::new();
+    for name in names {
+        registry = match name {
+            "test-case" => registry.add(TestCaseCollector::new()),
+            "jest-mock" => registry.add(JestMockCollector::new()),
+            "dynamic-require" => registry.add(DynamicRequireCollector::new()),
+            "react-lazy" => registry.add(ReactLazyCollector::new()),
+            "none" | "" => registry,
+            _ => registry,
+        };
+    }
+    registry
 }
 
 /// Resolves the set of changed external packages from lockfile arguments.

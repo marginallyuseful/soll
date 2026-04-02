@@ -1,6 +1,12 @@
+/// Tests for test-case-related behavior of parse_typescript.
+///
+/// As of FC-005, `parse_typescript` no longer extracts test cases — that
+/// responsibility belongs to `TestCaseCollector` in the facts crate. These
+/// tests verify that `parse_typescript` always returns an empty `test_cases`
+/// field, and that imports and exports still work correctly in files that
+/// happen to contain test framework calls.
 use filescope_core::{DiagnosticBag, FileId, Interner};
 use filescope_parser::parse_typescript;
-use filescope_parser::types::TestCaseKind;
 
 fn parse(source: &str) -> (filescope_parser::ParsedFile, Interner, DiagnosticBag) {
     let mut interner = Interner::new();
@@ -10,6 +16,8 @@ fn parse(source: &str) -> (filescope_parser::ParsedFile, Interner, DiagnosticBag
     (parsed, interner, diagnostics)
 }
 
+/// Verifies that parse_typescript never populates test_cases — that
+/// responsibility is handled by TestCaseCollector (FC-005).
 #[test]
 fn test_case_describe_block() {
     let source = r#"
@@ -19,15 +27,13 @@ describe('Logger tests', () => {
 });
 "#;
     let (parsed, _, _) = parse(source);
-    let describes: Vec<_> = parsed
-        .test_cases
-        .iter()
-        .filter(|t| t.kind == TestCaseKind::Describe)
-        .collect();
-    assert_eq!(describes.len(), 1);
-    assert_eq!(describes[0].name, "Logger tests");
+    assert!(
+        parsed.test_cases.is_empty(),
+        "parse_typescript must not extract test cases; use TestCaseCollector"
+    );
 }
 
+/// Verifies that parse_typescript never populates test_cases for `it` calls.
 #[test]
 fn test_case_it_block() {
     let source = r#"
@@ -38,15 +44,13 @@ it('logs messages', () => {
 });
 "#;
     let (parsed, _, _) = parse(source);
-    let its: Vec<_> = parsed
-        .test_cases
-        .iter()
-        .filter(|t| t.kind == TestCaseKind::It)
-        .collect();
-    assert_eq!(its.len(), 1);
-    assert_eq!(its[0].name, "logs messages");
+    assert!(
+        parsed.test_cases.is_empty(),
+        "parse_typescript must not extract test cases"
+    );
 }
 
+/// Verifies that parse_typescript still correctly extracts imports from test files.
 #[test]
 fn test_case_test_block() {
     let source = r#"
@@ -55,16 +59,21 @@ test('creates logger', () => {
     const logger = new PLogger();
 });
 "#;
-    let (parsed, _, _) = parse(source);
-    let tests: Vec<_> = parsed
-        .test_cases
-        .iter()
-        .filter(|t| t.kind == TestCaseKind::Test)
-        .collect();
-    assert_eq!(tests.len(), 1);
-    assert_eq!(tests[0].name, "creates logger");
+    let (parsed, interner, _) = parse(source);
+    assert!(
+        parsed.test_cases.is_empty(),
+        "parse_typescript must not extract test cases"
+    );
+    // Imports should still be extracted correctly.
+    assert_eq!(parsed.imports.len(), 1);
+    assert_eq!(
+        interner.resolve(parsed.imports[0].specifier.0),
+        "@scope/logger"
+    );
 }
 
+/// Verifies that parse_typescript returns empty test_cases even with multiple
+/// test blocks (symbol tracking is now delegated to TestCaseCollector).
 #[test]
 fn test_case_symbol_usage_tracked() {
     let source = r#"
@@ -78,30 +87,17 @@ it('creates config', () => {
     const config = createEnvConfig();
 });
 "#;
-    let (parsed, interner, _) = parse(source);
-    assert_eq!(parsed.test_cases.len(), 2);
-
-    let log_test = &parsed.test_cases[0];
-    assert_eq!(log_test.name, "logs messages");
-    let symbols: Vec<_> = log_test
-        .symbols_used
-        .iter()
-        .map(|s| s.resolve(&interner))
-        .collect();
-    assert!(symbols.contains(&"PLogger"));
-    assert!(!symbols.contains(&"createEnvConfig"));
-
-    let config_test = &parsed.test_cases[1];
-    assert_eq!(config_test.name, "creates config");
-    let symbols: Vec<_> = config_test
-        .symbols_used
-        .iter()
-        .map(|s| s.resolve(&interner))
-        .collect();
-    assert!(symbols.contains(&"createEnvConfig"));
-    assert!(!symbols.contains(&"PLogger"));
+    let (parsed, _, _) = parse(source);
+    assert!(
+        parsed.test_cases.is_empty(),
+        "parse_typescript must not extract test cases"
+    );
+    // Both imports should still be present.
+    assert_eq!(parsed.imports.len(), 2);
 }
 
+/// Verifies that parse_typescript returns empty test_cases when there are no
+/// test framework calls (unchanged behavior).
 #[test]
 fn test_case_no_test_blocks_returns_empty() {
     let source = r#"
@@ -112,6 +108,8 @@ export const bar = foo();
     assert!(parsed.test_cases.is_empty());
 }
 
+/// Verifies that parse_typescript returns empty test_cases for nested
+/// describe/it patterns (extraction is delegated to TestCaseCollector).
 #[test]
 fn test_case_nested_describe_and_it() {
     let source = r#"
@@ -125,29 +123,11 @@ describe('Logger', () => {
     });
 });
 "#;
-    let (parsed, interner, _) = parse(source);
-    assert!(parsed.test_cases.len() >= 3); // 1 describe + 2 its
-
-    let its: Vec<_> = parsed
-        .test_cases
-        .iter()
-        .filter(|t| t.kind == TestCaseKind::It)
-        .collect();
-    assert_eq!(its.len(), 2);
-
-    let logs_info = its.iter().find(|t| t.name == "logs info").unwrap();
-    let symbols: Vec<_> = logs_info
-        .symbols_used
-        .iter()
-        .map(|s| s.resolve(&interner))
-        .collect();
-    assert!(symbols.contains(&"PLogger"));
-
-    let logs_error = its.iter().find(|t| t.name == "logs error").unwrap();
-    let symbols: Vec<_> = logs_error
-        .symbols_used
-        .iter()
-        .map(|s| s.resolve(&interner))
-        .collect();
-    assert!(!symbols.contains(&"PLogger"));
+    let (parsed, _, _) = parse(source);
+    assert!(
+        parsed.test_cases.is_empty(),
+        "parse_typescript must not extract test cases; use TestCaseCollector"
+    );
+    // Import should still be present.
+    assert_eq!(parsed.imports.len(), 1);
 }

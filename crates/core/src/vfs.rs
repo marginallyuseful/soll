@@ -130,6 +130,16 @@ impl MemoryFs {
         self.files.insert(path_buf, content.to_string());
     }
 
+    /// Adds a file with the given content using a [`Path`] reference.
+    ///
+    /// Convenience wrapper around [`add_file`](Self::add_file) for callers
+    /// that already hold a `PathBuf` or `&Path` rather than a `&str`.
+    /// All parent directories are implicitly created.
+    pub fn add(&mut self, path: &Path, content: &str) {
+        let path_str = path.to_string_lossy();
+        self.add_file(path_str.as_ref(), content);
+    }
+
     /// Explicitly registers a directory path.
     ///
     /// This is useful for directories that contain no files but need to
