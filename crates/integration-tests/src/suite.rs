@@ -246,7 +246,7 @@ pub fn discover_workspace(
     root: &Path,
     vfs: &dyn filescope_core::vfs::Vfs,
 ) -> filescope_core::workspace::WorkspaceTopology {
-    let discovery = CompositeWorkspaceDiscovery::new();
+    let discovery = CompositeWorkspaceDiscovery::default();
     match discovery.discover(root, vfs) {
         Ok(topology) => topology,
         Err(_) => filescope_core::workspace::WorkspaceTopology::new(root.to_path_buf(), vec![]),

@@ -24,7 +24,7 @@ use filescope_core::workspace::WorkspaceTopology;
 use filescope_discovery::types::SourceSnapshot;
 use filescope_discovery::{DiscoveryOptions, ExplicitSources, GitSourceDiscovery, SourceDiscovery};
 use filescope_graph::facts_pipeline::{BuildTiming, FactsPipelineBuilder, GraphBuildResult};
-use filescope_resolver::composite_discovery;
+use filescope_resolver::composite_discovery::discover_topology_with_files;
 
 /// Output of a single graph construction run.
 ///
@@ -93,8 +93,10 @@ pub fn build_graph(
 
     // Phase 2: Discover workspace topology so the resolver can map bare
     // specifiers (e.g. "@scope/utils") to on-disk paths — measure wall-clock time.
+    // Pass the discovered file list so topology can derive candidate dirs from
+    // package.json paths instead of walking the filesystem.
     let topology_start = Instant::now();
-    let topology = composite_discovery::discover_topology(root, vfs);
+    let topology = discover_topology_with_files(root, vfs, Some(&snapshot.all_files));
     let topology_ms = topology_start.elapsed().as_millis() as u64;
 
     // Phase 3: Run the full facts pipeline — returns granular BuildTiming.

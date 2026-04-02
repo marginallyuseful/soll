@@ -5,7 +5,8 @@
 //! build a list of [`WorkspacePackage`] entries. Used by both pnpm and
 //! package.json workspace discovery strategies.
 
-use std::path::Path;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 
 use filescope_core::{
     error::{Diagnostic, DiagnosticBag, ErrorCode},
@@ -59,6 +60,7 @@ pub fn expand_workspace_globs(
     root: &Path,
     patterns: &[String],
     vfs: &dyn Vfs,
+    known_files: Option<&[PathBuf]>,
 ) -> Result<Vec<WorkspacePackage>, DiagnosticBag> {
     let mut exclusions = Vec::new();
     for pattern in patterns {
@@ -78,6 +80,21 @@ pub fn expand_workspace_globs(
 
     let mut packages = Vec::new();
 
+    // Compute candidate directories once, outside the pattern loop.
+    // When a pre-discovered file list is available, derive candidates from
+    // paths ending in `package.json` — this avoids the recursive directory
+    // walk entirely. Otherwise fall back to `walk_dirs`.
+    let candidates = match known_files {
+        Some(files) => candidate_dirs_from_files(files),
+        None => walk_dirs(root, vfs),
+    };
+
+    let match_opts = glob::MatchOptions {
+        case_sensitive: true,
+        require_literal_separator: true,
+        require_literal_leading_dot: false,
+    };
+
     for pattern in patterns {
         if pattern.starts_with('!') {
             continue;
@@ -92,35 +109,22 @@ pub fn expand_workspace_globs(
             bag
         })?;
 
-        let match_opts = glob::MatchOptions {
-            case_sensitive: true,
-            require_literal_separator: true,
-            require_literal_leading_dot: false,
-        };
-
-        let candidates = walk_dirs(root, vfs);
-        for entry in candidates {
-            if !compiled.matches_path_with(&entry, match_opts) {
+        for entry in &candidates {
+            if !compiled.matches_path_with(entry, match_opts) {
                 continue;
             }
-            if !vfs.is_dir(&entry) {
-                continue;
-            }
-            if exclusions.iter().any(|ex| ex.matches_path(&entry)) {
+            if exclusions.iter().any(|ex| ex.matches_path(entry)) {
                 continue;
             }
             let pkg_json_path = entry.join("package.json");
-            if !vfs.is_file(&pkg_json_path) {
-                continue;
-            }
             if let Ok(pkg) = PackageJson::from_path(&pkg_json_path, vfs) {
                 if let Some(ref name) = pkg.name {
                     let source_entry = pkg
                         .source_entry_point()
-                        .or_else(|| probe_source_entry(&entry, vfs));
+                        .or_else(|| probe_source_entry(entry, vfs));
                     packages.push(WorkspacePackage {
                         name: name.clone(),
-                        path: entry,
+                        path: entry.clone(),
                         main_entry: pkg.main.clone(),
                         source_entry,
                     });
@@ -130,6 +134,30 @@ pub fn expand_workspace_globs(
     }
 
     Ok(packages)
+}
+
+/// Derives candidate package directories from a pre-discovered file list.
+///
+/// Filters `files` for paths whose file name is `package.json` and returns
+/// the parent directory of each. Deduplicates via [`HashSet`] to avoid
+/// processing the same directory twice when multiple files share a parent.
+///
+/// This replaces the recursive [`walk_dirs`] traversal when a file list
+/// is already available from the discovery phase, eliminating all directory
+/// walking I/O.
+fn candidate_dirs_from_files(files: &[PathBuf]) -> Vec<PathBuf> {
+    let mut seen = HashSet::new();
+    let mut dirs = Vec::new();
+    for file in files {
+        if file.file_name().and_then(|n| n.to_str()) == Some("package.json") {
+            if let Some(parent) = file.parent() {
+                if seen.insert(parent.to_path_buf()) {
+                    dirs.push(parent.to_path_buf());
+                }
+            }
+        }
+    }
+    dirs
 }
 
 /// Builds a [`Gitignore`] matcher from the `.gitignore` file at `root`,

@@ -4,7 +4,7 @@
 //! builds a [`WorkspaceTopology`]. Implements the
 //! [`WorkspaceDiscovery`] trait.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use filescope_core::{
     error::{Diagnostic, DiagnosticBag, ErrorCode},
@@ -19,12 +19,27 @@ use crate::workspace_util::expand_workspace_globs;
 /// Reads `pnpm-workspace.yaml` from the workspace root, expands the
 /// `packages` glob patterns, and reads each matching `package.json` to
 /// build a [`WorkspaceTopology`].
-pub struct PnpmWorkspaceDiscovery;
+///
+/// When constructed with [`Self::with_known_files`], candidate directories
+/// are derived from the file list instead of walking the filesystem.
+pub struct PnpmWorkspaceDiscovery {
+    /// Pre-discovered file list used to skip the recursive directory walk.
+    known_files: Option<Vec<PathBuf>>,
+}
 
 impl PnpmWorkspaceDiscovery {
-    /// Creates a new pnpm workspace discovery instance.
+    /// Creates a new pnpm workspace discovery instance that walks the
+    /// filesystem to find candidate directories.
     pub fn new() -> Self {
-        Self
+        Self { known_files: None }
+    }
+
+    /// Creates an instance that derives candidate directories from
+    /// `files` instead of walking the filesystem.
+    pub fn with_known_files(files: Vec<PathBuf>) -> Self {
+        Self {
+            known_files: Some(files),
+        }
     }
 }
 
@@ -71,7 +86,8 @@ impl WorkspaceDiscovery for PnpmWorkspaceDiscovery {
             })
             .unwrap_or_default();
 
-        let packages = expand_workspace_globs(root, &patterns, vfs)?;
+        let packages =
+            expand_workspace_globs(root, &patterns, vfs, self.known_files.as_deref())?;
 
         Ok(WorkspaceTopology::new(root.to_path_buf(), packages))
     }

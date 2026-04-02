@@ -15,7 +15,7 @@ fn composite_discovery_pnpm_workspace() {
         r#"{ "name": "@scope/core", "main": "src/index.ts" }"#,
     );
 
-    let discovery = CompositeWorkspaceDiscovery::new();
+    let discovery = CompositeWorkspaceDiscovery::default();
     let topology = discovery.discover(Path::new("project"), &fs).unwrap();
     assert_eq!(topology.len(), 1);
     assert!(topology.find_by_name("@scope/core").is_some());
@@ -36,7 +36,7 @@ fn composite_discovery_npm_workspace() {
         r#"{ "name": "@scope/ui", "main": "src/index.ts" }"#,
     );
 
-    let discovery = CompositeWorkspaceDiscovery::new();
+    let discovery = CompositeWorkspaceDiscovery::default();
     let topology = discovery.discover(Path::new("project"), &fs).unwrap();
     assert_eq!(topology.len(), 1);
     assert!(topology.find_by_name("@scope/ui").is_some());
@@ -66,7 +66,7 @@ fn composite_discovery_pnpm_takes_priority_over_npm() {
     // npm package (should NOT be discovered since pnpm takes priority)
     fs.add_file("project/npm-pkgs/b/package.json", r#"{ "name": "npm-b" }"#);
 
-    let discovery = CompositeWorkspaceDiscovery::new();
+    let discovery = CompositeWorkspaceDiscovery::default();
     let topology = discovery.discover(Path::new("project"), &fs).unwrap();
     // Only pnpm packages should be found
     assert_eq!(topology.len(), 1);
@@ -80,7 +80,7 @@ fn composite_discovery_pnpm_takes_priority_over_npm() {
 fn composite_discovery_empty_dir_returns_empty_topology() {
     let mut fs = MemoryFs::new();
     fs.add_dir("project");
-    let discovery = CompositeWorkspaceDiscovery::new();
+    let discovery = CompositeWorkspaceDiscovery::default();
     let topology = discovery.discover(Path::new("project"), &fs).unwrap();
     assert!(topology.is_empty());
     assert_eq!(topology.root(), Path::new("project"));
@@ -96,7 +96,7 @@ fn composite_discovery_package_json_without_workspaces_returns_empty() {
         r#"{ "name": "root", "version": "1.0.0" }"#,
     );
 
-    let discovery = CompositeWorkspaceDiscovery::new();
+    let discovery = CompositeWorkspaceDiscovery::default();
     let topology = discovery.discover(Path::new("project"), &fs).unwrap();
     assert!(topology.is_empty());
 }

@@ -5,7 +5,7 @@
 //! form (`"workspaces": { "packages": ["packages/*"] }`), and delegates to
 //! [`expand_workspace_globs`](crate::workspace_util::expand_workspace_globs).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use filescope_core::{
     error::{Diagnostic, DiagnosticBag, ErrorCode},
@@ -20,12 +20,27 @@ use crate::workspace_util::expand_workspace_globs;
 ///
 /// Array form: `{ "workspaces": ["packages/*", "apps/*"] }`
 /// Object form: `{ "workspaces": { "packages": ["packages/*"] } }`
-pub struct PackageJsonWorkspaceDiscovery;
+///
+/// When constructed with [`Self::with_known_files`], candidate directories
+/// are derived from the file list instead of walking the filesystem.
+pub struct PackageJsonWorkspaceDiscovery {
+    /// Pre-discovered file list used to skip the recursive directory walk.
+    known_files: Option<Vec<PathBuf>>,
+}
 
 impl PackageJsonWorkspaceDiscovery {
-    /// Creates a new instance.
+    /// Creates a new instance that walks the filesystem to find candidate
+    /// directories.
     pub fn new() -> Self {
-        Self
+        Self { known_files: None }
+    }
+
+    /// Creates an instance that derives candidate directories from
+    /// `files` instead of walking the filesystem.
+    pub fn with_known_files(files: Vec<PathBuf>) -> Self {
+        Self {
+            known_files: Some(files),
+        }
     }
 }
 
@@ -78,7 +93,8 @@ impl WorkspaceDiscovery for PackageJsonWorkspaceDiscovery {
             bag
         })?;
 
-        let packages = expand_workspace_globs(root, &patterns, vfs)?;
+        let packages =
+            expand_workspace_globs(root, &patterns, vfs, self.known_files.as_deref())?;
 
         Ok(WorkspaceTopology::new(root.to_path_buf(), packages))
     }

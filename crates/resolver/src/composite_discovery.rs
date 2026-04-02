@@ -6,7 +6,7 @@
 //! [`PackageJsonWorkspaceDiscovery`](crate::package_json_discovery::PackageJsonWorkspaceDiscovery)),
 //! and returns an empty topology when neither strategy finds packages.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use filescope_core::{
     error::DiagnosticBag,
@@ -21,12 +21,25 @@ use crate::pnpm_discovery::PnpmWorkspaceDiscovery;
 /// filesystem access. Returns an empty topology when discovery fails or finds
 /// no packages — never returns an error.
 ///
-/// Call sites in the CLI and napi layer use this function as the single
-/// source of truth for topology construction. Do not call
-/// `WorkspaceTopology::new(root, vec![])` at call sites — use this function
-/// instead so that real workspace packages are always discovered.
+/// This variant walks the filesystem to enumerate candidate directories.
+/// Prefer [`discover_topology_with_files`] when a pre-discovered file list
+/// is available — it skips the recursive walk entirely.
 pub fn discover_topology(root: &Path, vfs: &dyn Vfs) -> WorkspaceTopology {
-    CompositeWorkspaceDiscovery::new()
+    discover_topology_with_files(root, vfs, None)
+}
+
+/// Like [`discover_topology`], but derives candidate package directories
+/// from `known_files` instead of walking the filesystem.
+///
+/// When `known_files` is `Some`, paths ending in `package.json` are used
+/// to identify candidate directories — eliminating all recursive directory
+/// traversal I/O. When `None`, falls back to the full directory walk.
+pub fn discover_topology_with_files(
+    root: &Path,
+    vfs: &dyn Vfs,
+    known_files: Option<&[PathBuf]>,
+) -> WorkspaceTopology {
+    CompositeWorkspaceDiscovery::new(known_files.map(|f| f.to_vec()))
         .discover(root, vfs)
         .unwrap_or_else(|_| WorkspaceTopology::new(root.to_path_buf(), Vec::new()))
 }
@@ -37,18 +50,22 @@ pub fn discover_topology(root: &Path, vfs: &dyn Vfs) -> WorkspaceTopology {
 /// Priority order: `pnpm-workspace.yaml` > `package.json` workspaces > empty.
 /// This strategy never returns `Err` — it always gracefully falls back to an
 /// empty topology.
-pub struct CompositeWorkspaceDiscovery;
+pub struct CompositeWorkspaceDiscovery {
+    /// Pre-discovered file list forwarded to child discovery strategies.
+    known_files: Option<Vec<PathBuf>>,
+}
 
 impl CompositeWorkspaceDiscovery {
-    /// Creates a new instance.
-    pub fn new() -> Self {
-        Self
+    /// Creates a new instance, optionally with a pre-discovered file list
+    /// to skip the recursive directory walk during glob expansion.
+    pub fn new(known_files: Option<Vec<PathBuf>>) -> Self {
+        Self { known_files }
     }
 }
 
 impl Default for CompositeWorkspaceDiscovery {
     fn default() -> Self {
-        Self::new()
+        Self::new(None)
     }
 }
 
@@ -60,10 +77,18 @@ impl WorkspaceDiscovery for CompositeWorkspaceDiscovery {
     /// 3. If neither succeeds, returns an empty topology.
     fn discover(&self, root: &Path, vfs: &dyn Vfs) -> Result<WorkspaceTopology, DiagnosticBag> {
         if vfs.is_file(&root.join("pnpm-workspace.yaml")) {
-            return PnpmWorkspaceDiscovery::new().discover(root, vfs);
+            let discovery = match &self.known_files {
+                Some(files) => PnpmWorkspaceDiscovery::with_known_files(files.clone()),
+                None => PnpmWorkspaceDiscovery::new(),
+            };
+            return discovery.discover(root, vfs);
         }
 
-        match PackageJsonWorkspaceDiscovery::new().discover(root, vfs) {
+        let discovery = match &self.known_files {
+            Some(files) => PackageJsonWorkspaceDiscovery::with_known_files(files.clone()),
+            None => PackageJsonWorkspaceDiscovery::new(),
+        };
+        match discovery.discover(root, vfs) {
             Ok(topology) => Ok(topology),
             Err(_) => Ok(WorkspaceTopology::new(root.to_path_buf(), Vec::new())),
         }
