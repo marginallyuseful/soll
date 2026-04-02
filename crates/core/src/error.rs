@@ -97,6 +97,16 @@ impl DiagnosticBag {
         &self.diagnostics
     }
 
+    /// Returns a mutable slice of all collected diagnostics.
+    ///
+    /// Use this to post-hoc annotate diagnostics with context that was not
+    /// available at the time they were pushed — for example, attaching the
+    /// originating file path to diagnostics produced by a lower-level parser
+    /// that does not know the file system location of the source it analysed.
+    pub fn diagnostics_mut(&mut self) -> &mut [Diagnostic] {
+        &mut self.diagnostics
+    }
+
     /// Returns `true` if any diagnostics have been recorded.
     pub fn has_errors(&self) -> bool {
         !self.diagnostics.is_empty()

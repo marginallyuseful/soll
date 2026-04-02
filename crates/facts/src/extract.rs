@@ -85,8 +85,20 @@ pub fn extract_file_fact(
     );
 
     // Step 6: parse the file for imports, exports, dynamic imports, and test cases.
+    // Record the diagnostic count before parsing so that any diagnostics the
+    // parser pushes can be annotated with the root-relative file path. The
+    // parser operates on a raw source string and has no knowledge of the file
+    // system location, so the caller is responsible for this annotation.
+    let diag_count_before = diagnostics.len();
     let parsed =
         filescope_parser::parse_typescript(&content, file_id, is_tsx, interner, diagnostics);
+    // Attach the root-relative file path to every diagnostic the parser added.
+    let rel_path_str = rel_path.as_str().to_owned();
+    for diag in &mut diagnostics.diagnostics_mut()[diag_count_before..] {
+        if diag.file.is_none() {
+            diag.file = Some(rel_path_str.clone());
+        }
+    }
 
     Some(FileFact {
         file_id,
