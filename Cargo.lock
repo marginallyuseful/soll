@@ -370,6 +370,7 @@ dependencies = [
  "filescope-discovery",
  "filescope-graph",
  "filescope-lockfile",
+ "serde",
  "serde_json",
 ]
 
