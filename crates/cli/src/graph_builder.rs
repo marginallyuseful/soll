@@ -23,7 +23,9 @@ use filescope_core::vfs::Vfs;
 use filescope_core::workspace::WorkspaceTopology;
 use filescope_discovery::types::SourceSnapshot;
 use filescope_discovery::{DiscoveryOptions, ExplicitSources, GitSourceDiscovery, SourceDiscovery};
-use filescope_graph::facts_pipeline::{BuildTiming, FactsPipelineBuilder, GraphBuildResult};
+use filescope_graph::facts_pipeline::{
+    BuildTiming, FactsPipelineBuilder, GraphBuildResult, ParseTimingProfile,
+};
 use filescope_resolver::composite_discovery::discover_topology_with_files;
 
 /// Output of a single graph construction run.
@@ -56,6 +58,8 @@ pub struct GraphTiming {
     pub topology_ms: u64,
     /// Granular timing from the facts pipeline phases.
     pub build: BuildTiming,
+    /// Per-file parse timing profile with p95 outliers.
+    pub parse_timing: ParseTimingProfile,
 }
 
 /// Builds the import graph from the workspace root.
@@ -103,6 +107,7 @@ pub fn build_graph(
     let (result, build_timing) = run_pipeline(&snapshot.all_files, root, &topology, vfs);
 
     let total_ms = total_start.elapsed().as_millis() as u64;
+    let parse_timing = result.parse_timing.clone();
 
     Ok(GraphInput {
         result,
@@ -113,6 +118,7 @@ pub fn build_graph(
             discovery_ms,
             topology_ms,
             build: build_timing,
+            parse_timing,
         },
     })
 }

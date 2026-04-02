@@ -58,6 +58,36 @@ pub struct ReducerGroupTiming {
     pub items: Vec<ReducerTiming>,
 }
 
+/// Per-file parse timing entry for files exceeding the p95 threshold.
+///
+/// Included in the `timing.parseProfile.outliers` array so consumers can
+/// identify which files dominate parse time without external profiling.
+#[derive(Debug, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct FileTimingEntry {
+    /// Root-relative path of the parsed file.
+    pub path: String,
+    /// Wall-clock parse duration for this file in microseconds.
+    pub duration_us: u64,
+}
+
+/// Aggregate per-file parse timing profile.
+///
+/// Provides percentile statistics and lists the files above the p95 threshold
+/// so consumers can quickly spot parse-time outliers (e.g. bundled dist files).
+#[derive(Debug, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ParseProfile {
+    /// Number of files that were parsed (extracted).
+    pub file_count: u64,
+    /// Median (p50) parse duration in microseconds.
+    pub p50_us: u64,
+    /// 95th-percentile parse duration in microseconds.
+    pub p95_us: u64,
+    /// Files whose parse duration exceeds p95, sorted descending by duration.
+    pub outliers: Vec<FileTimingEntry>,
+}
+
 /// Hierarchical performance breakdown for a single CLI invocation.
 ///
 /// Replaces the former flat `Timing` struct with a per-phase breakdown.
@@ -103,6 +133,8 @@ pub struct Timing {
     pub enrichment_reducers: ReducerGroupTiming,
     /// Time spent computing the affected set (BFS over the graph) in milliseconds.
     pub affected_ms: u64,
+    /// Per-file parse timing profile with p95 outliers.
+    pub parse_profile: ParseProfile,
 }
 
 /// Top-level JSON envelope returned by every CLI command.

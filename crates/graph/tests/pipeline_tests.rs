@@ -83,7 +83,7 @@ fn pipeline_empty_pipeline_produces_no_edges() {
     let mut interner = Interner::new();
     let mut diag = DiagnosticBag::new();
     let registry = FactCollectorRegistry::new();
-    let facts = collect_facts(
+    let (facts, _profile) = collect_facts(
         &["/p/src/a.ts".into()],
         Path::new("/p"),
         &mut interner,
@@ -117,7 +117,7 @@ fn pipeline_specifier_reducer_creates_edges() {
     let mut interner = Interner::new();
     let mut diag = DiagnosticBag::new();
     let registry = FactCollectorRegistry::new();
-    let facts = collect_facts(
+    let (facts, _profile) = collect_facts(
         &["/p/src/a.ts".into(), "/p/src/b.ts".into()],
         Path::new("/p"),
         &mut interner,
@@ -150,7 +150,7 @@ fn pipeline_enrichment_reducer_modifies_nodes() {
     let mut interner = Interner::new();
     let mut diag = DiagnosticBag::new();
     let registry = FactCollectorRegistry::new();
-    let facts = collect_facts(
+    let (facts, _profile) = collect_facts(
         &["/p/src/app.test.ts".into()],
         Path::new("/p"),
         &mut interner,

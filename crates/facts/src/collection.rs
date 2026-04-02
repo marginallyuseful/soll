@@ -25,6 +25,7 @@
 //! codebases.
 
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use filescope_core::ids::{FileId, ModuleSpecifier, SymbolId};
 use filescope_core::interner::{InternId, InternerExt};
@@ -38,6 +39,37 @@ use rayon::prelude::*;
 use crate::custom::registry::FactCollectorRegistry;
 use crate::extract::extract_file_fact;
 use crate::types::{FactsMap, FileFact};
+
+/// Per-file parse timing entry for profiling output.
+///
+/// Captures the wall-clock duration for extracting facts from a single file,
+/// including I/O, hashing, and tree-sitter parsing. Only files above the p95
+/// threshold are surfaced in the CLI output to keep the envelope compact.
+#[derive(Debug, Clone)]
+pub struct FileParseTime {
+    /// Root-relative path of the parsed file.
+    pub path: String,
+    /// Wall-clock duration in microseconds for fact extraction of this file.
+    pub duration_us: u64,
+}
+
+/// Aggregate parse timing collected during [`collect_facts`].
+///
+/// Carries per-file timing for files above the p95 threshold, plus summary
+/// statistics so callers can surface performance data in the CLI output
+/// without post-processing the full timing vector.
+#[derive(Debug, Clone)]
+pub struct ParseTimingProfile {
+    /// Per-file timings for files whose duration exceeds the p95 threshold,
+    /// sorted descending by duration.
+    pub outliers: Vec<FileParseTime>,
+    /// Number of files successfully extracted (parsed).
+    pub file_count: u64,
+    /// p50 (median) parse duration in microseconds.
+    pub p50_us: u64,
+    /// p95 parse duration in microseconds.
+    pub p95_us: u64,
+}
 
 /// Collect facts for all files in the set.
 ///
@@ -70,18 +102,20 @@ pub fn collect_facts(
     vfs: &dyn Vfs,
     diagnostics: &mut DiagnosticBag,
     registry: &FactCollectorRegistry,
-) -> FactsMap {
+) -> (FactsMap, ParseTimingProfile) {
+    let root_prefix = format!("{}/", root.display());
+
     // Phase 1: parallel extraction — each file gets its own local Interner and
     // DiagnosticBag so there is no sharing or locking between rayon threads.
     // `vfs` is immutably shared across threads because `Vfs: Send + Sync`.
-    let results: Vec<(Option<FileFact>, Interner, DiagnosticBag)> = files
+    // Each task also records its wall-clock duration for profiling.
+    let results: Vec<(Option<FileFact>, Interner, DiagnosticBag, Option<(String, u128)>)> = files
         .par_iter()
         .map(|path| {
             let mut local_interner = Interner::new();
             let mut local_diagnostics = DiagnosticBag::new();
-            // Intern the path using the local interner to produce a local FileId.
-            // The FileId will be remapped to the shared interner's ID space in Phase 2.
             let file_id = FileId::new(local_interner.intern_path(path));
+            let file_start = Instant::now();
             let fact = extract_file_fact(
                 path,
                 root,
@@ -91,14 +125,24 @@ pub fn collect_facts(
                 &mut local_diagnostics,
                 registry,
             );
-            (fact, local_interner, local_diagnostics)
+            let timing = fact.as_ref().map(|_| {
+                let elapsed_us = file_start.elapsed().as_micros();
+                let rel = path
+                    .to_string_lossy()
+                    .strip_prefix(&root_prefix)
+                    .unwrap_or(&path.to_string_lossy())
+                    .to_string();
+                (rel, elapsed_us)
+            });
+            (fact, local_interner, local_diagnostics, timing)
         })
         .collect();
 
     // Phase 2: sequential merge — re-intern all strings and remap InternId
     // values from each local interner into the shared one, then collect facts.
     let mut map = FactsMap::new();
-    for (fact, local_interner, local_diags) in results {
+    let mut timings: Vec<(String, u128)> = Vec::new();
+    for (fact, local_interner, local_diags, timing) in results {
         // Merge diagnostics from this file's local bag into the shared bag.
         diagnostics.extend(local_diags);
         if let Some(mut fact) = fact {
@@ -107,8 +151,53 @@ pub fn collect_facts(
             remap_fact(&mut fact, &local_interner, interner);
             map.insert(fact);
         }
+        if let Some(t) = timing {
+            timings.push(t);
+        }
     }
-    map
+
+    let profile = build_timing_profile(&timings);
+    (map, profile)
+}
+
+/// Computes the [`ParseTimingProfile`] from raw per-file timings.
+///
+/// Extracts p50/p95 percentiles and collects entries above p95 as outliers,
+/// sorted descending by duration. Returns a zero-valued profile when the
+/// input is empty.
+fn build_timing_profile(timings: &[(String, u128)]) -> ParseTimingProfile {
+    if timings.is_empty() {
+        return ParseTimingProfile {
+            outliers: Vec::new(),
+            file_count: 0,
+            p50_us: 0,
+            p95_us: 0,
+        };
+    }
+
+    let mut sorted: Vec<u128> = timings.iter().map(|(_, t)| *t).collect();
+    sorted.sort_unstable();
+
+    let p50 = sorted[sorted.len() / 2];
+    let p95_idx = ((sorted.len() as f64 * 0.95).ceil() as usize).saturating_sub(1);
+    let p95 = sorted[p95_idx.min(sorted.len() - 1)];
+
+    let mut outliers: Vec<FileParseTime> = timings
+        .iter()
+        .filter(|(_, t)| *t > p95)
+        .map(|(path, t)| FileParseTime {
+            path: path.clone(),
+            duration_us: *t as u64,
+        })
+        .collect();
+    outliers.sort_by(|a, b| b.duration_us.cmp(&a.duration_us));
+
+    ParseTimingProfile {
+        outliers,
+        file_count: timings.len() as u64,
+        p50_us: p50 as u64,
+        p95_us: p95 as u64,
+    }
 }
 
 // ---------------------------------------------------------------------------

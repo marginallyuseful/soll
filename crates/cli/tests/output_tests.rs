@@ -31,6 +31,7 @@ fn cli_output_ok_response_serialises_correctly() {
             }],
         },
         affected_ms: 0,
+        ..Timing::default()
     };
     let errors = vec![CliError {
         code: "W001".to_string(),
@@ -188,6 +189,7 @@ fn cli_output_timing_serialises_to_camel_case() {
             ],
         },
         affected_ms: 0,
+        ..Timing::default()
     };
     let value = serde_json::to_value(&timing).expect("serialisation must succeed");
 

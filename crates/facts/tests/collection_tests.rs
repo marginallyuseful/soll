@@ -39,7 +39,7 @@ fn collect_facts_empty_list_returns_empty_map() {
     let root = Path::new("/project");
     let registry = FactCollectorRegistry::new();
 
-    let map = collect_facts(&[], root, &mut interner, &fs, &mut diagnostics, &registry);
+    let (map, _profile) = collect_facts(&[], root, &mut interner, &fs, &mut diagnostics, &registry);
 
     assert_eq!(map.len(), 0, "empty input must yield empty map");
     assert!(diagnostics.is_empty(), "no diagnostics for empty input");
@@ -62,7 +62,7 @@ fn collect_facts_two_ts_files_returns_map_with_len_two() {
     ];
     let registry = FactCollectorRegistry::new();
 
-    let map = collect_facts(
+    let (map, _profile) = collect_facts(
         &files,
         root,
         &mut interner,
@@ -87,7 +87,7 @@ fn collect_facts_skips_json_files_without_diagnostic() {
     let files = vec![PathBuf::from("/project/package.json")];
     let registry = FactCollectorRegistry::new();
 
-    let map = collect_facts(
+    let (map, _profile) = collect_facts(
         &files,
         root,
         &mut interner,
@@ -118,7 +118,7 @@ fn collect_facts_nonexistent_file_adds_diagnostic_and_returns_other_facts() {
     ];
     let registry = FactCollectorRegistry::new();
 
-    let map = collect_facts(
+    let (map, _profile) = collect_facts(
         &files,
         root,
         &mut interner,

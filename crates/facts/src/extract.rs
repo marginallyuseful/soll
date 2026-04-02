@@ -15,9 +15,23 @@ use filescope_core::{
     category::Language, Diagnostic, DiagnosticBag, ErrorCode, FileCategory, FileId, Interner,
     RootRelativePath, Vfs,
 };
+use filescope_parser::types::ParsedFile;
 
 use crate::custom::registry::FactCollectorRegistry;
 use crate::types::{ContentHash, FileFact};
+
+/// Maximum file size in bytes before tree-sitter parsing is skipped.
+///
+/// Files above this threshold are treated as leaf nodes with no imports or
+/// exports. This avoids spending hundreds of milliseconds parsing bundled
+/// output files (e.g. `dist/index.js`) that will never have meaningful
+/// import edges. The content hash is still computed so change detection
+/// works correctly.
+///
+/// 50 KiB is chosen because the largest hand-written source files in typical
+/// TypeScript monorepos are well below this, while bundled outputs are
+/// consistently above it.
+const MAX_PARSE_SIZE: usize = 50 * 1024;
 
 /// Extracts a [`FileFact`] from a single file.
 ///
@@ -84,13 +98,46 @@ pub fn extract_file_fact(
     // Step 4: hash the content for incremental cache invalidation.
     let content_hash = ContentHash::from_bytes(content.as_bytes());
 
-    // Step 5: determine whether to use the TSX grammar (supports JSX).
+    // Step 5: skip tree-sitter parsing for oversized files. Bundled output
+    // files (e.g. dist/index.js) can be megabytes and take hundreds of ms
+    // to parse, yet they never have meaningful import edges. Treat them as
+    // leaf nodes with an empty ParsedFile so they still appear in the graph
+    // for change detection via content_hash.
+    if content.len() > MAX_PARSE_SIZE {
+        diagnostics.push(
+            Diagnostic::new(
+                ErrorCode::ParseSkipped,
+                format!(
+                    "skipped parsing {} ({} bytes exceeds {} byte threshold)",
+                    path.display(),
+                    content.len(),
+                    MAX_PARSE_SIZE,
+                ),
+            )
+            .with_file(path.to_string_lossy().into_owned()),
+        );
+        return Some(FileFact {
+            file_id,
+            path: rel_path,
+            category,
+            content_hash,
+            parsed: ParsedFile {
+                file_id,
+                imports: Vec::new(),
+                exports: Vec::new(),
+                dynamic_imports: Vec::new(),
+                test_cases: Vec::new(),
+            },
+        });
+    }
+
+    // Step 6: determine whether to use the TSX grammar (supports JSX).
     let is_tsx = matches!(
         language,
         Language::TypeScriptReact | Language::JavaScriptReact
     );
 
-    // Step 6: parse the file for imports, exports, dynamic imports, and test cases.
+    // Step 7: parse the file for imports, exports, dynamic imports, and test cases.
     // Record the diagnostic count before parsing so that any diagnostics the
     // parser pushes can be annotated with the root-relative file path. The
     // parser operates on a raw source string and has no knowledge of the file

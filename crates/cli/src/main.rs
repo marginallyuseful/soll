@@ -38,7 +38,10 @@ use filescope_cli::affected::{AffectedData, AffectedFiles};
 use filescope_cli::explain::explain_affected;
 use filescope_cli::graph_builder::{build_graph, GraphTiming};
 use filescope_cli::inspect::{inspect_file, InspectData};
-use filescope_cli::output::{CliError, CliResponse, ReducerGroupTiming, ReducerTiming, Timing};
+use filescope_cli::output::{
+    CliError, CliResponse, FileTimingEntry, ParseProfile, ReducerGroupTiming, ReducerTiming,
+    Timing,
+};
 use filescope_core::vfs::OsFs;
 use filescope_graph::affected::AffectedSet;
 use filescope_lockfile::composite::compute_composite_hashes;
@@ -341,7 +344,19 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
     })?;
 
     let file_str = args.file.to_string_lossy();
-    let (data, errors) = inspect_file(&file_str, &cwd, &graph_input.result);
+    let (data, mut errors) = inspect_file(&file_str, &cwd, &graph_input.result);
+
+    // Include build diagnostics (parse-skipped warnings, etc.) in the output.
+    for d in graph_input.result.diagnostics.diagnostics() {
+        errors.push(CliError {
+            code: "DIAGNOSTIC".to_string(),
+            message: d.message.clone(),
+            file: d.file.clone(),
+            line: None,
+            column: None,
+            help: None,
+        });
+    }
 
     let has_errors = !errors.is_empty();
     let ok = data.is_some();
@@ -372,6 +387,21 @@ fn timing_to_output(gt: &GraphTiming, affected_ms: u64) -> Timing {
     let graph_reducers = reducer_group(&gt.build.pipeline.graph_reducers);
     let enrichment_reducers = reducer_group(&gt.build.pipeline.enrichment_reducers);
 
+    let parse_profile = ParseProfile {
+        file_count: gt.parse_timing.file_count,
+        p50_us: gt.parse_timing.p50_us,
+        p95_us: gt.parse_timing.p95_us,
+        outliers: gt
+            .parse_timing
+            .outliers
+            .iter()
+            .map(|o| FileTimingEntry {
+                path: o.path.clone(),
+                duration_us: o.duration_us,
+            })
+            .collect(),
+    };
+
     Timing {
         total_ms: gt.total_ms,
         discovery_ms: gt.discovery_ms,
@@ -382,6 +412,7 @@ fn timing_to_output(gt: &GraphTiming, affected_ms: u64) -> Timing {
         graph_reducers,
         enrichment_reducers,
         affected_ms,
+        parse_profile,
     }
 }
 

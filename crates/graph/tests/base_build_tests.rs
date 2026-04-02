@@ -25,7 +25,7 @@ fn base_build_one_fact_creates_one_node() {
     let mut interner = Interner::new();
     let mut diag = DiagnosticBag::new();
     let registry = FactCollectorRegistry::new();
-    let facts = collect_facts(
+    let (facts, _profile) = collect_facts(
         &["/project/src/index.ts".into()],
         Path::new("/project"),
         &mut interner,
@@ -48,7 +48,7 @@ fn base_build_two_facts_creates_two_nodes_zero_edges() {
     let mut interner = Interner::new();
     let mut diag = DiagnosticBag::new();
     let registry = FactCollectorRegistry::new();
-    let facts = collect_facts(
+    let (facts, _profile) = collect_facts(
         &["/project/src/a.ts".into(), "/project/src/b.ts".into()],
         Path::new("/project"),
         &mut interner,
@@ -70,7 +70,7 @@ fn base_build_node_has_correct_file_id() {
     let mut interner = Interner::new();
     let mut diag = DiagnosticBag::new();
     let registry = FactCollectorRegistry::new();
-    let facts = collect_facts(
+    let (facts, _profile) = collect_facts(
         &["/project/src/main.ts".into()],
         Path::new("/project"),
         &mut interner,
@@ -94,7 +94,7 @@ fn base_build_is_test_file_defaults_to_false() {
     let mut interner = Interner::new();
     let mut diag = DiagnosticBag::new();
     let registry = FactCollectorRegistry::new();
-    let facts = collect_facts(
+    let (facts, _profile) = collect_facts(
         &["/project/src/app.test.ts".into()],
         Path::new("/project"),
         &mut interner,

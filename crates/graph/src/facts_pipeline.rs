@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use filescope_core::{DiagnosticBag, FileId, Interner, Vfs, WorkspaceTopology};
+pub use filescope_facts::collection::ParseTimingProfile;
 use filescope_facts::collection::collect_facts;
 use filescope_facts::custom::registry::FactCollectorRegistry;
 use filescope_parser::types::ParsedFile;
@@ -28,6 +29,8 @@ pub struct GraphBuildResult {
     pub diagnostics: DiagnosticBag,
     /// The interner containing all interned strings from this build.
     pub interner: Interner,
+    /// Per-file parse timing profile with p95 outliers.
+    pub parse_timing: ParseTimingProfile,
 }
 use crate::reducer::builtins::extension_probe::ExtensionProbeReducer;
 use crate::reducer::builtins::test_classifier::TestClassifierReducer;
@@ -90,7 +93,7 @@ impl FactsPipelineBuilder {
         // collect_facts but not yet wired through the builder API.
         let registry = FactCollectorRegistry::new();
         let facts_start = Instant::now();
-        let facts = collect_facts(
+        let (facts, parse_timing) = collect_facts(
             files,
             root,
             &mut self.interner,
@@ -136,6 +139,7 @@ impl FactsPipelineBuilder {
             parsed_files,
             diagnostics: self.diagnostics,
             interner: self.interner,
+            parse_timing,
         };
 
         let timing = BuildTiming {

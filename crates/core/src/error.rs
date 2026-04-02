@@ -28,6 +28,8 @@ pub struct LineColumn {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ErrorCode {
     ParseError,
+    /// File exceeded the size threshold and was not parsed.
+    ParseSkipped,
     UnresolvedImport,
     CycleDetected,
     MalformedPackageJson,
