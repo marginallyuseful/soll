@@ -114,8 +114,7 @@ Agent loop:
 
 ### Post-plan verification
 
-- When `cargo xtask task done` reports `"archived": true`, run the command from `post_plan_verification.command`
-- If `mutants_due` is true, the command includes `--mutants` — for surviving mutants: add killing tests or document equivalence, re-run until clean
+- When `cargo xtask task done` reports `"archived": true`, run `cargo xtask verify --post-plan` (never include `--mutants`, regardless of `mutants_due`)
 - Only report "plan complete" after post-plan verification passes
 
 ## General instructions
