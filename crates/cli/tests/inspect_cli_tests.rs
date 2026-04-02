@@ -180,3 +180,94 @@ fn inspect_cli_multiple_importers_all_listed_in_imported_by() {
         "imported_by must include c2.ts"
     );
 }
+
+#[test]
+fn inspect_cli_symbol_level_import_symbols_contains_name() {
+    let mut fs = MemoryFs::new();
+    fs.add_file("/p/src/a.ts", "export const foo = 1;");
+    fs.add_file("/p/src/b.ts", "import { foo } from './a';");
+
+    let result = build(&fs, &["/p/src/a.ts", "/p/src/b.ts"]);
+
+    let (data, errors) = inspect_file("src/b.ts", Path::new("/p"), &result);
+    assert!(errors.is_empty());
+    let data = data.expect("data must be present");
+
+    let edge_to_a = data
+        .imports
+        .iter()
+        .find(|e| e.path.ends_with("src/a.ts"))
+        .expect("forward edge to src/a.ts must exist");
+
+    assert!(
+        edge_to_a.symbols.contains(&"foo".to_string()),
+        "symbols must contain 'foo'; got {:?}",
+        edge_to_a.symbols
+    );
+}
+
+#[test]
+fn inspect_cli_type_only_import_edge_has_type_only_kind() {
+    let mut fs = MemoryFs::new();
+    fs.add_file("/p/src/a.ts", "export type Foo = string;");
+    fs.add_file("/p/src/b.ts", "import type { Foo } from './a';");
+
+    let result = build(&fs, &["/p/src/a.ts", "/p/src/b.ts"]);
+
+    let (data, errors) = inspect_file("src/b.ts", Path::new("/p"), &result);
+    assert!(errors.is_empty());
+    let data = data.expect("data must be present");
+
+    let edge_to_a = data
+        .imports
+        .iter()
+        .find(|e| e.path.ends_with("src/a.ts"))
+        .expect("forward edge to src/a.ts must exist");
+
+    assert_eq!(
+        edge_to_a.kind, "TypeOnly",
+        "import type edge must have kind 'TypeOnly'; got '{}'",
+        edge_to_a.kind
+    );
+}
+
+#[test]
+fn inspect_cli_diagnostics_present_data_still_returned_for_valid_file() {
+    let mut fs = MemoryFs::new();
+    fs.add_file("/p/src/a.ts", "export const a = 1;");
+    fs.add_file("/p/src/b.ts", "import { x } from './nonexistent';");
+
+    let result = build(&fs, &["/p/src/a.ts", "/p/src/b.ts"]);
+
+    let (data, errors) = inspect_file("src/a.ts", Path::new("/p"), &result);
+
+    assert!(
+        errors.is_empty(),
+        "inspect_file must return no errors for a valid file"
+    );
+    assert!(
+        data.is_some(),
+        "data must be present for a valid file even when build has diagnostics"
+    );
+}
+
+#[test]
+fn inspect_cli_cli_response_err_envelope_for_file_not_found() {
+    use filescope_cli::output::CliResponse;
+
+    let mut fs = MemoryFs::new();
+    fs.add_file("/p/src/a.ts", "export const a = 1;");
+
+    let result = build(&fs, &["/p/src/a.ts"]);
+
+    let (data, errors) = inspect_file("src/does_not_exist.ts", Path::new("/p"), &result);
+    assert!(data.is_none());
+    assert!(!errors.is_empty());
+
+    let response: CliResponse<filescope_cli::inspect::InspectData> = CliResponse::err(errors);
+    let json = serde_json::to_value(&response).expect("must serialise");
+
+    assert_eq!(json["ok"], false);
+    assert!(json["data"].is_null());
+    assert_eq!(json["errors"][0]["code"], "FILE_NOT_FOUND");
+}

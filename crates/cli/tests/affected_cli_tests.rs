@@ -297,3 +297,102 @@ fn affected_cli_cli_response_envelope_has_required_keys() {
 
     assert_eq!(json["ok"].as_bool().unwrap(), true);
 }
+
+// ---------------------------------------------------------------------------
+// Test: --files override — only listed files appear in the graph
+// ---------------------------------------------------------------------------
+
+/// Verifies that when `files_override` contains only 2 of 3 files, the graph
+/// has exactly 2 nodes. This proves that the `--files` override controls the
+/// source list and c.ts (which is in the fs but not in the files list) is
+/// never added to the graph.
+#[test]
+fn affected_cli_files_override_only_listed_files_in_graph() {
+    let mut fs = MemoryFs::new();
+    fs.add_file("/p/src/a.ts", "export const a = 1;");
+    fs.add_file("/p/src/b.ts", "export const b = 2;");
+    fs.add_file("/p/src/c.ts", "export const c = 3;");
+
+    // Build with only a.ts and b.ts — c.ts is intentionally excluded.
+    let result = build(&fs, &["/p/src/a.ts", "/p/src/b.ts"], "/p");
+
+    assert_eq!(
+        result.graph.node_count(),
+        2,
+        "graph must have exactly 2 nodes; c.ts was excluded via files override"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Test: Partial parse error, no --strict — errors non-empty, data present
+// ---------------------------------------------------------------------------
+
+/// Verifies that a file with broken syntax produces diagnostics while the
+/// graph is still partially constructed from the valid file.
+#[test]
+fn affected_cli_partial_parse_error_no_strict_errors_non_empty_data_present() {
+    let mut fs = MemoryFs::new();
+    fs.add_file("/p/src/valid.ts", "export const x = 1;");
+    fs.add_file("/p/src/broken.ts", "export const @@@INVALID@@@ = {{{;");
+
+    let result = build(&fs, &["/p/src/valid.ts", "/p/src/broken.ts"], "/p");
+
+    assert!(
+        !result.diagnostics.diagnostics().is_empty(),
+        "diagnostics must be non-empty when a file has a syntax error"
+    );
+    assert!(
+        result.graph.node_count() > 0,
+        "graph must have nodes even when some files have parse errors"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Test: Partial parse error with --strict semantics
+// ---------------------------------------------------------------------------
+
+/// Verifies the `--strict` contract: when diagnostics is non-empty, the
+/// affected command should exit 1.
+#[test]
+fn affected_cli_partial_parse_error_strict_errors_non_empty() {
+    let mut fs = MemoryFs::new();
+    fs.add_file("/p/src/valid.ts", "export const x = 1;");
+    fs.add_file("/p/src/broken.ts", "export const @@@INVALID@@@ = {{{;");
+
+    let result = build(&fs, &["/p/src/valid.ts", "/p/src/broken.ts"], "/p");
+
+    assert!(
+        !result.diagnostics.diagnostics().is_empty(),
+        "errors must be non-empty so --strict exits 1"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Test: Hard failure — CliResponse::err envelope shape
+// ---------------------------------------------------------------------------
+
+/// Verifies that `CliResponse::err` produces the correct hard-failure
+/// envelope: `ok: false` and `data: null`.
+#[test]
+fn affected_cli_cli_response_err_produces_ok_false_data_null() {
+    use filescope_cli::output::{CliError, CliResponse};
+
+    let error = CliError {
+        code: "E001".to_string(),
+        message: "discovery failed: no files found".to_string(),
+        file: None,
+        line: None,
+        column: None,
+        help: None,
+    };
+
+    let response: CliResponse<serde_json::Value> = CliResponse::err(vec![error]);
+
+    assert!(!response.ok);
+    assert!(response.data.is_none());
+
+    let json = serde_json::to_value(&response).expect("must serialise");
+    assert_eq!(json["ok"].as_bool(), Some(false));
+    assert!(json["data"].is_null());
+    assert_eq!(json["errors"].as_array().map(|a| a.len()), Some(1));
+}

@@ -89,11 +89,16 @@ fn strip_root_prefix(raw: &str, root: &Path) -> String {
     normalised.to_string_lossy().to_string()
 }
 
-/// Converts an [`EdgeKind`] to its canonical display string.
+/// Converts an [`EdgeKind`] and `is_type_only` flag to a canonical display string.
 ///
-/// Used to serialise edge kinds into the JSON output without requiring a
-/// `Display` implementation on the foreign type.
-fn edge_kind_str(kind: EdgeKind) -> &'static str {
+/// The `is_type_only` flag takes precedence over the stored `kind` because
+/// the pipeline records all resolved type-only imports as `EdgeKind::Resolved`
+/// while setting `is_type_only: true`. This function normalises the two into
+/// the string representation expected by consumers.
+fn edge_kind_str(kind: EdgeKind, is_type_only: bool) -> &'static str {
+    if is_type_only {
+        return "TypeOnly";
+    }
     match kind {
         EdgeKind::Resolved => "Resolved",
         EdgeKind::Unresolved => "Unresolved",
@@ -175,7 +180,7 @@ pub fn inspect_file(
                 .collect();
             InspectEdge {
                 path,
-                kind: edge_kind_str(edge.kind).to_string(),
+                kind: edge_kind_str(edge.kind, edge.is_type_only).to_string(),
                 symbols,
             }
         })
@@ -217,7 +222,7 @@ pub fn inspect_file(
                         .collect();
                     InspectEdge {
                         path,
-                        kind: edge_kind_str(edge.kind).to_string(),
+                        kind: edge_kind_str(edge.kind, edge.is_type_only).to_string(),
                         symbols,
                     }
                 })
