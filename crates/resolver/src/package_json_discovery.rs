@@ -93,8 +93,7 @@ impl WorkspaceDiscovery for PackageJsonWorkspaceDiscovery {
             bag
         })?;
 
-        let packages =
-            expand_workspace_globs(root, &patterns, vfs, self.known_files.as_deref())?;
+        let packages = expand_workspace_globs(root, &patterns, vfs, self.known_files.as_deref())?;
 
         Ok(WorkspaceTopology::new(root.to_path_buf(), packages))
     }

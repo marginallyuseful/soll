@@ -130,3 +130,49 @@ fn collect_facts_nonexistent_file_adds_diagnostic_and_returns_other_facts() {
     assert_eq!(map.len(), 1, "valid file must still produce a fact");
     assert_eq!(diagnostics.len(), 1, "one diagnostic for the missing file");
 }
+
+#[test]
+fn collect_facts_oversized_file_excluded_from_map_and_timing() {
+    // Files exceeding MAX_PARSE_SIZE (50 KiB) should not appear in the
+    // FactsMap and should not be counted in the parse timing profile.
+    let big_content = "x".repeat(101 * 1024);
+    let mut fs = MemoryFs::new();
+    fs.add_file("/project/src/small.ts", "export const x = 1;");
+    fs.add_file("/project/dist/bundle.js", &big_content);
+
+    let mut interner = Interner::new();
+    let mut diagnostics = DiagnosticBag::new();
+    let root = Path::new("/project");
+    let files = vec![
+        PathBuf::from("/project/src/small.ts"),
+        PathBuf::from("/project/dist/bundle.js"),
+    ];
+    let registry = FactCollectorRegistry::new();
+
+    let (map, profile) = collect_facts(
+        &files,
+        root,
+        &mut interner,
+        &fs,
+        &mut diagnostics,
+        &registry,
+    );
+
+    assert_eq!(map.len(), 1, "only the small file should be in the map");
+    assert_eq!(
+        profile.file_count, 1,
+        "oversized file must not appear in timing profile"
+    );
+    // The diagnostic for the oversized file should still be present.
+    assert!(
+        diagnostics
+            .diagnostics()
+            .iter()
+            .any(|d| d.code == filescope_core::ErrorCode::OversizedFile),
+        "expected OversizedFile diagnostic"
+    );
+}
+
+// Note: outlier suppression (stddev gate) is tested via unit tests in
+// collection.rs::tests::build_timing_profile_* which don't suffer from
+// rayon scheduling jitter.

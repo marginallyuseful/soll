@@ -169,8 +169,10 @@ pub fn collect_facts(
 /// Computes the [`ParseTimingProfile`] from raw per-file timings.
 ///
 /// Extracts p50/p95 percentiles and collects entries above p95 as outliers,
-/// sorted descending by duration. Returns a zero-valued profile when the
-/// input is empty.
+/// sorted descending by duration. Outliers are only reported when the
+/// distribution has meaningful spread (coefficient of variation > 1, i.e.
+/// stddev > mean). When parse times are uniformly tight, the outlier list
+/// would just be noise. Returns a zero-valued profile when the input is empty.
 fn build_timing_profile(timings: &[(String, u128)]) -> ParseTimingProfile {
     if timings.is_empty() {
         return ParseTimingProfile {
@@ -188,15 +190,32 @@ fn build_timing_profile(timings: &[(String, u128)]) -> ParseTimingProfile {
     let p95_idx = ((sorted.len() as f64 * 0.95).ceil() as usize).saturating_sub(1);
     let p95 = sorted[p95_idx.min(sorted.len() - 1)];
 
-    let mut outliers: Vec<FileParseTime> = timings
+    // Only report outliers when the distribution has meaningful spread.
+    // Compute coefficient of variation (stddev / mean). When CV <= 1 the
+    // parse times are relatively uniform and outliers are just noise.
+    let n = sorted.len() as f64;
+    let mean = sorted.iter().map(|&t| t as f64).sum::<f64>() / n;
+    let variance = sorted
         .iter()
-        .filter(|(_, t)| *t > p95)
-        .map(|(path, t)| FileParseTime {
-            path: path.clone(),
-            duration_us: *t as u64,
-        })
-        .collect();
-    outliers.sort_by(|a, b| b.duration_us.cmp(&a.duration_us));
+        .map(|&t| (t as f64 - mean).powi(2))
+        .sum::<f64>()
+        / n;
+    let stddev = variance.sqrt();
+
+    let outliers = if mean > 0.0 && stddev > mean {
+        let mut v: Vec<FileParseTime> = timings
+            .iter()
+            .filter(|(_, t)| *t > p95)
+            .map(|(path, t)| FileParseTime {
+                path: path.clone(),
+                duration_us: *t as u64,
+            })
+            .collect();
+        v.sort_by(|a, b| b.duration_us.cmp(&a.duration_us));
+        v
+    } else {
+        Vec::new()
+    };
 
     ParseTimingProfile {
         outliers,
@@ -394,4 +413,64 @@ fn remap_fact(fact: &mut FileFact, local: &Interner, shared: &mut Interner) {
     // remapping (remap_parsed_file re-interns it from the local interner,
     // which will yield the same shared id since the string is identical).
     fact.parsed.file_id = fact.file_id;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn build_timing_profile_empty_input() {
+        let profile = build_timing_profile(&[]);
+        assert_eq!(profile.file_count, 0);
+        assert_eq!(profile.p50_us, 0);
+        assert_eq!(profile.p95_us, 0);
+        assert!(profile.outliers.is_empty());
+    }
+
+    #[test]
+    fn build_timing_profile_uniform_distribution_suppresses_outliers() {
+        // All files take the same time — CV = 0, so no outliers.
+        let timings: Vec<(String, u128)> =
+            (0..100).map(|i| (format!("file_{}.ts", i), 500)).collect();
+        let profile = build_timing_profile(&timings);
+        assert_eq!(profile.file_count, 100);
+        assert!(
+            profile.outliers.is_empty(),
+            "uniform distribution should suppress outliers"
+        );
+    }
+
+    #[test]
+    fn build_timing_profile_skewed_distribution_reports_outliers() {
+        // 95 files at 100µs, 5 files at 10_000µs — high CV, so outliers should appear.
+        let mut timings: Vec<(String, u128)> =
+            (0..95).map(|i| (format!("fast_{}.ts", i), 100)).collect();
+        for i in 0..5 {
+            timings.push((format!("slow_{}.ts", i), 10_000));
+        }
+        let profile = build_timing_profile(&timings);
+        assert_eq!(profile.file_count, 100);
+        assert!(
+            !profile.outliers.is_empty(),
+            "skewed distribution should report outliers"
+        );
+        // All outliers should be the slow files.
+        for outlier in &profile.outliers {
+            assert!(outlier.path.starts_with("slow_"));
+        }
+    }
+
+    #[test]
+    fn build_timing_profile_low_spread_suppresses_outliers() {
+        // Slight variation but CV < 1 — should suppress.
+        let timings: Vec<(String, u128)> = (0..100)
+            .map(|i| (format!("file_{}.ts", i), 500 + (i % 10)))
+            .collect();
+        let profile = build_timing_profile(&timings);
+        assert!(
+            profile.outliers.is_empty(),
+            "low-spread distribution should suppress outliers"
+        );
+    }
 }

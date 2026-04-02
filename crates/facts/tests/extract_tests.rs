@@ -186,3 +186,64 @@ fn extract_js_file_returns_some_with_javascript_language() {
         FileCategory::Source(Language::JavaScript)
     );
 }
+
+#[test]
+fn extract_oversized_file_returns_none_with_diagnostic() {
+    let mut fs = MemoryFs::new();
+    let root = Path::new("/project");
+    let file_path = Path::new("/project/dist/bundle.js");
+    // Create content exceeding 50 KiB threshold.
+    let content = "x".repeat(101 * 1024);
+    fs.add_file("/project/dist/bundle.js", &content);
+
+    let mut interner = Interner::new();
+    let mut diagnostics = DiagnosticBag::new();
+    let file_id = make_file_id("/project/dist/bundle.js", &mut interner);
+    let registry = FactCollectorRegistry::new();
+
+    let fact = extract_file_fact(
+        file_path,
+        root,
+        file_id,
+        &mut interner,
+        &fs,
+        &mut diagnostics,
+        &registry,
+    );
+
+    assert!(fact.is_none(), "expected None for oversized file");
+    assert_eq!(diagnostics.len(), 1);
+    assert_eq!(diagnostics.diagnostics()[0].code, ErrorCode::OversizedFile);
+    assert!(diagnostics.diagnostics()[0].message.contains("exceeds"));
+}
+
+#[test]
+fn extract_file_just_under_threshold_returns_some() {
+    let mut fs = MemoryFs::new();
+    let root = Path::new("/project");
+    let file_path = Path::new("/project/src/big.ts");
+    // Content at exactly 50 KiB — should still be parsed.
+    let content = "x".repeat(100 * 1024);
+    fs.add_file("/project/src/big.ts", &content);
+
+    let mut interner = Interner::new();
+    let mut diagnostics = DiagnosticBag::new();
+    let file_id = make_file_id("/project/src/big.ts", &mut interner);
+    let registry = FactCollectorRegistry::new();
+
+    let fact = extract_file_fact(
+        file_path,
+        root,
+        file_id,
+        &mut interner,
+        &fs,
+        &mut diagnostics,
+        &registry,
+    );
+
+    assert!(
+        fact.is_some(),
+        "expected Some for file at exactly the threshold"
+    );
+    assert!(diagnostics.is_empty());
+}

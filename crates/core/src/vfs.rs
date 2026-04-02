@@ -41,6 +41,13 @@ pub trait Vfs: Send + Sync {
     /// directories directly inside `dir`. The order is unspecified.
     /// Returns `io::ErrorKind::NotFound` when `dir` does not exist.
     fn read_dir(&self, dir: &Path) -> io::Result<Vec<PathBuf>>;
+
+    /// Returns the size of a file in bytes without reading its content.
+    ///
+    /// Uses filesystem metadata on real filesystems, making it far cheaper
+    /// than reading the full file when only the size is needed (e.g. to
+    /// skip oversized files before committing to a full read + parse).
+    fn file_size(&self, path: &Path) -> io::Result<u64>;
 }
 
 /// Production filesystem implementation that delegates to `std::fs`.
@@ -73,6 +80,10 @@ impl Vfs for OsFs {
             entries.push(entry?.path());
         }
         Ok(entries)
+    }
+
+    fn file_size(&self, path: &Path) -> io::Result<u64> {
+        std::fs::metadata(path).map(|m| m.len())
     }
 }
 
@@ -239,5 +250,15 @@ impl Vfs for MemoryFs {
             }
         }
         Ok(children.into_iter().collect())
+    }
+
+    fn file_size(&self, path: &Path) -> io::Result<u64> {
+        let key = normalize(path);
+        self.files.get(&key).map(|s| s.len() as u64).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("{}: not found", path.display()),
+            )
+        })
     }
 }

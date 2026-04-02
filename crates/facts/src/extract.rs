@@ -15,7 +15,6 @@ use filescope_core::{
     category::Language, Diagnostic, DiagnosticBag, ErrorCode, FileCategory, FileId, Interner,
     RootRelativePath, Vfs,
 };
-use filescope_parser::types::ParsedFile;
 use oxc_parser::Parser;
 use oxc_span::SourceType;
 
@@ -23,18 +22,16 @@ use crate::custom::registry::FactCollectorRegistry;
 use crate::custom::traits::CollectorContext;
 use crate::types::{ContentHash, FileFact};
 
-/// Maximum file size in bytes before oxc parsing is skipped.
+/// Maximum file size in bytes before a file is excluded from analysis.
 ///
-/// Files above this threshold are treated as leaf nodes with no imports or
-/// exports. This avoids spending hundreds of milliseconds parsing bundled
-/// output files (e.g. `dist/index.js`) that will never have meaningful
-/// import edges. The content hash is still computed so change detection
-/// works correctly.
+/// Files above this threshold are skipped entirely — no read, no hash, no
+/// parse. This avoids spending I/O and CPU on bundled output files (e.g.
+/// `dist/index.js`) that will never have meaningful import edges.
 ///
-/// 50 KiB is chosen because the largest hand-written source files in typical
-/// TypeScript monorepos are well below this, while bundled outputs are
-/// consistently above it.
-const MAX_PARSE_SIZE: usize = 50 * 1024;
+/// 100 KiB is chosen to include all hand-written source and test files
+/// (the largest observed test file is ~81 KiB) while still excluding
+/// bundled output files which are typically hundreds of KiB or more.
+const MAX_PARSE_SIZE: usize = 100 * 1024;
 
 /// Extracts a [`FileFact`] from a single file.
 ///
@@ -81,7 +78,39 @@ pub fn extract_file_fact(
     // bail cheaply if the path escapes the project root.
     let rel_path = RootRelativePath::from_absolute(path, root)?;
 
-    // Step 3: read the file content. An I/O failure is a real error (the file
+    // Step 3: check file size before reading. Oversized files (bundled output
+    // like dist/index.js) are excluded entirely — no read, no hash, no parse.
+    // This avoids wasting I/O and CPU on files that will never have meaningful
+    // import edges.
+    match vfs.file_size(path) {
+        Ok(size) if size > MAX_PARSE_SIZE as u64 => {
+            let rel_str = rel_path.as_str();
+            diagnostics.push(
+                Diagnostic::new(
+                    ErrorCode::OversizedFile,
+                    format!(
+                        "skipped {} ({} bytes exceeds {} byte threshold)",
+                        rel_str, size, MAX_PARSE_SIZE,
+                    ),
+                )
+                .with_file(rel_str.to_owned()),
+            );
+            return None;
+        }
+        Ok(_) => {}
+        Err(err) => {
+            diagnostics.push(
+                Diagnostic::new(
+                    ErrorCode::IoError,
+                    format!("cannot stat {}: {}", path.display(), err),
+                )
+                .with_file(path.to_string_lossy().into_owned()),
+            );
+            return None;
+        }
+    }
+
+    // Step 4: read the file content. An I/O failure is a real error (the file
     // was expected to exist) so we record a diagnostic and return None.
     let content = match vfs.read_to_string(path) {
         Ok(s) => s,
@@ -97,42 +126,8 @@ pub fn extract_file_fact(
         }
     };
 
-    // Step 4: hash the content for incremental cache invalidation.
+    // Step 5: hash the content for incremental cache invalidation.
     let content_hash = ContentHash::from_bytes(content.as_bytes());
-
-    // Step 5: skip oxc parsing for oversized files. Bundled output
-    // files (e.g. dist/index.js) can be megabytes and take hundreds of ms
-    // to parse, yet they never have meaningful import edges. Treat them as
-    // leaf nodes with an empty ParsedFile so they still appear in the graph
-    // for change detection via content_hash.
-    if content.len() > MAX_PARSE_SIZE {
-        let rel_str = rel_path.as_str();
-        diagnostics.push(
-            Diagnostic::new(
-                ErrorCode::ParseSkipped,
-                format!(
-                    "skipped parsing {} ({} bytes exceeds {} byte threshold)",
-                    rel_str,
-                    content.len(),
-                    MAX_PARSE_SIZE,
-                ),
-            )
-            .with_file(rel_str.to_owned()),
-        );
-        return Some(FileFact {
-            file_id,
-            path: rel_path,
-            category,
-            content_hash,
-            parsed: ParsedFile {
-                file_id,
-                imports: Vec::new(),
-                exports: Vec::new(),
-                dynamic_imports: Vec::new(),
-                test_cases: Vec::new(),
-            },
-        });
-    }
 
     // Step 6: determine whether to use the TSX grammar (supports JSX).
     let is_tsx = matches!(
@@ -140,7 +135,7 @@ pub fn extract_file_fact(
         Language::TypeScriptReact | Language::JavaScriptReact
     );
 
-    // Step 6: parse the file for imports, exports, and dynamic imports.
+    // Step 7: parse the file for imports, exports, and dynamic imports.
     // Record the diagnostic count before parsing so that any diagnostics the
     // parser pushes can be annotated with the root-relative file path. The
     // parser operates on a raw source string and has no knowledge of the file
@@ -156,7 +151,7 @@ pub fn extract_file_fact(
         }
     }
 
-    // Step 7: run fact collectors if the registry is non-empty.
+    // Step 8: run fact collectors if the registry is non-empty.
     // Re-parse with oxc to get the Program AST for collectors. parse_typescript
     // allocates its own arena and drops it before returning, so collectors need
     // their own Allocator + parse pass. The double-parse is intentional and cheap
