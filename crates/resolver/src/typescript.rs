@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use filescope_core::error::{Diagnostic, ErrorCode};
 use filescope_core::ids::FileId;
 use filescope_core::interner::Interner;
+use filescope_core::path::normalize_path;
 use filescope_core::vfs::Vfs;
 use filescope_core::workspace::WorkspaceTopology;
 
@@ -251,22 +252,4 @@ fn resolve_workspace_subpath(
     }
 
     None
-}
-
-/// Normalizes a path by resolving `.` and `..` components without touching
-/// the filesystem (unlike `canonicalize`, which resolves symlinks and
-/// requires the path to exist).
-fn normalize_path(path: &Path) -> PathBuf {
-    use std::path::Component;
-    let mut components = Vec::new();
-    for component in path.components() {
-        match component {
-            Component::ParentDir => {
-                components.pop();
-            }
-            Component::CurDir => {}
-            c => components.push(c),
-        }
-    }
-    components.iter().collect()
 }

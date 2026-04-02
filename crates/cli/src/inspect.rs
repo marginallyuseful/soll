@@ -9,6 +9,7 @@
 
 use std::path::Path;
 
+use filescope_core::path::normalize_path;
 use filescope_graph::facts_pipeline::GraphBuildResult;
 use filescope_graph::types::EdgeKind;
 use serde::Serialize;
@@ -55,25 +56,6 @@ pub struct InspectData {
 }
 
 // ── Core logic ───────────────────────────────────────────────────────────────
-
-/// Normalises a path by resolving `.` and `..` components lexically.
-///
-/// Mirrors the logic in `MemoryFs::normalize` so that paths like
-/// `/p/src/./a.ts` become `/p/src/a.ts`. Does not touch the filesystem.
-fn normalize_path(path: &Path) -> std::path::PathBuf {
-    use std::path::Component;
-    let mut parts: Vec<std::ffi::OsString> = Vec::new();
-    for c in path.components() {
-        match c {
-            Component::ParentDir => {
-                parts.pop();
-            }
-            Component::CurDir => {}
-            _ => parts.push(c.as_os_str().to_owned()),
-        }
-    }
-    parts.iter().collect()
-}
 
 /// Strips the workspace root prefix from an absolute path string.
 ///
@@ -188,42 +170,27 @@ pub fn inspect_file(
         .collect();
 
     // Collect reverse edges (files that import this file).
-    //
-    // Even though `FileNode.path` is now root-relative, the specifier resolver
-    // may have interned edge targets as non-normalised absolute paths (e.g.
-    // `/p/src/./a.ts`). To avoid missing importers we scan all forward edges
-    // and normalise their target paths before comparing against `abs_path`.
     let imported_by: Vec<InspectEdge> = result
         .graph
-        .nodes()
-        .flat_map(|from_node| {
-            result
-                .graph
-                .imports(from_node.file_id)
+        .imported_by(file_id)
+        .iter()
+        .map(|edge| {
+            let path = if let Some(from_node) = result.graph.node(edge.from) {
+                from_node.path.as_str().to_owned()
+            } else {
+                let raw = edge.from.resolve(&result.interner).to_string();
+                strip_root_prefix(&raw, root)
+            };
+            let symbols: Vec<String> = edge
+                .symbols
                 .iter()
-                .filter(|edge| {
-                    // Resolve the edge target to an absolute path for comparison.
-                    let target_abs = if let Some(n) = result.graph.node(edge.to) {
-                        normalize_path(&n.path.to_path(root))
-                    } else {
-                        normalize_path(std::path::Path::new(edge.to.resolve(&result.interner)))
-                    };
-                    target_abs == abs_path
-                })
-                .map(|edge| {
-                    let path = from_node.path.as_str().to_owned();
-                    let symbols: Vec<String> = edge
-                        .symbols
-                        .iter()
-                        .map(|sym| sym.resolve(&result.interner).to_string())
-                        .collect();
-                    InspectEdge {
-                        path,
-                        kind: edge_kind_str(edge.kind, edge.is_type_only).to_string(),
-                        symbols,
-                    }
-                })
-                .collect::<Vec<_>>()
+                .map(|sym| sym.resolve(&result.interner).to_string())
+                .collect();
+            InspectEdge {
+                path,
+                kind: edge_kind_str(edge.kind, edge.is_type_only).to_string(),
+                symbols,
+            }
         })
         .collect();
 

@@ -6,6 +6,7 @@
 
 use std::path::Path;
 
+use filescope_core::path::normalize_path;
 use filescope_core::{FileId, InternerExt};
 use filescope_resolver::extension_probing::probe_extensions;
 
@@ -62,6 +63,7 @@ impl SpecifierReducer for ExtensionProbeReducer {
 
         match probe_extensions(&base, ctx.vfs) {
             Some(resolved_path) => {
+                let resolved_path = normalize_path(&resolved_path);
                 let file_id = FileId::new(ctx.interner.intern_path(&resolved_path));
                 SpecifierResolution::Resolved {
                     file_id,

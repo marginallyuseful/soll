@@ -176,24 +176,11 @@ impl Default for MemoryFs {
     }
 }
 
-/// Normalizes a path by resolving `.` and `..` components purely lexically,
-/// without touching the filesystem.
-///
-/// This mirrors what the OS does for real paths, ensuring that
-/// `a/b/../c` and `a/c` compare equal inside [`MemoryFs`].
+use super::path::normalize_path;
+
+/// Alias for [`normalize_path`] used by [`MemoryFs`] implementations.
 fn normalize(path: &Path) -> PathBuf {
-    use std::path::Component;
-    let mut parts: Vec<std::ffi::OsString> = Vec::new();
-    for c in path.components() {
-        match c {
-            Component::ParentDir => {
-                parts.pop();
-            }
-            Component::CurDir => {}
-            _ => parts.push(c.as_os_str().to_owned()),
-        }
-    }
-    parts.iter().collect()
+    normalize_path(path)
 }
 
 impl Vfs for MemoryFs {

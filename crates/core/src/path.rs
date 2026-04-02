@@ -86,6 +86,37 @@ impl RootRelativePath {
     }
 }
 
+/// Normalises a path by resolving `.` and `..` components lexically.
+///
+/// Unlike [`std::fs::canonicalize`], this does not touch the filesystem and does
+/// not resolve symlinks, so it works on paths that may not exist yet. Use it to
+/// ensure that two paths referring to the same file produce the same string when
+/// interned, which is critical for correct `imported_by` reverse-index lookups.
+///
+/// # Examples
+/// ```
+/// # use std::path::{Path, PathBuf};
+/// # use filescope_core::path::normalize_path;
+/// assert_eq!(
+///     normalize_path(Path::new("/a/b/../c/./d.ts")),
+///     PathBuf::from("/a/c/d.ts"),
+/// );
+/// ```
+pub fn normalize_path(path: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut components: Vec<std::ffi::OsString> = Vec::new();
+    for c in path.components() {
+        match c {
+            Component::ParentDir => {
+                components.pop();
+            }
+            Component::CurDir => {}
+            _ => components.push(c.as_os_str().to_owned()),
+        }
+    }
+    components.iter().collect()
+}
+
 impl std::fmt::Display for RootRelativePath {
     /// Format the path as its inner forward-slash string, suitable for user-facing output.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

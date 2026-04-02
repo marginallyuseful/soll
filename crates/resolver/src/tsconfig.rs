@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use filescope_core::error::{Diagnostic, ErrorCode};
+use filescope_core::path::normalize_path;
 use filescope_core::vfs::Vfs;
 
 /// Parsed path alias configuration from a `tsconfig.json` file.
@@ -311,22 +312,4 @@ impl TsconfigStore {
         }
         None
     }
-}
-
-/// Normalizes a path by resolving `.` and `..` components without
-/// touching the filesystem (unlike `canonicalize`, which requires the
-/// path to exist and resolves symlinks).
-fn normalize_path(path: &Path) -> PathBuf {
-    use std::path::Component;
-    let mut components = Vec::new();
-    for component in path.components() {
-        match component {
-            Component::ParentDir => {
-                components.pop();
-            }
-            Component::CurDir => {}
-            c => components.push(c),
-        }
-    }
-    components.iter().collect()
 }

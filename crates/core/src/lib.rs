@@ -17,7 +17,7 @@ pub use category::{DataLanguage, FileCategory, Language};
 pub use error::{Diagnostic, DiagnosticBag, ErrorCode, LineColumn, Span};
 pub use ids::{FileId, ModuleSpecifier, SymbolId};
 pub use interner::{InternId, Interner, InternerExt};
-pub use path::RootRelativePath;
+pub use path::{normalize_path, RootRelativePath};
 pub use selector::FactSelector;
 pub use vfs::{MemoryFs, OsFs, Vfs};
 pub use workspace::{WorkspaceDiscovery, WorkspacePackage, WorkspaceTopology};
