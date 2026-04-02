@@ -8,6 +8,19 @@ pub struct Span {
     pub end: u32,
 }
 
+/// 1-based source location for user-facing diagnostic output.
+///
+/// Parsers that have access to row/column data (e.g. tree-sitter's
+/// `node.start_position()`) should populate this so the CLI can
+/// render precise `line:column` information instead of raw byte offsets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct LineColumn {
+    /// 1-based line number.
+    pub line: u32,
+    /// 1-based column number.
+    pub column: u32,
+}
+
 /// Classifies the kind of error a [`Diagnostic`] represents.
 ///
 /// Each variant maps to a distinct failure mode so consumers can filter
@@ -25,13 +38,18 @@ pub enum ErrorCode {
 /// A single structured error or warning produced during analysis.
 ///
 /// Built via the constructor [`Diagnostic::new`] and optional builder methods
-/// (`with_file`, `with_span`, `with_help`) to attach location and guidance.
+/// (`with_file`, `with_span`, `with_location`, `with_help`) to attach location
+/// and guidance. Use `with_location` when the parser has direct access to
+/// row/column data so the CLI can render `line:column` without re-scanning
+/// the source.
 #[derive(Debug)]
 pub struct Diagnostic {
     pub code: ErrorCode,
     pub message: String,
     pub file: Option<String>,
     pub span: Option<Span>,
+    /// Pre-computed 1-based line and column position, if available.
+    pub location: Option<LineColumn>,
     pub help: Option<String>,
 }
 
@@ -43,6 +61,7 @@ impl Diagnostic {
             message: message.into(),
             file: None,
             span: None,
+            location: None,
             help: None,
         }
     }
@@ -56,6 +75,16 @@ impl Diagnostic {
     /// Attaches a source span so the diagnostic can be rendered with line/column context.
     pub fn with_span(mut self, span: Span) -> Self {
         self.span = Some(span);
+        self
+    }
+
+    /// Attaches a pre-computed 1-based line/column location to this diagnostic.
+    ///
+    /// Use this when the parser provides direct row/column data (e.g.
+    /// tree-sitter's `node.start_position()`) so the CLI can emit `line:column`
+    /// without re-scanning the source text.
+    pub fn with_location(mut self, loc: LineColumn) -> Self {
+        self.location = Some(loc);
         self
     }
 

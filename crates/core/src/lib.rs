@@ -14,7 +14,7 @@ pub mod vfs;
 pub mod workspace;
 
 pub use category::{DataLanguage, FileCategory, Language};
-pub use error::{Diagnostic, DiagnosticBag, ErrorCode, Span};
+pub use error::{Diagnostic, DiagnosticBag, ErrorCode, LineColumn, Span};
 pub use ids::{FileId, ModuleSpecifier, SymbolId};
 pub use interner::{InternId, Interner, InternerExt};
 pub use path::RootRelativePath;

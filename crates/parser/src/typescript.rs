@@ -1,5 +1,6 @@
 use filescope_core::{
-    Diagnostic, DiagnosticBag, ErrorCode, FileId, Interner, ModuleSpecifier, Span, SymbolId,
+    Diagnostic, DiagnosticBag, ErrorCode, FileId, Interner, LineColumn, ModuleSpecifier, Span,
+    SymbolId,
 };
 use tree_sitter::Node;
 
@@ -609,11 +610,17 @@ fn collect_parse_errors(root: Node, _source: &str, diagnostics: &mut DiagnosticB
 
 fn collect_parse_errors_recursive(node: Node, diagnostics: &mut DiagnosticBag) {
     if node.is_error() || node.is_missing() {
+        let pos = node.start_position();
         diagnostics.push(
-            Diagnostic::new(ErrorCode::ParseError, "syntax error").with_span(Span {
-                start: node.start_byte() as u32,
-                end: node.end_byte() as u32,
-            }),
+            Diagnostic::new(ErrorCode::ParseError, "syntax error")
+                .with_span(Span {
+                    start: node.start_byte() as u32,
+                    end: node.end_byte() as u32,
+                })
+                .with_location(LineColumn {
+                    line: (pos.row + 1) as u32,
+                    column: (pos.column + 1) as u32,
+                }),
         );
         return;
     }

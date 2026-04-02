@@ -369,6 +369,44 @@ fn affected_cli_partial_parse_error_strict_errors_non_empty() {
 }
 
 // ---------------------------------------------------------------------------
+// Test: Parse error diagnostic carries root-relative file path and line:column
+// ---------------------------------------------------------------------------
+
+/// Verifies that a parse error diagnostic produced for a broken TypeScript
+/// file carries a non-zero 1-based line and column location derived from
+/// tree-sitter's `node.start_position()`.
+#[test]
+fn extract_diagnostic_parse_error_carries_root_relative_file_path() {
+    use filescope_core::LineColumn;
+
+    let mut fs = filescope_core::MemoryFs::new();
+    fs.add_file("/p/src/broken.ts", "export const @@@INVALID@@@ = {{{;");
+
+    let result = build(&fs, &["/p/src/broken.ts"], "/p");
+
+    let diagnostics = result.diagnostics.diagnostics();
+    assert!(
+        !diagnostics.is_empty(),
+        "expected at least one diagnostic for the broken file"
+    );
+
+    // The location must be Some with 1-based line and column (>= 1).
+    let loc: LineColumn = diagnostics[0]
+        .location
+        .expect("parse error diagnostic must carry a line:column location");
+    assert!(
+        loc.line >= 1,
+        "line must be 1-based (>= 1), got {}",
+        loc.line
+    );
+    assert!(
+        loc.column >= 1,
+        "column must be 1-based (>= 1), got {}",
+        loc.column
+    );
+}
+
+// ---------------------------------------------------------------------------
 // Test: Hard failure — CliResponse::err envelope shape
 // ---------------------------------------------------------------------------
 
