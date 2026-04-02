@@ -1,0 +1,260 @@
+{
+  "$schema": "../tasks.schema.json",
+  "tasks": [
+    {
+      "id": "COP-001",
+      "title": "Change FileNode.path from PathBuf to RootRelativePath",
+      "status": "done",
+      "depends_on": [],
+      "objective": "Replace the `PathBuf` field in `FileNode` with `RootRelativePath` so the graph stores root-relative paths by construction. This enforces the tech-strategy.md invariant at the type level and eliminates the root cause of absolute paths in CLI output. Update `BaseGraphBuilder::build` to store the `RootRelativePath` directly instead of calling `to_path(root)`. Fix all downstream consumers that read `FileNode.path`.",
+      "context_files": [
+        "docs/brief-cli-output-perf.md",
+        "crates/graph/src/types.rs",
+        "crates/graph/src/base_build.rs",
+        "crates/core/src/path.rs",
+        "crates/cli/src/main.rs",
+        "crates/cli/src/explain.rs",
+        "crates/cli/src/inspect.rs",
+        "crates/graph/tests/types_tests.rs",
+        "crates/graph/tests/affected_tests.rs"
+      ],
+      "interface_contract": "// crates/graph/src/types.rs\nuse filescope_core::RootRelativePath;\n\npub struct FileNode {\n    pub file_id: FileId,\n    pub path: RootRelativePath,  // was: PathBuf\n    pub is_test_file: bool,\n}\n\n// crates/graph/src/base_build.rs — BaseGraphBuilder::build\n// Change: path: fact.path.to_path(root)  →  path: fact.path.clone()\n\n// crates/cli/src/main.rs — affected paths\n// Change: node.path.to_string_lossy().into_owned()  →  node.path.as_str().to_owned()\n\n// crates/cli/src/explain.rs — resolve_path\n// Change: strip_prefix dance  →  node.path.as_str().to_owned() (already relative)\n\n// crates/cli/src/inspect.rs — inspect_file\n// Change: normalize_path(&n.path)  →  n.path.to_path(root) where abs path needed\n// Strip root calls become no-ops since path is already relative",
+      "test_file": "crates/graph/tests/types_tests.rs",
+      "test_filter": "test(types_tests) | test(affected_tests) | test(affected_with_deps) | test(cli_output) | test(affected_cli) | test(inspect_cli) | test(explain_tests) | test(cycle_tests) | test(property_tests) | test(external_edge)",
+      "verify_command": "cargo xtask verify",
+      "deliverables": [
+        "crates/graph/src/types.rs",
+        "crates/graph/src/base_build.rs",
+        "crates/cli/src/main.rs",
+        "crates/cli/src/explain.rs",
+        "crates/cli/src/inspect.rs"
+      ],
+      "smart": {
+        "specific": "Changes FileNode.path from PathBuf to RootRelativePath in types.rs and fixes all consumers in base_build.rs, main.rs, explain.rs, inspect.rs, and all test files.",
+        "measurable": "cargo xtask verify exits 0 — all existing tests pass with root-relative paths.",
+        "actionable": "Yes — every call site is listed in context_files; the change is mechanical type replacement.",
+        "relevant": "COP-002 and COP-004 depend on this — diagnostics and output both consume FileNode.path.",
+        "timebound": "Yes — mechanical refactor across ~8 files, completable in one session."
+      },
+      "notes": "This is a wide refactor touching graph tests, CLI tests, and the inspect module. The inspect module has normalize_path helpers that operate on absolute PathBufs — these need adaptation to work with RootRelativePath (reconstruct abs path via to_path(root) only where normalization is needed).",
+      "started_at": "2026-04-02T18:46:30.644943Z",
+      "completed_at": "2026-04-02T19:05:34.326663Z"
+    },
+    {
+      "id": "COP-002",
+      "title": "Attach file path to parser diagnostics",
+      "status": "done",
+      "depends_on": [],
+      "objective": "Ensure that every diagnostic produced by `parse_typescript` carries the originating file path. The parser itself does not know the file path — the caller `extract_file_fact` does. After calling `parse_typescript`, iterate newly added diagnostics and attach the root-relative file path via `with_file()`. This makes parse errors actionable in CLI output.",
+      "context_files": [
+        "docs/brief-cli-output-perf.md",
+        "crates/facts/src/extract.rs",
+        "crates/core/src/error.rs",
+        "crates/parser/src/typescript.rs"
+      ],
+      "interface_contract": "// crates/facts/src/extract.rs — extract_file_fact\n// After the parse_typescript call, attach file path to new diagnostics:\n//\n// let diag_count_before = diagnostics.len();\n// let parsed = filescope_parser::parse_typescript(...);\n// // Attach file path to any diagnostics the parser added.\n// let rel_path_str = rel_path.as_str().to_owned();\n// for diag in &mut diagnostics.diagnostics_mut()[diag_count_before..] {\n//     if diag.file.is_none() {\n//         diag.file = Some(rel_path_str.clone());\n//     }\n// }\n\n// crates/core/src/error.rs — add DiagnosticBag::diagnostics_mut\nimpl DiagnosticBag {\n    /// Returns a mutable slice of all collected diagnostics.\n    pub fn diagnostics_mut(&mut self) -> &mut [Diagnostic] {\n        &mut self.diagnostics\n    }\n}",
+      "test_file": "crates/facts/tests/extract_diagnostic_tests.rs",
+      "test_filter": "test(extract_diagnostic)",
+      "verify_command": "cargo xtask verify --filter extract_diagnostic",
+      "deliverables": [
+        "crates/core/src/error.rs",
+        "crates/facts/src/extract.rs",
+        "crates/facts/tests/extract_diagnostic_tests.rs"
+      ],
+      "smart": {
+        "specific": "Adds diagnostics_mut() to DiagnosticBag; patches extract_file_fact to attach rel_path to parser diagnostics; test verifies file field is populated.",
+        "measurable": "cargo xtask verify --filter extract_diagnostic exits 0.",
+        "actionable": "Yes — exact insertion point and logic specified; no design decisions.",
+        "relevant": "COP-003 depends on this — line/column conversion is only useful when the file is known.",
+        "timebound": "Yes — small patch to two files plus one new test file, completable in one session."
+      },
+      "started_at": "2026-04-02T18:46:31.044021Z",
+      "completed_at": "2026-04-02T18:53:48.559335Z"
+    },
+    {
+      "id": "COP-003",
+      "title": "Convert diagnostic byte-offset spans to line:column in CLI output",
+      "status": "done",
+      "depends_on": [
+        "COP-002"
+      ],
+      "objective": "When mapping diagnostics to CliError in the CLI, convert the byte-offset `Span` to 1-based line and column numbers. Enhance the parser to store line:column directly from tree-sitter's `node.start_position()` (which returns row/column) instead of relying solely on byte offsets.",
+      "context_files": [
+        "docs/brief-cli-output-perf.md",
+        "crates/cli/src/main.rs",
+        "crates/cli/src/output.rs",
+        "crates/core/src/error.rs",
+        "crates/parser/src/typescript.rs"
+      ],
+      "interface_contract": "// crates/core/src/error.rs — add LineColumn to Diagnostic\n#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]\npub struct LineColumn {\n    /// 1-based line number.\n    pub line: u32,\n    /// 1-based column number.\n    pub column: u32,\n}\n\npub struct Diagnostic {\n    pub code: ErrorCode,\n    pub message: String,\n    pub file: Option<String>,\n    pub span: Option<Span>,\n    pub location: Option<LineColumn>,  // NEW\n    pub help: Option<String>,\n}\n\nimpl Diagnostic {\n    pub fn with_location(mut self, loc: LineColumn) -> Self {\n        self.location = Some(loc);\n        self\n    }\n}\n\n// crates/parser/src/typescript.rs — collect_parse_errors_recursive\n// Change: also record node.start_position() as LineColumn { line: row+1, column: col+1 }\n\n// crates/cli/src/main.rs — diagnostic mapping\n// Change: line: None → line: d.location.map(|l| l.line)\n//         column: None → column: d.location.map(|l| l.column)",
+      "test_file": "crates/cli/tests/affected_cli_tests.rs",
+      "test_filter": "test(affected_cli) | test(extract_diagnostic)",
+      "verify_command": "cargo xtask verify --filter affected_cli",
+      "deliverables": [
+        "crates/core/src/error.rs",
+        "crates/parser/src/typescript.rs",
+        "crates/cli/src/main.rs"
+      ],
+      "smart": {
+        "specific": "Adds LineColumn struct to error.rs, records it in collect_parse_errors, maps it in CLI diagnostic output.",
+        "measurable": "cargo xtask verify --filter affected_cli exits 0; parse error diagnostics include line and column.",
+        "actionable": "Yes — tree-sitter node.start_position() returns (row, column); mapping is mechanical.",
+        "relevant": "Completes the diagnostic quality goal — errors now have file, line, column.",
+        "timebound": "Yes — three small patches, completable in one session."
+      },
+      "notes": "tree-sitter's Node::start_position() returns a Point { row: usize, column: usize } where row and column are 0-based. Convert to 1-based for user-facing output. After COP-006 (oxc migration), oxc diagnostics carry spans with line/column natively — the LineColumn infrastructure added here will still be used but populated from oxc's span data instead of tree-sitter's.",
+      "started_at": "2026-04-02T19:09:52.670513Z",
+      "completed_at": "2026-04-02T19:21:26.835489Z"
+    },
+    {
+      "id": "COP-005",
+      "title": "Add granular per-phase and per-reducer timing to CLI output",
+      "status": "done",
+      "depends_on": [],
+      "objective": "Replace the current flat `timing` object (which lumps everything into `parseMs`) with a hierarchical timing breakdown that instruments every pipeline phase individually. Each reducer (specifier, graph, enrichment) reports its own named timing. The output lets a developer immediately see where time is spent without profiling. The timing object must include both named per-item metrics and aggregate sums for reducer groups.",
+      "context_files": [
+        "docs/brief-cli-output-perf.md",
+        "crates/cli/src/output.rs",
+        "crates/cli/src/graph_builder.rs",
+        "crates/cli/src/main.rs",
+        "crates/graph/src/facts_pipeline.rs",
+        "crates/graph/src/reducer/pipeline.rs",
+        "crates/graph/src/reducer/traits.rs",
+        "crates/graph/src/reducer/types.rs",
+        "crates/graph/src/reducer/builtins/extension_probe.rs",
+        "crates/graph/src/reducer/builtins/workspace.rs",
+        "crates/graph/src/reducer/builtins/test_classifier.rs",
+        "crates/graph/src/reducer/builtins/content_hash.rs"
+      ],
+      "interface_contract": "// ── New timing output shape (crates/cli/src/output.rs) ──────────────\n//\n// #[derive(Debug, Serialize, Default)]\n// #[serde(rename_all = \"camelCase\")]\n// pub struct Timing {\n//     pub total_ms: u64,\n//     pub discovery_ms: u64,          // git ls-files + git diff\n//     pub topology_ms: u64,           // package.json workspace parsing\n//     pub facts_ms: u64,              // tree-sitter parse + fact extraction\n//     pub base_graph_ms: u64,         // FactsMap → nodes (no edges)\n//     pub specifier_reducers: ReducerGroupTiming,  // sum + named items\n//     pub graph_reducers: ReducerGroupTiming,       // sum + named items\n//     pub enrichment_reducers: ReducerGroupTiming,  // sum + named items\n//     pub affected_ms: u64,           // BFS affected-set computation\n// }\n//\n// #[derive(Debug, Serialize, Default)]\n// #[serde(rename_all = \"camelCase\")]\n// pub struct ReducerGroupTiming {\n//     pub total_ms: u64,\n//     pub items: Vec<ReducerTiming>,\n// }\n//\n// #[derive(Debug, Serialize)]\n// #[serde(rename_all = \"camelCase\")]\n// pub struct ReducerTiming {\n//     pub name: String,\n//     pub ms: u64,\n// }\n//\n// ── Reducer trait name method ───────────────────────────────────────\n// All three reducer traits gain a `fn name(&self) -> &str` method.\n//\n// pub trait SpecifierReducer: std::fmt::Debug {\n//     fn name(&self) -> &str;\n//     fn resolve_specifier(...);\n// }\n// pub trait GraphReducer: std::fmt::Debug {\n//     fn name(&self) -> &str;\n//     fn reduce(...);\n// }\n// pub trait EnrichmentReducer: std::fmt::Debug {\n//     fn name(&self) -> &str;\n//     fn enrich(...);\n// }\n//\n// ── Pipeline returns PipelineTiming ─────────────────────────────────\n// Pipeline::execute returns a PipelineTiming struct with per-phase data.\n// FactsPipelineBuilder::build returns GraphBuildResult + BuildTiming\n// (facts_ms, base_graph_ms, specifier/graph/enrichment timings).\n//\n// ── graph_builder.rs now times discovery + topology + affected ──────\n// build_graph wraps each phase in Instant::now() and populates the\n// full Timing struct. affected_ms is measured in run_affected/run_inspect.\n//\n// Example output:\n// \"timing\": {\n//   \"totalMs\": 14200,\n//   \"discoveryMs\": 350,\n//   \"topologyMs\": 40,\n//   \"factsMs\": 12010,\n//   \"baseGraphMs\": 5,\n//   \"specifierReducers\": {\n//     \"totalMs\": 1200,\n//     \"items\": [\n//       { \"name\": \"ExtensionProbe\", \"ms\": 900 },\n//       { \"name\": \"Workspace\", \"ms\": 300 }\n//     ]\n//   },\n//   \"graphReducers\": { \"totalMs\": 0, \"items\": [] },\n//   \"enrichmentReducers\": {\n//     \"totalMs\": 80,\n//     \"items\": [\n//       { \"name\": \"TestClassifier\", \"ms\": 30 },\n//       { \"name\": \"ContentHash\", \"ms\": 50 }\n//     ]\n//   },\n//   \"affectedMs\": 15\n// }",
+      "test_file": "crates/cli/tests/output_tests.rs",
+      "test_filter": "test(cli_output) | test(affected_cli) | test(inspect_cli) | test(graph_builder)",
+      "verify_command": "cargo xtask verify",
+      "deliverables": [
+        "crates/cli/src/output.rs",
+        "crates/cli/src/graph_builder.rs",
+        "crates/cli/src/main.rs",
+        "crates/graph/src/reducer/traits.rs",
+        "crates/graph/src/reducer/pipeline.rs",
+        "crates/graph/src/facts_pipeline.rs"
+      ],
+      "smart": {
+        "specific": "Adds name() to reducer traits, instruments Pipeline::execute and FactsPipelineBuilder::build with per-phase Instant timing, replaces flat Timing with hierarchical struct including ReducerGroupTiming, instruments discovery/topology/affected in graph_builder.rs and main.rs.",
+        "measurable": "cargo xtask verify exits 0; JSON output timing object contains all named phases and reducer-level breakdowns.",
+        "actionable": "Yes — every instrumentation point and output struct is specified; the work is mechanical Instant::now() wrapping.",
+        "relevant": "Directly addresses the user request for visibility into where time is spent across the pipeline.",
+        "timebound": "Yes — timing plumbing across ~6 files, completable in one session."
+      },
+      "notes": "The specifier reducer phase is special: the pipeline iterates all import records and calls resolve_specifier per-import, trying reducers in order. Timing each reducer means accumulating per-reducer durations across all import resolutions — use a HashMap<&str, Duration> keyed by reducer name. For graph and enrichment reducers, timing is simpler: one call per reducer. Also note: the affected-set BFS timing must be measured in main.rs (run_affected / run_inspect), not in graph_builder.rs, since it happens after graph construction.",
+      "started_at": "2026-04-02T18:46:31.492845Z",
+      "completed_at": "2026-04-02T19:09:46.971936Z"
+    },
+    {
+      "id": "COP-004",
+      "title": "Parallelize fact collection with rayon and thread-local parsers",
+      "status": "done",
+      "depends_on": [
+        "COP-001",
+        "COP-006"
+      ],
+      "objective": "Replace the sequential for-loop in `collect_facts` with a parallel rayon pipeline. Each file is parsed independently, producing local facts and diagnostics. Results are merged into the shared Interner and DiagnosticBag in a sequential post-pass. After COP-006 (oxc migration), each file parses in ~15-50us — parallelism across 8 cores should bring 926 files to <10ms total.",
+      "context_files": [
+        "docs/brief-cli-output-perf.md",
+        "docs/tech-strategy.md",
+        "crates/facts/src/collection.rs",
+        "crates/facts/src/extract.rs",
+        "crates/facts/src/types.rs",
+        "crates/parser/src/typescript.rs",
+        "crates/core/src/interner.rs",
+        "crates/core/src/error.rs",
+        "crates/facts/Cargo.toml"
+      ],
+      "interface_contract": "// crates/facts/Cargo.toml — add dependency\n// rayon = \"1\"\n\n// crates/facts/src/collection.rs — parallel collect_facts\n// \n// High-level approach:\n// 1. Use rayon::par_iter over files.\n// 2. Each file is parsed independently (oxc creates a per-parse Allocator\n//    that is stack-allocated and cheap — no thread-local reuse needed).\n// 3. Each file produces (PathBuf, Option<FileFact>, DiagnosticBag) with a\n//    local Interner. FileFact paths use RootRelativePath (from COP-001).\n// 4. Sequential merge: re-intern all strings from local interners into the\n//    shared interner, remap InternIds in the parsed data, merge diagnostics,\n//    insert into FactsMap.\n//\n// Alternative simpler approach:\n// - Make parse_typescript return a \"raw\" parsed result with owned String\n//   specifiers instead of InternIds. Then the sequential merge phase\n//   interns them. This avoids needing local interners and remapping.",
+      "test_file": "crates/facts/tests/collection_tests.rs",
+      "test_filter": "test(collection) | test(extract_file_fact)",
+      "verify_command": "cargo xtask verify",
+      "deliverables": [
+        "crates/facts/Cargo.toml",
+        "crates/facts/src/collection.rs"
+      ],
+      "smart": {
+        "specific": "Adds rayon to facts crate, rewrites collect_facts to use par_iter with per-thread local interners merged sequentially.",
+        "measurable": "cargo xtask verify exits 0; all existing tests pass. Informal benchmark: 926 files < 50ms (oxc + rayon combined).",
+        "actionable": "Yes — the extraction function is documented as pure and parallelizable; the interface contract specifies the approach.",
+        "relevant": "Addresses the 12s parse time, the primary performance bottleneck.",
+        "timebound": "Yes — one crate dependency addition, one function rewrite, one thread-local addition."
+      },
+      "notes": "The Interner is not thread-safe (documented: 'Not thread-safe — use one per thread or wrap externally'). The simplest correct approach is per-thread local interners merged after the parallel phase. The Vfs trait (OsFs) is Send+Sync since it just calls std::fs. DiagnosticBag is not Sync — use per-thread bags merged after.",
+      "started_at": "2026-04-02T20:03:44.139325Z",
+      "completed_at": "2026-04-02T20:32:51.702435Z"
+    },
+    {
+      "id": "COP-006",
+      "title": "Replace tree-sitter with oxc_parser for TypeScript/TSX parsing",
+      "status": "done",
+      "depends_on": [
+        "COP-002",
+        "COP-003"
+      ],
+      "objective": "Replace the tree-sitter-based TypeScript/TSX parser with oxc_parser + oxc_module_lexer. oxc is ~100-300x faster than tree-sitter for typical TS files (~15-50us vs ~1-13ms per file) because it uses arena allocation, SIMD whitespace skipping, and a hand-optimized recursive descent parser. The migration preserves the existing ParsedFile output type — all downstream code (facts, graph, CLI) is unaffected. The tree-sitter dependency and vendor submodule can be removed after this task.",
+      "context_files": [
+        "docs/brief-cli-output-perf.md",
+        "crates/parser/src/typescript.rs",
+        "crates/parser/src/types.rs",
+        "crates/parser/Cargo.toml",
+        "crates/core/src/error.rs",
+        "crates/core/src/interner.rs"
+      ],
+      "interface_contract": "// crates/parser/Cargo.toml — replace dependencies\n// Remove:\n//   tree-sitter = \"0.24\"\n//   tree-sitter-typescript = { path = \"../../vendor/tree-sitter-typescript\" }\n// Add:\n//   oxc_parser = \"0.123\"      # or latest\n//   oxc_allocator = \"0.123\"\n//   oxc_ast = \"0.123\"\n//   oxc_span = \"0.123\"\n//   oxc_module_lexer = \"0.38\" # or latest\n//   oxc_diagnostics = \"0.123\"\n\n// crates/parser/src/typescript.rs — full rewrite of parse_typescript\n//\n// The public signature stays identical:\n// pub fn parse_typescript(\n//     source: &str,\n//     file_id: FileId,\n//     is_tsx: bool,\n//     interner: &mut Interner,\n//     diagnostics: &mut DiagnosticBag,\n// ) -> ParsedFile\n//\n// Internal implementation:\n// 1. Create oxc Allocator (arena, stack-allocated, reusable across files\n//    when combined with COP-004 thread-local pattern).\n// 2. Determine SourceType: SourceType::tsx() or SourceType::ts() with\n//    .with_module(true).\n// 3. Parse: let ret = oxc_parser::Parser::new(&allocator, source, source_type).parse();\n// 4. Collect parse errors: map ret.errors → DiagnosticBag entries with\n//    LineColumn from oxc's span (oxc errors carry span with line/column).\n// 5. Extract imports: walk ret.program.body for ImportDeclaration nodes.\n//    Map each to ImportRecord:\n//    - specifier: from declaration.source.value\n//    - names: from declaration.specifiers (ImportSpecifier variant)\n//    - default: from ImportDefaultSpecifier variant\n//    - namespace: from ImportNamespaceSpecifier variant\n//    - is_type_only: from declaration.import_kind == ImportOrExportKind::Type\n//    - is_side_effect: specifiers is empty\n//    - span: from declaration.span\n// 6. Extract exports: walk ret.program.body for ExportNamedDeclaration,\n//    ExportDefaultDeclaration, ExportAllDeclaration. Map to ExportRecord.\n// 7. Extract dynamic imports: walk AST for ImportExpression nodes\n//    (oxc has a dedicated node type). Map to DynamicImportRecord when\n//    the argument is a StringLiteral.\n// 8. Extract test cases: walk AST for CallExpression nodes where callee\n//    is Identifier with name in {\"describe\", \"it\", \"test\"}. Extract test\n//    name from first string argument, collect symbols_used from the\n//    callback body by scanning for Identifier references that match\n//    imported symbol names. Use oxc_ast::Visit trait for traversal.\n//\n// The oxc AST uses arena-allocated types (Box<'a, T>, Vec<'a, T>).\n// All data must be extracted/interned before the Allocator is dropped.",
+      "test_file": "crates/parser/tests/edge_case_tests.rs",
+      "test_filter": "test(parser) | test(edge_case) | test(extract_file_fact) | test(collection) | test(affected_cli) | test(inspect_cli)",
+      "verify_command": "cargo xtask verify",
+      "deliverables": [
+        "crates/parser/Cargo.toml",
+        "crates/parser/src/typescript.rs"
+      ],
+      "smart": {
+        "specific": "Replaces tree-sitter deps with oxc_parser/oxc_ast/oxc_module_lexer in Cargo.toml; rewrites parse_typescript internals to use oxc AST traversal while keeping the same ParsedFile output type; all existing parser and integration tests pass.",
+        "measurable": "cargo xtask verify exits 0. Per-file parse time drops from ~1-13ms to ~15-50us (observable via COP-005 timing).",
+        "actionable": "Yes — the public API is unchanged; the rewrite is internal to typescript.rs. oxc AST types and traversal patterns are specified. All 15+ parser test scenarios validate correctness.",
+        "relevant": "COP-004 (parallelism) benefits from this — oxc's Allocator is per-parse and thread-local-friendly. Combined effect: 926 files from 12s to <50ms.",
+        "timebound": "Yes — single file rewrite with well-defined input/output contract, completable in one session."
+      },
+      "notes": "Key differences from tree-sitter: (1) oxc uses arena allocation — the Allocator must outlive all references to AST nodes, so extract all data before dropping it. (2) oxc parse errors are OxcDiagnostic which carry labels with spans — map these to our Diagnostic with LineColumn. (3) The tree-sitter submodule at vendor/tree-sitter-typescript can be removed after this task, but do that as a separate cleanup to keep this task focused. (4) oxc's ImportExpression is a dedicated AST node (not a CallExpression with 'import' callee like tree-sitter), making dynamic import detection cleaner. (5) For test case extraction, use the oxc_ast::Visit trait to walk the AST — implement a visitor struct that collects CallExpression nodes matching test framework patterns. (6) oxc versions move fast — pin to a specific version and note the pin in Cargo.toml comments.",
+      "started_at": "2026-04-02T19:24:57.010824Z",
+      "completed_at": "2026-04-02T19:58:56.690748Z"
+    }
+  ],
+  "phases": [
+    {
+      "id": 0,
+      "name": "Type fix & diagnostics",
+      "task_ids": [
+        "COP-001",
+        "COP-002"
+      ]
+    },
+    {
+      "id": 1,
+      "name": "Diagnostic enrichment & timing",
+      "task_ids": [
+        "COP-003",
+        "COP-005"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "Performance — parser migration",
+      "task_ids": [
+        "COP-006"
+      ]
+    },
+    {
+      "id": 3,
+      "name": "Performance — parallelism",
+      "task_ids": [
+        "COP-004"
+      ]
+    }
+  ]
+}
