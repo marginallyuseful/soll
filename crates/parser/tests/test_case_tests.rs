@@ -12,7 +12,14 @@ fn parse(source: &str) -> (filescope_parser::ParsedFile, Interner, DiagnosticBag
     let mut interner = Interner::new();
     let mut diagnostics = DiagnosticBag::new();
     let file_id = FileId::new(interner.intern("test.test.ts"));
-    let parsed = parse_typescript(source, file_id, false, &mut interner, &mut diagnostics);
+    let parsed = parse_typescript(
+        source,
+        file_id,
+        false,
+        false,
+        &mut interner,
+        &mut diagnostics,
+    );
     (parsed, interner, diagnostics)
 }
 

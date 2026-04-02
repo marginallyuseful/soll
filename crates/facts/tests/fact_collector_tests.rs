@@ -259,8 +259,14 @@ it('creates config', () => {
         let mut interner = Interner::new();
         let mut diag = DiagnosticBag::new();
         // Parse with the real parser to get imports
-        let parsed =
-            filescope_parser::parse_typescript(source, file_id(), false, &mut interner, &mut diag);
+        let parsed = filescope_parser::parse_typescript(
+            source,
+            file_id(),
+            false,
+            false,
+            &mut interner,
+            &mut diag,
+        );
         let ctx = make_context(&program, source, &path, file_id(), false, &parsed.imports);
 
         let output = TestCaseCollector::new().collect(&ctx, &mut interner, &mut diag);
@@ -322,8 +328,14 @@ describe('Logger', () => {
         let path = rel_path();
         let mut interner = Interner::new();
         let mut diag = DiagnosticBag::new();
-        let parsed =
-            filescope_parser::parse_typescript(source, file_id(), false, &mut interner, &mut diag);
+        let parsed = filescope_parser::parse_typescript(
+            source,
+            file_id(),
+            false,
+            false,
+            &mut interner,
+            &mut diag,
+        );
         let ctx = make_context(&program, source, &path, file_id(), false, &parsed.imports);
 
         let output = TestCaseCollector::new().collect(&ctx, &mut interner, &mut diag);

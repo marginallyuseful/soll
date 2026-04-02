@@ -55,7 +55,14 @@ pub fn parse_fixture_file(fixture: &RepoFixture, rel_path: &str) -> FixtureParse
     let file_id = FileId::new(interner.intern(&abs_path.to_string_lossy()));
 
     let is_tsx = abs_path.extension().is_some_and(|ext| ext == "tsx");
-    let mut parsed = parse_typescript(&source, file_id, is_tsx, &mut interner, &mut diagnostics);
+    let mut parsed = parse_typescript(
+        &source,
+        file_id,
+        is_tsx,
+        false,
+        &mut interner,
+        &mut diagnostics,
+    );
 
     // Run TestCaseCollector to populate test_cases (parse_typescript no
     // longer extracts them — they're now a collector responsibility).

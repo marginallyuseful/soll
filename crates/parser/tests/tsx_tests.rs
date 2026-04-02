@@ -5,7 +5,14 @@ fn parse_tsx(source: &str) -> (filescope_parser::ParsedFile, Interner, Diagnosti
     let mut interner = Interner::new();
     let mut diagnostics = DiagnosticBag::new();
     let file_id = FileId::new(interner.intern("test.tsx"));
-    let parsed = parse_typescript(source, file_id, true, &mut interner, &mut diagnostics);
+    let parsed = parse_typescript(
+        source,
+        file_id,
+        true,
+        false,
+        &mut interner,
+        &mut diagnostics,
+    );
     (parsed, interner, diagnostics)
 }
 
@@ -13,7 +20,14 @@ fn parse_ts(source: &str) -> (filescope_parser::ParsedFile, Interner, Diagnostic
     let mut interner = Interner::new();
     let mut diagnostics = DiagnosticBag::new();
     let file_id = FileId::new(interner.intern("test.ts"));
-    let parsed = parse_typescript(source, file_id, false, &mut interner, &mut diagnostics);
+    let parsed = parse_typescript(
+        source,
+        file_id,
+        false,
+        false,
+        &mut interner,
+        &mut diagnostics,
+    );
     (parsed, interner, diagnostics)
 }
 

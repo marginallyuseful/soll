@@ -95,7 +95,14 @@ pub fn build_graph(
     vfs: &dyn Vfs,
     registry: FactCollectorRegistry,
 ) -> Result<GraphInput, String> {
-    build_graph_with_mode(root, files_override, base_ref, DiscoveryMode::Auto, vfs, registry)
+    build_graph_with_mode(
+        root,
+        files_override,
+        base_ref,
+        DiscoveryMode::Auto,
+        vfs,
+        registry,
+    )
 }
 
 /// Like [`build_graph`] but accepts an explicit [`DiscoveryMode`].

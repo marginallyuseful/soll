@@ -11,6 +11,7 @@ fn parser_scaffold_returns_empty_parsed_file() {
         "const x = 1;",
         file_id,
         false,
+        false,
         &mut interner,
         &mut diagnostics,
     );
@@ -30,7 +31,14 @@ fn parser_scaffold_oxc_parses_typescript() {
     let file_id = FileId::new(InternId(0));
 
     let source = "import { foo } from 'bar';";
-    let result = parse_typescript(source, file_id, false, &mut interner, &mut diagnostics);
+    let result = parse_typescript(
+        source,
+        file_id,
+        false,
+        false,
+        &mut interner,
+        &mut diagnostics,
+    );
     assert!(!diagnostics.has_errors());
     assert_eq!(result.imports.len(), 1);
 }

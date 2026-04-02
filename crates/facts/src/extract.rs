@@ -129,11 +129,14 @@ pub fn extract_file_fact(
     // Step 5: hash the content for incremental cache invalidation.
     let content_hash = ContentHash::from_bytes(content.as_bytes());
 
-    // Step 6: determine whether to use the TSX grammar (supports JSX).
+    // Step 6: determine whether to use the TSX grammar (supports JSX) and
+    // whether this is an ambient declaration file (.d.ts) that needs special
+    // source type handling to avoid spurious "missing initializer" errors.
     let is_tsx = matches!(
         language,
         Language::TypeScriptReact | Language::JavaScriptReact
     );
+    let is_dts = path.to_string_lossy().ends_with(".d.ts");
 
     // Step 7: parse the file for imports, exports, and dynamic imports.
     // Record the diagnostic count before parsing so that any diagnostics the
@@ -141,8 +144,14 @@ pub fn extract_file_fact(
     // parser operates on a raw source string and has no knowledge of the file
     // system location, so the caller is responsible for this annotation.
     let diag_count_before = diagnostics.len();
-    let mut parsed =
-        filescope_parser::parse_typescript(&content, file_id, is_tsx, interner, diagnostics);
+    let mut parsed = filescope_parser::parse_typescript(
+        &content,
+        file_id,
+        is_tsx,
+        is_dts,
+        interner,
+        diagnostics,
+    );
     // Attach the root-relative file path to every diagnostic the parser added.
     let rel_path_str = rel_path.as_str().to_owned();
     for diag in &mut diagnostics.diagnostics_mut()[diag_count_before..] {
@@ -160,6 +169,8 @@ pub fn extract_file_fact(
         let allocator = oxc_allocator::Allocator::default();
         let source_type = if is_tsx {
             SourceType::tsx()
+        } else if is_dts {
+            SourceType::d_ts()
         } else {
             SourceType::ts()
         };

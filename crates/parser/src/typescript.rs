@@ -27,13 +27,16 @@ use crate::types::{
 /// the core parse via the [`FactCollectorRegistry`] pipeline. The returned
 /// [`ParsedFile`] always has `test_cases: Vec::new()`.
 ///
-/// When `is_tsx` is true, uses the TSX source type which supports JSX syntax;
-/// when false, uses the plain TypeScript source type. Callers should derive
-/// this flag from the file extension (`.tsx` vs `.ts`).
+/// When `is_tsx` is true, uses the TSX source type which supports JSX syntax.
+/// When `is_dts` is true, uses the ambient declaration source type which
+/// tolerates `declare` statements without initializers (e.g. `declare const x: number;`).
+/// When both are false, uses the plain TypeScript source type. Callers should
+/// derive these flags from the file extension (`.tsx`, `.d.ts`, or `.ts`).
 pub fn parse_typescript(
     source: &str,
     file_id: FileId,
     is_tsx: bool,
+    is_dts: bool,
     interner: &mut Interner,
     diagnostics: &mut DiagnosticBag,
 ) -> ParsedFile {
@@ -44,6 +47,8 @@ pub fn parse_typescript(
 
     let source_type = if is_tsx {
         SourceType::tsx()
+    } else if is_dts {
+        SourceType::d_ts()
     } else {
         SourceType::ts()
     };
@@ -741,7 +746,7 @@ mod tests {
     fn parse(src: &str) -> (ParsedFile, Interner) {
         let mut interner = Interner::new();
         let mut diags = DiagnosticBag::new();
-        let file = parse_typescript(src, file_id(), false, &mut interner, &mut diags);
+        let file = parse_typescript(src, file_id(), false, false, &mut interner, &mut diags);
         (file, interner)
     }
 
@@ -843,6 +848,7 @@ mod tests {
             "const A = () => <div/>;",
             file_id(),
             true,
+            false,
             &mut interner,
             &mut diags,
         );

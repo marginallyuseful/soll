@@ -149,6 +149,13 @@ struct AffectedArgs {
     /// Example: `--collectors test-case,jest-mock`
     #[arg(long)]
     collectors: Option<String>,
+
+    /// Include debug-level diagnostics (barrel warnings, etc.) in the errors array.
+    ///
+    /// By default, informational warnings are hidden from the output.
+    /// Pass `--debug` to include them.
+    #[arg(long)]
+    debug: bool,
 }
 
 /// Arguments for the `inspect` sub-command.
@@ -175,6 +182,10 @@ struct InspectArgs {
     /// - Omitting the flag — no collectors run (core import/export only).
     #[arg(long)]
     collectors: Option<String>,
+
+    /// Include debug-level diagnostics (barrel warnings, etc.) in the errors array.
+    #[arg(long)]
+    debug: bool,
 }
 
 fn main() {
@@ -265,6 +276,7 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
         .diagnostics
         .diagnostics()
         .iter()
+        .filter(|d| args.debug || !d.is_warning())
         .map(|d| CliError {
             code: "DIAGNOSTIC".to_string(),
             message: d.message.clone(),
@@ -397,14 +409,16 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
 
     // Include build diagnostics (parse-skipped warnings, etc.) in the output.
     for d in graph_input.result.diagnostics.diagnostics() {
-        errors.push(CliError {
-            code: "DIAGNOSTIC".to_string(),
-            message: d.message.clone(),
-            file: d.file.clone(),
-            line: None,
-            column: None,
-            help: None,
-        });
+        if args.debug || !d.is_warning() {
+            errors.push(CliError {
+                code: "DIAGNOSTIC".to_string(),
+                message: d.message.clone(),
+                file: d.file.clone(),
+                line: None,
+                column: None,
+                help: None,
+            });
+        }
     }
 
     let has_errors = !errors.is_empty();

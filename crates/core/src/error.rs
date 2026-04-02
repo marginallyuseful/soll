@@ -43,6 +43,15 @@ pub enum ErrorCode {
     StarExportInBarrel,
 }
 
+impl ErrorCode {
+    /// Returns `true` for diagnostic codes that are informational warnings
+    /// rather than errors. Warnings are hidden from CLI output by default
+    /// and only shown with `--debug`.
+    pub fn is_warning(&self) -> bool {
+        matches!(self, ErrorCode::StarExportInBarrel)
+    }
+}
+
 /// A single structured error or warning produced during analysis.
 ///
 /// Built via the constructor [`Diagnostic::new`] and optional builder methods
@@ -100,6 +109,11 @@ impl Diagnostic {
     pub fn with_help(mut self, help: impl Into<String>) -> Self {
         self.help = Some(help.into());
         self
+    }
+
+    /// Returns `true` when this diagnostic is a warning (hidden by default).
+    pub fn is_warning(&self) -> bool {
+        self.code.is_warning()
     }
 }
 

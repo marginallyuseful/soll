@@ -489,3 +489,17 @@ This makes the CLI the canonical integration point for any consumer that doesn't
 - Rust proc-macro expansion (file-level fallback is used instead)
 - Rust `build.rs` generated code tracking
 - Languages beyond TypeScript and Rust
+
+---
+
+## Known limitations
+
+### JSX in `.js` files
+
+FileScope parses `.js` files with the plain JavaScript grammar — **JSX syntax in `.js` files is not supported**. Files like `.storybook/preview.js` that contain JSX (`<Story />`) will produce parse errors (`Expected '>' but found 'Identifier'`).
+
+**Workaround:** Rename `.js` files that use JSX to `.jsx`. This aligns with the standard convention that JSX requires an explicit `.jsx` or `.tsx` extension.
+
+### Code-generator template files
+
+Nx generator template files (e.g. `__className__.tsx`, `__fileName__.stories.tsx`) contain template placeholders like `<%= className %>` that are not valid TypeScript. These files produce `Unexpected token` parse errors and cannot be statically analysed. This is expected — template files are not real source and have no meaningful import edges.
