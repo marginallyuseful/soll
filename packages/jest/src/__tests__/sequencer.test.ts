@@ -1,12 +1,8 @@
 import type { Test } from "@jest/test-result";
 
-// Mock git, discovery, and index modules before importing sequencer
+// Mock git and index modules before importing sequencer
 jest.mock("../git", () => ({
   getChangedFiles: jest.fn(),
-}));
-
-jest.mock("../discovery", () => ({
-  discoverSourceFiles: jest.fn(),
 }));
 
 jest.mock("../index", () => ({
@@ -14,15 +10,11 @@ jest.mock("../index", () => ({
 }));
 
 import { getChangedFiles } from "../git";
-import { discoverSourceFiles } from "../discovery";
 import { getAffectedTests } from "../index";
 import FileScoprSequencer from "../sequencer";
 
 const mockedGetChangedFiles = getChangedFiles as jest.MockedFunction<
   typeof getChangedFiles
->;
-const mockedDiscoverSourceFiles = discoverSourceFiles as jest.MockedFunction<
-  typeof discoverSourceFiles
 >;
 const mockedGetAffectedTests = getAffectedTests as jest.MockedFunction<
   typeof getAffectedTests
@@ -46,10 +38,6 @@ describe("sequencer — FileScoprSequencer", () => {
   });
 
   test("sequencer filters tests to only affected files", async () => {
-    mockedDiscoverSourceFiles.mockReturnValue([
-      "/project/src/a.ts",
-      "/project/src/b.ts",
-    ]);
     mockedGetChangedFiles.mockReturnValue(["/project/src/a.ts"]);
     mockedGetAffectedTests.mockReturnValue({
       testPathPattern: "/project/src/__tests__/a\\.test\\.ts",
@@ -69,7 +57,6 @@ describe("sequencer — FileScoprSequencer", () => {
   });
 
   test("sequencer returns all tests when all are affected", async () => {
-    mockedDiscoverSourceFiles.mockReturnValue(["/project/src/a.ts"]);
     mockedGetChangedFiles.mockReturnValue(["/project/src/a.ts"]);
     mockedGetAffectedTests.mockReturnValue({
       testPathPattern: "a\\.test\\.ts|b\\.test\\.ts",
@@ -91,7 +78,6 @@ describe("sequencer — FileScoprSequencer", () => {
   });
 
   test("sequencer returns empty array when no tests are affected", async () => {
-    mockedDiscoverSourceFiles.mockReturnValue(["/project/src/a.ts"]);
     mockedGetChangedFiles.mockReturnValue([]);
     mockedGetAffectedTests.mockReturnValue({
       testPathPattern: "$^",
@@ -109,10 +95,7 @@ describe("sequencer — FileScoprSequencer", () => {
     expect(result).toHaveLength(0);
   });
 
-  test("sequencer passes correct config to getAffectedTests", async () => {
-    mockedDiscoverSourceFiles.mockReturnValue([
-      "/project/src/index.ts",
-    ]);
+  test("sequencer passes correct config to getAffectedTests (no include)", async () => {
     mockedGetChangedFiles.mockReturnValue(["/project/src/index.ts"]);
     mockedGetAffectedTests.mockReturnValue({
       testPathPattern: "$^",
@@ -125,13 +108,11 @@ describe("sequencer — FileScoprSequencer", () => {
 
     expect(mockedGetAffectedTests).toHaveBeenCalledWith({
       root: "/project",
-      include: ["/project/src/index.ts"],
       changedFiles: ["/project/src/index.ts"],
     });
   });
 
   test("sequencer uses rootDir from first test context", async () => {
-    mockedDiscoverSourceFiles.mockReturnValue([]);
     mockedGetChangedFiles.mockReturnValue([]);
     mockedGetAffectedTests.mockReturnValue({
       testPathPattern: "$^",
@@ -145,7 +126,6 @@ describe("sequencer — FileScoprSequencer", () => {
 
     await sequencer.sort([test]);
 
-    expect(mockedDiscoverSourceFiles).toHaveBeenCalledWith("/custom/root");
     expect(mockedGetChangedFiles).toHaveBeenCalledWith("/custom/root");
   });
 

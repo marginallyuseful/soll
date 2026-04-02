@@ -9,8 +9,11 @@
 export interface FileScoprConfig {
   /** Workspace root directory (absolute path). */
   root: string;
-  /** List of source files to include in the import graph. */
-  include: string[];
+  /**
+   * List of source files to include in the import graph.
+   * When omitted or empty, the native addon auto-discovers files via git.
+   */
+  include?: string[];
   /** Files that have changed (absolute paths or git-root-relative). */
   changedFiles: string[];
   /**
@@ -84,20 +87,26 @@ export function getAffectedTests(config: FileScoprConfig): AffectedTestResult {
     getAffectedTestCases,
   } = require("./native");
 
-  // Count test files in include list for computing `skipped`.
-  const testFileRegex = config.testPattern
-    ? new RegExp(config.testPattern)
-    : /\.(test|spec)\.[jt]sx?$/;
-  const totalTestFileCount = config.include.filter((f) =>
-    testFileRegex.test(f)
-  ).length;
+  const include = config.include ?? [];
 
   // Build the import graph via the native addon.
-  buildGraph({
+  const graphResult = buildGraph({
     root: config.root,
-    include: config.include,
+    include,
     testPattern: config.testPattern,
   });
+
+  // Compute totalTestFileCount: use include-based regex filter when include
+  // is provided and non-empty, otherwise use the graph's testFileCount.
+  let totalTestFileCount: number;
+  if (include.length > 0) {
+    const testFileRegex = config.testPattern
+      ? new RegExp(config.testPattern)
+      : /\.(test|spec)\.[jt]sx?$/;
+    totalTestFileCount = include.filter((f) => testFileRegex.test(f)).length;
+  } else {
+    totalTestFileCount = graphResult.testFileCount;
+  }
 
   if (config.granularity === "symbol") {
     const cases = getAffectedTestCases(config.changedFiles);

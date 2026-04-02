@@ -69,10 +69,10 @@ beforeAll(async () => {
 }, 300_000); // allow 5 min for initial clone
 
 // Helper: run getAffectedTests against the cloned jest monorepo.
+// File discovery is handled automatically by the native addon via git.
 function run(changedFiles: string[]) {
   return getAffectedTests({
     root: repoRoot,
-    include: allFiles,
     changedFiles,
   });
 }

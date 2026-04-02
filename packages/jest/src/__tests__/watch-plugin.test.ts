@@ -1,12 +1,8 @@
 import { JestHook } from "jest-watcher";
 
-// Mock git, discovery, and index modules before importing watch plugin
+// Mock git and index modules before importing watch plugin
 jest.mock("../git", () => ({
   getChangedFiles: jest.fn(),
-}));
-
-jest.mock("../discovery", () => ({
-  discoverSourceFiles: jest.fn(),
 }));
 
 jest.mock("../index", () => ({
@@ -14,15 +10,11 @@ jest.mock("../index", () => ({
 }));
 
 import { getChangedFiles } from "../git";
-import { discoverSourceFiles } from "../discovery";
 import { getAffectedTests } from "../index";
 import FileScoprWatchPlugin from "../watch-plugin";
 
 const mockedGetChangedFiles = getChangedFiles as jest.MockedFunction<
   typeof getChangedFiles
->;
-const mockedDiscoverSourceFiles = discoverSourceFiles as jest.MockedFunction<
-  typeof discoverSourceFiles
 >;
 const mockedGetAffectedTests = getAffectedTests as jest.MockedFunction<
   typeof getAffectedTests
@@ -50,7 +42,6 @@ describe("watch-plugin — FileScoprWatchPlugin", () => {
   });
 
   test("watch-plugin shouldRunTestSuite returns true for affected test", async () => {
-    mockedDiscoverSourceFiles.mockReturnValue(["/project/src/a.ts"]);
     mockedGetChangedFiles.mockReturnValue(["/project/src/a.ts"]);
     mockedGetAffectedTests.mockReturnValue({
       testPathPattern: "a\\.test\\.ts",
@@ -74,7 +65,6 @@ describe("watch-plugin — FileScoprWatchPlugin", () => {
   });
 
   test("watch-plugin shouldRunTestSuite returns false for unaffected test", async () => {
-    mockedDiscoverSourceFiles.mockReturnValue(["/project/src/a.ts"]);
     mockedGetChangedFiles.mockReturnValue(["/project/src/a.ts"]);
     mockedGetAffectedTests.mockReturnValue({
       testPathPattern: "a\\.test\\.ts",
@@ -98,7 +88,6 @@ describe("watch-plugin — FileScoprWatchPlugin", () => {
   });
 
   test("watch-plugin caches affected set across multiple shouldRunTestSuite calls", async () => {
-    mockedDiscoverSourceFiles.mockReturnValue(["/project/src/a.ts"]);
     mockedGetChangedFiles.mockReturnValue(["/project/src/a.ts"]);
     mockedGetAffectedTests.mockReturnValue({
       testPathPattern: "a\\.test\\.ts",
@@ -125,7 +114,6 @@ describe("watch-plugin — FileScoprWatchPlugin", () => {
   });
 
   test("watch-plugin invalidates cache on file change", async () => {
-    mockedDiscoverSourceFiles.mockReturnValue(["/project/src/a.ts"]);
     mockedGetChangedFiles.mockReturnValue(["/project/src/a.ts"]);
     mockedGetAffectedTests.mockReturnValue({
       testPathPattern: "a\\.test\\.ts",
@@ -160,7 +148,6 @@ describe("watch-plugin — FileScoprWatchPlugin", () => {
     process.argv = [...originalArgv, "--watchAll"];
 
     try {
-      mockedDiscoverSourceFiles.mockReturnValue(["/project/src/a.ts"]);
       mockedGetChangedFiles.mockReturnValue(["/project/src/a.ts"]);
       mockedGetAffectedTests.mockReturnValue({
         testPathPattern: "a\\.test\\.ts",
@@ -185,5 +172,32 @@ describe("watch-plugin — FileScoprWatchPlugin", () => {
     } finally {
       process.argv = originalArgv;
     }
+  });
+
+  test("watch-plugin calls getAffectedTests without include", async () => {
+    mockedGetChangedFiles.mockReturnValue(["/project/src/a.ts"]);
+    mockedGetAffectedTests.mockReturnValue({
+      testPathPattern: "a\\.test\\.ts",
+      affectedTestFiles: ["/project/src/__tests__/a.test.ts"],
+      skipped: 0,
+    });
+
+    const plugin = new FileScoprWatchPlugin({
+      config: { rootDir: "/project" } as any,
+      stdin: process.stdin,
+      stdout: process.stdout,
+    });
+
+    const hook = new JestHook();
+    plugin.apply(hook.getSubscriber());
+
+    await hook
+      .getEmitter()
+      .shouldRunTestSuite({ testPath: "/project/src/__tests__/a.test.ts", config: {} as any });
+
+    expect(mockedGetAffectedTests).toHaveBeenCalledWith({
+      root: "/project",
+      changedFiles: ["/project/src/a.ts"],
+    });
   });
 });

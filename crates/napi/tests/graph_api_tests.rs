@@ -103,3 +103,47 @@ fn napi_build_graph_returns_counts() {
     assert_eq!(result.file_count, 3);
     assert_eq!(result.edge_count, 0);
 }
+
+#[test]
+fn napi_build_graph_test_file_count_with_no_test_files() {
+    let mut fs = MemoryFs::new();
+    fs.add_file("project/a.ts", "export const a = 1;");
+    fs.add_file("project/b.ts", "export const b = 2;");
+
+    let result = build_graph_inner(
+        BuildGraphInput {
+            root: "project".to_string(),
+            files: vec!["project/a.ts".to_string(), "project/b.ts".to_string()],
+            test_pattern: None,
+            base_ref: None,
+        },
+        &fs,
+    );
+
+    assert_eq!(result.test_file_count, 0);
+}
+
+#[test]
+fn napi_build_graph_test_file_count_with_test_files() {
+    let mut fs = MemoryFs::new();
+    fs.add_file("project/a.ts", "export const a = 1;");
+    fs.add_file("project/a.test.ts", "import { a } from './a';");
+    fs.add_file("project/b.spec.ts", "import { a } from './a';");
+
+    let result = build_graph_inner(
+        BuildGraphInput {
+            root: "project".to_string(),
+            files: vec![
+                "project/a.ts".to_string(),
+                "project/a.test.ts".to_string(),
+                "project/b.spec.ts".to_string(),
+            ],
+            test_pattern: None,
+            base_ref: None,
+        },
+        &fs,
+    );
+
+    assert_eq!(result.file_count, 3);
+    assert_eq!(result.test_file_count, 2);
+}

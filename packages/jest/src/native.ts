@@ -50,6 +50,8 @@ export interface NativeGraphResult {
   fileCount: number;
   /** Number of directed edges in the graph. */
   edgeCount: number;
+  /** Number of file nodes classified as test files. */
+  testFileCount: number;
   /** Diagnostics produced during parsing and resolution. */
   diagnostics: NativeDiagnostic[];
 }

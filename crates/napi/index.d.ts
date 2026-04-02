@@ -62,6 +62,8 @@ export interface GraphResult {
   fileCount: number;
   /** Number of directed import edges in the graph. */
   edgeCount: number;
+  /** Number of file nodes classified as test files. */
+  testFileCount: number;
   /** Any diagnostics collected during parsing and resolution. */
   diagnostics: Diagnostic[];
 }

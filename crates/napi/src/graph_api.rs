@@ -75,6 +75,7 @@ pub fn build_graph_inner(input: BuildGraphInput, vfs: &dyn Vfs) -> JsGraphResult
 
     let file_count = result.graph.node_count() as u32;
     let edge_count = result.graph.edge_count() as u32;
+    let test_file_count = result.graph.nodes().filter(|n| n.is_test_file).count() as u32;
     let diagnostics = diagnostics_to_js(&result.diagnostics);
 
     if let Ok(mut guard) = LAST_BUILD.lock() {
@@ -84,6 +85,7 @@ pub fn build_graph_inner(input: BuildGraphInput, vfs: &dyn Vfs) -> JsGraphResult
     JsGraphResult {
         file_count,
         edge_count,
+        test_file_count,
         diagnostics,
     }
 }

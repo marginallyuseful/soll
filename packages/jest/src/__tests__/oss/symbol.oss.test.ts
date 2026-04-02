@@ -51,20 +51,20 @@ beforeAll(async () => {
 });
 
 // Helper: run getAffectedTests with symbol granularity.
+// File discovery is handled automatically by the native addon via git.
 function runSymbol(changedFiles: string[]) {
   return getAffectedTests({
     root: repoRoot,
-    include: allFiles,
     changedFiles,
     granularity: "symbol",
   });
 }
 
 // Helper: run getAffectedTests with file granularity (for comparison).
+// File discovery is handled automatically by the native addon via git.
 function runFile(changedFiles: string[]) {
   return getAffectedTests({
     root: repoRoot,
-    include: allFiles,
     changedFiles,
     granularity: "file",
   });

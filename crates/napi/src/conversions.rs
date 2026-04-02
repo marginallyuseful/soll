@@ -65,6 +65,8 @@ pub struct JsGraphResult {
     pub file_count: u32,
     /// Number of directed edges in the graph.
     pub edge_count: u32,
+    /// Number of file nodes classified as test files.
+    pub test_file_count: u32,
     /// Diagnostics produced during parsing and resolution.
     pub diagnostics: Vec<JsDiagnostic>,
 }

@@ -5,10 +5,12 @@
  * to skip test files that aren't affected by the current git changes.
  * The affected set is cached per watch run to avoid recomputing the
  * import graph for every suite.
+ *
+ * File discovery is handled automatically by the native addon via git,
+ * so no explicit include list is needed.
  */
 
 import type { JestHookSubscriber, UpdateConfigCallback, UsageData } from "jest-watcher";
-import { discoverSourceFiles } from "./discovery";
 import { getChangedFiles } from "./git";
 import { getAffectedTests } from "./index";
 
@@ -60,11 +62,9 @@ class FileScoprWatchPlugin {
   /** Computes or returns the cached affected test file set. */
   private getAffectedSet(): Set<string> {
     if (this.affectedSet === null) {
-      const include = discoverSourceFiles(this.rootDir);
       const changedFiles = getChangedFiles(this.rootDir);
       const { affectedTestFiles } = getAffectedTests({
         root: this.rootDir,
-        include,
         changedFiles,
       });
       this.affectedSet = new Set(affectedTestFiles);

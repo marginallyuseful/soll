@@ -4,11 +4,13 @@
  * When configured as `testSequencer` in Jest config (or via the preset),
  * this sequencer uses the file-scopr import graph to determine which tests
  * are affected by the current set of changed files and skips the rest.
+ *
+ * File discovery is handled automatically by the native addon via git,
+ * so no explicit include list is needed.
  */
 
 import type { Test } from "@jest/test-result";
 import Sequencer from "@jest/test-sequencer";
-import { discoverSourceFiles } from "./discovery";
 import { getChangedFiles } from "./git";
 import { getAffectedTests } from "./index";
 
@@ -29,12 +31,10 @@ class FileScoprSequencer extends Sequencer {
     }
 
     const rootDir = tests[0].context.config.rootDir;
-    const include = discoverSourceFiles(rootDir);
     const changedFiles = getChangedFiles(rootDir);
 
     const { affectedTestFiles } = getAffectedTests({
       root: rootDir,
-      include,
       changedFiles,
     });
 

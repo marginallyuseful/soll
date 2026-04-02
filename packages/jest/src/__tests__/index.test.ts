@@ -22,7 +22,7 @@ const native = require("../native") as {
 beforeEach(() => {
   jest.clearAllMocks();
   // Reset to default "no affected" state before each test.
-  native.buildGraph.mockReturnValue({ fileCount: 0, edgeCount: 0, diagnostics: [] });
+  native.buildGraph.mockReturnValue({ fileCount: 0, edgeCount: 0, testFileCount: 0, diagnostics: [] });
   native.getAffectedTests.mockReturnValue({
     affectedFiles: [],
     affectedTestFiles: [],
@@ -208,5 +208,83 @@ describe("index_wiring — native addon integration", () => {
     const result = getAffectedTests(config);
     expect(result.testNamePattern).toBeUndefined();
     expect(result.affectedTestCases).toBeUndefined();
+  });
+});
+
+describe("auto_discovery — omitted include uses testFileCount from graph", () => {
+  test("auto_discovery passes empty include to buildGraph when include is omitted", () => {
+    native.buildGraph.mockReturnValue({ fileCount: 10, edgeCount: 5, testFileCount: 3, diagnostics: [] });
+    const config: FileScoprConfig = {
+      root: "/repo",
+      changedFiles: [],
+    };
+    getAffectedTests(config);
+    expect(native.buildGraph).toHaveBeenCalledWith({
+      root: "/repo",
+      include: [],
+      testPattern: undefined,
+    });
+  });
+
+  test("auto_discovery uses graphResult.testFileCount for skipped when include is omitted", () => {
+    native.buildGraph.mockReturnValue({ fileCount: 10, edgeCount: 5, testFileCount: 4, diagnostics: [] });
+    native.getAffectedTests.mockReturnValue({
+      affectedFiles: [],
+      affectedTestFiles: [
+        { path: "/repo/src/a.test.ts", isTestFile: true },
+      ],
+      diagnostics: [],
+    });
+    const config: FileScoprConfig = {
+      root: "/repo",
+      changedFiles: ["/repo/src/a.ts"],
+    };
+    const result = getAffectedTests(config);
+    // 4 test files from graph - 1 affected = 3 skipped
+    expect(result.skipped).toBe(3);
+  });
+
+  test("auto_discovery uses graphResult.testFileCount for skipped with symbol granularity", () => {
+    native.buildGraph.mockReturnValue({ fileCount: 10, edgeCount: 5, testFileCount: 5, diagnostics: [] });
+    native.getAffectedTestCases.mockReturnValue([
+      {
+        filePath: "/repo/src/a.test.ts",
+        testName: "does something",
+        kind: "test",
+        affectedSymbols: ["doSomething"],
+      },
+    ]);
+    const config: FileScoprConfig = {
+      root: "/repo",
+      changedFiles: ["/repo/src/a.ts"],
+      granularity: "symbol",
+    };
+    const result = getAffectedTests(config);
+    // testFileCount from graph is used for totalTestFileCount
+    expect(result.skipped).toBe(4); // 5 - 1 affected test file
+  });
+
+  test("auto_discovery still uses include-based count when include is provided", () => {
+    native.buildGraph.mockReturnValue({ fileCount: 10, edgeCount: 5, testFileCount: 99, diagnostics: [] });
+    const config: FileScoprConfig = {
+      root: "/repo",
+      include: ["a.test.ts", "b.test.ts"],
+      changedFiles: [],
+    };
+    const result = getAffectedTests(config);
+    // Uses include-based count (2 test files), not graphResult.testFileCount (99)
+    expect(result.skipped).toBe(2);
+  });
+
+  test("auto_discovery include as empty array uses graphResult.testFileCount", () => {
+    native.buildGraph.mockReturnValue({ fileCount: 10, edgeCount: 5, testFileCount: 7, diagnostics: [] });
+    const config: FileScoprConfig = {
+      root: "/repo",
+      include: [],
+      changedFiles: [],
+    };
+    const result = getAffectedTests(config);
+    // Empty include => auto-discovery => use graphResult.testFileCount
+    expect(result.skipped).toBe(7);
   });
 });

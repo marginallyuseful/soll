@@ -51,10 +51,10 @@ beforeAll(async () => {
 });
 
 // Helper: run getAffectedTests against the cloned swr repo.
+// File discovery is handled automatically by the native addon via git.
 function run(changedFiles: string[]) {
   return getAffectedTests({
     root: repoRoot,
-    include: allFiles,
     changedFiles,
   });
 }

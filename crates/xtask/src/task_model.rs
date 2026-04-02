@@ -747,6 +747,33 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn plans_since_last_mutants_excludes_plan_archived_at_watermark_time() {
+        let tmp = TempDir::new().unwrap();
+        let done_dir = tmp.path().join("plans/done");
+        fs::create_dir_all(&done_dir).unwrap();
+
+        // Use a fixed timestamp for both watermark and plan.
+        let fixed_time = Utc::now();
+
+        // Write watermark with fixed time.
+        let wm_path = tmp.path().join("plans/.mutants-watermark");
+        fs::write(&wm_path, format!("{}\n", fixed_time.to_rfc3339())).unwrap();
+
+        // Plan archived at exactly the watermark time should NOT be included
+        // (it was already tested in the mutants run that set the watermark).
+        let mut t = make_task("T-001", TaskStatus::Done);
+        t.completed_at = Some(fixed_time);
+        let file = make_tasks_file(vec![t]);
+        save(&done_dir.join("same-time.json"), &file).unwrap();
+
+        let untested = plans_since_last_mutants(tmp.path()).unwrap();
+        assert!(
+            untested.is_empty(),
+            "plan archived at exactly watermark time should be excluded, got: {untested:?}"
+        );
+    }
+
+    #[test]
     fn plans_since_last_mutants_empty_done_dir_returns_empty() {
         let tmp = TempDir::new().unwrap();
         let done_dir = tmp.path().join("plans/done");

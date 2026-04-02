@@ -98,11 +98,13 @@ fn napi_conversion_js_graph_result_fields() {
     let result = JsGraphResult {
         file_count: 42,
         edge_count: 100,
+        test_file_count: 5,
         diagnostics: vec![],
     };
 
     assert_eq!(result.file_count, 42);
     assert_eq!(result.edge_count, 100);
+    assert_eq!(result.test_file_count, 5);
     assert!(result.diagnostics.is_empty());
 }
 
