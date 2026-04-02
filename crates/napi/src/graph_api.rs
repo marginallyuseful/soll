@@ -113,7 +113,7 @@ pub fn get_affected_files_inner(changed_files: &[String]) -> Option<JsAffectedRe
         .iter()
         .filter_map(|&id| build_result.graph.node(id))
         .map(|node| JsAffectedFile {
-            path: node.path.to_string_lossy().to_string(),
+            path: node.path.as_str().to_owned(),
             is_test_file: node.is_test_file,
         })
         .collect();
@@ -123,7 +123,7 @@ pub fn get_affected_files_inner(changed_files: &[String]) -> Option<JsAffectedRe
         .iter()
         .filter_map(|&id| build_result.graph.node(id))
         .map(|node| JsAffectedFile {
-            path: node.path.to_string_lossy().to_string(),
+            path: node.path.as_str().to_owned(),
             is_test_file: true,
         })
         .collect();
@@ -187,7 +187,7 @@ pub fn get_affected_test_cases_inner(changed_files: &[String]) -> Vec<JsAffected
                 file_path: build_result
                     .graph
                     .node(tc.file_id)
-                    .map(|n| n.path.to_string_lossy().to_string())
+                    .map(|n| n.path.as_str().to_owned())
                     .unwrap_or_default(),
                 test_name: tc.test_name,
                 kind: test_case_kind_to_string(tc.kind),

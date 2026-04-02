@@ -47,7 +47,7 @@ fn affected_cli_changed_file_and_dependent_both_in_affected_set() {
     // the graph's internal representation.
     let a_node = graph
         .nodes()
-        .find(|n| n.path.ends_with("a.ts"))
+        .find(|n| n.path.as_str().ends_with("a.ts"))
         .expect("a.ts node must exist in the graph");
     let a_id = a_node.file_id;
 
@@ -63,7 +63,7 @@ fn affected_cli_changed_file_and_dependent_both_in_affected_set() {
     // b.ts imports a.ts, so it must also be affected.
     let b_node = graph
         .nodes()
-        .find(|n| n.path.ends_with("b.ts"))
+        .find(|n| n.path.as_str().ends_with("b.ts"))
         .expect("b.ts node must exist in the graph");
     let b_id = b_node.file_id;
 
@@ -99,7 +99,7 @@ fn affected_cli_test_file_appears_in_test_files_subset() {
 
     let utils_node = graph
         .nodes()
-        .find(|n| n.path.ends_with("utils.ts") && !n.path.to_string_lossy().contains("test"))
+        .find(|n| n.path.as_str().ends_with("utils.ts") && !n.path.as_str().contains("test"))
         .expect("utils.ts node must exist");
     let utils_id = utils_node.file_id;
 
@@ -108,7 +108,7 @@ fn affected_cli_test_file_appears_in_test_files_subset() {
 
     let test_id = graph
         .nodes()
-        .find(|n| n.path.ends_with("utils.test.ts"))
+        .find(|n| n.path.as_str().ends_with("utils.test.ts"))
         .expect("utils.test.ts node must exist")
         .file_id;
 
@@ -179,6 +179,7 @@ fn affected_cli_graph_node_and_edge_counts_reflect_fixture() {
 fn affected_cli_changed_package_propagates_to_importing_files() {
     use filescope_core::ids::FileId;
     use filescope_core::interner::{Interner, InternerExt};
+    use filescope_core::path::RootRelativePath;
     use filescope_graph::types::{ExternalNode, FileNode, ImportGraph};
     use std::path::PathBuf;
 
@@ -188,7 +189,7 @@ fn affected_cli_changed_package_propagates_to_importing_files() {
     let file_id = FileId::new(interner.intern_path(&PathBuf::from("src/app.ts")));
     graph.add_node(FileNode {
         file_id,
-        path: PathBuf::from("src/app.ts"),
+        path: RootRelativePath::new("src/app.ts"),
         is_test_file: false,
     });
     graph.add_external_node(ExternalNode {

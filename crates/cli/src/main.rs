@@ -268,7 +268,7 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
             .all_files()
             .iter()
             .filter_map(|&fid| graph.node(fid))
-            .map(|node| node.path.to_string_lossy().into_owned())
+            .map(|node| node.path.as_str().to_owned())
             .collect();
         paths.sort();
         AffectedFiles::Simple(paths)
@@ -278,7 +278,7 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
         .test_files()
         .iter()
         .filter_map(|&fid| graph.node(fid))
-        .map(|node| node.path.to_string_lossy().into_owned())
+        .map(|node| node.path.as_str().to_owned())
         .collect();
     test_files.sort();
 

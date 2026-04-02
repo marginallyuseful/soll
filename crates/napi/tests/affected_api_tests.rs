@@ -51,7 +51,8 @@ fn napi_affected_known_file_is_affected() {
 
     let result = get_affected_files_inner(&["project/a.ts".to_string()]).unwrap();
     assert_eq!(result.affected_files.len(), 1);
-    assert_eq!(result.affected_files[0].path, "project/a.ts");
+    // FileNode.path is now root-relative (relative to "project"), so the path is "a.ts".
+    assert_eq!(result.affected_files[0].path, "a.ts");
 }
 
 #[test]

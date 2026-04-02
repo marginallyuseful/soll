@@ -117,25 +117,27 @@ fn edge_kind_str(kind: EdgeKind, is_type_only: bool) -> &'static str {
 /// The caller is responsible for wrapping the result in a
 /// [`CliResponse`](crate::output::CliResponse) envelope.
 ///
-/// `root` is the workspace root used to strip absolute paths back to
-/// git-root-relative paths in edge output.
+/// `root` is the workspace root used to:
+/// - reconstruct absolute paths when normalising edge targets for reverse-edge
+///   scanning (edges to unresolved specifiers may need path normalisation), and
+/// - fall back to interner-derived paths when a node is absent.
 pub fn inspect_file(
     file_path: &str,
     root: &Path,
     result: &GraphBuildResult,
 ) -> (Option<InspectData>, Vec<CliError>) {
-    // Resolve the target file path to its canonical normalised absolute path.
+    // Compute the canonical absolute path so we can compare against edge targets
+    // that may be stored as non-normalised absolute paths in the interner.
     let abs_path = normalize_path(&root.join(file_path));
 
-    // Look up the node by scanning all nodes for the one whose path matches
-    // the canonical absolute path. This is more robust than interner lookup
-    // because the interner may have stored the path under a non-normalised
-    // form (e.g. `/p/src/./a.ts`) if it was first interned during specifier
-    // resolution.
-    let node = result
-        .graph
-        .nodes()
-        .find(|n| normalize_path(&n.path) == abs_path);
+    // Look up the node by matching the root-relative path string directly.
+    // `FileNode.path` is now a `RootRelativePath`, so comparing `as_str()`
+    // against the caller-supplied `file_path` is exact and cheap.
+    // We also accept a normalised-absolute fallback for edges resolved with
+    // intermediate `.` components.
+    let node = result.graph.nodes().find(|n| {
+        n.path.as_str() == file_path || normalize_path(&n.path.to_path(root)) == abs_path
+    });
 
     let node = match node {
         Some(n) => n,
@@ -158,21 +160,20 @@ pub fn inspect_file(
     let is_test_file = node.is_test_file;
 
     // Collect forward edges (files this file imports).
-    // Paths are resolved from the interner rather than from graph nodes so
-    // that edges to un-normalised specifier paths (e.g. `/p/src/./a.ts`) are
-    // still emitted. The node lookup is used only as a fallback for metadata.
+    // Prefer the node's root-relative path; fall back to stripping root from
+    // the interner string for unresolved placeholder nodes.
     let imports = result
         .graph
         .imports(file_id)
         .iter()
         .map(|edge| {
-            // Prefer the node path (canonical), fall back to interner string.
-            let raw_path = if let Some(node) = result.graph.node(edge.to) {
-                node.path.to_string_lossy().to_string()
+            let path = if let Some(node) = result.graph.node(edge.to) {
+                node.path.as_str().to_owned()
             } else {
-                edge.to.resolve(&result.interner).to_string()
+                // Unresolved placeholder: derive root-relative path from interner string.
+                let raw = edge.to.resolve(&result.interner).to_string();
+                strip_root_prefix(&raw, root)
             };
-            let path = strip_root_prefix(&raw_path, root);
             let symbols: Vec<String> = edge
                 .symbols
                 .iter()
@@ -188,11 +189,10 @@ pub fn inspect_file(
 
     // Collect reverse edges (files that import this file).
     //
-    // The `imported_by` reverse index is keyed by `edge.to` FileId. When
-    // specifier resolution produces a non-normalised absolute path (e.g.
-    // `/p/src/./a.ts`) the stored key differs from the canonical node FileId.
-    // To avoid missing importers, we scan all nodes and collect every forward
-    // edge whose normalised target path matches our canonical absolute path.
+    // Even though `FileNode.path` is now root-relative, the specifier resolver
+    // may have interned edge targets as non-normalised absolute paths (e.g.
+    // `/p/src/./a.ts`). To avoid missing importers we scan all forward edges
+    // and normalise their target paths before comparing against `abs_path`.
     let imported_by: Vec<InspectEdge> = result
         .graph
         .nodes()
@@ -202,19 +202,16 @@ pub fn inspect_file(
                 .imports(from_node.file_id)
                 .iter()
                 .filter(|edge| {
-                    // Resolve the edge target path and normalise it.
-                    let target_raw = if let Some(n) = result.graph.node(edge.to) {
-                        n.path.clone()
+                    // Resolve the edge target to an absolute path for comparison.
+                    let target_abs = if let Some(n) = result.graph.node(edge.to) {
+                        normalize_path(&n.path.to_path(root))
                     } else {
-                        std::path::PathBuf::from(edge.to.resolve(&result.interner))
+                        normalize_path(std::path::Path::new(edge.to.resolve(&result.interner)))
                     };
-                    normalize_path(&target_raw) == abs_path
+                    target_abs == abs_path
                 })
                 .map(|edge| {
-                    let raw_path = normalize_path(&from_node.path)
-                        .to_string_lossy()
-                        .to_string();
-                    let path = strip_root_prefix(&raw_path, root);
+                    let path = from_node.path.as_str().to_owned();
                     let symbols: Vec<String> = edge
                         .symbols
                         .iter()

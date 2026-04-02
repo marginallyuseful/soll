@@ -1,6 +1,6 @@
+use filescope_core::path::RootRelativePath;
 use filescope_core::{FileId, Interner, SymbolId};
 use filescope_graph::{EdgeKind, FileEdge, FileNode, ImportGraph};
-use std::path::PathBuf;
 
 /// Helper: create an interner pre-loaded with some file paths and symbols.
 fn setup_interner() -> Interner {
@@ -20,7 +20,7 @@ fn graph_types_add_single_node() {
     let file_id = FileId::new(interner.intern("src/index.ts"));
     let node = FileNode {
         file_id,
-        path: PathBuf::from("src/index.ts"),
+        path: RootRelativePath::new("src/index.ts"),
         is_test_file: false,
     };
 
@@ -30,7 +30,7 @@ fn graph_types_add_single_node() {
     assert_eq!(graph.node_count(), 1);
     let retrieved = graph.node(file_id).expect("node should exist");
     assert_eq!(retrieved.file_id, file_id);
-    assert_eq!(retrieved.path, PathBuf::from("src/index.ts"));
+    assert_eq!(retrieved.path, RootRelativePath::new("src/index.ts"));
     assert!(!retrieved.is_test_file);
 }
 
@@ -40,7 +40,7 @@ fn graph_types_add_test_file_node() {
     let file_id = FileId::new(interner.intern("src/__tests__/index.test.ts"));
     let node = FileNode {
         file_id,
-        path: PathBuf::from("src/__tests__/index.test.ts"),
+        path: RootRelativePath::new("src/__tests__/index.test.ts"),
         is_test_file: true,
     };
 
@@ -61,12 +61,12 @@ fn graph_types_add_edge_creates_forward_and_reverse_indices() {
     let mut graph = ImportGraph::new();
     graph.add_node(FileNode {
         file_id: from_id,
-        path: PathBuf::from("src/app.ts"),
+        path: RootRelativePath::new("src/app.ts"),
         is_test_file: false,
     });
     graph.add_node(FileNode {
         file_id: to_id,
-        path: PathBuf::from("src/utils.ts"),
+        path: RootRelativePath::new("src/utils.ts"),
         is_test_file: false,
     });
 
@@ -107,12 +107,12 @@ fn graph_types_type_only_edge() {
     let mut graph = ImportGraph::new();
     graph.add_node(FileNode {
         file_id: from_id,
-        path: PathBuf::from("src/handler.ts"),
+        path: RootRelativePath::new("src/handler.ts"),
         is_test_file: false,
     });
     graph.add_node(FileNode {
         file_id: to_id,
-        path: PathBuf::from("src/types.ts"),
+        path: RootRelativePath::new("src/types.ts"),
         is_test_file: false,
     });
 
@@ -144,7 +144,7 @@ fn graph_types_multiple_edges_from_same_file() {
     ] {
         graph.add_node(FileNode {
             file_id: id,
-            path: PathBuf::from(path),
+            path: RootRelativePath::new(path),
             is_test_file: false,
         });
     }
@@ -198,12 +198,12 @@ fn graph_types_nodes_iterator() {
     let mut graph = ImportGraph::new();
     graph.add_node(FileNode {
         file_id: id_a,
-        path: PathBuf::from("a.ts"),
+        path: RootRelativePath::new("a.ts"),
         is_test_file: false,
     });
     graph.add_node(FileNode {
         file_id: id_b,
-        path: PathBuf::from("b.ts"),
+        path: RootRelativePath::new("b.ts"),
         is_test_file: true,
     });
 
@@ -223,12 +223,12 @@ fn graph_types_edge_with_multiple_symbols() {
     let mut graph = ImportGraph::new();
     graph.add_node(FileNode {
         file_id: from_id,
-        path: PathBuf::from("src/consumer.ts"),
+        path: RootRelativePath::new("src/consumer.ts"),
         is_test_file: false,
     });
     graph.add_node(FileNode {
         file_id: to_id,
-        path: PathBuf::from("src/lib.ts"),
+        path: RootRelativePath::new("src/lib.ts"),
         is_test_file: false,
     });
 

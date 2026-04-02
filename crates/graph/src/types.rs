@@ -1,6 +1,6 @@
+use filescope_core::path::RootRelativePath;
 use filescope_core::{FileId, SymbolId};
 use std::collections::HashMap;
-use std::path::PathBuf;
 
 /// Classification of an import edge in the graph.
 ///
@@ -66,12 +66,20 @@ pub struct ExternalNode {
 /// Each file in the workspace gets exactly one `FileNode`. The `is_test_file`
 /// flag enables downstream consumers (e.g. the Jest adapter) to filter the
 /// affected set to only test files.
+///
+/// `path` is stored as a `RootRelativePath` — a forward-slash-separated string
+/// relative to the workspace root. This guarantees that the graph never contains
+/// absolute paths, matching the tech-strategy.md invariant.
 #[derive(Debug, Clone)]
 pub struct FileNode {
     /// Interned identifier for this file's git-root-relative path.
     pub file_id: FileId,
     /// Git-root-relative path to the source file.
-    pub path: PathBuf,
+    ///
+    /// Stored as a [`RootRelativePath`] rather than a [`std::path::PathBuf`] so
+    /// that consumers receive portable, forward-slash-separated paths directly
+    /// without stripping the workspace root prefix at every call site.
+    pub path: RootRelativePath,
     /// Whether this file is a test file (e.g. `*.test.ts`, `*.spec.ts`).
     pub is_test_file: bool,
 }

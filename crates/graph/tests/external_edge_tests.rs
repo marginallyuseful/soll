@@ -2,6 +2,7 @@
 
 use filescope_core::ids::FileId;
 use filescope_core::interner::{Interner, InternerExt};
+use filescope_core::path::RootRelativePath;
 use filescope_graph::types::{EdgeKind, ExternalNode, FileEdge, FileNode, ImportGraph};
 use std::path::PathBuf;
 
@@ -15,7 +16,7 @@ fn make_graph_with_file(path: &str) -> (ImportGraph, Interner, FileId) {
     let mut graph = ImportGraph::new();
     graph.add_node(FileNode {
         file_id,
-        path: PathBuf::from(path),
+        path: RootRelativePath::new(path),
         is_test_file: false,
     });
     (graph, interner, file_id)
@@ -73,12 +74,12 @@ fn external_edge_multiple_files_import_same_package() {
     let mut graph = ImportGraph::new();
     graph.add_node(FileNode {
         file_id: id1,
-        path: PathBuf::from("src/a.ts"),
+        path: RootRelativePath::new("src/a.ts"),
         is_test_file: false,
     });
     graph.add_node(FileNode {
         file_id: id2,
-        path: PathBuf::from("src/b.ts"),
+        path: RootRelativePath::new("src/b.ts"),
         is_test_file: false,
     });
     graph.add_external_node(ExternalNode {
@@ -125,12 +126,12 @@ fn external_edge_existing_file_edges_unaffected() {
     let mut graph = ImportGraph::new();
     graph.add_node(FileNode {
         file_id: id_a,
-        path: PathBuf::from("src/a.ts"),
+        path: RootRelativePath::new("src/a.ts"),
         is_test_file: false,
     });
     graph.add_node(FileNode {
         file_id: id_b,
-        path: PathBuf::from("src/b.ts"),
+        path: RootRelativePath::new("src/b.ts"),
         is_test_file: false,
     });
     graph.add_edge(FileEdge {

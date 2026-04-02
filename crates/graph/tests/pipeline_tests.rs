@@ -54,7 +54,7 @@ impl EnrichmentReducer for TestMarker {
         let test_ids: Vec<_> = ctx
             .graph
             .nodes()
-            .filter(|n| n.path.to_string_lossy().contains(".test."))
+            .filter(|n| n.path.as_str().contains(".test."))
             .map(|n| n.file_id)
             .collect();
 

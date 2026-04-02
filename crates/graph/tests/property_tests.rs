@@ -1,5 +1,4 @@
-use std::path::PathBuf;
-
+use filescope_core::path::RootRelativePath;
 use filescope_core::{FileId, Interner};
 use filescope_graph::affected::AffectedSet;
 use filescope_graph::types::{EdgeKind, FileEdge, FileNode, ImportGraph};
@@ -16,7 +15,7 @@ fn build_graph(num_nodes: usize, edges: &[(usize, usize)]) -> (ImportGraph, Inte
         let file_id = FileId::new(interner.intern(&path));
         graph.add_node(FileNode {
             file_id,
-            path: PathBuf::from(&path),
+            path: RootRelativePath::new(path),
             is_test_file: false,
         });
         ids.push(file_id);

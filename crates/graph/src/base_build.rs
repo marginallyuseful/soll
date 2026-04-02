@@ -27,19 +27,20 @@ impl BaseGraphBuilder {
     /// Build a base graph from facts.
     ///
     /// Iterates the `FactsMap` and inserts one [`FileNode`] per
-    /// [`FileFact`](filescope_facts::types::FileFact). Node paths are
-    /// reconstructed as absolute paths by joining the root-relative path
-    /// onto `root`, matching the path format used by the interner.
+    /// [`FileFact`](filescope_facts::types::FileFact). Node paths are stored
+    /// directly as [`RootRelativePath`](filescope_core::path::RootRelativePath)
+    /// values — the same root-relative keys already present in each [`FileFact`].
+    /// No root-join or stripping is required here.
     ///
     /// The `is_test_file` flag is set to `false` for all nodes; an enrichment
     /// reducer is responsible for updating that flag.
-    pub fn build(facts: &FactsMap, root: &Path, _interner: &mut Interner) -> ImportGraph {
+    pub fn build(facts: &FactsMap, _root: &Path, _interner: &mut Interner) -> ImportGraph {
         let mut graph = ImportGraph::new();
 
         for (_file_id, fact) in facts.iter() {
             graph.add_node(FileNode {
                 file_id: fact.file_id,
-                path: fact.path.to_path(root),
+                path: fact.path.clone(),
                 is_test_file: false,
             });
         }

@@ -2,8 +2,6 @@
 //!
 //! Replaces the inline `is_test_file_path` logic from the old GraphBuilder.
 
-use std::path::Path;
-
 use crate::reducer::traits::EnrichmentReducer;
 use crate::reducer::types::ReducerContext;
 
@@ -32,7 +30,7 @@ impl EnrichmentReducer for TestClassifierReducer {
         let test_ids: Vec<_> = ctx
             .graph
             .nodes()
-            .filter(|n| is_test_file_path(&n.path))
+            .filter(|n| is_test_file_path(n.path.as_str()))
             .map(|n| n.file_id)
             .collect();
 
@@ -44,22 +42,21 @@ impl EnrichmentReducer for TestClassifierReducer {
     }
 }
 
-/// Checks if a path matches test file patterns.
+/// Checks if a root-relative path string matches test file patterns.
 ///
 /// Returns true for:
 /// - Files under a `__tests__/` directory
 /// - Files ending with `.test.ts`, `.spec.ts`, `.test.tsx`, `.spec.tsx`
-pub fn is_test_file_path(path: &Path) -> bool {
-    let path_str = path.to_string_lossy();
-
-    if path_str.contains("__tests__") {
+///
+/// Accepts a `&str` (the inner string of a `RootRelativePath`) so that callers
+/// can pass `node.path.as_str()` without reconstructing a `PathBuf`.
+pub fn is_test_file_path(path: &str) -> bool {
+    if path.contains("__tests__") {
         return true;
     }
 
-    let file_name = path
-        .file_name()
-        .map(|n| n.to_string_lossy())
-        .unwrap_or_default();
+    // Extract the file name (last component after the final '/').
+    let file_name = path.rsplit('/').next().unwrap_or(path);
 
     file_name.ends_with(".test.ts")
         || file_name.ends_with(".spec.ts")

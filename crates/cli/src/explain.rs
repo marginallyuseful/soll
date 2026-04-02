@@ -63,9 +63,10 @@ pub struct AffectedFileEntry {
 /// - `changed_file_ids`: source file IDs that changed directly.
 /// - `changed_packages`: external package names whose composite hash changed.
 /// - `graph`: the fully-constructed import graph with reverse edges.
-/// - `interner`: the string interner used to resolve [`FileId`]s to paths.
-/// - `root`: the workspace root used to convert absolute node paths to
-///   git-root-relative path strings in the output.
+/// - `interner`: the string interner used to resolve [`FileId`]s to paths when
+///   a node is absent from the graph (fallback only).
+/// - `root`: the workspace root. Used only as a fallback when a `FileId` has no
+///   corresponding graph node and the path must be reconstructed from the interner.
 /// - `depth`: when `Some(n)`, truncates each `via` chain to the last `n`
 ///   entries (the `n` hops closest to the affected file). `Some(0)` yields
 ///   empty `via` slices. `None` returns the full chain.
@@ -188,16 +189,17 @@ pub fn explain_affected(
 
 /// Resolves a [`FileId`] to a git-root-relative path string.
 ///
-/// Strips the `root` prefix from the node's absolute path to produce a
-/// portable, forward-slash-separated root-relative path. Falls back to the
-/// raw interned string when the node is absent from the graph.
+/// Returns the node's `path` field directly when the node is present — this is
+/// already a `RootRelativePath` so no stripping is required. Falls back to
+/// reconstructing a root-relative path from the raw interned string when the
+/// node is absent from the graph.
 fn resolve_path(file_id: FileId, graph: &ImportGraph, interner: &Interner, root: &Path) -> String {
-    let abs_path = if let Some(node) = graph.node(file_id) {
-        node.path.clone()
-    } else {
-        std::path::PathBuf::from(file_id.resolve(interner))
-    };
-
+    if let Some(node) = graph.node(file_id) {
+        return node.path.as_str().to_owned();
+    }
+    // Fallback: the node is absent (e.g. an unresolved placeholder FileId).
+    // Attempt to derive a root-relative path from the raw interned string.
+    let abs_path = std::path::PathBuf::from(file_id.resolve(interner));
     RootRelativePath::from_absolute(&abs_path, root)
         .map(|r| r.as_str().to_owned())
         .unwrap_or_else(|| abs_path.to_string_lossy().into_owned())

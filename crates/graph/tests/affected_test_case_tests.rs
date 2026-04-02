@@ -1,6 +1,6 @@
 use std::collections::HashMap;
-use std::path::PathBuf;
 
+use filescope_core::path::RootRelativePath;
 use filescope_core::Span;
 use filescope_core::{FileId, Interner, SymbolId};
 use filescope_graph::affected::AffectedSet;
@@ -15,7 +15,7 @@ fn add_node(graph: &mut ImportGraph, interner: &mut Interner, path: &str, is_tes
     let file_id = FileId::new(interner.intern(path));
     graph.add_node(FileNode {
         file_id,
-        path: PathBuf::from(path),
+        path: RootRelativePath::new(path),
         is_test_file: is_test,
     });
     file_id

@@ -124,6 +124,7 @@ fn lockfile_cli_full_pipeline_pnpm_package_added() {
 fn lockfile_cli_changed_packages_feed_into_affected_set() {
     use filescope_core::ids::FileId;
     use filescope_core::interner::{Interner, InternerExt};
+    use filescope_core::path::RootRelativePath;
     use filescope_graph::affected::AffectedSet;
     use filescope_graph::types::{ExternalNode, FileNode, ImportGraph};
     use std::path::PathBuf;
@@ -134,7 +135,7 @@ fn lockfile_cli_changed_packages_feed_into_affected_set() {
     let file_id = FileId::new(interner.intern_path(&PathBuf::from("src/app.ts")));
     graph.add_node(FileNode {
         file_id,
-        path: PathBuf::from("src/app.ts"),
+        path: RootRelativePath::new("src/app.ts"),
         is_test_file: false,
     });
     graph.add_external_node(ExternalNode {

@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 use filescope_core::ids::FileId;
 use filescope_core::interner::{Interner, InternerExt};
+use filescope_core::path::RootRelativePath;
 use filescope_graph::affected::AffectedSet;
 use filescope_graph::types::{EdgeKind, ExternalNode, FileEdge, FileNode, ImportGraph};
 
@@ -16,7 +17,7 @@ fn add_file(graph: &mut ImportGraph, interner: &mut Interner, path: &str) -> Fil
     let id = make_file_id(interner, path);
     graph.add_node(FileNode {
         file_id: id,
-        path: PathBuf::from(path),
+        path: RootRelativePath::new(path),
         is_test_file: path.contains(".test."),
     });
     id

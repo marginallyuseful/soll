@@ -9,19 +9,23 @@ use std::path::{Path, PathBuf};
 
 use filescope_core::ids::FileId;
 use filescope_core::interner::{Interner, InternerExt};
+use filescope_core::path::RootRelativePath;
 use filescope_graph::types::{EdgeKind, ExternalNode, FileEdge, FileNode, ImportGraph};
 
 use filescope_cli::explain::{explain_affected, AffectedFileEntry, AffectedReason};
 
 /// Helper: intern an absolute path and add a file node to the graph.
 ///
-/// Returns the [`FileId`] for the node. The `path` must be an absolute path
-/// so that root-stripping in `explain_affected` produces the expected relative path.
+/// Returns the [`FileId`] for the node. The `abs_path` is used only for interning
+/// the `FileId`; the node's `path` field stores the root-relative portion
+/// (everything after "/p/") so that `explain_affected` emits correct relative paths.
 fn add_file(graph: &mut ImportGraph, interner: &mut Interner, abs_path: &str) -> FileId {
     let id = FileId::new(interner.intern_path(&PathBuf::from(abs_path)));
+    // Strip the "/p/" prefix to get the root-relative path stored in FileNode.
+    let rel = abs_path.strip_prefix("/p/").unwrap_or(abs_path);
     graph.add_node(FileNode {
         file_id: id,
-        path: PathBuf::from(abs_path),
+        path: RootRelativePath::new(rel),
         is_test_file: false,
     });
     id
