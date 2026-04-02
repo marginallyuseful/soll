@@ -16,6 +16,7 @@ use filescope_core::{
     RootRelativePath, Vfs,
 };
 
+use crate::custom::registry::FactCollectorRegistry;
 use crate::types::{ContentHash, FileFact};
 
 /// Extracts a [`FileFact`] from a single file.
@@ -36,6 +37,10 @@ use crate::types::{ContentHash, FileFact};
 /// - `vfs` — virtual filesystem used to read file content; injected so tests
 ///   can use [`filescope_core::MemoryFs`] without touching the real disk.
 /// - `diagnostics` — sink for non-fatal errors encountered during extraction.
+/// - `registry` — fact collectors to run after the core parse. Each collector
+///   walks the oxc AST and contributes additional facts (test cases, dynamic
+///   imports). Pass an empty registry to skip all collectors. Collector
+///   invocation is implemented in FC-005.
 pub fn extract_file_fact(
     path: &Path,
     root: &Path,
@@ -43,6 +48,7 @@ pub fn extract_file_fact(
     interner: &mut Interner,
     vfs: &dyn Vfs,
     diagnostics: &mut DiagnosticBag,
+    _registry: &FactCollectorRegistry,
 ) -> Option<FileFact> {
     // Step 1: classify the file. Only TypeScript-family Source files are parsed;
     // anything else (Data, Config, Unknown) is skipped silently.

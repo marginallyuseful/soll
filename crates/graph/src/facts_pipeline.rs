@@ -10,6 +10,7 @@ use std::time::Instant;
 
 use filescope_core::{DiagnosticBag, FileId, Interner, Vfs, WorkspaceTopology};
 use filescope_facts::collection::collect_facts;
+use filescope_facts::custom::registry::FactCollectorRegistry;
 use filescope_parser::types::ParsedFile;
 
 use crate::base_build::BaseGraphBuilder;
@@ -84,8 +85,19 @@ impl FactsPipelineBuilder {
         vfs: &dyn Vfs,
     ) -> (GraphBuildResult, BuildTiming) {
         // Phase 1: Extract facts from all files — measure wall-clock time.
+        // An empty registry is used here until FC-005 threads FactCollectorRegistry
+        // through FactsPipelineBuilder. The registry parameter is accepted by
+        // collect_facts but not yet wired through the builder API.
+        let registry = FactCollectorRegistry::new();
         let facts_start = Instant::now();
-        let facts = collect_facts(files, root, &mut self.interner, vfs, &mut self.diagnostics);
+        let facts = collect_facts(
+            files,
+            root,
+            &mut self.interner,
+            vfs,
+            &mut self.diagnostics,
+            &registry,
+        );
         let facts_ms = facts_start.elapsed().as_millis() as u64;
 
         // Phase 2: Build base graph (nodes only, no edges) — measure wall-clock time.

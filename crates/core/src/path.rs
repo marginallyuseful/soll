@@ -29,6 +29,15 @@ impl RootRelativePath {
         Self(path.into())
     }
 
+    /// Create a `RootRelativePath` from a forward-slash-separated string.
+    ///
+    /// Identical to [`new`](Self::new) but with a name that makes the intent explicit
+    /// at call sites where the string is known to already use forward slashes (e.g.
+    /// test fixtures, deserialized values from the cache).
+    pub fn from_forward_slash(path: impl Into<String>) -> Self {
+        Self(path.into())
+    }
+
     /// Return the inner path string as a `&str`.
     ///
     /// Use this when you need the normalised relative path for display, hashing, or

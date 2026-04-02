@@ -8,6 +8,7 @@
 use std::path::Path;
 
 use filescope_core::{DiagnosticBag, ErrorCode, FileId, Interner, MemoryFs};
+use filescope_facts::custom::registry::FactCollectorRegistry;
 use filescope_facts::extract::extract_file_fact;
 
 /// Interns `path` and returns the resulting [`FileId`].
@@ -29,6 +30,7 @@ fn extract_diagnostic_parse_error_carries_root_relative_file_path() {
     let mut interner = Interner::new();
     let mut diagnostics = DiagnosticBag::new();
     let file_id = make_file_id("/project/src/broken.ts", &mut interner);
+    let registry = FactCollectorRegistry::new();
 
     // extract_file_fact should return Some (parse errors are non-fatal) and
     // push at least one diagnostic whose `file` field is the root-relative path.
@@ -39,6 +41,7 @@ fn extract_diagnostic_parse_error_carries_root_relative_file_path() {
         &mut interner,
         &fs,
         &mut diagnostics,
+        &registry,
     );
 
     assert!(
@@ -74,6 +77,7 @@ fn extract_diagnostic_valid_file_produces_no_diagnostics() {
     let mut interner = Interner::new();
     let mut diagnostics = DiagnosticBag::new();
     let file_id = make_file_id("/project/src/index.ts", &mut interner);
+    let registry = FactCollectorRegistry::new();
 
     let fact = extract_file_fact(
         file_path,
@@ -82,6 +86,7 @@ fn extract_diagnostic_valid_file_produces_no_diagnostics() {
         &mut interner,
         &fs,
         &mut diagnostics,
+        &registry,
     );
 
     assert!(fact.is_some(), "expected Some for a valid .ts file");

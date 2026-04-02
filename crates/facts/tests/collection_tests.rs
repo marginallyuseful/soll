@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 use filescope_core::{DiagnosticBag, Interner, MemoryFs};
 use filescope_facts::collection::collect_facts;
+use filescope_facts::custom::registry::FactCollectorRegistry;
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -36,8 +37,9 @@ fn collect_facts_empty_list_returns_empty_map() {
     let mut interner = Interner::new();
     let mut diagnostics = DiagnosticBag::new();
     let root = Path::new("/project");
+    let registry = FactCollectorRegistry::new();
 
-    let map = collect_facts(&[], root, &mut interner, &fs, &mut diagnostics);
+    let map = collect_facts(&[], root, &mut interner, &fs, &mut diagnostics, &registry);
 
     assert_eq!(map.len(), 0, "empty input must yield empty map");
     assert!(diagnostics.is_empty(), "no diagnostics for empty input");
@@ -58,8 +60,16 @@ fn collect_facts_two_ts_files_returns_map_with_len_two() {
         PathBuf::from("/project/src/a.ts"),
         PathBuf::from("/project/src/b.ts"),
     ];
+    let registry = FactCollectorRegistry::new();
 
-    let map = collect_facts(&files, root, &mut interner, &fs, &mut diagnostics);
+    let map = collect_facts(
+        &files,
+        root,
+        &mut interner,
+        &fs,
+        &mut diagnostics,
+        &registry,
+    );
 
     assert_eq!(map.len(), 2, "expected two facts for two TS files");
     assert!(diagnostics.is_empty(), "no diagnostics for valid TS files");
@@ -75,8 +85,16 @@ fn collect_facts_skips_json_files_without_diagnostic() {
     let mut diagnostics = DiagnosticBag::new();
     let root = Path::new("/project");
     let files = vec![PathBuf::from("/project/package.json")];
+    let registry = FactCollectorRegistry::new();
 
-    let map = collect_facts(&files, root, &mut interner, &fs, &mut diagnostics);
+    let map = collect_facts(
+        &files,
+        root,
+        &mut interner,
+        &fs,
+        &mut diagnostics,
+        &registry,
+    );
 
     assert_eq!(map.len(), 0, "JSON file must not produce a fact");
     assert!(
@@ -98,8 +116,16 @@ fn collect_facts_nonexistent_file_adds_diagnostic_and_returns_other_facts() {
         PathBuf::from("/project/src/ok.ts"),
         PathBuf::from("/project/src/missing.ts"), // not in MemoryFs
     ];
+    let registry = FactCollectorRegistry::new();
 
-    let map = collect_facts(&files, root, &mut interner, &fs, &mut diagnostics);
+    let map = collect_facts(
+        &files,
+        root,
+        &mut interner,
+        &fs,
+        &mut diagnostics,
+        &registry,
+    );
 
     assert_eq!(map.len(), 1, "valid file must still produce a fact");
     assert_eq!(diagnostics.len(), 1, "one diagnostic for the missing file");

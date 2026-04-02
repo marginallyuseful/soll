@@ -6,6 +6,7 @@
 use std::path::Path;
 
 use filescope_core::{DiagnosticBag, FileId, Interner, MemoryFs};
+use filescope_facts::custom::registry::FactCollectorRegistry;
 use filescope_facts::extract::extract_file_fact;
 use filescope_facts::types::ContentHash;
 use proptest::prelude::*;
@@ -51,14 +52,16 @@ proptest! {
         let mut interner1 = Interner::new();
         let mut diag1 = DiagnosticBag::new();
         let fid1 = FileId::new(interner1.intern("/project/src/a.ts"));
+        let registry1 = FactCollectorRegistry::new();
 
         let mut interner2 = Interner::new();
         let mut diag2 = DiagnosticBag::new();
         let fid2 = FileId::new(interner2.intern("/project/src/a.ts"));
+        let registry2 = FactCollectorRegistry::new();
 
-        let fact1 = extract_file_fact(file_path, root, fid1, &mut interner1, &fs1, &mut diag1)
+        let fact1 = extract_file_fact(file_path, root, fid1, &mut interner1, &fs1, &mut diag1, &registry1)
             .expect("first extraction should succeed");
-        let fact2 = extract_file_fact(file_path, root, fid2, &mut interner2, &fs2, &mut diag2)
+        let fact2 = extract_file_fact(file_path, root, fid2, &mut interner2, &fs2, &mut diag2, &registry2)
             .expect("second extraction should succeed");
 
         prop_assert_eq!(fact1.content_hash, fact2.content_hash);
@@ -87,13 +90,15 @@ proptest! {
         let mut int1 = Interner::new();
         let mut d1 = DiagnosticBag::new();
         let fid1 = FileId::new(int1.intern("/project/src/b.ts"));
+        let reg1 = FactCollectorRegistry::new();
 
         let mut int2 = Interner::new();
         let mut d2 = DiagnosticBag::new();
         let fid2 = FileId::new(int2.intern("/project/src/b.ts"));
+        let reg2 = FactCollectorRegistry::new();
 
-        let f1 = extract_file_fact(file_path, root, fid1, &mut int1, &fs1, &mut d1).unwrap();
-        let f2 = extract_file_fact(file_path, root, fid2, &mut int2, &fs2, &mut d2).unwrap();
+        let f1 = extract_file_fact(file_path, root, fid1, &mut int1, &fs1, &mut d1, &reg1).unwrap();
+        let f2 = extract_file_fact(file_path, root, fid2, &mut int2, &fs2, &mut d2, &reg2).unwrap();
 
         prop_assert_eq!(f1.parsed.imports.len(), f2.parsed.imports.len());
         prop_assert_eq!(f1.parsed.exports.len(), f2.parsed.exports.len());
@@ -114,13 +119,15 @@ proptest! {
         let mut int1 = Interner::new();
         let mut d1 = DiagnosticBag::new();
         let fid1 = FileId::new(int1.intern("/project/src/c.ts"));
+        let reg1 = FactCollectorRegistry::new();
 
         let mut int2 = Interner::new();
         let mut d2 = DiagnosticBag::new();
         let fid2 = FileId::new(int2.intern("/project/src/c.ts"));
+        let reg2 = FactCollectorRegistry::new();
 
-        let f1 = extract_file_fact(file_path, root, fid1, &mut int1, &fs1, &mut d1).unwrap();
-        let f2 = extract_file_fact(file_path, root, fid2, &mut int2, &fs2, &mut d2).unwrap();
+        let f1 = extract_file_fact(file_path, root, fid1, &mut int1, &fs1, &mut d1, &reg1).unwrap();
+        let f2 = extract_file_fact(file_path, root, fid2, &mut int2, &fs2, &mut d2, &reg2).unwrap();
 
         prop_assert_eq!(f1.parsed.exports.len(), f2.parsed.exports.len());
     }
@@ -152,14 +159,16 @@ proptest! {
         }
 
         let root = Path::new("/project");
+        let reg1 = FactCollectorRegistry::new();
+        let reg2 = FactCollectorRegistry::new();
 
         let mut int1 = Interner::new();
         let mut d1 = DiagnosticBag::new();
-        let map1 = collect_facts(&paths, root, &mut int1, &fs1, &mut d1);
+        let map1 = collect_facts(&paths, root, &mut int1, &fs1, &mut d1, &reg1);
 
         let mut int2 = Interner::new();
         let mut d2 = DiagnosticBag::new();
-        let map2 = collect_facts(&paths, root, &mut int2, &fs2, &mut d2);
+        let map2 = collect_facts(&paths, root, &mut int2, &fs2, &mut d2, &reg2);
 
         prop_assert_eq!(map1.len(), map2.len());
     }

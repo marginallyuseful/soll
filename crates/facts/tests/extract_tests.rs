@@ -8,6 +8,7 @@ use std::path::Path;
 
 use filescope_core::category::{FileCategory, Language};
 use filescope_core::{DiagnosticBag, ErrorCode, FileId, Interner, MemoryFs};
+use filescope_facts::custom::registry::FactCollectorRegistry;
 use filescope_facts::extract::extract_file_fact;
 use filescope_facts::types::ContentHash;
 
@@ -27,6 +28,7 @@ fn extract_ts_file_returns_some_with_correct_category_hash_and_imports() {
     let mut interner = Interner::new();
     let mut diagnostics = DiagnosticBag::new();
     let file_id = make_file_id("/project/src/index.ts", &mut interner);
+    let registry = FactCollectorRegistry::new();
 
     let fact = extract_file_fact(
         file_path,
@@ -35,6 +37,7 @@ fn extract_ts_file_returns_some_with_correct_category_hash_and_imports() {
         &mut interner,
         &fs,
         &mut diagnostics,
+        &registry,
     );
 
     assert!(fact.is_some(), "expected Some for a valid .ts file");
@@ -58,6 +61,7 @@ fn extract_tsx_file_returns_some_with_tsx_language() {
     let mut interner = Interner::new();
     let mut diagnostics = DiagnosticBag::new();
     let file_id = make_file_id("/project/src/App.tsx", &mut interner);
+    let registry = FactCollectorRegistry::new();
 
     let fact = extract_file_fact(
         file_path,
@@ -66,6 +70,7 @@ fn extract_tsx_file_returns_some_with_tsx_language() {
         &mut interner,
         &fs,
         &mut diagnostics,
+        &registry,
     );
 
     assert!(fact.is_some(), "expected Some for a valid .tsx file");
@@ -85,6 +90,7 @@ fn extract_json_file_returns_none() {
     let mut interner = Interner::new();
     let mut diagnostics = DiagnosticBag::new();
     let file_id = make_file_id("/project/package.json", &mut interner);
+    let registry = FactCollectorRegistry::new();
 
     let fact = extract_file_fact(
         file_path,
@@ -93,6 +99,7 @@ fn extract_json_file_returns_none() {
         &mut interner,
         &fs,
         &mut diagnostics,
+        &registry,
     );
 
     assert!(fact.is_none(), "expected None for .json file");
@@ -109,6 +116,7 @@ fn extract_file_not_under_root_returns_none() {
     let mut interner = Interner::new();
     let mut diagnostics = DiagnosticBag::new();
     let file_id = make_file_id("/other/src/index.ts", &mut interner);
+    let registry = FactCollectorRegistry::new();
 
     let fact = extract_file_fact(
         file_path,
@@ -117,6 +125,7 @@ fn extract_file_not_under_root_returns_none() {
         &mut interner,
         &fs,
         &mut diagnostics,
+        &registry,
     );
 
     assert!(fact.is_none(), "expected None when file is outside root");
@@ -131,6 +140,7 @@ fn extract_nonexistent_file_returns_none_with_diagnostic() {
     let mut interner = Interner::new();
     let mut diagnostics = DiagnosticBag::new();
     let file_id = make_file_id("/project/src/missing.ts", &mut interner);
+    let registry = FactCollectorRegistry::new();
 
     let fact = extract_file_fact(
         file_path,
@@ -139,6 +149,7 @@ fn extract_nonexistent_file_returns_none_with_diagnostic() {
         &mut interner,
         &fs,
         &mut diagnostics,
+        &registry,
     );
 
     assert!(fact.is_none(), "expected None for nonexistent file");
@@ -157,6 +168,7 @@ fn extract_js_file_returns_some_with_javascript_language() {
     let mut interner = Interner::new();
     let mut diagnostics = DiagnosticBag::new();
     let file_id = make_file_id("/project/src/utils.js", &mut interner);
+    let registry = FactCollectorRegistry::new();
 
     let fact = extract_file_fact(
         file_path,
@@ -165,6 +177,7 @@ fn extract_js_file_returns_some_with_javascript_language() {
         &mut interner,
         &fs,
         &mut diagnostics,
+        &registry,
     );
 
     assert!(fact.is_some(), "expected Some for a valid .js file");
