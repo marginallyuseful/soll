@@ -21,7 +21,7 @@ use std::time::Instant;
 
 use filescope_core::vfs::Vfs;
 use filescope_core::workspace::WorkspaceTopology;
-use filescope_discovery::types::SourceSnapshot;
+use filescope_discovery::types::{DiscoveryMode, SourceSnapshot};
 use filescope_discovery::{DiscoveryOptions, ExplicitSources, GitSourceDiscovery, SourceDiscovery};
 use filescope_facts::custom::registry::FactCollectorRegistry;
 use filescope_graph::facts_pipeline::{
@@ -53,8 +53,11 @@ pub struct GraphInput {
 pub struct GraphTiming {
     /// Total elapsed time for the entire [`build_graph`] call in milliseconds.
     pub total_ms: u64,
-    /// Time spent in source file discovery (git or explicit) in milliseconds.
-    pub discovery_ms: u64,
+    /// Time spent enumerating source files (git index read / dirwalk) in milliseconds.
+    pub listing_ms: u64,
+    /// Time spent computing changed files (tree diff against base ref) in milliseconds.
+    /// Zero when change detection was not requested.
+    pub diff_ms: u64,
     /// Time spent in workspace topology discovery in milliseconds.
     pub topology_ms: u64,
     /// Granular timing from the facts pipeline phases.
@@ -92,12 +95,25 @@ pub fn build_graph(
     vfs: &dyn Vfs,
     registry: FactCollectorRegistry,
 ) -> Result<GraphInput, String> {
+    build_graph_with_mode(root, files_override, base_ref, DiscoveryMode::Auto, vfs, registry)
+}
+
+/// Like [`build_graph`] but accepts an explicit [`DiscoveryMode`].
+///
+/// Use [`DiscoveryMode::GitTracked`] to skip the untracked-file dirwalk
+/// when only committed files are relevant (e.g., CI-like `affected` runs).
+pub fn build_graph_with_mode(
+    root: &Path,
+    files_override: Option<Vec<PathBuf>>,
+    base_ref: Option<&str>,
+    mode: DiscoveryMode,
+    vfs: &dyn Vfs,
+    registry: FactCollectorRegistry,
+) -> Result<GraphInput, String> {
     let total_start = Instant::now();
 
-    // Phase 1: Discover source files — measure wall-clock time.
-    let discovery_start = Instant::now();
-    let snapshot = discover_sources(root, files_override, base_ref)?;
-    let discovery_ms = discovery_start.elapsed().as_millis() as u64;
+    // Phase 1: Discover source files.
+    let snapshot = discover_sources(root, files_override, base_ref, mode)?;
 
     // Phase 2: Discover workspace topology so the resolver can map bare
     // specifiers (e.g. "@scope/utils") to on-disk paths — measure wall-clock time.
@@ -113,13 +129,17 @@ pub fn build_graph(
     let total_ms = total_start.elapsed().as_millis() as u64;
     let parse_timing = result.parse_timing.clone();
 
+    let listing_ms = snapshot.listing_ms;
+    let diff_ms = snapshot.diff_ms;
+
     Ok(GraphInput {
         result,
         root: root.to_path_buf(),
         snapshot,
         timing: GraphTiming {
             total_ms,
-            discovery_ms,
+            listing_ms,
+            diff_ms,
             topology_ms,
             build: build_timing,
             parse_timing,
@@ -137,8 +157,10 @@ fn discover_sources(
     root: &Path,
     files_override: Option<Vec<PathBuf>>,
     base_ref: Option<&str>,
+    mode: DiscoveryMode,
 ) -> Result<SourceSnapshot, String> {
     let options = DiscoveryOptions {
+        mode,
         base_ref: base_ref.map(str::to_owned),
         ..Default::default()
     };

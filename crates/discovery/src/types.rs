@@ -18,6 +18,11 @@ pub struct SourceSnapshot {
     /// Files that changed relative to a base ref, if determinable.
     /// `None` means "change detection was not requested or not available".
     pub changed_files: Option<Vec<PathBuf>>,
+    /// Wall-clock time in milliseconds for enumerating source files.
+    pub listing_ms: u64,
+    /// Wall-clock time in milliseconds for computing changed files (tree diff).
+    /// Zero when change detection was not requested.
+    pub diff_ms: u64,
 }
 
 /// How the git-based discoverer should collect files.

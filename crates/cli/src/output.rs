@@ -118,8 +118,10 @@ pub struct ParseProfile {
 pub struct Timing {
     /// Wall-clock time for the entire command in milliseconds.
     pub total_ms: u64,
-    /// Time spent discovering source files (git or explicit) in milliseconds.
-    pub discovery_ms: u64,
+    /// Time spent enumerating source files (git index read / dirwalk) in milliseconds.
+    pub listing_ms: u64,
+    /// Time spent computing changed files (tree diff against base ref) in milliseconds.
+    pub diff_ms: u64,
     /// Time spent discovering workspace topology in milliseconds.
     pub topology_ms: u64,
     /// Time spent in `collect_facts` (parsing all source files) in milliseconds.

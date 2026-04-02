@@ -63,6 +63,8 @@ impl SourceDiscovery for ExplicitSources {
         Ok(SourceSnapshot {
             all_files,
             changed_files,
+            listing_ms: 0,
+            diff_ms: 0,
         })
     }
 }

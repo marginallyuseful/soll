@@ -16,6 +16,7 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Instant;
 
 use crate::error::DiscoveryError;
 use crate::filter::apply_filters;
@@ -26,6 +27,7 @@ use crate::types::{DiscoveryMode, DiscoveryOptions, SourceSnapshot};
 ///
 /// Uses `gix` (gitoxide) to read the git index for tracked files, and
 /// `git ls-files --others --exclude-standard` for untracked file detection.
+/// Change detection uses in-process gix tree diff (no subprocess).
 /// Construct via [`GitSourceDiscovery::new`] and call
 /// [`SourceDiscovery::discover`] with the desired [`DiscoveryOptions`].
 pub struct GitSourceDiscovery;
@@ -71,20 +73,25 @@ impl GitSourceDiscovery {
     ///
     /// Opens the repository at `root`, reads its index, collects entry paths as
     /// absolute paths, then applies extension and exclude filters from `options`.
-    /// Returns a [`SourceSnapshot`] with `changed_files: None` because this mode
-    /// only enumerates tracked files without diff information.
     fn discover_tracked(
         &self,
         root: &Path,
         options: &DiscoveryOptions,
     ) -> Result<SourceSnapshot, DiscoveryError> {
+        let listing_start = Instant::now();
         let files = self.collect_tracked_files(root)?;
         let filtered = apply_filters(files, root, options);
+        let listing_ms = listing_start.elapsed().as_millis() as u64;
+
+        let diff_start = Instant::now();
         let changed_files = self.maybe_compute_changed(root, options)?;
+        let diff_ms = diff_start.elapsed().as_millis() as u64;
 
         Ok(SourceSnapshot {
             all_files: filtered,
             changed_files,
+            listing_ms,
+            diff_ms,
         })
     }
 
@@ -92,14 +99,13 @@ impl GitSourceDiscovery {
     ///
     /// Combines tracked files from the git index with untracked non-ignored files
     /// detected via `git ls-files --others --exclude-standard`. The two sets are
-    /// deduplicated so that files appearing in both (e.g. staged but also present
-    /// on disk) appear exactly once. Extension and exclude filters are applied
-    /// after the union.
+    /// deduplicated so that files appearing in both appear exactly once.
     fn discover_all(
         &self,
         root: &Path,
         options: &DiscoveryOptions,
     ) -> Result<SourceSnapshot, DiscoveryError> {
+        let listing_start = Instant::now();
         let tracked = self.collect_tracked_files(root)?;
         let untracked = self.collect_untracked_files(root)?;
 
@@ -114,11 +120,17 @@ impl GitSourceDiscovery {
         }
 
         let filtered = apply_filters(files, root, options);
+        let listing_ms = listing_start.elapsed().as_millis() as u64;
+
+        let diff_start = Instant::now();
         let changed_files = self.maybe_compute_changed(root, options)?;
+        let diff_ms = diff_start.elapsed().as_millis() as u64;
 
         Ok(SourceSnapshot {
             all_files: filtered,
             changed_files,
+            listing_ms,
+            diff_ms,
         })
     }
 
@@ -134,9 +146,13 @@ impl GitSourceDiscovery {
         }
     }
 
-    /// Compute files changed between a base ref and HEAD.
+    /// Compute files changed between a base ref and HEAD using in-process gix tree diff.
     ///
-    /// Runs `git diff --name-only <base_ref> HEAD` as a subprocess for reliability.
+    /// Resolves both refs to their commit trees and uses the low-level
+    /// [`gix_diff::tree`] API to walk changes by OID comparison only — no blob
+    /// diffing, no rename tracking. This avoids the ~150ms overhead of spawning
+    /// a `git diff` subprocess.
+    ///
     /// Returns absolute paths filtered by the same extension/exclude rules as the
     /// main file list. Returns [`DiscoveryError::InvalidBaseRef`] if the ref cannot
     /// be resolved.
@@ -146,24 +162,69 @@ impl GitSourceDiscovery {
         base_ref: &str,
         options: &DiscoveryOptions,
     ) -> Result<Vec<PathBuf>, DiscoveryError> {
-        let output = Command::new("git")
-            .args(["diff", "--name-only", base_ref, "HEAD"])
-            .current_dir(root)
-            .output()?;
+        let repo = gix::open(root).map_err(|e| DiscoveryError::Git(Box::new(e)))?;
 
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            return Err(DiscoveryError::InvalidBaseRef {
+        // Resolve base ref and HEAD to tree objects.
+        let base_id = repo
+            .rev_parse_single(base_ref)
+            .map_err(|_| DiscoveryError::InvalidBaseRef {
                 ref_name: base_ref.to_string(),
-                reason: stderr.trim().to_string(),
-            });
-        }
+                reason: format!("cannot resolve '{base_ref}'"),
+            })?
+            .detach();
 
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let files: Vec<PathBuf> = stdout
-            .lines()
-            .filter(|line| !line.is_empty())
-            .map(|line| root.join(line))
+        let head_id = repo
+            .rev_parse_single("HEAD")
+            .map_err(|e| DiscoveryError::Git(Box::new(e)))?
+            .detach();
+
+        let base_tree = repo
+            .find_object(base_id)
+            .map_err(|e| DiscoveryError::Git(Box::new(e)))?
+            .peel_to_tree()
+            .map_err(|e| DiscoveryError::Git(Box::new(e)))?;
+
+        let head_tree = repo
+            .find_object(head_id)
+            .map_err(|e| DiscoveryError::Git(Box::new(e)))?
+            .peel_to_tree()
+            .map_err(|e| DiscoveryError::Git(Box::new(e)))?;
+
+        // Low-level tree diff: compares entries by OID only, no blob diffing.
+        let mut recorder = gix_diff::tree::Recorder::default();
+        gix_diff::tree(
+            gix_object::TreeRefIter::from_bytes(&base_tree.data),
+            gix_object::TreeRefIter::from_bytes(&head_tree.data),
+            gix_diff::tree::State::default(),
+            &repo.objects,
+            &mut recorder,
+        )
+        .map_err(|e| DiscoveryError::Git(Box::new(e)))?;
+
+        // Collect non-tree changes as absolute paths.
+        use gix_diff::tree::recorder::Change as RecChange;
+        let files: Vec<PathBuf> = recorder
+            .records
+            .iter()
+            .filter_map(|change| {
+                let (path, mode) = match change {
+                    RecChange::Addition {
+                        path, entry_mode, ..
+                    } => (path, entry_mode),
+                    RecChange::Deletion {
+                        path, entry_mode, ..
+                    } => (path, entry_mode),
+                    RecChange::Modification {
+                        path, entry_mode, ..
+                    } => (path, entry_mode),
+                };
+                // Skip tree (directory) entries — only collect file-level changes.
+                if mode.is_tree() {
+                    return None;
+                }
+                let rel = gix::path::from_bstr(gix::bstr::BStr::new(path.as_slice()));
+                Some(root.join(rel))
+            })
             .collect();
 
         Ok(apply_filters(files, root, options))

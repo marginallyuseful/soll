@@ -30,6 +30,8 @@ fn source_snapshot_empty() {
     let snap = SourceSnapshot {
         all_files: vec![],
         changed_files: None,
+        listing_ms: 0,
+        diff_ms: 0,
     };
     assert!(snap.all_files.is_empty());
     assert!(snap.changed_files.is_none());
@@ -40,6 +42,8 @@ fn source_snapshot_with_changed_files() {
     let snap = SourceSnapshot {
         all_files: vec![PathBuf::from("/src/main.rs"), PathBuf::from("/src/lib.rs")],
         changed_files: Some(vec![PathBuf::from("/src/lib.rs")]),
+        listing_ms: 0,
+        diff_ms: 0,
     };
     assert_eq!(snap.all_files.len(), 2);
     let changed = snap.changed_files.expect("changed_files should be Some");

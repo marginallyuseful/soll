@@ -66,12 +66,12 @@ fn cli_graph_builder_timing_non_negative() {
 
     // u64 cannot be negative, but we verify total_ms is a meaningful upper bound.
     let t = &result.timing;
-    // discovery_ms + topology_ms + build phases must be <= total_ms.
+    // listing_ms + topology_ms + build phases must be <= total_ms.
     assert!(
-        t.total_ms >= t.discovery_ms,
-        "total_ms ({}) must be >= discovery_ms ({})",
+        t.total_ms >= t.listing_ms,
+        "total_ms ({}) must be >= listing_ms ({})",
         t.total_ms,
-        t.discovery_ms
+        t.listing_ms
     );
 }
 

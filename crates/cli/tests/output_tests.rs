@@ -11,7 +11,8 @@ use filescope_cli::output::{CliError, CliResponse, ReducerGroupTiming, ReducerTi
 fn cli_output_ok_response_serialises_correctly() {
     let timing = Timing {
         total_ms: 42,
-        discovery_ms: 5,
+        listing_ms: 5,
+        diff_ms: 2,
         topology_ms: 3,
         facts_ms: 20,
         base_graph_ms: 2,
@@ -49,7 +50,8 @@ fn cli_output_ok_response_serialises_correctly() {
     assert_eq!(value["data"][0], "src/a.ts");
     assert_eq!(value["errors"][0]["code"], "W001");
     assert_eq!(value["timing"]["totalMs"], 42);
-    assert_eq!(value["timing"]["discoveryMs"], 5);
+    assert_eq!(value["timing"]["listingMs"], 5);
+    assert_eq!(value["timing"]["diffMs"], 2);
     assert_eq!(value["timing"]["topologyMs"], 3);
     assert_eq!(value["timing"]["factsMs"], 20);
     assert_eq!(value["timing"]["baseGraphMs"], 2);
@@ -139,7 +141,8 @@ fn cli_output_cli_error_optional_fields_present_when_some() {
 fn cli_output_timing_default_produces_all_zeros() {
     let timing = Timing::default();
     assert_eq!(timing.total_ms, 0);
-    assert_eq!(timing.discovery_ms, 0);
+    assert_eq!(timing.listing_ms, 0);
+    assert_eq!(timing.diff_ms, 0);
     assert_eq!(timing.topology_ms, 0);
     assert_eq!(timing.facts_ms, 0);
     assert_eq!(timing.base_graph_ms, 0);
@@ -158,7 +161,8 @@ fn cli_output_timing_default_produces_all_zeros() {
 fn cli_output_timing_serialises_to_camel_case() {
     let timing = Timing {
         total_ms: 100,
-        discovery_ms: 10,
+        listing_ms: 10,
+        diff_ms: 3,
         topology_ms: 5,
         facts_ms: 60,
         base_graph_ms: 3,
@@ -197,9 +201,10 @@ fn cli_output_timing_serialises_to_camel_case() {
 
     assert!(value.get("totalMs").is_some(), "totalMs must be camelCase");
     assert!(
-        value.get("discoveryMs").is_some(),
-        "discoveryMs must be camelCase"
+        value.get("listingMs").is_some(),
+        "listingMs must be camelCase"
     );
+    assert!(value.get("diffMs").is_some(), "diffMs must be camelCase");
     assert!(
         value.get("topologyMs").is_some(),
         "topologyMs must be camelCase"
@@ -238,7 +243,8 @@ fn cli_output_timing_serialises_to_camel_case() {
 
     // Snake_case variants must be absent.
     assert!(value.get("total_ms").is_none());
-    assert!(value.get("discovery_ms").is_none());
+    assert!(value.get("listing_ms").is_none());
+    assert!(value.get("diff_ms").is_none());
     assert!(value.get("topology_ms").is_none());
 }
 
@@ -260,6 +266,6 @@ fn cli_output_full_envelope_structure_matches_spec() {
     assert!(value.get("ok").is_some());
     let timing_val = &value["timing"];
     assert!(timing_val.get("totalMs").is_some());
-    assert!(timing_val.get("discoveryMs").is_some());
+    assert!(timing_val.get("listingMs").is_some());
     assert!(timing_val.get("specifierReducers").is_some());
 }

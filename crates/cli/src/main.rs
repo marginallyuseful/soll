@@ -36,7 +36,7 @@ use clap::{Args, Parser, Subcommand};
 
 use filescope_cli::affected::{AffectedData, AffectedFiles};
 use filescope_cli::explain::explain_affected;
-use filescope_cli::graph_builder::{build_graph, GraphTiming};
+use filescope_cli::graph_builder::{build_graph, build_graph_with_mode, GraphTiming};
 use filescope_cli::inspect::{inspect_file, InspectData};
 use filescope_cli::output::{
     CliError, CliResponse, FileTimingEntry, ParseProfile, ReducerGroupTiming, ReducerTiming, Timing,
@@ -229,8 +229,23 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
     let registry = build_registry_from_flag(args.collectors.as_deref());
 
     // Build the import graph using the shared build_graph helper.
-    // Pass base_ref for git-based change detection when --files is not set.
-    let graph_input = build_graph(&cwd, files_override, args.base.as_deref(), &OsFs, registry)?;
+    // Skip base_ref when --changed is explicitly provided: the caller already
+    // knows which files changed, so the tree diff is wasted work.
+    let base_ref = if args.changed.is_empty() {
+        args.base.as_deref()
+    } else {
+        None
+    };
+
+    // Use GitTracked mode when --base or --changed is provided: these are
+    // CI-like invocations where only committed files are relevant. Skipping
+    // the untracked-file subprocess saves ~50-100ms.
+    let mode = if args.base.is_some() || !args.changed.is_empty() {
+        filescope_discovery::types::DiscoveryMode::GitTracked
+    } else {
+        filescope_discovery::types::DiscoveryMode::Auto
+    };
+    let graph_input = build_graph_with_mode(&cwd, files_override, base_ref, mode, &OsFs, registry)?;
 
     let snapshot = graph_input.snapshot;
     let build_result = graph_input.result;
@@ -439,7 +454,8 @@ fn timing_to_output(gt: &GraphTiming, affected_ms: u64) -> Timing {
 
     Timing {
         total_ms: gt.total_ms,
-        discovery_ms: gt.discovery_ms,
+        listing_ms: gt.listing_ms,
+        diff_ms: gt.diff_ms,
         topology_ms: gt.topology_ms,
         facts_ms: gt.build.facts_ms,
         base_graph_ms: gt.build.base_graph_ms,

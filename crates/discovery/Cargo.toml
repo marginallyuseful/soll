@@ -5,7 +5,9 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-gix = { version = "0.68", default-features = false, features = ["index"] }
+gix = { version = "0.68", default-features = false, features = ["index", "revision"] }
+gix-diff = { version = "0.48", default-features = false }
+gix-object = "0.46"
 thiserror = "1"
 
 [dev-dependencies]
