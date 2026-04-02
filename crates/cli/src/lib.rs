@@ -1,7 +1,9 @@
 //! `filescope-cli` library component.
 //!
-//! Exposes the JSON output envelope types so that integration tests and
-//! downstream consumers can import them without depending on the binary target.
-//! The actual `filescope` binary entry-point lives in `main.rs`.
+//! Exposes the JSON output envelope types and shared graph construction
+//! so that integration tests and downstream consumers can import them
+//! without depending on the binary target. The actual `filescope` binary
+//! entry-point lives in `main.rs`.
 
+pub mod graph_builder;
 pub mod output;
