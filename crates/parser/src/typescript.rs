@@ -1,10 +1,17 @@
+use std::collections::HashSet;
+
 use filescope_core::{
     Diagnostic, DiagnosticBag, ErrorCode, FileId, Interner, LineColumn, ModuleSpecifier, Span,
     SymbolId,
 };
-use tree_sitter::Node;
-
-use std::collections::HashSet;
+use oxc_allocator::Allocator;
+use oxc_ast::ast::{
+    Argument, BindingPattern, Declaration, ExportAllDeclaration, ExportDefaultDeclaration,
+    ExportDefaultDeclarationKind, ExportNamedDeclaration, Expression, Function, ImportDeclaration,
+    ImportDeclarationSpecifier, Statement,
+};
+use oxc_parser::Parser;
+use oxc_span::SourceType;
 
 use crate::types::{
     DynamicImportRecord, ExportKind, ExportRecord, ExportedName, ImportRecord, ImportedName,
@@ -13,12 +20,12 @@ use crate::types::{
 
 /// Parses a TypeScript/TSX source string into a [`ParsedFile`].
 ///
-/// Runs tree-sitter, then extracts static imports, exports, dynamic `import()` calls,
-/// and test cases. Parse errors are pushed into `diagnostics` rather than failing,
-/// so callers always receive a best-effort result.
+/// Uses oxc_parser for fast, accurate parsing. Extracts static imports, exports,
+/// dynamic `import()` calls, and test cases. Parse errors are pushed into
+/// `diagnostics` rather than failing, so callers always receive a best-effort result.
 ///
-/// When `is_tsx` is true, uses the TSX grammar which supports JSX syntax;
-/// when false, uses the plain TypeScript grammar. Callers should derive
+/// When `is_tsx` is true, uses the TSX source type which supports JSX syntax;
+/// when false, uses the plain TypeScript source type. Callers should derive
 /// this flag from the file extension (`.tsx` vs `.ts`).
 pub fn parse_typescript(
     source: &str,
@@ -27,31 +34,83 @@ pub fn parse_typescript(
     interner: &mut Interner,
     diagnostics: &mut DiagnosticBag,
 ) -> ParsedFile {
-    let mut parser = tree_sitter::Parser::new();
-    let language = if is_tsx {
-        &tree_sitter_typescript::LANGUAGE_TSX
+    // The Allocator owns all arena-allocated AST nodes. It must outlive all references
+    // to AST data — we extract everything we need (intern strings, copy spans) before
+    // it is dropped at the end of this function.
+    let allocator = Allocator::default();
+
+    let source_type = if is_tsx {
+        SourceType::tsx()
     } else {
-        &tree_sitter_typescript::LANGUAGE_TYPESCRIPT
+        SourceType::ts()
     };
-    parser
-        .set_language(&(*language).into())
-        .expect("failed to load grammar");
 
-    let tree = parser.parse(source, None).expect("failed to parse");
-    let root = tree.root_node();
+    let parser_return = Parser::new(&allocator, source, source_type).parse();
 
-    // Collect parse errors from ERROR nodes
-    collect_parse_errors(root, source, diagnostics);
+    // Map oxc parse errors to our Diagnostic type.
+    // Extract the first label's byte offset to derive a 1-based line:column location.
+    for error in parser_return.errors {
+        let message = error.to_string();
+        let location = error
+            .labels
+            .as_deref()
+            .and_then(|labels| labels.first())
+            .map(|label| offset_to_line_column(source, label.offset() as u32));
+        let span = error
+            .labels
+            .as_deref()
+            .and_then(|labels| labels.first())
+            .map(|label| Span {
+                start: label.offset() as u32,
+                end: (label.offset() + label.len()) as u32,
+            });
+
+        let mut diag = Diagnostic::new(ErrorCode::ParseError, message);
+        if let Some(loc) = location {
+            diag = diag.with_location(loc);
+        }
+        if let Some(sp) = span {
+            diag = diag.with_span(sp);
+        }
+        diagnostics.push(diag);
+    }
+
+    let program = parser_return.program;
 
     let mut imports = Vec::new();
     let mut exports = Vec::new();
     let mut dynamic_imports = Vec::new();
 
-    extract_imports(root, source, interner, &mut imports);
-    extract_exports(root, source, interner, &mut exports);
-    extract_dynamic_imports(root, source, interner, &mut dynamic_imports);
+    for stmt in &program.body {
+        match stmt {
+            Statement::ImportDeclaration(decl) => {
+                if let Some(record) = extract_import_declaration(decl, interner) {
+                    imports.push(record);
+                }
+            }
+            Statement::ExportNamedDeclaration(decl) => {
+                if let Some(record) = extract_export_named(decl, interner) {
+                    exports.push(record);
+                }
+            }
+            Statement::ExportDefaultDeclaration(decl) => {
+                if let Some(record) = extract_export_default(decl, interner) {
+                    exports.push(record);
+                }
+            }
+            Statement::ExportAllDeclaration(decl) => {
+                if let Some(record) = extract_export_all(decl, interner) {
+                    exports.push(record);
+                }
+            }
+            _ => {}
+        }
 
-    // Collect imported symbol names for test case symbol tracking
+        // Scan every statement for dynamic import() calls.
+        collect_dynamic_imports_stmt(stmt, interner, &mut dynamic_imports);
+    }
+
+    // Build the set of imported symbol names for test-case symbol tracking.
     let imported_symbols: HashSet<String> = imports
         .iter()
         .flat_map(|imp| {
@@ -70,7 +129,9 @@ pub fn parse_typescript(
         .collect();
 
     let mut test_cases = Vec::new();
-    extract_test_cases(root, source, interner, &imported_symbols, &mut test_cases);
+    for stmt in &program.body {
+        collect_test_cases_stmt(stmt, interner, &imported_symbols, &mut test_cases);
+    }
 
     ParsedFile {
         file_id,
@@ -81,59 +142,47 @@ pub fn parse_typescript(
     }
 }
 
-fn extract_imports(
-    root: Node,
-    source: &str,
-    interner: &mut Interner,
-    imports: &mut Vec<ImportRecord>,
-) {
-    let mut cursor = root.walk();
-    for child in root.children(&mut cursor) {
-        if child.kind() == "import_statement" {
-            if let Some(record) = extract_import_statement(child, source, interner) {
-                imports.push(record);
-            }
-        }
-    }
-}
+// ── Import extraction ─────────────────────────────────────────────────────────
 
-fn extract_import_statement(
-    node: Node,
-    source: &str,
+/// Extracts a single static import declaration into an [`ImportRecord`].
+fn extract_import_declaration(
+    decl: &ImportDeclaration<'_>,
     interner: &mut Interner,
 ) -> Option<ImportRecord> {
-    let span = Span {
-        start: node.start_byte() as u32,
-        end: node.end_byte() as u32,
-    };
+    use oxc_ast::ast::ImportOrExportKind;
 
-    let specifier_str = find_import_source(node, source)?;
-    let specifier = ModuleSpecifier::new(interner.intern(specifier_str));
+    let specifier = ModuleSpecifier::new(interner.intern(decl.source.value.as_str()));
+    let span = Span {
+        start: decl.span.start,
+        end: decl.span.end,
+    };
+    let is_type_only = decl.import_kind == ImportOrExportKind::Type;
 
     let mut names = Vec::new();
     let mut default = None;
     let mut namespace = None;
-    let mut has_import_clause = false;
-    let mut is_type_only = false;
+    let has_import_clause = decl.specifiers.as_ref().is_some_and(|s| !s.is_empty());
 
-    let mut cursor = node.walk();
-    for child in node.children(&mut cursor) {
-        if child.kind() == "import_clause" {
-            has_import_clause = true;
-            extract_import_clause(
-                child,
-                source,
-                interner,
-                &mut names,
-                &mut default,
-                &mut namespace,
-            );
-        } else if child.kind() == "type" || source[child.byte_range()].trim() == "type" {
-            is_type_only = true;
+    if let Some(specifiers) = &decl.specifiers {
+        for spec in specifiers {
+            match spec {
+                ImportDeclarationSpecifier::ImportSpecifier(s) => {
+                    let local_name = s.local.name.as_str();
+                    let imported_name = s.imported.name().as_str();
+                    names.push(ImportedName {
+                        local: SymbolId::new(interner.intern(local_name)),
+                        imported: SymbolId::new(interner.intern(imported_name)),
+                    });
+                }
+                ImportDeclarationSpecifier::ImportDefaultSpecifier(s) => {
+                    default = Some(SymbolId::new(interner.intern(s.local.name.as_str())));
+                }
+                ImportDeclarationSpecifier::ImportNamespaceSpecifier(s) => {
+                    namespace = Some(SymbolId::new(interner.intern(s.local.name.as_str())));
+                }
+            }
         }
     }
-
-    let is_side_effect = !has_import_clause;
 
     Some(ImportRecord {
         specifier,
@@ -141,688 +190,514 @@ fn extract_import_statement(
         default,
         namespace,
         is_type_only,
-        is_side_effect,
+        is_side_effect: !has_import_clause,
         span,
     })
 }
 
-fn find_import_source<'a>(node: Node, source: &'a str) -> Option<&'a str> {
-    let mut cursor = node.walk();
-    for child in node.children(&mut cursor) {
-        if child.kind() == "string" {
-            return Some(strip_quotes(&source[child.byte_range()]));
-        }
-    }
-    None
-}
+// ── Export extraction ─────────────────────────────────────────────────────────
 
-fn strip_quotes(s: &str) -> &str {
-    let s = s.trim();
-    if (s.starts_with('"') && s.ends_with('"')) || (s.starts_with('\'') && s.ends_with('\'')) {
-        &s[1..s.len() - 1]
-    } else {
-        s
-    }
-}
-
-fn extract_import_clause(
-    node: Node,
-    source: &str,
-    interner: &mut Interner,
-    names: &mut Vec<ImportedName>,
-    default: &mut Option<SymbolId>,
-    namespace: &mut Option<SymbolId>,
-) {
-    let mut cursor = node.walk();
-    for child in node.children(&mut cursor) {
-        match child.kind() {
-            "identifier" => {
-                let name = &source[child.byte_range()];
-                *default = Some(SymbolId::new(interner.intern(name)));
-            }
-            "named_imports" => {
-                extract_named_imports(child, source, interner, names);
-            }
-            "namespace_import" => {
-                let mut inner = child.walk();
-                for grandchild in child.children(&mut inner) {
-                    if grandchild.kind() == "identifier" {
-                        let name = &source[grandchild.byte_range()];
-                        *namespace = Some(SymbolId::new(interner.intern(name)));
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-}
-
-fn extract_named_imports(
-    node: Node,
-    source: &str,
-    interner: &mut Interner,
-    names: &mut Vec<ImportedName>,
-) {
-    let mut cursor = node.walk();
-    for child in node.children(&mut cursor) {
-        if child.kind() == "import_specifier" {
-            let mut local_name = None;
-            let mut imported_name = None;
-            let mut has_alias = false;
-
-            let mut inner = child.walk();
-            let children: Vec<_> = child.children(&mut inner).collect();
-
-            for grandchild in &children {
-                if grandchild.kind() == "identifier" {
-                    let name = &source[grandchild.byte_range()];
-                    if !has_alias {
-                        imported_name = Some(name);
-                        local_name = Some(name);
-                    } else {
-                        local_name = Some(name);
-                    }
-                } else if grandchild.kind() == "as"
-                    || source[grandchild.byte_range()].trim() == "as"
-                {
-                    has_alias = true;
-                }
-            }
-
-            if let (Some(local), Some(imported)) = (local_name, imported_name) {
-                names.push(ImportedName {
-                    local: SymbolId::new(interner.intern(local)),
-                    imported: SymbolId::new(interner.intern(imported)),
-                });
-            }
-        }
-    }
-}
-
-fn extract_dynamic_imports(
-    root: Node,
-    source: &str,
-    interner: &mut Interner,
-    dynamic_imports: &mut Vec<DynamicImportRecord>,
-) {
-    extract_dynamic_imports_recursive(root, source, interner, dynamic_imports);
-}
-
-fn extract_dynamic_imports_recursive(
-    node: Node,
-    source: &str,
-    interner: &mut Interner,
-    dynamic_imports: &mut Vec<DynamicImportRecord>,
-) {
-    // Look for call_expression with import as the function
-    if node.kind() == "call_expression" {
-        let mut cursor = node.walk();
-        let children: Vec<_> = node.children(&mut cursor).collect();
-
-        if let Some(first) = children.first() {
-            if first.kind() == "import" {
-                // This is import(...) — find the argument
-                if let Some(args) = children.get(1) {
-                    if args.kind() == "arguments" {
-                        let mut arg_cursor = args.walk();
-                        for arg in args.children(&mut arg_cursor) {
-                            if arg.kind() == "string" {
-                                let specifier_str = strip_quotes(&source[arg.byte_range()]);
-                                dynamic_imports.push(DynamicImportRecord {
-                                    specifier: ModuleSpecifier::new(interner.intern(specifier_str)),
-                                    span: Span {
-                                        start: node.start_byte() as u32,
-                                        end: node.end_byte() as u32,
-                                    },
-                                });
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    // Recurse into children
-    let mut cursor = node.walk();
-    for child in node.children(&mut cursor) {
-        extract_dynamic_imports_recursive(child, source, interner, dynamic_imports);
-    }
-}
-
-fn extract_exports(
-    root: Node,
-    source: &str,
-    interner: &mut Interner,
-    exports: &mut Vec<ExportRecord>,
-) {
-    let mut cursor = root.walk();
-    for child in root.children(&mut cursor) {
-        if child.kind() == "export_statement" {
-            if let Some(record) = extract_export_statement(child, source, interner) {
-                exports.push(record);
-            }
-        }
-    }
-}
-
-fn extract_export_statement(
-    node: Node,
-    source: &str,
+/// Extracts a named export declaration (`export { a, b }` or `export const x = …`).
+fn extract_export_named(
+    decl: &ExportNamedDeclaration<'_>,
     interner: &mut Interner,
 ) -> Option<ExportRecord> {
+    use oxc_ast::ast::ImportOrExportKind;
+
     let span = Span {
-        start: node.start_byte() as u32,
-        end: node.end_byte() as u32,
+        start: decl.span.start,
+        end: decl.span.end,
     };
+    let is_type_only = decl.export_kind == ImportOrExportKind::Type;
 
-    let mut cursor = node.walk();
-    let children: Vec<_> = node.children(&mut cursor).collect();
-
-    // Check for "default" keyword
-    let has_default = children.iter().any(|c| c.kind() == "default");
-
-    // Check for re-export source (export ... from 'source')
-    let has_source = find_import_source(node, source).is_some();
-
-    // Check for type-only export
-    let is_type_only = children
-        .iter()
-        .any(|c| c.kind() == "type" || source[c.byte_range()].trim() == "type");
-
-    if has_source {
-        return extract_reexport(&children, node, source, interner, is_type_only, span);
-    }
-
-    if has_default {
-        // Default export
-        return extract_default_export(&children, source, interner, is_type_only, span);
-    }
-
-    // Check for export clause: export { a, b }
-    for child in &children {
-        if child.kind() == "export_clause" {
-            let names = extract_export_clause(*child, source, interner);
-            return Some(ExportRecord {
-                kind: ExportKind::Named,
-                names,
-                is_type_only,
-                span,
-            });
-        }
-    }
-
-    // Inline export: export const/function/class/interface/type/enum
-    extract_inline_export(&children, source, interner, is_type_only, span)
-}
-
-fn extract_reexport(
-    children: &[Node],
-    node: Node,
-    source: &str,
-    interner: &mut Interner,
-    is_type_only: bool,
-    span: Span,
-) -> Option<ExportRecord> {
-    let source_str = find_import_source(node, source)?;
-    let source_specifier = ModuleSpecifier::new(interner.intern(source_str));
-
-    // Check for namespace re-export: export * as Foo from 'x'
-    let ns_export = children.iter().find(|c| c.kind() == "namespace_export");
-    if let Some(ns_node) = ns_export {
-        let mut walker = ns_node.walk();
-        let ns_name = ns_node
-            .children(&mut walker)
-            .find(|c| c.kind() == "identifier")
-            .map(|c| &source[c.byte_range()]);
-        if let Some(name) = ns_name {
-            return Some(ExportRecord {
-                kind: ExportKind::ReExportNamespace {
-                    source: source_specifier,
-                    namespace: SymbolId::new(interner.intern(name)),
-                },
-                names: vec![],
-                is_type_only,
-                span,
-            });
-        }
-    }
-
-    // Check for wildcard: export * from 'x'
-    let has_wildcard = children.iter().any(|c| c.kind() == "*");
-
-    if has_wildcard {
+    // Re-export with a source: `export { a } from './mod'`
+    if let Some(source) = &decl.source {
+        let source_specifier = ModuleSpecifier::new(interner.intern(source.value.as_str()));
+        let names: Vec<ExportedName> = decl
+            .specifiers
+            .iter()
+            .map(|s| ExportedName {
+                local: SymbolId::new(interner.intern(s.local.name().as_str())),
+                exported: SymbolId::new(interner.intern(s.exported.name().as_str())),
+            })
+            .collect();
         return Some(ExportRecord {
-            kind: ExportKind::ReExportWildcard {
+            kind: ExportKind::ReExportNamed {
                 source: source_specifier,
             },
-            names: vec![],
+            names,
             is_type_only,
             span,
         });
     }
 
-    // Named re-export: export { a, b } from 'x'
-    for child in children {
-        if child.kind() == "export_clause" {
-            let names = extract_export_clause(*child, source, interner);
-            return Some(ExportRecord {
-                kind: ExportKind::ReExportNamed {
-                    source: source_specifier,
-                },
-                names,
-                is_type_only,
-                span,
-            });
-        }
+    // Export clause: `export { a, b }`
+    if !decl.specifiers.is_empty() {
+        let names: Vec<ExportedName> = decl
+            .specifiers
+            .iter()
+            .map(|s| ExportedName {
+                local: SymbolId::new(interner.intern(s.local.name().as_str())),
+                exported: SymbolId::new(interner.intern(s.exported.name().as_str())),
+            })
+            .collect();
+        return Some(ExportRecord {
+            kind: ExportKind::Named,
+            names,
+            is_type_only,
+            span,
+        });
+    }
+
+    // Inline export: `export const/function/class/interface/type/enum …`
+    if let Some(declaration) = &decl.declaration {
+        return extract_declaration_names(declaration, is_type_only, span, interner);
     }
 
     None
 }
 
-fn extract_default_export(
-    children: &[Node],
-    source: &str,
-    interner: &mut Interner,
+/// Extracts the exported name(s) from an inline declaration.
+fn extract_declaration_names(
+    decl: &Declaration<'_>,
     is_type_only: bool,
     span: Span,
+    interner: &mut Interner,
 ) -> Option<ExportRecord> {
-    let mut names = Vec::new();
-
-    for child in children {
-        match child.kind() {
-            "function_declaration" | "generator_function_declaration" => {
-                if let Some(name) = find_declaration_name(*child, source) {
-                    let sym = SymbolId::new(interner.intern(name));
-                    names.push(ExportedName {
-                        local: sym,
-                        exported: SymbolId::new(interner.intern("default")),
-                    });
-                }
+    match decl {
+        Declaration::VariableDeclaration(v) => {
+            let names: Vec<ExportedName> = v
+                .declarations
+                .iter()
+                .filter_map(|declarator| {
+                    if let BindingPattern::BindingIdentifier(id) = &declarator.id {
+                        let sym = SymbolId::new(interner.intern(id.name.as_str()));
+                        Some(ExportedName {
+                            local: sym,
+                            exported: sym,
+                        })
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            if names.is_empty() {
+                return None;
             }
-            "class_declaration" => {
-                if let Some(name) = find_declaration_name(*child, source) {
-                    let sym = SymbolId::new(interner.intern(name));
-                    names.push(ExportedName {
-                        local: sym,
-                        exported: SymbolId::new(interner.intern("default")),
-                    });
-                }
-            }
-            _ => {}
+            Some(ExportRecord {
+                kind: ExportKind::Named,
+                names,
+                is_type_only,
+                span,
+            })
         }
+        Declaration::FunctionDeclaration(f) => {
+            let name = f.id.as_ref()?.name.as_str();
+            let sym = SymbolId::new(interner.intern(name));
+            Some(ExportRecord {
+                kind: ExportKind::Named,
+                names: vec![ExportedName {
+                    local: sym,
+                    exported: sym,
+                }],
+                is_type_only,
+                span,
+            })
+        }
+        Declaration::ClassDeclaration(c) => {
+            let name = c.id.as_ref()?.name.as_str();
+            let sym = SymbolId::new(interner.intern(name));
+            Some(ExportRecord {
+                kind: ExportKind::Named,
+                names: vec![ExportedName {
+                    local: sym,
+                    exported: sym,
+                }],
+                is_type_only,
+                span,
+            })
+        }
+        Declaration::TSTypeAliasDeclaration(t) => {
+            let sym = SymbolId::new(interner.intern(t.id.name.as_str()));
+            Some(ExportRecord {
+                kind: ExportKind::Named,
+                names: vec![ExportedName {
+                    local: sym,
+                    exported: sym,
+                }],
+                is_type_only,
+                span,
+            })
+        }
+        Declaration::TSInterfaceDeclaration(t) => {
+            let sym = SymbolId::new(interner.intern(t.id.name.as_str()));
+            Some(ExportRecord {
+                kind: ExportKind::Named,
+                names: vec![ExportedName {
+                    local: sym,
+                    exported: sym,
+                }],
+                is_type_only,
+                span,
+            })
+        }
+        Declaration::TSEnumDeclaration(t) => {
+            let sym = SymbolId::new(interner.intern(t.id.name.as_str()));
+            Some(ExportRecord {
+                kind: ExportKind::Named,
+                names: vec![ExportedName {
+                    local: sym,
+                    exported: sym,
+                }],
+                is_type_only,
+                span,
+            })
+        }
+        _ => None,
     }
+}
+
+/// Extracts a default export declaration (`export default …`).
+fn extract_export_default(
+    decl: &ExportDefaultDeclaration<'_>,
+    interner: &mut Interner,
+) -> Option<ExportRecord> {
+    let span = Span {
+        start: decl.span.start,
+        end: decl.span.end,
+    };
+
+    let names = match &decl.declaration {
+        ExportDefaultDeclarationKind::FunctionDeclaration(f) => {
+            extract_function_export_name(f, interner)
+        }
+        ExportDefaultDeclarationKind::ClassDeclaration(c) => {
+            if let Some(id) = &c.id {
+                let sym = SymbolId::new(interner.intern(id.name.as_str()));
+                vec![ExportedName {
+                    local: sym,
+                    exported: SymbolId::new(interner.intern("default")),
+                }]
+            } else {
+                vec![]
+            }
+        }
+        _ => vec![],
+    };
 
     Some(ExportRecord {
         kind: ExportKind::Default,
         names,
+        is_type_only: false,
+        span,
+    })
+}
+
+/// Returns the exported names for a default function export, if it is named.
+fn extract_function_export_name(func: &Function<'_>, interner: &mut Interner) -> Vec<ExportedName> {
+    if let Some(id) = &func.id {
+        let sym = SymbolId::new(interner.intern(id.name.as_str()));
+        vec![ExportedName {
+            local: sym,
+            exported: SymbolId::new(interner.intern("default")),
+        }]
+    } else {
+        vec![]
+    }
+}
+
+/// Extracts a wildcard re-export (`export * from './mod'` or
+/// `export * as Foo from './mod'`).
+fn extract_export_all(
+    decl: &ExportAllDeclaration<'_>,
+    interner: &mut Interner,
+) -> Option<ExportRecord> {
+    use oxc_ast::ast::ImportOrExportKind;
+
+    let span = Span {
+        start: decl.span.start,
+        end: decl.span.end,
+    };
+    let is_type_only = decl.export_kind == ImportOrExportKind::Type;
+    let source_specifier = ModuleSpecifier::new(interner.intern(decl.source.value.as_str()));
+
+    let kind = if let Some(exported) = &decl.exported {
+        ExportKind::ReExportNamespace {
+            source: source_specifier,
+            namespace: SymbolId::new(interner.intern(exported.name().as_str())),
+        }
+    } else {
+        ExportKind::ReExportWildcard {
+            source: source_specifier,
+        }
+    };
+
+    Some(ExportRecord {
+        kind,
+        names: vec![],
         is_type_only,
         span,
     })
 }
 
-fn extract_inline_export(
-    children: &[Node],
-    source: &str,
+// ── Dynamic import extraction ─────────────────────────────────────────────────
+
+/// Recursively walks a [`Statement`] to collect all `import(…)` expressions
+/// with string-literal arguments.
+///
+/// Dynamic imports can appear anywhere in the AST — inside function bodies,
+/// arrow functions, conditional expressions, etc. — so full recursive descent
+/// is required.
+fn collect_dynamic_imports_stmt(
+    stmt: &Statement<'_>,
     interner: &mut Interner,
-    is_type_only: bool,
-    span: Span,
-) -> Option<ExportRecord> {
-    for child in children {
-        match child.kind() {
-            "lexical_declaration" => {
-                // export const x = ..., export let y = ...
-                let names = extract_lexical_declaration_names(*child, source, interner);
-                if !names.is_empty() {
-                    return Some(ExportRecord {
-                        kind: ExportKind::Named,
-                        names,
-                        is_type_only,
-                        span,
-                    });
-                }
-            }
-            "function_declaration" | "generator_function_declaration" => {
-                if let Some(name) = find_declaration_name(*child, source) {
-                    let sym = SymbolId::new(interner.intern(name));
-                    return Some(ExportRecord {
-                        kind: ExportKind::Named,
-                        names: vec![ExportedName {
-                            local: sym,
-                            exported: sym,
-                        }],
-                        is_type_only,
-                        span,
-                    });
-                }
-            }
-            "class_declaration" | "abstract_class_declaration" => {
-                if let Some(name) = find_declaration_name(*child, source) {
-                    let sym = SymbolId::new(interner.intern(name));
-                    return Some(ExportRecord {
-                        kind: ExportKind::Named,
-                        names: vec![ExportedName {
-                            local: sym,
-                            exported: sym,
-                        }],
-                        is_type_only,
-                        span,
-                    });
-                }
-            }
-            "interface_declaration" => {
-                if let Some(name) = find_declaration_name(*child, source) {
-                    let sym = SymbolId::new(interner.intern(name));
-                    return Some(ExportRecord {
-                        kind: ExportKind::Named,
-                        names: vec![ExportedName {
-                            local: sym,
-                            exported: sym,
-                        }],
-                        is_type_only,
-                        span,
-                    });
-                }
-            }
-            "type_alias_declaration" => {
-                if let Some(name) = find_type_alias_name(*child, source) {
-                    let sym = SymbolId::new(interner.intern(name));
-                    return Some(ExportRecord {
-                        kind: ExportKind::Named,
-                        names: vec![ExportedName {
-                            local: sym,
-                            exported: sym,
-                        }],
-                        is_type_only,
-                        span,
-                    });
-                }
-            }
-            "enum_declaration" => {
-                if let Some(name) = find_declaration_name(*child, source) {
-                    let sym = SymbolId::new(interner.intern(name));
-                    return Some(ExportRecord {
-                        kind: ExportKind::Named,
-                        names: vec![ExportedName {
-                            local: sym,
-                            exported: sym,
-                        }],
-                        is_type_only,
-                        span,
-                    });
-                }
-            }
-            _ => {}
+    out: &mut Vec<DynamicImportRecord>,
+) {
+    match stmt {
+        Statement::ExpressionStatement(s) => {
+            collect_dynamic_imports_expr(&s.expression, interner, out);
         }
+        Statement::BlockStatement(b) => {
+            for s in &b.body {
+                collect_dynamic_imports_stmt(s, interner, out);
+            }
+        }
+        Statement::ReturnStatement(r) => {
+            if let Some(e) = &r.argument {
+                collect_dynamic_imports_expr(e, interner, out);
+            }
+        }
+        Statement::VariableDeclaration(v) => {
+            for declarator in &v.declarations {
+                if let Some(init) = &declarator.init {
+                    collect_dynamic_imports_expr(init, interner, out);
+                }
+            }
+        }
+        Statement::FunctionDeclaration(f) => {
+            if let Some(body) = &f.body {
+                for s in &body.statements {
+                    collect_dynamic_imports_stmt(s, interner, out);
+                }
+            }
+        }
+        Statement::IfStatement(i) => {
+            collect_dynamic_imports_expr(&i.test, interner, out);
+            collect_dynamic_imports_stmt(&i.consequent, interner, out);
+            if let Some(alt) = &i.alternate {
+                collect_dynamic_imports_stmt(alt, interner, out);
+            }
+        }
+        Statement::ForStatement(f) => {
+            collect_dynamic_imports_stmt(&f.body, interner, out);
+        }
+        Statement::WhileStatement(w) => {
+            collect_dynamic_imports_stmt(&w.body, interner, out);
+        }
+        Statement::TryStatement(t) => {
+            for s in &t.block.body {
+                collect_dynamic_imports_stmt(s, interner, out);
+            }
+        }
+        _ => {}
     }
-    None
 }
 
-fn find_declaration_name<'a>(node: Node, source: &'a str) -> Option<&'a str> {
-    let mut cursor = node.walk();
-    for child in node.children(&mut cursor) {
-        if child.kind() == "identifier" || child.kind() == "type_identifier" {
-            return Some(&source[child.byte_range()]);
-        }
-    }
-    None
-}
-
-fn find_type_alias_name<'a>(node: Node, source: &'a str) -> Option<&'a str> {
-    let mut cursor = node.walk();
-    for child in node.children(&mut cursor) {
-        if child.kind() == "type_identifier" || child.kind() == "identifier" {
-            return Some(&source[child.byte_range()]);
-        }
-    }
-    None
-}
-
-fn extract_lexical_declaration_names(
-    node: Node,
-    source: &str,
+/// Recursively walks an [`Expression`] to collect `import(…)` calls.
+fn collect_dynamic_imports_expr(
+    expr: &Expression<'_>,
     interner: &mut Interner,
-) -> Vec<ExportedName> {
-    let mut names = Vec::new();
-    let mut cursor = node.walk();
-    for child in node.children(&mut cursor) {
-        if child.kind() == "variable_declarator" {
-            let mut inner = child.walk();
-            for grandchild in child.children(&mut inner) {
-                if grandchild.kind() == "identifier" {
-                    let name = &source[grandchild.byte_range()];
-                    let sym = SymbolId::new(interner.intern(name));
-                    names.push(ExportedName {
-                        local: sym,
-                        exported: sym,
-                    });
-                    break;
-                }
-            }
-        }
-    }
-    names
-}
-
-fn collect_parse_errors(root: Node, _source: &str, diagnostics: &mut DiagnosticBag) {
-    collect_parse_errors_recursive(root, diagnostics);
-}
-
-fn collect_parse_errors_recursive(node: Node, diagnostics: &mut DiagnosticBag) {
-    if node.is_error() || node.is_missing() {
-        let pos = node.start_position();
-        diagnostics.push(
-            Diagnostic::new(ErrorCode::ParseError, "syntax error")
-                .with_span(Span {
-                    start: node.start_byte() as u32,
-                    end: node.end_byte() as u32,
-                })
-                .with_location(LineColumn {
-                    line: (pos.row + 1) as u32,
-                    column: (pos.column + 1) as u32,
-                }),
-        );
-        return;
-    }
-    let mut cursor = node.walk();
-    for child in node.children(&mut cursor) {
-        collect_parse_errors_recursive(child, diagnostics);
-    }
-}
-
-fn extract_export_clause(node: Node, source: &str, interner: &mut Interner) -> Vec<ExportedName> {
-    let mut names = Vec::new();
-    let mut cursor = node.walk();
-    for child in node.children(&mut cursor) {
-        if child.kind() == "export_specifier" {
-            let mut local_name = None;
-            let mut exported_name = None;
-            let mut has_alias = false;
-
-            let mut inner = child.walk();
-            let children: Vec<_> = child.children(&mut inner).collect();
-
-            for grandchild in &children {
-                if grandchild.kind() == "identifier" {
-                    let name = &source[grandchild.byte_range()];
-                    if !has_alias {
-                        local_name = Some(name);
-                        exported_name = Some(name);
-                    } else {
-                        exported_name = Some(name);
-                    }
-                } else if grandchild.kind() == "as"
-                    || source[grandchild.byte_range()].trim() == "as"
-                {
-                    has_alias = true;
-                }
-            }
-
-            if let (Some(local), Some(exported)) = (local_name, exported_name) {
-                names.push(ExportedName {
-                    local: SymbolId::new(interner.intern(local)),
-                    exported: SymbolId::new(interner.intern(exported)),
+    out: &mut Vec<DynamicImportRecord>,
+) {
+    match expr {
+        Expression::ImportExpression(import_expr) => {
+            // Only capture string-literal specifiers; computed specifiers are skipped.
+            if let Expression::StringLiteral(lit) = &import_expr.source {
+                out.push(DynamicImportRecord {
+                    specifier: ModuleSpecifier::new(interner.intern(lit.value.as_str())),
+                    span: Span {
+                        start: import_expr.span.start,
+                        end: import_expr.span.end,
+                    },
                 });
             }
         }
-    }
-    names
-}
-
-fn extract_test_cases(
-    node: Node,
-    source: &str,
-    interner: &mut Interner,
-    imported_symbols: &HashSet<String>,
-    test_cases: &mut Vec<TestCaseRecord>,
-) {
-    extract_test_cases_recursive(node, source, interner, imported_symbols, test_cases);
-}
-
-fn extract_test_cases_recursive(
-    node: Node,
-    source: &str,
-    interner: &mut Interner,
-    imported_symbols: &HashSet<String>,
-    test_cases: &mut Vec<TestCaseRecord>,
-) {
-    // Try to extract a test call from this node
-    if node.kind() == "expression_statement" {
-        let mut cursor = node.walk();
-        let found = node
-            .children(&mut cursor)
-            .find(|c| c.kind() == "call_expression");
-        if let Some(call) = found {
-            if try_extract_and_recurse_test_call(
-                call,
-                source,
-                interner,
-                imported_symbols,
-                test_cases,
-            ) {
-                return; // Already recursed into the callback body
+        Expression::CallExpression(call) => {
+            collect_dynamic_imports_expr(&call.callee, interner, out);
+            for arg in &call.arguments {
+                collect_dynamic_imports_arg(arg, interner, out);
             }
         }
-    } else if node.kind() == "call_expression"
-        && try_extract_and_recurse_test_call(node, source, interner, imported_symbols, test_cases)
-    {
-        return; // Already recursed into the callback body
-    }
-
-    // Recurse into children
-    let mut cursor = node.walk();
-    for child in node.children(&mut cursor) {
-        extract_test_cases_recursive(child, source, interner, imported_symbols, test_cases);
-    }
-}
-
-/// Try to extract a test call. If successful, recurse into the callback body
-/// for nested test cases and return true. Otherwise return false.
-fn try_extract_and_recurse_test_call(
-    call: Node,
-    source: &str,
-    interner: &mut Interner,
-    imported_symbols: &HashSet<String>,
-    test_cases: &mut Vec<TestCaseRecord>,
-) -> bool {
-    if let Some((kind, name)) = try_extract_test_call(call, source) {
-        let span = Span {
-            start: call.start_byte() as u32,
-            end: call.end_byte() as u32,
-        };
-
-        let symbols_used = find_symbols_in_call(call, source, interner, imported_symbols);
-
-        test_cases.push(TestCaseRecord {
-            kind,
-            name,
-            symbols_used,
-            span,
-        });
-
-        // Recurse into the callback body for nested test cases
-        let mut cursor = call.walk();
-        let children: Vec<_> = call.children(&mut cursor).collect();
-        if let Some(args) = children.get(1) {
-            if args.kind() == "arguments" {
-                let mut arg_cursor = args.walk();
-                for arg in args.children(&mut arg_cursor) {
-                    if arg.kind() == "arrow_function" || arg.kind() == "function_expression" {
-                        extract_test_cases_recursive(
-                            arg,
-                            source,
-                            interner,
-                            imported_symbols,
-                            test_cases,
-                        );
-                    }
+        Expression::ArrowFunctionExpression(arrow) => {
+            for s in &arrow.body.statements {
+                collect_dynamic_imports_stmt(s, interner, out);
+            }
+        }
+        Expression::FunctionExpression(f) => {
+            if let Some(body) = &f.body {
+                for s in &body.statements {
+                    collect_dynamic_imports_stmt(s, interner, out);
                 }
             }
         }
-
-        return true;
+        Expression::AwaitExpression(aw) => {
+            collect_dynamic_imports_expr(&aw.argument, interner, out);
+        }
+        Expression::ConditionalExpression(cond) => {
+            collect_dynamic_imports_expr(&cond.test, interner, out);
+            collect_dynamic_imports_expr(&cond.consequent, interner, out);
+            collect_dynamic_imports_expr(&cond.alternate, interner, out);
+        }
+        _ => {}
     }
-    false
 }
 
-fn try_extract_test_call(node: Node, source: &str) -> Option<(TestCaseKind, String)> {
-    let mut cursor = node.walk();
-    let children: Vec<_> = node.children(&mut cursor).collect();
+/// Walks an [`Argument`] looking for dynamic `import()` calls.
+fn collect_dynamic_imports_arg(
+    arg: &Argument<'_>,
+    interner: &mut Interner,
+    out: &mut Vec<DynamicImportRecord>,
+) {
+    // Argument inherits all Expression variants, so we can destructure them directly.
+    match arg {
+        Argument::ImportExpression(import_expr) => {
+            if let Expression::StringLiteral(lit) = &import_expr.source {
+                out.push(DynamicImportRecord {
+                    specifier: ModuleSpecifier::new(interner.intern(lit.value.as_str())),
+                    span: Span {
+                        start: import_expr.span.start,
+                        end: import_expr.span.end,
+                    },
+                });
+            }
+        }
+        Argument::ArrowFunctionExpression(arrow) => {
+            for s in &arrow.body.statements {
+                collect_dynamic_imports_stmt(s, interner, out);
+            }
+        }
+        Argument::FunctionExpression(f) => {
+            if let Some(body) = &f.body {
+                for s in &body.statements {
+                    collect_dynamic_imports_stmt(s, interner, out);
+                }
+            }
+        }
+        _ => {}
+    }
+}
 
-    // First child should be the function name (identifier)
-    let func = children.first()?;
-    let func_name = if func.kind() == "identifier" {
-        &source[func.byte_range()]
+// ── Test case extraction ──────────────────────────────────────────────────────
+
+/// Recursively walks a [`Statement`] looking for `describe`, `it`, or `test`
+/// call expressions.
+fn collect_test_cases_stmt(
+    stmt: &Statement<'_>,
+    interner: &mut Interner,
+    imported_symbols: &HashSet<String>,
+    out: &mut Vec<TestCaseRecord>,
+) {
+    match stmt {
+        Statement::ExpressionStatement(s) => {
+            collect_test_cases_expr(&s.expression, interner, imported_symbols, out);
+        }
+        Statement::BlockStatement(b) => {
+            for s in &b.body {
+                collect_test_cases_stmt(s, interner, imported_symbols, out);
+            }
+        }
+        Statement::VariableDeclaration(v) => {
+            for declarator in &v.declarations {
+                if let Some(init) = &declarator.init {
+                    collect_test_cases_expr(init, interner, imported_symbols, out);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Recursively walks an [`Expression`] looking for test framework calls.
+///
+/// When a matching `describe`, `it`, or `test` call is found, the record is pushed
+/// and the callback body is also recursed to capture nested test cases.
+fn collect_test_cases_expr(
+    expr: &Expression<'_>,
+    interner: &mut Interner,
+    imported_symbols: &HashSet<String>,
+    out: &mut Vec<TestCaseRecord>,
+) {
+    if let Expression::CallExpression(call) = expr {
+        if let Some((kind, name)) = try_extract_test_call_kind_name(call) {
+            let span = Span {
+                start: call.span.start,
+                end: call.span.end,
+            };
+            let symbols_used =
+                collect_symbols_in_callback(&call.arguments, imported_symbols, interner);
+            out.push(TestCaseRecord {
+                kind,
+                name,
+                symbols_used,
+                span,
+            });
+
+            // Recurse into the callback body for nested describe/it/test blocks.
+            recurse_into_callback_for_tests(&call.arguments, interner, imported_symbols, out);
+            return;
+        }
+
+        // Not a test call — walk arguments for any nested test calls.
+        for arg in &call.arguments {
+            collect_test_cases_arg(arg, interner, imported_symbols, out);
+        }
+    }
+}
+
+/// Checks whether a call expression is a Jest/Vitest test framework call.
+///
+/// Returns `(kind, name)` when the callee is a bare identifier in
+/// `{"describe", "it", "test"}` and the first argument is a string literal.
+fn try_extract_test_call_kind_name(
+    call: &oxc_ast::ast::CallExpression<'_>,
+) -> Option<(TestCaseKind, String)> {
+    let kind = if let Expression::Identifier(id) = &call.callee {
+        match id.name.as_str() {
+            "describe" => TestCaseKind::Describe,
+            "it" => TestCaseKind::It,
+            "test" => TestCaseKind::Test,
+            _ => return None,
+        }
     } else {
         return None;
     };
 
-    let kind = match func_name {
-        "describe" => TestCaseKind::Describe,
-        "it" => TestCaseKind::It,
-        "test" => TestCaseKind::Test,
-        _ => return None,
-    };
-
-    // Second child should be arguments
-    let args = children.get(1)?;
-    if args.kind() != "arguments" {
-        return None;
-    }
-
-    // First argument should be a string (test name)
-    let mut arg_cursor = args.walk();
-    for arg in args.children(&mut arg_cursor) {
-        if arg.kind() == "string" {
-            let name = strip_quotes(&source[arg.byte_range()]).to_string();
-            return Some((kind, name));
+    // First argument must be a string literal (the test name).
+    let name = call.arguments.first().and_then(|arg| {
+        if let Argument::StringLiteral(lit) = arg {
+            Some(lit.value.as_str().to_string())
+        } else {
+            None
         }
-    }
+    })?;
 
-    None
+    Some((kind, name))
 }
 
-fn find_symbols_in_call(
-    call_node: Node,
-    source: &str,
-    interner: &mut Interner,
+/// Collects all imported symbol identifiers referenced inside a test callback.
+///
+/// Scans the second argument of a test call (the callback body) for identifier
+/// references that match a known imported symbol name.
+fn collect_symbols_in_callback(
+    arguments: &oxc_allocator::Vec<'_, Argument<'_>>,
     imported_symbols: &HashSet<String>,
+    interner: &mut Interner,
 ) -> Vec<SymbolId> {
-    let mut found = HashSet::new();
+    let mut found: HashSet<String> = HashSet::new();
 
-    // Find the callback argument (arrow function or function expression)
-    let mut cursor = call_node.walk();
-    let children: Vec<_> = call_node.children(&mut cursor).collect();
-
-    if let Some(args) = children.get(1) {
-        if args.kind() == "arguments" {
-            let mut arg_cursor = args.walk();
-            for arg in args.children(&mut arg_cursor) {
-                if arg.kind() == "arrow_function" || arg.kind() == "function_expression" {
-                    collect_identifiers(arg, source, imported_symbols, &mut found);
-                }
-            }
-        }
+    // The callback is the second argument (index 1): `test('name', () => { … })`.
+    if let Some(callback_arg) = arguments.get(1) {
+        collect_identifiers_in_arg(callback_arg, imported_symbols, &mut found);
     }
 
     found
@@ -831,23 +706,207 @@ fn find_symbols_in_call(
         .collect()
 }
 
-fn collect_identifiers(
-    node: Node,
-    source: &str,
+/// Recurses into the callback body of a test call to extract nested test cases.
+fn recurse_into_callback_for_tests(
+    arguments: &oxc_allocator::Vec<'_, Argument<'_>>,
+    interner: &mut Interner,
+    imported_symbols: &HashSet<String>,
+    out: &mut Vec<TestCaseRecord>,
+) {
+    if let Some(callback_arg) = arguments.get(1) {
+        match callback_arg {
+            Argument::ArrowFunctionExpression(arrow) => {
+                for s in &arrow.body.statements {
+                    collect_test_cases_stmt(s, interner, imported_symbols, out);
+                }
+            }
+            Argument::FunctionExpression(f) => {
+                if let Some(body) = &f.body {
+                    for s in &body.statements {
+                        collect_test_cases_stmt(s, interner, imported_symbols, out);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Walks an [`Argument`] looking for nested test calls.
+fn collect_test_cases_arg(
+    arg: &Argument<'_>,
+    interner: &mut Interner,
+    imported_symbols: &HashSet<String>,
+    out: &mut Vec<TestCaseRecord>,
+) {
+    match arg {
+        Argument::ArrowFunctionExpression(arrow) => {
+            for s in &arrow.body.statements {
+                collect_test_cases_stmt(s, interner, imported_symbols, out);
+            }
+        }
+        Argument::FunctionExpression(f) => {
+            if let Some(body) = &f.body {
+                for s in &body.statements {
+                    collect_test_cases_stmt(s, interner, imported_symbols, out);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+// ── Symbol identifier collection ──────────────────────────────────────────────
+
+/// Recursively collects identifier names from a callback argument that match
+/// any of the imported symbol names.
+fn collect_identifiers_in_arg(
+    arg: &Argument<'_>,
     imported_symbols: &HashSet<String>,
     found: &mut HashSet<String>,
 ) {
-    if node.kind() == "identifier" {
-        let name = &source[node.byte_range()];
-        if imported_symbols.contains(name) {
-            found.insert(name.to_string());
+    match arg {
+        Argument::ArrowFunctionExpression(arrow) => {
+            for s in &arrow.body.statements {
+                collect_identifiers_in_stmt(s, imported_symbols, found);
+            }
         }
+        Argument::FunctionExpression(f) => {
+            if let Some(body) = &f.body {
+                for s in &body.statements {
+                    collect_identifiers_in_stmt(s, imported_symbols, found);
+                }
+            }
+        }
+        _ => {}
     }
+}
 
-    let mut cursor = node.walk();
-    for child in node.children(&mut cursor) {
-        collect_identifiers(child, source, imported_symbols, found);
+/// Recursively collects identifier references from a statement.
+fn collect_identifiers_in_stmt(
+    stmt: &Statement<'_>,
+    imported_symbols: &HashSet<String>,
+    found: &mut HashSet<String>,
+) {
+    match stmt {
+        Statement::ExpressionStatement(s) => {
+            collect_identifiers_in_expr(&s.expression, imported_symbols, found);
+        }
+        Statement::BlockStatement(b) => {
+            for s in &b.body {
+                collect_identifiers_in_stmt(s, imported_symbols, found);
+            }
+        }
+        Statement::ReturnStatement(r) => {
+            if let Some(e) = &r.argument {
+                collect_identifiers_in_expr(e, imported_symbols, found);
+            }
+        }
+        Statement::VariableDeclaration(v) => {
+            for declarator in &v.declarations {
+                if let Some(init) = &declarator.init {
+                    collect_identifiers_in_expr(init, imported_symbols, found);
+                }
+            }
+        }
+        _ => {}
     }
+}
+
+/// Recursively collects identifier references from an expression.
+fn collect_identifiers_in_expr(
+    expr: &Expression<'_>,
+    imported_symbols: &HashSet<String>,
+    found: &mut HashSet<String>,
+) {
+    match expr {
+        Expression::Identifier(id) => {
+            let name = id.name.as_str();
+            if imported_symbols.contains(name) {
+                found.insert(name.to_string());
+            }
+        }
+        Expression::CallExpression(call) => {
+            collect_identifiers_in_expr(&call.callee, imported_symbols, found);
+            for arg in &call.arguments {
+                collect_identifiers_in_arg_for_symbols(arg, imported_symbols, found);
+            }
+        }
+        Expression::NewExpression(new_expr) => {
+            collect_identifiers_in_expr(&new_expr.callee, imported_symbols, found);
+            for arg in &new_expr.arguments {
+                collect_identifiers_in_arg_for_symbols(arg, imported_symbols, found);
+            }
+        }
+        Expression::StaticMemberExpression(member) => {
+            collect_identifiers_in_expr(&member.object, imported_symbols, found);
+        }
+        Expression::ComputedMemberExpression(member) => {
+            collect_identifiers_in_expr(&member.object, imported_symbols, found);
+        }
+        Expression::ArrowFunctionExpression(arrow) => {
+            for s in &arrow.body.statements {
+                collect_identifiers_in_stmt(s, imported_symbols, found);
+            }
+        }
+        Expression::FunctionExpression(f) => {
+            if let Some(body) = &f.body {
+                for s in &body.statements {
+                    collect_identifiers_in_stmt(s, imported_symbols, found);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Recursively collects identifier references from a call argument.
+fn collect_identifiers_in_arg_for_symbols(
+    arg: &Argument<'_>,
+    imported_symbols: &HashSet<String>,
+    found: &mut HashSet<String>,
+) {
+    match arg {
+        Argument::Identifier(id) => {
+            let name = id.name.as_str();
+            if imported_symbols.contains(name) {
+                found.insert(name.to_string());
+            }
+        }
+        Argument::CallExpression(call) => {
+            collect_identifiers_in_expr(&call.callee, imported_symbols, found);
+            for a in &call.arguments {
+                collect_identifiers_in_arg_for_symbols(a, imported_symbols, found);
+            }
+        }
+        Argument::NewExpression(new_expr) => {
+            collect_identifiers_in_expr(&new_expr.callee, imported_symbols, found);
+            for a in &new_expr.arguments {
+                collect_identifiers_in_arg_for_symbols(a, imported_symbols, found);
+            }
+        }
+        _ => {}
+    }
+}
+
+// ── Offset-to-line-column helper ──────────────────────────────────────────────
+
+/// Converts a byte offset into a 1-based [`LineColumn`] position.
+///
+/// Scans `source` up to `offset`, counting newlines to determine the line.
+/// Used to annotate parse diagnostics with precise source locations.
+#[allow(dead_code)]
+fn offset_to_line_column(source: &str, offset: u32) -> LineColumn {
+    let offset = offset as usize;
+    let text = if offset <= source.len() {
+        &source[..offset]
+    } else {
+        source
+    };
+    let line = text.bytes().filter(|&b| b == b'\n').count() as u32 + 1;
+    let last_newline = text.rfind('\n').map_or(0, |pos| pos + 1);
+    let column = (offset - last_newline) as u32 + 1;
+    LineColumn { line, column }
 }
 
 #[cfg(test)]
@@ -868,12 +927,8 @@ mod tests {
         (file, interner)
     }
 
-    // --- strip_quotes: single-quoted strings ---
-
     #[test]
     fn single_quoted_specifier_is_stripped() {
-        // Kills the `||` → `&&` mutant in strip_quotes: single-quoted strings
-        // are only handled by the second condition joined with `||`.
         let (file, interner) = parse("import './foo';");
         assert_eq!(interner.resolve(file.imports[0].specifier.0), "./foo");
     }
@@ -884,11 +939,8 @@ mod tests {
         assert_eq!(interner.resolve(file.imports[0].specifier.0), "./bar");
     }
 
-    // --- extract_import_statement: type-only ---
-
     #[test]
     fn import_type_sets_is_type_only() {
-        // Kills the `||` → `&&` mutant on the `"type"` keyword check.
         let (file, _) = parse("import type { Foo } from './types';");
         assert!(file.imports[0].is_type_only);
     }
@@ -899,11 +951,8 @@ mod tests {
         assert!(!file.imports[0].is_type_only);
     }
 
-    // --- extract_named_imports: aliased import ---
-
     #[test]
     fn aliased_import_captures_both_names() {
-        // Kills the `||` → `&&` mutant on the `"as"` keyword check.
         let (file, interner) = parse("import { foo as bar } from './mod';");
         let names = &file.imports[0].names;
         assert_eq!(names.len(), 1);
@@ -920,19 +969,14 @@ mod tests {
         assert_eq!(interner.resolve(names[0].local.0), "baz");
     }
 
-    // --- extract_export_clause: aliased export ---
-
     #[test]
     fn aliased_export_captures_both_names() {
-        // Kills the `||` → `&&` mutant on the `"as"` keyword check in export_clause.
         let (file, interner) = parse("export { foo as bar };");
         let export = &file.exports[0];
         assert!(matches!(&export.kind, ExportKind::Named));
         assert_eq!(interner.resolve(file.exports[0].names[0].local.0), "foo");
         assert_eq!(interner.resolve(file.exports[0].names[0].exported.0), "bar");
     }
-
-    // --- extract_export_statement: re-export kinds ---
 
     #[test]
     fn reexport_named_has_correct_kind() {
@@ -962,12 +1006,8 @@ mod tests {
         }
     }
 
-    // --- try_extract_and_recurse_test_call: function_expression callback ---
-
     #[test]
     fn test_call_with_function_expression_is_extracted() {
-        // Kills the `||` → `&&` or deletion mutant on `"function_expression"` in
-        // try_extract_and_recurse_test_call and find_symbols_in_call.
         let (file, _) = parse("test('my test', function() {});");
         assert_eq!(file.test_cases.len(), 1);
         assert_eq!(file.test_cases[0].kind, TestCaseKind::Test);
@@ -983,7 +1023,6 @@ mod tests {
 
     #[test]
     fn symbols_in_function_expression_callback_are_captured() {
-        // Kills the `||` → `&&` mutant in find_symbols_in_call for function_expression.
         let (file, interner) =
             parse("import { doWork } from './work';\ntest('x', function() { doWork(); });");
         assert_eq!(file.test_cases.len(), 1);
@@ -1016,11 +1055,8 @@ mod tests {
         );
     }
 
-    // --- extract_test_cases_recursive: nested describe/it ---
-
     #[test]
     fn nested_it_inside_describe_is_extracted() {
-        // Kills the `&&` → `||` mutant in extract_test_cases_recursive.
         let (file, _) = parse("describe('suite', () => { it('case', () => {}); });");
         assert_eq!(file.test_cases.len(), 2);
         assert_eq!(file.test_cases[0].kind, TestCaseKind::Describe);
@@ -1029,31 +1065,7 @@ mod tests {
         assert_eq!(file.test_cases[1].name, "case");
     }
 
-    // --- strip_quotes: mismatched quotes must not be stripped ---
-
-    /// Kills `replace && with || in strip_quotes` at the first `&&`:
-    /// a string starting with `"` but ending with `'` must be returned unchanged.
-    #[test]
-    fn mismatched_double_open_single_close_not_stripped() {
-        assert_eq!(strip_quotes("\"hello'"), "\"hello'");
-    }
-
-    /// Kills `replace && with || in strip_quotes` at the second `&&`:
-    /// a string starting with `'` but ending with `"` must be returned unchanged.
-    #[test]
-    fn mismatched_single_open_double_close_not_stripped() {
-        assert_eq!(strip_quotes("'hello\""), "'hello\"");
-    }
-
-    // --- try_extract_and_recurse_test_call: function_expression callback ---
-
-    /// Kills `replace == with != in try_extract_and_recurse_test_call` on the
-    /// `arg.kind() == "function_expression"` guard.
-    ///
-    /// When a `describe` uses a `function()` callback and the callback body
-    /// contains a nested `it(...)`, the nested test must be extracted.
-    /// With the mutant (`!= "function_expression"`), we would skip recursing
-    /// into function_expression callbacks and miss the inner `it`.
+    /// Nested `it` inside `describe` with a `function()` callback.
     #[test]
     fn nested_it_inside_describe_with_function_expression_callback() {
         let (file, _) = parse("describe('suite', function() { it('case', () => {}); });");
@@ -1063,8 +1075,6 @@ mod tests {
         assert_eq!(file.test_cases[1].kind, TestCaseKind::It);
         assert_eq!(file.test_cases[1].name, "case");
     }
-
-    // --- TSX: JSX syntax parsed without error ---
 
     #[test]
     fn tsx_jsx_parses_without_error() {

@@ -23,16 +23,14 @@ fn parser_scaffold_returns_empty_parsed_file() {
 }
 
 #[test]
-fn parser_scaffold_tree_sitter_typescript_loads() {
-    // Verify tree-sitter-typescript grammar can be loaded
-    let mut parser = tree_sitter::Parser::new();
-    parser
-        .set_language(&tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into())
-        .expect("failed to load TypeScript grammar");
+fn parser_scaffold_oxc_parses_typescript() {
+    // Verify the oxc parser can handle TypeScript syntax
+    let mut interner = Interner::new();
+    let mut diagnostics = DiagnosticBag::new();
+    let file_id = FileId::new(InternId(0));
 
     let source = "import { foo } from 'bar';";
-    let tree = parser.parse(source, None).expect("failed to parse");
-    let root = tree.root_node();
-    assert!(!root.has_error());
-    assert!(root.child_count() > 0);
+    let result = parse_typescript(source, file_id, false, &mut interner, &mut diagnostics);
+    assert!(!diagnostics.has_errors());
+    assert_eq!(result.imports.len(), 1);
 }
