@@ -6,8 +6,9 @@
 //! is stable before metadata is attached.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::time::Instant;
+
+use rustc_hash::FxHashMap;
 
 use super::traits::{EnrichmentReducer, GraphReducer, SpecifierReducer};
 use super::types::{ReducerContext, SpecifierResolution};
@@ -181,22 +182,32 @@ impl Pipeline {
 
         // Per-(dir, specifier) resolution cache so that duplicate imports from
         // the same directory (e.g. two files both importing `./utils`) go through
-        // the reducer chain only once. The cache key is `(parent_dir, specifier)`
-        // because the resolution is purely a function of those two values.
-        let mut resolution_cache: HashMap<(PathBuf, String), SpecifierResolution> = HashMap::new();
+        // the reducer chain only once. The cache key is `"dir\0specifier"` — a single
+        // concatenated string using NUL as separator (cannot appear in paths).
+        // A reusable `key_buf` avoids allocation on cache hits: we build the key
+        // in-place and only clone into the map on a cache miss.
+        let mut resolution_cache: FxHashMap<String, SpecifierResolution> =
+            FxHashMap::with_capacity_and_hasher(resolved_work.len(), Default::default());
+        let mut key_buf = String::with_capacity(256);
 
         for (from_file_id, from_path, specifier, is_type_only, symbols) in resolved_work {
-            // Compute the cache key from the file's parent directory.
-            let dir = from_path.parent().map(PathBuf::from).unwrap_or_default();
-            let cache_key = (dir, specifier.clone());
+            // Build cache key in reusable buffer — zero allocation on cache hit.
+            let from_str = from_path.to_str().unwrap_or("");
+            let dir_end = from_str
+                .rfind(std::path::MAIN_SEPARATOR)
+                .unwrap_or(0);
+            key_buf.clear();
+            key_buf.push_str(&from_str[..dir_end]);
+            key_buf.push('\0');
+            key_buf.push_str(&specifier);
 
-            let resolution = if let Some(cached) = resolution_cache.get(&cache_key) {
+            let resolution = if let Some(cached) = resolution_cache.get(key_buf.as_str()) {
                 // Cache hit — clone the cached result and attribute 0ns timing.
                 cached.clone()
             } else {
                 let result =
                     self.resolve_specifier_timed(&specifier, &from_path, ctx, &mut spec_timing_ns);
-                resolution_cache.insert(cache_key, result.clone());
+                resolution_cache.insert(key_buf.clone(), result.clone());
                 result
             };
             match resolution {

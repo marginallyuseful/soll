@@ -7,10 +7,10 @@
 //! specifiers. Implements the probing order defined by TypeScript's
 //! `bundler` module resolution.
 
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use filescope_core::path::normalize_path;
+use rustc_hash::FxHashSet;
+
 use filescope_core::vfs::Vfs;
 
 /// File extensions tried when resolving a TypeScript import without an
@@ -112,51 +112,59 @@ pub fn probe_extensions(base: &Path, vfs: &dyn Vfs) -> Option<PathBuf> {
     None
 }
 
-/// Probes a pre-built file existence set for a TypeScript file matching `base`.
+/// Probes a pre-built string set for a TypeScript file matching `base`.
 ///
-/// Mirrors [`probe_extensions`] but uses a [`HashSet<PathBuf>`] for O(1)
-/// membership testing instead of per-path VFS stat calls. This avoids
-/// repeated syscalls when the full file list is already available from
-/// discovery (e.g., the git index snapshot).
+/// Uses an [`FxHashSet<String>`] for O(1) membership testing instead of
+/// per-path VFS stat calls. The set stores normalised path strings with
+/// OS-native separators, built via [`normalize_path`] at the call site.
 ///
-/// The `base` path is normalized via [`normalize_path`] at entry so that
-/// `..` segments produced by `dir.join("../sibling")` are resolved before
-/// the set lookup. Each candidate is also normalized before testing.
+/// The caller must ensure `base` is already normalised (no `.` or `..`
+/// segments). Use [`normalize_path`] before calling when the base may
+/// contain traversal segments (e.g. from `dir.join("../sibling")`).
+///
+/// Candidates are built in a reusable [`String`] buffer using
+/// [`std::path::MAIN_SEPARATOR`] for directory joins, ensuring they match
+/// the OS-native separator convention used in the set.
 ///
 /// Probing order matches [`probe_extensions`]:
 /// 0. If `base` already has a recognized TS extension, check it as-is.
 /// 1. JS-family → TS-family extension remapping (no fall-through on JS miss).
 /// 2. Extensionless: append `.ts`, `.tsx`, `.d.ts`.
 /// 3. Index file: `base/index.ts`, `base/index.tsx`.
-pub fn probe_extensions_with_set(base: &Path, file_set: &HashSet<PathBuf>) -> Option<PathBuf> {
-    let base = normalize_path(base);
-    let base_str = base.as_os_str().to_string_lossy().into_owned();
-
+pub fn probe_extensions_with_set(base: &str, file_set: &FxHashSet<String>) -> Option<String> {
     // 0. If base already has a recognized TS extension, check it as-is.
-    if has_ts_extension(&base_str) {
-        return if file_set.contains(&base) {
-            Some(base)
+    if has_ts_extension(base) {
+        return if file_set.contains(base) {
+            Some(base.to_owned())
         } else {
             None
         };
     }
 
+    let sep = std::path::MAIN_SEPARATOR;
+    // Reusable buffer — longest suffix is "/index.tsx" (10 chars).
+    let mut buf = String::with_capacity(base.len() + 12);
+
     // 1. Check if base has a JS-family extension that needs remapping.
     for &(js_ext, ts_exts) in JS_REMAP {
-        if let Some(stem) = base_str.strip_suffix(js_ext) {
+        if let Some(stem) = base.strip_suffix(js_ext) {
             for ts_ext in ts_exts {
-                let candidate = normalize_path(&PathBuf::from(format!("{}{}", stem, ts_ext)));
-                if file_set.contains(&candidate) {
-                    return Some(candidate);
+                buf.clear();
+                buf.push_str(stem);
+                buf.push_str(ts_ext);
+                if file_set.contains(buf.as_str()) {
+                    return Some(buf);
                 }
             }
             // Also try index files for .js (e.g. import "./utils/index.js")
             if js_ext == ".js" {
-                let stem_path = Path::new(stem);
                 for index in INDEX_FILES {
-                    let candidate = normalize_path(&stem_path.join(index));
-                    if file_set.contains(&candidate) {
-                        return Some(candidate);
+                    buf.clear();
+                    buf.push_str(stem);
+                    buf.push(sep);
+                    buf.push_str(index);
+                    if file_set.contains(buf.as_str()) {
+                        return Some(buf);
                     }
                 }
             }
@@ -166,18 +174,107 @@ pub fn probe_extensions_with_set(base: &Path, file_set: &HashSet<PathBuf>) -> Op
     }
 
     // 2. Extensionless specifier — try appending each extension to the base path.
+    buf.push_str(base);
+    let base_len = buf.len();
     for ext in TYPESCRIPT_EXTENSIONS {
-        let candidate = normalize_path(&PathBuf::from(format!("{}{}", base_str, ext)));
-        if file_set.contains(&candidate) {
-            return Some(candidate);
+        buf.truncate(base_len);
+        buf.push_str(ext);
+        if file_set.contains(buf.as_str()) {
+            return Some(buf);
         }
     }
 
     // 3. Try index files inside the base path as a directory.
     for index in INDEX_FILES {
-        let candidate = normalize_path(&base.join(index));
-        if file_set.contains(&candidate) {
-            return Some(candidate);
+        buf.truncate(base_len);
+        buf.push(sep);
+        buf.push_str(index);
+        if file_set.contains(buf.as_str()) {
+            return Some(buf);
+        }
+    }
+
+    None
+}
+
+/// Like [`probe_extensions_with_set`] but accepts pre-split `dir` and
+/// `specifier` parts, building the base path inside the reusable buffer
+/// to avoid an external allocation.
+///
+/// The caller must ensure neither `dir` nor `specifier` contains `.` or
+/// `..` segments. When the specifier has `..`, normalise first and call
+/// [`probe_extensions_with_set`] with the full normalised base instead.
+pub fn probe_extensions_with_set_parts(
+    dir: &str,
+    specifier: &str,
+    file_set: &FxHashSet<String>,
+) -> Option<String> {
+    let sep = std::path::MAIN_SEPARATOR;
+
+    // Build base inside the reusable buffer — one allocation for everything.
+    let base_cap = if dir.is_empty() {
+        specifier.len()
+    } else {
+        dir.len() + 1 + specifier.len()
+    };
+    let mut buf = String::with_capacity(base_cap + 12);
+    if !dir.is_empty() {
+        buf.push_str(dir);
+        buf.push(sep);
+    }
+    buf.push_str(specifier);
+    let base_len = buf.len();
+
+    // 0. If base already has a recognized TS extension, check it as-is.
+    if has_ts_extension(&buf) {
+        return if file_set.contains(buf.as_str()) {
+            Some(buf)
+        } else {
+            None
+        };
+    }
+
+    // 1. Check if base has a JS-family extension that needs remapping.
+    for &(js_ext, ts_exts) in JS_REMAP {
+        if buf[..base_len].ends_with(js_ext) {
+            let stem_len = base_len - js_ext.len();
+            for ts_ext in ts_exts {
+                buf.truncate(stem_len);
+                buf.push_str(ts_ext);
+                if file_set.contains(buf.as_str()) {
+                    return Some(buf);
+                }
+            }
+            if js_ext == ".js" {
+                for index in INDEX_FILES {
+                    buf.truncate(stem_len);
+                    buf.push(sep);
+                    buf.push_str(index);
+                    if file_set.contains(buf.as_str()) {
+                        return Some(buf);
+                    }
+                }
+            }
+            return None;
+        }
+    }
+
+    // 2. Extensionless specifier — try appending each extension.
+    for ext in TYPESCRIPT_EXTENSIONS {
+        buf.truncate(base_len);
+        buf.push_str(ext);
+        if file_set.contains(buf.as_str()) {
+            return Some(buf);
+        }
+    }
+
+    // 3. Try index files inside the base as a directory.
+    for index in INDEX_FILES {
+        buf.truncate(base_len);
+        buf.push(sep);
+        buf.push_str(index);
+        if file_set.contains(buf.as_str()) {
+            return Some(buf);
         }
     }
 

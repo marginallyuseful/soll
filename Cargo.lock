@@ -438,6 +438,7 @@ dependencies = [
  "filescope-graph",
  "filescope-lockfile",
  "filescope-resolver",
+ "rustc-hash",
  "serde",
  "serde_json",
 ]
@@ -484,6 +485,7 @@ dependencies = [
  "filescope-parser",
  "filescope-resolver",
  "proptest",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -533,6 +535,7 @@ dependencies = [
  "glob",
  "ignore",
  "rayon",
+ "rustc-hash",
  "serde",
  "serde_json",
  "serde_yaml",

@@ -22,6 +22,7 @@ filescope-resolver = { path = "../resolver" }
 clap = { version = "4", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+rustc-hash = "2"
 
 [dev-dependencies]
 filescope-core = { path = "../core" }

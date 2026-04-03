@@ -41,7 +41,6 @@ impl SpecifierReducer for SimpleResolver {
             if fact.path.as_str() == target_path.to_string_lossy().as_ref() {
                 return SpecifierResolution::Resolved {
                     file_id: fact.file_id,
-                    path: target_path.to_path_buf(),
                 };
             }
         }

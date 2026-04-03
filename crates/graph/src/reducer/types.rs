@@ -4,8 +4,9 @@
 //! [`ReducerContext`] bundles mutable graph state with immutable facts and utilities
 //! so reducers have a single parameter to thread through.
 
-use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+
+use rustc_hash::FxHashSet;
 
 use filescope_core::{DiagnosticBag, FileId, Interner, Vfs, WorkspaceTopology};
 use filescope_facts::types::FactsMap;
@@ -22,8 +23,6 @@ pub enum SpecifierResolution {
     Resolved {
         /// Interned file ID of the resolved target.
         file_id: FileId,
-        /// Absolute path to the resolved file.
-        path: PathBuf,
     },
     /// Resolved to an external (third-party) package.
     External {
@@ -63,5 +62,5 @@ pub struct ReducerContext<'a> {
     /// snapshot in the CLI and passed through the pipeline via
     /// [`FactsPipelineBuilder::build`]. `None` in tests or contexts where
     /// the file set is not available.
-    pub file_set: Option<&'a HashSet<PathBuf>>,
+    pub file_set: Option<&'a FxHashSet<String>>,
 }

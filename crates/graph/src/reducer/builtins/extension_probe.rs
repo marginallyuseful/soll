@@ -1,14 +1,16 @@
 //! SpecifierReducer that resolves imports by probing TypeScript extensions.
 //!
 //! Handles extensionless specifiers, .js→.ts remapping, and index file fallback.
-//! Delegates to [`filescope_resolver::extension_probing::probe_extensions`] for
-//! the actual filesystem probing.
+//! Delegates to [`filescope_resolver::extension_probing`] for the actual
+//! filesystem probing.
 
 use std::path::Path;
 
 use filescope_core::path::normalize_path;
 use filescope_core::{FileId, InternerExt};
-use filescope_resolver::extension_probing::{probe_extensions, probe_extensions_with_set};
+use filescope_resolver::extension_probing::{
+    probe_extensions, probe_extensions_with_set, probe_extensions_with_set_parts,
+};
 
 use crate::reducer::traits::SpecifierReducer;
 use crate::reducer::types::{ReducerContext, SpecifierResolution};
@@ -49,36 +51,52 @@ impl SpecifierReducer for ExtensionProbeReducer {
             return SpecifierResolution::Skip;
         }
 
-        let dir = from_file.parent().unwrap_or(Path::new(""));
-        // Strip the leading `./` prefix before joining so that
-        // `dir.join("./a")` does not produce `dir/./a` (which differs from
-        // `dir/a` in the string interner even though both refer to the same file).
-        // We only strip `./` (current-directory prefix); `../` traversal is preserved
-        // so that `import '../sibling'` continues to resolve correctly.
-        let base = if let Some(stripped) = specifier.strip_prefix("./") {
-            dir.join(stripped)
-        } else {
-            dir.join(specifier)
-        };
+        // Strip the leading `./` prefix so that joining with the directory
+        // does not produce `dir/./a` (which differs from `dir/a` in the
+        // string interner). `../` traversal is preserved for correct resolution.
+        let stripped = specifier.strip_prefix("./").unwrap_or(specifier);
 
         // Use the pre-built file set for O(1) lookups when available,
         // falling back to VFS stat calls when the set is absent.
-        let resolved = if let Some(set) = ctx.file_set {
-            probe_extensions_with_set(&base, set)
-        } else {
-            probe_extensions(&base, ctx.vfs)
-        };
+        if let Some(set) = ctx.file_set {
+            // parent() is a zero-copy slice; to_str() is zero-copy for UTF-8.
+            let dir_str = from_file
+                .parent()
+                .and_then(|d| d.to_str())
+                .unwrap_or("");
 
-        match resolved {
-            Some(resolved_path) => {
-                let resolved_path = normalize_path(&resolved_path);
-                let file_id = FileId::new(ctx.interner.intern_path(&resolved_path));
-                SpecifierResolution::Resolved {
-                    file_id,
-                    path: resolved_path,
+            let resolved = if stripped.contains("..") {
+                // Specifier has `..` — normalise via the platform-correct
+                // Path API before probing.
+                let base_path = Path::new(dir_str).join(stripped);
+                let normalized = normalize_path(&base_path);
+                let s = normalized.to_string_lossy();
+                probe_extensions_with_set(&s, set)
+            } else {
+                // Fast path: pass (dir, specifier) parts directly to avoid
+                // building an intermediate base string.
+                probe_extensions_with_set_parts(dir_str, stripped, set)
+            };
+
+            match resolved {
+                Some(resolved_str) => {
+                    let file_id = FileId::new(ctx.interner.intern(&resolved_str));
+                    SpecifierResolution::Resolved { file_id }
                 }
+                None => SpecifierResolution::Unresolved,
             }
-            None => SpecifierResolution::Unresolved,
+        } else {
+            // VFS fallback — use Path-based probe and normalise the result.
+            let dir = from_file.parent().unwrap_or(Path::new(""));
+            let base = dir.join(stripped);
+            match probe_extensions(&base, ctx.vfs) {
+                Some(resolved_path) => {
+                    let normalized = normalize_path(&resolved_path);
+                    let file_id = FileId::new(ctx.interner.intern_path(&normalized));
+                    SpecifierResolution::Resolved { file_id }
+                }
+                None => SpecifierResolution::Unresolved,
+            }
         }
     }
 }

@@ -12,6 +12,7 @@ filescope-core = { path = "../core" }
 filescope-parser = { path = "../parser" }
 filescope-facts = { path = "../facts" }
 filescope-resolver = { path = "../resolver" }
+rustc-hash = "2"
 
 [dev-dependencies]
 proptest = "1"

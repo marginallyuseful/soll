@@ -16,9 +16,10 @@
 //! When `files_override` is `None`, [`GitSourceDiscovery`] is used to find
 //! all tracked files under `root`.
 
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
+
+use rustc_hash::FxHashSet;
 
 use filescope_core::path::normalize_path;
 use filescope_core::vfs::Vfs;
@@ -134,11 +135,11 @@ pub fn build_graph_with_mode(
 
     // Phase 3: Run the full facts pipeline — returns granular BuildTiming.
     // Build a normalized file set for O(1) extension-probe lookups.
-    let file_set: HashSet<PathBuf> = snapshot
-        .all_files
-        .iter()
-        .map(|p| normalize_path(p))
-        .collect();
+    let mut file_set: FxHashSet<String> =
+        FxHashSet::with_capacity_and_hasher(snapshot.all_files.len(), Default::default());
+    for p in &snapshot.all_files {
+        file_set.insert(normalize_path(p).to_string_lossy().into_owned());
+    }
     let (result, build_timing) = run_pipeline(
         &snapshot.all_files,
         root,
@@ -208,7 +209,7 @@ fn run_pipeline(
     topology: &WorkspaceTopology,
     vfs: &dyn Vfs,
     registry: FactCollectorRegistry,
-    file_set: &HashSet<PathBuf>,
+    file_set: &FxHashSet<String>,
 ) -> (GraphBuildResult, BuildTiming) {
     FactsPipelineBuilder::new().with_registry(registry).build(
         files,

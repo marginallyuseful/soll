@@ -4,9 +4,12 @@
 //! the former `GraphBuilder` with a facts-based architecture: fact extraction →
 //! base graph → reducer pipeline.
 
-use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::collections::HashMap;
+use std::path::Path;
+use std::path::PathBuf;
 use std::time::Instant;
+
+use rustc_hash::FxHashSet;
 
 use filescope_core::{DiagnosticBag, FileId, Interner, Vfs, WorkspaceTopology};
 use filescope_facts::collection::collect_facts;
@@ -120,7 +123,7 @@ impl FactsPipelineBuilder {
         root: &Path,
         topology: &WorkspaceTopology,
         vfs: &dyn Vfs,
-        file_set: Option<&HashSet<PathBuf>>,
+        file_set: Option<&FxHashSet<String>>,
     ) -> (GraphBuildResult, BuildTiming) {
         // Phase 1: Extract facts from all files — measure wall-clock time.
         let facts_start = Instant::now();

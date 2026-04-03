@@ -71,10 +71,7 @@ impl SpecifierReducer for WorkspaceReducer {
         match resolve_workspace_package(pkg_name, ctx.topology, ctx.vfs) {
             Some(resolved_path) => {
                 let file_id = FileId::new(ctx.interner.intern_path(&resolved_path));
-                SpecifierResolution::Resolved {
-                    file_id,
-                    path: resolved_path,
-                }
+                SpecifierResolution::Resolved { file_id }
             }
             None => {
                 // Not a workspace package — mark as external.

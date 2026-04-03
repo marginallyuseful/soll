@@ -44,7 +44,6 @@ impl SpecifierReducer for SimpleResolver {
             if fact.path.as_str() == target_path.to_string_lossy().as_ref() {
                 return SpecifierResolution::Resolved {
                     file_id: fact.file_id,
-                    path: target_path.to_path_buf(),
                 };
             }
         }
@@ -61,7 +60,7 @@ fn reexport_pipeline_named_reexport_creates_edge() {
     let mut interner = Interner::new();
     let mut diag = DiagnosticBag::new();
     let registry = FactCollectorRegistry::new();
-    let (facts, _profile) = collect_facts(
+    let (facts, _profile, _timing) = collect_facts(
         &["/p/src/a.ts".into(), "/p/src/index.ts".into()],
         Path::new("/p"),
         &mut interner,
@@ -81,6 +80,7 @@ fn reexport_pipeline_named_reexport_creates_edge() {
         root: Path::new("/p"),
         diagnostics: &mut diag,
         topology: &topology,
+        file_set: None,
     };
     pipeline.execute(&mut ctx);
 
@@ -99,7 +99,7 @@ fn reexport_pipeline_wildcard_reexport_creates_edge() {
     let mut interner = Interner::new();
     let mut diag = DiagnosticBag::new();
     let registry = FactCollectorRegistry::new();
-    let (facts, _profile) = collect_facts(
+    let (facts, _profile, _timing) = collect_facts(
         &["/p/src/a.ts".into(), "/p/src/index.ts".into()],
         Path::new("/p"),
         &mut interner,
@@ -119,6 +119,7 @@ fn reexport_pipeline_wildcard_reexport_creates_edge() {
         root: Path::new("/p"),
         diagnostics: &mut diag,
         topology: &topology,
+        file_set: None,
     };
     pipeline.execute(&mut ctx);
 
@@ -137,7 +138,7 @@ fn reexport_pipeline_namespace_reexport_creates_edge() {
     let mut interner = Interner::new();
     let mut diag = DiagnosticBag::new();
     let registry = FactCollectorRegistry::new();
-    let (facts, _profile) = collect_facts(
+    let (facts, _profile, _timing) = collect_facts(
         &["/p/src/a.ts".into(), "/p/src/index.ts".into()],
         Path::new("/p"),
         &mut interner,
@@ -157,6 +158,7 @@ fn reexport_pipeline_namespace_reexport_creates_edge() {
         root: Path::new("/p"),
         diagnostics: &mut diag,
         topology: &topology,
+        file_set: None,
     };
     pipeline.execute(&mut ctx);
 
@@ -175,7 +177,7 @@ fn reexport_pipeline_type_only_reexport_creates_type_only_edge() {
     let mut interner = Interner::new();
     let mut diag = DiagnosticBag::new();
     let registry = FactCollectorRegistry::new();
-    let (facts, _profile) = collect_facts(
+    let (facts, _profile, _timing) = collect_facts(
         &["/p/src/a.ts".into(), "/p/src/index.ts".into()],
         Path::new("/p"),
         &mut interner,
@@ -195,6 +197,7 @@ fn reexport_pipeline_type_only_reexport_creates_type_only_edge() {
         root: Path::new("/p"),
         diagnostics: &mut diag,
         topology: &topology,
+        file_set: None,
     };
     pipeline.execute(&mut ctx);
 
@@ -228,7 +231,7 @@ fn reexport_pipeline_mixed_import_and_reexport() {
     let mut interner = Interner::new();
     let mut diag = DiagnosticBag::new();
     let registry = FactCollectorRegistry::new();
-    let (facts, _profile) = collect_facts(
+    let (facts, _profile, _timing) = collect_facts(
         &[
             "/p/src/a.ts".into(),
             "/p/src/b.ts".into(),
@@ -252,6 +255,7 @@ fn reexport_pipeline_mixed_import_and_reexport() {
         root: Path::new("/p"),
         diagnostics: &mut diag,
         topology: &topology,
+        file_set: None,
     };
     pipeline.execute(&mut ctx);
 

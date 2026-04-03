@@ -1,7 +1,6 @@
 //! Tests for SpecifierResolution and ReducerContext types.
 
 use filescope_graph::reducer::types::SpecifierResolution;
-use std::path::PathBuf;
 
 #[test]
 fn reducer_types_specifier_resolution_skip_is_distinct() {
@@ -9,17 +8,13 @@ fn reducer_types_specifier_resolution_skip_is_distinct() {
 }
 
 #[test]
-fn reducer_types_specifier_resolution_resolved_stores_file_id_and_path() {
+fn reducer_types_specifier_resolution_resolved_stores_file_id() {
     use filescope_core::{FileId, Interner};
     let mut interner = Interner::new();
     let fid = FileId::new(interner.intern("src/a.ts"));
-    let res = SpecifierResolution::Resolved {
-        file_id: fid,
-        path: PathBuf::from("src/a.ts"),
-    };
-    if let SpecifierResolution::Resolved { file_id, path } = res {
+    let res = SpecifierResolution::Resolved { file_id: fid };
+    if let SpecifierResolution::Resolved { file_id } = res {
         assert_eq!(file_id, fid);
-        assert_eq!(path, PathBuf::from("src/a.ts"));
     } else {
         panic!("expected Resolved");
     }

@@ -21,7 +21,7 @@ fn run_barrel_classifier(files: &[(&str, &str)]) -> DiagnosticBag {
     let mut interner = Interner::new();
     let mut diag = DiagnosticBag::new();
     let registry = FactCollectorRegistry::new();
-    let (facts, _profile) = collect_facts(
+    let (facts, _profile, _timing) = collect_facts(
         &paths,
         Path::new("/p"),
         &mut interner,
@@ -41,6 +41,7 @@ fn run_barrel_classifier(files: &[(&str, &str)]) -> DiagnosticBag {
         root: Path::new("/p"),
         diagnostics: &mut diag,
         topology: &topology,
+        file_set: None,
     };
     pipeline.execute(&mut ctx);
     diag
