@@ -236,6 +236,7 @@ fn build_timing_profile(timings: &[(String, u128)]) -> ParseTimingProfile {
             })
             .collect();
         v.sort_by(|a, b| b.duration_us.cmp(&a.duration_us));
+        v.truncate(10);
         v
     } else {
         Vec::new()
