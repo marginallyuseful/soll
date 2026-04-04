@@ -333,9 +333,13 @@ fn compute_git_unchanged_set(
 
 /// Computes files with working tree modifications (staged + unstaged).
 ///
-/// Runs `git diff --name-only HEAD` to find all files that differ between
-/// HEAD and the working tree (covers both staged and unstaged changes).
-/// Returns absolute paths. Returns `None` on any error.
+/// A single `git diff --name-only HEAD` subprocess covers both staged and
+/// unstaged changes because it compares the working tree against HEAD. Any
+/// file whose index entry or working-tree content differs from the HEAD tree
+/// appears in the output. There is no need for a separate `--cached` call:
+/// staged changes already differ from HEAD when viewed from the working tree.
+///
+/// Returns absolute paths for every dirty file, or `None` on any error.
 fn compute_working_tree_dirty_files(root: &Path) -> Option<Vec<PathBuf>> {
     let output = std::process::Command::new("git")
         .args(["diff", "--name-only", "HEAD"])
@@ -348,25 +352,11 @@ fn compute_working_tree_dirty_files(root: &Path) -> Option<Vec<PathBuf>> {
     }
 
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let mut files: Vec<PathBuf> = stdout
+    let files: Vec<PathBuf> = stdout
         .lines()
         .filter(|line| !line.is_empty())
         .map(|line| root.join(line))
         .collect();
-
-    // Also include staged changes that differ from HEAD.
-    let staged_output = std::process::Command::new("git")
-        .args(["diff", "--name-only", "--cached", "HEAD"])
-        .current_dir(root)
-        .output()
-        .ok()?;
-
-    if staged_output.status.success() {
-        let staged_stdout = String::from_utf8_lossy(&staged_output.stdout);
-        for line in staged_stdout.lines().filter(|l| !l.is_empty()) {
-            files.push(root.join(line));
-        }
-    }
 
     Some(files)
 }

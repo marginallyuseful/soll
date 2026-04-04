@@ -1,17 +1,10 @@
 {
   "$schema": "../tasks.schema.json",
-  "phases": [
-    {
-      "id": 1,
-      "name": "Consolidate dirty file detection",
-      "task_ids": ["DIRTY-001"]
-    }
-  ],
   "tasks": [
     {
       "id": "DIRTY-001",
       "title": "Remove redundant --cached subprocess in dirty file detection",
-      "status": "pending",
+      "status": "in-progress",
       "depends_on": [],
       "objective": "Eliminate the second git subprocess call in compute_working_tree_dirty_files. The single `git diff --name-only HEAD` already covers both staged and unstaged changes relative to HEAD, making the `--cached` call redundant. This saves ~50-100ms per invocation.",
       "context_files": [
@@ -33,10 +26,16 @@
         "relevant": "Saves ~50-100ms per filescope invocation by eliminating one git subprocess spawn. Part of R5 from perf-results/RECOMMENDATIONS.md.",
         "timebound": "Yes — single function edit, completable in one agent session."
       },
-      "notes": null,
-      "assignee": null,
-      "started_at": null,
-      "completed_at": null
+      "started_at": "2026-04-04T04:57:34.005480Z"
+    }
+  ],
+  "phases": [
+    {
+      "id": 1,
+      "name": "Consolidate dirty file detection",
+      "task_ids": [
+        "DIRTY-001"
+      ]
     }
   ]
 }
