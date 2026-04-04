@@ -19,18 +19,10 @@ pub struct InternId(pub u32);
 ///
 /// Uses [`FxHashMap`] internally for faster hashing of short strings (file
 /// paths, symbol names) compared to the default `SipHash` hasher.
+#[derive(Default)]
 pub struct Interner {
     map: FxHashMap<String, InternId>,
     strings: Vec<String>,
-}
-
-impl Default for Interner {
-    fn default() -> Self {
-        Self {
-            map: FxHashMap::default(),
-            strings: Vec::new(),
-        }
-    }
 }
 
 impl Interner {

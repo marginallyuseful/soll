@@ -13,6 +13,17 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use filescope_core::vfs::Vfs;
 
+/// Pre-built reverse index mapping specifier keys to resolved file paths.
+///
+/// Maps extensionless stems, JS-remap keys (e.g. `"foo.js"` -> `"foo.ts"`),
+/// and directory-index keys (e.g. `"utils"` -> `"utils/index.ts"`) to the
+/// resolved path string. Collapses up to 5 hash probes per specifier into
+/// a single O(1) lookup.
+///
+/// Built once from the discovery file set via [`build_extension_index`] and
+/// shared immutably across the entire pipeline execution.
+pub type ExtensionIndex = FxHashMap<String, String>;
+
 /// File extensions tried when resolving a TypeScript import without an
 /// explicit extension. Ordered by priority -- `.ts` is tried first.
 pub const TYPESCRIPT_EXTENSIONS: &[&str] = &[".ts", ".tsx", ".d.ts"];
@@ -279,6 +290,140 @@ pub fn probe_extensions_with_set_parts(
     }
 
     None
+}
+
+/// Builds an [`ExtensionIndex`] from a pre-existing file set.
+///
+/// For each file in `file_set`, generates all specifier keys that would
+/// resolve to it under TypeScript's probing rules, respecting priority:
+/// `.ts` beats `.tsx` beats `.d.ts` for the same extensionless stem, and
+/// extensionless stems beat directory-index stems for the same key.
+///
+/// The resulting map allows [`probe_extensions_with_index`] to resolve any
+/// specifier with a single hash lookup instead of the 5 sequential probes
+/// used by [`probe_extensions_with_set`].
+pub fn build_extension_index(file_set: &FxHashSet<String>) -> ExtensionIndex {
+    // Priority values: lower wins. We use a parallel map to track the best
+    // priority for each key, inserting into the result only when priority improves.
+    let mut priorities: FxHashMap<String, u8> = FxHashMap::default();
+    let mut index: ExtensionIndex = FxHashMap::default();
+
+    // Helper closure: insert (key, value) only if priority improves.
+    let mut insert = |key: String, value: &str, priority: u8| {
+        let current = priorities.get(&key).copied().unwrap_or(u8::MAX);
+        if priority < current {
+            priorities.insert(key.clone(), priority);
+            index.insert(key, value.to_owned());
+        }
+    };
+
+    let sep = std::path::MAIN_SEPARATOR;
+
+    for file in file_set {
+        // Identity mapping: explicit TS extension -> itself (priority 0).
+        if has_ts_extension(file) {
+            insert(file.clone(), file, 0);
+        }
+
+        // Check each TS extension family for stem extraction.
+        // .ts -> extensionless (priority 1), .js remap (priority 1)
+        if let Some(stem) = file.strip_suffix(".ts") {
+            // Guard: don't treat ".d.ts" as ".ts" here (handled below).
+            if !stem.ends_with(".d") {
+                insert(stem.to_owned(), file, 1);
+                insert(format!("{stem}.js"), file, 1);
+
+                // Directory-index stem: if filename is "index.ts", key is the parent dir.
+                if let Some(dir) = stem.strip_suffix(&format!("{sep}index")) {
+                    insert(dir.to_owned(), file, 4);
+                    // JS index remap: "dir/index.js" -> "dir/index.ts"
+                    insert(format!("{stem}.js"), file, 1);
+                }
+            }
+        }
+
+        // .tsx -> extensionless (priority 2), .js remap (priority 2), .jsx remap (priority 1)
+        if let Some(stem) = file.strip_suffix(".tsx") {
+            insert(stem.to_owned(), file, 2);
+            insert(format!("{stem}.js"), file, 2);
+            insert(format!("{stem}.jsx"), file, 1);
+
+            // Directory-index stem: if filename is "index.tsx", key is the parent dir.
+            if let Some(dir) = stem.strip_suffix(&format!("{sep}index")) {
+                insert(dir.to_owned(), file, 5);
+                insert(format!("{stem}.js"), file, 2);
+            }
+        }
+
+        // .d.ts -> extensionless (priority 3), .js remap (priority 3), .jsx remap (priority 2)
+        if let Some(stem) = file.strip_suffix(".d.ts") {
+            insert(stem.to_owned(), file, 3);
+            insert(format!("{stem}.js"), file, 3);
+            insert(format!("{stem}.jsx"), file, 2);
+        }
+
+        // .mts -> .mjs remap (priority 1)
+        if let Some(stem) = file.strip_suffix(".mts") {
+            if !stem.ends_with(".d") {
+                insert(format!("{stem}.mjs"), file, 1);
+            }
+        }
+
+        // .d.mts -> .mjs remap (priority 2)
+        if let Some(stem) = file.strip_suffix(".d.mts") {
+            insert(format!("{stem}.mjs"), file, 2);
+        }
+
+        // .cts -> .cjs remap (priority 1)
+        if let Some(stem) = file.strip_suffix(".cts") {
+            if !stem.ends_with(".d") {
+                insert(format!("{stem}.cjs"), file, 1);
+            }
+        }
+
+        // .d.cts -> .cjs remap (priority 2)
+        if let Some(stem) = file.strip_suffix(".d.cts") {
+            insert(format!("{stem}.cjs"), file, 2);
+        }
+    }
+
+    index
+}
+
+/// Resolves a specifier via a single O(1) lookup in a pre-built [`ExtensionIndex`].
+///
+/// Returns the resolved path string if found, or `None` if no mapping exists.
+/// The caller must ensure `base` is normalised (no `.` or `..` segments)
+/// before calling, just as with [`probe_extensions_with_set`].
+pub fn probe_extensions_with_index<'a>(base: &str, index: &'a ExtensionIndex) -> Option<&'a str> {
+    index.get(base).map(String::as_str)
+}
+
+/// Like [`probe_extensions_with_index`] but accepts pre-split `dir` and
+/// `specifier` parts, building the lookup key without an external allocation
+/// when possible.
+///
+/// The caller must ensure neither `dir` nor `specifier` contains `.` or
+/// `..` segments. When the specifier has `..`, normalise first and call
+/// [`probe_extensions_with_index`] with the full normalised base instead.
+pub fn probe_extensions_with_index_parts<'a>(
+    dir: &str,
+    specifier: &str,
+    index: &'a ExtensionIndex,
+) -> Option<&'a str> {
+    let sep = std::path::MAIN_SEPARATOR;
+
+    if dir.is_empty() {
+        return index.get(specifier).map(String::as_str);
+    }
+
+    // Build the full key: "dir/specifier"
+    let mut key = String::with_capacity(dir.len() + 1 + specifier.len());
+    key.push_str(dir);
+    key.push(sep);
+    key.push_str(specifier);
+
+    index.get(&key).map(String::as_str)
 }
 
 /// Returns `true` if `path` ends with a recognized TypeScript extension.
