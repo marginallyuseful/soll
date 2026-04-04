@@ -174,7 +174,7 @@ impl FactsPipelineBuilder {
         let base_graph_ms = base_graph_start.elapsed().as_millis() as u64;
 
         // Phase 3: Run the reducer pipeline — returns per-reducer timing.
-        let pipeline = Pipeline::new()
+        let pipeline = Pipeline::with_cache(self.cache.clone())
             .add_specifier_reducer(ExtensionProbeReducer::new())
             .add_specifier_reducer(WorkspaceReducer::new())
             .add_enrichment_reducer(TestClassifierReducer::new())

@@ -32,6 +32,18 @@ pub trait SpecifierReducer: std::fmt::Debug {
         from_file: &Path,
         ctx: &mut ReducerContext<'_>,
     ) -> SpecifierResolution;
+
+    /// Returns a fingerprint of external state this reducer depends on.
+    ///
+    /// The cache framework includes this fingerprint in the cache key.
+    /// When external state changes (topology, config, file set), the
+    /// fingerprint changes, causing all entries for this reducer to miss.
+    ///
+    /// Default: `None` (no external dependencies — cache never auto-invalidates
+    /// based on context, only via target-side staleness checks).
+    fn context_fingerprint(&self, _ctx: &ReducerContext<'_>) -> Option<[u8; 8]> {
+        None
+    }
 }
 
 /// Transforms the graph as a whole (e.g. cycle breaking, barrel collapsing).
