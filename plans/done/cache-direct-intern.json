@@ -1,22 +1,10 @@
 {
   "$schema": "../tasks.schema.json",
-  "phases": [
-    {
-      "id": 1,
-      "name": "Return CachedFileFact from parallel phase",
-      "task_ids": ["INTERN-001"]
-    },
-    {
-      "id": 2,
-      "name": "Direct intern in merge phase",
-      "task_ids": ["INTERN-002"]
-    }
-  ],
   "tasks": [
     {
       "id": "INTERN-001",
       "title": "Return CachedFileFact from parallel phase for cache hits",
-      "status": "pending",
+      "status": "done",
       "depends_on": [],
       "objective": "Introduce an ExtractPayload enum that carries either a CachedFileFact (for Tier 1/2 cache hits) or a FileFact+Interner (for Tier 3 misses), so cache hits skip the local interner entirely in the parallel phase.",
       "context_files": [
@@ -38,13 +26,17 @@
         "actionable": "Yes — collection.rs and cache_convert.rs provide full context. The enum is local to collection.rs.",
         "relevant": "INTERN-002 depends on this to dispatch in the merge phase.",
         "timebound": "Single agent session — one file change, no new dependencies."
-      }
+      },
+      "started_at": "2026-04-04T04:55:54.626308Z",
+      "completed_at": "2026-04-04T05:04:21.997403Z"
     },
     {
       "id": "INTERN-002",
       "title": "Intern CachedFileFact directly into shared interner in merge phase",
-      "status": "pending",
-      "depends_on": ["INTERN-001"],
+      "status": "done",
+      "depends_on": [
+        "INTERN-001"
+      ],
       "objective": "Update the merge loop to dispatch on ExtractPayload: for Cached variant, call from_cached directly into the shared interner (single intern pass); for Parsed variant, call remap_fact as before. This eliminates the double-interning for cache hits.",
       "context_files": [
         "docs/brief-cache-direct-intern.md",
@@ -65,7 +57,25 @@
         "actionable": "Yes — INTERN-001 provides the enum; from_cached already accepts &mut Interner. The merge loop is a straightforward match.",
         "relevant": "This is the terminal task — completes the R1 optimization.",
         "timebound": "Single agent session — one match block change in the merge loop."
-      }
+      },
+      "started_at": "2026-04-04T05:04:34.216724Z",
+      "completed_at": "2026-04-04T05:04:51.033771Z"
+    }
+  ],
+  "phases": [
+    {
+      "id": 1,
+      "name": "Return CachedFileFact from parallel phase",
+      "task_ids": [
+        "INTERN-001"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "Direct intern in merge phase",
+      "task_ids": [
+        "INTERN-002"
+      ]
     }
   ]
 }
