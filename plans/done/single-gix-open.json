@@ -1,17 +1,10 @@
 {
   "$schema": "../tasks.schema.json",
-  "phases": [
-    {
-      "id": 1,
-      "name": "Single gix repo open",
-      "task_ids": ["GIX-001"]
-    }
-  ],
   "tasks": [
     {
       "id": "GIX-001",
       "title": "Open gix repo once in build_graph_with_mode",
-      "status": "pending",
+      "status": "done",
       "depends_on": [],
       "objective": "Eliminate redundant gix::open() calls in the graph builder by opening the repo once and reusing the handle for HEAD resolution and tree diff. Saves ~40-80ms on large monorepos.",
       "context_files": [
@@ -34,7 +27,18 @@
         "relevant": "Eliminates 1-2 redundant gix::open() calls (~40-80ms) as part of the R4 performance optimization. No downstream tasks depend on this.",
         "timebound": "Yes — single file refactor, completable in one agent session."
       },
-      "notes": "Discovery layer (crates/discovery/src/git.rs) also opens gix independently but is out of scope — would require SourceDiscovery trait changes."
+      "notes": "Discovery layer (crates/discovery/src/git.rs) also opens gix independently but is out of scope — would require SourceDiscovery trait changes.",
+      "started_at": "2026-04-04T05:02:58.547164Z",
+      "completed_at": "2026-04-04T05:03:02.331179Z"
+    }
+  ],
+  "phases": [
+    {
+      "id": 1,
+      "name": "Single gix repo open",
+      "task_ids": [
+        "GIX-001"
+      ]
     }
   ]
 }
