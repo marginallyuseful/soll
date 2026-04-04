@@ -237,3 +237,48 @@ pub struct CacheStats {
     /// Cumulative microseconds spent writing to the cache.
     pub write_us: u64,
 }
+
+/// A specifier resolution result in serialization-stable form.
+///
+/// Mirrors [`SpecifierResolution`] from `filescope-graph` but uses owned
+/// `String` paths instead of run-local `InternId`s, so values survive
+/// cache round-trips across separate pipeline runs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CachedResolution {
+    /// Resolved to a source file in the workspace.
+    Resolved {
+        /// Workspace-relative path of the resolved target file.
+        path: String,
+    },
+    /// Resolved to an external (third-party) package.
+    External {
+        /// Package name (e.g. `"react"`, `"@scope/pkg"`).
+        package_name: String,
+    },
+    /// Could not be resolved by any reducer.
+    Unresolved,
+    /// This reducer does not handle this specifier; pass to the next one.
+    Skip,
+}
+
+/// Composite cache key for a specifier resolution result.
+///
+/// Uniquely identifies a resolution because:
+/// - **`reducer_name`** — different reducers may resolve the same specifier differently.
+/// - **`specifier`** — the import string being resolved.
+/// - **`from_dir`** — the directory of the importing file (relative specifiers resolve
+///   differently in different directories).
+/// - **`context_fingerprint`** — opaque hash of reducer-specific external state
+///   (e.g. file-set cardinality, workspace topology). When external state changes,
+///   the fingerprint changes, causing all entries for that reducer to miss.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ResolutionCacheKey {
+    /// Name of the reducer that produced this resolution.
+    pub reducer_name: String,
+    /// The import specifier string (e.g. `"./utils"`, `"react"`).
+    pub specifier: String,
+    /// Directory of the importing file, workspace-relative.
+    pub from_dir: String,
+    /// Optional fingerprint of external state the reducer depends on.
+    pub context_fingerprint: Option<[u8; 8]>,
+}

@@ -16,12 +16,7 @@ fn make_key(reducer: &str, specifier: &str, dir: &str) -> ResolutionCacheKey {
     }
 }
 
-fn make_key_with_fp(
-    reducer: &str,
-    specifier: &str,
-    dir: &str,
-    fp: [u8; 8],
-) -> ResolutionCacheKey {
+fn make_key_with_fp(reducer: &str, specifier: &str, dir: &str, fp: [u8; 8]) -> ResolutionCacheKey {
     ResolutionCacheKey {
         reducer_name: reducer.to_string(),
         specifier: specifier.to_string(),
