@@ -24,8 +24,15 @@ fn build(
 ) -> filescope_graph::facts_pipeline::GraphBuildResult {
     let file_paths: Vec<std::path::PathBuf> = files.iter().map(|f| f.into()).collect();
     let topology = WorkspaceTopology::empty();
-    let (result, _timing) =
-        FactsPipelineBuilder::new().build(&file_paths, Path::new(root), &topology, fs, None, None);
+    let (result, _timing) = FactsPipelineBuilder::new().build(
+        &file_paths,
+        Path::new(root),
+        &topology,
+        fs,
+        None,
+        None,
+        None,
+    );
     result
 }
 

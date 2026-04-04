@@ -72,7 +72,7 @@ pub fn build_graph_inner(input: BuildGraphInput, vfs: &dyn Vfs) -> JsGraphResult
     let topology = discover_topology_with_files(&root, vfs, Some(&files));
 
     let (result, _timing) =
-        FactsPipelineBuilder::new().build(&files, &root, &topology, vfs, None, None);
+        FactsPipelineBuilder::new().build(&files, &root, &topology, vfs, None, None, None);
 
     let file_count = result.graph.node_count() as u32;
     let edge_count = result.graph.edge_count() as u32;

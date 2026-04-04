@@ -28,6 +28,7 @@ mod cache_pipeline {
             &fs,
             None,
             None,
+            None,
         );
 
         assert!(
@@ -60,6 +61,7 @@ mod cache_pipeline {
             &fs,
             None,
             None,
+            None,
         );
 
         // Second build: same files, same content — should get tier-2 hits.
@@ -68,6 +70,7 @@ mod cache_pipeline {
             Path::new("/p"),
             &topology,
             &fs,
+            None,
             None,
             None,
         );
@@ -91,6 +94,7 @@ mod cache_pipeline {
             Path::new("/p"),
             &topology,
             &fs,
+            None,
             None,
             None,
         );
@@ -123,6 +127,7 @@ mod cache_pipeline {
             &fs,
             None,
             None,
+            None,
         );
 
         // Build git_unchanged set containing a.ts.
@@ -136,6 +141,7 @@ mod cache_pipeline {
             Path::new("/p"),
             &topology,
             &fs,
+            None,
             None,
             Some(&unchanged),
         );

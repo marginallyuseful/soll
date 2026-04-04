@@ -6,10 +6,11 @@
 
 use std::path::Path;
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashSet;
 
 use filescope_core::{DiagnosticBag, FileId, Interner, Vfs, WorkspaceTopology};
 use filescope_facts::types::FactsMap;
+use filescope_resolver::extension_probing::ExtensionIndex;
 
 use crate::types::ImportGraph;
 
@@ -63,14 +64,13 @@ pub struct ReducerContext<'a> {
     /// [`FactsPipelineBuilder::build`]. `None` in tests or contexts where
     /// the file set is not available.
     pub file_set: Option<&'a FxHashSet<String>>,
-    /// Optional pre-built index mapping extensionless paths to their resolved
-    /// file paths.
+    /// Optional pre-built extension resolution index.
     ///
-    /// When `Some`, the extension-probe reducer uses a single O(1)
-    /// [`FxHashMap`] lookup instead of probing 5–6 candidates in `file_set`.
-    /// Built alongside `file_set` in the CLI graph builder. Keys are
-    /// extensionless stems (e.g. `"src/foo"`) and index-directory paths
-    /// (e.g. `"src/utils"`); values are the resolved file path with
-    /// extension (e.g. `"src/foo.ts"`, `"src/utils/index.ts"`).
-    pub extension_index: Option<&'a FxHashMap<String, String>>,
+    /// When `Some`, extension-probing reducers resolve specifiers via a
+    /// single O(1) hash lookup instead of up to 5 sequential probes into
+    /// `file_set`. Built from the file set via [`build_extension_index`]
+    /// and passed through the pipeline via [`FactsPipelineBuilder::build`].
+    /// `None` in tests or contexts where the index is not available; the
+    /// reducer falls back to `file_set` or VFS probing.
+    pub extension_index: Option<&'a ExtensionIndex>,
 }

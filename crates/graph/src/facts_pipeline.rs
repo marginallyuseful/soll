@@ -10,13 +10,14 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashSet;
 
 use filescope_core::{DiagnosticBag, FileId, Interner, Vfs, WorkspaceTopology};
 use filescope_facts::collection::collect_facts;
 pub use filescope_facts::collection::{CollectFactsTiming, ParseTimingProfile};
 use filescope_facts::custom::registry::FactCollectorRegistry;
 use filescope_parser::types::ParsedFile;
+use filescope_resolver::extension_probing::ExtensionIndex;
 use filescope_store::traits::FactsCache;
 
 use crate::base_build::BaseGraphBuilder;
@@ -143,8 +144,13 @@ impl FactsPipelineBuilder {
     /// membership tests instead of per-path VFS stat calls. Pass `None` when
     /// the set is not available (e.g., in unit tests).
     ///
+    /// When `extension_index` is `Some`, the extension-probe reducer resolves
+    /// specifiers via a single hash lookup instead of probing up to 5
+    /// extensions. Pass `None` to fall back to `file_set` or VFS probing.
+    ///
     /// Returns the graph result together with a [`BuildTiming`] breakdown
     /// so callers can surface per-phase durations in output envelopes.
+    #[allow(clippy::too_many_arguments)]
     pub fn build(
         mut self,
         files: &[PathBuf],
@@ -152,34 +158,7 @@ impl FactsPipelineBuilder {
         topology: &WorkspaceTopology,
         vfs: &dyn Vfs,
         file_set: Option<&FxHashSet<String>>,
-        git_unchanged: Option<&FxHashSet<PathBuf>>,
-    ) -> (GraphBuildResult, BuildTiming) {
-        self.build_with_index(
-            files,
-            root,
-            topology,
-            vfs,
-            file_set,
-            None,
-            git_unchanged,
-        )
-    }
-
-    /// Like [`build`](Self::build) but also accepts a pre-built extension
-    /// index for single-lookup specifier resolution.
-    ///
-    /// The `extension_index` maps extensionless stems and directory paths to
-    /// the resolved file path with extension. When provided, the
-    /// extension-probe reducer uses a single [`FxHashMap`] lookup instead of
-    /// probing 5–6 candidates against `file_set`.
-    pub fn build_with_index(
-        mut self,
-        files: &[PathBuf],
-        root: &Path,
-        topology: &WorkspaceTopology,
-        vfs: &dyn Vfs,
-        file_set: Option<&FxHashSet<String>>,
-        extension_index: Option<&FxHashMap<String, String>>,
+        extension_index: Option<&ExtensionIndex>,
         git_unchanged: Option<&FxHashSet<PathBuf>>,
     ) -> (GraphBuildResult, BuildTiming) {
         // Phase 1: Extract facts from all files — measure wall-clock time.

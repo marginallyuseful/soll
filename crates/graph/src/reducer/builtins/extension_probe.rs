@@ -9,7 +9,8 @@ use std::path::Path;
 use filescope_core::path::normalize_path;
 use filescope_core::{FileId, InternerExt};
 use filescope_resolver::extension_probing::{
-    probe_extensions, probe_extensions_with_set, probe_extensions_with_set_parts,
+    probe_extensions, probe_extensions_with_index, probe_extensions_with_index_parts,
+    probe_extensions_with_set, probe_extensions_with_set_parts,
 };
 
 use xxhash_rust::xxh64::xxh64;
@@ -58,22 +59,37 @@ impl SpecifierReducer for ExtensionProbeReducer {
         // string interner). `../` traversal is preserved for correct resolution.
         let stripped = specifier.strip_prefix("./").unwrap_or(specifier);
 
-        // Use the pre-built file set for O(1) lookups when available,
-        // falling back to VFS stat calls when the set is absent.
-        if let Some(set) = ctx.file_set {
-            // parent() is a zero-copy slice; to_str() is zero-copy for UTF-8.
+        // Fastest path: use the pre-built extension index for single-lookup
+        // resolution, falling back to the file set or VFS when not available.
+        if let Some(idx) = ctx.extension_index {
             let dir_str = from_file.parent().and_then(|d| d.to_str()).unwrap_or("");
 
             let resolved = if stripped.contains("..") {
-                // Specifier has `..` — normalise via the platform-correct
-                // Path API before probing.
+                let base_path = Path::new(dir_str).join(stripped);
+                let normalized = normalize_path(&base_path);
+                let s = normalized.to_string_lossy();
+                probe_extensions_with_index(&s, idx)
+            } else {
+                probe_extensions_with_index_parts(dir_str, stripped, idx)
+            };
+
+            match resolved {
+                Some(resolved_str) => {
+                    let file_id = FileId::new(ctx.interner.intern(resolved_str));
+                    SpecifierResolution::Resolved { file_id }
+                }
+                None => SpecifierResolution::Unresolved,
+            }
+        } else if let Some(set) = ctx.file_set {
+            // Use the pre-built file set for O(1) lookups when available.
+            let dir_str = from_file.parent().and_then(|d| d.to_str()).unwrap_or("");
+
+            let resolved = if stripped.contains("..") {
                 let base_path = Path::new(dir_str).join(stripped);
                 let normalized = normalize_path(&base_path);
                 let s = normalized.to_string_lossy();
                 probe_extensions_with_set(&s, set)
             } else {
-                // Fast path: pass (dir, specifier) parts directly to avoid
-                // building an intermediate base string.
                 probe_extensions_with_set_parts(dir_str, stripped, set)
             };
 

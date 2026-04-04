@@ -1,0 +1,90 @@
+{
+  "$schema": "../tasks.schema.json",
+  "tasks": [
+    {
+      "id": "EXTIDX-001",
+      "title": "Implement ExtensionIndex type and builder with single-lookup probe",
+      "status": "done",
+      "depends_on": [],
+      "objective": "Add ExtensionIndex (FxHashMap<String, String>) that maps extensionless stems, JS-remap keys, and directory-index keys to resolved paths. Add build_extension_index to construct it from an FxHashSet<String>, and probe_extensions_with_index / probe_extensions_with_index_parts for O(1) single-lookup resolution.",
+      "context_files": [
+        "crates/resolver/src/extension_probing.rs",
+        "crates/resolver/src/lib.rs",
+        "crates/resolver/Cargo.toml",
+        "crates/resolver/tests/extension_probe_file_set_tests.rs"
+      ],
+      "interface_contract": "pub type ExtensionIndex = FxHashMap<String, String>; pub fn build_extension_index(file_set: &FxHashSet<String>) -> ExtensionIndex; pub fn probe_extensions_with_index<'a>(base: &str, index: &'a ExtensionIndex) -> Option<&'a str>; pub fn probe_extensions_with_index_parts<'a>(dir: &str, specifier: &str, index: &'a ExtensionIndex) -> Option<&'a str>; All in crates/resolver/src/extension_probing.rs.",
+      "test_file": "crates/resolver/tests/extension_index_tests.rs",
+      "test_filter": "test(extension_index_tests)",
+      "verify_command": "cargo xtask verify --filter 'test(extension_index_tests)'",
+      "deliverables": [
+        "crates/resolver/src/extension_probing.rs",
+        "crates/resolver/tests/extension_index_tests.rs"
+      ],
+      "smart": {
+        "specific": "ExtensionIndex type alias, build_extension_index constructor, probe_extensions_with_index and probe_extensions_with_index_parts lookup functions in extension_probing.rs.",
+        "measurable": "cargo xtask verify --filter 'test(extension_index_tests)' exits 0. All 30 test scenarios pass.",
+        "actionable": "All context files provided. Build logic mirrors probe_extensions_with_set probing order but inverted: for each file, generate all stems that would resolve to it, respecting priority (.ts > .tsx > .d.ts, extensionless > index).",
+        "relevant": "Provides the core data structure that EXTIDX-002 wires into the pipeline to collapse 5 hash probes into 1.",
+        "timebound": "Single agent session."
+      },
+      "notes": "Priority rules: when multiple files map to the same stem, .ts wins over .tsx wins over .d.ts. Extensionless stem wins over directory/index. JS remap keys inherit the priority of the TS file they map to. For index files, only index.ts and index.tsx generate directory stems.",
+      "started_at": "2026-04-04T11:07:31.628159Z",
+      "completed_at": "2026-04-04T11:14:33.471909Z"
+    },
+    {
+      "id": "EXTIDX-002",
+      "title": "Wire ExtensionIndex through pipeline and CLI",
+      "status": "done",
+      "depends_on": [
+        "EXTIDX-001"
+      ],
+      "objective": "Add extension_index field to ReducerContext, thread it through FactsPipelineBuilder::build, update ExtensionProbeReducer to use index-based lookup when available, and construct the index in CLI graph_builder.rs.",
+      "context_files": [
+        "crates/graph/src/reducer/types.rs",
+        "crates/graph/src/reducer/builtins/extension_probe.rs",
+        "crates/graph/src/facts_pipeline.rs",
+        "crates/cli/src/graph_builder.rs",
+        "crates/resolver/src/extension_probing.rs",
+        "crates/napi/src/lib.rs"
+      ],
+      "interface_contract": "ReducerContext gains extension_index: Option<&'a ExtensionIndex>. FactsPipelineBuilder::build gains extension_index: Option<&ExtensionIndex> parameter. ExtensionProbeReducer uses probe_extensions_with_index_parts when extension_index is Some, falls back to existing file_set/VFS path. CLI graph_builder calls build_extension_index and passes it through.",
+      "test_file": "crates/graph/tests/extension_index_integration_tests.rs",
+      "test_filter": "test(extension_index_integration_tests)",
+      "verify_command": "cargo xtask verify --filter 'test(extension_index_integration_tests)'",
+      "deliverables": [
+        "crates/graph/src/reducer/types.rs",
+        "crates/graph/src/reducer/builtins/extension_probe.rs",
+        "crates/graph/src/facts_pipeline.rs",
+        "crates/cli/src/graph_builder.rs",
+        "crates/graph/tests/extension_index_integration_tests.rs"
+      ],
+      "smart": {
+        "specific": "extension_index field on ReducerContext, new parameter on FactsPipelineBuilder::build, ExtensionProbeReducer prefers index lookup, CLI constructs index from file_set.",
+        "measurable": "cargo xtask verify --filter 'test(extension_index_integration_tests)' exits 0.",
+        "actionable": "All context files provided. Changes follow the same pattern as the existing file_set wiring.",
+        "relevant": "Completes the optimization: production pipeline uses single-lookup ExtensionIndex instead of 5-probe FxHashSet.",
+        "timebound": "Single agent session."
+      },
+      "notes": "NAPI bindings may also need updating if they call FactsPipelineBuilder::build. Check crates/napi/src/lib.rs.",
+      "started_at": "2026-04-04T11:14:39.583450Z",
+      "completed_at": "2026-04-04T11:20:22.930595Z"
+    }
+  ],
+  "phases": [
+    {
+      "id": 1,
+      "name": "Core types and builder",
+      "task_ids": [
+        "EXTIDX-001"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "Pipeline integration",
+      "task_ids": [
+        "EXTIDX-002"
+      ]
+    }
+  ]
+}

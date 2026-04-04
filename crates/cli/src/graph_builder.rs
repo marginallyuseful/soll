@@ -32,6 +32,7 @@ use filescope_graph::facts_pipeline::{
     BuildTiming, FactsPipelineBuilder, GraphBuildResult, ParseTimingProfile,
 };
 use filescope_resolver::composite_discovery::discover_topology_with_files;
+use filescope_resolver::extension_probing::build_extension_index;
 use filescope_store::traits::FactsCache;
 
 /// Output of a single graph construction run.
@@ -167,6 +168,9 @@ pub fn build_graph_with_mode(
     for p in &snapshot.all_files {
         file_set.insert(normalize_path(p).to_string_lossy().into_owned());
     }
+    // Build the extension index for single-lookup resolution (replaces
+    // up to 5 hash probes per specifier with 1).
+    let extension_index = build_extension_index(&file_set);
     let (result, build_timing) = run_pipeline(
         &snapshot.all_files,
         root,
@@ -174,6 +178,7 @@ pub fn build_graph_with_mode(
         vfs,
         registry,
         &file_set,
+        &extension_index,
         cache.clone(),
         git_unchanged.as_ref(),
     );
@@ -253,6 +258,7 @@ fn run_pipeline(
     vfs: &dyn Vfs,
     registry: FactCollectorRegistry,
     file_set: &FxHashSet<String>,
+    extension_index: &filescope_resolver::extension_probing::ExtensionIndex,
     cache: Option<Arc<dyn FactsCache>>,
     git_unchanged: Option<&FxHashSet<PathBuf>>,
 ) -> (GraphBuildResult, BuildTiming) {
@@ -260,7 +266,15 @@ fn run_pipeline(
     if let Some(c) = cache {
         builder = builder.with_cache(c);
     }
-    builder.build(files, root, topology, vfs, Some(file_set), git_unchanged)
+    builder.build(
+        files,
+        root,
+        topology,
+        vfs,
+        Some(file_set),
+        Some(extension_index),
+        git_unchanged,
+    )
 }
 
 /// Computes the set of files unchanged between the cached git revision and HEAD.
