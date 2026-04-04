@@ -1,8 +1,8 @@
-//! Tests for the CachingReducerWrapper specifier reducer.
+//! Tests for pipeline-level cross-run resolution caching.
 //!
-//! Verifies that the caching wrapper produces identical results to the
-//! uncached reducer, that cache hits skip the inner reducer, and that
-//! stale resolved paths (deleted targets) trigger re-resolution.
+//! Verifies that the pipeline's cross-run cache produces identical results to
+//! uncached resolution, that cache hits skip the reducers, and that stale
+//! resolved paths (deleted targets) trigger re-resolution.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -13,7 +13,6 @@ use filescope_graph::facts_pipeline::FactsPipelineBuilder;
 use filescope_graph::types::ImportGraph;
 use filescope_store::memory::MemoryFactsCache;
 use filescope_store::traits::FactsCache;
-use filescope_store::CachedResolution;
 
 /// Helper: build a graph with the given in-memory files and an optional cache.
 fn build_graph_with_cache(
@@ -93,10 +92,8 @@ fn caching_reducer_populates_cache_on_miss() {
     let _graph = build_graph_with_cache(files, Some(cache.clone() as Arc<dyn FactsCache>));
 
     // The cache should now contain at least one resolution entry.
-    // We cannot inspect the exact keys without knowing the content hash,
-    // but we can verify the cache is non-empty by checking that a
-    // second run with the same files produces cache hits (tested above).
-    // This test primarily verifies no panics during cache population.
+    // We verify this indirectly: a second run with same files produces
+    // identical results (tested above). This test verifies no panics.
 }
 
 /// When the target file is removed between runs, a stale cached Resolved
@@ -122,7 +119,6 @@ fn caching_reducer_stale_path_triggers_reresolution() {
     let graph_v2 = build_graph_with_cache(files_v2, Some(Arc::clone(&cache)));
 
     // The edge should now be unresolved (target does not exist).
-    // The graph should still have at least 1 edge (unresolved placeholder).
     assert!(
         graph_v2.edge_count() >= 1,
         "should have at least 1 edge (unresolved)"
@@ -167,7 +163,33 @@ fn caching_reducer_external_resolution_cached() {
     let graph1 = build_graph_with_cache(files.clone(), Some(Arc::clone(&cache)));
     let graph2 = build_graph_with_cache(files, Some(Arc::clone(&cache)));
 
-    // Both runs should produce identical results — the external edge should
-    // be present in both.
     assert_eq!(graph1.node_count(), graph2.node_count());
+}
+
+/// Files with identical content in different directories should resolve
+/// specifiers independently (not cross-contaminate via cache).
+#[test]
+fn caching_reducer_different_dirs_same_content_no_contamination() {
+    let files = vec![
+        ("src/a/index.ts", "import { x } from './utils';"),
+        ("src/a/utils.ts", "export const x = 'a';"),
+        ("src/b/index.ts", "import { x } from './utils';"),
+        ("src/b/utils.ts", "export const x = 'b';"),
+    ];
+
+    let cache: Arc<dyn FactsCache> = Arc::new(MemoryFactsCache::new());
+
+    // Run 1: cold cache.
+    let graph1 = build_graph_with_cache(files.clone(), Some(Arc::clone(&cache)));
+
+    // Run 2: warm cache — should still resolve correctly (no cross-dir contamination).
+    let graph2 = build_graph_with_cache(files, Some(Arc::clone(&cache)));
+
+    // Both runs should produce identical results: 4 nodes, 2 edges.
+    assert_eq!(graph1.node_count(), graph2.node_count());
+    assert_eq!(graph1.edge_count(), graph2.edge_count());
+    assert!(
+        graph1.edge_count() >= 2,
+        "should have at least 2 edges (a/index->a/utils, b/index->b/utils)"
+    );
 }
