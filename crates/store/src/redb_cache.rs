@@ -16,7 +16,7 @@ use std::sync::Mutex;
 use redb::{Database, ReadableTable, TableDefinition};
 
 use crate::traits::FactsCache;
-use crate::types::CachedFileFact;
+use crate::types::{CachedFileFact, CachedResolution, ResolutionCacheKey};
 
 /// Table storing per-file facts, keyed by workspace-relative path.
 ///
@@ -24,6 +24,10 @@ use crate::types::CachedFileFact;
 /// The hash prefix allows `get_by_content` to reject stale entries without
 /// deserializing the full blob.
 const FACTS_TABLE: TableDefinition<&str, &[u8]> = TableDefinition::new("facts");
+
+/// Table storing specifier resolution results, keyed by postcard-serialized
+/// `ResolutionCacheKey` bytes, valued as postcard-serialized `CachedResolution` bytes.
+const RESOLVER_TABLE: TableDefinition<&[u8], &[u8]> = TableDefinition::new("resolver_cache");
 
 /// Table storing cache metadata (schema version, HEAD revision).
 ///
@@ -59,8 +63,10 @@ const META_TABLE: TableDefinition<&str, &str> = TableDefinition::new("meta");
 pub struct RedbFactsCache {
     /// The redb database handle. Shared across threads for concurrent reads.
     db: Database,
-    /// Buffered writes waiting to be persisted on the next `flush` call.
+    /// Buffered fact writes waiting to be persisted on the next `flush` call.
     pending: Mutex<Vec<CachedFileFact>>,
+    /// Buffered resolver cache writes waiting to be persisted on the next `flush` call.
+    pending_resolutions: Mutex<Vec<(Vec<u8>, Vec<u8>)>>,
 }
 
 impl RedbFactsCache {
@@ -113,6 +119,12 @@ impl RedbFactsCache {
                     .open_table(FACTS_TABLE)
                     .map_err(|e| format!("failed to recreate facts table: {e}"))?;
 
+                // Clear resolver cache table by deleting and recreating it.
+                let _ = write_txn.delete_table(RESOLVER_TABLE);
+                write_txn
+                    .open_table(RESOLVER_TABLE)
+                    .map_err(|e| format!("failed to recreate resolver_cache table: {e}"))?;
+
                 // Update schema version and clear head_rev.
                 {
                     let mut meta = write_txn
@@ -123,6 +135,11 @@ impl RedbFactsCache {
                     meta.remove("head_rev")
                         .map_err(|e| format!("failed to clear head_rev: {e}"))?;
                 }
+            } else {
+                // Ensure the resolver table exists even on matching schema.
+                write_txn
+                    .open_table(RESOLVER_TABLE)
+                    .map_err(|e| format!("failed to open resolver_cache table: {e}"))?;
             }
 
             write_txn
@@ -133,6 +150,7 @@ impl RedbFactsCache {
         Ok(Self {
             db,
             pending: Mutex::new(Vec::new()),
+            pending_resolutions: Mutex::new(Vec::new()),
         })
     }
 }
@@ -187,6 +205,10 @@ impl FactsCache for RedbFactsCache {
 
     fn flush(&self, head_rev: Option<&str>) {
         let mut pending = self.pending.lock().expect("pending lock poisoned");
+        let mut pending_resolutions = self
+            .pending_resolutions
+            .lock()
+            .expect("pending_resolutions lock poisoned");
 
         let write_txn = self
             .db
@@ -203,6 +225,18 @@ impl FactsCache for RedbFactsCache {
                 facts
                     .insert(fact.path.as_str(), value.as_slice())
                     .expect("failed to insert fact");
+            }
+        }
+
+        // Write all pending resolver entries.
+        {
+            let mut resolver = write_txn
+                .open_table(RESOLVER_TABLE)
+                .expect("failed to open resolver_cache table");
+            for (key_bytes, val_bytes) in pending_resolutions.drain(..) {
+                resolver
+                    .insert(key_bytes.as_slice(), val_bytes.as_slice())
+                    .expect("failed to insert resolution");
             }
         }
 
@@ -227,5 +261,39 @@ impl FactsCache for RedbFactsCache {
         let meta = read_txn.open_table(META_TABLE).ok()?;
         let guard = meta.get("head_rev").ok()??;
         Some(guard.value().to_string())
+    }
+
+    fn get_resolution(&self, key: &ResolutionCacheKey) -> Option<CachedResolution> {
+        // First check pending (buffered but not yet flushed) entries.
+        {
+            let pending = self
+                .pending_resolutions
+                .lock()
+                .expect("pending_resolutions lock poisoned");
+            let key_bytes = postcard::to_allocvec(key).ok()?;
+            for (k, v) in pending.iter().rev() {
+                if k == &key_bytes {
+                    return postcard::from_bytes(v).ok();
+                }
+            }
+        }
+
+        // Then check the on-disk table.
+        let key_bytes = postcard::to_allocvec(key).ok()?;
+        let read_txn = self.db.begin_read().ok()?;
+        let table = read_txn.open_table(RESOLVER_TABLE).ok()?;
+        let guard = table.get(key_bytes.as_slice()).ok()??;
+        postcard::from_bytes(guard.value()).ok()
+    }
+
+    fn put_resolution(&self, key: &ResolutionCacheKey, resolution: &CachedResolution) {
+        let key_bytes = postcard::to_allocvec(key).expect("failed to serialize ResolutionCacheKey");
+        let val_bytes =
+            postcard::to_allocvec(resolution).expect("failed to serialize CachedResolution");
+        let mut pending = self
+            .pending_resolutions
+            .lock()
+            .expect("pending_resolutions lock poisoned");
+        pending.push((key_bytes, val_bytes));
     }
 }

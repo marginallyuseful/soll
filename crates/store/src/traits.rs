@@ -5,9 +5,9 @@
 //! strategy so callers can choose between fast path-only lookups (tier 1) and
 //! content-addressed lookups (tier 2) depending on the trust model.
 
-use crate::types::CachedFileFact;
+use crate::types::{CachedFileFact, CachedResolution, ResolutionCacheKey};
 
-/// A thread-safe cache for parsed file facts.
+/// A thread-safe cache for parsed file facts and specifier resolution results.
 ///
 /// Implementations store `CachedFileFact` entries keyed by workspace-relative
 /// path. The trait provides two lookup tiers:
@@ -18,6 +18,9 @@ use crate::types::CachedFileFact;
 /// - **Tier 2 (`get_by_content`)**: returns the cached entry only if the stored
 ///   content hash matches the provided hash, ensuring content-addressed
 ///   freshness.
+///
+/// Additionally, `get_resolution` / `put_resolution` provide cross-run caching
+/// of specifier resolution results, keyed by `ResolutionCacheKey`.
 ///
 /// Writes are buffered until `flush` is called, at which point the backend
 /// persists them and records the current git revision.
@@ -54,4 +57,17 @@ pub trait FactsCache: Send + Sync {
     /// Returns `None` if no flush has occurred or if the last flush was called
     /// with `None`.
     fn stored_revision(&self) -> Option<String>;
+
+    /// Look up a cached specifier resolution result.
+    ///
+    /// Returns the previously stored `CachedResolution` for the given composite
+    /// key, or `None` if no entry exists. The key includes reducer name,
+    /// specifier, from_dir, and optional context fingerprint.
+    fn get_resolution(&self, key: &ResolutionCacheKey) -> Option<CachedResolution>;
+
+    /// Store a specifier resolution result (buffered until flush for on-disk backends).
+    ///
+    /// The entry is keyed by the full `ResolutionCacheKey`. If an entry for the
+    /// same key already exists it is overwritten.
+    fn put_resolution(&self, key: &ResolutionCacheKey, resolution: &CachedResolution);
 }

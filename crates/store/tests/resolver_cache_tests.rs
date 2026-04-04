@@ -162,6 +162,7 @@ fn resolver_cache_redb_put_get_round_trip() {
 
     // Flush and verify persistence by reopening.
     cache.flush(Some("abc123"));
+    drop(cache);
     let cache2 =
         filescope_store::redb_cache::RedbFactsCache::open(&db_path, "test").expect("reopen");
     let got2 = cache2.get_resolution(&key);
@@ -196,6 +197,7 @@ fn resolver_cache_redb_schema_version_mismatch_clears_entries() {
     };
     cache.put_resolution(&key, &resolution);
     cache.flush(Some("rev1"));
+    drop(cache);
 
     let cache2 =
         filescope_store::redb_cache::RedbFactsCache::open(&db_path, "v2").expect("open v2");
