@@ -22,6 +22,18 @@ use crate::types::{
     CacheFile, CacheFileEntry, CachedFileFact, CACHE_FILE_MAGIC, CACHE_FILE_VERSION,
 };
 
+/// Result of streaming-decoding the cache file header and entries.
+///
+/// Contains the git revision (if stored) and the pre-built HashMap of cache
+/// entries. Produced by [`decode_streaming`] which avoids the intermediate
+/// `CacheFile` struct allocation.
+struct DecodedCache {
+    /// Git HEAD revision stored at the last flush, if any.
+    revision: Option<String>,
+    /// All cache entries keyed by workspace-relative path.
+    entries: HashMap<String, CacheEntry>,
+}
+
 /// In-memory representation of a single cache entry.
 ///
 /// Stores the 8-byte content hash alongside the postcard-serialized fact blob
@@ -76,7 +88,8 @@ impl FlatFileCache {
     /// On open this method:
     /// 1. Creates the parent directory if it does not exist.
     /// 2. Reads the file (if it exists), validates the magic and version header.
-    /// 3. Deserializes the `CacheFile` from the remaining bytes via postcard.
+    /// 3. Streams postcard fields (schema_version, head_rev, entries) directly
+    ///    into the HashMap — no intermediate `CacheFile` allocation.
     /// 4. If the stored `schema_version` differs from the provided one, the
     ///    cache is treated as empty.
     /// 5. If the file is missing, corrupted, or has wrong magic/version, the
@@ -90,23 +103,14 @@ impl FlatFileCache {
                 .map_err(|e| format!("failed to create parent directory: {e}"))?;
         }
 
-        let mut entries = HashMap::new();
-        let mut revision = None;
-
-        if let Ok(raw) = std::fs::read(file_path) {
-            if let Some(cache_file) = Self::decode_file(&raw, schema_version) {
-                revision = cache_file.head_rev;
-                for entry in cache_file.entries {
-                    entries.insert(
-                        entry.path,
-                        CacheEntry {
-                            hash: entry.hash,
-                            data: entry.data,
-                        },
-                    );
-                }
+        let (entries, revision) = if let Ok(raw) = std::fs::read(file_path) {
+            match Self::decode_streaming(&raw, schema_version) {
+                Some(decoded) => (decoded.entries, decoded.revision),
+                None => (HashMap::new(), None),
             }
-        }
+        } else {
+            (HashMap::new(), None)
+        };
 
         Ok(Self {
             file_path: file_path.to_path_buf(),
@@ -117,11 +121,18 @@ impl FlatFileCache {
         })
     }
 
-    /// Decode a raw file into a `CacheFile`, validating magic, version, and schema.
+    /// Stream-decode a cache file directly into a HashMap, avoiding the
+    /// intermediate `CacheFile` struct and its `Vec<CacheFileEntry>` allocation.
     ///
-    /// Returns `None` if any validation step fails (missing magic, wrong version,
-    /// schema mismatch, or malformed postcard data).
-    fn decode_file(raw: &[u8], schema_version: &str) -> Option<CacheFile> {
+    /// Reads the postcard payload field-by-field using `take_from_bytes`:
+    /// 1. `schema_version: String` — validated against the expected version.
+    /// 2. `head_rev: Option<String>` — stored git revision.
+    /// 3. Entry count (varint) — the length prefix of the `entries` Vec.
+    /// 4. Each `CacheFileEntry` — deserialized one at a time and inserted
+    ///    directly into the HashMap.
+    ///
+    /// Returns `None` if any validation or deserialization step fails.
+    fn decode_streaming(raw: &[u8], schema_version: &str) -> Option<DecodedCache> {
         // Need at least 12 bytes: 8 magic + 4 version.
         if raw.len() < 12 {
             return None;
@@ -133,11 +144,64 @@ impl FlatFileCache {
         if version != CACHE_FILE_VERSION {
             return None;
         }
-        let cache_file: CacheFile = postcard::from_bytes(&raw[12..]).ok()?;
-        if cache_file.schema_version != schema_version {
+
+        let payload = &raw[12..];
+
+        // Deserialize schema_version field.
+        let (stored_schema, remainder): (String, &[u8]) =
+            postcard::take_from_bytes(payload).ok()?;
+        if stored_schema != schema_version {
             return None;
         }
-        Some(cache_file)
+
+        // Deserialize head_rev field.
+        let (head_rev, remainder): (Option<String>, &[u8]) =
+            postcard::take_from_bytes(remainder).ok()?;
+
+        // Deserialize the Vec length prefix (varint) for entries.
+        // Postcard encodes Vec length as a varint before the elements.
+        let (entry_count, mut remainder): (u32, &[u8]) = Self::decode_varint(remainder)?;
+
+        // Deserialize each entry directly into the HashMap.
+        let mut entries = HashMap::with_capacity(entry_count as usize);
+        for _ in 0..entry_count {
+            let (entry, rest): (CacheFileEntry, &[u8]) =
+                postcard::take_from_bytes(remainder).ok()?;
+            remainder = rest;
+            entries.insert(
+                entry.path,
+                CacheEntry {
+                    hash: entry.hash,
+                    data: entry.data,
+                },
+            );
+        }
+
+        Some(DecodedCache {
+            revision: head_rev,
+            entries,
+        })
+    }
+
+    /// Decode a postcard varint (LEB128-style) from the front of a byte slice.
+    ///
+    /// Postcard uses a variable-length encoding where each byte contributes
+    /// 7 data bits and the MSB signals continuation. Returns the decoded u32
+    /// and the remaining bytes, or `None` if the slice is too short or the
+    /// varint exceeds 5 bytes.
+    fn decode_varint(bytes: &[u8]) -> Option<(u32, &[u8])> {
+        let mut result: u32 = 0;
+        for (i, &byte) in bytes.iter().enumerate() {
+            if i >= 5 {
+                // Varint too long for u32.
+                return None;
+            }
+            result |= ((byte & 0x7F) as u32) << (7 * i);
+            if byte & 0x80 == 0 {
+                return Some((result, &bytes[i + 1..]));
+            }
+        }
+        None
     }
 }
 
