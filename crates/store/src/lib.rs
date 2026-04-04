@@ -9,7 +9,7 @@
 //! representation.
 
 pub mod memory;
-pub mod sqlite;
+pub mod redb_cache;
 pub mod traits;
 pub mod types;
 

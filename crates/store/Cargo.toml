@@ -10,7 +10,7 @@ workspace = true
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 postcard = { version = "1", features = ["alloc"] }
-rusqlite = { version = "0.32", features = ["bundled"] }
+redb = "2"
 
 [dev-dependencies]
 tempfile = "3"

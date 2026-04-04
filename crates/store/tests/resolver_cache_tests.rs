@@ -1,7 +1,7 @@
 //! Tests for the resolver cache methods on FactsCache implementations.
 //!
 //! Verifies that get_resolution/put_resolution work correctly for both
-//! MemoryFactsCache and SqliteFactsCache backends.
+//! MemoryFactsCache and RedbFactsCache backends.
 
 use filescope_store::memory::MemoryFactsCache;
 use filescope_store::traits::FactsCache;
@@ -85,23 +85,23 @@ fn resolver_cache_memory_skip_variant() {
 }
 
 // ---------------------------------------------------------------------------
-// SqliteFactsCache tests
+// RedbFactsCache tests
 // ---------------------------------------------------------------------------
 
 #[test]
-fn resolver_cache_sqlite_miss_returns_none() {
+fn resolver_cache_redb_miss_returns_none() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let db_path = dir.path().join("cache.db");
-    let cache = filescope_store::sqlite::SqliteFactsCache::open(&db_path, "test").expect("open");
+    let db_path = dir.path().join("cache.redb");
+    let cache = filescope_store::redb_cache::RedbFactsCache::open(&db_path, "test").expect("open");
     let hash = [1u8; 8];
     assert_eq!(cache.get_resolution("./utils", &hash), None);
 }
 
 #[test]
-fn resolver_cache_sqlite_put_get_round_trip() {
+fn resolver_cache_redb_put_get_round_trip() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let db_path = dir.path().join("cache.db");
-    let cache = filescope_store::sqlite::SqliteFactsCache::open(&db_path, "test").expect("open");
+    let db_path = dir.path().join("cache.redb");
+    let cache = filescope_store::redb_cache::RedbFactsCache::open(&db_path, "test").expect("open");
     let hash = [0xAA; 8];
     let resolution = CachedResolution::Resolved {
         path: "src/utils.ts".to_string(),
@@ -114,16 +114,17 @@ fn resolver_cache_sqlite_put_get_round_trip() {
 
     // Flush and verify persistence by reopening.
     cache.flush(Some("abc123"));
-    let cache2 = filescope_store::sqlite::SqliteFactsCache::open(&db_path, "test").expect("reopen");
+    let cache2 =
+        filescope_store::redb_cache::RedbFactsCache::open(&db_path, "test").expect("reopen");
     let got2 = cache2.get_resolution("./utils", &hash);
     assert_eq!(got2, Some(resolution));
 }
 
 #[test]
-fn resolver_cache_sqlite_different_hash_misses() {
+fn resolver_cache_redb_different_hash_misses() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let db_path = dir.path().join("cache.db");
-    let cache = filescope_store::sqlite::SqliteFactsCache::open(&db_path, "test").expect("open");
+    let db_path = dir.path().join("cache.redb");
+    let cache = filescope_store::redb_cache::RedbFactsCache::open(&db_path, "test").expect("open");
     let hash_a = [0x01; 8];
     let hash_b = [0x02; 8];
     let resolution = CachedResolution::External {
@@ -136,12 +137,12 @@ fn resolver_cache_sqlite_different_hash_misses() {
 }
 
 #[test]
-fn resolver_cache_sqlite_schema_version_mismatch_clears_entries() {
+fn resolver_cache_redb_schema_version_mismatch_clears_entries() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let db_path = dir.path().join("cache.db");
+    let db_path = dir.path().join("cache.redb");
 
     // Write with version "v1".
-    let cache = filescope_store::sqlite::SqliteFactsCache::open(&db_path, "v1").expect("open v1");
+    let cache = filescope_store::redb_cache::RedbFactsCache::open(&db_path, "v1").expect("open v1");
     let hash = [0x99; 8];
     let resolution = CachedResolution::Resolved {
         path: "src/a.ts".to_string(),
@@ -150,6 +151,7 @@ fn resolver_cache_sqlite_schema_version_mismatch_clears_entries() {
     cache.flush(Some("rev1"));
 
     // Reopen with version "v2" — entries should be cleared.
-    let cache2 = filescope_store::sqlite::SqliteFactsCache::open(&db_path, "v2").expect("open v2");
+    let cache2 =
+        filescope_store::redb_cache::RedbFactsCache::open(&db_path, "v2").expect("open v2");
     assert_eq!(cache2.get_resolution("./a", &hash), None);
 }
