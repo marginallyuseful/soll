@@ -153,7 +153,12 @@ pub fn build_graph_with_mode(
     // Phase 2.5: Compute git-unchanged set when a cache is available.
     // Files that are unchanged between the cached revision and HEAD can use
     // the fast tier-1 path-only cache lookup (no VFS read, no hashing).
-    let git_unchanged = compute_git_unchanged_set(root, &cache, &snapshot);
+    // Also returns the resolved HEAD rev so we can reuse it for cache flush
+    // without a redundant gix::open().
+    let (git_unchanged, head_rev) = match compute_git_unchanged_set(root, &cache, &snapshot) {
+        Some((set, rev)) => (Some(set), rev),
+        None => (None, None),
+    };
 
     // Phase 3: Run the full facts pipeline — returns granular BuildTiming.
     // Build a normalized file set for O(1) extension-probe lookups.
@@ -173,10 +178,12 @@ pub fn build_graph_with_mode(
         git_unchanged.as_ref(),
     );
 
-    // Phase 4: Flush the cache with the current HEAD revision.
+    // Phase 4: Flush the cache with the HEAD revision resolved during Phase 2.5.
+    // When no HEAD rev was resolved (e.g. no cache, or gix failed), fall back to
+    // resolve_head_rev_fast which uses a cheap subprocess.
     if let Some(ref c) = cache {
-        let head_rev = resolve_head_rev(root);
-        c.flush(head_rev.as_deref());
+        let rev = head_rev.or_else(|| resolve_head_rev_fast(root));
+        c.flush(rev.as_deref());
     }
 
     let total_ms = total_start.elapsed().as_millis() as u64;
@@ -259,10 +266,10 @@ fn run_pipeline(
 /// Computes the set of files unchanged between the cached git revision and HEAD.
 ///
 /// When a cache is provided and has a stored revision, this function opens the
-/// gix repo, diffs the cached revision tree against the HEAD tree, and returns
+/// gix repo once, diffs the cached revision tree against the HEAD tree, and returns
 /// the complement: all files from `snapshot.all_files` that do NOT appear in the
-/// diff. In `GitAll` mode, dirty (changed) files from the snapshot are also
-/// subtracted since they may have uncommitted modifications.
+/// diff. The resolved HEAD rev is returned alongside the unchanged set so the
+/// caller can reuse it for cache flush without a redundant `gix::open()`.
 ///
 /// Returns `None` when:
 /// - No cache is provided
@@ -273,7 +280,7 @@ fn compute_git_unchanged_set(
     root: &Path,
     cache: &Option<Arc<dyn FactsCache>>,
     snapshot: &SourceSnapshot,
-) -> Option<FxHashSet<PathBuf>> {
+) -> Option<(FxHashSet<PathBuf>, Option<String>)> {
     let cache = cache.as_ref()?;
     let cached_rev = cache.stored_revision()?;
 
@@ -289,23 +296,39 @@ fn compute_git_unchanged_set(
     // Use git rev-parse subprocess (~5ms) instead of gix::open (~200ms for large repos).
     let head_rev = resolve_head_rev_fast(root);
     if head_rev.as_deref() != Some(cached_rev.as_str()) {
-        // Slow path: diff cached_rev..HEAD trees to find changed files.
-        let changed_in_git = compute_git_changed_paths(root, &cached_rev)?;
+        // Slow path: open gix once and diff cached_rev..HEAD trees to find changed files.
+        // The repo handle is opened here — the single gix::open in the entire pipeline.
+        let repo = gix::open(root).ok()?;
+        let changed_in_git = compute_git_changed_paths(&repo, root, &cached_rev)?;
         for changed in &changed_in_git {
             unchanged.remove(changed);
         }
+        // Resolve HEAD rev from the already-open repo handle (free — no second open).
+        let resolved_head = repo
+            .rev_parse_single("HEAD")
+            .ok()
+            .map(|id| id.detach().to_hex().to_string());
+        let final_head = resolved_head.or(head_rev);
+
+        // Also subtract dirty files (staged + unstaged working tree changes).
+        if let Some(dirty) = compute_working_tree_dirty_files(root) {
+            for d in &dirty {
+                unchanged.remove(d);
+            }
+        }
+
+        return Some((unchanged, final_head));
     }
 
+    // Fast path continued: cached_rev == HEAD, so head_rev is already known.
     // Also subtract dirty files (staged + unstaged working tree changes).
-    // snapshot.changed_files is the base_ref..HEAD tree diff (for affected-set),
-    // NOT working tree status. We need a separate git status check.
     if let Some(dirty) = compute_working_tree_dirty_files(root) {
         for d in &dirty {
             unchanged.remove(d);
         }
     }
 
-    Some(unchanged)
+    Some((unchanged, head_rev))
 }
 
 /// Computes files with working tree modifications (staged + unstaged).
@@ -350,11 +373,14 @@ fn compute_working_tree_dirty_files(root: &Path) -> Option<Vec<PathBuf>> {
 
 /// Diffs two git trees (cached_rev vs HEAD) and returns absolute paths of changed files.
 ///
+/// Takes a pre-opened `&gix::Repository` to avoid redundant `gix::open()` calls.
 /// Uses the same gix tree-diff pattern as `crates/discovery/src/git.rs` but as a
-/// standalone helper. Returns `None` on any error (unreachable rev, repo not found, etc.).
-fn compute_git_changed_paths(root: &Path, cached_rev: &str) -> Option<Vec<PathBuf>> {
-    let repo = gix::open(root).ok()?;
-
+/// standalone helper. Returns `None` on any error (unreachable rev, etc.).
+fn compute_git_changed_paths(
+    repo: &gix::Repository,
+    root: &Path,
+    cached_rev: &str,
+) -> Option<Vec<PathBuf>> {
     let base_id = repo.rev_parse_single(cached_rev).ok()?.detach();
     let head_id = repo.rev_parse_single("HEAD").ok()?.detach();
 
@@ -396,16 +422,6 @@ fn compute_git_changed_paths(root: &Path, cached_rev: &str) -> Option<Vec<PathBu
         .collect();
 
     Some(files)
-}
-
-/// Resolves the current HEAD to a hex commit hash string using gix.
-///
-/// Returns `None` if the repo cannot be opened or HEAD cannot be resolved
-/// (e.g. empty repository, detached HEAD pointing to nothing).
-fn resolve_head_rev(root: &Path) -> Option<String> {
-    let repo = gix::open(root).ok()?;
-    let head = repo.rev_parse_single("HEAD").ok()?.detach();
-    Some(head.to_hex().to_string())
 }
 
 /// Fast HEAD resolution via `git rev-parse` subprocess.
