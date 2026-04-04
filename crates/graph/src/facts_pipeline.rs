@@ -7,6 +7,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Instant;
 
 use rustc_hash::FxHashSet;
@@ -16,6 +17,7 @@ use filescope_facts::collection::collect_facts;
 pub use filescope_facts::collection::{CollectFactsTiming, ParseTimingProfile};
 use filescope_facts::custom::registry::FactCollectorRegistry;
 use filescope_parser::types::ParsedFile;
+use filescope_store::traits::FactsCache;
 
 use crate::base_build::BaseGraphBuilder;
 use crate::reducer::builtins::content_hash::ContentHashReducer;
@@ -62,6 +64,16 @@ pub struct BuildTiming {
     /// Each entry is `(collector_name, total_ms_across_all_files)`. Populated
     /// only when collectors are registered; empty when the registry is empty.
     pub fact_collectors: Vec<(String, u64)>,
+    /// Number of files served from the path-only tier-1 cache (git-unchanged).
+    pub cache_tier1_hits: u64,
+    /// Number of files served from the content-addressed tier-2 cache.
+    pub cache_tier2_hits: u64,
+    /// Number of files that required a full parse (cache miss).
+    pub cache_misses: u64,
+    /// Cumulative microseconds spent reading from the cache across all threads.
+    pub cache_read_us: u64,
+    /// Cumulative microseconds spent writing to the cache in the merge phase.
+    pub cache_write_us: u64,
 }
 
 /// Convenience builder that wires up the full facts-based pipeline.
@@ -83,6 +95,11 @@ pub struct FactsPipelineBuilder {
     /// Defaults to an empty registry (no collectors). Callers can register
     /// built-in or custom collectors via [`with_registry`](Self::with_registry).
     registry: FactCollectorRegistry,
+    /// Optional facts cache for skipping redundant parsing across runs.
+    ///
+    /// When set, the pipeline delegates to `collect_facts` with cache and
+    /// git-unchanged parameters to enable three-tier cache lookups.
+    cache: Option<Arc<dyn FactsCache>>,
 }
 
 impl FactsPipelineBuilder {
@@ -92,6 +109,7 @@ impl FactsPipelineBuilder {
             interner: Interner::new(),
             diagnostics: DiagnosticBag::new(),
             registry: FactCollectorRegistry::new(),
+            cache: None,
         }
     }
 
@@ -102,6 +120,16 @@ impl FactsPipelineBuilder {
     /// (e.g. test case detection, jest.mock() edge discovery).
     pub fn with_registry(mut self, registry: FactCollectorRegistry) -> Self {
         self.registry = registry;
+        self
+    }
+
+    /// Sets the facts cache to use for three-tier parse avoidance.
+    ///
+    /// When set, `collect_facts` will check the cache before parsing each file.
+    /// Combine with `git_unchanged` in the [`build`](Self::build) call for
+    /// tier-1 path-only lookups.
+    pub fn with_cache(mut self, cache: Arc<dyn FactsCache>) -> Self {
+        self.cache = Some(cache);
         self
     }
 
@@ -124,6 +152,7 @@ impl FactsPipelineBuilder {
         topology: &WorkspaceTopology,
         vfs: &dyn Vfs,
         file_set: Option<&FxHashSet<String>>,
+        git_unchanged: Option<&FxHashSet<PathBuf>>,
     ) -> (GraphBuildResult, BuildTiming) {
         // Phase 1: Extract facts from all files — measure wall-clock time.
         let facts_start = Instant::now();
@@ -134,6 +163,8 @@ impl FactsPipelineBuilder {
             vfs,
             &mut self.diagnostics,
             &self.registry,
+            self.cache.as_ref(),
+            git_unchanged,
         );
         let facts_ms = facts_start.elapsed().as_millis() as u64;
 
@@ -196,6 +227,11 @@ impl FactsPipelineBuilder {
             base_graph_ms,
             pipeline: pipeline_timing,
             fact_collectors,
+            cache_tier1_hits: collect_timing.cache_tier1_hits,
+            cache_tier2_hits: collect_timing.cache_tier2_hits,
+            cache_misses: collect_timing.cache_misses,
+            cache_read_us: collect_timing.cache_read_us,
+            cache_write_us: collect_timing.cache_write_us,
         };
 
         (result, timing)

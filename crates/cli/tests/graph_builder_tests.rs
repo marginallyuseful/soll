@@ -29,8 +29,15 @@ fn two_file_vfs() -> (MemoryFs, PathBuf, Vec<PathBuf>) {
 #[test]
 fn cli_graph_builder_explicit_files_populates_graph() {
     let (fs, root, files) = two_file_vfs();
-    let result = build_graph(&root, Some(files), None, &fs, FactCollectorRegistry::new())
-        .expect("build_graph must not fail");
+    let result = build_graph(
+        &root,
+        Some(files),
+        None,
+        &fs,
+        FactCollectorRegistry::new(),
+        None,
+    )
+    .expect("build_graph must not fail");
 
     // Both source files should appear as graph nodes.
     assert_eq!(
@@ -46,8 +53,15 @@ fn cli_graph_builder_explicit_files_populates_graph() {
 fn cli_graph_builder_snapshot_contains_discovered_files() {
     let (fs, root, files) = two_file_vfs();
     let file_count = files.len();
-    let result = build_graph(&root, Some(files), None, &fs, FactCollectorRegistry::new())
-        .expect("build_graph must not fail");
+    let result = build_graph(
+        &root,
+        Some(files),
+        None,
+        &fs,
+        FactCollectorRegistry::new(),
+        None,
+    )
+    .expect("build_graph must not fail");
 
     assert_eq!(
         result.snapshot.all_files.len(),
@@ -61,8 +75,15 @@ fn cli_graph_builder_snapshot_contains_discovered_files() {
 #[test]
 fn cli_graph_builder_timing_non_negative() {
     let (fs, root, files) = two_file_vfs();
-    let result = build_graph(&root, Some(files), None, &fs, FactCollectorRegistry::new())
-        .expect("build_graph must not fail");
+    let result = build_graph(
+        &root,
+        Some(files),
+        None,
+        &fs,
+        FactCollectorRegistry::new(),
+        None,
+    )
+    .expect("build_graph must not fail");
 
     // u64 cannot be negative, but we verify total_ms is a meaningful upper bound.
     let t = &result.timing;
@@ -82,8 +103,15 @@ fn cli_graph_builder_empty_files_returns_empty_graph() {
     let root = PathBuf::from("/project");
     let fs = MemoryFs::new();
 
-    let result = build_graph(&root, Some(vec![]), None, &fs, FactCollectorRegistry::new())
-        .expect("build_graph with no files must not fail");
+    let result = build_graph(
+        &root,
+        Some(vec![]),
+        None,
+        &fs,
+        FactCollectorRegistry::new(),
+        None,
+    )
+    .expect("build_graph with no files must not fail");
 
     assert_eq!(
         result.result.graph.node_count(),
@@ -98,8 +126,15 @@ fn cli_graph_builder_empty_files_returns_empty_graph() {
 fn cli_graph_builder_root_matches_input() {
     let (fs, root, files) = two_file_vfs();
     let expected_root = root.clone();
-    let result = build_graph(&root, Some(files), None, &fs, FactCollectorRegistry::new())
-        .expect("build_graph must not fail");
+    let result = build_graph(
+        &root,
+        Some(files),
+        None,
+        &fs,
+        FactCollectorRegistry::new(),
+        None,
+    )
+    .expect("build_graph must not fail");
 
     assert_eq!(
         result.root, expected_root,
@@ -116,8 +151,15 @@ fn cli_graph_builder_single_file_one_node() {
     fs.add_file("/project/src/index.ts", "export const x = 42;\n");
     let files = vec![root.join("src/index.ts")];
 
-    let result = build_graph(&root, Some(files), None, &fs, FactCollectorRegistry::new())
-        .expect("build_graph must not fail");
+    let result = build_graph(
+        &root,
+        Some(files),
+        None,
+        &fs,
+        FactCollectorRegistry::new(),
+        None,
+    )
+    .expect("build_graph must not fail");
 
     assert_eq!(
         result.result.graph.node_count(),

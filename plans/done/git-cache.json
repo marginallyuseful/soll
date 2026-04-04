@@ -1,0 +1,308 @@
+{
+  "$schema": "../tasks.schema.json",
+  "tasks": [
+    {
+      "id": "STORE-001",
+      "title": "Define cached fact types with postcard serialization",
+      "status": "done",
+      "depends_on": [],
+      "objective": "Create the crates/store/ crate with string-based mirror types (CachedFileFact, CachedImportRecord, etc.) that serve as the serialization boundary for the facts cache. All InternId-based fields are replaced with String so the cache is portable across runs.",
+      "context_files": [
+        "crates/parser/src/types.rs",
+        "crates/facts/src/types.rs",
+        "crates/core/src/ids.rs",
+        "crates/core/src/category.rs",
+        "crates/core/src/error.rs",
+        "docs/brief-git-aware-cache.md"
+      ],
+      "interface_contract": "#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]\npub struct CachedFileFact {\n    pub path: String,\n    pub content_hash: [u8; 8],\n    pub category: CachedFileCategory,\n    pub imports: Vec<CachedImportRecord>,\n    pub exports: Vec<CachedExportRecord>,\n    pub dynamic_imports: Vec<CachedDynamicImportRecord>,\n    pub test_cases: Vec<CachedTestCaseRecord>,\n}\n\n#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]\npub struct CachedImportRecord {\n    pub specifier: String,\n    pub names: Vec<CachedImportedName>,\n    pub default: Option<String>,\n    pub namespace: Option<String>,\n    pub is_type_only: bool,\n    pub is_side_effect: bool,\n    pub span: CachedSpan,\n}\n\n#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]\npub struct CachedExportRecord {\n    pub kind: CachedExportKind,\n    pub names: Vec<CachedExportedName>,\n    pub is_type_only: bool,\n    pub span: CachedSpan,\n}\n\n#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]\npub enum CachedExportKind {\n    Named,\n    Default,\n    ReExportNamed { source: String },\n    ReExportWildcard { source: String },\n    ReExportNamespace { source: String, namespace: String },\n}\n\n#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]\npub struct CachedDynamicImportRecord {\n    pub specifier: String,\n    pub span: CachedSpan,\n}\n\n#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]\npub struct CachedTestCaseRecord {\n    pub kind: CachedTestCaseKind,\n    pub name: String,\n    pub symbols_used: Vec<String>,\n    pub span: CachedSpan,\n}\n\n#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]\npub struct CachedImportedName { pub local: String, pub imported: String }\n\n#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]\npub struct CachedExportedName { pub local: String, pub exported: String }\n\n#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]\npub struct CachedSpan { pub start: u32, pub end: u32 }\n\n#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]\npub enum CachedTestCaseKind { Describe, It, Test }\n\n#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]\npub enum CachedFileCategory { Source(CachedLanguage), Data(CachedDataLanguage), Config, Unknown }\n\n#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]\npub enum CachedLanguage { TypeScript, TypeScriptReact, JavaScript, JavaScriptReact, Rust }\n\n#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]\npub enum CachedDataLanguage { Json, Yaml, Toml }\n\npub const CACHE_SCHEMA_VERSION: u32 = 1;\n\n#[derive(Debug, Clone, Default)]\npub struct CacheStats {\n    pub tier1_hits: u64,\n    pub tier2_hits: u64,\n    pub misses: u64,\n    pub read_us: u64,\n    pub write_us: u64,\n}",
+      "test_file": "crates/store/tests/types_tests.rs",
+      "test_filter": "test(store_types)",
+      "verify_command": "cargo xtask verify --filter store_types",
+      "deliverables": [
+        "crates/store/Cargo.toml",
+        "crates/store/src/lib.rs",
+        "crates/store/src/types.rs",
+        "crates/store/README.md",
+        "crates/store/tests/types_tests.rs"
+      ],
+      "smart": {
+        "specific": "Produces crates/store/ crate with CachedFileFact and all constituent types, plus CacheStats. All types derive Serialize, Deserialize.",
+        "measurable": "cargo xtask verify --filter store_types exits 0. Tests verify postcard round-trip serialization.",
+        "actionable": "Yes — all types mirror existing parser/facts types with String replacing InternId.",
+        "relevant": "STORE-002 (trait), STORE-003 (SQLite), and STORE-004 (conversion) all depend on these types.",
+        "timebound": "Yes — type definitions only, completable in one agent session."
+      },
+      "started_at": "2026-04-03T14:59:44.989135Z",
+      "completed_at": "2026-04-03T15:03:27.459879Z"
+    },
+    {
+      "id": "STORE-002",
+      "title": "Define FactsCache trait and MemoryFactsCache",
+      "status": "done",
+      "depends_on": [
+        "STORE-001"
+      ],
+      "objective": "Define the FactsCache trait with two-tier get methods (get_by_path for Tier 1, get_by_content for Tier 2), put, flush, and stored_revision. Implement MemoryFactsCache for testing.",
+      "context_files": [
+        "crates/store/src/types.rs",
+        "crates/store/src/lib.rs",
+        "docs/brief-git-aware-cache.md"
+      ],
+      "interface_contract": "pub trait FactsCache: Send + Sync {\n    /// Tier 1: load by path alone (git-revision validated, no hash check).\n    fn get_by_path(&self, path: &str) -> Option<CachedFileFact>;\n    /// Tier 2: load by path + content hash (content-addressed).\n    fn get_by_content(&self, path: &str, hash: &[u8; 8]) -> Option<CachedFileFact>;\n    /// Store a fact entry (buffered until flush).\n    fn put(&self, fact: &CachedFileFact);\n    /// Persist buffered writes and update stored git revision.\n    fn flush(&self, head_rev: Option<&str>);\n    /// Return the stored git revision from the last flush.\n    fn stored_revision(&self) -> Option<String>;\n}\n\npub struct MemoryFactsCache { /* RwLock<HashMap> + RwLock<Option<String>> */ }\nimpl MemoryFactsCache {\n    pub fn new() -> Self;\n}\nimpl FactsCache for MemoryFactsCache { /* ... */ }",
+      "test_file": "crates/store/tests/trait_tests.rs",
+      "test_filter": "test(store_trait)",
+      "verify_command": "cargo xtask verify --filter store_trait",
+      "deliverables": [
+        "crates/store/src/traits.rs",
+        "crates/store/src/memory.rs",
+        "crates/store/tests/trait_tests.rs"
+      ],
+      "smart": {
+        "specific": "Produces traits.rs with FactsCache trait and memory.rs with MemoryFactsCache implementation.",
+        "measurable": "cargo xtask verify --filter store_trait exits 0. Tests verify put/get round-trips, hash mismatch, stored_revision.",
+        "actionable": "Yes — trait methods and memory backend are fully specified.",
+        "relevant": "STORE-003 (SQLite) implements the trait; STORE-005 (collect_facts) consumes it.",
+        "timebound": "Yes — trait + HashMap-backed impl, completable in one agent session."
+      },
+      "started_at": "2026-04-03T15:03:32.575413Z",
+      "completed_at": "2026-04-03T15:10:21.348447Z"
+    },
+    {
+      "id": "STORE-003",
+      "title": "Implement SqliteFactsCache with in-memory preload",
+      "status": "done",
+      "depends_on": [
+        "STORE-002"
+      ],
+      "objective": "Implement SqliteFactsCache using rusqlite with WAL mode. Preloads entire cache into an in-memory HashMap at open time for lock-free reads from rayon workers. Writes are buffered and flushed in one transaction.",
+      "context_files": [
+        "crates/store/src/traits.rs",
+        "crates/store/src/types.rs",
+        "crates/store/src/memory.rs",
+        "docs/brief-git-aware-cache.md"
+      ],
+      "interface_contract": "pub struct SqliteFactsCache { /* entries: HashMap, pending: Mutex<Vec>, conn: Mutex<Connection>, revision: Option<String> */ }\n\nimpl SqliteFactsCache {\n    /// Open or create cache DB. Preloads all entries into memory.\n    /// On schema_version mismatch, drops all rows and rebuilds.\n    pub fn open(db_path: &Path, schema_version: &str) -> Result<Self, String>;\n}\nimpl FactsCache for SqliteFactsCache { /* ... */ }",
+      "test_file": "crates/store/tests/sqlite_tests.rs",
+      "test_filter": "test(store_sqlite)",
+      "verify_command": "cargo xtask verify --filter store_sqlite",
+      "deliverables": [
+        "crates/store/src/sqlite.rs",
+        "crates/store/tests/sqlite_tests.rs"
+      ],
+      "smart": {
+        "specific": "Produces sqlite.rs with SqliteFactsCache: WAL mode, memory preload, schema migration, buffered writes.",
+        "measurable": "cargo xtask verify --filter store_sqlite exits 0. Tests: round-trip, hash mismatch, schema mismatch clear, stored_revision persistence.",
+        "actionable": "Yes — SQLite schema, preload strategy, and trait methods are fully specified.",
+        "relevant": "STORE-007 (CLI) instantiates SqliteFactsCache at .filescope/cache.db.",
+        "timebound": "Yes — single backend implementation, completable in one agent session."
+      },
+      "started_at": "2026-04-03T15:10:27.696694Z",
+      "completed_at": "2026-04-03T15:17:45.569879Z"
+    },
+    {
+      "id": "STORE-004",
+      "title": "Implement FileFact to CachedFileFact conversion",
+      "status": "done",
+      "depends_on": [
+        "STORE-001"
+      ],
+      "objective": "Implement bidirectional conversion between interner-based FileFact and string-based CachedFileFact. to_cached resolves InternIds to strings; from_cached interns strings back. These are the cache serialization boundary.",
+      "context_files": [
+        "crates/store/src/types.rs",
+        "crates/facts/src/types.rs",
+        "crates/parser/src/types.rs",
+        "crates/core/src/ids.rs",
+        "crates/core/src/interner.rs",
+        "crates/core/src/category.rs"
+      ],
+      "interface_contract": "// In crates/facts/src/cache_convert.rs\nuse filescope_core::Interner;\nuse crate::types::FileFact;\nuse filescope_store::types::CachedFileFact;\n\n/// Convert a FileFact to its portable cached form by resolving all InternIds.\npub fn to_cached(fact: &FileFact, interner: &Interner) -> CachedFileFact;\n\n/// Reconstruct a FileFact from a cached form by interning all strings.\npub fn from_cached(cached: &CachedFileFact, interner: &mut Interner) -> FileFact;",
+      "test_file": "crates/facts/tests/cache_convert_tests.rs",
+      "test_filter": "test(cache_convert)",
+      "verify_command": "cargo xtask verify --filter cache_convert",
+      "deliverables": [
+        "crates/facts/src/cache_convert.rs",
+        "crates/facts/tests/cache_convert_tests.rs"
+      ],
+      "smart": {
+        "specific": "Produces cache_convert.rs with to_cached and from_cached functions. Adds filescope-store dep to facts crate.",
+        "measurable": "cargo xtask verify --filter cache_convert exits 0. Tests verify round-trip conversion preserves all fields.",
+        "actionable": "Yes — conversion follows existing remap_fact pattern but in reverse (InternId → String and back).",
+        "relevant": "STORE-005 (cache-aware collect_facts) calls these functions on every cache hit/miss.",
+        "timebound": "Yes — mechanical field-by-field conversion, completable in one agent session."
+      },
+      "started_at": "2026-04-03T15:03:32.988399Z",
+      "completed_at": "2026-04-03T15:10:21.753237Z"
+    },
+    {
+      "id": "STORE-005",
+      "title": "Make collect_facts cache-aware with three-tier strategy",
+      "status": "done",
+      "depends_on": [
+        "STORE-004",
+        "STORE-002"
+      ],
+      "objective": "Modify collect_facts to accept optional cache and git_unchanged set. Implement three-tier strategy: Tier 1 (git-unchanged, path-only cache hit), Tier 2 (content-hash cache hit), Tier 3 (full parse + cache write). Extend CollectFactsTiming with cache stats.",
+      "context_files": [
+        "crates/facts/src/collection.rs",
+        "crates/facts/src/cache_convert.rs",
+        "crates/facts/src/extract.rs",
+        "crates/facts/src/types.rs",
+        "crates/store/src/traits.rs",
+        "crates/store/src/types.rs"
+      ],
+      "interface_contract": "// Modified signature:\npub fn collect_facts(\n    files: &[PathBuf],\n    root: &Path,\n    interner: &mut Interner,\n    vfs: &dyn Vfs,\n    diagnostics: &mut DiagnosticBag,\n    registry: &FactCollectorRegistry,\n    cache: Option<&Arc<dyn FactsCache>>,\n    git_unchanged: Option<&FxHashSet<PathBuf>>,\n) -> (FactsMap, ParseTimingProfile, CollectFactsTiming)\n\n// Extended timing:\npub struct CollectFactsTiming {\n    pub parse_parallel_ms: u64,\n    pub merge_sequential_ms: u64,\n    pub cache_tier1_hits: u64,\n    pub cache_tier2_hits: u64,\n    pub cache_misses: u64,\n    pub cache_read_us: u64,\n    pub cache_write_us: u64,\n}",
+      "test_file": "crates/facts/tests/cache_collect_tests.rs",
+      "test_filter": "test(cache_collect)",
+      "verify_command": "cargo xtask verify --filter cache_collect",
+      "deliverables": [
+        "crates/facts/src/collection.rs",
+        "crates/facts/tests/cache_collect_tests.rs"
+      ],
+      "smart": {
+        "specific": "Modifies collect_facts with cache and git_unchanged params. Implements tier 1/2/3 logic in parallel phase. Extends CollectFactsTiming.",
+        "measurable": "cargo xtask verify --filter cache_collect exits 0. Tests: all-miss first run, Tier 1 hits with git_unchanged, Tier 2 hits, changed-file miss, None cache path.",
+        "actionable": "Yes — three-tier logic, cache conversion, and timing accumulation are all specified.",
+        "relevant": "STORE-006 (pipeline threading) passes cache and git_unchanged through FactsPipelineBuilder.",
+        "timebound": "Yes — modifies one function with well-defined cache interaction points."
+      },
+      "started_at": "2026-04-03T15:10:28.139985Z",
+      "completed_at": "2026-04-03T15:17:46.011147Z"
+    },
+    {
+      "id": "STORE-006",
+      "title": "Thread cache through pipeline and graph_builder",
+      "status": "done",
+      "depends_on": [
+        "STORE-005"
+      ],
+      "objective": "Thread the FactsCache through FactsPipelineBuilder and graph_builder. Compute git_unchanged set using gix tree diff between cached revision and HEAD. Propagate cache stats through BuildTiming and GraphTiming. Flush cache after pipeline completes.",
+      "context_files": [
+        "crates/graph/src/facts_pipeline.rs",
+        "crates/cli/src/graph_builder.rs",
+        "crates/napi/src/graph_api.rs",
+        "crates/discovery/src/git.rs",
+        "crates/store/src/traits.rs",
+        "crates/facts/src/collection.rs"
+      ],
+      "interface_contract": "// FactsPipelineBuilder gains:\nimpl FactsPipelineBuilder {\n    pub fn with_cache(mut self, cache: Arc<dyn FactsCache>) -> Self;\n}\n\n// BuildTiming gains cache fields:\npub struct BuildTiming {\n    /* existing fields ... */\n    pub cache_tier1_hits: u64,\n    pub cache_tier2_hits: u64,\n    pub cache_misses: u64,\n    pub cache_read_us: u64,\n    pub cache_write_us: u64,\n}\n\n// build_graph_with_mode gains cache param:\npub fn build_graph_with_mode(\n    root: &Path,\n    files_override: Option<Vec<PathBuf>>,\n    base_ref: Option<&str>,\n    mode: DiscoveryMode,\n    vfs: &dyn Vfs,\n    registry: FactCollectorRegistry,\n    cache: Option<Arc<dyn FactsCache>>,\n) -> Result<GraphInput, String>\n\n// GraphTiming gains cache fields:\npub struct GraphTiming {\n    /* existing fields ... */\n    pub cache_tier1_hits: u64,\n    pub cache_tier2_hits: u64,\n    pub cache_misses: u64,\n    pub cache_read_us: u64,\n    pub cache_write_us: u64,\n}",
+      "test_file": "crates/graph/tests/cache_pipeline_tests.rs",
+      "test_filter": "test(cache_pipeline)",
+      "verify_command": "cargo xtask verify --filter cache_pipeline",
+      "deliverables": [
+        "crates/graph/src/facts_pipeline.rs",
+        "crates/cli/src/graph_builder.rs",
+        "crates/napi/src/graph_api.rs",
+        "crates/graph/tests/cache_pipeline_tests.rs"
+      ],
+      "smart": {
+        "specific": "Adds cache param to FactsPipelineBuilder, build_graph, run_pipeline. Computes git_unchanged via gix diff. Flushes cache after pipeline. Propagates stats.",
+        "measurable": "cargo xtask verify --filter cache_pipeline exits 0. Tests: MemoryFactsCache round-trip through pipeline, BuildTiming stats populated.",
+        "actionable": "Yes — follows existing registry threading pattern. Git diff reuses gix pattern from discovery crate.",
+        "relevant": "STORE-007 (CLI) passes the cache into build_graph.",
+        "timebound": "Yes — threading + gix diff + timing propagation, completable in one session."
+      },
+      "started_at": "2026-04-03T15:18:10.489276Z",
+      "completed_at": "2026-04-03T15:38:00.719287Z"
+    },
+    {
+      "id": "STORE-007",
+      "title": "Add --no-cache CLI flag and cache initialization",
+      "status": "done",
+      "depends_on": [
+        "STORE-003",
+        "STORE-006"
+      ],
+      "objective": "Add --no-cache flag to affected and inspect subcommands. When enabled (default), open SqliteFactsCache at {root}/.filescope/cache.db. Create .filescope/ directory if needed. Pass cache through to build_graph.",
+      "context_files": [
+        "crates/cli/src/main.rs",
+        "crates/cli/src/graph_builder.rs",
+        "crates/store/src/sqlite.rs",
+        "crates/store/src/types.rs"
+      ],
+      "interface_contract": "// AffectedArgs gains:\n#[arg(long)]\nno_cache: bool,\n\n// InspectArgs gains:\n#[arg(long)]\nno_cache: bool,\n\n// In run_affected / run_inspect:\n// When !no_cache: SqliteFactsCache::open(root.join(\".filescope/cache.db\"), &schema_version)\n// schema_version = format!(\"{CACHE_SCHEMA_VERSION}:{sorted_collector_names}\")\n// Wrap in Arc, pass to build_graph_with_mode",
+      "test_file": "crates/cli/tests/cache_cli_tests.rs",
+      "test_filter": "test(cache_cli)",
+      "verify_command": "cargo xtask verify --filter cache_cli",
+      "deliverables": [
+        "crates/cli/src/main.rs",
+        "crates/cli/tests/cache_cli_tests.rs"
+      ],
+      "smart": {
+        "specific": "Adds --no-cache flag to AffectedArgs and InspectArgs. Opens SqliteFactsCache on cache-enabled runs.",
+        "measurable": "cargo xtask verify --filter cache_cli exits 0. Tests: --no-cache accepted, cache.db created on first run.",
+        "actionable": "Yes — flag addition and cache init are straightforward clap + SqliteFactsCache::open.",
+        "relevant": "STORE-008 (output stats) reads cache stats from the timing populated by this task's integration.",
+        "timebound": "Yes — CLI flag + init logic, completable in one agent session."
+      },
+      "started_at": "2026-04-03T15:38:06.511426Z",
+      "completed_at": "2026-04-03T15:42:21.783477Z"
+    },
+    {
+      "id": "STORE-008",
+      "title": "Surface cache statistics in CLI timing output",
+      "status": "done",
+      "depends_on": [
+        "STORE-007"
+      ],
+      "objective": "Add FactsCacheTiming struct to CLI output with per-tier hit counts (tier1Hits, tier2Hits, misses), hitRate, and I/O timing. Wire through timing_to_output. Omit when --no-cache.",
+      "context_files": [
+        "crates/cli/src/output.rs",
+        "crates/cli/src/main.rs",
+        "crates/cli/src/graph_builder.rs"
+      ],
+      "interface_contract": "#[derive(Debug, Serialize, Default)]\n#[serde(rename_all = \"camelCase\")]\npub struct FactsCacheTiming {\n    pub tier1_hits: u64,\n    pub tier2_hits: u64,\n    pub misses: u64,\n    pub hit_rate: f64,\n    pub read_us: u64,\n    pub write_us: u64,\n}\n\n// Timing gains:\n#[serde(skip_serializing_if = \"Option::is_none\")]\npub facts_cache: Option<FactsCacheTiming>,",
+      "test_file": "crates/cli/tests/cache_output_tests.rs",
+      "test_filter": "test(cache_output)",
+      "verify_command": "cargo xtask verify --filter cache_output",
+      "deliverables": [
+        "crates/cli/src/output.rs",
+        "crates/cli/src/main.rs",
+        "crates/cli/tests/cache_output_tests.rs"
+      ],
+      "smart": {
+        "specific": "Adds FactsCacheTiming struct to output.rs. Populates from GraphTiming cache fields in timing_to_output. Omitted from JSON when None.",
+        "measurable": "cargo xtask verify --filter cache_output exits 0. Tests: JSON contains factsCache with expected fields when cache enabled, absent when --no-cache.",
+        "actionable": "Yes — output struct + serialization wiring, follows existing Timing pattern.",
+        "relevant": "Final task — delivers the user-facing cache observability.",
+        "timebound": "Yes — output struct + wiring, completable in one agent session."
+      },
+      "started_at": "2026-04-03T15:42:26.333289Z",
+      "completed_at": "2026-04-03T15:42:26.795362Z"
+    }
+  ],
+  "phases": [
+    {
+      "id": 0,
+      "name": "Foundation — store crate types and trait",
+      "task_ids": [
+        "STORE-001",
+        "STORE-002"
+      ]
+    },
+    {
+      "id": 1,
+      "name": "Backend — SQLite + conversion",
+      "task_ids": [
+        "STORE-003",
+        "STORE-004"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "Integration — cache-aware pipeline",
+      "task_ids": [
+        "STORE-005",
+        "STORE-006"
+      ]
+    },
+    {
+      "id": 3,
+      "name": "CLI — flag, init, and output",
+      "task_ids": [
+        "STORE-007",
+        "STORE-008"
+      ]
+    }
+  ]
+}

@@ -732,6 +732,8 @@ test('hello', () => {});
             &vfs,
             &mut diagnostics,
             &registry,
+            None,
+            None,
         );
 
         // Should have one fact with one test case.

@@ -39,8 +39,16 @@ fn collect_facts_empty_list_returns_empty_map() {
     let root = Path::new("/project");
     let registry = FactCollectorRegistry::new();
 
-    let (map, _profile, _sub_timing) =
-        collect_facts(&[], root, &mut interner, &fs, &mut diagnostics, &registry);
+    let (map, _profile, _sub_timing) = collect_facts(
+        &[],
+        root,
+        &mut interner,
+        &fs,
+        &mut diagnostics,
+        &registry,
+        None,
+        None,
+    );
 
     assert_eq!(map.len(), 0, "empty input must yield empty map");
     assert!(diagnostics.is_empty(), "no diagnostics for empty input");
@@ -70,6 +78,8 @@ fn collect_facts_two_ts_files_returns_map_with_len_two() {
         &fs,
         &mut diagnostics,
         &registry,
+        None,
+        None,
     );
 
     assert_eq!(map.len(), 2, "expected two facts for two TS files");
@@ -95,6 +105,8 @@ fn collect_facts_skips_json_files_without_diagnostic() {
         &fs,
         &mut diagnostics,
         &registry,
+        None,
+        None,
     );
 
     assert_eq!(map.len(), 0, "JSON file must not produce a fact");
@@ -126,6 +138,8 @@ fn collect_facts_nonexistent_file_adds_diagnostic_and_returns_other_facts() {
         &fs,
         &mut diagnostics,
         &registry,
+        None,
+        None,
     );
 
     assert_eq!(map.len(), 1, "valid file must still produce a fact");
@@ -157,6 +171,8 @@ fn collect_facts_oversized_file_excluded_from_map_and_timing() {
         &fs,
         &mut diagnostics,
         &registry,
+        None,
+        None,
     );
 
     assert_eq!(map.len(), 1, "only the small file should be in the map");

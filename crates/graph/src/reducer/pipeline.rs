@@ -193,9 +193,7 @@ impl Pipeline {
         for (from_file_id, from_path, specifier, is_type_only, symbols) in resolved_work {
             // Build cache key in reusable buffer — zero allocation on cache hit.
             let from_str = from_path.to_str().unwrap_or("");
-            let dir_end = from_str
-                .rfind(std::path::MAIN_SEPARATOR)
-                .unwrap_or(0);
+            let dir_end = from_str.rfind(std::path::MAIN_SEPARATOR).unwrap_or(0);
             key_buf.clear();
             key_buf.push_str(&from_str[..dir_end]);
             key_buf.push('\0');

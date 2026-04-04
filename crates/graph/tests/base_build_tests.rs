@@ -32,6 +32,8 @@ fn base_build_one_fact_creates_one_node() {
         &fs,
         &mut diag,
         &registry,
+        None,
+        None,
     );
 
     let graph = BaseGraphBuilder::build(&facts, Path::new("/project"), &mut interner);
@@ -55,6 +57,8 @@ fn base_build_two_facts_creates_two_nodes_zero_edges() {
         &fs,
         &mut diag,
         &registry,
+        None,
+        None,
     );
 
     let graph = BaseGraphBuilder::build(&facts, Path::new("/project"), &mut interner);
@@ -77,6 +81,8 @@ fn base_build_node_has_correct_file_id() {
         &fs,
         &mut diag,
         &registry,
+        None,
+        None,
     );
 
     let graph = BaseGraphBuilder::build(&facts, Path::new("/project"), &mut interner);
@@ -101,6 +107,8 @@ fn base_build_is_test_file_defaults_to_false() {
         &fs,
         &mut diag,
         &registry,
+        None,
+        None,
     );
 
     let graph = BaseGraphBuilder::build(&facts, Path::new("/project"), &mut interner);

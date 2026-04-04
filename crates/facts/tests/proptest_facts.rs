@@ -164,11 +164,11 @@ proptest! {
 
         let mut int1 = Interner::new();
         let mut d1 = DiagnosticBag::new();
-        let (map1, _profile1, _sub1) = collect_facts(&paths, root, &mut int1, &fs1, &mut d1, &reg1);
+        let (map1, _profile1, _sub1) = collect_facts(&paths, root, &mut int1, &fs1, &mut d1, &reg1, None, None);
 
         let mut int2 = Interner::new();
         let mut d2 = DiagnosticBag::new();
-        let (map2, _profile2, _sub2) = collect_facts(&paths, root, &mut int2, &fs2, &mut d2, &reg2);
+        let (map2, _profile2, _sub2) = collect_facts(&paths, root, &mut int2, &fs2, &mut d2, &reg2, None, None);
 
         prop_assert_eq!(map1.len(), map2.len());
     }

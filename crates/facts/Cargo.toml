@@ -14,7 +14,9 @@ oxc_allocator = "=0.123.0"
 oxc_ast = "=0.123.0"
 oxc_parser = "=0.123.0"
 oxc_span = "=0.123.0"
+filescope-store = { path = "../store" }
 rayon = "1"
+rustc-hash = "2"
 xxhash-rust = { version = "0.8", features = ["xxh3"] }
 
 [dev-dependencies]

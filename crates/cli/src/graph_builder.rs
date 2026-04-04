@@ -17,6 +17,7 @@
 //! all tracked files under `root`.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Instant;
 
 use rustc_hash::FxHashSet;
@@ -31,6 +32,7 @@ use filescope_graph::facts_pipeline::{
     BuildTiming, FactsPipelineBuilder, GraphBuildResult, ParseTimingProfile,
 };
 use filescope_resolver::composite_discovery::discover_topology_with_files;
+use filescope_store::traits::FactsCache;
 
 /// Output of a single graph construction run.
 ///
@@ -67,6 +69,16 @@ pub struct GraphTiming {
     pub build: BuildTiming,
     /// Per-file parse timing profile with p95 outliers.
     pub parse_timing: ParseTimingProfile,
+    /// Number of files served from the path-only tier-1 cache (git-unchanged).
+    pub cache_tier1_hits: u64,
+    /// Number of files served from the content-addressed tier-2 cache.
+    pub cache_tier2_hits: u64,
+    /// Number of files that required a full parse (cache miss).
+    pub cache_misses: u64,
+    /// Cumulative microseconds spent reading from the cache across all threads.
+    pub cache_read_us: u64,
+    /// Cumulative microseconds spent writing to the cache in the merge phase.
+    pub cache_write_us: u64,
 }
 
 /// Builds the import graph from the workspace root.
@@ -86,6 +98,8 @@ pub struct GraphTiming {
 ///   `&MemoryFs` in tests.
 /// - `registry` — fact collector registry to use during extraction. Pass an
 ///   empty registry to skip all collectors (core import/export only).
+/// - `cache` — optional facts cache for three-tier parse avoidance. Pass `None`
+///   to disable caching.
 ///
 /// # Errors
 ///
@@ -97,6 +111,7 @@ pub fn build_graph(
     base_ref: Option<&str>,
     vfs: &dyn Vfs,
     registry: FactCollectorRegistry,
+    cache: Option<Arc<dyn FactsCache>>,
 ) -> Result<GraphInput, String> {
     build_graph_with_mode(
         root,
@@ -105,6 +120,7 @@ pub fn build_graph(
         DiscoveryMode::Auto,
         vfs,
         registry,
+        cache,
     )
 }
 
@@ -119,6 +135,7 @@ pub fn build_graph_with_mode(
     mode: DiscoveryMode,
     vfs: &dyn Vfs,
     registry: FactCollectorRegistry,
+    cache: Option<Arc<dyn FactsCache>>,
 ) -> Result<GraphInput, String> {
     let total_start = Instant::now();
 
@@ -132,6 +149,11 @@ pub fn build_graph_with_mode(
     let topology_start = Instant::now();
     let topology = discover_topology_with_files(root, vfs, Some(&snapshot.all_files));
     let topology_ms = topology_start.elapsed().as_millis() as u64;
+
+    // Phase 2.5: Compute git-unchanged set when a cache is available.
+    // Files that are unchanged between the cached revision and HEAD can use
+    // the fast tier-1 path-only cache lookup (no VFS read, no hashing).
+    let git_unchanged = compute_git_unchanged_set(root, &cache, &snapshot);
 
     // Phase 3: Run the full facts pipeline — returns granular BuildTiming.
     // Build a normalized file set for O(1) extension-probe lookups.
@@ -147,7 +169,15 @@ pub fn build_graph_with_mode(
         vfs,
         registry,
         &file_set,
+        cache.clone(),
+        git_unchanged.as_ref(),
     );
+
+    // Phase 4: Flush the cache with the current HEAD revision.
+    if let Some(ref c) = cache {
+        let head_rev = resolve_head_rev(root);
+        c.flush(head_rev.as_deref());
+    }
 
     let total_ms = total_start.elapsed().as_millis() as u64;
     let parse_timing = result.parse_timing.clone();
@@ -164,6 +194,11 @@ pub fn build_graph_with_mode(
             listing_ms,
             diff_ms,
             topology_ms,
+            cache_tier1_hits: build_timing.cache_tier1_hits,
+            cache_tier2_hits: build_timing.cache_tier2_hits,
+            cache_misses: build_timing.cache_misses,
+            cache_read_us: build_timing.cache_read_us,
+            cache_write_us: build_timing.cache_write_us,
             build: build_timing,
             parse_timing,
         },
@@ -203,6 +238,7 @@ fn discover_sources(
 ///
 /// Returns `(result, build_timing)` where `build_timing` contains per-phase
 /// and per-reducer breakdowns from the full facts pipeline.
+#[allow(clippy::too_many_arguments)]
 fn run_pipeline(
     files: &[PathBuf],
     root: &Path,
@@ -210,12 +246,181 @@ fn run_pipeline(
     vfs: &dyn Vfs,
     registry: FactCollectorRegistry,
     file_set: &FxHashSet<String>,
+    cache: Option<Arc<dyn FactsCache>>,
+    git_unchanged: Option<&FxHashSet<PathBuf>>,
 ) -> (GraphBuildResult, BuildTiming) {
-    FactsPipelineBuilder::new().with_registry(registry).build(
-        files,
-        root,
-        topology,
-        vfs,
-        Some(file_set),
+    let mut builder = FactsPipelineBuilder::new().with_registry(registry);
+    if let Some(c) = cache {
+        builder = builder.with_cache(c);
+    }
+    builder.build(files, root, topology, vfs, Some(file_set), git_unchanged)
+}
+
+/// Computes the set of files unchanged between the cached git revision and HEAD.
+///
+/// When a cache is provided and has a stored revision, this function opens the
+/// gix repo, diffs the cached revision tree against the HEAD tree, and returns
+/// the complement: all files from `snapshot.all_files` that do NOT appear in the
+/// diff. In `GitAll` mode, dirty (changed) files from the snapshot are also
+/// subtracted since they may have uncommitted modifications.
+///
+/// Returns `None` when:
+/// - No cache is provided
+/// - The cache has no stored revision
+/// - The stored revision cannot be resolved (e.g. after a force push)
+/// - Any gix operation fails
+fn compute_git_unchanged_set(
+    root: &Path,
+    cache: &Option<Arc<dyn FactsCache>>,
+    snapshot: &SourceSnapshot,
+) -> Option<FxHashSet<PathBuf>> {
+    let cache = cache.as_ref()?;
+    let cached_rev = cache.stored_revision()?;
+
+    // Start with all files as unchanged.
+    let mut unchanged: FxHashSet<PathBuf> =
+        FxHashSet::with_capacity_and_hasher(snapshot.all_files.len(), Default::default());
+    for f in &snapshot.all_files {
+        unchanged.insert(f.clone());
+    }
+
+    // Fast path: if cached_rev matches HEAD, the tree diff is empty — no files
+    // changed in git since the last cache flush. Skip the expensive gix tree walk.
+    // Use git rev-parse subprocess (~5ms) instead of gix::open (~200ms for large repos).
+    let head_rev = resolve_head_rev_fast(root);
+    if head_rev.as_deref() != Some(cached_rev.as_str()) {
+        // Slow path: diff cached_rev..HEAD trees to find changed files.
+        let changed_in_git = compute_git_changed_paths(root, &cached_rev)?;
+        for changed in &changed_in_git {
+            unchanged.remove(changed);
+        }
+    }
+
+    // Also subtract dirty files (staged + unstaged working tree changes).
+    // snapshot.changed_files is the base_ref..HEAD tree diff (for affected-set),
+    // NOT working tree status. We need a separate git status check.
+    if let Some(dirty) = compute_working_tree_dirty_files(root) {
+        for d in &dirty {
+            unchanged.remove(d);
+        }
+    }
+
+    Some(unchanged)
+}
+
+/// Computes files with working tree modifications (staged + unstaged).
+///
+/// Runs `git diff --name-only HEAD` to find all files that differ between
+/// HEAD and the working tree (covers both staged and unstaged changes).
+/// Returns absolute paths. Returns `None` on any error.
+fn compute_working_tree_dirty_files(root: &Path) -> Option<Vec<PathBuf>> {
+    let output = std::process::Command::new("git")
+        .args(["diff", "--name-only", "HEAD"])
+        .current_dir(root)
+        .output()
+        .ok()?;
+
+    if !output.status.success() {
+        return None;
+    }
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let mut files: Vec<PathBuf> = stdout
+        .lines()
+        .filter(|line| !line.is_empty())
+        .map(|line| root.join(line))
+        .collect();
+
+    // Also include staged changes that differ from HEAD.
+    let staged_output = std::process::Command::new("git")
+        .args(["diff", "--name-only", "--cached", "HEAD"])
+        .current_dir(root)
+        .output()
+        .ok()?;
+
+    if staged_output.status.success() {
+        let staged_stdout = String::from_utf8_lossy(&staged_output.stdout);
+        for line in staged_stdout.lines().filter(|l| !l.is_empty()) {
+            files.push(root.join(line));
+        }
+    }
+
+    Some(files)
+}
+
+/// Diffs two git trees (cached_rev vs HEAD) and returns absolute paths of changed files.
+///
+/// Uses the same gix tree-diff pattern as `crates/discovery/src/git.rs` but as a
+/// standalone helper. Returns `None` on any error (unreachable rev, repo not found, etc.).
+fn compute_git_changed_paths(root: &Path, cached_rev: &str) -> Option<Vec<PathBuf>> {
+    let repo = gix::open(root).ok()?;
+
+    let base_id = repo.rev_parse_single(cached_rev).ok()?.detach();
+    let head_id = repo.rev_parse_single("HEAD").ok()?.detach();
+
+    let base_tree = repo.find_object(base_id).ok()?.peel_to_tree().ok()?;
+    let head_tree = repo.find_object(head_id).ok()?.peel_to_tree().ok()?;
+
+    let mut recorder = gix_diff::tree::Recorder::default();
+    gix_diff::tree(
+        gix_object::TreeRefIter::from_bytes(&base_tree.data),
+        gix_object::TreeRefIter::from_bytes(&head_tree.data),
+        gix_diff::tree::State::default(),
+        &repo.objects,
+        &mut recorder,
     )
+    .ok()?;
+
+    use gix_diff::tree::recorder::Change as RecChange;
+    let files: Vec<PathBuf> = recorder
+        .records
+        .iter()
+        .filter_map(|change| {
+            let (path, mode) = match change {
+                RecChange::Addition {
+                    path, entry_mode, ..
+                } => (path, entry_mode),
+                RecChange::Deletion {
+                    path, entry_mode, ..
+                } => (path, entry_mode),
+                RecChange::Modification {
+                    path, entry_mode, ..
+                } => (path, entry_mode),
+            };
+            if mode.is_tree() {
+                return None;
+            }
+            let rel = gix::path::from_bstr(gix::bstr::BStr::new(path.as_slice()));
+            Some(root.join(rel))
+        })
+        .collect();
+
+    Some(files)
+}
+
+/// Resolves the current HEAD to a hex commit hash string using gix.
+///
+/// Returns `None` if the repo cannot be opened or HEAD cannot be resolved
+/// (e.g. empty repository, detached HEAD pointing to nothing).
+fn resolve_head_rev(root: &Path) -> Option<String> {
+    let repo = gix::open(root).ok()?;
+    let head = repo.rev_parse_single("HEAD").ok()?.detach();
+    Some(head.to_hex().to_string())
+}
+
+/// Fast HEAD resolution via `git rev-parse` subprocess.
+///
+/// Much cheaper than `gix::open()` for large repos (~5ms vs ~200ms) because
+/// it avoids reading the full git index. Used for the quick cached_rev == HEAD
+/// comparison in the cache fast path.
+fn resolve_head_rev_fast(root: &Path) -> Option<String> {
+    let output = std::process::Command::new("git")
+        .args(["rev-parse", "HEAD"])
+        .current_dir(root)
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }

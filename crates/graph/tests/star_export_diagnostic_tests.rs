@@ -28,6 +28,8 @@ fn run_barrel_classifier(files: &[(&str, &str)]) -> DiagnosticBag {
         &fs,
         &mut diag,
         &registry,
+        None,
+        None,
     );
     let mut graph = BaseGraphBuilder::build(&facts, Path::new("/p"), &mut interner);
 

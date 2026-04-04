@@ -24,8 +24,16 @@ fn run_barrel_classifier(fs: &MemoryFs, files: &[&str]) -> filescope_graph::type
     let mut diag = DiagnosticBag::new();
     let registry = FactCollectorRegistry::new();
 
-    let (facts, _profile, _timing) =
-        collect_facts(&paths, root, &mut interner, fs, &mut diag, &registry);
+    let (facts, _profile, _timing) = collect_facts(
+        &paths,
+        root,
+        &mut interner,
+        fs,
+        &mut diag,
+        &registry,
+        None,
+        None,
+    );
     let mut graph = BaseGraphBuilder::build(&facts, root, &mut interner);
 
     let topology = WorkspaceTopology::empty();

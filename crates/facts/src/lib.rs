@@ -47,4 +47,11 @@ pub mod collection;
 /// and built-in implementations (TestCase, JestMock, DynamicRequire, ReactLazy)
 /// that walk the oxc AST after core parsing to extract additional facts.
 /// Collectors are opt-in via [`FactCollectorRegistry`](custom::registry::FactCollectorRegistry).
+/// Bidirectional conversion between interner-based facts and string-based cached facts.
+///
+/// Bridges the `FileFact` / `ParsedFile` world (interner-based) and the
+/// `CachedFileFact` world (string-based) so facts can be serialised to and
+/// deserialised from the persistent cache without losing information.
+pub mod cache_convert;
+
 pub mod custom;

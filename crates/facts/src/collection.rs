@@ -25,17 +25,23 @@
 //! codebases.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Instant;
 
 use filescope_core::ids::{FileId, ModuleSpecifier, SymbolId};
 use filescope_core::interner::{InternId, InternerExt};
+use filescope_core::path::RootRelativePath;
 use filescope_core::{DiagnosticBag, Interner, Vfs};
 use filescope_parser::types::{
     DynamicImportRecord, ExportKind, ExportRecord, ExportedName, ImportRecord, ImportedName,
     ParsedFile, TestCaseRecord,
 };
+use filescope_store::traits::FactsCache;
+use filescope_store::types::CachedFileFact;
 use rayon::prelude::*;
+use rustc_hash::FxHashSet;
 
+use crate::cache_convert::{from_cached, to_cached};
 use crate::custom::registry::FactCollectorRegistry;
 use crate::extract::extract_file_fact;
 use crate::types::{FactsMap, FileFact};
@@ -57,13 +63,24 @@ pub struct FileParseTime {
 ///
 /// Separates the parallel parse phase (rayon worker tasks) from the sequential
 /// merge phase (re-interning + id remapping) so callers can identify which
-/// sub-phase dominates the facts collection cost.
+/// sub-phase dominates the facts collection cost. Also includes per-tier
+/// cache statistics when a `FactsCache` is provided.
 #[derive(Debug, Clone)]
 pub struct CollectFactsTiming {
     /// Wall-clock time spent in the parallel parse phase (rayon par_iter) in milliseconds.
     pub parse_parallel_ms: u64,
     /// Wall-clock time spent in the sequential merge phase (interner remapping) in milliseconds.
     pub merge_sequential_ms: u64,
+    /// Number of files served from the path-only tier-1 cache (git-unchanged).
+    pub cache_tier1_hits: u64,
+    /// Number of files served from the content-addressed tier-2 cache.
+    pub cache_tier2_hits: u64,
+    /// Number of files that required a full parse (cache miss).
+    pub cache_misses: u64,
+    /// Cumulative microseconds spent reading from the cache across all threads.
+    pub cache_read_us: u64,
+    /// Cumulative microseconds spent writing to the cache in the merge phase.
+    pub cache_write_us: u64,
 }
 
 /// Aggregate parse timing collected during [`collect_facts`].
@@ -84,7 +101,7 @@ pub struct ParseTimingProfile {
     pub p95_us: u64,
 }
 
-/// Collect facts for all files in the set.
+/// Collect facts for all files in the set, optionally using a cache.
 ///
 /// Iterates `files`, interns each path to a [`FileId`], calls
 /// [`extract_file_fact`], and inserts successful results into the returned
@@ -95,6 +112,16 @@ pub struct ParseTimingProfile {
 /// - Files that cannot be read push an [`filescope_core::ErrorCode::IoError`]
 ///   diagnostic to `diagnostics` and are then skipped.
 ///
+/// When `cache` is provided, a three-tier lookup strategy avoids redundant
+/// parsing:
+///
+/// - **Tier 1**: if the file is in `git_unchanged`, look up by path alone
+///   (no VFS read, no hashing).
+/// - **Tier 2**: read the file and compute its content hash, then look up
+///   by path + hash (skips parsing on a match).
+/// - **Tier 3 (miss)**: full extraction via [`extract_file_fact`], then
+///   write the result to the cache in the merge phase.
+///
 /// # Arguments
 ///
 /// - `files` — absolute paths to all files that should be analyzed.
@@ -104,13 +131,20 @@ pub struct ParseTimingProfile {
 /// - `vfs` — virtual filesystem used to read file contents.
 /// - `diagnostics` — accumulator for non-fatal errors encountered during
 ///   extraction; callers should inspect this after the call.
+/// - `registry` — custom fact collectors to run after core parsing.
+/// - `cache` — optional facts cache; when `Some`, enables the three-tier
+///   lookup strategy to skip redundant parsing.
+/// - `git_unchanged` — optional set of absolute paths known to be unchanged
+///   since the last cached revision; enables tier-1 path-only lookups.
 ///
 /// # Returns
 ///
 /// A tuple of:
 /// - [`FactsMap`] — one entry per successfully extracted file.
 /// - [`ParseTimingProfile`] — p50/p95 percentiles and per-file outliers.
-/// - [`CollectFactsTiming`] — wall-clock sub-phase breakdown (parse vs merge).
+/// - [`CollectFactsTiming`] — wall-clock sub-phase breakdown (parse vs merge)
+///   plus per-tier cache hit/miss counts and timing.
+#[allow(clippy::too_many_arguments)]
 pub fn collect_facts(
     files: &[PathBuf],
     root: &Path,
@@ -118,6 +152,8 @@ pub fn collect_facts(
     vfs: &dyn Vfs,
     diagnostics: &mut DiagnosticBag,
     registry: &FactCollectorRegistry,
+    cache: Option<&Arc<dyn FactsCache>>,
+    git_unchanged: Option<&FxHashSet<PathBuf>>,
 ) -> (FactsMap, ParseTimingProfile, CollectFactsTiming) {
     let root_prefix = format!("{}/", root.display());
 
@@ -125,11 +161,19 @@ pub fn collect_facts(
     // DiagnosticBag so there is no sharing or locking between rayon threads.
     // `vfs` is immutably shared across threads because `Vfs: Send + Sync`.
     // Each task also records its wall-clock duration for profiling.
+    //
+    // The result tuple carries optional cache write payload and per-file
+    // cache tier counters so the merge phase can accumulate them.
     type ExtractResult = (
         Option<FileFact>,
         Interner,
         DiagnosticBag,
         Option<(String, u128)>,
+        Option<CachedFileFact>,
+        u64,
+        u64,
+        u64,
+        u64,
     );
     let parse_start = Instant::now();
     let results: Vec<ExtractResult> = files
@@ -137,6 +181,43 @@ pub fn collect_facts(
         .map(|path| {
             let mut local_interner = Interner::new();
             let mut local_diagnostics = DiagnosticBag::new();
+
+            // Per-file cache tracking.
+            let mut tier1_hits: u64 = 0;
+            let mut tier2_hits: u64 = 0;
+            let mut misses: u64 = 0;
+            let mut cache_read_us: u64 = 0;
+            let mut cached_for_write: Option<CachedFileFact> = None;
+
+            // Compute root-relative path for cache key lookups.
+            let rel_path = RootRelativePath::from_absolute(path, root);
+
+            // --- Tier 1: path-only lookup (git-unchanged, no VFS read) ---
+            if let (Some(ref rp), Some(c)) = (&rel_path, cache) {
+                if git_unchanged.is_some_and(|s| s.contains(path)) {
+                    let read_start = Instant::now();
+                    let cached = c.get_by_path(rp.as_str());
+                    cache_read_us += read_start.elapsed().as_micros() as u64;
+
+                    if let Some(cached) = cached {
+                        let fact = from_cached(&cached, &mut local_interner);
+                        tier1_hits = 1;
+                        return (
+                            Some(fact),
+                            local_interner,
+                            local_diagnostics,
+                            None,
+                            None,
+                            tier1_hits,
+                            tier2_hits,
+                            misses,
+                            cache_read_us,
+                        );
+                    }
+                }
+            }
+
+            // Normal extraction path — read file, hash, possibly check tier 2.
             let file_id = FileId::new(local_interner.intern_path(path));
             let file_start = Instant::now();
             let fact = extract_file_fact(
@@ -157,19 +238,77 @@ pub fn collect_facts(
                     .to_string();
                 (rel, elapsed_us)
             });
-            (fact, local_interner, local_diagnostics, timing)
+
+            // --- Tier 2: content-addressed lookup ---
+            // Only applicable when we have a cache, a valid rel_path, and the
+            // file was successfully extracted (so we have a content hash).
+            if let (Some(ref fact), Some(ref rp), Some(c)) = (&fact, &rel_path, cache) {
+                let read_start = Instant::now();
+                let cached = c.get_by_content(rp.as_str(), &fact.content_hash.0);
+                cache_read_us += read_start.elapsed().as_micros() as u64;
+
+                if let Some(cached) = cached {
+                    // Re-create from cached to get correct local interner IDs.
+                    let mut cache_interner = Interner::new();
+                    let cached_fact = from_cached(&cached, &mut cache_interner);
+                    tier2_hits = 1;
+                    return (
+                        Some(cached_fact),
+                        cache_interner,
+                        local_diagnostics,
+                        timing,
+                        None,
+                        tier1_hits,
+                        tier2_hits,
+                        misses,
+                        cache_read_us,
+                    );
+                }
+            }
+
+            // --- Tier 3: cache miss — schedule write if cache is active ---
+            if let (Some(ref fact), Some(_c)) = (&fact, cache) {
+                let cf = to_cached(fact, &local_interner);
+                cached_for_write = Some(cf);
+                misses = 1;
+            }
+
+            (
+                fact,
+                local_interner,
+                local_diagnostics,
+                timing,
+                cached_for_write,
+                tier1_hits,
+                tier2_hits,
+                misses,
+                cache_read_us,
+            )
         })
         .collect();
     let parse_parallel_ms = parse_start.elapsed().as_millis() as u64;
 
     // Phase 2: sequential merge — re-intern all strings and remap InternId
     // values from each local interner into the shared one, then collect facts.
+    // Also accumulate cache stats and write missed entries to the cache.
     let merge_start = Instant::now();
     let mut map = FactsMap::new();
     let mut timings: Vec<(String, u128)> = Vec::new();
-    for (fact, local_interner, local_diags, timing) in results {
+    let mut total_tier1: u64 = 0;
+    let mut total_tier2: u64 = 0;
+    let mut total_misses: u64 = 0;
+    let mut total_read_us: u64 = 0;
+    let mut total_write_us: u64 = 0;
+
+    for (fact, local_interner, local_diags, timing, cached_for_write, t1, t2, m, read_us) in results
+    {
         // Merge diagnostics from this file's local bag into the shared bag.
         diagnostics.extend(local_diags);
+        total_tier1 += t1;
+        total_tier2 += t2;
+        total_misses += m;
+        total_read_us += read_us;
+
         if let Some(mut fact) = fact {
             // Remap every InternId in the fact from the local interner's ID
             // space into the shared interner's ID space before inserting.
@@ -179,6 +318,12 @@ pub fn collect_facts(
         if let Some(t) = timing {
             timings.push(t);
         }
+        // Write cache misses to the cache backend.
+        if let (Some(ref cf), Some(c)) = (&cached_for_write, cache) {
+            let write_start = Instant::now();
+            c.put(cf);
+            total_write_us += write_start.elapsed().as_micros() as u64;
+        }
     }
     let merge_sequential_ms = merge_start.elapsed().as_millis() as u64;
 
@@ -186,6 +331,11 @@ pub fn collect_facts(
     let sub_timing = CollectFactsTiming {
         parse_parallel_ms,
         merge_sequential_ms,
+        cache_tier1_hits: total_tier1,
+        cache_tier2_hits: total_tier2,
+        cache_misses: total_misses,
+        cache_read_us: total_read_us,
+        cache_write_us: total_write_us,
     };
     (map, profile, sub_timing)
 }

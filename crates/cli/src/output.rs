@@ -88,6 +88,27 @@ pub struct ParseProfile {
     pub outliers: Vec<FileTimingEntry>,
 }
 
+/// Cache performance breakdown for the facts collection phase.
+///
+/// Present in the timing envelope when the on-disk cache is enabled.
+/// Omitted (null) when `--no-cache` is passed.
+#[derive(Debug, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct FactsCacheTiming {
+    /// Files loaded from cache by path alone (git-unchanged, no file I/O).
+    pub tier1_hits: u64,
+    /// Files loaded from cache by content hash match (file read + hash, no parse).
+    pub tier2_hits: u64,
+    /// Files fully parsed (cache miss or hash mismatch).
+    pub misses: u64,
+    /// Cache hit rate: (tier1_hits + tier2_hits) / total.
+    pub hit_rate: f64,
+    /// Wall-clock microseconds spent on cache reads.
+    pub read_us: u64,
+    /// Wall-clock microseconds spent on cache writes.
+    pub write_us: u64,
+}
+
 /// Hierarchical performance breakdown for a single CLI invocation.
 ///
 /// Replaces the former flat `Timing` struct with a per-phase breakdown.
@@ -148,6 +169,9 @@ pub struct Timing {
     pub affected_ms: u64,
     /// Per-file parse timing profile with p95 outliers.
     pub parse_profile: ParseProfile,
+    /// Facts cache performance. `None` when caching is disabled (`--no-cache`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub facts_cache: Option<FactsCacheTiming>,
 }
 
 /// Top-level JSON envelope returned by every CLI command.

@@ -60,10 +60,7 @@ impl SpecifierReducer for ExtensionProbeReducer {
         // falling back to VFS stat calls when the set is absent.
         if let Some(set) = ctx.file_set {
             // parent() is a zero-copy slice; to_str() is zero-copy for UTF-8.
-            let dir_str = from_file
-                .parent()
-                .and_then(|d| d.to_str())
-                .unwrap_or("");
+            let dir_str = from_file.parent().and_then(|d| d.to_str()).unwrap_or("");
 
             let resolved = if stripped.contains("..") {
                 // Specifier has `..` — normalise via the platform-correct

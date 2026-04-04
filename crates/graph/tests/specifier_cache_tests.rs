@@ -24,7 +24,8 @@ fn build_graph(files: Vec<(&str, &str)>) -> ImportGraph {
     }
 
     let topology = WorkspaceTopology::new(root.to_path_buf(), Vec::new());
-    let (result, _timing) = FactsPipelineBuilder::new().build(&paths, root, &topology, &fs, None);
+    let (result, _timing) =
+        FactsPipelineBuilder::new().build(&paths, root, &topology, &fs, None, None);
     result.graph
 }
 

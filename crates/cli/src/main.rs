@@ -30,6 +30,7 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::process;
+use std::sync::Arc;
 use std::time::Instant;
 
 use clap::{Args, Parser, Subcommand};
@@ -39,7 +40,8 @@ use filescope_cli::explain::explain_affected;
 use filescope_cli::graph_builder::{build_graph, build_graph_with_mode, GraphTiming};
 use filescope_cli::inspect::{inspect_file, InspectData};
 use filescope_cli::output::{
-    CliError, CliResponse, FileTimingEntry, ParseProfile, ReducerGroupTiming, ReducerTiming, Timing,
+    CliError, CliResponse, FactsCacheTiming, FileTimingEntry, ParseProfile, ReducerGroupTiming,
+    ReducerTiming, Timing,
 };
 use filescope_core::vfs::OsFs;
 use filescope_facts::custom::dynamic_require::DynamicRequireCollector;
@@ -48,6 +50,9 @@ use filescope_facts::custom::react_lazy::ReactLazyCollector;
 use filescope_facts::custom::registry::FactCollectorRegistry;
 use filescope_facts::custom::test_case::TestCaseCollector;
 use filescope_graph::affected::AffectedSet;
+use filescope_store::sqlite::SqliteFactsCache;
+use filescope_store::types::CACHE_SCHEMA_VERSION;
+
 use filescope_lockfile::composite::compute_composite_hashes;
 use filescope_lockfile::diff::diff_lockfiles;
 use filescope_lockfile::parser::parser_for_path;
@@ -156,6 +161,10 @@ struct AffectedArgs {
     /// Pass `--debug` to include them.
     #[arg(long)]
     debug: bool,
+
+    /// Disable the on-disk facts cache. Every file will be parsed fresh.
+    #[arg(long)]
+    no_cache: bool,
 }
 
 /// Arguments for the `inspect` sub-command.
@@ -186,6 +195,10 @@ struct InspectArgs {
     /// Include debug-level diagnostics (barrel warnings, etc.) in the errors array.
     #[arg(long)]
     debug: bool,
+
+    /// Disable the on-disk facts cache. Every file will be parsed fresh.
+    #[arg(long)]
+    no_cache: bool,
 }
 
 fn main() {
@@ -239,6 +252,13 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
     // Build a fact collector registry from the --collectors flag.
     let registry = build_registry_from_flag(args.collectors.as_deref());
 
+    // Open the on-disk facts cache unless --no-cache was passed.
+    let cache: Option<Arc<dyn filescope_store::traits::FactsCache>> = if args.no_cache {
+        None
+    } else {
+        open_facts_cache(&cwd, &registry)
+    };
+
     // Build the import graph using the shared build_graph helper.
     // Skip base_ref when --changed is explicitly provided: the caller already
     // knows which files changed, so the tree diff is wasted work.
@@ -256,7 +276,8 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
     } else {
         filescope_discovery::types::DiscoveryMode::Auto
     };
-    let graph_input = build_graph_with_mode(&cwd, files_override, base_ref, mode, &OsFs, registry)?;
+    let graph_input =
+        build_graph_with_mode(&cwd, files_override, base_ref, mode, &OsFs, registry, cache)?;
 
     let snapshot = graph_input.snapshot;
     let build_result = graph_input.result;
@@ -390,8 +411,15 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
     // Build a fact collector registry from the --collectors flag.
     let registry = build_registry_from_flag(args.collectors.as_deref());
 
+    // Open the on-disk facts cache unless --no-cache was passed.
+    let cache: Option<Arc<dyn filescope_store::traits::FactsCache>> = if args.no_cache {
+        None
+    } else {
+        open_facts_cache(&cwd, &registry)
+    };
+
     // Build the full graph using auto-discovery (no files_override, no base_ref).
-    let graph_input = build_graph(&cwd, None, None, &OsFs, registry).map_err(|e| {
+    let graph_input = build_graph(&cwd, None, None, &OsFs, registry, cache).map_err(|e| {
         let response: CliResponse<InspectData> = CliResponse::err(vec![CliError {
             code: "DISCOVERY_FAILED".to_string(),
             message: e,
@@ -466,6 +494,25 @@ fn timing_to_output(gt: &GraphTiming, affected_ms: u64) -> Timing {
             .collect(),
     };
 
+    let facts_cache = if gt.cache_tier1_hits > 0 || gt.cache_tier2_hits > 0 || gt.cache_misses > 0 {
+        let total = gt.cache_tier1_hits + gt.cache_tier2_hits + gt.cache_misses;
+        let hit_rate = if total > 0 {
+            (gt.cache_tier1_hits + gt.cache_tier2_hits) as f64 / total as f64
+        } else {
+            0.0
+        };
+        Some(FactsCacheTiming {
+            tier1_hits: gt.cache_tier1_hits,
+            tier2_hits: gt.cache_tier2_hits,
+            misses: gt.cache_misses,
+            hit_rate,
+            read_us: gt.cache_read_us,
+            write_us: gt.cache_write_us,
+        })
+    } else {
+        None
+    };
+
     Timing {
         total_ms: gt.total_ms,
         listing_ms: gt.listing_ms,
@@ -481,6 +528,7 @@ fn timing_to_output(gt: &GraphTiming, affected_ms: u64) -> Timing {
         fact_collectors,
         affected_ms,
         parse_profile,
+        facts_cache,
     }
 }
 
@@ -582,6 +630,29 @@ fn parse_and_hash(
         .parse(content)
         .map_err(|e| format!("parse error: {e}"))?;
     Ok(compute_composite_hashes(&lockfile))
+}
+
+/// Opens the on-disk facts cache at `<root>/.filescope/cache.db`.
+///
+/// Computes a schema version string from the numeric [`CACHE_SCHEMA_VERSION`]
+/// and the sorted list of active collector names, so the cache is automatically
+/// invalidated when the collector set changes. Returns `None` and logs to stderr
+/// on any open error (graceful degradation).
+fn open_facts_cache(
+    root: &std::path::Path,
+    registry: &FactCollectorRegistry,
+) -> Option<Arc<dyn filescope_store::traits::FactsCache>> {
+    let mut collector_names: Vec<&str> = registry.collectors().iter().map(|c| c.name()).collect();
+    collector_names.sort();
+    let schema_version = format!("{}:{}", CACHE_SCHEMA_VERSION, collector_names.join(","));
+    let cache_path = root.join(".filescope").join("cache.db");
+    match SqliteFactsCache::open(&cache_path, &schema_version) {
+        Ok(c) => Some(Arc::new(c)),
+        Err(e) => {
+            eprintln!("warning: failed to open facts cache: {e}");
+            None
+        }
+    }
 }
 
 /// Reads the HEAD version of a file using `git show HEAD:<path>`.

@@ -45,6 +45,8 @@ fn collect_facts_returns_sub_phase_timing() {
         &fs,
         &mut diagnostics,
         &registry,
+        None,
+        None,
     );
 
     // We got facts for all files
@@ -82,6 +84,8 @@ fn single_file_timing() {
         &fs,
         &mut diagnostics,
         &registry,
+        None,
+        None,
     );
 
     let _parse_ms = sub_timing.parse_parallel_ms;
