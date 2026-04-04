@@ -49,9 +49,10 @@ fn napi_affected_known_file_is_affected() {
         &fs,
     );
 
-    let result = get_affected_files_inner(&["project/a.ts".to_string()]).unwrap();
+    // Changed files must use root-relative paths since FileIds are root-relative.
+    let result = get_affected_files_inner(&["a.ts".to_string()]).unwrap();
     assert_eq!(result.affected_files.len(), 1);
-    // FileNode.path is now root-relative (relative to "project"), so the path is "a.ts".
+    // FileNode.path is root-relative (relative to "project"), so the path is "a.ts".
     assert_eq!(result.affected_files[0].path, "a.ts");
 }
 

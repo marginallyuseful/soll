@@ -22,7 +22,7 @@ use std::time::Instant;
 
 use rustc_hash::FxHashSet;
 
-use filescope_core::path::normalize_path;
+use filescope_core::path::{normalize_path, RootRelativePath};
 use filescope_core::vfs::Vfs;
 use filescope_core::workspace::WorkspaceTopology;
 use filescope_discovery::types::{DiscoveryMode, SourceSnapshot};
@@ -166,7 +166,9 @@ pub fn build_graph_with_mode(
     let mut file_set: FxHashSet<String> =
         FxHashSet::with_capacity_and_hasher(snapshot.all_files.len(), Default::default());
     for p in &snapshot.all_files {
-        file_set.insert(normalize_path(p).to_string_lossy().into_owned());
+        if let Some(rel) = RootRelativePath::from_absolute(&normalize_path(p), root) {
+            file_set.insert(rel.as_str().to_owned());
+        }
     }
     // Build the extension index for single-lookup resolution (replaces
     // up to 5 hash probes per specifier with 1).

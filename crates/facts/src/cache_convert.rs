@@ -76,11 +76,12 @@ pub fn to_cached(fact: &crate::types::FileFact, interner: &Interner) -> CachedFi
 /// round-tripping through the cache with a fresh interner — the new `InternId`s may
 /// differ numerically from the originals, but they will resolve to the same strings.
 pub fn from_cached(cached: &CachedFileFact, interner: &mut Interner) -> crate::types::FileFact {
-    let file_id = FileId::new(interner.intern(&cached.path));
+    let rel_path = RootRelativePath::new(cached.path.clone());
+    let file_id = FileId::from_root_relative(&rel_path, interner);
 
     crate::types::FileFact {
         file_id,
-        path: RootRelativePath::new(cached.path.clone()),
+        path: rel_path,
         category: convert_category_from_cached(cached.category),
         content_hash: ContentHash(cached.content_hash),
         parsed: ParsedFile {

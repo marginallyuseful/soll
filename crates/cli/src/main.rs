@@ -309,6 +309,8 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
         .collect();
 
     // Resolve changed file paths to FileIds via the interner.
+    // FileIds are interned with root-relative paths, so we must convert
+    // each changed file to a root-relative path before looking it up.
     let mut changed_ids: Vec<filescope_core::FileId> = Vec::new();
     for path in &changed_file_paths {
         let abs = if path.is_absolute() {
@@ -316,13 +318,24 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
         } else {
             cwd.join(path)
         };
-        let path_str = abs.to_string_lossy();
-        match interner.lookup(&path_str) {
-            Some(id) => changed_ids.push(filescope_core::FileId::new(id)),
+        match filescope_core::path::RootRelativePath::from_absolute(&abs, &graph_input.root) {
+            Some(rel) => match interner.lookup(rel.as_str()) {
+                Some(id) => changed_ids.push(filescope_core::FileId::new(id)),
+                None => {
+                    errors.push(CliError {
+                        code: "CHANGED_FILE_NOT_IN_GRAPH".to_string(),
+                        message: format!("changed file not in graph: {}", path.display()),
+                        file: Some(path.display().to_string()),
+                        line: None,
+                        column: None,
+                        help: None,
+                    });
+                }
+            },
             None => {
                 errors.push(CliError {
                     code: "CHANGED_FILE_NOT_IN_GRAPH".to_string(),
-                    message: format!("changed file not in graph: {}", path.display()),
+                    message: format!("changed file not under workspace root: {}", path.display()),
                     file: Some(path.display().to_string()),
                     line: None,
                     column: None,

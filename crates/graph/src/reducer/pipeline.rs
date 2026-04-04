@@ -105,13 +105,12 @@ impl Pipeline {
         // Collect import records first to avoid borrow conflicts.
         // We need interner to resolve specifier strings, so collect specifier IDs
         // and resolve them in a separate pass.
-        let root = ctx.root.to_path_buf();
         let import_work: Vec<_> = ctx
             .facts
             .iter()
             .flat_map(|(_fid, fact)| {
                 let from_file_id = fact.file_id;
-                let from_path = fact.path.to_path(&root);
+                let from_path = std::path::PathBuf::from(fact.path.as_str());
                 fact.parsed
                     .imports
                     .iter()
@@ -139,7 +138,7 @@ impl Pipeline {
             .iter()
             .flat_map(|(_fid, fact)| {
                 let from_file_id = fact.file_id;
-                let from_path = fact.path.to_path(&root);
+                let from_path = std::path::PathBuf::from(fact.path.as_str());
                 fact.parsed
                     .exports
                     .iter()
@@ -203,7 +202,7 @@ impl Pipeline {
         for (from_file_id, from_path, specifier, is_type_only, symbols) in resolved_work {
             // Build cache key in reusable buffer — zero allocation on cache hit.
             let from_str = from_path.to_str().unwrap_or("");
-            let dir_end = from_str.rfind(std::path::MAIN_SEPARATOR).unwrap_or(0);
+            let dir_end = from_str.rfind('/').unwrap_or(0);
             key_buf.clear();
             key_buf.push_str(&from_str[..dir_end]);
             key_buf.push('\0');

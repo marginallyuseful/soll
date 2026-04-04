@@ -29,7 +29,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use filescope_core::ids::{FileId, ModuleSpecifier, SymbolId};
-use filescope_core::interner::{InternId, InternerExt};
+use filescope_core::interner::InternId;
 use filescope_core::path::RootRelativePath;
 use filescope_core::{DiagnosticBag, Interner, Vfs};
 use filescope_parser::types::{
@@ -244,7 +244,24 @@ pub fn collect_facts(
             }
 
             // Normal extraction path — read file, hash, possibly check tier 2.
-            let file_id = FileId::new(local_interner.intern_path(path));
+            // Use root-relative path for FileId interning so that fresh-parsed
+            // and cached FileIds are identical (both use root-relative strings).
+            let file_id = match &rel_path {
+                Some(rp) => FileId::from_root_relative(rp, &mut local_interner),
+                None => {
+                    // Path is not under root — skip this file silently.
+                    return (
+                        ExtractPayload::Empty,
+                        local_diagnostics,
+                        None,
+                        None,
+                        tier1_hits,
+                        tier2_hits,
+                        misses,
+                        cache_read_us,
+                    );
+                }
+            };
             let file_start = Instant::now();
             let fact = extract_file_fact(
                 path,

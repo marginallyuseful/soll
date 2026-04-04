@@ -7,7 +7,8 @@ use std::path::Path;
 
 use xxhash_rust::xxh64::xxh64;
 
-use filescope_core::{FileId, InternerExt};
+use filescope_core::path::RootRelativePath;
+use filescope_core::FileId;
 use filescope_resolver::typescript::resolve_workspace_package;
 
 use crate::reducer::traits::SpecifierReducer;
@@ -72,8 +73,12 @@ impl SpecifierReducer for WorkspaceReducer {
 
         match resolve_workspace_package(pkg_name, ctx.topology, ctx.vfs) {
             Some(resolved_path) => {
-                let file_id = FileId::new(ctx.interner.intern_path(&resolved_path));
-                SpecifierResolution::Resolved { file_id }
+                if let Some(rel) = RootRelativePath::from_absolute(&resolved_path, ctx.root) {
+                    let file_id = FileId::from_root_relative(&rel, ctx.interner);
+                    SpecifierResolution::Resolved { file_id }
+                } else {
+                    SpecifierResolution::Unresolved
+                }
             }
             None => {
                 // Not a workspace package — mark as external.

@@ -1,4 +1,5 @@
 use crate::interner::{InternId, Interner};
+use crate::path::RootRelativePath;
 
 /// Identifies a source file within the import graph.
 ///
@@ -24,6 +25,14 @@ impl FileId {
     /// Wraps a raw [`InternId`] as a [`FileId`].
     pub fn new(id: InternId) -> Self {
         Self(id)
+    }
+
+    /// Creates a [`FileId`] from a root-relative path, interning the path string.
+    ///
+    /// This is the canonical constructor for `FileId` — it makes the invariant
+    /// explicit that file identifiers always use root-relative paths (no leading `/`).
+    pub fn from_root_relative(path: &RootRelativePath, interner: &mut Interner) -> Self {
+        Self(interner.intern(path.as_str()))
     }
 
     /// Resolves this id back to the original file path string via the interner.

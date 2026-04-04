@@ -36,12 +36,23 @@ pub struct BuildGraphInput {
     pub base_ref: Option<String>,
 }
 
-/// Module-level state holding the last built graph result.
+/// Holds the graph build result together with the workspace root.
+///
+/// The root is needed to convert absolute changed-file paths to
+/// root-relative paths for interner lookups (FileIds are root-relative).
+struct BuildState {
+    /// The fully constructed import graph with parsed files and diagnostics.
+    result: GraphBuildResult,
+    /// Absolute path to the workspace root used for this build.
+    root: PathBuf,
+}
+
+/// Module-level state holding the last built graph result and workspace root.
 ///
 /// Stored so that `getAffectedFiles` and `getAffectedTestCases` can
 /// operate on the graph built by the most recent `buildGraph` call
 /// without requiring the caller to pass the graph back in.
-static LAST_BUILD: Mutex<Option<GraphBuildResult>> = Mutex::new(None);
+static LAST_BUILD: Mutex<Option<BuildState>> = Mutex::new(None);
 
 /// Core graph-building logic, independent of the napi runtime.
 ///
@@ -80,7 +91,10 @@ pub fn build_graph_inner(input: BuildGraphInput, vfs: &dyn Vfs) -> JsGraphResult
     let diagnostics = diagnostics_to_js(&result.diagnostics);
 
     if let Ok(mut guard) = LAST_BUILD.lock() {
-        *guard = Some(result);
+        *guard = Some(BuildState {
+            result,
+            root: root.clone(),
+        });
     }
 
     JsGraphResult {
@@ -92,16 +106,22 @@ pub fn build_graph_inner(input: BuildGraphInput, vfs: &dyn Vfs) -> JsGraphResult
 }
 
 /// Core affected-files logic, independent of the napi runtime.
+///
+/// Changed file paths may be absolute or root-relative. Absolute paths
+/// are converted to root-relative before looking up in the interner,
+/// because FileIds are interned with root-relative keys.
 pub fn get_affected_files_inner(changed_files: &[String]) -> Option<JsAffectedResult> {
     let guard = LAST_BUILD.lock().ok()?;
-    let build_result = guard.as_ref()?;
+    let state = guard.as_ref()?;
+    let build_result = &state.result;
 
     let changed_ids: Vec<filescope_core::FileId> = changed_files
         .iter()
         .filter_map(|path| {
+            let lookup_key = to_root_relative(path, &state.root);
             build_result
                 .interner
-                .lookup(path.as_str())
+                .lookup(lookup_key.as_str())
                 .map(filescope_core::FileId::new)
         })
         .collect();
@@ -147,22 +167,27 @@ pub fn get_affected_tests_inner(changed_files: &[String]) -> Option<JsAffectedRe
 }
 
 /// Core affected-test-cases logic at symbol granularity.
+///
+/// Changed file paths may be absolute or root-relative. Absolute paths
+/// are converted to root-relative before looking up in the interner.
 pub fn get_affected_test_cases_inner(changed_files: &[String]) -> Vec<JsAffectedTestCase> {
     let guard = match LAST_BUILD.lock() {
         Ok(g) => g,
         Err(_) => return vec![],
     };
-    let build_result = match guard.as_ref() {
-        Some(r) => r,
+    let state = match guard.as_ref() {
+        Some(s) => s,
         None => return vec![],
     };
+    let build_result = &state.result;
 
     let changed_ids: Vec<filescope_core::FileId> = changed_files
         .iter()
         .filter_map(|path| {
+            let lookup_key = to_root_relative(path, &state.root);
             build_result
                 .interner
-                .lookup(path.as_str())
+                .lookup(lookup_key.as_str())
                 .map(filescope_core::FileId::new)
         })
         .collect();
@@ -196,6 +221,22 @@ pub fn get_affected_test_cases_inner(changed_files: &[String]) -> Vec<JsAffected
             }
         })
         .collect()
+}
+
+/// Converts a changed-file path to a root-relative string for interner lookup.
+///
+/// If the path is absolute, it is stripped of the root prefix and normalised
+/// to forward slashes via [`filescope_core::path::RootRelativePath::from_absolute`].
+/// If the path is already relative, it is returned as-is (assumed root-relative).
+fn to_root_relative(path: &str, root: &std::path::Path) -> String {
+    let p = std::path::Path::new(path);
+    if p.is_absolute() {
+        filescope_core::path::RootRelativePath::from_absolute(p, root)
+            .map(|r| r.as_str().to_owned())
+            .unwrap_or_else(|| path.to_owned())
+    } else {
+        path.to_owned()
+    }
 }
 
 // ── napi-exported functions (excluded from test builds) ──────────────────────

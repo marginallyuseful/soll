@@ -133,9 +133,9 @@ pub fn probe_extensions(base: &Path, vfs: &dyn Vfs) -> Option<PathBuf> {
 /// segments). Use [`normalize_path`] before calling when the base may
 /// contain traversal segments (e.g. from `dir.join("../sibling")`).
 ///
-/// Candidates are built in a reusable [`String`] buffer using
-/// [`std::path::MAIN_SEPARATOR`] for directory joins, ensuring they match
-/// the OS-native separator convention used in the set.
+/// Candidates are built in a reusable [`String`] buffer using forward-slash
+/// (`/`) separators for directory joins, matching the root-relative path
+/// convention used throughout the file set and extension index.
 ///
 /// Probing order matches [`probe_extensions`]:
 /// 0. If `base` already has a recognized TS extension, check it as-is.
@@ -152,7 +152,7 @@ pub fn probe_extensions_with_set(base: &str, file_set: &FxHashSet<String>) -> Op
         };
     }
 
-    let sep = std::path::MAIN_SEPARATOR;
+    let sep = '/';
     // Reusable buffer — longest suffix is "/index.tsx" (10 chars).
     let mut buf = String::with_capacity(base.len() + 12);
 
@@ -220,7 +220,7 @@ pub fn probe_extensions_with_set_parts(
     specifier: &str,
     file_set: &FxHashSet<String>,
 ) -> Option<String> {
-    let sep = std::path::MAIN_SEPARATOR;
+    let sep = '/';
 
     // Build base inside the reusable buffer — one allocation for everything.
     let base_cap = if dir.is_empty() {
@@ -317,7 +317,7 @@ pub fn build_extension_index(file_set: &FxHashSet<String>) -> ExtensionIndex {
         }
     };
 
-    let sep = std::path::MAIN_SEPARATOR;
+    let sep = '/';
 
     for file in file_set {
         // Identity mapping: explicit TS extension -> itself (priority 0).
@@ -411,7 +411,7 @@ pub fn probe_extensions_with_index_parts<'a>(
     specifier: &str,
     index: &'a ExtensionIndex,
 ) -> Option<&'a str> {
-    let sep = std::path::MAIN_SEPARATOR;
+    let sep = '/';
 
     if dir.is_empty() {
         return index.get(specifier).map(String::as_str);

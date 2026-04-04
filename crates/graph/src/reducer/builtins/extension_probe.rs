@@ -6,8 +6,8 @@
 
 use std::path::Path;
 
-use filescope_core::path::normalize_path;
-use filescope_core::{FileId, InternerExt};
+use filescope_core::path::{normalize_path, RootRelativePath};
+use filescope_core::FileId;
 use filescope_resolver::extension_probing::{
     probe_extensions, probe_extensions_with_index, probe_extensions_with_index_parts,
     probe_extensions_with_set, probe_extensions_with_set_parts,
@@ -101,14 +101,20 @@ impl SpecifierReducer for ExtensionProbeReducer {
                 None => SpecifierResolution::Unresolved,
             }
         } else {
-            // VFS fallback — use Path-based probe and normalise the result.
+            // VFS fallback — use Path-based probe with absolute paths for filesystem
+            // access, then strip root to get a root-relative FileId.
             let dir = from_file.parent().unwrap_or(Path::new(""));
             let base = dir.join(stripped);
-            match probe_extensions(&base, ctx.vfs) {
+            let abs_base = ctx.root.join(&base);
+            match probe_extensions(&abs_base, ctx.vfs) {
                 Some(resolved_path) => {
                     let normalized = normalize_path(&resolved_path);
-                    let file_id = FileId::new(ctx.interner.intern_path(&normalized));
-                    SpecifierResolution::Resolved { file_id }
+                    if let Some(rel) = RootRelativePath::from_absolute(&normalized, ctx.root) {
+                        let file_id = FileId::from_root_relative(&rel, ctx.interner);
+                        SpecifierResolution::Resolved { file_id }
+                    } else {
+                        SpecifierResolution::Unresolved
+                    }
                 }
                 None => SpecifierResolution::Unresolved,
             }
