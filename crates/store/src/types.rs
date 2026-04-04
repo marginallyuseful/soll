@@ -220,6 +220,46 @@ pub enum CachedDataLanguage {
     Toml,
 }
 
+/// Magic bytes identifying a FlatFileCache file on disk.
+///
+/// Used during `open` to detect corrupted or unrelated files before
+/// attempting deserialization.
+pub const CACHE_FILE_MAGIC: &[u8; 8] = b"FSCACHE\0";
+
+/// Binary format version for the flat cache file.
+///
+/// Bump this when the on-disk layout changes in a backwards-incompatible way.
+/// Readers reject files whose version does not match.
+pub const CACHE_FILE_VERSION: u32 = 1;
+
+/// Top-level structure serialized into the flat cache file.
+///
+/// Contains the schema version, the stored git revision, and all cached
+/// file entries. Serialized via postcard after the magic+version header.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CacheFile {
+    /// Schema version string used to detect incompatible cache formats.
+    pub schema_version: String,
+    /// Git HEAD revision recorded at the last flush.
+    pub head_rev: Option<String>,
+    /// All cached file fact entries.
+    pub entries: Vec<CacheFileEntry>,
+}
+
+/// A single entry in the flat cache file.
+///
+/// Stores the workspace-relative path, the content hash for fast rejection,
+/// and the postcard-serialized `CachedFileFact` blob.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CacheFileEntry {
+    /// Workspace-relative path of the source file.
+    pub path: String,
+    /// 8-byte content hash for content-addressed lookup.
+    pub hash: [u8; 8],
+    /// Postcard-serialized `CachedFileFact` bytes.
+    pub data: Vec<u8>,
+}
+
 /// Runtime statistics for cache operations.
 ///
 /// Collected during a pipeline run and exposed in timing output so developers
@@ -236,49 +276,4 @@ pub struct CacheStats {
     pub read_us: u64,
     /// Cumulative microseconds spent writing to the cache.
     pub write_us: u64,
-}
-
-/// A specifier resolution result in serialization-stable form.
-///
-/// Mirrors [`SpecifierResolution`] from `filescope-graph` but uses owned
-/// `String` paths instead of run-local `InternId`s, so values survive
-/// cache round-trips across separate pipeline runs.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub enum CachedResolution {
-    /// Resolved to a source file in the workspace.
-    Resolved {
-        /// Workspace-relative path of the resolved target file.
-        path: String,
-    },
-    /// Resolved to an external (third-party) package.
-    External {
-        /// Package name (e.g. `"react"`, `"@scope/pkg"`).
-        package_name: String,
-    },
-    /// Could not be resolved by any reducer.
-    Unresolved,
-    /// This reducer does not handle this specifier; pass to the next one.
-    Skip,
-}
-
-/// Composite cache key for a specifier resolution result.
-///
-/// Uniquely identifies a resolution because:
-/// - **`reducer_name`** — different reducers may resolve the same specifier differently.
-/// - **`specifier`** — the import string being resolved.
-/// - **`from_dir`** — the directory of the importing file (relative specifiers resolve
-///   differently in different directories).
-/// - **`context_fingerprint`** — opaque hash of reducer-specific external state
-///   (e.g. file-set cardinality, workspace topology). When external state changes,
-///   the fingerprint changes, causing all entries for that reducer to miss.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct ResolutionCacheKey {
-    /// Name of the reducer that produced this resolution.
-    pub reducer_name: String,
-    /// The import specifier string (e.g. `"./utils"`, `"react"`).
-    pub specifier: String,
-    /// Directory of the importing file, workspace-relative.
-    pub from_dir: String,
-    /// Optional fingerprint of external state the reducer depends on.
-    pub context_fingerprint: Option<[u8; 8]>,
 }

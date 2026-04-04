@@ -8,8 +8,8 @@
 //! so that the cache schema can evolve independently of the in-memory graph
 //! representation.
 
+pub mod flat_file;
 pub mod memory;
-pub mod redb_cache;
 pub mod traits;
 pub mod types;
 

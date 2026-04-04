@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use filescope_core::{DiagnosticBag, FileId, Interner, Vfs, WorkspaceTopology};
 use filescope_facts::collection::collect_facts;
@@ -154,6 +154,34 @@ impl FactsPipelineBuilder {
         file_set: Option<&FxHashSet<String>>,
         git_unchanged: Option<&FxHashSet<PathBuf>>,
     ) -> (GraphBuildResult, BuildTiming) {
+        self.build_with_index(
+            files,
+            root,
+            topology,
+            vfs,
+            file_set,
+            None,
+            git_unchanged,
+        )
+    }
+
+    /// Like [`build`](Self::build) but also accepts a pre-built extension
+    /// index for single-lookup specifier resolution.
+    ///
+    /// The `extension_index` maps extensionless stems and directory paths to
+    /// the resolved file path with extension. When provided, the
+    /// extension-probe reducer uses a single [`FxHashMap`] lookup instead of
+    /// probing 5–6 candidates against `file_set`.
+    pub fn build_with_index(
+        mut self,
+        files: &[PathBuf],
+        root: &Path,
+        topology: &WorkspaceTopology,
+        vfs: &dyn Vfs,
+        file_set: Option<&FxHashSet<String>>,
+        extension_index: Option<&FxHashMap<String, String>>,
+        git_unchanged: Option<&FxHashSet<PathBuf>>,
+    ) -> (GraphBuildResult, BuildTiming) {
         // Phase 1: Extract facts from all files — measure wall-clock time.
         let facts_start = Instant::now();
         let (facts, parse_timing, collect_timing) = collect_facts(
@@ -174,7 +202,7 @@ impl FactsPipelineBuilder {
         let base_graph_ms = base_graph_start.elapsed().as_millis() as u64;
 
         // Phase 3: Run the reducer pipeline — returns per-reducer timing.
-        let pipeline = Pipeline::with_cache(self.cache.clone())
+        let pipeline = Pipeline::new()
             .add_specifier_reducer(ExtensionProbeReducer::new())
             .add_specifier_reducer(WorkspaceReducer::new())
             .add_enrichment_reducer(TestClassifierReducer::new())
@@ -191,6 +219,7 @@ impl FactsPipelineBuilder {
                 diagnostics: &mut self.diagnostics,
                 topology,
                 file_set,
+                extension_index,
             };
             pipeline.execute(&mut ctx)
         };

@@ -83,6 +83,7 @@ fn reexport_pipeline_named_reexport_creates_edge() {
         diagnostics: &mut diag,
         topology: &topology,
         file_set: None,
+        extension_index: None,
     };
     pipeline.execute(&mut ctx);
 
@@ -124,6 +125,7 @@ fn reexport_pipeline_wildcard_reexport_creates_edge() {
         diagnostics: &mut diag,
         topology: &topology,
         file_set: None,
+        extension_index: None,
     };
     pipeline.execute(&mut ctx);
 
@@ -165,6 +167,7 @@ fn reexport_pipeline_namespace_reexport_creates_edge() {
         diagnostics: &mut diag,
         topology: &topology,
         file_set: None,
+        extension_index: None,
     };
     pipeline.execute(&mut ctx);
 
@@ -206,6 +209,7 @@ fn reexport_pipeline_type_only_reexport_creates_type_only_edge() {
         diagnostics: &mut diag,
         topology: &topology,
         file_set: None,
+        extension_index: None,
     };
     pipeline.execute(&mut ctx);
 
@@ -266,6 +270,7 @@ fn reexport_pipeline_mixed_import_and_reexport() {
         diagnostics: &mut diag,
         topology: &topology,
         file_set: None,
+        extension_index: None,
     };
     pipeline.execute(&mut ctx);
 

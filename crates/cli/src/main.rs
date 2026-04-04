@@ -50,7 +50,7 @@ use filescope_facts::custom::react_lazy::ReactLazyCollector;
 use filescope_facts::custom::registry::FactCollectorRegistry;
 use filescope_facts::custom::test_case::TestCaseCollector;
 use filescope_graph::affected::AffectedSet;
-use filescope_store::redb_cache::RedbFactsCache;
+use filescope_store::flat_file::FlatFileCache;
 use filescope_store::types::CACHE_SCHEMA_VERSION;
 
 use filescope_lockfile::composite::compute_composite_hashes;
@@ -632,7 +632,7 @@ fn parse_and_hash(
     Ok(compute_composite_hashes(&lockfile))
 }
 
-/// Opens the on-disk facts cache at `<root>/.filescope/cache.redb`.
+/// Opens the on-disk facts cache at `<root>/.filescope/cache.bin`.
 ///
 /// Computes a schema version string from the numeric [`CACHE_SCHEMA_VERSION`]
 /// and the sorted list of active collector names, so the cache is automatically
@@ -645,8 +645,8 @@ fn open_facts_cache(
     let mut collector_names: Vec<&str> = registry.collectors().iter().map(|c| c.name()).collect();
     collector_names.sort();
     let schema_version = format!("{}:{}", CACHE_SCHEMA_VERSION, collector_names.join(","));
-    let cache_path = root.join(".filescope").join("cache.redb");
-    match RedbFactsCache::open(&cache_path, &schema_version) {
+    let cache_path = root.join(".filescope").join("cache.bin");
+    match FlatFileCache::open(&cache_path, &schema_version) {
         Ok(c) => Some(Arc::new(c)),
         Err(e) => {
             eprintln!("warning: failed to open facts cache: {e}");

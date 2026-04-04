@@ -1,5 +1,6 @@
-use std::collections::HashMap;
 use std::path::Path;
+
+use rustc_hash::FxHashMap;
 
 /// Opaque handle returned by [`Interner::intern`].
 ///
@@ -15,10 +16,21 @@ pub struct InternId(pub u32);
 /// lightweight `InternId` everywhere. Resolve back to `&str` with
 /// [`resolve`](Interner::resolve). Not thread-safe — use one per thread or
 /// wrap externally.
-#[derive(Default)]
+///
+/// Uses [`FxHashMap`] internally for faster hashing of short strings (file
+/// paths, symbol names) compared to the default `SipHash` hasher.
 pub struct Interner {
-    map: HashMap<String, InternId>,
+    map: FxHashMap<String, InternId>,
     strings: Vec<String>,
+}
+
+impl Default for Interner {
+    fn default() -> Self {
+        Self {
+            map: FxHashMap::default(),
+            strings: Vec::new(),
+        }
+    }
 }
 
 impl Interner {
@@ -33,8 +45,26 @@ impl Interner {
             return id;
         }
         let id = InternId(self.strings.len() as u32);
-        self.strings.push(s.to_owned());
-        self.map.insert(s.to_owned(), id);
+        let owned = s.to_owned();
+        self.map.insert(owned.clone(), id);
+        self.strings.push(owned);
+        id
+    }
+
+    /// Like [`intern`](Self::intern) but takes an owned [`String`], avoiding a
+    /// clone when the caller already has an owned string (e.g. from
+    /// deserialization or `String::from`).
+    ///
+    /// If the string is already interned, the passed `String` is dropped and
+    /// the existing [`InternId`] is returned. Otherwise, one clone is made for
+    /// the map key and the original is stored in the string table.
+    pub fn intern_owned(&mut self, s: String) -> InternId {
+        if let Some(&id) = self.map.get(s.as_str()) {
+            return id;
+        }
+        let id = InternId(self.strings.len() as u32);
+        self.map.insert(s.clone(), id);
+        self.strings.push(s);
         id
     }
 
@@ -97,5 +127,21 @@ mod tests {
         let mut interner = Interner::new();
         interner.intern("baz");
         assert_eq!(interner.lookup("qux"), None);
+    }
+
+    #[test]
+    fn intern_owned_returns_same_id_as_intern() {
+        let mut interner = Interner::new();
+        let id1 = interner.intern("hello");
+        let id2 = interner.intern_owned("hello".to_owned());
+        assert_eq!(id1, id2);
+    }
+
+    #[test]
+    fn intern_owned_new_string() {
+        let mut interner = Interner::new();
+        let id = interner.intern_owned("world".to_owned());
+        assert_eq!(interner.resolve(id), "world");
+        assert_eq!(interner.len(), 1);
     }
 }

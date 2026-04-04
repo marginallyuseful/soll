@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::sync::RwLock;
 
 use crate::traits::FactsCache;
-use crate::types::{CachedFileFact, CachedResolution, ResolutionCacheKey};
+use crate::types::CachedFileFact;
 
 /// An in-memory facts cache backed by `RwLock<HashMap>`.
 ///
@@ -21,8 +21,6 @@ pub struct MemoryFactsCache {
     entries: RwLock<HashMap<String, CachedFileFact>>,
     /// The git revision recorded at the last `flush` call.
     revision: RwLock<Option<String>>,
-    /// Cached specifier resolution results keyed by composite key.
-    resolutions: RwLock<HashMap<ResolutionCacheKey, CachedResolution>>,
 }
 
 impl MemoryFactsCache {
@@ -61,15 +59,5 @@ impl FactsCache for MemoryFactsCache {
     fn stored_revision(&self) -> Option<String> {
         let revision = self.revision.read().expect("revision lock poisoned");
         revision.clone()
-    }
-
-    fn get_resolution(&self, key: &ResolutionCacheKey) -> Option<CachedResolution> {
-        let resolutions = self.resolutions.read().expect("resolutions lock poisoned");
-        resolutions.get(key).cloned()
-    }
-
-    fn put_resolution(&self, key: &ResolutionCacheKey, resolution: &CachedResolution) {
-        let mut resolutions = self.resolutions.write().expect("resolutions lock poisoned");
-        resolutions.insert(key.clone(), resolution.clone());
     }
 }

@@ -44,6 +44,7 @@ fn run_barrel_classifier(files: &[(&str, &str)]) -> DiagnosticBag {
         diagnostics: &mut diag,
         topology: &topology,
         file_set: None,
+        extension_index: None,
     };
     pipeline.execute(&mut ctx);
     diag

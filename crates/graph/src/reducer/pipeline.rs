@@ -6,7 +6,6 @@
 //! is stable before metadata is attached.
 
 use std::collections::HashMap;
-use std::sync::Arc;
 use std::time::Instant;
 
 use rustc_hash::FxHashMap;
@@ -16,8 +15,6 @@ use super::types::{ReducerContext, SpecifierResolution};
 use crate::types::{EdgeKind, FileEdge};
 use filescope_core::FileId;
 use filescope_parser::types::ExportKind;
-use filescope_store::traits::FactsCache;
-use filescope_store::types::{CachedResolution, ResolutionCacheKey};
 
 /// Per-reducer wall-clock timing for a single pipeline execution.
 ///
@@ -40,10 +37,6 @@ pub struct PipelineTiming {
 ///
 /// Build with [`Pipeline::new`] and chain reducers via `add_*` methods.
 /// Call [`execute`](Pipeline::execute) to run the full pipeline.
-///
-/// When constructed with an optional `Arc<dyn FactsCache>`, the pipeline
-/// performs cross-run resolution caching: on in-run cache miss, it checks the
-/// cross-run cache per-reducer before calling the reducer.
 #[derive(Default)]
 pub struct Pipeline {
     /// Specifier reducers tried in order for each unresolved import.
@@ -52,8 +45,6 @@ pub struct Pipeline {
     graph_reducers: Vec<Box<dyn GraphReducer>>,
     /// Metadata enrichment applied after graph structure is final.
     enrichment_reducers: Vec<Box<dyn EnrichmentReducer>>,
-    /// Optional cross-run resolution cache for skipping reducer calls.
-    cross_run_cache: Option<Arc<dyn FactsCache>>,
 }
 
 impl std::fmt::Debug for Pipeline {
@@ -62,30 +53,14 @@ impl std::fmt::Debug for Pipeline {
             .field("specifier_reducers", &self.specifier_reducers)
             .field("graph_reducers", &self.graph_reducers)
             .field("enrichment_reducers", &self.enrichment_reducers)
-            .field(
-                "cross_run_cache",
-                &self.cross_run_cache.as_ref().map(|_| "Some(...)"),
-            )
             .finish()
     }
 }
 
 impl Pipeline {
-    /// Create an empty pipeline with no reducers and no cross-run cache.
+    /// Create an empty pipeline with no reducers.
     pub fn new() -> Self {
         Self::default()
-    }
-
-    /// Create a pipeline with an optional cross-run resolution cache.
-    ///
-    /// When `cache` is `Some`, the pipeline checks it for cached resolution
-    /// results before calling specifier reducers. When `None`, this is
-    /// equivalent to [`Pipeline::new`].
-    pub fn with_cache(cache: Option<Arc<dyn FactsCache>>) -> Self {
-        Self {
-            cross_run_cache: cache,
-            ..Self::default()
-        }
     }
 
     /// Add a specifier reducer to the pipeline.
@@ -238,14 +213,9 @@ impl Pipeline {
                 // In-run cache hit — clone the cached result and attribute 0ns timing.
                 cached.clone()
             } else {
-                // In-run cache miss — try cross-run cache, then fall back to reducers.
-                let result = self.resolve_with_cross_run_cache(
-                    &specifier,
-                    &from_str[..dir_end],
-                    &from_path,
-                    ctx,
-                    &mut spec_timing_ns,
-                );
+                // In-run cache miss — call reducers directly.
+                let result =
+                    self.resolve_specifier_timed(&specifier, &from_path, ctx, &mut spec_timing_ns);
                 resolution_cache.insert(key_buf.clone(), result.clone());
                 result
             };
@@ -321,92 +291,6 @@ impl Pipeline {
             specifier_reducers,
             graph_reducers,
             enrichment_reducers,
-        }
-    }
-
-    /// Try resolving via the cross-run cache first, then fall back to reducers.
-    ///
-    /// For each reducer, builds a `ResolutionCacheKey` and checks the cross-run
-    /// cache. On hit with `Resolved { path }`, validates the path exists in the
-    /// file_set. On stale path or miss, delegates to the reducer and caches
-    /// the result.
-    fn resolve_with_cross_run_cache<'a>(
-        &'a self,
-        specifier: &str,
-        from_dir: &str,
-        from_file: &std::path::Path,
-        ctx: &mut ReducerContext<'_>,
-        timing_ns: &mut HashMap<&'a str, u128>,
-    ) -> SpecifierResolution {
-        if let Some(cache) = &self.cross_run_cache {
-            for reducer in &self.specifier_reducers {
-                let fingerprint = reducer.context_fingerprint(ctx);
-                let cache_key = ResolutionCacheKey {
-                    reducer_name: reducer.name().to_string(),
-                    specifier: specifier.to_string(),
-                    from_dir: from_dir.to_string(),
-                    context_fingerprint: fingerprint,
-                };
-
-                if let Some(cached) = cache.get_resolution(&cache_key) {
-                    // Validate hit: for Resolved paths, check the target still exists.
-                    match &cached {
-                        CachedResolution::Resolved { path } => {
-                            let exists = if let Some(file_set) = ctx.file_set {
-                                file_set.contains(path.as_str())
-                            } else {
-                                ctx.vfs.is_file(std::path::Path::new(path))
-                            };
-                            if exists {
-                                // Valid cache hit — convert to SpecifierResolution.
-                                let file_id = FileId::new(ctx.interner.intern(path));
-                                return SpecifierResolution::Resolved { file_id };
-                            }
-                            // Stale — fall through to reducer below.
-                        }
-                        CachedResolution::External { package_name } => {
-                            return SpecifierResolution::External {
-                                package_name: package_name.clone(),
-                            };
-                        }
-                        CachedResolution::Unresolved => {
-                            return SpecifierResolution::Unresolved;
-                        }
-                        CachedResolution::Skip => {
-                            // This reducer skipped — try next reducer.
-                            continue;
-                        }
-                    }
-                }
-
-                // Cross-run cache miss — call the reducer.
-                let start = Instant::now();
-                let result = reducer.resolve_specifier(specifier, from_file, ctx);
-                let elapsed_ns = start.elapsed().as_nanos();
-                *timing_ns.entry(reducer.name()).or_insert(0) += elapsed_ns;
-
-                // Cache the result.
-                let cached_resolution = match &result {
-                    SpecifierResolution::Resolved { file_id } => {
-                        let path = file_id.resolve(ctx.interner).to_string();
-                        CachedResolution::Resolved { path }
-                    }
-                    SpecifierResolution::External { package_name } => CachedResolution::External {
-                        package_name: package_name.clone(),
-                    },
-                    SpecifierResolution::Unresolved => CachedResolution::Unresolved,
-                    SpecifierResolution::Skip => CachedResolution::Skip,
-                };
-                cache.put_resolution(&cache_key, &cached_resolution);
-
-                if result != SpecifierResolution::Skip {
-                    return result;
-                }
-            }
-            SpecifierResolution::Skip
-        } else {
-            // No cross-run cache — delegate directly to reducers.
-            self.resolve_specifier_timed(specifier, from_file, ctx, timing_ns)
         }
     }
 
