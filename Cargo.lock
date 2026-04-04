@@ -536,6 +536,7 @@ dependencies = [
  "filescope-store",
  "proptest",
  "rustc-hash",
+ "xxhash-rust",
 ]
 
 [[package]]

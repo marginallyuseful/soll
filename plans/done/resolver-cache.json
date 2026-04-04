@@ -1,27 +1,10 @@
 {
   "$schema": "../tasks.schema.json",
-  "phases": [
-    {
-      "id": 1,
-      "name": "Define cached resolution types",
-      "task_ids": ["RSLV-001"]
-    },
-    {
-      "id": 2,
-      "name": "Extend FactsCache with resolver cache methods",
-      "task_ids": ["RSLV-002"]
-    },
-    {
-      "id": 3,
-      "name": "Pipeline-level cross-run cache integration",
-      "task_ids": ["RSLV-003"]
-    }
-  ],
   "tasks": [
     {
       "id": "RSLV-001",
       "title": "Define CachedResolution and ResolutionCacheKey types",
-      "status": "pending",
+      "status": "done",
       "depends_on": [],
       "objective": "Add CachedResolution enum and ResolutionCacheKey struct to crates/store/src/types.rs. CachedResolution represents specifier resolution results in a serialization-stable form (path strings instead of InternIds). ResolutionCacheKey captures the composite cache key: reducer_name, specifier, from_dir, and optional context_fingerprint.",
       "context_files": [
@@ -43,13 +26,17 @@
         "actionable": "types.rs and reducer/types.rs provide full context. No external dependencies beyond existing serde/postcard.",
         "relevant": "RSLV-002 depends on these types for the cache trait methods. RSLV-003 depends on them for pipeline integration.",
         "timebound": "Single agent session — two type definitions plus round-trip test cases."
-      }
+      },
+      "started_at": "2026-04-04T05:22:21.735428Z",
+      "completed_at": "2026-04-04T05:24:25.897125Z"
     },
     {
       "id": "RSLV-002",
       "title": "Extend FactsCache trait with resolver cache methods",
-      "status": "pending",
-      "depends_on": ["RSLV-001"],
+      "status": "done",
+      "depends_on": [
+        "RSLV-001"
+      ],
       "objective": "Add get_resolution and put_resolution methods to the FactsCache trait, and implement them in MemoryFactsCache and RedbFactsCache. Resolution entries are keyed by ResolutionCacheKey and store a CachedResolution value.",
       "context_files": [
         "docs/brief-resolver-cache.md",
@@ -74,13 +61,17 @@
         "actionable": "traits.rs, memory.rs, and redb_cache.rs provide full implementation patterns. The new methods mirror existing get_by_content/put patterns.",
         "relevant": "RSLV-003 depends on these methods for pipeline-level caching.",
         "timebound": "Single agent session — trait extension plus two backend implementations following established patterns."
-      }
+      },
+      "started_at": "2026-04-04T05:24:33.480925Z",
+      "completed_at": "2026-04-04T05:29:23.174920Z"
     },
     {
       "id": "RSLV-003",
       "title": "Add context_fingerprint to SpecifierReducer and integrate pipeline-level cross-run cache",
-      "status": "pending",
-      "depends_on": ["RSLV-002"],
+      "status": "done",
+      "depends_on": [
+        "RSLV-002"
+      ],
       "objective": "Add context_fingerprint() default method to SpecifierReducer trait. Implement it on ExtensionProbeReducer (file-set cardinality hash) and WorkspaceReducer (topology hash). Integrate cross-run resolution caching in Pipeline::execute: on in-run cache miss, check cross-run cache per-reducer before calling the reducer. Pipeline receives optional Arc<dyn FactsCache>. FactsPipelineBuilder passes its cache to Pipeline when present.",
       "context_files": [
         "docs/brief-resolver-cache.md",
@@ -112,7 +103,32 @@
         "actionable": "All reducer patterns, trait definitions, pipeline wiring, and cache APIs are fully specified in context_files and the brief.",
         "relevant": "Final task delivering R6 optimization. ~190ms savings on warm cache.",
         "timebound": "Single agent session — trait change, two fingerprint impls, pipeline cache integration."
-      }
+      },
+      "started_at": "2026-04-04T05:29:31.159937Z",
+      "completed_at": "2026-04-04T05:37:05.329630Z"
+    }
+  ],
+  "phases": [
+    {
+      "id": 1,
+      "name": "Define cached resolution types",
+      "task_ids": [
+        "RSLV-001"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "Extend FactsCache with resolver cache methods",
+      "task_ids": [
+        "RSLV-002"
+      ]
+    },
+    {
+      "id": 3,
+      "name": "Pipeline-level cross-run cache integration",
+      "task_ids": [
+        "RSLV-003"
+      ]
     }
   ]
 }
