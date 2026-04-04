@@ -46,6 +46,33 @@ use crate::custom::registry::FactCollectorRegistry;
 use crate::extract::extract_file_fact;
 use crate::types::{FactsMap, FileFact};
 
+/// Payload produced by the parallel extraction phase for a single file.
+///
+/// Discriminates between cache hits and misses so the merge phase can handle
+/// each case with the optimal interning strategy:
+///
+/// - **`Cached`** — the file was served from tier-1 or tier-2 cache. Carries the
+///   raw `CachedFileFact` (string-based) without any local interner, deferring
+///   interning to the merge phase where it can be done directly into the shared
+///   interner.
+/// - **`Parsed`** — the file was fully parsed (cache miss or no cache). Carries the
+///   `FileFact` with `InternId`s referencing the accompanying local `Interner`.
+/// - **`Empty`** — extraction produced no fact (unsupported language, outside root,
+///   etc.).
+pub(crate) enum ExtractPayload {
+    /// Cache hit: raw cached fact, no local interner needed.
+    Cached(CachedFileFact),
+    /// Cache miss: parsed fact with local interner for remapping.
+    Parsed {
+        /// The extracted file fact with `InternId`s in the local interner's space.
+        fact: FileFact,
+        /// The local interner that owns the `InternId` values in `fact`.
+        local_interner: Interner,
+    },
+    /// No fact produced (unsupported file, outside root, I/O error, etc.).
+    Empty,
+}
+
 /// Per-file parse timing entry for profiling output.
 ///
 /// Captures the wall-clock duration for extracting facts from a single file,
@@ -162,11 +189,12 @@ pub fn collect_facts(
     // `vfs` is immutably shared across threads because `Vfs: Send + Sync`.
     // Each task also records its wall-clock duration for profiling.
     //
-    // The result tuple carries optional cache write payload and per-file
-    // cache tier counters so the merge phase can accumulate them.
+    // The result tuple carries an `ExtractPayload` that distinguishes cache
+    // hits (carrying a raw `CachedFileFact`) from misses (carrying a `FileFact`
+    // plus the local interner that produced it). Cache hits skip the local
+    // interner entirely in the parallel phase.
     type ExtractResult = (
-        Option<FileFact>,
-        Interner,
+        ExtractPayload,
         DiagnosticBag,
         Option<(String, u128)>,
         Option<CachedFileFact>,
@@ -200,11 +228,9 @@ pub fn collect_facts(
                     cache_read_us += read_start.elapsed().as_micros() as u64;
 
                     if let Some(cached) = cached {
-                        let fact = from_cached(&cached, &mut local_interner);
                         tier1_hits = 1;
                         return (
-                            Some(fact),
-                            local_interner,
+                            ExtractPayload::Cached(cached),
                             local_diagnostics,
                             None,
                             None,
@@ -248,13 +274,9 @@ pub fn collect_facts(
                 cache_read_us += read_start.elapsed().as_micros() as u64;
 
                 if let Some(cached) = cached {
-                    // Re-create from cached to get correct local interner IDs.
-                    let mut cache_interner = Interner::new();
-                    let cached_fact = from_cached(&cached, &mut cache_interner);
                     tier2_hits = 1;
                     return (
-                        Some(cached_fact),
-                        cache_interner,
+                        ExtractPayload::Cached(cached),
                         local_diagnostics,
                         timing,
                         None,
@@ -273,9 +295,16 @@ pub fn collect_facts(
                 misses = 1;
             }
 
+            let payload = match fact {
+                Some(fact) => ExtractPayload::Parsed {
+                    fact,
+                    local_interner,
+                },
+                None => ExtractPayload::Empty,
+            };
+
             (
-                fact,
-                local_interner,
+                payload,
                 local_diagnostics,
                 timing,
                 cached_for_write,
@@ -300,8 +329,7 @@ pub fn collect_facts(
     let mut total_read_us: u64 = 0;
     let mut total_write_us: u64 = 0;
 
-    for (fact, local_interner, local_diags, timing, cached_for_write, t1, t2, m, read_us) in results
-    {
+    for (payload, local_diags, timing, cached_for_write, t1, t2, m, read_us) in results {
         // Merge diagnostics from this file's local bag into the shared bag.
         diagnostics.extend(local_diags);
         total_tier1 += t1;
@@ -309,11 +337,22 @@ pub fn collect_facts(
         total_misses += m;
         total_read_us += read_us;
 
-        if let Some(mut fact) = fact {
-            // Remap every InternId in the fact from the local interner's ID
-            // space into the shared interner's ID space before inserting.
-            remap_fact(&mut fact, &local_interner, interner);
-            map.insert(fact);
+        match payload {
+            ExtractPayload::Cached(ref cached) => {
+                // Cache hit: intern directly into the shared interner
+                // (single pass, no local interner involved).
+                let fact = from_cached(cached, interner);
+                map.insert(fact);
+            }
+            ExtractPayload::Parsed {
+                mut fact,
+                local_interner,
+            } => {
+                // Cache miss: remap InternIds from local to shared interner.
+                remap_fact(&mut fact, &local_interner, interner);
+                map.insert(fact);
+            }
+            ExtractPayload::Empty => {}
         }
         if let Some(t) = timing {
             timings.push(t);
