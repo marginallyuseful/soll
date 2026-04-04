@@ -1,4 +1,0 @@
-[submodule "vendor/tree-sitter-typescript"]
-	path = vendor/tree-sitter-typescript
-	url = https://github.com/marionebl/tree-sitter-typescript
-	branch = master
