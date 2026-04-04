@@ -1,0 +1,40 @@
+{
+  "$schema": "../tasks.schema.json",
+  "phases": [
+    {
+      "id": 1,
+      "name": "Single gix repo open",
+      "task_ids": ["GIX-001"]
+    }
+  ],
+  "tasks": [
+    {
+      "id": "GIX-001",
+      "title": "Open gix repo once in build_graph_with_mode",
+      "status": "pending",
+      "depends_on": [],
+      "objective": "Eliminate redundant gix::open() calls in the graph builder by opening the repo once and reusing the handle for HEAD resolution and tree diff. Saves ~40-80ms on large monorepos.",
+      "context_files": [
+        "crates/cli/src/graph_builder.rs",
+        "crates/cli/tests/graph_builder_tests.rs",
+        "docs/brief-single-gix-open.md",
+        "perf-results/RECOMMENDATIONS.md"
+      ],
+      "interface_contract": "Refactor internal functions in graph_builder.rs: (1) compute_git_unchanged_set returns Option<(FxHashSet<PathBuf>, Option<String>)> where the second element is the resolved HEAD rev from the same gix::open. (2) compute_git_changed_paths takes &gix::Repository instead of &Path. (3) resolve_head_rev is removed — HEAD is resolved from the shared repo handle inside compute_git_unchanged_set. (4) build_graph_with_mode uses the returned HEAD rev for cache.flush() instead of calling resolve_head_rev separately. No public API changes.",
+      "test_file": "crates/cli/tests/graph_builder_tests.rs",
+      "test_filter": "cli_graph_builder",
+      "verify_command": "cargo xtask verify --filter cli_graph_builder",
+      "deliverables": [
+        "crates/cli/src/graph_builder.rs"
+      ],
+      "smart": {
+        "specific": "Modify compute_git_unchanged_set to open gix once and return (unchanged_set, head_rev). Remove resolve_head_rev. Change compute_git_changed_paths to accept &gix::Repository. Update build_graph_with_mode to use the returned head_rev for cache flush.",
+        "measurable": "cargo xtask verify --filter cli_graph_builder exits 0. All existing graph_builder integration tests pass unchanged.",
+        "actionable": "Yes — all changes are in a single file (graph_builder.rs), context_files provide full implementation detail, and the refactor is mechanical (lift gix::open, pass handle down, remove standalone open calls).",
+        "relevant": "Eliminates 1-2 redundant gix::open() calls (~40-80ms) as part of the R4 performance optimization. No downstream tasks depend on this.",
+        "timebound": "Yes — single file refactor, completable in one agent session."
+      },
+      "notes": "Discovery layer (crates/discovery/src/git.rs) also opens gix independently but is out of scope — would require SourceDiscovery trait changes."
+    }
+  ]
+}

@@ -1,0 +1,117 @@
+{
+  "$schema": "../tasks.schema.json",
+  "phases": [
+    {
+      "id": 1,
+      "name": "Define cached resolution types",
+      "task_ids": ["RSLV-001"]
+    },
+    {
+      "id": 2,
+      "name": "Extend FactsCache with resolver cache methods",
+      "task_ids": ["RSLV-002"]
+    },
+    {
+      "id": 3,
+      "name": "Implement CachingReducerWrapper and pipeline integration",
+      "task_ids": ["RSLV-003"]
+    }
+  ],
+  "tasks": [
+    {
+      "id": "RSLV-001",
+      "title": "Define CachedResolution type with postcard serialization",
+      "status": "pending",
+      "depends_on": [],
+      "objective": "Add a CachedResolution enum to crates/store/src/types.rs that represents specifier resolution results in a serialization-stable, run-independent form (path strings instead of InternIds). This type is the cache value for cross-run specifier resolution caching.",
+      "context_files": [
+        "docs/brief-resolver-cache.md",
+        "crates/store/src/types.rs",
+        "crates/graph/src/reducer/types.rs"
+      ],
+      "interface_contract": "#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum CachedResolution { Resolved { path: String }, External { package_name: String }, Unresolved, Skip } — defined in crates/store/src/types.rs. Must derive Serialize and Deserialize for postcard round-trip. Re-exported from crates/store/src/lib.rs via the existing pub use types::*.",
+      "test_file": "crates/store/tests/cached_resolution_tests.rs",
+      "test_filter": "test(cached_resolution)",
+      "verify_command": "cargo xtask verify --filter 'test(cached_resolution)'",
+      "deliverables": [
+        "crates/store/src/types.rs",
+        "crates/store/tests/cached_resolution_tests.rs"
+      ],
+      "smart": {
+        "specific": "Add CachedResolution enum with 4 variants (Resolved, External, Unresolved, Skip) to crates/store/src/types.rs. Each variant mirrors SpecifierResolution but uses owned Strings instead of InternIds.",
+        "measurable": "cargo xtask verify --filter 'test(cached_resolution)' exits 0 — postcard round-trip tests for all 4 variants pass.",
+        "actionable": "Yes — types.rs and reducer/types.rs provide full context for the enum design. No external dependencies beyond existing serde/postcard.",
+        "relevant": "RSLV-002 depends on this type for the cache trait methods. RSLV-003 depends on it for the caching wrapper.",
+        "timebound": "Single agent session — one enum definition plus 4 test cases."
+      }
+    },
+    {
+      "id": "RSLV-002",
+      "title": "Extend FactsCache trait with resolver cache methods",
+      "status": "pending",
+      "depends_on": ["RSLV-001"],
+      "objective": "Add get_resolution and put_resolution methods to the FactsCache trait, and implement them in MemoryFactsCache and SqliteFactsCache. Resolution entries are keyed by (specifier, from_file_content_hash) and store a CachedResolution value.",
+      "context_files": [
+        "docs/brief-resolver-cache.md",
+        "crates/store/src/traits.rs",
+        "crates/store/src/memory.rs",
+        "crates/store/src/sqlite.rs",
+        "crates/store/src/types.rs"
+      ],
+      "interface_contract": "Add to FactsCache trait: fn get_resolution(&self, specifier: &str, from_hash: &[u8; 8]) -> Option<CachedResolution>; fn put_resolution(&self, specifier: &str, from_hash: &[u8; 8], resolution: &CachedResolution); — MemoryFactsCache stores in a HashMap<(String, [u8; 8]), CachedResolution> behind RwLock. SqliteFactsCache adds a resolver_cache table (specifier TEXT, from_hash BLOB, data BLOB, PRIMARY KEY(specifier, from_hash)), preloads into memory at open, buffers writes until flush. Resolution entries are cleared on schema version mismatch alongside facts entries.",
+      "test_file": "crates/store/tests/resolver_cache_tests.rs",
+      "test_filter": "test(resolver_cache)",
+      "verify_command": "cargo xtask verify --filter 'test(resolver_cache)'",
+      "deliverables": [
+        "crates/store/src/traits.rs",
+        "crates/store/src/memory.rs",
+        "crates/store/src/sqlite.rs",
+        "crates/store/tests/resolver_cache_tests.rs"
+      ],
+      "smart": {
+        "specific": "Add 2 methods to FactsCache trait. Implement in MemoryFactsCache (HashMap + RwLock) and SqliteFactsCache (new table + preload + buffered writes). Flush persists resolution entries in the same transaction as fact entries.",
+        "measurable": "cargo xtask verify --filter 'test(resolver_cache)' exits 0 — tests cover put/get round-trip, miss returns None, multiple specifiers with different hashes, both Memory and SQLite backends.",
+        "actionable": "Yes — traits.rs, memory.rs, and sqlite.rs provide full implementation patterns to follow. The new methods mirror the existing get_by_content/put pattern.",
+        "relevant": "RSLV-003 depends on these methods to implement the caching wrapper.",
+        "timebound": "Single agent session — trait extension plus two backend implementations following established patterns."
+      }
+    },
+    {
+      "id": "RSLV-003",
+      "title": "Implement CachingReducerWrapper and integrate into pipeline",
+      "status": "pending",
+      "depends_on": ["RSLV-002"],
+      "objective": "Create a CachingReducerWrapper that wraps any SpecifierReducer with cross-run cache lookup/store logic, and wire it into FactsPipelineBuilder to wrap ExtensionProbeReducer and WorkspaceReducer when a cache is available.",
+      "context_files": [
+        "docs/brief-resolver-cache.md",
+        "crates/graph/src/reducer/traits.rs",
+        "crates/graph/src/reducer/types.rs",
+        "crates/graph/src/reducer/pipeline.rs",
+        "crates/graph/src/reducer/builtins/extension_probe.rs",
+        "crates/graph/src/reducer/builtins/workspace.rs",
+        "crates/graph/src/reducer/builtins/mod.rs",
+        "crates/graph/src/facts_pipeline.rs",
+        "crates/store/src/traits.rs",
+        "crates/store/src/types.rs",
+        "crates/facts/src/types.rs"
+      ],
+      "interface_contract": "pub struct CachingReducerWrapper { inner: Box<dyn SpecifierReducer>, cache: Arc<dyn FactsCache> } — in crates/graph/src/reducer/builtins/caching.rs. Implements SpecifierReducer. resolve_specifier: (1) look up from_file's ContentHash from ctx.facts by finding the FileFact whose path matches from_file, (2) call cache.get_resolution(specifier, &hash.0), (3) on hit with Resolved{path}: verify path exists in ctx.file_set (if available) or via ctx.vfs, return cache miss if stale, (4) on hit: convert CachedResolution to SpecifierResolution (re-intern path via ctx.interner), (5) on miss: delegate to inner.resolve_specifier, convert result to CachedResolution (resolve FileId to path string via ctx.interner), call cache.put_resolution, return result. In FactsPipelineBuilder::build: when self.cache is Some, wrap ExtensionProbeReducer and WorkspaceReducer with CachingReducerWrapper before adding to pipeline.",
+      "test_file": "crates/graph/tests/caching_reducer_tests.rs",
+      "test_filter": "test(caching_reducer)",
+      "verify_command": "cargo xtask verify --filter 'test(caching_reducer)'",
+      "deliverables": [
+        "crates/graph/src/reducer/builtins/caching.rs",
+        "crates/graph/src/reducer/builtins/mod.rs",
+        "crates/graph/src/facts_pipeline.rs",
+        "crates/graph/tests/caching_reducer_tests.rs"
+      ],
+      "smart": {
+        "specific": "New CachingReducerWrapper struct in caching.rs implementing SpecifierReducer. Modify builtins/mod.rs to export it. Modify facts_pipeline.rs to wrap reducers when cache is present. Stale-path validation ensures deleted targets cause cache misses.",
+        "measurable": "cargo xtask verify --filter 'test(caching_reducer)' exits 0 — tests verify cache hit produces same result as uncached, cache miss delegates to inner, stale resolved path triggers re-resolution, existing specifier_cache and pipeline tests still pass.",
+        "actionable": "Yes — all reducer patterns, trait definitions, pipeline wiring, and cache APIs are fully specified in context_files.",
+        "relevant": "This is the final task delivering the R6 optimization. Produces ~190ms savings on warm cache by eliminating redundant filesystem probing.",
+        "timebound": "Single agent session — one new file, two file modifications, following established reducer and cache patterns."
+      }
+    }
+  ]
+}

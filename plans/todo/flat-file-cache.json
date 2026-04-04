@@ -1,0 +1,80 @@
+{
+  "$schema": "../tasks.schema.json",
+  "tasks": [
+    {
+      "id": "FLAT-001",
+      "title": "Implement RedbFactsCache backend",
+      "status": "pending",
+      "depends_on": [],
+      "objective": "Create RedbFactsCache implementing the FactsCache trait using redb as the storage backend. Demand-paged reads (no preload), MVCC concurrent readers for rayon, COW incremental writes. Values stored as [8-byte hash ++ postcard blob] for cheap hash-only comparison.",
+      "context_files": [
+        "crates/store/src/traits.rs",
+        "crates/store/src/types.rs",
+        "crates/store/src/sqlite.rs",
+        "crates/store/src/lib.rs",
+        "crates/store/Cargo.toml",
+        "docs/brief-flat-file-cache.md"
+      ],
+      "interface_contract": "use redb::{Database, TableDefinition, ReadableTable};\n\nconst FACTS_TABLE: TableDefinition<&str, &[u8]> = TableDefinition::new(\"facts\");\nconst META_TABLE: TableDefinition<&str, &str> = TableDefinition::new(\"meta\");\n\n/// redb-backed facts cache with demand-paged reads and incremental writes.\npub struct RedbFactsCache {\n    db: Database,\n    pending: Mutex<Vec<CachedFileFact>>,\n}\n\nimpl RedbFactsCache {\n    /// Open or create a redb cache at the given path.\n    /// Checks schema_version in meta table; clears facts on mismatch.\n    pub fn open(db_path: &Path, schema_version: &str) -> Result<Self, String>;\n}\n\nimpl FactsCache for RedbFactsCache {\n    fn get_by_path(&self, path: &str) -> Option<CachedFileFact>;\n    fn get_by_content(&self, path: &str, hash: &[u8; 8]) -> Option<CachedFileFact>;\n    fn put(&self, fact: &CachedFileFact);\n    fn flush(&self, head_rev: Option<&str>);\n    fn stored_revision(&self) -> Option<String>;\n}",
+      "test_file": "crates/store/tests/redb_tests.rs",
+      "test_filter": "test(redb_cache)",
+      "verify_command": "cargo xtask verify --filter redb_cache",
+      "deliverables": [
+        "crates/store/src/redb_cache.rs",
+        "crates/store/src/lib.rs",
+        "crates/store/Cargo.toml",
+        "crates/store/tests/redb_tests.rs"
+      ],
+      "smart": {
+        "specific": "Creates redb_cache.rs with RedbFactsCache. Adds redb dep. Values stored as [8-byte hash ++ postcard blob]. get_by_path deserializes from [8..], get_by_content compares [..8] first. Pending writes flushed in single write transaction.",
+        "measurable": "cargo xtask verify --filter redb_cache exits 0. Tests: round-trip, hash mismatch, path-only lookup, schema mismatch clears, revision persistence, concurrent reads.",
+        "actionable": "Yes — redb API is straightforward (Database::open, begin_read/write, table.get/insert). Pattern mirrors SqliteFactsCache.",
+        "relevant": "FLAT-002 (CLI switch) uses RedbFactsCache as the production backend.",
+        "timebound": "Yes — single backend implementation, completable in one agent session."
+      }
+    },
+    {
+      "id": "FLAT-002",
+      "title": "Switch CLI from SqliteFactsCache to RedbFactsCache",
+      "status": "pending",
+      "depends_on": ["FLAT-001"],
+      "objective": "Replace SqliteFactsCache with RedbFactsCache in the CLI binary. Remove rusqlite dependency. Delete sqlite.rs. Change cache path from .filescope/cache.db to .filescope/cache.redb.",
+      "context_files": [
+        "crates/cli/src/main.rs",
+        "crates/store/src/redb_cache.rs",
+        "crates/store/src/sqlite.rs",
+        "crates/store/src/lib.rs",
+        "crates/store/Cargo.toml",
+        "docs/brief-flat-file-cache.md"
+      ],
+      "interface_contract": "// In crates/cli/src/main.rs, open_facts_cache changes from:\n//   use filescope_store::sqlite::SqliteFactsCache;\n//   SqliteFactsCache::open(&cache_path, &schema_version)\n// to:\n//   use filescope_store::redb_cache::RedbFactsCache;\n//   RedbFactsCache::open(&cache_path, &schema_version)\n//\n// Cache file path: .filescope/cache.db -> .filescope/cache.redb\n//\n// crates/store/Cargo.toml: remove rusqlite dependency\n// crates/store/src/lib.rs: remove pub mod sqlite\n// Delete crates/store/src/sqlite.rs\n// Delete crates/store/tests/sqlite_tests.rs",
+      "test_file": "crates/store/tests/redb_tests.rs",
+      "test_filter": "test(redb_cache) | test(store_trait) | test(cache_cli)",
+      "verify_command": "cargo xtask verify",
+      "deliverables": [
+        "crates/cli/src/main.rs",
+        "crates/store/Cargo.toml",
+        "crates/store/src/lib.rs"
+      ],
+      "smart": {
+        "specific": "Changes CLI to use RedbFactsCache at .filescope/cache.redb. Removes rusqlite from Cargo.toml, deletes sqlite.rs and sqlite_tests.rs.",
+        "measurable": "cargo xtask verify exits 0 (full pipeline). No compilation errors from removed sqlite module.",
+        "actionable": "Yes — mechanical substitution of import paths and cache file path.",
+        "relevant": "Final task. Completes R7 by removing SQLite entirely.",
+        "timebound": "Yes — import/path changes and dependency removal, completable in one agent session."
+      }
+    }
+  ],
+  "phases": [
+    {
+      "id": 1,
+      "name": "Implementation",
+      "task_ids": ["FLAT-001"]
+    },
+    {
+      "id": 2,
+      "name": "Integration",
+      "task_ids": ["FLAT-002"]
+    }
+  ]
+}

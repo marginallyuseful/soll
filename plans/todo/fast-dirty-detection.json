@@ -1,0 +1,42 @@
+{
+  "$schema": "../tasks.schema.json",
+  "phases": [
+    {
+      "id": 1,
+      "name": "Consolidate dirty file detection",
+      "task_ids": ["DIRTY-001"]
+    }
+  ],
+  "tasks": [
+    {
+      "id": "DIRTY-001",
+      "title": "Remove redundant --cached subprocess in dirty file detection",
+      "status": "pending",
+      "depends_on": [],
+      "objective": "Eliminate the second git subprocess call in compute_working_tree_dirty_files. The single `git diff --name-only HEAD` already covers both staged and unstaged changes relative to HEAD, making the `--cached` call redundant. This saves ~50-100ms per invocation.",
+      "context_files": [
+        "crates/cli/src/graph_builder.rs",
+        "docs/brief-fast-dirty-detection.md",
+        "perf-results/RECOMMENDATIONS.md"
+      ],
+      "interface_contract": "fn compute_working_tree_dirty_files(root: &Path) -> Option<Vec<PathBuf>> — same signature, same semantics, but implemented with a single `git diff --name-only HEAD` subprocess instead of two. The function must still return absolute paths for all files that differ between the working tree and HEAD (staged, unstaged, or both).",
+      "test_file": "crates/cli/tests/dirty_detection_tests.rs",
+      "test_filter": "dirty_detection",
+      "verify_command": "cargo xtask verify --filter dirty_detection",
+      "deliverables": [
+        "crates/cli/src/graph_builder.rs"
+      ],
+      "smart": {
+        "specific": "Remove lines 334-348 of graph_builder.rs (the second subprocess call for --cached). Update the docstring of compute_working_tree_dirty_files to document that the single `git diff --name-only HEAD` covers both staged and unstaged changes.",
+        "measurable": "cargo xtask verify --filter dirty_detection exits 0. All 5 tests in dirty_detection_tests.rs pass: unstaged, staged, mixed, clean, and same-file-staged-then-modified scenarios.",
+        "actionable": "Yes — context_files contain the full function implementation and the brief explains why the second call is redundant.",
+        "relevant": "Saves ~50-100ms per filescope invocation by eliminating one git subprocess spawn. Part of R5 from perf-results/RECOMMENDATIONS.md.",
+        "timebound": "Yes — single function edit, completable in one agent session."
+      },
+      "notes": null,
+      "assignee": null,
+      "started_at": null,
+      "completed_at": null
+    }
+  ]
+}
