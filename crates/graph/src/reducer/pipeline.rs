@@ -148,7 +148,12 @@ impl Pipeline {
                             from_path.clone(),
                             *source,
                             exp.is_type_only,
-                            exp.names.iter().map(|n| n.local).collect::<Vec<_>>(),
+                            // Use the *exported* (public) name, not the source-side name.
+                            // `export { default as useSentry } from './useSentry'` must create
+                            // an edge with symbol `useSentry` so that consumers importing
+                            // `{ useSentry }` from this barrel match during affected-set
+                            // symbol intersection.
+                            exp.names.iter().map(|n| n.exported).collect::<Vec<_>>(),
                         )),
                         ExportKind::ReExportWildcard { source } => Some((
                             from_file_id,

@@ -117,6 +117,9 @@ impl AffectedSet {
         let mut visited: HashMap<FileId, BFSConstraint> = HashMap::new();
         let mut queue: VecDeque<FileId> = VecDeque::new();
 
+        // Track seed files so directly-changed barrels propagate unconditionally.
+        let seed_set: HashSet<FileId> = changed.iter().copied().collect();
+
         // Seed with all changed files — treated as non-barrel origin.
         for &file_id in changed {
             if let std::collections::hash_map::Entry::Vacant(e) = visited.entry(file_id) {
@@ -141,9 +144,13 @@ impl AffectedSet {
                 // Barrel: perform symbol-level filtering.
                 let constraint = visited.get(&current).expect("current is in visited");
 
-                // BarrelUnconditional: propagate to all importers unconditionally,
-                // regardless of which symbols they import.
-                if matches!(constraint, BFSConstraint::BarrelUnconditional) {
+                // Unconditional propagation when:
+                // - The barrel was reached via a star-export collapse (BarrelUnconditional).
+                // - The barrel is a seed file (directly changed) — its re-export structure
+                //   may have changed, so all importers must be re-checked.
+                if matches!(constraint, BFSConstraint::BarrelUnconditional)
+                    || seed_set.contains(&current)
+                {
                     for edge in graph.imported_by(current) {
                         if let std::collections::hash_map::Entry::Vacant(e) =
                             visited.entry(edge.from)
