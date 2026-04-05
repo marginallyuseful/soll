@@ -3,7 +3,7 @@ import type { Test } from "@jest/test-result";
 // Mock git and index modules before importing sequencer
 jest.mock("../git", () => ({
   getChangedFiles: jest.fn(),
-  getGitRoot: jest.fn((cwd: string) => cwd),
+  getGitRoot: jest.fn().mockReturnValue("/project"),
 }));
 
 jest.mock("../index", () => ({
@@ -54,7 +54,7 @@ describe("sequencer — FileScoprSequencer", () => {
 
     const result = await sequencer.sort(tests);
     expect(result).toHaveLength(1);
-    expect(result[0]?.path).toBe("/project/src/__tests__/a.test.ts");
+    expect(result[0].path).toBe("/project/src/__tests__/a.test.ts");
   });
 
   test("sequencer returns all tests when all are affected", async () => {
@@ -78,7 +78,7 @@ describe("sequencer — FileScoprSequencer", () => {
     expect(result).toHaveLength(2);
   });
 
-  test("sequencer returns empty array when no tests are affected", async () => {
+  test("sequencer exits with 0 when no tests are affected (no globalConfig)", async () => {
     mockedGetChangedFiles.mockReturnValue([]);
     mockedGetAffectedTests.mockReturnValue({
       testPathPattern: "$^",
@@ -86,14 +86,79 @@ describe("sequencer — FileScoprSequencer", () => {
       skipped: 2,
     });
 
-    const sequencer = new FileScoprSequencer();
-    const tests = [
-      makeTest("/project/src/__tests__/a.test.ts"),
-      makeTest("/project/src/__tests__/b.test.ts"),
-    ];
+    const mockExit = jest
+      .spyOn(process, "exit")
+      .mockImplementation(() => undefined as never);
 
-    const result = await sequencer.sort(tests);
-    expect(result).toHaveLength(0);
+    try {
+      const sequencer = new FileScoprSequencer();
+      const tests = [
+        makeTest("/project/src/__tests__/a.test.ts"),
+        makeTest("/project/src/__tests__/b.test.ts"),
+      ];
+
+      await sequencer.sort(tests);
+      expect(mockExit).toHaveBeenCalledWith(0);
+    } finally {
+      mockExit.mockRestore();
+    }
+  });
+
+  test("sequencer exits with 0 when no tests affected and passWithNoTests is false (Jest 30+)", async () => {
+    mockedGetChangedFiles.mockReturnValue([]);
+    mockedGetAffectedTests.mockReturnValue({
+      testPathPattern: "$^",
+      affectedTestFiles: [],
+      skipped: 2,
+    });
+
+    const mockExit = jest
+      .spyOn(process, "exit")
+      .mockImplementation(() => undefined as never);
+
+    try {
+      const sequencer = new FileScoprSequencer({
+        globalConfig: { passWithNoTests: false },
+      } as never);
+      const tests = [
+        makeTest("/project/src/__tests__/a.test.ts"),
+        makeTest("/project/src/__tests__/b.test.ts"),
+      ];
+
+      await sequencer.sort(tests);
+      expect(mockExit).toHaveBeenCalledWith(0);
+    } finally {
+      mockExit.mockRestore();
+    }
+  });
+
+  test("sequencer returns empty array when no tests affected and passWithNoTests is true (Jest 30+)", async () => {
+    mockedGetChangedFiles.mockReturnValue([]);
+    mockedGetAffectedTests.mockReturnValue({
+      testPathPattern: "$^",
+      affectedTestFiles: [],
+      skipped: 2,
+    });
+
+    const mockExit = jest
+      .spyOn(process, "exit")
+      .mockImplementation(() => undefined as never);
+
+    try {
+      const sequencer = new FileScoprSequencer({
+        globalConfig: { passWithNoTests: true },
+      } as never);
+      const tests = [
+        makeTest("/project/src/__tests__/a.test.ts"),
+        makeTest("/project/src/__tests__/b.test.ts"),
+      ];
+
+      const result = await sequencer.sort(tests);
+      expect(result).toHaveLength(0);
+      expect(mockExit).not.toHaveBeenCalled();
+    } finally {
+      mockExit.mockRestore();
+    }
   });
 
   test("sequencer passes correct config to getAffectedTests (no include)", async () => {
@@ -104,13 +169,21 @@ describe("sequencer — FileScoprSequencer", () => {
       skipped: 0,
     });
 
-    const sequencer = new FileScoprSequencer();
-    await sequencer.sort([makeTest("/project/src/__tests__/a.test.ts")]);
+    const mockExit = jest
+      .spyOn(process, "exit")
+      .mockImplementation(() => undefined as never);
 
-    expect(mockedGetAffectedTests).toHaveBeenCalledWith({
-      root: "/project",
-      changedFiles: ["/project/src/index.ts"],
-    });
+    try {
+      const sequencer = new FileScoprSequencer();
+      await sequencer.sort([makeTest("/project/src/__tests__/a.test.ts")]);
+
+      expect(mockedGetAffectedTests).toHaveBeenCalledWith({
+        root: "/project",
+        changedFiles: ["/project/src/index.ts"],
+      });
+    } finally {
+      mockExit.mockRestore();
+    }
   });
 
   test("sequencer uses rootDir from first test context", async () => {
@@ -121,13 +194,21 @@ describe("sequencer — FileScoprSequencer", () => {
       skipped: 0,
     });
 
-    const sequencer = new FileScoprSequencer();
-    const test = makeTest("/custom/root/test.ts");
-    (test.context.config as { rootDir: string }).rootDir = "/custom/root";
+    const mockExit = jest
+      .spyOn(process, "exit")
+      .mockImplementation(() => undefined as never);
 
-    await sequencer.sort([test]);
+    try {
+      const sequencer = new FileScoprSequencer();
+      const test = makeTest("/custom/root/test.ts");
+      (test.context.config as { rootDir: string }).rootDir = "/custom/root";
 
-    expect(mockedGetChangedFiles).toHaveBeenCalledWith("/custom/root");
+      await sequencer.sort([test]);
+
+      expect(mockedGetChangedFiles).toHaveBeenCalledWith("/custom/root");
+    } finally {
+      mockExit.mockRestore();
+    }
   });
 
   test("sequencer returns empty array for empty test list", async () => {
