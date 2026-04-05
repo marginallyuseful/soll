@@ -96,14 +96,17 @@ describe("sequencer — FileScoprSequencer", () => {
     expect(result).toHaveLength(2);
   });
 
-  test("sequencer calls process.exit(0) when no tests are affected", async () => {
-    const mockExit = jest.spyOn(process, "exit").mockImplementation(() => undefined as never);
-    try {
-      mockedGetChangedFiles.mockReturnValue([]);
-      mockedGetAffectedTests.mockReturnValue({
-        affectedTestFiles: [],
-      });
+  test("sequencer exits with 0 when no tests are affected (no globalConfig)", async () => {
+    mockedGetChangedFiles.mockReturnValue([]);
+    mockedGetAffectedTests.mockReturnValue({
+      affectedTestFiles: [],
+    });
 
+    const mockExit = jest
+      .spyOn(process, "exit")
+      .mockImplementation(() => undefined as never);
+
+    try {
       const sequencer = new FileScoprSequencer();
       const tests = [
         makeTest("/project/src/__tests__/a.test.ts"),
@@ -112,6 +115,105 @@ describe("sequencer — FileScoprSequencer", () => {
 
       await sequencer.sort(tests);
       expect(mockExit).toHaveBeenCalledWith(0);
+    } finally {
+      mockExit.mockRestore();
+    }
+  });
+
+  test("sequencer exits with 0 when no tests affected and passWithNoTests is false (Jest 30+)", async () => {
+    mockedGetChangedFiles.mockReturnValue([]);
+    mockedGetAffectedTests.mockReturnValue({
+      affectedTestFiles: [],
+    });
+
+    const mockExit = jest
+      .spyOn(process, "exit")
+      .mockImplementation(() => undefined as never);
+
+    try {
+      const sequencer = new FileScoprSequencer({
+        globalConfig: { passWithNoTests: false },
+      } as never);
+      const tests = [
+        makeTest("/project/src/__tests__/a.test.ts"),
+        makeTest("/project/src/__tests__/b.test.ts"),
+      ];
+
+      await sequencer.sort(tests);
+      expect(mockExit).toHaveBeenCalledWith(0);
+    } finally {
+      mockExit.mockRestore();
+    }
+  });
+
+  test("sequencer returns empty array when no tests affected and passWithNoTests is true (Jest 30+)", async () => {
+    mockedGetChangedFiles.mockReturnValue([]);
+    mockedGetAffectedTests.mockReturnValue({
+      affectedTestFiles: [],
+    });
+
+    const mockExit = jest
+      .spyOn(process, "exit")
+      .mockImplementation(() => undefined as never);
+
+    try {
+      const sequencer = new FileScoprSequencer({
+        globalConfig: { passWithNoTests: true },
+      } as never);
+      const tests = [
+        makeTest("/project/src/__tests__/a.test.ts"),
+        makeTest("/project/src/__tests__/b.test.ts"),
+      ];
+
+      const result = await sequencer.sort(tests);
+      expect(result).toHaveLength(0);
+      expect(mockExit).not.toHaveBeenCalled();
+    } finally {
+      mockExit.mockRestore();
+    }
+  });
+
+  test("sequencer passes correct config to getAffectedTests (no include)", async () => {
+    mockedGetChangedFiles.mockReturnValue(["/project/src/index.ts"]);
+    mockedGetAffectedTests.mockReturnValue({
+      affectedTestFiles: [],
+    });
+
+    const mockExit = jest
+      .spyOn(process, "exit")
+      .mockImplementation(() => undefined as never);
+
+    try {
+      const sequencer = new FileScoprSequencer();
+      await sequencer.sort([makeTest("/project/src/__tests__/a.test.ts")]);
+
+      expect(mockedGetAffectedTests).toHaveBeenCalledWith({
+        root: "/project",
+        changedFiles: ["/project/src/index.ts"],
+      });
+    } finally {
+      mockExit.mockRestore();
+    }
+  });
+
+  test("sequencer uses rootDir from first test context", async () => {
+    mockedGetChangedFiles.mockReturnValue([]);
+    mockedGetAffectedTests.mockReturnValue({
+      affectedTestFiles: [],
+    });
+
+    const mockExit = jest
+      .spyOn(process, "exit")
+      .mockImplementation(() => undefined as never);
+
+    try {
+      const sequencer = new FileScoprSequencer();
+      const test = makeTest("/custom/root/test.ts");
+      (test.context.config as { rootDir: string }).rootDir = "/custom/root";
+
+      await sequencer.sort([test]);
+
+      expect(mockedGetChangedFiles).toHaveBeenCalledWith("/custom/root");
     } finally {
       mockExit.mockRestore();
     }
