@@ -32,6 +32,8 @@ class FileScoprWatchPlugin {
   /** Whether git initialization failed — disables filtering for this session. */
   private readonly disabled: boolean;
 
+  private readonly scope: FileScope;
+
   constructor(options: WatchPluginOptions) {
     try {
       this.gitRoot = getGitRoot(options.config.rootDir);
@@ -40,6 +42,8 @@ class FileScoprWatchPlugin {
       this.gitRoot = options.config.rootDir;
       this.disabled = true;
     }
+
+    this.scope = new FileScope({ root: this.gitRoot, include: [] });
   }
 
   /**
@@ -47,21 +51,21 @@ class FileScoprWatchPlugin {
    * Returns `true` only for test files in the affected set.
    */
   apply(hooks: JestHookSubscriber): void {
-    hooks.shouldRunTestSuite((testSuiteInfo) => {
-      // `jest --watchAll` means "run everything" — skip filtering.
+    hooks.shouldRunTestSuite(async (testSuiteInfo) => {
       if (process.argv.includes("--watchAll") || this.disabled) {
-        return Promise.resolve(true);
+        return true;
       }
-      const affected = this.getAffectedSet();
-      // Empty set from a failed getAffectedSet() means run everything
-      if (affected.size === 0) {
-        return Promise.resolve(true);
+
+      const affectedResult = this.getAffectedResult();
+
+      if (affectedResult.runAll) {
+        return true;
       }
-      return Promise.resolve(affected.has(testSuiteInfo.testPath));
+
+      return affectedResult.affectedSet.has(testSuiteInfo.testPath);
     });
 
     hooks.onFileChange(() => {
-      // Invalidate cache when files change so the next run recomputes
       this.affectedSet = null;
     });
   }
@@ -79,26 +83,27 @@ class FileScoprWatchPlugin {
    * Uses the native addon directly to get all affected files (not just tests).
    * Jest calls shouldRunTestSuite for each test file, so we just check membership.
    */
-  private getAffectedSet(): Set<string> {
+  private getAffectedResult(): { runAll: true, affectedSet: null } | { runAll: false, affectedSet: Set<string> } {
     if (this.affectedSet === null) {
       try {
         const changedFiles = getChangedFiles(this.gitRoot);
-        const scope = new FileScope({ root: this.gitRoot, include: [] });
-        const result = scope.getAffectedFiles(changedFiles);
-        const affectedPaths = new Set(
-          result.affectedFiles.map((f: { path: string }) =>
-            path.resolve(this.gitRoot, f.path)
-          )
+        const result = this.scope.getAffectedFiles(changedFiles);
+        const absolutePaths = result.affectedFiles.map((f: { path: string }) =>
+          path.resolve(this.gitRoot, f.path)
         );
-
-        this.affectedSet = affectedPaths;
+        this.affectedSet = new Set(absolutePaths);
       } catch {
-        // Fallback: empty set signals apply() to run all tests
-        return new Set();
+        return {
+          runAll: true,
+          affectedSet: null
+        }
       }
     }
 
-    return this.affectedSet;
+    return {
+      runAll: false,
+      affectedSet: this.affectedSet
+    };
   }
 }
 

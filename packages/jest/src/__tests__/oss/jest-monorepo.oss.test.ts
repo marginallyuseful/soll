@@ -35,7 +35,6 @@ import {
 } from "./harness";
 import {
   assertAffectedFraction,
-  assertMinSkipped,
   assertEmptyResult,
 } from "./assertions";
 import { JEST_MONOREPO } from "./pinned-repos";
@@ -236,7 +235,8 @@ describe("jestjs/jest | SC-X-02 change jest-fake-timers (leaf package)", () => {
 
   it("skips at least 70% of all test files", () => {
     if (!ossEnabled() || !buildNativeAvailable() || !fakeTimersFile) return;
-    assertMinSkipped(result, Math.floor(testFiles.length * 0.7));
+    const skipped = testFiles.length - result.affectedTestFiles.length;
+    expect(skipped).toBeGreaterThanOrEqual(Math.floor(testFiles.length * 0.7));
   });
 });
 
@@ -337,8 +337,8 @@ describe("jestjs/jest | SC-W-02 change a widely-imported types/constants file", 
         `          Note: with workspace topology loaded, this fraction should be ≥ 10%.\n` +
         `          With empty topology, package-name imports are unresolved.`
     );
-    // Structural invariant: skipped + affected = total.
-    expect(result.affectedTestFiles.length + result.skipped).toBe(testFiles.length);
+    // Structural invariant: affected ≤ total.
+    expect(result.affectedTestFiles.length).toBeLessThanOrEqual(testFiles.length);
   });
 });
 
@@ -371,11 +371,11 @@ describe("jestjs/jest | SC-E-04 empty changed-files list", () => {
     console.log(`[SC-E-04] Empty changeset query took ${elapsed}ms`);
   });
 
-  it("testPathPattern is the no-match sentinel ($^)", () => {
+  it("returns zero affected test files for an empty changeset", () => {
     if (!ossEnabled()) return void console.log(`SKIP: ${SKIP_REASON_ENV}`);
     if (!buildNativeAvailable()) return void console.log(`SKIP: ${SKIP_REASON_NATIVE}`);
 
     const result = run([]);
-    expect(result.testPathPattern).toBe("$^");
+    expect(result.affectedTestFiles).toEqual([]);
   });
 });

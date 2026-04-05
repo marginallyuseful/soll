@@ -63,22 +63,26 @@ export function assertAffectedFraction(
 }
 
 /**
- * Asserts that at least `min` test files were skipped by the affected-set filter.
+ * Asserts that at least `min` test files were skipped.
+ *
+ * Computes skipped as `total - affected` from the result's affectedTestFiles
+ * and the provided total count.
  *
  * Use this as a proxy for pruning efficiency: a good scoped run should skip
  * most of the test suite.
  */
-export function assertMinSkipped(result: AffectedTestResult, min: number): void {
-  if (result.skipped < min) {
+export function assertMinSkipped(result: AffectedTestResult, min: number, total: number): void {
+  const skipped = total - result.affectedTestFiles.length;
+  if (skipped < min) {
     throw new Error(
-      `Expected at least ${min} test files to be skipped, but only ${result.skipped} were skipped.\n` +
+      `Expected at least ${min} test files to be skipped, but only ${skipped} were skipped.\n` +
         `Affected test files: ${result.affectedTestFiles.length}`
     );
   }
 }
 
 /**
- * Asserts that the result contains zero affected test files and an empty pattern.
+ * Asserts that the result contains zero affected test files.
  * Use for SC-Z scenarios (changes that should not trigger any tests).
  */
 export function assertEmptyResult(result: AffectedTestResult): void {
@@ -86,11 +90,6 @@ export function assertEmptyResult(result: AffectedTestResult): void {
     throw new Error(
       `Expected zero affected test files but got ${result.affectedTestFiles.length}:\n` +
         result.affectedTestFiles.map((f) => `  ${f}`).join("\n")
-    );
-  }
-  if (result.testPathPattern !== "$^" && result.testPathPattern !== "") {
-    throw new Error(
-      `Expected empty testPathPattern ("$^" or "") but got: "${result.testPathPattern}"`
     );
   }
 }

@@ -24,7 +24,7 @@ import * as path from "path";
 import * as fs from "fs";
 import { getAffectedTests } from "../../index";
 import { CloneManager, ossEnabled, buildNativeAvailable, collectTypeScriptFiles } from "./harness";
-import { assertContainsAll, assertAffectedFraction, assertMinSkipped, assertEmptyResult } from "./assertions";
+import { assertContainsAll, assertAffectedFraction, assertEmptyResult } from "./assertions";
 import { SWR } from "./pinned-repos";
 
 // ── Suite-level skip guards ──────────────────────────────────────────────────
@@ -113,10 +113,6 @@ describe("vercel/swr | SC-L-01 leaf change — pure utility file", () => {
     assertAffectedFraction(result, 0.6, testFiles.length);
   });
 
-  it("skipped count + affected count equals total test file count", () => {
-    if (!ossEnabled() || !buildNativeAvailable()) return;
-    expect(result.skipped + result.affectedTestFiles.length).toBe(testFiles.length);
-  });
 });
 
 // ── SC-L-02: Test file changed directly ─────────────────────────────────────
@@ -153,7 +149,6 @@ describe("vercel/swr | SC-L-02 test file changed directly", () => {
     if (testFiles.length <= 1) return;
     // At minimum, the other test files should mostly be excluded.
     // (Some may share imports and thus also be affected — that is correct.)
-    assertMinSkipped(result, 0);
     console.log(
       `[SC-L-02] Changed: ${path.relative(repoRoot, testFile)}\n` +
         `          Affected: ${result.affectedTestFiles.length} / ${testFiles.length} test files`
@@ -298,13 +293,6 @@ describe("vercel/swr | SC-M-01 shared entry-point change (moderate fanout)", () 
         `          Affected: ${result.affectedTestFiles.length} / ${testFiles.length} test files\n` +
         `          (0 = tests import from package name 'swr', not from src/ path)`
     );
-    // Structural check: affected + skipped = total.
-    expect(result.affectedTestFiles.length + result.skipped).toBe(testFiles.length);
-  });
-
-  it("skipped + affected = total test files", () => {
-    if (!ossEnabled() || !buildNativeAvailable()) return;
-    expect(result.skipped + result.affectedTestFiles.length).toBe(testFiles.length);
   });
 });
 

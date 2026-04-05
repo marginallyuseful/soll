@@ -1,3 +1,6 @@
+import { FileScope } from "@file-scopr/native";
+import * as path from "path";
+
 /**
  * @file-scopr/jest — Jest integration for file-scopr.
  *
@@ -25,15 +28,8 @@ export interface FileScoprConfig {
 
 /** The result of computing affected tests for a set of changed files. */
 export interface AffectedTestResult {
-  /**
-   * A regex pattern for `--testPathPattern` containing all affected test files.
-   * Empty string if no test files are affected.
-   */
-  testPathPattern: string;
   /** Absolute paths of all affected test files. */
   affectedTestFiles: string[];
-  /** Number of test files that were skipped (not affected). */
-  skipped: number;
 }
 
 /**
@@ -51,14 +47,10 @@ export interface AffectedTestResult {
  *   changedFiles: ['src/logger.ts'],
  *   tests: ['src/logger.test.ts', 'src/app.test.ts'],
  * });
- * // → { testPathPattern: 'logger.test.ts', affectedTestFiles: [...], skipped: 1 }
+ * // → { affectedTestFiles: [...] }
  * ```
  */
 export function getAffectedTests(config: FileScoprConfig): AffectedTestResult {
-  const path = require("path");
-  const { buildTestPathPattern } = require("./file-granularity");
-  const { FileScope } = require("@file-scopr/native");
-
   const include = config.include ?? [];
   const tests = config.tests ?? [];
 
@@ -73,10 +65,6 @@ export function getAffectedTests(config: FileScoprConfig): AffectedTestResult {
     )
   );
 
-  // Intersect affected files with the known test file list.
   const affectedTestFiles = tests.filter((t: string) => affectedPaths.has(t));
-  const testPathPattern = buildTestPathPattern(affectedTestFiles);
-  const skipped = tests.length - affectedTestFiles.length;
-
-  return { testPathPattern, affectedTestFiles, skipped };
+  return { affectedTestFiles };
 }

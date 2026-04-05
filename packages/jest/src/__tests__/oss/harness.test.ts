@@ -73,41 +73,37 @@ describe("oss_harness — assertExcludesAll", () => {
 });
 
 describe("oss_harness — assertAffectedFraction", () => {
-  const makeResult = (affected: number, total: number) => ({
-    testPathPattern: "",
+  const makeResult = (affected: number) => ({
     affectedTestFiles: Array(affected).fill("/some/test.ts") as string[],
-    skipped: total - affected,
   });
 
   test("oss_harness assertAffectedFraction passes when fraction is within limit", () => {
-    expect(() => assertAffectedFraction(makeResult(2, 10), 0.3, 10)).not.toThrow();
+    expect(() => assertAffectedFraction(makeResult(2), 0.3, 10)).not.toThrow();
   });
 
   test("oss_harness assertAffectedFraction throws when fraction exceeds limit", () => {
-    expect(() => assertAffectedFraction(makeResult(8, 10), 0.5, 10)).toThrow(/fraction/i);
+    expect(() => assertAffectedFraction(makeResult(8), 0.5, 10)).toThrow(/fraction/i);
   });
 
   test("oss_harness assertAffectedFraction passes at exact boundary", () => {
-    expect(() => assertAffectedFraction(makeResult(5, 10), 0.5, 10)).not.toThrow();
+    expect(() => assertAffectedFraction(makeResult(5), 0.5, 10)).not.toThrow();
   });
 });
 
 describe("oss_harness — assertMinSkipped", () => {
-  const makeResult = (skipped: number) => ({
-    testPathPattern: "",
-    affectedTestFiles: [] as string[],
-    skipped,
+  const makeResult = (affected: number) => ({
+    affectedTestFiles: Array(affected).fill("/some/test.ts") as string[],
   });
 
   test("oss_harness assertMinSkipped passes when enough tests are skipped", () => {
-    expect(() => assertMinSkipped(makeResult(10), 5)).not.toThrow();
+    expect(() => assertMinSkipped(makeResult(0), 5, 10)).not.toThrow();
   });
 
   test("oss_harness assertMinSkipped throws when too few tests are skipped", () => {
-    expect(() => assertMinSkipped(makeResult(3), 5)).toThrow(/skipped/i);
+    expect(() => assertMinSkipped(makeResult(8), 5, 10)).toThrow(/skipped/i);
   });
 
   test("oss_harness assertMinSkipped passes at exact boundary", () => {
-    expect(() => assertMinSkipped(makeResult(5), 5)).not.toThrow();
+    expect(() => assertMinSkipped(makeResult(5), 5, 10)).not.toThrow();
   });
 });
