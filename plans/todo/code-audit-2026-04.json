@@ -4,7 +4,7 @@
     {
       "id": "AUDIT-001",
       "title": "Fix CLI strict flag no-op and xtask arithmetic tautology",
-      "status": "pending",
+      "status": "done",
       "depends_on": [],
       "objective": "Fix two trivial logic bugs: (1) CLI --strict flag always exits 1 on hard failure regardless of strict mode — non-strict should exit 0; (2) xtask check_repo diagnostic prints a canceling arithmetic expression that always equals oracle.affected.len().",
       "context_files": [
@@ -27,10 +27,8 @@
         "relevant": "Standalone bugfixes; no downstream tasks depend on this.",
         "timebound": "Yes — two trivial edits."
       },
-      "notes": null,
-      "assignee": null,
-      "started_at": null,
-      "completed_at": null
+      "started_at": "2026-04-05T05:48:11.394931Z",
+      "completed_at": "2026-04-05T05:56:00.476153Z"
     },
     {
       "id": "AUDIT-002",
@@ -58,10 +56,7 @@
         "relevant": "Standalone safety improvement; interner is used by all crates.",
         "timebound": "Yes — small additions to one file plus test."
       },
-      "notes": "The existing resolve() method is kept as-is for hot-path callers who know IDs are valid. get() is the safe alternative for external/untrusted IDs.",
-      "assignee": null,
-      "started_at": null,
-      "completed_at": null
+      "notes": "The existing resolve() method is kept as-is for hot-path callers who know IDs are valid. get() is the safe alternative for external/untrusted IDs."
     },
     {
       "id": "AUDIT-003",
@@ -91,10 +86,7 @@
         "relevant": "Graph correctness improvements; no API changes.",
         "timebound": "Yes — three targeted edits."
       },
-      "notes": "The test_classifier change means a file named my__tests__utils.ts will no longer be falsely classified as a test file.",
-      "assignee": null,
-      "started_at": null,
-      "completed_at": null
+      "notes": "The test_classifier change means a file named my__tests__utils.ts will no longer be falsely classified as a test file."
     },
     {
       "id": "AUDIT-004",
@@ -122,10 +114,7 @@
         "relevant": "Prevents CLI crashes on disk-full or permission errors.",
         "timebound": "Yes — localized changes within one method."
       },
-      "notes": "The trait signature fn flush(&self, head_rev: Option<&str>) cannot change without updating all impls and callers.",
-      "assignee": null,
-      "started_at": null,
-      "completed_at": null
+      "notes": "The trait signature fn flush(&self, head_rev: Option<&str>) cannot change without updating all impls and callers."
     },
     {
       "id": "AUDIT-005",
@@ -152,17 +141,15 @@
         "actionable": "Yes — exact variant name and location specified.",
         "relevant": "Semantic correctness for error classification.",
         "timebound": "Yes — two small edits."
-      },
-      "notes": null,
-      "assignee": null,
-      "started_at": null,
-      "completed_at": null
+      }
     },
     {
       "id": "AUDIT-006",
       "title": "Standardize NAPI error handling and diagnostic propagation",
       "status": "pending",
-      "depends_on": ["AUDIT-005"],
+      "depends_on": [
+        "AUDIT-005"
+      ],
       "objective": "Fix three NAPI consistency issues: (1) use consistent pattern for LAST_BUILD Mutex lock failures; (2) use Display instead of Debug for diagnostic code formatting; (3) propagate diagnostics from affected-set results instead of returning empty vec.",
       "context_files": [
         "docs/brief-code-audit-2026-04.md",
@@ -186,10 +173,7 @@
         "relevant": "Consistent JS-facing API; diagnostics visible to consumers.",
         "timebound": "Yes — three localized edits."
       },
-      "notes": "Depends on AUDIT-005 because ErrorCode gains a new variant that needs Display coverage.",
-      "assignee": null,
-      "started_at": null,
-      "completed_at": null
+      "notes": "Depends on AUDIT-005 because ErrorCode gains a new variant that needs Display coverage."
     },
     {
       "id": "AUDIT-007",
@@ -221,27 +205,34 @@
         "relevant": "Prevents Jest crashes when git state is unavailable.",
         "timebound": "Yes — four small edits."
       },
-      "notes": "The sequencer test file may not exist yet — check and create a basic test if needed. Fallback behavior (return all tests) matches what Jest does natively without file-scopr.",
-      "assignee": null,
-      "started_at": null,
-      "completed_at": null
+      "notes": "The sequencer test file may not exist yet — check and create a basic test if needed. Fallback behavior (return all tests) matches what Jest does natively without file-scopr."
     }
   ],
   "phases": [
     {
       "id": 0,
       "name": "Trivial fixes",
-      "task_ids": ["AUDIT-001"]
+      "task_ids": [
+        "AUDIT-001"
+      ]
     },
     {
       "id": 1,
       "name": "Rust safety hardening",
-      "task_ids": ["AUDIT-002", "AUDIT-003", "AUDIT-004", "AUDIT-005"]
+      "task_ids": [
+        "AUDIT-002",
+        "AUDIT-003",
+        "AUDIT-004",
+        "AUDIT-005"
+      ]
     },
     {
       "id": 2,
       "name": "API consistency",
-      "task_ids": ["AUDIT-006", "AUDIT-007"]
+      "task_ids": [
+        "AUDIT-006",
+        "AUDIT-007"
+      ]
     }
   ]
 }
