@@ -125,7 +125,7 @@
     {
       "id": "AUDIT-005",
       "title": "Add MalformedTsconfig error code for tsconfig.json parse failures",
-      "status": "pending",
+      "status": "done",
       "depends_on": [],
       "objective": "Add a MalformedTsconfig variant to ErrorCode and use it in tsconfig.rs instead of the semantically incorrect MalformedPackageJson.",
       "context_files": [
@@ -147,7 +147,9 @@
         "actionable": "Yes — exact variant name and location specified.",
         "relevant": "Semantic correctness for error classification.",
         "timebound": "Yes — two small edits."
-      }
+      },
+      "started_at": "2026-04-05T05:59:06.694142Z",
+      "completed_at": "2026-04-05T06:01:12.341479Z"
     },
     {
       "id": "AUDIT-006",
