@@ -101,13 +101,19 @@ fn strongconnect(graph: &ImportGraph, v: FileId, state: &mut TarjanState) {
         if !state.indices.contains_key(&w) {
             strongconnect(graph, w, state);
             let w_low = state.lowlinks[&w];
-            let v_low = state.lowlinks.get_mut(&v).unwrap();
+            let v_low = state
+                .lowlinks
+                .get_mut(&v)
+                .expect("Tarjan invariant: v in lowlinks after insertion");
             if w_low < *v_low {
                 *v_low = w_low;
             }
         } else if state.on_stack.get(&w).copied().unwrap_or(false) {
             let w_idx = state.indices[&w];
-            let v_low = state.lowlinks.get_mut(&v).unwrap();
+            let v_low = state
+                .lowlinks
+                .get_mut(&v)
+                .expect("Tarjan invariant: v in lowlinks after strongconnect");
             if w_idx < *v_low {
                 *v_low = w_idx;
             }
@@ -117,7 +123,10 @@ fn strongconnect(graph: &ImportGraph, v: FileId, state: &mut TarjanState) {
     if state.lowlinks[&v] == state.indices[&v] {
         let mut scc = Vec::new();
         loop {
-            let w = state.stack.pop().unwrap();
+            let w = state
+                .stack
+                .pop()
+                .expect("Tarjan invariant: stack non-empty during SCC assembly");
             state.on_stack.insert(w, false);
             scc.push(w);
             if w == v {

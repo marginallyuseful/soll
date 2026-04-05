@@ -237,19 +237,9 @@ impl Pipeline {
                     ctx.graph
                         .add_file_to_external_edge(from_file_id, &package_name);
                 }
-                SpecifierResolution::Unresolved => {
-                    // Create a placeholder node for unresolved specifiers
-                    let placeholder_id = FileId::new(ctx.interner.intern(&specifier));
-                    ctx.graph.add_edge(FileEdge {
-                        from: from_file_id,
-                        to: placeholder_id,
-                        symbols,
-                        is_type_only,
-                        kind: EdgeKind::Unresolved,
-                    });
-                }
-                SpecifierResolution::Skip => {
-                    // No reducer handled it — treat as unresolved
+                SpecifierResolution::Unresolved | SpecifierResolution::Skip => {
+                    // Create a placeholder node for unresolved specifiers.
+                    // Skip lands here when no reducer handled the specifier.
                     let placeholder_id = FileId::new(ctx.interner.intern(&specifier));
                     ctx.graph.add_edge(FileEdge {
                         from: from_file_id,

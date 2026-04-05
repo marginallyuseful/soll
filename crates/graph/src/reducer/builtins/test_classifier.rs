@@ -55,7 +55,7 @@ impl EnrichmentReducer for TestClassifierReducer {
 /// Accepts a `&str` (the inner string of a `RootRelativePath`) so that callers
 /// can pass `node.path.as_str()` without reconstructing a `PathBuf`.
 pub fn is_test_file_path(path: &str) -> bool {
-    if path.contains("__tests__") {
+    if path.contains("/__tests__/") || path.starts_with("__tests__/") {
         return true;
     }
 

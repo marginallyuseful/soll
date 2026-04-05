@@ -33,6 +33,8 @@ pub enum ErrorCode {
     UnresolvedImport,
     CycleDetected,
     MalformedPackageJson,
+    /// tsconfig.json (or jsconfig.json) could not be parsed as valid JSON.
+    MalformedTsconfig,
     WorkspaceDiscoveryFailed,
     IoError,
     /// A barrel file contains `export * from '…'` which prevents symbol-level

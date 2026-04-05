@@ -363,12 +363,24 @@ export function parseArgs(args: string[]): CliArgs {
   for (let i = 0; i < args.length; i++) {
     switch (args[i]) {
       case "--root":
+        if (i + 1 >= args.length) {
+          process.stderr.write("Error: --root requires a value\n");
+          process.exit(1);
+        }
         root = args[++i];
         break;
       case "--changed":
+        if (i + 1 >= args.length) {
+          process.stderr.write("Error: --changed requires a value\n");
+          process.exit(1);
+        }
         changed = args[++i];
         break;
       case "--exclude-prefix":
+        if (i + 1 >= args.length) {
+          process.stderr.write("Error: --exclude-prefix requires a value\n");
+          process.exit(1);
+        }
         excludePrefixes.push(args[++i]);
         break;
     }

@@ -90,11 +90,16 @@ pub fn build_graph_inner(input: BuildGraphInput, vfs: &dyn Vfs) -> JsGraphResult
     let test_file_count = result.graph.nodes().filter(|n| n.is_test_file).count() as u32;
     let diagnostics = diagnostics_to_js(&result.diagnostics);
 
-    if let Ok(mut guard) = LAST_BUILD.lock() {
-        *guard = Some(BuildState {
-            result,
-            root: root.clone(),
-        });
+    match LAST_BUILD.lock() {
+        Ok(mut guard) => {
+            *guard = Some(BuildState {
+                result,
+                root: root.clone(),
+            });
+        }
+        Err(e) => {
+            eprintln!("filescope: failed to store graph state (mutex poisoned): {e}");
+        }
     }
 
     JsGraphResult {
@@ -152,7 +157,7 @@ pub fn get_affected_files_inner(changed_files: &[String]) -> Option<JsAffectedRe
     Some(JsAffectedResult {
         affected_files,
         affected_test_files,
-        diagnostics: vec![],
+        diagnostics: diagnostics_to_js(&build_result.diagnostics),
     })
 }
 
@@ -171,9 +176,10 @@ pub fn get_affected_tests_inner(changed_files: &[String]) -> Option<JsAffectedRe
 /// Changed file paths may be absolute or root-relative. Absolute paths
 /// are converted to root-relative before looking up in the interner.
 pub fn get_affected_test_cases_inner(changed_files: &[String]) -> Vec<JsAffectedTestCase> {
-    let guard = match LAST_BUILD.lock() {
-        Ok(g) => g,
-        Err(_) => return vec![],
+    let guard = LAST_BUILD.lock().ok();
+    let guard = match guard.as_ref() {
+        Some(g) => g,
+        None => return vec![],
     };
     let state = match guard.as_ref() {
         Some(s) => s,

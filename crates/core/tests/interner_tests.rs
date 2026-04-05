@@ -76,6 +76,20 @@ fn interner_intern_id_hash() {
 }
 
 #[test]
+fn interner_get_returns_some_for_valid_id() {
+    let mut interner = Interner::new();
+    let id = interner.intern("hello");
+    assert_eq!(interner.get(id), Some("hello"));
+}
+
+#[test]
+fn interner_get_returns_none_for_out_of_bounds_id() {
+    let interner = Interner::new();
+    assert_eq!(interner.get(InternId(0)), None);
+    assert_eq!(interner.get(InternId(999)), None);
+}
+
+#[test]
 fn interner_many_strings() {
     let mut interner = Interner::new();
     let ids: Vec<_> = (0..100)

@@ -357,7 +357,7 @@ pub fn run(args: CheckRepoArgs) -> Result<(), String> {
 
     eprintln!(
         "[{name}] Oracle: {} files, {} edge sources, {} affected",
-        oracle.affected.len() + oracle.edges.len() - oracle.edges.len(), // just files count
+        oracle.affected.len(),
         oracle.edges.len(),
         oracle.affected.len()
     );

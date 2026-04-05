@@ -1,0 +1,250 @@
+{
+  "$schema": "../tasks.schema.json",
+  "tasks": [
+    {
+      "id": "AUDIT-001",
+      "title": "Fix CLI strict flag no-op and xtask arithmetic tautology",
+      "status": "done",
+      "depends_on": [],
+      "objective": "Fix two trivial logic bugs: (1) CLI --strict flag always exits 1 on hard failure regardless of strict mode — non-strict should exit 0; (2) xtask check_repo diagnostic prints a canceling arithmetic expression that always equals oracle.affected.len().",
+      "context_files": [
+        "docs/brief-code-audit-2026-04.md",
+        "crates/cli/src/main.rs",
+        "crates/xtask/src/check_repo.rs"
+      ],
+      "interface_contract": "// crates/cli/src/main.rs lines 221-224:\n// Change:\n//   if strict { process::exit(1); }\n//   process::exit(1);\n// To:\n//   if strict { process::exit(1); }\n//   process::exit(0);\n\n// crates/xtask/src/check_repo.rs line 360:\n// Change:\n//   oracle.affected.len() + oracle.edges.len() - oracle.edges.len()\n// To:\n//   oracle.affected.len()",
+      "test_file": "crates/cli/tests/affected_cli_tests.rs",
+      "test_filter": "test(affected_cli)",
+      "verify_command": "cargo xtask verify",
+      "deliverables": [
+        "crates/cli/src/main.rs",
+        "crates/xtask/src/check_repo.rs"
+      ],
+      "smart": {
+        "specific": "Two one-line fixes in main.rs:224 and check_repo.rs:360.",
+        "measurable": "cargo xtask verify exits 0 (no regressions).",
+        "actionable": "Yes — exact line changes specified, no design decisions.",
+        "relevant": "Standalone bugfixes; no downstream tasks depend on this.",
+        "timebound": "Yes — two trivial edits."
+      },
+      "started_at": "2026-04-05T05:48:11.394931Z",
+      "completed_at": "2026-04-05T05:56:00.476153Z"
+    },
+    {
+      "id": "AUDIT-002",
+      "title": "Add interner safety: bounds-checked get(), debug_assert on u32 overflow, reduce clones",
+      "status": "done",
+      "depends_on": [],
+      "objective": "Harden the string interner: (1) add a bounds-checked get() method returning Option<&str>; (2) add debug_assert! before u32 cast in intern()/intern_owned() to catch overflow; (3) eliminate unnecessary clone in intern_owned() by swapping insert order.",
+      "context_files": [
+        "docs/brief-code-audit-2026-04.md",
+        "crates/core/src/interner.rs",
+        "crates/core/tests/interner_tests.rs"
+      ],
+      "interface_contract": "impl Interner {\n    /// Resolves an [`InternId`] back to the original string slice,\n    /// returning `None` if the id is out of bounds.\n    pub fn get(&self, id: InternId) -> Option<&str> {\n        self.strings.get(id.0 as usize).map(|s| s.as_str())\n    }\n}\n\n// In intern() and intern_owned(), before the u32 cast:\n//   debug_assert!(self.strings.len() < u32::MAX as usize, \"interner capacity exceeded\");",
+      "test_file": "crates/core/tests/interner_tests.rs",
+      "test_filter": "test(interner)",
+      "verify_command": "cargo xtask verify --filter interner",
+      "deliverables": [
+        "crates/core/src/interner.rs",
+        "crates/core/tests/interner_tests.rs"
+      ],
+      "smart": {
+        "specific": "Add get() method to Interner, debug_assert on u32 overflow, reduce clone in intern_owned().",
+        "measurable": "cargo xtask verify --filter interner exits 0 with new test for get().",
+        "actionable": "Yes — signatures and logic fully specified.",
+        "relevant": "Standalone safety improvement; interner is used by all crates.",
+        "timebound": "Yes — small additions to one file plus test."
+      },
+      "notes": "The existing resolve() method is kept as-is for hot-path callers who know IDs are valid. get() is the safe alternative for external/untrusted IDs.",
+      "started_at": "2026-04-05T05:56:09.699129Z",
+      "completed_at": "2026-04-05T05:57:15.169624Z"
+    },
+    {
+      "id": "AUDIT-003",
+      "title": "Collapse graph pipeline Skip|Unresolved arms and harden algorithm unwraps",
+      "status": "done",
+      "depends_on": [],
+      "objective": "Fix three graph crate issues: (1) merge duplicate Skip and Unresolved match arms in pipeline.rs into a single arm; (2) replace bare unwrap() in cycles.rs Tarjan algorithm with expect() messages documenting invariants; (3) make test_classifier.rs match __tests__ as a path segment not substring.",
+      "context_files": [
+        "docs/brief-code-audit-2026-04.md",
+        "crates/graph/src/reducer/pipeline.rs",
+        "crates/graph/src/cycles.rs",
+        "crates/graph/src/reducer/builtins/test_classifier.rs"
+      ],
+      "interface_contract": "// pipeline.rs: Replace lines 240-261 with single arm:\n//   SpecifierResolution::Unresolved | SpecifierResolution::Skip => {\n//       let placeholder_id = FileId::new(ctx.interner.intern(&specifier));\n//       ctx.graph.add_edge(FileEdge { from: from_file_id, to: placeholder_id, symbols, is_type_only, kind: EdgeKind::Unresolved });\n//   }\n\n// cycles.rs: .unwrap() → .expect(\"Tarjan invariant: ...\")\n\n// test_classifier.rs line 58:\n//   path.contains(\"/__tests__/\") || path.starts_with(\"__tests__/\")",
+      "test_file": "crates/graph/tests/pipeline_tests.rs",
+      "test_filter": "test(pipeline) | test(cycle) | test(test_classifier)",
+      "verify_command": "cargo xtask verify",
+      "deliverables": [
+        "crates/graph/src/reducer/pipeline.rs",
+        "crates/graph/src/cycles.rs",
+        "crates/graph/src/reducer/builtins/test_classifier.rs"
+      ],
+      "smart": {
+        "specific": "Three files modified: pipeline.rs arm collapse, cycles.rs unwrap→expect, test_classifier.rs segment matching.",
+        "measurable": "cargo xtask verify exits 0.",
+        "actionable": "Yes — exact code changes specified.",
+        "relevant": "Graph correctness improvements; no API changes.",
+        "timebound": "Yes — three targeted edits."
+      },
+      "notes": "The test_classifier change means a file named my__tests__utils.ts will no longer be falsely classified as a test file.",
+      "started_at": "2026-04-05T05:57:24.961214Z",
+      "completed_at": "2026-04-05T05:58:07.538377Z"
+    },
+    {
+      "id": "AUDIT-004",
+      "title": "Replace panicking I/O in FlatFileCache::flush with logged errors",
+      "status": "done",
+      "depends_on": [],
+      "objective": "Replace expect() panics on I/O operations in FlatFileCache::flush() with eprintln! warnings + early return. The FactsCache trait returns () so we cannot propagate Result without a breaking change.",
+      "context_files": [
+        "docs/brief-code-audit-2026-04.md",
+        "crates/store/src/flat_file.rs",
+        "crates/store/src/traits.rs",
+        "crates/store/tests/flat_file_tests.rs"
+      ],
+      "interface_contract": "// FlatFileCache::flush() — replace I/O expect() with match + early return:\n//   let mut file = match std::fs::File::create(&tmp_path) {\n//       Ok(f) => f,\n//       Err(e) => { eprintln!(\"filescope: cache flush failed (create): {e}\"); return; }\n//   };\n//   if let Err(e) = file.write_all(&buf) {\n//       eprintln!(\"filescope: cache flush failed (write): {e}\"); return;\n//   }\n//   if let Err(e) = file.sync_all() {\n//       eprintln!(\"filescope: cache flush failed (fsync): {e}\"); return;\n//   }\n//   drop(file);\n//   if let Err(e) = std::fs::rename(&tmp_path, &self.file_path) {\n//       eprintln!(\"filescope: cache flush failed (rename): {e}\"); return;\n//   }\n// Keep expect() on Mutex/RwLock locks and postcard serialization.",
+      "test_file": "crates/store/tests/flat_file_tests.rs",
+      "test_filter": "test(flat_file)",
+      "verify_command": "cargo xtask verify --filter flat_file",
+      "deliverables": [
+        "crates/store/src/flat_file.rs"
+      ],
+      "smart": {
+        "specific": "Replace 4 I/O expect() calls in flush() with match + eprintln + early return.",
+        "measurable": "cargo xtask verify --filter flat_file exits 0.",
+        "actionable": "Yes — exact replacement pattern specified.",
+        "relevant": "Prevents CLI crashes on disk-full or permission errors.",
+        "timebound": "Yes — localized changes within one method."
+      },
+      "notes": "The trait signature fn flush(&self, head_rev: Option<&str>) cannot change without updating all impls and callers.",
+      "started_at": "2026-04-05T05:58:17.236301Z",
+      "completed_at": "2026-04-05T05:58:58.273137Z"
+    },
+    {
+      "id": "AUDIT-005",
+      "title": "Add MalformedTsconfig error code for tsconfig.json parse failures",
+      "status": "done",
+      "depends_on": [],
+      "objective": "Add a MalformedTsconfig variant to ErrorCode and use it in tsconfig.rs instead of the semantically incorrect MalformedPackageJson.",
+      "context_files": [
+        "docs/brief-code-audit-2026-04.md",
+        "crates/core/src/error.rs",
+        "crates/resolver/src/tsconfig.rs"
+      ],
+      "interface_contract": "// crates/core/src/error.rs — add variant:\n//   /// tsconfig.json (or jsconfig.json) could not be parsed as valid JSON.\n//   MalformedTsconfig,\n\n// crates/resolver/src/tsconfig.rs line 161 — change:\n//   ErrorCode::MalformedPackageJson → ErrorCode::MalformedTsconfig\n\n// ErrorCode::is_warning() — MalformedTsconfig returns false (not a warning).",
+      "test_file": "crates/core/tests/error_tests.rs",
+      "test_filter": "test(error)",
+      "verify_command": "cargo xtask verify",
+      "deliverables": [
+        "crates/core/src/error.rs",
+        "crates/resolver/src/tsconfig.rs"
+      ],
+      "smart": {
+        "specific": "Add one enum variant to ErrorCode, change one call site in tsconfig.rs.",
+        "measurable": "cargo xtask verify exits 0.",
+        "actionable": "Yes — exact variant name and location specified.",
+        "relevant": "Semantic correctness for error classification.",
+        "timebound": "Yes — two small edits."
+      },
+      "started_at": "2026-04-05T05:59:06.694142Z",
+      "completed_at": "2026-04-05T06:01:12.341479Z"
+    },
+    {
+      "id": "AUDIT-006",
+      "title": "Standardize NAPI error handling and diagnostic propagation",
+      "status": "done",
+      "depends_on": [
+        "AUDIT-005"
+      ],
+      "objective": "Fix three NAPI consistency issues: (1) use consistent pattern for LAST_BUILD Mutex lock failures; (2) use Display instead of Debug for diagnostic code formatting; (3) propagate diagnostics from affected-set results instead of returning empty vec.",
+      "context_files": [
+        "docs/brief-code-audit-2026-04.md",
+        "crates/napi/src/graph_api.rs",
+        "crates/napi/src/conversions.rs",
+        "crates/napi/tests/conversion_tests.rs",
+        "crates/napi/tests/graph_api_tests.rs"
+      ],
+      "interface_contract": "// graph_api.rs — standardize Mutex handling:\n//   All LAST_BUILD.lock() calls use: let guard = LAST_BUILD.lock().ok()?;\n\n// graph_api.rs lines 155, 164 — propagate diagnostics:\n//   diagnostics: result.diagnostics.iter().map(convert_diagnostic).collect(),\n\n// conversions.rs line 90 — change:\n//   code: format!(\"{:?}\", diag.code) → code: format!(\"{}\", diag.code)\n//   (requires Display impl on ErrorCode — verify or add)",
+      "test_file": "crates/napi/tests/conversion_tests.rs",
+      "test_filter": "test(conversion) | test(graph_api)",
+      "verify_command": "cargo xtask verify",
+      "deliverables": [
+        "crates/napi/src/graph_api.rs",
+        "crates/napi/src/conversions.rs"
+      ],
+      "smart": {
+        "specific": "Mutex pattern in graph_api.rs, diagnostics passthrough, Display in conversions.rs.",
+        "measurable": "cargo xtask verify exits 0.",
+        "actionable": "Yes — exact changes specified; may need Display impl on ErrorCode.",
+        "relevant": "Consistent JS-facing API; diagnostics visible to consumers.",
+        "timebound": "Yes — three localized edits."
+      },
+      "notes": "Depends on AUDIT-005 because ErrorCode gains a new variant that needs Display coverage.",
+      "started_at": "2026-04-05T06:01:20.783870Z",
+      "completed_at": "2026-04-05T06:02:01.726100Z"
+    },
+    {
+      "id": "AUDIT-007",
+      "title": "Add error handling to Jest sequencer/watch-plugin git calls and fix package.json",
+      "status": "done",
+      "depends_on": [],
+      "objective": "Fix TypeScript-side issues: (1) wrap getChangedFiles() and getGitRoot() calls in try-catch with graceful fallback; (2) fix package.json indentation; (3) add bounds checking in tsc-oracle arg parser.",
+      "context_files": [
+        "docs/brief-code-audit-2026-04.md",
+        "packages/jest/src/sequencer.ts",
+        "packages/jest/src/watch-plugin.ts",
+        "packages/jest/package.json",
+        "packages/tsc-oracle/src/index.ts"
+      ],
+      "interface_contract": "// sequencer.ts — wrap sort() internals:\n//   try { const changedFiles = getChangedFiles(...); ... }\n//   catch { return tests; }\n\n// watch-plugin.ts — wrap getAffectedSet():\n//   try { ... } catch { return tests; }\n\n// package.json line 33 — fix indentation of @types/jest\n\n// tsc-oracle/src/index.ts — add bounds check before args[++i]",
+      "test_file": "packages/jest/src/__tests__/sequencer.test.ts",
+      "test_filter": "sequencer",
+      "verify_command": "cargo xtask verify",
+      "deliverables": [
+        "packages/jest/src/sequencer.ts",
+        "packages/jest/src/watch-plugin.ts",
+        "packages/jest/package.json",
+        "packages/tsc-oracle/src/index.ts"
+      ],
+      "smart": {
+        "specific": "Four files: try-catch in sequencer.ts and watch-plugin.ts, indent fix in package.json, bounds check in tsc-oracle.",
+        "measurable": "cargo xtask verify exits 0.",
+        "actionable": "Yes — exact patterns specified for each file.",
+        "relevant": "Prevents Jest crashes when git state is unavailable.",
+        "timebound": "Yes — four small edits."
+      },
+      "notes": "The sequencer test file may not exist yet — check and create a basic test if needed. Fallback behavior (return all tests) matches what Jest does natively without file-scopr.",
+      "started_at": "2026-04-05T06:02:12.021706Z",
+      "completed_at": "2026-04-05T06:06:08.387523Z"
+    }
+  ],
+  "phases": [
+    {
+      "id": 0,
+      "name": "Trivial fixes",
+      "task_ids": [
+        "AUDIT-001"
+      ]
+    },
+    {
+      "id": 1,
+      "name": "Rust safety hardening",
+      "task_ids": [
+        "AUDIT-002",
+        "AUDIT-003",
+        "AUDIT-004",
+        "AUDIT-005"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "API consistency",
+      "task_ids": [
+        "AUDIT-006",
+        "AUDIT-007"
+      ]
+    }
+  ]
+}

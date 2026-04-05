@@ -27,8 +27,17 @@ class FileScoprWatchPlugin {
   /** Lazily computed affected file set, cached for the current watch run. */
   private affectedSet: Set<string> | null = null;
 
+  /** Whether git initialization failed — disables filtering for this session. */
+  private readonly disabled: boolean;
+
   constructor(options: WatchPluginOptions) {
-    this.gitRoot = getGitRoot(options.config.rootDir);
+    try {
+      this.gitRoot = getGitRoot(options.config.rootDir);
+      this.disabled = false;
+    } catch {
+      this.gitRoot = options.config.rootDir;
+      this.disabled = true;
+    }
   }
 
   /**
@@ -38,10 +47,14 @@ class FileScoprWatchPlugin {
   apply(hooks: JestHookSubscriber): void {
     hooks.shouldRunTestSuite((testSuiteInfo) => {
       // `jest --watchAll` means "run everything" — skip filtering.
-      if (process.argv.includes("--watchAll")) {
+      if (process.argv.includes("--watchAll") || this.disabled) {
         return Promise.resolve(true);
       }
       const affected = this.getAffectedSet();
+      // Empty set from a failed getAffectedSet() means run everything
+      if (affected.size === 0) {
+        return Promise.resolve(true);
+      }
       return Promise.resolve(affected.has(testSuiteInfo.testPath));
     });
 
@@ -62,12 +75,17 @@ class FileScoprWatchPlugin {
   /** Computes or returns the cached affected test file set. */
   private getAffectedSet(): Set<string> {
     if (this.affectedSet === null) {
-      const changedFiles = getChangedFiles(this.gitRoot);
-      const { affectedTestFiles } = getAffectedTests({
-        root: this.gitRoot,
-        changedFiles,
-      });
-      this.affectedSet = new Set(affectedTestFiles);
+      try {
+        const changedFiles = getChangedFiles(this.gitRoot);
+        const { affectedTestFiles } = getAffectedTests({
+          root: this.gitRoot,
+          changedFiles,
+        });
+        this.affectedSet = new Set(affectedTestFiles);
+      } catch {
+        // Fallback: empty set signals apply() to run all tests
+        return new Set();
+      }
     }
     return this.affectedSet;
   }

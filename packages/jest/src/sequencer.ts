@@ -30,17 +30,22 @@ class FileScoprSequencer extends Sequencer {
       return tests;
     }
 
-    const rootDir = tests[0].context.config.rootDir;
-    const gitRoot = getGitRoot(rootDir);
-    const changedFiles = getChangedFiles(rootDir);
+    try {
+      const rootDir = tests[0].context.config.rootDir;
+      const gitRoot = getGitRoot(rootDir);
+      const changedFiles = getChangedFiles(rootDir);
 
-    const { affectedTestFiles } = getAffectedTests({
-      root: gitRoot,
-      changedFiles,
-    });
+      const { affectedTestFiles } = getAffectedTests({
+        root: gitRoot,
+        changedFiles,
+      });
 
-    const affectedSet = new Set(affectedTestFiles);
-    return tests.filter((t) => affectedSet.has(t.path));
+      const affectedSet = new Set(affectedTestFiles);
+      return tests.filter((t) => affectedSet.has(t.path));
+    } catch {
+      // Fallback: run all tests in original order when git/graph fails
+      return tests;
+    }
   }
 }
 

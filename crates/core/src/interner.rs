@@ -36,6 +36,10 @@ impl Interner {
         if let Some(&id) = self.map.get(s) {
             return id;
         }
+        debug_assert!(
+            self.strings.len() < u32::MAX as usize,
+            "interner capacity exceeded (2^32 strings)"
+        );
         let id = InternId(self.strings.len() as u32);
         let owned = s.to_owned();
         self.map.insert(owned.clone(), id);
@@ -54,9 +58,13 @@ impl Interner {
         if let Some(&id) = self.map.get(s.as_str()) {
             return id;
         }
+        debug_assert!(
+            self.strings.len() < u32::MAX as usize,
+            "interner capacity exceeded (2^32 strings)"
+        );
         let id = InternId(self.strings.len() as u32);
-        self.map.insert(s.clone(), id);
         self.strings.push(s);
+        self.map.insert(self.strings.last().unwrap().clone(), id);
         id
     }
 
@@ -66,6 +74,15 @@ impl Interner {
     /// Panics if `id` was not produced by this interner.
     pub fn resolve(&self, id: InternId) -> &str {
         &self.strings[id.0 as usize]
+    }
+
+    /// Resolves an [`InternId`] back to the original string slice,
+    /// returning `None` if the id is out of bounds.
+    ///
+    /// Use this instead of [`resolve`](Self::resolve) when the `InternId`
+    /// may come from a different interner instance or untrusted input.
+    pub fn get(&self, id: InternId) -> Option<&str> {
+        self.strings.get(id.0 as usize).map(|s| s.as_str())
     }
 
     /// Returns the number of unique strings interned so far.

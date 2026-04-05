@@ -282,13 +282,29 @@ impl FactsCache for FlatFileCache {
         buf.extend_from_slice(&postcard_bytes);
 
         // Write to temp file, fsync, atomic rename.
+        // I/O errors are logged rather than panicking — the cache is best-effort
+        // and a failed flush just means a cold start on the next invocation.
         let tmp_path = self.file_path.with_extension("tmp");
-        let mut file = std::fs::File::create(&tmp_path).expect("failed to create temp cache file");
-        file.write_all(&buf)
-            .expect("failed to write temp cache file");
-        file.sync_all().expect("failed to fsync temp cache file");
+        let mut file = match std::fs::File::create(&tmp_path) {
+            Ok(f) => f,
+            Err(e) => {
+                eprintln!("filescope: cache flush failed (create): {e}");
+                return;
+            }
+        };
+        if let Err(e) = file.write_all(&buf) {
+            eprintln!("filescope: cache flush failed (write): {e}");
+            return;
+        }
+        if let Err(e) = file.sync_all() {
+            eprintln!("filescope: cache flush failed (fsync): {e}");
+            return;
+        }
         drop(file);
-        std::fs::rename(&tmp_path, &self.file_path).expect("failed to rename temp cache file");
+        if let Err(e) = std::fs::rename(&tmp_path, &self.file_path) {
+            eprintln!("filescope: cache flush failed (rename): {e}");
+            return;
+        }
 
         // Update in-memory revision.
         let mut revision = self.revision.write().expect("revision lock poisoned");

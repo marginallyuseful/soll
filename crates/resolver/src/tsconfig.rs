@@ -158,7 +158,7 @@ fn parse_tsconfig_paths_inner(
 
     let raw: serde_json::Value = serde_json::from_str(&content).map_err(|e| {
         Diagnostic::new(
-            ErrorCode::MalformedPackageJson,
+            ErrorCode::MalformedTsconfig,
             format!("invalid JSON in {}: {}", tsconfig_path.display(), e),
         )
         .with_file(tsconfig_path.display().to_string())

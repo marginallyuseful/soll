@@ -30,7 +30,7 @@
   },
   "devDependencies": {
     "@jest/test-result": "^30.3.0",
-"@types/jest": "^29.0.0",
+    "@types/jest": "^29.0.0",
     "@types/node": "^20.0.0",
     "jest": "^29.0.0",
     "jest-watcher": "^30.3.0",
