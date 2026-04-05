@@ -4,7 +4,7 @@
     {
       "id": "AUDIT-001",
       "title": "Fix CLI strict flag no-op and xtask arithmetic tautology",
-      "status": "done",
+      "status": "pending",
       "depends_on": [],
       "objective": "Fix two trivial logic bugs: (1) CLI --strict flag always exits 1 on hard failure regardless of strict mode — non-strict should exit 0; (2) xtask check_repo diagnostic prints a canceling arithmetic expression that always equals oracle.affected.len().",
       "context_files": [
@@ -27,13 +27,15 @@
         "relevant": "Standalone bugfixes; no downstream tasks depend on this.",
         "timebound": "Yes — two trivial edits."
       },
-      "started_at": "2026-04-05T05:48:11.394931Z",
-      "completed_at": "2026-04-05T05:56:00.476153Z"
+      "notes": null,
+      "assignee": null,
+      "started_at": null,
+      "completed_at": null
     },
     {
       "id": "AUDIT-002",
       "title": "Add interner safety: bounds-checked get(), debug_assert on u32 overflow, reduce clones",
-      "status": "done",
+      "status": "pending",
       "depends_on": [],
       "objective": "Harden the string interner: (1) add a bounds-checked get() method returning Option<&str>; (2) add debug_assert! before u32 cast in intern()/intern_owned() to catch overflow; (3) eliminate unnecessary clone in intern_owned() by swapping insert order.",
       "context_files": [
@@ -57,13 +59,14 @@
         "timebound": "Yes — small additions to one file plus test."
       },
       "notes": "The existing resolve() method is kept as-is for hot-path callers who know IDs are valid. get() is the safe alternative for external/untrusted IDs.",
-      "started_at": "2026-04-05T05:56:09.699129Z",
-      "completed_at": "2026-04-05T05:57:15.169624Z"
+      "assignee": null,
+      "started_at": null,
+      "completed_at": null
     },
     {
       "id": "AUDIT-003",
       "title": "Collapse graph pipeline Skip|Unresolved arms and harden algorithm unwraps",
-      "status": "done",
+      "status": "pending",
       "depends_on": [],
       "objective": "Fix three graph crate issues: (1) merge duplicate Skip and Unresolved match arms in pipeline.rs into a single arm; (2) replace bare unwrap() in cycles.rs Tarjan algorithm with expect() messages documenting invariants; (3) make test_classifier.rs match __tests__ as a path segment not substring.",
       "context_files": [
@@ -89,13 +92,14 @@
         "timebound": "Yes — three targeted edits."
       },
       "notes": "The test_classifier change means a file named my__tests__utils.ts will no longer be falsely classified as a test file.",
-      "started_at": "2026-04-05T05:57:24.961214Z",
-      "completed_at": "2026-04-05T05:58:07.538377Z"
+      "assignee": null,
+      "started_at": null,
+      "completed_at": null
     },
     {
       "id": "AUDIT-004",
       "title": "Replace panicking I/O in FlatFileCache::flush with logged errors",
-      "status": "done",
+      "status": "pending",
       "depends_on": [],
       "objective": "Replace expect() panics on I/O operations in FlatFileCache::flush() with eprintln! warnings + early return. The FactsCache trait returns () so we cannot propagate Result without a breaking change.",
       "context_files": [
@@ -119,13 +123,14 @@
         "timebound": "Yes — localized changes within one method."
       },
       "notes": "The trait signature fn flush(&self, head_rev: Option<&str>) cannot change without updating all impls and callers.",
-      "started_at": "2026-04-05T05:58:17.236301Z",
-      "completed_at": "2026-04-05T05:58:58.273137Z"
+      "assignee": null,
+      "started_at": null,
+      "completed_at": null
     },
     {
       "id": "AUDIT-005",
       "title": "Add MalformedTsconfig error code for tsconfig.json parse failures",
-      "status": "done",
+      "status": "pending",
       "depends_on": [],
       "objective": "Add a MalformedTsconfig variant to ErrorCode and use it in tsconfig.rs instead of the semantically incorrect MalformedPackageJson.",
       "context_files": [
@@ -148,16 +153,16 @@
         "relevant": "Semantic correctness for error classification.",
         "timebound": "Yes — two small edits."
       },
-      "started_at": "2026-04-05T05:59:06.694142Z",
-      "completed_at": "2026-04-05T06:01:12.341479Z"
+      "notes": null,
+      "assignee": null,
+      "started_at": null,
+      "completed_at": null
     },
     {
       "id": "AUDIT-006",
       "title": "Standardize NAPI error handling and diagnostic propagation",
-      "status": "done",
-      "depends_on": [
-        "AUDIT-005"
-      ],
+      "status": "pending",
+      "depends_on": ["AUDIT-005"],
       "objective": "Fix three NAPI consistency issues: (1) use consistent pattern for LAST_BUILD Mutex lock failures; (2) use Display instead of Debug for diagnostic code formatting; (3) propagate diagnostics from affected-set results instead of returning empty vec.",
       "context_files": [
         "docs/brief-code-audit-2026-04.md",
@@ -182,8 +187,9 @@
         "timebound": "Yes — three localized edits."
       },
       "notes": "Depends on AUDIT-005 because ErrorCode gains a new variant that needs Display coverage.",
-      "started_at": "2026-04-05T06:01:20.783870Z",
-      "completed_at": "2026-04-05T06:02:01.726100Z"
+      "assignee": null,
+      "started_at": null,
+      "completed_at": null
     },
     {
       "id": "AUDIT-007",
@@ -215,34 +221,27 @@
         "relevant": "Prevents Jest crashes when git state is unavailable.",
         "timebound": "Yes — four small edits."
       },
-      "notes": "The sequencer test file may not exist yet — check and create a basic test if needed. Fallback behavior (return all tests) matches what Jest does natively without file-scopr."
+      "notes": "The sequencer test file may not exist yet — check and create a basic test if needed. Fallback behavior (return all tests) matches what Jest does natively without file-scopr.",
+      "assignee": null,
+      "started_at": null,
+      "completed_at": null
     }
   ],
   "phases": [
     {
       "id": 0,
       "name": "Trivial fixes",
-      "task_ids": [
-        "AUDIT-001"
-      ]
+      "task_ids": ["AUDIT-001"]
     },
     {
       "id": 1,
       "name": "Rust safety hardening",
-      "task_ids": [
-        "AUDIT-002",
-        "AUDIT-003",
-        "AUDIT-004",
-        "AUDIT-005"
-      ]
+      "task_ids": ["AUDIT-002", "AUDIT-003", "AUDIT-004", "AUDIT-005"]
     },
     {
       "id": 2,
       "name": "API consistency",
-      "task_ids": [
-        "AUDIT-006",
-        "AUDIT-007"
-      ]
+      "task_ids": ["AUDIT-006", "AUDIT-007"]
     }
   ]
 }
