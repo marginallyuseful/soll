@@ -33,6 +33,9 @@ class FileScoprWatchPlugin {
 
   private readonly scope: FileScope;
 
+  /** Whether git initialization failed — disables filtering for this session. */
+  private readonly disabled: boolean;
+
   constructor(options: WatchPluginOptions) {
     try {
       this.gitRoot = getGitRoot(options.config.rootDir);

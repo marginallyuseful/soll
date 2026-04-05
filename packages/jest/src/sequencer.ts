@@ -52,32 +52,37 @@ class FileScoprSequencer extends Sequencer {
       return tests;
     }
 
-    const rootDir = firstTest.context.config.rootDir;
-    const gitRoot = getGitRoot(rootDir);
-    const changedFiles = getChangedFiles(rootDir);
+    try {
+      const rootDir = firstTest.context.config.rootDir;
+      const gitRoot = getGitRoot(rootDir);
+      const changedFiles = getChangedFiles(rootDir);
 
-    // The sequencer receives the full test list from Jest — use it as the tests list.
-    const testPaths = tests.map((t) => t.path);
+      // The sequencer receives the full test list from Jest — use it as the tests list.
+      const testPaths = tests.map((t) => t.path);
 
-    const { affectedTestFiles } = getAffectedTests({
-      root: gitRoot,
-      changedFiles,
-      tests: testPaths,
-    });
+      const { affectedTestFiles } = getAffectedTests({
+        root: gitRoot,
+        changedFiles,
+        tests: testPaths,
+      });
 
-    const affectedSet = new Set(affectedTestFiles);
-    const filtered = tests.filter((t) => affectedSet.has(t.path));
+      const affectedSet = new Set(affectedTestFiles);
+      const filtered = tests.filter((t) => affectedSet.has(t.path));
 
-    if (
-      tests.length > 0 &&
-      filtered.length === 0 &&
-      this.globalConfig?.passWithNoTests !== true
-    ) {
-      // early exit if we filtered to 0 tests and passWithNoTests is not enabled
-      process.exit(0);
+      if (
+        tests.length > 0 &&
+        filtered.length === 0 &&
+        this.globalConfig?.passWithNoTests !== true
+      ) {
+        // early exit if we filtered to 0 tests and passWithNoTests is not enabled
+        process.exit(0);
+      }
+
+      return filtered;
+    } catch {
+      // Fallback: run all tests in original order when git/graph fails
+      return tests;
     }
-
-    return filtered;
   }
 }
 
