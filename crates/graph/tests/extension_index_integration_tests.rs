@@ -258,3 +258,57 @@ fn pipeline_with_extension_index_resolves_directory_index() {
         "Pipeline should resolve directory index imports with extension_index"
     );
 }
+
+/// Verifies that bare `..` import resolves to the parent directory's index.ts.
+///
+/// `import { X } from '..'` must produce an edge to `../index.ts`, just like
+/// `import { X } from '../index'` would.
+#[test]
+fn pipeline_resolves_bare_dotdot_to_parent_index() {
+    let mut fs = MemoryFs::new();
+    fs.add_file(
+        "/project/src/index.ts",
+        "export { useSentry } from './useSentry';",
+    );
+    fs.add_file(
+        "/project/src/useSentry.ts",
+        "export const useSentry = () => {};",
+    );
+    fs.add_file(
+        "/project/src/__tests__/test.test.ts",
+        "import { useSentry } from '..';",
+    );
+    let paths = vec![
+        PathBuf::from("/project/src/index.ts"),
+        PathBuf::from("/project/src/useSentry.ts"),
+        PathBuf::from("/project/src/__tests__/test.test.ts"),
+    ];
+
+    let file_set: FxHashSet<String> = vec![
+        "src/index.ts".to_string(),
+        "src/useSentry.ts".to_string(),
+        "src/__tests__/test.test.ts".to_string(),
+    ]
+    .into_iter()
+    .collect();
+    let extension_index = build_extension_index(&file_set);
+    let root = PathBuf::from("/project");
+    let topology = WorkspaceTopology::empty();
+
+    let (result, _) = FactsPipelineBuilder::new().build(
+        &paths,
+        &root,
+        &topology,
+        &fs,
+        Some(&file_set),
+        Some(&extension_index),
+        None,
+    );
+
+    // 2 edges: test.test.ts → index.ts (from '..'), index.ts → useSentry.ts
+    assert_eq!(
+        result.graph.edge_count(),
+        2,
+        "bare '..' import must resolve to parent index.ts, producing 2 edges"
+    );
+}

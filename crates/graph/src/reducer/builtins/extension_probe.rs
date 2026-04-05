@@ -50,7 +50,11 @@ impl SpecifierReducer for ExtensionProbeReducer {
         ctx: &mut ReducerContext<'_>,
     ) -> SpecifierResolution {
         // Only handle relative specifiers.
-        if !specifier.starts_with("./") && !specifier.starts_with("../") && specifier != "." {
+        if !specifier.starts_with("./")
+            && !specifier.starts_with("../")
+            && specifier != "."
+            && specifier != ".."
+        {
             return SpecifierResolution::Skip;
         }
 
