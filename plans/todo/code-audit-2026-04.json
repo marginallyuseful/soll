@@ -33,7 +33,7 @@
     {
       "id": "AUDIT-002",
       "title": "Add interner safety: bounds-checked get(), debug_assert on u32 overflow, reduce clones",
-      "status": "pending",
+      "status": "done",
       "depends_on": [],
       "objective": "Harden the string interner: (1) add a bounds-checked get() method returning Option<&str>; (2) add debug_assert! before u32 cast in intern()/intern_owned() to catch overflow; (3) eliminate unnecessary clone in intern_owned() by swapping insert order.",
       "context_files": [
@@ -56,7 +56,9 @@
         "relevant": "Standalone safety improvement; interner is used by all crates.",
         "timebound": "Yes — small additions to one file plus test."
       },
-      "notes": "The existing resolve() method is kept as-is for hot-path callers who know IDs are valid. get() is the safe alternative for external/untrusted IDs."
+      "notes": "The existing resolve() method is kept as-is for hot-path callers who know IDs are valid. get() is the safe alternative for external/untrusted IDs.",
+      "started_at": "2026-04-05T05:56:09.699129Z",
+      "completed_at": "2026-04-05T05:57:15.169624Z"
     },
     {
       "id": "AUDIT-003",
