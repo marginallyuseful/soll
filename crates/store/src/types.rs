@@ -32,8 +32,6 @@ pub struct CachedFileFact {
     pub exports: Vec<CachedExportRecord>,
     /// Dynamic `import()` expressions found in the file.
     pub dynamic_imports: Vec<CachedDynamicImportRecord>,
-    /// Test cases (describe/it/test blocks) found in the file.
-    pub test_cases: Vec<CachedTestCaseRecord>,
 }
 
 /// A single static import statement.
@@ -115,22 +113,6 @@ pub struct CachedDynamicImportRecord {
     pub span: CachedSpan,
 }
 
-/// A test case block (describe, it, or test).
-///
-/// Used by the affected-set algorithm to determine which specific tests
-/// need to run when a dependency changes.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct CachedTestCaseRecord {
-    /// Whether this is a describe block, it block, or test block.
-    pub kind: CachedTestCaseKind,
-    /// The test description string (first argument to describe/it/test).
-    pub name: String,
-    /// Symbols from imports that are referenced inside this test case.
-    pub symbols_used: Vec<String>,
-    /// Source span of the test case block.
-    pub span: CachedSpan,
-}
-
 /// A single named import binding.
 ///
 /// For `import { foo as bar } from "..."`, `imported` is `"foo"` (the exported
@@ -165,17 +147,6 @@ pub struct CachedSpan {
     pub start: u32,
     /// Byte offset one past the last character.
     pub end: u32,
-}
-
-/// The kind of test case block.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum CachedTestCaseKind {
-    /// A `describe(...)` block grouping related tests.
-    Describe,
-    /// An `it(...)` test case.
-    It,
-    /// A `test(...)` test case.
-    Test,
 }
 
 /// Classification of a source file by language or format.

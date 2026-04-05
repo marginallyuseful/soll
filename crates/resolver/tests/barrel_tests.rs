@@ -15,7 +15,6 @@ fn make_parsed_file(file_id: FileId, exports: Vec<ExportRecord>) -> ParsedFile {
         imports: vec![],
         exports,
         dynamic_imports: vec![],
-        test_cases: vec![],
     }
 }
 

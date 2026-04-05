@@ -32,7 +32,6 @@ fn empty_parsed_file(id: FileId) -> ParsedFile {
         imports: vec![],
         exports: vec![],
         dynamic_imports: vec![],
-        test_cases: vec![],
     }
 }
 

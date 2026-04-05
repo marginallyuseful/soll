@@ -62,15 +62,6 @@ mod lazy_deser {
                     end: 220,
                 },
             }],
-            test_cases: vec![CachedTestCaseRecord {
-                kind: CachedTestCaseKind::Test,
-                name: "does something".to_string(),
-                symbols_used: vec!["helper".to_string()],
-                span: CachedSpan {
-                    start: 300,
-                    end: 400,
-                },
-            }],
         }
     }
 
@@ -83,7 +74,6 @@ mod lazy_deser {
             imports: vec![],
             exports: vec![],
             dynamic_imports: vec![],
-            test_cases: vec![],
         }
     }
 
@@ -91,8 +81,8 @@ mod lazy_deser {
     // Functional equivalence: round-trip with rich facts
     // -----------------------------------------------------------------------
 
-    /// Verifies that rich facts (with imports, exports, dynamic imports, and
-    /// test cases) survive a write-flush-reopen cycle without data loss.
+    /// Verifies that rich facts (with imports, exports, and dynamic imports)
+    /// survive a write-flush-reopen cycle without data loss.
     /// This exercises the non-trivial postcard deserialization paths that the
     /// streaming decoder must handle correctly.
     #[test]
@@ -126,9 +116,6 @@ mod lazy_deser {
         assert!(loaded.exports[0].is_type_only);
         assert_eq!(loaded.dynamic_imports.len(), 1);
         assert_eq!(loaded.dynamic_imports[0].specifier, "./lazy");
-        assert_eq!(loaded.test_cases.len(), 1);
-        assert_eq!(loaded.test_cases[0].name, "does something");
-        assert_eq!(loaded.test_cases[0].symbols_used, vec!["helper"]);
     }
 
     // -----------------------------------------------------------------------

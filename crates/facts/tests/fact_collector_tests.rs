@@ -5,7 +5,7 @@
 
 use filescope_core::{DiagnosticBag, FileId, InternId, Interner, RootRelativePath};
 use filescope_facts::custom::traits::{CollectorContext, CollectorOutput, FactCollector};
-use filescope_parser::types::{DynamicImportRecord, ImportRecord, TestCaseKind, TestCaseRecord};
+use filescope_parser::types::{DynamicImportRecord, ImportRecord};
 use oxc_allocator::Allocator;
 use oxc_parser::Parser;
 use oxc_span::SourceType;
@@ -90,14 +90,12 @@ mod fact_collector_trait {
 
         let output = NoopCollector.collect(&ctx, &mut interner, &mut diagnostics);
         assert!(output.dynamic_imports.is_empty());
-        assert!(output.test_cases.is_empty());
     }
 
     #[test]
     fn collector_output_default_is_empty() {
         let output = CollectorOutput::default();
         assert!(output.dynamic_imports.is_empty());
-        assert!(output.test_cases.is_empty());
     }
 
     #[test]
@@ -148,236 +146,14 @@ mod collector_registry {
     }
 
     #[test]
-    fn with_defaults_registers_four_collectors() {
+    fn with_defaults_registers_three_collectors() {
         let registry = FactCollectorRegistry::new().with_defaults();
-        assert_eq!(registry.collectors().len(), 4);
+        assert_eq!(registry.collectors().len(), 3);
 
         let names: Vec<&str> = registry.collectors().iter().map(|c| c.name()).collect();
-        assert!(names.contains(&"TestCase"));
         assert!(names.contains(&"JestMock"));
         assert!(names.contains(&"DynamicRequire"));
         assert!(names.contains(&"ReactLazy"));
-    }
-}
-
-// ── FC-002: TestCaseCollector ────────────────────────────────────────────────
-
-mod test_case_collector {
-    use super::*;
-    use filescope_facts::custom::test_case::TestCaseCollector;
-
-    #[test]
-    fn detects_describe_block() {
-        let source = r#"
-import { PLogger } from '@scope/logger';
-describe('Logger tests', () => {
-    const logger = new PLogger();
-});
-"#;
-        let alloc = Allocator::default();
-        let program = parse_source(&alloc, source, false);
-        let path = rel_path();
-        let ctx = make_context(&program, source, &path, file_id(), false, &[]);
-        let mut interner = Interner::new();
-        let mut diag = DiagnosticBag::new();
-
-        let output = TestCaseCollector::new().collect(&ctx, &mut interner, &mut diag);
-        let describes: Vec<_> = output
-            .test_cases
-            .iter()
-            .filter(|t| t.kind == TestCaseKind::Describe)
-            .collect();
-        assert_eq!(describes.len(), 1);
-        assert_eq!(describes[0].name, "Logger tests");
-    }
-
-    #[test]
-    fn detects_it_block() {
-        let source = r#"
-import { PLogger } from '@scope/logger';
-it('logs messages', () => {
-    const logger = new PLogger();
-});
-"#;
-        let alloc = Allocator::default();
-        let program = parse_source(&alloc, source, false);
-        let path = rel_path();
-        let ctx = make_context(&program, source, &path, file_id(), false, &[]);
-        let mut interner = Interner::new();
-        let mut diag = DiagnosticBag::new();
-
-        let output = TestCaseCollector::new().collect(&ctx, &mut interner, &mut diag);
-        let its: Vec<_> = output
-            .test_cases
-            .iter()
-            .filter(|t| t.kind == TestCaseKind::It)
-            .collect();
-        assert_eq!(its.len(), 1);
-        assert_eq!(its[0].name, "logs messages");
-    }
-
-    #[test]
-    fn detects_test_block() {
-        let source = r#"
-test('creates logger', () => {
-    console.log('hello');
-});
-"#;
-        let alloc = Allocator::default();
-        let program = parse_source(&alloc, source, false);
-        let path = rel_path();
-        let ctx = make_context(&program, source, &path, file_id(), false, &[]);
-        let mut interner = Interner::new();
-        let mut diag = DiagnosticBag::new();
-
-        let output = TestCaseCollector::new().collect(&ctx, &mut interner, &mut diag);
-        let tests: Vec<_> = output
-            .test_cases
-            .iter()
-            .filter(|t| t.kind == TestCaseKind::Test)
-            .collect();
-        assert_eq!(tests.len(), 1);
-        assert_eq!(tests[0].name, "creates logger");
-    }
-
-    #[test]
-    fn tracks_symbol_usage() {
-        let source = r#"
-import { PLogger } from '@scope/logger';
-import { createEnvConfig } from '@scope/env-config';
-it('logs messages', () => {
-    const logger = new PLogger();
-});
-it('creates config', () => {
-    const config = createEnvConfig();
-});
-"#;
-        let alloc = Allocator::default();
-        let program = parse_source(&alloc, source, false);
-        let path = rel_path();
-        // Build import records so the collector knows about imported symbols.
-        let mut interner = Interner::new();
-        let mut diag = DiagnosticBag::new();
-        // Parse with the real parser to get imports
-        let parsed = filescope_parser::parse_typescript(
-            source,
-            file_id(),
-            false,
-            false,
-            &mut interner,
-            &mut diag,
-        );
-        let ctx = make_context(&program, source, &path, file_id(), false, &parsed.imports);
-
-        let output = TestCaseCollector::new().collect(&ctx, &mut interner, &mut diag);
-        assert_eq!(output.test_cases.len(), 2);
-
-        let log_test = &output.test_cases[0];
-        assert_eq!(log_test.name, "logs messages");
-        let symbols: Vec<_> = log_test
-            .symbols_used
-            .iter()
-            .map(|s| s.resolve(&interner))
-            .collect();
-        assert!(symbols.contains(&"PLogger"));
-        assert!(!symbols.contains(&"createEnvConfig"));
-
-        let config_test = &output.test_cases[1];
-        assert_eq!(config_test.name, "creates config");
-        let symbols: Vec<_> = config_test
-            .symbols_used
-            .iter()
-            .map(|s| s.resolve(&interner))
-            .collect();
-        assert!(symbols.contains(&"createEnvConfig"));
-        assert!(!symbols.contains(&"PLogger"));
-    }
-
-    #[test]
-    fn no_test_blocks_returns_empty() {
-        let source = r#"
-import { foo } from './module';
-export const bar = foo();
-"#;
-        let alloc = Allocator::default();
-        let program = parse_source(&alloc, source, false);
-        let path = rel_path();
-        let ctx = make_context(&program, source, &path, file_id(), false, &[]);
-        let mut interner = Interner::new();
-        let mut diag = DiagnosticBag::new();
-
-        let output = TestCaseCollector::new().collect(&ctx, &mut interner, &mut diag);
-        assert!(output.test_cases.is_empty());
-    }
-
-    #[test]
-    fn nested_describe_and_it() {
-        let source = r#"
-import { PLogger } from '@scope/logger';
-describe('Logger', () => {
-    it('logs info', () => {
-        const l = new PLogger();
-    });
-    it('logs error', () => {
-        console.log('no logger here');
-    });
-});
-"#;
-        let alloc = Allocator::default();
-        let program = parse_source(&alloc, source, false);
-        let path = rel_path();
-        let mut interner = Interner::new();
-        let mut diag = DiagnosticBag::new();
-        let parsed = filescope_parser::parse_typescript(
-            source,
-            file_id(),
-            false,
-            false,
-            &mut interner,
-            &mut diag,
-        );
-        let ctx = make_context(&program, source, &path, file_id(), false, &parsed.imports);
-
-        let output = TestCaseCollector::new().collect(&ctx, &mut interner, &mut diag);
-        assert!(output.test_cases.len() >= 3); // 1 describe + 2 its
-
-        let its: Vec<_> = output
-            .test_cases
-            .iter()
-            .filter(|t| t.kind == TestCaseKind::It)
-            .collect();
-        assert_eq!(its.len(), 2);
-
-        let logs_info = its.iter().find(|t| t.name == "logs info").unwrap();
-        let symbols: Vec<_> = logs_info
-            .symbols_used
-            .iter()
-            .map(|s| s.resolve(&interner))
-            .collect();
-        assert!(symbols.contains(&"PLogger"));
-
-        let logs_error = its.iter().find(|t| t.name == "logs error").unwrap();
-        let symbols: Vec<_> = logs_error
-            .symbols_used
-            .iter()
-            .map(|s| s.resolve(&interner))
-            .collect();
-        assert!(!symbols.contains(&"PLogger"));
-    }
-
-    #[test]
-    fn collector_name_is_test_case() {
-        assert_eq!(TestCaseCollector::new().name(), "TestCase");
-    }
-
-    #[test]
-    fn applies_to_all_ts_family_languages() {
-        let collector = TestCaseCollector::new();
-        let languages = collector.languages();
-        assert!(languages.contains(&filescope_core::category::Language::TypeScript));
-        assert!(languages.contains(&filescope_core::category::Language::TypeScriptReact));
-        assert!(languages.contains(&filescope_core::category::Language::JavaScript));
-        assert!(languages.contains(&filescope_core::category::Language::JavaScriptReact));
     }
 }
 
@@ -451,20 +227,6 @@ jest.spyOn(obj, 'method');
 
         let output = JestMockCollector::new().collect(&ctx, &mut interner, &mut diag);
         assert!(output.dynamic_imports.is_empty());
-    }
-
-    #[test]
-    fn produces_no_test_cases() {
-        let source = r#"jest.mock('./utils');"#;
-        let alloc = Allocator::default();
-        let program = parse_source(&alloc, source, false);
-        let path = rel_path();
-        let ctx = make_context(&program, source, &path, file_id(), false, &[]);
-        let mut interner = Interner::new();
-        let mut diag = DiagnosticBag::new();
-
-        let output = JestMockCollector::new().collect(&ctx, &mut interner, &mut diag);
-        assert!(output.test_cases.is_empty());
     }
 
     #[test]
@@ -649,13 +411,6 @@ describe('suite', () => {
 
         let fact = fact.expect("should extract fact");
 
-        // TestCaseCollector should have found describe + it
-        assert!(
-            fact.parsed.test_cases.len() >= 2,
-            "expected at least 2 test cases, got {}",
-            fact.parsed.test_cases.len()
-        );
-
         // JestMockCollector should have found jest.mock('./bar')
         let jest_mock_specifiers: Vec<_> = fact
             .parsed
@@ -667,44 +422,6 @@ describe('suite', () => {
             jest_mock_specifiers.contains(&"./bar"),
             "expected jest.mock('./bar') in dynamic_imports, got: {:?}",
             jest_mock_specifiers
-        );
-    }
-
-    #[test]
-    fn empty_registry_produces_no_test_cases() {
-        use filescope_core::vfs::MemoryFs;
-        use std::path::Path;
-
-        let root = Path::new("/project");
-        let file_path = root.join("src/test.test.ts");
-        let source = r#"
-describe('suite', () => {
-    it('works', () => {});
-});
-"#;
-        let mut vfs = MemoryFs::new();
-        vfs.add(&file_path, source);
-
-        let mut interner = Interner::new();
-        let mut diagnostics = DiagnosticBag::new();
-        let file_id = FileId::new(interner.intern(file_path.to_str().unwrap()));
-
-        let registry = FactCollectorRegistry::new(); // no collectors
-        let fact = filescope_facts::extract::extract_file_fact(
-            &file_path,
-            root,
-            file_id,
-            &mut interner,
-            &vfs,
-            &mut diagnostics,
-            &registry,
-        );
-
-        let fact = fact.expect("should extract fact");
-        // With no TestCaseCollector registered, test_cases should be empty.
-        assert!(
-            fact.parsed.test_cases.is_empty(),
-            "expected no test cases with empty registry"
         );
     }
 
@@ -736,9 +453,7 @@ test('hello', () => {});
             None,
         );
 
-        // Should have one fact with one test case.
+        // Should have one fact.
         assert_eq!(facts.len(), 1);
-        let fact = facts.iter().next().unwrap().1;
-        assert!(!fact.parsed.test_cases.is_empty());
     }
 }

@@ -75,26 +75,6 @@ pub struct DynamicImportRecord {
     pub span: Span,
 }
 
-/// The kind of test-framework call (Jest/Vitest conventions).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TestCaseKind {
-    Describe,
-    It,
-    Test,
-}
-
-/// A detected test case (`describe`, `it`, or `test` call).
-///
-/// Tracks which imported symbols appear inside the test callback so the
-/// graph crate can determine which tests are affected by a given change.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TestCaseRecord {
-    pub kind: TestCaseKind,
-    pub name: String,
-    pub symbols_used: Vec<SymbolId>,
-    pub span: Span,
-}
-
 /// The complete parse result for a single source file.
 ///
 /// Produced by [`parse_typescript`](crate::typescript::parse_typescript) and
@@ -105,5 +85,4 @@ pub struct ParsedFile {
     pub imports: Vec<ImportRecord>,
     pub exports: Vec<ExportRecord>,
     pub dynamic_imports: Vec<DynamicImportRecord>,
-    pub test_cases: Vec<TestCaseRecord>,
 }

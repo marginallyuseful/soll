@@ -5,7 +5,7 @@
 //! AST after the core parse and contribute additional facts to the pipeline.
 
 use filescope_core::{category::Language, DiagnosticBag, FileId, Interner, RootRelativePath};
-use filescope_parser::types::{DynamicImportRecord, ImportRecord, TestCaseRecord};
+use filescope_parser::types::{DynamicImportRecord, ImportRecord};
 
 /// A named pattern detector that extracts additional facts from source files.
 ///
@@ -104,10 +104,4 @@ pub struct CollectorOutput {
     /// core parse. Callers (e.g. `JestMockCollector`) record `jest.mock()`
     /// paths here so the graph treats them as real dependency edges.
     pub dynamic_imports: Vec<DynamicImportRecord>,
-
-    /// Test cases detected by this collector.
-    ///
-    /// Set by `TestCaseCollector`. The core parse does not populate this
-    /// field — all test case detection is delegated to collectors.
-    pub test_cases: Vec<TestCaseRecord>,
 }

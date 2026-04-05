@@ -20,7 +20,6 @@ mod flat_file_cache {
             imports: vec![],
             exports: vec![],
             dynamic_imports: vec![],
-            test_cases: vec![],
         }
     }
 

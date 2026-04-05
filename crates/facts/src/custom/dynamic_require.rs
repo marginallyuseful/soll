@@ -64,10 +64,7 @@ impl FactCollector for DynamicRequireCollector {
         for stmt in &ctx.program.body {
             collect_require_stmt(stmt, interner, &mut dynamic_imports);
         }
-        CollectorOutput {
-            dynamic_imports,
-            test_cases: Vec::new(),
-        }
+        CollectorOutput { dynamic_imports }
     }
 }
 

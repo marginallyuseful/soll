@@ -34,7 +34,7 @@ use filescope_core::path::RootRelativePath;
 use filescope_core::{DiagnosticBag, Interner, Vfs};
 use filescope_parser::types::{
     DynamicImportRecord, ExportKind, ExportRecord, ExportedName, ImportRecord, ImportedName,
-    ParsedFile, TestCaseRecord,
+    ParsedFile,
 };
 use filescope_store::traits::FactsCache;
 use filescope_store::types::CachedFileFact;
@@ -573,20 +573,6 @@ fn remap_dynamic_import(
     rec
 }
 
-/// Remaps a [`TestCaseRecord`], re-interning all used symbol IDs.
-fn remap_test_case(
-    mut rec: TestCaseRecord,
-    local_interner: &Interner,
-    shared: &mut Interner,
-) -> TestCaseRecord {
-    rec.symbols_used = rec
-        .symbols_used
-        .into_iter()
-        .map(|s| remap_symbol_id(s, local_interner, shared))
-        .collect();
-    rec
-}
-
 /// Remaps a [`ParsedFile`], re-interning all `InternId`-based fields.
 fn remap_parsed_file(
     parsed: ParsedFile,
@@ -610,11 +596,6 @@ fn remap_parsed_file(
             .into_iter()
             .map(|r| remap_dynamic_import(r, local_interner, shared))
             .collect(),
-        test_cases: parsed
-            .test_cases
-            .into_iter()
-            .map(|r| remap_test_case(r, local_interner, shared))
-            .collect(),
     }
 }
 
@@ -636,7 +617,6 @@ fn remap_fact(fact: &mut FileFact, local: &Interner, shared: &mut Interner) {
             imports: Vec::new(),
             exports: Vec::new(),
             dynamic_imports: Vec::new(),
-            test_cases: Vec::new(),
         },
     );
     fact.parsed = remap_parsed_file(parsed, local, shared);

@@ -124,7 +124,7 @@ fn facts_pipeline_build_returns_timing() {
         .map(|(n, _)| n.as_str())
         .collect();
     assert!(
-        enrich_names.contains(&"ContentHash"),
-        "ContentHash must be in enrichment_reducers"
+        enrich_names.contains(&"BarrelClassifier"),
+        "BarrelClassifier must be in enrichment_reducers"
     );
 }

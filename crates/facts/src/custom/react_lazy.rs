@@ -68,10 +68,7 @@ impl FactCollector for ReactLazyCollector {
         for stmt in &ctx.program.body {
             collect_dynamic_import_stmt(stmt, interner, &mut dynamic_imports);
         }
-        CollectorOutput {
-            dynamic_imports,
-            test_cases: Vec::new(),
-        }
+        CollectorOutput { dynamic_imports }
     }
 }
 

@@ -9,7 +9,7 @@ mod cache_convert {
     use filescope_facts::types::{ContentHash, FileFact};
     use filescope_parser::types::{
         DynamicImportRecord, ExportKind, ExportRecord, ExportedName, ImportRecord, ImportedName,
-        ParsedFile, TestCaseKind, TestCaseRecord,
+        ParsedFile,
     };
 
     /// Helper: build a fully-populated FileFact with diverse import/export/test data.
@@ -203,35 +203,6 @@ mod cache_convert {
                         end: 540,
                     },
                 }],
-                test_cases: vec![
-                    TestCaseRecord {
-                        kind: TestCaseKind::Describe,
-                        name: "Button component".to_owned(),
-                        symbols_used: vec![sym_button],
-                        span: Span {
-                            start: 600,
-                            end: 800,
-                        },
-                    },
-                    TestCaseRecord {
-                        kind: TestCaseKind::It,
-                        name: "renders correctly".to_owned(),
-                        symbols_used: vec![sym_button, sym_react],
-                        span: Span {
-                            start: 620,
-                            end: 700,
-                        },
-                    },
-                    TestCaseRecord {
-                        kind: TestCaseKind::Test,
-                        name: "handles click".to_owned(),
-                        symbols_used: vec![],
-                        span: Span {
-                            start: 710,
-                            end: 790,
-                        },
-                    },
-                ],
             },
         }
     }
@@ -370,26 +341,6 @@ mod cache_convert {
             );
             assert_eq!(r.span, o.span);
         }
-
-        // Test cases
-        assert_eq!(
-            restored.parsed.test_cases.len(),
-            original.parsed.test_cases.len()
-        );
-        for (r, o) in restored
-            .parsed
-            .test_cases
-            .iter()
-            .zip(original.parsed.test_cases.iter())
-        {
-            assert_eq!(r.kind, o.kind);
-            assert_eq!(r.name, o.name);
-            assert_eq!(r.symbols_used.len(), o.symbols_used.len());
-            for (rs, os) in r.symbols_used.iter().zip(o.symbols_used.iter()) {
-                assert_eq!(fresh_interner.resolve(rs.0), orig_interner.resolve(os.0));
-            }
-            assert_eq!(r.span, o.span);
-        }
     }
 
     /// to_cached produces correct string values in the cached representation.
@@ -434,12 +385,6 @@ mod cache_convert {
 
         // Dynamic import
         assert_eq!(cached.dynamic_imports[0].specifier, "./LazyComponent");
-
-        // Test cases
-        assert_eq!(cached.test_cases[0].name, "Button component");
-        assert_eq!(cached.test_cases[0].symbols_used, vec!["Button"]);
-        assert_eq!(cached.test_cases[1].symbols_used, vec!["Button", "React"]);
-        assert!(cached.test_cases[2].symbols_used.is_empty());
     }
 
     /// Empty fact (no imports, exports, dynamic imports, test cases) round-trips correctly.
@@ -459,7 +404,6 @@ mod cache_convert {
                 imports: vec![],
                 exports: vec![],
                 dynamic_imports: vec![],
-                test_cases: vec![],
             },
         };
 
@@ -467,7 +411,6 @@ mod cache_convert {
         assert!(cached.imports.is_empty());
         assert!(cached.exports.is_empty());
         assert!(cached.dynamic_imports.is_empty());
-        assert!(cached.test_cases.is_empty());
         assert_eq!(
             cached.category,
             filescope_store::types::CachedFileCategory::Unknown
@@ -481,7 +424,6 @@ mod cache_convert {
         assert!(restored.parsed.imports.is_empty());
         assert!(restored.parsed.exports.is_empty());
         assert!(restored.parsed.dynamic_imports.is_empty());
-        assert!(restored.parsed.test_cases.is_empty());
     }
 
     /// All FileCategory variants survive the round-trip.
@@ -513,7 +455,6 @@ mod cache_convert {
                     imports: vec![],
                     exports: vec![],
                     dynamic_imports: vec![],
-                    test_cases: vec![],
                 },
             };
             let cached = to_cached(&fact, &interner);
@@ -562,7 +503,6 @@ mod cache_convert {
                         span: Span { start: 0, end: 10 },
                     }],
                     dynamic_imports: vec![],
-                    test_cases: vec![],
                 },
             };
 
@@ -615,39 +555,6 @@ mod cache_convert {
         }
     }
 
-    /// All TestCaseKind variants survive the round-trip.
-    #[test]
-    fn all_test_case_kind_variants_round_trip() {
-        let kinds = vec![TestCaseKind::Describe, TestCaseKind::It, TestCaseKind::Test];
-
-        for kind in kinds {
-            let mut interner = Interner::new();
-            let file_id = FileId::new(interner.intern("test.ts"));
-            let fact = FileFact {
-                file_id,
-                path: RootRelativePath::new("test.ts"),
-                category: FileCategory::Source(Language::TypeScript),
-                content_hash: ContentHash([0; 8]),
-                parsed: ParsedFile {
-                    file_id,
-                    imports: vec![],
-                    exports: vec![],
-                    dynamic_imports: vec![],
-                    test_cases: vec![TestCaseRecord {
-                        kind,
-                        name: "test".to_owned(),
-                        symbols_used: vec![],
-                        span: Span { start: 0, end: 10 },
-                    }],
-                },
-            };
-            let cached = to_cached(&fact, &interner);
-            let mut fresh = Interner::new();
-            let restored = from_cached(&cached, &mut fresh);
-            assert_eq!(restored.parsed.test_cases[0].kind, kind);
-        }
-    }
-
     /// Spans are preserved exactly through the round-trip.
     #[test]
     fn spans_preserved_through_round_trip() {
@@ -679,7 +586,6 @@ mod cache_convert {
                         end: u32::MAX,
                     },
                 }],
-                test_cases: vec![],
             },
         };
 

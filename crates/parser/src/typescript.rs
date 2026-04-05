@@ -22,11 +22,6 @@ use crate::types::{
 /// and dynamic `import()` calls. Parse errors are pushed into `diagnostics` rather
 /// than failing, so callers always receive a best-effort result.
 ///
-/// Test case extraction is no longer performed here — it is delegated to
-/// [`filescope_facts::custom::test_case::TestCaseCollector`] which runs after
-/// the core parse via the [`FactCollectorRegistry`] pipeline. The returned
-/// [`ParsedFile`] always has `test_cases: Vec::new()`.
-///
 /// When `is_tsx` is true, uses the TSX source type which supports JSX syntax.
 /// When `is_dts` is true, uses the ambient declaration source type which
 /// tolerates `declare` statements without initializers (e.g. `declare const x: number;`).
@@ -123,9 +118,6 @@ pub fn parse_typescript(
         imports,
         exports,
         dynamic_imports,
-        // Test case extraction is delegated to TestCaseCollector via the
-        // FactCollectorRegistry pipeline in extract_file_fact (FC-005).
-        test_cases: Vec::new(),
     }
 }
 
@@ -827,17 +819,6 @@ mod tests {
             }
             other => panic!("expected ReExportNamespace, got {:?}", other),
         }
-    }
-
-    /// Verifies that parse_typescript no longer extracts test cases —
-    /// that responsibility is now handled by TestCaseCollector (FC-005).
-    #[test]
-    fn test_cases_are_not_extracted_by_parse_typescript() {
-        let (file, _) = parse("test('my test', function() {}); describe('suite', () => {});");
-        assert!(
-            file.test_cases.is_empty(),
-            "parse_typescript must not extract test cases; use TestCaseCollector instead"
-        );
     }
 
     #[test]

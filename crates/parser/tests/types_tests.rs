@@ -111,37 +111,6 @@ fn parser_types_dynamic_import_record() {
 }
 
 #[test]
-fn parser_types_test_case_kind_variants() {
-    let describe = TestCaseKind::Describe;
-    let it = TestCaseKind::It;
-    let test = TestCaseKind::Test;
-
-    assert_ne!(describe, it);
-    assert_ne!(it, test);
-    assert_ne!(describe, test);
-}
-
-#[test]
-fn parser_types_test_case_record() {
-    let mut interner = Interner::new();
-    let sym = SymbolId::new(interner.intern("PLogger"));
-
-    let record = TestCaseRecord {
-        kind: TestCaseKind::It,
-        name: "logs messages".to_string(),
-        symbols_used: vec![sym],
-        span: Span {
-            start: 100,
-            end: 200,
-        },
-    };
-
-    assert_eq!(record.kind, TestCaseKind::It);
-    assert_eq!(record.name, "logs messages");
-    assert_eq!(record.symbols_used.len(), 1);
-}
-
-#[test]
 fn parser_types_parsed_file_construction() {
     let file_id = FileId::new(InternId(0));
 
@@ -150,14 +119,12 @@ fn parser_types_parsed_file_construction() {
         imports: vec![],
         exports: vec![],
         dynamic_imports: vec![],
-        test_cases: vec![],
     };
 
     assert_eq!(parsed.file_id, file_id);
     assert!(parsed.imports.is_empty());
     assert!(parsed.exports.is_empty());
     assert!(parsed.dynamic_imports.is_empty());
-    assert!(parsed.test_cases.is_empty());
 }
 
 #[test]

@@ -48,7 +48,6 @@ use filescope_facts::custom::dynamic_require::DynamicRequireCollector;
 use filescope_facts::custom::jest_mock::JestMockCollector;
 use filescope_facts::custom::react_lazy::ReactLazyCollector;
 use filescope_facts::custom::registry::FactCollectorRegistry;
-use filescope_facts::custom::test_case::TestCaseCollector;
 use filescope_graph::affected::AffectedSet;
 use filescope_store::flat_file::FlatFileCache;
 use filescope_store::types::CACHE_SCHEMA_VERSION;
@@ -558,7 +557,6 @@ fn reducer_group(items: &[(String, u64)]) -> ReducerGroupTiming {
 /// Parses a comma-separated list of collector names. Recognised values:
 /// - `all` — registers all four built-in collectors.
 /// - `none` — returns an empty registry (same as omitting the flag).
-/// - `test-case` — registers [`TestCaseCollector`].
 /// - `jest-mock` — registers [`JestMockCollector`].
 /// - `dynamic-require` — registers [`DynamicRequireCollector`].
 /// - `react-lazy` — registers [`ReactLazyCollector`].
@@ -579,7 +577,6 @@ fn build_registry_from_flag(flag: Option<&str>) -> FactCollectorRegistry {
     let mut registry = FactCollectorRegistry::new();
     for name in names {
         registry = match name {
-            "test-case" => registry.add(TestCaseCollector::new()),
             "jest-mock" => registry.add(JestMockCollector::new()),
             "dynamic-require" => registry.add(DynamicRequireCollector::new()),
             "react-lazy" => registry.add(ReactLazyCollector::new()),

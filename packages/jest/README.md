@@ -1,6 +1,6 @@
 # @file-scopr/jest
 
-Jest integration for file-scopr — scope test runs to only the files (and optionally test cases) affected by a set of changed files.
+Jest integration for file-scopr — scope test runs to only the files affected by a set of changed files.
 
 ## Quick start (preset)
 
@@ -32,7 +32,6 @@ packages/jest/
   src/
     index.ts               # public API: FileScoprConfig → AffectedTestResult
     file-granularity.ts    # file-level scoping (pattern building, result shaping)
-    symbol-granularity.ts  # symbol-level scoping (test-case-level filtering)
     git.ts                 # git merge-base diff helpers
     discovery.ts           # tsconfig-based source file discovery
     sequencer.ts           # custom TestSequencer (filters to affected files)
@@ -49,13 +48,6 @@ packages/jest/
 | **Sequencer** (`sequencer.ts`) | Extends `@jest/test-sequencer` to filter `sort()` results to affected test files |
 | **Watch plugin** (`watch-plugin.ts`) | Implements `shouldRunTestSuite` hook; caches affected set per run |
 | **Preset** (`jest-preset.ts`) | Wires sequencer + watch plugin into Jest config |
-
-### Granularity modes
-
-| Mode     | What runs                         | Jest flags produced              |
-|----------|-----------------------------------|----------------------------------|
-| `file`   | Entire affected test files        | `--testPathPattern`              |
-| `symbol` | Individual affected test cases    | `--testPathPattern` + `--testNamePattern` |
 
 ## Running all tests
 

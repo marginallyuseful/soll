@@ -188,7 +188,6 @@ pub fn extract_file_fact(
         for collector in registry.collectors() {
             let output = collector.collect(&ctx, interner, diagnostics);
             parsed.dynamic_imports.extend(output.dynamic_imports);
-            parsed.test_cases.extend(output.test_cases);
         }
     }
 

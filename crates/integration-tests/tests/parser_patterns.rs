@@ -12,7 +12,7 @@
 //! cargo nextest run -p integration-tests --run-ignored=all -E 'test(pattern_)'
 //! ```
 
-use filescope_parser::types::{ExportKind, TestCaseKind};
+use filescope_parser::types::ExportKind;
 use integration_tests::harness::RepoFixture;
 use integration_tests::parse_helper::parse_fixture_file;
 use integration_tests::repos::{TRPC, TURBOREPO};
@@ -317,68 +317,6 @@ mod exports {
         assert!(
             found,
             "expected at least one named re-export with alias (local != exported)"
-        );
-    }
-}
-
-mod test_cases {
-    use super::*;
-
-    const TEST_FILE: &str = "packages/react-query/test/createQueryUtils.test.ts";
-
-    #[test]
-    #[ignore = "requires OSS repo clone"]
-    fn pattern_describe_block() {
-        let fixture = trpc_fixture();
-        let result = parse_fixture_file(&fixture, TEST_FILE);
-        // At least one Describe test case.
-        let found = result
-            .parsed
-            .test_cases
-            .iter()
-            .any(|tc| tc.kind == TestCaseKind::Describe);
-        assert!(found, "expected at least one describe block");
-    }
-
-    #[test]
-    #[ignore = "requires OSS repo clone"]
-    fn pattern_it_or_test_block() {
-        let fixture = trpc_fixture();
-        let result = parse_fixture_file(&fixture, TEST_FILE);
-        // At least one It or Test test case.
-        let found = result
-            .parsed
-            .test_cases
-            .iter()
-            .any(|tc| tc.kind == TestCaseKind::It || tc.kind == TestCaseKind::Test);
-        assert!(found, "expected at least one it/test block");
-    }
-
-    #[test]
-    #[ignore = "requires OSS repo clone"]
-    fn pattern_nested_describe_it_with_symbols() {
-        let fixture = trpc_fixture();
-        let result = parse_fixture_file(&fixture, TEST_FILE);
-        // A describe exists, an it/test exists, and at least one it/test has symbols_used.len() >= 1.
-        let has_describe = result
-            .parsed
-            .test_cases
-            .iter()
-            .any(|tc| tc.kind == TestCaseKind::Describe);
-        let has_it_or_test = result
-            .parsed
-            .test_cases
-            .iter()
-            .any(|tc| tc.kind == TestCaseKind::It || tc.kind == TestCaseKind::Test);
-        let has_symbols = result.parsed.test_cases.iter().any(|tc| {
-            (tc.kind == TestCaseKind::It || tc.kind == TestCaseKind::Test)
-                && !tc.symbols_used.is_empty()
-        });
-        assert!(has_describe, "expected at least one describe block");
-        assert!(has_it_or_test, "expected at least one it/test block");
-        assert!(
-            has_symbols,
-            "expected at least one it/test block with symbols_used.len() >= 1"
         );
     }
 }

@@ -18,12 +18,12 @@ use filescope_core::path::RootRelativePath;
 use filescope_core::{FileId, ModuleSpecifier, Span, SymbolId};
 use filescope_parser::types::{
     DynamicImportRecord, ExportKind, ExportRecord, ExportedName, ImportRecord, ImportedName,
-    ParsedFile, TestCaseKind, TestCaseRecord,
+    ParsedFile,
 };
 use filescope_store::types::{
     CachedDataLanguage, CachedDynamicImportRecord, CachedExportKind, CachedExportRecord,
     CachedExportedName, CachedFileCategory, CachedFileFact, CachedImportRecord, CachedImportedName,
-    CachedLanguage, CachedSpan, CachedTestCaseKind, CachedTestCaseRecord,
+    CachedLanguage, CachedSpan,
 };
 
 use crate::types::ContentHash;
@@ -60,12 +60,6 @@ pub fn to_cached(fact: &crate::types::FileFact, interner: &Interner) -> CachedFi
             .iter()
             .map(|di| convert_dynamic_import_to_cached(di, interner))
             .collect(),
-        test_cases: fact
-            .parsed
-            .test_cases
-            .iter()
-            .map(|tc| convert_test_case_to_cached(tc, interner))
-            .collect(),
     }
 }
 
@@ -100,11 +94,6 @@ pub fn from_cached(cached: &CachedFileFact, interner: &mut Interner) -> crate::t
                 .dynamic_imports
                 .iter()
                 .map(|di| convert_dynamic_import_from_cached(di, interner))
-                .collect(),
-            test_cases: cached
-                .test_cases
-                .iter()
-                .map(|tc| convert_test_case_from_cached(tc, interner))
                 .collect(),
         },
     }
@@ -333,46 +322,5 @@ fn convert_dynamic_import_from_cached(
     DynamicImportRecord {
         specifier: ModuleSpecifier::new(interner.intern(&di.specifier)),
         span: convert_span_from_cached(di.span),
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Test case conversions
-// ---------------------------------------------------------------------------
-
-fn convert_test_case_to_cached(tc: &TestCaseRecord, interner: &Interner) -> CachedTestCaseRecord {
-    CachedTestCaseRecord {
-        kind: match tc.kind {
-            TestCaseKind::Describe => CachedTestCaseKind::Describe,
-            TestCaseKind::It => CachedTestCaseKind::It,
-            TestCaseKind::Test => CachedTestCaseKind::Test,
-        },
-        name: tc.name.clone(),
-        symbols_used: tc
-            .symbols_used
-            .iter()
-            .map(|s| interner.resolve(s.0).to_owned())
-            .collect(),
-        span: convert_span_to_cached(tc.span),
-    }
-}
-
-fn convert_test_case_from_cached(
-    tc: &CachedTestCaseRecord,
-    interner: &mut Interner,
-) -> TestCaseRecord {
-    TestCaseRecord {
-        kind: match tc.kind {
-            CachedTestCaseKind::Describe => TestCaseKind::Describe,
-            CachedTestCaseKind::It => TestCaseKind::It,
-            CachedTestCaseKind::Test => TestCaseKind::Test,
-        },
-        name: tc.name.clone(),
-        symbols_used: tc
-            .symbols_used
-            .iter()
-            .map(|s| SymbolId::new(interner.intern(s)))
-            .collect(),
-        span: convert_span_from_cached(tc.span),
     }
 }

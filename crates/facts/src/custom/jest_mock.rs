@@ -64,10 +64,7 @@ impl FactCollector for JestMockCollector {
             collect_jest_mocks_stmt(stmt, interner, &mut dynamic_imports);
         }
 
-        CollectorOutput {
-            dynamic_imports,
-            ..CollectorOutput::default()
-        }
+        CollectorOutput { dynamic_imports }
     }
 }
 

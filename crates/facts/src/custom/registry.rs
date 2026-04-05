@@ -7,7 +7,7 @@
 
 use crate::custom::{
     dynamic_require::DynamicRequireCollector, jest_mock::JestMockCollector,
-    react_lazy::ReactLazyCollector, test_case::TestCaseCollector, traits::FactCollector,
+    react_lazy::ReactLazyCollector, traits::FactCollector,
 };
 
 /// Owns an ordered list of [`FactCollector`] instances and provides iteration.
@@ -54,18 +54,16 @@ impl FactCollectorRegistry {
         self
     }
 
-    /// Registers the four built-in collectors and returns `self` for chaining.
+    /// Registers the built-in collectors and returns `self` for chaining.
     ///
     /// Adds the following collectors in order:
-    /// 1. [`TestCaseCollector`] — detects `describe`/`it`/`test` calls
-    /// 2. [`JestMockCollector`] — detects `jest.mock()` calls
-    /// 3. [`DynamicRequireCollector`] — detects `require()` calls
-    /// 4. [`ReactLazyCollector`] — detects `import()` expressions
+    /// 1. [`JestMockCollector`] — detects `jest.mock()` calls
+    /// 2. [`DynamicRequireCollector`] — detects `require()` calls
+    /// 3. [`ReactLazyCollector`] — detects `import()` expressions
     ///
     /// This is the recommended setup for the CLI and full-featured adapters.
     pub fn with_defaults(self) -> Self {
-        self.add(TestCaseCollector::new())
-            .add(JestMockCollector::new())
+        self.add(JestMockCollector::new())
             .add(DynamicRequireCollector::new())
             .add(ReactLazyCollector::new())
     }

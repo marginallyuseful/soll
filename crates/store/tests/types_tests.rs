@@ -2,7 +2,7 @@ mod store_types {
     use filescope_store::{
         CachedDynamicImportRecord, CachedExportKind, CachedExportRecord, CachedExportedName,
         CachedFileCategory, CachedFileFact, CachedImportRecord, CachedImportedName, CachedLanguage,
-        CachedSpan, CachedTestCaseKind, CachedTestCaseRecord,
+        CachedSpan,
     };
 
     #[test]
@@ -116,35 +116,6 @@ mod store_types {
                     end: 430,
                 },
             }],
-            test_cases: vec![
-                CachedTestCaseRecord {
-                    kind: CachedTestCaseKind::Describe,
-                    name: "Button component".to_string(),
-                    symbols_used: vec!["Button".to_string(), "React".to_string()],
-                    span: CachedSpan {
-                        start: 500,
-                        end: 800,
-                    },
-                },
-                CachedTestCaseRecord {
-                    kind: CachedTestCaseKind::It,
-                    name: "renders correctly".to_string(),
-                    symbols_used: vec!["Button".to_string()],
-                    span: CachedSpan {
-                        start: 520,
-                        end: 600,
-                    },
-                },
-                CachedTestCaseRecord {
-                    kind: CachedTestCaseKind::Test,
-                    name: "handles click".to_string(),
-                    symbols_used: vec!["Button".to_string(), "useState".to_string()],
-                    span: CachedSpan {
-                        start: 601,
-                        end: 750,
-                    },
-                },
-            ],
         };
 
         let bytes = postcard::to_allocvec(&fact).expect("serialization should succeed");
@@ -163,7 +134,6 @@ mod store_types {
             imports: vec![],
             exports: vec![],
             dynamic_imports: vec![],
-            test_cases: vec![],
         };
 
         let bytes = postcard::to_allocvec(&fact).expect("serialization should succeed");
