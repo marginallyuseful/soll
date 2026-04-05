@@ -11,7 +11,7 @@
 
 import type { Test } from "@jest/test-result";
 import Sequencer from "@jest/test-sequencer";
-import { getChangedFiles } from "./git";
+import { getChangedFiles, getGitRoot } from "./git";
 import { getAffectedTests } from "./index";
 
 /** Jest TestSequencer that scopes test runs to files affected by git changes. */
@@ -31,10 +31,11 @@ class FileScoprSequencer extends Sequencer {
     }
 
     const rootDir = tests[0].context.config.rootDir;
+    const gitRoot = getGitRoot(rootDir);
     const changedFiles = getChangedFiles(rootDir);
 
     const { affectedTestFiles } = getAffectedTests({
-      root: rootDir,
+      root: gitRoot,
       changedFiles,
     });
 

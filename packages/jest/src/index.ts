@@ -7,7 +7,7 @@
 
 /** Configuration for the file-scopr Jest integration. */
 export interface FileScoprConfig {
-  /** Workspace root directory (absolute path). */
+  /** Git repository root directory (absolute path). */
   root: string;
   /**
    * List of source files to include in the import graph.

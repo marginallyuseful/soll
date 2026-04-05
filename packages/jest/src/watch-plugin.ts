@@ -11,7 +11,7 @@
  */
 
 import type { JestHookSubscriber, UpdateConfigCallback, UsageData } from "jest-watcher";
-import { getChangedFiles } from "./git";
+import { getChangedFiles, getGitRoot } from "./git";
 import { getAffectedTests } from "./index";
 
 /** Options passed to watch plugins by Jest. */
@@ -23,12 +23,12 @@ interface WatchPluginOptions {
 
 /** Jest watch plugin that scopes test runs to files affected by git changes. */
 class FileScoprWatchPlugin {
-  private readonly rootDir: string;
+  private readonly gitRoot: string;
   /** Lazily computed affected file set, cached for the current watch run. */
   private affectedSet: Set<string> | null = null;
 
   constructor(options: WatchPluginOptions) {
-    this.rootDir = options.config.rootDir;
+    this.gitRoot = getGitRoot(options.config.rootDir);
   }
 
   /**
@@ -62,9 +62,9 @@ class FileScoprWatchPlugin {
   /** Computes or returns the cached affected test file set. */
   private getAffectedSet(): Set<string> {
     if (this.affectedSet === null) {
-      const changedFiles = getChangedFiles(this.rootDir);
+      const changedFiles = getChangedFiles(this.gitRoot);
       const { affectedTestFiles } = getAffectedTests({
-        root: this.rootDir,
+        root: this.gitRoot,
         changedFiles,
       });
       this.affectedSet = new Set(affectedTestFiles);

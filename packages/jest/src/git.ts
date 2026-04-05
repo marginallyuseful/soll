@@ -53,14 +53,24 @@ export function getMergeBase(cwd: string, branch: string): string {
  * @param cwd - Working directory (must be inside the git repo)
  * @param defaultBranch - Override the default branch detection (for testing)
  */
-export function getChangedFiles(cwd: string, defaultBranch?: string): string[] {
-  const branch = defaultBranch ?? getDefaultBranch(cwd);
-  const gitRoot = fs.realpathSync(
+/**
+ * Returns the absolute, real path of the git repository root.
+ *
+ * Resolves symlinks so the result is stable across worktrees and
+ * consistent with paths returned by `getChangedFiles`.
+ */
+export function getGitRoot(cwd: string): string {
+  return fs.realpathSync(
     execSync("git rev-parse --show-toplevel", {
       cwd,
       encoding: "utf-8",
     }).trim()
   );
+}
+
+export function getChangedFiles(cwd: string, defaultBranch?: string): string[] {
+  const branch = defaultBranch ?? getDefaultBranch(cwd);
+  const gitRoot = getGitRoot(cwd);
 
   const files = new Set<string>();
 
