@@ -52,7 +52,7 @@ describe("watch-plugin — FileScoprWatchPlugin", () => {
     expect(info.prompt.length).toBeGreaterThan(0);
   });
 
-  test("watch-plugin shouldRunTestSuite returns true for affected test", async () => {
+  test("watch-plugin shouldRunTestSuite returns true for affected test after file change", async () => {
     mockedGetChangedFiles.mockReturnValue(["/project/src/a.ts"]);
     mockGetAffectedFiles.mockReturnValue({
       affectedFiles: [{ path: "src/__tests__/a.test.ts" }],
@@ -68,19 +68,89 @@ describe("watch-plugin — FileScoprWatchPlugin", () => {
     const hook = new JestHook();
     plugin.apply(hook.getSubscriber());
 
-    const shouldRun = await hook
-      .getEmitter()
+    const emitter = hook.getEmitter();
+    emitter.onFileChange({ projects: [] as any });
+
+    const shouldRun = await emitter
       .shouldRunTestSuite({ testPath: "/project/src/__tests__/a.test.ts", config: {} as any });
     expect(shouldRun).toBe(true);
   });
 
-  test("watch-plugin shouldRunTestSuite returns false for unaffected test", async () => {
+  test("watch-plugin shouldRunTestSuite returns false for unaffected test after file change", async () => {
     mockedGetChangedFiles.mockReturnValue(["/project/src/a.ts"]);
     mockGetAffectedFiles.mockReturnValue({
       affectedFiles: [{ path: "src/__tests__/a.test.ts" }],
       diagnostics: [],
     });
 
+    const plugin = new FileScoprWatchPlugin({
+      config: { rootDir: "/project" } as any,
+      stdin: process.stdin,
+      stdout: process.stdout,
+    });
+
+    const hook = new JestHook();
+    plugin.apply(hook.getSubscriber());
+
+    const emitter = hook.getEmitter();
+    emitter.onFileChange({ projects: [] as any });
+
+    const shouldRun = await emitter
+      .shouldRunTestSuite({ testPath: "/project/src/__tests__/b.test.ts", config: {} as any });
+    expect(shouldRun).toBe(false);
+  });
+
+  test("watch-plugin computes affected set once per file change, not per shouldRunTestSuite", async () => {
+    mockedGetChangedFiles.mockReturnValue(["/project/src/a.ts"]);
+    mockGetAffectedFiles.mockReturnValue({
+      affectedFiles: [{ path: "src/__tests__/a.test.ts" }],
+      diagnostics: [],
+    });
+
+    const plugin = new FileScoprWatchPlugin({
+      config: { rootDir: "/project" } as any,
+      stdin: process.stdin,
+      stdout: process.stdout,
+    });
+
+    const hook = new JestHook();
+    plugin.apply(hook.getSubscriber());
+
+    const emitter = hook.getEmitter();
+    emitter.onFileChange({ projects: [] as any });
+
+    await emitter.shouldRunTestSuite({ testPath: "/project/test1.ts", config: {} as any });
+    await emitter.shouldRunTestSuite({ testPath: "/project/test2.ts", config: {} as any });
+    await emitter.shouldRunTestSuite({ testPath: "/project/test3.ts", config: {} as any });
+
+    expect(mockGetAffectedFiles).toHaveBeenCalledTimes(1);
+  });
+
+  test("watch-plugin recomputes affected set on each file change", async () => {
+    mockedGetChangedFiles.mockReturnValue(["/project/src/a.ts"]);
+    mockGetAffectedFiles.mockReturnValue({
+      affectedFiles: [{ path: "src/__tests__/a.test.ts" }],
+      diagnostics: [],
+    });
+
+    const plugin = new FileScoprWatchPlugin({
+      config: { rootDir: "/project" } as any,
+      stdin: process.stdin,
+      stdout: process.stdout,
+    });
+
+    const hook = new JestHook();
+    plugin.apply(hook.getSubscriber());
+
+    const emitter = hook.getEmitter();
+    emitter.onFileChange({ projects: [] as any });
+    expect(mockGetAffectedFiles).toHaveBeenCalledTimes(1);
+
+    emitter.onFileChange({ projects: [] as any });
+    expect(mockGetAffectedFiles).toHaveBeenCalledTimes(2);
+  });
+
+  test("watch-plugin shouldRunTestSuite returns true when no file change has occurred yet", async () => {
     const plugin = new FileScoprWatchPlugin({
       config: { rootDir: "/project" } as any,
       stdin: process.stdin,
@@ -93,61 +163,8 @@ describe("watch-plugin — FileScoprWatchPlugin", () => {
     const shouldRun = await hook
       .getEmitter()
       .shouldRunTestSuite({ testPath: "/project/src/__tests__/b.test.ts", config: {} as any });
-    expect(shouldRun).toBe(false);
-  });
-
-  test("watch-plugin caches affected set across multiple shouldRunTestSuite calls", async () => {
-    mockedGetChangedFiles.mockReturnValue(["/project/src/a.ts"]);
-    mockGetAffectedFiles.mockReturnValue({
-      affectedFiles: [{ path: "src/__tests__/a.test.ts" }],
-      diagnostics: [],
-    });
-
-    const plugin = new FileScoprWatchPlugin({
-      config: { rootDir: "/project" } as any,
-      stdin: process.stdin,
-      stdout: process.stdout,
-    });
-
-    const hook = new JestHook();
-    plugin.apply(hook.getSubscriber());
-
-    const emitter = hook.getEmitter();
-    await emitter.shouldRunTestSuite({ testPath: "/project/test1.ts", config: {} as any });
-    await emitter.shouldRunTestSuite({ testPath: "/project/test2.ts", config: {} as any });
-    await emitter.shouldRunTestSuite({ testPath: "/project/test3.ts", config: {} as any });
-
-    // getAffectedFiles should only be called once (cached)
-    expect(mockGetAffectedFiles).toHaveBeenCalledTimes(1);
-  });
-
-  test("watch-plugin invalidates cache on file change", async () => {
-    mockedGetChangedFiles.mockReturnValue(["/project/src/a.ts"]);
-    mockGetAffectedFiles.mockReturnValue({
-      affectedFiles: [{ path: "src/__tests__/a.test.ts" }],
-      diagnostics: [],
-    });
-
-    const plugin = new FileScoprWatchPlugin({
-      config: { rootDir: "/project" } as any,
-      stdin: process.stdin,
-      stdout: process.stdout,
-    });
-
-    const hook = new JestHook();
-    plugin.apply(hook.getSubscriber());
-
-    const emitter = hook.getEmitter();
-    // First call computes affected set
-    await emitter.shouldRunTestSuite({ testPath: "/project/test1.ts", config: {} as any });
-    expect(mockGetAffectedFiles).toHaveBeenCalledTimes(1);
-
-    // Simulate file change — triggers cache invalidation
-    emitter.onFileChange({ projects: [] as any });
-
-    // Next call should recompute
-    await emitter.shouldRunTestSuite({ testPath: "/project/test2.ts", config: {} as any });
-    expect(mockGetAffectedFiles).toHaveBeenCalledTimes(2);
+    expect(shouldRun).toBe(true);
+    expect(mockGetAffectedFiles).not.toHaveBeenCalled();
   });
 
   test("watch-plugin shouldRunTestSuite returns true for all suites when --watchAll is used", async () => {
@@ -166,11 +183,12 @@ describe("watch-plugin — FileScoprWatchPlugin", () => {
       const hook = new JestHook();
       plugin.apply(hook.getSubscriber());
 
-      const shouldRun = await hook
-        .getEmitter()
+      const emitter = hook.getEmitter();
+      emitter.onFileChange({ projects: [] as any });
+
+      const shouldRun = await emitter
         .shouldRunTestSuite({ testPath: "/project/src/__tests__/b.test.ts", config: {} as any });
       expect(shouldRun).toBe(true);
-      expect(mockGetAffectedFiles).not.toHaveBeenCalled();
     } finally {
       process.argv = originalArgv;
     }

@@ -26,8 +26,8 @@ interface WatchPluginOptions {
 class FileScoprWatchPlugin {
   private readonly gitRoot: string;
 
-  /** Lazily computed set of absolute paths of affected files, cached per watch run. */
-  private affectedSet: Set<string> | null = null;
+  /** Absolute paths of tests to run, computed eagerly on each file change. Null means run all. */
+  private testsToRun: Set<string> | null = null;
 
   /** Whether git initialization failed — disables filtering for this session. */
   private readonly disabled: boolean;
@@ -47,26 +47,31 @@ class FileScoprWatchPlugin {
   }
 
   /**
-   * Registers the `shouldRunTestSuite` hook with Jest's watch system.
-   * Returns `true` only for test files in the affected set.
+   * Registers hooks with Jest's watch system.
+   * onFileChange computes the affected set eagerly.
+   * shouldRunTestSuite checks membership against the precomputed set.
    */
   apply(hooks: JestHookSubscriber): void {
-    hooks.shouldRunTestSuite(async (testSuiteInfo) => {
-      if (process.argv.includes("--watchAll") || this.disabled) {
-        return true;
+    hooks.onFileChange(() => {
+      try {
+        const changedFiles = getChangedFiles(this.gitRoot);
+        const result = this.scope.getAffectedFiles(changedFiles);
+        this.testsToRun = new Set(
+          result.affectedFiles.map((f: { path: string }) =>
+            path.resolve(this.gitRoot, f.path)
+          )
+        );
+      } catch {
+        this.testsToRun = null;
       }
-
-      const affectedResult = this.getAffectedResult();
-
-      if (affectedResult.runAll) {
-        return true;
-      }
-
-      return affectedResult.affectedSet.has(testSuiteInfo.testPath);
     });
 
-    hooks.onFileChange(() => {
-      this.affectedSet = null;
+    hooks.shouldRunTestSuite(async (testSuiteInfo) => {
+      if (process.argv.includes("--watchAll") || this.disabled || this.testsToRun === null) {
+        return true;
+      }
+
+      return this.testsToRun.has(testSuiteInfo.testPath);
     });
   }
 
@@ -75,34 +80,6 @@ class FileScoprWatchPlugin {
     return {
       key: "s",
       prompt: "filter by file-scopr affected files",
-    };
-  }
-
-  /**
-   * Computes or returns the cached affected file set.
-   * Uses the native addon directly to get all affected files (not just tests).
-   * Jest calls shouldRunTestSuite for each test file, so we just check membership.
-   */
-  private getAffectedResult(): { runAll: true, affectedSet: null } | { runAll: false, affectedSet: Set<string> } {
-    if (this.affectedSet === null) {
-      try {
-        const changedFiles = getChangedFiles(this.gitRoot);
-        const result = this.scope.getAffectedFiles(changedFiles);
-        const absolutePaths = result.affectedFiles.map((f: { path: string }) =>
-          path.resolve(this.gitRoot, f.path)
-        );
-        this.affectedSet = new Set(absolutePaths);
-      } catch {
-        return {
-          runAll: true,
-          affectedSet: null
-        }
-      }
-    }
-
-    return {
-      runAll: false,
-      affectedSet: this.affectedSet
     };
   }
 }
