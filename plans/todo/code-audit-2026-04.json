@@ -95,7 +95,7 @@
     {
       "id": "AUDIT-004",
       "title": "Replace panicking I/O in FlatFileCache::flush with logged errors",
-      "status": "pending",
+      "status": "done",
       "depends_on": [],
       "objective": "Replace expect() panics on I/O operations in FlatFileCache::flush() with eprintln! warnings + early return. The FactsCache trait returns () so we cannot propagate Result without a breaking change.",
       "context_files": [
@@ -118,7 +118,9 @@
         "relevant": "Prevents CLI crashes on disk-full or permission errors.",
         "timebound": "Yes — localized changes within one method."
       },
-      "notes": "The trait signature fn flush(&self, head_rev: Option<&str>) cannot change without updating all impls and callers."
+      "notes": "The trait signature fn flush(&self, head_rev: Option<&str>) cannot change without updating all impls and callers.",
+      "started_at": "2026-04-05T05:58:17.236301Z",
+      "completed_at": "2026-04-05T05:58:58.273137Z"
     },
     {
       "id": "AUDIT-005",
