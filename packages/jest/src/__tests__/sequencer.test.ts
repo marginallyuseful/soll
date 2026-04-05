@@ -54,7 +54,7 @@ describe("sequencer — FileScoprSequencer", () => {
 
     const result = await sequencer.sort(tests);
     expect(result).toHaveLength(1);
-    expect(result[0].path).toBe("/project/src/__tests__/a.test.ts");
+    expect(result[0]?.path).toBe("/project/src/__tests__/a.test.ts");
   });
 
   test("sequencer returns all tests when all are affected", async () => {

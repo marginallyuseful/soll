@@ -20,7 +20,7 @@ class FileScoprSequencer extends Sequencer {
    * Filters and sorts the test list to only include tests affected by
    * changed files (determined via git merge-base diff against the default branch).
    */
-  async sort(tests: Array<Test>): Promise<Array<Test>> {
+  override async sort(tests: Array<Test>): Promise<Array<Test>> {
     if (tests.length === 0) {
       return [];
     }
@@ -31,7 +31,9 @@ class FileScoprSequencer extends Sequencer {
     }
 
     try {
-      const rootDir = tests[0].context.config.rootDir;
+      const firstTest = tests[0];
+      if (!firstTest) return tests;
+      const rootDir = firstTest.context.config.rootDir;
       const gitRoot = getGitRoot(rootDir);
       const changedFiles = getChangedFiles(rootDir);
 

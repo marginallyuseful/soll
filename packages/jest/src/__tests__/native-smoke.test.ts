@@ -37,12 +37,12 @@ describe("@file-scopr/native API shape", () => {
 
   it("exports FileScope as a constructor", () => {
     if (skipIfAbsent()) return;
-    expect(typeof native!.FileScope).toBe("function");
+    expect(typeof native!["FileScope"]).toBe("function");
   });
 
   it("FileScope constructor accepts options and exposes graph getter", () => {
     if (skipIfAbsent()) return;
-    const FileScope = native!.FileScope as new (opts: {
+    const FileScope = native!["FileScope"] as new (opts: {
       root: string;
       include: string[];
     }) => { graph: { fileCount: number; edgeCount: number; diagnostics: unknown[] } };
@@ -55,7 +55,7 @@ describe("@file-scopr/native API shape", () => {
 
   it("FileScope instance has getAffectedFiles method", () => {
     if (skipIfAbsent()) return;
-    const FileScope = native!.FileScope as new (opts: {
+    const FileScope = native!["FileScope"] as new (opts: {
       root: string;
       include: string[];
     }) => { getAffectedFiles: (files: string[]) => unknown };
@@ -65,7 +65,7 @@ describe("@file-scopr/native API shape", () => {
 
   it("FileScope instance has getAffectedTests method", () => {
     if (skipIfAbsent()) return;
-    const FileScope = native!.FileScope as new (opts: {
+    const FileScope = native!["FileScope"] as new (opts: {
       root: string;
       include: string[];
     }) => { getAffectedTests: (files: string[]) => unknown };
@@ -75,7 +75,7 @@ describe("@file-scopr/native API shape", () => {
 
   it("getAffectedTests returns an AffectedResult shape", () => {
     if (skipIfAbsent()) return;
-    const FileScope = native!.FileScope as new (opts: {
+    const FileScope = native!["FileScope"] as new (opts: {
       root: string;
       include: string[];
     }) => {

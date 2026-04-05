@@ -118,7 +118,7 @@ describe("symbol_granularity — computeSymbolGranularityResult", () => {
     });
 
     expect(result.affectedTestCases).toHaveLength(1);
-    expect(result.affectedTestCases![0].name).toBe("test A");
-    expect(result.affectedTestCases![0].symbols).toContain("foo");
+    expect(result.affectedTestCases?.[0]?.name).toBe("test A");
+    expect(result.affectedTestCases?.[0]?.symbols).toContain("foo");
   });
 });

@@ -10,7 +10,7 @@
  * so no explicit include list is needed.
  */
 
-import type { JestHookSubscriber, UpdateConfigCallback, UsageData } from "jest-watcher";
+import type { JestHookSubscriber, UsageData } from "jest-watcher";
 import { getChangedFiles, getGitRoot } from "./git";
 import { getAffectedTests } from "./index";
 

@@ -69,12 +69,12 @@ function scanForPackages(dir: string, map: Map<string, WorkspacePackage>): void 
   if (fs.existsSync(pkgJsonPath)) {
     try {
       const pkgJson = JSON.parse(fs.readFileSync(pkgJsonPath, "utf8")) as Record<string, unknown>;
-      if (pkgJson.name && typeof pkgJson.name === "string") {
+      if (pkgJson["name"] && typeof pkgJson["name"] === "string") {
         const rawExports =
-          pkgJson.exports && typeof pkgJson.exports === "object"
-            ? (pkgJson.exports as Record<string, unknown>)
+          pkgJson["exports"] && typeof pkgJson["exports"] === "object"
+            ? (pkgJson["exports"] as Record<string, unknown>)
             : null;
-        map.set(pkgJson.name, {
+        map.set(pkgJson["name"], {
           dir,
           sourceEntry: findSourceEntry(dir, pkgJson),
           exports: rawExports,
@@ -111,8 +111,8 @@ function scanForPackages(dir: string, map: Map<string, WorkspacePackage>): void 
  * 4. Probe: `src/index.ts`, `src/index.tsx`, `lib/index.ts`, `lib/index.tsx`, `index.ts`, `index.tsx`
  */
 export function findSourceEntry(pkgDir: string, pkgJson: Record<string, unknown>): string | null {
-  if (pkgJson.exports && typeof pkgJson.exports === "object") {
-    const exportsMap = pkgJson.exports as Record<string, unknown>;
+  if (pkgJson["exports"] && typeof pkgJson["exports"] === "object") {
+    const exportsMap = pkgJson["exports"] as Record<string, unknown>;
     const dot = exportsMap["."];
     if (dot !== undefined) {
       const entry = resolveExportsEntry(pkgDir, dot);
@@ -120,13 +120,13 @@ export function findSourceEntry(pkgDir: string, pkgJson: Record<string, unknown>
     }
   }
 
-  if (typeof pkgJson.types === "string") {
-    const candidate = path.join(pkgDir, pkgJson.types);
+  if (typeof pkgJson["types"] === "string") {
+    const candidate = path.join(pkgDir, pkgJson["types"]);
     if (isSourceTs(candidate)) return candidate;
   }
 
-  if (typeof pkgJson.main === "string") {
-    const candidate = path.join(pkgDir, pkgJson.main);
+  if (typeof pkgJson["main"] === "string") {
+    const candidate = path.join(pkgDir, pkgJson["main"]);
     if (isSourceTs(candidate)) return candidate;
   }
 
@@ -367,21 +367,21 @@ export function parseArgs(args: string[]): CliArgs {
           process.stderr.write("Error: --root requires a value\n");
           process.exit(1);
         }
-        root = args[++i];
+        root = args[++i] ?? "";
         break;
       case "--changed":
         if (i + 1 >= args.length) {
           process.stderr.write("Error: --changed requires a value\n");
           process.exit(1);
         }
-        changed = args[++i];
+        changed = args[++i] ?? "";
         break;
       case "--exclude-prefix":
         if (i + 1 >= args.length) {
           process.stderr.write("Error: --exclude-prefix requires a value\n");
           process.exit(1);
         }
-        excludePrefixes.push(args[++i]);
+        excludePrefixes.push(args[++i] ?? "");
         break;
     }
   }
@@ -536,13 +536,14 @@ export function extractImports(sourceFile: ts.SourceFile): string[] {
       specifiers.push(node.moduleSpecifier.text);
     }
     // dynamic import("specifier")
+    const firstArg = ts.isCallExpression(node) ? node.arguments[0] : undefined;
     if (
       ts.isCallExpression(node) &&
       node.expression.kind === ts.SyntaxKind.ImportKeyword &&
-      node.arguments.length > 0 &&
-      ts.isStringLiteral(node.arguments[0])
+      firstArg !== undefined &&
+      ts.isStringLiteral(firstArg)
     ) {
-      specifiers.push((node.arguments[0] as ts.StringLiteral).text);
+      specifiers.push(firstArg.text);
     }
 
     ts.forEachChild(node, visit);

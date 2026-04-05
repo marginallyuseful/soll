@@ -23,8 +23,8 @@
 import * as path from "path";
 import * as fs from "fs";
 import { getAffectedTests } from "../../index";
-import { CloneManager, OSS_CACHE_DIR, ossEnabled, buildNativeAvailable, collectTypeScriptFiles } from "./harness";
-import { assertContainsAll, assertExcludesAll, assertAffectedFraction, assertMinSkipped, assertEmptyResult } from "./assertions";
+import { CloneManager, ossEnabled, buildNativeAvailable, collectTypeScriptFiles } from "./harness";
+import { assertContainsAll, assertAffectedFraction, assertMinSkipped, assertEmptyResult } from "./assertions";
 import { SWR } from "./pinned-repos";
 
 // ── Suite-level skip guards ──────────────────────────────────────────────────

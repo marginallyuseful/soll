@@ -103,7 +103,7 @@ describe("jest_scaffold — package exports and types", () => {
 
     expect(result.testNamePattern).toBe("my test");
     expect(result.affectedTestCases).toHaveLength(1);
-    expect(result.affectedTestCases![0].kind).toBe("test");
+    expect(result.affectedTestCases?.[0]?.kind).toBe("test");
   });
 
   test("jest_scaffold only counts test files for skipped, not all files", () => {
@@ -207,7 +207,7 @@ describe("index_wiring — native addon integration", () => {
     expect(mockGetAffectedTests).not.toHaveBeenCalled();
     expect(result.testNamePattern).toBeDefined();
     expect(result.affectedTestCases).toHaveLength(1);
-    expect(result.affectedTestCases![0].name).toBe("formats the output");
+    expect(result.affectedTestCases?.[0]?.name).toBe("formats the output");
   });
 
   test("index_wiring file granularity does not set testNamePattern", () => {

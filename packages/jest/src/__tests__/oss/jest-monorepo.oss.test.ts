@@ -34,7 +34,6 @@ import {
   collectTypeScriptFiles,
 } from "./harness";
 import {
-  assertContainsAll,
   assertAffectedFraction,
   assertMinSkipped,
   assertEmptyResult,

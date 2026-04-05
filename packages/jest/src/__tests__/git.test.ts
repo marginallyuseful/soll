@@ -67,7 +67,7 @@ describe("git — getMergeBase", () => {
 
   test("git getMergeBase returns the fork point", () => {
     const currentBranch = execSync("git branch --show-current", { cwd: repo, encoding: "utf-8" }).trim();
-    const initialCommit = execSync("git rev-parse HEAD", { cwd: repo, encoding: "utf-8" }).trim();
+    execSync("git rev-parse HEAD", { cwd: repo, encoding: "utf-8" });
 
     // Add another commit to main
     fs.writeFileSync(path.join(repo, "main-only.txt"), "main");
