@@ -15,7 +15,7 @@
  * │  the swr.oss.test.ts suite.                                     │
  * │                                                                 │
  * │  To run:                                                        │
- * │    bash scripts/build-native.sh          (once)                 │
+ * │    pnpm --filter @file-scopr/native build          (once)                 │
  * │    pnpm --filter @file-scopr/jest test:oss                      │
  * └─────────────────────────────────────────────────────────────────┘
  */
@@ -34,7 +34,7 @@ import { SWR } from "./pinned-repos";
 // ── Suite-level skip guards ──────────────────────────────────────────────────
 
 const SKIP_REASON_ENV = "Set FILESCOPE_OSS=1 to run OSS integration tests";
-const SKIP_REASON_NATIVE = "Native binary not built — run: bash scripts/build-native.sh";
+const SKIP_REASON_NATIVE = "Native binary not built — run: pnpm --filter @file-scopr/native build";
 
 // ── Shared repo state ────────────────────────────────────────────────────────
 

@@ -91,15 +91,14 @@ export class CloneManager {
  * Returns true if the compiled napi binary exists and can be loaded.
  *
  * OSS scenario tests call this in beforeAll and skip the entire suite
- * when the binary is absent, so developers who haven't run build-native.sh
- * get a clear skip message rather than a cryptic error.
+ * when the binary is absent, so developers who haven't run
+ * `pnpm --filter @file-scopr/native build` get a clear skip message
+ * rather than a cryptic error.
  */
 export function buildNativeAvailable(): boolean {
   try {
-    // Load via the local src/native.ts loader, which looks for
-    // packages/jest/native/filescope.*.node built by scripts/build-native.sh.
     // eslint-disable-next-line @typescript-eslint/no-require-imports
-    require("../../native");
+    require("@file-scopr/native");
     return true;
   } catch {
     return false;

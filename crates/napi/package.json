@@ -10,7 +10,8 @@
     "*.node"
   ],
   "scripts": {
-    "build": "cargo build --manifest-path ../../Cargo.toml -p filescope-napi && node ../../scripts/copy-native.js"
+    "build": "node build.mjs",
+    "build:release": "node build.mjs --release"
   },
   "devDependencies": {},
   "license": "UNLICENSED"

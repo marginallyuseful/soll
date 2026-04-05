@@ -3,6 +3,7 @@ import type { Test } from "@jest/test-result";
 // Mock git and index modules before importing sequencer
 jest.mock("../git", () => ({
   getChangedFiles: jest.fn(),
+  getGitRoot: jest.fn((cwd: string) => cwd),
 }));
 
 jest.mock("../index", () => ({

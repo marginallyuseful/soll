@@ -1,8 +1,8 @@
 /**
  * TypeScript types for the @file-scopr/native napi-rs addon.
  *
- * These mirror the Rust types defined in crates/napi/src/conversions.rs.
- * All paths are absolute unless otherwise noted.
+ * These mirror the Rust types defined in crates/napi/src/conversions.rs
+ * and the FileScope class in crates/napi/src/graph_api.rs.
  */
 
 /** Options for building the import graph from a set of source files. */
@@ -11,7 +11,7 @@ export interface GraphOptions {
   root: string;
   /**
    * Explicit list of file paths to include in the graph.
-   * Typically the output of discoverSourceFiles() or a glob expansion.
+   * When empty, files are discovered automatically via git.
    */
   include: string[];
   /**
@@ -23,7 +23,7 @@ export interface GraphOptions {
 
 /** A file node in the affected set. */
 export interface AffectedFile {
-  /** Absolute path to the file. */
+  /** Git-root-relative file path. */
   path: string;
   /** Whether this file is classified as a test file. */
   isTestFile: boolean;
@@ -34,7 +34,7 @@ export interface AffectedFile {
  * Only returned by getAffectedTestCases().
  */
 export interface AffectedTestCase {
-  /** Absolute path to the test file containing this test case. */
+  /** Git-root-relative path to the test file containing this test case. */
   filePath: string;
   /** The test name string (argument to it() / test()). */
   testName: string;
@@ -85,31 +85,37 @@ export interface AffectedResult {
 }
 
 /**
- * Parses all files in options.include, builds the import graph, and stores
- * it in module-level state for subsequent getAffected* calls.
+ * Import graph engine for computing affected file sets.
  *
- * Must be called before any getAffected* function.
+ * Construct with `new FileScope(options)` to parse files and build
+ * the import graph, then call query methods to compute affected sets.
+ *
+ * Each instance is self-contained — no module-level state is shared.
+ *
+ * @example
+ * ```ts
+ * const scope = new FileScope({ root: '/repo', include: files });
+ * console.log(scope.graph.edgeCount);
+ * const affected = scope.getAffectedTests(['src/utils.ts']);
+ * ```
  */
-export function buildGraph(options: GraphOptions): GraphResult;
+export class FileScope {
+  /** Builds the import graph from the provided options. */
+  constructor(options: GraphOptions);
 
-/**
- * Returns all files (source + test) transitively affected by changedFiles.
- * Requires a prior buildGraph() call.
- */
-export function getAffectedFiles(changedFiles: string[]): AffectedResult;
+  /** Graph build statistics (file count, edge count, diagnostics). */
+  readonly graph: GraphResult;
 
-/**
- * Returns only the test files transitively affected by changedFiles.
- * Requires a prior buildGraph() call.
- */
-export function getAffectedTests(changedFiles: string[]): AffectedResult;
+  /** Returns all files (source + test) transitively affected by changedFiles. */
+  getAffectedFiles(changedFiles: string[]): AffectedResult;
 
-/**
- * Returns affected test cases at symbol granularity.
- * Each entry describes a specific test case (it() / test() call) and the
- * symbols from changedFiles that it uses.
- * Requires a prior buildGraph() call.
- */
-export function getAffectedTestCases(
-  changedFiles: string[]
-): AffectedTestCase[];
+  /** Returns only the test files transitively affected by changedFiles. */
+  getAffectedTests(changedFiles: string[]): AffectedResult;
+
+  /**
+   * Returns affected test cases at symbol granularity.
+   * Each entry describes a specific test case (it() / test() call) and the
+   * symbols from changedFiles that it uses.
+   */
+  getAffectedTestCases(changedFiles: string[]): AffectedTestCase[];
+}

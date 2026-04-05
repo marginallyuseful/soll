@@ -3,6 +3,7 @@ import { JestHook } from "jest-watcher";
 // Mock git and index modules before importing watch plugin
 jest.mock("../git", () => ({
   getChangedFiles: jest.fn(),
+  getGitRoot: jest.fn((cwd: string) => cwd),
 }));
 
 jest.mock("../index", () => ({

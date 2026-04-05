@@ -2,7 +2,7 @@
  * Platform-aware loader for the filescope-napi native addon.
  *
  * Resolution order:
- *   1. Prebuilt .node file co-located with this package (e.g. for distribution)
+ *   1. Prebuilt .node file co-located with this package (placed by build.mjs)
  *   2. Debug build output under <workspace-root>/target/debug/
  *   3. Release build output under <workspace-root>/target/release/
  *
@@ -33,9 +33,9 @@ const workspaceRoot = resolve(__dirname, "..", "..");
 const filename = platformFilename();
 
 const candidates = [
-  // 1. Prebuilt alongside this file
+  // 1. Prebuilt alongside this file (placed by `node build.mjs`)
   filename ? join(__dirname, filename) : null,
-  // 2. Debug build (symlinked/copied by scripts/build-native.sh)
+  // 2. Generic prebuilt name
   join(__dirname, "filescope-napi.node"),
   // 3. Raw cargo debug output (macOS dylib)
   join(workspaceRoot, "target", "debug", "libfilescope_napi.dylib"),
@@ -68,7 +68,7 @@ if (!nativeBinding) {
   throw new Error(
     `@file-scopr/native: could not load the native binary.\n` +
       `Tried:\n${tried}\n\n` +
-      `Build it first:\n  bash scripts/build-native.sh\n` +
+      `Build it first:\n  pnpm --filter @file-scopr/native build\n` +
       `(run from the workspace root)${errDetail}`
   );
 }

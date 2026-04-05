@@ -3,7 +3,7 @@
  *
  * Verifies that when the napi-rs binary is built, it exports the correct
  * API shape.  Skips gracefully if the binary has not been compiled yet —
- * build it with `scripts/build-native.sh` from the workspace root.
+ * build it with `pnpm --filter @file-scopr/native build` from the workspace root.
  */
 
 describe("@file-scopr/native API shape", () => {
@@ -12,7 +12,7 @@ describe("@file-scopr/native API shape", () => {
   beforeAll(() => {
     try {
       // eslint-disable-next-line @typescript-eslint/no-require-imports
-      native = require("../native");
+      native = require("@file-scopr/native");
     } catch {
       native = null;
     }
@@ -28,56 +28,65 @@ describe("@file-scopr/native API shape", () => {
   it("loads without throwing (skips if binary not built)", () => {
     if (skipIfAbsent()) {
       console.log(
-        "Skipping native smoke tests — binary not built. Run scripts/build-native.sh first."
+        "Skipping native smoke tests — binary not built. Run: pnpm --filter @file-scopr/native build"
       );
       return;
     }
     expect(native).not.toBeNull();
   });
 
-  it("exports buildGraph as a function", () => {
+  it("exports FileScope as a constructor", () => {
     if (skipIfAbsent()) return;
-    expect(typeof native!.buildGraph).toBe("function");
+    expect(typeof native!.FileScope).toBe("function");
   });
 
-  it("exports getAffectedTests as a function", () => {
+  it("FileScope constructor accepts options and exposes graph getter", () => {
     if (skipIfAbsent()) return;
-    expect(typeof native!.getAffectedTests).toBe("function");
-  });
-
-  it("exports getAffectedTestCases as a function", () => {
-    if (skipIfAbsent()) return;
-    expect(typeof native!.getAffectedTestCases).toBe("function");
-  });
-
-  it("buildGraph accepts an options object and returns fileCount/edgeCount", () => {
-    if (skipIfAbsent()) return;
-    const buildGraph = native!.buildGraph as (opts: {
+    const FileScope = native!.FileScope as new (opts: {
       root: string;
       include: string[];
-    }) => { fileCount: number; edgeCount: number; diagnostics: unknown[] };
-    const result = buildGraph({ root: __dirname, include: [] });
-    expect(typeof result.fileCount).toBe("number");
-    expect(typeof result.edgeCount).toBe("number");
-    expect(Array.isArray(result.diagnostics)).toBe(true);
+    }) => { graph: { fileCount: number; edgeCount: number; diagnostics: unknown[] } };
+    const scope = new FileScope({ root: __dirname, include: [] });
+    const graph = scope.graph;
+    expect(typeof graph.fileCount).toBe("number");
+    expect(typeof graph.edgeCount).toBe("number");
+    expect(Array.isArray(graph.diagnostics)).toBe(true);
   });
 
-  it("getAffectedTests called after buildGraph returns an AffectedResult", () => {
+  it("FileScope instance has getAffectedFiles method", () => {
     if (skipIfAbsent()) return;
-    const buildGraph = native!.buildGraph as (opts: {
+    const FileScope = native!.FileScope as new (opts: {
       root: string;
       include: string[];
-    }) => unknown;
-    buildGraph({ root: __dirname, include: [] });
+    }) => { getAffectedFiles: (files: string[]) => unknown };
+    const scope = new FileScope({ root: __dirname, include: [] });
+    expect(typeof scope.getAffectedFiles).toBe("function");
+  });
 
-    const getAffectedTests = native!.getAffectedTests as (
-      files: string[]
-    ) => {
-      affectedFiles: unknown[];
-      affectedTestFiles: unknown[];
-      diagnostics: unknown[];
+  it("FileScope instance has getAffectedTests method", () => {
+    if (skipIfAbsent()) return;
+    const FileScope = native!.FileScope as new (opts: {
+      root: string;
+      include: string[];
+    }) => { getAffectedTests: (files: string[]) => unknown };
+    const scope = new FileScope({ root: __dirname, include: [] });
+    expect(typeof scope.getAffectedTests).toBe("function");
+  });
+
+  it("getAffectedTests returns an AffectedResult shape", () => {
+    if (skipIfAbsent()) return;
+    const FileScope = native!.FileScope as new (opts: {
+      root: string;
+      include: string[];
+    }) => {
+      getAffectedTests: (files: string[]) => {
+        affectedFiles: unknown[];
+        affectedTestFiles: unknown[];
+        diagnostics: unknown[];
+      };
     };
-    const result = getAffectedTests([]);
+    const scope = new FileScope({ root: __dirname, include: [] });
+    const result = scope.getAffectedTests([]);
     expect(Array.isArray(result.affectedFiles)).toBe(true);
     expect(Array.isArray(result.affectedTestFiles)).toBe(true);
     expect(Array.isArray(result.diagnostics)).toBe(true);
