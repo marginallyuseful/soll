@@ -21,7 +21,6 @@ use filescope_resolver::extension_probing::ExtensionIndex;
 use filescope_store::traits::FactsCache;
 
 use crate::base_build::BaseGraphBuilder;
-use crate::reducer::builtins::content_hash::ContentHashReducer;
 use crate::types::ImportGraph;
 
 /// The output of graph construction: the fully constructed graph plus
@@ -185,8 +184,7 @@ impl FactsPipelineBuilder {
             .add_specifier_reducer(ExtensionProbeReducer::new())
             .add_specifier_reducer(WorkspaceReducer::new())
             .add_enrichment_reducer(TestClassifierReducer::new())
-            .add_enrichment_reducer(BarrelClassifierReducer::new())
-            .add_enrichment_reducer(ContentHashReducer::new());
+            .add_enrichment_reducer(BarrelClassifierReducer::new());
 
         let pipeline_timing = {
             let mut ctx = ReducerContext {

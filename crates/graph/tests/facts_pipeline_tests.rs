@@ -146,8 +146,4 @@ fn facts_pipeline_build_returns_timing() {
         enrich_names.contains(&"TestClassifier"),
         "TestClassifier must be in enrichment_reducers"
     );
-    assert!(
-        enrich_names.contains(&"ContentHash"),
-        "ContentHash must be in enrichment_reducers"
-    );
 }
