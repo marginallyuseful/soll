@@ -40,15 +40,13 @@ pub struct InspectEdge {
 
 /// The data payload returned for a successful inspect call.
 ///
-/// Contains the file's path, its test-file classification, and its forward
+/// Contains the file's path, barrel classification, and its forward
 /// and reverse edges in the import graph.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InspectData {
     /// Git-root-relative path of the inspected file.
     pub path: String,
-    /// Whether the file is classified as a test file.
-    pub is_test_file: bool,
     /// Whether the file is a barrel file (only contains re-exports, no local logic).
     ///
     /// Set by the `BarrelClassifierReducer`. Serialises as `isBarrel` in JSON.
@@ -143,7 +141,6 @@ pub fn inspect_file(
     };
 
     let file_id = node.file_id;
-    let is_test_file = node.is_test_file;
     let is_barrel = node.is_barrel;
 
     // Collect forward edges (files this file imports).
@@ -202,7 +199,6 @@ pub fn inspect_file(
     (
         Some(InspectData {
             path: file_path.to_string(),
-            is_test_file,
             is_barrel,
             imports,
             imported_by,

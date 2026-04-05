@@ -1,8 +1,8 @@
 /**
  * @file-scopr/jest — Jest integration for file-scopr.
  *
- * Scopes Jest test runs to only the test files (and optionally test cases)
- * affected by a given set of changed files, using the file-scopr import graph.
+ * Scopes Jest test runs to only the test files affected by a given set of
+ * changed files, using the file-scopr import graph.
  */
 
 /** Configuration for the file-scopr Jest integration. */
@@ -17,28 +17,10 @@ export interface FileScoprConfig {
   /** Files that have changed (absolute paths or git-root-relative). */
   changedFiles: string[];
   /**
-   * Glob pattern for identifying test files.
-   * Defaults to `**\/*.{test,spec}.ts`.
+   * All known test file paths (absolute).
+   * The affected set is intersected with this list to determine which tests to run.
    */
-  testPattern?: string;
-  /**
-   * Granularity of test selection.
-   * - `'file'`: run entire affected test files (default).
-   * - `'symbol'`: run only the specific test cases that use affected symbols.
-   */
-  granularity?: "file" | "symbol";
-}
-
-/** A single affected test case at symbol granularity. */
-export interface AffectedTestCase {
-  /** Path to the test file containing this test case. */
-  file: string;
-  /** The test name (e.g. the string passed to `it()` or `test()`). */
-  name: string;
-  /** The kind of test block: `'describe'`, `'it'`, or `'test'`. */
-  kind: string;
-  /** Symbols from affected files that this test case uses. */
-  symbols: string[];
+  tests: string[];
 }
 
 /** The result of computing affected tests for a set of changed files. */
@@ -48,15 +30,8 @@ export interface AffectedTestResult {
    * Empty string if no test files are affected.
    */
   testPathPattern: string;
-  /**
-   * A regex pattern for `--testNamePattern` containing affected test case names.
-   * Only set when `granularity === 'symbol'`.
-   */
-  testNamePattern?: string;
   /** Absolute paths of all affected test files. */
   affectedTestFiles: string[];
-  /** Affected test cases at symbol granularity. Only set when `granularity === 'symbol'`. */
-  affectedTestCases?: AffectedTestCase[];
   /** Number of test files that were skipped (not affected). */
   skipped: number;
 }
@@ -64,9 +39,9 @@ export interface AffectedTestResult {
 /**
  * Computes the set of Jest tests affected by a list of changed files.
  *
- * Builds (or reuses) an import graph from the files in `config.include`,
- * computes the transitive affected set from `config.changedFiles`, and
- * returns Jest-compatible filter patterns.
+ * Builds an import graph from the files in `config.include`, computes the
+ * transitive affected set from `config.changedFiles`, and intersects the
+ * result with `config.tests` to determine which test files to run.
  *
  * @example
  * ```ts
@@ -74,58 +49,34 @@ export interface AffectedTestResult {
  *   root: process.cwd(),
  *   include: await glob('**\/*.ts'),
  *   changedFiles: ['src/logger.ts'],
+ *   tests: ['src/logger.test.ts', 'src/app.test.ts'],
  * });
- * // → { testPathPattern: 'logger.test.ts|...', affectedTestFiles: [...], skipped: 42 }
+ * // → { testPathPattern: 'logger.test.ts', affectedTestFiles: [...], skipped: 1 }
  * ```
  */
 export function getAffectedTests(config: FileScoprConfig): AffectedTestResult {
   const path = require("path");
-  const { computeAffectedFileResult } = require("./file-granularity");
-  const { computeSymbolGranularityResult } = require("./symbol-granularity");
+  const { buildTestPathPattern } = require("./file-granularity");
   const { FileScope } = require("@file-scopr/native");
 
   const include = config.include ?? [];
+  const tests = config.tests ?? [];
 
   // Build the import graph via the native addon.
-  const scope = new FileScope({
-    root: config.root,
-    include,
-    testPattern: config.testPattern,
-  });
-  const graphResult = scope.graph;
+  const scope = new FileScope({ root: config.root, include });
 
-  // Compute totalTestFileCount: use include-based regex filter when include
-  // is provided and non-empty, otherwise use the graph's testFileCount.
-  let totalTestFileCount: number;
-  if (include.length > 0) {
-    const testFileRegex = config.testPattern
-      ? new RegExp(config.testPattern)
-      : /\.(test|spec)\.[jt]sx?$/;
-    totalTestFileCount = include.filter((f) => testFileRegex.test(f)).length;
-  } else {
-    totalTestFileCount = graphResult.testFileCount;
-  }
-
-  if (config.granularity === "symbol") {
-    const cases = scope.getAffectedTestCases(config.changedFiles);
-    const affectedTestCases = cases.map(
-      (tc: { filePath: string; testName: string; kind: string; affectedSymbols: string[] }) => ({
-        file: tc.filePath,
-        name: tc.testName,
-        kind: tc.kind,
-        symbols: tc.affectedSymbols,
-      })
-    );
-    return computeSymbolGranularityResult({
-      affectedTestCases,
-      totalTestFileCount,
-    });
-  }
-
-  const result = scope.getAffectedTests(config.changedFiles);
-  const affectedTestFiles: string[] = result.affectedTestFiles.map(
-    (f: { path: string }) => path.resolve(config.root, f.path)
+  // Compute the affected set from changed files.
+  const result = scope.getAffectedFiles(config.changedFiles);
+  const affectedPaths = new Set(
+    result.affectedFiles.map((f: { path: string }) =>
+      path.resolve(config.root, f.path)
+    )
   );
 
-  return computeAffectedFileResult({ affectedTestFiles, totalTestFileCount });
+  // Intersect affected files with the known test file list.
+  const affectedTestFiles = tests.filter((t: string) => affectedPaths.has(t));
+  const testPathPattern = buildTestPathPattern(affectedTestFiles);
+  const skipped = tests.length - affectedTestFiles.length;
+
+  return { testPathPattern, affectedTestFiles, skipped };
 }

@@ -372,14 +372,6 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
         AffectedFiles::Simple(paths)
     };
 
-    let mut test_files: Vec<String> = affected
-        .test_files()
-        .iter()
-        .filter_map(|&fid| graph.node(fid))
-        .map(|node| node.path.as_str().to_owned())
-        .collect();
-    test_files.sort();
-
     let changed_file_strings: Vec<String> = changed_file_paths
         .iter()
         .map(|p| p.display().to_string())
@@ -389,7 +381,6 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
 
     let data = AffectedData {
         files,
-        test_files,
         changed_files: changed_file_strings,
         changed_packages: changed_package_strings,
         node_count: graph.node_count(),

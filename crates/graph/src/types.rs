@@ -63,11 +63,9 @@ pub struct ExternalNode {
 
 /// A node in the import graph representing a single source file.
 ///
-/// Each file in the workspace gets exactly one `FileNode`. The `is_test_file`
-/// flag enables downstream consumers (e.g. the Jest adapter) to filter the
-/// affected set to only test files. The `is_barrel` flag marks files that only
-/// re-export from other modules, enabling symbol-level affected-set filtering
-/// and star-export diagnostics.
+/// Each file in the workspace gets exactly one `FileNode`. The `is_barrel`
+/// flag marks files that only re-export from other modules, enabling
+/// symbol-level affected-set filtering and star-export diagnostics.
 ///
 /// `path` is stored as a `RootRelativePath` — a forward-slash-separated string
 /// relative to the workspace root. This guarantees that the graph never contains
@@ -82,8 +80,6 @@ pub struct FileNode {
     /// that consumers receive portable, forward-slash-separated paths directly
     /// without stripping the workspace root prefix at every call site.
     pub path: RootRelativePath,
-    /// Whether this file is a test file (e.g. `*.test.ts`, `*.spec.ts`).
-    pub is_test_file: bool,
     /// Whether this file is a barrel file (only contains re-exports, no local logic).
     ///
     /// Set by the `BarrelClassifierReducer` enrichment reducer. When `true`,
@@ -190,7 +186,7 @@ impl ImportGraph {
 
     /// Returns a mutable reference to the node for the given file id.
     ///
-    /// Used by enrichment reducers to update node metadata (e.g. `is_test_file`)
+    /// Used by enrichment reducers to update node metadata (e.g. `is_barrel`)
     /// after the graph structure has been finalized.
     pub fn node_mut(&mut self, id: FileId) -> Option<&mut FileNode> {
         self.nodes.get_mut(&id)

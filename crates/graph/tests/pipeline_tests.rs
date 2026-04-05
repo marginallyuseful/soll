@@ -48,27 +48,27 @@ impl SpecifierReducer for SimpleResolver {
     }
 }
 
-/// Enrichment reducer that sets is_test_file based on path.
+/// Enrichment reducer that sets is_barrel based on path.
 #[derive(Debug)]
-struct TestMarker;
+struct BarrelMarker;
 
-impl EnrichmentReducer for TestMarker {
+impl EnrichmentReducer for BarrelMarker {
     fn name(&self) -> &str {
-        "TestMarker"
+        "BarrelMarker"
     }
 
     fn enrich(&self, ctx: &mut ReducerContext<'_>) {
         // Collect file_ids first to avoid borrow conflict
-        let test_ids: Vec<_> = ctx
+        let barrel_ids: Vec<_> = ctx
             .graph
             .nodes()
-            .filter(|n| n.path.as_str().contains(".test."))
+            .filter(|n| n.path.as_str().contains("index."))
             .map(|n| n.file_id)
             .collect();
 
-        for fid in test_ids {
+        for fid in barrel_ids {
             if let Some(node) = ctx.graph.node_mut(fid) {
-                node.is_test_file = true;
+                node.is_barrel = true;
             }
         }
     }
@@ -152,13 +152,13 @@ fn pipeline_specifier_reducer_creates_edges() {
 #[test]
 fn pipeline_enrichment_reducer_modifies_nodes() {
     let mut fs = MemoryFs::new();
-    fs.add_file("/p/src/app.test.ts", "test('works', () => {});");
+    fs.add_file("/p/src/index.ts", "export const x = 1;");
 
     let mut interner = Interner::new();
     let mut diag = DiagnosticBag::new();
     let registry = FactCollectorRegistry::new();
     let (facts, _profile, _sub_timing) = collect_facts(
-        &["/p/src/app.test.ts".into()],
+        &["/p/src/index.ts".into()],
         Path::new("/p"),
         &mut interner,
         &fs,
@@ -170,7 +170,7 @@ fn pipeline_enrichment_reducer_modifies_nodes() {
     let mut graph = BaseGraphBuilder::build(&facts, Path::new("/p"), &mut interner);
 
     let topology = WorkspaceTopology::empty();
-    let pipeline = Pipeline::new().add_enrichment_reducer(TestMarker);
+    let pipeline = Pipeline::new().add_enrichment_reducer(BarrelMarker);
     let mut ctx = ReducerContext {
         graph: &mut graph,
         facts: &facts,
@@ -185,7 +185,7 @@ fn pipeline_enrichment_reducer_modifies_nodes() {
     pipeline.execute(&mut ctx);
 
     let node = graph.nodes().next().unwrap();
-    assert!(node.is_test_file, "TestMarker should have set is_test_file");
+    assert!(node.is_barrel, "BarrelMarker should have set is_barrel");
 }
 
 #[test]

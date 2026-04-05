@@ -12,7 +12,7 @@ pub mod facts_pipeline;
 pub mod reducer;
 pub mod types;
 
-pub use affected::{AffectedSet, AffectedTestCase};
+pub use affected::AffectedSet;
 pub use base_build::BaseGraphBuilder;
 pub use facts_pipeline::{FactsPipelineBuilder, GraphBuildResult};
 pub use types::{EdgeKind, ExternalNode, FileEdge, FileNode, ImportGraph};

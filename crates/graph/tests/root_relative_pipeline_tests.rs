@@ -16,7 +16,6 @@ fn add_node(graph: &mut ImportGraph, interner: &mut Interner, rel_path: &str) ->
     graph.add_node(FileNode {
         file_id,
         path,
-        is_test_file: false,
         is_barrel: false,
     });
     file_id
@@ -62,7 +61,6 @@ fn file_id_and_node_path_agree() {
     let node = FileNode {
         file_id,
         path: path.clone(),
-        is_test_file: false,
         is_barrel: false,
     };
 

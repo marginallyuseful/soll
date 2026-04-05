@@ -26,7 +26,6 @@ fn add_file(graph: &mut ImportGraph, interner: &mut Interner, abs_path: &str) ->
     graph.add_node(FileNode {
         file_id: id,
         path: RootRelativePath::new(rel),
-        is_test_file: false,
         is_barrel: false,
     });
     id

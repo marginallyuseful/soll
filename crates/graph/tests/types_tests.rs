@@ -21,7 +21,6 @@ fn graph_types_add_single_node() {
     let node = FileNode {
         file_id,
         path: RootRelativePath::new("src/index.ts"),
-        is_test_file: false,
         is_barrel: false,
     };
 
@@ -32,25 +31,24 @@ fn graph_types_add_single_node() {
     let retrieved = graph.node(file_id).expect("node should exist");
     assert_eq!(retrieved.file_id, file_id);
     assert_eq!(retrieved.path, RootRelativePath::new("src/index.ts"));
-    assert!(!retrieved.is_test_file);
+    assert!(!retrieved.is_barrel);
 }
 
 #[test]
-fn graph_types_add_test_file_node() {
+fn graph_types_add_barrel_file_node() {
     let mut interner = setup_interner();
-    let file_id = FileId::new(interner.intern("src/__tests__/index.test.ts"));
+    let file_id = FileId::new(interner.intern("src/index.ts"));
     let node = FileNode {
         file_id,
-        path: RootRelativePath::new("src/__tests__/index.test.ts"),
-        is_test_file: true,
-        is_barrel: false,
+        path: RootRelativePath::new("src/index.ts"),
+        is_barrel: true,
     };
 
     let mut graph = ImportGraph::new();
     graph.add_node(node);
 
     let retrieved = graph.node(file_id).unwrap();
-    assert!(retrieved.is_test_file);
+    assert!(retrieved.is_barrel);
 }
 
 #[test]
@@ -64,13 +62,11 @@ fn graph_types_add_edge_creates_forward_and_reverse_indices() {
     graph.add_node(FileNode {
         file_id: from_id,
         path: RootRelativePath::new("src/app.ts"),
-        is_test_file: false,
         is_barrel: false,
     });
     graph.add_node(FileNode {
         file_id: to_id,
         path: RootRelativePath::new("src/utils.ts"),
-        is_test_file: false,
         is_barrel: false,
     });
 
@@ -112,13 +108,11 @@ fn graph_types_type_only_edge() {
     graph.add_node(FileNode {
         file_id: from_id,
         path: RootRelativePath::new("src/handler.ts"),
-        is_test_file: false,
         is_barrel: false,
     });
     graph.add_node(FileNode {
         file_id: to_id,
         path: RootRelativePath::new("src/types.ts"),
-        is_test_file: false,
         is_barrel: false,
     });
 
@@ -151,7 +145,6 @@ fn graph_types_multiple_edges_from_same_file() {
         graph.add_node(FileNode {
             file_id: id,
             path: RootRelativePath::new(path),
-            is_test_file: false,
             is_barrel: false,
         });
     }
@@ -206,13 +199,11 @@ fn graph_types_nodes_iterator() {
     graph.add_node(FileNode {
         file_id: id_a,
         path: RootRelativePath::new("a.ts"),
-        is_test_file: false,
         is_barrel: false,
     });
     graph.add_node(FileNode {
         file_id: id_b,
         path: RootRelativePath::new("b.ts"),
-        is_test_file: true,
         is_barrel: false,
     });
 
@@ -233,13 +224,11 @@ fn graph_types_edge_with_multiple_symbols() {
     graph.add_node(FileNode {
         file_id: from_id,
         path: RootRelativePath::new("src/consumer.ts"),
-        is_test_file: false,
         is_barrel: false,
     });
     graph.add_node(FileNode {
         file_id: to_id,
         path: RootRelativePath::new("src/lib.ts"),
-        is_test_file: false,
         is_barrel: false,
     });
 

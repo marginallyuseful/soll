@@ -86,54 +86,6 @@ fn affected_cli_changed_file_and_dependent_both_in_affected_set() {
 }
 
 // ---------------------------------------------------------------------------
-// Test: test file is classified in test_files subset
-// ---------------------------------------------------------------------------
-
-/// Verifies that a test file that imports a changed module appears in the
-/// `test_files` subset of the affected set, not just `all_files`.
-#[test]
-fn affected_cli_test_file_appears_in_test_files_subset() {
-    let mut fs = MemoryFs::new();
-    fs.add_file(
-        "/p/src/utils.ts",
-        "export function greet() { return 'hi'; }",
-    );
-    fs.add_file(
-        "/p/src/utils.test.ts",
-        "import { greet } from './utils'; test('hi', () => greet());",
-    );
-
-    let result = build(&fs, &["/p/src/utils.ts", "/p/src/utils.test.ts"], "/p");
-    let graph = &result.graph;
-
-    let utils_node = graph
-        .nodes()
-        .find(|n| n.path.as_str().ends_with("utils.ts") && !n.path.as_str().contains("test"))
-        .expect("utils.ts node must exist");
-    let utils_id = utils_node.file_id;
-
-    let changed_packages: HashSet<String> = HashSet::new();
-    let affected = AffectedSet::compute_with_deps(&[utils_id], &changed_packages, graph);
-
-    let test_id = graph
-        .nodes()
-        .find(|n| n.path.as_str().ends_with("utils.test.ts"))
-        .expect("utils.test.ts node must exist")
-        .file_id;
-
-    // The test file must be in all_files.
-    assert!(
-        affected.is_affected(test_id),
-        "utils.test.ts must be in the affected set"
-    );
-    // The test file must also be in test_files.
-    assert!(
-        affected.test_files().contains(&test_id),
-        "utils.test.ts must appear in the test_files subset"
-    );
-}
-
-// ---------------------------------------------------------------------------
 // Test: empty changed files yields empty affected set
 // ---------------------------------------------------------------------------
 
@@ -199,7 +151,6 @@ fn affected_cli_changed_package_propagates_to_importing_files() {
     graph.add_node(FileNode {
         file_id,
         path: RootRelativePath::new("src/app.ts"),
-        is_test_file: false,
         is_barrel: false,
     });
     graph.add_external_node(ExternalNode {
@@ -229,7 +180,6 @@ fn affected_cli_affected_data_serialises_to_expected_shape() {
 
     let data = AffectedData {
         files: AffectedFiles::Simple(vec!["src/a.ts".to_string(), "src/b.ts".to_string()]),
-        test_files: vec!["src/b.test.ts".to_string()],
         changed_files: vec!["src/a.ts".to_string()],
         changed_packages: vec![],
         node_count: 3,
@@ -240,10 +190,6 @@ fn affected_cli_affected_data_serialises_to_expected_shape() {
 
     // All camelCase keys must be present.
     assert!(json.get("files").is_some(), "files key must be present");
-    assert!(
-        json.get("testFiles").is_some(),
-        "testFiles key must be present"
-    );
     assert!(
         json.get("changedFiles").is_some(),
         "changedFiles key must be present"
@@ -263,7 +209,6 @@ fn affected_cli_affected_data_serialises_to_expected_shape() {
 
     // Spot-check values.
     assert_eq!(json["files"].as_array().unwrap().len(), 2);
-    assert_eq!(json["testFiles"].as_array().unwrap().len(), 1);
     assert_eq!(json["nodeCount"].as_u64().unwrap(), 3);
     assert_eq!(json["edgeCount"].as_u64().unwrap(), 2);
 }
@@ -281,7 +226,6 @@ fn affected_cli_cli_response_envelope_has_required_keys() {
 
     let data = AffectedData {
         files: AffectedFiles::Simple(vec![]),
-        test_files: vec![],
         changed_files: vec![],
         changed_packages: vec![],
         node_count: 0,

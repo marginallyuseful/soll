@@ -1,23 +1,19 @@
 // Mock must be hoisted before the import — Jest hoists jest.mock() calls.
-// The native addon exports a FileScope class; we mock it so that each
-// instance delegates to configurable jest.fn() stubs.
-const mockGetAffectedTests = jest.fn((): {
-  affectedFiles: { path: string; isTestFile: boolean }[];
-  affectedTestFiles: { path: string; isTestFile: boolean }[];
+const mockGetAffectedFiles = jest.fn((): {
+  affectedFiles: { path: string }[];
   diagnostics: unknown[];
 } => ({
   affectedFiles: [],
-  affectedTestFiles: [],
   diagnostics: [],
 }));
-const mockGetAffectedTestCases = jest.fn(() => [] as unknown[]);
-const mockGraph = { fileCount: 0, edgeCount: 0, testFileCount: 0, diagnostics: [] as unknown[] };
+const mockGetFiles = jest.fn((): string[] => []);
+const mockGraph = { fileCount: 0, edgeCount: 0, diagnostics: [] as unknown[] };
 
 jest.mock("@file-scopr/native", () => ({
   FileScope: jest.fn().mockImplementation(() => ({
     graph: mockGraph,
-    getAffectedTests: mockGetAffectedTests,
-    getAffectedTestCases: mockGetAffectedTestCases,
+    getAffectedFiles: mockGetAffectedFiles,
+    getFiles: mockGetFiles,
   })),
 }));
 
@@ -30,17 +26,14 @@ const native = require("@file-scopr/native") as {
 
 beforeEach(() => {
   jest.clearAllMocks();
-  // Reset to default "no affected" state before each test.
   mockGraph.fileCount = 0;
   mockGraph.edgeCount = 0;
-  mockGraph.testFileCount = 0;
   mockGraph.diagnostics = [];
-  mockGetAffectedTests.mockReturnValue({
+  mockGetAffectedFiles.mockReturnValue({
     affectedFiles: [],
-    affectedTestFiles: [],
     diagnostics: [],
   });
-  mockGetAffectedTestCases.mockReturnValue([]);
+  mockGetFiles.mockReturnValue([]);
 });
 
 describe("jest_scaffold — package exports and types", () => {
@@ -53,6 +46,7 @@ describe("jest_scaffold — package exports and types", () => {
       root: "/tmp",
       include: ["a.ts", "b.ts"],
       changedFiles: ["a.ts"],
+      tests: [],
     };
     const result = getAffectedTests(config);
 
@@ -64,11 +58,12 @@ describe("jest_scaffold — package exports and types", () => {
     expect(typeof result.skipped).toBe("number");
   });
 
-  test("jest_scaffold skipped equals test file count when no files affected", () => {
+  test("jest_scaffold skipped equals test count when no files affected", () => {
     const config: FileScoprConfig = {
       root: "/tmp",
-      include: ["a.test.ts", "b.test.ts", "c.test.ts"],
+      include: [],
       changedFiles: [],
+      tests: ["/tmp/a.test.ts", "/tmp/b.test.ts", "/tmp/c.test.ts"],
     };
     const result = getAffectedTests(config);
     expect(result.skipped).toBe(3);
@@ -79,6 +74,7 @@ describe("jest_scaffold — package exports and types", () => {
       root: "/tmp",
       include: [],
       changedFiles: [],
+      tests: [],
     };
     const result = getAffectedTests(config);
     expect(result.testPathPattern).toBe("$^");
@@ -90,94 +86,53 @@ describe("jest_scaffold — package exports and types", () => {
       testPathPattern: "foo.test.ts",
       affectedTestFiles: ["/path/to/foo.test.ts"],
       skipped: 5,
-      testNamePattern: "my test",
-      affectedTestCases: [
-        {
-          file: "/path/to/foo.test.ts",
-          name: "my test",
-          kind: "test",
-          symbols: ["PLogger"],
-        },
-      ],
     };
 
-    expect(result.testNamePattern).toBe("my test");
-    expect(result.affectedTestCases).toHaveLength(1);
-    expect(result.affectedTestCases?.[0]?.kind).toBe("test");
-  });
-
-  test("jest_scaffold only counts test files for skipped, not all files", () => {
-    const config: FileScoprConfig = {
-      root: "/tmp",
-      include: ["src/a.ts", "src/b.ts", "src/a.test.ts"],
-      changedFiles: [],
-    };
-    const result = getAffectedTests(config);
-    // Only a.test.ts matches the test pattern — non-test files don't count
-    expect(result.skipped).toBe(1);
-  });
-
-  test("jest_scaffold test pattern anchors to end of path", () => {
-    const config: FileScoprConfig = {
-      root: "/tmp",
-      // "a.test.ts.bak" should NOT match the test pattern
-      include: ["a.test.ts.bak", "b.test.ts"],
-      changedFiles: [],
-    };
-    const result = getAffectedTests(config);
-    expect(result.skipped).toBe(1);
-  });
-
-  test("jest_scaffold granularity option is accepted", () => {
-    const config: FileScoprConfig = {
-      root: "/tmp",
-      include: [],
-      changedFiles: [],
-      granularity: "symbol",
-    };
-    expect(() => getAffectedTests(config)).not.toThrow();
+    expect(typeof result.testPathPattern).toBe("string");
+    expect(result.affectedTestFiles).toHaveLength(1);
   });
 });
 
 describe("index_wiring — native addon integration", () => {
-  test("index_wiring constructs FileScope with root, include, and testPattern", () => {
+  test("index_wiring constructs FileScope with root and include", () => {
     const config: FileScoprConfig = {
       root: "/repo",
       include: ["/repo/src/a.ts", "/repo/src/b.ts"],
       changedFiles: [],
-      testPattern: "\\.test\\.ts$",
+      tests: [],
     };
     getAffectedTests(config);
     expect(native.FileScope).toHaveBeenCalledWith({
       root: "/repo",
       include: ["/repo/src/a.ts", "/repo/src/b.ts"],
-      testPattern: "\\.test\\.ts$",
     });
   });
 
-  test("index_wiring passes changedFiles to getAffectedTests", () => {
+  test("index_wiring passes changedFiles to getAffectedFiles", () => {
     const config: FileScoprConfig = {
       root: "/repo",
       include: [],
       changedFiles: ["/repo/src/a.ts"],
+      tests: [],
     };
     getAffectedTests(config);
-    expect(mockGetAffectedTests).toHaveBeenCalledWith(["/repo/src/a.ts"]);
+    expect(mockGetAffectedFiles).toHaveBeenCalledWith(["/repo/src/a.ts"]);
   });
 
-  test("index_wiring maps native affectedTestFiles.path to result.affectedTestFiles", () => {
-    mockGetAffectedTests.mockReturnValue({
-      affectedFiles: [],
-      affectedTestFiles: [
-        { path: "/repo/src/a.test.ts", isTestFile: true },
-        { path: "/repo/src/b.test.ts", isTestFile: true },
+  test("index_wiring intersects affected files with tests list", () => {
+    mockGetAffectedFiles.mockReturnValue({
+      affectedFiles: [
+        { path: "src/a.test.ts" },
+        { path: "src/b.test.ts" },
+        { path: "src/lib.ts" },
       ],
       diagnostics: [],
     });
     const config: FileScoprConfig = {
       root: "/repo",
-      include: ["/repo/src/a.test.ts", "/repo/src/b.test.ts", "/repo/src/c.test.ts"],
+      include: [],
       changedFiles: ["/repo/src/a.ts"],
+      tests: ["/repo/src/a.test.ts", "/repo/src/b.test.ts", "/repo/src/c.test.ts"],
     };
     const result = getAffectedTests(config);
     expect(result.affectedTestFiles).toEqual([
@@ -187,116 +142,34 @@ describe("index_wiring — native addon integration", () => {
     expect(result.skipped).toBe(1);
   });
 
-  test("index_wiring uses symbol granularity path when granularity === 'symbol'", () => {
-    mockGetAffectedTestCases.mockReturnValue([
-      {
-        filePath: "/repo/src/a.test.ts",
-        testName: "formats the output",
-        kind: "test",
-        affectedSymbols: ["formatOutput"],
-      },
-    ]);
-    const config: FileScoprConfig = {
-      root: "/repo",
-      include: ["/repo/src/a.test.ts"],
-      changedFiles: ["/repo/src/a.ts"],
-      granularity: "symbol",
-    };
-    const result = getAffectedTests(config);
-    expect(mockGetAffectedTestCases).toHaveBeenCalledWith(["/repo/src/a.ts"]);
-    expect(mockGetAffectedTests).not.toHaveBeenCalled();
-    expect(result.testNamePattern).toBeDefined();
-    expect(result.affectedTestCases).toHaveLength(1);
-    expect(result.affectedTestCases?.[0]?.name).toBe("formats the output");
-  });
-
-  test("index_wiring file granularity does not set testNamePattern", () => {
+  test("index_wiring skipped is tests.length minus affected test files", () => {
+    mockGetAffectedFiles.mockReturnValue({
+      affectedFiles: [{ path: "src/a.test.ts" }],
+      diagnostics: [],
+    });
     const config: FileScoprConfig = {
       root: "/repo",
       include: [],
-      changedFiles: [],
-      granularity: "file",
+      changedFiles: ["/repo/src/a.ts"],
+      tests: ["/repo/src/a.test.ts", "/repo/src/b.test.ts", "/repo/src/c.test.ts"],
     };
     const result = getAffectedTests(config);
-    expect(result.testNamePattern).toBeUndefined();
-    expect(result.affectedTestCases).toBeUndefined();
+    // 3 tests - 1 affected = 2 skipped
+    expect(result.skipped).toBe(2);
   });
 });
 
-describe("auto_discovery — omitted include uses testFileCount from graph", () => {
+describe("auto_discovery — omitted include uses empty array", () => {
   test("auto_discovery passes empty include to FileScope when include is omitted", () => {
-    mockGraph.testFileCount = 3;
     const config: FileScoprConfig = {
       root: "/repo",
       changedFiles: [],
+      tests: [],
     };
     getAffectedTests(config);
     expect(native.FileScope).toHaveBeenCalledWith({
       root: "/repo",
       include: [],
-      testPattern: undefined,
     });
-  });
-
-  test("auto_discovery uses graphResult.testFileCount for skipped when include is omitted", () => {
-    mockGraph.testFileCount = 4;
-    mockGetAffectedTests.mockReturnValue({
-      affectedFiles: [],
-      affectedTestFiles: [
-        { path: "/repo/src/a.test.ts", isTestFile: true },
-      ],
-      diagnostics: [],
-    });
-    const config: FileScoprConfig = {
-      root: "/repo",
-      changedFiles: ["/repo/src/a.ts"],
-    };
-    const result = getAffectedTests(config);
-    // 4 test files from graph - 1 affected = 3 skipped
-    expect(result.skipped).toBe(3);
-  });
-
-  test("auto_discovery uses graphResult.testFileCount for skipped with symbol granularity", () => {
-    mockGraph.testFileCount = 5;
-    mockGetAffectedTestCases.mockReturnValue([
-      {
-        filePath: "/repo/src/a.test.ts",
-        testName: "does something",
-        kind: "test",
-        affectedSymbols: ["doSomething"],
-      },
-    ]);
-    const config: FileScoprConfig = {
-      root: "/repo",
-      changedFiles: ["/repo/src/a.ts"],
-      granularity: "symbol",
-    };
-    const result = getAffectedTests(config);
-    // testFileCount from graph is used for totalTestFileCount
-    expect(result.skipped).toBe(4); // 5 - 1 affected test file
-  });
-
-  test("auto_discovery still uses include-based count when include is provided", () => {
-    mockGraph.testFileCount = 99;
-    const config: FileScoprConfig = {
-      root: "/repo",
-      include: ["a.test.ts", "b.test.ts"],
-      changedFiles: [],
-    };
-    const result = getAffectedTests(config);
-    // Uses include-based count (2 test files), not graphResult.testFileCount (99)
-    expect(result.skipped).toBe(2);
-  });
-
-  test("auto_discovery include as empty array uses graphResult.testFileCount", () => {
-    mockGraph.testFileCount = 7;
-    const config: FileScoprConfig = {
-      root: "/repo",
-      include: [],
-      changedFiles: [],
-    };
-    const result = getAffectedTests(config);
-    // Empty include => auto-discovery => use graphResult.testFileCount
-    expect(result.skipped).toBe(7);
   });
 });

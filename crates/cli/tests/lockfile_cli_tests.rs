@@ -136,7 +136,6 @@ fn lockfile_cli_changed_packages_feed_into_affected_set() {
     graph.add_node(FileNode {
         file_id,
         path: RootRelativePath::new("src/app.ts"),
-        is_test_file: false,
         is_barrel: false,
     });
     graph.add_external_node(ExternalNode {

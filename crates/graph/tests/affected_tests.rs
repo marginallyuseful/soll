@@ -4,12 +4,11 @@ use filescope_graph::affected::AffectedSet;
 use filescope_graph::types::{EdgeKind, FileEdge, FileNode, ImportGraph};
 
 /// Helper: intern a path and create a FileNode.
-fn add_node(graph: &mut ImportGraph, interner: &mut Interner, path: &str, is_test: bool) -> FileId {
+fn add_node(graph: &mut ImportGraph, interner: &mut Interner, path: &str) -> FileId {
     let file_id = FileId::new(interner.intern(path));
     graph.add_node(FileNode {
         file_id,
         path: RootRelativePath::new(path),
-        is_test_file: is_test,
         is_barrel: false,
     });
     file_id
@@ -32,14 +31,13 @@ fn affected_set_empty_changed_set() {
     let affected = AffectedSet::compute(&[], &graph);
 
     assert!(affected.all_files().is_empty());
-    assert!(affected.test_files().is_empty());
 }
 
 #[test]
 fn affected_set_single_changed_file_no_dependents() {
     let mut graph = ImportGraph::new();
     let mut interner = Interner::new();
-    let a = add_node(&mut graph, &mut interner, "a.ts", false);
+    let a = add_node(&mut graph, &mut interner, "a.ts");
 
     let affected = AffectedSet::compute(&[a], &graph);
 
@@ -51,8 +49,8 @@ fn affected_set_single_changed_file_no_dependents() {
 fn affected_set_direct_dependent() {
     let mut graph = ImportGraph::new();
     let mut interner = Interner::new();
-    let lib = add_node(&mut graph, &mut interner, "lib.ts", false);
-    let app = add_node(&mut graph, &mut interner, "app.ts", false);
+    let lib = add_node(&mut graph, &mut interner, "lib.ts");
+    let app = add_node(&mut graph, &mut interner, "app.ts");
 
     // app imports lib
     add_edge(&mut graph, app, lib);
@@ -68,9 +66,9 @@ fn affected_set_direct_dependent() {
 fn affected_set_transitive_closure() {
     let mut graph = ImportGraph::new();
     let mut interner = Interner::new();
-    let shared = add_node(&mut graph, &mut interner, "shared.ts", false);
-    let mid = add_node(&mut graph, &mut interner, "mid.ts", false);
-    let top = add_node(&mut graph, &mut interner, "top.ts", false);
+    let shared = add_node(&mut graph, &mut interner, "shared.ts");
+    let mid = add_node(&mut graph, &mut interner, "mid.ts");
+    let top = add_node(&mut graph, &mut interner, "top.ts");
 
     // top → mid → shared
     add_edge(&mut graph, top, mid);
@@ -88,10 +86,10 @@ fn affected_set_transitive_closure() {
 fn affected_set_diamond_dependency() {
     let mut graph = ImportGraph::new();
     let mut interner = Interner::new();
-    let shared = add_node(&mut graph, &mut interner, "shared.ts", false);
-    let a = add_node(&mut graph, &mut interner, "a.ts", false);
-    let b = add_node(&mut graph, &mut interner, "b.ts", false);
-    let main = add_node(&mut graph, &mut interner, "main.ts", false);
+    let shared = add_node(&mut graph, &mut interner, "shared.ts");
+    let a = add_node(&mut graph, &mut interner, "a.ts");
+    let b = add_node(&mut graph, &mut interner, "b.ts");
+    let main = add_node(&mut graph, &mut interner, "main.ts");
 
     // main → a → shared, main → b → shared
     add_edge(&mut graph, main, a);
@@ -112,9 +110,9 @@ fn affected_set_diamond_dependency() {
 fn affected_set_disconnected_not_affected() {
     let mut graph = ImportGraph::new();
     let mut interner = Interner::new();
-    let a = add_node(&mut graph, &mut interner, "a.ts", false);
-    let b = add_node(&mut graph, &mut interner, "b.ts", false);
-    let c = add_node(&mut graph, &mut interner, "c.ts", false);
+    let a = add_node(&mut graph, &mut interner, "a.ts");
+    let b = add_node(&mut graph, &mut interner, "b.ts");
+    let c = add_node(&mut graph, &mut interner, "c.ts");
 
     // b → a, c is disconnected
     add_edge(&mut graph, b, a);
@@ -127,32 +125,13 @@ fn affected_set_disconnected_not_affected() {
 }
 
 #[test]
-fn affected_set_test_files_filtered() {
-    let mut graph = ImportGraph::new();
-    let mut interner = Interner::new();
-    let lib = add_node(&mut graph, &mut interner, "lib.ts", false);
-    let app = add_node(&mut graph, &mut interner, "app.ts", false);
-    let test = add_node(&mut graph, &mut interner, "lib.test.ts", true);
-
-    // app → lib, test → lib
-    add_edge(&mut graph, app, lib);
-    add_edge(&mut graph, test, lib);
-
-    let affected = AffectedSet::compute(&[lib], &graph);
-
-    assert_eq!(affected.all_files().len(), 3);
-    assert_eq!(affected.test_files().len(), 1);
-    assert!(affected.test_files().contains(&test));
-}
-
-#[test]
 fn affected_set_multiple_changed_files() {
     let mut graph = ImportGraph::new();
     let mut interner = Interner::new();
-    let a = add_node(&mut graph, &mut interner, "a.ts", false);
-    let b = add_node(&mut graph, &mut interner, "b.ts", false);
-    let consumer_a = add_node(&mut graph, &mut interner, "consumer_a.ts", false);
-    let consumer_b = add_node(&mut graph, &mut interner, "consumer_b.ts", false);
+    let a = add_node(&mut graph, &mut interner, "a.ts");
+    let b = add_node(&mut graph, &mut interner, "b.ts");
+    let consumer_a = add_node(&mut graph, &mut interner, "consumer_a.ts");
+    let consumer_b = add_node(&mut graph, &mut interner, "consumer_b.ts");
 
     add_edge(&mut graph, consumer_a, a);
     add_edge(&mut graph, consumer_b, b);
@@ -176,22 +155,10 @@ fn affected_set_changed_file_not_in_graph() {
 }
 
 #[test]
-fn affected_set_only_test_changed() {
-    let mut graph = ImportGraph::new();
-    let mut interner = Interner::new();
-    let test = add_node(&mut graph, &mut interner, "app.test.ts", true);
-
-    let affected = AffectedSet::compute(&[test], &graph);
-
-    assert_eq!(affected.test_files().len(), 1);
-    assert!(affected.test_files().contains(&test));
-}
-
-#[test]
 fn affected_set_shared_lib_many_consumers() {
     let mut graph = ImportGraph::new();
     let mut interner = Interner::new();
-    let logger = add_node(&mut graph, &mut interner, "libs/logger/src/index.ts", false);
+    let logger = add_node(&mut graph, &mut interner, "libs/logger/src/index.ts");
 
     let mut apps = Vec::new();
     for i in 0..10 {
@@ -199,7 +166,6 @@ fn affected_set_shared_lib_many_consumers() {
             &mut graph,
             &mut interner,
             &format!("apps/app{}/src/index.ts", i),
-            false,
         );
         add_edge(&mut graph, app, logger);
         apps.push(app);

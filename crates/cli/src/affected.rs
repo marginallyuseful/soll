@@ -37,8 +37,6 @@ pub struct AffectedData {
     /// All affected file paths (changed + transitive dependents), git-root-relative.
     /// When `--explain` is set, contains annotated entries with reason and via chain.
     pub files: AffectedFiles,
-    /// Subset of affected files that are test files (e.g. `*.test.ts`, `*.spec.ts`).
-    pub test_files: Vec<String>,
     /// Files that were directly changed (the seed set passed to `--changed`).
     pub changed_files: Vec<String>,
     /// External packages that changed (derived from lockfile diff, if any).

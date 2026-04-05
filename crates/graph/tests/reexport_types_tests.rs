@@ -11,7 +11,6 @@ fn reexport_types_file_node_is_barrel_defaults_to_false() {
     let node = FileNode {
         file_id,
         path: RootRelativePath::new("src/index.ts"),
-        is_test_file: false,
         is_barrel: false,
     };
     assert!(!node.is_barrel);

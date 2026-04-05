@@ -14,34 +14,12 @@ export interface GraphOptions {
    * When empty, files are discovered automatically via git.
    */
   include: string[];
-  /**
-   * Optional glob pattern for identifying test files.
-   * When absent, the Rust layer uses its default heuristic (*.test.ts etc.).
-   */
-  testPattern?: string;
 }
 
 /** A file node in the affected set. */
 export interface AffectedFile {
   /** Git-root-relative file path. */
   path: string;
-  /** Whether this file is classified as a test file. */
-  isTestFile: boolean;
-}
-
-/**
- * A specific test case affected by a change, at symbol granularity.
- * Only returned by getAffectedTestCases().
- */
-export interface AffectedTestCase {
-  /** Git-root-relative path to the test file containing this test case. */
-  filePath: string;
-  /** The test name string (argument to it() / test()). */
-  testName: string;
-  /** Kind of test block: 'describe' | 'it' | 'test'. */
-  kind: string;
-  /** Symbol names from the changed files that this test case uses. */
-  affectedSymbols: string[];
 }
 
 /** A diagnostic message produced during graph building or resolution. */
@@ -62,24 +40,19 @@ export interface GraphResult {
   fileCount: number;
   /** Number of directed import edges in the graph. */
   edgeCount: number;
-  /** Number of file nodes classified as test files. */
-  testFileCount: number;
   /** Any diagnostics collected during parsing and resolution. */
   diagnostics: Diagnostic[];
 }
 
 /**
  * Result of an affected-set computation.
- * Returned by getAffectedFiles() and getAffectedTests().
+ * Returned by getAffectedFiles().
  */
 export interface AffectedResult {
   /**
-   * All files transitively affected by the changed files,
-   * including both source files and test files.
+   * All files transitively affected by the changed files.
    */
   affectedFiles: AffectedFile[];
-  /** Only the test files in the affected set. */
-  affectedTestFiles: AffectedFile[];
   /** Any diagnostics collected during the computation. */
   diagnostics: Diagnostic[];
 }
@@ -96,7 +69,7 @@ export interface AffectedResult {
  * ```ts
  * const scope = new FileScope({ root: '/repo', include: files });
  * console.log(scope.graph.edgeCount);
- * const affected = scope.getAffectedTests(['src/utils.ts']);
+ * const affected = scope.getAffectedFiles(['src/utils.ts']);
  * ```
  */
 export class FileScope {
@@ -106,16 +79,9 @@ export class FileScope {
   /** Graph build statistics (file count, edge count, diagnostics). */
   readonly graph: GraphResult;
 
-  /** Returns all files (source + test) transitively affected by changedFiles. */
+  /** Returns all files transitively affected by changedFiles. */
   getAffectedFiles(changedFiles: string[]): AffectedResult;
 
-  /** Returns only the test files transitively affected by changedFiles. */
-  getAffectedTests(changedFiles: string[]): AffectedResult;
-
-  /**
-   * Returns affected test cases at symbol granularity.
-   * Each entry describes a specific test case (it() / test() call) and the
-   * symbols from changedFiles that it uses.
-   */
-  getAffectedTestCases(changedFiles: string[]): AffectedTestCase[];
+  /** Returns all file paths in the graph. */
+  getFiles(): string[];
 }

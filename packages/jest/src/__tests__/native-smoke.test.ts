@@ -63,32 +63,30 @@ describe("@file-scopr/native API shape", () => {
     expect(typeof scope.getAffectedFiles).toBe("function");
   });
 
-  it("FileScope instance has getAffectedTests method", () => {
+  it("FileScope instance has getFiles method", () => {
     if (skipIfAbsent()) return;
     const FileScope = native!["FileScope"] as new (opts: {
       root: string;
       include: string[];
-    }) => { getAffectedTests: (files: string[]) => unknown };
+    }) => { getFiles: () => string[] };
     const scope = new FileScope({ root: __dirname, include: [] });
-    expect(typeof scope.getAffectedTests).toBe("function");
+    expect(typeof scope.getFiles).toBe("function");
   });
 
-  it("getAffectedTests returns an AffectedResult shape", () => {
+  it("getAffectedFiles returns an AffectedResult shape", () => {
     if (skipIfAbsent()) return;
     const FileScope = native!["FileScope"] as new (opts: {
       root: string;
       include: string[];
     }) => {
-      getAffectedTests: (files: string[]) => {
+      getAffectedFiles: (files: string[]) => {
         affectedFiles: unknown[];
-        affectedTestFiles: unknown[];
         diagnostics: unknown[];
       };
     };
     const scope = new FileScope({ root: __dirname, include: [] });
-    const result = scope.getAffectedTests([]);
+    const result = scope.getAffectedFiles([]);
     expect(Array.isArray(result.affectedFiles)).toBe(true);
-    expect(Array.isArray(result.affectedTestFiles)).toBe(true);
     expect(Array.isArray(result.diagnostics)).toBe(true);
   });
 });

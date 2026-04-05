@@ -54,25 +54,6 @@ fn facts_pipeline_resolves_relative_imports() {
 }
 
 #[test]
-fn facts_pipeline_classifies_test_files() {
-    let mut fs = MemoryFs::new();
-    fs.add_file("/p/src/app.test.ts", "test('works', () => {});");
-    let topology = WorkspaceTopology::empty();
-
-    let (result, _timing) = FactsPipelineBuilder::new().build(
-        &["/p/src/app.test.ts".into()],
-        Path::new("/p"),
-        &topology,
-        &fs,
-        None,
-        None,
-        None,
-    );
-    let node = result.graph.nodes().next().unwrap();
-    assert!(node.is_test_file, "test file should be classified");
-}
-
-#[test]
 fn facts_pipeline_handles_external_packages_without_panic() {
     let mut fs = MemoryFs::new();
     fs.add_file("/p/src/app.ts", "import React from 'react';");
@@ -143,7 +124,7 @@ fn facts_pipeline_build_returns_timing() {
         .map(|(n, _)| n.as_str())
         .collect();
     assert!(
-        enrich_names.contains(&"TestClassifier"),
-        "TestClassifier must be in enrichment_reducers"
+        enrich_names.contains(&"ContentHash"),
+        "ContentHash must be in enrichment_reducers"
     );
 }

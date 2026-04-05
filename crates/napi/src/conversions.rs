@@ -15,8 +15,6 @@ pub struct JsGraphOptions {
     pub root: String,
     /// Glob patterns for files to include in the graph.
     pub include: Vec<String>,
-    /// Optional glob pattern for identifying test files (e.g. `"**/*.test.ts"`).
-    pub test_pattern: Option<String>,
 }
 
 /// A file in the affected set, as returned to JavaScript.
@@ -25,22 +23,6 @@ pub struct JsGraphOptions {
 pub struct JsAffectedFile {
     /// Git-root-relative file path.
     pub path: String,
-    /// Whether this file is a test file.
-    pub is_test_file: bool,
-}
-
-/// A specific test case affected by a change, at symbol granularity.
-#[cfg_attr(not(test), napi_derive::napi(object))]
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct JsAffectedTestCase {
-    /// Path to the test file containing this test case.
-    pub file_path: String,
-    /// The test name string (e.g. the argument to `it()` or `test()`).
-    pub test_name: String,
-    /// The kind of test block: `"describe"`, `"it"`, or `"test"`.
-    pub kind: String,
-    /// Symbol names from affected files that this test case uses.
-    pub affected_symbols: Vec<String>,
 }
 
 /// A diagnostic message surfaced to JavaScript.
@@ -65,8 +47,6 @@ pub struct JsGraphResult {
     pub file_count: u32,
     /// Number of directed edges in the graph.
     pub edge_count: u32,
-    /// Number of file nodes classified as test files.
-    pub test_file_count: u32,
     /// Diagnostics produced during parsing and resolution.
     pub diagnostics: Vec<JsDiagnostic>,
 }
@@ -77,8 +57,6 @@ pub struct JsGraphResult {
 pub struct JsAffectedResult {
     /// All affected files (changed + transitive dependents).
     pub affected_files: Vec<JsAffectedFile>,
-    /// Affected test files only.
-    pub affected_test_files: Vec<JsAffectedFile>,
     /// Diagnostics produced during computation.
     pub diagnostics: Vec<JsDiagnostic>,
 }
@@ -98,13 +76,4 @@ impl From<&filescope_core::Diagnostic> for JsDiagnostic {
 /// Converts a [`DiagnosticBag`] into a vec of [`JsDiagnostic`].
 pub fn diagnostics_to_js(bag: &filescope_core::DiagnosticBag) -> Vec<JsDiagnostic> {
     bag.diagnostics().iter().map(JsDiagnostic::from).collect()
-}
-
-/// Converts a [`TestCaseKind`] to its JavaScript string representation.
-pub fn test_case_kind_to_string(kind: filescope_parser::types::TestCaseKind) -> String {
-    match kind {
-        filescope_parser::types::TestCaseKind::Describe => "describe".to_string(),
-        filescope_parser::types::TestCaseKind::It => "it".to_string(),
-        filescope_parser::types::TestCaseKind::Test => "test".to_string(),
-    }
 }

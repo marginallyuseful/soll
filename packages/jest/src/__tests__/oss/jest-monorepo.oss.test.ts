@@ -73,6 +73,7 @@ function run(changedFiles: string[]) {
   return getAffectedTests({
     root: repoRoot,
     changedFiles,
+    tests: testFiles,
   });
 }
 

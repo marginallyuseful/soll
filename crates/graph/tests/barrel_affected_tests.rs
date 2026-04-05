@@ -14,14 +14,12 @@ fn add_node(
     graph: &mut ImportGraph,
     interner: &mut Interner,
     path: &str,
-    is_test: bool,
     is_barrel: bool,
 ) -> FileId {
     let file_id = FileId::new(interner.intern(path));
     graph.add_node(FileNode {
         file_id,
         path: RootRelativePath::new(path),
-        is_test_file: is_test,
         is_barrel,
     });
     file_id
@@ -58,11 +56,11 @@ fn barrel_affected_named_reexport_filters_consumers() {
     let mut graph = ImportGraph::new();
     let mut interner = Interner::new();
 
-    let impl_ts = add_node(&mut graph, &mut interner, "impl.ts", false, false);
-    let other_ts = add_node(&mut graph, &mut interner, "other.ts", false, false);
-    let barrel = add_node(&mut graph, &mut interner, "barrel/index.ts", false, true);
-    let consumer_a = add_node(&mut graph, &mut interner, "consumer_a.ts", false, false);
-    let consumer_b = add_node(&mut graph, &mut interner, "consumer_b.ts", false, false);
+    let impl_ts = add_node(&mut graph, &mut interner, "impl.ts", false);
+    let other_ts = add_node(&mut graph, &mut interner, "other.ts", false);
+    let barrel = add_node(&mut graph, &mut interner, "barrel/index.ts", true);
+    let consumer_a = add_node(&mut graph, &mut interner, "consumer_a.ts", false);
+    let consumer_b = add_node(&mut graph, &mut interner, "consumer_b.ts", false);
 
     let foo = sym(&mut interner, "foo");
     let baz = sym(&mut interner, "baz");
@@ -91,10 +89,10 @@ fn barrel_affected_star_export_propagates_all() {
     let mut graph = ImportGraph::new();
     let mut interner = Interner::new();
 
-    let impl_ts = add_node(&mut graph, &mut interner, "impl.ts", false, false);
-    let barrel = add_node(&mut graph, &mut interner, "barrel/index.ts", false, true);
-    let consumer_a = add_node(&mut graph, &mut interner, "consumer_a.ts", false, false);
-    let consumer_b = add_node(&mut graph, &mut interner, "consumer_b.ts", false, false);
+    let impl_ts = add_node(&mut graph, &mut interner, "impl.ts", false);
+    let barrel = add_node(&mut graph, &mut interner, "barrel/index.ts", true);
+    let consumer_a = add_node(&mut graph, &mut interner, "consumer_a.ts", false);
+    let consumer_b = add_node(&mut graph, &mut interner, "consumer_b.ts", false);
 
     let foo = sym(&mut interner, "foo");
     let bar = sym(&mut interner, "bar");
@@ -122,9 +120,9 @@ fn barrel_affected_non_barrel_propagates_all() {
     let mut graph = ImportGraph::new();
     let mut interner = Interner::new();
 
-    let lib = add_node(&mut graph, &mut interner, "lib.ts", false, false);
-    let consumer_a = add_node(&mut graph, &mut interner, "consumer_a.ts", false, false);
-    let consumer_b = add_node(&mut graph, &mut interner, "consumer_b.ts", false, false);
+    let lib = add_node(&mut graph, &mut interner, "lib.ts", false);
+    let consumer_a = add_node(&mut graph, &mut interner, "consumer_a.ts", false);
+    let consumer_b = add_node(&mut graph, &mut interner, "consumer_b.ts", false);
 
     let foo = sym(&mut interner, "foo");
     let bar = sym(&mut interner, "bar");
@@ -150,11 +148,11 @@ fn barrel_affected_nested_barrel_chain() {
     let mut graph = ImportGraph::new();
     let mut interner = Interner::new();
 
-    let impl_ts = add_node(&mut graph, &mut interner, "impl.ts", false, false);
-    let inner_barrel = add_node(&mut graph, &mut interner, "inner/index.ts", false, true);
-    let outer_barrel = add_node(&mut graph, &mut interner, "outer/index.ts", false, true);
-    let consumer_foo = add_node(&mut graph, &mut interner, "consumer_foo.ts", false, false);
-    let consumer_bar = add_node(&mut graph, &mut interner, "consumer_bar.ts", false, false);
+    let impl_ts = add_node(&mut graph, &mut interner, "impl.ts", false);
+    let inner_barrel = add_node(&mut graph, &mut interner, "inner/index.ts", true);
+    let outer_barrel = add_node(&mut graph, &mut interner, "outer/index.ts", true);
+    let consumer_foo = add_node(&mut graph, &mut interner, "consumer_foo.ts", false);
+    let consumer_bar = add_node(&mut graph, &mut interner, "consumer_bar.ts", false);
 
     let foo = sym(&mut interner, "foo");
     let bar = sym(&mut interner, "bar");
@@ -184,11 +182,11 @@ fn barrel_affected_nested_chain_star_collapses() {
     let mut graph = ImportGraph::new();
     let mut interner = Interner::new();
 
-    let impl_ts = add_node(&mut graph, &mut interner, "impl.ts", false, false);
-    let inner_barrel = add_node(&mut graph, &mut interner, "inner/index.ts", false, true);
-    let outer_barrel = add_node(&mut graph, &mut interner, "outer/index.ts", false, true);
-    let consumer_foo = add_node(&mut graph, &mut interner, "consumer_foo.ts", false, false);
-    let consumer_bar = add_node(&mut graph, &mut interner, "consumer_bar.ts", false, false);
+    let impl_ts = add_node(&mut graph, &mut interner, "impl.ts", false);
+    let inner_barrel = add_node(&mut graph, &mut interner, "inner/index.ts", true);
+    let outer_barrel = add_node(&mut graph, &mut interner, "outer/index.ts", true);
+    let consumer_foo = add_node(&mut graph, &mut interner, "consumer_foo.ts", false);
+    let consumer_bar = add_node(&mut graph, &mut interner, "consumer_bar.ts", false);
 
     let foo = sym(&mut interner, "foo");
     let bar = sym(&mut interner, "bar");
@@ -218,10 +216,10 @@ fn barrel_affected_multiple_sources() {
     let mut graph = ImportGraph::new();
     let mut interner = Interner::new();
 
-    let src_a = add_node(&mut graph, &mut interner, "src_a.ts", false, false);
-    let src_b = add_node(&mut graph, &mut interner, "src_b.ts", false, false);
-    let barrel = add_node(&mut graph, &mut interner, "barrel/index.ts", false, true);
-    let consumer = add_node(&mut graph, &mut interner, "consumer.ts", false, false);
+    let src_a = add_node(&mut graph, &mut interner, "src_a.ts", false);
+    let src_b = add_node(&mut graph, &mut interner, "src_b.ts", false);
+    let barrel = add_node(&mut graph, &mut interner, "barrel/index.ts", true);
+    let consumer = add_node(&mut graph, &mut interner, "consumer.ts", false);
 
     let x = sym(&mut interner, "x");
     let y = sym(&mut interner, "y");
@@ -255,13 +253,12 @@ fn barrel_affected_renamed_reexport_propagates_to_consumers() {
     let mut graph = ImportGraph::new();
     let mut interner = Interner::new();
 
-    let use_sentry = add_node(&mut graph, &mut interner, "src/useSentry.ts", false, false);
-    let barrel = add_node(&mut graph, &mut interner, "src/index.ts", false, true);
+    let use_sentry = add_node(&mut graph, &mut interner, "src/useSentry.ts", false);
+    let barrel = add_node(&mut graph, &mut interner, "src/index.ts", true);
     let test_file = add_node(
         &mut graph,
         &mut interner,
         "src/__tests__/useSentry.test.tsx",
-        true,
         false,
     );
 
@@ -282,10 +279,6 @@ fn barrel_affected_renamed_reexport_propagates_to_consumers() {
         affected.is_affected(test_file),
         "test imports useSentry through barrel — must be affected"
     );
-    assert!(
-        affected.test_files().contains(&test_file),
-        "test file must appear in test_files()"
-    );
 }
 
 #[test]
@@ -295,13 +288,12 @@ fn barrel_affected_seed_barrel_propagates_unconditionally() {
     let mut graph = ImportGraph::new();
     let mut interner = Interner::new();
 
-    let use_sentry = add_node(&mut graph, &mut interner, "src/useSentry.ts", false, false);
-    let barrel = add_node(&mut graph, &mut interner, "src/index.ts", false, true);
+    let use_sentry = add_node(&mut graph, &mut interner, "src/useSentry.ts", false);
+    let barrel = add_node(&mut graph, &mut interner, "src/index.ts", true);
     let test_file = add_node(
         &mut graph,
         &mut interner,
         "src/__tests__/useSentry.test.tsx",
-        true,
         false,
     );
 

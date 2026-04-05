@@ -54,9 +54,13 @@ class FileScoprSequencer extends Sequencer {
     const gitRoot = getGitRoot(rootDir);
     const changedFiles = getChangedFiles(rootDir);
 
+    // The sequencer receives the full test list from Jest — use it as the tests list.
+    const testPaths = tests.map((t) => t.path);
+
     const { affectedTestFiles } = getAffectedTests({
       root: gitRoot,
       changedFiles,
+      tests: testPaths,
     });
 
     const affectedSet = new Set(affectedTestFiles);

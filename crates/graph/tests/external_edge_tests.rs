@@ -17,7 +17,6 @@ fn make_graph_with_file(path: &str) -> (ImportGraph, Interner, FileId) {
     graph.add_node(FileNode {
         file_id,
         path: RootRelativePath::new(path),
-        is_test_file: false,
         is_barrel: false,
     });
     (graph, interner, file_id)
@@ -76,13 +75,11 @@ fn external_edge_multiple_files_import_same_package() {
     graph.add_node(FileNode {
         file_id: id1,
         path: RootRelativePath::new("src/a.ts"),
-        is_test_file: false,
         is_barrel: false,
     });
     graph.add_node(FileNode {
         file_id: id2,
         path: RootRelativePath::new("src/b.ts"),
-        is_test_file: false,
         is_barrel: false,
     });
     graph.add_external_node(ExternalNode {
@@ -130,13 +127,11 @@ fn external_edge_existing_file_edges_unaffected() {
     graph.add_node(FileNode {
         file_id: id_a,
         path: RootRelativePath::new("src/a.ts"),
-        is_test_file: false,
         is_barrel: false,
     });
     graph.add_node(FileNode {
         file_id: id_b,
         path: RootRelativePath::new("src/b.ts"),
-        is_test_file: false,
         is_barrel: false,
     });
     graph.add_edge(FileEdge {

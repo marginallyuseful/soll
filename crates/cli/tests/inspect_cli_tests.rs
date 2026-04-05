@@ -96,32 +96,6 @@ fn inspect_cli_reverse_edges_list_imported_by() {
 }
 
 #[test]
-fn inspect_cli_is_test_file_false_for_non_test() {
-    let mut fs = MemoryFs::new();
-    fs.add_file("/p/src/utils.ts", "export const x = 1;");
-
-    let result = build(&fs, &["/p/src/utils.ts"]);
-
-    let (data, errors) = inspect_file("src/utils.ts", Path::new("/p"), &result);
-    assert!(errors.is_empty());
-    let data = data.expect("data must be present");
-    assert!(!data.is_test_file, "utils.ts must not be a test file");
-}
-
-#[test]
-fn inspect_cli_is_test_file_true_for_test_file() {
-    let mut fs = MemoryFs::new();
-    fs.add_file("/p/src/utils.test.ts", "test('works', () => {});");
-
-    let result = build(&fs, &["/p/src/utils.test.ts"]);
-
-    let (data, errors) = inspect_file("src/utils.test.ts", Path::new("/p"), &result);
-    assert!(errors.is_empty());
-    let data = data.expect("data must be present");
-    assert!(data.is_test_file, "utils.test.ts must be a test file");
-}
-
-#[test]
 fn inspect_cli_edge_kind_is_resolved_for_relative_import() {
     let mut fs = MemoryFs::new();
     fs.add_file("/p/src/a.ts", "export const a = 1;");

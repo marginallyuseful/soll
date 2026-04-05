@@ -1,11 +1,14 @@
 use filescope_core::vfs::MemoryFs;
 use filescope_napi::graph_api::{BuildGraphInput, FileScopeInner};
 
-fn build_graph(fs: &MemoryFs, root: &str, files: &[&str]) -> filescope_napi::conversions::JsGraphResult {
+fn build_graph(
+    fs: &MemoryFs,
+    root: &str,
+    files: &[&str],
+) -> filescope_napi::conversions::JsGraphResult {
     let input = BuildGraphInput {
         root: root.to_string(),
         files: files.iter().map(|f| f.to_string()).collect(),
-        test_pattern: None,
         base_ref: None,
     };
     let (_inner, result) = FileScopeInner::build(input, fs);
@@ -65,36 +68,12 @@ fn napi_build_graph_returns_counts() {
     fs.add_file("project/b.ts", "export const b = 2;");
     fs.add_file("project/c.ts", "export const c = 3;");
 
-    let result = build_graph(&fs, "project", &["project/a.ts", "project/b.ts", "project/c.ts"]);
-
-    assert_eq!(result.file_count, 3);
-    assert_eq!(result.edge_count, 0);
-}
-
-#[test]
-fn napi_build_graph_test_file_count_with_no_test_files() {
-    let mut fs = MemoryFs::new();
-    fs.add_file("project/a.ts", "export const a = 1;");
-    fs.add_file("project/b.ts", "export const b = 2;");
-
-    let result = build_graph(&fs, "project", &["project/a.ts", "project/b.ts"]);
-
-    assert_eq!(result.test_file_count, 0);
-}
-
-#[test]
-fn napi_build_graph_test_file_count_with_test_files() {
-    let mut fs = MemoryFs::new();
-    fs.add_file("project/a.ts", "export const a = 1;");
-    fs.add_file("project/a.test.ts", "import { a } from './a';");
-    fs.add_file("project/b.spec.ts", "import { a } from './a';");
-
     let result = build_graph(
         &fs,
         "project",
-        &["project/a.ts", "project/a.test.ts", "project/b.spec.ts"],
+        &["project/a.ts", "project/b.ts", "project/c.ts"],
     );
 
     assert_eq!(result.file_count, 3);
-    assert_eq!(result.test_file_count, 2);
+    assert_eq!(result.edge_count, 0);
 }

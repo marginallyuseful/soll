@@ -1,7 +1,7 @@
 //! napi-exported class for graph construction and querying.
 //!
 //! Exposes a `FileScope` class that holds the built import graph and
-//! provides methods for querying affected files and test cases.
+//! provides methods for querying affected files.
 //! Each instance is self-contained with no module-level state.
 //!
 //! The inner pure-Rust struct [`FileScopeInner`] is also accessible
@@ -17,10 +17,7 @@ use filescope_discovery::{DiscoveryOptions, GitSourceDiscovery, SourceDiscovery}
 use filescope_graph::facts_pipeline::{FactsPipelineBuilder, GraphBuildResult};
 use filescope_resolver::composite_discovery::discover_topology_with_files;
 
-use crate::conversions::{
-    diagnostics_to_js, test_case_kind_to_string, JsAffectedFile, JsAffectedResult,
-    JsAffectedTestCase, JsGraphResult,
-};
+use crate::conversions::{diagnostics_to_js, JsAffectedFile, JsAffectedResult, JsGraphResult};
 
 /// Input for graph construction, used by both the napi wrapper and tests.
 pub struct BuildGraphInput {
@@ -29,8 +26,6 @@ pub struct BuildGraphInput {
     /// Explicit list of file paths to include in the graph.
     /// When empty, files are discovered automatically via git.
     pub files: Vec<String>,
-    /// Optional glob pattern for test file detection override.
-    pub test_pattern: Option<String>,
     /// Base ref for change detection (e.g., "main", "HEAD~1").
     /// When provided, the discovery layer computes changed files.
     pub base_ref: Option<String>,
@@ -77,13 +72,11 @@ impl FileScopeInner {
 
         let file_count = result.graph.node_count() as u32;
         let edge_count = result.graph.edge_count() as u32;
-        let test_file_count = result.graph.nodes().filter(|n| n.is_test_file).count() as u32;
         let diagnostics = diagnostics_to_js(&result.diagnostics);
 
         let js_result = JsGraphResult {
             file_count,
             edge_count,
-            test_file_count,
             diagnostics,
         };
 
@@ -117,82 +110,21 @@ impl FileScopeInner {
             .filter_map(|&id| self.result.graph.node(id))
             .map(|node| JsAffectedFile {
                 path: node.path.as_str().to_owned(),
-                is_test_file: node.is_test_file,
-            })
-            .collect();
-
-        let affected_test_files: Vec<JsAffectedFile> = affected
-            .test_files()
-            .iter()
-            .filter_map(|&id| self.result.graph.node(id))
-            .map(|node| JsAffectedFile {
-                path: node.path.as_str().to_owned(),
-                is_test_file: true,
             })
             .collect();
 
         JsAffectedResult {
             affected_files,
-            affected_test_files,
             diagnostics: diagnostics_to_js(&self.result.diagnostics),
         }
     }
 
-    /// Returns only the affected test files for the given changed files.
-    pub fn get_affected_tests(&self, changed_files: &[String]) -> JsAffectedResult {
-        let result = self.get_affected_files(changed_files);
-        JsAffectedResult {
-            affected_files: result.affected_test_files.clone(),
-            affected_test_files: result.affected_test_files,
-            diagnostics: result.diagnostics,
-        }
-    }
-
-    /// Returns affected test cases at symbol granularity.
-    ///
-    /// Changed file paths may be absolute or root-relative. Absolute paths
-    /// are converted to root-relative before looking up in the interner.
-    pub fn get_affected_test_cases(&self, changed_files: &[String]) -> Vec<JsAffectedTestCase> {
-        let changed_ids: Vec<filescope_core::FileId> = changed_files
-            .iter()
-            .filter_map(|path| {
-                let lookup_key = to_root_relative(path, &self.root);
-                self.result
-                    .interner
-                    .lookup(lookup_key.as_str())
-                    .map(filescope_core::FileId::new)
-            })
-            .collect();
-
-        let affected =
-            filescope_graph::affected::AffectedSet::compute(&changed_ids, &self.result.graph);
-
-        let cases = affected.affected_test_cases(
-            &self.result.parsed_files,
-            &self.result.graph,
-            &self.result.interner,
-        );
-
-        cases
-            .into_iter()
-            .map(|tc| {
-                let symbol_names: Vec<String> = tc
-                    .affected_symbols
-                    .iter()
-                    .map(|sym| self.result.interner.resolve(sym.0).to_string())
-                    .collect();
-                JsAffectedTestCase {
-                    file_path: self
-                        .result
-                        .graph
-                        .node(tc.file_id)
-                        .map(|n| n.path.as_str().to_owned())
-                        .unwrap_or_default(),
-                    test_name: tc.test_name,
-                    kind: test_case_kind_to_string(tc.kind),
-                    affected_symbols: symbol_names,
-                }
-            })
+    /// Returns all file paths in the graph.
+    pub fn get_files(&self) -> Vec<String> {
+        self.result
+            .graph
+            .nodes()
+            .map(|n| n.path.as_str().to_owned())
             .collect()
     }
 }
@@ -238,7 +170,6 @@ impl FileScope {
         let input = BuildGraphInput {
             root: options.root,
             files: options.include,
-            test_pattern: options.test_pattern,
             base_ref: None,
         };
         let (inner, graph_result) = FileScopeInner::build(input, &OsFs);
@@ -260,15 +191,9 @@ impl FileScope {
         self.inner.get_affected_files(&changed_files)
     }
 
-    /// Returns only the affected test files for the given changed files.
+    /// Returns all file paths in the graph.
     #[napi]
-    pub fn get_affected_tests(&self, changed_files: Vec<String>) -> JsAffectedResult {
-        self.inner.get_affected_tests(&changed_files)
-    }
-
-    /// Returns affected test cases at symbol granularity.
-    #[napi]
-    pub fn get_affected_test_cases(&self, changed_files: Vec<String>) -> Vec<JsAffectedTestCase> {
-        self.inner.get_affected_test_cases(&changed_files)
+    pub fn get_files(&self) -> Vec<String> {
+        self.inner.get_files()
     }
 }

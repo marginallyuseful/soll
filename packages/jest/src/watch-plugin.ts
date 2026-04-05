@@ -12,7 +12,7 @@
 
 import type { JestHookSubscriber, UsageData } from "jest-watcher";
 import { getChangedFiles, getGitRoot } from "./git";
-import { getAffectedTests } from "./index";
+import * as path from "path";
 
 /** Options passed to watch plugins by Jest. */
 interface WatchPluginOptions {
@@ -24,7 +24,7 @@ interface WatchPluginOptions {
 /** Jest watch plugin that scopes test runs to files affected by git changes. */
 class FileScoprWatchPlugin {
   private readonly gitRoot: string;
-  /** Lazily computed affected file set, cached for the current watch run. */
+  /** Lazily computed set of absolute paths of affected files, cached per watch run. */
   private affectedSet: Set<string> | null = null;
 
   /** Whether git initialization failed — disables filtering for this session. */
@@ -72,16 +72,25 @@ class FileScoprWatchPlugin {
     };
   }
 
-  /** Computes or returns the cached affected test file set. */
+  /**
+   * Computes or returns the cached affected file set.
+   * Uses the native addon directly to get all affected files (not just tests).
+   * Jest calls shouldRunTestSuite for each test file, so we just check membership.
+   */
   private getAffectedSet(): Set<string> {
     if (this.affectedSet === null) {
       try {
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const { FileScope } = require("@file-scopr/native");
         const changedFiles = getChangedFiles(this.gitRoot);
-        const { affectedTestFiles } = getAffectedTests({
-          root: this.gitRoot,
-          changedFiles,
-        });
-        this.affectedSet = new Set(affectedTestFiles);
+        const scope = new FileScope({ root: this.gitRoot, include: [] });
+        const result = scope.getAffectedFiles(changedFiles);
+        const affectedPaths = new Set(
+          result.affectedFiles.map((f: { path: string }) =>
+            path.resolve(this.gitRoot, f.path)
+          )
+        );
+        this.affectedSet = affectedPaths;
       } catch {
         // Fallback: empty set signals apply() to run all tests
         return new Set();

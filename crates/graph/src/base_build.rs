@@ -32,8 +32,8 @@ impl BaseGraphBuilder {
     /// values — the same root-relative keys already present in each [`FileFact`].
     /// No root-join or stripping is required here.
     ///
-    /// The `is_test_file` flag is set to `false` for all nodes; an enrichment
-    /// reducer is responsible for updating that flag.
+    /// The `is_barrel` flag defaults to `false`; the `BarrelClassifierReducer`
+    /// enrichment reducer is responsible for updating it.
     pub fn build(facts: &FactsMap, _root: &Path, _interner: &mut Interner) -> ImportGraph {
         let mut graph = ImportGraph::new();
 
@@ -41,7 +41,6 @@ impl BaseGraphBuilder {
             graph.add_node(FileNode {
                 file_id: fact.file_id,
                 path: fact.path.clone(),
-                is_test_file: false,
                 is_barrel: false,
             });
         }

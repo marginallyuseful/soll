@@ -2,11 +2,8 @@
  * File-granularity mode: scope Jest runs to affected test files.
  *
  * Pure logic module — no napi dependency. Tested independently so that
- * the pattern-building and result-shaping logic can be verified without
- * a built native addon.
+ * the pattern-building logic can be verified without a built native addon.
  */
-
-import type { AffectedTestResult } from "./index";
 
 /**
  * Builds a Jest `--testPathPattern` regex from a list of affected test file paths.
@@ -30,32 +27,4 @@ export function buildTestPathPattern(affectedTestFiles: string[]): string {
  */
 function escapeRegex(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-/** Input for computing a file-granularity affected result. */
-export interface FileGranularityInput {
-  /** Paths of affected test files. */
-  affectedTestFiles: string[];
-  /** Total number of test files in the graph (for computing `skipped`). */
-  totalTestFileCount: number;
-}
-
-/**
- * Computes an `AffectedTestResult` in file-granularity mode.
- *
- * Formats the list of affected test files as a `testPathPattern` regex
- * and computes how many test files are being skipped.
- */
-export function computeAffectedFileResult(
-  input: FileGranularityInput
-): AffectedTestResult {
-  const { affectedTestFiles, totalTestFileCount } = input;
-  const testPathPattern = buildTestPathPattern(affectedTestFiles);
-  const skipped = totalTestFileCount - affectedTestFiles.length;
-
-  return {
-    testPathPattern,
-    affectedTestFiles,
-    skipped,
-  };
 }

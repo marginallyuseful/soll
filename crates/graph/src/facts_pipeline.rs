@@ -21,6 +21,7 @@ use filescope_resolver::extension_probing::ExtensionIndex;
 use filescope_store::traits::FactsCache;
 
 use crate::base_build::BaseGraphBuilder;
+use crate::reducer::builtins::content_hash::ContentHashReducer;
 use crate::types::ImportGraph;
 
 /// The output of graph construction: the fully constructed graph plus
@@ -39,7 +40,6 @@ pub struct GraphBuildResult {
 }
 use crate::reducer::builtins::barrel_classifier::BarrelClassifierReducer;
 use crate::reducer::builtins::extension_probe::ExtensionProbeReducer;
-use crate::reducer::builtins::test_classifier::TestClassifierReducer;
 use crate::reducer::builtins::workspace::WorkspaceReducer;
 use crate::reducer::pipeline::{Pipeline, PipelineTiming};
 use crate::reducer::types::ReducerContext;
@@ -136,7 +136,7 @@ impl FactsPipelineBuilder {
     /// Build the import graph from a set of source files.
     ///
     /// Runs the full pipeline: fact extraction → base graph → specifier
-    /// resolution (extension probing + workspace) → test classification
+    /// resolution (extension probing + workspace) → barrel classification
     /// → content hash enrichment.
     ///
     /// When `file_set` is `Some`, the extension-probe reducer uses O(1) set
@@ -183,8 +183,8 @@ impl FactsPipelineBuilder {
         let pipeline = Pipeline::new()
             .add_specifier_reducer(ExtensionProbeReducer::new())
             .add_specifier_reducer(WorkspaceReducer::new())
-            .add_enrichment_reducer(TestClassifierReducer::new())
-            .add_enrichment_reducer(BarrelClassifierReducer::new());
+            .add_enrichment_reducer(BarrelClassifierReducer::new())
+            .add_enrichment_reducer(ContentHashReducer::new());
 
         let pipeline_timing = {
             let mut ctx = ReducerContext {
