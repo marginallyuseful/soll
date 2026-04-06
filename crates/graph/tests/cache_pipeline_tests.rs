@@ -8,7 +8,7 @@ mod cache_pipeline {
     use std::sync::Arc;
 
     use filescope_core::{MemoryFs, WorkspaceTopology};
-    use filescope_graph::facts_pipeline::FactsPipelineBuilder;
+    use filescope_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
     use filescope_store::memory::MemoryFactsCache;
 
     /// First build with a MemoryFactsCache should report cache misses for every
@@ -21,15 +21,17 @@ mod cache_pipeline {
         let topology = WorkspaceTopology::empty();
 
         let cache = Arc::new(MemoryFactsCache::new());
-        let (_result, timing) = FactsPipelineBuilder::new().with_cache(cache).build(
-            &["/p/src/a.ts".into(), "/p/src/b.ts".into()],
-            Path::new("/p"),
-            &topology,
-            &fs,
-            None,
-            None,
-            None,
-        );
+        let files = vec!["/p/src/a.ts".into(), "/p/src/b.ts".into()];
+        let input = PipelineInput {
+            files: &files,
+            root: Path::new("/p"),
+            topology: &topology,
+            vfs: &fs,
+            file_set: None,
+            extension_index: None,
+            git_unchanged: None,
+        };
+        let (_result, timing) = FactsPipelineBuilder::new().with_cache(cache).build(&input);
 
         assert!(
             timing.cache_misses > 0,
@@ -53,27 +55,24 @@ mod cache_pipeline {
 
         let cache = Arc::new(MemoryFactsCache::new());
 
+        let files = vec!["/p/src/a.ts".into(), "/p/src/b.ts".into()];
+        let input = PipelineInput {
+            files: &files,
+            root: Path::new("/p"),
+            topology: &topology,
+            vfs: &fs,
+            file_set: None,
+            extension_index: None,
+            git_unchanged: None,
+        };
+
         // First build: populates the cache.
-        let _ = FactsPipelineBuilder::new().with_cache(cache.clone()).build(
-            &["/p/src/a.ts".into(), "/p/src/b.ts".into()],
-            Path::new("/p"),
-            &topology,
-            &fs,
-            None,
-            None,
-            None,
-        );
+        let _ = FactsPipelineBuilder::new()
+            .with_cache(cache.clone())
+            .build(&input);
 
         // Second build: same files, same content — should get tier-2 hits.
-        let (_result, timing) = FactsPipelineBuilder::new().with_cache(cache).build(
-            &["/p/src/a.ts".into(), "/p/src/b.ts".into()],
-            Path::new("/p"),
-            &topology,
-            &fs,
-            None,
-            None,
-            None,
-        );
+        let (_result, timing) = FactsPipelineBuilder::new().with_cache(cache).build(&input);
 
         assert!(
             timing.cache_tier2_hits > 0,
@@ -89,15 +88,17 @@ mod cache_pipeline {
         fs.add_file("/p/src/a.ts", "export const a = 1;");
         let topology = WorkspaceTopology::empty();
 
-        let (_result, timing) = FactsPipelineBuilder::new().build(
-            &["/p/src/a.ts".into()],
-            Path::new("/p"),
-            &topology,
-            &fs,
-            None,
-            None,
-            None,
-        );
+        let files = vec!["/p/src/a.ts".into()];
+        let input = PipelineInput {
+            files: &files,
+            root: Path::new("/p"),
+            topology: &topology,
+            vfs: &fs,
+            file_set: None,
+            extension_index: None,
+            git_unchanged: None,
+        };
+        let (_result, timing) = FactsPipelineBuilder::new().build(&input);
 
         assert_eq!(timing.cache_tier1_hits, 0);
         assert_eq!(timing.cache_tier2_hits, 0);
@@ -119,16 +120,21 @@ mod cache_pipeline {
 
         let cache = Arc::new(MemoryFactsCache::new());
 
+        let files = vec!["/p/src/a.ts".into()];
+        let input = PipelineInput {
+            files: &files,
+            root: Path::new("/p"),
+            topology: &topology,
+            vfs: &fs,
+            file_set: None,
+            extension_index: None,
+            git_unchanged: None,
+        };
+
         // First build: populates cache.
-        let _ = FactsPipelineBuilder::new().with_cache(cache.clone()).build(
-            &["/p/src/a.ts".into()],
-            Path::new("/p"),
-            &topology,
-            &fs,
-            None,
-            None,
-            None,
-        );
+        let _ = FactsPipelineBuilder::new()
+            .with_cache(cache.clone())
+            .build(&input);
 
         // Build git_unchanged set containing a.ts.
         let mut unchanged: FxHashSet<PathBuf> =
@@ -136,15 +142,16 @@ mod cache_pipeline {
         unchanged.insert(PathBuf::from("/p/src/a.ts"));
 
         // Second build with git_unchanged — should get tier-1 hit.
-        let (_result, timing) = FactsPipelineBuilder::new().with_cache(cache).build(
-            &["/p/src/a.ts".into()],
-            Path::new("/p"),
-            &topology,
-            &fs,
-            None,
-            None,
-            Some(&unchanged),
-        );
+        let input2 = PipelineInput {
+            files: &files,
+            root: Path::new("/p"),
+            topology: &topology,
+            vfs: &fs,
+            file_set: None,
+            extension_index: None,
+            git_unchanged: Some(&unchanged),
+        };
+        let (_result, timing) = FactsPipelineBuilder::new().with_cache(cache).build(&input2);
 
         assert!(
             timing.cache_tier1_hits > 0,

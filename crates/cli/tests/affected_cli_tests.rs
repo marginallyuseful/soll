@@ -11,7 +11,7 @@ use std::path::Path;
 use filescope_core::annotations::Annotations;
 use filescope_core::{MemoryFs, WorkspaceTopology};
 use filescope_graph::affected::AffectedSet;
-use filescope_graph::facts_pipeline::FactsPipelineBuilder;
+use filescope_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
 
 // ---------------------------------------------------------------------------
 // Helper: build a graph from MemoryFs files and return the build result.
@@ -25,15 +25,16 @@ fn build(
 ) -> filescope_graph::facts_pipeline::GraphBuildResult {
     let file_paths: Vec<std::path::PathBuf> = files.iter().map(|f| f.into()).collect();
     let topology = WorkspaceTopology::empty();
-    let (result, _timing) = FactsPipelineBuilder::new().build(
-        &file_paths,
-        Path::new(root),
-        &topology,
-        fs,
-        None,
-        None,
-        None,
-    );
+    let input = PipelineInput {
+        files: &file_paths,
+        root: Path::new(root),
+        topology: &topology,
+        vfs: fs,
+        file_set: None,
+        extension_index: None,
+        git_unchanged: None,
+    };
+    let (result, _timing) = FactsPipelineBuilder::new().build(&input);
     result
 }
 

@@ -25,12 +25,11 @@ use rustc_hash::FxHashSet;
 use filescope_core::config::FilescopeConfig;
 use filescope_core::path::{normalize_path, RootRelativePath};
 use filescope_core::vfs::Vfs;
-use filescope_core::workspace::WorkspaceTopology;
 use filescope_discovery::types::{DiscoveryMode, SourceSnapshot};
 use filescope_discovery::{DiscoveryOptions, ExplicitSources, GitSourceDiscovery, SourceDiscovery};
 use filescope_facts::custom::registry::FactCollectorRegistry;
 use filescope_graph::facts_pipeline::{
-    BuildTiming, FactsPipelineBuilder, GraphBuildResult, ParseTimingProfile,
+    BuildTiming, FactsPipelineBuilder, GraphBuildResult, ParseTimingProfile, PipelineInput,
 };
 use filescope_graph::reducer::pipeline::PipelineAttribution;
 use filescope_resolver::composite_discovery::discover_topology_with_files;
@@ -84,6 +83,23 @@ pub struct GraphTiming {
     pub cache_write_us: u64,
 }
 
+/// Pipeline-level options for [`build_graph`] and [`build_graph_with_mode`].
+///
+/// Groups the parameters that configure how the graph is built (VFS backend,
+/// fact collectors, cache, feature flags) as opposed to _what_ is built
+/// (root, files, base-ref, discovery mode).
+pub struct GraphBuildOptions<'a> {
+    /// Filesystem abstraction; pass `&OsFs` in production, `&MemoryFs` in tests.
+    pub vfs: &'a dyn Vfs,
+    /// Fact collector registry to use during extraction. Pass an empty registry
+    /// to skip all collectors (core import/export only).
+    pub registry: FactCollectorRegistry,
+    /// Optional facts cache for three-tier parse avoidance. Pass `None` to disable.
+    pub cache: Option<Arc<dyn FactsCache>>,
+    /// Pipeline configuration controlling which reducers are active.
+    pub config: FilescopeConfig,
+}
+
 /// Builds the import graph from the workspace root.
 ///
 /// This is the single entry point for all CLI sub-commands. It runs discovery,
@@ -112,37 +128,21 @@ pub fn build_graph(
     root: &Path,
     files_override: Option<Vec<PathBuf>>,
     base_ref: Option<&str>,
-    vfs: &dyn Vfs,
-    registry: FactCollectorRegistry,
-    cache: Option<Arc<dyn FactsCache>>,
-    config: FilescopeConfig,
+    opts: GraphBuildOptions<'_>,
 ) -> Result<GraphInput, String> {
-    build_graph_with_mode(
-        root,
-        files_override,
-        base_ref,
-        DiscoveryMode::Auto,
-        vfs,
-        registry,
-        cache,
-        config,
-    )
+    build_graph_with_mode(root, files_override, base_ref, DiscoveryMode::Auto, opts)
 }
 
 /// Like [`build_graph`] but accepts an explicit [`DiscoveryMode`].
 ///
 /// Use [`DiscoveryMode::GitTracked`] to skip the untracked-file dirwalk
 /// when only committed files are relevant (e.g., CI-like `affected` runs).
-#[allow(clippy::too_many_arguments)]
 pub fn build_graph_with_mode(
     root: &Path,
     files_override: Option<Vec<PathBuf>>,
     base_ref: Option<&str>,
     mode: DiscoveryMode,
-    vfs: &dyn Vfs,
-    registry: FactCollectorRegistry,
-    cache: Option<Arc<dyn FactsCache>>,
-    config: FilescopeConfig,
+    opts: GraphBuildOptions<'_>,
 ) -> Result<GraphInput, String> {
     let total_start = Instant::now();
 
@@ -154,7 +154,7 @@ pub fn build_graph_with_mode(
     // Pass the discovered file list so topology can derive candidate dirs from
     // package.json paths instead of walking the filesystem.
     let topology_start = Instant::now();
-    let topology = discover_topology_with_files(root, vfs, Some(&snapshot.all_files));
+    let topology = discover_topology_with_files(root, opts.vfs, Some(&snapshot.all_files));
     let topology_ms = topology_start.elapsed().as_millis() as u64;
 
     // Phase 2.5: Compute git-unchanged set when a cache is available.
@@ -162,7 +162,7 @@ pub fn build_graph_with_mode(
     // the fast tier-1 path-only cache lookup (no VFS read, no hashing).
     // Also returns the resolved HEAD rev so we can reuse it for cache flush
     // without a redundant gix::open().
-    let (git_unchanged, head_rev) = match compute_git_unchanged_set(root, &cache, &snapshot) {
+    let (git_unchanged, head_rev) = match compute_git_unchanged_set(root, &opts.cache, &snapshot) {
         Some((set, rev)) => (Some(set), rev),
         None => (None, None),
     };
@@ -179,23 +179,26 @@ pub fn build_graph_with_mode(
     // Build the extension index for single-lookup resolution (replaces
     // up to 5 hash probes per specifier with 1).
     let extension_index = build_extension_index(&file_set);
-    let (result, build_timing) = run_pipeline(
-        &snapshot.all_files,
+    let pipeline_input = PipelineInput {
+        files: &snapshot.all_files,
         root,
-        &topology,
-        vfs,
-        registry,
-        &file_set,
-        &extension_index,
-        cache.clone(),
-        git_unchanged.as_ref(),
-        config,
+        topology: &topology,
+        vfs: opts.vfs,
+        file_set: Some(&file_set),
+        extension_index: Some(&extension_index),
+        git_unchanged: git_unchanged.as_ref(),
+    };
+    let (result, build_timing) = run_pipeline(
+        &pipeline_input,
+        opts.registry,
+        opts.cache.clone(),
+        opts.config,
     );
 
     // Phase 4: Flush the cache with the HEAD revision resolved during Phase 2.5.
     // When no HEAD rev was resolved (e.g. no cache, or gix failed), fall back to
     // resolve_head_rev_fast which uses a cheap subprocess.
-    if let Some(ref c) = cache {
+    if let Some(ref c) = opts.cache {
         let rev = head_rev.or_else(|| resolve_head_rev_fast(root));
         c.flush(rev.as_deref());
     }
@@ -254,19 +257,21 @@ pub fn build_graph_for_diagnose(
 
     let extension_index = build_extension_index(&file_set);
 
+    let pipeline_input = PipelineInput {
+        files: &snapshot.all_files,
+        root,
+        topology: &topology,
+        vfs,
+        file_set: Some(&file_set),
+        extension_index: Some(&extension_index),
+        git_unchanged: None,
+    };
+
     let builder = FactsPipelineBuilder::new()
         .with_registry(registry)
         .with_config(config);
 
-    let (result, _timing, attribution) = builder.build_with_attribution(
-        &snapshot.all_files,
-        root,
-        &topology,
-        vfs,
-        Some(&file_set),
-        Some(&extension_index),
-        None,
-    );
+    let (result, _timing, attribution) = builder.build_with_attribution(&pipeline_input);
 
     Ok((result, attribution))
 }
@@ -304,17 +309,10 @@ fn discover_sources(
 ///
 /// Returns `(result, build_timing)` where `build_timing` contains per-phase
 /// and per-reducer breakdowns from the full facts pipeline.
-#[allow(clippy::too_many_arguments)]
 fn run_pipeline(
-    files: &[PathBuf],
-    root: &Path,
-    topology: &WorkspaceTopology,
-    vfs: &dyn Vfs,
+    input: &PipelineInput<'_>,
     registry: FactCollectorRegistry,
-    file_set: &FxHashSet<String>,
-    extension_index: &filescope_resolver::extension_probing::ExtensionIndex,
     cache: Option<Arc<dyn FactsCache>>,
-    git_unchanged: Option<&FxHashSet<PathBuf>>,
     config: FilescopeConfig,
 ) -> (GraphBuildResult, BuildTiming) {
     let mut builder = FactsPipelineBuilder::new()
@@ -323,15 +321,7 @@ fn run_pipeline(
     if let Some(c) = cache {
         builder = builder.with_cache(c);
     }
-    builder.build(
-        files,
-        root,
-        topology,
-        vfs,
-        Some(file_set),
-        Some(extension_index),
-        git_unchanged,
-    )
+    builder.build(input)
 }
 
 /// Computes the set of files unchanged between the cached git revision and HEAD.

@@ -18,7 +18,7 @@ use filescope_core::vfs::OsFs;
 use filescope_core::vfs::Vfs;
 use filescope_core::FileId;
 use filescope_discovery::{DiscoveryOptions, GitSourceDiscovery, SourceDiscovery};
-use filescope_graph::facts_pipeline::{FactsPipelineBuilder, GraphBuildResult};
+use filescope_graph::facts_pipeline::{FactsPipelineBuilder, GraphBuildResult, PipelineInput};
 use filescope_graph::types::{FileEdge, FileNode};
 use filescope_resolver::composite_discovery::discover_topology_with_files;
 
@@ -83,9 +83,18 @@ impl FileScopeInner {
             .config
             .unwrap_or_else(|| FilescopeConfig::load_or_default(&root, vfs));
 
+        let input = PipelineInput {
+            files: &files,
+            root: &root,
+            topology: &topology,
+            vfs,
+            file_set: None,
+            extension_index: None,
+            git_unchanged: None,
+        };
         let (result, _timing) = FactsPipelineBuilder::new()
             .with_config(config)
-            .build(&files, &root, &topology, vfs, None, None, None);
+            .build(&input);
 
         let file_count = result.graph.node_count() as u32;
         let edge_count = result.graph.edge_count() as u32;

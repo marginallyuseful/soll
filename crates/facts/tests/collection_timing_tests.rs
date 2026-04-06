@@ -3,11 +3,11 @@
 //! Verifies that `collect_facts` returns a `CollectFactsTiming` struct with
 //! meaningful sub-phase measurements (parallel parse vs sequential merge).
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use filescope_core::vfs::MemoryFs;
 use filescope_core::{DiagnosticBag, Interner};
-use filescope_facts::collection::collect_facts;
+use filescope_facts::collection::{collect_facts, CollectFactsContext};
 use filescope_facts::custom::registry::FactCollectorRegistry;
 
 fn make_ts_file(imports: &[&str]) -> String {
@@ -38,16 +38,14 @@ fn collect_facts_returns_sub_phase_timing() {
     let mut diagnostics = DiagnosticBag::new();
     let registry = FactCollectorRegistry::new();
 
-    let (facts, profile, sub_timing) = collect_facts(
-        &paths,
+    let ctx = CollectFactsContext {
         root,
-        &mut interner,
-        &fs,
-        &mut diagnostics,
-        &registry,
-        None,
-        None,
-    );
+        vfs: &fs,
+        registry: &registry,
+        cache: None,
+        git_unchanged: None,
+    };
+    let (facts, profile, sub_timing) = collect_facts(&paths, &mut interner, &mut diagnostics, &ctx);
 
     // We got facts for all files
     assert!(facts.len() >= 20);
@@ -77,16 +75,15 @@ fn single_file_timing() {
     let mut diagnostics = DiagnosticBag::new();
     let registry = FactCollectorRegistry::new();
 
-    let (_facts, _profile, sub_timing) = collect_facts(
-        &[path],
+    let ctx = CollectFactsContext {
         root,
-        &mut interner,
-        &fs,
-        &mut diagnostics,
-        &registry,
-        None,
-        None,
-    );
+        vfs: &fs,
+        registry: &registry,
+        cache: None,
+        git_unchanged: None,
+    };
+    let (_facts, _profile, sub_timing) =
+        collect_facts(&[path], &mut interner, &mut diagnostics, &ctx);
 
     let _parse_ms = sub_timing.parse_parallel_ms;
     let _merge_ms = sub_timing.merge_sequential_ms;

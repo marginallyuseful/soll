@@ -38,7 +38,9 @@ use clap::{Args, Parser, Subcommand};
 use filescope_cli::affected::{AffectedData, AffectedFiles};
 use filescope_cli::diagnose::{generate_toml_recommendation, DiagnoseResult};
 use filescope_cli::explain::explain_affected;
-use filescope_cli::graph_builder::{build_graph, build_graph_with_mode, GraphTiming};
+use filescope_cli::graph_builder::{
+    build_graph, build_graph_with_mode, GraphBuildOptions, GraphTiming,
+};
 use filescope_cli::inspect::{inspect_file, InspectData};
 use filescope_cli::output::{
     AnalysisData, CliError, CliResponse, ConfigData, FactsCacheTiming, FileTimingEntry,
@@ -360,10 +362,12 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
         files_override,
         base_ref,
         mode,
-        &OsFs,
-        registry,
-        cache,
-        config,
+        GraphBuildOptions {
+            vfs: &OsFs,
+            registry,
+            cache,
+            config,
+        },
     )?;
 
     let snapshot = graph_input.snapshot;
@@ -531,19 +535,29 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
     })?;
 
     // Build the full graph using auto-discovery (no files_override, no base_ref).
-    let graph_input =
-        build_graph(&cwd, None, None, &OsFs, registry, cache, config).map_err(|e| {
-            let response: CliResponse<InspectData> = CliResponse::err(vec![CliError {
-                code: "DISCOVERY_FAILED".to_string(),
-                message: e,
-                file: None,
-                line: None,
-                column: None,
-                help: None,
-            }]);
-            response.print();
-            1i32
-        })?;
+    let graph_input = build_graph(
+        &cwd,
+        None,
+        None,
+        GraphBuildOptions {
+            vfs: &OsFs,
+            registry,
+            cache,
+            config,
+        },
+    )
+    .map_err(|e| {
+        let response: CliResponse<InspectData> = CliResponse::err(vec![CliError {
+            code: "DISCOVERY_FAILED".to_string(),
+            message: e,
+            file: None,
+            line: None,
+            column: None,
+            help: None,
+        }]);
+        response.print();
+        1i32
+    })?;
 
     let file_str = args.file.to_string_lossy();
     let (data, mut errors) = inspect_file(&file_str, &cwd, &graph_input.result);

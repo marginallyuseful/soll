@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use filescope_core::{DiagnosticBag, ErrorCode, Interner, MemoryFs, WorkspaceTopology};
-use filescope_facts::collection::collect_facts;
+use filescope_facts::collection::{collect_facts, CollectFactsContext};
 use filescope_facts::custom::registry::FactCollectorRegistry;
 use filescope_graph::base_build::BaseGraphBuilder;
 use filescope_graph::reducer::builtins::barrel_classifier::BarrelClassifierReducer;
@@ -21,16 +21,14 @@ fn run_barrel_classifier(files: &[(&str, &str)]) -> DiagnosticBag {
     let mut interner = Interner::new();
     let mut diag = DiagnosticBag::new();
     let registry = FactCollectorRegistry::new();
-    let (facts, _profile, _timing) = collect_facts(
-        &paths,
-        Path::new("/p"),
-        &mut interner,
-        &fs,
-        &mut diag,
-        &registry,
-        None,
-        None,
-    );
+    let ctx = CollectFactsContext {
+        root: Path::new("/p"),
+        vfs: &fs,
+        registry: &registry,
+        cache: None,
+        git_unchanged: None,
+    };
+    let (facts, _profile, _timing) = collect_facts(&paths, &mut interner, &mut diag, &ctx);
     let mut graph = BaseGraphBuilder::build(&facts, Path::new("/p"), &mut interner);
 
     let topology = WorkspaceTopology::empty();

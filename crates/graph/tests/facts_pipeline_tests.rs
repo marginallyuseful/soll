@@ -3,14 +3,22 @@
 use std::path::Path;
 
 use filescope_core::{MemoryFs, WorkspaceTopology};
-use filescope_graph::facts_pipeline::FactsPipelineBuilder;
+use filescope_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
 
 #[test]
 fn facts_pipeline_empty_files_produces_empty_graph() {
     let fs = MemoryFs::new();
     let topology = WorkspaceTopology::empty();
-    let (result, _timing) =
-        FactsPipelineBuilder::new().build(&[], Path::new("/p"), &topology, &fs, None, None, None);
+    let input = PipelineInput {
+        files: &[],
+        root: Path::new("/p"),
+        topology: &topology,
+        vfs: &fs,
+        file_set: None,
+        extension_index: None,
+        git_unchanged: None,
+    };
+    let (result, _timing) = FactsPipelineBuilder::new().build(&input);
     assert_eq!(result.graph.node_count(), 0);
     assert_eq!(result.graph.edge_count(), 0);
 }
@@ -21,15 +29,17 @@ fn facts_pipeline_single_file_creates_one_node() {
     fs.add_file("/p/src/a.ts", "export const a = 1;");
     let topology = WorkspaceTopology::empty();
 
-    let (result, _timing) = FactsPipelineBuilder::new().build(
-        &["/p/src/a.ts".into()],
-        Path::new("/p"),
-        &topology,
-        &fs,
-        None,
-        None,
-        None,
-    );
+    let files = vec!["/p/src/a.ts".into()];
+    let input = PipelineInput {
+        files: &files,
+        root: Path::new("/p"),
+        topology: &topology,
+        vfs: &fs,
+        file_set: None,
+        extension_index: None,
+        git_unchanged: None,
+    };
+    let (result, _timing) = FactsPipelineBuilder::new().build(&input);
     assert_eq!(result.graph.node_count(), 1);
 }
 
@@ -40,15 +50,17 @@ fn facts_pipeline_resolves_relative_imports() {
     fs.add_file("/p/src/b.ts", "import { a } from './a';");
     let topology = WorkspaceTopology::empty();
 
-    let (result, _timing) = FactsPipelineBuilder::new().build(
-        &["/p/src/a.ts".into(), "/p/src/b.ts".into()],
-        Path::new("/p"),
-        &topology,
-        &fs,
-        None,
-        None,
-        None,
-    );
+    let files = vec!["/p/src/a.ts".into(), "/p/src/b.ts".into()];
+    let input = PipelineInput {
+        files: &files,
+        root: Path::new("/p"),
+        topology: &topology,
+        vfs: &fs,
+        file_set: None,
+        extension_index: None,
+        git_unchanged: None,
+    };
+    let (result, _timing) = FactsPipelineBuilder::new().build(&input);
     assert_eq!(result.graph.node_count(), 2);
     assert!(result.graph.edge_count() > 0, "should have resolved edges");
 }
@@ -61,15 +73,17 @@ fn facts_pipeline_handles_external_packages_without_panic() {
 
     // The pipeline should not panic when encountering external packages.
     // External imports are tracked via add_file_to_external_edge.
-    let (result, _timing) = FactsPipelineBuilder::new().build(
-        &["/p/src/app.ts".into()],
-        Path::new("/p"),
-        &topology,
-        &fs,
-        None,
-        None,
-        None,
-    );
+    let files = vec!["/p/src/app.ts".into()];
+    let input = PipelineInput {
+        files: &files,
+        root: Path::new("/p"),
+        topology: &topology,
+        vfs: &fs,
+        file_set: None,
+        extension_index: None,
+        git_unchanged: None,
+    };
+    let (result, _timing) = FactsPipelineBuilder::new().build(&input);
     assert_eq!(result.graph.node_count(), 1);
 }
 
@@ -90,15 +104,17 @@ fn facts_pipeline_build_returns_timing() {
     fs.add_file("/p/src/b.ts", "import { a } from './a';");
     let topology = WorkspaceTopology::empty();
 
-    let (_result, timing) = FactsPipelineBuilder::new().build(
-        &["/p/src/a.ts".into(), "/p/src/b.ts".into()],
-        Path::new("/p"),
-        &topology,
-        &fs,
-        None,
-        None,
-        None,
-    );
+    let files = vec!["/p/src/a.ts".into(), "/p/src/b.ts".into()];
+    let input = PipelineInput {
+        files: &files,
+        root: Path::new("/p"),
+        topology: &topology,
+        vfs: &fs,
+        file_set: None,
+        extension_index: None,
+        git_unchanged: None,
+    };
+    let (_result, timing) = FactsPipelineBuilder::new().build(&input);
 
     // Timing values are u64, so can't be negative.
     // Just verify the structure is correct.

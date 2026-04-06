@@ -13,7 +13,7 @@
 
 use filescope_core::vfs::OsFs;
 use filescope_graph::affected::AffectedSet;
-use filescope_graph::facts_pipeline::FactsPipelineBuilder;
+use filescope_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
 
 use integration_tests::harness::RepoFixture;
 use integration_tests::suite::{collect_ts_files, discover_workspace};
@@ -33,15 +33,16 @@ fn build_target(fixture: &RepoFixture) -> filescope_graph::GraphBuildResult {
     let files = collect_ts_files(&fixture.root, &[]);
     assert!(!files.is_empty(), "expected TS files in target repo");
     let topology = discover_workspace(&fixture.root, &OsFs);
-    let (result, _timing) = FactsPipelineBuilder::new().build(
-        &files,
-        &fixture.root,
-        &topology,
-        &OsFs,
-        None,
-        None,
-        None,
-    );
+    let input = PipelineInput {
+        files: &files,
+        root: &fixture.root,
+        topology: &topology,
+        vfs: &OsFs,
+        file_set: None,
+        extension_index: None,
+        git_unchanged: None,
+    };
+    let (result, _timing) = FactsPipelineBuilder::new().build(&input);
     result
 }
 
@@ -156,16 +157,17 @@ fn target_repo_performance_under_10s() {
     let files = collect_ts_files(&fixture.root, &[]);
     let topology = discover_workspace(&fixture.root, &OsFs);
 
+    let input = PipelineInput {
+        files: &files,
+        root: &fixture.root,
+        topology: &topology,
+        vfs: &OsFs,
+        file_set: None,
+        extension_index: None,
+        git_unchanged: None,
+    };
     let start = std::time::Instant::now();
-    let (result, _timing) = FactsPipelineBuilder::new().build(
-        &files,
-        &fixture.root,
-        &topology,
-        &OsFs,
-        None,
-        None,
-        None,
-    );
+    let (result, _timing) = FactsPipelineBuilder::new().build(&input);
     let elapsed = start.elapsed();
 
     assert!(

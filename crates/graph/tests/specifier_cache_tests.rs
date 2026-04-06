@@ -8,7 +8,7 @@ use std::path::Path;
 
 use filescope_core::vfs::MemoryFs;
 use filescope_core::workspace::WorkspaceTopology;
-use filescope_graph::facts_pipeline::FactsPipelineBuilder;
+use filescope_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
 use filescope_graph::types::ImportGraph;
 
 /// Helper to build a graph from a set of in-memory files.
@@ -24,8 +24,16 @@ fn build_graph(files: Vec<(&str, &str)>) -> ImportGraph {
     }
 
     let topology = WorkspaceTopology::new(root.to_path_buf(), Vec::new());
-    let (result, _timing) =
-        FactsPipelineBuilder::new().build(&paths, root, &topology, &fs, None, None, None);
+    let input = PipelineInput {
+        files: &paths,
+        root,
+        topology: &topology,
+        vfs: &fs,
+        file_set: None,
+        extension_index: None,
+        git_unchanged: None,
+    };
+    let (result, _timing) = FactsPipelineBuilder::new().build(&input);
     result.graph
 }
 

@@ -6,7 +6,7 @@ mod config_pipeline_wiring {
     use filescope_core::config::FilescopeConfig;
     use filescope_core::workspace::WorkspaceTopology;
     use filescope_core::MemoryFs;
-    use filescope_graph::facts_pipeline::FactsPipelineBuilder;
+    use filescope_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
     use filescope_graph::types::EdgeKind;
 
     /// Helper: build a minimal graph with two TS files to verify the pipeline runs.
@@ -20,9 +20,18 @@ mod config_pipeline_wiring {
             PathBuf::from("/project/src/util.ts"),
         ];
         let topology = WorkspaceTopology::new(root.to_path_buf(), vec![]);
+        let input = PipelineInput {
+            files: &files,
+            root,
+            topology: &topology,
+            vfs: &fs,
+            file_set: None,
+            extension_index: None,
+            git_unchanged: None,
+        };
         let (result, _timing) = FactsPipelineBuilder::new()
             .with_config(config)
-            .build(&files, root, &topology, &fs, None, None, None);
+            .build(&input);
         (result.graph.node_count(), result.graph.edge_count())
     }
 
@@ -62,9 +71,18 @@ mod config_pipeline_wiring {
         ];
         let topology = WorkspaceTopology::new(root.to_path_buf(), vec![]);
 
+        let input = PipelineInput {
+            files: &files,
+            root,
+            topology: &topology,
+            vfs: &fs,
+            file_set: None,
+            extension_index: None,
+            git_unchanged: None,
+        };
         let (result, _timing) = FactsPipelineBuilder::new()
             .with_config(FilescopeConfig::default())
-            .build(&files, root, &topology, &fs, None, None, None);
+            .build(&input);
         assert!(
             result.graph.edge_count() > 0,
             "default config should resolve the import edge"
@@ -87,9 +105,16 @@ mod config_pipeline_wiring {
         cfg.resolve.file_relative = false;
         cfg.resolve.workspaces = false;
 
-        let (result, _timing) = FactsPipelineBuilder::new()
-            .with_config(cfg)
-            .build(&files, root, &topology, &fs, None, None, None);
+        let input = PipelineInput {
+            files: &files,
+            root,
+            topology: &topology,
+            vfs: &fs,
+            file_set: None,
+            extension_index: None,
+            git_unchanged: None,
+        };
+        let (result, _timing) = FactsPipelineBuilder::new().with_config(cfg).build(&input);
 
         // With all specifier reducers disabled, the import should go to Unresolved.
         // Check that no Resolved edge exists from index.ts to util.ts.
