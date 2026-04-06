@@ -4,7 +4,7 @@
     {
       "id": "CORE-001",
       "title": "Extract shared file-relative resolution utility",
-      "status": "pending",
+      "status": "done",
       "depends_on": [],
       "objective": "Extract the file-relative path resolution logic (specifier + importer directory → root-relative base path) from ExtensionProbeReducer into a shared utility module. This is the foundation that both FileRelativeReducer and the refactored ExtensionProbeReducer will use.",
       "context_files": [
@@ -28,12 +28,14 @@
         "actionable": "Yes — logic is directly visible in extension_probe.rs; extract and unit test",
         "relevant": "CORE-002, CORE-003, CORE-004 all use this utility",
         "timebound": "Yes — single session"
-      }
+      },
+      "started_at": "2026-04-06T13:01:13.668213Z",
+      "completed_at": "2026-04-06T13:03:50.830182Z"
     },
     {
       "id": "CORE-002",
       "title": "Implement ExactMatchReducer",
-      "status": "pending",
+      "status": "done",
       "depends_on": [],
       "objective": "Create the core specifier reducer that resolves root-relative, fully-specified specifiers via a single file-set lookup with no path arithmetic, no extension probing, and no interner use during resolution.",
       "context_files": [
@@ -57,13 +59,17 @@
         "actionable": "Yes — SpecifierReducer trait and ReducerContext provide everything needed; no external deps",
         "relevant": "CORE-005 uses ExactMatchReducer as always-on core reducer in compose_pipeline()",
         "timebound": "Yes — single session"
-      }
+      },
+      "started_at": "2026-04-06T13:01:14.089489Z",
+      "completed_at": "2026-04-06T13:03:51.335149Z"
     },
     {
       "id": "CORE-003",
       "title": "Implement FileRelativeReducer using shared utility",
       "status": "pending",
-      "depends_on": ["CORE-001"],
+      "depends_on": [
+        "CORE-001"
+      ],
       "objective": "Create a specifier reducer that resolves file-relative, fully-specified specifiers (e.g., './foo.ts' from 'src/bar.ts' → 'src/foo.ts') by joining the specifier with the importer's directory, then doing a single file-set lookup. No extension probing.",
       "context_files": [
         "docs/briefs/21-core-legacy-split.md",
@@ -92,7 +98,9 @@
       "id": "CORE-004",
       "title": "Refactor ExtensionProbeReducer to use shared utility",
       "status": "pending",
-      "depends_on": ["CORE-001"],
+      "depends_on": [
+        "CORE-001"
+      ],
       "objective": "Refactor ExtensionProbeReducer to delegate file-relative path resolution to the shared resolve_utils, keeping only extension probing as its distinct concern. The reducer's resolve_specifier method should use resolve_relative_base() for path joining instead of inlining that logic.",
       "context_files": [
         "docs/briefs/21-core-legacy-split.md",
@@ -119,7 +127,11 @@
       "id": "CORE-005",
       "title": "Wire all reducers into config-driven compose_pipeline()",
       "status": "pending",
-      "depends_on": ["CORE-002", "CORE-003", "CORE-004"],
+      "depends_on": [
+        "CORE-002",
+        "CORE-003",
+        "CORE-004"
+      ],
       "objective": "Update compose_pipeline() to use ExactMatchReducer as the always-on core reducer, add FileRelativeReducer behind the file_relative provision, and gate ExtensionProbeReducer behind extension_probing. Existing WorkspaceReducer and BarrelClassifierReducer already gated by 21b-config.",
       "context_files": [
         "docs/briefs/21-core-legacy-split.md",
@@ -150,7 +162,9 @@
       "id": "CORE-006",
       "title": "Wire TsconfigPathsReducer into pipeline",
       "status": "pending",
-      "depends_on": ["CORE-005"],
+      "depends_on": [
+        "CORE-005"
+      ],
       "objective": "Create a specifier reducer that wraps the existing TsconfigStore from crates/resolver into a SpecifierReducer, gated behind the tsconfig_paths provision.",
       "context_files": [
         "docs/briefs/21-core-legacy-split.md",
@@ -183,7 +197,9 @@
       "id": "CORE-007",
       "title": "Update pipeline edge creation to use SymbolFlow annotations",
       "status": "pending",
-      "depends_on": ["CORE-005"],
+      "depends_on": [
+        "CORE-005"
+      ],
       "objective": "Update Pipeline::execute() to create FileEdge with SymbolFlow annotation instead of the removed symbols field. This bridges the 21a annotations migration with the 21c pipeline work.",
       "context_files": [
         "docs/briefs/21-core-legacy-split.md",
@@ -213,7 +229,9 @@
       "id": "CORE-008",
       "title": "Implement PROVISION_AVAILABLE diagnostics",
       "status": "pending",
-      "depends_on": ["CORE-005"],
+      "depends_on": [
+        "CORE-005"
+      ],
       "objective": "Emit informational diagnostics when the pipeline encounters patterns that a disabled provision would handle better (star exports → file-level edge, barrel file not classified, extensionless specifier unresolved).",
       "context_files": [
         "docs/briefs/21-core-legacy-split.md",
@@ -244,22 +262,34 @@
     {
       "id": 1,
       "name": "Shared utilities and core reducer",
-      "task_ids": ["CORE-001", "CORE-002"]
+      "task_ids": [
+        "CORE-001",
+        "CORE-002"
+      ]
     },
     {
       "id": 2,
       "name": "New reducers and refactoring",
-      "task_ids": ["CORE-003", "CORE-004"]
+      "task_ids": [
+        "CORE-003",
+        "CORE-004"
+      ]
     },
     {
       "id": 3,
       "name": "Pipeline integration",
-      "task_ids": ["CORE-005", "CORE-006"]
+      "task_ids": [
+        "CORE-005",
+        "CORE-006"
+      ]
     },
     {
       "id": 4,
       "name": "Annotations bridge and diagnostics",
-      "task_ids": ["CORE-007", "CORE-008"]
+      "task_ids": [
+        "CORE-007",
+        "CORE-008"
+      ]
     }
   ]
 }

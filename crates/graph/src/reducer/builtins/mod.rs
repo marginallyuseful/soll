@@ -5,7 +5,11 @@
 
 /// Barrel file classification based on re-export analysis.
 pub mod barrel_classifier;
+/// Exact-match specifier resolution for root-relative, fully-specified imports.
+pub mod exact_match;
 /// TypeScript extension probing for specifier resolution.
 pub mod extension_probe;
+/// Shared file-relative resolution utilities used by multiple reducers.
+pub mod resolve_utils;
 /// Workspace package specifier resolution.
 pub mod workspace;
