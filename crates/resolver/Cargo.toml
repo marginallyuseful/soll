@@ -17,3 +17,6 @@ glob = "0.3"
 ignore = "0.4"
 rayon = "1"
 rustc-hash = "2"
+
+[dev-dependencies]
+postcard = { version = "1", features = ["alloc"] }

@@ -7,6 +7,7 @@
 
 pub mod barrel;
 pub mod composite_discovery;
+pub mod dependency_index;
 pub mod extension_probing;
 pub mod package_json;
 pub mod package_json_discovery;
