@@ -154,78 +154,74 @@ pub fn enrich_peer_deps(
     }
 }
 
+/// Mutable state threaded through Tarjan's recursive DFS.
+///
+/// Bundles the per-run bookkeeping so that `strongconnect` takes two
+/// arguments (vertex + state) instead of six mutable slices.
+struct TarjanState {
+    index_counter: usize,
+    stack: Vec<usize>,
+    lowlink: Vec<usize>,
+    index: Vec<usize>,
+    on_stack: Vec<bool>,
+    sccs: Vec<Vec<usize>>,
+}
+
 /// Tarjan's strongly connected components algorithm.
 ///
 /// Returns SCCs in reverse topological order (leaves / sinks first).
 /// This ordering means that when we process SCCs in sequence, all dependencies
 /// of an SCC have already been processed and hashed.
 fn tarjan_scc(n: usize, adj: &[Vec<usize>]) -> Vec<Vec<usize>> {
-    let mut index_counter = 0usize;
-    let mut stack: Vec<usize> = Vec::new();
-    let mut lowlink = vec![usize::MAX; n];
-    let mut index = vec![usize::MAX; n];
-    let mut on_stack = vec![false; n];
-    let mut sccs: Vec<Vec<usize>> = Vec::new();
+    let mut state = TarjanState {
+        index_counter: 0,
+        stack: Vec::new(),
+        lowlink: vec![usize::MAX; n],
+        index: vec![usize::MAX; n],
+        on_stack: vec![false; n],
+        sccs: Vec::new(),
+    };
 
     for v in 0..n {
-        if index[v] == usize::MAX {
-            strongconnect(
-                v,
-                adj,
-                &mut index_counter,
-                &mut stack,
-                &mut lowlink,
-                &mut index,
-                &mut on_stack,
-                &mut sccs,
-            );
+        if state.index[v] == usize::MAX {
+            strongconnect(v, adj, &mut state);
         }
     }
 
-    sccs
+    state.sccs
 }
 
 /// Recursive DFS for Tarjan's algorithm.
 ///
 /// Processes vertex `v`, updating indices and lowlinks, and emits an SCC
 /// when the root of one is identified.
-#[allow(clippy::too_many_arguments)]
-fn strongconnect(
-    v: usize,
-    adj: &[Vec<usize>],
-    index_counter: &mut usize,
-    stack: &mut Vec<usize>,
-    lowlink: &mut Vec<usize>,
-    index: &mut Vec<usize>,
-    on_stack: &mut Vec<bool>,
-    sccs: &mut Vec<Vec<usize>>,
-) {
-    index[v] = *index_counter;
-    lowlink[v] = *index_counter;
-    *index_counter += 1;
-    stack.push(v);
-    on_stack[v] = true;
+fn strongconnect(v: usize, adj: &[Vec<usize>], state: &mut TarjanState) {
+    state.index[v] = state.index_counter;
+    state.lowlink[v] = state.index_counter;
+    state.index_counter += 1;
+    state.stack.push(v);
+    state.on_stack[v] = true;
 
     for &w in &adj[v] {
-        if index[w] == usize::MAX {
-            strongconnect(w, adj, index_counter, stack, lowlink, index, on_stack, sccs);
-            lowlink[v] = lowlink[v].min(lowlink[w]);
-        } else if on_stack[w] {
-            lowlink[v] = lowlink[v].min(index[w]);
+        if state.index[w] == usize::MAX {
+            strongconnect(w, adj, state);
+            state.lowlink[v] = state.lowlink[v].min(state.lowlink[w]);
+        } else if state.on_stack[w] {
+            state.lowlink[v] = state.lowlink[v].min(state.index[w]);
         }
     }
 
     // If v is the root of an SCC, pop the SCC from the stack.
-    if lowlink[v] == index[v] {
+    if state.lowlink[v] == state.index[v] {
         let mut scc = Vec::new();
         loop {
-            let w = stack.pop().unwrap();
-            on_stack[w] = false;
+            let w = state.stack.pop().unwrap();
+            state.on_stack[w] = false;
             scc.push(w);
             if w == v {
                 break;
             }
         }
-        sccs.push(scc);
+        state.sccs.push(scc);
     }
 }

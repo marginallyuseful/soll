@@ -6,7 +6,7 @@ mod config_pipeline_wiring {
     use filescope_core::config::FilescopeConfig;
     use filescope_core::workspace::WorkspaceTopology;
     use filescope_core::MemoryFs;
-    use filescope_graph::facts_pipeline::FactsPipelineBuilder;
+use filescope_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
     use filescope_graph::reducer::cache::ReducerCache;
     use filescope_graph::types::EdgeKind;
 
@@ -21,16 +21,18 @@ mod config_pipeline_wiring {
             PathBuf::from("/project/src/util.ts"),
         ];
         let topology = WorkspaceTopology::new(root.to_path_buf(), vec![]);
-        let (result, _timing) = FactsPipelineBuilder::new().with_config(config).build(
-            &files,
+        let input = PipelineInput {
+            files: &files,
             root,
-            &topology,
-            &fs,
-            None,
-            None,
-            None,
-            &mut ReducerCache::new(),
-        );
+            topology: &topology,
+            vfs: &fs,
+            file_set: None,
+            extension_index: None,
+            git_unchanged: None,
+        };
+        let (result, _timing) = FactsPipelineBuilder::new()
+            .with_config(config)
+            .build(&input, &mut ReducerCache::new());
         (result.graph.node_count(), result.graph.edge_count())
     }
 
@@ -70,18 +72,18 @@ mod config_pipeline_wiring {
         ];
         let topology = WorkspaceTopology::new(root.to_path_buf(), vec![]);
 
+        let input = PipelineInput {
+            files: &files,
+            root,
+            topology: &topology,
+            vfs: &fs,
+            file_set: None,
+            extension_index: None,
+            git_unchanged: None,
+        };
         let (result, _timing) = FactsPipelineBuilder::new()
             .with_config(FilescopeConfig::default())
-            .build(
-                &files,
-                root,
-                &topology,
-                &fs,
-                None,
-                None,
-                None,
-                &mut ReducerCache::new(),
-            );
+            .build(&input, &mut ReducerCache::new());
         assert!(
             result.graph.edge_count() > 0,
             "default config should resolve the import edge"
@@ -104,16 +106,16 @@ mod config_pipeline_wiring {
         cfg.resolve.file_relative = false;
         cfg.resolve.workspaces = false;
 
-        let (result, _timing) = FactsPipelineBuilder::new().with_config(cfg).build(
-            &files,
+        let input = PipelineInput {
+            files: &files,
             root,
-            &topology,
-            &fs,
-            None,
-            None,
-            None,
-            &mut ReducerCache::new(),
-        );
+            topology: &topology,
+            vfs: &fs,
+            file_set: None,
+            extension_index: None,
+            git_unchanged: None,
+        };
+        let (result, _timing) = FactsPipelineBuilder::new().with_config(cfg).build(&input, &mut ReducerCache::new());
 
         // With all specifier reducers disabled, the import should go to Unresolved.
         // Check that no Resolved edge exists from index.ts to util.ts.

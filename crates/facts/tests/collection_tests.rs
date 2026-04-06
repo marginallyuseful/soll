@@ -9,7 +9,7 @@
 use std::path::{Path, PathBuf};
 
 use filescope_core::{DiagnosticBag, Interner, MemoryFs};
-use filescope_facts::collection::collect_facts;
+use filescope_facts::collection::{collect_facts, CollectFactsContext};
 use filescope_facts::custom::registry::FactCollectorRegistry;
 
 // ---------------------------------------------------------------------------
@@ -39,16 +39,14 @@ fn collect_facts_empty_list_returns_empty_map() {
     let root = Path::new("/project");
     let registry = FactCollectorRegistry::new();
 
-    let (map, _profile, _sub_timing) = collect_facts(
-        &[],
+    let ctx = CollectFactsContext {
         root,
-        &mut interner,
-        &fs,
-        &mut diagnostics,
-        &registry,
-        None,
-        None,
-    );
+        vfs: &fs,
+        registry: &registry,
+        cache: None,
+        git_unchanged: None,
+    };
+    let (map, _profile, _sub_timing) = collect_facts(&[], &mut interner, &mut diagnostics, &ctx);
 
     assert_eq!(map.len(), 0, "empty input must yield empty map");
     assert!(diagnostics.is_empty(), "no diagnostics for empty input");
@@ -71,16 +69,14 @@ fn collect_facts_two_ts_files_returns_map_with_len_two() {
     ];
     let registry = FactCollectorRegistry::new();
 
-    let (map, _profile, _sub_timing) = collect_facts(
-        &files,
+    let ctx = CollectFactsContext {
         root,
-        &mut interner,
-        &fs,
-        &mut diagnostics,
-        &registry,
-        None,
-        None,
-    );
+        vfs: &fs,
+        registry: &registry,
+        cache: None,
+        git_unchanged: None,
+    };
+    let (map, _profile, _sub_timing) = collect_facts(&files, &mut interner, &mut diagnostics, &ctx);
 
     assert_eq!(map.len(), 2, "expected two facts for two TS files");
     assert!(diagnostics.is_empty(), "no diagnostics for valid TS files");
@@ -98,16 +94,14 @@ fn collect_facts_skips_json_files_without_diagnostic() {
     let files = vec![PathBuf::from("/project/package.json")];
     let registry = FactCollectorRegistry::new();
 
-    let (map, _profile, _sub_timing) = collect_facts(
-        &files,
+    let ctx = CollectFactsContext {
         root,
-        &mut interner,
-        &fs,
-        &mut diagnostics,
-        &registry,
-        None,
-        None,
-    );
+        vfs: &fs,
+        registry: &registry,
+        cache: None,
+        git_unchanged: None,
+    };
+    let (map, _profile, _sub_timing) = collect_facts(&files, &mut interner, &mut diagnostics, &ctx);
 
     assert_eq!(map.len(), 0, "JSON file must not produce a fact");
     assert!(
@@ -131,16 +125,14 @@ fn collect_facts_nonexistent_file_adds_diagnostic_and_returns_other_facts() {
     ];
     let registry = FactCollectorRegistry::new();
 
-    let (map, _profile, _sub_timing) = collect_facts(
-        &files,
+    let ctx = CollectFactsContext {
         root,
-        &mut interner,
-        &fs,
-        &mut diagnostics,
-        &registry,
-        None,
-        None,
-    );
+        vfs: &fs,
+        registry: &registry,
+        cache: None,
+        git_unchanged: None,
+    };
+    let (map, _profile, _sub_timing) = collect_facts(&files, &mut interner, &mut diagnostics, &ctx);
 
     assert_eq!(map.len(), 1, "valid file must still produce a fact");
     assert_eq!(diagnostics.len(), 1, "one diagnostic for the missing file");
@@ -164,16 +156,14 @@ fn collect_facts_oversized_file_excluded_from_map_and_timing() {
     ];
     let registry = FactCollectorRegistry::new();
 
-    let (map, profile, _sub_timing) = collect_facts(
-        &files,
+    let ctx = CollectFactsContext {
         root,
-        &mut interner,
-        &fs,
-        &mut diagnostics,
-        &registry,
-        None,
-        None,
-    );
+        vfs: &fs,
+        registry: &registry,
+        cache: None,
+        git_unchanged: None,
+    };
+    let (map, profile, _sub_timing) = collect_facts(&files, &mut interner, &mut diagnostics, &ctx);
 
     assert_eq!(map.len(), 1, "only the small file should be in the map");
     assert_eq!(

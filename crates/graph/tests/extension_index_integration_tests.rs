@@ -11,8 +11,8 @@ use rustc_hash::FxHashSet;
 
 use filescope_core::vfs::MemoryFs;
 use filescope_core::WorkspaceTopology;
-use filescope_graph::facts_pipeline::FactsPipelineBuilder;
-use filescope_graph::reducer::cache::ReducerCache;
+use filescope_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
+    use filescope_graph::reducer::cache::ReducerCache;
 use filescope_resolver::extension_probing::{
     build_extension_index, probe_extensions_with_index, probe_extensions_with_set,
 };
@@ -139,16 +139,16 @@ fn pipeline_without_extension_index_resolves_imports() {
     let root = PathBuf::from("/project");
     let topology = WorkspaceTopology::empty();
 
-    let (result, _) = FactsPipelineBuilder::new().build(
-        &paths,
-        &root,
-        &topology,
-        &fs,
-        Some(&file_set),
-        None, // no extension_index — falls back to file_set
-        None,
-        &mut ReducerCache::new(),
-    );
+    let input = PipelineInput {
+        files: &paths,
+        root: &root,
+        topology: &topology,
+        vfs: &fs,
+        file_set: Some(&file_set),
+        extension_index: None, // no extension_index — falls back to file_set
+        git_unchanged: None,
+    };
+    let (result, _) = FactsPipelineBuilder::new().build(&input, &mut ReducerCache::new());
 
     assert!(
         result.graph.edge_count() > 0,
@@ -175,16 +175,16 @@ fn pipeline_with_extension_index_resolves_imports() {
     let root = PathBuf::from("/project");
     let topology = WorkspaceTopology::empty();
 
-    let (result, _) = FactsPipelineBuilder::new().build(
-        &paths,
-        &root,
-        &topology,
-        &fs,
-        Some(&file_set),
-        Some(&extension_index),
-        None,
-        &mut ReducerCache::new(),
-    );
+    let input = PipelineInput {
+        files: &paths,
+        root: &root,
+        topology: &topology,
+        vfs: &fs,
+        file_set: Some(&file_set),
+        extension_index: Some(&extension_index),
+        git_unchanged: None,
+    };
+    let (result, _) = FactsPipelineBuilder::new().build(&input, &mut ReducerCache::new());
 
     assert!(
         result.graph.edge_count() > 0,
@@ -211,16 +211,16 @@ fn pipeline_with_extension_index_resolves_js_remap() {
     let root = PathBuf::from("/project");
     let topology = WorkspaceTopology::empty();
 
-    let (result, _) = FactsPipelineBuilder::new().build(
-        &paths,
-        &root,
-        &topology,
-        &fs,
-        Some(&file_set),
-        Some(&extension_index),
-        None,
-        &mut ReducerCache::new(),
-    );
+    let input = PipelineInput {
+        files: &paths,
+        root: &root,
+        topology: &topology,
+        vfs: &fs,
+        file_set: Some(&file_set),
+        extension_index: Some(&extension_index),
+        git_unchanged: None,
+    };
+    let (result, _) = FactsPipelineBuilder::new().build(&input, &mut ReducerCache::new());
 
     assert!(
         result.graph.edge_count() > 0,
@@ -247,16 +247,16 @@ fn pipeline_with_extension_index_resolves_directory_index() {
     let root = PathBuf::from("/project");
     let topology = WorkspaceTopology::empty();
 
-    let (result, _) = FactsPipelineBuilder::new().build(
-        &paths,
-        &root,
-        &topology,
-        &fs,
-        Some(&file_set),
-        Some(&extension_index),
-        None,
-        &mut ReducerCache::new(),
-    );
+    let input = PipelineInput {
+        files: &paths,
+        root: &root,
+        topology: &topology,
+        vfs: &fs,
+        file_set: Some(&file_set),
+        extension_index: Some(&extension_index),
+        git_unchanged: None,
+    };
+    let (result, _) = FactsPipelineBuilder::new().build(&input, &mut ReducerCache::new());
 
     assert!(
         result.graph.edge_count() > 0,
@@ -300,16 +300,16 @@ fn pipeline_resolves_bare_dotdot_to_parent_index() {
     let root = PathBuf::from("/project");
     let topology = WorkspaceTopology::empty();
 
-    let (result, _) = FactsPipelineBuilder::new().build(
-        &paths,
-        &root,
-        &topology,
-        &fs,
-        Some(&file_set),
-        Some(&extension_index),
-        None,
-        &mut ReducerCache::new(),
-    );
+    let input = PipelineInput {
+        files: &paths,
+        root: &root,
+        topology: &topology,
+        vfs: &fs,
+        file_set: Some(&file_set),
+        extension_index: Some(&extension_index),
+        git_unchanged: None,
+    };
+    let (result, _) = FactsPipelineBuilder::new().build(&input, &mut ReducerCache::new());
 
     // 2 edges: test.test.ts → index.ts (from '..'), index.ts → useSentry.ts
     assert_eq!(

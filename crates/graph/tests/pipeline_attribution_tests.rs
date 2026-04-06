@@ -5,7 +5,7 @@ mod pipeline_attribution {
     use std::path::Path;
 
     use filescope_core::{DiagnosticBag, Interner, MemoryFs, WorkspaceTopology};
-    use filescope_facts::collection::collect_facts;
+    use filescope_facts::collection::{collect_facts, CollectFactsContext};
     use filescope_facts::custom::registry::FactCollectorRegistry;
     use filescope_graph::base_build::BaseGraphBuilder;
     use filescope_graph::reducer::builtins::exact_match::ExactMatchReducer;
@@ -29,16 +29,14 @@ mod pipeline_attribution {
         let mut diag = DiagnosticBag::new();
         let registry = FactCollectorRegistry::new();
         let paths: Vec<std::path::PathBuf> = files.iter().map(|f| f.into()).collect();
-        let (facts, _profile, _sub_timing) = collect_facts(
-            &paths,
-            Path::new("/p"),
-            &mut interner,
-            fs,
-            &mut diag,
-            &registry,
-            None,
-            None,
-        );
+        let ctx = CollectFactsContext {
+            root: Path::new("/p"),
+            vfs: fs,
+            registry: &registry,
+            cache: None,
+            git_unchanged: None,
+        };
+        let (facts, _profile, _sub_timing) = collect_facts(&paths, &mut interner, &mut diag, &ctx);
         let graph = BaseGraphBuilder::build(&facts, Path::new("/p"), &mut interner);
         (facts, graph, interner, diag)
     }

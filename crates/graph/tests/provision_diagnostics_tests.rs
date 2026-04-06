@@ -7,7 +7,7 @@ mod provision_diagnostics {
     use filescope_core::error::ErrorCode;
     use filescope_core::workspace::WorkspaceTopology;
     use filescope_core::MemoryFs;
-    use filescope_graph::facts_pipeline::FactsPipelineBuilder;
+use filescope_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
     use filescope_graph::reducer::cache::ReducerCache;
 
     #[test]
@@ -28,16 +28,16 @@ mod provision_diagnostics {
         cfg.resolve.file_relative = false;
         cfg.resolve.workspaces = false;
 
-        let (result, _) = FactsPipelineBuilder::new().with_config(cfg).build(
-            &files,
+        let input = PipelineInput {
+            files: &files,
             root,
-            &topology,
-            &fs,
-            None,
-            None,
-            None,
-            &mut ReducerCache::new(),
-        );
+            topology: &topology,
+            vfs: &fs,
+            file_set: None,
+            extension_index: None,
+            git_unchanged: None,
+        };
+        let (result, _) = FactsPipelineBuilder::new().with_config(cfg).build(&input, &mut ReducerCache::new());
 
         let provision_diags: Vec<_> = result
             .diagnostics
@@ -76,16 +76,16 @@ mod provision_diagnostics {
         // Default config has file_relative = true
         let cfg = FilescopeConfig::default();
 
-        let (result, _) = FactsPipelineBuilder::new().with_config(cfg).build(
-            &files,
+        let input = PipelineInput {
+            files: &files,
             root,
-            &topology,
-            &fs,
-            None,
-            None,
-            None,
-            &mut ReducerCache::new(),
-        );
+            topology: &topology,
+            vfs: &fs,
+            file_set: None,
+            extension_index: None,
+            git_unchanged: None,
+        };
+        let (result, _) = FactsPipelineBuilder::new().with_config(cfg).build(&input, &mut ReducerCache::new());
 
         let provision_diags: Vec<_> = result
             .diagnostics

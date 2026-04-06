@@ -187,7 +187,7 @@ mod pipeline_symbolflow {
     use filescope_core::symbol_flow::{SymbolFlow, SYMBOL_FLOW_KEY};
     use filescope_core::workspace::WorkspaceTopology;
     use filescope_core::{FileId, MemoryFs};
-    use filescope_graph::facts_pipeline::FactsPipelineBuilder;
+use filescope_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
     use filescope_graph::reducer::cache::ReducerCache;
     use filescope_graph::types::EdgeKind;
 
@@ -202,18 +202,18 @@ mod pipeline_symbolflow {
             PathBuf::from("/project/src/util.ts"),
         ];
         let topology = WorkspaceTopology::new(root.to_path_buf(), vec![]);
+        let input = PipelineInput {
+            files: &files,
+            root,
+            topology: &topology,
+            vfs: &fs,
+            file_set: None,
+            extension_index: None,
+            git_unchanged: None,
+        };
         let (result, _timing) = FactsPipelineBuilder::new()
             .with_config(FilescopeConfig::default())
-            .build(
-                &files,
-                root,
-                &topology,
-                &fs,
-                None,
-                None,
-                None,
-                &mut ReducerCache::new(),
-            );
+            .build(&input, &mut ReducerCache::new());
 
         let app_id = FileId::new(
             result
@@ -253,18 +253,18 @@ mod pipeline_symbolflow {
             PathBuf::from("/project/src/impl.ts"),
         ];
         let topology = WorkspaceTopology::new(root.to_path_buf(), vec![]);
+        let input = PipelineInput {
+            files: &files,
+            root,
+            topology: &topology,
+            vfs: &fs,
+            file_set: None,
+            extension_index: None,
+            git_unchanged: None,
+        };
         let (result, _timing) = FactsPipelineBuilder::new()
             .with_config(FilescopeConfig::default())
-            .build(
-                &files,
-                root,
-                &topology,
-                &fs,
-                None,
-                None,
-                None,
-                &mut ReducerCache::new(),
-            );
+            .build(&input, &mut ReducerCache::new());
 
         let barrel_id = FileId::new(
             result
@@ -304,18 +304,18 @@ mod pipeline_symbolflow {
             PathBuf::from("/project/src/polyfill.ts"),
         ];
         let topology = WorkspaceTopology::new(root.to_path_buf(), vec![]);
+        let input = PipelineInput {
+            files: &files,
+            root,
+            topology: &topology,
+            vfs: &fs,
+            file_set: None,
+            extension_index: None,
+            git_unchanged: None,
+        };
         let (result, _timing) = FactsPipelineBuilder::new()
             .with_config(FilescopeConfig::default())
-            .build(
-                &files,
-                root,
-                &topology,
-                &fs,
-                None,
-                None,
-                None,
-                &mut ReducerCache::new(),
-            );
+            .build(&input, &mut ReducerCache::new());
 
         let app_id = FileId::new(
             result
@@ -355,18 +355,18 @@ mod pipeline_symbolflow {
             PathBuf::from("/project/src/b.ts"),
         ];
         let topology = WorkspaceTopology::new(root.to_path_buf(), vec![]);
+        let input = PipelineInput {
+            files: &files,
+            root,
+            topology: &topology,
+            vfs: &fs,
+            file_set: None,
+            extension_index: None,
+            git_unchanged: None,
+        };
         let (result, _timing) = FactsPipelineBuilder::new()
             .with_config(FilescopeConfig::default())
-            .build(
-                &files,
-                root,
-                &topology,
-                &fs,
-                None,
-                None,
-                None,
-                &mut ReducerCache::new(),
-            );
+            .build(&input, &mut ReducerCache::new());
 
         let index_id = FileId::new(
             result

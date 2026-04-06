@@ -20,7 +20,7 @@ use filescope_core::vfs::Vfs;
 use filescope_core::workspace::WorkspaceTopology;
 use filescope_core::FileId;
 use filescope_discovery::{DiscoveryOptions, GitSourceDiscovery, SourceDiscovery, SourceSnapshot};
-use filescope_graph::facts_pipeline::{FactsPipelineBuilder, GraphBuildResult};
+use filescope_graph::facts_pipeline::{FactsPipelineBuilder, GraphBuildResult, PipelineInput};
 use filescope_graph::reducer::cache::ReducerCache;
 use filescope_graph::types::{FileEdge, FileNode};
 use filescope_resolver::composite_discovery::discover_topology_with_files;
@@ -162,21 +162,22 @@ impl FileScopeInner {
 
         let mut reducer_cache = ReducerCache::new();
 
+        let input = PipelineInput {
+            files,
+            root: &root,
+            topology: &topology,
+            vfs,
+            file_set: Some(&file_set),
+            extension_index: Some(&extension_index),
+            git_unchanged: None,
+        };
+
         let mut builder = FactsPipelineBuilder::new().with_config(config.clone());
         if let Some(ref c) = cache {
             builder = builder.with_cache(c.clone());
         }
 
-        let (result, _timing) = builder.build(
-            files,
-            &root,
-            &topology,
-            vfs,
-            Some(&file_set),
-            Some(&extension_index),
-            None,
-            &mut reducer_cache,
-        );
+        let (result, _timing) = builder.build(&input, &mut reducer_cache);
 
         // Flush the cache with no revision for now (git_unchanged is skipped in NAPI).
         // Content-addressing via tier-2 is the primary optimization here.
@@ -308,16 +309,16 @@ impl FileScopeInner {
             builder = builder.with_cache(c.clone());
         }
 
-        let (result, _timing) = builder.build(
-            &files,
-            &self.root,
-            &self.topology,
+        let input = PipelineInput {
+            files: &files,
+            root: &self.root,
+            topology: &self.topology,
             vfs,
-            Some(&self.file_set),
-            Some(&self.extension_index),
-            None,
-            &mut self.reducer_cache,
-        );
+            file_set: Some(&self.file_set),
+            extension_index: Some(&self.extension_index),
+            git_unchanged: None,
+        };
+        let (result, _timing) = builder.build(&input, &mut self.reducer_cache);
 
         // Flush the cache after rebuild as well.
         if let Some(ref c) = self.cache {
