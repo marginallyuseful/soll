@@ -155,7 +155,7 @@
     {
       "id": "ANN-005",
       "title": "Update affected-set to read SymbolFlow edge annotations",
-      "status": "pending",
+      "status": "done",
       "depends_on": [
         "ANN-003"
       ],
@@ -180,7 +180,9 @@
         "actionable": "Yes — affected.rs is the only file; SymbolFlow API from ANN-002 provides everything needed",
         "relevant": "Completes annotations migration; required before provision-gated barrel handling in 21c",
         "timebound": "Yes — single session"
-      }
+      },
+      "started_at": "2026-04-06T12:43:31.225977Z",
+      "completed_at": "2026-04-06T12:44:08.200480Z"
     },
     {
       "id": "ANN-006",
