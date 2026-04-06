@@ -183,6 +183,7 @@ pub fn collect_facts(
     git_unchanged: Option<&FxHashSet<PathBuf>>,
 ) -> (FactsMap, ParseTimingProfile, CollectFactsTiming) {
     let root_prefix = format!("{}/", root.display());
+    let collector_fp = registry.fingerprint();
 
     // Phase 1: parallel extraction — each file gets its own local Interner and
     // DiagnosticBag so there is no sharing or locking between rayon threads.
@@ -227,7 +228,9 @@ pub fn collect_facts(
                     let cached = c.get_by_path(rp.as_str());
                     cache_read_us += read_start.elapsed().as_micros() as u64;
 
-                    if let Some(cached) = cached {
+                    // Reject if collector fingerprint doesn't match.
+                    if let Some(cached) = cached.filter(|c| c.collector_fingerprint == collector_fp)
+                    {
                         tier1_hits = 1;
                         return (
                             ExtractPayload::Cached(cached),
@@ -290,7 +293,8 @@ pub fn collect_facts(
                 let cached = c.get_by_content(rp.as_str(), &fact.content_hash.0);
                 cache_read_us += read_start.elapsed().as_micros() as u64;
 
-                if let Some(cached) = cached {
+                // Reject if collector fingerprint doesn't match.
+                if let Some(cached) = cached.filter(|c| c.collector_fingerprint == collector_fp) {
                     tier2_hits = 1;
                     return (
                         ExtractPayload::Cached(cached),
@@ -307,7 +311,7 @@ pub fn collect_facts(
 
             // --- Tier 3: cache miss — schedule write if cache is active ---
             if let (Some(ref fact), Some(_c)) = (&fact, cache) {
-                let cf = to_cached(fact, &local_interner);
+                let cf = to_cached(fact, &local_interner, &collector_fp);
                 cached_for_write = Some(cf);
                 misses = 1;
             }

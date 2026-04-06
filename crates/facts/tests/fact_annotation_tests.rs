@@ -87,7 +87,7 @@ mod fact_annotations {
             annotations,
         };
 
-        let cached = filescope_facts::cache_convert::to_cached(&fact, &interner);
+        let cached = filescope_facts::cache_convert::to_cached(&fact, &interner, &[0u8; 8]);
         assert_eq!(cached.annotations.len(), 2);
 
         let mut new_interner = Interner::new();
@@ -126,5 +126,72 @@ mod fact_annotations {
         let output = CollectorOutput::default();
         assert!(output.annotations.is_empty());
         assert!(output.dynamic_imports.is_empty());
+    }
+}
+
+mod collector_fingerprint {
+    use filescope_facts::custom::registry::FactCollectorRegistry;
+
+    #[test]
+    fn empty_registry_fingerprint_is_deterministic() {
+        let r1 = FactCollectorRegistry::new();
+        let r2 = FactCollectorRegistry::new();
+        assert_eq!(r1.fingerprint(), r2.fingerprint());
+    }
+
+    #[test]
+    fn default_registry_fingerprint_is_deterministic() {
+        let r1 = FactCollectorRegistry::new().with_defaults();
+        let r2 = FactCollectorRegistry::new().with_defaults();
+        assert_eq!(r1.fingerprint(), r2.fingerprint());
+    }
+
+    #[test]
+    fn empty_and_default_fingerprints_differ() {
+        let empty = FactCollectorRegistry::new();
+        let defaults = FactCollectorRegistry::new().with_defaults();
+        assert_ne!(
+            empty.fingerprint(),
+            defaults.fingerprint(),
+            "empty vs default collector sets must produce different fingerprints"
+        );
+    }
+
+    #[test]
+    fn fingerprint_is_eight_bytes() {
+        let registry = FactCollectorRegistry::new().with_defaults();
+        let fp = registry.fingerprint();
+        assert_eq!(fp.len(), 8);
+    }
+
+    #[test]
+    fn fingerprint_not_all_zeros_when_collectors_present() {
+        let registry = FactCollectorRegistry::new().with_defaults();
+        let fp = registry.fingerprint();
+        assert_ne!(
+            fp, [0u8; 8],
+            "fingerprint with collectors should not be all zeros"
+        );
+    }
+
+    #[test]
+    fn cached_fact_stores_collector_fingerprint() {
+        use filescope_store::types::{CachedFileCategory, CachedFileFact};
+
+        let registry = FactCollectorRegistry::new().with_defaults();
+        let fp = registry.fingerprint();
+
+        let fact = CachedFileFact {
+            path: "src/a.ts".to_owned(),
+            content_hash: [0u8; 8],
+            category: CachedFileCategory::Unknown,
+            imports: vec![],
+            exports: vec![],
+            dynamic_imports: vec![],
+            annotations: vec![],
+            collector_fingerprint: fp,
+        };
+
+        assert_eq!(fact.collector_fingerprint, fp);
     }
 }

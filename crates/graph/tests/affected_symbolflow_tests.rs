@@ -34,12 +34,7 @@ mod affected_symbolflow {
         file_id
     }
 
-    fn make_edge(
-        graph: &mut ImportGraph,
-        from: FileId,
-        to: FileId,
-        flow: SymbolFlow,
-    ) {
+    fn make_edge(graph: &mut ImportGraph, from: FileId, to: FileId, flow: SymbolFlow) {
         let mut annotations = Annotations::new();
         annotations.set(SYMBOL_FLOW_KEY, &flow);
         graph.add_edge(FileEdge {
@@ -71,19 +66,9 @@ mod affected_symbolflow {
         // Barrel re-exports foo from impl.ts
         make_edge(&mut graph, barrel, impl_ts, SymbolFlow::named(vec![foo]));
         // consumer_a imports foo from barrel
-        make_edge(
-            &mut graph,
-            consumer_a,
-            barrel,
-            SymbolFlow::named(vec![foo]),
-        );
+        make_edge(&mut graph, consumer_a, barrel, SymbolFlow::named(vec![foo]));
         // consumer_b imports bar from barrel (not from impl.ts)
-        make_edge(
-            &mut graph,
-            consumer_b,
-            barrel,
-            SymbolFlow::named(vec![bar]),
-        );
+        make_edge(&mut graph, consumer_b, barrel, SymbolFlow::named(vec![bar]));
 
         let affected = AffectedSet::compute(&[impl_ts], &graph);
 
@@ -113,12 +98,7 @@ mod affected_symbolflow {
         // Barrel wildcard-exports from impl.ts (export * from './impl')
         make_edge(&mut graph, barrel, impl_ts, SymbolFlow::file_level());
         // consumer imports foo from barrel
-        make_edge(
-            &mut graph,
-            consumer,
-            barrel,
-            SymbolFlow::named(vec![foo]),
-        );
+        make_edge(&mut graph, consumer, barrel, SymbolFlow::named(vec![foo]));
 
         let affected = AffectedSet::compute(&[impl_ts], &graph);
 
@@ -145,12 +125,7 @@ mod affected_symbolflow {
 
         make_edge(&mut graph, barrel, impl_ts, SymbolFlow::named(vec![foo]));
         make_edge(&mut graph, barrel, other_ts, SymbolFlow::named(vec![bar]));
-        make_edge(
-            &mut graph,
-            consumer,
-            barrel,
-            SymbolFlow::named(vec![bar]),
-        );
+        make_edge(&mut graph, consumer, barrel, SymbolFlow::named(vec![bar]));
 
         // Only other_ts changed -> consumer (importing bar) should be affected
         let affected = AffectedSet::compute(&[other_ts], &graph);
@@ -173,12 +148,7 @@ mod affected_symbolflow {
 
         let foo = sym(&mut interner, "foo");
 
-        make_edge(
-            &mut graph,
-            consumer,
-            lib,
-            SymbolFlow::named(vec![foo]),
-        );
+        make_edge(&mut graph, consumer, lib, SymbolFlow::named(vec![foo]));
 
         let affected = AffectedSet::compute(&[lib], &graph);
 

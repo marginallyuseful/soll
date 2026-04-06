@@ -51,6 +51,14 @@ pub struct CachedFileFact {
     /// without interpreting the values.
     #[serde(default)]
     pub annotations: Vec<CachedAnnotation>,
+    /// xxHash3-64 fingerprint of the active collector set at write time.
+    ///
+    /// When reading from cache, the pipeline compares this fingerprint
+    /// against the current registry's fingerprint. A mismatch means
+    /// the cached fact may be missing annotations from a newly-enabled
+    /// collector, so the cache entry is rejected.
+    #[serde(default)]
+    pub collector_fingerprint: [u8; 8],
 }
 
 /// A single static import statement.

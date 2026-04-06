@@ -38,7 +38,11 @@ use crate::types::ContentHash;
 /// # Panics
 ///
 /// Panics if any `InternId` in `fact` was not produced by `interner`.
-pub fn to_cached(fact: &crate::types::FileFact, interner: &Interner) -> CachedFileFact {
+pub fn to_cached(
+    fact: &crate::types::FileFact,
+    interner: &Interner,
+    collector_fingerprint: &[u8; 8],
+) -> CachedFileFact {
     CachedFileFact {
         path: fact.path.as_str().to_owned(),
         content_hash: fact.content_hash.0,
@@ -70,6 +74,7 @@ pub fn to_cached(fact: &crate::types::FileFact, interner: &Interner) -> CachedFi
                 value: ann.value.clone(),
             })
             .collect(),
+        collector_fingerprint: *collector_fingerprint,
     }
 }
 

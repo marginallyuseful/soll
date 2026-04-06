@@ -117,6 +117,7 @@ mod store_types {
                 },
             }],
             annotations: vec![],
+            collector_fingerprint: [0u8; 8],
         };
 
         let bytes = postcard::to_allocvec(&fact).expect("serialization should succeed");
@@ -136,6 +137,7 @@ mod store_types {
             exports: vec![],
             dynamic_imports: vec![],
             annotations: vec![],
+            collector_fingerprint: [0u8; 8],
         };
 
         let bytes = postcard::to_allocvec(&fact).expect("serialization should succeed");

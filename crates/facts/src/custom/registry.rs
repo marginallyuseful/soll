@@ -98,4 +98,21 @@ impl FactCollectorRegistry {
             .max()
             .unwrap_or(AstRequirement::None)
     }
+
+    /// Computes an 8-byte fingerprint of the active collector set.
+    ///
+    /// The fingerprint is an xxHash3-64 digest of sorted collector names
+    /// joined by NUL bytes. This ensures that enabling or disabling a
+    /// collector changes the fingerprint, which in turn invalidates
+    /// per-file caches that may be missing annotations from the
+    /// newly-enabled collector.
+    ///
+    /// The sort ensures that registration order does not affect the
+    /// fingerprint — only the set of active collector names matters.
+    pub fn fingerprint(&self) -> [u8; 8] {
+        let mut names: Vec<&str> = self.collectors.iter().map(|c| c.name()).collect();
+        names.sort();
+        let joined = names.join("\0");
+        xxhash_rust::xxh3::xxh3_64(joined.as_bytes()).to_le_bytes()
+    }
 }

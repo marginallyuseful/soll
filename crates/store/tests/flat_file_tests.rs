@@ -21,6 +21,7 @@ mod flat_file_cache {
             exports: vec![],
             dynamic_imports: vec![],
             annotations: vec![],
+            collector_fingerprint: [0u8; 8],
         }
     }
 
