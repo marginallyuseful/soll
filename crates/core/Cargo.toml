@@ -11,11 +11,8 @@ workspace = true
 postcard = { version = "1", features = ["alloc"] }
 rustc-hash = "2"
 serde = { version = "1", features = ["derive"] }
-<<<<<<< HEAD
 toml = "0.8"
 xxhash-rust = { version = "0.8", features = ["xxh3"] }
-=======
->>>>>>> worktree-agent-af67448c
 
 [dev-dependencies]
 tempfile = "3"
