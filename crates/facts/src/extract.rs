@@ -11,6 +11,7 @@
 
 use std::path::Path;
 
+use filescope_core::annotations::Annotations;
 use filescope_core::{
     category::Language, Diagnostic, DiagnosticBag, ErrorCode, FileCategory, FileId, Interner,
     RootRelativePath, Vfs,
@@ -165,7 +166,16 @@ pub fn extract_file_fact(
     // allocates its own arena and drops it before returning, so collectors need
     // their own Allocator + parse pass. The double-parse is intentional and cheap
     // (~15-50 µs per file for oxc).
+    //
+    // Check max_ast_requirement() to determine parse level. Currently both
+    // paths produce a full AST, but the branch is the hook for a future
+    // partial-parse optimisation.
+    let mut annotations = Annotations::new();
     if !registry.is_empty() {
+        let _ast_req = registry.max_ast_requirement();
+        // Currently both AstRequirement::None and FullAst produce a full AST.
+        // The branch exists as a hook for future partial-parse optimisation.
+
         let allocator = oxc_allocator::Allocator::default();
         let source_type = if is_tsx {
             SourceType::tsx()
@@ -188,6 +198,7 @@ pub fn extract_file_fact(
         for collector in registry.collectors() {
             let output = collector.collect(&ctx, interner, diagnostics);
             parsed.dynamic_imports.extend(output.dynamic_imports);
+            annotations.merge(output.annotations);
         }
     }
 
@@ -197,5 +208,6 @@ pub fn extract_file_fact(
         category,
         content_hash,
         parsed,
+        annotations,
     })
 }

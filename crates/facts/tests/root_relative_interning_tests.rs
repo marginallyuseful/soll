@@ -3,6 +3,7 @@
 //! The key invariant: a file parsed fresh and a file loaded from cache must
 //! produce the same `FileId`, because both should intern the root-relative path.
 
+use filescope_core::annotations::Annotations;
 use filescope_core::ids::FileId;
 use filescope_core::interner::Interner;
 use filescope_core::path::RootRelativePath;
@@ -28,6 +29,7 @@ fn make_file_fact(interner: &mut Interner, rel_path: &str) -> FileFact {
             exports: vec![],
             dynamic_imports: vec![],
         },
+        annotations: Annotations::new(),
     }
 }
 
@@ -80,6 +82,7 @@ fn from_cached_file_id_matches_from_root_relative() {
         imports: vec![],
         exports: vec![],
         dynamic_imports: vec![],
+        annotations: vec![],
     };
 
     let restored = from_cached(&cached, &mut interner);

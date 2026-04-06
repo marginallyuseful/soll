@@ -62,6 +62,7 @@ mod lazy_deser {
                     end: 220,
                 },
             }],
+            annotations: vec![],
         }
     }
 
@@ -74,6 +75,7 @@ mod lazy_deser {
             imports: vec![],
             exports: vec![],
             dynamic_imports: vec![],
+            annotations: vec![],
         }
     }
 

@@ -4,6 +4,7 @@
 //! These tests exercise the FACT-002 contract: correct xxHash3-64 hashing,
 //! determinism, hex formatting, and FactsMap CRUD / select behaviour.
 
+use filescope_core::annotations::Annotations;
 use filescope_core::category::{FileCategory, Language};
 use filescope_core::ids::FileId;
 use filescope_core::interner::InternId;
@@ -44,6 +45,7 @@ fn make_ts_fact(n: u32) -> FileFact {
         category: FileCategory::Source(Language::TypeScript),
         content_hash: ContentHash::from_bytes(format!("content{}", n).as_bytes()),
         parsed: empty_parsed_file(id),
+        annotations: Annotations::new(),
     }
 }
 
@@ -56,6 +58,7 @@ fn make_rs_fact(n: u32) -> FileFact {
         category: FileCategory::Source(Language::Rust),
         content_hash: ContentHash::from_bytes(format!("content{}", n).as_bytes()),
         parsed: empty_parsed_file(id),
+        annotations: Annotations::new(),
     }
 }
 

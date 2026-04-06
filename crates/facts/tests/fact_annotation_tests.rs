@@ -1,0 +1,130 @@
+//! Tests for fact annotations, AstRequirement, and collector fingerprinting.
+
+mod fact_annotations {
+    use filescope_core::annotations::Annotations;
+    use filescope_core::category::FileCategory;
+    use filescope_core::path::RootRelativePath;
+    use filescope_core::{FileId, Interner};
+    use filescope_facts::custom::registry::FactCollectorRegistry;
+    use filescope_facts::custom::traits::AstRequirement;
+    use filescope_facts::types::{ContentHash, FileFact};
+    use filescope_parser::types::ParsedFile;
+    use filescope_store::types::CachedAnnotation;
+
+    #[test]
+    fn file_fact_has_annotations_field() {
+        let mut interner = Interner::new();
+        let file_id = FileId::new(interner.intern("src/a.ts"));
+        let fact = FileFact {
+            file_id,
+            path: RootRelativePath::new("src/a.ts"),
+            category: FileCategory::Source(filescope_core::Language::TypeScript),
+            content_hash: ContentHash::from_bytes(b"test"),
+            parsed: ParsedFile {
+                file_id,
+                imports: vec![],
+                exports: vec![],
+                dynamic_imports: vec![],
+            },
+            annotations: Annotations::new(),
+        };
+        assert!(fact.annotations.is_empty());
+    }
+
+    #[test]
+    fn file_fact_annotations_round_trip() {
+        let mut interner = Interner::new();
+        let file_id = FileId::new(interner.intern("src/a.ts"));
+        let mut annotations = Annotations::new();
+        annotations.set("test_key", &42u32);
+
+        let fact = FileFact {
+            file_id,
+            path: RootRelativePath::new("src/a.ts"),
+            category: FileCategory::Source(filescope_core::Language::TypeScript),
+            content_hash: ContentHash::from_bytes(b"test"),
+            parsed: ParsedFile {
+                file_id,
+                imports: vec![],
+                exports: vec![],
+                dynamic_imports: vec![],
+            },
+            annotations,
+        };
+
+        assert_eq!(fact.annotations.get::<u32>("test_key"), Some(42));
+    }
+
+    #[test]
+    fn cached_annotation_stores_key_and_value() {
+        let cached = CachedAnnotation {
+            key: "test".to_owned(),
+            value: vec![42],
+        };
+        assert_eq!(cached.key, "test");
+        assert_eq!(cached.value, vec![42]);
+    }
+
+    #[test]
+    fn cache_round_trip_preserves_annotations() {
+        let mut interner = Interner::new();
+        let file_id = FileId::new(interner.intern("src/a.ts"));
+        let mut annotations = Annotations::new();
+        annotations.set("key1", &true);
+        annotations.set("key2", &99u32);
+
+        let fact = FileFact {
+            file_id,
+            path: RootRelativePath::new("src/a.ts"),
+            category: FileCategory::Source(filescope_core::Language::TypeScript),
+            content_hash: ContentHash::from_bytes(b"test"),
+            parsed: ParsedFile {
+                file_id,
+                imports: vec![],
+                exports: vec![],
+                dynamic_imports: vec![],
+            },
+            annotations,
+        };
+
+        let cached = filescope_facts::cache_convert::to_cached(&fact, &interner);
+        assert_eq!(cached.annotations.len(), 2);
+
+        let mut new_interner = Interner::new();
+        let restored = filescope_facts::cache_convert::from_cached(&cached, &mut new_interner);
+        assert_eq!(restored.annotations.get::<bool>("key1"), Some(true));
+        assert_eq!(restored.annotations.get::<u32>("key2"), Some(99));
+    }
+
+    #[test]
+    fn ast_requirement_none_less_than_full_ast() {
+        assert!(AstRequirement::None < AstRequirement::FullAst);
+    }
+
+    #[test]
+    fn ast_requirement_ordering() {
+        let reqs = vec![AstRequirement::FullAst, AstRequirement::None];
+        let max = reqs.into_iter().max().unwrap();
+        assert_eq!(max, AstRequirement::FullAst);
+    }
+
+    #[test]
+    fn empty_registry_max_ast_requirement_is_none() {
+        let registry = FactCollectorRegistry::new();
+        assert_eq!(registry.max_ast_requirement(), AstRequirement::None);
+    }
+
+    #[test]
+    fn default_registry_max_ast_requirement_is_full_ast() {
+        let registry = FactCollectorRegistry::new().with_defaults();
+        assert_eq!(registry.max_ast_requirement(), AstRequirement::FullAst);
+    }
+
+    #[test]
+    fn collector_output_has_annotations_field() {
+        use filescope_facts::custom::traits::CollectorOutput;
+        let output = CollectorOutput::default();
+        assert!(output.annotations.is_empty());
+        assert!(output.dynamic_imports.is_empty());
+    }
+}

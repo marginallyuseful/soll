@@ -4,8 +4,23 @@
 //! Collectors are named, language-scoped pattern detectors that walk the oxc
 //! AST after the core parse and contribute additional facts to the pipeline.
 
+use filescope_core::annotations::Annotations;
 use filescope_core::{category::Language, DiagnosticBag, FileId, Interner, RootRelativePath};
 use filescope_parser::types::{DynamicImportRecord, ImportRecord};
+
+/// What level of AST access a collector requires.
+///
+/// The pipeline inspects all registered collectors' requirements and
+/// selects the maximum parse level needed. If no collector requires
+/// the full AST, a future optimisation can use a partial parse that
+/// only extracts imports and exports.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum AstRequirement {
+    /// No AST needed — collector works from ParsedFile (imports/exports) only.
+    None,
+    /// Full AST required — collector walks the oxc Program tree.
+    FullAst,
+}
 
 /// A named pattern detector that extracts additional facts from source files.
 ///
@@ -31,6 +46,14 @@ pub trait FactCollector: std::fmt::Debug + Send + Sync {
     /// allocated slice (e.g. `&[Language::TypeScript, Language::JavaScript]`)
     /// to avoid heap allocation on every call.
     fn languages(&self) -> &[Language];
+
+    /// Declare what parse level this collector needs.
+    ///
+    /// The pipeline checks all registered collectors via
+    /// [`FactCollectorRegistry::max_ast_requirement`] and selects the
+    /// highest level. If no collector requires the full AST, a future
+    /// partial-parse optimisation can skip the full oxc parse entirely.
+    fn ast_requirement(&self) -> AstRequirement;
 
     /// Extract facts from a single file's parsed AST.
     ///
@@ -93,9 +116,10 @@ pub struct CollectorContext<'a> {
 
 /// Output produced by a single collector invocation for one file.
 ///
-/// Both fields are additive: the pipeline merges all collectors' outputs by
-/// appending slices. An empty `CollectorOutput` is valid and common — a
-/// collector returns it when its pattern is not present in the file.
+/// All fields are additive: the pipeline merges all collectors' outputs by
+/// appending slices and merging annotation bags. An empty `CollectorOutput`
+/// is valid and common — a collector returns it when its pattern is not
+/// present in the file.
 #[derive(Debug, Default)]
 pub struct CollectorOutput {
     /// Additional dependency edges discovered by this collector.
@@ -104,4 +128,9 @@ pub struct CollectorOutput {
     /// core parse. Callers (e.g. `JestMockCollector`) record `jest.mock()`
     /// paths here so the graph treats them as real dependency edges.
     pub dynamic_imports: Vec<DynamicImportRecord>,
+    /// Typed key-value metadata contributed by this collector.
+    ///
+    /// Merged into the `FileFact.annotations` bag after all collectors
+    /// have run. Each collector should use a unique key to avoid conflicts.
+    pub annotations: Annotations,
 }

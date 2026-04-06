@@ -10,7 +10,7 @@ use filescope_core::{category::Language, DiagnosticBag, Interner, ModuleSpecifie
 use filescope_parser::types::DynamicImportRecord;
 use oxc_ast::ast::{Argument, Expression, Statement};
 
-use crate::custom::traits::{CollectorContext, CollectorOutput, FactCollector};
+use crate::custom::traits::{AstRequirement, CollectorContext, CollectorOutput, FactCollector};
 
 /// Detects dynamic `import()` expressions and produces dependency edges.
 ///
@@ -53,6 +53,10 @@ impl FactCollector for ReactLazyCollector {
         ]
     }
 
+    fn ast_requirement(&self) -> AstRequirement {
+        AstRequirement::FullAst
+    }
+
     /// Walks the entire AST looking for `import(specifier)` expressions.
     ///
     /// Only `import()` expressions whose source is a string literal are
@@ -68,7 +72,10 @@ impl FactCollector for ReactLazyCollector {
         for stmt in &ctx.program.body {
             collect_dynamic_import_stmt(stmt, interner, &mut dynamic_imports);
         }
-        CollectorOutput { dynamic_imports }
+        CollectorOutput {
+            dynamic_imports,
+            ..Default::default()
+        }
     }
 }
 

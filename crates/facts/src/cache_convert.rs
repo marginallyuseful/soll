@@ -12,6 +12,7 @@
 //! - [`to_cached`] — resolves all `InternId`s to strings for serialisation.
 //! - [`from_cached`] — interns all strings back into a (possibly fresh) interner.
 
+use filescope_core::annotations::{Annotation, Annotations};
 use filescope_core::category::{DataLanguage, FileCategory, Language};
 use filescope_core::interner::Interner;
 use filescope_core::path::RootRelativePath;
@@ -21,9 +22,9 @@ use filescope_parser::types::{
     ParsedFile,
 };
 use filescope_store::types::{
-    CachedDataLanguage, CachedDynamicImportRecord, CachedExportKind, CachedExportRecord,
-    CachedExportedName, CachedFileCategory, CachedFileFact, CachedImportRecord, CachedImportedName,
-    CachedLanguage, CachedSpan,
+    CachedAnnotation, CachedDataLanguage, CachedDynamicImportRecord, CachedExportKind,
+    CachedExportRecord, CachedExportedName, CachedFileCategory, CachedFileFact, CachedImportRecord,
+    CachedImportedName, CachedLanguage, CachedSpan,
 };
 
 use crate::types::ContentHash;
@@ -60,6 +61,15 @@ pub fn to_cached(fact: &crate::types::FileFact, interner: &Interner) -> CachedFi
             .iter()
             .map(|di| convert_dynamic_import_to_cached(di, interner))
             .collect(),
+        annotations: fact
+            .annotations
+            .raw_entries()
+            .iter()
+            .map(|ann| CachedAnnotation {
+                key: ann.key.clone(),
+                value: ann.value.clone(),
+            })
+            .collect(),
     }
 }
 
@@ -72,6 +82,20 @@ pub fn to_cached(fact: &crate::types::FileFact, interner: &Interner) -> CachedFi
 pub fn from_cached(cached: &CachedFileFact, interner: &mut Interner) -> crate::types::FileFact {
     let rel_path = RootRelativePath::new(cached.path.clone());
     let file_id = FileId::from_root_relative(&rel_path, interner);
+
+    // Reconstruct annotations from cached representation by building
+    // an Annotations bag from raw Annotation entries. The cached format
+    // stores the same key+value bytes as the in-memory Annotation type.
+    let annotations = Annotations::from_raw(
+        cached
+            .annotations
+            .iter()
+            .map(|ca| Annotation {
+                key: ca.key.clone(),
+                value: ca.value.clone(),
+            })
+            .collect(),
+    );
 
     crate::types::FileFact {
         file_id,
@@ -96,6 +120,7 @@ pub fn from_cached(cached: &CachedFileFact, interner: &mut Interner) -> crate::t
                 .map(|di| convert_dynamic_import_from_cached(di, interner))
                 .collect(),
         },
+        annotations,
     }
 }
 

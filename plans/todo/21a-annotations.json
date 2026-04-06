@@ -114,7 +114,7 @@
     {
       "id": "ANN-004",
       "title": "Add Annotations to FileFact/CachedFileFact and AstRequirement to FactCollector trait",
-      "status": "in-progress",
+      "status": "done",
       "depends_on": [
         "ANN-001"
       ],
@@ -149,7 +149,8 @@
         "relevant": "Enables collectors to contribute arbitrary typed data; ANN-006 adds cache fingerprinting",
         "timebound": "Yes — single session"
       },
-      "started_at": "2026-04-06T12:24:39.251317Z"
+      "started_at": "2026-04-06T12:24:39.251317Z",
+      "completed_at": "2026-04-06T12:43:14.869309Z"
     },
     {
       "id": "ANN-005",

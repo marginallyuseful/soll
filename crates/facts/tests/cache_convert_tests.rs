@@ -1,6 +1,7 @@
 //! Tests for bidirectional FileFact ↔ CachedFileFact conversion.
 
 mod cache_convert {
+    use filescope_core::annotations::Annotations;
     use filescope_core::category::{DataLanguage, FileCategory, Language};
     use filescope_core::interner::Interner;
     use filescope_core::path::RootRelativePath;
@@ -204,6 +205,7 @@ mod cache_convert {
                     },
                 }],
             },
+            annotations: Annotations::new(),
         }
     }
 
@@ -405,6 +407,7 @@ mod cache_convert {
                 exports: vec![],
                 dynamic_imports: vec![],
             },
+            annotations: Annotations::new(),
         };
 
         let cached = to_cached(&empty_fact, &interner);
@@ -456,6 +459,7 @@ mod cache_convert {
                     exports: vec![],
                     dynamic_imports: vec![],
                 },
+                annotations: Annotations::new(),
             };
             let cached = to_cached(&fact, &interner);
             let mut fresh = Interner::new();
@@ -504,6 +508,7 @@ mod cache_convert {
                     }],
                     dynamic_imports: vec![],
                 },
+                annotations: Annotations::new(),
             };
 
             let cached = to_cached(&fact, &interner);
@@ -587,6 +592,7 @@ mod cache_convert {
                     },
                 }],
             },
+            annotations: Annotations::new(),
         };
 
         let cached = to_cached(&fact, &interner);

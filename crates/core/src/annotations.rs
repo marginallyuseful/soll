@@ -52,6 +52,14 @@ impl Annotations {
         Self::default()
     }
 
+    /// Creates an annotations bag from pre-built raw entries.
+    ///
+    /// Used by the cache round-trip layer to reconstruct an Annotations bag
+    /// from cached key-value pairs without needing to know the typed values.
+    pub fn from_raw(entries: Vec<Annotation>) -> Self {
+        Self { entries }
+    }
+
     /// Serializes `value` with postcard and stores it under `key`.
     ///
     /// If `key` already exists, its value is overwritten in place.

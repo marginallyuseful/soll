@@ -8,7 +8,7 @@ use filescope_core::{category::Language, DiagnosticBag, Interner, ModuleSpecifie
 use filescope_parser::types::DynamicImportRecord;
 use oxc_ast::ast::{Argument, Expression, Statement};
 
-use crate::custom::traits::{CollectorContext, CollectorOutput, FactCollector};
+use crate::custom::traits::{AstRequirement, CollectorContext, CollectorOutput, FactCollector};
 
 /// Detects `require('./path')` calls and produces dynamic dependency edges.
 ///
@@ -49,6 +49,10 @@ impl FactCollector for DynamicRequireCollector {
         ]
     }
 
+    fn ast_requirement(&self) -> AstRequirement {
+        AstRequirement::FullAst
+    }
+
     /// Walks the entire AST looking for `require(specifier)` calls.
     ///
     /// Only `require` calls whose first argument is a string literal are
@@ -64,7 +68,10 @@ impl FactCollector for DynamicRequireCollector {
         for stmt in &ctx.program.body {
             collect_require_stmt(stmt, interner, &mut dynamic_imports);
         }
-        CollectorOutput { dynamic_imports }
+        CollectorOutput {
+            dynamic_imports,
+            ..Default::default()
+        }
     }
 }
 

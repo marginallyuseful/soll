@@ -6,8 +6,10 @@
 //! to register the four built-in collectors at once.
 
 use crate::custom::{
-    dynamic_require::DynamicRequireCollector, jest_mock::JestMockCollector,
-    react_lazy::ReactLazyCollector, traits::FactCollector,
+    dynamic_require::DynamicRequireCollector,
+    jest_mock::JestMockCollector,
+    react_lazy::ReactLazyCollector,
+    traits::{AstRequirement, FactCollector},
 };
 
 /// Owns an ordered list of [`FactCollector`] instances and provides iteration.
@@ -82,5 +84,18 @@ impl FactCollectorRegistry {
     /// import/export extraction and produces no test cases or dynamic imports.
     pub fn is_empty(&self) -> bool {
         self.collectors.is_empty()
+    }
+
+    /// The highest AST requirement across all registered collectors.
+    ///
+    /// If empty or all collectors return `None`, the pipeline can skip
+    /// the full parse. This is the hook for a future partial-parse
+    /// optimisation.
+    pub fn max_ast_requirement(&self) -> AstRequirement {
+        self.collectors
+            .iter()
+            .map(|c| c.ast_requirement())
+            .max()
+            .unwrap_or(AstRequirement::None)
     }
 }

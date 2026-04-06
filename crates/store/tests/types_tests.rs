@@ -116,6 +116,7 @@ mod store_types {
                     end: 430,
                 },
             }],
+            annotations: vec![],
         };
 
         let bytes = postcard::to_allocvec(&fact).expect("serialization should succeed");
@@ -134,6 +135,7 @@ mod store_types {
             imports: vec![],
             exports: vec![],
             dynamic_imports: vec![],
+            annotations: vec![],
         };
 
         let bytes = postcard::to_allocvec(&fact).expect("serialization should succeed");
