@@ -11,10 +11,12 @@ pub mod ids;
 pub mod interner;
 pub mod path;
 pub mod selector;
+pub mod symbol_flow;
 pub mod vfs;
 pub mod workspace;
 
 pub use annotations::{Annotation, Annotations};
+pub use symbol_flow::{SymbolFlow, SYMBOL_FLOW_KEY};
 pub use category::{DataLanguage, FileCategory, Language};
 pub use error::{Diagnostic, DiagnosticBag, ErrorCode, LineColumn, Span};
 pub use ids::{FileId, ModuleSpecifier, SymbolId};

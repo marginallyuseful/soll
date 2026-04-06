@@ -176,3 +176,129 @@ mod annotations {
         assert_eq!(cloned.get::<u32>("key"), Some(2));
     }
 }
+
+mod symbol_flow {
+    use filescope_core::annotations::Annotations;
+    use filescope_core::ids::SymbolId;
+    use filescope_core::interner::{Interner, InternerExt};
+    use filescope_core::symbol_flow::{SymbolFlow, SYMBOL_FLOW_KEY};
+
+    fn make_symbol(interner: &mut Interner, name: &str) -> SymbolId {
+        SymbolId::new(interner.intern(name))
+    }
+
+    #[test]
+    fn symbol_flow_key_is_symbols() {
+        assert_eq!(SYMBOL_FLOW_KEY, "symbols");
+    }
+
+    #[test]
+    fn named_constructor() {
+        let mut interner = Interner::new();
+        let a = make_symbol(&mut interner, "a");
+        let b = make_symbol(&mut interner, "b");
+        let flow = SymbolFlow::named(vec![a, b]);
+        assert!(!flow.is_wildcard);
+        assert_eq!(flow.names.len(), 2);
+        assert!(!flow.is_file_level());
+    }
+
+    #[test]
+    fn wildcard_constructor() {
+        let flow = SymbolFlow::wildcard();
+        assert!(flow.is_wildcard);
+        assert!(flow.names.is_empty());
+        assert!(!flow.is_file_level());
+    }
+
+    #[test]
+    fn file_level_constructor() {
+        let flow = SymbolFlow::file_level();
+        assert!(!flow.is_wildcard);
+        assert!(flow.names.is_empty());
+        assert!(flow.is_file_level());
+    }
+
+    #[test]
+    fn overlaps_named_intersection() {
+        let mut interner = Interner::new();
+        let a = make_symbol(&mut interner, "a");
+        let b = make_symbol(&mut interner, "b");
+        let c = make_symbol(&mut interner, "c");
+
+        let flow1 = SymbolFlow::named(vec![a, b]);
+        let flow2 = SymbolFlow::named(vec![b, c]);
+        assert!(flow1.overlaps(&flow2));
+    }
+
+    #[test]
+    fn overlaps_named_no_intersection() {
+        let mut interner = Interner::new();
+        let a = make_symbol(&mut interner, "a");
+        let c = make_symbol(&mut interner, "c");
+
+        let flow1 = SymbolFlow::named(vec![a]);
+        let flow2 = SymbolFlow::named(vec![c]);
+        assert!(!flow1.overlaps(&flow2));
+    }
+
+    #[test]
+    fn overlaps_wildcard_always_true() {
+        let mut interner = Interner::new();
+        let a = make_symbol(&mut interner, "a");
+
+        let wild = SymbolFlow::wildcard();
+        let named = SymbolFlow::named(vec![a]);
+        assert!(wild.overlaps(&named));
+        assert!(named.overlaps(&wild));
+        assert!(wild.overlaps(&SymbolFlow::wildcard()));
+    }
+
+    #[test]
+    fn overlaps_file_level_always_false() {
+        let mut interner = Interner::new();
+        let a = make_symbol(&mut interner, "a");
+
+        let fl = SymbolFlow::file_level();
+        let named = SymbolFlow::named(vec![a]);
+        assert!(!fl.overlaps(&named));
+        assert!(!named.overlaps(&fl));
+        assert!(!fl.overlaps(&SymbolFlow::file_level()));
+    }
+
+    #[test]
+    fn overlaps_wildcard_vs_file_level() {
+        let wild = SymbolFlow::wildcard();
+        let fl = SymbolFlow::file_level();
+        // Wildcard overrides file-level — any wildcard returns true.
+        assert!(wild.overlaps(&fl));
+        assert!(fl.overlaps(&wild));
+    }
+
+    #[test]
+    fn symbol_flow_serializable_via_postcard() {
+        let mut interner = Interner::new();
+        let a = make_symbol(&mut interner, "a");
+        let flow = SymbolFlow::named(vec![a]);
+        let bytes = postcard::to_allocvec(&flow).unwrap();
+        let round: SymbolFlow = postcard::from_bytes(&bytes).unwrap();
+        assert_eq!(round.names.len(), 1);
+        assert!(!round.is_wildcard);
+    }
+
+    #[test]
+    fn symbol_flow_round_trips_through_annotations() {
+        let mut interner = Interner::new();
+        let a = make_symbol(&mut interner, "a");
+        let flow = SymbolFlow::named(vec![a]);
+
+        let mut bag = Annotations::new();
+        bag.set(SYMBOL_FLOW_KEY, &flow);
+
+        let retrieved: Option<SymbolFlow> = bag.get(SYMBOL_FLOW_KEY);
+        assert!(retrieved.is_some());
+        let retrieved = retrieved.unwrap();
+        assert_eq!(retrieved.names.len(), 1);
+        assert!(!retrieved.is_wildcard);
+    }
+}

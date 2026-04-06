@@ -35,7 +35,7 @@
     {
       "id": "ANN-002",
       "title": "Define SymbolFlow edge annotation type",
-      "status": "pending",
+      "status": "done",
       "depends_on": [
         "ANN-001"
       ],
@@ -61,7 +61,9 @@
         "actionable": "Yes — depends only on SymbolId from ids.rs and serde",
         "relevant": "ANN-003 uses SymbolFlow on FileEdge; ANN-005 reads it in affected-set",
         "timebound": "Yes — single session"
-      }
+      },
+      "started_at": "2026-04-06T12:22:13.267058Z",
+      "completed_at": "2026-04-06T12:24:16.583202Z"
     },
     {
       "id": "ANN-003",
