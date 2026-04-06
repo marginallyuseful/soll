@@ -113,6 +113,7 @@ fn pipeline_empty_pipeline_produces_no_edges() {
         topology: &topology,
         file_set: None,
         extension_index: None,
+        config: None,
     };
     pipeline.execute(&mut ctx);
     assert_eq!(graph.edge_count(), 0);
@@ -151,6 +152,7 @@ fn pipeline_specifier_reducer_creates_edges() {
         topology: &topology,
         file_set: None,
         extension_index: None,
+        config: None,
     };
     pipeline.execute(&mut ctx);
     assert!(graph.edge_count() > 0, "resolver should have created edges");
@@ -188,6 +190,7 @@ fn pipeline_enrichment_reducer_modifies_nodes() {
         topology: &topology,
         file_set: None,
         extension_index: None,
+        config: None,
     };
     pipeline.execute(&mut ctx);
 

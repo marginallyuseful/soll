@@ -206,6 +206,7 @@ impl FactsPipelineBuilder {
                 topology,
                 file_set,
                 extension_index,
+                config: Some(&self.config),
             };
             pipeline.execute(&mut ctx)
         };

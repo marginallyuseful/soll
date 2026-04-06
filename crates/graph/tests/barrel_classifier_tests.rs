@@ -49,6 +49,7 @@ fn run_barrel_classifier(fs: &MemoryFs, files: &[&str]) -> filescope_graph::type
         topology: &topology,
         file_set: None,
         extension_index: None,
+        config: None,
     };
     pipeline.execute(&mut ctx);
 

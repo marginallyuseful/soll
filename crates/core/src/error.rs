@@ -43,6 +43,13 @@ pub enum ErrorCode {
     /// Emitted by the barrel classifier enrichment reducer so consumers can
     /// warn about star re-exports or fall back to coarse-grained propagation.
     StarExportInBarrel,
+    /// A disabled provision would handle a pattern encountered during analysis.
+    ///
+    /// Emitted as an informational diagnostic when the pipeline encounters
+    /// patterns that a disabled provision would handle better (e.g. extensionless
+    /// specifiers when `file-relative` is disabled). The diagnostic message
+    /// names the provision and suggests the corresponding `filescope.toml` change.
+    ProvisionAvailable,
 }
 
 impl ErrorCode {
@@ -50,7 +57,10 @@ impl ErrorCode {
     /// rather than errors. Warnings are hidden from CLI output by default
     /// and only shown with `--debug`.
     pub fn is_warning(&self) -> bool {
-        matches!(self, ErrorCode::StarExportInBarrel)
+        matches!(
+            self,
+            ErrorCode::StarExportInBarrel | ErrorCode::ProvisionAvailable
+        )
     }
 }
 

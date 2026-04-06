@@ -177,3 +177,174 @@ mod annotation_migration {
         assert!(info.has_star_export);
     }
 }
+
+/// Integration tests verifying that Pipeline::execute() creates SymbolFlow
+/// annotations on edges during the specifier resolution phase.
+mod pipeline_symbolflow {
+    use std::path::{Path, PathBuf};
+
+    use filescope_core::config::FilescopeConfig;
+    use filescope_core::symbol_flow::{SymbolFlow, SYMBOL_FLOW_KEY};
+    use filescope_core::workspace::WorkspaceTopology;
+    use filescope_core::{FileId, MemoryFs};
+    use filescope_graph::facts_pipeline::FactsPipelineBuilder;
+    use filescope_graph::types::EdgeKind;
+
+    #[test]
+    fn named_import_creates_named_symbol_flow() {
+        let mut fs = MemoryFs::new();
+        let root = Path::new("/project");
+        fs.add_file("/project/src/app.ts", "import { helper } from './util';");
+        fs.add_file("/project/src/util.ts", "export function helper() {}");
+        let files = vec![
+            PathBuf::from("/project/src/app.ts"),
+            PathBuf::from("/project/src/util.ts"),
+        ];
+        let topology = WorkspaceTopology::new(root.to_path_buf(), vec![]);
+        let (result, _timing) = FactsPipelineBuilder::new()
+            .with_config(FilescopeConfig::default())
+            .build(&files, root, &topology, &fs, None, None, None);
+
+        let app_id = FileId::new(
+            result
+                .interner
+                .lookup("src/app.ts")
+                .expect("app.ts should be interned"),
+        );
+        let edges = result.graph.imports(app_id);
+        let resolved_edges: Vec<_> = edges
+            .iter()
+            .filter(|e| e.kind == EdgeKind::Resolved)
+            .collect();
+        assert!(
+            !resolved_edges.is_empty(),
+            "should have resolved edge from app.ts"
+        );
+
+        let flow: SymbolFlow = resolved_edges[0]
+            .annotations
+            .get(SYMBOL_FLOW_KEY)
+            .expect("resolved edge should have SymbolFlow annotation");
+        assert!(!flow.is_wildcard, "named import should not be wildcard");
+        assert!(
+            !flow.names.is_empty(),
+            "named import should have symbol names"
+        );
+    }
+
+    #[test]
+    fn star_reexport_creates_file_level_flow() {
+        let mut fs = MemoryFs::new();
+        let root = Path::new("/project");
+        fs.add_file("/project/src/barrel.ts", "export * from './impl';");
+        fs.add_file("/project/src/impl.ts", "export function doStuff() {}");
+        let files = vec![
+            PathBuf::from("/project/src/barrel.ts"),
+            PathBuf::from("/project/src/impl.ts"),
+        ];
+        let topology = WorkspaceTopology::new(root.to_path_buf(), vec![]);
+        let (result, _timing) = FactsPipelineBuilder::new()
+            .with_config(FilescopeConfig::default())
+            .build(&files, root, &topology, &fs, None, None, None);
+
+        let barrel_id = FileId::new(
+            result
+                .interner
+                .lookup("src/barrel.ts")
+                .expect("barrel.ts should be interned"),
+        );
+        let edges = result.graph.imports(barrel_id);
+        let resolved_edges: Vec<_> = edges
+            .iter()
+            .filter(|e| e.kind == EdgeKind::Resolved)
+            .collect();
+        assert!(
+            !resolved_edges.is_empty(),
+            "should have resolved edge from barrel.ts"
+        );
+
+        let flow: SymbolFlow = resolved_edges[0]
+            .annotations
+            .get(SYMBOL_FLOW_KEY)
+            .expect("re-export edge should have SymbolFlow annotation");
+        // export * has empty symbols vec -> file_level flow
+        assert!(
+            flow.is_file_level(),
+            "star re-export should produce file-level flow (empty names, not wildcard)"
+        );
+    }
+
+    #[test]
+    fn side_effect_import_creates_file_level_flow() {
+        let mut fs = MemoryFs::new();
+        let root = Path::new("/project");
+        fs.add_file("/project/src/app.ts", "import './polyfill';");
+        fs.add_file("/project/src/polyfill.ts", "// polyfill code");
+        let files = vec![
+            PathBuf::from("/project/src/app.ts"),
+            PathBuf::from("/project/src/polyfill.ts"),
+        ];
+        let topology = WorkspaceTopology::new(root.to_path_buf(), vec![]);
+        let (result, _timing) = FactsPipelineBuilder::new()
+            .with_config(FilescopeConfig::default())
+            .build(&files, root, &topology, &fs, None, None, None);
+
+        let app_id = FileId::new(
+            result
+                .interner
+                .lookup("src/app.ts")
+                .expect("app.ts should be interned"),
+        );
+        let edges = result.graph.imports(app_id);
+        // Side-effect imports have no symbol names
+        for edge in edges {
+            if edge.kind == EdgeKind::Resolved || edge.kind == EdgeKind::Unresolved {
+                let flow: SymbolFlow = edge
+                    .annotations
+                    .get(SYMBOL_FLOW_KEY)
+                    .expect("edge should have SymbolFlow annotation");
+                assert!(
+                    flow.is_file_level(),
+                    "side-effect import should produce file-level flow"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn every_resolved_edge_has_symbol_flow_annotation() {
+        let mut fs = MemoryFs::new();
+        let root = Path::new("/project");
+        fs.add_file(
+            "/project/src/index.ts",
+            "import { a } from './a';\nimport { b } from './b';",
+        );
+        fs.add_file("/project/src/a.ts", "export const a = 1;");
+        fs.add_file("/project/src/b.ts", "export const b = 2;");
+        let files = vec![
+            PathBuf::from("/project/src/index.ts"),
+            PathBuf::from("/project/src/a.ts"),
+            PathBuf::from("/project/src/b.ts"),
+        ];
+        let topology = WorkspaceTopology::new(root.to_path_buf(), vec![]);
+        let (result, _timing) = FactsPipelineBuilder::new()
+            .with_config(FilescopeConfig::default())
+            .build(&files, root, &topology, &fs, None, None, None);
+
+        let index_id = FileId::new(
+            result
+                .interner
+                .lookup("src/index.ts")
+                .expect("index.ts should be interned"),
+        );
+        let edges = result.graph.imports(index_id);
+        for edge in edges {
+            let flow: Option<SymbolFlow> = edge.annotations.get(SYMBOL_FLOW_KEY);
+            assert!(
+                flow.is_some(),
+                "every edge should have a SymbolFlow annotation, but edge to {:?} does not",
+                edge.to
+            );
+        }
+    }
+}

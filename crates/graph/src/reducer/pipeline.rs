@@ -12,8 +12,10 @@ use rustc_hash::FxHashMap;
 
 use super::traits::{EnrichmentReducer, GraphReducer, SpecifierReducer};
 use super::types::{ReducerContext, SpecifierResolution};
+use crate::reducer::builtins::resolve_utils::is_relative_specifier;
 use crate::types::{EdgeKind, FileEdge};
 use filescope_core::annotations::Annotations;
+use filescope_core::error::{Diagnostic, ErrorCode};
 use filescope_core::symbol_flow::{SymbolFlow, SYMBOL_FLOW_KEY};
 use filescope_core::FileId;
 use filescope_parser::types::ExportKind;
@@ -259,6 +261,27 @@ impl Pipeline {
                         kind: EdgeKind::Unresolved,
                         annotations: edge_annotations,
                     });
+
+                    // Emit provision-available diagnostic when a relative
+                    // specifier goes unresolved and file_relative is disabled.
+                    if let Some(config) = ctx.config {
+                        if is_relative_specifier(&specifier) && !config.resolve.file_relative {
+                            ctx.diagnostics.push(
+                                Diagnostic::new(
+                                    ErrorCode::ProvisionAvailable,
+                                    format!(
+                                        "unresolved relative specifier '{}' — enable file-relative resolution to resolve this import",
+                                        specifier
+                                    ),
+                                )
+                                .with_file(from_path.to_string_lossy().into_owned())
+                                .with_help(
+                                    "set `resolve.file-relative = true` in filescope.toml"
+                                        .to_string(),
+                                ),
+                            );
+                        }
+                    }
                 }
             }
         }

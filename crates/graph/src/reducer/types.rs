@@ -8,6 +8,7 @@ use std::path::Path;
 
 use rustc_hash::FxHashSet;
 
+use filescope_core::config::FilescopeConfig;
 use filescope_core::{DiagnosticBag, FileId, Interner, Vfs, WorkspaceTopology};
 use filescope_facts::types::FactsMap;
 use filescope_resolver::extension_probing::ExtensionIndex;
@@ -73,4 +74,10 @@ pub struct ReducerContext<'a> {
     /// `None` in tests or contexts where the index is not available; the
     /// reducer falls back to `file_set` or VFS probing.
     pub extension_index: Option<&'a ExtensionIndex>,
+    /// Pipeline configuration for provision-available diagnostics.
+    ///
+    /// When set, the pipeline can emit informational diagnostics when it
+    /// encounters patterns that a disabled provision would handle better.
+    /// `None` in tests or contexts where config is not available.
+    pub config: Option<&'a FilescopeConfig>,
 }

@@ -33,6 +33,7 @@ mod exact_match {
             topology,
             file_set,
             extension_index: None,
+            config: None,
         }
     }
 

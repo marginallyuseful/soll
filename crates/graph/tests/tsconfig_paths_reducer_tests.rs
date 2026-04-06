@@ -32,6 +32,7 @@ mod tsconfig_paths_reducer {
             topology,
             file_set,
             extension_index: None,
+            config: None,
         }
     }
 

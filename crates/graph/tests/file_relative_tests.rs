@@ -32,6 +32,7 @@ mod file_relative {
             topology,
             file_set,
             extension_index: None,
+            config: None,
         }
     }
 
