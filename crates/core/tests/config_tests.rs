@@ -18,6 +18,7 @@ mod config_struct {
         assert!(r.file_relative);
         assert!(!r.tsconfig_paths);
         assert!(r.workspaces);
+        assert!(!r.package_manager);
     }
 
     #[test]

@@ -5,11 +5,13 @@
 //! This replaces the hardcoded pipeline construction in `FactsPipelineBuilder::build()`.
 
 use filescope_core::config::FilescopeConfig;
+use filescope_resolver::dependency_index::LockfileDependencyIndex;
 
 use crate::reducer::builtins::barrel_classifier::BarrelClassifierReducer;
 use crate::reducer::builtins::exact_match::ExactMatchReducer;
 use crate::reducer::builtins::extension_probe::ExtensionProbeReducer;
 use crate::reducer::builtins::file_relative::FileRelativeReducer;
+use crate::reducer::builtins::package_manager::PackageManagerReducer;
 use crate::reducer::builtins::tsconfig_paths::TsconfigPathsReducer;
 use crate::reducer::builtins::workspace::WorkspaceReducer;
 use crate::reducer::pipeline::Pipeline;
@@ -20,20 +22,33 @@ use crate::reducer::pipeline::Pipeline;
 /// 1. **Always**: [`ExactMatchReducer`] — root-relative, fully-specified lookups
 /// 2. If `resolve.file_relative`: [`FileRelativeReducer`] — file-relative, fully-specified
 /// 3. If `resolve.file_relative`: [`ExtensionProbeReducer`] — file-relative with extension probing
-/// 4. If `resolve.workspaces`: [`WorkspaceReducer`] — workspace package specifiers
-/// 5. If `resolve.tsconfig_paths`: [`TsconfigPathsReducer`] — tsconfig paths alias resolution
+/// 4. If `resolve.package_manager`: [`PackageManagerReducer`] — lockfile-validated bare specifiers
+/// 5. If `resolve.workspaces`: [`WorkspaceReducer`] — workspace package specifiers
+/// 6. If `resolve.tsconfig_paths`: [`TsconfigPathsReducer`] — tsconfig paths alias resolution
 ///
 /// Enrichment reducers:
 /// - If `analysis.barrels`: [`BarrelClassifierReducer`]
 ///
+/// The `PackageManagerReducer` is added before `WorkspaceReducer` so that
+/// lockfile-known packages are resolved as `External` before the workspace
+/// reducer attempts workspace-level resolution.
+///
 /// When a flag is `false`, the corresponding reducer is omitted entirely,
 /// saving both setup and per-specifier dispatch costs.
-pub fn compose_pipeline(config: &FilescopeConfig) -> Pipeline {
+pub fn compose_pipeline(
+    config: &FilescopeConfig,
+    dependency_index: Option<LockfileDependencyIndex>,
+) -> Pipeline {
     // ExactMatchReducer is always present — it handles the core ideal case.
     let mut p = Pipeline::new().add_specifier_reducer(ExactMatchReducer);
     if config.resolve.file_relative {
         p = p.add_specifier_reducer(FileRelativeReducer);
         p = p.add_specifier_reducer(ExtensionProbeReducer::new());
+    }
+    if config.resolve.package_manager {
+        if let Some(index) = dependency_index {
+            p = p.add_specifier_reducer(PackageManagerReducer::new(index));
+        }
     }
     if config.resolve.workspaces {
         p = p.add_specifier_reducer(WorkspaceReducer::new());
