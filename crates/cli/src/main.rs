@@ -43,7 +43,7 @@ use filescope_cli::output::{
     CliError, CliResponse, FactsCacheTiming, FileTimingEntry, ParseProfile, ReducerGroupTiming,
     ReducerTiming, Timing,
 };
-use filescope_core::config::FilescopeConfig;
+use filescope_core::config::{FilescopeConfig, KNOWN_COLLECTORS};
 use filescope_core::vfs::OsFs;
 use filescope_facts::custom::dynamic_require::DynamicRequireCollector;
 use filescope_facts::custom::jest_mock::JestMockCollector;
@@ -165,6 +165,27 @@ struct AffectedArgs {
     /// Disable the on-disk facts cache. Every file will be parsed fresh.
     #[arg(long)]
     no_cache: bool,
+
+    /// Enable a provision by name (repeatable). Provisions extend core resolution.
+    ///
+    /// Valid names: file-relative, tsconfig-paths, workspaces, package-manager, barrels.
+    /// Enables the named provision on top of the loaded filescope.toml config.
+    #[arg(long = "provision")]
+    provisions: Vec<String>,
+
+    /// Enable a fact collector by name (repeatable).
+    ///
+    /// Valid names: jest-mock, dynamic-require, react-lazy.
+    /// Adds the named collector to the active set.
+    #[arg(long = "collector")]
+    collector: Vec<String>,
+
+    /// Disable all provisions and collectors (pure core pipeline).
+    ///
+    /// Overrides filescope.toml and any --provision / --collector flags.
+    /// The resulting pipeline uses only ExactMatchReducer with no collectors.
+    #[arg(long)]
+    core_only: bool,
 }
 
 /// Arguments for the `inspect` sub-command.
@@ -199,6 +220,18 @@ struct InspectArgs {
     /// Disable the on-disk facts cache. Every file will be parsed fresh.
     #[arg(long)]
     no_cache: bool,
+
+    /// Enable a provision by name (repeatable).
+    #[arg(long = "provision")]
+    provisions: Vec<String>,
+
+    /// Enable a fact collector by name (repeatable).
+    #[arg(long = "collector")]
+    collector: Vec<String>,
+
+    /// Disable all provisions and collectors (pure core pipeline).
+    #[arg(long)]
+    core_only: bool,
 }
 
 fn main() {
@@ -276,7 +309,13 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
     } else {
         filescope_discovery::types::DiscoveryMode::Auto
     };
-    let config = FilescopeConfig::load_or_default(&cwd, &OsFs);
+    let base_config = FilescopeConfig::load_or_default(&cwd, &OsFs);
+    let config = merge_config(
+        base_config,
+        &args.provisions,
+        &args.collector,
+        args.core_only,
+    )?;
     let graph_input = build_graph_with_mode(
         &cwd,
         files_override,
@@ -431,8 +470,26 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
         open_facts_cache(&cwd, &registry)
     };
 
-    // Load config from filescope.toml (or default if missing).
-    let config = FilescopeConfig::load_or_default(&cwd, &OsFs);
+    // Load config from filescope.toml (or default if missing), then merge CLI flags.
+    let base_config = FilescopeConfig::load_or_default(&cwd, &OsFs);
+    let config = merge_config(
+        base_config,
+        &args.provisions,
+        &args.collector,
+        args.core_only,
+    )
+    .map_err(|e| {
+        let response: CliResponse<InspectData> = CliResponse::err(vec![CliError {
+            code: "INVALID_CONFIG".to_string(),
+            message: e,
+            file: None,
+            line: None,
+            column: None,
+            help: None,
+        }]);
+        response.print();
+        1i32
+    })?;
 
     // Build the full graph using auto-discovery (no files_override, no base_ref).
     let graph_input =
@@ -564,6 +621,40 @@ fn reducer_group(items: &[(String, u64)]) -> ReducerGroupTiming {
             })
             .collect(),
     }
+}
+
+/// Merges CLI flags into a [`FilescopeConfig`].
+///
+/// Applies `--provision` flags (enabling named provisions), `--collector` flags
+/// (validating names), and `--core-only` (overriding to [`FilescopeConfig::core_only`]).
+/// Returns `Err(String)` for unknown provision or collector names.
+fn merge_config(
+    mut config: FilescopeConfig,
+    provisions: &[String],
+    collectors: &[String],
+    core_only: bool,
+) -> Result<FilescopeConfig, String> {
+    // Validate collector names early (before core_only override).
+    for name in collectors {
+        if !KNOWN_COLLECTORS.contains(&name.as_str()) {
+            return Err(format!(
+                "unknown collector '{}'. Valid collectors: {}",
+                name,
+                KNOWN_COLLECTORS.join(", ")
+            ));
+        }
+    }
+
+    if core_only {
+        return Ok(FilescopeConfig::core_only());
+    }
+
+    // Apply --provision flags.
+    for name in provisions {
+        config.enable_provision(name)?;
+    }
+
+    Ok(config)
 }
 
 /// Builds a [`FactCollectorRegistry`] from the value of the `--collectors` CLI flag.

@@ -37,7 +37,79 @@ pub struct FilescopeConfig {
     pub analysis: AnalysisConfig,
 }
 
+/// Known provision names that map to config fields.
+///
+/// Used by the CLI to validate `--provision` arguments and to produce
+/// helpful error messages listing valid options.
+pub const KNOWN_PROVISIONS: &[&str] = &[
+    "file-relative",
+    "tsconfig-paths",
+    "workspaces",
+    "package-manager",
+    "barrels",
+];
+
+/// Known collector names that map to fact collectors.
+///
+/// Used by the CLI to validate `--collector` arguments and to produce
+/// helpful error messages listing valid options.
+pub const KNOWN_COLLECTORS: &[&str] = &["jest-mock", "dynamic-require", "react-lazy"];
+
 impl FilescopeConfig {
+    /// Returns a config with all provisions and collectors disabled (pure core).
+    ///
+    /// The resulting pipeline uses only the `ExactMatchReducer` and no
+    /// fact collectors, giving the fastest possible graph build.
+    pub fn core_only() -> Self {
+        Self {
+            resolve: ResolveConfig {
+                file_relative: false,
+                tsconfig_paths: false,
+                workspaces: false,
+                package_manager: false,
+            },
+            analysis: AnalysisConfig { barrels: false },
+        }
+    }
+
+    /// Returns a config with all provisions enabled.
+    ///
+    /// Used by `filescope diagnose` to run the full pipeline and observe
+    /// which reducers actually resolve specifiers.
+    pub fn all_provisions() -> Self {
+        Self {
+            resolve: ResolveConfig {
+                file_relative: true,
+                tsconfig_paths: true,
+                workspaces: true,
+                package_manager: true,
+            },
+            analysis: AnalysisConfig { barrels: true },
+        }
+    }
+
+    /// Enables a single provision by name, returning `Err` for unknown names.
+    ///
+    /// Provision names use kebab-case (e.g. `"file-relative"`, `"tsconfig-paths"`).
+    /// Returns `Err(String)` listing valid provision names when the name is unknown.
+    pub fn enable_provision(&mut self, name: &str) -> Result<(), String> {
+        match name {
+            "file-relative" => self.resolve.file_relative = true,
+            "tsconfig-paths" => self.resolve.tsconfig_paths = true,
+            "workspaces" => self.resolve.workspaces = true,
+            "package-manager" => self.resolve.package_manager = true,
+            "barrels" => self.analysis.barrels = true,
+            _ => {
+                return Err(format!(
+                    "unknown provision '{}'. Valid provisions: {}",
+                    name,
+                    KNOWN_PROVISIONS.join(", ")
+                ))
+            }
+        }
+        Ok(())
+    }
+
     /// Computes an xxHash3-64 digest of the canonical TOML serialization.
     ///
     /// Two configs with identical field values produce identical hashes, regardless

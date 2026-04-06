@@ -4,7 +4,7 @@
     {
       "id": "CLI-001",
       "title": "Add --provision, --collector, --core-only CLI flags",
-      "status": "in-progress",
+      "status": "done",
       "depends_on": [],
       "objective": "Add CLI flags that override filescope.toml for provision and collector selection, including a --core-only convenience flag that disables all provisions and collectors.",
       "context_files": [
@@ -29,7 +29,8 @@
         "relevant": "CLI-002 adds filescope config command; end-to-end config flow through CLI",
         "timebound": "Yes — single session"
       },
-      "started_at": "2026-04-06T13:26:22.858452Z"
+      "started_at": "2026-04-06T13:26:22.858452Z",
+      "completed_at": "2026-04-06T13:35:17.675321Z"
     },
     {
       "id": "CLI-002",
