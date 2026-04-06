@@ -13,6 +13,8 @@ use rustc_hash::FxHashMap;
 use super::traits::{EnrichmentReducer, GraphReducer, SpecifierReducer};
 use super::types::{ReducerContext, SpecifierResolution};
 use crate::types::{EdgeKind, FileEdge};
+use filescope_core::annotations::Annotations;
+use filescope_core::symbol_flow::{SymbolFlow, SYMBOL_FLOW_KEY};
 use filescope_core::FileId;
 use filescope_parser::types::ExportKind;
 
@@ -223,14 +225,23 @@ impl Pipeline {
                 resolution_cache.insert(key_buf.clone(), result.clone());
                 result
             };
+            // Convert the collected symbol IDs into a SymbolFlow annotation.
+            let mut edge_annotations = Annotations::new();
+            let flow = if symbols.is_empty() {
+                SymbolFlow::file_level()
+            } else {
+                SymbolFlow::named(symbols)
+            };
+            edge_annotations.set(SYMBOL_FLOW_KEY, &flow);
+
             match resolution {
                 SpecifierResolution::Resolved { file_id, .. } => {
                     ctx.graph.add_edge(FileEdge {
                         from: from_file_id,
                         to: file_id,
-                        symbols,
                         is_type_only,
                         kind: EdgeKind::Resolved,
+                        annotations: edge_annotations,
                     });
                 }
                 SpecifierResolution::External { package_name } => {
@@ -244,9 +255,9 @@ impl Pipeline {
                     ctx.graph.add_edge(FileEdge {
                         from: from_file_id,
                         to: placeholder_id,
-                        symbols,
                         is_type_only,
                         kind: EdgeKind::Unresolved,
+                        annotations: edge_annotations,
                     });
                 }
             }

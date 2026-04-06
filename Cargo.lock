@@ -494,7 +494,9 @@ dependencies = [
 name = "filescope-core"
 version = "0.1.0"
 dependencies = [
+ "postcard",
  "rustc-hash",
+ "serde",
  "tempfile",
 ]
 
@@ -537,6 +539,7 @@ dependencies = [
  "filescope-store",
  "proptest",
  "rustc-hash",
+ "serde",
  "xxhash-rust",
 ]
 

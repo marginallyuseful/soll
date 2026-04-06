@@ -1,3 +1,4 @@
+use filescope_core::annotations::Annotations;
 use filescope_core::path::RootRelativePath;
 use filescope_core::{FileId, Interner};
 use filescope_graph::cycles::{cycles_to_diagnostics, detect_cycles};
@@ -9,7 +10,7 @@ fn add_node(graph: &mut ImportGraph, interner: &mut Interner, path: &str) -> Fil
     graph.add_node(FileNode {
         file_id,
         path: RootRelativePath::new(path),
-        is_barrel: false,
+        annotations: Annotations::new(),
     });
     file_id
 }
@@ -19,7 +20,7 @@ fn add_edge(graph: &mut ImportGraph, from: FileId, to: FileId) {
     graph.add_edge(FileEdge {
         from,
         to,
-        symbols: vec![],
+        annotations: Annotations::new(),
         is_type_only: false,
         kind: EdgeKind::Resolved,
     });

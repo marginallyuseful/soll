@@ -11,8 +11,10 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
+use filescope_core::symbol_flow::{SymbolFlow, SYMBOL_FLOW_KEY};
 use filescope_core::{FileId, SymbolId};
 
+use crate::reducer::builtins::barrel_classifier::{BarrelInfo, BARREL_KEY};
 use crate::types::ImportGraph;
 
 /// How a file was reached during the BFS.
@@ -109,7 +111,9 @@ impl AffectedSet {
 
         // BFS over the reverse index.
         while let Some(current) = queue.pop_front() {
-            let is_barrel = graph.node(current).is_some_and(|n| n.is_barrel);
+            let is_barrel = graph
+                .node(current)
+                .is_some_and(|n| n.annotations.get::<BarrelInfo>(BARREL_KEY).is_some());
 
             if !is_barrel {
                 // Non-barrel: propagate unconditionally to all importers.
@@ -159,8 +163,12 @@ impl AffectedSet {
                         continue;
                     }
 
+                    let edge_flow: Option<SymbolFlow> =
+                        edge.annotations.get::<SymbolFlow>(SYMBOL_FLOW_KEY);
+                    let edge_symbols: Vec<SymbolId> =
+                        edge_flow.map(|f| f.names.clone()).unwrap_or_default();
                     if let Some(importer_constraint) =
-                        Self::importer_constraint(&propagated, &edge.symbols)
+                        Self::importer_constraint(&propagated, &edge_symbols)
                     {
                         visited.insert(importer, importer_constraint);
                         queue.push_back(importer);
@@ -199,8 +207,11 @@ impl AffectedSet {
                 Some(c) => c,
             };
 
-            if edge.symbols.is_empty() {
-                // Star re-export → unconditional.
+            let flow: Option<SymbolFlow> = edge.annotations.get::<SymbolFlow>(SYMBOL_FLOW_KEY);
+            let symbols: Vec<SymbolId> = flow.map(|f| f.names.clone()).unwrap_or_default();
+
+            if symbols.is_empty() {
+                // Star re-export or file-level → unconditional.
                 return None;
             }
 
@@ -209,7 +220,7 @@ impl AffectedSet {
                 return None;
             }
 
-            result.extend(&edge.symbols);
+            result.extend(&symbols);
         }
 
         Some(result)

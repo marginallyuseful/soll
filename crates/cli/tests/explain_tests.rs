@@ -13,6 +13,7 @@ use filescope_core::path::RootRelativePath;
 use filescope_graph::types::{EdgeKind, ExternalNode, FileEdge, FileNode, ImportGraph};
 
 use filescope_cli::explain::{explain_affected, AffectedFileEntry, AffectedReason};
+use filescope_core::annotations::Annotations;
 
 /// Helper: intern an absolute path and add a file node to the graph.
 ///
@@ -26,7 +27,7 @@ fn add_file(graph: &mut ImportGraph, interner: &mut Interner, abs_path: &str) ->
     graph.add_node(FileNode {
         file_id: id,
         path: RootRelativePath::new(rel),
-        is_barrel: false,
+        annotations: Annotations::new(),
     });
     id
 }
@@ -36,7 +37,7 @@ fn add_edge(graph: &mut ImportGraph, from: FileId, to: FileId) {
     graph.add_edge(FileEdge {
         from,
         to,
-        symbols: vec![],
+        annotations: Annotations::new(),
         is_type_only: false,
         kind: EdgeKind::Resolved,
     });

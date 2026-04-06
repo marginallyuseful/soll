@@ -11,6 +11,7 @@
 
 use std::path::Path;
 
+use filescope_core::annotations::Annotations;
 use filescope_core::Interner;
 use filescope_facts::types::FactsMap;
 
@@ -32,8 +33,8 @@ impl BaseGraphBuilder {
     /// values — the same root-relative keys already present in each [`FileFact`].
     /// No root-join or stripping is required here.
     ///
-    /// The `is_barrel` flag defaults to `false`; the `BarrelClassifierReducer`
-    /// enrichment reducer is responsible for updating it.
+    /// Node annotations default to empty; the `BarrelClassifierReducer`
+    /// enrichment reducer writes barrel classification later.
     pub fn build(facts: &FactsMap, _root: &Path, _interner: &mut Interner) -> ImportGraph {
         let mut graph = ImportGraph::new();
 
@@ -41,7 +42,7 @@ impl BaseGraphBuilder {
             graph.add_node(FileNode {
                 file_id: fact.file_id,
                 path: fact.path.clone(),
-                is_barrel: false,
+                annotations: Annotations::new(),
             });
         }
 

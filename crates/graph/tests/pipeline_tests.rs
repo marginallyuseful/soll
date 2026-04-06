@@ -1,14 +1,16 @@
 //! Tests for the reducer Pipeline executor.
 
+use filescope_core::annotations::Annotations;
+use filescope_graph::base_build::BaseGraphBuilder;
+use filescope_graph::reducer::builtins::barrel_classifier::{BarrelInfo, BARREL_KEY};
+use filescope_graph::reducer::pipeline::Pipeline;
+use filescope_graph::reducer::traits::{EnrichmentReducer, SpecifierReducer};
+use filescope_graph::reducer::types::{ReducerContext, SpecifierResolution};
 use std::path::Path;
 
 use filescope_core::{DiagnosticBag, Interner, MemoryFs, WorkspaceTopology};
 use filescope_facts::collection::collect_facts;
 use filescope_facts::custom::registry::FactCollectorRegistry;
-use filescope_graph::base_build::BaseGraphBuilder;
-use filescope_graph::reducer::pipeline::Pipeline;
-use filescope_graph::reducer::traits::{EnrichmentReducer, SpecifierReducer};
-use filescope_graph::reducer::types::{ReducerContext, SpecifierResolution};
 
 /// A test reducer that resolves relative specifiers by looking up in facts.
 #[derive(Debug)]
@@ -68,7 +70,12 @@ impl EnrichmentReducer for BarrelMarker {
 
         for fid in barrel_ids {
             if let Some(node) = ctx.graph.node_mut(fid) {
-                node.is_barrel = true;
+                node.annotations.set(
+                    BARREL_KEY,
+                    &BarrelInfo {
+                        has_star_export: false,
+                    },
+                );
             }
         }
     }
@@ -185,7 +192,10 @@ fn pipeline_enrichment_reducer_modifies_nodes() {
     pipeline.execute(&mut ctx);
 
     let node = graph.nodes().next().unwrap();
-    assert!(node.is_barrel, "BarrelMarker should have set is_barrel");
+    assert!(
+        node.annotations.get::<BarrelInfo>(BARREL_KEY).is_some(),
+        "BarrelMarker should have set barrel annotation"
+    );
 }
 
 #[test]

@@ -122,6 +122,7 @@ fn lockfile_cli_full_pipeline_pnpm_package_added() {
 
 #[test]
 fn lockfile_cli_changed_packages_feed_into_affected_set() {
+    use filescope_core::annotations::Annotations;
     use filescope_core::ids::FileId;
     use filescope_core::interner::{Interner, InternerExt};
     use filescope_core::path::RootRelativePath;
@@ -136,7 +137,7 @@ fn lockfile_cli_changed_packages_feed_into_affected_set() {
     graph.add_node(FileNode {
         file_id,
         path: RootRelativePath::new("src/app.ts"),
-        is_barrel: false,
+        annotations: Annotations::new(),
     });
     graph.add_external_node(ExternalNode {
         name: "lodash".to_string(),

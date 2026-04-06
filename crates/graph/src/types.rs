@@ -1,5 +1,6 @@
+use filescope_core::annotations::Annotations;
 use filescope_core::path::RootRelativePath;
-use filescope_core::{FileId, SymbolId};
+use filescope_core::FileId;
 use std::collections::HashMap;
 
 /// Classification of an import edge in the graph.
@@ -63,9 +64,10 @@ pub struct ExternalNode {
 
 /// A node in the import graph representing a single source file.
 ///
-/// Each file in the workspace gets exactly one `FileNode`. The `is_barrel`
-/// flag marks files that only re-export from other modules, enabling
-/// symbol-level affected-set filtering and star-export diagnostics.
+/// Each file in the workspace gets exactly one `FileNode`. Metadata such as
+/// barrel classification is stored in the `annotations` bag rather than as
+/// dedicated fields, allowing collectors and reducers to attach arbitrary
+/// typed data without modifying this struct.
 ///
 /// `path` is stored as a `RootRelativePath` — a forward-slash-separated string
 /// relative to the workspace root. This guarantees that the graph never contains
@@ -80,21 +82,21 @@ pub struct FileNode {
     /// that consumers receive portable, forward-slash-separated paths directly
     /// without stripping the workspace root prefix at every call site.
     pub path: RootRelativePath,
-    /// Whether this file is a barrel file (only contains re-exports, no local logic).
+    /// Typed key-value metadata bag for node-level annotations.
     ///
-    /// Set by the `BarrelClassifierReducer` enrichment reducer. When `true`,
-    /// affected-set computation can filter symbol-by-symbol through this node
-    /// instead of marking all importers as affected unconditionally.
-    /// Defaults to `false`.
-    pub is_barrel: bool,
+    /// Barrel classification is stored under the `"barrel"` key as a
+    /// [`BarrelInfo`](filescope_core::annotations::Annotations) value.
+    /// Other enrichment reducers can add their own keys without changing
+    /// this struct.
+    pub annotations: Annotations,
 }
 
 /// A directed edge in the import graph from one file to another.
 ///
 /// Represents an import statement: `from` imports symbols from `to`.
-/// When `symbols` is empty, this is a file-level edge (e.g. side-effect import
-/// or non-TS file import). When `is_type_only` is true, the import only brings
-/// in type information (e.g. `import type { Foo } from './bar'`).
+/// Symbol-level information is stored as a [`SymbolFlow`] annotation
+/// under the [`SYMBOL_FLOW_KEY`] in the `annotations` bag. When no
+/// `SymbolFlow` annotation is present, the edge is treated as file-level.
 ///
 /// The `kind` field classifies the edge for consumers that need to distinguish
 /// resolved from unresolved, dynamic, type-only, or side-effect imports.
@@ -106,15 +108,19 @@ pub struct FileEdge {
     pub from: FileId,
     /// The file being imported.
     pub to: FileId,
-    /// Symbols imported across this edge. Empty for file-level edges.
-    pub symbols: Vec<SymbolId>,
-    /// Whether this is a type-only import (`import type`).
-    pub is_type_only: bool,
     /// Classification of this edge (resolved, unresolved, type-only, dynamic, side-effect).
     ///
     /// Defaults to `EdgeKind::Resolved` for backward compatibility with
     /// construction sites that predate this field.
     pub kind: EdgeKind,
+    /// Whether this is a type-only import (`import type`).
+    pub is_type_only: bool,
+    /// Typed key-value metadata bag for edge-level annotations.
+    ///
+    /// Symbol flow information is stored under [`SYMBOL_FLOW_KEY`] as a
+    /// [`SymbolFlow`] value. Other edge metadata can be attached without
+    /// modifying this struct.
+    pub annotations: Annotations,
 }
 
 /// The central import graph: a directed graph with forward (imports) and

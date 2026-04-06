@@ -4,12 +4,15 @@
 //! files when propagating through barrel nodes — only consumers that import
 //! a changed symbol are affected, not all consumers of the barrel.
 
+use filescope_core::annotations::Annotations;
 use filescope_core::path::RootRelativePath;
+use filescope_core::symbol_flow::{SymbolFlow, SYMBOL_FLOW_KEY};
 use filescope_core::{FileId, Interner, SymbolId};
 use filescope_graph::affected::AffectedSet;
+use filescope_graph::reducer::builtins::barrel_classifier::{BarrelInfo, BARREL_KEY};
 use filescope_graph::types::{EdgeKind, FileEdge, FileNode, ImportGraph};
 
-/// Helper: intern a path and create a FileNode with configurable is_barrel.
+/// Helper: intern a path and create a FileNode with configurable barrel status.
 fn add_node(
     graph: &mut ImportGraph,
     interner: &mut Interner,
@@ -17,10 +20,19 @@ fn add_node(
     is_barrel: bool,
 ) -> FileId {
     let file_id = FileId::new(interner.intern(path));
+    let mut annotations = Annotations::new();
+    if is_barrel {
+        annotations.set(
+            BARREL_KEY,
+            &BarrelInfo {
+                has_star_export: false,
+            },
+        );
+    }
     graph.add_node(FileNode {
         file_id,
         path: RootRelativePath::new(path),
-        is_barrel,
+        annotations,
     });
     file_id
 }
@@ -37,18 +49,33 @@ fn add_edge_with_symbols(
     to: FileId,
     symbols: Vec<SymbolId>,
 ) {
+    let mut annotations = Annotations::new();
+    let flow = if symbols.is_empty() {
+        SymbolFlow::file_level()
+    } else {
+        SymbolFlow::named(symbols)
+    };
+    annotations.set(SYMBOL_FLOW_KEY, &flow);
     graph.add_edge(FileEdge {
         from,
         to,
-        symbols,
-        is_type_only: false,
         kind: EdgeKind::Resolved,
+        is_type_only: false,
+        annotations,
     });
 }
 
 /// Helper: add a wildcard (empty symbols) edge.
 fn add_edge_wildcard(graph: &mut ImportGraph, from: FileId, to: FileId) {
-    add_edge_with_symbols(graph, from, to, vec![]);
+    let mut annotations = Annotations::new();
+    annotations.set(SYMBOL_FLOW_KEY, &SymbolFlow::file_level());
+    graph.add_edge(FileEdge {
+        from,
+        to,
+        kind: EdgeKind::Resolved,
+        is_type_only: false,
+        annotations,
+    });
 }
 
 #[test]
@@ -107,11 +134,11 @@ fn barrel_affected_star_export_propagates_all() {
     assert!(affected.is_affected(barrel));
     assert!(
         affected.is_affected(consumer_a),
-        "star export → unconditional"
+        "star export -> unconditional"
     );
     assert!(
         affected.is_affected(consumer_b),
-        "star export → unconditional"
+        "star export -> unconditional"
     );
 }
 
@@ -203,11 +230,11 @@ fn barrel_affected_nested_chain_star_collapses() {
     assert!(affected.is_affected(outer_barrel));
     assert!(
         affected.is_affected(consumer_foo),
-        "star at inner level → unconditional"
+        "star at inner level -> unconditional"
     );
     assert!(
         affected.is_affected(consumer_bar),
-        "star at inner level → unconditional"
+        "star at inner level -> unconditional"
     );
 }
 
@@ -247,9 +274,6 @@ fn barrel_affected_multiple_sources() {
 
 #[test]
 fn barrel_affected_renamed_reexport_propagates_to_consumers() {
-    // Reproduces the bug: `export { default as useSentry } from './useSentry'`
-    // The barrel→source edge carries the *exported* name so that importers
-    // (who use the public name) match during symbol intersection.
     let mut graph = ImportGraph::new();
     let mut interner = Interner::new();
 
@@ -262,13 +286,9 @@ fn barrel_affected_renamed_reexport_propagates_to_consumers() {
         false,
     );
 
-    // Barrel re-exports: `export { default as useSentry } from './useSentry'`
-    // Edge should carry the *exported* name "useSentry", not the source name "default".
     let sym_useSentry = sym(&mut interner, "useSentry");
 
     add_edge_with_symbols(&mut graph, barrel, use_sentry, vec![sym_useSentry]);
-
-    // Test file: `import { useSentry } from '..'`
     add_edge_with_symbols(&mut graph, test_file, barrel, vec![sym_useSentry]);
 
     let affected = AffectedSet::compute(&[use_sentry], &graph);
@@ -283,8 +303,6 @@ fn barrel_affected_renamed_reexport_propagates_to_consumers() {
 
 #[test]
 fn barrel_affected_seed_barrel_propagates_unconditionally() {
-    // When the barrel file itself is the changed file, all its importers
-    // must be affected — the barrel's re-export structure may have changed.
     let mut graph = ImportGraph::new();
     let mut interner = Interner::new();
 
@@ -302,7 +320,6 @@ fn barrel_affected_seed_barrel_propagates_unconditionally() {
     add_edge_with_symbols(&mut graph, barrel, use_sentry, vec![sym_useSentry]);
     add_edge_with_symbols(&mut graph, test_file, barrel, vec![sym_useSentry]);
 
-    // Change the barrel itself.
     let affected = AffectedSet::compute(&[barrel], &graph);
 
     assert!(affected.is_affected(barrel));
@@ -310,8 +327,6 @@ fn barrel_affected_seed_barrel_propagates_unconditionally() {
         affected.is_affected(test_file),
         "barrel itself changed — all importers must be affected"
     );
-    // The source file that the barrel re-exports from is NOT affected
-    // (the change was to the barrel, not to the source).
     assert!(
         !affected.is_affected(use_sentry),
         "source file should not be affected when only the barrel changed"

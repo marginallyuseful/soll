@@ -4,6 +4,7 @@
 //! to root-relative strings (no leading `/`), ensuring consistency between
 //! graph node keys and FileNode.path values.
 
+use filescope_core::annotations::Annotations;
 use filescope_core::ids::FileId;
 use filescope_core::interner::Interner;
 use filescope_core::path::RootRelativePath;
@@ -16,7 +17,7 @@ fn add_node(graph: &mut ImportGraph, interner: &mut Interner, rel_path: &str) ->
     graph.add_node(FileNode {
         file_id,
         path,
-        is_barrel: false,
+        annotations: Annotations::new(),
     });
     file_id
 }
@@ -32,7 +33,7 @@ fn all_graph_node_ids_resolve_to_root_relative() {
     graph.add_edge(FileEdge {
         from: a,
         to: b,
-        symbols: vec![],
+        annotations: Annotations::new(),
         is_type_only: false,
         kind: filescope_graph::types::EdgeKind::Resolved,
     });
@@ -61,7 +62,7 @@ fn file_id_and_node_path_agree() {
     let node = FileNode {
         file_id,
         path: path.clone(),
-        is_barrel: false,
+        annotations: Annotations::new(),
     };
 
     // The FileId resolved string must equal the node's path string

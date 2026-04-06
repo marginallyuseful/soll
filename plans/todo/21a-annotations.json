@@ -68,7 +68,7 @@
     {
       "id": "ANN-003",
       "title": "Add Annotations to FileNode and FileEdge, remove is_barrel and symbols fields",
-      "status": "pending",
+      "status": "done",
       "depends_on": [
         "ANN-001",
         "ANN-002"
@@ -107,12 +107,14 @@
         "actionable": "Yes — all consumers listed in context_files, mechanical field replacement",
         "relevant": "ANN-005 updates affected-set to use SymbolFlow annotations from these edges",
         "timebound": "Yes — single session"
-      }
+      },
+      "started_at": "2026-04-06T12:24:37.021779Z",
+      "completed_at": "2026-04-06T12:34:39.475436Z"
     },
     {
       "id": "ANN-004",
       "title": "Add Annotations to FileFact/CachedFileFact and AstRequirement to FactCollector trait",
-      "status": "pending",
+      "status": "in-progress",
       "depends_on": [
         "ANN-001"
       ],
@@ -146,7 +148,8 @@
         "actionable": "Yes — all affected files listed, changes are additive",
         "relevant": "Enables collectors to contribute arbitrary typed data; ANN-006 adds cache fingerprinting",
         "timebound": "Yes — single session"
-      }
+      },
+      "started_at": "2026-04-06T12:24:39.251317Z"
     },
     {
       "id": "ANN-005",
