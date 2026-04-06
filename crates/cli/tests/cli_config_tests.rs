@@ -44,7 +44,6 @@ mod cli_config {
 
     #[test]
     fn known_provisions_list_is_complete() {
-        // Verify each known provision can be enabled without error
         for name in KNOWN_PROVISIONS {
             let mut config = FilescopeConfig::core_only();
             config.enable_provision(name).unwrap_or_else(|e| {
@@ -55,7 +54,6 @@ mod cli_config {
 
     #[test]
     fn known_collectors_list_matches_registry() {
-        // Verify expected collector names are listed
         assert!(KNOWN_COLLECTORS.contains(&"jest-mock"));
         assert!(KNOWN_COLLECTORS.contains(&"dynamic-require"));
         assert!(KNOWN_COLLECTORS.contains(&"react-lazy"));
@@ -63,20 +61,15 @@ mod cli_config {
 
     #[test]
     fn merge_provision_flags_onto_loaded_config() {
-        // Start with default config, apply --provision flags
         let mut config = FilescopeConfig::default();
-        // Default has file_relative=true, tsconfig_paths=false
         assert!(!config.resolve.tsconfig_paths);
-
         config.enable_provision("tsconfig-paths").unwrap();
         assert!(config.resolve.tsconfig_paths);
-        // Other defaults unchanged
         assert!(config.resolve.file_relative);
     }
 
     #[test]
     fn core_only_overrides_provision_flags() {
-        // --core-only should override any previously enabled provisions
         let config = FilescopeConfig::core_only();
         assert!(!config.resolve.file_relative);
         assert!(!config.resolve.workspaces);
@@ -93,5 +86,85 @@ mod cli_config {
         assert!(config.resolve.workspaces);
         assert!(config.resolve.package_manager);
         assert!(config.analysis.barrels);
+    }
+}
+
+/// Tests for the `filescope config` subcommand output types.
+#[cfg(test)]
+mod cli_config_command {
+    use filescope_cli::output::{AnalysisData, CliResponse, ConfigData, ResolveData, Timing};
+    use filescope_core::config::FilescopeConfig;
+
+    #[test]
+    fn config_data_serializes_to_expected_json_shape() {
+        let config = FilescopeConfig::default();
+
+        let data = ConfigData {
+            config_file: None,
+            resolve: ResolveData {
+                file_relative: config.resolve.file_relative,
+                tsconfig_paths: config.resolve.tsconfig_paths,
+                workspaces: config.resolve.workspaces,
+                package_manager: config.resolve.package_manager,
+            },
+            analysis: AnalysisData {
+                barrels: config.analysis.barrels,
+            },
+        };
+
+        let response = CliResponse::ok(data, vec![], Timing::default());
+        let json = serde_json::to_value(&response).unwrap();
+
+        assert_eq!(json["ok"], true);
+        assert!(json["data"]["resolve"]["fileRelative"].is_boolean());
+        assert!(json["data"]["resolve"]["tsconfigPaths"].is_boolean());
+        assert!(json["data"]["resolve"]["workspaces"].is_boolean());
+        assert!(json["data"]["resolve"]["packageManager"].is_boolean());
+        assert!(json["data"]["analysis"]["barrels"].is_boolean());
+        assert!(json["data"]["configFile"].is_null());
+    }
+
+    #[test]
+    fn config_data_with_config_file_path() {
+        let data = ConfigData {
+            config_file: Some("/project/filescope.toml".to_string()),
+            resolve: ResolveData {
+                file_relative: true,
+                tsconfig_paths: false,
+                workspaces: true,
+                package_manager: false,
+            },
+            analysis: AnalysisData { barrels: true },
+        };
+
+        let response = CliResponse::ok(data, vec![], Timing::default());
+        let json = serde_json::to_value(&response).unwrap();
+
+        assert_eq!(json["data"]["configFile"], "/project/filescope.toml");
+    }
+
+    #[test]
+    fn config_data_core_only_all_false() {
+        let config = FilescopeConfig::core_only();
+
+        let data = ConfigData {
+            config_file: None,
+            resolve: ResolveData {
+                file_relative: config.resolve.file_relative,
+                tsconfig_paths: config.resolve.tsconfig_paths,
+                workspaces: config.resolve.workspaces,
+                package_manager: config.resolve.package_manager,
+            },
+            analysis: AnalysisData {
+                barrels: config.analysis.barrels,
+            },
+        };
+
+        let json = serde_json::to_value(&data).unwrap();
+        assert_eq!(json["resolve"]["fileRelative"], false);
+        assert_eq!(json["resolve"]["tsconfigPaths"], false);
+        assert_eq!(json["resolve"]["workspaces"], false);
+        assert_eq!(json["resolve"]["packageManager"], false);
+        assert_eq!(json["analysis"]["barrels"], false);
     }
 }

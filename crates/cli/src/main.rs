@@ -40,8 +40,8 @@ use filescope_cli::explain::explain_affected;
 use filescope_cli::graph_builder::{build_graph, build_graph_with_mode, GraphTiming};
 use filescope_cli::inspect::{inspect_file, InspectData};
 use filescope_cli::output::{
-    CliError, CliResponse, FactsCacheTiming, FileTimingEntry, ParseProfile, ReducerGroupTiming,
-    ReducerTiming, Timing,
+    AnalysisData, CliError, CliResponse, ConfigData, FactsCacheTiming, FileTimingEntry,
+    ParseProfile, ReducerGroupTiming, ReducerTiming, ResolveData, Timing,
 };
 use filescope_core::config::{FilescopeConfig, KNOWN_COLLECTORS};
 use filescope_core::vfs::OsFs;
@@ -75,6 +75,24 @@ enum Command {
     Affected(AffectedArgs),
     /// Inspect a single file: show its forward (imports) and reverse (importedBy) edges.
     Inspect(InspectArgs),
+    /// Show the active configuration after merging filescope.toml with CLI overrides.
+    Config(ConfigArgs),
+}
+
+/// Arguments for the `config` sub-command.
+#[derive(Args, Debug)]
+struct ConfigArgs {
+    /// Enable a provision by name (repeatable).
+    #[arg(long = "provision")]
+    provisions: Vec<String>,
+
+    /// Enable a fact collector by name (repeatable).
+    #[arg(long = "collector")]
+    collector: Vec<String>,
+
+    /// Disable all provisions and collectors (pure core pipeline).
+    #[arg(long)]
+    core_only: bool,
 }
 
 /// Arguments for the `affected` sub-command.
@@ -260,6 +278,11 @@ fn main() {
         }
         Command::Inspect(args) => {
             if let Err(exit_code) = run_inspect(args) {
+                process::exit(exit_code);
+            }
+        }
+        Command::Config(args) => {
+            if let Err(exit_code) = run_config(args) {
                 process::exit(exit_code);
             }
         }
@@ -539,6 +562,66 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
     if args.strict && has_errors {
         return Err(1);
     }
+    Ok(())
+}
+
+/// Runs the `config` sub-command.
+///
+/// Loads `filescope.toml` from the current directory, merges CLI flag
+/// overrides (`--provision`, `--collector`, `--core-only`), and prints
+/// the resulting configuration as a [`CliResponse<ConfigData>`] JSON envelope.
+fn run_config(args: ConfigArgs) -> Result<(), i32> {
+    let cwd = std::env::current_dir().map_err(|e| {
+        eprintln!("error: cannot determine cwd: {e}");
+        1i32
+    })?;
+
+    let base_config = FilescopeConfig::load_or_default(&cwd, &OsFs);
+
+    // Check if filescope.toml exists on disk.
+    let config_file = {
+        let path = cwd.join("filescope.toml");
+        if path.exists() {
+            Some(path.display().to_string())
+        } else {
+            None
+        }
+    };
+
+    let config = merge_config(
+        base_config,
+        &args.provisions,
+        &args.collector,
+        args.core_only,
+    )
+    .map_err(|e| {
+        let response: CliResponse<ConfigData> = CliResponse::err(vec![CliError {
+            code: "INVALID_CONFIG".to_string(),
+            message: e,
+            file: None,
+            line: None,
+            column: None,
+            help: None,
+        }]);
+        response.print();
+        1i32
+    })?;
+
+    let data = ConfigData {
+        config_file,
+        resolve: ResolveData {
+            file_relative: config.resolve.file_relative,
+            tsconfig_paths: config.resolve.tsconfig_paths,
+            workspaces: config.resolve.workspaces,
+            package_manager: config.resolve.package_manager,
+        },
+        analysis: AnalysisData {
+            barrels: config.analysis.barrels,
+        },
+    };
+
+    let response = CliResponse::ok(data, vec![], Timing::default());
+    response.print();
     Ok(())
 }
 

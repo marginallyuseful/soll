@@ -35,7 +35,7 @@
     {
       "id": "CLI-002",
       "title": "Implement filescope config command",
-      "status": "pending",
+      "status": "done",
       "depends_on": [
         "CLI-001"
       ],
@@ -61,7 +61,9 @@
         "actionable": "Yes — config loading from CLI-001, output formatting follows existing pattern in output.rs",
         "relevant": "User-facing config discovery path; helps users understand active provisions",
         "timebound": "Yes — single session"
-      }
+      },
+      "started_at": "2026-04-06T13:38:09.366768Z",
+      "completed_at": "2026-04-06T13:40:14.605125Z"
     },
     {
       "id": "CLI-003",

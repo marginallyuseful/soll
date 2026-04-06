@@ -174,6 +174,44 @@ pub struct Timing {
     pub facts_cache: Option<FactsCacheTiming>,
 }
 
+/// Output data for the `filescope config` subcommand.
+///
+/// Shows the active configuration after merging `filescope.toml` with
+/// CLI flag overrides. Enables users to verify which provisions and
+/// collectors are active.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConfigData {
+    /// Path to the config file that was loaded, or `null` if using defaults.
+    pub config_file: Option<String>,
+    /// Active resolution settings after merging file + CLI flags.
+    pub resolve: ResolveData,
+    /// Active analysis settings after merging file + CLI flags.
+    pub analysis: AnalysisData,
+}
+
+/// Resolution settings in the config command output.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResolveData {
+    /// Whether file-relative import resolution is enabled.
+    pub file_relative: bool,
+    /// Whether tsconfig paths resolution is enabled.
+    pub tsconfig_paths: bool,
+    /// Whether workspace package resolution is enabled.
+    pub workspaces: bool,
+    /// Whether lockfile-based package resolution is enabled.
+    pub package_manager: bool,
+}
+
+/// Analysis settings in the config command output.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AnalysisData {
+    /// Whether barrel file detection is enabled.
+    pub barrels: bool,
+}
+
 /// Top-level JSON envelope returned by every CLI command.
 ///
 /// `ok` is `true` when the command produced a usable result, even if
