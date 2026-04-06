@@ -66,7 +66,7 @@
     {
       "id": "CLI-003",
       "title": "Thread FilescopeConfig through NAPI bindings",
-      "status": "in-progress",
+      "status": "done",
       "depends_on": [],
       "objective": "Expose FilescopeConfig through the NAPI bindings so that Node.js adapters can load and pass configuration to the Rust core.",
       "context_files": [
@@ -93,7 +93,8 @@
         "relevant": "Enables @filescope/jest and other adapters to control provisions and collectors",
         "timebound": "Yes — single session"
       },
-      "started_at": "2026-04-06T13:26:23.311543Z"
+      "started_at": "2026-04-06T13:26:23.311543Z",
+      "completed_at": "2026-04-06T13:37:57.298071Z"
     },
     {
       "id": "CLI-004",

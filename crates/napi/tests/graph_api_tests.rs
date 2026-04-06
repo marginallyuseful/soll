@@ -10,6 +10,7 @@ fn build_graph(
         root: root.to_string(),
         files: files.iter().map(|f| f.to_string()).collect(),
         base_ref: None,
+        config: None,
     };
     let (_inner, result) = FileScopeInner::build(input, fs);
     result

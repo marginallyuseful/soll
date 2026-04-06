@@ -10,6 +10,7 @@
 
 use std::path::PathBuf;
 
+use filescope_core::config::FilescopeConfig;
 #[cfg(not(test))]
 use filescope_core::vfs::OsFs;
 use filescope_core::vfs::Vfs;
@@ -29,6 +30,12 @@ pub struct BuildGraphInput {
     /// Base ref for change detection (e.g., "main", "HEAD~1").
     /// When provided, the discovery layer computes changed files.
     pub base_ref: Option<String>,
+    /// Optional pipeline configuration.
+    ///
+    /// When `Some`, this config controls which reducers and collectors are
+    /// active. When `None`, [`FilescopeConfig::load_or_default`] is used
+    /// to auto-load from `filescope.toml` at the workspace root.
+    pub config: Option<FilescopeConfig>,
 }
 
 /// Instance-based graph state holding the build result and workspace root.
@@ -67,8 +74,14 @@ impl FileScopeInner {
 
         let topology = discover_topology_with_files(&root, vfs, Some(&files));
 
-        let (result, _timing) =
-            FactsPipelineBuilder::new().build(&files, &root, &topology, vfs, None, None, None);
+        // Use provided config, or fall back to loading from filescope.toml / default.
+        let config = input
+            .config
+            .unwrap_or_else(|| FilescopeConfig::load_or_default(&root, vfs));
+
+        let (result, _timing) = FactsPipelineBuilder::new()
+            .with_config(config)
+            .build(&files, &root, &topology, vfs, None, None, None);
 
         let file_count = result.graph.node_count() as u32;
         let edge_count = result.graph.edge_count() as u32;
@@ -167,10 +180,14 @@ impl FileScope {
     /// When `include` is empty, files are discovered automatically via git.
     #[napi(constructor)]
     pub fn new(options: crate::conversions::JsGraphOptions) -> napi::Result<Self> {
+        let config = options
+            .config
+            .map(filescope_core::config::FilescopeConfig::from);
         let input = BuildGraphInput {
             root: options.root,
             files: options.include,
             base_ref: None,
+            config,
         };
         let (inner, graph_result) = FileScopeInner::build(input, &OsFs);
         Ok(Self {

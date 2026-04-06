@@ -6,6 +6,7 @@ fn build(fs: &MemoryFs, root: &str, files: &[&str]) -> FileScopeInner {
         root: root.to_string(),
         files: files.iter().map(|f| f.to_string()).collect(),
         base_ref: None,
+        config: None,
     };
     let (inner, _result) = FileScopeInner::build(input, fs);
     inner

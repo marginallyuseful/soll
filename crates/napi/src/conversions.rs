@@ -15,6 +15,47 @@ pub struct JsGraphOptions {
     pub root: String,
     /// Glob patterns for files to include in the graph.
     pub include: Vec<String>,
+    /// Optional pipeline configuration.
+    ///
+    /// When provided, controls which provisions and collectors are active.
+    /// When `None`, auto-loads from `filescope.toml` at the workspace root.
+    pub config: Option<JsFilescopeConfig>,
+}
+
+/// JavaScript-facing pipeline configuration.
+///
+/// Maps to [`FilescopeConfig`] on the Rust side. Fields use camelCase
+/// for JavaScript convention. All fields are optional — missing fields
+/// use the default values from [`FilescopeConfig::default()`].
+#[cfg_attr(not(test), napi_derive::napi(object))]
+#[derive(Debug, Clone)]
+pub struct JsFilescopeConfig {
+    /// Resolution settings.
+    pub resolve: Option<JsResolveConfig>,
+    /// Analysis settings.
+    pub analysis: Option<JsAnalysisConfig>,
+}
+
+/// JavaScript-facing resolution configuration.
+#[cfg_attr(not(test), napi_derive::napi(object))]
+#[derive(Debug, Clone)]
+pub struct JsResolveConfig {
+    /// Enable file-relative import resolution.
+    pub file_relative: Option<bool>,
+    /// Enable tsconfig paths resolution.
+    pub tsconfig_paths: Option<bool>,
+    /// Enable workspace package resolution.
+    pub workspaces: Option<bool>,
+    /// Enable lockfile-based package resolution.
+    pub package_manager: Option<bool>,
+}
+
+/// JavaScript-facing analysis configuration.
+#[cfg_attr(not(test), napi_derive::napi(object))]
+#[derive(Debug, Clone)]
+pub struct JsAnalysisConfig {
+    /// Enable barrel file detection.
+    pub barrels: Option<bool>,
 }
 
 /// A file in the affected set, as returned to JavaScript.
@@ -76,4 +117,34 @@ impl From<&filescope_core::Diagnostic> for JsDiagnostic {
 /// Converts a [`DiagnosticBag`] into a vec of [`JsDiagnostic`].
 pub fn diagnostics_to_js(bag: &filescope_core::DiagnosticBag) -> Vec<JsDiagnostic> {
     bag.diagnostics().iter().map(JsDiagnostic::from).collect()
+}
+
+/// Converts a [`JsFilescopeConfig`] to a [`FilescopeConfig`].
+///
+/// Missing fields fall back to their default values from
+/// [`FilescopeConfig::default()`].
+impl From<JsFilescopeConfig> for filescope_core::config::FilescopeConfig {
+    fn from(js: JsFilescopeConfig) -> Self {
+        let defaults = Self::default();
+        let resolve = if let Some(r) = js.resolve {
+            filescope_core::config::ResolveConfig {
+                file_relative: r.file_relative.unwrap_or(defaults.resolve.file_relative),
+                tsconfig_paths: r.tsconfig_paths.unwrap_or(defaults.resolve.tsconfig_paths),
+                workspaces: r.workspaces.unwrap_or(defaults.resolve.workspaces),
+                package_manager: r
+                    .package_manager
+                    .unwrap_or(defaults.resolve.package_manager),
+            }
+        } else {
+            defaults.resolve
+        };
+        let analysis = if let Some(a) = js.analysis {
+            filescope_core::config::AnalysisConfig {
+                barrels: a.barrels.unwrap_or(defaults.analysis.barrels),
+            }
+        } else {
+            defaults.analysis
+        };
+        Self { resolve, analysis }
+    }
 }
