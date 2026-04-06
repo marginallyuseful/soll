@@ -4,7 +4,7 @@
     {
       "id": "CLI-001",
       "title": "Add --provision, --collector, --core-only CLI flags",
-      "status": "pending",
+      "status": "in-progress",
       "depends_on": [],
       "objective": "Add CLI flags that override filescope.toml for provision and collector selection, including a --core-only convenience flag that disables all provisions and collectors.",
       "context_files": [
@@ -28,13 +28,16 @@
         "actionable": "Yes — clap arg definitions, config merge logic, graph_builder integration",
         "relevant": "CLI-002 adds filescope config command; end-to-end config flow through CLI",
         "timebound": "Yes — single session"
-      }
+      },
+      "started_at": "2026-04-06T13:26:22.858452Z"
     },
     {
       "id": "CLI-002",
       "title": "Implement filescope config command",
       "status": "pending",
-      "depends_on": ["CLI-001"],
+      "depends_on": [
+        "CLI-001"
+      ],
       "objective": "Add a 'filescope config' subcommand that shows the active configuration — loaded from filescope.toml merged with any CLI overrides — in JSON format.",
       "context_files": [
         "docs/briefs/21-core-legacy-split.md",
@@ -62,7 +65,7 @@
     {
       "id": "CLI-003",
       "title": "Thread FilescopeConfig through NAPI bindings",
-      "status": "pending",
+      "status": "in-progress",
       "depends_on": [],
       "objective": "Expose FilescopeConfig through the NAPI bindings so that Node.js adapters can load and pass configuration to the Rust core.",
       "context_files": [
@@ -88,13 +91,16 @@
         "actionable": "Yes — napi binding pattern established in graph_api.rs; config types from core",
         "relevant": "Enables @filescope/jest and other adapters to control provisions and collectors",
         "timebound": "Yes — single session"
-      }
+      },
+      "started_at": "2026-04-06T13:26:23.311543Z"
     },
     {
       "id": "CLI-004",
       "title": "Performance benchmark: core-only vs full pipeline",
       "status": "pending",
-      "depends_on": ["CLI-001"],
+      "depends_on": [
+        "CLI-001"
+      ],
       "objective": "Create a benchmark comparing core-only pipeline (no provisions, no collectors) against the full pipeline (all provisions enabled) on the existing OSS test repos, measuring wall-clock time and memory.",
       "context_files": [
         "docs/briefs/21-core-legacy-split.md",
@@ -120,7 +126,7 @@
     {
       "id": "CLI-005",
       "title": "Add PipelineAttribution tracking to Pipeline::execute",
-      "status": "pending",
+      "status": "done",
       "depends_on": [],
       "objective": "Extend Pipeline::execute to optionally track which reducer resolved each specifier (attribution), so the diagnose command can determine which provisions are needed by observing what each reducer actually contributed.",
       "context_files": [
@@ -142,13 +148,18 @@
         "actionable": "Yes — resolve_specifier_timed already iterates reducers; add one hashmap increment when non-Skip",
         "relevant": "CLI-006 (diagnose command) reads attribution to recommend provisions",
         "timebound": "Yes — single session"
-      }
+      },
+      "started_at": "2026-04-06T13:26:23.804061Z",
+      "completed_at": "2026-04-06T13:31:59.925914Z"
     },
     {
       "id": "CLI-006",
       "title": "Implement filescope diagnose command",
       "status": "pending",
-      "depends_on": ["CLI-001", "CLI-005"],
+      "depends_on": [
+        "CLI-001",
+        "CLI-005"
+      ],
       "objective": "Create the 'filescope diagnose' command that runs the full pipeline with all provisions and collectors enabled, reads reducer attribution and collector output, and recommends the minimal filescope.toml. No bespoke detection heuristics — the existing reducers and collectors are the detection logic.",
       "context_files": [
         "docs/briefs/21-core-legacy-split.md",
@@ -181,12 +192,20 @@
     {
       "id": 1,
       "name": "CLI flags, NAPI, and pipeline attribution",
-      "task_ids": ["CLI-001", "CLI-003", "CLI-005"]
+      "task_ids": [
+        "CLI-001",
+        "CLI-003",
+        "CLI-005"
+      ]
     },
     {
       "id": 2,
       "name": "Config command, benchmarks, and diagnose",
-      "task_ids": ["CLI-002", "CLI-004", "CLI-006"]
+      "task_ids": [
+        "CLI-002",
+        "CLI-004",
+        "CLI-006"
+      ]
     }
   ]
 }

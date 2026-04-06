@@ -20,6 +20,45 @@ use filescope_core::symbol_flow::{SymbolFlow, SYMBOL_FLOW_KEY};
 use filescope_core::FileId;
 use filescope_parser::types::ExportKind;
 
+/// Tracks which reducer resolved each specifier during pipeline execution.
+///
+/// Built by [`Pipeline::execute_with_attribution`] to let the `diagnose`
+/// command determine which provisions are needed by observing what each
+/// reducer actually contributed. Each reducer that resolves at least one
+/// specifier gets a win count and up to 3 example `(from_file, specifier)` pairs.
+#[derive(Debug, Default)]
+pub struct PipelineAttribution {
+    /// Number of specifiers resolved by each reducer, keyed by reducer name.
+    pub specifier_wins: HashMap<String, usize>,
+    /// Up to 3 example `(from_file, specifier)` pairs per reducer.
+    pub specifier_examples: HashMap<String, Vec<(String, String)>>,
+}
+
+impl PipelineAttribution {
+    /// Creates an empty attribution tracker.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Records a reducer win for the given specifier resolution.
+    ///
+    /// Increments the win count for `reducer_name` and stores up to 3
+    /// example `(from_file, specifier)` pairs for diagnostic output.
+    pub fn record(&mut self, reducer_name: &str, from_file: &str, specifier: &str) {
+        *self
+            .specifier_wins
+            .entry(reducer_name.to_owned())
+            .or_insert(0) += 1;
+        let examples = self
+            .specifier_examples
+            .entry(reducer_name.to_owned())
+            .or_default();
+        if examples.len() < 3 {
+            examples.push((from_file.to_owned(), specifier.to_owned()));
+        }
+    }
+}
+
 /// Per-reducer wall-clock timing for a single pipeline execution.
 ///
 /// Returned by [`Pipeline::execute`] so callers can surface per-reducer
@@ -113,10 +152,32 @@ impl Pipeline {
     ///
     /// Returns [`PipelineTiming`] with per-reducer wall-clock measurements.
     pub fn execute(&self, ctx: &mut ReducerContext<'_>) -> PipelineTiming {
+        self.execute_inner(ctx, None)
+    }
+
+    /// Execute all reducers like [`execute`](Self::execute) but also track
+    /// which reducer resolved each specifier into a [`PipelineAttribution`].
+    ///
+    /// The graph result is identical to `execute()`; the only difference is
+    /// the additional attribution data returned alongside the timing.
+    pub fn execute_with_attribution(
+        &self,
+        ctx: &mut ReducerContext<'_>,
+    ) -> (PipelineTiming, PipelineAttribution) {
+        let mut attribution = PipelineAttribution::new();
+        let timing = self.execute_inner(ctx, Some(&mut attribution));
+        (timing, attribution)
+    }
+
+    /// Shared implementation for `execute` and `execute_with_attribution`.
+    ///
+    /// When `attribution` is `Some`, records which reducer won each specifier.
+    fn execute_inner(
+        &self,
+        ctx: &mut ReducerContext<'_>,
+        mut attribution: Option<&mut PipelineAttribution>,
+    ) -> PipelineTiming {
         // Phase 1: Resolve specifiers and create edges.
-        // Collect import records first to avoid borrow conflicts.
-        // We need interner to resolve specifier strings, so collect specifier IDs
-        // and resolve them in a separate pass.
         let import_work: Vec<_> = ctx
             .facts
             .iter()
@@ -139,12 +200,6 @@ impl Pipeline {
             })
             .collect();
 
-        // Re-export pass: collect work items for re-export statements.
-        //
-        // Re-export statements (`export { a } from './a'`, `export * from './a'`,
-        // `export * as A from './a'`) carry a source specifier just like imports.
-        // They are appended to the same work vec so they flow through the
-        // identical resolution loop — no special-casing required.
         let reexport_work: Vec<_> = ctx
             .facts
             .iter()
@@ -160,11 +215,6 @@ impl Pipeline {
                             from_path.clone(),
                             *source,
                             exp.is_type_only,
-                            // Use the *exported* (public) name, not the source-side name.
-                            // `export { default as useSentry } from './useSentry'` must create
-                            // an edge with symbol `useSentry` so that consumers importing
-                            // `{ useSentry }` from this barrel match during affected-set
-                            // symbol intersection.
                             exp.names.iter().map(|n| n.exported).collect::<Vec<_>>(),
                         )),
                         ExportKind::ReExportWildcard { source } => Some((
@@ -189,7 +239,6 @@ impl Pipeline {
 
         let import_work: Vec<_> = import_work.into_iter().chain(reexport_work).collect();
 
-        // Resolve specifier IDs to strings using the interner.
         let resolved_work: Vec<_> = import_work
             .into_iter()
             .map(|(from_id, from_path, spec_id, is_type_only, symbols)| {
@@ -198,26 +247,21 @@ impl Pipeline {
             })
             .collect();
 
-        // Accumulate per-reducer time across all specifier resolutions.
-        // HashMap key is reducer name; value is accumulated nanoseconds.
         let mut spec_timing_ns: HashMap<&str, u128> = self
             .specifier_reducers
             .iter()
             .map(|r| (r.name(), 0u128))
             .collect();
 
-        // Per-(dir, specifier) resolution cache so that duplicate imports from
-        // the same directory (e.g. two files both importing `./utils`) go through
-        // the reducer chain only once. The cache key is `"dir\0specifier"` — a single
-        // concatenated string using NUL as separator (cannot appear in paths).
-        // A reusable `key_buf` avoids allocation on cache hits: we build the key
-        // in-place and only clone into the map on a cache miss.
         let mut resolution_cache: FxHashMap<String, SpecifierResolution> =
             FxHashMap::with_capacity_and_hasher(resolved_work.len(), Default::default());
         let mut key_buf = String::with_capacity(256);
 
+        // Also cache the winning reducer name per cache key, for attribution.
+        let mut winner_cache: FxHashMap<String, Option<String>> =
+            FxHashMap::with_capacity_and_hasher(resolved_work.len(), Default::default());
+
         for (from_file_id, from_path, specifier, is_type_only, symbols) in resolved_work {
-            // Build cache key in reusable buffer — zero allocation on cache hit.
             let from_str = from_path.to_str().unwrap_or("");
             let dir_end = from_str.rfind('/').unwrap_or(0);
             key_buf.clear();
@@ -225,17 +269,29 @@ impl Pipeline {
             key_buf.push('\0');
             key_buf.push_str(&specifier);
 
-            let resolution = if let Some(cached) = resolution_cache.get(key_buf.as_str()) {
-                // In-run cache hit — clone the cached result and attribute 0ns timing.
-                cached.clone()
-            } else {
-                // In-run cache miss — call reducers directly.
-                let result =
-                    self.resolve_specifier_timed(&specifier, &from_path, ctx, &mut spec_timing_ns);
-                resolution_cache.insert(key_buf.clone(), result.clone());
-                result
-            };
-            // Convert the collected symbol IDs into a SymbolFlow annotation.
+            let (resolution, winner_name) =
+                if let Some(cached) = resolution_cache.get(key_buf.as_str()) {
+                    let winner = winner_cache.get(key_buf.as_str()).cloned().unwrap_or(None);
+                    (cached.clone(), winner)
+                } else {
+                    let (result, winner) = self.resolve_specifier_timed_with_winner(
+                        &specifier,
+                        &from_path,
+                        ctx,
+                        &mut spec_timing_ns,
+                    );
+                    resolution_cache.insert(key_buf.clone(), result.clone());
+                    winner_cache.insert(key_buf.clone(), winner.clone());
+                    (result, winner)
+                };
+
+            // Record attribution if tracking.
+            if let Some(ref mut attr) = attribution {
+                if let Some(winner_name) = &winner_name {
+                    attr.record(winner_name, from_str, &specifier);
+                }
+            }
+
             let mut edge_annotations = Annotations::new();
             let flow = if symbols.is_empty() {
                 SymbolFlow::file_level()
@@ -259,8 +315,6 @@ impl Pipeline {
                         .add_file_to_external_edge(from_file_id, &package_name);
                 }
                 SpecifierResolution::Unresolved | SpecifierResolution::Skip => {
-                    // Create a placeholder node for unresolved specifiers.
-                    // Skip lands here when no reducer handled the specifier.
                     let placeholder_id = FileId::new(ctx.interner.intern(&specifier));
                     ctx.graph.add_edge(FileEdge {
                         from: from_file_id,
@@ -270,8 +324,6 @@ impl Pipeline {
                         annotations: edge_annotations,
                     });
 
-                    // Emit provision-available diagnostic when a relative
-                    // specifier goes unresolved and file_relative is disabled.
                     if let Some(config) = ctx.config {
                         if is_relative_specifier(&specifier) && !config.resolve.file_relative {
                             ctx.diagnostics.push(
@@ -294,7 +346,6 @@ impl Pipeline {
             }
         }
 
-        // Convert accumulated specifier timing to the output format.
         let specifier_reducers: Vec<(String, u64)> = self
             .specifier_reducers
             .iter()
@@ -304,7 +355,6 @@ impl Pipeline {
             })
             .collect();
 
-        // Phase 2: Graph transforms — time each reducer individually.
         let mut graph_reducers: Vec<(String, u64)> = Vec::with_capacity(self.graph_reducers.len());
         for reducer in &self.graph_reducers {
             let start = Instant::now();
@@ -313,7 +363,6 @@ impl Pipeline {
             graph_reducers.push((reducer.name().to_owned(), ms));
         }
 
-        // Phase 3: Enrichment — time each reducer individually.
         let mut enrichment_reducers: Vec<(String, u64)> =
             Vec::with_capacity(self.enrichment_reducers.len());
         for reducer in &self.enrichment_reducers {
@@ -330,26 +379,28 @@ impl Pipeline {
         }
     }
 
-    /// Try each specifier reducer in order, accumulating time per reducer.
+    /// Try each specifier reducer in order, returning the result and the
+    /// name of the winning reducer (if any).
     ///
-    /// Measures nanoseconds spent in each reducer and adds them to `timing_ns`
-    /// keyed by the reducer's name. Returns the first non-Skip result.
-    fn resolve_specifier_timed<'a>(
+    /// Accumulates nanoseconds per reducer into `timing_ns`. When attribution
+    /// is active, the caller uses the winner name to record which reducer
+    /// resolved each specifier.
+    fn resolve_specifier_timed_with_winner<'a>(
         &'a self,
         specifier: &str,
         from_file: &std::path::Path,
         ctx: &mut ReducerContext<'_>,
         timing_ns: &mut HashMap<&'a str, u128>,
-    ) -> SpecifierResolution {
+    ) -> (SpecifierResolution, Option<String>) {
         for reducer in &self.specifier_reducers {
             let start = Instant::now();
             let result = reducer.resolve_specifier(specifier, from_file, ctx);
             let elapsed_ns = start.elapsed().as_nanos();
             *timing_ns.entry(reducer.name()).or_insert(0) += elapsed_ns;
             if result != SpecifierResolution::Skip {
-                return result;
+                return (result, Some(reducer.name().to_owned()));
             }
         }
-        SpecifierResolution::Skip
+        (SpecifierResolution::Skip, None)
     }
 }
