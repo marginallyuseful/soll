@@ -22,6 +22,7 @@ fn make_ctx<'a>(
     diagnostics: &'a mut DiagnosticBag,
     topology: &'a WorkspaceTopology,
     facts: &'a FactsMap,
+    config: Option<&'a FilescopeConfig>,
 ) -> ReducerContext<'a> {
     ReducerContext {
         graph,
@@ -33,6 +34,7 @@ fn make_ctx<'a>(
         topology,
         file_set: None,
         extension_index: None,
+        config,
     }
 }
 
@@ -81,6 +83,7 @@ mod package_manager_reducer {
             &mut diag,
             &topology,
             &facts,
+            None,
         );
 
         assert_eq!(
@@ -115,6 +118,7 @@ mod package_manager_reducer {
             &mut diag,
             &topology,
             &facts,
+            None,
         );
 
         let result =
@@ -145,6 +149,7 @@ mod package_manager_reducer {
             &mut diag,
             &topology,
             &facts,
+            None,
         );
 
         let result =
@@ -175,6 +180,7 @@ mod package_manager_reducer {
             &mut diag,
             &topology,
             &facts,
+            None,
         );
 
         // Deep imports like "lodash/merge" should resolve to "lodash"
@@ -206,6 +212,7 @@ mod package_manager_reducer {
             &mut diag,
             &topology,
             &facts,
+            None,
         );
 
         // "@scope/pkg/utils" should resolve to "@scope/pkg"
@@ -240,6 +247,7 @@ mod package_manager_reducer {
             &mut diag,
             &topology,
             &facts,
+            None,
         );
 
         // Unknown package should Skip (let downstream reducers try)
@@ -266,6 +274,7 @@ mod package_manager_reducer {
             &mut diag,
             &topology,
             &facts,
+            None,
         );
 
         // "node:fs" should skip — not a lockfile concern
@@ -303,6 +312,7 @@ mod package_manager_reducer {
             &mut diag,
             &topology,
             &facts,
+            None,
         );
 
         let fp1 = reducer1.context_fingerprint(&ctx);
@@ -333,6 +343,7 @@ mod package_manager_reducer {
             &mut diag,
             &topology,
             &facts,
+            None,
         );
 
         assert_eq!(
