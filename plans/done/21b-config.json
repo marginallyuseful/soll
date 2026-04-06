@@ -145,7 +145,7 @@
     {
       "id": "CFG-005",
       "title": "Wire FilescopeConfig into FactsPipelineBuilder and CLI",
-      "status": "pending",
+      "status": "done",
       "depends_on": [
         "CFG-003",
         "CFG-004"
@@ -179,7 +179,9 @@
         "actionable": "Yes — compose_pipeline() and compose_collectors() from CFG-003/004 provide the composition functions",
         "relevant": "Completes the config-driven pipeline; enables future config fields to toggle features without code changes",
         "timebound": "Yes — single session"
-      }
+      },
+      "started_at": "2026-04-06T12:25:53.369432Z",
+      "completed_at": "2026-04-06T12:31:04.840946Z"
     }
   ],
   "phases": [

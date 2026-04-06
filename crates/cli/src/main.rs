@@ -43,6 +43,7 @@ use filescope_cli::output::{
     CliError, CliResponse, FactsCacheTiming, FileTimingEntry, ParseProfile, ReducerGroupTiming,
     ReducerTiming, Timing,
 };
+use filescope_core::config::FilescopeConfig;
 use filescope_core::vfs::OsFs;
 use filescope_facts::custom::dynamic_require::DynamicRequireCollector;
 use filescope_facts::custom::jest_mock::JestMockCollector;
@@ -275,8 +276,17 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
     } else {
         filescope_discovery::types::DiscoveryMode::Auto
     };
-    let graph_input =
-        build_graph_with_mode(&cwd, files_override, base_ref, mode, &OsFs, registry, cache)?;
+    let config = FilescopeConfig::load_or_default(&cwd, &OsFs);
+    let graph_input = build_graph_with_mode(
+        &cwd,
+        files_override,
+        base_ref,
+        mode,
+        &OsFs,
+        registry,
+        cache,
+        config,
+    )?;
 
     let snapshot = graph_input.snapshot;
     let build_result = graph_input.result;
@@ -421,19 +431,23 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
         open_facts_cache(&cwd, &registry)
     };
 
+    // Load config from filescope.toml (or default if missing).
+    let config = FilescopeConfig::load_or_default(&cwd, &OsFs);
+
     // Build the full graph using auto-discovery (no files_override, no base_ref).
-    let graph_input = build_graph(&cwd, None, None, &OsFs, registry, cache).map_err(|e| {
-        let response: CliResponse<InspectData> = CliResponse::err(vec![CliError {
-            code: "DISCOVERY_FAILED".to_string(),
-            message: e,
-            file: None,
-            line: None,
-            column: None,
-            help: None,
-        }]);
-        response.print();
-        1i32
-    })?;
+    let graph_input =
+        build_graph(&cwd, None, None, &OsFs, registry, cache, config).map_err(|e| {
+            let response: CliResponse<InspectData> = CliResponse::err(vec![CliError {
+                code: "DISCOVERY_FAILED".to_string(),
+                message: e,
+                file: None,
+                line: None,
+                column: None,
+                help: None,
+            }]);
+            response.print();
+            1i32
+        })?;
 
     let file_str = args.file.to_string_lossy();
     let (data, mut errors) = inspect_file(&file_str, &cwd, &graph_input.result);

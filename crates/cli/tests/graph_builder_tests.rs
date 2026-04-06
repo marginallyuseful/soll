@@ -6,6 +6,7 @@
 use std::path::PathBuf;
 
 use filescope_cli::graph_builder::build_graph;
+use filescope_core::config::FilescopeConfig;
 use filescope_core::vfs::MemoryFs;
 use filescope_facts::custom::registry::FactCollectorRegistry;
 
@@ -36,6 +37,7 @@ fn cli_graph_builder_explicit_files_populates_graph() {
         &fs,
         FactCollectorRegistry::new(),
         None,
+        FilescopeConfig::default(),
     )
     .expect("build_graph must not fail");
 
@@ -60,6 +62,7 @@ fn cli_graph_builder_snapshot_contains_discovered_files() {
         &fs,
         FactCollectorRegistry::new(),
         None,
+        FilescopeConfig::default(),
     )
     .expect("build_graph must not fail");
 
@@ -82,6 +85,7 @@ fn cli_graph_builder_timing_non_negative() {
         &fs,
         FactCollectorRegistry::new(),
         None,
+        FilescopeConfig::default(),
     )
     .expect("build_graph must not fail");
 
@@ -110,6 +114,7 @@ fn cli_graph_builder_empty_files_returns_empty_graph() {
         &fs,
         FactCollectorRegistry::new(),
         None,
+        FilescopeConfig::default(),
     )
     .expect("build_graph with no files must not fail");
 
@@ -133,6 +138,7 @@ fn cli_graph_builder_root_matches_input() {
         &fs,
         FactCollectorRegistry::new(),
         None,
+        FilescopeConfig::default(),
     )
     .expect("build_graph must not fail");
 
@@ -158,6 +164,7 @@ fn cli_graph_builder_single_file_one_node() {
         &fs,
         FactCollectorRegistry::new(),
         None,
+        FilescopeConfig::default(),
     )
     .expect("build_graph must not fail");
 

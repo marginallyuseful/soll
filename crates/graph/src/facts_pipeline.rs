@@ -12,6 +12,7 @@ use std::time::Instant;
 
 use rustc_hash::FxHashSet;
 
+use filescope_core::config::FilescopeConfig;
 use filescope_core::{DiagnosticBag, FileId, Interner, Vfs, WorkspaceTopology};
 use filescope_facts::collection::collect_facts;
 pub use filescope_facts::collection::{CollectFactsTiming, ParseTimingProfile};
@@ -21,6 +22,7 @@ use filescope_resolver::extension_probing::ExtensionIndex;
 use filescope_store::traits::FactsCache;
 
 use crate::base_build::BaseGraphBuilder;
+use crate::compose::compose_pipeline;
 use crate::types::ImportGraph;
 
 /// The output of graph construction: the fully constructed graph plus
@@ -37,10 +39,7 @@ pub struct GraphBuildResult {
     /// Per-file parse timing profile with p95 outliers.
     pub parse_timing: ParseTimingProfile,
 }
-use crate::reducer::builtins::barrel_classifier::BarrelClassifierReducer;
-use crate::reducer::builtins::extension_probe::ExtensionProbeReducer;
-use crate::reducer::builtins::workspace::WorkspaceReducer;
-use crate::reducer::pipeline::{Pipeline, PipelineTiming};
+use crate::reducer::pipeline::PipelineTiming;
 use crate::reducer::types::ReducerContext;
 
 /// Per-phase wall-clock timing returned by [`FactsPipelineBuilder::build`].
@@ -99,17 +98,32 @@ pub struct FactsPipelineBuilder {
     /// When set, the pipeline delegates to `collect_facts` with cache and
     /// git-unchanged parameters to enable three-tier cache lookups.
     cache: Option<Arc<dyn FactsCache>>,
+    /// Pipeline configuration that controls which reducers are active.
+    ///
+    /// Defaults to [`FilescopeConfig::default()`] which enables all reducers.
+    /// Override via [`with_config`](Self::with_config).
+    config: FilescopeConfig,
 }
 
 impl FactsPipelineBuilder {
-    /// Create a new builder with empty interner, diagnostics, and registry.
+    /// Create a new builder with empty interner, diagnostics, registry, and default config.
     pub fn new() -> Self {
         Self {
             interner: Interner::new(),
             diagnostics: DiagnosticBag::new(),
             registry: FactCollectorRegistry::new(),
             cache: None,
+            config: FilescopeConfig::default(),
         }
+    }
+
+    /// Sets the pipeline configuration to control which reducers are active.
+    ///
+    /// Replaces the default config. The config drives [`compose_pipeline`] which
+    /// conditionally includes reducers based on feature flags.
+    pub fn with_config(mut self, config: FilescopeConfig) -> Self {
+        self.config = config;
+        self
     }
 
     /// Sets the fact collector registry to use during extraction.
@@ -179,10 +193,7 @@ impl FactsPipelineBuilder {
         let base_graph_ms = base_graph_start.elapsed().as_millis() as u64;
 
         // Phase 3: Run the reducer pipeline — returns per-reducer timing.
-        let pipeline = Pipeline::new()
-            .add_specifier_reducer(ExtensionProbeReducer::new())
-            .add_specifier_reducer(WorkspaceReducer::new())
-            .add_enrichment_reducer(BarrelClassifierReducer::new());
+        let pipeline = compose_pipeline(&self.config);
 
         let pipeline_timing = {
             let mut ctx = ReducerContext {

@@ -22,6 +22,7 @@ use std::time::Instant;
 
 use rustc_hash::FxHashSet;
 
+use filescope_core::config::FilescopeConfig;
 use filescope_core::path::{normalize_path, RootRelativePath};
 use filescope_core::vfs::Vfs;
 use filescope_core::workspace::WorkspaceTopology;
@@ -113,6 +114,7 @@ pub fn build_graph(
     vfs: &dyn Vfs,
     registry: FactCollectorRegistry,
     cache: Option<Arc<dyn FactsCache>>,
+    config: FilescopeConfig,
 ) -> Result<GraphInput, String> {
     build_graph_with_mode(
         root,
@@ -122,6 +124,7 @@ pub fn build_graph(
         vfs,
         registry,
         cache,
+        config,
     )
 }
 
@@ -129,6 +132,7 @@ pub fn build_graph(
 ///
 /// Use [`DiscoveryMode::GitTracked`] to skip the untracked-file dirwalk
 /// when only committed files are relevant (e.g., CI-like `affected` runs).
+#[allow(clippy::too_many_arguments)]
 pub fn build_graph_with_mode(
     root: &Path,
     files_override: Option<Vec<PathBuf>>,
@@ -137,6 +141,7 @@ pub fn build_graph_with_mode(
     vfs: &dyn Vfs,
     registry: FactCollectorRegistry,
     cache: Option<Arc<dyn FactsCache>>,
+    config: FilescopeConfig,
 ) -> Result<GraphInput, String> {
     let total_start = Instant::now();
 
@@ -183,6 +188,7 @@ pub fn build_graph_with_mode(
         &extension_index,
         cache.clone(),
         git_unchanged.as_ref(),
+        config,
     );
 
     // Phase 4: Flush the cache with the HEAD revision resolved during Phase 2.5.
@@ -263,8 +269,11 @@ fn run_pipeline(
     extension_index: &filescope_resolver::extension_probing::ExtensionIndex,
     cache: Option<Arc<dyn FactsCache>>,
     git_unchanged: Option<&FxHashSet<PathBuf>>,
+    config: FilescopeConfig,
 ) -> (GraphBuildResult, BuildTiming) {
-    let mut builder = FactsPipelineBuilder::new().with_registry(registry);
+    let mut builder = FactsPipelineBuilder::new()
+        .with_registry(registry)
+        .with_config(config);
     if let Some(c) = cache {
         builder = builder.with_cache(c);
     }
