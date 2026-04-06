@@ -91,7 +91,7 @@ fn star_export_diagnostic_barrel_without_star_no_diagnostic() {
 }
 
 #[test]
-fn star_export_diagnostic_non_barrel_with_star_no_diagnostic() {
+fn star_export_diagnostic_mixed_barrel_with_star_emits_diagnostic() {
     let diag = run_barrel_classifier(&[
         ("/p/src/a.ts", "export const a = 1;"),
         (
@@ -106,9 +106,10 @@ fn star_export_diagnostic_non_barrel_with_star_no_diagnostic() {
         .filter(|d| d.code == ErrorCode::StarExportInBarrel)
         .collect();
 
-    assert!(
-        star_diags.is_empty(),
-        "non-barrel must not produce StarExportInBarrel"
+    assert_eq!(
+        star_diags.len(),
+        1,
+        "mixed barrel with star re-export must produce StarExportInBarrel"
     );
 }
 

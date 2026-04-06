@@ -125,7 +125,7 @@ mod core_pipeline_composition {
     #[test]
     fn always_includes_exact_match() {
         let cfg = FilescopeConfig::default();
-        let pipeline = compose_pipeline(&cfg, None);
+        let pipeline = compose_pipeline(&cfg);
         let debug = format!("{:?}", pipeline);
         assert!(
             debug.contains("ExactMatch"),
@@ -139,7 +139,7 @@ mod core_pipeline_composition {
         cfg.resolve.file_relative = false;
         cfg.resolve.workspaces = false;
         cfg.analysis.barrels = false;
-        let pipeline = compose_pipeline(&cfg, None);
+        let pipeline = compose_pipeline(&cfg);
         let debug = format!("{:?}", pipeline);
         assert!(
             debug.contains("ExactMatch"),
@@ -150,7 +150,7 @@ mod core_pipeline_composition {
     #[test]
     fn file_relative_includes_file_relative_reducer() {
         let cfg = FilescopeConfig::default(); // file_relative defaults to true
-        let pipeline = compose_pipeline(&cfg, None);
+        let pipeline = compose_pipeline(&cfg);
         let debug = format!("{:?}", pipeline);
         assert!(
             debug.contains("FileRelative"),
@@ -162,7 +162,7 @@ mod core_pipeline_composition {
     fn file_relative_false_excludes_file_relative_reducer() {
         let mut cfg = FilescopeConfig::default();
         cfg.resolve.file_relative = false;
-        let pipeline = compose_pipeline(&cfg, None);
+        let pipeline = compose_pipeline(&cfg);
         let debug = format!("{:?}", pipeline);
         assert!(
             !debug.contains("FileRelative"),
@@ -173,7 +173,7 @@ mod core_pipeline_composition {
     #[test]
     fn file_relative_includes_extension_probe() {
         let cfg = FilescopeConfig::default();
-        let pipeline = compose_pipeline(&cfg, None);
+        let pipeline = compose_pipeline(&cfg);
         let debug = format!("{:?}", pipeline);
         assert!(
             debug.contains("ExtensionProbe"),
@@ -185,7 +185,7 @@ mod core_pipeline_composition {
     fn file_relative_false_excludes_extension_probe() {
         let mut cfg = FilescopeConfig::default();
         cfg.resolve.file_relative = false;
-        let pipeline = compose_pipeline(&cfg, None);
+        let pipeline = compose_pipeline(&cfg);
         let debug = format!("{:?}", pipeline);
         assert!(
             !debug.contains("ExtensionProbe"),
@@ -196,7 +196,7 @@ mod core_pipeline_composition {
     #[test]
     fn ordering_exact_match_before_file_relative() {
         let cfg = FilescopeConfig::default();
-        let pipeline = compose_pipeline(&cfg, None);
+        let pipeline = compose_pipeline(&cfg);
         let debug = format!("{:?}", pipeline);
         let exact_pos = debug.find("ExactMatch").expect("ExactMatch missing");
         let relative_pos = debug.find("FileRelative").expect("FileRelative missing");
@@ -209,7 +209,7 @@ mod core_pipeline_composition {
     #[test]
     fn ordering_file_relative_before_extension_probe() {
         let cfg = FilescopeConfig::default();
-        let pipeline = compose_pipeline(&cfg, None);
+        let pipeline = compose_pipeline(&cfg);
         let debug = format!("{:?}", pipeline);
         let relative_pos = debug.find("FileRelative").expect("FileRelative missing");
         let probe_pos = debug

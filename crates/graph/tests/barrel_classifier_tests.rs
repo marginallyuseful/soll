@@ -1,9 +1,9 @@
 //! Tests for BarrelClassifierReducer — verifies barrel detection logic.
 //!
-//! A barrel file is one that has at least one export and all exports are
-//! re-exports (ReExportNamed, ReExportWildcard, or ReExportNamespace). Files
-//! with local Named or Default exports are not barrels. Empty files are not
-//! barrels.
+//! A barrel file is one that contains at least one re-export (ReExportNamed,
+//! ReExportWildcard, or ReExportNamespace). Files that mix local exports with
+//! re-exports are also barrels. Files with only local exports or no exports
+//! are not barrels.
 
 use filescope_graph::base_build::BaseGraphBuilder;
 use filescope_graph::reducer::builtins::barrel_classifier::BarrelClassifierReducer;
@@ -73,7 +73,7 @@ fn barrel_classifier_pure_reexport_barrel() {
 }
 
 #[test]
-fn barrel_classifier_mixed_local_and_reexport_not_barrel() {
+fn barrel_classifier_mixed_local_and_reexport_is_barrel() {
     let mut fs = MemoryFs::new();
     fs.add_file(
         "/p/src/index.ts",
@@ -83,8 +83,8 @@ fn barrel_classifier_mixed_local_and_reexport_not_barrel() {
     let graph = run_barrel_classifier(&fs, &["/p/src/index.ts"]);
     let node = graph.nodes().next().expect("should have one node");
     assert!(
-        !node.annotations.get::<BarrelInfo>(BARREL_KEY).is_some(),
-        "file with mixed re-exports and local exports should NOT be barrel"
+        node.annotations.get::<BarrelInfo>(BARREL_KEY).is_some(),
+        "file with at least one re-export should be classified as barrel"
     );
 }
 

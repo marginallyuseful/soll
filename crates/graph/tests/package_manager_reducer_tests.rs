@@ -7,14 +7,52 @@ use rustc_hash::FxHashSet;
 use filescope_core::config::FilescopeConfig;
 use filescope_core::{DiagnosticBag, Interner, MemoryFs, WorkspaceTopology};
 use filescope_facts::types::FactsMap;
-use filescope_resolver::dependency_index::{ExternalDependency, LockfileDependencyIndex};
 
 use filescope_graph::reducer::builtins::package_manager::PackageManagerReducer;
 use filescope_graph::reducer::traits::SpecifierReducer;
 use filescope_graph::reducer::types::{ReducerContext, SpecifierResolution};
 use filescope_graph::types::ImportGraph;
 
-/// Helper to create a ReducerContext for testing.
+/// Minimal pnpm v9 lockfile fixture with lodash, react, and @scope/pkg.
+const PNPM_LOCKFILE: &str = r#"lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+
+  .:
+    dependencies:
+      lodash:
+        specifier: ^4.17.21
+        version: 4.17.21
+      react:
+        specifier: ^18.3.0
+        version: 18.3.0
+      '@scope/pkg':
+        specifier: ^1.0.0
+        version: 1.0.0
+
+packages:
+
+  lodash@4.17.21:
+    resolution: {integrity: sha512-lodash==}
+
+  react@18.3.0:
+    resolution: {integrity: sha512-react==}
+
+  '@scope/pkg@1.0.0':
+    resolution: {integrity: sha512-scope==}
+
+snapshots:
+
+  lodash@4.17.21: {}
+  react@18.3.0: {}
+  '@scope/pkg@1.0.0': {}
+"#;
+
+/// Helper to create a ReducerContext for testing with a pnpm lockfile.
 fn make_ctx<'a>(
     graph: &'a mut ImportGraph,
     interner: &'a mut Interner,
@@ -38,41 +76,29 @@ fn make_ctx<'a>(
     }
 }
 
+/// Creates a MemoryFs with a pnpm lockfile containing lodash, react, @scope/pkg.
+fn vfs_with_lockfile() -> MemoryFs {
+    let mut vfs = MemoryFs::new();
+    vfs.add_file("/project/pnpm-lock.yaml", PNPM_LOCKFILE);
+    vfs
+}
+
 mod package_manager_reducer {
     use super::*;
 
-    fn make_index_with_lodash() -> LockfileDependencyIndex {
-        let mut index = LockfileDependencyIndex::new();
-        index.insert(ExternalDependency {
-            package_name: "lodash".to_string(),
-            version: "4.17.21".to_string(),
-        });
-        index.insert(ExternalDependency {
-            package_name: "react".to_string(),
-            version: "18.3.0".to_string(),
-        });
-        index.insert(ExternalDependency {
-            package_name: "@scope/pkg".to_string(),
-            version: "1.0.0".to_string(),
-        });
-        index
-    }
-
     #[test]
     fn name_returns_package_manager() {
-        let index = LockfileDependencyIndex::new();
-        let reducer = PackageManagerReducer::new(index);
+        let reducer = PackageManagerReducer::new();
         assert_eq!(reducer.name(), "PackageManager");
     }
 
     #[test]
     fn skips_relative_specifiers() {
-        let index = make_index_with_lodash();
-        let reducer = PackageManagerReducer::new(index);
+        let reducer = PackageManagerReducer::new();
+        let vfs = vfs_with_lockfile();
 
         let mut graph = ImportGraph::new();
         let mut interner = Interner::new();
-        let vfs = MemoryFs::new();
         let mut diag = DiagnosticBag::new();
         let topology = WorkspaceTopology::empty();
         let facts = FactsMap::default();
@@ -102,12 +128,11 @@ mod package_manager_reducer {
 
     #[test]
     fn resolves_known_package_as_external() {
-        let index = make_index_with_lodash();
-        let reducer = PackageManagerReducer::new(index);
+        let reducer = PackageManagerReducer::new();
+        let vfs = vfs_with_lockfile();
 
         let mut graph = ImportGraph::new();
         let mut interner = Interner::new();
-        let vfs = MemoryFs::new();
         let mut diag = DiagnosticBag::new();
         let topology = WorkspaceTopology::empty();
         let facts = FactsMap::default();
@@ -133,12 +158,11 @@ mod package_manager_reducer {
 
     #[test]
     fn resolves_scoped_package_as_external() {
-        let index = make_index_with_lodash();
-        let reducer = PackageManagerReducer::new(index);
+        let reducer = PackageManagerReducer::new();
+        let vfs = vfs_with_lockfile();
 
         let mut graph = ImportGraph::new();
         let mut interner = Interner::new();
-        let vfs = MemoryFs::new();
         let mut diag = DiagnosticBag::new();
         let topology = WorkspaceTopology::empty();
         let facts = FactsMap::default();
@@ -164,12 +188,11 @@ mod package_manager_reducer {
 
     #[test]
     fn resolves_deep_import_of_known_package() {
-        let index = make_index_with_lodash();
-        let reducer = PackageManagerReducer::new(index);
+        let reducer = PackageManagerReducer::new();
+        let vfs = vfs_with_lockfile();
 
         let mut graph = ImportGraph::new();
         let mut interner = Interner::new();
-        let vfs = MemoryFs::new();
         let mut diag = DiagnosticBag::new();
         let topology = WorkspaceTopology::empty();
         let facts = FactsMap::default();
@@ -196,12 +219,11 @@ mod package_manager_reducer {
 
     #[test]
     fn resolves_deep_import_of_scoped_package() {
-        let index = make_index_with_lodash();
-        let reducer = PackageManagerReducer::new(index);
+        let reducer = PackageManagerReducer::new();
+        let vfs = vfs_with_lockfile();
 
         let mut graph = ImportGraph::new();
         let mut interner = Interner::new();
-        let vfs = MemoryFs::new();
         let mut diag = DiagnosticBag::new();
         let topology = WorkspaceTopology::empty();
         let facts = FactsMap::default();
@@ -231,12 +253,11 @@ mod package_manager_reducer {
 
     #[test]
     fn skips_unknown_packages() {
-        let index = make_index_with_lodash();
-        let reducer = PackageManagerReducer::new(index);
+        let reducer = PackageManagerReducer::new();
+        let vfs = vfs_with_lockfile();
 
         let mut graph = ImportGraph::new();
         let mut interner = Interner::new();
-        let vfs = MemoryFs::new();
         let mut diag = DiagnosticBag::new();
         let topology = WorkspaceTopology::empty();
         let facts = FactsMap::default();
@@ -258,12 +279,11 @@ mod package_manager_reducer {
 
     #[test]
     fn skips_node_builtin_specifiers() {
-        let index = make_index_with_lodash();
-        let reducer = PackageManagerReducer::new(index);
+        let reducer = PackageManagerReducer::new();
+        let vfs = vfs_with_lockfile();
 
         let mut graph = ImportGraph::new();
         let mut interner = Interner::new();
-        let vfs = MemoryFs::new();
         let mut diag = DiagnosticBag::new();
         let topology = WorkspaceTopology::empty();
         let facts = FactsMap::default();
@@ -284,55 +304,70 @@ mod package_manager_reducer {
     }
 
     #[test]
-    fn context_fingerprint_changes_with_index() {
-        let mut index1 = LockfileDependencyIndex::new();
-        index1.insert(ExternalDependency {
-            package_name: "lodash".to_string(),
-            version: "4.17.21".to_string(),
-        });
-        let reducer1 = PackageManagerReducer::new(index1);
+    fn context_fingerprint_changes_with_lockfile_content() {
+        let reducer = PackageManagerReducer::new();
 
-        let mut index2 = LockfileDependencyIndex::new();
-        index2.insert(ExternalDependency {
-            package_name: "react".to_string(),
-            version: "18.3.0".to_string(),
-        });
-        let reducer2 = PackageManagerReducer::new(index2);
+        // First VFS: pnpm lockfile with lodash
+        let mut vfs1 = MemoryFs::new();
+        vfs1.add_file(
+            "/project/pnpm-lock.yaml",
+            "lockfileVersion: '9.0'\npackages:\n  lodash@4.17.21:\n    resolution: {integrity: sha512-a==}\nsnapshots:\n  lodash@4.17.21: {}\n",
+        );
+
+        // Second VFS: pnpm lockfile with react
+        let mut vfs2 = MemoryFs::new();
+        vfs2.add_file(
+            "/project/pnpm-lock.yaml",
+            "lockfileVersion: '9.0'\npackages:\n  react@18.3.0:\n    resolution: {integrity: sha512-b==}\nsnapshots:\n  react@18.3.0: {}\n",
+        );
 
         let mut graph = ImportGraph::new();
         let mut interner = Interner::new();
-        let vfs = MemoryFs::new();
         let mut diag = DiagnosticBag::new();
         let topology = WorkspaceTopology::empty();
         let facts = FactsMap::default();
-        let ctx = make_ctx(
+
+        let ctx1 = make_ctx(
             &mut graph,
             &mut interner,
-            &vfs,
+            &vfs1,
             &mut diag,
             &topology,
             &facts,
             None,
         );
+        let fp1 = reducer.context_fingerprint(&ctx1);
 
-        let fp1 = reducer1.context_fingerprint(&ctx);
-        let fp2 = reducer2.context_fingerprint(&ctx);
+        let mut graph2 = ImportGraph::new();
+        let mut interner2 = Interner::new();
+        let mut diag2 = DiagnosticBag::new();
+
+        let ctx2 = make_ctx(
+            &mut graph2,
+            &mut interner2,
+            &vfs2,
+            &mut diag2,
+            &topology,
+            &facts,
+            None,
+        );
+        let fp2 = reducer.context_fingerprint(&ctx2);
+
         assert!(fp1.is_some());
         assert!(fp2.is_some());
         assert_ne!(
             fp1, fp2,
-            "different index contents should produce different fingerprints"
+            "different lockfile contents should produce different fingerprints"
         );
     }
 
     #[test]
-    fn empty_index_skips_everything() {
-        let index = LockfileDependencyIndex::new();
-        let reducer = PackageManagerReducer::new(index);
+    fn no_lockfile_skips_everything() {
+        let reducer = PackageManagerReducer::new();
+        let vfs = MemoryFs::new(); // No lockfile
 
         let mut graph = ImportGraph::new();
         let mut interner = Interner::new();
-        let vfs = MemoryFs::new();
         let mut diag = DiagnosticBag::new();
         let topology = WorkspaceTopology::empty();
         let facts = FactsMap::default();
@@ -351,12 +386,38 @@ mod package_manager_reducer {
             SpecifierResolution::Skip
         );
     }
+
+    #[test]
+    fn no_lockfile_fingerprint_returns_none() {
+        let reducer = PackageManagerReducer::new();
+        let vfs = MemoryFs::new(); // No lockfile
+
+        let mut graph = ImportGraph::new();
+        let mut interner = Interner::new();
+        let mut diag = DiagnosticBag::new();
+        let topology = WorkspaceTopology::empty();
+        let facts = FactsMap::default();
+        let ctx = make_ctx(
+            &mut graph,
+            &mut interner,
+            &vfs,
+            &mut diag,
+            &topology,
+            &facts,
+            None,
+        );
+
+        assert_eq!(
+            reducer.context_fingerprint(&ctx),
+            None,
+            "no lockfile means no fingerprint"
+        );
+    }
 }
 
 mod compose_pipeline_package_manager {
     use filescope_core::config::{FilescopeConfig, ResolveConfig};
     use filescope_graph::compose::compose_pipeline;
-    use filescope_resolver::dependency_index::LockfileDependencyIndex;
 
     #[test]
     fn includes_package_manager_reducer_when_enabled() {
@@ -369,8 +430,7 @@ mod compose_pipeline_package_manager {
             },
             ..Default::default()
         };
-        let index = LockfileDependencyIndex::new();
-        let pipeline = compose_pipeline(&config, Some(index));
+        let pipeline = compose_pipeline(&config);
         let names: Vec<_> = pipeline.specifier_reducer_names().collect();
         assert!(
             names.contains(&"PackageManager"),
@@ -390,7 +450,7 @@ mod compose_pipeline_package_manager {
             },
             ..Default::default()
         };
-        let pipeline = compose_pipeline(&config, None);
+        let pipeline = compose_pipeline(&config);
         let names: Vec<_> = pipeline.specifier_reducer_names().collect();
         assert!(
             !names.contains(&"PackageManager"),
