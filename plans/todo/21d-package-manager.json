@@ -35,7 +35,7 @@
     {
       "id": "PKG-002",
       "title": "Implement npm lockfile parser (package-lock.json)",
-      "status": "pending",
+      "status": "done",
       "depends_on": [
         "PKG-001"
       ],
@@ -59,12 +59,14 @@
         "actionable": "Yes — package-lock.json format is well-documented JSON",
         "relevant": "PKG-006 uses this in lockfile auto-detection",
         "timebound": "Yes — single session"
-      }
+      },
+      "started_at": "2026-04-06T13:03:53.277809Z",
+      "completed_at": "2026-04-06T13:08:13.411389Z"
     },
     {
       "id": "PKG-003",
       "title": "Implement pnpm lockfile parser (pnpm-lock.yaml)",
-      "status": "pending",
+      "status": "done",
       "depends_on": [
         "PKG-001"
       ],
@@ -87,12 +89,14 @@
         "actionable": "Yes — pnpm-lock.yaml format is well-documented YAML",
         "relevant": "PKG-006 uses this in lockfile auto-detection",
         "timebound": "Yes — single session"
-      }
+      },
+      "started_at": "2026-04-06T13:08:22.802518Z",
+      "completed_at": "2026-04-06T13:08:23.256413Z"
     },
     {
       "id": "PKG-004",
       "title": "Implement yarn 1 lockfile parser (yarn.lock classic)",
-      "status": "pending",
+      "status": "done",
       "depends_on": [
         "PKG-001"
       ],
@@ -115,12 +119,14 @@
         "actionable": "Yes — yarn.lock v1 format is simple line-based, well-documented",
         "relevant": "PKG-006 uses this in lockfile auto-detection",
         "timebound": "Yes — single session"
-      }
+      },
+      "started_at": "2026-04-06T13:08:23.705932Z",
+      "completed_at": "2026-04-06T13:08:24.162906Z"
     },
     {
       "id": "PKG-005",
       "title": "Implement yarn 2+ lockfile parser (yarn.lock berry)",
-      "status": "pending",
+      "status": "done",
       "depends_on": [
         "PKG-001"
       ],
@@ -143,12 +149,14 @@
         "actionable": "Yes — yarn berry format documented, __metadata key distinguishes from v1",
         "relevant": "PKG-006 uses this in lockfile auto-detection",
         "timebound": "Yes — single session"
-      }
+      },
+      "started_at": "2026-04-06T13:08:24.618735Z",
+      "completed_at": "2026-04-06T13:08:25.106601Z"
     },
     {
       "id": "PKG-006",
       "title": "Implement lockfile auto-detection and unified loader",
-      "status": "pending",
+      "status": "done",
       "depends_on": [
         "PKG-002",
         "PKG-003",
@@ -178,7 +186,9 @@
         "actionable": "Yes — all parsers exist, detection is file-existence checks + yarn format detection",
         "relevant": "PKG-007 uses load_dependency_index() in the specifier reducer",
         "timebound": "Yes — single session"
-      }
+      },
+      "started_at": "2026-04-06T13:08:25.568672Z",
+      "completed_at": "2026-04-06T13:08:26.031383Z"
     },
     {
       "id": "PKG-007",
