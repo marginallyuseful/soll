@@ -74,13 +74,17 @@ mod compose_pipeline {
     }
 
     #[test]
-    fn all_disabled_produces_empty_pipeline() {
+    fn all_disabled_only_has_exact_match() {
         let mut cfg = FilescopeConfig::default();
         cfg.resolve.file_relative = false;
         cfg.resolve.workspaces = false;
         cfg.analysis.barrels = false;
         let pipeline = compose_pipeline(&cfg);
         let debug = format!("{:?}", pipeline);
+        assert!(
+            debug.contains("ExactMatch"),
+            "all disabled should still have ExactMatch"
+        );
         assert!(
             !debug.contains("ExtensionProbe"),
             "all disabled should have no ExtensionProbe"

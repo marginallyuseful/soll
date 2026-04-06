@@ -130,7 +130,7 @@
     {
       "id": "CORE-005",
       "title": "Wire all reducers into config-driven compose_pipeline()",
-      "status": "pending",
+      "status": "done",
       "depends_on": [
         "CORE-002",
         "CORE-003",
@@ -160,7 +160,9 @@
         "relevant": "Establishes the core vs legacy reducer boundary; all downstream work depends on this",
         "timebound": "Yes — single session"
       },
-      "notes": "Depends on 21b-config CFG-003 having created compose_pipeline(). If running before 21b, create compose_pipeline() here."
+      "notes": "Depends on 21b-config CFG-003 having created compose_pipeline(). If running before 21b, create compose_pipeline() here.",
+      "started_at": "2026-04-06T13:06:11.646523Z",
+      "completed_at": "2026-04-06T13:08:29.671336Z"
     },
     {
       "id": "CORE-006",

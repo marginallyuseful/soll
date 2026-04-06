@@ -116,3 +116,108 @@ mod config_pipeline_wiring {
         }
     }
 }
+
+/// Tests for the config-driven pipeline composition with the full reducer ordering.
+mod core_pipeline_composition {
+    use filescope_core::config::FilescopeConfig;
+    use filescope_graph::compose::compose_pipeline;
+
+    #[test]
+    fn always_includes_exact_match() {
+        let cfg = FilescopeConfig::default();
+        let pipeline = compose_pipeline(&cfg);
+        let debug = format!("{:?}", pipeline);
+        assert!(
+            debug.contains("ExactMatch"),
+            "ExactMatch must always be present: {debug}"
+        );
+    }
+
+    #[test]
+    fn all_disabled_still_has_exact_match() {
+        let mut cfg = FilescopeConfig::default();
+        cfg.resolve.file_relative = false;
+        cfg.resolve.workspaces = false;
+        cfg.analysis.barrels = false;
+        let pipeline = compose_pipeline(&cfg);
+        let debug = format!("{:?}", pipeline);
+        assert!(
+            debug.contains("ExactMatch"),
+            "ExactMatch must always be present even when all disabled: {debug}"
+        );
+    }
+
+    #[test]
+    fn file_relative_includes_file_relative_reducer() {
+        let cfg = FilescopeConfig::default(); // file_relative defaults to true
+        let pipeline = compose_pipeline(&cfg);
+        let debug = format!("{:?}", pipeline);
+        assert!(
+            debug.contains("FileRelative"),
+            "file_relative=true should include FileRelative: {debug}"
+        );
+    }
+
+    #[test]
+    fn file_relative_false_excludes_file_relative_reducer() {
+        let mut cfg = FilescopeConfig::default();
+        cfg.resolve.file_relative = false;
+        let pipeline = compose_pipeline(&cfg);
+        let debug = format!("{:?}", pipeline);
+        assert!(
+            !debug.contains("FileRelative"),
+            "file_relative=false should exclude FileRelative: {debug}"
+        );
+    }
+
+    #[test]
+    fn file_relative_includes_extension_probe() {
+        let cfg = FilescopeConfig::default();
+        let pipeline = compose_pipeline(&cfg);
+        let debug = format!("{:?}", pipeline);
+        assert!(
+            debug.contains("ExtensionProbe"),
+            "file_relative=true should include ExtensionProbe: {debug}"
+        );
+    }
+
+    #[test]
+    fn file_relative_false_excludes_extension_probe() {
+        let mut cfg = FilescopeConfig::default();
+        cfg.resolve.file_relative = false;
+        let pipeline = compose_pipeline(&cfg);
+        let debug = format!("{:?}", pipeline);
+        assert!(
+            !debug.contains("ExtensionProbe"),
+            "file_relative=false should exclude ExtensionProbe: {debug}"
+        );
+    }
+
+    #[test]
+    fn ordering_exact_match_before_file_relative() {
+        let cfg = FilescopeConfig::default();
+        let pipeline = compose_pipeline(&cfg);
+        let debug = format!("{:?}", pipeline);
+        let exact_pos = debug.find("ExactMatch").expect("ExactMatch missing");
+        let relative_pos = debug.find("FileRelative").expect("FileRelative missing");
+        assert!(
+            exact_pos < relative_pos,
+            "ExactMatch should come before FileRelative in the pipeline"
+        );
+    }
+
+    #[test]
+    fn ordering_file_relative_before_extension_probe() {
+        let cfg = FilescopeConfig::default();
+        let pipeline = compose_pipeline(&cfg);
+        let debug = format!("{:?}", pipeline);
+        let relative_pos = debug.find("FileRelative").expect("FileRelative missing");
+        let probe_pos = debug
+            .find("ExtensionProbe")
+            .expect("ExtensionProbe missing");
+        assert!(
+            relative_pos < probe_pos,
+            "FileRelative should come before ExtensionProbe in the pipeline"
+        );
+    }
+}
