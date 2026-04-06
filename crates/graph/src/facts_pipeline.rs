@@ -39,7 +39,7 @@ pub struct GraphBuildResult {
     /// Per-file parse timing profile with p95 outliers.
     pub parse_timing: ParseTimingProfile,
 }
-use crate::reducer::pipeline::PipelineTiming;
+use crate::reducer::pipeline::{PipelineAttribution, PipelineTiming};
 use crate::reducer::types::ReducerContext;
 
 /// Per-phase wall-clock timing returned by [`FactsPipelineBuilder::build`].
@@ -251,6 +251,94 @@ impl FactsPipelineBuilder {
         };
 
         (result, timing)
+    }
+
+    /// Like [`build`](Self::build) but also returns [`PipelineAttribution`]
+    /// recording which reducer resolved each specifier.
+    ///
+    /// Used by the `diagnose` command to determine which provisions
+    /// are needed by observing what each reducer actually contributed.
+    #[allow(clippy::too_many_arguments)]
+    pub fn build_with_attribution(
+        mut self,
+        files: &[PathBuf],
+        root: &Path,
+        topology: &WorkspaceTopology,
+        vfs: &dyn Vfs,
+        file_set: Option<&FxHashSet<String>>,
+        extension_index: Option<&ExtensionIndex>,
+        git_unchanged: Option<&FxHashSet<PathBuf>>,
+    ) -> (GraphBuildResult, BuildTiming, PipelineAttribution) {
+        let facts_start = Instant::now();
+        let (facts, parse_timing, collect_timing) = collect_facts(
+            files,
+            root,
+            &mut self.interner,
+            vfs,
+            &mut self.diagnostics,
+            &self.registry,
+            self.cache.as_ref(),
+            git_unchanged,
+        );
+        let facts_ms = facts_start.elapsed().as_millis() as u64;
+
+        let base_graph_start = Instant::now();
+        let mut graph = BaseGraphBuilder::build(&facts, root, &mut self.interner);
+        let base_graph_ms = base_graph_start.elapsed().as_millis() as u64;
+
+        let pipeline = compose_pipeline(&self.config, None);
+
+        let (pipeline_timing, attribution) = {
+            let mut ctx = ReducerContext {
+                graph: &mut graph,
+                facts: &facts,
+                interner: &mut self.interner,
+                vfs,
+                root,
+                diagnostics: &mut self.diagnostics,
+                topology,
+                file_set,
+                extension_index,
+                config: Some(&self.config),
+            };
+            pipeline.execute_with_attribution(&mut ctx)
+        };
+
+        let parsed_files = facts
+            .iter()
+            .map(|(fid, fact)| (*fid, fact.parsed.clone()))
+            .collect();
+
+        let result = GraphBuildResult {
+            graph,
+            parsed_files,
+            diagnostics: self.diagnostics,
+            interner: self.interner,
+            parse_timing,
+        };
+
+        let fact_collectors: Vec<(String, u64)> = self
+            .registry
+            .collectors()
+            .iter()
+            .map(|c| (c.name().to_owned(), 0u64))
+            .collect();
+
+        let timing = BuildTiming {
+            facts_ms,
+            facts_parallel_ms: collect_timing.parse_parallel_ms,
+            facts_merge_ms: collect_timing.merge_sequential_ms,
+            base_graph_ms,
+            pipeline: pipeline_timing,
+            fact_collectors,
+            cache_tier1_hits: collect_timing.cache_tier1_hits,
+            cache_tier2_hits: collect_timing.cache_tier2_hits,
+            cache_misses: collect_timing.cache_misses,
+            cache_read_us: collect_timing.cache_read_us,
+            cache_write_us: collect_timing.cache_write_us,
+        };
+
+        (result, timing, attribution)
     }
 }
 

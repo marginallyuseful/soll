@@ -36,6 +36,7 @@ use std::time::Instant;
 use clap::{Args, Parser, Subcommand};
 
 use filescope_cli::affected::{AffectedData, AffectedFiles};
+use filescope_cli::diagnose::{generate_toml_recommendation, DiagnoseResult};
 use filescope_cli::explain::explain_affected;
 use filescope_cli::graph_builder::{build_graph, build_graph_with_mode, GraphTiming};
 use filescope_cli::inspect::{inspect_file, InspectData};
@@ -77,6 +78,16 @@ enum Command {
     Inspect(InspectArgs),
     /// Show the active configuration after merging filescope.toml with CLI overrides.
     Config(ConfigArgs),
+    /// Auto-detect required provisions and recommend a filescope.toml.
+    Diagnose(DiagnoseArgs),
+}
+
+/// Arguments for the `diagnose` sub-command.
+#[derive(Args, Debug)]
+struct DiagnoseArgs {
+    /// Write the recommended config to filescope.toml instead of printing to stdout.
+    #[arg(long)]
+    write: bool,
 }
 
 /// Arguments for the `config` sub-command.
@@ -283,6 +294,11 @@ fn main() {
         }
         Command::Config(args) => {
             if let Err(exit_code) = run_config(args) {
+                process::exit(exit_code);
+            }
+        }
+        Command::Diagnose(args) => {
+            if let Err(exit_code) = run_diagnose(args) {
                 process::exit(exit_code);
             }
         }
@@ -562,6 +578,52 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
     if args.strict && has_errors {
         return Err(1);
     }
+    Ok(())
+}
+
+/// Runs the `diagnose` sub-command.
+///
+/// Builds the import graph with all provisions and collectors enabled,
+/// using [`Pipeline::execute_with_attribution`] to track which reducers
+/// resolved specifiers. Generates a recommended `filescope.toml` based
+/// on what the project actually needs.
+fn run_diagnose(args: DiagnoseArgs) -> Result<(), i32> {
+    let cwd = std::env::current_dir().map_err(|e| {
+        eprintln!("error: cannot determine cwd: {e}");
+        1i32
+    })?;
+
+    // Build with all provisions to detect what the project needs.
+    let config = FilescopeConfig::all_provisions();
+
+    // Use all collectors for full detection.
+    let registry = FactCollectorRegistry::new().with_defaults();
+
+    // No cache for diagnose — we want fresh results.
+
+    // Build using the graph_builder helper to get discovery + topology,
+    // but use build_with_attribution via the facts pipeline directly.
+    use filescope_cli::graph_builder::build_graph_for_diagnose;
+    let (result, attribution) =
+        build_graph_for_diagnose(&cwd, &OsFs, registry, config).map_err(|e| {
+            eprintln!("error: {e}");
+            1i32
+        })?;
+
+    let diagnose_result = DiagnoseResult::from_attribution(&attribution, &result.graph);
+    let toml = generate_toml_recommendation(&diagnose_result);
+
+    if args.write {
+        let config_path = cwd.join("filescope.toml");
+        std::fs::write(&config_path, &toml).map_err(|e| {
+            eprintln!("error: failed to write {}: {e}", config_path.display());
+            1i32
+        })?;
+        eprintln!("Wrote {}", config_path.display());
+    } else {
+        print!("{toml}");
+    }
+
     Ok(())
 }
 

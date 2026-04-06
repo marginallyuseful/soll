@@ -6,6 +6,7 @@
 //! entry-point lives in `main.rs`.
 
 pub mod affected;
+pub mod diagnose;
 pub mod explain;
 pub mod graph_builder;
 pub mod inspect;

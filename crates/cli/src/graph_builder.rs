@@ -32,6 +32,7 @@ use filescope_facts::custom::registry::FactCollectorRegistry;
 use filescope_graph::facts_pipeline::{
     BuildTiming, FactsPipelineBuilder, GraphBuildResult, ParseTimingProfile,
 };
+use filescope_graph::reducer::pipeline::PipelineAttribution;
 use filescope_resolver::composite_discovery::discover_topology_with_files;
 use filescope_resolver::extension_probing::build_extension_index;
 use filescope_store::traits::FactsCache;
@@ -223,6 +224,51 @@ pub fn build_graph_with_mode(
             parse_timing,
         },
     })
+}
+
+/// Builds the import graph with pipeline attribution for the `diagnose` command.
+///
+/// Runs full discovery in [`DiscoveryMode::Auto`], then builds the graph
+/// via [`FactsPipelineBuilder::build_with_attribution`] so the caller
+/// can inspect which reducers resolved which specifiers.
+///
+/// Returns `(GraphBuildResult, PipelineAttribution)` — the graph is
+/// fully built and the attribution records are available for analysis.
+pub fn build_graph_for_diagnose(
+    root: &Path,
+    vfs: &dyn Vfs,
+    registry: FactCollectorRegistry,
+    config: FilescopeConfig,
+) -> Result<(GraphBuildResult, PipelineAttribution), String> {
+    let snapshot = discover_sources(root, None, None, DiscoveryMode::Auto)?;
+
+    let topology = discover_topology_with_files(root, vfs, Some(&snapshot.all_files));
+
+    let mut file_set: FxHashSet<String> =
+        FxHashSet::with_capacity_and_hasher(snapshot.all_files.len(), Default::default());
+    for p in &snapshot.all_files {
+        if let Some(rel) = RootRelativePath::from_absolute(&normalize_path(p), root) {
+            file_set.insert(rel.as_str().to_owned());
+        }
+    }
+
+    let extension_index = build_extension_index(&file_set);
+
+    let builder = FactsPipelineBuilder::new()
+        .with_registry(registry)
+        .with_config(config);
+
+    let (result, _timing, attribution) = builder.build_with_attribution(
+        &snapshot.all_files,
+        root,
+        &topology,
+        vfs,
+        Some(&file_set),
+        Some(&extension_index),
+        None,
+    );
+
+    Ok((result, attribution))
 }
 
 /// Discovers source files using either explicit overrides or git.

@@ -161,7 +161,7 @@
     {
       "id": "CLI-006",
       "title": "Implement filescope diagnose command",
-      "status": "pending",
+      "status": "done",
       "depends_on": [
         "CLI-001",
         "CLI-005"
@@ -191,7 +191,9 @@
         "actionable": "Yes — PipelineAttribution from CLI-005 provides reducer wins; collector outputs already available; TOML generation is string formatting",
         "relevant": "Primary onboarding path — users run diagnose once to get their filescope.toml",
         "timebound": "Yes — single session"
-      }
+      },
+      "started_at": "2026-04-06T13:42:31.307985Z",
+      "completed_at": "2026-04-06T13:46:16.856449Z"
     }
   ],
   "phases": [
