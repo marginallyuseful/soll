@@ -9,6 +9,10 @@ workspace = true
 
 [dependencies]
 rustc-hash = "2"
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+xxhash-rust = { version = "0.8", features = ["xxh3"] }
 
 [dev-dependencies]
 tempfile = "3"
+toml = "0.8"

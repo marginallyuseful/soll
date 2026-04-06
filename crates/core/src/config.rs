@@ -1,0 +1,108 @@
+//! Configuration types for the filescope pipeline.
+//!
+//! [`FilescopeConfig`] represents the contents of a `filescope.toml` file.
+//! It controls which reducers and collectors are active in the pipeline.
+//! The struct uses serde with kebab-case field names and `deny_unknown_fields`
+//! so that typos in config files produce hard errors instead of silent misconfig.
+
+use serde::{Deserialize, Serialize};
+use xxhash_rust::xxh3::xxh3_64;
+
+/// Returns `true` — used as a serde default for boolean fields that default to enabled.
+fn default_true() -> bool {
+    true
+}
+
+/// Top-level configuration for the filescope pipeline.
+///
+/// Represents the full `filescope.toml` file. All sections are optional and
+/// default to sensible values, so an empty TOML file is valid. Unknown keys
+/// at any level produce a hard deserialization error.
+///
+/// Use [`content_hash`](Self::content_hash) to produce a stable 64-bit digest
+/// for cache invalidation: when the config changes, the hash changes, and
+/// all cached graph data is invalidated.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct FilescopeConfig {
+    /// Import resolution settings.
+    #[serde(default)]
+    pub resolve: ResolveConfig,
+    /// Static analysis settings.
+    #[serde(default)]
+    pub analysis: AnalysisConfig,
+}
+
+impl FilescopeConfig {
+    /// Computes an xxHash3-64 digest of the canonical TOML serialization.
+    ///
+    /// Two configs with identical field values produce identical hashes, regardless
+    /// of the order fields appeared in the original TOML source. This is because
+    /// the hash is computed from the *serialized* form, which has deterministic
+    /// field ordering from serde.
+    ///
+    /// Used by the graph crate to detect config changes for cache invalidation.
+    pub fn content_hash(&self) -> u64 {
+        let canonical = toml::to_string(self).expect("FilescopeConfig always serializes to TOML");
+        xxh3_64(canonical.as_bytes())
+    }
+}
+
+/// Configuration for import specifier resolution.
+///
+/// Controls which resolution strategies are active in the reducer pipeline.
+/// Each field maps to a specific [`SpecifierReducer`] in the pipeline.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct ResolveConfig {
+    /// When `true`, enables extension probing for relative imports (e.g. `./foo` → `./foo.ts`).
+    ///
+    /// Maps to [`ExtensionProbeReducer`] in the pipeline.
+    /// Default: `true`.
+    #[serde(default = "default_true")]
+    pub file_relative: bool,
+
+    /// When `true`, enables tsconfig path alias resolution.
+    ///
+    /// Maps to a future `TsconfigPathsReducer` in the pipeline.
+    /// Default: `false`.
+    #[serde(default)]
+    pub tsconfig_paths: bool,
+
+    /// When `true`, enables workspace package specifier resolution.
+    ///
+    /// Maps to [`WorkspaceReducer`] in the pipeline.
+    /// Default: `true`.
+    #[serde(default = "default_true")]
+    pub workspaces: bool,
+}
+
+impl Default for ResolveConfig {
+    fn default() -> Self {
+        Self {
+            file_relative: true,
+            tsconfig_paths: false,
+            workspaces: true,
+        }
+    }
+}
+
+/// Configuration for static analysis features.
+///
+/// Controls which enrichment reducers are active in the pipeline.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct AnalysisConfig {
+    /// When `true`, enables barrel file detection and `StarExportInBarrel` diagnostics.
+    ///
+    /// Maps to [`BarrelClassifierReducer`] in the pipeline.
+    /// Default: `true`.
+    #[serde(default = "default_true")]
+    pub barrels: bool,
+}
+
+impl Default for AnalysisConfig {
+    fn default() -> Self {
+        Self { barrels: true }
+    }
+}

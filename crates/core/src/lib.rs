@@ -5,6 +5,7 @@
 //! in the workspace depends on `filescope_core`.
 
 pub mod category;
+pub mod config;
 pub mod error;
 pub mod ids;
 pub mod interner;
@@ -14,6 +15,7 @@ pub mod vfs;
 pub mod workspace;
 
 pub use category::{DataLanguage, FileCategory, Language};
+pub use config::FilescopeConfig;
 pub use error::{Diagnostic, DiagnosticBag, ErrorCode, LineColumn, Span};
 pub use ids::{FileId, ModuleSpecifier, SymbolId};
 pub use interner::{InternId, Interner, InternerExt};
