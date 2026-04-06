@@ -1,0 +1,265 @@
+{
+  "$schema": "../tasks.schema.json",
+  "tasks": [
+    {
+      "id": "CORE-001",
+      "title": "Extract shared file-relative resolution utility",
+      "status": "pending",
+      "depends_on": [],
+      "objective": "Extract the file-relative path resolution logic (specifier + importer directory → root-relative base path) from ExtensionProbeReducer into a shared utility module. This is the foundation that both FileRelativeReducer and the refactored ExtensionProbeReducer will use.",
+      "context_files": [
+        "docs/briefs/21-core-legacy-split.md",
+        "crates/graph/src/reducer/builtins/extension_probe.rs",
+        "crates/resolver/src/extension_probing.rs",
+        "crates/core/src/path.rs"
+      ],
+      "interface_contract": "New module crates/graph/src/reducer/builtins/resolve_utils.rs: pub fn resolve_relative_base(specifier: &str, from_file: &Path) -> Option<String> — takes a relative specifier (./foo or ../bar) and the importer's root-relative path, strips ./ prefix, joins with importer's parent directory, normalizes ../ traversals, returns the root-relative base path (without extension probing). Returns None for bare specifiers (not relative). pub fn is_relative_specifier(specifier: &str) -> bool — returns true for specifiers starting with ./ or ../ or equal to . or ..",
+      "test_file": "crates/graph/tests/resolve_utils_tests.rs",
+      "test_filter": "test(resolve_utils::)",
+      "verify_command": "cargo xtask verify --filter 'test(resolve_utils::)'",
+      "deliverables": [
+        "crates/graph/src/reducer/builtins/resolve_utils.rs",
+        "crates/graph/src/reducer/builtins/mod.rs",
+        "crates/graph/tests/resolve_utils_tests.rs"
+      ],
+      "smart": {
+        "specific": "Extracts path join + normalise logic from ExtensionProbeReducer lines 61-78 into resolve_utils.rs",
+        "measurable": "cargo xtask verify --filter 'test(resolve_utils::)' exits 0",
+        "actionable": "Yes — logic is directly visible in extension_probe.rs; extract and unit test",
+        "relevant": "CORE-002, CORE-003, CORE-004 all use this utility",
+        "timebound": "Yes — single session"
+      }
+    },
+    {
+      "id": "CORE-002",
+      "title": "Implement ExactMatchReducer",
+      "status": "pending",
+      "depends_on": [],
+      "objective": "Create the core specifier reducer that resolves root-relative, fully-specified specifiers via a single file-set lookup with no path arithmetic, no extension probing, and no interner use during resolution.",
+      "context_files": [
+        "docs/briefs/21-core-legacy-split.md",
+        "crates/graph/src/reducer/traits.rs",
+        "crates/graph/src/reducer/types.rs",
+        "crates/graph/src/reducer/builtins/mod.rs"
+      ],
+      "interface_contract": "#[derive(Debug)] pub struct ExactMatchReducer; impl SpecifierReducer for ExactMatchReducer { fn name(&self) -> &str { \"ExactMatch\" } fn resolve_specifier(&self, specifier: &str, _from_file: &Path, ctx: &mut ReducerContext<'_>) -> SpecifierResolution — if specifier starts with './' and file_set contains the specifier stripped of './' prefix, return Resolved (intern and return FileId). Skip for non-relative specifiers. Skip if stripped specifier not in file_set. No directory-relative joining (specifier IS the root-relative path). No extension probing. fn context_fingerprint(&self, ctx: &ReducerContext<'_>) -> Option<[u8; 8]>; }",
+      "test_file": "crates/graph/tests/exact_match_tests.rs",
+      "test_filter": "test(exact_match::)",
+      "verify_command": "cargo xtask verify --filter 'test(exact_match::)'",
+      "deliverables": [
+        "crates/graph/src/reducer/builtins/exact_match.rs",
+        "crates/graph/src/reducer/builtins/mod.rs",
+        "crates/graph/tests/exact_match_tests.rs"
+      ],
+      "smart": {
+        "specific": "Creates exact_match.rs — simplest possible reducer: strip './', lookup in file_set, done",
+        "measurable": "cargo xtask verify --filter 'test(exact_match::)' exits 0",
+        "actionable": "Yes — SpecifierReducer trait and ReducerContext provide everything needed; no external deps",
+        "relevant": "CORE-005 uses ExactMatchReducer as always-on core reducer in compose_pipeline()",
+        "timebound": "Yes — single session"
+      }
+    },
+    {
+      "id": "CORE-003",
+      "title": "Implement FileRelativeReducer using shared utility",
+      "status": "pending",
+      "depends_on": ["CORE-001"],
+      "objective": "Create a specifier reducer that resolves file-relative, fully-specified specifiers (e.g., './foo.ts' from 'src/bar.ts' → 'src/foo.ts') by joining the specifier with the importer's directory, then doing a single file-set lookup. No extension probing.",
+      "context_files": [
+        "docs/briefs/21-core-legacy-split.md",
+        "crates/graph/src/reducer/builtins/resolve_utils.rs",
+        "crates/graph/src/reducer/traits.rs",
+        "crates/graph/src/reducer/types.rs"
+      ],
+      "interface_contract": "#[derive(Debug)] pub struct FileRelativeReducer; impl SpecifierReducer for FileRelativeReducer { fn name(&self) -> &str { \"FileRelative\" } fn resolve_specifier(&self, specifier: &str, from_file: &Path, ctx: &mut ReducerContext<'_>) -> SpecifierResolution — uses resolve_relative_base(specifier, from_file) to get root-relative path. If file_set contains it, return Resolved. Otherwise Skip (let ExtensionProbeReducer try with extension probing). No extension probing — only exact file-set match after path resolution. fn context_fingerprint(&self, ctx: &ReducerContext<'_>) -> Option<[u8; 8]>; }",
+      "test_file": "crates/graph/tests/file_relative_tests.rs",
+      "test_filter": "test(file_relative::)",
+      "verify_command": "cargo xtask verify --filter 'test(file_relative::)'",
+      "deliverables": [
+        "crates/graph/src/reducer/builtins/file_relative.rs",
+        "crates/graph/src/reducer/builtins/mod.rs",
+        "crates/graph/tests/file_relative_tests.rs"
+      ],
+      "smart": {
+        "specific": "Creates file_relative.rs — resolve_relative_base() + file_set lookup, no extension probing",
+        "measurable": "cargo xtask verify --filter 'test(file_relative::)' exits 0",
+        "actionable": "Yes — resolve_utils from CORE-001 provides the path join; file_set from ReducerContext provides lookup",
+        "relevant": "CORE-005 adds FileRelativeReducer behind file_relative provision",
+        "timebound": "Yes — single session"
+      }
+    },
+    {
+      "id": "CORE-004",
+      "title": "Refactor ExtensionProbeReducer to use shared utility",
+      "status": "pending",
+      "depends_on": ["CORE-001"],
+      "objective": "Refactor ExtensionProbeReducer to delegate file-relative path resolution to the shared resolve_utils, keeping only extension probing as its distinct concern. The reducer's resolve_specifier method should use resolve_relative_base() for path joining instead of inlining that logic.",
+      "context_files": [
+        "docs/briefs/21-core-legacy-split.md",
+        "crates/graph/src/reducer/builtins/extension_probe.rs",
+        "crates/graph/src/reducer/builtins/resolve_utils.rs",
+        "crates/resolver/src/extension_probing.rs"
+      ],
+      "interface_contract": "ExtensionProbeReducer::resolve_specifier refactored: 1. Use is_relative_specifier() guard instead of inline prefix checks. 2. Use resolve_relative_base() for dir join + normalise instead of inline logic at lines 61-78. 3. Pass the resolved base path to probe_extensions_with_index/set/vfs. 4. ExtensionIndex and file_set paths remain for the three-tier optimization. The reducer's external API does not change — only the internal implementation. All existing tests must continue passing.",
+      "test_file": "crates/graph/tests/exact_match_tests.rs",
+      "test_filter": "test(extension_probe::)",
+      "verify_command": "cargo xtask verify",
+      "deliverables": [
+        "crates/graph/src/reducer/builtins/extension_probe.rs"
+      ],
+      "smart": {
+        "specific": "Replaces inline path logic in extension_probe.rs with calls to resolve_utils; no API change",
+        "measurable": "cargo xtask verify passes full suite (existing ExtensionProbeReducer tests + all integration tests)",
+        "actionable": "Yes — resolve_utils extracts the exact logic being replaced; mechanical refactor",
+        "relevant": "Cleans up ExtensionProbeReducer for the core/legacy split; shares code with FileRelativeReducer",
+        "timebound": "Yes — single session"
+      }
+    },
+    {
+      "id": "CORE-005",
+      "title": "Wire all reducers into config-driven compose_pipeline()",
+      "status": "pending",
+      "depends_on": ["CORE-002", "CORE-003", "CORE-004"],
+      "objective": "Update compose_pipeline() to use ExactMatchReducer as the always-on core reducer, add FileRelativeReducer behind the file_relative provision, and gate ExtensionProbeReducer behind extension_probing. Existing WorkspaceReducer and BarrelClassifierReducer already gated by 21b-config.",
+      "context_files": [
+        "docs/briefs/21-core-legacy-split.md",
+        "crates/graph/src/facts_pipeline.rs",
+        "crates/graph/src/reducer/builtins/exact_match.rs",
+        "crates/graph/src/reducer/builtins/file_relative.rs",
+        "crates/graph/src/reducer/builtins/extension_probe.rs",
+        "crates/core/src/config.rs"
+      ],
+      "interface_contract": "compose_pipeline(config) builds: 1. Always: ExactMatchReducer. 2. If file_relative: FileRelativeReducer. 3. If extension_probing: ExtensionProbeReducer. 4. If workspaces: WorkspaceReducer. 5. If barrels: BarrelClassifierReducer. Pipeline ordering: ExactMatch → FileRelative → ExtensionProbe → PackageManager → Workspace → TsconfigPaths. Enrichment: BarrelClassifier (if barrels).",
+      "test_file": "crates/graph/tests/config_pipeline_tests.rs",
+      "test_filter": "test(core_pipeline_composition::)",
+      "verify_command": "cargo xtask verify --filter 'test(core_pipeline_composition::)'",
+      "deliverables": [
+        "crates/graph/src/facts_pipeline.rs",
+        "crates/graph/tests/config_pipeline_tests.rs"
+      ],
+      "smart": {
+        "specific": "Updates compose_pipeline() with ordered reducer chain, config-gated additions",
+        "measurable": "cargo xtask verify --filter 'test(core_pipeline_composition::)' exits 0, then cargo xtask verify passes full suite",
+        "actionable": "Yes — all reducer types exist; compose_pipeline() from 21b-config provides integration point",
+        "relevant": "Establishes the core vs legacy reducer boundary; all downstream work depends on this",
+        "timebound": "Yes — single session"
+      },
+      "notes": "Depends on 21b-config CFG-003 having created compose_pipeline(). If running before 21b, create compose_pipeline() here."
+    },
+    {
+      "id": "CORE-006",
+      "title": "Wire TsconfigPathsReducer into pipeline",
+      "status": "pending",
+      "depends_on": ["CORE-005"],
+      "objective": "Create a specifier reducer that wraps the existing TsconfigStore from crates/resolver into a SpecifierReducer, gated behind the tsconfig_paths provision.",
+      "context_files": [
+        "docs/briefs/21-core-legacy-split.md",
+        "crates/resolver/src/tsconfig.rs",
+        "crates/graph/src/reducer/traits.rs",
+        "crates/graph/src/reducer/types.rs",
+        "crates/graph/src/reducer/builtins/extension_probe.rs",
+        "crates/graph/src/facts_pipeline.rs",
+        "crates/core/src/config.rs"
+      ],
+      "interface_contract": "#[derive(Debug)] pub struct TsconfigPathsReducer; impl SpecifierReducer for TsconfigPathsReducer { fn name(&self) -> &str { \"TsconfigPaths\" } fn resolve_specifier(&self, specifier: &str, from_file: &Path, ctx: &mut ReducerContext<'_>) -> SpecifierResolution — skips relative specifiers. For bare specifiers, matches against tsconfig paths patterns. Resolves via baseUrl + pattern substitution + extension probing (delegates to TsconfigStore). fn context_fingerprint(&self, ...) -> Option<[u8; 8]>; } compose_pipeline adds TsconfigPathsReducer when config.provisions.tsconfig_paths == true.",
+      "test_file": "crates/graph/tests/tsconfig_paths_reducer_tests.rs",
+      "test_filter": "test(tsconfig_paths_reducer::)",
+      "verify_command": "cargo xtask verify --filter 'test(tsconfig_paths_reducer::)'",
+      "deliverables": [
+        "crates/graph/src/reducer/builtins/tsconfig_paths.rs",
+        "crates/graph/src/reducer/builtins/mod.rs",
+        "crates/graph/src/facts_pipeline.rs",
+        "crates/graph/tests/tsconfig_paths_reducer_tests.rs"
+      ],
+      "smart": {
+        "specific": "Creates tsconfig_paths.rs wrapping TsconfigStore as SpecifierReducer, wires into compose_pipeline()",
+        "measurable": "cargo xtask verify --filter 'test(tsconfig_paths_reducer::)' exits 0",
+        "actionable": "Yes — TsconfigStore already exists with full resolution logic; this is a SpecifierReducer adapter",
+        "relevant": "Enables tsconfig path alias resolution as an opt-in provision",
+        "timebound": "Yes — single session"
+      }
+    },
+    {
+      "id": "CORE-007",
+      "title": "Update pipeline edge creation to use SymbolFlow annotations",
+      "status": "pending",
+      "depends_on": ["CORE-005"],
+      "objective": "Update Pipeline::execute() to create FileEdge with SymbolFlow annotation instead of the removed symbols field. This bridges the 21a annotations migration with the 21c pipeline work.",
+      "context_files": [
+        "docs/briefs/21-core-legacy-split.md",
+        "crates/graph/src/reducer/pipeline.rs",
+        "crates/graph/src/types.rs",
+        "crates/core/src/symbol_flow.rs",
+        "crates/core/src/annotations.rs"
+      ],
+      "interface_contract": "In Pipeline::execute(), the edge creation code (current lines 228-234) changes from: FileEdge { from, to, symbols, is_type_only, kind } to: FileEdge { from, to, kind, is_type_only, annotations } where annotations contains a SymbolFlow annotation. For named imports: SymbolFlow::named(symbols). For wildcard re-exports (empty symbols): SymbolFlow::wildcard(). For side-effect imports: SymbolFlow::file_level().",
+      "test_file": "crates/graph/tests/annotation_migration_tests.rs",
+      "test_filter": "test(pipeline_symbolflow::)",
+      "verify_command": "cargo xtask verify --filter 'test(pipeline_symbolflow::)'",
+      "deliverables": [
+        "crates/graph/src/reducer/pipeline.rs",
+        "crates/graph/tests/annotation_migration_tests.rs"
+      ],
+      "smart": {
+        "specific": "Updates Pipeline::execute edge creation to produce SymbolFlow annotations on FileEdge",
+        "measurable": "cargo xtask verify --filter 'test(pipeline_symbolflow::)' exits 0, then cargo xtask verify passes full suite",
+        "actionable": "Yes — depends on ANN-002 (SymbolFlow type) and ANN-003 (annotations on FileEdge) from 21a",
+        "relevant": "Connects the annotation system to the pipeline; required for barrel-aware affected-set in production",
+        "timebound": "Yes — single session"
+      },
+      "notes": "Depends on 21a-annotations ANN-002 and ANN-003 being complete."
+    },
+    {
+      "id": "CORE-008",
+      "title": "Implement PROVISION_AVAILABLE diagnostics",
+      "status": "pending",
+      "depends_on": ["CORE-005"],
+      "objective": "Emit informational diagnostics when the pipeline encounters patterns that a disabled provision would handle better (star exports → file-level edge, barrel file not classified, extensionless specifier unresolved).",
+      "context_files": [
+        "docs/briefs/21-core-legacy-split.md",
+        "crates/core/src/error.rs",
+        "crates/core/src/config.rs",
+        "crates/graph/src/reducer/pipeline.rs"
+      ],
+      "interface_contract": "New ErrorCode variant: ProvisionAvailable. In pipeline specifier resolution phase: when a relative extensionless specifier is unresolved and extension_probing provision is disabled, emit info diagnostic. When star re-export creates file-level edge and star_exports is disabled, emit info diagnostic. When a file has only re-exports (looks like barrel) and barrels is disabled, emit info diagnostic. Each diagnostic includes the provision name and suggested filescope.toml change. Config is threaded through ReducerContext (or passed to Pipeline).",
+      "test_file": "crates/graph/tests/provision_diagnostics_tests.rs",
+      "test_filter": "test(provision_diagnostics::)",
+      "verify_command": "cargo xtask verify --filter 'test(provision_diagnostics::)'",
+      "deliverables": [
+        "crates/core/src/error.rs",
+        "crates/graph/src/reducer/pipeline.rs",
+        "crates/graph/src/reducer/types.rs",
+        "crates/graph/tests/provision_diagnostics_tests.rs"
+      ],
+      "smart": {
+        "specific": "Adds ProvisionAvailable error code, threads config into pipeline, emits diagnostics for star-export, barrel, extensionless patterns",
+        "measurable": "cargo xtask verify --filter 'test(provision_diagnostics::)' exits 0",
+        "actionable": "Yes — diagnostic points are in pipeline.rs specifier resolution and enrichment phases; config available via ReducerContext",
+        "relevant": "Guides users toward enabling provisions; key UX for the diagnose command",
+        "timebound": "Yes — single session"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "id": 1,
+      "name": "Shared utilities and core reducer",
+      "task_ids": ["CORE-001", "CORE-002"]
+    },
+    {
+      "id": 2,
+      "name": "New reducers and refactoring",
+      "task_ids": ["CORE-003", "CORE-004"]
+    },
+    {
+      "id": 3,
+      "name": "Pipeline integration",
+      "task_ids": ["CORE-005", "CORE-006"]
+    },
+    {
+      "id": 4,
+      "name": "Annotations bridge and diagnostics",
+      "task_ids": ["CORE-007", "CORE-008"]
+    }
+  ]
+}

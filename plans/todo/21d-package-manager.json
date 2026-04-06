@@ -1,0 +1,221 @@
+{
+  "$schema": "../tasks.schema.json",
+  "tasks": [
+    {
+      "id": "PKG-001",
+      "title": "Define lockfile parsing types and DependencyIndex trait",
+      "status": "pending",
+      "depends_on": [],
+      "objective": "Create the types for representing parsed lockfile data and the trait that all lockfile backends implement.",
+      "context_files": [
+        "docs/briefs/21-core-legacy-split.md",
+        "crates/resolver/src/lib.rs",
+        "crates/resolver/src/types.rs",
+        "crates/core/src/annotations.rs"
+      ],
+      "interface_contract": "#[derive(Debug, Clone, Serialize, Deserialize)] pub struct ExternalDependency { pub package_name: String, pub version: String } pub trait DependencyIndex: std::fmt::Debug + Send + Sync { fn lookup(&self, package_name: &str) -> Option<&ExternalDependency>; fn len(&self) -> usize; fn is_empty(&self) -> bool; } #[derive(Debug)] pub struct LockfileDependencyIndex { deps: HashMap<String, ExternalDependency> } impl LockfileDependencyIndex { pub fn new() -> Self; pub fn insert(&mut self, dep: ExternalDependency); } impl DependencyIndex for LockfileDependencyIndex { ... } pub const EXTERNAL_DEP_KEY: &str = \"external-dep\";",
+      "test_file": "crates/resolver/tests/dependency_index_tests.rs",
+      "test_filter": "test(dependency_index::)",
+      "verify_command": "cargo xtask verify --filter 'test(dependency_index::)'",
+      "deliverables": [
+        "crates/resolver/src/dependency_index.rs",
+        "crates/resolver/src/lib.rs",
+        "crates/resolver/tests/dependency_index_tests.rs"
+      ],
+      "smart": {
+        "specific": "Creates dependency_index.rs with ExternalDependency, DependencyIndex trait, LockfileDependencyIndex implementation",
+        "measurable": "cargo xtask verify --filter 'test(dependency_index::)' exits 0",
+        "actionable": "Yes — self-contained types, no external dependencies beyond std HashMap",
+        "relevant": "PKG-002 through PKG-006 implement backends for this trait; PKG-007 uses it in the reducer",
+        "timebound": "Yes — single session"
+      }
+    },
+    {
+      "id": "PKG-002",
+      "title": "Implement npm lockfile parser (package-lock.json)",
+      "status": "pending",
+      "depends_on": ["PKG-001"],
+      "objective": "Parse npm's package-lock.json v2/v3 format to extract all dependency names and versions into a LockfileDependencyIndex.",
+      "context_files": [
+        "docs/briefs/21-core-legacy-split.md",
+        "crates/resolver/src/dependency_index.rs"
+      ],
+      "interface_contract": "pub fn parse_npm_lockfile(content: &str) -> Result<LockfileDependencyIndex, LockfileError> — parses the 'packages' map from package-lock.json v2/v3 format. Extracts package name (from key, stripping 'node_modules/' prefix) and version. Skips the root entry (empty key). #[derive(Debug, thiserror::Error)] pub enum LockfileError { #[error(\"invalid JSON: {0}\")] Json(#[from] serde_json::Error), #[error(\"unsupported lockfile format\")] UnsupportedFormat }",
+      "test_file": "crates/resolver/tests/lockfile_tests.rs",
+      "test_filter": "test(npm_lockfile::)",
+      "verify_command": "cargo xtask verify --filter 'test(npm_lockfile::)'",
+      "deliverables": [
+        "crates/resolver/src/lockfile/mod.rs",
+        "crates/resolver/src/lockfile/npm.rs",
+        "crates/resolver/tests/lockfile_tests.rs"
+      ],
+      "smart": {
+        "specific": "Creates lockfile/npm.rs with parse_npm_lockfile(), handles v2/v3 packages map",
+        "measurable": "cargo xtask verify --filter 'test(npm_lockfile::)' exits 0",
+        "actionable": "Yes — package-lock.json format is well-documented JSON",
+        "relevant": "PKG-006 uses this in lockfile auto-detection",
+        "timebound": "Yes — single session"
+      }
+    },
+    {
+      "id": "PKG-003",
+      "title": "Implement pnpm lockfile parser (pnpm-lock.yaml)",
+      "status": "pending",
+      "depends_on": ["PKG-001"],
+      "objective": "Parse pnpm's pnpm-lock.yaml v6/v9 format to extract dependency names and versions.",
+      "context_files": [
+        "docs/briefs/21-core-legacy-split.md",
+        "crates/resolver/src/dependency_index.rs"
+      ],
+      "interface_contract": "pub fn parse_pnpm_lockfile(content: &str) -> Result<LockfileDependencyIndex, LockfileError> — parses the 'packages' map from pnpm-lock.yaml. Package keys encode name@version. Handles both v6 (/:name@version) and v9 (/name@version) key formats. LockfileError gains: #[error(\"invalid YAML: {0}\")] Yaml(String).",
+      "test_file": "crates/resolver/tests/lockfile_tests.rs",
+      "test_filter": "test(pnpm_lockfile::)",
+      "verify_command": "cargo xtask verify --filter 'test(pnpm_lockfile::)'",
+      "deliverables": [
+        "crates/resolver/src/lockfile/pnpm.rs",
+        "crates/resolver/tests/lockfile_tests.rs"
+      ],
+      "smart": {
+        "specific": "Creates lockfile/pnpm.rs with parse_pnpm_lockfile(), handles v6 and v9 key formats",
+        "measurable": "cargo xtask verify --filter 'test(pnpm_lockfile::)' exits 0",
+        "actionable": "Yes — pnpm-lock.yaml format is well-documented YAML",
+        "relevant": "PKG-006 uses this in lockfile auto-detection",
+        "timebound": "Yes — single session"
+      }
+    },
+    {
+      "id": "PKG-004",
+      "title": "Implement yarn 1 lockfile parser (yarn.lock classic)",
+      "status": "pending",
+      "depends_on": ["PKG-001"],
+      "objective": "Parse yarn 1 classic yarn.lock format to extract dependency names and versions.",
+      "context_files": [
+        "docs/briefs/21-core-legacy-split.md",
+        "crates/resolver/src/dependency_index.rs"
+      ],
+      "interface_contract": "pub fn parse_yarn1_lockfile(content: &str) -> Result<LockfileDependencyIndex, LockfileError> — parses yarn.lock classic format (not YAML, custom format). Extracts package name from the key line (e.g., 'lodash@^4.17.21:') and version from the 'version' field. LockfileError gains: #[error(\"invalid yarn.lock syntax at line {line}\")] YarnSyntax { line: usize }.",
+      "test_file": "crates/resolver/tests/lockfile_tests.rs",
+      "test_filter": "test(yarn1_lockfile::)",
+      "verify_command": "cargo xtask verify --filter 'test(yarn1_lockfile::)'",
+      "deliverables": [
+        "crates/resolver/src/lockfile/yarn1.rs",
+        "crates/resolver/tests/lockfile_tests.rs"
+      ],
+      "smart": {
+        "specific": "Creates lockfile/yarn1.rs with parse_yarn1_lockfile(), custom parser for yarn 1 format",
+        "measurable": "cargo xtask verify --filter 'test(yarn1_lockfile::)' exits 0",
+        "actionable": "Yes — yarn.lock v1 format is simple line-based, well-documented",
+        "relevant": "PKG-006 uses this in lockfile auto-detection",
+        "timebound": "Yes — single session"
+      }
+    },
+    {
+      "id": "PKG-005",
+      "title": "Implement yarn 2+ lockfile parser (yarn.lock berry)",
+      "status": "pending",
+      "depends_on": ["PKG-001"],
+      "objective": "Parse yarn 2+ berry yarn.lock format to extract dependency names and versions.",
+      "context_files": [
+        "docs/briefs/21-core-legacy-split.md",
+        "crates/resolver/src/dependency_index.rs"
+      ],
+      "interface_contract": "pub fn parse_yarn_berry_lockfile(content: &str) -> Result<LockfileDependencyIndex, LockfileError> — parses yarn.lock berry format (YAML-like). Detects berry format via '__metadata' key. Extracts package name from resolution key and version from 'version' field.",
+      "test_file": "crates/resolver/tests/lockfile_tests.rs",
+      "test_filter": "test(yarn_berry_lockfile::)",
+      "verify_command": "cargo xtask verify --filter 'test(yarn_berry_lockfile::)'",
+      "deliverables": [
+        "crates/resolver/src/lockfile/yarn_berry.rs",
+        "crates/resolver/tests/lockfile_tests.rs"
+      ],
+      "smart": {
+        "specific": "Creates lockfile/yarn_berry.rs with parse_yarn_berry_lockfile(), detects berry via __metadata",
+        "measurable": "cargo xtask verify --filter 'test(yarn_berry_lockfile::)' exits 0",
+        "actionable": "Yes — yarn berry format documented, __metadata key distinguishes from v1",
+        "relevant": "PKG-006 uses this in lockfile auto-detection",
+        "timebound": "Yes — single session"
+      }
+    },
+    {
+      "id": "PKG-006",
+      "title": "Implement lockfile auto-detection and unified loader",
+      "status": "pending",
+      "depends_on": ["PKG-002", "PKG-003", "PKG-004", "PKG-005"],
+      "objective": "Auto-detect the project's lockfile from the git root and dispatch to the correct parser. Support npm, pnpm, yarn 1, and yarn 2+.",
+      "context_files": [
+        "docs/briefs/21-core-legacy-split.md",
+        "crates/resolver/src/lockfile/npm.rs",
+        "crates/resolver/src/lockfile/pnpm.rs",
+        "crates/resolver/src/lockfile/yarn1.rs",
+        "crates/resolver/src/lockfile/yarn_berry.rs",
+        "crates/resolver/src/dependency_index.rs"
+      ],
+      "interface_contract": "pub fn load_dependency_index(root: &Path, vfs: &dyn Vfs) -> Result<Option<LockfileDependencyIndex>, LockfileError> — looks for lockfiles in order: pnpm-lock.yaml, package-lock.json, yarn.lock. If pnpm-lock.yaml exists, parse as pnpm. If package-lock.json exists, parse as npm. If yarn.lock exists, check for __metadata to distinguish berry vs classic. Returns None if no lockfile found. pub fn lockfile_content_hash(root: &Path, vfs: &dyn Vfs) -> Option<[u8; 8]> — xxHash3-64 of lockfile contents for cache invalidation.",
+      "test_file": "crates/resolver/tests/lockfile_tests.rs",
+      "test_filter": "test(lockfile_detection::)",
+      "verify_command": "cargo xtask verify --filter 'test(lockfile_detection::)'",
+      "deliverables": [
+        "crates/resolver/src/lockfile/mod.rs",
+        "crates/resolver/tests/lockfile_tests.rs"
+      ],
+      "smart": {
+        "specific": "Updates lockfile/mod.rs with load_dependency_index() and lockfile_content_hash(), auto-detects lockfile type",
+        "measurable": "cargo xtask verify --filter 'test(lockfile_detection::)' exits 0",
+        "actionable": "Yes — all parsers exist, detection is file-existence checks + yarn format detection",
+        "relevant": "PKG-007 uses load_dependency_index() in the specifier reducer",
+        "timebound": "Yes — single session"
+      }
+    },
+    {
+      "id": "PKG-007",
+      "title": "Implement PackageManagerReducer specifier reducer",
+      "status": "pending",
+      "depends_on": ["PKG-006"],
+      "objective": "Create the specifier reducer that uses the lockfile dependency index to validate bare specifiers as installed packages and emit UNKNOWN_SPECIFIER diagnostics for unrecognised specifiers.",
+      "context_files": [
+        "docs/briefs/21-core-legacy-split.md",
+        "crates/resolver/src/dependency_index.rs",
+        "crates/resolver/src/lockfile/mod.rs",
+        "crates/graph/src/reducer/traits.rs",
+        "crates/graph/src/reducer/types.rs",
+        "crates/graph/src/reducer/builtins/workspace.rs",
+        "crates/graph/src/facts_pipeline.rs",
+        "crates/core/src/config.rs",
+        "crates/core/src/annotations.rs"
+      ],
+      "interface_contract": "#[derive(Debug)] pub struct PackageManagerReducer { index: LockfileDependencyIndex } impl PackageManagerReducer { pub fn new(index: LockfileDependencyIndex) -> Self; } impl SpecifierReducer for PackageManagerReducer { fn name(&self) -> &str { \"PackageManager\" } fn resolve(&self, ctx: &SpecifierContext<'_>) -> SpecifierResult — skips relative specifiers. Extracts package name from bare specifier. If in index: return External with ExternalDependency edge annotation. If not in index and no downstream reducer will handle it: emit UNKNOWN_SPECIFIER diagnostic. Otherwise: Skip. fn context_fingerprint(&self, ...) -> String; } compose_pipeline adds PackageManagerReducer when config.provisions.package_manager == true, loading index via load_dependency_index().",
+      "test_file": "crates/graph/tests/package_manager_reducer_tests.rs",
+      "test_filter": "test(package_manager_reducer::)",
+      "verify_command": "cargo xtask verify --filter 'test(package_manager_reducer::)'",
+      "deliverables": [
+        "crates/graph/src/reducer/builtins/package_manager.rs",
+        "crates/graph/src/reducer/builtins/mod.rs",
+        "crates/graph/src/facts_pipeline.rs",
+        "crates/graph/tests/package_manager_reducer_tests.rs"
+      ],
+      "smart": {
+        "specific": "Creates package_manager.rs implementing SpecifierReducer with lockfile index lookup, wires into compose_pipeline()",
+        "measurable": "cargo xtask verify --filter 'test(package_manager_reducer::)' exits 0, then cargo xtask verify passes full suite",
+        "actionable": "Yes — DependencyIndex trait and load function exist; SpecifierReducer pattern from workspace.rs",
+        "relevant": "Enables distinguishing installed deps from unknown specifiers; completes the package-manager provision",
+        "timebound": "Yes — single session"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "id": 1,
+      "name": "Types and trait",
+      "task_ids": ["PKG-001"]
+    },
+    {
+      "id": 2,
+      "name": "Lockfile parsers",
+      "task_ids": ["PKG-002", "PKG-003", "PKG-004", "PKG-005"]
+    },
+    {
+      "id": 3,
+      "name": "Detection and reducer",
+      "task_ids": ["PKG-006", "PKG-007"]
+    }
+  ]
+}

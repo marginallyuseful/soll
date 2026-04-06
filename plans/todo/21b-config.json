@@ -1,0 +1,168 @@
+{
+  "$schema": "../tasks.schema.json",
+  "tasks": [
+    {
+      "id": "CFG-001",
+      "title": "Define FilescopeConfig, Provisions, and Collectors types",
+      "status": "pending",
+      "depends_on": [],
+      "objective": "Create the configuration types that represent the parsed filescope.toml file, with all provision and collector boolean flags defaulting to false.",
+      "context_files": [
+        "docs/briefs/21-core-legacy-split.md",
+        "crates/core/src/lib.rs",
+        "crates/core/Cargo.toml"
+      ],
+      "interface_contract": "#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)] pub struct FilescopeConfig { pub provisions: Provisions, pub collectors: Collectors } #[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)] pub struct Provisions { #[serde(default)] pub file_relative: bool, #[serde(default)] pub extension_probing: bool, #[serde(default)] pub package_manager: bool, #[serde(default)] pub workspaces: bool, #[serde(default)] pub tsconfig_paths: bool, #[serde(default)] pub barrels: bool, #[serde(default)] pub star_exports: bool, #[serde(default)] pub star_imports: bool } #[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)] pub struct Collectors { #[serde(default, alias = \"jest-mock\")] pub jest_mock: bool, #[serde(default, alias = \"dynamic-require\")] pub dynamic_require: bool, #[serde(default, alias = \"react-lazy\")] pub react_lazy: bool } impl FilescopeConfig { pub fn core_only() -> Self; pub fn content_hash(&self) -> [u8; 8]; }",
+      "test_file": "crates/core/tests/config_tests.rs",
+      "test_filter": "test(filescope_config::)",
+      "verify_command": "cargo xtask verify --filter 'test(filescope_config::)'",
+      "deliverables": [
+        "crates/core/src/config.rs",
+        "crates/core/src/lib.rs",
+        "crates/core/Cargo.toml",
+        "crates/core/tests/config_tests.rs"
+      ],
+      "smart": {
+        "specific": "Creates config.rs with FilescopeConfig, Provisions, Collectors structs; adds toml dep to Cargo.toml; re-exports from lib.rs",
+        "measurable": "cargo xtask verify --filter 'test(filescope_config::)' exits 0",
+        "actionable": "Yes — self-contained types, serde derives handle TOML deserialization",
+        "relevant": "CFG-002 uses these types for file parsing; CFG-003 uses them for pipeline composition",
+        "timebound": "Yes — single session"
+      }
+    },
+    {
+      "id": "CFG-002",
+      "title": "Implement filescope.toml discovery and parsing",
+      "status": "pending",
+      "depends_on": ["CFG-001"],
+      "objective": "Implement loading filescope.toml from the git root, parsing it into FilescopeConfig, and reporting hard errors for unknown keys.",
+      "context_files": [
+        "docs/briefs/21-core-legacy-split.md",
+        "crates/core/src/config.rs",
+        "crates/core/src/error.rs"
+      ],
+      "interface_contract": "impl FilescopeConfig { pub fn load(root: &Path) -> Result<Self, ConfigError>; pub fn from_toml(content: &str) -> Result<Self, ConfigError>; } #[derive(Debug, thiserror::Error)] pub enum ConfigError { #[error(\"failed to read filescope.toml: {0}\")] IoError(#[from] std::io::Error), #[error(\"invalid filescope.toml: {0}\")] ParseError(String), #[error(\"unknown key '{key}' in [{section}]\")] UnknownKey { section: String, key: String } } — load() looks for filescope.toml at root, returns Default if missing. from_toml() parses content, validates no unknown keys in [provisions] and [collectors].",
+      "test_file": "crates/core/tests/config_tests.rs",
+      "test_filter": "test(config_loading::)",
+      "verify_command": "cargo xtask verify --filter 'test(config_loading::)'",
+      "deliverables": [
+        "crates/core/src/config.rs",
+        "crates/core/tests/config_tests.rs"
+      ],
+      "smart": {
+        "specific": "Adds load() and from_toml() methods, ConfigError enum, unknown-key validation via toml::Value introspection",
+        "measurable": "cargo xtask verify --filter 'test(config_loading::)' exits 0",
+        "actionable": "Yes — toml crate added in CFG-001, config.rs has the struct",
+        "relevant": "CFG-003 calls load() at pipeline startup; 21e CLI passes config through",
+        "timebound": "Yes — single session"
+      }
+    },
+    {
+      "id": "CFG-003",
+      "title": "Config-driven pipeline composition",
+      "status": "pending",
+      "depends_on": ["CFG-002"],
+      "objective": "Replace the hardcoded pipeline composition in FactsPipelineBuilder with config-driven composition that only adds reducers for enabled provisions.",
+      "context_files": [
+        "docs/briefs/21-core-legacy-split.md",
+        "crates/core/src/config.rs",
+        "crates/graph/src/facts_pipeline.rs",
+        "crates/graph/src/reducer/pipeline.rs",
+        "crates/graph/src/reducer/builtins/mod.rs",
+        "crates/graph/src/reducer/builtins/extension_probe.rs",
+        "crates/graph/src/reducer/builtins/workspace.rs",
+        "crates/graph/src/reducer/builtins/barrel_classifier.rs"
+      ],
+      "interface_contract": "pub fn compose_pipeline(config: &FilescopeConfig) -> Pipeline — always adds ExactMatchReducer (new). Conditionally adds: FileRelativeReducer (file_relative), ExtensionProbeReducer (extension_probing), WorkspaceReducer (workspaces), BarrelClassifierReducer (barrels). FactsPipelineBuilder gains: pub fn with_config(self, config: &FilescopeConfig) -> Self. FactsPipelineBuilder::build() calls compose_pipeline() instead of hardcoded pipeline construction.",
+      "test_file": "crates/graph/tests/config_pipeline_tests.rs",
+      "test_filter": "test(config_pipeline::)",
+      "verify_command": "cargo xtask verify --filter 'test(config_pipeline::)'",
+      "deliverables": [
+        "crates/graph/src/facts_pipeline.rs",
+        "crates/graph/tests/config_pipeline_tests.rs"
+      ],
+      "smart": {
+        "specific": "Modifies FactsPipelineBuilder to accept FilescopeConfig, compose_pipeline() conditionally adds reducers",
+        "measurable": "cargo xtask verify --filter 'test(config_pipeline::)' exits 0, then cargo xtask verify passes full suite",
+        "actionable": "Yes — all reducer types exist; ExactMatchReducer is created in 21c-core-pipeline but pipeline composition can gate existing reducers now",
+        "relevant": "All provision-gated behaviour depends on this; 21e CLI passes config here",
+        "timebound": "Yes — single session"
+      },
+      "notes": "ExactMatchReducer doesn't exist yet at this point — use ExtensionProbeReducer as the always-on reducer until 21c-core-pipeline creates ExactMatchReducer. The key deliverable here is the config-driven gating of WorkspaceReducer and BarrelClassifierReducer."
+    },
+    {
+      "id": "CFG-004",
+      "title": "Config-driven collector composition",
+      "status": "pending",
+      "depends_on": ["CFG-002"],
+      "objective": "Replace the hardcoded collector composition with config-driven composition that only adds collectors for enabled [collectors] flags.",
+      "context_files": [
+        "docs/briefs/21-core-legacy-split.md",
+        "crates/core/src/config.rs",
+        "crates/facts/src/custom/registry.rs",
+        "crates/facts/src/custom/jest_mock.rs",
+        "crates/facts/src/custom/dynamic_require.rs",
+        "crates/facts/src/custom/react_lazy.rs",
+        "crates/graph/src/facts_pipeline.rs",
+        "crates/cli/src/graph_builder.rs"
+      ],
+      "interface_contract": "pub fn compose_collectors(config: &FilescopeConfig) -> FactCollectorRegistry — conditionally adds JestMockCollector (jest_mock), DynamicRequireCollector (dynamic_require), ReactLazyCollector (react_lazy). Returns empty registry when no collectors enabled. graph_builder.rs and facts_pipeline.rs call compose_collectors() instead of with_defaults().",
+      "test_file": "crates/facts/tests/config_collector_tests.rs",
+      "test_filter": "test(config_collectors::)",
+      "verify_command": "cargo xtask verify --filter 'test(config_collectors::)'",
+      "deliverables": [
+        "crates/facts/src/custom/registry.rs",
+        "crates/graph/src/facts_pipeline.rs",
+        "crates/cli/src/graph_builder.rs",
+        "crates/facts/tests/config_collector_tests.rs"
+      ],
+      "smart": {
+        "specific": "Adds compose_collectors() function, updates graph_builder and facts_pipeline to use it",
+        "measurable": "cargo xtask verify --filter 'test(config_collectors::)' exits 0, then cargo xtask verify passes full suite",
+        "actionable": "Yes — all collector types exist, just need conditional composition",
+        "relevant": "Enables per-repo collector selection; used by 21e CLI",
+        "timebound": "Yes — single session"
+      }
+    },
+    {
+      "id": "CFG-005",
+      "title": "Include config content hash in graph cache key",
+      "status": "pending",
+      "depends_on": ["CFG-002"],
+      "objective": "Include FilescopeConfig::content_hash() in the graph-level cache key so that changing provisions or collectors triggers a full graph rebuild.",
+      "context_files": [
+        "docs/briefs/21-core-legacy-split.md",
+        "crates/core/src/config.rs",
+        "crates/graph/src/facts_pipeline.rs",
+        "crates/store/src/traits.rs"
+      ],
+      "interface_contract": "FactsPipelineBuilder::build() incorporates config.content_hash() into the graph cache key. If the config hash differs from the stored config hash, the graph cache is invalidated and a full rebuild is triggered. Config hash stored alongside graph cache via FactsCache or a parallel config_hash() method.",
+      "test_file": "crates/graph/tests/config_pipeline_tests.rs",
+      "test_filter": "test(config_cache_invalidation::)",
+      "verify_command": "cargo xtask verify --filter 'test(config_cache_invalidation::)'",
+      "deliverables": [
+        "crates/graph/src/facts_pipeline.rs",
+        "crates/graph/tests/config_pipeline_tests.rs"
+      ],
+      "smart": {
+        "specific": "Threads config hash into graph cache key, invalidates on mismatch",
+        "measurable": "cargo xtask verify --filter 'test(config_cache_invalidation::)' exits 0",
+        "actionable": "Yes — content_hash() defined in CFG-001, cache key construction in facts_pipeline.rs",
+        "relevant": "Ensures cache correctness when provisions change; required for correct core/legacy switching",
+        "timebound": "Yes — single session"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "id": 1,
+      "name": "Config types and parsing",
+      "task_ids": ["CFG-001", "CFG-002"]
+    },
+    {
+      "id": 2,
+      "name": "Config-driven composition and caching",
+      "task_ids": ["CFG-003", "CFG-004", "CFG-005"]
+    }
+  ]
+}
