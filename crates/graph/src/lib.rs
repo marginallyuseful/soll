@@ -7,6 +7,7 @@
 
 pub mod affected;
 pub mod base_build;
+pub mod compose;
 pub mod cycles;
 pub mod facts_pipeline;
 pub mod reducer;

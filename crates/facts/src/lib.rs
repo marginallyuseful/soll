@@ -54,4 +54,10 @@ pub mod collection;
 /// deserialised from the persistent cache without losing information.
 pub mod cache_convert;
 
+/// Config-driven fact collector composition.
+///
+/// Builds a [`FactCollectorRegistry`](custom::registry::FactCollectorRegistry)
+/// from a [`FilescopeConfig`](filescope_core::config::FilescopeConfig).
+pub mod compose;
+
 pub mod custom;

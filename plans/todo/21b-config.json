@@ -68,7 +68,7 @@
     {
       "id": "CFG-003",
       "title": "Implement compose_pipeline() for config-driven reducer pipeline",
-      "status": "pending",
+      "status": "done",
       "depends_on": [
         "CFG-002"
       ],
@@ -100,12 +100,14 @@
         "relevant": "CFG-005 uses compose_pipeline() in FactsPipelineBuilder; plan 21c will add ExactMatchReducer to this function",
         "timebound": "Yes — single session"
       },
-      "notes": "ExtensionProbeReducer is always-on for now (file_relative defaults to true). Plan 21c will add ExactMatchReducer as a second specifier reducer."
+      "notes": "ExtensionProbeReducer is always-on for now (file_relative defaults to true). Plan 21c will add ExactMatchReducer as a second specifier reducer.",
+      "started_at": "2026-04-06T12:23:15.254058Z",
+      "completed_at": "2026-04-06T12:24:54.676046Z"
     },
     {
       "id": "CFG-004",
       "title": "Implement compose_collectors() for config-driven fact collector composition",
-      "status": "pending",
+      "status": "done",
       "depends_on": [
         "CFG-002"
       ],
@@ -136,7 +138,9 @@
         "relevant": "CFG-005 uses compose_collectors() in the CLI entry point",
         "timebound": "Yes — single session"
       },
-      "notes": "Currently a thin wrapper around with_defaults(). Future config fields (e.g. [collectors] section) will gate individual collectors."
+      "notes": "Currently a thin wrapper around with_defaults(). Future config fields (e.g. [collectors] section) will gate individual collectors.",
+      "started_at": "2026-04-06T12:23:15.850575Z",
+      "completed_at": "2026-04-06T12:24:55.143540Z"
     },
     {
       "id": "CFG-005",
