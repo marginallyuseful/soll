@@ -7,5 +7,7 @@
 pub mod barrel_classifier;
 /// TypeScript extension probing for specifier resolution.
 pub mod extension_probe;
+/// Lockfile-based package specifier resolution.
+pub mod package_manager;
 /// Workspace package specifier resolution.
 pub mod workspace;

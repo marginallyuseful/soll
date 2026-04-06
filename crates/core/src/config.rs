@@ -106,6 +106,15 @@ pub struct ResolveConfig {
     /// Default: `true`.
     #[serde(default = "default_true")]
     pub workspaces: bool,
+
+    /// When `true`, enables lockfile-based package specifier resolution.
+    ///
+    /// Maps to [`PackageManagerReducer`] in the pipeline. When enabled, bare
+    /// specifiers like `"lodash"` are validated against the project lockfile
+    /// (npm, pnpm, yarn, bun) and resolved as `External` if found.
+    /// Default: `false`.
+    #[serde(default)]
+    pub package_manager: bool,
 }
 
 impl Default for ResolveConfig {
@@ -114,6 +123,7 @@ impl Default for ResolveConfig {
             file_relative: true,
             tsconfig_paths: false,
             workspaces: true,
+            package_manager: false,
         }
     }
 }

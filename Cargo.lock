@@ -588,14 +588,17 @@ name = "filescope-resolver"
 version = "0.1.0"
 dependencies = [
  "filescope-core",
+ "filescope-lockfile",
  "filescope-parser",
  "glob",
  "ignore",
+ "postcard",
  "rayon",
  "rustc-hash",
  "serde",
  "serde_json",
  "serde_yaml",
+ "xxhash-rust",
 ]
 
 [[package]]

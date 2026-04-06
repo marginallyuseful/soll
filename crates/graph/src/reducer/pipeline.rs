@@ -90,6 +90,14 @@ impl Pipeline {
         self
     }
 
+    /// Returns an iterator over the names of all registered specifier reducers.
+    ///
+    /// Useful for tests and diagnostics that need to verify which reducers
+    /// are included in the pipeline.
+    pub fn specifier_reducer_names(&self) -> impl Iterator<Item = &str> {
+        self.specifier_reducers.iter().map(|r| r.name())
+    }
+
     /// Execute all reducers in order: specifier → graph → enrichment.
     ///
     /// **Specifier phase**: for each file in the facts map, for each import
