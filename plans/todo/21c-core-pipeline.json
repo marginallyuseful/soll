@@ -66,7 +66,7 @@
     {
       "id": "CORE-003",
       "title": "Implement FileRelativeReducer using shared utility",
-      "status": "pending",
+      "status": "done",
       "depends_on": [
         "CORE-001"
       ],
@@ -92,12 +92,14 @@
         "actionable": "Yes — resolve_utils from CORE-001 provides the path join; file_set from ReducerContext provides lookup",
         "relevant": "CORE-005 adds FileRelativeReducer behind file_relative provision",
         "timebound": "Yes — single session"
-      }
+      },
+      "started_at": "2026-04-06T13:04:03.256233Z",
+      "completed_at": "2026-04-06T13:05:58.466384Z"
     },
     {
       "id": "CORE-004",
       "title": "Refactor ExtensionProbeReducer to use shared utility",
-      "status": "pending",
+      "status": "done",
       "depends_on": [
         "CORE-001"
       ],
@@ -121,7 +123,9 @@
         "actionable": "Yes — resolve_utils extracts the exact logic being replaced; mechanical refactor",
         "relevant": "Cleans up ExtensionProbeReducer for the core/legacy split; shares code with FileRelativeReducer",
         "timebound": "Yes — single session"
-      }
+      },
+      "started_at": "2026-04-06T13:04:03.742738Z",
+      "completed_at": "2026-04-06T13:05:58.892201Z"
     },
     {
       "id": "CORE-005",

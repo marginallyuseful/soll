@@ -9,6 +9,8 @@ pub mod barrel_classifier;
 pub mod exact_match;
 /// TypeScript extension probing for specifier resolution.
 pub mod extension_probe;
+/// File-relative specifier resolution via path joining and file-set lookup.
+pub mod file_relative;
 /// Shared file-relative resolution utilities used by multiple reducers.
 pub mod resolve_utils;
 /// Workspace package specifier resolution.

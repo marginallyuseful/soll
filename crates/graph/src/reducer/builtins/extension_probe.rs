@@ -15,6 +15,7 @@ use filescope_resolver::extension_probing::{
 
 use xxhash_rust::xxh64::xxh64;
 
+use super::resolve_utils::is_relative_specifier;
 use crate::reducer::traits::SpecifierReducer;
 use crate::reducer::types::{ReducerContext, SpecifierResolution};
 
@@ -49,12 +50,8 @@ impl SpecifierReducer for ExtensionProbeReducer {
         from_file: &Path,
         ctx: &mut ReducerContext<'_>,
     ) -> SpecifierResolution {
-        // Only handle relative specifiers.
-        if !specifier.starts_with("./")
-            && !specifier.starts_with("../")
-            && specifier != "."
-            && specifier != ".."
-        {
+        // Only handle relative specifiers — delegate bare specifiers to other reducers.
+        if !is_relative_specifier(specifier) {
             return SpecifierResolution::Skip;
         }
 
