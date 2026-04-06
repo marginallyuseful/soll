@@ -4,6 +4,7 @@
 //! string interning, workspace topology, and portable path addressing. Every other crate
 //! in the workspace depends on `filescope_core`.
 
+pub mod annotations;
 pub mod category;
 pub mod config;
 pub mod error;
@@ -11,9 +12,11 @@ pub mod ids;
 pub mod interner;
 pub mod path;
 pub mod selector;
+pub mod symbol_flow;
 pub mod vfs;
 pub mod workspace;
 
+pub use annotations::{Annotation, Annotations};
 pub use category::{DataLanguage, FileCategory, Language};
 pub use config::FilescopeConfig;
 pub use error::{Diagnostic, DiagnosticBag, ErrorCode, LineColumn, Span};
@@ -21,5 +24,6 @@ pub use ids::{FileId, ModuleSpecifier, SymbolId};
 pub use interner::{InternId, Interner, InternerExt};
 pub use path::{normalize_path, RootRelativePath};
 pub use selector::FactSelector;
+pub use symbol_flow::{SymbolFlow, SYMBOL_FLOW_KEY};
 pub use vfs::{MemoryFs, OsFs, Vfs};
 pub use workspace::{WorkspaceDiscovery, WorkspacePackage, WorkspaceTopology};

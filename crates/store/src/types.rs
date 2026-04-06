@@ -13,6 +13,18 @@ use serde::{Deserialize, Serialize};
 /// way. Readers must reject data whose version does not match.
 pub const CACHE_SCHEMA_VERSION: u32 = 1;
 
+/// A single key-value annotation entry in the cached format.
+///
+/// Stores the annotation key and its raw postcard-serialized value bytes.
+/// This is the cache representation of [`filescope_core::annotations::Annotation`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CachedAnnotation {
+    /// Human-readable identifier for this annotation.
+    pub key: String,
+    /// Postcard-serialized value bytes.
+    pub value: Vec<u8>,
+}
+
 /// A fully parsed set of facts about a single source file, ready for caching.
 ///
 /// This is the top-level unit of cache storage: one `CachedFileFact` per file.
@@ -32,6 +44,21 @@ pub struct CachedFileFact {
     pub exports: Vec<CachedExportRecord>,
     /// Dynamic `import()` expressions found in the file.
     pub dynamic_imports: Vec<CachedDynamicImportRecord>,
+    /// Collector-contributed annotations in cached format.
+    ///
+    /// Each entry stores the raw postcard-serialized bytes from the
+    /// original [`Annotations`] bag. The cache layer round-trips these
+    /// without interpreting the values.
+    #[serde(default)]
+    pub annotations: Vec<CachedAnnotation>,
+    /// xxHash3-64 fingerprint of the active collector set at write time.
+    ///
+    /// When reading from cache, the pipeline compares this fingerprint
+    /// against the current registry's fingerprint. A mismatch means
+    /// the cached fact may be missing annotations from a newly-enabled
+    /// collector, so the cache entry is rejected.
+    #[serde(default)]
+    pub collector_fingerprint: [u8; 8],
 }
 
 /// A single static import statement.

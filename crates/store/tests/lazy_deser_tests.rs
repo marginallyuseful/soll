@@ -62,6 +62,8 @@ mod lazy_deser {
                     end: 220,
                 },
             }],
+            annotations: vec![],
+            collector_fingerprint: [0u8; 8],
         }
     }
 
@@ -74,6 +76,8 @@ mod lazy_deser {
             imports: vec![],
             exports: vec![],
             dynamic_imports: vec![],
+            annotations: vec![],
+            collector_fingerprint: [0u8; 8],
         }
     }
 

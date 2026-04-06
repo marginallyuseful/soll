@@ -6,8 +6,10 @@
 //! to register the four built-in collectors at once.
 
 use crate::custom::{
-    dynamic_require::DynamicRequireCollector, jest_mock::JestMockCollector,
-    react_lazy::ReactLazyCollector, traits::FactCollector,
+    dynamic_require::DynamicRequireCollector,
+    jest_mock::JestMockCollector,
+    react_lazy::ReactLazyCollector,
+    traits::{AstRequirement, FactCollector},
 };
 
 /// Owns an ordered list of [`FactCollector`] instances and provides iteration.
@@ -82,5 +84,35 @@ impl FactCollectorRegistry {
     /// import/export extraction and produces no test cases or dynamic imports.
     pub fn is_empty(&self) -> bool {
         self.collectors.is_empty()
+    }
+
+    /// The highest AST requirement across all registered collectors.
+    ///
+    /// If empty or all collectors return `None`, the pipeline can skip
+    /// the full parse. This is the hook for a future partial-parse
+    /// optimisation.
+    pub fn max_ast_requirement(&self) -> AstRequirement {
+        self.collectors
+            .iter()
+            .map(|c| c.ast_requirement())
+            .max()
+            .unwrap_or(AstRequirement::None)
+    }
+
+    /// Computes an 8-byte fingerprint of the active collector set.
+    ///
+    /// The fingerprint is an xxHash3-64 digest of sorted collector names
+    /// joined by NUL bytes. This ensures that enabling or disabling a
+    /// collector changes the fingerprint, which in turn invalidates
+    /// per-file caches that may be missing annotations from the
+    /// newly-enabled collector.
+    ///
+    /// The sort ensures that registration order does not affect the
+    /// fingerprint — only the set of active collector names matters.
+    pub fn fingerprint(&self) -> [u8; 8] {
+        let mut names: Vec<&str> = self.collectors.iter().map(|c| c.name()).collect();
+        names.sort();
+        let joined = names.join("\0");
+        xxhash_rust::xxh3::xxh3_64(joined.as_bytes()).to_le_bytes()
     }
 }

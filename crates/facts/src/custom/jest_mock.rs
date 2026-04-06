@@ -8,7 +8,7 @@ use filescope_core::{category::Language, DiagnosticBag, Interner, ModuleSpecifie
 use filescope_parser::types::DynamicImportRecord;
 use oxc_ast::ast::{Argument, Expression, Statement};
 
-use crate::custom::traits::{CollectorContext, CollectorOutput, FactCollector};
+use crate::custom::traits::{AstRequirement, CollectorContext, CollectorOutput, FactCollector};
 
 /// Detects `jest.mock('./path')` calls and produces dynamic dependency edges.
 ///
@@ -47,6 +47,10 @@ impl FactCollector for JestMockCollector {
         ]
     }
 
+    fn ast_requirement(&self) -> AstRequirement {
+        AstRequirement::FullAst
+    }
+
     /// Walk the entire oxc AST looking for `jest.mock(specifier)` calls.
     ///
     /// For each match where the specifier is a string literal, a
@@ -64,7 +68,10 @@ impl FactCollector for JestMockCollector {
             collect_jest_mocks_stmt(stmt, interner, &mut dynamic_imports);
         }
 
-        CollectorOutput { dynamic_imports }
+        CollectorOutput {
+            dynamic_imports,
+            ..Default::default()
+        }
     }
 }
 

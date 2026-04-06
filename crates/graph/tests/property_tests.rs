@@ -1,3 +1,4 @@
+use filescope_core::annotations::Annotations;
 use filescope_core::path::RootRelativePath;
 use filescope_core::{FileId, Interner};
 use filescope_graph::affected::AffectedSet;
@@ -16,7 +17,7 @@ fn build_graph(num_nodes: usize, edges: &[(usize, usize)]) -> (ImportGraph, Inte
         graph.add_node(FileNode {
             file_id,
             path: RootRelativePath::new(path),
-            is_barrel: false,
+            annotations: Annotations::new(),
         });
         ids.push(file_id);
     }
@@ -26,7 +27,7 @@ fn build_graph(num_nodes: usize, edges: &[(usize, usize)]) -> (ImportGraph, Inte
             graph.add_edge(FileEdge {
                 from: ids[from],
                 to: ids[to],
-                symbols: vec![],
+                annotations: Annotations::new(),
                 is_type_only: false,
                 kind: EdgeKind::Resolved,
             });

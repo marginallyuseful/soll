@@ -68,6 +68,9 @@ mod fact_collector_trait {
         fn languages(&self) -> &[filescope_core::category::Language] {
             &[filescope_core::category::Language::TypeScript]
         }
+        fn ast_requirement(&self) -> filescope_facts::custom::traits::AstRequirement {
+            filescope_facts::custom::traits::AstRequirement::None
+        }
         fn collect(
             &self,
             _ctx: &CollectorContext<'_>,
@@ -127,6 +130,9 @@ mod collector_registry {
             }
             fn languages(&self) -> &[filescope_core::category::Language] {
                 &[]
+            }
+            fn ast_requirement(&self) -> filescope_facts::custom::traits::AstRequirement {
+                filescope_facts::custom::traits::AstRequirement::None
             }
             fn collect(
                 &self,

@@ -3,6 +3,8 @@
 //! These tests define correctness for FGRAPH-001. They run under the
 //! `edge_kind` filter: `cargo xtask verify --filter edge_kind`.
 
+use filescope_core::annotations::Annotations;
+use filescope_core::symbol_flow::{SymbolFlow, SYMBOL_FLOW_KEY};
 use filescope_core::{FileId, Interner, SymbolId};
 use filescope_graph::types::{EdgeKind, FileEdge};
 
@@ -90,7 +92,7 @@ fn file_edge_kind_field_stores_resolved() {
     let edge = FileEdge {
         from,
         to,
-        symbols: vec![],
+        annotations: Annotations::new(),
         is_type_only: false,
         kind: EdgeKind::Resolved,
     };
@@ -108,7 +110,11 @@ fn file_edge_kind_field_stores_type_only() {
     let edge = FileEdge {
         from,
         to,
-        symbols: vec![sym],
+        annotations: {
+            let mut a = Annotations::new();
+            a.set(SYMBOL_FLOW_KEY, &SymbolFlow::named(vec![sym]));
+            a
+        },
         is_type_only: true,
         kind: EdgeKind::TypeOnly,
     };
@@ -125,7 +131,7 @@ fn file_edge_kind_field_stores_dynamic() {
     let edge = FileEdge {
         from,
         to,
-        symbols: vec![],
+        annotations: Annotations::new(),
         is_type_only: false,
         kind: EdgeKind::Dynamic,
     };
@@ -142,7 +148,7 @@ fn file_edge_kind_field_stores_side_effect() {
     let edge = FileEdge {
         from,
         to,
-        symbols: vec![],
+        annotations: Annotations::new(),
         is_type_only: false,
         kind: EdgeKind::SideEffect,
     };
@@ -159,7 +165,7 @@ fn file_edge_kind_field_stores_unresolved() {
     let edge = FileEdge {
         from,
         to,
-        symbols: vec![],
+        annotations: Annotations::new(),
         is_type_only: false,
         kind: EdgeKind::Unresolved,
     };
@@ -176,7 +182,7 @@ fn file_edge_kind_default_value_is_resolved() {
     let edge = FileEdge {
         from,
         to,
-        symbols: vec![],
+        annotations: Annotations::new(),
         is_type_only: false,
         kind: EdgeKind::default(),
     };

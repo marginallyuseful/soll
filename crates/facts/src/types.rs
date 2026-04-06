@@ -15,6 +15,7 @@
 
 use std::collections::HashMap;
 
+use filescope_core::annotations::Annotations;
 use filescope_core::category::FileCategory;
 use filescope_core::path::RootRelativePath;
 use filescope_core::selector::FactSelector;
@@ -97,6 +98,12 @@ pub struct FileFact {
     /// Specifiers in `imports` and `exports` are unresolved at this stage;
     /// the reducer maps them to concrete `FileId`s.
     pub parsed: ParsedFile,
+    /// Typed key-value metadata contributed by fact collectors.
+    ///
+    /// Each collector can write opaque data into this bag during extraction.
+    /// The annotations survive caching and are available to reducers and
+    /// graph consumers.
+    pub annotations: Annotations,
 }
 
 // ---------------------------------------------------------------------------

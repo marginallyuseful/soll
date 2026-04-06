@@ -12,6 +12,8 @@ mod store_trait {
             imports: vec![],
             exports: vec![],
             dynamic_imports: vec![],
+            annotations: vec![],
+            collector_fingerprint: [0u8; 8],
         }
     }
 

@@ -5,20 +5,20 @@ use crate::path::RootRelativePath;
 ///
 /// Wraps an [`InternId`] so that file paths are interned once and compared
 /// cheaply by integer equality throughout the pipeline.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct FileId(pub InternId);
 
 /// Identifies a named symbol (variable, function, class, etc.) within a file.
 ///
 /// Like [`FileId`], this is an interned identifier enabling O(1) comparisons.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct SymbolId(pub InternId);
 
 /// An interned module specifier string (e.g. `"./utils"` or `"react"`).
 ///
 /// Preserved verbatim from the source; resolution to a concrete file path
 /// happens in the resolver crate.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct ModuleSpecifier(pub InternId);
 
 impl FileId {

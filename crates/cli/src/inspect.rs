@@ -10,7 +10,9 @@
 use std::path::Path;
 
 use filescope_core::path::normalize_path;
+use filescope_core::symbol_flow::{SymbolFlow, SYMBOL_FLOW_KEY};
 use filescope_graph::facts_pipeline::GraphBuildResult;
+use filescope_graph::reducer::builtins::barrel_classifier::{BarrelInfo, BARREL_KEY};
 use filescope_graph::types::EdgeKind;
 use serde::Serialize;
 
@@ -141,7 +143,7 @@ pub fn inspect_file(
     };
 
     let file_id = node.file_id;
-    let is_barrel = node.is_barrel;
+    let is_barrel = node.annotations.get::<BarrelInfo>(BARREL_KEY).is_some();
 
     // Collect forward edges (files this file imports).
     // Prefer the node's root-relative path; fall back to stripping root from
@@ -158,11 +160,15 @@ pub fn inspect_file(
                 let raw = edge.to.resolve(&result.interner).to_string();
                 strip_root_prefix(&raw, root)
             };
-            let symbols: Vec<String> = edge
-                .symbols
-                .iter()
-                .map(|sym| sym.resolve(&result.interner).to_string())
-                .collect();
+            let flow: Option<SymbolFlow> = edge.annotations.get::<SymbolFlow>(SYMBOL_FLOW_KEY);
+            let symbols: Vec<String> = flow
+                .map(|f| {
+                    f.names
+                        .iter()
+                        .map(|sym| sym.resolve(&result.interner).to_string())
+                        .collect()
+                })
+                .unwrap_or_default();
             InspectEdge {
                 path,
                 kind: edge_kind_str(edge.kind, edge.is_type_only).to_string(),
@@ -183,11 +189,15 @@ pub fn inspect_file(
                 let raw = edge.from.resolve(&result.interner).to_string();
                 strip_root_prefix(&raw, root)
             };
-            let symbols: Vec<String> = edge
-                .symbols
-                .iter()
-                .map(|sym| sym.resolve(&result.interner).to_string())
-                .collect();
+            let flow: Option<SymbolFlow> = edge.annotations.get::<SymbolFlow>(SYMBOL_FLOW_KEY);
+            let symbols: Vec<String> = flow
+                .map(|f| {
+                    f.names
+                        .iter()
+                        .map(|sym| sym.resolve(&result.interner).to_string())
+                        .collect()
+                })
+                .unwrap_or_default();
             InspectEdge {
                 path,
                 kind: edge_kind_str(edge.kind, edge.is_type_only).to_string(),

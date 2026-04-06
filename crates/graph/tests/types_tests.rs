@@ -1,10 +1,36 @@
+use filescope_core::annotations::Annotations;
 use filescope_core::path::RootRelativePath;
+use filescope_core::symbol_flow::{SymbolFlow, SYMBOL_FLOW_KEY};
 use filescope_core::{FileId, Interner, SymbolId};
 use filescope_graph::{EdgeKind, FileEdge, FileNode, ImportGraph};
 
 /// Helper: create an interner pre-loaded with some file paths and symbols.
 fn setup_interner() -> Interner {
     Interner::new()
+}
+
+/// Helper: create a FileEdge with a SymbolFlow annotation.
+fn make_edge(
+    from: FileId,
+    to: FileId,
+    symbols: Vec<SymbolId>,
+    is_type_only: bool,
+    kind: EdgeKind,
+) -> FileEdge {
+    let mut annotations = Annotations::new();
+    let flow = if symbols.is_empty() {
+        SymbolFlow::file_level()
+    } else {
+        SymbolFlow::named(symbols)
+    };
+    annotations.set(SYMBOL_FLOW_KEY, &flow);
+    FileEdge {
+        from,
+        to,
+        kind,
+        is_type_only,
+        annotations,
+    }
 }
 
 #[test]
@@ -21,7 +47,7 @@ fn graph_types_add_single_node() {
     let node = FileNode {
         file_id,
         path: RootRelativePath::new("src/index.ts"),
-        is_barrel: false,
+        annotations: Annotations::new(),
     };
 
     let mut graph = ImportGraph::new();
@@ -31,24 +57,26 @@ fn graph_types_add_single_node() {
     let retrieved = graph.node(file_id).expect("node should exist");
     assert_eq!(retrieved.file_id, file_id);
     assert_eq!(retrieved.path, RootRelativePath::new("src/index.ts"));
-    assert!(!retrieved.is_barrel);
+    assert!(retrieved.annotations.is_empty());
 }
 
 #[test]
-fn graph_types_add_barrel_file_node() {
+fn graph_types_add_node_with_annotations() {
     let mut interner = setup_interner();
     let file_id = FileId::new(interner.intern("src/index.ts"));
+    let mut annotations = Annotations::new();
+    annotations.set("test", &42u32);
     let node = FileNode {
         file_id,
         path: RootRelativePath::new("src/index.ts"),
-        is_barrel: true,
+        annotations,
     };
 
     let mut graph = ImportGraph::new();
     graph.add_node(node);
 
     let retrieved = graph.node(file_id).unwrap();
-    assert!(retrieved.is_barrel);
+    assert_eq!(retrieved.annotations.get::<u32>("test"), Some(42));
 }
 
 #[test]
@@ -62,22 +90,21 @@ fn graph_types_add_edge_creates_forward_and_reverse_indices() {
     graph.add_node(FileNode {
         file_id: from_id,
         path: RootRelativePath::new("src/app.ts"),
-        is_barrel: false,
+        annotations: Annotations::new(),
     });
     graph.add_node(FileNode {
         file_id: to_id,
         path: RootRelativePath::new("src/utils.ts"),
-        is_barrel: false,
+        annotations: Annotations::new(),
     });
 
-    let edge = FileEdge {
-        from: from_id,
-        to: to_id,
-        symbols: vec![sym_id],
-        is_type_only: false,
-        kind: EdgeKind::Resolved,
-    };
-    graph.add_edge(edge);
+    graph.add_edge(make_edge(
+        from_id,
+        to_id,
+        vec![sym_id],
+        false,
+        EdgeKind::Resolved,
+    ));
 
     assert_eq!(graph.edge_count(), 1);
 
@@ -86,8 +113,12 @@ fn graph_types_add_edge_creates_forward_and_reverse_indices() {
     assert_eq!(imports.len(), 1);
     assert_eq!(imports[0].from, from_id);
     assert_eq!(imports[0].to, to_id);
-    assert_eq!(imports[0].symbols.len(), 1);
-    assert_eq!(imports[0].symbols[0], sym_id);
+    let flow: SymbolFlow = imports[0]
+        .annotations
+        .get(SYMBOL_FLOW_KEY)
+        .expect("edge should have symbol flow");
+    assert_eq!(flow.names.len(), 1);
+    assert_eq!(flow.names[0], sym_id);
     assert!(!imports[0].is_type_only);
 
     // Reverse: utils.ts is imported by app.ts
@@ -108,21 +139,21 @@ fn graph_types_type_only_edge() {
     graph.add_node(FileNode {
         file_id: from_id,
         path: RootRelativePath::new("src/handler.ts"),
-        is_barrel: false,
+        annotations: Annotations::new(),
     });
     graph.add_node(FileNode {
         file_id: to_id,
         path: RootRelativePath::new("src/types.ts"),
-        is_barrel: false,
+        annotations: Annotations::new(),
     });
 
-    graph.add_edge(FileEdge {
-        from: from_id,
-        to: to_id,
-        symbols: vec![sym_id],
-        is_type_only: true,
-        kind: EdgeKind::Resolved,
-    });
+    graph.add_edge(make_edge(
+        from_id,
+        to_id,
+        vec![sym_id],
+        true,
+        EdgeKind::Resolved,
+    ));
 
     let imports = graph.imports(from_id);
     assert_eq!(imports.len(), 1);
@@ -145,24 +176,12 @@ fn graph_types_multiple_edges_from_same_file() {
         graph.add_node(FileNode {
             file_id: id,
             path: RootRelativePath::new(path),
-            is_barrel: false,
+            annotations: Annotations::new(),
         });
     }
 
-    graph.add_edge(FileEdge {
-        from: from_id,
-        to: to_a,
-        symbols: vec![],
-        is_type_only: false,
-        kind: EdgeKind::Resolved,
-    });
-    graph.add_edge(FileEdge {
-        from: from_id,
-        to: to_b,
-        symbols: vec![],
-        is_type_only: false,
-        kind: EdgeKind::Resolved,
-    });
+    graph.add_edge(make_edge(from_id, to_a, vec![], false, EdgeKind::Resolved));
+    graph.add_edge(make_edge(from_id, to_b, vec![], false, EdgeKind::Resolved));
 
     assert_eq!(graph.edge_count(), 2);
     assert_eq!(graph.imports(from_id).len(), 2);
@@ -199,12 +218,12 @@ fn graph_types_nodes_iterator() {
     graph.add_node(FileNode {
         file_id: id_a,
         path: RootRelativePath::new("a.ts"),
-        is_barrel: false,
+        annotations: Annotations::new(),
     });
     graph.add_node(FileNode {
         file_id: id_b,
         path: RootRelativePath::new("b.ts"),
-        is_barrel: false,
+        annotations: Annotations::new(),
     });
 
     let nodes: Vec<_> = graph.nodes().collect();
@@ -224,24 +243,28 @@ fn graph_types_edge_with_multiple_symbols() {
     graph.add_node(FileNode {
         file_id: from_id,
         path: RootRelativePath::new("src/consumer.ts"),
-        is_barrel: false,
+        annotations: Annotations::new(),
     });
     graph.add_node(FileNode {
         file_id: to_id,
         path: RootRelativePath::new("src/lib.ts"),
-        is_barrel: false,
+        annotations: Annotations::new(),
     });
 
-    graph.add_edge(FileEdge {
-        from: from_id,
-        to: to_id,
-        symbols: vec![sym_a, sym_b, sym_c],
-        is_type_only: false,
-        kind: EdgeKind::Resolved,
-    });
+    graph.add_edge(make_edge(
+        from_id,
+        to_id,
+        vec![sym_a, sym_b, sym_c],
+        false,
+        EdgeKind::Resolved,
+    ));
 
     let imports = graph.imports(from_id);
-    assert_eq!(imports[0].symbols.len(), 3);
+    let flow: SymbolFlow = imports[0]
+        .annotations
+        .get(SYMBOL_FLOW_KEY)
+        .expect("edge should have symbol flow");
+    assert_eq!(flow.names.len(), 3);
 }
 
 #[test]

@@ -5,15 +5,16 @@
 //! with local Named or Default exports are not barrels. Empty files are not
 //! barrels.
 
+use filescope_graph::base_build::BaseGraphBuilder;
+use filescope_graph::reducer::builtins::barrel_classifier::BarrelClassifierReducer;
+use filescope_graph::reducer::builtins::barrel_classifier::{BarrelInfo, BARREL_KEY};
+use filescope_graph::reducer::pipeline::Pipeline;
+use filescope_graph::reducer::types::ReducerContext;
 use std::path::Path;
 
 use filescope_core::{DiagnosticBag, Interner, MemoryFs, WorkspaceTopology};
 use filescope_facts::collection::collect_facts;
 use filescope_facts::custom::registry::FactCollectorRegistry;
-use filescope_graph::base_build::BaseGraphBuilder;
-use filescope_graph::reducer::builtins::barrel_classifier::BarrelClassifierReducer;
-use filescope_graph::reducer::pipeline::Pipeline;
-use filescope_graph::reducer::types::ReducerContext;
 
 /// Helper that runs the barrel classifier pipeline over a set of files in a MemoryFs.
 fn run_barrel_classifier(fs: &MemoryFs, files: &[&str]) -> filescope_graph::types::ImportGraph {
@@ -65,7 +66,7 @@ fn barrel_classifier_pure_reexport_barrel() {
     let graph = run_barrel_classifier(&fs, &["/p/src/index.ts"]);
     let node = graph.nodes().next().expect("should have one node");
     assert!(
-        node.is_barrel,
+        node.annotations.get::<BarrelInfo>(BARREL_KEY).is_some(),
         "file with only re-exports should be classified as barrel"
     );
 }
@@ -81,7 +82,7 @@ fn barrel_classifier_mixed_local_and_reexport_not_barrel() {
     let graph = run_barrel_classifier(&fs, &["/p/src/index.ts"]);
     let node = graph.nodes().next().expect("should have one node");
     assert!(
-        !node.is_barrel,
+        !node.annotations.get::<BarrelInfo>(BARREL_KEY).is_some(),
         "file with mixed re-exports and local exports should NOT be barrel"
     );
 }
@@ -94,7 +95,7 @@ fn barrel_classifier_only_local_exports_not_barrel() {
     let graph = run_barrel_classifier(&fs, &["/p/src/a.ts"]);
     let node = graph.nodes().next().expect("should have one node");
     assert!(
-        !node.is_barrel,
+        !node.annotations.get::<BarrelInfo>(BARREL_KEY).is_some(),
         "file with only local named exports should NOT be barrel"
     );
 }
@@ -107,7 +108,7 @@ fn barrel_classifier_empty_file_not_barrel() {
     let graph = run_barrel_classifier(&fs, &["/p/src/empty.ts"]);
     let node = graph.nodes().next().expect("should have one node");
     assert!(
-        !node.is_barrel,
+        !node.annotations.get::<BarrelInfo>(BARREL_KEY).is_some(),
         "file with no exports should NOT be classified as barrel"
     );
 }
@@ -120,7 +121,7 @@ fn barrel_classifier_star_reexport_only_is_barrel() {
     let graph = run_barrel_classifier(&fs, &["/p/src/index.ts"]);
     let node = graph.nodes().next().expect("should have one node");
     assert!(
-        node.is_barrel,
+        node.annotations.get::<BarrelInfo>(BARREL_KEY).is_some(),
         "file with only star re-exports should be classified as barrel"
     );
 }
@@ -133,7 +134,7 @@ fn barrel_classifier_namespace_reexport_is_barrel() {
     let graph = run_barrel_classifier(&fs, &["/p/src/index.ts"]);
     let node = graph.nodes().next().expect("should have one node");
     assert!(
-        node.is_barrel,
+        node.annotations.get::<BarrelInfo>(BARREL_KEY).is_some(),
         "file with only namespace re-exports should be classified as barrel"
     );
 }

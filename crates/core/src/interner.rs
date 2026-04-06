@@ -7,7 +7,7 @@ use rustc_hash::FxHashMap;
 /// Stores a `u32` index into the interner's string table. Two `InternId`s
 /// are equal if and only if they refer to the same string, enabling O(1)
 /// equality checks on file paths, symbol names, and module specifiers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct InternId(pub u32);
 
 /// Deduplicating string table that maps strings to compact [`InternId`] handles.

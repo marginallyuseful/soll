@@ -1,6 +1,7 @@
 //! Tests for bidirectional FileFact ↔ CachedFileFact conversion.
 
 mod cache_convert {
+    use filescope_core::annotations::Annotations;
     use filescope_core::category::{DataLanguage, FileCategory, Language};
     use filescope_core::interner::Interner;
     use filescope_core::path::RootRelativePath;
@@ -204,6 +205,7 @@ mod cache_convert {
                     },
                 }],
             },
+            annotations: Annotations::new(),
         }
     }
 
@@ -213,7 +215,7 @@ mod cache_convert {
         let mut orig_interner = Interner::new();
         let original = build_rich_fact(&mut orig_interner);
 
-        let cached = to_cached(&original, &orig_interner);
+        let cached = to_cached(&original, &orig_interner, &[0u8; 8]);
 
         // Use a completely fresh interner for from_cached
         let mut fresh_interner = Interner::new();
@@ -348,7 +350,7 @@ mod cache_convert {
     fn to_cached_resolves_intern_ids_to_correct_strings() {
         let mut interner = Interner::new();
         let fact = build_rich_fact(&mut interner);
-        let cached = to_cached(&fact, &interner);
+        let cached = to_cached(&fact, &interner, &[0u8; 8]);
 
         assert_eq!(cached.path, "src/components/Button.tsx");
         assert_eq!(
@@ -405,9 +407,10 @@ mod cache_convert {
                 exports: vec![],
                 dynamic_imports: vec![],
             },
+            annotations: Annotations::new(),
         };
 
-        let cached = to_cached(&empty_fact, &interner);
+        let cached = to_cached(&empty_fact, &interner, &[0u8; 8]);
         assert!(cached.imports.is_empty());
         assert!(cached.exports.is_empty());
         assert!(cached.dynamic_imports.is_empty());
@@ -456,8 +459,9 @@ mod cache_convert {
                     exports: vec![],
                     dynamic_imports: vec![],
                 },
+                annotations: Annotations::new(),
             };
-            let cached = to_cached(&fact, &interner);
+            let cached = to_cached(&fact, &interner, &[0u8; 8]);
             let mut fresh = Interner::new();
             let restored = from_cached(&cached, &mut fresh);
             assert_eq!(
@@ -504,9 +508,10 @@ mod cache_convert {
                     }],
                     dynamic_imports: vec![],
                 },
+                annotations: Annotations::new(),
             };
 
-            let cached = to_cached(&fact, &interner);
+            let cached = to_cached(&fact, &interner, &[0u8; 8]);
             let mut fresh = Interner::new();
             let restored = from_cached(&cached, &mut fresh);
 
@@ -587,9 +592,10 @@ mod cache_convert {
                     },
                 }],
             },
+            annotations: Annotations::new(),
         };
 
-        let cached = to_cached(&fact, &interner);
+        let cached = to_cached(&fact, &interner, &[0u8; 8]);
         let mut fresh = Interner::new();
         let restored = from_cached(&cached, &mut fresh);
 

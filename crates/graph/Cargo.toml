@@ -14,6 +14,7 @@ filescope-facts = { path = "../facts" }
 filescope-resolver = { path = "../resolver" }
 filescope-store = { path = "../store" }
 rustc-hash = "2"
+serde = { version = "1", features = ["derive"] }
 xxhash-rust = { version = "0.8", features = ["xxh64"] }
 
 [dev-dependencies]

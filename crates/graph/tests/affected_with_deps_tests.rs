@@ -1,5 +1,6 @@
 //! Tests for AffectedSet::compute_with_deps — affected set with external package changes.
 
+use filescope_core::annotations::Annotations;
 use std::collections::HashSet;
 use std::path::PathBuf;
 
@@ -18,7 +19,7 @@ fn add_file(graph: &mut ImportGraph, interner: &mut Interner, path: &str) -> Fil
     graph.add_node(FileNode {
         file_id: id,
         path: RootRelativePath::new(path),
-        is_barrel: false,
+        annotations: Annotations::new(),
     });
     id
 }
@@ -39,7 +40,7 @@ fn affected_with_deps_file_only_changes_backward_compat() {
     graph.add_edge(FileEdge {
         from: id_b,
         to: id_a,
-        symbols: vec![],
+        annotations: Annotations::new(),
         is_type_only: false,
         kind: EdgeKind::Resolved,
     });
@@ -91,7 +92,7 @@ fn affected_with_deps_package_change_propagates_to_importers_of_importers() {
     graph.add_edge(FileEdge {
         from: id_b,
         to: id_a,
-        symbols: vec![],
+        annotations: Annotations::new(),
         is_type_only: false,
         kind: EdgeKind::Resolved,
     });
@@ -124,7 +125,7 @@ fn affected_with_deps_mixed_file_and_package_changes() {
     graph.add_edge(FileEdge {
         from: id_b,
         to: id_a,
-        symbols: vec![],
+        annotations: Annotations::new(),
         is_type_only: false,
         kind: EdgeKind::Resolved,
     });

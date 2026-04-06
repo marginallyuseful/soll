@@ -8,6 +8,7 @@
 use std::collections::HashSet;
 use std::path::Path;
 
+use filescope_core::annotations::Annotations;
 use filescope_core::{MemoryFs, WorkspaceTopology};
 use filescope_graph::affected::AffectedSet;
 use filescope_graph::facts_pipeline::FactsPipelineBuilder;
@@ -151,7 +152,7 @@ fn affected_cli_changed_package_propagates_to_importing_files() {
     graph.add_node(FileNode {
         file_id,
         path: RootRelativePath::new("src/app.ts"),
-        is_barrel: false,
+        annotations: Annotations::new(),
     });
     graph.add_external_node(ExternalNode {
         name: "lodash".to_string(),

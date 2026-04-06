@@ -1,0 +1,250 @@
+{
+  "$schema": "../tasks.schema.json",
+  "tasks": [
+    {
+      "id": "ANN-001",
+      "title": "Define Annotations bag type in crates/core",
+      "status": "done",
+      "depends_on": [],
+      "objective": "Create the Annotations type — a typed key-value bag with postcard-serialized values — that will be used on FileFact, FileNode, and FileEdge to carry opaque metadata from collectors and reducers.",
+      "context_files": [
+        "docs/briefs/21-core-legacy-split.md",
+        "crates/core/src/lib.rs",
+        "crates/core/Cargo.toml"
+      ],
+      "interface_contract": "#[derive(Debug, Clone, Default, Serialize, Deserialize)] pub struct Annotation { pub key: String, pub value: Vec<u8> } #[derive(Debug, Clone, Default, Serialize, Deserialize)] pub struct Annotations { entries: Vec<Annotation> } impl Annotations { pub fn new() -> Self; pub fn set<T: Serialize>(&mut self, key: &str, value: &T); pub fn get<T: DeserializeOwned>(&self, key: &str) -> Option<T>; pub fn has(&self, key: &str) -> bool; pub fn remove(&mut self, key: &str) -> bool; pub fn keys(&self) -> impl Iterator<Item = &str>; pub fn len(&self) -> usize; pub fn is_empty(&self) -> bool; pub fn merge(&mut self, other: Annotations); pub fn raw_entries(&self) -> &[Annotation]; }",
+      "test_file": "crates/core/tests/annotations_tests.rs",
+      "test_filter": "test(annotations::)",
+      "verify_command": "cargo xtask verify --filter 'test(annotations::)'",
+      "deliverables": [
+        "crates/core/src/annotations.rs",
+        "crates/core/src/lib.rs",
+        "crates/core/Cargo.toml",
+        "crates/core/tests/annotations_tests.rs"
+      ],
+      "smart": {
+        "specific": "Creates annotations.rs with Annotation + Annotations types, adds serde + postcard deps to core Cargo.toml, re-exports from lib.rs",
+        "measurable": "cargo xtask verify --filter 'test(annotations::)' exits 0",
+        "actionable": "Yes — self-contained type with no dependencies on other crates beyond serde/postcard",
+        "relevant": "ANN-002, ANN-003, ANN-004 all depend on this type",
+        "timebound": "Yes — single session"
+      },
+      "started_at": "2026-04-06T12:18:57.593313Z",
+      "completed_at": "2026-04-06T12:21:59.374471Z"
+    },
+    {
+      "id": "ANN-002",
+      "title": "Define SymbolFlow edge annotation type",
+      "status": "done",
+      "depends_on": [
+        "ANN-001"
+      ],
+      "objective": "Create the SymbolFlow type that tracks which symbol names flow through an import/export edge, replacing the current Vec<SymbolId> field on FileEdge.",
+      "context_files": [
+        "docs/briefs/21-core-legacy-split.md",
+        "crates/core/src/annotations.rs",
+        "crates/core/src/ids.rs",
+        "crates/graph/src/types.rs"
+      ],
+      "interface_contract": "#[derive(Debug, Clone, Serialize, Deserialize)] pub struct SymbolFlow { pub names: Vec<SymbolId>, pub is_wildcard: bool } impl SymbolFlow { pub fn named(names: Vec<SymbolId>) -> Self; pub fn wildcard() -> Self; pub fn file_level() -> Self; pub fn is_file_level(&self) -> bool; pub fn overlaps(&self, other: &SymbolFlow) -> bool; } pub const SYMBOL_FLOW_KEY: &str = \"symbols\";",
+      "test_file": "crates/core/tests/annotations_tests.rs",
+      "test_filter": "test(symbol_flow::)",
+      "verify_command": "cargo xtask verify --filter 'test(symbol_flow::)'",
+      "deliverables": [
+        "crates/core/src/symbol_flow.rs",
+        "crates/core/src/lib.rs",
+        "crates/core/tests/annotations_tests.rs"
+      ],
+      "smart": {
+        "specific": "Creates symbol_flow.rs with SymbolFlow struct, named/wildcard/file_level constructors, overlaps() for affected-set filtering, SYMBOL_FLOW_KEY constant",
+        "measurable": "cargo xtask verify --filter 'test(symbol_flow::)' exits 0",
+        "actionable": "Yes — depends only on SymbolId from ids.rs and serde",
+        "relevant": "ANN-003 uses SymbolFlow on FileEdge; ANN-005 reads it in affected-set",
+        "timebound": "Yes — single session"
+      },
+      "started_at": "2026-04-06T12:22:13.267058Z",
+      "completed_at": "2026-04-06T12:24:16.583202Z"
+    },
+    {
+      "id": "ANN-003",
+      "title": "Add Annotations to FileNode and FileEdge, remove is_barrel and symbols fields",
+      "status": "done",
+      "depends_on": [
+        "ANN-001",
+        "ANN-002"
+      ],
+      "objective": "Replace FileNode::is_barrel with a node annotation and FileEdge::symbols with a SymbolFlow edge annotation. Update all producers and consumers of the old fields.",
+      "context_files": [
+        "docs/briefs/21-core-legacy-split.md",
+        "crates/core/src/annotations.rs",
+        "crates/core/src/symbol_flow.rs",
+        "crates/graph/src/types.rs",
+        "crates/graph/src/base_build.rs",
+        "crates/graph/src/reducer/pipeline.rs",
+        "crates/graph/src/reducer/builtins/barrel_classifier.rs",
+        "crates/graph/src/affected.rs",
+        "crates/cli/src/inspect.rs",
+        "crates/cli/src/output.rs",
+        "crates/napi/src/conversions.rs"
+      ],
+      "interface_contract": "pub struct FileNode { pub file_id: FileId, pub path: RootRelativePath, pub annotations: Annotations } pub struct FileEdge { pub from: FileId, pub to: FileId, pub kind: EdgeKind, pub is_type_only: bool, pub annotations: Annotations } — BarrelClassifierReducer writes node annotation key \"barrel\" with BarrelInfo { has_star_export: bool }. Pipeline edge creation writes SymbolFlow annotation with key SYMBOL_FLOW_KEY. All reads of .is_barrel become .annotations.get::<BarrelInfo>(\"barrel\").is_some(). All reads of .symbols become .annotations.get::<SymbolFlow>(SYMBOL_FLOW_KEY).",
+      "test_file": "crates/graph/tests/annotation_migration_tests.rs",
+      "test_filter": "test(annotation_migration::)",
+      "verify_command": "cargo xtask verify --filter 'test(annotation_migration::)'",
+      "deliverables": [
+        "crates/graph/src/types.rs",
+        "crates/graph/src/base_build.rs",
+        "crates/graph/src/reducer/pipeline.rs",
+        "crates/graph/src/reducer/builtins/barrel_classifier.rs",
+        "crates/cli/src/inspect.rs",
+        "crates/cli/src/output.rs",
+        "crates/napi/src/conversions.rs",
+        "crates/graph/tests/annotation_migration_tests.rs"
+      ],
+      "smart": {
+        "specific": "Modifies FileNode and FileEdge structs, updates BarrelClassifierReducer, pipeline edge creation, CLI inspect/output, NAPI conversions",
+        "measurable": "cargo xtask verify --filter 'test(annotation_migration::)' exits 0, then cargo xtask verify passes full suite",
+        "actionable": "Yes — all consumers listed in context_files, mechanical field replacement",
+        "relevant": "ANN-005 updates affected-set to use SymbolFlow annotations from these edges",
+        "timebound": "Yes — single session"
+      },
+      "started_at": "2026-04-06T12:24:37.021779Z",
+      "completed_at": "2026-04-06T12:34:39.475436Z"
+    },
+    {
+      "id": "ANN-004",
+      "title": "Add Annotations to FileFact/CachedFileFact and AstRequirement to FactCollector trait",
+      "status": "done",
+      "depends_on": [
+        "ANN-001"
+      ],
+      "objective": "Add an Annotations bag to FileFact and CachedFileFact so that fact collectors can contribute opaque metadata that survives caching. Add the AstRequirement enum and ast_requirement() method to the FactCollector trait so collectors declare their parse-level needs, enabling future partial-parse optimisation.",
+      "context_files": [
+        "docs/briefs/21-core-legacy-split.md",
+        "crates/core/src/annotations.rs",
+        "crates/facts/src/types.rs",
+        "crates/facts/src/extract.rs",
+        "crates/facts/src/collection.rs",
+        "crates/facts/src/cache_convert.rs",
+        "crates/facts/src/custom/traits.rs",
+        "crates/store/src/types.rs"
+      ],
+      "interface_contract": "FileFact gains: pub annotations: Annotations. CachedFileFact gains: pub annotations: Vec<CachedAnnotation> where #[derive(Debug, Clone, Serialize, Deserialize)] pub struct CachedAnnotation { pub key: String, pub value: Vec<u8> }. CollectorOutput gains: pub annotations: Annotations. to_cached() serialises fact.annotations → cached.annotations. from_cached() deserialises cached.annotations → fact.annotations. extract_file_fact() merges all collector annotations into FileFact.annotations. New enum: #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)] pub enum AstRequirement { None, FullAst }. FactCollector trait gains: fn ast_requirement(&self) -> AstRequirement. FactCollectorRegistry gains: pub fn max_ast_requirement(&self) -> AstRequirement — returns max across all registered collectors, or None if empty. All existing collectors (JestMock, DynamicRequire, ReactLazy) return AstRequirement::FullAst. extract_file_fact checks registry.max_ast_requirement() to determine parse level (currently both paths produce full AST, but the branch is the hook for future partial-parse optimisation).",
+      "test_file": "crates/facts/tests/fact_annotation_tests.rs",
+      "test_filter": "test(fact_annotations::)",
+      "verify_command": "cargo xtask verify --filter 'test(fact_annotations::)'",
+      "deliverables": [
+        "crates/facts/src/types.rs",
+        "crates/facts/src/extract.rs",
+        "crates/facts/src/collection.rs",
+        "crates/facts/src/cache_convert.rs",
+        "crates/facts/src/custom/traits.rs",
+        "crates/store/src/types.rs",
+        "crates/facts/tests/fact_annotation_tests.rs"
+      ],
+      "smart": {
+        "specific": "Adds annotations field to FileFact, CachedFileFact, CollectorOutput; adds AstRequirement enum and ast_requirement() to FactCollector trait; adds max_ast_requirement() to registry; updates cache round-trip; updates collector merge and parse-level check in extract.rs",
+        "measurable": "cargo xtask verify --filter 'test(fact_annotations::)' exits 0, then cargo xtask verify passes full suite",
+        "actionable": "Yes — all affected files listed, changes are additive",
+        "relevant": "Enables collectors to contribute arbitrary typed data; ANN-006 adds cache fingerprinting",
+        "timebound": "Yes — single session"
+      },
+      "started_at": "2026-04-06T12:24:39.251317Z",
+      "completed_at": "2026-04-06T12:43:14.869309Z"
+    },
+    {
+      "id": "ANN-005",
+      "title": "Update affected-set to read SymbolFlow edge annotations",
+      "status": "done",
+      "depends_on": [
+        "ANN-003"
+      ],
+      "objective": "Migrate affected-set BFS from reading FileEdge.symbols to reading the SymbolFlow edge annotation. Barrel symbol-filtering uses SymbolFlow.overlaps().",
+      "context_files": [
+        "docs/briefs/21-core-legacy-split.md",
+        "crates/core/src/symbol_flow.rs",
+        "crates/graph/src/affected.rs",
+        "crates/graph/src/types.rs"
+      ],
+      "interface_contract": "In compute(): replace reads of edge.symbols with edge.annotations.get::<SymbolFlow>(SYMBOL_FLOW_KEY). barrel_forward_symbols() reads SymbolFlow from edges. importer_constraint() reads SymbolFlow from edges. BFSConstraint::BarrelNamed uses SymbolFlow.overlaps() for intersection.",
+      "test_file": "crates/graph/tests/affected_symbolflow_tests.rs",
+      "test_filter": "test(affected_symbolflow::)",
+      "verify_command": "cargo xtask verify --filter 'test(affected_symbolflow::)'",
+      "deliverables": [
+        "crates/graph/src/affected.rs",
+        "crates/graph/tests/affected_symbolflow_tests.rs"
+      ],
+      "smart": {
+        "specific": "Rewrites affected.rs to use SymbolFlow annotations from edges instead of direct .symbols field",
+        "measurable": "cargo xtask verify --filter 'test(affected_symbolflow::)' exits 0, then cargo xtask verify passes full suite",
+        "actionable": "Yes — affected.rs is the only file; SymbolFlow API from ANN-002 provides everything needed",
+        "relevant": "Completes annotations migration; required before provision-gated barrel handling in 21c",
+        "timebound": "Yes — single session"
+      },
+      "started_at": "2026-04-06T12:43:31.225977Z",
+      "completed_at": "2026-04-06T12:44:08.200480Z"
+    },
+    {
+      "id": "ANN-006",
+      "title": "Add collector fingerprint to cache key",
+      "status": "done",
+      "depends_on": [
+        "ANN-004"
+      ],
+      "objective": "Include a hash of the active collector names in per-file cache keys so that enabling/disabling a collector correctly invalidates caches.",
+      "context_files": [
+        "docs/briefs/21-core-legacy-split.md",
+        "crates/facts/src/collection.rs",
+        "crates/facts/src/custom/registry.rs",
+        "crates/store/src/traits.rs",
+        "crates/store/src/types.rs"
+      ],
+      "interface_contract": "FactCollectorRegistry gains: pub fn fingerprint(&self) -> [u8; 8] — xxHash3-64 of sorted collector names joined by '\\0'. FactsCache trait: get_by_content gains collector_fingerprint: &[u8; 8] parameter (or fingerprint is part of cache key construction). collect_facts passes registry.fingerprint() into all cache lookups and writes.",
+      "test_file": "crates/facts/tests/fact_annotation_tests.rs",
+      "test_filter": "test(collector_fingerprint::)",
+      "verify_command": "cargo xtask verify --filter 'test(collector_fingerprint::)'",
+      "deliverables": [
+        "crates/facts/src/collection.rs",
+        "crates/facts/src/custom/registry.rs",
+        "crates/store/src/traits.rs",
+        "crates/store/src/types.rs",
+        "crates/facts/tests/fact_annotation_tests.rs"
+      ],
+      "smart": {
+        "specific": "Adds fingerprint() to FactCollectorRegistry, threads through cache lookups/writes, updates FactsCache trait",
+        "measurable": "cargo xtask verify --filter 'test(collector_fingerprint::)' exits 0",
+        "actionable": "Yes — registry, cache trait, and collection.rs listed; fingerprint is xxHash3 of sorted names",
+        "relevant": "Ensures cache correctness when collector set changes; used by config-driven composition in 21b",
+        "timebound": "Yes — single session"
+      },
+      "started_at": "2026-04-06T12:44:22.276988Z",
+      "completed_at": "2026-04-06T12:47:59.971044Z"
+    }
+  ],
+  "phases": [
+    {
+      "id": 1,
+      "name": "Core types",
+      "task_ids": [
+        "ANN-001",
+        "ANN-002"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "Migrate graph and fact types",
+      "task_ids": [
+        "ANN-003",
+        "ANN-004"
+      ]
+    },
+    {
+      "id": 3,
+      "name": "Update consumers and cache",
+      "task_ids": [
+        "ANN-005",
+        "ANN-006"
+      ]
+    }
+  ]
+}

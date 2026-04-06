@@ -1,19 +1,21 @@
+use filescope_core::annotations::Annotations;
 use filescope_core::path::RootRelativePath;
 use filescope_core::{Diagnostic, ErrorCode, FileId, Interner};
+use filescope_graph::reducer::builtins::barrel_classifier::{BarrelInfo, BARREL_KEY};
 use filescope_graph::types::FileNode;
 
-/// Verifies that `FileNode::is_barrel` defaults to `false` so that existing
-/// call sites that do not set the flag remain correct without any changes.
+/// Verifies that `FileNode::annotations` defaults to empty so that existing
+/// call sites that do not set barrel info remain correct without any changes.
 #[test]
-fn reexport_types_file_node_is_barrel_defaults_to_false() {
+fn reexport_types_file_node_annotations_default_empty() {
     let mut interner = Interner::new();
     let file_id = FileId::new(interner.intern("src/index.ts"));
     let node = FileNode {
         file_id,
         path: RootRelativePath::new("src/index.ts"),
-        is_barrel: false,
+        annotations: Annotations::new(),
     };
-    assert!(!node.is_barrel);
+    assert!(node.annotations.get::<BarrelInfo>(BARREL_KEY).is_none());
 }
 
 /// Verifies that `ErrorCode::StarExportInBarrel` exists and can be used to
