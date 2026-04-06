@@ -36,7 +36,7 @@
     {
       "id": "CFG-002",
       "title": "Implement TOML parsing with deny_unknown_fields and load_or_default",
-      "status": "pending",
+      "status": "done",
       "depends_on": [
         "CFG-001"
       ],
@@ -61,7 +61,9 @@
         "actionable": "Yes — config.rs from CFG-001 and vfs.rs provide all needed context",
         "relevant": "CFG-003, CFG-004, CFG-005 all depend on being able to load config",
         "timebound": "Yes — single session"
-      }
+      },
+      "started_at": "2026-04-06T12:20:47.668456Z",
+      "completed_at": "2026-04-06T12:23:03.241156Z"
     },
     {
       "id": "CFG-003",

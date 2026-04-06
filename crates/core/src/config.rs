@@ -5,8 +5,12 @@
 //! The struct uses serde with kebab-case field names and `deny_unknown_fields`
 //! so that typos in config files produce hard errors instead of silent misconfig.
 
+use std::path::Path;
+
 use serde::{Deserialize, Serialize};
 use xxhash_rust::xxh3::xxh3_64;
+
+use crate::vfs::Vfs;
 
 /// Returns `true` — used as a serde default for boolean fields that default to enabled.
 fn default_true() -> bool {
@@ -45,6 +49,33 @@ impl FilescopeConfig {
     pub fn content_hash(&self) -> u64 {
         let canonical = toml::to_string(self).expect("FilescopeConfig always serializes to TOML");
         xxh3_64(canonical.as_bytes())
+    }
+
+    /// Parses a `FilescopeConfig` from a TOML string.
+    ///
+    /// Returns `Err(String)` when the TOML is syntactically invalid or contains
+    /// unknown keys (enforced by `deny_unknown_fields` on every struct).
+    pub fn from_toml(s: &str) -> Result<Self, String> {
+        toml::from_str(s).map_err(|e| e.to_string())
+    }
+
+    /// Loads config from `filescope.toml` in `root`, or returns [`Default`] if missing.
+    ///
+    /// Reads `{root}/filescope.toml` through the provided [`Vfs`]. If the file does
+    /// not exist, returns `FilescopeConfig::default()`. If the file exists but
+    /// contains invalid TOML or unknown keys, this function **panics** — a broken
+    /// config file is a hard error that should not be silently ignored.
+    pub fn load_or_default(root: &Path, vfs: &dyn Vfs) -> Self {
+        let config_path = root.join("filescope.toml");
+        match vfs.read_to_string(&config_path) {
+            Ok(contents) => Self::from_toml(&contents).unwrap_or_else(|e| {
+                panic!(
+                    "failed to parse filescope.toml at {}: {e}",
+                    config_path.display()
+                )
+            }),
+            Err(_) => Self::default(),
+        }
     }
 }
 

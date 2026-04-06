@@ -120,3 +120,97 @@ mod config_struct {
         assert!(result.is_err(), "unknown analysis key should be rejected");
     }
 }
+
+mod config_parsing {
+    use filescope_core::config::FilescopeConfig;
+    use filescope_core::vfs::MemoryFs;
+    use std::path::Path;
+
+    #[test]
+    fn from_toml_valid_full_config() {
+        let toml_str = r#"
+[resolve]
+file-relative = false
+tsconfig-paths = true
+workspaces = false
+
+[analysis]
+barrels = false
+"#;
+        let cfg = FilescopeConfig::from_toml(toml_str).expect("valid TOML should parse");
+        assert!(!cfg.resolve.file_relative);
+        assert!(cfg.resolve.tsconfig_paths);
+        assert!(!cfg.resolve.workspaces);
+        assert!(!cfg.analysis.barrels);
+    }
+
+    #[test]
+    fn from_toml_empty_string_returns_default() {
+        let cfg = FilescopeConfig::from_toml("").expect("empty should parse to default");
+        assert_eq!(cfg, FilescopeConfig::default());
+    }
+
+    #[test]
+    fn from_toml_partial_config_fills_defaults() {
+        let toml_str = "[resolve]\nworkspaces = false\n";
+        let cfg = FilescopeConfig::from_toml(toml_str).expect("partial should parse");
+        assert!(!cfg.resolve.workspaces);
+        assert!(cfg.resolve.file_relative);
+        assert!(cfg.analysis.barrels);
+    }
+
+    #[test]
+    fn from_toml_unknown_key_returns_error() {
+        let toml_str = "bogus = 42\n";
+        let result = FilescopeConfig::from_toml(toml_str);
+        assert!(result.is_err());
+        let err = result.unwrap_err();
+        assert!(
+            err.contains("unknown"),
+            "error should mention unknown key: {err}"
+        );
+    }
+
+    #[test]
+    fn from_toml_invalid_syntax_returns_error() {
+        let toml_str = "[resolve\nbroken";
+        let result = FilescopeConfig::from_toml(toml_str);
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn load_or_default_missing_file_returns_default() {
+        let fs = MemoryFs::new();
+        let root = Path::new("/project");
+        let cfg = FilescopeConfig::load_or_default(root, &fs);
+        assert_eq!(cfg, FilescopeConfig::default());
+    }
+
+    #[test]
+    fn load_or_default_reads_filescope_toml() {
+        let mut fs = MemoryFs::new();
+        fs.add_file("/project/filescope.toml", "[resolve]\nworkspaces = false\n");
+        let root = Path::new("/project");
+        let cfg = FilescopeConfig::load_or_default(root, &fs);
+        assert!(!cfg.resolve.workspaces);
+        assert!(cfg.resolve.file_relative);
+    }
+
+    #[test]
+    fn load_or_default_empty_file_returns_default() {
+        let mut fs = MemoryFs::new();
+        fs.add_file("/project/filescope.toml", "");
+        let root = Path::new("/project");
+        let cfg = FilescopeConfig::load_or_default(root, &fs);
+        assert_eq!(cfg, FilescopeConfig::default());
+    }
+
+    #[test]
+    #[should_panic(expected = "filescope.toml")]
+    fn load_or_default_invalid_toml_panics() {
+        let mut fs = MemoryFs::new();
+        fs.add_file("/project/filescope.toml", "bogus-key = 42\n");
+        let root = Path::new("/project");
+        let _cfg = FilescopeConfig::load_or_default(root, &fs);
+    }
+}
