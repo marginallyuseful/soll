@@ -1,0 +1,173 @@
+{
+  "$schema": "../tasks.schema.json",
+  "tasks": [
+    {
+      "id": "CLI-001",
+      "title": "Add --provision, --collector, --core-only CLI flags",
+      "status": "pending",
+      "depends_on": [],
+      "objective": "Add CLI flags that override filescope.toml for provision and collector selection, including a --core-only convenience flag that disables all provisions and collectors.",
+      "context_files": [
+        "docs/briefs/21-core-legacy-split.md",
+        "crates/cli/src/main.rs",
+        "crates/cli/src/graph_builder.rs",
+        "crates/core/src/config.rs"
+      ],
+      "interface_contract": "CLI gains: --provision <name> (repeatable, enables a provision), --collector <name> (repeatable, enables a collector), --core-only (disables all provisions and collectors). Merge logic: start with FilescopeConfig::load(root), apply --provision flags (set named provisions to true), apply --collector flags (set named collectors to true), if --core-only then override to FilescopeConfig::core_only(). Unknown provision/collector names produce a hard error listing valid options. Merged config passed to graph_builder.",
+      "test_file": "crates/cli/tests/cli_config_tests.rs",
+      "test_filter": "test(cli_config::)",
+      "verify_command": "cargo xtask verify --filter 'test(cli_config::)'",
+      "deliverables": [
+        "crates/cli/src/main.rs",
+        "crates/cli/src/graph_builder.rs",
+        "crates/cli/tests/cli_config_tests.rs"
+      ],
+      "smart": {
+        "specific": "Adds clap args for --provision, --collector, --core-only; implements merge logic with FilescopeConfig",
+        "measurable": "cargo xtask verify --filter 'test(cli_config::)' exits 0",
+        "actionable": "Yes — clap arg definitions, config merge logic, graph_builder integration",
+        "relevant": "CLI-002 adds filescope config command; end-to-end config flow through CLI",
+        "timebound": "Yes — single session"
+      }
+    },
+    {
+      "id": "CLI-002",
+      "title": "Implement filescope config command",
+      "status": "pending",
+      "depends_on": ["CLI-001"],
+      "objective": "Add a 'filescope config' subcommand that shows the active configuration — loaded from filescope.toml merged with any CLI overrides — in JSON format.",
+      "context_files": [
+        "docs/briefs/21-core-legacy-split.md",
+        "crates/cli/src/main.rs",
+        "crates/cli/src/output.rs",
+        "crates/core/src/config.rs"
+      ],
+      "interface_contract": "New subcommand: filescope config. Output JSON: { \"ok\": true, \"data\": { \"config_file\": \"filescope.toml\" | null, \"provisions\": { \"file_relative\": bool, ... }, \"collectors\": { \"jest_mock\": bool, ... } } }. Shows which provisions and collectors are active after merging file + CLI flags.",
+      "test_file": "crates/cli/tests/cli_config_tests.rs",
+      "test_filter": "test(cli_config_command::)",
+      "verify_command": "cargo xtask verify --filter 'test(cli_config_command::)'",
+      "deliverables": [
+        "crates/cli/src/main.rs",
+        "crates/cli/src/output.rs",
+        "crates/cli/tests/cli_config_tests.rs"
+      ],
+      "smart": {
+        "specific": "Adds 'config' subcommand to CLI, JSON output showing merged config state",
+        "measurable": "cargo xtask verify --filter 'test(cli_config_command::)' exits 0",
+        "actionable": "Yes — config loading from CLI-001, output formatting follows existing pattern in output.rs",
+        "relevant": "User-facing config discovery path; helps users understand active provisions",
+        "timebound": "Yes — single session"
+      }
+    },
+    {
+      "id": "CLI-003",
+      "title": "Thread FilescopeConfig through NAPI bindings",
+      "status": "pending",
+      "depends_on": [],
+      "objective": "Expose FilescopeConfig through the NAPI bindings so that Node.js adapters can load and pass configuration to the Rust core.",
+      "context_files": [
+        "docs/briefs/21-core-legacy-split.md",
+        "crates/napi/src/lib.rs",
+        "crates/napi/src/graph_api.rs",
+        "crates/napi/src/conversions.rs",
+        "crates/core/src/config.rs"
+      ],
+      "interface_contract": "NAPI buildGraph() options gain optional config field. If provided, used as FilescopeConfig. If absent, auto-loaded from filescope.toml at root. NAPI conversion: JS object { provisions: { fileRelative: bool, ... }, collectors: { jestMock: bool, ... } } → FilescopeConfig. build_graph_inner() receives and uses config for pipeline and collector composition.",
+      "test_file": "crates/napi/tests/napi_config_tests.rs",
+      "test_filter": "test(napi_config::)",
+      "verify_command": "cargo xtask verify --filter 'test(napi_config::)'",
+      "deliverables": [
+        "crates/napi/src/lib.rs",
+        "crates/napi/src/graph_api.rs",
+        "crates/napi/src/conversions.rs",
+        "crates/napi/tests/napi_config_tests.rs"
+      ],
+      "smart": {
+        "specific": "Adds config option to NAPI buildGraph, JS→Rust conversion, auto-load fallback",
+        "measurable": "cargo xtask verify --filter 'test(napi_config::)' exits 0",
+        "actionable": "Yes — napi binding pattern established in graph_api.rs; config types from core",
+        "relevant": "Enables @filescope/jest and other adapters to control provisions and collectors",
+        "timebound": "Yes — single session"
+      }
+    },
+    {
+      "id": "CLI-004",
+      "title": "Performance benchmark: core-only vs full pipeline",
+      "status": "pending",
+      "depends_on": ["CLI-001"],
+      "objective": "Create a benchmark comparing core-only pipeline (no provisions, no collectors) against the full pipeline (all provisions enabled) on the existing OSS test repos, measuring wall-clock time and memory.",
+      "context_files": [
+        "docs/briefs/21-core-legacy-split.md",
+        "crates/cli/src/graph_builder.rs",
+        "crates/core/src/config.rs",
+        "packages/jest/src/__tests__/oss/swr.test.ts"
+      ],
+      "interface_contract": "Benchmark script (deno or shell) that: 1. Runs filescope affected --base HEAD~1 --core-only on OSS repos, captures timing. 2. Runs filescope affected --base HEAD~1 with full provisions, captures timing. 3. Reports wall-clock comparison. Located at scripts/bench-core-vs-full.ts or similar.",
+      "test_file": "scripts/bench-core-vs-full.ts",
+      "test_filter": "",
+      "verify_command": "deno run --allow-all scripts/bench-core-vs-full.ts",
+      "deliverables": [
+        "scripts/bench-core-vs-full.ts"
+      ],
+      "smart": {
+        "specific": "Creates benchmark script comparing core-only vs full pipeline timing on OSS repos",
+        "measurable": "Script runs and outputs timing comparison",
+        "actionable": "Yes — CLI flags from CLI-001, OSS repos from test suite",
+        "relevant": "Validates the performance hypothesis of the core/legacy split",
+        "timebound": "Yes — single session"
+      }
+    },
+    {
+      "id": "CLI-005",
+      "title": "Implement filescope diagnose command",
+      "status": "pending",
+      "depends_on": ["CLI-001"],
+      "objective": "Create the 'filescope diagnose' command that scans the codebase, detects which patterns are used, and recommends the minimal filescope.toml configuration. Supports --write to emit the config file directly.",
+      "context_files": [
+        "docs/briefs/21-core-legacy-split.md",
+        "crates/cli/src/main.rs",
+        "crates/cli/src/graph_builder.rs",
+        "crates/cli/src/output.rs",
+        "crates/core/src/config.rs",
+        "crates/facts/src/collection.rs",
+        "crates/facts/src/custom/registry.rs",
+        "crates/graph/src/reducer/builtins/barrel_classifier.rs",
+        "crates/resolver/src/tsconfig.rs",
+        "crates/resolver/src/lockfile/mod.rs"
+      ],
+      "interface_contract": "New subcommand: filescope diagnose [--write]. Discovery phase: git ls-files to find source files. Parse phase: parse all files with all collectors enabled. Detection phase: for each provision/collector, check pattern evidence — file-relative vs root-relative specifier resolution, extensionless specifiers, lockfile presence, workspace config, tsconfig paths, barrel files, star exports/imports, jest.mock/require/React.lazy calls. Output: TOML to stdout — the recommended filescope.toml content with comments explaining evidence for each enabled provision/collector. Only includes provisions/collectors that are detected as needed (omits false). --write flag: writes the TOML to filescope.toml at git root (creates or merges with existing, preserving user comments).",
+      "test_file": "crates/cli/tests/diagnose_tests.rs",
+      "test_filter": "test(diagnose::)",
+      "verify_command": "cargo xtask verify --filter 'test(diagnose::)'",
+      "deliverables": [
+        "crates/cli/src/diagnose.rs",
+        "crates/cli/src/main.rs",
+        "crates/cli/tests/diagnose_tests.rs"
+      ],
+      "smart": {
+        "specific": "Creates diagnose.rs with pattern detection for all provisions and collectors, JSON output with evidence, --write flag for filescope.toml generation",
+        "measurable": "cargo xtask verify --filter 'test(diagnose::)' exits 0",
+        "actionable": "Yes — all detection heuristics described in brief; parser, resolver, collector code available in context_files",
+        "relevant": "Primary onboarding path for new repos; replaces manual filescope.toml authoring",
+        "timebound": "Yes — single session"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "id": 1,
+      "name": "CLI flags and NAPI",
+      "task_ids": ["CLI-001", "CLI-003"]
+    },
+    {
+      "id": 2,
+      "name": "Config command and benchmarks",
+      "task_ids": ["CLI-002", "CLI-004"]
+    },
+    {
+      "id": 3,
+      "name": "Diagnose command",
+      "task_ids": ["CLI-005"]
+    }
+  ]
+}
