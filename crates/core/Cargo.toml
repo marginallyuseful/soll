@@ -8,7 +8,9 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+postcard = { version = "1", features = ["alloc"] }
 rustc-hash = "2"
+serde = { version = "1", features = ["derive"] }
 
 [dev-dependencies]
 tempfile = "3"
