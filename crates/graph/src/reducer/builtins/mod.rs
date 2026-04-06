@@ -13,5 +13,7 @@ pub mod extension_probe;
 pub mod file_relative;
 /// Shared file-relative resolution utilities used by multiple reducers.
 pub mod resolve_utils;
+/// Tsconfig paths alias resolution for bare specifiers.
+pub mod tsconfig_paths;
 /// Workspace package specifier resolution.
 pub mod workspace;

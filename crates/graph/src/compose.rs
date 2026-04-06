@@ -10,6 +10,7 @@ use crate::reducer::builtins::barrel_classifier::BarrelClassifierReducer;
 use crate::reducer::builtins::exact_match::ExactMatchReducer;
 use crate::reducer::builtins::extension_probe::ExtensionProbeReducer;
 use crate::reducer::builtins::file_relative::FileRelativeReducer;
+use crate::reducer::builtins::tsconfig_paths::TsconfigPathsReducer;
 use crate::reducer::builtins::workspace::WorkspaceReducer;
 use crate::reducer::pipeline::Pipeline;
 
@@ -20,6 +21,7 @@ use crate::reducer::pipeline::Pipeline;
 /// 2. If `resolve.file_relative`: [`FileRelativeReducer`] — file-relative, fully-specified
 /// 3. If `resolve.file_relative`: [`ExtensionProbeReducer`] — file-relative with extension probing
 /// 4. If `resolve.workspaces`: [`WorkspaceReducer`] — workspace package specifiers
+/// 5. If `resolve.tsconfig_paths`: [`TsconfigPathsReducer`] — tsconfig paths alias resolution
 ///
 /// Enrichment reducers:
 /// - If `analysis.barrels`: [`BarrelClassifierReducer`]
@@ -35,6 +37,9 @@ pub fn compose_pipeline(config: &FilescopeConfig) -> Pipeline {
     }
     if config.resolve.workspaces {
         p = p.add_specifier_reducer(WorkspaceReducer::new());
+    }
+    if config.resolve.tsconfig_paths {
+        p = p.add_specifier_reducer(TsconfigPathsReducer::new());
     }
     if config.analysis.barrels {
         p = p.add_enrichment_reducer(BarrelClassifierReducer::new());

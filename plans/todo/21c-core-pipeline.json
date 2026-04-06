@@ -167,7 +167,7 @@
     {
       "id": "CORE-006",
       "title": "Wire TsconfigPathsReducer into pipeline",
-      "status": "pending",
+      "status": "done",
       "depends_on": [
         "CORE-005"
       ],
@@ -197,7 +197,9 @@
         "actionable": "Yes — TsconfigStore already exists with full resolution logic; this is a SpecifierReducer adapter",
         "relevant": "Enables tsconfig path alias resolution as an opt-in provision",
         "timebound": "Yes — single session"
-      }
+      },
+      "started_at": "2026-04-06T13:08:39.402291Z",
+      "completed_at": "2026-04-06T13:11:17.812615Z"
     },
     {
       "id": "CORE-007",
