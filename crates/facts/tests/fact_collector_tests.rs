@@ -489,18 +489,15 @@ test('hello', () => {});
         let mut diagnostics = DiagnosticBag::new();
         let registry = FactCollectorRegistry::new().with_defaults();
 
-        let ctx = filescope_facts::collection::CollectFactsContext {
-            root,
-            vfs: &vfs,
-            registry: &registry,
-            cache: None,
-            git_unchanged: None,
-        };
         let (facts, _profile, _sub_timing) = filescope_facts::collection::collect_facts(
             &[file_path.clone()],
+            root,
             &mut interner,
+            &vfs,
             &mut diagnostics,
-            &ctx,
+            &registry,
+            None,
+            None,
         );
 
         // Should have one fact.

@@ -1,18 +1,19 @@
 import type { Test } from "@jest/test-result";
 
-// Mock git and index modules before importing sequencer
-jest.mock("../git", () => ({
+// Mock native addon for git helpers and index module before importing sequencer
+jest.mock("-/crates/napi/index.js", () => ({
+  FileScope: jest.fn(),
   getChangedFiles: jest.fn(),
   getGitRoot: jest.fn((cwd: string) => cwd),
 }));
 
-jest.mock("../index", () => ({
+jest.mock("-/packages/jest/src/index.ts", () => ({
   getAffectedTests: jest.fn(),
 }));
 
-import { getChangedFiles } from "../git";
-import { getAffectedTests } from "../index";
-import FileScoprSequencer from "../sequencer";
+import { getChangedFiles } from "-/crates/napi/index.js";
+import { getAffectedTests } from "-/packages/jest/src/index.ts";
+import FileScoprSequencer from "-/packages/jest/src/sequencer.ts";
 
 const mockedGetChangedFiles = getChangedFiles as jest.MockedFunction<
   typeof getChangedFiles
@@ -41,9 +42,7 @@ describe("sequencer — FileScoprSequencer", () => {
   test("sequencer filters tests to only affected files", async () => {
     mockedGetChangedFiles.mockReturnValue(["/project/src/a.ts"]);
     mockedGetAffectedTests.mockReturnValue({
-      testPathPattern: "/project/src/__tests__/a\\.test\\.ts",
       affectedTestFiles: ["/project/src/__tests__/a.test.ts"],
-      skipped: 1,
     });
 
     const sequencer = new FileScoprSequencer();
@@ -60,9 +59,7 @@ describe("sequencer — FileScoprSequencer", () => {
   test("sequencer passes test paths to getAffectedTests", async () => {
     mockedGetChangedFiles.mockReturnValue(["/project/src/a.ts"]);
     mockedGetAffectedTests.mockReturnValue({
-      testPathPattern: "a\\.test\\.ts",
       affectedTestFiles: ["/project/src/__tests__/a.test.ts"],
-      skipped: 1,
     });
 
     const sequencer = new FileScoprSequencer();
@@ -83,12 +80,10 @@ describe("sequencer — FileScoprSequencer", () => {
   test("sequencer returns all tests when all are affected", async () => {
     mockedGetChangedFiles.mockReturnValue(["/project/src/a.ts"]);
     mockedGetAffectedTests.mockReturnValue({
-      testPathPattern: "a\\.test\\.ts|b\\.test\\.ts",
       affectedTestFiles: [
         "/project/src/__tests__/a.test.ts",
         "/project/src/__tests__/b.test.ts",
       ],
-      skipped: 0,
     });
 
     const sequencer = new FileScoprSequencer();
@@ -106,9 +101,7 @@ describe("sequencer — FileScoprSequencer", () => {
     try {
       mockedGetChangedFiles.mockReturnValue([]);
       mockedGetAffectedTests.mockReturnValue({
-        testPathPattern: "$^",
         affectedTestFiles: [],
-        skipped: 2,
       });
 
       const sequencer = new FileScoprSequencer();

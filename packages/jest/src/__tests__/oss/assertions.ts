@@ -5,7 +5,7 @@
  * message about which scenario constraint was violated.
  */
 
-import type { AffectedTestResult } from "../../index";
+import type { AffectedTestResult } from "-/packages/jest/src/index.ts";
 
 /**
  * Asserts that every path in `expected` appears in `actual`.

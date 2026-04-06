@@ -14,7 +14,7 @@ use rustc_hash::FxHashSet;
 
 use filescope_core::config::FilescopeConfig;
 use filescope_core::{DiagnosticBag, FileId, Interner, Vfs, WorkspaceTopology};
-use filescope_facts::collection::{collect_facts, CollectFactsContext};
+use filescope_facts::collection::collect_facts;
 pub use filescope_facts::collection::{CollectFactsTiming, ParseTimingProfile};
 use filescope_facts::custom::registry::FactCollectorRegistry;
 use filescope_parser::types::ParsedFile;
@@ -105,30 +105,6 @@ pub struct FactsPipelineBuilder {
     config: FilescopeConfig,
 }
 
-/// Inputs to a single [`FactsPipelineBuilder::build`] invocation.
-///
-/// Groups the per-run parameters that the caller supplies at build time
-/// (as opposed to builder-level configuration like cache or registry).
-pub struct PipelineInput<'a> {
-    /// Absolute paths of all source files to analyze.
-    pub files: &'a [PathBuf],
-    /// Workspace root — used for root-relative path computation.
-    pub root: &'a Path,
-    /// Resolved workspace topology (package boundaries, aliases).
-    pub topology: &'a WorkspaceTopology,
-    /// Virtual filesystem for reading source file contents.
-    pub vfs: &'a dyn Vfs,
-    /// Pre-built set of root-relative paths for O(1) extension-probe lookups.
-    /// Pass `None` when not available (e.g. unit tests).
-    pub file_set: Option<&'a FxHashSet<String>>,
-    /// Pre-built extension index for single-lookup resolution.
-    /// Pass `None` to fall back to `file_set` or VFS probing.
-    pub extension_index: Option<&'a ExtensionIndex>,
-    /// Set of absolute paths unchanged since the cached git revision (tier-1 eligibility).
-    /// Pass `None` when no cache or no git info is available.
-    pub git_unchanged: Option<&'a FxHashSet<PathBuf>>,
-}
-
 impl FactsPipelineBuilder {
     /// Create a new builder with empty interner, diagnostics, registry, and default config.
     pub fn new() -> Self {
@@ -176,45 +152,60 @@ impl FactsPipelineBuilder {
     /// resolution (extension probing + workspace) → barrel classification
     /// → content hash enrichment.
     ///
+    /// When `file_set` is `Some`, the extension-probe reducer uses O(1) set
+    /// membership tests instead of per-path VFS stat calls. Pass `None` when
+    /// the set is not available (e.g., in unit tests).
+    ///
+    /// When `extension_index` is `Some`, the extension-probe reducer resolves
+    /// specifiers via a single hash lookup instead of probing up to 5
+    /// extensions. Pass `None` to fall back to `file_set` or VFS probing.
+    ///
     /// Returns the graph result together with a [`BuildTiming`] breakdown
     /// so callers can surface per-phase durations in output envelopes.
-    pub fn build(mut self, input: &PipelineInput<'_>) -> (GraphBuildResult, BuildTiming) {
+    #[allow(clippy::too_many_arguments)]
+    pub fn build(
+        mut self,
+        files: &[PathBuf],
+        root: &Path,
+        topology: &WorkspaceTopology,
+        vfs: &dyn Vfs,
+        file_set: Option<&FxHashSet<String>>,
+        extension_index: Option<&ExtensionIndex>,
+        git_unchanged: Option<&FxHashSet<PathBuf>>,
+    ) -> (GraphBuildResult, BuildTiming) {
         // Phase 1: Extract facts from all files — measure wall-clock time.
         let facts_start = Instant::now();
-        let collect_ctx = CollectFactsContext {
-            root: input.root,
-            vfs: input.vfs,
-            registry: &self.registry,
-            cache: self.cache.as_ref(),
-            git_unchanged: input.git_unchanged,
-        };
         let (facts, parse_timing, collect_timing) = collect_facts(
-            input.files,
+            files,
+            root,
             &mut self.interner,
+            vfs,
             &mut self.diagnostics,
-            &collect_ctx,
+            &self.registry,
+            self.cache.as_ref(),
+            git_unchanged,
         );
         let facts_ms = facts_start.elapsed().as_millis() as u64;
 
         // Phase 2: Build base graph (nodes only, no edges) — measure wall-clock time.
         let base_graph_start = Instant::now();
-        let mut graph = BaseGraphBuilder::build(&facts, input.root, &mut self.interner);
+        let mut graph = BaseGraphBuilder::build(&facts, root, &mut self.interner);
         let base_graph_ms = base_graph_start.elapsed().as_millis() as u64;
 
         // Phase 3: Run the reducer pipeline — returns per-reducer timing.
-        let pipeline = compose_pipeline(&self.config, None);
+        let pipeline = compose_pipeline(&self.config);
 
         let pipeline_timing = {
             let mut ctx = ReducerContext {
                 graph: &mut graph,
                 facts: &facts,
                 interner: &mut self.interner,
-                vfs: input.vfs,
-                root: input.root,
+                vfs,
+                root,
                 diagnostics: &mut self.diagnostics,
-                topology: input.topology,
-                file_set: input.file_set,
-                extension_index: input.extension_index,
+                topology,
+                file_set,
+                extension_index,
                 config: Some(&self.config),
             };
             pipeline.execute(&mut ctx)
@@ -267,43 +258,47 @@ impl FactsPipelineBuilder {
     ///
     /// Used by the `diagnose` command to determine which provisions
     /// are needed by observing what each reducer actually contributed.
+    #[allow(clippy::too_many_arguments)]
     pub fn build_with_attribution(
         mut self,
-        input: &PipelineInput<'_>,
+        files: &[PathBuf],
+        root: &Path,
+        topology: &WorkspaceTopology,
+        vfs: &dyn Vfs,
+        file_set: Option<&FxHashSet<String>>,
+        extension_index: Option<&ExtensionIndex>,
+        git_unchanged: Option<&FxHashSet<PathBuf>>,
     ) -> (GraphBuildResult, BuildTiming, PipelineAttribution) {
         let facts_start = Instant::now();
-        let collect_ctx = CollectFactsContext {
-            root: input.root,
-            vfs: input.vfs,
-            registry: &self.registry,
-            cache: self.cache.as_ref(),
-            git_unchanged: input.git_unchanged,
-        };
         let (facts, parse_timing, collect_timing) = collect_facts(
-            input.files,
+            files,
+            root,
             &mut self.interner,
+            vfs,
             &mut self.diagnostics,
-            &collect_ctx,
+            &self.registry,
+            self.cache.as_ref(),
+            git_unchanged,
         );
         let facts_ms = facts_start.elapsed().as_millis() as u64;
 
         let base_graph_start = Instant::now();
-        let mut graph = BaseGraphBuilder::build(&facts, input.root, &mut self.interner);
+        let mut graph = BaseGraphBuilder::build(&facts, root, &mut self.interner);
         let base_graph_ms = base_graph_start.elapsed().as_millis() as u64;
 
-        let pipeline = compose_pipeline(&self.config, None);
+        let pipeline = compose_pipeline(&self.config);
 
         let (pipeline_timing, attribution) = {
             let mut ctx = ReducerContext {
                 graph: &mut graph,
                 facts: &facts,
                 interner: &mut self.interner,
-                vfs: input.vfs,
-                root: input.root,
+                vfs,
+                root,
                 diagnostics: &mut self.diagnostics,
-                topology: input.topology,
-                file_set: input.file_set,
-                extension_index: input.extension_index,
+                topology,
+                file_set,
+                extension_index,
                 config: Some(&self.config),
             };
             pipeline.execute_with_attribution(&mut ctx)

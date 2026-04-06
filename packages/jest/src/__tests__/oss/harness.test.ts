@@ -6,13 +6,13 @@
  */
 
 import * as path from "path";
-import { CloneManager, OSS_CACHE_DIR, buildNativeAvailable } from "./harness";
+import { CloneManager, OSS_CACHE_DIR, buildNativeAvailable } from "-/packages/jest/src/__tests__/oss/harness.ts";
 import {
   assertContainsAll,
   assertExcludesAll,
   assertAffectedFraction,
   assertMinSkipped,
-} from "./assertions";
+} from "-/packages/jest/src/__tests__/oss/assertions.ts";
 
 describe("oss_harness — OSS_CACHE_DIR", () => {
   test("oss_harness OSS_CACHE_DIR ends with .oss-cache", () => {

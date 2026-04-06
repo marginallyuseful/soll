@@ -26,18 +26,18 @@
 
 import * as path from "path";
 import * as fs from "fs";
-import { getAffectedTests } from "../../index";
+import { getAffectedTests } from "-/packages/jest/src/index.ts";
 import {
   CloneManager,
   ossEnabled,
   buildNativeAvailable,
   collectTypeScriptFiles,
-} from "./harness";
+} from "-/packages/jest/src/__tests__/oss/harness.ts";
 import {
   assertAffectedFraction,
   assertEmptyResult,
-} from "./assertions";
-import { JEST_MONOREPO } from "./pinned-repos";
+} from "-/packages/jest/src/__tests__/oss/assertions.ts";
+import { JEST_MONOREPO } from "-/packages/jest/src/__tests__/oss/pinned-repos.ts";
 
 // ── Suite-level skip guards ──────────────────────────────────────────────────
 

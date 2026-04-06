@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use filescope_core::{DiagnosticBag, Interner, MemoryFs};
-use filescope_facts::collection::{collect_facts, CollectFactsContext};
+use filescope_facts::collection::collect_facts;
 use filescope_facts::custom::registry::FactCollectorRegistry;
 use filescope_store::memory::MemoryFactsCache;
 use filescope_store::traits::FactsCache;
@@ -48,14 +48,16 @@ fn run_collect(
     let mut interner = Interner::new();
     let mut diagnostics = DiagnosticBag::new();
     let registry = FactCollectorRegistry::new();
-    let ctx = CollectFactsContext {
-        root: root(),
-        vfs: fs,
-        registry: &registry,
+    let (map, _profile, timing) = collect_facts(
+        files,
+        root(),
+        &mut interner,
+        fs,
+        &mut diagnostics,
+        &registry,
         cache,
         git_unchanged,
-    };
-    let (map, _profile, timing) = collect_facts(files, &mut interner, &mut diagnostics, &ctx);
+    );
     (map, timing)
 }
 

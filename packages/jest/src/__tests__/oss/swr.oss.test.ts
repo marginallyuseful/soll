@@ -22,10 +22,10 @@
 
 import * as path from "path";
 import * as fs from "fs";
-import { getAffectedTests } from "../../index";
-import { CloneManager, ossEnabled, buildNativeAvailable, collectTypeScriptFiles } from "./harness";
-import { assertContainsAll, assertAffectedFraction, assertEmptyResult } from "./assertions";
-import { SWR } from "./pinned-repos";
+import { getAffectedTests } from "-/packages/jest/src/index.ts";
+import { CloneManager, ossEnabled, buildNativeAvailable, collectTypeScriptFiles } from "-/packages/jest/src/__tests__/oss/harness.ts";
+import { assertContainsAll, assertAffectedFraction, assertEmptyResult } from "-/packages/jest/src/__tests__/oss/assertions.ts";
+import { SWR } from "-/packages/jest/src/__tests__/oss/pinned-repos.ts";
 
 // ── Suite-level skip guards ──────────────────────────────────────────────────
 

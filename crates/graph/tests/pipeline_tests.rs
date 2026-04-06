@@ -9,7 +9,7 @@ use filescope_graph::reducer::types::{ReducerContext, SpecifierResolution};
 use std::path::Path;
 
 use filescope_core::{DiagnosticBag, Interner, MemoryFs, WorkspaceTopology};
-use filescope_facts::collection::{collect_facts, CollectFactsContext};
+use filescope_facts::collection::collect_facts;
 use filescope_facts::custom::registry::FactCollectorRegistry;
 
 /// A test reducer that resolves relative specifiers by looking up in facts.
@@ -89,15 +89,16 @@ fn pipeline_empty_pipeline_produces_no_edges() {
     let mut interner = Interner::new();
     let mut diag = DiagnosticBag::new();
     let registry = FactCollectorRegistry::new();
-    let ctx = CollectFactsContext {
-        root: Path::new("/p"),
-        vfs: &fs,
-        registry: &registry,
-        cache: None,
-        git_unchanged: None,
-    };
-    let (facts, _profile, _sub_timing) =
-        collect_facts(&["/p/src/a.ts".into()], &mut interner, &mut diag, &ctx);
+    let (facts, _profile, _sub_timing) = collect_facts(
+        &["/p/src/a.ts".into()],
+        Path::new("/p"),
+        &mut interner,
+        &fs,
+        &mut diag,
+        &registry,
+        None,
+        None,
+    );
     let mut graph = BaseGraphBuilder::build(&facts, Path::new("/p"), &mut interner);
 
     let topology = WorkspaceTopology::empty();
@@ -127,18 +128,15 @@ fn pipeline_specifier_reducer_creates_edges() {
     let mut interner = Interner::new();
     let mut diag = DiagnosticBag::new();
     let registry = FactCollectorRegistry::new();
-    let ctx = CollectFactsContext {
-        root: Path::new("/p"),
-        vfs: &fs,
-        registry: &registry,
-        cache: None,
-        git_unchanged: None,
-    };
     let (facts, _profile, _sub_timing) = collect_facts(
         &["/p/src/a.ts".into(), "/p/src/b.ts".into()],
+        Path::new("/p"),
         &mut interner,
+        &fs,
         &mut diag,
-        &ctx,
+        &registry,
+        None,
+        None,
     );
     let mut graph = BaseGraphBuilder::build(&facts, Path::new("/p"), &mut interner);
 
@@ -168,15 +166,16 @@ fn pipeline_enrichment_reducer_modifies_nodes() {
     let mut interner = Interner::new();
     let mut diag = DiagnosticBag::new();
     let registry = FactCollectorRegistry::new();
-    let ctx = CollectFactsContext {
-        root: Path::new("/p"),
-        vfs: &fs,
-        registry: &registry,
-        cache: None,
-        git_unchanged: None,
-    };
-    let (facts, _profile, _sub_timing) =
-        collect_facts(&["/p/src/index.ts".into()], &mut interner, &mut diag, &ctx);
+    let (facts, _profile, _sub_timing) = collect_facts(
+        &["/p/src/index.ts".into()],
+        Path::new("/p"),
+        &mut interner,
+        &fs,
+        &mut diag,
+        &registry,
+        None,
+        None,
+    );
     let mut graph = BaseGraphBuilder::build(&facts, Path::new("/p"), &mut interner);
 
     let topology = WorkspaceTopology::empty();

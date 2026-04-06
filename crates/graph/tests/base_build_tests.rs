@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use filescope_core::{DiagnosticBag, FileId, Interner, MemoryFs};
-use filescope_facts::collection::{collect_facts, CollectFactsContext};
+use filescope_facts::collection::collect_facts;
 use filescope_facts::custom::registry::FactCollectorRegistry;
 use filescope_facts::types::FactsMap;
 use filescope_graph::base_build::BaseGraphBuilder;
@@ -25,18 +25,15 @@ fn base_build_one_fact_creates_one_node() {
     let mut interner = Interner::new();
     let mut diag = DiagnosticBag::new();
     let registry = FactCollectorRegistry::new();
-    let ctx = CollectFactsContext {
-        root: Path::new("/project"),
-        vfs: &fs,
-        registry: &registry,
-        cache: None,
-        git_unchanged: None,
-    };
     let (facts, _profile, _sub_timing) = collect_facts(
         &["/project/src/index.ts".into()],
+        Path::new("/project"),
         &mut interner,
+        &fs,
         &mut diag,
-        &ctx,
+        &registry,
+        None,
+        None,
     );
 
     let graph = BaseGraphBuilder::build(&facts, Path::new("/project"), &mut interner);
@@ -53,18 +50,15 @@ fn base_build_two_facts_creates_two_nodes_zero_edges() {
     let mut interner = Interner::new();
     let mut diag = DiagnosticBag::new();
     let registry = FactCollectorRegistry::new();
-    let ctx = CollectFactsContext {
-        root: Path::new("/project"),
-        vfs: &fs,
-        registry: &registry,
-        cache: None,
-        git_unchanged: None,
-    };
     let (facts, _profile, _sub_timing) = collect_facts(
         &["/project/src/a.ts".into(), "/project/src/b.ts".into()],
+        Path::new("/project"),
         &mut interner,
+        &fs,
         &mut diag,
-        &ctx,
+        &registry,
+        None,
+        None,
     );
 
     let graph = BaseGraphBuilder::build(&facts, Path::new("/project"), &mut interner);
@@ -80,18 +74,15 @@ fn base_build_node_has_correct_file_id() {
     let mut interner = Interner::new();
     let mut diag = DiagnosticBag::new();
     let registry = FactCollectorRegistry::new();
-    let ctx = CollectFactsContext {
-        root: Path::new("/project"),
-        vfs: &fs,
-        registry: &registry,
-        cache: None,
-        git_unchanged: None,
-    };
     let (facts, _profile, _sub_timing) = collect_facts(
         &["/project/src/main.ts".into()],
+        Path::new("/project"),
         &mut interner,
+        &fs,
         &mut diag,
-        &ctx,
+        &registry,
+        None,
+        None,
     );
 
     let graph = BaseGraphBuilder::build(&facts, Path::new("/project"), &mut interner);

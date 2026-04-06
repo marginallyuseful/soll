@@ -13,7 +13,7 @@ import {
   buildWorkspacePackageMap,
   findSourceEntry,
   createTempFixture,
-} from "../index";
+} from "-/packages/tsc-oracle/src/index.ts";
 
 function cleanupFixture(root: string) {
   try {

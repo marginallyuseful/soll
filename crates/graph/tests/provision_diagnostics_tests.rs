@@ -7,7 +7,7 @@ mod provision_diagnostics {
     use filescope_core::error::ErrorCode;
     use filescope_core::workspace::WorkspaceTopology;
     use filescope_core::MemoryFs;
-    use filescope_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
+    use filescope_graph::facts_pipeline::FactsPipelineBuilder;
 
     #[test]
     fn extensionless_with_extension_probing_disabled_emits_diagnostic() {
@@ -27,16 +27,9 @@ mod provision_diagnostics {
         cfg.resolve.file_relative = false;
         cfg.resolve.workspaces = false;
 
-        let input = PipelineInput {
-            files: &files,
-            root,
-            topology: &topology,
-            vfs: &fs,
-            file_set: None,
-            extension_index: None,
-            git_unchanged: None,
-        };
-        let (result, _) = FactsPipelineBuilder::new().with_config(cfg).build(&input);
+        let (result, _) = FactsPipelineBuilder::new()
+            .with_config(cfg)
+            .build(&files, root, &topology, &fs, None, None, None);
 
         let provision_diags: Vec<_> = result
             .diagnostics
@@ -75,16 +68,9 @@ mod provision_diagnostics {
         // Default config has file_relative = true
         let cfg = FilescopeConfig::default();
 
-        let input = PipelineInput {
-            files: &files,
-            root,
-            topology: &topology,
-            vfs: &fs,
-            file_set: None,
-            extension_index: None,
-            git_unchanged: None,
-        };
-        let (result, _) = FactsPipelineBuilder::new().with_config(cfg).build(&input);
+        let (result, _) = FactsPipelineBuilder::new()
+            .with_config(cfg)
+            .build(&files, root, &topology, &fs, None, None, None);
 
         let provision_diags: Vec<_> = result
             .diagnostics

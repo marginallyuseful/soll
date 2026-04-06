@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use filescope_cli::inspect::inspect_file;
 use filescope_core::{MemoryFs, WorkspaceTopology};
-use filescope_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
+use filescope_graph::facts_pipeline::FactsPipelineBuilder;
 
 // ── helpers ──────────────────────────────────────────────────────────────────
 
@@ -16,16 +16,8 @@ use filescope_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
 fn build(fs: &MemoryFs, files: &[&str]) -> filescope_graph::facts_pipeline::GraphBuildResult {
     let paths: Vec<PathBuf> = files.iter().map(|s| PathBuf::from(s)).collect();
     let topology = WorkspaceTopology::empty();
-    let input = PipelineInput {
-        files: &paths,
-        root: Path::new("/p"),
-        topology: &topology,
-        vfs: fs,
-        file_set: None,
-        extension_index: None,
-        git_unchanged: None,
-    };
-    let (result, _timing) = FactsPipelineBuilder::new().build(&input);
+    let (result, _timing) =
+        FactsPipelineBuilder::new().build(&paths, Path::new("/p"), &topology, fs, None, None, None);
     result
 }
 

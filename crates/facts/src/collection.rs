@@ -46,23 +46,6 @@ use crate::custom::registry::FactCollectorRegistry;
 use crate::extract::extract_file_fact;
 use crate::types::{FactsMap, FileFact};
 
-/// Shared immutable context for a single [`collect_facts`] invocation.
-///
-/// Groups the read-only parameters that are threaded unchanged through the
-/// extraction pipeline, keeping the function signature manageable.
-pub struct CollectFactsContext<'a> {
-    /// Workspace root — used to compute root-relative paths for cache keys.
-    pub root: &'a Path,
-    /// Virtual filesystem for reading source file contents.
-    pub vfs: &'a dyn Vfs,
-    /// Registry of custom fact collectors to run after parsing.
-    pub registry: &'a FactCollectorRegistry,
-    /// Optional facts cache for three-tier parse avoidance.
-    pub cache: Option<&'a Arc<dyn FactsCache>>,
-    /// Set of paths unchanged since the cached git revision (tier-1 eligibility).
-    pub git_unchanged: Option<&'a FxHashSet<PathBuf>>,
-}
-
 /// Payload produced by the parallel extraction phase for a single file.
 ///
 /// Discriminates between cache hits and misses so the merge phase can handle
@@ -169,12 +152,17 @@ pub struct ParseTimingProfile {
 /// # Arguments
 ///
 /// - `files` — absolute paths to all files that should be analyzed.
+/// - `root` — project root; used to compute root-relative paths in each fact.
 /// - `interner` — shared string interner; paths and specifiers are interned
 ///   into this table so identifiers remain stable across the pipeline.
+/// - `vfs` — virtual filesystem used to read file contents.
 /// - `diagnostics` — accumulator for non-fatal errors encountered during
 ///   extraction; callers should inspect this after the call.
-/// - `ctx` — shared immutable context (root, vfs, registry, cache,
-///   git_unchanged) — see [`CollectFactsContext`].
+/// - `registry` — custom fact collectors to run after core parsing.
+/// - `cache` — optional facts cache; when `Some`, enables the three-tier
+///   lookup strategy to skip redundant parsing.
+/// - `git_unchanged` — optional set of absolute paths known to be unchanged
+///   since the last cached revision; enables tier-1 path-only lookups.
 ///
 /// # Returns
 ///
@@ -183,14 +171,19 @@ pub struct ParseTimingProfile {
 /// - [`ParseTimingProfile`] — p50/p95 percentiles and per-file outliers.
 /// - [`CollectFactsTiming`] — wall-clock sub-phase breakdown (parse vs merge)
 ///   plus per-tier cache hit/miss counts and timing.
+#[allow(clippy::too_many_arguments)]
 pub fn collect_facts(
     files: &[PathBuf],
+    root: &Path,
     interner: &mut Interner,
+    vfs: &dyn Vfs,
     diagnostics: &mut DiagnosticBag,
-    ctx: &CollectFactsContext<'_>,
+    registry: &FactCollectorRegistry,
+    cache: Option<&Arc<dyn FactsCache>>,
+    git_unchanged: Option<&FxHashSet<PathBuf>>,
 ) -> (FactsMap, ParseTimingProfile, CollectFactsTiming) {
-    let root_prefix = format!("{}/", ctx.root.display());
-    let collector_fp = ctx.registry.fingerprint();
+    let root_prefix = format!("{}/", root.display());
+    let collector_fp = registry.fingerprint();
 
     // Phase 1: parallel extraction — each file gets its own local Interner and
     // DiagnosticBag so there is no sharing or locking between rayon threads.
@@ -226,11 +219,11 @@ pub fn collect_facts(
             let mut cached_for_write: Option<CachedFileFact> = None;
 
             // Compute root-relative path for cache key lookups.
-            let rel_path = RootRelativePath::from_absolute(path, ctx.root);
+            let rel_path = RootRelativePath::from_absolute(path, root);
 
             // --- Tier 1: path-only lookup (git-unchanged, no VFS read) ---
-            if let (Some(ref rp), Some(c)) = (&rel_path, ctx.cache) {
-                if ctx.git_unchanged.is_some_and(|s| s.contains(path)) {
+            if let (Some(ref rp), Some(c)) = (&rel_path, cache) {
+                if git_unchanged.is_some_and(|s| s.contains(path)) {
                     let read_start = Instant::now();
                     let cached = c.get_by_path(rp.as_str());
                     cache_read_us += read_start.elapsed().as_micros() as u64;
@@ -275,12 +268,12 @@ pub fn collect_facts(
             let file_start = Instant::now();
             let fact = extract_file_fact(
                 path,
-                ctx.root,
+                root,
                 file_id,
                 &mut local_interner,
-                ctx.vfs,
+                vfs,
                 &mut local_diagnostics,
-                ctx.registry,
+                registry,
             );
             let timing = fact.as_ref().map(|_| {
                 let elapsed_us = file_start.elapsed().as_micros();
@@ -295,7 +288,7 @@ pub fn collect_facts(
             // --- Tier 2: content-addressed lookup ---
             // Only applicable when we have a cache, a valid rel_path, and the
             // file was successfully extracted (so we have a content hash).
-            if let (Some(ref fact), Some(ref rp), Some(c)) = (&fact, &rel_path, ctx.cache) {
+            if let (Some(ref fact), Some(ref rp), Some(c)) = (&fact, &rel_path, cache) {
                 let read_start = Instant::now();
                 let cached = c.get_by_content(rp.as_str(), &fact.content_hash.0);
                 cache_read_us += read_start.elapsed().as_micros() as u64;
@@ -317,7 +310,7 @@ pub fn collect_facts(
             }
 
             // --- Tier 3: cache miss — schedule write if cache is active ---
-            if let (Some(ref fact), Some(_c)) = (&fact, ctx.cache) {
+            if let (Some(ref fact), Some(_c)) = (&fact, cache) {
                 let cf = to_cached(fact, &local_interner, &collector_fp);
                 cached_for_write = Some(cf);
                 misses = 1;
@@ -386,7 +379,7 @@ pub fn collect_facts(
             timings.push(t);
         }
         // Write cache misses to the cache backend.
-        if let (Some(ref cf), Some(c)) = (&cached_for_write, ctx.cache) {
+        if let (Some(ref cf), Some(c)) = (&cached_for_write, cache) {
             let write_start = Instant::now();
             c.put(cf);
             total_write_us += write_start.elapsed().as_micros() as u64;

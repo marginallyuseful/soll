@@ -252,6 +252,131 @@ impl GitSourceDiscovery {
         Ok(files)
     }
 
+    /// Finds the git repository root from any directory within a repo.
+    ///
+    /// Opens the repository via `gix::discover` which walks up the directory
+    /// tree to find the `.git` directory, then returns the canonicalized
+    /// working directory path. Returns [`DiscoveryError::Git`] if the
+    /// directory is not inside a git repository.
+    pub fn find_git_root(dir: &Path) -> Result<PathBuf, DiscoveryError> {
+        let repo = gix::discover(dir).map_err(|e| DiscoveryError::Git(Box::new(e)))?;
+        let work_dir = repo
+            .work_dir()
+            .ok_or_else(|| DiscoveryError::Git("bare repository has no working directory".into()))?
+            .to_path_buf();
+        std::fs::canonicalize(&work_dir).map_err(DiscoveryError::Io)
+    }
+
+    /// Detects the default branch of the repository (`main` or `master`).
+    ///
+    /// Checks local branch refs — returns `"main"` if it exists, otherwise
+    /// falls back to `"master"`.
+    pub fn detect_default_branch(root: &Path) -> Result<String, DiscoveryError> {
+        let repo = gix::open(root).map_err(|e| DiscoveryError::Git(Box::new(e)))?;
+        if repo.find_reference("refs/heads/main").is_ok() {
+            return Ok("main".to_string());
+        }
+        Ok("master".to_string())
+    }
+
+    /// Computes the merge-base (common ancestor) between HEAD and a branch.
+    ///
+    /// Uses `git merge-base HEAD <branch>` subprocess because the gix
+    /// merge-base API is complex and version-sensitive.
+    pub fn compute_merge_base(root: &Path, branch: &str) -> Result<String, DiscoveryError> {
+        let output = Command::new("git")
+            .args(["merge-base", "HEAD", branch])
+            .current_dir(root)
+            .output()?;
+        if !output.status.success() {
+            return Err(DiscoveryError::InvalidBaseRef {
+                ref_name: branch.to_string(),
+                reason: String::from_utf8_lossy(&output.stderr).trim().to_string(),
+            });
+        }
+        Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+    }
+
+    /// Collects uncommitted changes (staged + unstaged) relative to HEAD.
+    ///
+    /// Runs `git diff --name-only HEAD` subprocess and returns absolute paths.
+    fn collect_uncommitted_changes(root: &Path) -> Result<Vec<PathBuf>, DiscoveryError> {
+        let output = Command::new("git")
+            .args(["diff", "--name-only", "HEAD"])
+            .current_dir(root)
+            .output()?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(DiscoveryError::Git(
+                format!("git diff failed: {stderr}").into(),
+            ));
+        }
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        Ok(stdout
+            .lines()
+            .filter(|line| !line.is_empty())
+            .map(|line| root.join(line))
+            .collect())
+    }
+
+    /// Computes all changed files: committed since merge-base + uncommitted + untracked.
+    ///
+    /// Auto-detects the default branch if `base_branch` is `None`. Combines:
+    /// 1. Committed changes between merge-base and HEAD (gix tree diff)
+    /// 2. Uncommitted changes (staged + unstaged vs HEAD)
+    /// 3. Untracked non-ignored files
+    ///
+    /// Returns deduplicated absolute paths.
+    pub fn compute_all_changes(
+        root: &Path,
+        base_branch: Option<&str>,
+    ) -> Result<Vec<PathBuf>, DiscoveryError> {
+        let branch = match base_branch {
+            Some(b) => b.to_string(),
+            None => Self::detect_default_branch(root)?,
+        };
+
+        let mut seen = HashSet::new();
+        let mut files = Vec::new();
+
+        // 1. Committed changes since merge-base (may fail on initial commit)
+        if let Ok(merge_base) = Self::compute_merge_base(root, &branch) {
+            let discoverer = Self::new();
+            let options = DiscoveryOptions {
+                base_ref: Some(merge_base),
+                ..Default::default()
+            };
+            if let Ok(Some(committed)) = discoverer.maybe_compute_changed(root, &options) {
+                for path in committed {
+                    if seen.insert(path.clone()) {
+                        files.push(path);
+                    }
+                }
+            }
+        }
+
+        // 2. Uncommitted changes (staged + unstaged)
+        if let Ok(uncommitted) = Self::collect_uncommitted_changes(root) {
+            for path in uncommitted {
+                if seen.insert(path.clone()) {
+                    files.push(path);
+                }
+            }
+        }
+
+        // 3. Untracked files
+        let discoverer = Self::new();
+        if let Ok(untracked) = discoverer.collect_untracked_files(root) {
+            for path in untracked {
+                if seen.insert(path.clone()) {
+                    files.push(path);
+                }
+            }
+        }
+
+        Ok(files)
+    }
+
     /// Collect untracked, non-ignored files from the working tree.
     ///
     /// Runs `git ls-files --others --exclude-standard` as a subprocess because

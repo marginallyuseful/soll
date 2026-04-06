@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use filescope_core::{DiagnosticBag, ErrorCode, Interner, MemoryFs, WorkspaceTopology};
-use filescope_facts::collection::{collect_facts, CollectFactsContext};
+use filescope_facts::collection::collect_facts;
 use filescope_facts::custom::registry::FactCollectorRegistry;
 use filescope_graph::base_build::BaseGraphBuilder;
 use filescope_graph::reducer::builtins::barrel_classifier::BarrelClassifierReducer;
@@ -21,14 +21,16 @@ fn run_barrel_classifier(files: &[(&str, &str)]) -> DiagnosticBag {
     let mut interner = Interner::new();
     let mut diag = DiagnosticBag::new();
     let registry = FactCollectorRegistry::new();
-    let ctx = CollectFactsContext {
-        root: Path::new("/p"),
-        vfs: &fs,
-        registry: &registry,
-        cache: None,
-        git_unchanged: None,
-    };
-    let (facts, _profile, _timing) = collect_facts(&paths, &mut interner, &mut diag, &ctx);
+    let (facts, _profile, _timing) = collect_facts(
+        &paths,
+        Path::new("/p"),
+        &mut interner,
+        &fs,
+        &mut diag,
+        &registry,
+        None,
+        None,
+    );
     let mut graph = BaseGraphBuilder::build(&facts, Path::new("/p"), &mut interner);
 
     let topology = WorkspaceTopology::empty();
@@ -89,7 +91,7 @@ fn star_export_diagnostic_barrel_without_star_no_diagnostic() {
 }
 
 #[test]
-fn star_export_diagnostic_non_barrel_with_star_no_diagnostic() {
+fn star_export_diagnostic_mixed_barrel_with_star_emits_diagnostic() {
     let diag = run_barrel_classifier(&[
         ("/p/src/a.ts", "export const a = 1;"),
         (
@@ -104,9 +106,10 @@ fn star_export_diagnostic_non_barrel_with_star_no_diagnostic() {
         .filter(|d| d.code == ErrorCode::StarExportInBarrel)
         .collect();
 
-    assert!(
-        star_diags.is_empty(),
-        "non-barrel must not produce StarExportInBarrel"
+    assert_eq!(
+        star_diags.len(),
+        1,
+        "mixed barrel with star re-export must produce StarExportInBarrel"
     );
 }
 

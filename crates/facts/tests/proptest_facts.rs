@@ -138,7 +138,7 @@ proptest! {
         names in prop::collection::vec(ts_identifier(), 1..8)
     ) {
         use filescope_core::interner::InternerExt;
-        use filescope_facts::collection::{collect_facts, CollectFactsContext};
+        use filescope_facts::collection::collect_facts;
         use std::path::PathBuf;
 
         let unique: Vec<_> = {
@@ -164,25 +164,11 @@ proptest! {
 
         let mut int1 = Interner::new();
         let mut d1 = DiagnosticBag::new();
-        let ctx1 = CollectFactsContext {
-            root,
-            vfs: &fs1,
-            registry: &reg1,
-            cache: None,
-            git_unchanged: None,
-        };
-        let (map1, _profile1, _sub1) = collect_facts(&paths, &mut int1, &mut d1, &ctx1);
+        let (map1, _profile1, _sub1) = collect_facts(&paths, root, &mut int1, &fs1, &mut d1, &reg1, None, None);
 
         let mut int2 = Interner::new();
         let mut d2 = DiagnosticBag::new();
-        let ctx2 = CollectFactsContext {
-            root,
-            vfs: &fs2,
-            registry: &reg2,
-            cache: None,
-            git_unchanged: None,
-        };
-        let (map2, _profile2, _sub2) = collect_facts(&paths, &mut int2, &mut d2, &ctx2);
+        let (map2, _profile2, _sub2) = collect_facts(&paths, root, &mut int2, &fs2, &mut d2, &reg2, None, None);
 
         prop_assert_eq!(map1.len(), map2.len());
     }

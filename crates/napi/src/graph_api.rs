@@ -302,3 +302,38 @@ impl FileScope {
         Ok(())
     }
 }
+
+// ── Standalone napi-exported functions ────────────────────────────────────────
+
+/// Returns the git repository root for a directory.
+///
+/// Walks up from `dir` to find the `.git` directory, then returns the
+/// canonicalized working directory path. Throws if `dir` is not inside
+/// a git repository.
+#[cfg(not(test))]
+#[napi_derive::napi]
+pub fn get_git_root(dir: String) -> napi::Result<String> {
+    let root = GitSourceDiscovery::find_git_root(std::path::Path::new(&dir))
+        .map_err(|e| napi::Error::from_reason(e.to_string()))?;
+    Ok(root.to_string_lossy().to_string())
+}
+
+/// Returns all files changed since the merge-base with the default branch.
+///
+/// Combines committed changes (since merge-base with main/master), uncommitted
+/// changes (staged + unstaged), and untracked files. Returns absolute paths.
+///
+/// When `base_branch` is `None`, auto-detects the default branch (main or master).
+#[cfg(not(test))]
+#[napi_derive::napi]
+pub fn get_changed_files(root: String, base_branch: Option<String>) -> napi::Result<Vec<String>> {
+    let files = GitSourceDiscovery::compute_all_changes(
+        std::path::Path::new(&root),
+        base_branch.as_deref(),
+    )
+    .map_err(|e| napi::Error::from_reason(e.to_string()))?;
+    Ok(files
+        .into_iter()
+        .map(|p| p.to_string_lossy().to_string())
+        .collect())
+}

@@ -1,10 +1,10 @@
 //! EnrichmentReducer that classifies barrel files and emits diagnostics for
 //! wildcard re-exports.
 //!
-//! A *barrel file* is a file whose exports are exclusively re-exports — it
-//! introduces no locally-declared symbols. Such files exist to aggregate
-//! exports from multiple implementation files into a single public surface
-//! (e.g. `src/index.ts` that does `export { Foo } from './foo'`).
+//! A *barrel file* is a file that contains at least one re-export. Such files
+//! aggregate exports from other modules into a public surface
+//! (e.g. `src/index.ts` that does `export { Foo } from './foo'`). Files that
+//! mix local declarations with re-exports are also considered barrels.
 //!
 //! When a barrel file contains `export * from '...'` (a wildcard re-export),
 //! symbol-level affected-set analysis cannot determine which symbols are
@@ -42,9 +42,9 @@ pub struct BarrelInfo {
 /// annotation on their graph nodes, and emits `StarExportInBarrel`
 /// diagnostics for any `export * from '...'` found in them.
 ///
-/// A file is considered a barrel if every export record is a re-export kind
-/// (`ReExportNamed`, `ReExportWildcard`, or `ReExportNamespace`) — that is,
-/// the file declares no local symbols via `export const …` or `export default`.
+/// A file is considered a barrel if it contains at least one re-export
+/// (`ReExportNamed`, `ReExportWildcard`, or `ReExportNamespace`). Files that
+/// mix local declarations with re-exports are also classified as barrels.
 #[derive(Debug)]
 pub struct BarrelClassifierReducer;
 
@@ -89,9 +89,8 @@ impl EnrichmentReducer for BarrelClassifierReducer {
                     return None;
                 }
 
-                // A barrel file has only re-export kinds; any local declaration
-                // (Named or Default) disqualifies it.
-                let is_barrel = exports.iter().all(|exp| {
+                // A barrel file has at least one re-export.
+                let is_barrel = exports.iter().any(|exp| {
                     matches!(
                         exp.kind,
                         ExportKind::ReExportNamed { .. }

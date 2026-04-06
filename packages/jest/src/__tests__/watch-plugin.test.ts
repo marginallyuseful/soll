@@ -1,27 +1,23 @@
 import { JestHook } from "jest-watcher";
 
-// Mock git module before importing watch plugin
-jest.mock("../git", () => ({
-  getChangedFiles: jest.fn(),
-  getGitRoot: jest.fn((cwd: string) => cwd),
-}));
-
-// Mock the native addon
+// Mock the native addon (includes git helpers and FileScope)
 const mockGetAffectedFiles = jest.fn(() => ({
   affectedFiles: [] as { path: string }[],
   diagnostics: [],
 }));
 
-jest.mock("@file-scopr/native", () => ({
+jest.mock("-/crates/napi/index.js", () => ({
   FileScope: jest.fn().mockImplementation(() => ({
     graph: { fileCount: 0, edgeCount: 0, diagnostics: [] },
     getAffectedFiles: mockGetAffectedFiles,
     getFiles: jest.fn(() => []),
   })),
+  getChangedFiles: jest.fn(),
+  getGitRoot: jest.fn((cwd: string) => cwd),
 }));
 
-import { getChangedFiles } from "../git";
-import FileScoprWatchPlugin from "../watch-plugin";
+import { getChangedFiles } from "-/crates/napi/index.js";
+import FileScoprWatchPlugin from "-/packages/jest/src/watch-plugin.ts";
 
 const mockedGetChangedFiles = getChangedFiles as jest.MockedFunction<
   typeof getChangedFiles

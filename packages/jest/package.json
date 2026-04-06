@@ -18,10 +18,10 @@
     "@file-scopr/native": "workspace:*"
   },
   "scripts": {
-    "build": "tsc",
+    "build": "node build.mjs",
     "test": "jest",
     "test:oss": "FILESCOPE_OSS=1 jest --testPathPattern=\\.oss\\.test --testTimeout=180000 --runInBand",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc"
   },
   "peerDependencies": {
     "@jest/test-sequencer": "^29.0.0",
@@ -41,6 +41,9 @@
     "testEnvironment": "node",
     "testMatch": [
       "**/__tests__/**/*.test.ts"
-    ]
+    ],
+    "moduleNameMapper": {
+      "^-/(.*)$": "<rootDir>/../../$1"
+    }
   }
 }

@@ -9,7 +9,7 @@
  * Output: JSON to stdout in the shape of {@link OracleOutput}.
  */
 
-import { parseArgs, collectTsFiles, buildGraph } from "./index";
+import { parseArgs, collectTsFiles, buildGraph } from "-/packages/tsc-oracle/src/index.ts";
 
 const cliArgs = parseArgs(process.argv.slice(2));
 const files = collectTsFiles(cliArgs.root, cliArgs.excludePrefixes);

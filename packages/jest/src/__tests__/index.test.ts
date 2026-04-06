@@ -17,7 +17,7 @@ jest.mock("@file-scopr/native", () => ({
   })),
 }));
 
-import { getAffectedTests, FileScoprConfig, AffectedTestResult } from "../index";
+import { getAffectedTests, FileScoprConfig, AffectedTestResult } from "-/packages/jest/src/index.ts";
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const native = require("@file-scopr/native") as {

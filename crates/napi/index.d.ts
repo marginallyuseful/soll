@@ -85,3 +85,22 @@ export class FileScope {
   /** Returns all file paths in the graph. */
   getFiles(): string[];
 }
+
+/**
+ * Returns the git repository root for a directory.
+ *
+ * Walks up from `dir` to find the `.git` directory, then returns the
+ * canonicalized working directory path. Throws if `dir` is not inside
+ * a git repository.
+ */
+export function getGitRoot(dir: string): string;
+
+/**
+ * Returns all files changed since the merge-base with the default branch.
+ *
+ * Combines committed changes (since merge-base with main/master), uncommitted
+ * changes (staged + unstaged), and untracked files. Returns absolute paths.
+ *
+ * When `baseBranch` is omitted, auto-detects the default branch (main or master).
+ */
+export function getChangedFiles(root: string, baseBranch?: string): string[];

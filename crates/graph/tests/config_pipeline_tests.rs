@@ -6,7 +6,7 @@ mod config_pipeline_wiring {
     use filescope_core::config::FilescopeConfig;
     use filescope_core::workspace::WorkspaceTopology;
     use filescope_core::MemoryFs;
-    use filescope_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
+    use filescope_graph::facts_pipeline::FactsPipelineBuilder;
     use filescope_graph::types::EdgeKind;
 
     /// Helper: build a minimal graph with two TS files to verify the pipeline runs.
@@ -20,18 +20,9 @@ mod config_pipeline_wiring {
             PathBuf::from("/project/src/util.ts"),
         ];
         let topology = WorkspaceTopology::new(root.to_path_buf(), vec![]);
-        let input = PipelineInput {
-            files: &files,
-            root,
-            topology: &topology,
-            vfs: &fs,
-            file_set: None,
-            extension_index: None,
-            git_unchanged: None,
-        };
         let (result, _timing) = FactsPipelineBuilder::new()
             .with_config(config)
-            .build(&input);
+            .build(&files, root, &topology, &fs, None, None, None);
         (result.graph.node_count(), result.graph.edge_count())
     }
 
@@ -71,18 +62,9 @@ mod config_pipeline_wiring {
         ];
         let topology = WorkspaceTopology::new(root.to_path_buf(), vec![]);
 
-        let input = PipelineInput {
-            files: &files,
-            root,
-            topology: &topology,
-            vfs: &fs,
-            file_set: None,
-            extension_index: None,
-            git_unchanged: None,
-        };
         let (result, _timing) = FactsPipelineBuilder::new()
             .with_config(FilescopeConfig::default())
-            .build(&input);
+            .build(&files, root, &topology, &fs, None, None, None);
         assert!(
             result.graph.edge_count() > 0,
             "default config should resolve the import edge"
@@ -105,16 +87,9 @@ mod config_pipeline_wiring {
         cfg.resolve.file_relative = false;
         cfg.resolve.workspaces = false;
 
-        let input = PipelineInput {
-            files: &files,
-            root,
-            topology: &topology,
-            vfs: &fs,
-            file_set: None,
-            extension_index: None,
-            git_unchanged: None,
-        };
-        let (result, _timing) = FactsPipelineBuilder::new().with_config(cfg).build(&input);
+        let (result, _timing) = FactsPipelineBuilder::new()
+            .with_config(cfg)
+            .build(&files, root, &topology, &fs, None, None, None);
 
         // With all specifier reducers disabled, the import should go to Unresolved.
         // Check that no Resolved edge exists from index.ts to util.ts.
@@ -150,7 +125,7 @@ mod core_pipeline_composition {
     #[test]
     fn always_includes_exact_match() {
         let cfg = FilescopeConfig::default();
-        let pipeline = compose_pipeline(&cfg, None);
+        let pipeline = compose_pipeline(&cfg);
         let debug = format!("{:?}", pipeline);
         assert!(
             debug.contains("ExactMatch"),
@@ -164,7 +139,7 @@ mod core_pipeline_composition {
         cfg.resolve.file_relative = false;
         cfg.resolve.workspaces = false;
         cfg.analysis.barrels = false;
-        let pipeline = compose_pipeline(&cfg, None);
+        let pipeline = compose_pipeline(&cfg);
         let debug = format!("{:?}", pipeline);
         assert!(
             debug.contains("ExactMatch"),
@@ -175,7 +150,7 @@ mod core_pipeline_composition {
     #[test]
     fn file_relative_includes_file_relative_reducer() {
         let cfg = FilescopeConfig::default(); // file_relative defaults to true
-        let pipeline = compose_pipeline(&cfg, None);
+        let pipeline = compose_pipeline(&cfg);
         let debug = format!("{:?}", pipeline);
         assert!(
             debug.contains("FileRelative"),
@@ -187,7 +162,7 @@ mod core_pipeline_composition {
     fn file_relative_false_excludes_file_relative_reducer() {
         let mut cfg = FilescopeConfig::default();
         cfg.resolve.file_relative = false;
-        let pipeline = compose_pipeline(&cfg, None);
+        let pipeline = compose_pipeline(&cfg);
         let debug = format!("{:?}", pipeline);
         assert!(
             !debug.contains("FileRelative"),
@@ -198,7 +173,7 @@ mod core_pipeline_composition {
     #[test]
     fn file_relative_includes_extension_probe() {
         let cfg = FilescopeConfig::default();
-        let pipeline = compose_pipeline(&cfg, None);
+        let pipeline = compose_pipeline(&cfg);
         let debug = format!("{:?}", pipeline);
         assert!(
             debug.contains("ExtensionProbe"),
@@ -210,7 +185,7 @@ mod core_pipeline_composition {
     fn file_relative_false_excludes_extension_probe() {
         let mut cfg = FilescopeConfig::default();
         cfg.resolve.file_relative = false;
-        let pipeline = compose_pipeline(&cfg, None);
+        let pipeline = compose_pipeline(&cfg);
         let debug = format!("{:?}", pipeline);
         assert!(
             !debug.contains("ExtensionProbe"),
@@ -221,7 +196,7 @@ mod core_pipeline_composition {
     #[test]
     fn ordering_exact_match_before_file_relative() {
         let cfg = FilescopeConfig::default();
-        let pipeline = compose_pipeline(&cfg, None);
+        let pipeline = compose_pipeline(&cfg);
         let debug = format!("{:?}", pipeline);
         let exact_pos = debug.find("ExactMatch").expect("ExactMatch missing");
         let relative_pos = debug.find("FileRelative").expect("FileRelative missing");
@@ -234,7 +209,7 @@ mod core_pipeline_composition {
     #[test]
     fn ordering_file_relative_before_extension_probe() {
         let cfg = FilescopeConfig::default();
-        let pipeline = compose_pipeline(&cfg, None);
+        let pipeline = compose_pipeline(&cfg);
         let debug = format!("{:?}", pipeline);
         let relative_pos = debug.find("FileRelative").expect("FileRelative missing");
         let probe_pos = debug

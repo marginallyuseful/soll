@@ -8,7 +8,7 @@
 use std::path::Path;
 
 use filescope_core::{DiagnosticBag, Interner, MemoryFs, WorkspaceTopology};
-use filescope_facts::collection::{collect_facts, CollectFactsContext};
+use filescope_facts::collection::collect_facts;
 use filescope_facts::custom::registry::FactCollectorRegistry;
 use filescope_graph::base_build::BaseGraphBuilder;
 use filescope_graph::reducer::pipeline::Pipeline;
@@ -60,18 +60,15 @@ fn reexport_pipeline_named_reexport_creates_edge() {
     let mut interner = Interner::new();
     let mut diag = DiagnosticBag::new();
     let registry = FactCollectorRegistry::new();
-    let ctx = CollectFactsContext {
-        root: Path::new("/p"),
-        vfs: &fs,
-        registry: &registry,
-        cache: None,
-        git_unchanged: None,
-    };
     let (facts, _profile, _timing) = collect_facts(
         &["/p/src/a.ts".into(), "/p/src/index.ts".into()],
+        Path::new("/p"),
         &mut interner,
+        &fs,
         &mut diag,
-        &ctx,
+        &registry,
+        None,
+        None,
     );
     let mut graph = BaseGraphBuilder::build(&facts, Path::new("/p"), &mut interner);
 
@@ -106,18 +103,15 @@ fn reexport_pipeline_wildcard_reexport_creates_edge() {
     let mut interner = Interner::new();
     let mut diag = DiagnosticBag::new();
     let registry = FactCollectorRegistry::new();
-    let ctx = CollectFactsContext {
-        root: Path::new("/p"),
-        vfs: &fs,
-        registry: &registry,
-        cache: None,
-        git_unchanged: None,
-    };
     let (facts, _profile, _timing) = collect_facts(
         &["/p/src/a.ts".into(), "/p/src/index.ts".into()],
+        Path::new("/p"),
         &mut interner,
+        &fs,
         &mut diag,
-        &ctx,
+        &registry,
+        None,
+        None,
     );
     let mut graph = BaseGraphBuilder::build(&facts, Path::new("/p"), &mut interner);
 
@@ -152,18 +146,15 @@ fn reexport_pipeline_namespace_reexport_creates_edge() {
     let mut interner = Interner::new();
     let mut diag = DiagnosticBag::new();
     let registry = FactCollectorRegistry::new();
-    let ctx = CollectFactsContext {
-        root: Path::new("/p"),
-        vfs: &fs,
-        registry: &registry,
-        cache: None,
-        git_unchanged: None,
-    };
     let (facts, _profile, _timing) = collect_facts(
         &["/p/src/a.ts".into(), "/p/src/index.ts".into()],
+        Path::new("/p"),
         &mut interner,
+        &fs,
         &mut diag,
-        &ctx,
+        &registry,
+        None,
+        None,
     );
     let mut graph = BaseGraphBuilder::build(&facts, Path::new("/p"), &mut interner);
 
@@ -198,18 +189,15 @@ fn reexport_pipeline_type_only_reexport_creates_type_only_edge() {
     let mut interner = Interner::new();
     let mut diag = DiagnosticBag::new();
     let registry = FactCollectorRegistry::new();
-    let ctx = CollectFactsContext {
-        root: Path::new("/p"),
-        vfs: &fs,
-        registry: &registry,
-        cache: None,
-        git_unchanged: None,
-    };
     let (facts, _profile, _timing) = collect_facts(
         &["/p/src/a.ts".into(), "/p/src/index.ts".into()],
+        Path::new("/p"),
         &mut interner,
+        &fs,
         &mut diag,
-        &ctx,
+        &registry,
+        None,
+        None,
     );
     let mut graph = BaseGraphBuilder::build(&facts, Path::new("/p"), &mut interner);
 
@@ -259,22 +247,19 @@ fn reexport_pipeline_mixed_import_and_reexport() {
     let mut interner = Interner::new();
     let mut diag = DiagnosticBag::new();
     let registry = FactCollectorRegistry::new();
-    let ctx = CollectFactsContext {
-        root: Path::new("/p"),
-        vfs: &fs,
-        registry: &registry,
-        cache: None,
-        git_unchanged: None,
-    };
     let (facts, _profile, _timing) = collect_facts(
         &[
             "/p/src/a.ts".into(),
             "/p/src/b.ts".into(),
             "/p/src/index.ts".into(),
         ],
+        Path::new("/p"),
         &mut interner,
+        &fs,
         &mut diag,
-        &ctx,
+        &registry,
+        None,
+        None,
     );
     let mut graph = BaseGraphBuilder::build(&facts, Path::new("/p"), &mut interner);
 
