@@ -101,7 +101,7 @@
     {
       "id": "CLI-004",
       "title": "Performance benchmark: core-only vs full pipeline",
-      "status": "pending",
+      "status": "done",
       "depends_on": [
         "CLI-001"
       ],
@@ -125,7 +125,9 @@
         "actionable": "Yes — CLI flags from CLI-001, OSS repos from test suite",
         "relevant": "Validates the performance hypothesis of the core/legacy split",
         "timebound": "Yes — single session"
-      }
+      },
+      "started_at": "2026-04-06T13:40:24.044645Z",
+      "completed_at": "2026-04-06T13:42:20.769478Z"
     },
     {
       "id": "CLI-005",
