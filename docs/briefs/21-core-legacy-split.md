@@ -571,54 +571,73 @@ CLI flags merge with (and override) `filescope.toml`. `--core-only` is a conveni
 
 #### `filescope diagnose` — automatic configuration suggestion
 
-Scans the codebase to detect which patterns are actually used and recommends the minimal `filescope.toml` that would correctly handle them. This is the primary onboarding path — users run `filescope diagnose` once and get a ready-to-commit config file.
+Recommends the minimal `filescope.toml` by running the full pipeline with all provisions and collectors enabled, then observing which ones actually produced meaningful output. This is the primary onboarding path — no bespoke detection heuristics, just the existing reducer and collector logic telling you what your codebase needs.
 
 **How it works:**
 
-1. **Discovery** — `git ls-files` to find all source files (same as normal pipeline)
-2. **Sample parse** — parse a representative sample of files (all files, or a configurable cap for large repos) with all collectors enabled, collecting pattern evidence
-3. **Pattern detection** — check for the presence of each pattern:
+1. **Run the pipeline with everything enabled** — compose the pipeline with all provisions and all collectors active. Run the full graph build (discovery → fact extraction → specifier resolution → enrichment).
 
-| Pattern detected | Suggested provision/collector |
-|-----------------|-------------------------------|
-| File-relative specifiers (`./foo.ts` resolved relative to importer) | `file-relative = true` |
-| Extensionless specifiers (`./foo` without `.ts`) | `extension-probing = true` |
-| Lockfile exists (`package-lock.json`, `pnpm-lock.yaml`, etc.) | `package-manager = true` |
-| `package.json` workspaces field or `pnpm-workspace.yaml` | `workspaces = true` |
-| `tsconfig.json` with `paths` or `baseUrl` | `tsconfig-paths = true` |
-| Files with only re-export statements | `barrels = true` |
-| `export * from` statements | `star-exports = true` |
-| `import * as` statements | `star-imports = true` |
-| `jest.mock()` calls | `jest-mock = true` |
-| `require()` calls | `dynamic-require = true` |
-| `React.lazy(() => import())` patterns | `react-lazy = true` |
+2. **Track reducer attribution** — during specifier resolution, the pipeline already tries reducers in order and the first non-Skip result wins. In diagnose mode, the pipeline additionally records *which reducer* resolved each specifier. This is a single `HashMap<reducer_name, count>` increment per specifier — negligible overhead.
 
-4. **Output** — the recommended `filescope.toml` content, with comments explaining why each provision/collector is enabled:
+    ```rust
+    /// Attribution data collected during a diagnose run.
+    pub struct PipelineAttribution {
+        /// How many specifiers each reducer resolved.
+        pub specifier_wins: HashMap<String, usize>,
+        /// Example specifiers per reducer (capped at 3 for output).
+        pub specifier_examples: HashMap<String, Vec<(String, String)>>, // (file, specifier)
+    }
+    ```
+
+3. **Check collector output** — after fact extraction, check each collector's `CollectorOutput`. If `dynamic_imports` is non-empty or `annotations` is non-empty, that collector found patterns in the codebase and should be enabled.
+
+4. **Check enrichment output** — after the enrichment phase, check if any nodes gained annotations. If `BarrelClassifierReducer` annotated any nodes as barrels, the `barrels` provision is useful.
+
+5. **Derive recommendation** — a provision/collector is recommended if and only if the corresponding reducer/collector produced non-trivial output:
+
+    | Component | "Produced output" means | Recommended provision/collector |
+    |-----------|------------------------|-------------------------------|
+    | `ExactMatchReducer` | resolved ≥1 specifier | (always on — core) |
+    | `FileRelativeReducer` | resolved ≥1 specifier | `file-relative = true` |
+    | `ExtensionProbeReducer` | resolved ≥1 specifier | `extension-probing = true` |
+    | `PackageManagerReducer` | validated ≥1 bare specifier against lockfile | `package-manager = true` |
+    | `WorkspaceReducer` | resolved ≥1 bare specifier to workspace package | `workspaces = true` |
+    | `TsconfigPathsReducer` | resolved ≥1 specifier via tsconfig paths | `tsconfig-paths = true` |
+    | `BarrelClassifierReducer` | annotated ≥1 node as barrel | `barrels = true` |
+    | Star re-export edges exist | ≥1 `ReExportWildcard` edge in graph | `star-exports = true` |
+    | Namespace import edges exist | ≥1 namespace import edge in graph | `star-imports = true` |
+    | `JestMockCollector` | produced ≥1 dynamic import | `jest-mock = true` |
+    | `DynamicRequireCollector` | produced ≥1 dynamic import | `dynamic-require = true` |
+    | `ReactLazyCollector` | produced ≥1 dynamic import | `react-lazy = true` |
+
+    This is the key insight: **no separate detection heuristics**. The reducers and collectors *are* the detection logic. If the reducer resolved something, the provision is needed. If it didn't, it isn't.
+
+6. **Output** — the recommended `filescope.toml` content, with comments showing attribution counts and examples:
 
 ```toml
 # Generated by `filescope diagnose`
-# 1847 of 2103 files use file-relative specifiers
-#   e.g. src/utils/helpers.ts:3, src/api/client.ts:7
-# 2089 of 2103 files use extensionless specifiers
-#   e.g. src/index.ts:1
-# pnpm-workspace.yaml found with 12 workspace packages
-#   e.g. packages/core, packages/api
+# FileRelativeReducer resolved 1847 specifiers
+#   e.g. src/utils/helpers.ts → ./format.ts
+# ExtensionProbeReducer resolved 2089 specifiers
+#   e.g. src/index.ts → ./utils (→ ./utils.ts)
+# WorkspaceReducer resolved 234 specifiers
+#   e.g. src/api/client.ts → @myorg/utils
 
 [provisions]
 file-relative = true
 extension-probing = true
 workspaces = true
 
-# jest.mock() calls found in 47 files
-#   e.g. src/__tests__/api.test.ts:5
+# JestMockCollector found 47 dynamic imports
+#   e.g. src/__tests__/api.test.ts → jest.mock('./client')
 
 [collectors]
 jest-mock = true
 ```
 
-Only provisions and collectors that are detected as needed are included. Provisions/collectors not needed are omitted entirely (not written as `false`).
+Only provisions and collectors that produced output are included. Everything else is omitted (not written as `false`).
 
-5. **Optional `--write` flag** — writes the recommended config directly to `filescope.toml`:
+7. **Optional `--write` flag** — writes the recommended config directly to `filescope.toml`:
 
 ```bash
 # Preview what would be written (prints to stdout)
@@ -630,14 +649,12 @@ filescope diagnose --write
 
 `--write` creates `filescope.toml` at the git root (or updates an existing one, preserving user-added comments and merging with existing overrides). Without `--write`, the TOML is printed to stdout for review.
 
-**Detection heuristics:**
+**Why this design:**
 
-- **File-relative vs root-relative**: a specifier like `./foo.ts` is root-relative only if `foo.ts` exists at the repo root relative to the `./` prefix. If it only resolves relative to the importing file's directory, it's file-relative. The diagnose command tries both resolutions and counts which strategy resolves more specifiers.
-- **Extensionless**: any relative specifier without a recognised extension (`.ts`, `.tsx`, `.js`, `.jsx`, `.mts`, `.cts`) that resolves after extension probing.
-- **Workspaces**: presence of `workspaces` field in root `package.json`, or `pnpm-workspace.yaml`, or `Cargo.toml` `[workspace]`.
-- **tsconfig paths**: any `tsconfig.json` with `compilerOptions.paths` or `compilerOptions.baseUrl`.
-- **Barrels**: files where every export is a re-export (same heuristic as `BarrelClassifierReducer`).
-- **Collectors**: detected by running the collector against the sample and checking for non-empty output.
+- **No detection heuristic drift** — if a reducer's logic changes (e.g., ExtensionProbeReducer gains support for `.mts`), diagnose automatically reflects the new behaviour without any detection code changes.
+- **Single pipeline run** — diagnose runs the same pipeline as a normal `filescope affected`, just with everything enabled and attribution tracking on. No separate scanning passes.
+- **Testable** — the attribution tracking is a small addition to `Pipeline::execute`. Tests can assert that specific reducers win specific specifiers in fixture repos.
+- **Zero maintenance for new provisions** — adding a new provision/collector to the pipeline automatically makes it discoverable by diagnose. The diagnose command just reads the attribution map and collector outputs.
 
 ### 9. Diagnostics for disabled provisions
 
