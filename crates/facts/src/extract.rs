@@ -19,8 +19,10 @@ use filescope_core::{
 use oxc_parser::Parser;
 use oxc_span::SourceType;
 
+use std::collections::HashMap;
+
 use crate::custom::registry::FactCollectorRegistry;
-use crate::custom::traits::CollectorContext;
+use crate::custom::traits::{CollectorContext, ImportAction};
 use crate::types::{ContentHash, FileFact};
 
 /// Maximum file size in bytes before a file is excluded from analysis.
@@ -195,10 +197,36 @@ pub fn extract_file_fact(
             imports: &parsed.imports,
         };
 
+        // Merge import_actions from all collectors. Remove wins over Add
+        // when the same specifier appears in multiple collectors.
+        let mut merged_actions = HashMap::with_capacity(registry.collectors().len() * 2);
         for collector in registry.collectors() {
             let output = collector.collect(&ctx, interner, diagnostics);
-            parsed.dynamic_imports.extend(output.dynamic_imports);
+            for (specifier, action) in output.import_actions {
+                merged_actions
+                    .entry(specifier)
+                    .and_modify(|existing: &mut ImportAction| {
+                        if matches!(action, ImportAction::Remove) {
+                            *existing = ImportAction::Remove;
+                        }
+                    })
+                    .or_insert(action);
+            }
             annotations.merge(output.annotations);
+        }
+
+        // Apply merged actions to the parsed file.
+        for (specifier, action) in merged_actions {
+            match action {
+                ImportAction::Add { span } => {
+                    parsed
+                        .dynamic_imports
+                        .push(filescope_parser::types::DynamicImportRecord { specifier, span });
+                }
+                ImportAction::Remove => {
+                    parsed.imports.retain(|imp| imp.specifier != specifier);
+                }
+            }
         }
     }
 

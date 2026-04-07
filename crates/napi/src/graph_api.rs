@@ -10,12 +10,16 @@
 
 use std::path::PathBuf;
 
+use filescope_core::annotations::Annotations;
 use filescope_core::config::FilescopeConfig;
+use filescope_core::path::RootRelativePath;
 #[cfg(not(test))]
 use filescope_core::vfs::OsFs;
 use filescope_core::vfs::Vfs;
+use filescope_core::FileId;
 use filescope_discovery::{DiscoveryOptions, GitSourceDiscovery, SourceDiscovery};
 use filescope_graph::facts_pipeline::{FactsPipelineBuilder, GraphBuildResult};
+use filescope_graph::types::{FileEdge, FileNode};
 use filescope_resolver::composite_discovery::discover_topology_with_files;
 
 use crate::conversions::{diagnostics_to_js, JsAffectedFile, JsAffectedResult, JsGraphResult};
@@ -140,6 +144,63 @@ impl FileScopeInner {
             .map(|n| n.path.as_str().to_owned())
             .collect()
     }
+
+    /// Adds a directed edge between two files, auto-creating nodes if needed.
+    ///
+    /// Both `from` and `to` may be absolute or root-relative paths. If a path
+    /// is not yet in the graph, a new [`FileNode`] is created for it.
+    pub fn add_edge(&mut self, from: &str, to: &str) {
+        let from_id = self.resolve_or_create_node(from);
+        let to_id = self.resolve_or_create_node(to);
+
+        self.result.graph.add_edge(FileEdge {
+            from: from_id,
+            to: to_id,
+            kind: Default::default(),
+            is_type_only: false,
+            annotations: Annotations::new(),
+        });
+    }
+
+    /// Removes all edges from `from` to `to`.
+    ///
+    /// Both paths may be absolute or root-relative. If either path is not
+    /// in the graph, this is a no-op.
+    pub fn remove_edge(&mut self, from: &str, to: &str) {
+        let from_id = match self.resolve_file_id(from) {
+            Some(id) => id,
+            None => return,
+        };
+        let to_id = match self.resolve_file_id(to) {
+            Some(id) => id,
+            None => return,
+        };
+
+        self.result.graph.remove_edge(from_id, to_id);
+    }
+
+    /// Resolves a path to an existing [`FileId`], or returns `None`.
+    fn resolve_file_id(&self, path: &str) -> Option<FileId> {
+        let rel = to_root_relative(path, &self.root);
+        self.result.interner.lookup(rel.as_str()).map(FileId::new)
+    }
+
+    /// Resolves a path to a [`FileId`], creating the node if it does not exist.
+    fn resolve_or_create_node(&mut self, path: &str) -> FileId {
+        let rel = to_root_relative(path, &self.root);
+        let rel_path = RootRelativePath::new(rel);
+        let file_id = FileId::from_root_relative(&rel_path, &mut self.result.interner);
+
+        if self.result.graph.node(file_id).is_none() {
+            self.result.graph.add_node(FileNode {
+                file_id,
+                path: rel_path,
+                annotations: Annotations::new(),
+            });
+        }
+
+        file_id
+    }
 }
 
 /// Converts a changed-file path to a root-relative string for interner lookup.
@@ -212,5 +273,23 @@ impl FileScope {
     #[napi]
     pub fn get_files(&self) -> Vec<String> {
         self.inner.get_files()
+    }
+
+    /// Adds a directed edge between two files, auto-creating nodes if needed.
+    ///
+    /// Returns `this` for fluent chaining.
+    #[napi]
+    pub fn add_edge(&mut self, from: String, to: String) -> napi::Result<()> {
+        self.inner.add_edge(&from, &to);
+        Ok(())
+    }
+
+    /// Removes all edges from `from` to `to`.
+    ///
+    /// Returns `this` for fluent chaining.
+    #[napi]
+    pub fn remove_edge(&mut self, from: String, to: String) -> napi::Result<()> {
+        self.inner.remove_edge(&from, &to);
+        Ok(())
     }
 }

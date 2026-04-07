@@ -4,9 +4,13 @@
 //! Collectors are named, language-scoped pattern detectors that walk the oxc
 //! AST after the core parse and contribute additional facts to the pipeline.
 
+use std::collections::HashMap;
+
 use filescope_core::annotations::Annotations;
-use filescope_core::{category::Language, DiagnosticBag, FileId, Interner, RootRelativePath};
-use filescope_parser::types::{DynamicImportRecord, ImportRecord};
+use filescope_core::{
+    category::Language, DiagnosticBag, FileId, Interner, ModuleSpecifier, RootRelativePath, Span,
+};
+use filescope_parser::types::ImportRecord;
 
 /// What level of AST access a collector requires.
 ///
@@ -114,20 +118,49 @@ pub struct CollectorContext<'a> {
     pub imports: &'a [ImportRecord],
 }
 
+/// What a collector wants to do with a given module specifier.
+///
+/// Used as the value in [`CollectorOutput::import_actions`] to express
+/// whether a specifier should be added as an extra dependency or removed
+/// from the file's static imports before edges are created.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ImportAction {
+    /// Add an extra dependency edge for this specifier.
+    ///
+    /// The specifier is appended to `ParsedFile.dynamic_imports` so the
+    /// graph builder treats it as a real import. Used by collectors that
+    /// discover runtime dependencies invisible to the static parser
+    /// (e.g. `require()`, `React.lazy`, `jest.requireActual`).
+    Add {
+        /// Source span of the call expression that triggered this action.
+        span: Span,
+    },
+
+    /// Remove any static import matching this specifier before edge creation.
+    ///
+    /// Used when a test framework mocks a module, severing the real
+    /// dependency. The pipeline subtracts these from `ParsedFile.imports`
+    /// so edges are never created for mocked specifiers.
+    Remove,
+}
+
 /// Output produced by a single collector invocation for one file.
 ///
-/// All fields are additive: the pipeline merges all collectors' outputs by
-/// appending slices and merging annotation bags. An empty `CollectorOutput`
+/// The pipeline merges all collectors' outputs by combining `import_actions`
+/// maps (with [`ImportAction::Remove`] taking precedence over
+/// [`ImportAction::Add`] when the same specifier appears in multiple
+/// collectors) and merging annotation bags. An empty `CollectorOutput`
 /// is valid and common — a collector returns it when its pattern is not
 /// present in the file.
 #[derive(Debug, Default)]
 pub struct CollectorOutput {
-    /// Additional dependency edges discovered by this collector.
+    /// Per-specifier actions discovered by this collector.
     ///
-    /// These are appended to the `dynamic_imports` already extracted by the
-    /// core parse. Callers (e.g. `JestMockCollector`) record `jest.mock()`
-    /// paths here so the graph treats them as real dependency edges.
-    pub dynamic_imports: Vec<DynamicImportRecord>,
+    /// Each entry maps a module specifier to an [`ImportAction`] that tells
+    /// the pipeline how to modify the file's import list before edges are
+    /// created. [`ImportAction::Add`] appends a dynamic import;
+    /// [`ImportAction::Remove`] subtracts a static import.
+    pub import_actions: HashMap<ModuleSpecifier, ImportAction>,
     /// Typed key-value metadata contributed by this collector.
     ///
     /// Merged into the `FileFact.annotations` bag after all collectors

@@ -5,10 +5,11 @@
 //! replaces the tree-sitter `DynamicRequire` built-in template.
 
 use filescope_core::{category::Language, DiagnosticBag, Interner, ModuleSpecifier, Span};
-use filescope_parser::types::DynamicImportRecord;
 use oxc_ast::ast::{Argument, Expression, Statement};
 
-use crate::custom::traits::{AstRequirement, CollectorContext, CollectorOutput, FactCollector};
+use crate::custom::traits::{
+    AstRequirement, CollectorContext, CollectorOutput, FactCollector, ImportAction,
+};
 
 /// Detects `require('./path')` calls and produces dynamic dependency edges.
 ///
@@ -64,12 +65,16 @@ impl FactCollector for DynamicRequireCollector {
         interner: &mut Interner,
         _diagnostics: &mut DiagnosticBag,
     ) -> CollectorOutput {
-        let mut dynamic_imports = Vec::new();
+        let mut records = Vec::new();
         for stmt in &ctx.program.body {
-            collect_require_stmt(stmt, interner, &mut dynamic_imports);
+            collect_require_stmt(stmt, interner, &mut records);
         }
+        let import_actions = records
+            .into_iter()
+            .map(|(specifier, span)| (specifier, ImportAction::Add { span }))
+            .collect();
         CollectorOutput {
-            dynamic_imports,
+            import_actions,
             ..Default::default()
         }
     }
@@ -79,7 +84,7 @@ impl FactCollector for DynamicRequireCollector {
 fn collect_require_stmt(
     stmt: &Statement<'_>,
     interner: &mut Interner,
-    out: &mut Vec<DynamicImportRecord>,
+    out: &mut Vec<(ModuleSpecifier, Span)>,
 ) {
     match stmt {
         Statement::ExpressionStatement(s) => {
@@ -194,7 +199,7 @@ fn collect_require_stmt(
 fn collect_require_expr(
     expr: &Expression<'_>,
     interner: &mut Interner,
-    out: &mut Vec<DynamicImportRecord>,
+    out: &mut Vec<(ModuleSpecifier, Span)>,
 ) {
     match expr {
         Expression::CallExpression(call) => {
@@ -203,13 +208,13 @@ fn collect_require_expr(
                 if id.name.as_str() == "require" {
                     // Only capture the first argument when it is a string literal.
                     if let Some(Argument::StringLiteral(lit)) = call.arguments.first() {
-                        out.push(DynamicImportRecord {
-                            specifier: ModuleSpecifier::new(interner.intern(lit.value.as_str())),
-                            span: Span {
+                        out.push((
+                            ModuleSpecifier::new(interner.intern(lit.value.as_str())),
+                            Span {
                                 start: call.span.start,
                                 end: call.span.end,
                             },
-                        });
+                        ));
                         // Recurse remaining arguments in case they contain nested calls.
                         for arg in call.arguments.iter().skip(1) {
                             collect_require_arg(arg, interner, out);
@@ -311,7 +316,7 @@ fn collect_require_expr(
 fn collect_require_arg(
     arg: &Argument<'_>,
     interner: &mut Interner,
-    out: &mut Vec<DynamicImportRecord>,
+    out: &mut Vec<(ModuleSpecifier, Span)>,
 ) {
     match arg {
         Argument::ArrowFunctionExpression(arrow) => {

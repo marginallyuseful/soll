@@ -7,10 +7,11 @@
 //! an `import` function, oxc exposes a dedicated `ImportExpression` node.
 
 use filescope_core::{category::Language, DiagnosticBag, Interner, ModuleSpecifier, Span};
-use filescope_parser::types::DynamicImportRecord;
 use oxc_ast::ast::{Argument, Expression, Statement};
 
-use crate::custom::traits::{AstRequirement, CollectorContext, CollectorOutput, FactCollector};
+use crate::custom::traits::{
+    AstRequirement, CollectorContext, CollectorOutput, FactCollector, ImportAction,
+};
 
 /// Detects dynamic `import()` expressions and produces dependency edges.
 ///
@@ -68,12 +69,16 @@ impl FactCollector for ReactLazyCollector {
         interner: &mut Interner,
         _diagnostics: &mut DiagnosticBag,
     ) -> CollectorOutput {
-        let mut dynamic_imports = Vec::new();
+        let mut records = Vec::new();
         for stmt in &ctx.program.body {
-            collect_dynamic_import_stmt(stmt, interner, &mut dynamic_imports);
+            collect_dynamic_import_stmt(stmt, interner, &mut records);
         }
+        let import_actions = records
+            .into_iter()
+            .map(|(specifier, span)| (specifier, ImportAction::Add { span }))
+            .collect();
         CollectorOutput {
-            dynamic_imports,
+            import_actions,
             ..Default::default()
         }
     }
@@ -83,7 +88,7 @@ impl FactCollector for ReactLazyCollector {
 fn collect_dynamic_import_stmt(
     stmt: &Statement<'_>,
     interner: &mut Interner,
-    out: &mut Vec<DynamicImportRecord>,
+    out: &mut Vec<(ModuleSpecifier, Span)>,
 ) {
     match stmt {
         Statement::ExpressionStatement(s) => {
@@ -198,19 +203,19 @@ fn collect_dynamic_import_stmt(
 fn collect_dynamic_import_expr(
     expr: &Expression<'_>,
     interner: &mut Interner,
-    out: &mut Vec<DynamicImportRecord>,
+    out: &mut Vec<(ModuleSpecifier, Span)>,
 ) {
     match expr {
         Expression::ImportExpression(import_expr) => {
             // Only capture string-literal specifiers; computed specifiers are skipped.
             if let Expression::StringLiteral(lit) = &import_expr.source {
-                out.push(DynamicImportRecord {
-                    specifier: ModuleSpecifier::new(interner.intern(lit.value.as_str())),
-                    span: Span {
+                out.push((
+                    ModuleSpecifier::new(interner.intern(lit.value.as_str())),
+                    Span {
                         start: import_expr.span.start,
                         end: import_expr.span.end,
                     },
-                });
+                ));
             }
         }
         Expression::CallExpression(call) => {
@@ -307,18 +312,18 @@ fn collect_dynamic_import_expr(
 fn collect_dynamic_import_arg(
     arg: &Argument<'_>,
     interner: &mut Interner,
-    out: &mut Vec<DynamicImportRecord>,
+    out: &mut Vec<(ModuleSpecifier, Span)>,
 ) {
     match arg {
         Argument::ImportExpression(import_expr) => {
             if let Expression::StringLiteral(lit) = &import_expr.source {
-                out.push(DynamicImportRecord {
-                    specifier: ModuleSpecifier::new(interner.intern(lit.value.as_str())),
-                    span: Span {
+                out.push((
+                    ModuleSpecifier::new(interner.intern(lit.value.as_str())),
+                    Span {
                         start: import_expr.span.start,
                         end: import_expr.span.end,
                     },
-                });
+                ));
             }
         }
         Argument::ArrowFunctionExpression(arrow) => {

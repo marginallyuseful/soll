@@ -3,9 +3,13 @@
 //! These tests serve as the spec for brief 19 (fact-collector-plugins).
 //! Each module maps to a task in the `fact-collectors` plan.
 
-use filescope_core::{DiagnosticBag, FileId, InternId, Interner, RootRelativePath};
-use filescope_facts::custom::traits::{CollectorContext, CollectorOutput, FactCollector};
-use filescope_parser::types::{DynamicImportRecord, ImportRecord};
+use filescope_core::{
+    DiagnosticBag, FileId, InternId, Interner, ModuleSpecifier, RootRelativePath,
+};
+use filescope_facts::custom::traits::{
+    CollectorContext, CollectorOutput, FactCollector, ImportAction,
+};
+use filescope_parser::types::ImportRecord;
 use oxc_allocator::Allocator;
 use oxc_parser::Parser;
 use oxc_span::SourceType;
@@ -92,13 +96,13 @@ mod fact_collector_trait {
         let mut diagnostics = DiagnosticBag::new();
 
         let output = NoopCollector.collect(&ctx, &mut interner, &mut diagnostics);
-        assert!(output.dynamic_imports.is_empty());
+        assert!(output.import_actions.is_empty());
     }
 
     #[test]
     fn collector_output_default_is_empty() {
         let output = CollectorOutput::default();
-        assert!(output.dynamic_imports.is_empty());
+        assert!(output.import_actions.is_empty());
     }
 
     #[test]
@@ -180,10 +184,13 @@ mod jest_mock_collector {
         let mut diag = DiagnosticBag::new();
 
         let output = JestMockCollector::new().collect(&ctx, &mut interner, &mut diag);
-        assert_eq!(output.dynamic_imports.len(), 1);
+        assert_eq!(output.import_actions.len(), 1);
 
-        let specifier = output.dynamic_imports[0].specifier.resolve(&interner);
-        assert_eq!(specifier, "./utils");
+        let spec = ModuleSpecifier::new(interner.intern("./utils"));
+        assert!(matches!(
+            output.import_actions.get(&spec),
+            Some(ImportAction::Remove)
+        ));
     }
 
     #[test]
@@ -200,7 +207,17 @@ jest.mock('../helpers');
         let mut diag = DiagnosticBag::new();
 
         let output = JestMockCollector::new().collect(&ctx, &mut interner, &mut diag);
-        assert_eq!(output.dynamic_imports.len(), 2);
+        assert_eq!(output.import_actions.len(), 2);
+        let spec1 = ModuleSpecifier::new(interner.intern("./utils"));
+        let spec2 = ModuleSpecifier::new(interner.intern("../helpers"));
+        assert!(matches!(
+            output.import_actions.get(&spec1),
+            Some(ImportAction::Remove)
+        ));
+        assert!(matches!(
+            output.import_actions.get(&spec2),
+            Some(ImportAction::Remove)
+        ));
     }
 
     #[test]
@@ -218,7 +235,7 @@ jest.spyOn(obj, 'method');
         let mut diag = DiagnosticBag::new();
 
         let output = JestMockCollector::new().collect(&ctx, &mut interner, &mut diag);
-        assert!(output.dynamic_imports.is_empty());
+        assert!(output.import_actions.is_empty());
     }
 
     #[test]
@@ -232,7 +249,7 @@ jest.spyOn(obj, 'method');
         let mut diag = DiagnosticBag::new();
 
         let output = JestMockCollector::new().collect(&ctx, &mut interner, &mut diag);
-        assert!(output.dynamic_imports.is_empty());
+        assert!(output.import_actions.is_empty());
     }
 
     #[test]
@@ -258,10 +275,13 @@ mod dynamic_require_collector {
         let mut diag = DiagnosticBag::new();
 
         let output = DynamicRequireCollector::new().collect(&ctx, &mut interner, &mut diag);
-        assert_eq!(output.dynamic_imports.len(), 1);
+        assert_eq!(output.import_actions.len(), 1);
 
-        let specifier = output.dynamic_imports[0].specifier.resolve(&interner);
-        assert_eq!(specifier, "./module");
+        let spec = ModuleSpecifier::new(interner.intern("./module"));
+        assert!(matches!(
+            output.import_actions.get(&spec),
+            Some(ImportAction::Add { .. })
+        ));
     }
 
     #[test]
@@ -278,7 +298,7 @@ const b = require('./b');
         let mut diag = DiagnosticBag::new();
 
         let output = DynamicRequireCollector::new().collect(&ctx, &mut interner, &mut diag);
-        assert_eq!(output.dynamic_imports.len(), 2);
+        assert_eq!(output.import_actions.len(), 2);
     }
 
     #[test]
@@ -292,7 +312,7 @@ const b = require('./b');
         let mut diag = DiagnosticBag::new();
 
         let output = DynamicRequireCollector::new().collect(&ctx, &mut interner, &mut diag);
-        assert!(output.dynamic_imports.is_empty());
+        assert!(output.import_actions.is_empty());
     }
 
     #[test]
@@ -306,7 +326,7 @@ const b = require('./b');
         let mut diag = DiagnosticBag::new();
 
         let output = DynamicRequireCollector::new().collect(&ctx, &mut interner, &mut diag);
-        assert!(output.dynamic_imports.is_empty());
+        assert!(output.import_actions.is_empty());
     }
 
     #[test]
@@ -332,10 +352,13 @@ mod react_lazy_collector {
         let mut diag = DiagnosticBag::new();
 
         let output = ReactLazyCollector::new().collect(&ctx, &mut interner, &mut diag);
-        assert_eq!(output.dynamic_imports.len(), 1);
+        assert_eq!(output.import_actions.len(), 1);
 
-        let specifier = output.dynamic_imports[0].specifier.resolve(&interner);
-        assert_eq!(specifier, "./Component");
+        let spec = ModuleSpecifier::new(interner.intern("./Component"));
+        assert!(matches!(
+            output.import_actions.get(&spec),
+            Some(ImportAction::Add { .. })
+        ));
     }
 
     #[test]
@@ -349,10 +372,13 @@ mod react_lazy_collector {
         let mut diag = DiagnosticBag::new();
 
         let output = ReactLazyCollector::new().collect(&ctx, &mut interner, &mut diag);
-        assert_eq!(output.dynamic_imports.len(), 1);
+        assert_eq!(output.import_actions.len(), 1);
 
-        let specifier = output.dynamic_imports[0].specifier.resolve(&interner);
-        assert_eq!(specifier, "./lazy-module");
+        let spec = ModuleSpecifier::new(interner.intern("./lazy-module"));
+        assert!(matches!(
+            output.import_actions.get(&spec),
+            Some(ImportAction::Add { .. })
+        ));
     }
 
     #[test]
@@ -366,7 +392,7 @@ mod react_lazy_collector {
         let mut diag = DiagnosticBag::new();
 
         let output = ReactLazyCollector::new().collect(&ctx, &mut interner, &mut diag);
-        assert!(output.dynamic_imports.is_empty());
+        assert!(output.import_actions.is_empty());
     }
 
     #[test]
@@ -417,24 +443,39 @@ describe('suite', () => {
 
         let fact = fact.expect("should extract fact");
 
-        // JestMockCollector should have found jest.mock('./bar')
-        let jest_mock_specifiers: Vec<_> = fact
+        // JestMockCollector should have found jest.mock('./bar') and produced
+        // ImportAction::Remove, which strips './bar' from static imports
+        // (rather than adding it to dynamic_imports).
+        let dynamic_specifiers: Vec<_> = fact
             .parsed
             .dynamic_imports
             .iter()
             .map(|d| d.specifier.resolve(&interner))
             .collect();
         assert!(
-            jest_mock_specifiers.contains(&"./bar"),
-            "expected jest.mock('./bar') in dynamic_imports, got: {:?}",
-            jest_mock_specifiers
+            !dynamic_specifiers.contains(&"./bar"),
+            "jest.mock('./bar') should NOT appear in dynamic_imports (it is a Remove action), got: {:?}",
+            dynamic_specifiers
+        );
+
+        // The static import for './foo' should still be present.
+        let static_specifiers: Vec<_> = fact
+            .parsed
+            .imports
+            .iter()
+            .map(|i| i.specifier.resolve(&interner))
+            .collect();
+        assert!(
+            static_specifiers.contains(&"./foo"),
+            "expected static import './foo' to remain, got: {:?}",
+            static_specifiers
         );
     }
 
     #[test]
     fn collect_facts_threads_registry() {
         use filescope_core::vfs::MemoryFs;
-        use std::path::{Path, PathBuf};
+        use std::path::Path;
 
         let root = Path::new("/project");
         let file_path = root.join("src/app.test.ts");

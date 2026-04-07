@@ -282,6 +282,27 @@ impl ImportGraph {
             .map_or(&[], |v| v.as_slice())
     }
 
+    /// Removes all edges between `from` and `to` from both indices.
+    ///
+    /// Returns the number of edges removed. If no matching edge exists, returns 0.
+    /// Both the forward (`imports`) and reverse (`imported_by`) indices are updated.
+    pub fn remove_edge(&mut self, from: FileId, to: FileId) -> usize {
+        let mut removed = 0;
+
+        if let Some(edges) = self.imports.get_mut(&from) {
+            let before = edges.len();
+            edges.retain(|e| e.to != to);
+            removed = before - edges.len();
+        }
+
+        if let Some(edges) = self.imported_by.get_mut(&to) {
+            edges.retain(|e| e.from != from);
+        }
+
+        self.edge_count = self.edge_count.saturating_sub(removed);
+        removed
+    }
+
     /// Returns the number of external nodes in the graph.
     pub fn external_node_count(&self) -> usize {
         self.external_nodes.len()

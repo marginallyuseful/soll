@@ -125,7 +125,7 @@ mod fact_annotations {
         use filescope_facts::custom::traits::CollectorOutput;
         let output = CollectorOutput::default();
         assert!(output.annotations.is_empty());
-        assert!(output.dynamic_imports.is_empty());
+        assert!(output.import_actions.is_empty());
     }
 }
 
