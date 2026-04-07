@@ -187,3 +187,60 @@ fn react_router() {
 
     run_standard_suite(&fixture, &spec);
 }
+
+// ---------------------------------------------------------------------------
+// microsoft/vscode
+// ---------------------------------------------------------------------------
+
+#[test]
+#[ignore = "requires network or pre-cloned cache; run with --run-ignored=all"]
+fn vscode() {
+    let (name, url, commit) = repos::VSCODE;
+    let fixture = RepoFixture::ensure(name, url, commit);
+
+    let spec = RepoSpec {
+        // VS Code is not a workspace monorepo — it uses a flat src/ layout.
+        min_packages: 0,
+        sampled_resolution: None,
+        // Core base utility — imported transitively by most of the codebase.
+        changed_file_rel: "src/vs/base/common/lifecycle.ts",
+        // Hub file — large affected set expected.
+        max_affected_fraction: 0.99,
+        // Large repo — allow generous build time.
+        max_build_secs: 120,
+        // VS Code uses many complex TS patterns; allow some parse errors.
+        max_parse_errors: 50,
+        // extensions/ contain auto-generated fixture files and vendored grammars.
+        exclude_path_prefixes: &["extensions/"],
+    };
+
+    run_standard_suite(&fixture, &spec);
+}
+
+// ---------------------------------------------------------------------------
+// backstage/backstage
+// ---------------------------------------------------------------------------
+
+#[test]
+#[ignore = "requires network or pre-cloned cache; run with --run-ignored=all"]
+fn backstage() {
+    let (name, url, commit) = repos::BACKSTAGE;
+    let fixture = RepoFixture::ensure(name, url, commit);
+
+    let spec = RepoSpec {
+        // Backstage has 500+ packages — use a conservative lower bound.
+        min_packages: 100,
+        sampled_resolution: None,
+        // Core backend package — imported by many plugins.
+        changed_file_rel: "packages/backend-common/src/index.ts",
+        // Hub file — large affected set expected.
+        max_affected_fraction: 0.99,
+        // Large repo — allow generous build time.
+        max_build_secs: 120,
+        // tree-sitter TSX grammar misparses `&` in JSX text and href attributes.
+        max_parse_errors: 100,
+        exclude_path_prefixes: &[],
+    };
+
+    run_standard_suite(&fixture, &spec);
+}

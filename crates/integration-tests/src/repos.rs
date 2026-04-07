@@ -54,3 +54,20 @@ pub const REACT_ROUTER: (&str, &str, &str) = (
     "https://github.com/remix-run/react-router",
     "main",
 );
+
+/// microsoft/vscode — ~2.2M lines of TypeScript, deeply layered internal architecture.
+///
+/// Exercises graph construction at scale: strict layer boundaries (`base/common/browser/
+/// electron/main`), extensive barrel re-exports, path aliases, and deep cross-layer
+/// import chains.  The single largest pure-TypeScript OSS repository.
+pub const VSCODE: (&str, &str, &str) = ("vscode", "https://github.com/microsoft/vscode", "main");
+
+/// backstage/backstage — 500+ packages, pnpm monorepo, ~646k lines of TypeScript.
+///
+/// Exercises workspace discovery and cross-package resolution at extreme breadth:
+/// inter-package dependencies across hundreds of plugins and core packages.
+pub const BACKSTAGE: (&str, &str, &str) = (
+    "backstage",
+    "https://github.com/backstage/backstage",
+    "main",
+);

@@ -9,7 +9,7 @@ const mockGetAffectedFiles = jest.fn((): {
 const mockGetFiles = jest.fn((): string[] => []);
 const mockGraph = { fileCount: 0, edgeCount: 0, diagnostics: [] as unknown[] };
 
-jest.mock("@file-scopr/native", () => ({
+jest.mock("-/crates/napi/index.js", () => ({
   FileScope: jest.fn().mockImplementation(() => ({
     graph: mockGraph,
     getAffectedFiles: mockGetAffectedFiles,
@@ -17,12 +17,8 @@ jest.mock("@file-scopr/native", () => ({
   })),
 }));
 
-import { getAffectedTests, FileScoprConfig, AffectedTestResult } from "-/packages/jest/src/index.ts";
-
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-const native = require("@file-scopr/native") as {
-  FileScope: jest.Mock;
-};
+import { getAffectedTests, FileScoprConfig } from "-/packages/jest/src/index.ts";
+import native from "-/crates/napi/index.js";
 
 beforeEach(() => {
   jest.clearAllMocks();

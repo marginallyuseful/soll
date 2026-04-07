@@ -1,4 +1,4 @@
-import { FileScope } from "@file-scopr/native";
+import { FileScope } from "-/crates/napi/index.js";
 import * as path from "path";
 
 /**

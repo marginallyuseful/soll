@@ -1,3 +1,4 @@
+import native from "-/crates/napi/index.js";
 /**
  * Smoke test for the @file-scopr/native binary.
  *
@@ -7,17 +8,6 @@
  */
 
 describe("@file-scopr/native API shape", () => {
-  let native: Record<string, unknown> | null = null;
-
-  beforeAll(() => {
-    try {
-      // eslint-disable-next-line @typescript-eslint/no-require-imports
-      native = require("@file-scopr/native");
-    } catch {
-      native = null;
-    }
-  });
-
   const skipIfAbsent = () => {
     if (!native) {
       return true;
