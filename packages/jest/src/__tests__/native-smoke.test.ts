@@ -89,4 +89,33 @@ describe("@file-scopr/native API shape", () => {
     expect(Array.isArray(result.affectedFiles)).toBe(true);
     expect(Array.isArray(result.diagnostics)).toBe(true);
   });
+
+  it("FileScope instance has rebuild method", () => {
+    if (skipIfAbsent()) return;
+    const FileScope = native!["FileScope"] as new (opts: {
+      root: string;
+      include: string[];
+    }) => { rebuild: (files: string[]) => unknown };
+    const scope = new FileScope({ root: __dirname, include: [] });
+    expect(typeof scope.rebuild).toBe("function");
+  });
+
+  it("rebuild([]) returns a GraphResult-shaped object", () => {
+    if (skipIfAbsent()) return;
+    const FileScope = native!["FileScope"] as new (opts: {
+      root: string;
+      include: string[];
+    }) => {
+      rebuild: (files: string[]) => {
+        fileCount: number;
+        edgeCount: number;
+        diagnostics: unknown[];
+      };
+    };
+    const scope = new FileScope({ root: __dirname, include: [] });
+    const result = scope.rebuild([]);
+    expect(typeof result.fileCount).toBe("number");
+    expect(typeof result.edgeCount).toBe("number");
+    expect(Array.isArray(result.diagnostics)).toBe(true);
+  });
 });

@@ -7,6 +7,7 @@ mod tsconfig_paths_reducer {
     use filescope_core::{DiagnosticBag, Interner, MemoryFs};
     use filescope_facts::types::FactsMap;
     use filescope_graph::reducer::builtins::tsconfig_paths::TsconfigPathsReducer;
+    use filescope_graph::reducer::cache::ReducerCache;
     use filescope_graph::reducer::traits::SpecifierReducer;
     use filescope_graph::reducer::types::{ReducerContext, SpecifierResolution};
     use filescope_graph::types::ImportGraph;
@@ -21,6 +22,7 @@ mod tsconfig_paths_reducer {
         diagnostics: &'a mut DiagnosticBag,
         topology: &'a WorkspaceTopology,
         file_set: Option<&'a FxHashSet<String>>,
+        reducer_cache: &'a mut ReducerCache,
     ) -> ReducerContext<'a> {
         ReducerContext {
             graph,
@@ -33,6 +35,7 @@ mod tsconfig_paths_reducer {
             file_set,
             extension_index: None,
             config: None,
+            reducer_cache,
         }
     }
 
@@ -52,6 +55,7 @@ mod tsconfig_paths_reducer {
         let mut diags = DiagnosticBag::new();
         let topology = WorkspaceTopology::new(root.to_path_buf(), vec![]);
 
+        let mut cache = ReducerCache::new();
         let mut ctx = make_ctx(
             &mut graph,
             &facts,
@@ -61,6 +65,7 @@ mod tsconfig_paths_reducer {
             &mut diags,
             &topology,
             None,
+            &mut cache,
         );
 
         let reducer = TsconfigPathsReducer::new();
@@ -83,6 +88,7 @@ mod tsconfig_paths_reducer {
         let mut diags = DiagnosticBag::new();
         let topology = WorkspaceTopology::new(root.to_path_buf(), vec![]);
 
+        let mut cache = ReducerCache::new();
         let mut ctx = make_ctx(
             &mut graph,
             &facts,
@@ -92,6 +98,7 @@ mod tsconfig_paths_reducer {
             &mut diags,
             &topology,
             None,
+            &mut cache,
         );
 
         let reducer = TsconfigPathsReducer::new();
@@ -122,6 +129,7 @@ mod tsconfig_paths_reducer {
         let mut diags = DiagnosticBag::new();
         let topology = WorkspaceTopology::new(root.to_path_buf(), vec![]);
 
+        let mut cache = ReducerCache::new();
         let mut ctx = make_ctx(
             &mut graph,
             &facts,
@@ -131,6 +139,7 @@ mod tsconfig_paths_reducer {
             &mut diags,
             &topology,
             None,
+            &mut cache,
         );
 
         let reducer = TsconfigPathsReducer::new();
@@ -160,6 +169,7 @@ mod tsconfig_paths_reducer {
         let mut diags = DiagnosticBag::new();
         let topology = WorkspaceTopology::new(root.to_path_buf(), vec![]);
 
+        let mut cache = ReducerCache::new();
         let mut ctx = make_ctx(
             &mut graph,
             &facts,
@@ -169,6 +179,7 @@ mod tsconfig_paths_reducer {
             &mut diags,
             &topology,
             None,
+            &mut cache,
         );
 
         let reducer = TsconfigPathsReducer::new();
@@ -179,32 +190,5 @@ mod tsconfig_paths_reducer {
             SpecifierResolution::Skip,
             "should skip unmatched bare specifier"
         );
-    }
-
-    #[test]
-    fn context_fingerprint_is_none() {
-        let mut graph = ImportGraph::new();
-        let facts = FactsMap::default();
-        let mut interner = Interner::new();
-        let fs = MemoryFs::new();
-        let root = Path::new("/project");
-        let mut diags = DiagnosticBag::new();
-        let topology = WorkspaceTopology::new(root.to_path_buf(), vec![]);
-
-        let ctx = make_ctx(
-            &mut graph,
-            &facts,
-            &mut interner,
-            &fs,
-            root,
-            &mut diags,
-            &topology,
-            None,
-        );
-
-        let reducer = TsconfigPathsReducer::new();
-        // TsconfigPaths depends on tsconfig.json content, not the file_set.
-        // For now, fingerprint is None (config-level invalidation handles it).
-        assert!(reducer.context_fingerprint(&ctx).is_none());
     }
 }

@@ -13,8 +13,6 @@ use filescope_resolver::extension_probing::{
     probe_extensions_with_set, probe_extensions_with_set_parts,
 };
 
-use xxhash_rust::xxh64::xxh64;
-
 use super::resolve_utils::is_relative_specifier;
 use crate::reducer::traits::SpecifierReducer;
 use crate::reducer::types::{ReducerContext, SpecifierResolution};
@@ -120,17 +118,5 @@ impl SpecifierReducer for ExtensionProbeReducer {
                 None => SpecifierResolution::Unresolved,
             }
         }
-    }
-
-    /// Returns a fingerprint derived from the file-set cardinality.
-    ///
-    /// When files are added or removed, the cardinality changes and the
-    /// fingerprint changes, invalidating all cached extension-probe results.
-    /// Returns `None` when no file_set is available (VFS-only mode).
-    fn context_fingerprint(&self, ctx: &ReducerContext<'_>) -> Option<[u8; 8]> {
-        ctx.file_set.map(|set| {
-            let cardinality = set.len() as u64;
-            xxh64(&cardinality.to_le_bytes(), 0).to_le_bytes()
-        })
     }
 }

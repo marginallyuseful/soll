@@ -26,11 +26,10 @@ use crate::reducer::types::{ReducerContext, SpecifierResolution};
 /// path with TypeScript extension probing.
 ///
 /// The store caches parsed tsconfig.json files by directory, so repeated
-/// lookups from sibling files are O(1).
-pub struct TsconfigPathsReducer {
-    /// Cached tsconfig.json store shared across all specifier resolutions.
-    store: TsconfigStore,
-}
+/// lookups from sibling files are O(1). The store is persisted in the
+/// [`ReducerCache`](crate::reducer::cache::ReducerCache) across incremental
+/// rebuilds so parsed tsconfig files survive pipeline re-creation in watch mode.
+pub struct TsconfigPathsReducer;
 
 impl std::fmt::Debug for TsconfigPathsReducer {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -39,11 +38,10 @@ impl std::fmt::Debug for TsconfigPathsReducer {
 }
 
 impl TsconfigPathsReducer {
-    /// Creates a new reducer with an empty tsconfig cache.
+    /// Creates a new reducer. The tsconfig cache lives in the [`ReducerCache`],
+    /// not on the reducer itself, so it survives across incremental rebuilds.
     pub fn new() -> Self {
-        Self {
-            store: TsconfigStore::new(),
-        }
+        Self
     }
 }
 
@@ -76,27 +74,45 @@ impl SpecifierReducer for TsconfigPathsReducer {
             ctx.root.join(from_file)
         };
 
+        // Retrieve the cached TsconfigStore from the ReducerCache, or create a fresh
+        // one. We must clone out of the cache so we can later re-insert the updated
+        // store without holding a shared reference across the mutable borrow.
+        let store = ctx
+            .reducer_cache
+            .get::<TsconfigStore>()
+            .cloned()
+            .unwrap_or_default();
+
         // Look up the nearest tsconfig.json for this source file.
-        let Some(tsconfig) = self.store.paths_for_file(&abs_from, ctx.vfs) else {
-            return SpecifierResolution::Skip;
+        let result = if let Some(tsconfig) = store.paths_for_file(&abs_from, ctx.vfs) {
+            // Try to match the specifier against tsconfig paths patterns.
+            let candidates = tsconfig.resolve_candidates(specifier);
+            if candidates.is_empty() {
+                SpecifierResolution::Skip
+            } else {
+                // Probe each candidate with extension probing.
+                let mut resolved = SpecifierResolution::Skip;
+                for candidate in &candidates {
+                    if let Some(resolved_path) = probe_extensions(candidate, ctx.vfs) {
+                        if let Some(rel) = RootRelativePath::from_absolute(&resolved_path, ctx.root)
+                        {
+                            let file_id = FileId::from_root_relative(&rel, ctx.interner);
+                            resolved = SpecifierResolution::Resolved { file_id };
+                            break;
+                        }
+                    }
+                }
+                resolved
+            }
+        } else {
+            SpecifierResolution::Skip
         };
 
-        // Try to match the specifier against tsconfig paths patterns.
-        let candidates = tsconfig.resolve_candidates(specifier);
-        if candidates.is_empty() {
-            return SpecifierResolution::Skip;
-        }
+        // Persist the updated store (now containing any newly parsed tsconfig.json
+        // entries) back into the ReducerCache for the next specifier resolution or
+        // incremental rebuild.
+        ctx.reducer_cache.insert(store);
 
-        // Probe each candidate with extension probing.
-        for candidate in &candidates {
-            if let Some(resolved) = probe_extensions(candidate, ctx.vfs) {
-                if let Some(rel) = RootRelativePath::from_absolute(&resolved, ctx.root) {
-                    let file_id = FileId::from_root_relative(&rel, ctx.interner);
-                    return SpecifierResolution::Resolved { file_id };
-                }
-            }
-        }
-
-        SpecifierResolution::Skip
+        result
     }
 }

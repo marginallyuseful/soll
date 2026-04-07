@@ -12,6 +12,7 @@ use rustc_hash::FxHashSet;
 use filescope_core::vfs::MemoryFs;
 use filescope_core::WorkspaceTopology;
 use filescope_graph::facts_pipeline::FactsPipelineBuilder;
+use filescope_graph::reducer::cache::ReducerCache;
 use filescope_resolver::extension_probing::{
     build_extension_index, probe_extensions_with_index, probe_extensions_with_set,
 };
@@ -146,6 +147,7 @@ fn pipeline_without_extension_index_resolves_imports() {
         Some(&file_set),
         None, // no extension_index — falls back to file_set
         None,
+        &mut ReducerCache::new(),
     );
 
     assert!(
@@ -181,6 +183,7 @@ fn pipeline_with_extension_index_resolves_imports() {
         Some(&file_set),
         Some(&extension_index),
         None,
+        &mut ReducerCache::new(),
     );
 
     assert!(
@@ -216,6 +219,7 @@ fn pipeline_with_extension_index_resolves_js_remap() {
         Some(&file_set),
         Some(&extension_index),
         None,
+        &mut ReducerCache::new(),
     );
 
     assert!(
@@ -251,6 +255,7 @@ fn pipeline_with_extension_index_resolves_directory_index() {
         Some(&file_set),
         Some(&extension_index),
         None,
+        &mut ReducerCache::new(),
     );
 
     assert!(
@@ -303,6 +308,7 @@ fn pipeline_resolves_bare_dotdot_to_parent_index() {
         Some(&file_set),
         Some(&extension_index),
         None,
+        &mut ReducerCache::new(),
     );
 
     // 2 edges: test.test.ts → index.ts (from '..'), index.ts → useSentry.ts

@@ -5,8 +5,6 @@
 
 use std::path::Path;
 
-use xxhash_rust::xxh64::xxh64;
-
 use filescope_core::path::RootRelativePath;
 use filescope_core::FileId;
 use filescope_resolver::typescript::resolve_workspace_package;
@@ -87,15 +85,5 @@ impl SpecifierReducer for WorkspaceReducer {
                 }
             }
         }
-    }
-
-    /// Returns a fingerprint derived from the workspace topology.
-    ///
-    /// When workspace packages, entry points, or exports maps change, the
-    /// topology's debug representation changes and the fingerprint changes,
-    /// invalidating all cached workspace resolution results.
-    fn context_fingerprint(&self, ctx: &ReducerContext<'_>) -> Option<[u8; 8]> {
-        let debug_str = format!("{:?}", ctx.topology);
-        Some(xxh64(debug_str.as_bytes(), 0).to_le_bytes())
     }
 }

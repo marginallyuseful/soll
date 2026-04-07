@@ -5,6 +5,7 @@
 //! This replaces the hardcoded pipeline construction in `FactsPipelineBuilder::build()`.
 
 use filescope_core::config::FilescopeConfig;
+use filescope_resolver::dependency_index::LockfileDependencyIndex;
 
 use crate::reducer::builtins::barrel_classifier::BarrelClassifierReducer;
 use crate::reducer::builtins::exact_match::ExactMatchReducer;
@@ -30,12 +31,14 @@ use crate::reducer::pipeline::Pipeline;
 ///
 /// The `PackageManagerReducer` is added before `WorkspaceReducer` so that
 /// lockfile-known packages are resolved as `External` before the workspace
-/// reducer attempts workspace-level resolution. The reducer lazily loads the
-/// lockfile from `ctx.root` / `ctx.vfs` on first use.
+/// reducer attempts workspace-level resolution.
 ///
 /// When a flag is `false`, the corresponding reducer is omitted entirely,
 /// saving both setup and per-specifier dispatch costs.
-pub fn compose_pipeline(config: &FilescopeConfig) -> Pipeline {
+pub fn compose_pipeline(
+    config: &FilescopeConfig,
+    dependency_index: Option<LockfileDependencyIndex>,
+) -> Pipeline {
     // ExactMatchReducer is always present — it handles the core ideal case.
     let mut p = Pipeline::new().add_specifier_reducer(ExactMatchReducer);
     if config.resolve.file_relative {
@@ -43,7 +46,9 @@ pub fn compose_pipeline(config: &FilescopeConfig) -> Pipeline {
         p = p.add_specifier_reducer(ExtensionProbeReducer::new());
     }
     if config.resolve.package_manager {
-        p = p.add_specifier_reducer(PackageManagerReducer::new());
+        if let Some(index) = dependency_index {
+            p = p.add_specifier_reducer(PackageManagerReducer::new(index));
+        }
     }
     if config.resolve.workspaces {
         p = p.add_specifier_reducer(WorkspaceReducer::new());

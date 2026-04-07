@@ -54,6 +54,7 @@ class FileScoprWatchPlugin {
     hooks.onFileChange(() => {
       try {
         const changedFiles = getChangedFiles(this.gitRoot);
+        this.scope.rebuild(changedFiles);
         const result = this.scope.getAffectedFiles(changedFiles);
         this.testsToRun = new Set(
           result.affectedFiles.map((f: { path: string }) =>

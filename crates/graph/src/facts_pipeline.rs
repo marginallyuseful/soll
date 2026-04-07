@@ -172,6 +172,7 @@ impl FactsPipelineBuilder {
         file_set: Option<&FxHashSet<String>>,
         extension_index: Option<&ExtensionIndex>,
         git_unchanged: Option<&FxHashSet<PathBuf>>,
+        reducer_cache: &mut crate::reducer::cache::ReducerCache,
     ) -> (GraphBuildResult, BuildTiming) {
         // Phase 1: Extract facts from all files — measure wall-clock time.
         let facts_start = Instant::now();
@@ -193,7 +194,7 @@ impl FactsPipelineBuilder {
         let base_graph_ms = base_graph_start.elapsed().as_millis() as u64;
 
         // Phase 3: Run the reducer pipeline — returns per-reducer timing.
-        let pipeline = compose_pipeline(&self.config);
+        let pipeline = compose_pipeline(&self.config, None);
 
         let pipeline_timing = {
             let mut ctx = ReducerContext {
@@ -207,6 +208,7 @@ impl FactsPipelineBuilder {
                 file_set,
                 extension_index,
                 config: Some(&self.config),
+                reducer_cache,
             };
             pipeline.execute(&mut ctx)
         };
@@ -268,6 +270,7 @@ impl FactsPipelineBuilder {
         file_set: Option<&FxHashSet<String>>,
         extension_index: Option<&ExtensionIndex>,
         git_unchanged: Option<&FxHashSet<PathBuf>>,
+        reducer_cache: &mut crate::reducer::cache::ReducerCache,
     ) -> (GraphBuildResult, BuildTiming, PipelineAttribution) {
         let facts_start = Instant::now();
         let (facts, parse_timing, collect_timing) = collect_facts(
@@ -286,7 +289,7 @@ impl FactsPipelineBuilder {
         let mut graph = BaseGraphBuilder::build(&facts, root, &mut self.interner);
         let base_graph_ms = base_graph_start.elapsed().as_millis() as u64;
 
-        let pipeline = compose_pipeline(&self.config);
+        let pipeline = compose_pipeline(&self.config, None);
 
         let (pipeline_timing, attribution) = {
             let mut ctx = ReducerContext {
@@ -300,6 +303,7 @@ impl FactsPipelineBuilder {
                 file_set,
                 extension_index,
                 config: Some(&self.config),
+                reducer_cache,
             };
             pipeline.execute_with_attribution(&mut ctx)
         };

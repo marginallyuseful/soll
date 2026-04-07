@@ -7,6 +7,7 @@ mod file_relative {
     use filescope_core::{DiagnosticBag, Interner, MemoryFs};
     use filescope_facts::types::FactsMap;
     use filescope_graph::reducer::builtins::file_relative::FileRelativeReducer;
+    use filescope_graph::reducer::cache::ReducerCache;
     use filescope_graph::reducer::traits::SpecifierReducer;
     use filescope_graph::reducer::types::{ReducerContext, SpecifierResolution};
     use filescope_graph::types::ImportGraph;
@@ -21,6 +22,7 @@ mod file_relative {
         diagnostics: &'a mut DiagnosticBag,
         topology: &'a WorkspaceTopology,
         file_set: Option<&'a FxHashSet<String>>,
+        reducer_cache: &'a mut ReducerCache,
     ) -> ReducerContext<'a> {
         ReducerContext {
             graph,
@@ -33,6 +35,7 @@ mod file_relative {
             file_set,
             extension_index: None,
             config: None,
+            reducer_cache,
         }
     }
 
@@ -49,6 +52,7 @@ mod file_relative {
         let mut file_set = FxHashSet::default();
         file_set.insert("src/foo.ts".to_string());
 
+        let mut cache = ReducerCache::new();
         let mut ctx = make_ctx(
             &mut graph,
             &facts,
@@ -58,6 +62,7 @@ mod file_relative {
             &mut diags,
             &topology,
             Some(&file_set),
+            &mut cache,
         );
 
         let reducer = FileRelativeReducer;
@@ -83,6 +88,7 @@ mod file_relative {
         let mut file_set = FxHashSet::default();
         file_set.insert("src/foo.ts".to_string());
 
+        let mut cache = ReducerCache::new();
         let mut ctx = make_ctx(
             &mut graph,
             &facts,
@@ -92,6 +98,7 @@ mod file_relative {
             &mut diags,
             &topology,
             Some(&file_set),
+            &mut cache,
         );
 
         let reducer = FileRelativeReducer;
@@ -117,6 +124,7 @@ mod file_relative {
         let mut file_set = FxHashSet::default();
         file_set.insert("src/other.ts".to_string());
 
+        let mut cache = ReducerCache::new();
         let mut ctx = make_ctx(
             &mut graph,
             &facts,
@@ -126,6 +134,7 @@ mod file_relative {
             &mut diags,
             &topology,
             Some(&file_set),
+            &mut cache,
         );
 
         let reducer = FileRelativeReducer;
@@ -144,6 +153,7 @@ mod file_relative {
         let topology = WorkspaceTopology::new(root.to_path_buf(), vec![]);
 
         let file_set = FxHashSet::default();
+        let mut cache = ReducerCache::new();
         let mut ctx = make_ctx(
             &mut graph,
             &facts,
@@ -153,6 +163,7 @@ mod file_relative {
             &mut diags,
             &topology,
             Some(&file_set),
+            &mut cache,
         );
 
         let reducer = FileRelativeReducer;
@@ -170,6 +181,7 @@ mod file_relative {
         let mut diags = DiagnosticBag::new();
         let topology = WorkspaceTopology::new(root.to_path_buf(), vec![]);
 
+        let mut cache = ReducerCache::new();
         let mut ctx = make_ctx(
             &mut graph,
             &facts,
@@ -179,6 +191,7 @@ mod file_relative {
             &mut diags,
             &topology,
             None,
+            &mut cache,
         );
 
         let reducer = FileRelativeReducer;
@@ -207,6 +220,7 @@ mod file_relative {
         // Only "src/foo.ts" is in the set, NOT "src/foo"
         file_set.insert("src/foo.ts".to_string());
 
+        let mut cache = ReducerCache::new();
         let mut ctx = make_ctx(
             &mut graph,
             &facts,
@@ -216,6 +230,7 @@ mod file_relative {
             &mut diags,
             &topology,
             Some(&file_set),
+            &mut cache,
         );
 
         let reducer = FileRelativeReducer;
@@ -226,58 +241,5 @@ mod file_relative {
             SpecifierResolution::Skip,
             "FileRelativeReducer should not probe extensions"
         );
-    }
-
-    #[test]
-    fn context_fingerprint_some_with_file_set() {
-        let mut graph = ImportGraph::new();
-        let facts = FactsMap::default();
-        let mut interner = Interner::new();
-        let fs = MemoryFs::new();
-        let root = Path::new("/project");
-        let mut diags = DiagnosticBag::new();
-        let topology = WorkspaceTopology::new(root.to_path_buf(), vec![]);
-
-        let mut file_set = FxHashSet::default();
-        file_set.insert("a.ts".to_string());
-
-        let ctx = make_ctx(
-            &mut graph,
-            &facts,
-            &mut interner,
-            &fs,
-            root,
-            &mut diags,
-            &topology,
-            Some(&file_set),
-        );
-
-        let reducer = FileRelativeReducer;
-        assert!(reducer.context_fingerprint(&ctx).is_some());
-    }
-
-    #[test]
-    fn context_fingerprint_none_without_file_set() {
-        let mut graph = ImportGraph::new();
-        let facts = FactsMap::default();
-        let mut interner = Interner::new();
-        let fs = MemoryFs::new();
-        let root = Path::new("/project");
-        let mut diags = DiagnosticBag::new();
-        let topology = WorkspaceTopology::new(root.to_path_buf(), vec![]);
-
-        let ctx = make_ctx(
-            &mut graph,
-            &facts,
-            &mut interner,
-            &fs,
-            root,
-            &mut diags,
-            &topology,
-            None,
-        );
-
-        let reducer = FileRelativeReducer;
-        assert!(reducer.context_fingerprint(&ctx).is_none());
     }
 }

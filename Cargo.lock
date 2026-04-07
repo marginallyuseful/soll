@@ -566,9 +566,11 @@ dependencies = [
  "filescope-graph",
  "filescope-parser",
  "filescope-resolver",
+ "filescope-store",
  "napi",
  "napi-build",
  "napi-derive",
+ "rustc-hash",
 ]
 
 [[package]]

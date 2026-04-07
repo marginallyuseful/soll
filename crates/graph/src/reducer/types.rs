@@ -13,6 +13,7 @@ use filescope_core::{DiagnosticBag, FileId, Interner, Vfs, WorkspaceTopology};
 use filescope_facts::types::FactsMap;
 use filescope_resolver::extension_probing::ExtensionIndex;
 
+use crate::reducer::cache::ReducerCache;
 use crate::types::ImportGraph;
 
 /// Result of attempting to resolve a single import specifier.
@@ -80,4 +81,11 @@ pub struct ReducerContext<'a> {
     /// encounters patterns that a disabled provision would handle better.
     /// `None` in tests or contexts where config is not available.
     pub config: Option<&'a FilescopeConfig>,
+    /// Cross-rebuild persistent cache for reducers.
+    ///
+    /// Each reducer stores and retrieves its own typed data via [`ReducerCache`].
+    /// The cache provides type-safe, isolated storage keyed by `TypeId`, so
+    /// reducers cannot interfere with each other. Lives outside the pipeline
+    /// so it survives across incremental rebuilds in watch mode.
+    pub reducer_cache: &'a mut ReducerCache,
 }

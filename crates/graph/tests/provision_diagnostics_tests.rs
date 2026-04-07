@@ -8,6 +8,7 @@ mod provision_diagnostics {
     use filescope_core::workspace::WorkspaceTopology;
     use filescope_core::MemoryFs;
     use filescope_graph::facts_pipeline::FactsPipelineBuilder;
+    use filescope_graph::reducer::cache::ReducerCache;
 
     #[test]
     fn extensionless_with_extension_probing_disabled_emits_diagnostic() {
@@ -27,9 +28,16 @@ mod provision_diagnostics {
         cfg.resolve.file_relative = false;
         cfg.resolve.workspaces = false;
 
-        let (result, _) = FactsPipelineBuilder::new()
-            .with_config(cfg)
-            .build(&files, root, &topology, &fs, None, None, None);
+        let (result, _) = FactsPipelineBuilder::new().with_config(cfg).build(
+            &files,
+            root,
+            &topology,
+            &fs,
+            None,
+            None,
+            None,
+            &mut ReducerCache::new(),
+        );
 
         let provision_diags: Vec<_> = result
             .diagnostics
@@ -68,9 +76,16 @@ mod provision_diagnostics {
         // Default config has file_relative = true
         let cfg = FilescopeConfig::default();
 
-        let (result, _) = FactsPipelineBuilder::new()
-            .with_config(cfg)
-            .build(&files, root, &topology, &fs, None, None, None);
+        let (result, _) = FactsPipelineBuilder::new().with_config(cfg).build(
+            &files,
+            root,
+            &topology,
+            &fs,
+            None,
+            None,
+            None,
+            &mut ReducerCache::new(),
+        );
 
         let provision_diags: Vec<_> = result
             .diagnostics

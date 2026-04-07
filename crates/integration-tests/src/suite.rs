@@ -15,6 +15,7 @@ use filescope_core::workspace::WorkspaceDiscovery;
 use filescope_core::FileId;
 use filescope_graph::affected::AffectedSet;
 use filescope_graph::facts_pipeline::{FactsPipelineBuilder, GraphBuildResult};
+use filescope_graph::reducer::cache::ReducerCache;
 use filescope_resolver::composite_discovery::CompositeWorkspaceDiscovery;
 
 use crate::harness::{RepoFixture, RepoSpec};
@@ -50,8 +51,16 @@ pub fn build_repo_graph(fixture: &RepoFixture, spec: &RepoSpec) -> RepoBuildOutp
     let package_count = topology.packages().len();
 
     let start = Instant::now();
-    let (result, _timing) =
-        FactsPipelineBuilder::new().build(&files, &fixture.root, &topology, &vfs, None, None, None);
+    let (result, _timing) = FactsPipelineBuilder::new().build(
+        &files,
+        &fixture.root,
+        &topology,
+        &vfs,
+        None,
+        None,
+        None,
+        &mut ReducerCache::new(),
+    );
     let elapsed = start.elapsed();
 
     RepoBuildOutput {

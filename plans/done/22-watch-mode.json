@@ -1,0 +1,406 @@
+{
+  "$schema": "../tasks.schema.json",
+  "tasks": [
+    {
+      "id": "WATCH-001",
+      "title": "Remove context_fingerprint from SpecifierReducer trait",
+      "status": "done",
+      "depends_on": [],
+      "objective": "Remove the unused context_fingerprint() method from the SpecifierReducer trait and all implementors, eliminating dead code before the ReducerCache replacement lands.",
+      "context_files": [
+        "crates/graph/src/reducer/traits.rs",
+        "crates/graph/src/reducer/builtins/workspace.rs",
+        "crates/graph/src/reducer/builtins/package_manager.rs"
+      ],
+      "interface_contract": "DELETE from SpecifierReducer trait: fn context_fingerprint(&self, _ctx: &ReducerContext<'_>) -> Option<[u8; 8]>. DELETE implementations from WorkspaceReducer and PackageManagerReducer. Remove any call sites.",
+      "test_file": "crates/graph/tests/reducer_tests.rs",
+      "test_filter": "test(reducer)",
+      "verify_command": "cargo xtask verify",
+      "deliverables": [
+        "crates/graph/src/reducer/traits.rs",
+        "crates/graph/src/reducer/builtins/workspace.rs",
+        "crates/graph/src/reducer/builtins/package_manager.rs"
+      ],
+      "smart": {
+        "specific": "Removes context_fingerprint method from SpecifierReducer trait and its implementations in WorkspaceReducer and PackageManagerReducer.",
+        "measurable": "cargo xtask verify exits 0 — all existing tests pass unchanged.",
+        "actionable": "Yes — trait definition and two implementors are the only files to touch.",
+        "relevant": "Unblocks WATCH-003 which adds ReducerCache to the clean trait surface.",
+        "timebound": "Yes — method deletion from 3 files, single session."
+      },
+      "notes": "Search for any call sites of context_fingerprint before removing. If the pipeline calls it, those call sites must be removed too.",
+      "started_at": "2026-04-07T05:22:21.216191Z",
+      "completed_at": "2026-04-07T05:37:02.398382Z"
+    },
+    {
+      "id": "WATCH-002",
+      "title": "Define ReducerCache type",
+      "status": "done",
+      "depends_on": [],
+      "objective": "Create a type-erased, typed cache struct that reducers use to persist data across pipeline rebuilds. Each value type gets its own slot via TypeId keying — no key collisions between different cached types.",
+      "context_files": [
+        "docs/briefs/22-watch-mode.md"
+      ],
+      "interface_contract": "pub struct ReducerCache (in crates/graph/src/reducer/cache.rs). Methods: pub fn new() -> Self, pub fn get<T: 'static>(&self) -> Option<&T>, pub fn insert<T: 'static>(&mut self, value: T). Implements Default. Internal storage: HashMap<TypeId, Box<dyn Any>>.",
+      "test_file": "crates/graph/tests/reducer_cache_tests.rs",
+      "test_filter": "test(reducer_cache)",
+      "verify_command": "cargo xtask verify --filter 'test(reducer_cache)'",
+      "deliverables": [
+        "crates/graph/src/reducer/cache.rs",
+        "crates/graph/tests/reducer_cache_tests.rs"
+      ],
+      "smart": {
+        "specific": "Produces crates/graph/src/reducer/cache.rs with ReducerCache struct and 3 methods (new, get, insert) + Default impl.",
+        "measurable": "cargo xtask verify --filter 'test(reducer_cache)' exits 0 with 5 passing tests.",
+        "actionable": "Yes — brief specifies the full API, no external dependencies.",
+        "relevant": "Consumed by WATCH-003 (pipeline threading) and WATCH-008/009 (reducer adoption).",
+        "timebound": "Yes — one struct with HashMap<TypeId, Box<dyn Any>>, single session."
+      },
+      "started_at": "2026-04-07T05:22:21.744759Z",
+      "completed_at": "2026-04-07T05:37:02.927273Z"
+    },
+    {
+      "id": "WATCH-003",
+      "title": "Thread ReducerCache through pipeline via ReducerContext",
+      "status": "done",
+      "depends_on": [
+        "WATCH-001",
+        "WATCH-002"
+      ],
+      "objective": "Add &mut ReducerCache to ReducerContext and thread it through FactsPipelineBuilder::build() and build_with_attribution() so reducers can access cross-rebuild persistent storage.",
+      "context_files": [
+        "crates/graph/src/reducer/traits.rs",
+        "crates/graph/src/reducer/pipeline.rs",
+        "crates/graph/src/facts_pipeline.rs",
+        "crates/graph/src/reducer/cache.rs",
+        "crates/cli/src/graph_builder.rs",
+        "crates/napi/src/graph_api.rs"
+      ],
+      "interface_contract": "ReducerContext gains field: pub reducer_cache: &'a mut ReducerCache. FactsPipelineBuilder::build() and build_with_attribution() gain parameter: reducer_cache: &mut ReducerCache. All call sites (CLI graph_builder, NAPI graph_api, integration tests) updated to pass &mut ReducerCache::new().",
+      "test_file": "crates/graph/tests/reducer_cache_tests.rs",
+      "test_filter": "test(reducer)",
+      "verify_command": "cargo xtask verify",
+      "deliverables": [
+        "crates/graph/src/reducer/traits.rs",
+        "crates/graph/src/reducer/pipeline.rs",
+        "crates/graph/src/facts_pipeline.rs",
+        "crates/cli/src/graph_builder.rs",
+        "crates/napi/src/graph_api.rs"
+      ],
+      "smart": {
+        "specific": "Adds reducer_cache field to ReducerContext, parameter to build/build_with_attribution, updates all call sites.",
+        "measurable": "cargo xtask verify exits 0 — all existing tests pass with default ReducerCache.",
+        "actionable": "Yes — ReducerCache type exists from WATCH-002, all call sites listed in context_files.",
+        "relevant": "Enables WATCH-006 (rebuild reuses ReducerCache) and WATCH-008/009 (reducers persist data).",
+        "timebound": "Yes — mechanical parameter threading, single session."
+      },
+      "notes": "Pipeline's compose_pipeline() and run_specifier_reducers() internal methods also need threading. Search for all ReducerContext construction sites.",
+      "started_at": "2026-04-07T05:37:11.439851Z",
+      "completed_at": "2026-04-07T06:02:31.577911Z"
+    },
+    {
+      "id": "WATCH-004",
+      "title": "Cache build inputs on FileScopeInner",
+      "status": "done",
+      "depends_on": [],
+      "objective": "Expand FileScopeInner to retain intermediate products from the first build (config, topology, file_set, extension_index, snapshot) so rebuild() can reuse them without re-running discovery.",
+      "context_files": [
+        "crates/napi/src/graph_api.rs",
+        "crates/graph/src/facts_pipeline.rs",
+        "crates/resolver/src/extension_probing.rs"
+      ],
+      "interface_contract": "FileScopeInner gains fields: config: FilescopeConfig, topology: WorkspaceTopology, file_set: FxHashSet<String>, extension_index: ExtensionIndex, snapshot: SourceSnapshot. Constructor computes and stores these before building the graph. Existing methods (graph getter, get_affected_files, get_files) remain unchanged.",
+      "test_file": "crates/napi/tests/rebuild_tests.rs",
+      "test_filter": "test(napi_build_inputs)",
+      "verify_command": "cargo xtask verify",
+      "deliverables": [
+        "crates/napi/src/graph_api.rs"
+      ],
+      "smart": {
+        "specific": "Adds 5 cached fields to FileScopeInner, populated during build().",
+        "measurable": "cargo xtask verify exits 0 — existing tests and native-smoke tests pass.",
+        "actionable": "Yes — constructor already computes these values, just needs to retain them.",
+        "relevant": "WATCH-005 and WATCH-006 depend on these cached inputs.",
+        "timebound": "Yes — field additions + assignment in constructor, single session."
+      },
+      "notes": "file_set and extension_index are built from snapshot.all_files. See CLI graph_builder.rs for reference implementation.",
+      "started_at": "2026-04-07T05:22:22.250871Z",
+      "completed_at": "2026-04-07T05:37:03.434511Z"
+    },
+    {
+      "id": "WATCH-005",
+      "title": "Wire up FlatFileCache and git_unchanged in NAPI constructor",
+      "status": "done",
+      "depends_on": [
+        "WATCH-003",
+        "WATCH-004"
+      ],
+      "objective": "Make the NAPI FileScope constructor use the same cache optimizations as the CLI: create a FlatFileCache, compute git_unchanged, build file_set + extension_index, and pass all to the pipeline. Cache and reducer_cache are stored on the instance for rebuild reuse.",
+      "context_files": [
+        "crates/napi/src/graph_api.rs",
+        "crates/cli/src/graph_builder.rs",
+        "crates/store/src/flat_file.rs",
+        "crates/store/src/traits.rs",
+        "crates/graph/src/reducer/cache.rs"
+      ],
+      "interface_contract": "FileScopeInner gains fields: cache: Option<Arc<dyn FactsCache>>, reducer_cache: ReducerCache. Constructor: (1) opens FlatFileCache at <root>/.filescope/cache, (2) computes git_unchanged from cache.stored_revision(), (3) builds file_set from snapshot.all_files, (4) builds extension_index from file_set, (5) passes file_set, extension_index, git_unchanged, cache, and &mut reducer_cache to FactsPipelineBuilder::build(), (6) flushes cache with HEAD revision after build.",
+      "test_file": "crates/napi/tests/rebuild_tests.rs",
+      "test_filter": "test(napi_cache)",
+      "verify_command": "cargo xtask verify --filter 'test(napi_cache)'",
+      "deliverables": [
+        "crates/napi/src/graph_api.rs",
+        "crates/napi/tests/rebuild_tests.rs"
+      ],
+      "smart": {
+        "specific": "Adds cache and reducer_cache fields to FileScopeInner, wires up FlatFileCache + git_unchanged + file_set + extension_index in constructor.",
+        "measurable": "cargo xtask verify --filter 'test(napi_cache)' exits 0.",
+        "actionable": "Yes — CLI graph_builder.rs is the reference implementation for all wiring.",
+        "relevant": "WATCH-006 requires cached facts cache and reducer_cache for rebuild.",
+        "timebound": "Yes — port wiring logic from CLI to NAPI, single session."
+      },
+      "notes": "Use CLI's compute_git_unchanged_set pattern. Cache location should match CLI convention. If cache open fails, proceed without cache (graceful degradation).",
+      "started_at": "2026-04-07T06:02:50.772111Z",
+      "completed_at": "2026-04-07T06:24:06.070088Z"
+    },
+    {
+      "id": "WATCH-006",
+      "title": "Implement rebuild() on FileScopeInner",
+      "status": "done",
+      "depends_on": [
+        "WATCH-005"
+      ],
+      "objective": "Add a rebuild(changed_files) method to FileScopeInner that updates file_set/extension_index for added/removed files, then re-runs the pipeline with warm caches. Content-addressing in the facts cache ensures only changed files are re-parsed.",
+      "context_files": [
+        "crates/napi/src/graph_api.rs",
+        "crates/graph/src/facts_pipeline.rs",
+        "crates/resolver/src/extension_probing.rs",
+        "docs/briefs/22-watch-mode.md"
+      ],
+      "interface_contract": "impl FileScopeInner { pub fn rebuild(&mut self, changed_files: Vec<PathBuf>) -> GraphBuildResult }. Algorithm: (1) for each file in changed_files, if absent on disk remove from file_set, (2) check for new files on disk not in file_set and add them, (3) rebuild extension_index via build_extension_index(&file_set), (4) derive updated files list from file_set, (5) re-run FactsPipelineBuilder::build() with cached root/config/topology, updated file_set/extension_index, existing cache, git_unchanged=None, &mut self.reducer_cache, (6) replace self.result, (7) flush cache, (8) return new result.",
+      "test_file": "crates/napi/tests/rebuild_tests.rs",
+      "test_filter": "test(rebuild)",
+      "verify_command": "cargo xtask verify --filter 'test(rebuild)'",
+      "deliverables": [
+        "crates/napi/src/graph_api.rs",
+        "crates/napi/tests/rebuild_tests.rs"
+      ],
+      "smart": {
+        "specific": "Produces rebuild() method on FileScopeInner with 8-step algorithm per interface contract.",
+        "measurable": "cargo xtask verify --filter 'test(rebuild)' exits 0 with 5 test cases.",
+        "actionable": "Yes — all inputs cached from WATCH-004/005, pipeline API known.",
+        "relevant": "WATCH-007 exposes this via NAPI binding.",
+        "timebound": "Yes — single method composing existing building blocks, single session."
+      },
+      "notes": "git_unchanged = None is correct because content-addressing handles invalidation: changed files have different hashes → cache miss → re-parse. Unchanged files → hash match → cache hit.",
+      "started_at": "2026-04-07T06:02:43.192907Z",
+      "completed_at": "2026-04-07T06:02:43.647021Z"
+    },
+    {
+      "id": "WATCH-007",
+      "title": "Expose rebuild() via NAPI binding and update TS types",
+      "status": "done",
+      "depends_on": [
+        "WATCH-006"
+      ],
+      "objective": "Add the rebuild(changedFiles) NAPI method to the FileScope class and update TypeScript type definitions so JS consumers can call it.",
+      "context_files": [
+        "crates/napi/src/graph_api.rs",
+        "crates/napi/index.d.ts",
+        "crates/napi/src/conversions.rs",
+        "packages/jest/src/__tests__/native-smoke.test.ts"
+      ],
+      "interface_contract": "#[napi] pub fn rebuild(&mut self, changed_files: Vec<String>) -> napi::Result<JsGraphResult> on FileScope. TypeScript: rebuild(changedFiles: string[]): GraphResult added to FileScope class in index.d.ts.",
+      "test_file": "packages/jest/src/__tests__/native-smoke.test.ts",
+      "test_filter": "native-smoke",
+      "verify_command": "pnpm --filter @file-scopr/jest test -- --testPathPattern native-smoke",
+      "deliverables": [
+        "crates/napi/src/graph_api.rs",
+        "crates/napi/index.d.ts",
+        "packages/jest/src/__tests__/native-smoke.test.ts"
+      ],
+      "smart": {
+        "specific": "Adds #[napi] rebuild method to FileScope, updates index.d.ts with TS signature, extends native-smoke tests.",
+        "measurable": "Native-smoke test suite passes with rebuild() tests.",
+        "actionable": "Yes — Rust rebuild() exists from WATCH-006, NAPI pattern established by existing methods.",
+        "relevant": "WATCH-010 (jest plugin) and WATCH-011 (integration test) consume this binding.",
+        "timebound": "Yes — one NAPI method + type def + smoke test, single session."
+      },
+      "notes": "Follow existing pattern: convert Vec<String> to Vec<PathBuf>, call inner.rebuild(), convert result to JsGraphResult. Requires native binary rebuild (pnpm --filter @file-scopr/native build) before running JS tests.",
+      "started_at": "2026-04-07T06:02:51.213391Z",
+      "completed_at": "2026-04-07T06:24:06.528399Z"
+    },
+    {
+      "id": "WATCH-008",
+      "title": "Migrate TsconfigPathsReducer to use ReducerCache",
+      "status": "done",
+      "depends_on": [
+        "WATCH-003"
+      ],
+      "objective": "Move TsconfigStore from a struct field on TsconfigPathsReducer to the ReducerCache, so parsed tsconfig.json files persist across rebuilds without re-parsing.",
+      "context_files": [
+        "crates/graph/src/reducer/builtins/tsconfig_paths.rs",
+        "crates/graph/src/reducer/cache.rs",
+        "docs/briefs/22-watch-mode.md"
+      ],
+      "interface_contract": "TsconfigPathsReducer removes its TsconfigStore field. In resolve_specifier(): (1) let store = ctx.reducer_cache.get::<TsconfigStore>().cloned().unwrap_or_default(), (2) use store for resolution, (3) ctx.reducer_cache.insert(store). TsconfigStore must implement Clone.",
+      "test_file": "crates/graph/tests/reducer_tests.rs",
+      "test_filter": "test(tsconfig)",
+      "verify_command": "cargo xtask verify --filter 'test(tsconfig)'",
+      "deliverables": [
+        "crates/graph/src/reducer/builtins/tsconfig_paths.rs"
+      ],
+      "smart": {
+        "specific": "Moves TsconfigStore from struct field to ReducerCache in TsconfigPathsReducer.",
+        "measurable": "cargo xtask verify --filter 'test(tsconfig)' exits 0 — existing tests pass.",
+        "actionable": "Yes — cache API from WATCH-002, existing TsconfigStore code stays the same.",
+        "relevant": "Makes rebuild faster by persisting parsed tsconfig.json across rebuilds.",
+        "timebound": "Yes — move one field + add Clone derive, single session."
+      },
+      "notes": "TsconfigStore must be 'static and Clone for ReducerCache get/insert pattern. Check if it already derives Clone; if not, add it.",
+      "started_at": "2026-04-07T06:02:51.697874Z",
+      "completed_at": "2026-04-07T06:24:06.981042Z"
+    },
+    {
+      "id": "WATCH-009",
+      "title": "Migrate PackageManagerReducer to use ReducerCache",
+      "status": "done",
+      "depends_on": [
+        "WATCH-003"
+      ],
+      "objective": "Move LockfileDependencyIndex from the lazy RefCell field on PackageManagerReducer to the ReducerCache, so the parsed lockfile persists across rebuilds. Add a content-hash freshness check to re-parse if the lockfile changed.",
+      "context_files": [
+        "crates/graph/src/reducer/builtins/package_manager.rs",
+        "crates/graph/src/reducer/cache.rs",
+        "docs/briefs/22-watch-mode.md"
+      ],
+      "interface_contract": "PackageManagerReducer removes its RefCell<Option<Option<LockfileDependencyIndex>>> field. In resolve_specifier(): (1) compute current lockfile hash, (2) try ctx.reducer_cache.get::<CachedLockfileEntry>(), (3) if hash matches cached hash, reuse index; else re-parse and insert with new hash. CachedLockfileEntry wraps (hash: [u8; 8], index: LockfileDependencyIndex).",
+      "test_file": "crates/graph/tests/reducer_tests.rs",
+      "test_filter": "test(package_manager)",
+      "verify_command": "cargo xtask verify --filter 'test(package_manager)'",
+      "deliverables": [
+        "crates/graph/src/reducer/builtins/package_manager.rs"
+      ],
+      "smart": {
+        "specific": "Moves LockfileDependencyIndex from lazy RefCell to ReducerCache with hash-based freshness check.",
+        "measurable": "cargo xtask verify --filter 'test(package_manager)' exits 0 — existing tests pass.",
+        "actionable": "Yes — cache API from WATCH-002, existing lockfile parsing code stays the same.",
+        "relevant": "Makes rebuild faster by persisting parsed lockfile across rebuilds.",
+        "timebound": "Yes — replace RefCell with cache get/insert + hash check, single session."
+      },
+      "notes": "The existing lockfile_content_hash() helper (used by the removed context_fingerprint) can be reused for the freshness check.",
+      "started_at": "2026-04-07T06:02:52.212908Z",
+      "completed_at": "2026-04-07T06:24:07.457712Z"
+    },
+    {
+      "id": "WATCH-010",
+      "title": "Update jest watch plugin to call rebuild()",
+      "status": "done",
+      "depends_on": [
+        "WATCH-007"
+      ],
+      "objective": "Modify FileScoprWatchPlugin.apply() to call this.scope.rebuild(changedFiles) before getAffectedFiles() on each file change, so the graph reflects the latest state without paying full constructor cost.",
+      "context_files": [
+        "packages/jest/src/watch-plugin.ts",
+        "packages/jest/src/__tests__/watch-plugin.test.ts",
+        "crates/napi/index.d.ts"
+      ],
+      "interface_contract": "In onFileChange handler: add this.scope.rebuild(changedFiles) call before this.scope.getAffectedFiles(changedFiles). Update watch-plugin.test.ts mock to include rebuild method and assert it is called with changed files on every file change event.",
+      "test_file": "packages/jest/src/__tests__/watch-plugin.test.ts",
+      "test_filter": "watch-plugin",
+      "verify_command": "pnpm --filter @file-scopr/jest test -- --testPathPattern watch-plugin",
+      "deliverables": [
+        "packages/jest/src/watch-plugin.ts",
+        "packages/jest/src/__tests__/watch-plugin.test.ts"
+      ],
+      "smart": {
+        "specific": "Adds one rebuild() call in onFileChange handler, updates mock and assertions in test file.",
+        "measurable": "pnpm --filter @file-scopr/jest test -- --testPathPattern watch-plugin passes.",
+        "actionable": "Yes — API shape known from index.d.ts, existing test mock pattern to follow.",
+        "relevant": "This is the end-user-facing integration for watch mode.",
+        "timebound": "Yes — one line of production code + mock updates, single session."
+      },
+      "started_at": "2026-04-07T06:24:20.401104Z",
+      "completed_at": "2026-04-07T06:24:20.864510Z"
+    },
+    {
+      "id": "WATCH-011",
+      "title": "Rebuild correctness integration test",
+      "status": "done",
+      "depends_on": [
+        "WATCH-007"
+      ],
+      "objective": "Verify that rebuild() produces a graph equivalent to a fresh FileScope build, using real file trees to validate the core correctness guarantee from the brief's success criteria.",
+      "context_files": [
+        "crates/napi/src/graph_api.rs",
+        "crates/napi/tests/rebuild_tests.rs",
+        "docs/briefs/22-watch-mode.md"
+      ],
+      "interface_contract": "Test module rebuild_correctness in crates/napi/tests/rebuild_correctness_tests.rs. Tests use FileScopeInner::build() + rebuild() and compare against a fresh FileScopeInner::build() on the same file state. Comparison checks: file_count, edge_count, and sorted file list equality.",
+      "test_file": "crates/napi/tests/rebuild_correctness_tests.rs",
+      "test_filter": "test(rebuild_correctness)",
+      "verify_command": "cargo xtask verify --filter 'test(rebuild_correctness)'",
+      "deliverables": [
+        "crates/napi/tests/rebuild_correctness_tests.rs"
+      ],
+      "smart": {
+        "specific": "Produces 4 test cases: no-change rebuild, modify file, add file, delete file — each compared against fresh build.",
+        "measurable": "cargo xtask verify --filter 'test(rebuild_correctness)' exits 0.",
+        "actionable": "Yes — FileScopeInner API known from WATCH-006, fixture creation is self-contained.",
+        "relevant": "Validates the brief's success criterion: rebuild produces the same graph as a fresh build.",
+        "timebound": "Yes — 4 test cases using temp directories, single session."
+      },
+      "notes": "Use tempdir fixtures with small TS file trees (3-5 files). Each test: build fresh → mutate files → rebuild → build fresh again → assert rebuild result matches second fresh build.",
+      "started_at": "2026-04-07T06:02:44.178484Z",
+      "completed_at": "2026-04-07T06:02:44.705130Z"
+    }
+  ],
+  "phases": [
+    {
+      "id": 0,
+      "name": "Cleanup",
+      "task_ids": [
+        "WATCH-001"
+      ]
+    },
+    {
+      "id": 1,
+      "name": "ReducerCache infrastructure",
+      "task_ids": [
+        "WATCH-002",
+        "WATCH-003"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "NAPI optimization prerequisites",
+      "task_ids": [
+        "WATCH-004",
+        "WATCH-005"
+      ]
+    },
+    {
+      "id": 3,
+      "name": "Rebuild core",
+      "task_ids": [
+        "WATCH-006",
+        "WATCH-007"
+      ]
+    },
+    {
+      "id": 4,
+      "name": "Reducer cache adoption",
+      "task_ids": [
+        "WATCH-008",
+        "WATCH-009"
+      ]
+    },
+    {
+      "id": 5,
+      "name": "Jest integration",
+      "task_ids": [
+        "WATCH-010",
+        "WATCH-011"
+      ]
+    }
+  ]
+}

@@ -11,6 +11,7 @@ use filescope_core::{DiagnosticBag, Interner, MemoryFs, WorkspaceTopology};
 use filescope_facts::collection::collect_facts;
 use filescope_facts::custom::registry::FactCollectorRegistry;
 use filescope_graph::base_build::BaseGraphBuilder;
+use filescope_graph::reducer::cache::ReducerCache;
 use filescope_graph::reducer::pipeline::Pipeline;
 use filescope_graph::reducer::traits::SpecifierReducer;
 use filescope_graph::reducer::types::{ReducerContext, SpecifierResolution};
@@ -85,6 +86,7 @@ fn reexport_pipeline_named_reexport_creates_edge() {
         file_set: None,
         extension_index: None,
         config: None,
+        reducer_cache: &mut ReducerCache::new(),
     };
     pipeline.execute(&mut ctx);
 
@@ -128,6 +130,7 @@ fn reexport_pipeline_wildcard_reexport_creates_edge() {
         file_set: None,
         extension_index: None,
         config: None,
+        reducer_cache: &mut ReducerCache::new(),
     };
     pipeline.execute(&mut ctx);
 
@@ -171,6 +174,7 @@ fn reexport_pipeline_namespace_reexport_creates_edge() {
         file_set: None,
         extension_index: None,
         config: None,
+        reducer_cache: &mut ReducerCache::new(),
     };
     pipeline.execute(&mut ctx);
 
@@ -214,6 +218,7 @@ fn reexport_pipeline_type_only_reexport_creates_type_only_edge() {
         file_set: None,
         extension_index: None,
         config: None,
+        reducer_cache: &mut ReducerCache::new(),
     };
     pipeline.execute(&mut ctx);
 
@@ -276,6 +281,7 @@ fn reexport_pipeline_mixed_import_and_reexport() {
         file_set: None,
         extension_index: None,
         config: None,
+        reducer_cache: &mut ReducerCache::new(),
     };
     pipeline.execute(&mut ctx);
 

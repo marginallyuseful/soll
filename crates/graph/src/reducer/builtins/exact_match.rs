@@ -11,7 +11,6 @@
 use std::path::Path;
 
 use filescope_core::FileId;
-use xxhash_rust::xxh64::xxh64;
 
 use crate::reducer::traits::SpecifierReducer;
 use crate::reducer::types::{ReducerContext, SpecifierResolution};
@@ -57,17 +56,5 @@ impl SpecifierReducer for ExactMatchReducer {
         } else {
             SpecifierResolution::Skip
         }
-    }
-
-    /// Returns a fingerprint derived from the file-set cardinality.
-    ///
-    /// When files are added or removed, the cardinality changes and the
-    /// fingerprint changes, invalidating all cached exact-match results.
-    /// Returns `None` when no file_set is available.
-    fn context_fingerprint(&self, ctx: &ReducerContext<'_>) -> Option<[u8; 8]> {
-        ctx.file_set.map(|set| {
-            let cardinality = set.len() as u64;
-            xxh64(&cardinality.to_le_bytes(), 0).to_le_bytes()
-        })
     }
 }

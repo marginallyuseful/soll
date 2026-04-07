@@ -8,6 +8,7 @@
 use filescope_graph::base_build::BaseGraphBuilder;
 use filescope_graph::reducer::builtins::barrel_classifier::BarrelClassifierReducer;
 use filescope_graph::reducer::builtins::barrel_classifier::{BarrelInfo, BARREL_KEY};
+use filescope_graph::reducer::cache::ReducerCache;
 use filescope_graph::reducer::pipeline::Pipeline;
 use filescope_graph::reducer::types::ReducerContext;
 use std::path::Path;
@@ -39,6 +40,7 @@ fn run_barrel_classifier(fs: &MemoryFs, files: &[&str]) -> filescope_graph::type
 
     let topology = WorkspaceTopology::empty();
     let pipeline = Pipeline::new().add_enrichment_reducer(BarrelClassifierReducer::new());
+    let mut cache = ReducerCache::new();
     let mut ctx = ReducerContext {
         graph: &mut graph,
         facts: &facts,
@@ -50,6 +52,7 @@ fn run_barrel_classifier(fs: &MemoryFs, files: &[&str]) -> filescope_graph::type
         file_set: None,
         extension_index: None,
         config: None,
+        reducer_cache: &mut cache,
     };
     pipeline.execute(&mut ctx);
 

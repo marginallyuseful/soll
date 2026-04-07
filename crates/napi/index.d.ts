@@ -79,6 +79,15 @@ export class FileScope {
   /** Graph build statistics (file count, edge count, diagnostics). */
   readonly graph: GraphResult;
 
+  /**
+   * Rebuilds the import graph incrementally for the given changed files.
+   *
+   * Re-runs the facts pipeline scoped to changedFiles and updates the internal
+   * graph state. Returns the new graph statistics. Call this in watch mode
+   * whenever the filesystem changes, before calling getAffectedFiles().
+   */
+  rebuild(changedFiles: string[]): GraphResult;
+
   /** Returns all files transitively affected by changedFiles. */
   getAffectedFiles(changedFiles: string[]): AffectedResult;
 

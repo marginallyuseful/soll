@@ -6,11 +6,18 @@ const mockGetAffectedFiles = jest.fn(() => ({
   diagnostics: [],
 }));
 
+const mockRebuild = jest.fn(() => ({
+  fileCount: 0,
+  edgeCount: 0,
+  diagnostics: [],
+}));
+
 jest.mock("-/crates/napi/index.js", () => ({
   FileScope: jest.fn().mockImplementation(() => ({
     graph: { fileCount: 0, edgeCount: 0, diagnostics: [] },
     getAffectedFiles: mockGetAffectedFiles,
     getFiles: jest.fn(() => []),
+    rebuild: mockRebuild,
   })),
   getChangedFiles: jest.fn(),
   getGitRoot: jest.fn((cwd: string) => cwd),
@@ -28,6 +35,11 @@ describe("watch-plugin — FileScoprWatchPlugin", () => {
     jest.clearAllMocks();
     mockGetAffectedFiles.mockReturnValue({
       affectedFiles: [],
+      diagnostics: [],
+    });
+    mockRebuild.mockReturnValue({
+      fileCount: 0,
+      edgeCount: 0,
       diagnostics: [],
     });
   });
@@ -188,5 +200,73 @@ describe("watch-plugin — FileScoprWatchPlugin", () => {
     } finally {
       process.argv = originalArgv;
     }
+  });
+
+  test("watch-plugin calls rebuild with changed files on file change", async () => {
+    const changedFiles = ["/project/src/a.ts", "/project/src/b.ts"];
+    mockedGetChangedFiles.mockReturnValue(changedFiles);
+
+    const plugin = new FileScoprWatchPlugin({
+      config: { rootDir: "/project" } as any,
+      stdin: process.stdin,
+      stdout: process.stdout,
+    });
+
+    const hook = new JestHook();
+    plugin.apply(hook.getSubscriber());
+
+    const emitter = hook.getEmitter();
+    emitter.onFileChange({ projects: [] as any });
+
+    expect(mockRebuild).toHaveBeenCalledTimes(1);
+    expect(mockRebuild).toHaveBeenCalledWith(changedFiles);
+  });
+
+  test("watch-plugin calls rebuild before getAffectedFiles on file change", async () => {
+    const callOrder: string[] = [];
+    mockRebuild.mockImplementation(() => {
+      callOrder.push("rebuild");
+      return { fileCount: 0, edgeCount: 0, diagnostics: [] };
+    });
+    mockGetAffectedFiles.mockImplementation(() => {
+      callOrder.push("getAffectedFiles");
+      return { affectedFiles: [], diagnostics: [] };
+    });
+
+    mockedGetChangedFiles.mockReturnValue(["/project/src/a.ts"]);
+
+    const plugin = new FileScoprWatchPlugin({
+      config: { rootDir: "/project" } as any,
+      stdin: process.stdin,
+      stdout: process.stdout,
+    });
+
+    const hook = new JestHook();
+    plugin.apply(hook.getSubscriber());
+
+    const emitter = hook.getEmitter();
+    emitter.onFileChange({ projects: [] as any });
+
+    expect(callOrder).toEqual(["rebuild", "getAffectedFiles"]);
+  });
+
+  test("watch-plugin calls rebuild on every file change event", async () => {
+    mockedGetChangedFiles.mockReturnValue(["/project/src/a.ts"]);
+
+    const plugin = new FileScoprWatchPlugin({
+      config: { rootDir: "/project" } as any,
+      stdin: process.stdin,
+      stdout: process.stdout,
+    });
+
+    const hook = new JestHook();
+    plugin.apply(hook.getSubscriber());
+
+    const emitter = hook.getEmitter();
+    emitter.onFileChange({ projects: [] as any });
+    emitter.onFileChange({ projects: [] as any });
+    emitter.onFileChange({ projects: [] as any });
+
+    expect(mockRebuild).toHaveBeenCalledTimes(3);
   });
 });

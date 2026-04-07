@@ -7,6 +7,7 @@ use filescope_facts::collection::collect_facts;
 use filescope_facts::custom::registry::FactCollectorRegistry;
 use filescope_graph::base_build::BaseGraphBuilder;
 use filescope_graph::reducer::builtins::barrel_classifier::BarrelClassifierReducer;
+use filescope_graph::reducer::cache::ReducerCache;
 use filescope_graph::reducer::pipeline::Pipeline;
 use filescope_graph::reducer::types::ReducerContext;
 
@@ -35,6 +36,7 @@ fn run_barrel_classifier(files: &[(&str, &str)]) -> DiagnosticBag {
 
     let topology = WorkspaceTopology::empty();
     let pipeline = Pipeline::new().add_enrichment_reducer(BarrelClassifierReducer::new());
+    let mut cache = ReducerCache::new();
     let mut ctx = ReducerContext {
         graph: &mut graph,
         facts: &facts,
@@ -46,6 +48,7 @@ fn run_barrel_classifier(files: &[(&str, &str)]) -> DiagnosticBag {
         file_set: None,
         extension_index: None,
         config: None,
+        reducer_cache: &mut cache,
     };
     pipeline.execute(&mut ctx);
     diag

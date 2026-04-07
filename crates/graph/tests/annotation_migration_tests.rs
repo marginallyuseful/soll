@@ -188,6 +188,7 @@ mod pipeline_symbolflow {
     use filescope_core::workspace::WorkspaceTopology;
     use filescope_core::{FileId, MemoryFs};
     use filescope_graph::facts_pipeline::FactsPipelineBuilder;
+    use filescope_graph::reducer::cache::ReducerCache;
     use filescope_graph::types::EdgeKind;
 
     #[test]
@@ -203,7 +204,16 @@ mod pipeline_symbolflow {
         let topology = WorkspaceTopology::new(root.to_path_buf(), vec![]);
         let (result, _timing) = FactsPipelineBuilder::new()
             .with_config(FilescopeConfig::default())
-            .build(&files, root, &topology, &fs, None, None, None);
+            .build(
+                &files,
+                root,
+                &topology,
+                &fs,
+                None,
+                None,
+                None,
+                &mut ReducerCache::new(),
+            );
 
         let app_id = FileId::new(
             result
@@ -245,7 +255,16 @@ mod pipeline_symbolflow {
         let topology = WorkspaceTopology::new(root.to_path_buf(), vec![]);
         let (result, _timing) = FactsPipelineBuilder::new()
             .with_config(FilescopeConfig::default())
-            .build(&files, root, &topology, &fs, None, None, None);
+            .build(
+                &files,
+                root,
+                &topology,
+                &fs,
+                None,
+                None,
+                None,
+                &mut ReducerCache::new(),
+            );
 
         let barrel_id = FileId::new(
             result
@@ -287,7 +306,16 @@ mod pipeline_symbolflow {
         let topology = WorkspaceTopology::new(root.to_path_buf(), vec![]);
         let (result, _timing) = FactsPipelineBuilder::new()
             .with_config(FilescopeConfig::default())
-            .build(&files, root, &topology, &fs, None, None, None);
+            .build(
+                &files,
+                root,
+                &topology,
+                &fs,
+                None,
+                None,
+                None,
+                &mut ReducerCache::new(),
+            );
 
         let app_id = FileId::new(
             result
@@ -329,7 +357,16 @@ mod pipeline_symbolflow {
         let topology = WorkspaceTopology::new(root.to_path_buf(), vec![]);
         let (result, _timing) = FactsPipelineBuilder::new()
             .with_config(FilescopeConfig::default())
-            .build(&files, root, &topology, &fs, None, None, None);
+            .build(
+                &files,
+                root,
+                &topology,
+                &fs,
+                None,
+                None,
+                None,
+                &mut ReducerCache::new(),
+            );
 
         let index_id = FileId::new(
             result

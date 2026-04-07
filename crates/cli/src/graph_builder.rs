@@ -32,6 +32,7 @@ use filescope_facts::custom::registry::FactCollectorRegistry;
 use filescope_graph::facts_pipeline::{
     BuildTiming, FactsPipelineBuilder, GraphBuildResult, ParseTimingProfile,
 };
+use filescope_graph::reducer::cache::ReducerCache;
 use filescope_graph::reducer::pipeline::PipelineAttribution;
 use filescope_resolver::composite_discovery::discover_topology_with_files;
 use filescope_resolver::extension_probing::build_extension_index;
@@ -190,6 +191,7 @@ pub fn build_graph_with_mode(
         cache.clone(),
         git_unchanged.as_ref(),
         config,
+        &mut ReducerCache::new(),
     );
 
     // Phase 4: Flush the cache with the HEAD revision resolved during Phase 2.5.
@@ -266,6 +268,7 @@ pub fn build_graph_for_diagnose(
         Some(&file_set),
         Some(&extension_index),
         None,
+        &mut ReducerCache::new(),
     );
 
     Ok((result, attribution))
@@ -316,6 +319,7 @@ fn run_pipeline(
     cache: Option<Arc<dyn FactsCache>>,
     git_unchanged: Option<&FxHashSet<PathBuf>>,
     config: FilescopeConfig,
+    reducer_cache: &mut ReducerCache,
 ) -> (GraphBuildResult, BuildTiming) {
     let mut builder = FactsPipelineBuilder::new()
         .with_registry(registry)
@@ -331,6 +335,7 @@ fn run_pipeline(
         Some(file_set),
         Some(extension_index),
         git_unchanged,
+        reducer_cache,
     )
 }
 

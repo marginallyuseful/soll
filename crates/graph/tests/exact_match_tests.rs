@@ -7,6 +7,7 @@ mod exact_match {
     use filescope_core::{DiagnosticBag, Interner, MemoryFs};
     use filescope_facts::types::FactsMap;
     use filescope_graph::reducer::builtins::exact_match::ExactMatchReducer;
+    use filescope_graph::reducer::cache::ReducerCache;
     use filescope_graph::reducer::traits::SpecifierReducer;
     use filescope_graph::reducer::types::{ReducerContext, SpecifierResolution};
     use filescope_graph::types::ImportGraph;
@@ -22,6 +23,7 @@ mod exact_match {
         diagnostics: &'a mut DiagnosticBag,
         topology: &'a WorkspaceTopology,
         file_set: Option<&'a FxHashSet<String>>,
+        reducer_cache: &'a mut ReducerCache,
     ) -> ReducerContext<'a> {
         ReducerContext {
             graph,
@@ -34,6 +36,7 @@ mod exact_match {
             file_set,
             extension_index: None,
             config: None,
+            reducer_cache,
         }
     }
 
@@ -50,6 +53,7 @@ mod exact_match {
         let mut file_set = FxHashSet::default();
         file_set.insert("src/foo.ts".to_string());
 
+        let mut cache = ReducerCache::new();
         let mut ctx = make_ctx(
             &mut graph,
             &facts,
@@ -59,6 +63,7 @@ mod exact_match {
             &mut diags,
             &topology,
             Some(&file_set),
+            &mut cache,
         );
 
         let reducer = ExactMatchReducer;
@@ -85,6 +90,7 @@ mod exact_match {
         let mut file_set = FxHashSet::default();
         file_set.insert("react".to_string());
 
+        let mut cache = ReducerCache::new();
         let mut ctx = make_ctx(
             &mut graph,
             &facts,
@@ -94,6 +100,7 @@ mod exact_match {
             &mut diags,
             &topology,
             Some(&file_set),
+            &mut cache,
         );
 
         let reducer = ExactMatchReducer;
@@ -114,6 +121,7 @@ mod exact_match {
         let mut file_set = FxHashSet::default();
         file_set.insert("src/bar.ts".to_string());
 
+        let mut cache = ReducerCache::new();
         let mut ctx = make_ctx(
             &mut graph,
             &facts,
@@ -123,6 +131,7 @@ mod exact_match {
             &mut diags,
             &topology,
             Some(&file_set),
+            &mut cache,
         );
 
         let reducer = ExactMatchReducer;
@@ -140,6 +149,7 @@ mod exact_match {
         let mut diags = DiagnosticBag::new();
         let topology = WorkspaceTopology::new(root.to_path_buf(), vec![]);
 
+        let mut cache = ReducerCache::new();
         let mut ctx = make_ctx(
             &mut graph,
             &facts,
@@ -149,6 +159,7 @@ mod exact_match {
             &mut diags,
             &topology,
             None,
+            &mut cache,
         );
 
         let reducer = ExactMatchReducer;
@@ -160,59 +171,6 @@ mod exact_match {
     fn name_returns_exact_match() {
         let reducer = ExactMatchReducer;
         assert_eq!(reducer.name(), "ExactMatch");
-    }
-
-    #[test]
-    fn context_fingerprint_depends_on_file_set() {
-        let mut graph = ImportGraph::new();
-        let facts = FactsMap::default();
-        let mut interner = Interner::new();
-        let fs = MemoryFs::new();
-        let root = Path::new("/project");
-        let mut diags = DiagnosticBag::new();
-        let topology = WorkspaceTopology::new(root.to_path_buf(), vec![]);
-
-        let mut file_set = FxHashSet::default();
-        file_set.insert("a.ts".to_string());
-
-        let ctx = make_ctx(
-            &mut graph,
-            &facts,
-            &mut interner,
-            &fs,
-            root,
-            &mut diags,
-            &topology,
-            Some(&file_set),
-        );
-
-        let reducer = ExactMatchReducer;
-        assert!(reducer.context_fingerprint(&ctx).is_some());
-    }
-
-    #[test]
-    fn context_fingerprint_none_without_file_set() {
-        let mut graph = ImportGraph::new();
-        let facts = FactsMap::default();
-        let mut interner = Interner::new();
-        let fs = MemoryFs::new();
-        let root = Path::new("/project");
-        let mut diags = DiagnosticBag::new();
-        let topology = WorkspaceTopology::new(root.to_path_buf(), vec![]);
-
-        let ctx = make_ctx(
-            &mut graph,
-            &facts,
-            &mut interner,
-            &fs,
-            root,
-            &mut diags,
-            &topology,
-            None,
-        );
-
-        let reducer = ExactMatchReducer;
-        assert!(reducer.context_fingerprint(&ctx).is_none());
     }
 
     #[test]
@@ -229,6 +187,7 @@ mod exact_match {
         let mut file_set = FxHashSet::default();
         file_set.insert("src/foo.ts".to_string());
 
+        let mut cache = ReducerCache::new();
         let mut ctx = make_ctx(
             &mut graph,
             &facts,
@@ -238,6 +197,7 @@ mod exact_match {
             &mut diags,
             &topology,
             Some(&file_set),
+            &mut cache,
         );
 
         let reducer = ExactMatchReducer;

@@ -10,6 +10,7 @@ mod pipeline_attribution {
     use filescope_graph::base_build::BaseGraphBuilder;
     use filescope_graph::reducer::builtins::exact_match::ExactMatchReducer;
     use filescope_graph::reducer::builtins::file_relative::FileRelativeReducer;
+    use filescope_graph::reducer::cache::ReducerCache;
     use filescope_graph::reducer::pipeline::{Pipeline, PipelineAttribution};
     use filescope_graph::reducer::types::ReducerContext;
     use rustc_hash::FxHashSet;
@@ -92,6 +93,7 @@ mod pipeline_attribution {
 
         let pipeline = Pipeline::new().add_specifier_reducer(ExactMatchReducer);
 
+        let mut cache = ReducerCache::new();
         let mut ctx = ReducerContext {
             graph: &mut graph,
             facts: &facts,
@@ -103,6 +105,7 @@ mod pipeline_attribution {
             file_set: Some(&file_set),
             extension_index: None,
             config: None,
+            reducer_cache: &mut cache,
         };
 
         let (_timing, attribution) = pipeline.execute_with_attribution(&mut ctx);
@@ -141,6 +144,7 @@ mod pipeline_attribution {
             .add_specifier_reducer(ExactMatchReducer)
             .add_specifier_reducer(FileRelativeReducer);
 
+        let mut cache = ReducerCache::new();
         let mut ctx = ReducerContext {
             graph: &mut graph,
             facts: &facts,
@@ -152,6 +156,7 @@ mod pipeline_attribution {
             file_set: Some(&file_set),
             extension_index: None,
             config: None,
+            reducer_cache: &mut cache,
         };
 
         let (_timing, attribution) = pipeline.execute_with_attribution(&mut ctx);
@@ -194,6 +199,7 @@ mod pipeline_attribution {
         let pipeline1 = Pipeline::new().add_specifier_reducer(ExactMatchReducer);
         let pipeline2 = Pipeline::new().add_specifier_reducer(ExactMatchReducer);
 
+        let mut cache1 = ReducerCache::new();
         let mut ctx1 = ReducerContext {
             graph: &mut graph1,
             facts: &facts1,
@@ -205,9 +211,11 @@ mod pipeline_attribution {
             file_set: Some(&file_set1),
             extension_index: None,
             config: None,
+            reducer_cache: &mut cache1,
         };
         pipeline1.execute(&mut ctx1);
 
+        let mut cache2 = ReducerCache::new();
         let mut ctx2 = ReducerContext {
             graph: &mut graph2,
             facts: &facts2,
@@ -219,6 +227,7 @@ mod pipeline_attribution {
             file_set: Some(&file_set2),
             extension_index: None,
             config: None,
+            reducer_cache: &mut cache2,
         };
         let (_timing, _attr) = pipeline2.execute_with_attribution(&mut ctx2);
 

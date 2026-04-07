@@ -9,6 +9,7 @@ mod cache_pipeline {
 
     use filescope_core::{MemoryFs, WorkspaceTopology};
     use filescope_graph::facts_pipeline::FactsPipelineBuilder;
+    use filescope_graph::reducer::cache::ReducerCache;
     use filescope_store::memory::MemoryFactsCache;
 
     /// First build with a MemoryFactsCache should report cache misses for every
@@ -29,6 +30,7 @@ mod cache_pipeline {
             None,
             None,
             None,
+            &mut ReducerCache::new(),
         );
 
         assert!(
@@ -62,6 +64,7 @@ mod cache_pipeline {
             None,
             None,
             None,
+            &mut ReducerCache::new(),
         );
 
         // Second build: same files, same content — should get tier-2 hits.
@@ -73,6 +76,7 @@ mod cache_pipeline {
             None,
             None,
             None,
+            &mut ReducerCache::new(),
         );
 
         assert!(
@@ -97,6 +101,7 @@ mod cache_pipeline {
             None,
             None,
             None,
+            &mut ReducerCache::new(),
         );
 
         assert_eq!(timing.cache_tier1_hits, 0);
@@ -128,6 +133,7 @@ mod cache_pipeline {
             None,
             None,
             None,
+            &mut ReducerCache::new(),
         );
 
         // Build git_unchanged set containing a.ts.
@@ -144,6 +150,7 @@ mod cache_pipeline {
             None,
             None,
             Some(&unchanged),
+            &mut ReducerCache::new(),
         );
 
         assert!(

@@ -4,13 +4,22 @@ use std::path::Path;
 
 use filescope_core::{MemoryFs, WorkspaceTopology};
 use filescope_graph::facts_pipeline::FactsPipelineBuilder;
+use filescope_graph::reducer::cache::ReducerCache;
 
 #[test]
 fn facts_pipeline_empty_files_produces_empty_graph() {
     let fs = MemoryFs::new();
     let topology = WorkspaceTopology::empty();
-    let (result, _timing) =
-        FactsPipelineBuilder::new().build(&[], Path::new("/p"), &topology, &fs, None, None, None);
+    let (result, _timing) = FactsPipelineBuilder::new().build(
+        &[],
+        Path::new("/p"),
+        &topology,
+        &fs,
+        None,
+        None,
+        None,
+        &mut ReducerCache::new(),
+    );
     assert_eq!(result.graph.node_count(), 0);
     assert_eq!(result.graph.edge_count(), 0);
 }
@@ -29,6 +38,7 @@ fn facts_pipeline_single_file_creates_one_node() {
         None,
         None,
         None,
+        &mut ReducerCache::new(),
     );
     assert_eq!(result.graph.node_count(), 1);
 }
@@ -48,6 +58,7 @@ fn facts_pipeline_resolves_relative_imports() {
         None,
         None,
         None,
+        &mut ReducerCache::new(),
     );
     assert_eq!(result.graph.node_count(), 2);
     assert!(result.graph.edge_count() > 0, "should have resolved edges");
@@ -69,6 +80,7 @@ fn facts_pipeline_handles_external_packages_without_panic() {
         None,
         None,
         None,
+        &mut ReducerCache::new(),
     );
     assert_eq!(result.graph.node_count(), 1);
 }
@@ -98,6 +110,7 @@ fn facts_pipeline_build_returns_timing() {
         None,
         None,
         None,
+        &mut ReducerCache::new(),
     );
 
     // Timing values are u64, so can't be negative.

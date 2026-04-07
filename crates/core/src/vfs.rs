@@ -151,6 +151,14 @@ impl MemoryFs {
         self.add_file(path_str.as_ref(), content);
     }
 
+    /// Removes a file from the in-memory filesystem.
+    ///
+    /// Returns `true` if the file existed and was removed.
+    /// Parent directories are not cleaned up.
+    pub fn remove_file(&mut self, path: &str) -> bool {
+        self.files.remove(&PathBuf::from(path)).is_some()
+    }
+
     /// Explicitly registers a directory path.
     ///
     /// This is useful for directories that contain no files but need to

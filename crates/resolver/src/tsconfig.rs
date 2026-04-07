@@ -234,6 +234,10 @@ fn parse_tsconfig_paths_inner(
 ///
 /// Uses `RefCell` for interior mutability because `Resolve::resolve()`
 /// takes `&self` and graph building is single-threaded.
+///
+/// Implements `Clone` so that `ReducerCache` can store and retrieve
+/// owned copies across incremental rebuilds in watch mode.
+#[derive(Clone)]
 pub struct TsconfigStore {
     /// Cache from directory path to its resolved tsconfig config.
     /// `None` means "we checked this directory and found no tsconfig.json

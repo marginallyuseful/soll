@@ -3,6 +3,7 @@
 use filescope_core::annotations::Annotations;
 use filescope_graph::base_build::BaseGraphBuilder;
 use filescope_graph::reducer::builtins::barrel_classifier::{BarrelInfo, BARREL_KEY};
+use filescope_graph::reducer::cache::ReducerCache;
 use filescope_graph::reducer::pipeline::Pipeline;
 use filescope_graph::reducer::traits::{EnrichmentReducer, SpecifierReducer};
 use filescope_graph::reducer::types::{ReducerContext, SpecifierResolution};
@@ -114,6 +115,7 @@ fn pipeline_empty_pipeline_produces_no_edges() {
         file_set: None,
         extension_index: None,
         config: None,
+        reducer_cache: &mut ReducerCache::new(),
     };
     pipeline.execute(&mut ctx);
     assert_eq!(graph.edge_count(), 0);
@@ -153,6 +155,7 @@ fn pipeline_specifier_reducer_creates_edges() {
         file_set: None,
         extension_index: None,
         config: None,
+        reducer_cache: &mut ReducerCache::new(),
     };
     pipeline.execute(&mut ctx);
     assert!(graph.edge_count() > 0, "resolver should have created edges");
@@ -191,6 +194,7 @@ fn pipeline_enrichment_reducer_modifies_nodes() {
         file_set: None,
         extension_index: None,
         config: None,
+        reducer_cache: &mut ReducerCache::new(),
     };
     pipeline.execute(&mut ctx);
 

@@ -56,7 +56,10 @@ pub trait DependencyIndex: std::fmt::Debug + Send + Sync {
 ///
 /// Built by parsing a lockfile (npm, pnpm, yarn, bun) and inserting each
 /// package entry. Used by the `PackageManagerReducer` to resolve bare specifiers.
-#[derive(Debug)]
+///
+/// Implements `Clone` so it can be stored in and retrieved from the
+/// `ReducerCache` across incremental rebuilds in watch mode.
+#[derive(Debug, Clone)]
 pub struct LockfileDependencyIndex {
     /// Package name → dependency metadata.
     deps: HashMap<String, ExternalDependency>,

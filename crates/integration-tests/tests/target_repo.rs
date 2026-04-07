@@ -14,6 +14,7 @@
 use filescope_core::vfs::OsFs;
 use filescope_graph::affected::AffectedSet;
 use filescope_graph::facts_pipeline::FactsPipelineBuilder;
+use filescope_graph::reducer::cache::ReducerCache;
 
 use integration_tests::harness::RepoFixture;
 use integration_tests::suite::{collect_ts_files, discover_workspace};
@@ -41,6 +42,7 @@ fn build_target(fixture: &RepoFixture) -> filescope_graph::GraphBuildResult {
         None,
         None,
         None,
+        &mut ReducerCache::new(),
     );
     result
 }
@@ -165,6 +167,7 @@ fn target_repo_performance_under_10s() {
         None,
         None,
         None,
+        &mut ReducerCache::new(),
     );
     let elapsed = start.elapsed();
 
