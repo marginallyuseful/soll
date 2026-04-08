@@ -12,7 +12,7 @@ const mockRebuild = jest.fn(() => ({
   diagnostics: [],
 }));
 
-jest.mock("-/crates/napi/index.js", () => ({
+jest.mock("@file-scopr/native", () => ({
   FileScope: jest.fn().mockImplementation(() => ({
     graph: { fileCount: 0, edgeCount: 0, diagnostics: [] },
     getAffectedFiles: mockGetAffectedFiles,
@@ -23,7 +23,7 @@ jest.mock("-/crates/napi/index.js", () => ({
   getGitRoot: jest.fn((cwd: string) => cwd),
 }));
 
-import { getChangedFiles } from "-/crates/napi/index.js";
+import { getChangedFiles } from "@file-scopr/native";
 import FileScoprWatchPlugin from "-/packages/jest/src/watch-plugin.ts";
 
 const mockedGetChangedFiles = getChangedFiles as jest.MockedFunction<

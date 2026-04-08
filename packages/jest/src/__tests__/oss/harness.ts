@@ -98,7 +98,7 @@ export class CloneManager {
 export function buildNativeAvailable(): boolean {
   try {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
-    require("-/crates/napi/index.js");
+    require("@file-scopr/native");
     return true;
   } catch {
     return false;

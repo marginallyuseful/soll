@@ -11,7 +11,7 @@
  */
 
 import type { JestHookSubscriber, UsageData } from "jest-watcher";
-import { FileScope, getGitRoot, getChangedFiles } from "-/crates/napi/index.js";
+import { FileScope, getGitRoot, getChangedFiles } from "@file-scopr/native";
 import * as path from "path";
 
 /** Options passed to watch plugins by Jest. */

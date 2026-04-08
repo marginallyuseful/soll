@@ -26,33 +26,15 @@ const SOURCE_FILES = [
 ];
 
 /**
- * Maps root-relative `-/` paths to npm package names.
- * Imports matching these prefixes are rewritten to the package specifier
- * instead of a file-relative path, so the published build resolves them
- * via node_modules.
- */
-const PACKAGE_REWRITES = {
-  "crates/napi/index.js": "@file-scopr/native",
-};
-
-/**
- * Rewrites `-/<root-relative-path>` import specifiers.
- *
- * - Paths listed in PACKAGE_REWRITES are replaced with the npm package name.
- * - All other `-/` paths are converted to file-relative `.js` paths.
+ * Rewrites `-/<root-relative-path>.ts` import specifiers to file-relative
+ * `.js` paths, computed from the importing file's location.
  */
 function rewriteImportPaths(source, sourceFileRootRel) {
   const sourceDir = dirname(resolve(repoRoot, sourceFileRootRel));
 
   return source.replace(
-    /(from\s+|require\.resolve\s*\(\s*|require\s*\(\s*)(["'])-\/(.*?)\2/g,
+    /(from\s+|require\.resolve\s*\(\s*|require\s*\(\s*)(["'])-\/(.*?\.ts)\2/g,
     (_match, prefix, quote, rootRelPath) => {
-      // Check for package rewrites first
-      const pkgName = PACKAGE_REWRITES[rootRelPath];
-      if (pkgName) {
-        return `${prefix}${quote}${pkgName}${quote}`;
-      }
-
       const targetAbs = resolve(repoRoot, rootRelPath);
       let rel = relative(sourceDir, targetAbs);
       // Ensure ./ prefix for same-directory imports

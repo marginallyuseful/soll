@@ -1,7 +1,7 @@
 import type { Test } from "@jest/test-result";
 
 // Mock native addon for git helpers and index module before importing sequencer
-jest.mock("-/crates/napi/index.js", () => ({
+jest.mock("@file-scopr/native", () => ({
   FileScope: jest.fn(),
   getChangedFiles: jest.fn(),
   getGitRoot: jest.fn((cwd: string) => cwd),
@@ -11,7 +11,7 @@ jest.mock("-/packages/jest/src/index.ts", () => ({
   getAffectedTests: jest.fn(),
 }));
 
-import { getChangedFiles } from "-/crates/napi/index.js";
+import { getChangedFiles } from "@file-scopr/native";
 import { getAffectedTests } from "-/packages/jest/src/index.ts";
 import FileScoprSequencer from "-/packages/jest/src/sequencer.ts";
 

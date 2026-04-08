@@ -1,4 +1,4 @@
-import native from "-/crates/napi/index.js";
+import native from "@file-scopr/native";
 /**
  * Smoke test for the @file-scopr/native binary.
  *
