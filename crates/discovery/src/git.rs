@@ -1,8 +1,17 @@
 //! Git-based source discovery using the repository index and working tree.
 //!
 //! [`GitSourceDiscovery`] reads the git index via `gix` (gitoxide) for
-//! tracked files and uses `git ls-files` for untracked file detection.
+//! tracked files and uses the gix dirwalk API for untracked file detection.
 //! This is the default discoverer used when no explicit file list is provided.
+//!
+//! # Caching
+//!
+//! The struct keeps an open [`gix::Repository`] handle and a parsed
+//! [`gix::index::File`] between calls. The index is re-parsed only when the
+//! mtime or file size of `.git/index` changes, following the same stat-based
+//! invalidation strategy that git itself uses. This avoids redundant disk I/O
+//! on repeated invocations within the same process (e.g., the language-server
+//! or watch mode).
 //!
 //! # Modes
 //!
@@ -16,33 +25,134 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::Instant;
+use std::time::{Instant, SystemTime};
 
 use crate::error::DiscoveryError;
 use crate::filter::apply_filters;
 use crate::traits::SourceDiscovery;
 use crate::types::{DiscoveryMode, DiscoveryOptions, SourceSnapshot};
 
+/// Stat-based identity of the `.git/index` file for cache invalidation.
+///
+/// Uses both mtime and file size, matching the strategy git itself uses for
+/// stat cache validity. Mtime alone is insufficient because file copies can
+/// preserve timestamps; size alone misses same-size rewrites. Together they
+/// provide a cheap, reliable staleness check without hashing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct IndexStat {
+    /// Last-modified timestamp of `.git/index`.
+    mtime: SystemTime,
+    /// File size in bytes of `.git/index`.
+    size: u64,
+}
+
+/// A parsed git index together with the stat used to detect staleness.
+///
+/// Stored inside [`GitSourceDiscovery`] so that repeated `discover` calls can
+/// skip re-parsing the index when the underlying `.git/index` file has not
+/// changed on disk.
+struct CachedIndex {
+    /// The reference-counted git index snapshot, ready to iterate entries.
+    index: gix::worktree::Index,
+    /// The stat identity of `.git/index` when this cache was filled.
+    stat: IndexStat,
+}
+
 /// Git-based source discovery using the repository index and working tree.
 ///
-/// Uses `gix` (gitoxide) to read the git index for tracked files, and
-/// `git ls-files --others --exclude-standard` for untracked file detection.
-/// Change detection uses in-process gix tree diff (no subprocess).
-/// Construct via [`GitSourceDiscovery::new`] and call
-/// [`SourceDiscovery::discover`] with the desired [`DiscoveryOptions`].
-pub struct GitSourceDiscovery;
+/// Keeps a cached [`gix::Repository`] handle (opened once, on first use) and
+/// a [`CachedIndex`] that is invalidated by mtime+size when `.git/index`
+/// changes. This avoids the cost of re-opening the repository and re-parsing
+/// the index on every `discover` call, which matters in long-lived processes
+/// such as a language server or watch-mode daemon.
+///
+/// Construct via [`GitSourceDiscovery::new`] (lazy) or [`GitSourceDiscovery::open`]
+/// (eager), then call [`SourceDiscovery::discover`] with the desired options.
+pub struct GitSourceDiscovery {
+    /// The opened repository handle, initialised on first use.
+    repo: Option<gix::Repository>,
+    /// Parsed git index with its stat for invalidation.
+    cached_index: Option<CachedIndex>,
+}
 
 impl GitSourceDiscovery {
-    /// Create a new git-based discoverer.
+    /// Create a new git-based discoverer with lazy initialisation.
     ///
-    /// The struct is stateless — all configuration comes from the
-    /// [`DiscoveryOptions`] passed to [`SourceDiscovery::discover`].
+    /// The repository is opened and the index is parsed on the first
+    /// [`SourceDiscovery::discover`] call. Prefer [`Self::open`] when
+    /// you already know the root and want to catch repository errors early.
     pub fn new() -> Self {
-        Self
+        Self {
+            repo: None,
+            cached_index: None,
+        }
+    }
+
+    /// Open the repository at `root` eagerly and return a ready discoverer.
+    ///
+    /// Use this when you want to validate that `root` is inside a git repository
+    /// before the first `discover` call. Returns [`DiscoveryError::Git`] if the
+    /// repository cannot be opened.
+    pub fn open(root: &Path) -> Result<Self, DiscoveryError> {
+        let repo = gix::open(root).map_err(|e| DiscoveryError::Git(Box::new(e)))?;
+        Ok(Self {
+            repo: Some(repo),
+            cached_index: None,
+        })
+    }
+
+    /// Return a reference to the open repository, opening it if necessary.
+    ///
+    /// After the first successful call `self.repo` is always `Some`, so
+    /// subsequent calls are a no-op. This avoids reopening the
+    /// repository on every `discover` invocation.
+    fn ensure_repo(&mut self, root: &Path) -> Result<&gix::Repository, DiscoveryError> {
+        if self.repo.is_none() {
+            let repo = gix::open(root).map_err(|e| DiscoveryError::Git(Box::new(e)))?;
+            self.repo = Some(repo);
+        }
+        Ok(self.repo.as_ref().expect("repo was just set"))
+    }
+
+    /// Return a reference to the cached index, re-parsing it only if stale.
+    ///
+    /// Staleness is determined by comparing both the `modified` timestamp and
+    /// file size of `.git/index` against the values stored in [`CachedIndex::stat`].
+    /// This mirrors git's own stat cache invalidation strategy.
+    fn ensure_index(&mut self, root: &Path) -> Result<&gix::worktree::Index, DiscoveryError> {
+        let current_stat = index_stat(root);
+        let needs_refresh = match (&self.cached_index, &current_stat) {
+            (Some(cached), Some(stat)) => cached.stat != *stat,
+            _ => true,
+        };
+
+        if needs_refresh {
+            self.ensure_repo(root)?;
+            let index = self
+                .repo
+                .as_ref()
+                .expect("repo was just ensured")
+                .index_or_empty()
+                .map_err(|e| DiscoveryError::Git(Box::new(e)))?;
+            self.cached_index = Some(CachedIndex {
+                index,
+                stat: current_stat.unwrap_or(IndexStat {
+                    mtime: SystemTime::UNIX_EPOCH,
+                    size: 0,
+                }),
+            });
+        }
+
+        Ok(&self
+            .cached_index
+            .as_ref()
+            .expect("index was just set")
+            .index)
     }
 }
 
 impl Default for GitSourceDiscovery {
+    /// Returns a lazily-initialised discoverer equivalent to [`Self::new`].
     fn default() -> Self {
         Self::new()
     }
@@ -50,7 +160,7 @@ impl Default for GitSourceDiscovery {
 
 impl SourceDiscovery for GitSourceDiscovery {
     fn discover(
-        &self,
+        &mut self,
         root: &Path,
         options: &DiscoveryOptions,
     ) -> Result<SourceSnapshot, DiscoveryError> {
@@ -71,10 +181,10 @@ impl SourceDiscovery for GitSourceDiscovery {
 impl GitSourceDiscovery {
     /// Discover all files tracked in the git index.
     ///
-    /// Opens the repository at `root`, reads its index, collects entry paths as
-    /// absolute paths, then applies extension and exclude filters from `options`.
+    /// Reads the cached index, collects entry paths as absolute paths, then
+    /// applies extension and exclude filters from `options`.
     fn discover_tracked(
-        &self,
+        &mut self,
         root: &Path,
         options: &DiscoveryOptions,
     ) -> Result<SourceSnapshot, DiscoveryError> {
@@ -97,27 +207,77 @@ impl GitSourceDiscovery {
 
     /// Discover all files visible to the developer: tracked + untracked non-ignored.
     ///
-    /// Combines tracked files from the git index with untracked non-ignored files
-    /// detected via `git ls-files --others --exclude-standard`. The two sets are
-    /// deduplicated so that files appearing in both appear exactly once.
+    /// Runs tracked-file collection (index read) and untracked-file collection
+    /// (gix dirwalk) in parallel via [`rayon::join`], so total wall-clock time is
+    /// `max(tracked, untracked)` instead of `tracked + untracked`. The two result
+    /// sets are deduplicated using a borrowed `HashSet<&Path>` (zero clones).
     fn discover_all(
-        &self,
+        &mut self,
         root: &Path,
         options: &DiscoveryOptions,
     ) -> Result<SourceSnapshot, DiscoveryError> {
         let listing_start = Instant::now();
-        let tracked = self.collect_tracked_files(root)?;
-        let untracked = self.collect_untracked_files(root)?;
 
-        // Deduplicate using a HashSet of absolute paths.
-        let mut seen: HashSet<PathBuf> = HashSet::with_capacity(tracked.len() + untracked.len());
-        let mut files: Vec<PathBuf> = Vec::with_capacity(tracked.len() + untracked.len());
+        // Run both collections in parallel. Each closure opens its own repo
+        // because gix::Repository is !Sync. The cost of the second open is
+        // small compared to the wall-clock savings from overlapping I/O.
+        let (tracked_result, untracked_result) = rayon::join(
+            || -> Result<Vec<PathBuf>, DiscoveryError> {
+                let repo = gix::open(root).map_err(|e| DiscoveryError::Git(Box::new(e)))?;
+                let index = repo
+                    .index_or_empty()
+                    .map_err(|e| DiscoveryError::Git(Box::new(e)))?;
+                let mut files = Vec::with_capacity(index.entries().len());
+                for entry in index.entries() {
+                    let path_bstr = entry.path(&index);
+                    files.push(root.join(PathBuf::from(path_bstr.to_string())));
+                }
+                Ok(files)
+            },
+            || -> Result<Vec<PathBuf>, DiscoveryError> {
+                let repo = gix::open(root).map_err(|e| DiscoveryError::Git(Box::new(e)))?;
+                let index = repo
+                    .index_or_empty()
+                    .map_err(|e| DiscoveryError::Git(Box::new(e)))?;
+                let dw_options = repo
+                    .dirwalk_options()
+                    .map_err(|e| DiscoveryError::Git(Box::new(e)))?
+                    .emit_untracked(gix::dir::walk::EmissionMode::Matching);
+                let iter = repo
+                    .dirwalk_iter(
+                        index,
+                        std::iter::empty::<gix::bstr::BString>(),
+                        Default::default(),
+                        dw_options,
+                    )
+                    .map_err(|e| DiscoveryError::Git(Box::new(e)))?;
+                let mut files = Vec::new();
+                for item in iter {
+                    let item = item.map_err(|e| DiscoveryError::Git(Box::new(e)))?;
+                    if item.entry.status == gix::dir::entry::Status::Untracked {
+                        let rel = gix::path::from_bstr(item.entry.rela_path);
+                        files.push(root.join(rel));
+                    }
+                }
+                Ok(files)
+            },
+        );
 
-        for path in tracked.into_iter().chain(untracked) {
-            if seen.insert(path.clone()) {
-                files.push(path);
-            }
-        }
+        let tracked = tracked_result?;
+        let untracked = untracked_result?;
+
+        // Deduplicate using a borrowed set (zero PathBuf clones).
+        let novel_untracked: Vec<PathBuf> = {
+            let seen: HashSet<&Path> = tracked.iter().map(|p| p.as_path()).collect();
+            untracked
+                .into_iter()
+                .filter(|p| !seen.contains(p.as_path()))
+                .collect()
+        };
+
+        let mut files = tracked;
+        files.reserve(novel_untracked.len());
+        files.extend(novel_untracked);
 
         let filtered = apply_filters(files, root, options);
         let listing_ms = listing_start.elapsed().as_millis() as u64;
@@ -136,12 +296,15 @@ impl GitSourceDiscovery {
 
     /// Compute changed files if `options.base_ref` is provided, otherwise return `None`.
     fn maybe_compute_changed(
-        &self,
+        &mut self,
         root: &Path,
         options: &DiscoveryOptions,
     ) -> Result<Option<Vec<PathBuf>>, DiscoveryError> {
         match &options.base_ref {
-            Some(base_ref) => Ok(Some(self.compute_changed(root, base_ref, options)?)),
+            Some(base_ref) => {
+                let base_ref = base_ref.clone();
+                Ok(Some(self.compute_changed(root, &base_ref, options)?))
+            }
             None => Ok(None),
         }
     }
@@ -157,12 +320,13 @@ impl GitSourceDiscovery {
     /// main file list. Returns [`DiscoveryError::InvalidBaseRef`] if the ref cannot
     /// be resolved.
     fn compute_changed(
-        &self,
+        &mut self,
         root: &Path,
         base_ref: &str,
         options: &DiscoveryOptions,
     ) -> Result<Vec<PathBuf>, DiscoveryError> {
-        let repo = gix::open(root).map_err(|e| DiscoveryError::Git(Box::new(e)))?;
+        self.ensure_repo(root)?;
+        let repo = self.repo.as_ref().expect("repo was just ensured");
 
         // Resolve base ref and HEAD to tree objects.
         let base_id = repo
@@ -230,21 +394,16 @@ impl GitSourceDiscovery {
         Ok(apply_filters(files, root, options))
     }
 
-    /// Collect tracked files from the git index.
+    /// Collect tracked files from the cached git index.
     ///
-    /// Opens the repository at `root` via `gix`, reads the index, and returns
-    /// absolute paths for all entries. This is the shared building block for
-    /// both [`Self::discover_tracked`] and [`Self::discover_all`].
-    fn collect_tracked_files(&self, root: &Path) -> Result<Vec<PathBuf>, DiscoveryError> {
-        let repo = gix::open(root).map_err(|e| DiscoveryError::Git(Box::new(e)))?;
-
-        let index = repo
-            .index_or_empty()
-            .map_err(|e| DiscoveryError::Git(Box::new(e)))?;
+    /// Uses [`Self::ensure_index`] to obtain a potentially-cached index,
+    /// then iterates its entries to produce a list of absolute paths.
+    fn collect_tracked_files(&mut self, root: &Path) -> Result<Vec<PathBuf>, DiscoveryError> {
+        let index = self.ensure_index(root)?;
 
         let mut files: Vec<PathBuf> = Vec::with_capacity(index.entries().len());
         for entry in index.entries() {
-            let path_bstr = entry.path(&index);
+            let path_bstr = entry.path(index);
             let rel_path = PathBuf::from(path_bstr.to_string());
             files.push(root.join(rel_path));
         }
@@ -341,7 +500,7 @@ impl GitSourceDiscovery {
 
         // 1. Committed changes since merge-base (may fail on initial commit)
         if let Ok(merge_base) = Self::compute_merge_base(root, &branch) {
-            let discoverer = Self::new();
+            let mut discoverer = Self::new();
             let options = DiscoveryOptions {
                 base_ref: Some(merge_base),
                 ..Default::default()
@@ -365,8 +524,7 @@ impl GitSourceDiscovery {
         }
 
         // 3. Untracked files
-        let discoverer = Self::new();
-        if let Ok(untracked) = discoverer.collect_untracked_files(root) {
+        if let Ok(untracked) = collect_untracked_files(root) {
             for path in untracked {
                 if seen.insert(path.clone()) {
                     files.push(path);
@@ -376,33 +534,48 @@ impl GitSourceDiscovery {
 
         Ok(files)
     }
+}
 
-    /// Collect untracked, non-ignored files from the working tree.
-    ///
-    /// Runs `git ls-files --others --exclude-standard` as a subprocess because
-    /// the gix status API is complex and version-sensitive. This reliably
-    /// respects `.gitignore` rules and returns only files the developer has
-    /// created but not yet staged or committed.
-    fn collect_untracked_files(&self, root: &Path) -> Result<Vec<PathBuf>, DiscoveryError> {
-        let output = Command::new("git")
-            .args(["ls-files", "--others", "--exclude-standard"])
-            .current_dir(root)
-            .output()?;
-
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            return Err(DiscoveryError::Git(
-                format!("git ls-files failed: {stderr}").into(),
-            ));
+/// Collect untracked, non-ignored files from the working tree using gix dirwalk.
+///
+/// Opens a fresh repository handle and uses the dirwalk API to enumerate
+/// files that are present on disk but not tracked by git, respecting
+/// `.gitignore` rules.
+fn collect_untracked_files(root: &Path) -> Result<Vec<PathBuf>, DiscoveryError> {
+    let repo = gix::open(root).map_err(|e| DiscoveryError::Git(Box::new(e)))?;
+    let index = repo
+        .index_or_empty()
+        .map_err(|e| DiscoveryError::Git(Box::new(e)))?;
+    let dw_options = repo
+        .dirwalk_options()
+        .map_err(|e| DiscoveryError::Git(Box::new(e)))?
+        .emit_untracked(gix::dir::walk::EmissionMode::Matching);
+    let iter = repo
+        .dirwalk_iter(
+            index,
+            std::iter::empty::<gix::bstr::BString>(),
+            Default::default(),
+            dw_options,
+        )
+        .map_err(|e| DiscoveryError::Git(Box::new(e)))?;
+    let mut files = Vec::new();
+    for item in iter {
+        let item = item.map_err(|e| DiscoveryError::Git(Box::new(e)))?;
+        if item.entry.status == gix::dir::entry::Status::Untracked {
+            let rel = gix::path::from_bstr(item.entry.rela_path);
+            files.push(root.join(rel));
         }
-
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let files = stdout
-            .lines()
-            .filter(|line| !line.is_empty())
-            .map(|line| root.join(line))
-            .collect();
-
-        Ok(files)
     }
+    Ok(files)
+}
+
+/// Read the stat identity (mtime + size) of `.git/index` at `root`.
+///
+/// Returns `None` if the file does not exist or its metadata cannot be read.
+fn index_stat(root: &Path) -> Option<IndexStat> {
+    let meta = std::fs::metadata(root.join(".git/index")).ok()?;
+    Some(IndexStat {
+        mtime: meta.modified().ok()?,
+        size: meta.len(),
+    })
 }

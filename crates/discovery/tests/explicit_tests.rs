@@ -7,7 +7,7 @@ fn explicit_returns_all_files() {
         PathBuf::from("/project/src/main.ts"),
         PathBuf::from("/project/src/utils.ts"),
     ];
-    let sources = ExplicitSources::new(files.clone());
+    let mut sources = ExplicitSources::new(files.clone());
     let snapshot = sources
         .discover(Path::new("/project"), &DiscoveryOptions::default())
         .unwrap();
@@ -16,7 +16,7 @@ fn explicit_returns_all_files() {
 
 #[test]
 fn explicit_no_changed_by_default() {
-    let sources = ExplicitSources::new(vec![PathBuf::from("/project/src/main.ts")]);
+    let mut sources = ExplicitSources::new(vec![PathBuf::from("/project/src/main.ts")]);
     let snapshot = sources
         .discover(Path::new("/project"), &DiscoveryOptions::default())
         .unwrap();
@@ -28,7 +28,7 @@ fn explicit_no_changed_by_default() {
 
 #[test]
 fn explicit_with_changed_files() {
-    let sources = ExplicitSources::new(vec![
+    let mut sources = ExplicitSources::new(vec![
         PathBuf::from("/project/src/main.ts"),
         PathBuf::from("/project/src/utils.ts"),
     ])
@@ -51,7 +51,7 @@ fn explicit_filters_by_extension() {
         PathBuf::from("/project/src/lib.rs"),
         PathBuf::from("/project/src/app.tsx"),
     ];
-    let sources = ExplicitSources::new(files);
+    let mut sources = ExplicitSources::new(files);
     let options = DiscoveryOptions {
         extensions: Some(vec!["ts".into()]),
         ..Default::default()
@@ -69,7 +69,7 @@ fn explicit_filters_by_exclude() {
         PathBuf::from("/project/src/main.ts"),
         PathBuf::from("/project/vendor/dep.ts"),
     ];
-    let sources = ExplicitSources::new(files);
+    let mut sources = ExplicitSources::new(files);
     let options = DiscoveryOptions {
         exclude: vec!["vendor/".into()],
         ..Default::default()
@@ -91,7 +91,7 @@ fn explicit_filters_applied_to_changed() {
         PathBuf::from("/project/src/main.ts"),
         PathBuf::from("/project/src/lib.rs"),
     ];
-    let sources = ExplicitSources::new(files).with_changed(changed);
+    let mut sources = ExplicitSources::new(files).with_changed(changed);
     let options = DiscoveryOptions {
         extensions: Some(vec!["ts".into()]),
         ..Default::default()

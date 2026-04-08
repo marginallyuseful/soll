@@ -12,7 +12,7 @@ fn apply_via_explicit(
     options: &DiscoveryOptions,
 ) -> Vec<PathBuf> {
     use filescope_discovery::{ExplicitSources, SourceDiscovery};
-    let sources = ExplicitSources::new(files);
+    let mut sources = ExplicitSources::new(files);
     sources.discover(root, options).unwrap().all_files
 }
 

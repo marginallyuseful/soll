@@ -85,7 +85,7 @@ fn changed_files_populated_with_base_ref() {
         .output()
         .unwrap();
 
-    let disco = GitSourceDiscovery::new();
+    let mut disco = GitSourceDiscovery::new();
     let options = DiscoveryOptions {
         mode: DiscoveryMode::GitTracked,
         base_ref: Some(base_ref),
@@ -101,7 +101,7 @@ fn changed_files_populated_with_base_ref() {
 #[test]
 fn changed_files_none_without_base_ref() {
     let dir = setup_repo(&[("a.ts", "")]);
-    let disco = GitSourceDiscovery::new();
+    let mut disco = GitSourceDiscovery::new();
     let options = DiscoveryOptions {
         mode: DiscoveryMode::GitTracked,
         ..Default::default()
@@ -128,7 +128,7 @@ fn changed_files_are_absolute() {
         .output()
         .unwrap();
 
-    let disco = GitSourceDiscovery::new();
+    let mut disco = GitSourceDiscovery::new();
     let options = DiscoveryOptions {
         mode: DiscoveryMode::GitTracked,
         base_ref: Some(base_ref),
@@ -159,7 +159,7 @@ fn changed_files_filtered_by_extension() {
         .output()
         .unwrap();
 
-    let disco = GitSourceDiscovery::new();
+    let mut disco = GitSourceDiscovery::new();
     let options = DiscoveryOptions {
         mode: DiscoveryMode::GitTracked,
         base_ref: Some(base_ref),
@@ -175,7 +175,7 @@ fn changed_files_filtered_by_extension() {
 #[test]
 fn invalid_base_ref_returns_error() {
     let dir = setup_repo(&[("a.ts", "")]);
-    let disco = GitSourceDiscovery::new();
+    let mut disco = GitSourceDiscovery::new();
     let options = DiscoveryOptions {
         mode: DiscoveryMode::GitTracked,
         base_ref: Some("nonexistent-ref-xyz".into()),
@@ -206,7 +206,7 @@ fn changed_files_includes_modified_existing_file() {
         .output()
         .unwrap();
 
-    let disco = GitSourceDiscovery::new();
+    let mut disco = GitSourceDiscovery::new();
     let options = DiscoveryOptions {
         mode: DiscoveryMode::GitTracked,
         base_ref: Some(base_ref),
@@ -238,7 +238,7 @@ fn changed_files_filtered_by_excludes() {
         .output()
         .unwrap();
 
-    let disco = GitSourceDiscovery::new();
+    let mut disco = GitSourceDiscovery::new();
     let options = DiscoveryOptions {
         mode: DiscoveryMode::GitTracked,
         base_ref: Some(base_ref),

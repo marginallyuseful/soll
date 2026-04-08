@@ -59,7 +59,7 @@ fn setup_repo(files: &[(&str, &str)]) -> TempDir {
 #[test]
 fn git_tracked_returns_index_entries() {
     let dir = setup_repo(&[("src/a.ts", ""), ("src/b.tsx", ""), ("lib.rs", "")]);
-    let disco = GitSourceDiscovery::new();
+    let mut disco = GitSourceDiscovery::new();
     let options = DiscoveryOptions {
         mode: DiscoveryMode::GitTracked,
         ..Default::default()
@@ -71,7 +71,7 @@ fn git_tracked_returns_index_entries() {
 #[test]
 fn git_tracked_paths_are_absolute() {
     let dir = setup_repo(&[("foo.ts", "")]);
-    let disco = GitSourceDiscovery::new();
+    let mut disco = GitSourceDiscovery::new();
     let options = DiscoveryOptions {
         mode: DiscoveryMode::GitTracked,
         ..Default::default()
@@ -89,7 +89,7 @@ fn git_tracked_paths_are_absolute() {
 #[test]
 fn git_tracked_filters_by_extension() {
     let dir = setup_repo(&[("a.ts", ""), ("b.rs", ""), ("c.tsx", "")]);
-    let disco = GitSourceDiscovery::new();
+    let mut disco = GitSourceDiscovery::new();
     let options = DiscoveryOptions {
         mode: DiscoveryMode::GitTracked,
         extensions: Some(vec!["ts".into()]),
@@ -103,7 +103,7 @@ fn git_tracked_filters_by_extension() {
 #[test]
 fn git_tracked_filters_by_exclude() {
     let dir = setup_repo(&[("src/a.ts", ""), ("vendor/b.ts", "")]);
-    let disco = GitSourceDiscovery::new();
+    let mut disco = GitSourceDiscovery::new();
     let options = DiscoveryOptions {
         mode: DiscoveryMode::GitTracked,
         exclude: vec!["vendor/".into()],
@@ -127,7 +127,7 @@ fn git_tracked_empty_repo() {
         .output()
         .unwrap();
 
-    let disco = GitSourceDiscovery::new();
+    let mut disco = GitSourceDiscovery::new();
     let options = DiscoveryOptions {
         mode: DiscoveryMode::GitTracked,
         ..Default::default()
@@ -139,7 +139,7 @@ fn git_tracked_empty_repo() {
 #[test]
 fn git_tracked_changed_files_is_none() {
     let dir = setup_repo(&[("a.ts", "")]);
-    let disco = GitSourceDiscovery::new();
+    let mut disco = GitSourceDiscovery::new();
     let options = DiscoveryOptions {
         mode: DiscoveryMode::GitTracked,
         ..Default::default()
@@ -158,7 +158,7 @@ fn git_tracked_subdirectory_files() {
         ("src/utils/helpers.ts", ""),
         ("tests/test.ts", ""),
     ]);
-    let disco = GitSourceDiscovery::new();
+    let mut disco = GitSourceDiscovery::new();
     let options = DiscoveryOptions {
         mode: DiscoveryMode::GitTracked,
         ..Default::default()

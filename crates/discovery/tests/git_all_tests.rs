@@ -53,7 +53,7 @@ fn git_all_includes_untracked_files() {
     // Add an untracked file AFTER commit
     fs::write(dir.path().join("untracked.ts"), "").unwrap();
 
-    let disco = GitSourceDiscovery::new();
+    let mut disco = GitSourceDiscovery::new();
     let options = DiscoveryOptions {
         mode: DiscoveryMode::GitAll,
         ..Default::default()
@@ -76,7 +76,7 @@ fn git_all_includes_modified_files() {
     // Modify the tracked file
     fs::write(dir.path().join("a.ts"), "modified").unwrap();
 
-    let disco = GitSourceDiscovery::new();
+    let mut disco = GitSourceDiscovery::new();
     let options = DiscoveryOptions {
         mode: DiscoveryMode::GitAll,
         ..Default::default()
@@ -92,7 +92,7 @@ fn git_all_deduplicates() {
     // Modified tracked file appears only once
     fs::write(dir.path().join("a.ts"), "modified").unwrap();
 
-    let disco = GitSourceDiscovery::new();
+    let mut disco = GitSourceDiscovery::new();
     let options = DiscoveryOptions {
         mode: DiscoveryMode::GitAll,
         ..Default::default()
@@ -112,7 +112,7 @@ fn git_all_filters_applied() {
     let dir = setup_repo(&[("a.ts", "")]);
     fs::write(dir.path().join("b.rs"), "").unwrap(); // untracked .rs
 
-    let disco = GitSourceDiscovery::new();
+    let mut disco = GitSourceDiscovery::new();
     let options = DiscoveryOptions {
         mode: DiscoveryMode::GitAll,
         extensions: Some(vec!["ts".into()]),
@@ -129,7 +129,7 @@ fn auto_uses_git_all_outside_ci() {
     let dir = setup_repo(&[("a.ts", "")]);
     fs::write(dir.path().join("untracked.ts"), "").unwrap();
 
-    let disco = GitSourceDiscovery::new();
+    let mut disco = GitSourceDiscovery::new();
     let options = DiscoveryOptions {
         mode: DiscoveryMode::Auto,
         ..Default::default()
@@ -148,7 +148,7 @@ fn git_all_ignores_gitignored_files() {
     fs::write(dir.path().join("ignored.ts"), "").unwrap();
     fs::write(dir.path().join("not_ignored.ts"), "").unwrap();
 
-    let disco = GitSourceDiscovery::new();
+    let mut disco = GitSourceDiscovery::new();
     let options = DiscoveryOptions {
         mode: DiscoveryMode::GitAll,
         ..Default::default()
@@ -177,7 +177,7 @@ fn git_all_includes_untracked_files_in_subdirectories() {
     fs::create_dir_all(dir.path().join("lib")).unwrap();
     fs::write(dir.path().join("lib/new.ts"), "").unwrap();
 
-    let disco = GitSourceDiscovery::new();
+    let mut disco = GitSourceDiscovery::new();
     let options = DiscoveryOptions {
         mode: DiscoveryMode::GitAll,
         ..Default::default()

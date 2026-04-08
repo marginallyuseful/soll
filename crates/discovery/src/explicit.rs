@@ -49,7 +49,7 @@ impl ExplicitSources {
 
 impl SourceDiscovery for ExplicitSources {
     fn discover(
-        &self,
+        &mut self,
         root: &Path,
         options: &DiscoveryOptions,
     ) -> Result<SourceSnapshot, DiscoveryError> {

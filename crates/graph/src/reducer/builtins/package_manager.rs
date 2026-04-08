@@ -13,7 +13,6 @@
 //! cached hash; a mismatch triggers a fresh parse so that lockfile changes in
 //! watch mode are picked up automatically.
 
-use std::cell::RefCell;
 use std::path::Path;
 
 use filescope_resolver::dependency_index::{DependencyIndex, LockfileDependencyIndex};

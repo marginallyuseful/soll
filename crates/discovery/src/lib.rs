@@ -14,7 +14,7 @@
 //! use filescope_discovery::{DiscoveryOptions, ExplicitSources, SourceDiscovery};
 //! use std::path::{Path, PathBuf};
 //!
-//! let sources = ExplicitSources::new(vec![
+//! let mut sources = ExplicitSources::new(vec![
 //!     PathBuf::from("/project/src/main.ts"),
 //!     PathBuf::from("/project/src/utils.ts"),
 //! ]);
