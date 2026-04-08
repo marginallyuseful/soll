@@ -1,4 +1,4 @@
-use filescope_core::{FileId, ModuleSpecifier, Span, SymbolId};
+use filescope_core::{Annotations, FileId, ModuleSpecifier, Span, SymbolId};
 
 /// A single named binding pulled from an import statement.
 ///
@@ -79,10 +79,20 @@ pub struct DynamicImportRecord {
 ///
 /// Produced by [`parse_typescript`](crate::typescript::parse_typescript) and
 /// consumed by the graph crate to build the import DAG.
+///
+/// The `annotations` bag carries language-specific metadata that does not fit
+/// the import/export model. For example, the Kotlin parser stores the package
+/// declaration under the `"kotlin.package"` key so the graph crate can record
+/// the package without knowing Kotlin semantics.
 #[derive(Debug, Clone)]
 pub struct ParsedFile {
     pub file_id: FileId,
     pub imports: Vec<ImportRecord>,
     pub exports: Vec<ExportRecord>,
     pub dynamic_imports: Vec<DynamicImportRecord>,
+    /// Language-specific metadata attached to this file during parsing.
+    ///
+    /// Consumers read typed values via [`Annotations::get`]. Unknown keys are
+    /// silently ignored, so parsers can add new keys without breaking consumers.
+    pub annotations: Annotations,
 }

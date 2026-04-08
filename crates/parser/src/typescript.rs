@@ -1,6 +1,6 @@
 use filescope_core::{
-    Diagnostic, DiagnosticBag, ErrorCode, FileId, Interner, LineColumn, ModuleSpecifier, Span,
-    SymbolId,
+    Annotations, Diagnostic, DiagnosticBag, ErrorCode, FileId, Interner, LineColumn,
+    ModuleSpecifier, Span, SymbolId,
 };
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{
@@ -118,6 +118,7 @@ pub fn parse_typescript(
         imports,
         exports,
         dynamic_imports,
+        annotations: Annotations::new(),
     }
 }
 

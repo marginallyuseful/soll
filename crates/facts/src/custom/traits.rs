@@ -12,6 +12,38 @@ use filescope_core::{
 };
 use filescope_parser::types::ImportRecord;
 
+/// Language-specific AST payload passed to a fact collector.
+///
+/// Each variant carries the parsed AST for a specific language. Collectors
+/// that only understand TypeScript match on `AstContext::TypeScript` and
+/// return `CollectorOutput::default()` for all other variants, making it
+/// safe to add new language variants without modifying every existing collector.
+///
+/// The lifetime `'a` ties all borrowed AST data to the caller's arena or
+/// allocation, ensuring it cannot be dropped while a collector is running.
+pub enum AstContext<'a> {
+    /// An oxc-parsed TypeScript or JavaScript program.
+    ///
+    /// Use this variant when the file has been parsed by oxc. `is_tsx` is
+    /// `true` when the file was parsed with the TSX grammar (i.e., it may
+    /// contain JSX syntax).
+    TypeScript {
+        /// Root AST node produced by the oxc parser.
+        program: &'a oxc_ast::ast::Program<'a>,
+        /// Whether the file was parsed with the TSX (JSX-enabled) grammar.
+        is_tsx: bool,
+    },
+    /// A tree-sitter-parsed Kotlin compilation unit.
+    ///
+    /// Use this variant when the file has been parsed by the Kotlin
+    /// tree-sitter grammar. Existing TypeScript-only collectors should
+    /// return `CollectorOutput::default()` for this variant.
+    Kotlin {
+        /// Immutable reference to the tree-sitter parse tree.
+        tree: &'a tree_sitter::Tree,
+    },
+}
+
 /// What level of AST access a collector requires.
 ///
 /// The pipeline inspects all registered collectors' requirements and
@@ -78,14 +110,18 @@ pub trait FactCollector: std::fmt::Debug + Send + Sync {
 ///
 /// Bundles all inputs a collector needs so the signature stays stable as the
 /// pipeline evolves: adding a new field here does not change every collector's
-/// `collect` signature.
+/// `collect` signature. The `ast` field holds the language-specific parse tree
+/// for the file; collectors that only understand one language should match on
+/// the appropriate [`AstContext`] variant and return
+/// `CollectorOutput::default()` for all other variants.
 pub struct CollectorContext<'a> {
-    /// The oxc `Program` AST, allocated inside the caller's `Allocator`.
+    /// Language-specific AST for the file being analysed.
     ///
-    /// The lifetime `'a` ties the program (and all nodes within it) to the
-    /// same scope as the other references so the allocator cannot be dropped
-    /// while a collector is running.
-    pub program: &'a oxc_ast::ast::Program<'a>,
+    /// Matches one of the [`AstContext`] variants. TypeScript collectors
+    /// should destructure `AstContext::TypeScript { program, is_tsx }`.
+    /// Kotlin collectors should destructure `AstContext::Kotlin { tree }`.
+    /// Any other variant should return `CollectorOutput::default()`.
+    pub ast: AstContext<'a>,
 
     /// The file's raw source content as a UTF-8 string.
     ///
@@ -103,12 +139,6 @@ pub struct CollectorContext<'a> {
     /// Pass this through to any records that require a `FileId` so they can
     /// be linked back to the correct file in the graph.
     pub file_id: FileId,
-
-    /// `true` when the file should be parsed with the TSX grammar.
-    ///
-    /// Relevant to collectors that need to distinguish JSX from non-JSX
-    /// source, e.g. when checking element type names.
-    pub is_tsx: bool,
 
     /// Import records already extracted by the core parse.
     ///

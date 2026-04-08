@@ -22,7 +22,7 @@ use oxc_span::SourceType;
 use std::collections::HashMap;
 
 use crate::custom::registry::FactCollectorRegistry;
-use crate::custom::traits::{CollectorContext, ImportAction};
+use crate::custom::traits::{AstContext, CollectorContext, ImportAction};
 use crate::types::{ContentHash, FileFact};
 
 /// Maximum file size in bytes before a file is excluded from analysis.
@@ -189,11 +189,13 @@ pub fn extract_file_fact(
         let parser_ret = Parser::new(&allocator, &content, source_type).parse();
 
         let ctx = CollectorContext {
-            program: &parser_ret.program,
+            ast: AstContext::TypeScript {
+                program: &parser_ret.program,
+                is_tsx,
+            },
             source: &content,
             path: &rel_path,
             file_id,
-            is_tsx,
             imports: &parsed.imports,
         };
 

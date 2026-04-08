@@ -124,6 +124,7 @@ pub fn from_cached(cached: &CachedFileFact, interner: &mut Interner) -> crate::t
                 .iter()
                 .map(|di| convert_dynamic_import_from_cached(di, interner))
                 .collect(),
+            annotations: Annotations::new(),
         },
         annotations,
     }

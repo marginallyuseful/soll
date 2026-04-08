@@ -17,8 +17,11 @@ oxc_span = "=0.123.0"
 filescope-store = { path = "../store" }
 rayon = "1"
 rustc-hash = "2"
+tree-sitter = "0.24"
 xxhash-rust = { version = "0.8", features = ["xxh3"] }
 
 [dev-dependencies]
 xxhash-rust = { version = "0.8", features = ["xxh3"] }
 proptest = "1"
+tree-sitter = "0.24"
+tree-sitter-json = "0.24"
