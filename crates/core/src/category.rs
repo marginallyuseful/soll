@@ -26,6 +26,8 @@ pub enum Language {
     JavaScriptReact,
     /// Rust — `.rs` files.
     Rust,
+    /// Kotlin — `.kt` and `.kts` files.
+    Kotlin,
 }
 
 impl Language {
@@ -43,6 +45,15 @@ impl Language {
                 | Language::JavaScript
                 | Language::JavaScriptReact
         )
+    }
+
+    /// Returns `true` when this language is Kotlin.
+    ///
+    /// Use this predicate to gate Kotlin-specific logic (e.g. selecting the
+    /// Kotlin tree-sitter grammar or Gradle/Maven resolver strategy) without
+    /// writing a verbose match arm on every call site.
+    pub fn is_kotlin(&self) -> bool {
+        matches!(self, Language::Kotlin)
     }
 }
 
@@ -109,6 +120,7 @@ impl FileCategory {
             "js" => FileCategory::Source(Language::JavaScript),
             "jsx" => FileCategory::Source(Language::JavaScriptReact),
             "rs" => FileCategory::Source(Language::Rust),
+            "kt" | "kts" => FileCategory::Source(Language::Kotlin),
             "json" => FileCategory::Data(DataLanguage::Json),
             "yaml" | "yml" => FileCategory::Data(DataLanguage::Yaml),
             "toml" => FileCategory::Data(DataLanguage::Toml),
