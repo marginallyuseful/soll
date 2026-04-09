@@ -349,11 +349,160 @@ if let Some(ref c) = opts.cache {
 }
 ```
 
-### What stays on gix
+### Component 5: Remove gix entirely
 
-gix is not removed. It remains for:
-- `compute_all_changes()` → tree diff for `--base` flag (affected-set against a branch)
-- `compute_merge_base()` → already a subprocess, unrelated to this work
+With Components 1-4 replacing the hot path, the remaining gix usage is on cold paths and can be replaced with lightweight alternatives:
+
+#### `find_git_root(dir)` → directory walk
+
+```rust
+fn find_git_root(dir: &Path) -> Option<PathBuf> {
+    let mut current = std::fs::canonicalize(dir).ok()?;
+    loop {
+        if current.join(".git").exists() {
+            return Some(current);
+        }
+        if !current.pop() {
+            return None;
+        }
+    }
+}
+```
+
+~0.1ms. Handles both regular repos (`.git` is a directory) and worktrees (`.git` is a file).
+
+#### `detect_default_branch(root)` → filesystem check
+
+```rust
+fn detect_default_branch(root: &Path) -> String {
+    let main_ref = root.join(".git/refs/heads/main");
+    if main_ref.exists() {
+        return "main".to_string();
+    }
+    // Check packed-refs as fallback
+    if let Ok(packed) = std::fs::read_to_string(root.join(".git/packed-refs")) {
+        if packed.lines().any(|l| l.ends_with(" refs/heads/main")) {
+            return "main".to_string();
+        }
+    }
+    "master".to_string()
+}
+```
+
+~0.1ms (one `exists()` check, rarely needs packed-refs).
+
+#### `compute_changed()` (tree diff for `--base`) → in-process ODB reader
+
+A new `crates/git-odb` crate provides minimal git object reading — just enough to resolve refs to commits, read tree objects, and diff two trees by path. No subprocess, no gix.
+
+**Public API:**
+
+```rust
+/// Minimal read-only git object database.
+pub struct GitOdb {
+    git_dir: PathBuf,
+    // Loose objects + loaded pack index(es)
+}
+
+impl GitOdb {
+    /// Open the ODB at `root/.git/objects`.
+    pub fn open(root: &Path) -> Option<Self>;
+
+    /// Read a raw git object by OID. Handles loose objects and pack files
+    /// (including OFS_DELTA and REF_DELTA resolution).
+    pub fn read_object(&self, oid: &[u8; 20]) -> Option<GitObject>;
+
+    /// Resolve a ref name (e.g. "refs/heads/main") to an OID.
+    /// Checks loose refs, then packed-refs.
+    pub fn resolve_ref(&self, refname: &str) -> Option<[u8; 20]>;
+
+    /// Compute changed file paths between two commits' trees.
+    /// Walks both trees recursively, skipping subtrees with matching OIDs.
+    /// Returns relative paths only — no content, no blobs read.
+    pub fn diff_tree_paths(
+        &self,
+        base_oid: &[u8; 20],
+        head_oid: &[u8; 20],
+    ) -> Option<Vec<String>>;
+
+    /// Find the merge-base (first common ancestor) of two commits.
+    /// BFS from both commits, returns the first intersection.
+    pub fn merge_base(
+        &self,
+        a: &[u8; 20],
+        b: &[u8; 20],
+    ) -> Option<[u8; 20]>;
+}
+
+/// A decompressed git object.
+pub struct GitObject {
+    pub kind: ObjectKind,  // Commit, Tree, Blob, Tag
+    pub data: Vec<u8>,
+}
+```
+
+**Implementation breakdown:**
+
+| Component | Lines (est.) | Notes |
+|---|---|---|
+| Loose object reader | ~50 | zlib decompress, parse `"{type} {size}\0{data}"` |
+| Pack index (`.idx` v2) lookup | ~100 | Fanout table → binary search → pack offset |
+| Pack object reader (base types) | ~80 | Varint type+size, zlib decompress |
+| Delta resolution (OFS_DELTA, REF_DELTA) | ~150 | Copy/insert instruction stream. The fiddly part — needs thorough testing. |
+| Commit parser (extract tree OID + parents) | ~30 | Text format, parse `tree` and `parent` lines |
+| Tree entry iterator | ~30 | Binary: `"{mode} {name}\0{20-byte oid}"` |
+| Tree diff (recursive, path-only) | ~80 | Merge-walk sorted entries, recurse on OID mismatch, skip matching subtrees |
+| Merge-base (BFS on commit DAG) | ~80 | Two-frontier BFS, first intersection = merge-base |
+| **Total** | **~600** | |
+
+The tree diff is simple — both tree entry lists are sorted by name, so it's a merge-walk:
+- Same name, same OID → skip (unchanged subtree/file)
+- Same name, different OID, both trees → recurse with extended path prefix
+- Same name, different OID, at least one blob → record path as changed
+- Name only in base → deleted (record path)
+- Name only in head → added (record path)
+
+For typical diffs (few files changed), most subtree OIDs match and the recursion short-circuits. Only a handful of tree objects are read.
+
+**Dependencies:** Only `flate2` (already in workspace for zlib decompression). Zero git-specific dependencies.
+
+**Testing:** Round-trip tests against the filescope repo's own pack files. Verify `diff_tree_paths` matches `git diff --name-only` output for known commit ranges. Verify `merge_base` matches `git merge-base` for known refs.
+
+#### `compute_changed()` using ODB
+
+```rust
+fn compute_committed_changes(
+    root: &Path,
+    base_ref: &str,
+) -> Result<Vec<PathBuf>, DiscoveryError> {
+    let odb = GitOdb::open(root).ok_or(/* ... */)?;
+    let base_oid = odb.resolve_ref(base_ref).ok_or(/* ... */)?;
+    let head_oid = odb.resolve_ref("HEAD").ok_or(/* ... */)?;
+    let changed = odb.diff_tree_paths(&base_oid, &head_oid).ok_or(/* ... */)?;
+    Ok(changed.into_iter().map(|p| root.join(p)).collect())
+}
+```
+
+#### `compute_merge_base()` using ODB
+
+```rust
+fn compute_merge_base(root: &Path, branch: &str) -> Result<String, DiscoveryError> {
+    let odb = GitOdb::open(root).ok_or(/* ... */)?;
+    let head_oid = odb.resolve_ref("HEAD").ok_or(/* ... */)?;
+    let branch_oid = odb.resolve_ref(&format!("refs/heads/{branch}")).ok_or(/* ... */)?;
+    let base = odb.merge_base(&head_oid, &branch_oid).ok_or(/* ... */)?;
+    Ok(hex::encode(base))
+}
+```
+
+#### Dependency removal
+
+With all gix call sites replaced:
+- Remove `gix`, `gix-diff`, `gix-object` from `crates/cli/Cargo.toml`
+- Remove `gix` from `crates/discovery/Cargo.toml`
+- Add `ignore = "0.4"` to `crates/discovery/Cargo.toml`
+
+This removes a significant dependency subtree (~40 crates), improving compile times and reducing binary size.
 
 ## Expected performance
 
@@ -393,30 +542,52 @@ gix is not removed. It remains for:
 - Missing file → load returns `None`.
 - Corrupt/truncated file → load returns `None`.
 
+### Unit tests — `crates/git-odb`
+
+- **Loose object reading:** Write a known commit/tree/blob to `.git/objects/xx/...`, read it back, verify type + content.
+- **Pack index lookup:** Open a real `.idx` file, look up a known OID, verify offset.
+- **Pack base object reading:** Read a non-delta object from a pack file, verify content matches `git cat-file`.
+- **Delta resolution (OFS_DELTA):** Read a delta object, apply delta instructions, verify result matches `git cat-file`.
+- **Delta resolution (REF_DELTA):** Same for REF_DELTA variant.
+- **Delta chains:** Object with 2+ levels of delta nesting resolves correctly.
+- **Commit parsing:** Extract tree OID and parent OIDs from a commit object.
+- **Tree entry iteration:** Parse a tree object, verify entries match `git ls-tree`.
+- **Tree diff:** Compare two known commits' trees, verify changed paths match `git diff --name-only`.
+- **Merge-base:** Compute merge-base for known refs, verify matches `git merge-base`.
+- **Ref resolution:** Resolve loose ref, packed ref, symbolic ref (HEAD → refs/heads/main → OID).
+- **Reject corrupt data:** Truncated pack, invalid magic, broken delta chain.
+
 ### Integration tests
 
 - **Listing parity:** Compare `collect_tracked_files_fast` output against `git ls-files` (same extension filters). Must produce identical sorted file lists.
 - **Cache validator parity:** Two successive `build_graph_with_mode` calls — first populates cache + OID snapshot, second uses CacheValidator. Tier-1 hit count must match or exceed the old `git_unchanged` approach.
+- **Tree diff parity:** Run `GitOdb::diff_tree_paths` on filescope repo for HEAD~10..HEAD, verify output matches `git diff --name-only HEAD~10..HEAD`.
+- **Merge-base parity:** Run `GitOdb::merge_base` on filescope repo, verify output matches `git merge-base`.
 
 ## Scope
 
 **In scope:**
 - New `crates/git-index` crate (v2/v3/v4 parser).
+- New `crates/git-odb` crate (loose + pack object reading, delta resolution, tree diff, merge-base).
 - `CacheValidator` replacing `compute_git_unchanged_set`.
 - OID snapshot storage in `FactsCache` trait + `FlatFileCache` implementation.
 - Direct `.git/HEAD` resolution replacing `git rev-parse` subprocess.
 - Listing fast path in `GitSourceDiscovery` for both `GitTracked` and `GitAll` modes.
 - Replace gix `dirwalk_iter()` with `ignore` crate parallel walk for untracked detection.
+- Replace gix tree diff with in-process `GitOdb::diff_tree_paths` for `--base` flag.
+- Replace `find_git_root` and `detect_default_branch` with filesystem operations.
+- Remove `gix`, `gix-diff`, `gix-object` dependencies entirely.
 
 **Not in scope:**
-- Removing gix from dependencies (still needed for `--base` tree diff).
 - Changing the facts cache file format (OID snapshot is a separate file).
 - NAPI layer changes (NAPI already passes `git_unchanged: None`).
 
 ## Risks
 
 - **Index format stability:** v2/v3 have been stable for 15+ years. v4 adds prefix-compression but the format is well-documented and straightforward to implement.
+- **Delta resolution correctness:** The copy/insert instruction format in pack deltas is fiddly (bit-field encoding). This is the #1 source of bugs in from-scratch git implementations. Mitigated by extensive testing against real pack files and comparison with `git cat-file` output.
 - **Racy git:** File modified in same second as last `git add` — false negative on stat check. Impact: one file gets a stale tier-1 hit. Mitigated by comparing `mtime_nsec`. Extremely rare in practice.
 - **Packed refs:** HEAD resolution must handle packed refs (ref file missing, OID in `.git/packed-refs`). Handled by the fallback path.
 - **Worktrees:** Git worktrees store `.git` as a file pointing to the real git dir. The index path would be different. Not in scope — filescope doesn't currently support git worktrees as analysis targets.
 - **ignore crate gitignore parity:** The `ignore` crate's `.gitignore` handling is battle-tested (used by ripgrep) but may have subtle differences from git's implementation. Risk is low — any discrepancy would only affect untracked file detection, not correctness of the graph.
+- **Multi-pack-index:** Repos with multiple pack files use a `.midx` file for unified lookup. Our initial implementation iterates pack files sequentially. This is correct but slower than `.midx` for repos with many packs. Can be optimized later if needed.
