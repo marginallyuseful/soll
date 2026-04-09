@@ -7,7 +7,7 @@ use filescope_core::{
     DiagnosticBag, FileId, InternId, Interner, ModuleSpecifier, RootRelativePath,
 };
 use filescope_facts::custom::traits::{
-    CollectorContext, CollectorOutput, FactCollector, ImportAction,
+    AstContext, CollectorContext, CollectorOutput, FactCollector, ImportAction,
 };
 use filescope_parser::types::ImportRecord;
 use oxc_allocator::Allocator;
@@ -39,11 +39,10 @@ fn make_context<'a>(
     imports: &'a [ImportRecord],
 ) -> CollectorContext<'a> {
     CollectorContext {
-        program,
+        ast: AstContext::TypeScript { program, is_tsx },
         source,
         path,
         file_id,
-        is_tsx,
         imports,
     }
 }

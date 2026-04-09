@@ -110,6 +110,7 @@ pub fn parse_typescript(
         imports,
         exports,
         dynamic_imports: Vec::new(),
+        annotations: filescope_core::annotations::Annotations::new(),
     }
 }
 

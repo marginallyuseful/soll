@@ -1,0 +1,152 @@
+//! Tests for the JNI binding surface's inner Rust logic.
+//!
+//! Tests the pure-Rust API (`FileScopeJni`) that underlies the JNI exports,
+//! without requiring a JVM. This mirrors the pattern in `crates/napi/` where
+//! `FileScopeInner` is tested independently of the napi runtime.
+
+use filescope_core::vfs::MemoryFs;
+use filescope_jni::FileScopeJni;
+
+mod jni_api {
+    use super::*;
+
+    fn build_ts_project() -> (MemoryFs, Vec<String>) {
+        let mut fs = MemoryFs::new();
+        fs.add_file("project/src/utils.ts", "export const x = 1;");
+        fs.add_file(
+            "project/src/app.ts",
+            "import { x } from './utils';\nexport const y = x;",
+        );
+        fs.add_file("project/src/standalone.ts", "export const z = 42;");
+
+        let files = vec![
+            "project/src/utils.ts".to_string(),
+            "project/src/app.ts".to_string(),
+            "project/src/standalone.ts".to_string(),
+        ];
+        (fs, files)
+    }
+
+    fn build_kt_project() -> (MemoryFs, Vec<String>) {
+        let mut fs = MemoryFs::new();
+        fs.add_file(
+            "project/src/main/kotlin/com/example/StringHelper.kt",
+            "package com.example\n\nclass StringHelper {\n    fun format(s: String): String = s\n}",
+        );
+        fs.add_file(
+            "project/src/main/kotlin/com/example/App.kt",
+            "package com.example\nimport com.example.StringHelper\n\nfun main() {}",
+        );
+
+        let files = vec![
+            "project/src/main/kotlin/com/example/StringHelper.kt".to_string(),
+            "project/src/main/kotlin/com/example/App.kt".to_string(),
+        ];
+        (fs, files)
+    }
+
+    // --- build ---
+
+    #[test]
+    fn build_returns_file_count() {
+        let (fs, files) = build_ts_project();
+        let (_inner, result) = FileScopeJni::build("project", &files, &fs);
+        assert_eq!(result.file_count, 3);
+    }
+
+    #[test]
+    fn build_returns_edge_count() {
+        let (fs, files) = build_ts_project();
+        let (_inner, result) = FileScopeJni::build("project", &files, &fs);
+        assert!(result.edge_count >= 1, "app.ts imports utils.ts");
+    }
+
+    #[test]
+    fn build_graph_inner_returns_valid_json() {
+        let (fs, files) = build_ts_project();
+        let json = filescope_jni::build_graph_inner("project", &files, &fs);
+        let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert!(parsed.get("fileCount").is_some());
+        assert!(parsed.get("edgeCount").is_some());
+    }
+
+    // --- get_affected_files ---
+
+    #[test]
+    fn affected_files_includes_dependents() {
+        let (fs, files) = build_ts_project();
+        let (inner, _result) = FileScopeJni::build("project", &files, &fs);
+        let affected = inner.get_affected_files(&["src/utils.ts".to_string()]);
+        let paths: Vec<&str> = affected
+            .affected_files
+            .iter()
+            .map(|f| f.path.as_str())
+            .collect();
+        assert!(paths.contains(&"src/utils.ts"), "changed file itself");
+        assert!(paths.contains(&"src/app.ts"), "app.ts depends on utils.ts");
+    }
+
+    #[test]
+    fn affected_files_excludes_unrelated() {
+        let (fs, files) = build_ts_project();
+        let (inner, _result) = FileScopeJni::build("project", &files, &fs);
+        let affected = inner.get_affected_files(&["src/utils.ts".to_string()]);
+        let paths: Vec<&str> = affected
+            .affected_files
+            .iter()
+            .map(|f| f.path.as_str())
+            .collect();
+        assert!(
+            !paths.contains(&"src/standalone.ts"),
+            "standalone.ts does not depend on utils.ts"
+        );
+    }
+
+    #[test]
+    fn affected_files_json_wrapper() {
+        let (fs, files) = build_ts_project();
+        let json = filescope_jni::get_affected_files_inner(
+            "project",
+            &files,
+            &["src/utils.ts".to_string()],
+            &fs,
+        );
+        let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert!(parsed.get("affectedFiles").is_some());
+    }
+
+    // --- get_affected_tests ---
+
+    #[test]
+    fn affected_tests_filters_test_files() {
+        let (fs, files) = build_ts_project();
+        let (inner, _result) = FileScopeJni::build("project", &files, &fs);
+        let test_files = vec!["src/app.ts".to_string()];
+        let result = inner.get_affected_tests(&["src/utils.ts".to_string()], &test_files);
+        assert!(
+            result.affected_tests.contains(&"src/app.ts".to_string()),
+            "app.ts depends on utils.ts and is a test file"
+        );
+    }
+
+    #[test]
+    fn affected_tests_excludes_non_test_affected_files() {
+        let (fs, files) = build_ts_project();
+        let (inner, _result) = FileScopeJni::build("project", &files, &fs);
+        let test_files = vec!["src/standalone.ts".to_string()];
+        let result = inner.get_affected_tests(&["src/utils.ts".to_string()], &test_files);
+        assert!(
+            result.affected_tests.is_empty(),
+            "standalone.ts is not affected by utils.ts change"
+        );
+    }
+
+    // --- Kotlin support ---
+
+    #[test]
+    fn build_supports_kotlin() {
+        let (fs, files) = build_kt_project();
+        let (_inner, result) = FileScopeJni::build("project", &files, &fs);
+        assert_eq!(result.file_count, 2);
+    }
+}

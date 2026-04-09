@@ -58,12 +58,34 @@ pub struct JsAnalysisConfig {
     pub barrels: Option<bool>,
 }
 
+/// A single annotation entry on a graph node, as returned to JavaScript.
+///
+/// Annotations are typed key-value metadata attached to file nodes during
+/// graph construction (e.g. barrel classification). The `value` field contains
+/// the raw postcard-serialised bytes; consumers that know the schema for a
+/// given `key` can deserialise them with the appropriate type.
+#[cfg_attr(not(test), napi_derive::napi(object))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JsAnnotation {
+    /// Human-readable annotation key (e.g. `"barrel"`, `"symbols"`).
+    pub key: String,
+    /// Postcard-serialised value bytes. Opaque to this layer.
+    pub value: Vec<u8>,
+}
+
 /// A file in the affected set, as returned to JavaScript.
 #[cfg_attr(not(test), napi_derive::napi(object))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JsAffectedFile {
     /// Git-root-relative file path.
     pub path: String,
+    /// All annotations attached to this file's graph node.
+    ///
+    /// Each entry carries the raw postcard-serialised bytes for a single
+    /// annotation key. Consumers that understand a specific key (e.g.
+    /// `"barrel"`) can deserialise the bytes with the appropriate type.
+    /// Unknown keys can be safely ignored.
+    pub annotations: Vec<JsAnnotation>,
 }
 
 /// A diagnostic message surfaced to JavaScript.

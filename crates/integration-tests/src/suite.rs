@@ -245,6 +245,48 @@ fn collect_ts_files_recursive(
     }
 }
 
+/// Collects all `.kt` and `.kts` source files under `root`.
+///
+/// Skips `build`, `.gradle`, `.git`, and `node_modules` directories.  Files
+/// whose path relative to `root` starts with any entry in `exclude_prefixes`
+/// are also skipped.
+pub fn collect_kt_files(root: &Path, exclude_prefixes: &[&str]) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    collect_kt_files_recursive(root, root, exclude_prefixes, &mut files);
+    files
+}
+
+fn collect_kt_files_recursive(
+    root: &Path,
+    dir: &Path,
+    exclude_prefixes: &[&str],
+    out: &mut Vec<PathBuf>,
+) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if let Ok(rel) = path.strip_prefix(root) {
+            let rel_str = rel.to_string_lossy();
+            if exclude_prefixes.iter().any(|p| rel_str.starts_with(p)) {
+                continue;
+            }
+        }
+        if path.is_dir() {
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            if matches!(name.as_ref(), "build" | ".gradle" | ".git" | "node_modules") {
+                continue;
+            }
+            collect_kt_files_recursive(root, &path, exclude_prefixes, out);
+        } else if let Some(ext) = path.extension() {
+            if ext == "kt" {
+                out.push(path);
+            }
+        }
+    }
+}
+
 /// Discovers workspace topology rooted at `root` using composite strategy.
 ///
 /// Tries pnpm first, then package.json workspaces, and falls back to an

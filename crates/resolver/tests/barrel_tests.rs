@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use filescope_core::vfs::MemoryFs;
 use filescope_core::workspace::WorkspaceTopology;
-use filescope_core::{DiagnosticBag, FileId, Interner, ModuleSpecifier, Span};
+use filescope_core::{Annotations, DiagnosticBag, FileId, Interner, ModuleSpecifier, Span};
 use filescope_parser::types::{ExportKind, ExportRecord, ExportedName, ParsedFile};
 use filescope_resolver::barrel::BarrelResolver;
 use filescope_resolver::typescript::TypeScriptResolver;
@@ -15,6 +15,7 @@ fn make_parsed_file(file_id: FileId, exports: Vec<ExportRecord>) -> ParsedFile {
         imports: vec![],
         exports,
         dynamic_imports: vec![],
+        annotations: Annotations::new(),
     }
 }
 

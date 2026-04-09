@@ -206,7 +206,7 @@ impl FactsPipelineBuilder {
         let base_graph_ms = base_graph_start.elapsed().as_millis() as u64;
 
         // Phase 3: Run the reducer pipeline — returns per-reducer timing.
-        let pipeline = compose_pipeline(&self.config, None);
+        let pipeline = compose_pipeline(&self.config);
 
         let pipeline_timing = {
             let mut ctx = ReducerContext {
@@ -297,7 +297,7 @@ impl FactsPipelineBuilder {
         let mut graph = BaseGraphBuilder::build(&facts, input.root, &mut self.interner);
         let base_graph_ms = base_graph_start.elapsed().as_millis() as u64;
 
-        let pipeline = compose_pipeline(&self.config, None);
+        let pipeline = compose_pipeline(&self.config);
 
         let (pipeline_timing, attribution) = {
             let mut ctx = ReducerContext {

@@ -24,3 +24,6 @@ pub mod dynamic_require;
 
 /// `ReactLazyCollector` — detects `import()` expression patterns.
 pub mod react_lazy;
+
+/// `KotlinSpringRouteCollector` — extracts Spring route annotations from Kotlin files.
+pub mod kotlin_spring_route;

@@ -187,7 +187,7 @@ mod pipeline_symbolflow {
     use filescope_core::symbol_flow::{SymbolFlow, SYMBOL_FLOW_KEY};
     use filescope_core::workspace::WorkspaceTopology;
     use filescope_core::{FileId, MemoryFs};
-use filescope_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
+    use filescope_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
     use filescope_graph::reducer::cache::ReducerCache;
     use filescope_graph::types::EdgeKind;
 

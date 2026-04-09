@@ -1,4 +1,4 @@
-use filescope_core::{FileId, InternId, Interner, ModuleSpecifier, Span, SymbolId};
+use filescope_core::{Annotations, FileId, InternId, Interner, ModuleSpecifier, Span, SymbolId};
 use filescope_parser::types::*;
 
 #[test]
@@ -119,6 +119,7 @@ fn parser_types_parsed_file_construction() {
         imports: vec![],
         exports: vec![],
         dynamic_imports: vec![],
+        annotations: Annotations::new(),
     };
 
     assert_eq!(parsed.file_id, file_id);

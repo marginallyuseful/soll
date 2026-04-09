@@ -57,24 +57,17 @@ pub struct CachedLockfileEntry {
 /// [`ReducerCache`](crate::reducer::cache::ReducerCache). A content-hash
 /// freshness check ensures the cached index is invalidated and re-parsed
 /// when the lockfile changes on disk between rebuilds.
-#[derive(Debug)]
-pub struct PackageManagerReducer {
-    /// Seed index provided at construction time.
-    ///
-    /// On the first `resolve_specifier` call this index is cloned into the
-    /// [`ReducerCache`] (wrapped in a [`CachedLockfileEntry`]). Subsequent
-    /// calls read from the cache, re-parsing only when the lockfile changes.
-    index: LockfileDependencyIndex,
-}
+#[derive(Debug, Default)]
+pub struct PackageManagerReducer;
 
 impl PackageManagerReducer {
-    /// Creates a new reducer seeded with the given dependency index.
+    /// Creates a new reducer that lazily loads the lockfile.
     ///
-    /// The index is cloned into the [`ReducerCache`] on the first
-    /// `resolve_specifier` call. Subsequent calls reuse the cached copy
-    /// and re-parse only when the lockfile content hash changes.
-    pub fn new(index: LockfileDependencyIndex) -> Self {
-        Self { index }
+    /// The lockfile is auto-detected and loaded on the first
+    /// `resolve_specifier` call from `ctx.root` / `ctx.vfs`. The parsed
+    /// index is cached in the [`ReducerCache`] for subsequent calls.
+    pub fn new() -> Self {
+        Self
     }
 }
 
@@ -124,27 +117,29 @@ impl SpecifierReducer for PackageManagerReducer {
                 fresh
             }
 
-            // Cache miss with a lockfile present — seed the cache from the
-            // struct's initial index (provided at construction time via `new`).
+            // Cache miss with a lockfile present — parse it and seed the cache.
             (None, Some(hash)) => {
-                let seeded = self.index.clone();
+                let fresh = load_dependency_index(ctx.root, ctx.vfs)
+                    .ok()
+                    .flatten()
+                    .unwrap_or_default();
                 ctx.reducer_cache.insert(CachedLockfileEntry {
                     hash,
-                    index: seeded.clone(),
+                    index: fresh.clone(),
                 });
-                seeded
+                fresh
             }
 
-            // Cache miss and no lockfile on disk — seed from the struct's
-            // initial index and store with a zero sentinel hash so a later
-            // rebuild that finds a lockfile will replace the entry.
+            // Cache miss and no lockfile on disk — store an empty index with
+            // a zero sentinel hash so a later rebuild that finds a lockfile
+            // will replace the entry.
             (None, None) => {
-                let seeded = self.index.clone();
+                let empty = LockfileDependencyIndex::default();
                 ctx.reducer_cache.insert(CachedLockfileEntry {
                     hash: [0u8; 8],
-                    index: seeded.clone(),
+                    index: empty.clone(),
                 });
-                seeded
+                empty
             }
 
             // Cache present but lockfile disappeared — fall back to cached index.

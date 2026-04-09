@@ -12,7 +12,7 @@ use filescope_core::{category::Language, DiagnosticBag, Interner, ModuleSpecifie
 use oxc_ast::ast::{Argument, Expression, Statement};
 
 use crate::custom::traits::{
-    AstRequirement, CollectorContext, CollectorOutput, FactCollector, ImportAction,
+    AstContext, AstRequirement, CollectorContext, CollectorOutput, FactCollector, ImportAction,
 };
 
 /// Detects Jest mock-related calls and produces import actions.
@@ -86,15 +86,21 @@ impl FactCollector for JestMockCollector {
 
     /// Walks the AST, collects all Jest mock-related calls, then resolves
     /// them into a single `import_actions` map with one verdict per specifier.
+    ///
+    /// Returns `CollectorOutput::default()` for non-TypeScript AST contexts.
     fn collect(
         &self,
         ctx: &CollectorContext<'_>,
         interner: &mut Interner,
         _diagnostics: &mut DiagnosticBag,
     ) -> CollectorOutput {
+        let AstContext::TypeScript { program, .. } = &ctx.ast else {
+            return CollectorOutput::default();
+        };
+
         let mut records = Vec::new();
 
-        for stmt in &ctx.program.body {
+        for stmt in &program.body {
             collect_jest_calls_stmt(stmt, interner, &mut records);
         }
 

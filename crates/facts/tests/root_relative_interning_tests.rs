@@ -28,6 +28,7 @@ fn make_file_fact(interner: &mut Interner, rel_path: &str) -> FileFact {
             imports: vec![],
             exports: vec![],
             dynamic_imports: vec![],
+            annotations: Annotations::new(),
         },
         annotations: Annotations::new(),
     }

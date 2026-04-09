@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use filescope_cli::inspect::inspect_file;
 use filescope_core::{MemoryFs, WorkspaceTopology};
 use filescope_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
-    use filescope_graph::reducer::cache::ReducerCache;
+use filescope_graph::reducer::cache::ReducerCache;
 
 // ── helpers ──────────────────────────────────────────────────────────────────
 

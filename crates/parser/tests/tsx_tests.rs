@@ -129,11 +129,9 @@ fn tsx_dynamic_import_in_jsx_file() {
         "should parse without errors: {:?}",
         diagnostics.diagnostics()
     );
+    // The lightweight parser does not track dynamic imports — they are
+    // irrelevant for static graph construction.
     assert_eq!(parsed.dynamic_imports.len(), 0);
-    assert_eq!(
-        interner.resolve(parsed.dynamic_imports[0].specifier.0),
-        "./heavy"
-    );
 }
 
 // --- Export extraction in TSX files ---

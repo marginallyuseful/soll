@@ -8,7 +8,7 @@ use filescope_core::{category::Language, DiagnosticBag, Interner, ModuleSpecifie
 use oxc_ast::ast::{Argument, Expression, Statement};
 
 use crate::custom::traits::{
-    AstRequirement, CollectorContext, CollectorOutput, FactCollector, ImportAction,
+    AstContext, AstRequirement, CollectorContext, CollectorOutput, FactCollector, ImportAction,
 };
 
 /// Detects `require('./path')` calls and produces dynamic dependency edges.
@@ -59,14 +59,20 @@ impl FactCollector for DynamicRequireCollector {
     /// Only `require` calls whose first argument is a string literal are
     /// captured; dynamic expressions such as `require(someVar)` are ignored
     /// because they cannot be statically resolved.
+    ///
+    /// Returns `CollectorOutput::default()` for non-TypeScript AST contexts.
     fn collect(
         &self,
         ctx: &CollectorContext<'_>,
         interner: &mut Interner,
         _diagnostics: &mut DiagnosticBag,
     ) -> CollectorOutput {
+        let AstContext::TypeScript { program, .. } = &ctx.ast else {
+            return CollectorOutput::default();
+        };
+
         let mut records = Vec::new();
-        for stmt in &ctx.program.body {
+        for stmt in &program.body {
             collect_require_stmt(stmt, interner, &mut records);
         }
         let import_actions = records

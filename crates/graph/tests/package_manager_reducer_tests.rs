@@ -89,13 +89,9 @@ fn vfs_with_lockfile() -> MemoryFs {
     vfs
 }
 
-/// Creates a PackageManagerReducer with the index loaded from the given VFS.
-fn reducer_from_vfs(vfs: &MemoryFs) -> PackageManagerReducer {
-    let index = load_dependency_index(Path::new("/project"), vfs)
-        .ok()
-        .flatten()
-        .unwrap_or_default();
-    PackageManagerReducer::new(index)
+/// Creates a PackageManagerReducer that lazily loads the lockfile from the VFS.
+fn reducer_from_vfs(_vfs: &MemoryFs) -> PackageManagerReducer {
+    PackageManagerReducer::new()
 }
 
 mod package_manager_reducer {
@@ -103,7 +99,7 @@ mod package_manager_reducer {
 
     #[test]
     fn name_returns_package_manager() {
-        let reducer = PackageManagerReducer::new(LockfileDependencyIndex::new());
+        let reducer = PackageManagerReducer::new();
         assert_eq!(reducer.name(), "PackageManager");
     }
 
@@ -333,10 +329,9 @@ mod package_manager_reducer {
     }
 
     #[test]
-    fn empty_index_skips_everything() {
-        let index = LockfileDependencyIndex::new();
-        let reducer = PackageManagerReducer::new(index);
-        let vfs = vfs_with_lockfile();
+    fn no_lockfile_skips_everything() {
+        let reducer = PackageManagerReducer::new();
+        let vfs = MemoryFs::new();
 
         let mut graph = ImportGraph::new();
         let mut interner = Interner::new();
@@ -377,7 +372,7 @@ mod compose_pipeline_package_manager {
             },
             ..Default::default()
         };
-        let pipeline = compose_pipeline(&config, None);
+        let pipeline = compose_pipeline(&config);
         let names: Vec<_> = pipeline.specifier_reducer_names().collect();
         assert!(
             names.contains(&"PackageManager"),
@@ -397,7 +392,7 @@ mod compose_pipeline_package_manager {
             },
             ..Default::default()
         };
-        let pipeline = compose_pipeline(&config, None);
+        let pipeline = compose_pipeline(&config);
         let names: Vec<_> = pipeline.specifier_reducer_names().collect();
         assert!(
             !names.contains(&"PackageManager"),

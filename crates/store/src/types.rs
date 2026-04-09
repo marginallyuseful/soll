@@ -205,6 +205,8 @@ pub enum CachedLanguage {
     JavaScriptReact,
     /// `.rs` files.
     Rust,
+    /// `.kt` and `.kts` files.
+    Kotlin,
 }
 
 /// Structured data formats that FileScope can inspect for dependency edges.

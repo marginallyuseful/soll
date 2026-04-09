@@ -30,7 +30,9 @@ use filescope_store::traits::FactsCache;
 use filescope_store::types::CACHE_SCHEMA_VERSION;
 use rustc_hash::FxHashSet;
 
-use crate::conversions::{diagnostics_to_js, JsAffectedFile, JsAffectedResult, JsGraphResult};
+use crate::conversions::{
+    diagnostics_to_js, JsAffectedFile, JsAffectedResult, JsAnnotation, JsGraphResult,
+};
 
 /// Input for graph construction, used by both the napi wrapper and tests.
 pub struct BuildGraphInput {
@@ -233,8 +235,20 @@ impl FileScopeInner {
             .all_files()
             .iter()
             .filter_map(|&id| self.result.graph.node(id))
-            .map(|node| JsAffectedFile {
-                path: node.path.as_str().to_owned(),
+            .map(|node| {
+                let annotations = node
+                    .annotations
+                    .raw_entries()
+                    .iter()
+                    .map(|entry| JsAnnotation {
+                        key: entry.key.clone(),
+                        value: entry.value.clone(),
+                    })
+                    .collect();
+                JsAffectedFile {
+                    path: node.path.as_str().to_owned(),
+                    annotations,
+                }
             })
             .collect();
 

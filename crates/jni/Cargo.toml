@@ -1,0 +1,22 @@
+[package]
+name = "filescope-jni"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+filescope-core = { path = "../core" }
+filescope-discovery = { path = "../discovery" }
+filescope-graph = { path = "../graph" }
+filescope-resolver = { path = "../resolver" }
+filescope-store = { path = "../store" }
+jni = "0.21"
+rustc-hash = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[lints]
+workspace = true

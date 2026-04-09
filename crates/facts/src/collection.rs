@@ -607,6 +607,7 @@ fn remap_parsed_file(
             .into_iter()
             .map(|r| remap_dynamic_import(r, local_interner, shared))
             .collect(),
+        annotations: parsed.annotations,
     }
 }
 
@@ -628,6 +629,7 @@ fn remap_fact(fact: &mut FileFact, local: &Interner, shared: &mut Interner) {
             imports: Vec::new(),
             exports: Vec::new(),
             dynamic_imports: Vec::new(),
+            annotations: filescope_core::Annotations::new(),
         },
     );
     fact.parsed = remap_parsed_file(parsed, local, shared);

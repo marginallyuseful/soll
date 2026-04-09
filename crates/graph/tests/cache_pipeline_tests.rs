@@ -8,7 +8,7 @@ mod cache_pipeline {
     use std::sync::Arc;
 
     use filescope_core::{MemoryFs, WorkspaceTopology};
-use filescope_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
+    use filescope_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
     use filescope_graph::reducer::cache::ReducerCache;
     use filescope_store::memory::MemoryFactsCache;
 
@@ -32,7 +32,9 @@ use filescope_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
             extension_index: None,
             git_unchanged: None,
         };
-        let (_result, timing) = FactsPipelineBuilder::new().with_cache(cache).build(&input, &mut ReducerCache::new());
+        let (_result, timing) = FactsPipelineBuilder::new()
+            .with_cache(cache)
+            .build(&input, &mut ReducerCache::new());
 
         assert!(
             timing.cache_misses > 0,
@@ -73,7 +75,9 @@ use filescope_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
             .build(&input, &mut ReducerCache::new());
 
         // Second build: same files, same content — should get tier-2 hits.
-        let (_result, timing) = FactsPipelineBuilder::new().with_cache(cache).build(&input, &mut ReducerCache::new());
+        let (_result, timing) = FactsPipelineBuilder::new()
+            .with_cache(cache)
+            .build(&input, &mut ReducerCache::new());
 
         assert!(
             timing.cache_tier2_hits > 0,

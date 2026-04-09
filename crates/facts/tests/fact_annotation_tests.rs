@@ -25,6 +25,7 @@ mod fact_annotations {
                 imports: vec![],
                 exports: vec![],
                 dynamic_imports: vec![],
+                annotations: Annotations::new(),
             },
             annotations: Annotations::new(),
         };
@@ -48,6 +49,7 @@ mod fact_annotations {
                 imports: vec![],
                 exports: vec![],
                 dynamic_imports: vec![],
+                annotations: Annotations::new(),
             },
             annotations,
         };
@@ -83,6 +85,7 @@ mod fact_annotations {
                 imports: vec![],
                 exports: vec![],
                 dynamic_imports: vec![],
+                annotations: Annotations::new(),
             },
             annotations,
         };

@@ -7,7 +7,7 @@ mod provision_diagnostics {
     use filescope_core::error::ErrorCode;
     use filescope_core::workspace::WorkspaceTopology;
     use filescope_core::MemoryFs;
-use filescope_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
+    use filescope_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
     use filescope_graph::reducer::cache::ReducerCache;
 
     #[test]
@@ -37,7 +37,9 @@ use filescope_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
             extension_index: None,
             git_unchanged: None,
         };
-        let (result, _) = FactsPipelineBuilder::new().with_config(cfg).build(&input, &mut ReducerCache::new());
+        let (result, _) = FactsPipelineBuilder::new()
+            .with_config(cfg)
+            .build(&input, &mut ReducerCache::new());
 
         let provision_diags: Vec<_> = result
             .diagnostics
@@ -85,7 +87,9 @@ use filescope_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
             extension_index: None,
             git_unchanged: None,
         };
-        let (result, _) = FactsPipelineBuilder::new().with_config(cfg).build(&input, &mut ReducerCache::new());
+        let (result, _) = FactsPipelineBuilder::new()
+            .with_config(cfg)
+            .build(&input, &mut ReducerCache::new());
 
         let provision_diags: Vec<_> = result
             .diagnostics

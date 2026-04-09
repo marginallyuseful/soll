@@ -4,7 +4,7 @@ use std::path::Path;
 
 use filescope_core::{MemoryFs, WorkspaceTopology};
 use filescope_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
-    use filescope_graph::reducer::cache::ReducerCache;
+use filescope_graph::reducer::cache::ReducerCache;
 
 #[test]
 fn facts_pipeline_empty_files_produces_empty_graph() {

@@ -12,7 +12,7 @@ use rustc_hash::FxHashSet;
 use filescope_core::vfs::MemoryFs;
 use filescope_core::WorkspaceTopology;
 use filescope_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
-    use filescope_graph::reducer::cache::ReducerCache;
+use filescope_graph::reducer::cache::ReducerCache;
 use filescope_resolver::extension_probing::{
     build_extension_index, probe_extensions_with_index, probe_extensions_with_set,
 };

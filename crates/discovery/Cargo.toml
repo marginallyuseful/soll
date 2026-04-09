@@ -5,9 +5,11 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+filescope-core = { path = "../core" }
 gix = { version = "0.68", default-features = false, features = ["index", "dirwalk", "status", "revision"] }
 gix-diff = { version = "0.48", default-features = false }
 gix-object = "0.46"
+quick-xml = "0.39"
 rayon = "1"
 thiserror = "1"
 

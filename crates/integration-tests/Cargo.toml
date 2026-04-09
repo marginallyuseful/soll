@@ -14,8 +14,10 @@ name = "integration_tests"
 
 [dependencies]
 filescope-core = { path = "../core" }
+filescope-discovery = { path = "../discovery" }
 filescope-facts = { path = "../facts" }
 filescope-graph = { path = "../graph" }
+filescope-jni = { path = "../jni" }
 filescope-parser = { path = "../parser" }
 filescope-resolver = { path = "../resolver" }
 fs2 = "0.4"
