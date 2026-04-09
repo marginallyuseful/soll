@@ -19,3 +19,5 @@ pub mod resolve_utils;
 pub mod tsconfig_paths;
 /// Workspace package specifier resolution.
 pub mod workspace;
+/// Kotlin package-qualified import resolution.
+pub mod kotlin;

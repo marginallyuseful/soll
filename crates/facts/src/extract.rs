@@ -66,14 +66,14 @@ pub fn extract_file_fact(
     diagnostics: &mut DiagnosticBag,
     registry: &FactCollectorRegistry,
 ) -> Option<FileFact> {
-    // Step 1: classify the file. Only TypeScript-family Source files are parsed;
-    // anything else (Data, Config, Unknown) is skipped silently.
+    // Step 1: classify the file. Only TypeScript-family and Kotlin source files
+    // are parsed; anything else (Data, Config, Unknown) is skipped silently.
     let category = FileCategory::from_path(path);
     let language = match category {
-        FileCategory::Source(lang) if lang.is_typescript_family() => lang,
-        // Non-source or non-TS files have no import graph; skip without a
-        // diagnostic because callers may legitimately pass any path from a
-        // directory walk.
+        FileCategory::Source(lang) if lang.is_typescript_family() || lang.is_kotlin() => lang,
+        // Non-source or non-supported-language files have no import graph;
+        // skip without a diagnostic because callers may legitimately pass
+        // any path from a directory walk.
         _ => return None,
     };
 
@@ -131,6 +131,28 @@ pub fn extract_file_fact(
 
     // Step 5: hash the content for incremental cache invalidation.
     let content_hash = ContentHash::from_bytes(content.as_bytes());
+
+    // Step 5b (Kotlin): Kotlin files use tree-sitter-kotlin via KotlinParser.
+    // No oxc-based collectors for Kotlin yet, so skip the re-parse step.
+    if matches!(language, Language::Kotlin) {
+        let kotlin_parser = filescope_parser::KotlinParser;
+        let parsed = filescope_parser::traits::LanguageParser::parse(
+            &kotlin_parser,
+            &content,
+            &rel_path,
+            file_id,
+            interner,
+            diagnostics,
+        );
+        return Some(FileFact {
+            file_id,
+            path: rel_path,
+            category,
+            content_hash,
+            parsed,
+            annotations: Annotations::new(),
+        });
+    }
 
     // Step 6: determine whether to use the TSX grammar (supports JSX) and
     // whether this is an ambient declaration file (.d.ts) that needs special

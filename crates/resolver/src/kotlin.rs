@@ -85,7 +85,13 @@ impl KotlinResolver {
     /// A prefix `p` matches `package_path` when `package_path == p` or
     /// `package_path` starts with `p.` (to avoid false prefix matches such as
     /// `"com.ex"` matching `"com.example"`).
+    ///
+    /// When `workspace_packages` is empty, all packages are considered internal
+    /// (single-project mode without explicit workspace topology).
     fn is_workspace_internal(&self, package_path: &str) -> bool {
+        if self.workspace_packages.is_empty() {
+            return true;
+        }
         self.workspace_packages.iter().any(|prefix| {
             package_path == prefix || package_path.starts_with(&format!("{}.", prefix))
         })

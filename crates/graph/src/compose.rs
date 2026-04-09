@@ -11,6 +11,7 @@ use crate::reducer::builtins::barrel_classifier::BarrelClassifierReducer;
 use crate::reducer::builtins::exact_match::ExactMatchReducer;
 use crate::reducer::builtins::extension_probe::ExtensionProbeReducer;
 use crate::reducer::builtins::file_relative::FileRelativeReducer;
+use crate::reducer::builtins::kotlin::KotlinReducer;
 use crate::reducer::builtins::package_manager::PackageManagerReducer;
 use crate::reducer::builtins::tsconfig_paths::TsconfigPathsReducer;
 use crate::reducer::builtins::workspace::WorkspaceReducer;
@@ -40,7 +41,10 @@ pub fn compose_pipeline(
     dependency_index: Option<LockfileDependencyIndex>,
 ) -> Pipeline {
     // ExactMatchReducer is always present — it handles the core ideal case.
-    let mut p = Pipeline::new().add_specifier_reducer(ExactMatchReducer);
+    // KotlinReducer is always present — it handles .kt file imports and skips non-Kotlin.
+    let mut p = Pipeline::new()
+        .add_specifier_reducer(KotlinReducer::new())
+        .add_specifier_reducer(ExactMatchReducer);
     if config.resolve.file_relative {
         p = p.add_specifier_reducer(FileRelativeReducer);
         p = p.add_specifier_reducer(ExtensionProbeReducer::new());
