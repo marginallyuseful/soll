@@ -164,6 +164,7 @@ fn convert_language_to_cached(lang: Language) -> CachedLanguage {
         Language::JavaScriptReact => CachedLanguage::JavaScriptReact,
         Language::Rust => CachedLanguage::Rust,
         Language::Kotlin => CachedLanguage::Kotlin,
+        Language::Php => CachedLanguage::Php,
     }
 }
 
@@ -175,6 +176,7 @@ fn convert_language_from_cached(lang: CachedLanguage) -> Language {
         CachedLanguage::JavaScriptReact => Language::JavaScriptReact,
         CachedLanguage::Rust => Language::Rust,
         CachedLanguage::Kotlin => Language::Kotlin,
+        CachedLanguage::Php => Language::Php,
     }
 }
 

@@ -70,7 +70,11 @@ pub fn extract_file_fact(
     // are parsed; anything else (Data, Config, Unknown) is skipped silently.
     let category = FileCategory::from_path(path);
     let language = match category {
-        FileCategory::Source(lang) if lang.is_typescript_family() || lang.is_kotlin() => lang,
+        FileCategory::Source(lang)
+            if lang.is_typescript_family() || lang.is_kotlin() || lang.is_php() =>
+        {
+            lang
+        }
         // Non-source or non-supported-language files have no import graph;
         // skip without a diagnostic because callers may legitimately pass
         // any path from a directory walk.
@@ -154,6 +158,85 @@ pub fn extract_file_fact(
         });
     }
 
+    // Step 5c (PHP): PHP files use the lightweight custom lexer via PhpParser
+    // for import extraction. Deep AST parsing via php-rs-parser runs only when
+    // a registered collector needs it for this specific file (file-matching).
+    if matches!(language, Language::Php) {
+        let php_parser = filescope_parser::PhpParser;
+        let mut parsed = filescope_parser::traits::LanguageParser::parse(
+            &php_parser,
+            &content,
+            &rel_path,
+            file_id,
+            interner,
+            diagnostics,
+        );
+
+        let mut annotations = parsed.annotations.clone();
+
+        // Run PHP-aware collectors if any are registered for this file.
+        // The collector context uses a placeholder TypeScript AST since PHP
+        // collectors read ctx.source directly rather than the OXC AST.
+        if registry.needs_deep_parse(&rel_path, language) {
+            let allocator = oxc_allocator::Allocator::default();
+            let empty_program = oxc_parser::Parser::new(&allocator, "", oxc_span::SourceType::ts())
+                .parse()
+                .program;
+
+            let ctx = CollectorContext {
+                ast: AstContext::TypeScript {
+                    program: &empty_program,
+                    is_tsx: false,
+                },
+                source: &content,
+                path: &rel_path,
+                file_id,
+                imports: &parsed.imports,
+            };
+
+            let mut merged_actions = HashMap::with_capacity(registry.collectors().len());
+            for collector in registry.collectors() {
+                if !collector.languages().contains(&language) {
+                    continue;
+                }
+                let output = collector.collect(&ctx, interner, diagnostics);
+                for (specifier, action) in output.import_actions {
+                    merged_actions
+                        .entry(specifier)
+                        .and_modify(|existing: &mut ImportAction| {
+                            if matches!(action, ImportAction::Remove) {
+                                *existing = ImportAction::Remove;
+                            }
+                        })
+                        .or_insert(action);
+                }
+                annotations.merge(output.annotations);
+            }
+
+            for (specifier, action) in merged_actions {
+                match action {
+                    ImportAction::Add { span } => {
+                        parsed
+                            .dynamic_imports
+                            .push(filescope_parser::types::DynamicImportRecord { specifier, span });
+                    }
+                    ImportAction::Remove => {
+                        parsed.imports.retain(|imp| imp.specifier != specifier);
+                    }
+                }
+            }
+        }
+
+        return Some(FileFact {
+            file_id,
+            path: rel_path,
+            category,
+            content_hash,
+            parsed,
+            annotations,
+        });
+    }
+
     // Step 6: determine whether to use the TSX grammar (supports JSX) and
     // whether this is an ambient declaration file (.d.ts) that needs special
     // source type handling to avoid spurious "missing initializer" errors.
@@ -185,21 +268,16 @@ pub fn extract_file_fact(
         }
     }
 
-    // Step 8: run fact collectors if the registry is non-empty.
-    // Re-parse with oxc to get the Program AST for collectors. parse_typescript
-    // allocates its own arena and drops it before returning, so collectors need
-    // their own Allocator + parse pass. The double-parse is intentional and cheap
-    // (~15-50 µs per file for oxc).
+    // Step 8: run fact collectors if any registered collector needs deep AST
+    // parsing for this specific file. Re-parse with oxc to get the Program AST
+    // for collectors. parse_typescript allocates its own arena and drops it
+    // before returning, so collectors need their own Allocator + parse pass.
+    // The double-parse is intentional and cheap (~15-50 µs per file for oxc).
     //
-    // Check max_ast_requirement() to determine parse level. Currently both
-    // paths produce a full AST, but the branch is the hook for a future
-    // partial-parse optimisation.
+    // needs_deep_parse() checks each collector's language scope, AST requirement,
+    // and optional file filter to decide per-file whether deep parsing is needed.
     let mut annotations = Annotations::new();
-    if !registry.is_empty() {
-        let _ast_req = registry.max_ast_requirement();
-        // Currently both AstRequirement::None and FullAst produce a full AST.
-        // The branch exists as a hook for future partial-parse optimisation.
-
+    if registry.needs_deep_parse(&rel_path, language) {
         let allocator = oxc_allocator::Allocator::default();
         let source_type = if is_tsx {
             SourceType::tsx()

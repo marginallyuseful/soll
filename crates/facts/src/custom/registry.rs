@@ -5,9 +5,12 @@
 //! calls or by calling [`with_defaults`](FactCollectorRegistry::with_defaults)
 //! to register the four built-in collectors at once.
 
+use filescope_core::{category::Language, RootRelativePath};
+
 use crate::custom::{
     dynamic_require::DynamicRequireCollector,
     jest_mock::JestMockCollector,
+    php_exports::PhpExportCollector,
     react_lazy::ReactLazyCollector,
     traits::{AstRequirement, FactCollector},
 };
@@ -62,12 +65,14 @@ impl FactCollectorRegistry {
     /// 1. [`JestMockCollector`] — detects `jest.mock()` calls
     /// 2. [`DynamicRequireCollector`] — detects `require()` calls
     /// 3. [`ReactLazyCollector`] — detects `import()` expressions
+    /// 4. [`PhpExportCollector`] — extracts PHP top-level declarations
     ///
     /// This is the recommended setup for the CLI and full-featured adapters.
     pub fn with_defaults(self) -> Self {
         self.add(JestMockCollector::new())
             .add(DynamicRequireCollector::new())
             .add(ReactLazyCollector::new())
+            .add(PhpExportCollector::new())
     }
 
     /// Returns a slice of all registered collectors.
@@ -97,6 +102,29 @@ impl FactCollectorRegistry {
             .map(|c| c.ast_requirement())
             .max()
             .unwrap_or(AstRequirement::None)
+    }
+
+    /// Returns `true` when at least one registered collector needs deep AST
+    /// parsing for the file at `path` with the given `language`.
+    ///
+    /// A collector "needs deep parse" for a file when all three conditions hold:
+    /// 1. The file's `language` is in the collector's [`languages`] slice.
+    /// 2. The collector's [`ast_requirement`] is [`AstRequirement::FullAst`].
+    /// 3. The collector has no [`file_filter`], **or** the filter matches `path`.
+    ///
+    /// This replaces the old `!registry.is_empty()` guard in `extract_file_fact`,
+    /// enabling per-file skipping of the expensive oxc re-parse when no collector
+    /// needs the AST for that particular file.
+    ///
+    /// [`languages`]: crate::custom::traits::FactCollector::languages
+    /// [`ast_requirement`]: crate::custom::traits::FactCollector::ast_requirement
+    /// [`file_filter`]: crate::custom::traits::FactCollector::file_filter
+    pub fn needs_deep_parse(&self, path: &RootRelativePath, language: Language) -> bool {
+        self.collectors.iter().any(|c| {
+            c.languages().contains(&language)
+                && c.ast_requirement() == AstRequirement::FullAst
+                && c.file_filter().is_none_or(|f| f.matches(path))
+        })
     }
 
     /// Computes an 8-byte fingerprint of the active collector set.

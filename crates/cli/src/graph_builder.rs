@@ -68,6 +68,12 @@ pub struct GraphTiming {
     pub diff_ms: u64,
     /// Time spent in workspace topology discovery in milliseconds.
     pub topology_ms: u64,
+    /// Time spent computing the git-unchanged set for tier-1 cache in milliseconds.
+    pub git_unchanged_ms: u64,
+    /// Time spent building the file set and extension index in milliseconds.
+    pub index_build_ms: u64,
+    /// Time spent flushing the facts cache to disk in milliseconds.
+    pub cache_flush_ms: u64,
     /// Granular timing from the facts pipeline phases.
     pub build: BuildTiming,
     /// Per-file parse timing profile with p95 outliers.
@@ -163,13 +169,16 @@ pub fn build_graph_with_mode(
     // the fast tier-1 path-only cache lookup (no VFS read, no hashing).
     // Also returns the resolved HEAD rev so we can reuse it for cache flush
     // without a redundant gix::open().
+    let git_unchanged_start = Instant::now();
     let (git_unchanged, head_rev) = match compute_git_unchanged_set(root, &opts.cache, &snapshot) {
         Some((set, rev)) => (Some(set), rev),
         None => (None, None),
     };
+    let git_unchanged_ms = git_unchanged_start.elapsed().as_millis() as u64;
 
     // Phase 3: Run the full facts pipeline — returns granular BuildTiming.
     // Build a normalized file set for O(1) extension-probe lookups.
+    let index_build_start = Instant::now();
     let mut file_set: FxHashSet<String> =
         FxHashSet::with_capacity_and_hasher(snapshot.all_files.len(), Default::default());
     for p in &snapshot.all_files {
@@ -180,6 +189,7 @@ pub fn build_graph_with_mode(
     // Build the extension index for single-lookup resolution (replaces
     // up to 5 hash probes per specifier with 1).
     let extension_index = build_extension_index(&file_set);
+    let index_build_ms = index_build_start.elapsed().as_millis() as u64;
     let pipeline_input = PipelineInput {
         files: &snapshot.all_files,
         root,
@@ -200,10 +210,12 @@ pub fn build_graph_with_mode(
     // Phase 4: Flush the cache with the HEAD revision resolved during Phase 2.5.
     // When no HEAD rev was resolved (e.g. no cache, or gix failed), fall back to
     // resolve_head_rev_fast which uses a cheap subprocess.
+    let cache_flush_start = Instant::now();
     if let Some(ref c) = opts.cache {
         let rev = head_rev.or_else(|| resolve_head_rev_fast(root));
         c.flush(rev.as_deref());
     }
+    let cache_flush_ms = cache_flush_start.elapsed().as_millis() as u64;
 
     let total_ms = total_start.elapsed().as_millis() as u64;
     let parse_timing = result.parse_timing.clone();
@@ -220,6 +232,9 @@ pub fn build_graph_with_mode(
             listing_ms,
             diff_ms,
             topology_ms,
+            git_unchanged_ms,
+            index_build_ms,
+            cache_flush_ms,
             cache_tier1_hits: build_timing.cache_tier1_hits,
             cache_tier2_hits: build_timing.cache_tier2_hits,
             cache_misses: build_timing.cache_misses,

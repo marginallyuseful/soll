@@ -14,6 +14,8 @@ pub mod kotlin_index;
 pub mod lockfile;
 pub mod package_json;
 pub mod package_json_discovery;
+pub mod php;
+pub mod php_index;
 pub mod pnpm_discovery;
 pub mod tsconfig;
 pub mod types;

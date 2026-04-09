@@ -58,6 +58,118 @@ pub enum AstRequirement {
     FullAst,
 }
 
+/// Describes which files a collector needs deep-parsed AST access for.
+///
+/// Collectors that return `None` from [`FactCollector::file_filter`] need AST
+/// for all files of their declared languages — this is the backwards-compatible
+/// default. A `FileFilter` lets a collector restrict deep parsing to a subset
+/// of matching paths, allowing the pipeline to skip the expensive oxc re-parse
+/// for files no collector actually needs.
+#[derive(Debug, Clone)]
+pub enum FileFilter {
+    /// Match files whose root-relative path matches any of these glob patterns.
+    ///
+    /// Patterns follow standard glob syntax:
+    /// - `*` matches any sequence of characters within a single path segment.
+    /// - `**` matches any sequence of characters across path segments (recursive).
+    /// - `?` matches a single character within a segment.
+    ///
+    /// Patterns are matched against the root-relative path with forward slashes.
+    Glob(Vec<String>),
+}
+
+impl FileFilter {
+    /// Returns `true` when `path` matches this filter.
+    ///
+    /// For [`FileFilter::Glob`], the path is matched against each pattern in
+    /// order and returns `true` on the first match. Returns `false` when no
+    /// pattern matches.
+    pub fn matches(&self, path: &RootRelativePath) -> bool {
+        match self {
+            FileFilter::Glob(patterns) => {
+                let path_str = path.as_str();
+                patterns.iter().any(|pat| glob_match(pat, path_str))
+            }
+        }
+    }
+}
+
+/// Matches `path` against a glob `pattern` using `*`, `**`, and `?` semantics.
+///
+/// This is a lightweight recursive matcher for root-relative paths
+/// (forward-slash separated). It is intentionally minimal — we only support
+/// the three standard glob meta-characters needed by `FileFilter::Glob`.
+///
+/// Rules:
+/// - `**` in the pattern matches zero or more complete path segments.
+/// - `*` matches zero or more characters within a single path segment (no `/`).
+/// - `?` matches exactly one character (not `/`).
+/// - All other characters match literally.
+fn glob_match(pattern: &str, path: &str) -> bool {
+    glob_match_bytes(pattern.as_bytes(), path.as_bytes())
+}
+
+/// Recursive byte-level glob matcher. Operates on byte slices to avoid UTF-8
+/// indexing overhead; all meta-characters (`*`, `**`, `?`, `/`) are ASCII so
+/// splitting on them is safe even in UTF-8 strings.
+fn glob_match_bytes(pat: &[u8], path: &[u8]) -> bool {
+    // Handle `**` — the recursive wildcard — before dispatching on the general
+    // pattern first byte. It must be checked before the `*` arm to avoid the
+    // double-star being consumed one byte at a time.
+    if pat.starts_with(b"**") {
+        // Consume the `**` token and an optional trailing `/` separator.
+        let rest_pat = if pat.get(2) == Some(&b'/') {
+            &pat[3..]
+        } else {
+            &pat[2..]
+        };
+        // Try matching `rest_pat` against `path` at the current position and
+        // at every segment boundary thereafter (including after the last `/`).
+        let mut remaining = path;
+        loop {
+            if glob_match_bytes(rest_pat, remaining) {
+                return true;
+            }
+            // Advance past the next `/` to reach the next segment.
+            match remaining.iter().position(|&b| b == b'/') {
+                Some(pos) => remaining = &remaining[pos + 1..],
+                // No more `/` — no further positions to try.
+                None => return false,
+            }
+        }
+    }
+
+    match (pat.first(), path.first()) {
+        // Both exhausted → full match.
+        (None, None) => true,
+        // Pattern exhausted but path remains → no match.
+        (None, _) => false,
+        // Path exhausted but pattern has non-`**` content → no match.
+        (Some(_), None) => false,
+        // `*` — single-segment wildcard: matches any chars except `/`.
+        (Some(b'*'), _) => {
+            let rest_pat = &pat[1..];
+            // Try consuming zero or more non-`/` characters from `path`.
+            let mut remaining = path;
+            loop {
+                if glob_match_bytes(rest_pat, remaining) {
+                    return true;
+                }
+                match remaining.first() {
+                    Some(&b'/') | None => return false,
+                    _ => remaining = &remaining[1..],
+                }
+            }
+        }
+        // `?` — matches exactly one non-`/` character.
+        (Some(b'?'), Some(c)) if *c != b'/' => glob_match_bytes(&pat[1..], &path[1..]),
+        (Some(b'?'), _) => false,
+        // Literal character — must match exactly.
+        (Some(p), Some(c)) if p == c => glob_match_bytes(&pat[1..], &path[1..]),
+        _ => false,
+    }
+}
+
 /// A named pattern detector that extracts additional facts from source files.
 ///
 /// Fact collectors run after the core parse (import/export/content-hash).
@@ -90,6 +202,24 @@ pub trait FactCollector: std::fmt::Debug + Send + Sync {
     /// highest level. If no collector requires the full AST, a future
     /// partial-parse optimisation can skip the full oxc parse entirely.
     fn ast_requirement(&self) -> AstRequirement;
+
+    /// Optional file filter to restrict deep AST parsing to matching files.
+    ///
+    /// When this method returns `None` (the default), the collector requests
+    /// deep AST parsing for **all** files whose language is in [`languages`].
+    /// This is the backwards-compatible behaviour — existing collectors do not
+    /// need to override this method.
+    ///
+    /// When this method returns `Some(filter)`, the pipeline calls
+    /// [`FileFilter::matches`] for each file and only performs the expensive
+    /// oxc re-parse when the path matches. Files that do not match are not
+    /// passed to [`collect`].
+    ///
+    /// [`languages`]: FactCollector::languages
+    /// [`collect`]: FactCollector::collect
+    fn file_filter(&self) -> Option<&FileFilter> {
+        None
+    }
 
     /// Extract facts from a single file's parsed AST.
     ///

@@ -287,6 +287,51 @@ fn collect_kt_files_recursive(
     }
 }
 
+/// Collects all `.php` source files under `root`.
+///
+/// Skips `vendor`, `.git`, `node_modules`, `storage`, and `bootstrap` directories.
+/// Files whose path relative to `root` starts with any entry in `exclude_prefixes`
+/// are also skipped.
+pub fn collect_php_files(root: &Path, exclude_prefixes: &[&str]) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    collect_php_files_recursive(root, root, exclude_prefixes, &mut files);
+    files
+}
+
+fn collect_php_files_recursive(
+    root: &Path,
+    dir: &Path,
+    exclude_prefixes: &[&str],
+    out: &mut Vec<PathBuf>,
+) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if let Ok(rel) = path.strip_prefix(root) {
+            let rel_str = rel.to_string_lossy();
+            if exclude_prefixes.iter().any(|p| rel_str.starts_with(p)) {
+                continue;
+            }
+        }
+        if path.is_dir() {
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            if matches!(
+                name.as_ref(),
+                "vendor" | ".git" | "node_modules" | "storage" | "bootstrap"
+            ) {
+                continue;
+            }
+            collect_php_files_recursive(root, &path, exclude_prefixes, out);
+        } else if let Some(ext) = path.extension() {
+            if ext == "php" {
+                out.push(path);
+            }
+        }
+    }
+}
+
 /// Discovers workspace topology rooted at `root` using composite strategy.
 ///
 /// Tries pnpm first, then package.json workspaces, and falls back to an

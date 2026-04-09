@@ -82,3 +82,20 @@ pub const SPRING_PETCLINIC: (&str, &str, &str) = (
     "https://github.com/spring-petclinic/spring-petclinic-kotlin",
     "main",
 );
+
+/// laravel/framework — Laravel framework, ~1800 PHP files, PSR-4, rich namespace hierarchy.
+///
+/// Exercises the full PHP pipeline: custom lexer parsing, namespace-index
+/// resolution, Composer workspace discovery, and PHP export collection
+/// against a large real-world PSR-4 codebase.
+pub const LARAVEL_FRAMEWORK: (&str, &str, &str) = (
+    "laravel-framework",
+    "https://github.com/laravel/framework",
+    "main",
+);
+
+/// matomo-org/matomo — analytics platform, ~4000 PHP files, mixed PSR-4 + classmap.
+///
+/// Exercises PHP parsing at scale with a codebase that mixes modern PSR-4
+/// autoloading with legacy classmap patterns.
+pub const MATOMO: (&str, &str, &str) = ("matomo", "https://github.com/matomo-org/matomo", "main");

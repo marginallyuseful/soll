@@ -28,6 +28,8 @@ pub enum Language {
     Rust,
     /// Kotlin — `.kt` and `.kts` files.
     Kotlin,
+    /// PHP — `.php` files.
+    Php,
 }
 
 impl Language {
@@ -54,6 +56,14 @@ impl Language {
     /// writing a verbose match arm on every call site.
     pub fn is_kotlin(&self) -> bool {
         matches!(self, Language::Kotlin)
+    }
+
+    /// Returns `true` when this language is PHP.
+    ///
+    /// Use this predicate to gate PHP-specific parser and resolver logic
+    /// without matching on the full `Language` enum in every call site.
+    pub fn is_php(&self) -> bool {
+        matches!(self, Language::Php)
     }
 }
 
@@ -121,6 +131,7 @@ impl FileCategory {
             "jsx" => FileCategory::Source(Language::JavaScriptReact),
             "rs" => FileCategory::Source(Language::Rust),
             "kt" | "kts" => FileCategory::Source(Language::Kotlin),
+            "php" => FileCategory::Source(Language::Php),
             "json" => FileCategory::Data(DataLanguage::Json),
             "yaml" | "yml" => FileCategory::Data(DataLanguage::Yaml),
             "toml" => FileCategory::Data(DataLanguage::Toml),

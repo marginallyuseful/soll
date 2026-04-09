@@ -25,6 +25,7 @@
 //! ```
 
 pub mod ci;
+pub mod composer;
 pub mod error;
 pub mod explicit;
 pub(crate) mod filter;
@@ -34,6 +35,7 @@ pub mod maven;
 pub mod traits;
 pub mod types;
 
+pub use composer::ComposerWorkspaceDiscovery;
 pub use error::DiscoveryError;
 pub use explicit::ExplicitSources;
 pub use git::GitSourceDiscovery;

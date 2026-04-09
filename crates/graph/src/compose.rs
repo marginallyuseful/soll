@@ -12,6 +12,7 @@ use crate::reducer::builtins::extension_probe::ExtensionProbeReducer;
 use crate::reducer::builtins::file_relative::FileRelativeReducer;
 use crate::reducer::builtins::kotlin::KotlinReducer;
 use crate::reducer::builtins::package_manager::PackageManagerReducer;
+use crate::reducer::builtins::php::PhpReducer;
 use crate::reducer::builtins::tsconfig_paths::TsconfigPathsReducer;
 use crate::reducer::builtins::workspace::WorkspaceReducer;
 use crate::reducer::pipeline::Pipeline;
@@ -39,8 +40,10 @@ use crate::reducer::pipeline::Pipeline;
 pub fn compose_pipeline(config: &FilescopeConfig) -> Pipeline {
     // ExactMatchReducer is always present — it handles the core ideal case.
     // KotlinReducer is always present — it handles .kt file imports and skips non-Kotlin.
+    // PhpReducer is always present — it handles .php file imports and skips non-PHP.
     let mut p = Pipeline::new()
         .add_specifier_reducer(KotlinReducer::new())
+        .add_specifier_reducer(PhpReducer::new())
         .add_specifier_reducer(ExactMatchReducer);
     if config.resolve.file_relative {
         p = p.add_specifier_reducer(FileRelativeReducer);

@@ -27,3 +27,7 @@ pub mod react_lazy;
 
 /// `KotlinSpringRouteCollector` — extracts Spring route annotations from Kotlin files.
 pub mod kotlin_spring_route;
+
+/// `PhpExportCollector` — extracts top-level PHP class, interface, trait, enum,
+/// function, and constant declarations from PHP source files.
+pub mod php_exports;

@@ -15,6 +15,8 @@ pub mod file_relative;
 pub mod kotlin;
 /// Lockfile-based package specifier resolution.
 pub mod package_manager;
+/// PHP namespace-qualified import resolution.
+pub mod php;
 /// Shared file-relative resolution utilities used by multiple reducers.
 pub mod resolve_utils;
 /// Tsconfig paths alias resolution for bare specifiers.

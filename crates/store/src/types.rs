@@ -207,6 +207,8 @@ pub enum CachedLanguage {
     Rust,
     /// `.kt` and `.kts` files.
     Kotlin,
+    /// `.php` files.
+    Php,
 }
 
 /// Structured data formats that FileScope can inspect for dependency edges.

@@ -15,6 +15,10 @@ oxc_ast = "=0.123.0"
 oxc_parser = "=0.123.0"
 oxc_span = "=0.123.0"
 filescope-store = { path = "../store" }
+bumpalo = "3"
+glob = "0.3"
+php-ast = "=0.4.0"
+php-rs-parser = "=0.4.0"
 rayon = "1"
 rustc-hash = "2"
 serde = { version = "1", features = ["derive"] }

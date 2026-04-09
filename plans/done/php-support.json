@@ -1,0 +1,431 @@
+{
+  "$schema": "../tasks.schema.json",
+  "tasks": [
+    {
+      "id": "PHP-001",
+      "title": "Add Language::Php variant and .php file categorization",
+      "status": "done",
+      "depends_on": [],
+      "objective": "Extend the Language enum with a Php variant, add an is_php() predicate, and map .php extensions to FileCategory::Source(Language::Php) so downstream components can dispatch on PHP files.",
+      "context_files": [
+        "crates/core/src/category.rs",
+        "crates/core/tests/kotlin_category_tests.rs"
+      ],
+      "interface_contract": "#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]\npub enum Language {\n    // ... existing variants ...\n    /// PHP — `.php` files.\n    Php,\n}\n\nimpl Language {\n    /// Returns `true` when this language is PHP.\n    pub fn is_php(&self) -> bool {\n        matches!(self, Language::Php)\n    }\n}\n\n// In FileCategory::from_path match:\n\"php\" => FileCategory::Source(Language::Php),",
+      "test_file": "crates/core/tests/php_category_tests.rs",
+      "test_filter": "php_category",
+      "verify_command": "cargo xtask verify --filter php_category",
+      "deliverables": [
+        "crates/core/src/category.rs",
+        "crates/core/tests/php_category_tests.rs"
+      ],
+      "smart": {
+        "specific": "Adds Language::Php variant, is_php() predicate, and .php extension mapping in FileCategory::from_path.",
+        "measurable": "cargo xtask verify --filter php_category exits 0.",
+        "actionable": "Pure type addition following the Kotlin pattern in category.rs.",
+        "relevant": "All PHP pipeline tasks depend on this variant for dispatch.",
+        "timebound": "Single enum extension, completable in one agent session."
+      },
+      "started_at": "2026-04-09T13:31:25.846194Z",
+      "completed_at": "2026-04-09T13:57:12.542226Z"
+    },
+    {
+      "id": "PHP-002",
+      "title": "PHP lexer infrastructure: PhpParser scaffold, tokenization, skip logic",
+      "status": "done",
+      "depends_on": [
+        "PHP-001"
+      ],
+      "objective": "Create the PhpParser struct implementing LanguageParser and the internal lexer infrastructure: PHP open tag detection (<?php, <?), comment skipping (//, /* */, #), string skipping (single-quoted, double-quoted, heredoc, nowdoc), PHP 8+ attribute skipping (#[...]), and brace-depth tracking. This is the foundation that PHP-003 and PHP-004 build on.",
+      "context_files": [
+        "crates/parser/src/traits.rs",
+        "crates/parser/src/kotlin.rs",
+        "crates/parser/src/ts_parser.rs",
+        "crates/parser/src/lib.rs",
+        "crates/parser/Cargo.toml"
+      ],
+      "interface_contract": "static PHP_LANGUAGES: &[Language] = &[Language::Php];\n\n/// Lightweight PHP lexer that extracts `use` and `namespace` declarations.\n#[derive(Debug)]\npub struct PhpParser;\n\nimpl PhpParser {\n    pub fn new() -> Self { Self }\n}\n\nimpl Default for PhpParser {\n    fn default() -> Self { Self::new() }\n}\n\nimpl LanguageParser for PhpParser {\n    fn languages(&self) -> &[Language] { PHP_LANGUAGES }\n    fn parse(\n        &self,\n        source: &str,\n        path: &RootRelativePath,\n        file_id: FileId,\n        interner: &mut Interner,\n        diagnostics: &mut DiagnosticBag,\n    ) -> ParsedFile { /* ... */ }\n}\n\n// Internal lexer (not public):\nstruct PhpLexer<'a> {\n    source: &'a [u8],\n    pos: usize,\n    brace_depth: u32,\n    current_namespace: String,\n    top_level_imports: HashSet<String>,  // short names imported at depth 0\n}\n\n// Lexer must handle:\n// - <?php and <? open tags (skip to first open tag)\n// - // and # line comments (skip to newline)\n// - /* */ block comments (skip to closing */)\n// - #[...] PHP 8+ attributes (skip to matching ], respecting nesting)\n// - 'single-quoted' strings (skip, only escape is \\' and \\\\)\n// - \"double-quoted\" strings (skip, escape sequences)\n// - <<<IDENT heredoc (skip to IDENT; on line start)\n// - <<<'IDENT' nowdoc (skip to IDENT; on line start)\n// - { and } brace tracking (increment/decrement brace_depth)",
+      "test_file": "crates/parser/tests/php_lexer_tests.rs",
+      "test_filter": "php_lexer",
+      "verify_command": "cargo xtask verify --filter php_lexer",
+      "deliverables": [
+        "crates/parser/src/php.rs",
+        "crates/parser/src/lib.rs",
+        "crates/parser/tests/php_lexer_tests.rs"
+      ],
+      "smart": {
+        "specific": "Produces crates/parser/src/php.rs with PhpParser struct, internal lexer with open tag, comment, string, heredoc/nowdoc, attribute skipping, and brace-depth tracking. Returns empty ParsedFile for now.",
+        "measurable": "cargo xtask verify --filter php_lexer exits 0.",
+        "actionable": "Lexer patterns are well-defined; follows ts_parser.rs structure.",
+        "relevant": "PHP-003 and PHP-004 build import extraction on top of this lexer.",
+        "timebound": "~400-500 lines of lexer code, completable in one agent session."
+      },
+      "started_at": "2026-04-09T13:57:20.141967Z",
+      "completed_at": "2026-04-09T14:14:46.105775Z"
+    },
+    {
+      "id": "PHP-003",
+      "title": "PHP namespace declaration and depth-0 use statement extraction",
+      "status": "done",
+      "depends_on": [
+        "PHP-002"
+      ],
+      "objective": "Extend the PHP lexer to extract namespace declarations (stored as php.namespace annotation) and depth-0 use statements as ImportRecords. Handle plain use, use function, use const, grouped use with {}, and aliased use with as.",
+      "context_files": [
+        "crates/parser/src/php.rs",
+        "crates/parser/src/types.rs",
+        "crates/core/src/annotations.rs"
+      ],
+      "interface_contract": "// Namespace extraction:\n// `namespace App\\Models;` → annotations.set(\"php.namespace\", \"App\\\\Models\")\n// `namespace App\\Models { ... }` → same (block form recognized, stored same way)\n// No namespace declaration → annotations.set(\"php.namespace\", \"\") (global namespace)\n\n// Depth-0 use statement extraction (all produce ImportRecord):\n// `use App\\Models\\User;` → ImportRecord { specifier: \"App\\\\Models\\\\User\", .. }\n// `use App\\Models\\User as U;` → ImportRecord { specifier: \"App\\\\Models\\\\User\", .. }\n// `use function App\\Helpers\\format_date;` → ImportRecord { specifier: \"App\\\\Helpers\\\\format_date\", .. }\n// `use const App\\Config\\VERSION;` → ImportRecord { specifier: \"App\\\\Config\\\\VERSION\", .. }\n// `use App\\Services\\{Auth, Token};` → two ImportRecords:\n//   ImportRecord { specifier: \"App\\\\Services\\\\Auth\", .. }\n//   ImportRecord { specifier: \"App\\\\Services\\\\Token\", .. }\n// `use App\\Services\\{Auth as A, Token};` → two ImportRecords (alias ignored for specifier)\n\n// All specifiers use backslash as the namespace separator.\n// Leading backslash is stripped: `use \\App\\Models\\User;` → specifier \"App\\\\Models\\\\User\".\n// exports vec is empty (PHP has no explicit exports).\n// dynamic_imports vec is empty.",
+      "test_file": "crates/parser/tests/php_import_tests.rs",
+      "test_filter": "php_import",
+      "verify_command": "cargo xtask verify --filter php_import",
+      "deliverables": [
+        "crates/parser/src/php.rs",
+        "crates/parser/tests/php_import_tests.rs"
+      ],
+      "smart": {
+        "specific": "Extends PhpParser to extract namespace annotations and depth-0 use statements (plain, function, const, grouped, aliased) as ImportRecords.",
+        "measurable": "cargo xtask verify --filter php_import exits 0.",
+        "actionable": "PHP use grammar is well-defined; builds on lexer from PHP-002.",
+        "relevant": "Core import extraction — required by all downstream resolution tasks.",
+        "timebound": "~150-200 lines of extraction logic, completable in one agent session."
+      },
+      "started_at": "2026-04-09T14:36:04.802144Z",
+      "completed_at": "2026-04-09T15:02:15.475637Z"
+    },
+    {
+      "id": "PHP-004",
+      "title": "PHP trait use extraction at brace depth >= 1",
+      "status": "done",
+      "depends_on": [
+        "PHP-003"
+      ],
+      "objective": "Extend the PHP lexer to handle use statements inside class/trait bodies (brace depth >= 1). Qualify short trait names with the current namespace when not already imported at depth 0. Handle fully-qualified trait references (leading backslash). Handle comma-separated trait lists.",
+      "context_files": [
+        "crates/parser/src/php.rs",
+        "crates/parser/tests/php_import_tests.rs"
+      ],
+      "interface_contract": "// Trait use at depth >= 1:\n// Given namespace App\\Models, and top-level: use App\\Traits\\HasUuid;\n//\n// class User {\n//     use HasUuid;  → SKIP (HasUuid already imported at depth 0)\n//     use SomeTrait; → ImportRecord { specifier: \"App\\\\Models\\\\SomeTrait\" }\n//     use \\Illuminate\\Foundation\\Bus\\Dispatchable; → ImportRecord { specifier: \"Illuminate\\\\Foundation\\\\Bus\\\\Dispatchable\" }\n//     use TraitA, TraitB; → two ImportRecords (comma-separated), each qualified with namespace\n// }\n\n// The lexer tracks:\n// - current_namespace: String (from namespace declaration)\n// - top_level_imports: HashSet<String> (short names imported at depth 0)\n//   e.g. `use App\\Traits\\HasUuid;` adds \"HasUuid\" to the set\n//\n// At depth >= 1, for each use target:\n// 1. If starts with `\\` → strip leading `\\`, emit as-is\n// 2. If short name is in top_level_imports → skip (edge already exists)\n// 3. Otherwise → qualify as `{current_namespace}\\{short_name}` and emit\n\n// Trait conflict resolution syntax is skipped:\n// `use TraitA, TraitB { TraitA::method insteadof TraitB; }` → only TraitA and TraitB emit edges",
+      "test_file": "crates/parser/tests/php_trait_use_tests.rs",
+      "test_filter": "php_trait_use",
+      "verify_command": "cargo xtask verify --filter php_trait_use",
+      "deliverables": [
+        "crates/parser/src/php.rs",
+        "crates/parser/tests/php_trait_use_tests.rs"
+      ],
+      "smart": {
+        "specific": "Extends PhpParser to emit ImportRecords for trait use statements at depth >= 1, with namespace qualification and deduplication against depth-0 imports.",
+        "measurable": "cargo xtask verify --filter php_trait_use exits 0.",
+        "actionable": "Builds on brace-depth tracking and namespace from PHP-002/003.",
+        "relevant": "Captures 100+ same-namespace trait edges found in the target codebase (Personio).",
+        "timebound": "~50-80 lines of additional extraction logic, completable in one agent session."
+      },
+      "started_at": "2026-04-09T15:02:21.010456Z",
+      "completed_at": "2026-04-09T15:35:54.343239Z"
+    },
+    {
+      "id": "PHP-005",
+      "title": "Collector file-matching mechanism on FactCollector trait",
+      "status": "done",
+      "depends_on": [],
+      "objective": "Add a file_filter() method to the FactCollector trait so collectors can declare which files they need deep AST parsing for. Update the registry to compute per-file whether deep parsing is needed. Update the extraction flow to skip deep parsing for files no collector wants. This is a cross-cutting enhancement that benefits all languages.",
+      "context_files": [
+        "crates/facts/src/custom/traits.rs",
+        "crates/facts/src/custom/registry.rs",
+        "crates/facts/src/extract.rs",
+        "crates/facts/src/custom/jest_mock.rs",
+        "crates/facts/src/custom/react_lazy.rs",
+        "crates/facts/src/custom/dynamic_require.rs",
+        "crates/facts/src/custom/kotlin_spring_route.rs"
+      ],
+      "interface_contract": "// New type in traits.rs:\n\n/// Describes which files a collector needs deep-parsed AST access for.\n/// Collectors that return None from file_filter() need AST for all files\n/// of their declared languages (backwards-compatible default).\n#[derive(Debug, Clone)]\npub enum FileFilter {\n    /// Match files whose root-relative path matches any of these glob patterns.\n    Glob(Vec<String>),\n}\n\nimpl FileFilter {\n    /// Returns true when `path` matches this filter.\n    pub fn matches(&self, path: &RootRelativePath) -> bool { /* ... */ }\n}\n\n// New default method on FactCollector trait:\npub trait FactCollector: std::fmt::Debug + Send + Sync {\n    // ... existing methods ...\n\n    /// Optional file filter to restrict deep AST parsing to matching files.\n    ///\n    /// Returns None to request AST for all files of the declared languages\n    /// (default, backwards-compatible). Returns Some(filter) to restrict\n    /// deep parsing to matching files only, avoiding unnecessary parser\n    /// invocations for files this collector doesn't care about.\n    fn file_filter(&self) -> Option<&FileFilter> { None }\n}\n\n// New method on FactCollectorRegistry:\nimpl FactCollectorRegistry {\n    /// Returns true when at least one registered collector needs deep AST\n    /// parsing for the file at `path` with the given `language`.\n    ///\n    /// Checks each collector's language scope, AST requirement, and file\n    /// filter. Returns false when no collector needs deep parsing, allowing\n    /// the extraction pipeline to skip the expensive parser invocation.\n    pub fn needs_deep_parse(&self, path: &RootRelativePath, language: Language) -> bool {\n        self.collectors.iter().any(|c| {\n            c.languages().contains(&language)\n                && c.ast_requirement() == AstRequirement::FullAst\n                && c.file_filter().map_or(true, |f| f.matches(path))\n        })\n    }\n}\n\n// Updated extraction flow in extract.rs:\n// Replace: `if !registry.is_empty() { let _ast_req = registry.max_ast_requirement(); ... }`\n// With: `if registry.needs_deep_parse(&rel_path, language) { ... }`",
+      "test_file": "crates/facts/tests/collector_file_matching_tests.rs",
+      "test_filter": "collector_file_matching",
+      "verify_command": "cargo xtask verify --filter collector_file_matching",
+      "deliverables": [
+        "crates/facts/src/custom/traits.rs",
+        "crates/facts/src/custom/registry.rs",
+        "crates/facts/src/extract.rs",
+        "crates/facts/tests/collector_file_matching_tests.rs"
+      ],
+      "smart": {
+        "specific": "Adds FileFilter type, file_filter() default method on FactCollector, needs_deep_parse() on registry, and updates extraction flow to use it.",
+        "measurable": "cargo xtask verify --filter collector_file_matching exits 0. Existing collector tests still pass.",
+        "actionable": "Trait extension with default method is backwards-compatible; existing collectors unchanged.",
+        "relevant": "Enables PHP-006 to declare file patterns and avoids running php-parser on files no collector needs.",
+        "timebound": "~80 lines of new code across 3 files, completable in one agent session."
+      },
+      "started_at": "2026-04-09T13:31:26.429345Z",
+      "completed_at": "2026-04-09T13:57:13.145364Z"
+    },
+    {
+      "id": "PHP-006",
+      "title": "PHP export collector using php-parser crate",
+      "status": "done",
+      "depends_on": [
+        "PHP-001",
+        "PHP-005"
+      ],
+      "objective": "Add php-parser 0.1.3 as a pinned dependency. Create PhpExportCollector that uses php-parser to extract top-level class, interface, trait, enum, function, and constant definitions from PHP files. Store results as php.declarations annotations. Add AstContext::Php variant. Register in with_defaults().",
+      "context_files": [
+        "crates/facts/src/custom/traits.rs",
+        "crates/facts/src/custom/kotlin_spring_route.rs",
+        "crates/facts/src/custom/mod.rs",
+        "crates/facts/src/custom/registry.rs",
+        "crates/facts/Cargo.toml",
+        "crates/resolver/src/kotlin_index.rs"
+      ],
+      "interface_contract": "// In Cargo.toml:\n// php-parser = \"=0.1.3\"\n\n// New AstContext variant in traits.rs:\npub enum AstContext<'a> {\n    TypeScript { /* ... */ },\n    Kotlin { /* ... */ },\n    /// A php-parser parsed PHP compilation unit.\n    Php {\n        /// Root AST node produced by the php-parser crate.\n        program: &'a php_parser::Program,\n    },\n}\n\n// New file: crates/facts/src/custom/php_exports.rs\n\n/// Exported PHP declaration extracted from a source file.\n#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]\npub struct PhpDeclaration {\n    /// Simple name of the declaration (e.g. \"UserService\", \"format_date\").\n    pub name: String,\n    /// What kind of declaration this is.\n    pub kind: PhpDeclarationKind,\n}\n\n#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]\npub enum PhpDeclarationKind {\n    Class,\n    Interface,\n    Trait,\n    Enum,\n    Function,\n    Constant,\n}\n\n#[derive(Debug)]\npub struct PhpExportCollector {\n    filter: FileFilter,\n}\n\nimpl FactCollector for PhpExportCollector {\n    fn name(&self) -> &str { \"PhpExport\" }\n    fn languages(&self) -> &[Language] { &[Language::Php] }\n    fn ast_requirement(&self) -> AstRequirement { AstRequirement::FullAst }\n    fn file_filter(&self) -> Option<&FileFilter> { Some(&self.filter) }\n    fn collect(&self, ctx: &CollectorContext<'_>, interner: &mut Interner, diagnostics: &mut DiagnosticBag) -> CollectorOutput {\n        // Match on AstContext::Php, walk AST for class/interface/trait/enum/function/const\n        // Store in annotations as \"php.declarations\": Vec<PhpDeclaration>\n    }\n}\n\n// The file_filter uses FileFilter::Glob(vec![\"**/*.php\".to_string()])\n// to restrict deep parsing to PHP files only.",
+      "test_file": "crates/facts/tests/php_exports_tests.rs",
+      "test_filter": "php_exports",
+      "verify_command": "cargo xtask verify --filter php_exports",
+      "deliverables": [
+        "crates/facts/src/custom/php_exports.rs",
+        "crates/facts/src/custom/mod.rs",
+        "crates/facts/src/custom/traits.rs",
+        "crates/facts/src/custom/registry.rs",
+        "crates/facts/Cargo.toml",
+        "crates/facts/tests/php_exports_tests.rs"
+      ],
+      "smart": {
+        "specific": "Adds php-parser dependency, AstContext::Php variant, PhpExportCollector extracting class/interface/trait/enum/function/const declarations as php.declarations annotations.",
+        "measurable": "cargo xtask verify --filter php_exports exits 0.",
+        "actionable": "Follows KotlinSpringRouteCollector pattern; php-parser API is documented.",
+        "relevant": "Enables namespace index to resolve use function and use const imports.",
+        "timebound": "~200 lines of collector code, completable in one agent session."
+      },
+      "started_at": "2026-04-09T13:57:20.732323Z",
+      "completed_at": "2026-04-09T16:55:38.044594Z"
+    },
+    {
+      "id": "PHP-007",
+      "title": "PHP namespace index and resolver",
+      "status": "done",
+      "depends_on": [
+        "PHP-004",
+        "PHP-006"
+      ],
+      "objective": "Create PhpNamespaceIndex that maps fully-qualified names to FileIds using php.namespace annotations (namespace + filename stem for classes) and php.declarations annotations (for functions/constants). Create PhpResolver implementing the Resolve trait that looks up specifiers in the index.",
+      "context_files": [
+        "crates/resolver/src/kotlin.rs",
+        "crates/resolver/src/kotlin_index.rs",
+        "crates/resolver/src/types.rs",
+        "crates/resolver/src/lib.rs",
+        "crates/resolver/Cargo.toml",
+        "crates/core/src/annotations.rs"
+      ],
+      "interface_contract": "// New file: crates/resolver/src/php_index.rs\n\n/// Index of PHP declarations for namespace-based resolution.\n///\n/// Maps fully-qualified names to FileIds using two sources:\n/// 1. Convention-based: namespace + filename stem (e.g. App\\Models + User.php → App\\Models\\User)\n/// 2. Declaration-based: php.declarations annotations (for functions, constants, and\n///    classes whose name differs from the filename stem)\npub struct PhpNamespaceIndex {\n    /// Maps fully-qualified name → FileId.\n    entries: HashMap<String, FileId>,\n}\n\nimpl PhpNamespaceIndex {\n    /// Builds the index from all PHP files in `facts`.\n    ///\n    /// For each file with a php.namespace annotation:\n    /// 1. Insert namespace\\filename_stem → file_id (convention-based)\n    /// 2. If php.declarations exists, insert namespace\\decl_name → file_id\n    ///    for each declaration (enables function/const resolution)\n    pub fn build(facts: &FactsMap) -> Self { /* ... */ }\n\n    /// Looks up a fully-qualified name and returns the FileId if found.\n    pub fn resolve(&self, qualified_name: &str) -> Option<FileId> { /* ... */ }\n\n    pub fn len(&self) -> usize { /* ... */ }\n    pub fn is_empty(&self) -> bool { /* ... */ }\n}\n\n// New file: crates/resolver/src/php.rs\n\n/// Convention-based resolver for PHP namespace-qualified import specifiers.\n///\n/// Uses the PhpNamespaceIndex to resolve fully-qualified PHP use statements\n/// to source files. Specifiers not found in the index are treated as external.\npub struct PhpResolver<'a> {\n    index: &'a PhpNamespaceIndex,\n}\n\nimpl<'a> PhpResolver<'a> {\n    pub fn new(index: &'a PhpNamespaceIndex) -> Self { Self { index } }\n}\n\nimpl<'a> Resolve for PhpResolver<'a> {\n    fn resolve(\n        &self,\n        specifier: &str,\n        from_file: &Path,\n        interner: &mut Interner,\n        vfs: &dyn Vfs,\n    ) -> Result<ResolvedModule, Diagnostic> {\n        // 1. Look up specifier in the namespace index\n        // 2. Found → ResolvedModule::Source { file_id, path }\n        // 3. Not found → ResolvedModule::External { package_name: specifier }\n        //    (specifier as-is for package name)\n    }\n}",
+      "test_file": "crates/resolver/tests/php_resolver_tests.rs",
+      "test_filter": "php_resolver",
+      "verify_command": "cargo xtask verify --filter php_resolver",
+      "deliverables": [
+        "crates/resolver/src/php.rs",
+        "crates/resolver/src/php_index.rs",
+        "crates/resolver/src/lib.rs",
+        "crates/resolver/Cargo.toml",
+        "crates/resolver/tests/php_resolver_tests.rs"
+      ],
+      "smart": {
+        "specific": "Produces PhpNamespaceIndex (convention + declaration-based) and PhpResolver using it, following the KotlinDeclarationIndex/KotlinResolver pattern.",
+        "measurable": "cargo xtask verify --filter php_resolver exits 0.",
+        "actionable": "Index construction is a straightforward FactsMap scan; resolver delegates to index lookup.",
+        "relevant": "Required by PhpReducer (PHP-008) to resolve specifiers to graph edges.",
+        "timebound": "~200 lines across two files, completable in one agent session."
+      },
+      "started_at": "2026-04-09T15:36:06.197171Z",
+      "completed_at": "2026-04-09T15:54:22.820295Z"
+    },
+    {
+      "id": "PHP-008",
+      "title": "PhpReducer specifier reducer and pipeline wiring",
+      "status": "done",
+      "depends_on": [
+        "PHP-007"
+      ],
+      "objective": "Create PhpReducer implementing SpecifierReducer that gates on .php files, builds a PhpNamespaceIndex from the reducer context's facts, and delegates to PhpResolver. Wire it into compose_pipeline() as an always-present reducer.",
+      "context_files": [
+        "crates/graph/src/reducer/builtins/kotlin.rs",
+        "crates/graph/src/reducer/builtins/mod.rs",
+        "crates/graph/src/reducer/traits.rs",
+        "crates/graph/src/reducer/types.rs",
+        "crates/graph/src/compose.rs",
+        "crates/graph/Cargo.toml"
+      ],
+      "interface_contract": "// New file: crates/graph/src/reducer/builtins/php.rs\n\n/// SpecifierReducer that resolves PHP namespace-qualified import specifiers.\n///\n/// Handles specifiers originating from `.php` source files by looking up\n/// fully-qualified names in a PhpNamespaceIndex built from the facts. Passes\n/// non-PHP files through to the next reducer via SpecifierResolution::Skip.\n#[derive(Debug)]\npub struct PhpReducer;\n\nimpl PhpReducer {\n    pub fn new() -> Self { Self }\n}\n\nimpl Default for PhpReducer {\n    fn default() -> Self { Self::new() }\n}\n\nimpl SpecifierReducer for PhpReducer {\n    fn name(&self) -> &str { \"Php\" }\n\n    fn resolve_specifier(\n        &self,\n        specifier: &str,\n        from_file: &std::path::Path,\n        ctx: &mut ReducerContext<'_>,\n    ) -> SpecifierResolution {\n        // 1. Check from_file extension == \"php\", else Skip\n        // 2. Build PhpNamespaceIndex from ctx.facts (lazy, cached per pipeline run)\n        // 3. Create PhpResolver with the index\n        // 4. Match resolver result:\n        //    - Source → SpecifierResolution::Resolved { file_id }\n        //    - External → SpecifierResolution::External { package_name }\n        //    - Err → SpecifierResolution::Unresolved\n    }\n}\n\n// In compose.rs, add to compose_pipeline():\n// .add_specifier_reducer(PhpReducer::new())  // always present, after KotlinReducer\n\n// In builtins/mod.rs:\n// pub mod php;",
+      "test_file": "crates/graph/tests/php_reducer_tests.rs",
+      "test_filter": "php_reducer",
+      "verify_command": "cargo xtask verify --filter php_reducer",
+      "deliverables": [
+        "crates/graph/src/reducer/builtins/php.rs",
+        "crates/graph/src/reducer/builtins/mod.rs",
+        "crates/graph/src/compose.rs",
+        "crates/graph/Cargo.toml",
+        "crates/graph/tests/php_reducer_tests.rs"
+      ],
+      "smart": {
+        "specific": "Produces PhpReducer that gates on .php, builds namespace index from facts, resolves via PhpResolver. Wired into compose_pipeline().",
+        "measurable": "cargo xtask verify --filter php_reducer exits 0.",
+        "actionable": "Direct adaptation of KotlinReducer pattern with PhpNamespaceIndex instead of source-root probing.",
+        "relevant": "Connects PHP parsing to graph edge construction.",
+        "timebound": "~100 lines of reducer code, completable in one agent session."
+      },
+      "started_at": "2026-04-09T15:54:23.392638Z",
+      "completed_at": "2026-04-09T16:26:51.863644Z"
+    },
+    {
+      "id": "PHP-009",
+      "title": "Wire PHP into facts extraction pipeline",
+      "status": "done",
+      "depends_on": [
+        "PHP-004",
+        "PHP-005",
+        "PHP-006"
+      ],
+      "objective": "Update extract_file_fact to handle Language::Php files: call PhpParser for lightweight import extraction, then conditionally deep-parse with php-parser for collectors using the file-matching mechanism. Assemble FileFact with annotations from both parser and collectors.",
+      "context_files": [
+        "crates/facts/src/extract.rs",
+        "crates/parser/src/php.rs",
+        "crates/facts/src/custom/traits.rs",
+        "crates/facts/src/custom/registry.rs"
+      ],
+      "interface_contract": "// In extract_file_fact, after the Kotlin branch (line ~155):\n\n// Step 5c (PHP): PHP files use the lightweight custom lexer via PhpParser\n// for import extraction. Deep AST parsing via php-parser runs only when\n// a registered collector needs it for this specific file (file-matching).\nif matches!(language, Language::Php) {\n    let php_parser = filescope_parser::PhpParser;\n    let parsed = filescope_parser::traits::LanguageParser::parse(\n        &php_parser, &content, &rel_path, file_id, interner, diagnostics,\n    );\n\n    let mut annotations = parsed.annotations.clone();\n\n    // Run collectors if any need deep parsing for this PHP file.\n    if registry.needs_deep_parse(&rel_path, language) {\n        // Parse with php-parser for collector AST access.\n        let php_ast = php_parser_crate::parse(&content);\n        let ctx = CollectorContext {\n            ast: AstContext::Php { program: &php_ast },\n            source: &content,\n            path: &rel_path,\n            file_id,\n            imports: &parsed.imports,\n        };\n        // Run collectors, merge actions and annotations (same as TS path).\n        // ...\n    }\n\n    return Some(FileFact {\n        file_id, path: rel_path, category, content_hash,\n        parsed, annotations,\n    });\n}\n\n// Also update the language guard at line ~72:\n// FileCategory::Source(lang) if lang.is_typescript_family() || lang.is_kotlin() || lang.is_php() => lang,",
+      "test_file": "crates/facts/tests/php_extraction_tests.rs",
+      "test_filter": "php_extraction",
+      "verify_command": "cargo xtask verify --filter php_extraction",
+      "deliverables": [
+        "crates/facts/src/extract.rs",
+        "crates/facts/tests/php_extraction_tests.rs"
+      ],
+      "smart": {
+        "specific": "Updates extract_file_fact to accept Language::Php, call PhpParser, conditionally deep-parse with php-parser for collectors, and assemble FileFact.",
+        "measurable": "cargo xtask verify --filter php_extraction exits 0.",
+        "actionable": "Follows the established Kotlin/TypeScript branching pattern in extract.rs.",
+        "relevant": "Connects the PHP parser and collectors to the facts pipeline.",
+        "timebound": "~40 lines of wiring code, completable in one agent session."
+      },
+      "started_at": "2026-04-09T15:02:21.653708Z",
+      "completed_at": "2026-04-09T15:35:54.929641Z"
+    },
+    {
+      "id": "PHP-010",
+      "title": "Composer workspace topology discovery",
+      "status": "done",
+      "depends_on": [
+        "PHP-001"
+      ],
+      "objective": "Create ComposerWorkspaceDiscovery that parses composer.json to extract the package name and produce a single-root-package WorkspaceTopology. Wire it into the composite discovery chain after Maven. Return empty topology when no composer.json exists.",
+      "context_files": [
+        "crates/discovery/src/maven.rs",
+        "crates/discovery/src/lib.rs",
+        "crates/discovery/Cargo.toml",
+        "crates/resolver/src/composite_discovery.rs",
+        "crates/core/src/workspace.rs"
+      ],
+      "interface_contract": "// New file: crates/discovery/src/composer.rs\n\n/// Composer workspace discovery implementation.\n///\n/// Reads `composer.json` from the workspace root and extracts the `\"name\"`\n/// field to build a single-package [`WorkspaceTopology`].\n///\n/// Returns an empty topology when no `composer.json` exists at the root,\n/// enabling language auto-detection to safely probe for PHP projects.\n#[derive(Debug)]\npub struct ComposerWorkspaceDiscovery;\n\nimpl WorkspaceDiscovery for ComposerWorkspaceDiscovery {\n    fn discover(&self, root: &Path, vfs: &dyn Vfs) -> Result<WorkspaceTopology, DiagnosticBag> {\n        // 1. Check root/composer.json exists, else return empty topology\n        // 2. Read and parse as JSON (serde_json)\n        // 3. Extract \"name\" field (e.g. \"personio/monolith\")\n        // 4. Return topology with single WorkspacePackage { name, path: \".\", .. }\n    }\n}\n\n#[derive(Deserialize)]\nstruct ComposerJson {\n    name: Option<String>,\n}\n\n// In composite_discovery.rs, add Composer after Maven in the chain:\n// Priority: pnpm > package.json > Gradle > Maven > Composer > empty\n\n// In discovery/src/lib.rs:\n// pub mod composer;\n// pub use composer::ComposerWorkspaceDiscovery;",
+      "test_file": "crates/discovery/tests/composer_discovery_tests.rs",
+      "test_filter": "composer_discovery",
+      "verify_command": "cargo xtask verify --filter composer_discovery",
+      "deliverables": [
+        "crates/discovery/src/composer.rs",
+        "crates/discovery/src/lib.rs",
+        "crates/resolver/src/composite_discovery.rs",
+        "crates/discovery/tests/composer_discovery_tests.rs"
+      ],
+      "smart": {
+        "specific": "Produces ComposerWorkspaceDiscovery parsing composer.json name into single-root WorkspaceTopology. Wired into composite chain after Maven.",
+        "measurable": "cargo xtask verify --filter composer_discovery exits 0.",
+        "actionable": "Follows MavenWorkspaceDiscovery pattern; JSON parsing via serde_json already in deps.",
+        "relevant": "Enables PHP workspace topology for the reducer pipeline.",
+        "timebound": "~80 lines of discovery code, completable in one agent session."
+      },
+      "started_at": "2026-04-09T13:57:21.266177Z",
+      "completed_at": "2026-04-09T14:07:34.624164Z"
+    },
+    {
+      "id": "PHP-011",
+      "title": "OSS integration tests for PHP (Laravel framework + Matomo)",
+      "status": "done",
+      "depends_on": [
+        "PHP-008",
+        "PHP-009",
+        "PHP-010"
+      ],
+      "objective": "Add Laravel framework and Matomo as OSS integration test repositories. Create collect_php_files helper. Write integration tests exercising the full PHP pipeline: discovery, parsing, resolution, graph construction, and affected-set computation on real codebases.",
+      "context_files": [
+        "crates/integration-tests/src/repos.rs",
+        "crates/integration-tests/src/suite.rs",
+        "crates/integration-tests/src/harness.rs",
+        "crates/integration-tests/Cargo.toml",
+        "crates/integration-tests/tests/kotlin_integration_tests.rs"
+      ],
+      "interface_contract": "// In repos.rs:\n\n/// laravel/framework — Laravel framework, ~1800 PHP files, PSR-4, rich namespace hierarchy.\npub const LARAVEL_FRAMEWORK: (&str, &str, &str) = (\n    \"laravel-framework\",\n    \"https://github.com/laravel/framework\",\n    \"main\",\n);\n\n/// matomo-org/matomo — analytics platform, ~4000 PHP files, mixed PSR-4 + classmap.\npub const MATOMO: (&str, &str, &str) = (\n    \"matomo\",\n    \"https://github.com/matomo-org/matomo\",\n    \"main\",\n);\n\n// In suite.rs, add:\n\n/// Collects all `.php` source files under `root`.\n///\n/// Skips `vendor`, `.git`, `node_modules`, and `build` directories.\npub fn collect_php_files(root: &Path, exclude_prefixes: &[&str]) -> Vec<PathBuf> { /* ... */ }\n\n// Integration tests follow the 5-step standard suite pattern:\n// 1. Parse — assert zero ParseErrors\n// 2. Workspace — composer.json discovery yielded >= 1 package\n// 3. Resolution sample — a known use statement resolves to the correct file\n// 4. Affected-set — changing a leaf file affects < X% of total files\n// 5. Performance — graph build completes within time limit",
+      "test_file": "crates/integration-tests/tests/php_integration_tests.rs",
+      "test_filter": "php_integration",
+      "verify_command": "cargo xtask verify --filter php_integration",
+      "deliverables": [
+        "crates/integration-tests/src/repos.rs",
+        "crates/integration-tests/src/suite.rs",
+        "crates/integration-tests/tests/php_integration_tests.rs"
+      ],
+      "smart": {
+        "specific": "Adds Laravel and Matomo repo constants, collect_php_files helper, and integration tests exercising the full PHP pipeline on real codebases.",
+        "measurable": "cargo xtask verify --filter php_integration exits 0 (with FILESCOPE_OSS=1).",
+        "actionable": "Follows the Kotlin integration test pattern (spring-petclinic).",
+        "relevant": "End-to-end validation that the PHP pipeline works on real-world codebases.",
+        "timebound": "~150 lines of test code, completable in one agent session."
+      },
+      "started_at": "2026-04-09T16:26:57.568365Z",
+      "completed_at": "2026-04-09T16:55:09.126512Z"
+    }
+  ],
+  "phases": [
+    {
+      "id": 0,
+      "name": "Foundation",
+      "task_ids": [
+        "PHP-001"
+      ]
+    },
+    {
+      "id": 1,
+      "name": "Parser",
+      "task_ids": [
+        "PHP-002",
+        "PHP-003",
+        "PHP-004"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "Collector Infrastructure",
+      "task_ids": [
+        "PHP-005",
+        "PHP-006"
+      ]
+    },
+    {
+      "id": 3,
+      "name": "Resolution",
+      "task_ids": [
+        "PHP-007",
+        "PHP-008"
+      ]
+    },
+    {
+      "id": 4,
+      "name": "Pipeline Integration",
+      "task_ids": [
+        "PHP-009",
+        "PHP-010"
+      ]
+    },
+    {
+      "id": 5,
+      "name": "End-to-End Validation",
+      "task_ids": [
+        "PHP-011"
+      ]
+    }
+  ]
+}

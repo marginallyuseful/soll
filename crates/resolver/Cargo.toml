@@ -9,6 +9,7 @@ workspace = true
 
 [dependencies]
 filescope-core = { path = "../core" }
+filescope-discovery = { path = "../discovery" }
 filescope-facts = { path = "../facts" }
 filescope-lockfile = { path = "../lockfile" }
 filescope-parser = { path = "../parser" }
