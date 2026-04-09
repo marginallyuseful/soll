@@ -162,6 +162,15 @@ impl GitIndex {
     pub fn oid_pairs(&self) -> impl Iterator<Item = (&[u8], &[u8; 20])> {
         self.entries.iter().map(|e| (e.path.as_slice(), &e.oid))
     }
+
+    /// Construct a `GitIndex` directly from a pre-built list of entries.
+    ///
+    /// Useful for testing and for callers (e.g. the discovery layer) that
+    /// already hold a parsed entry list and want to hand it to `CacheValidator`
+    /// without re-serialising to a binary blob.
+    pub fn from_entries(entries: Vec<IndexEntry>) -> Self {
+        GitIndex { entries }
+    }
 }
 
 // ── Internal parsing helpers ──────────────────────────────────────────────────
