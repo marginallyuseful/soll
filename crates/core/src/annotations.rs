@@ -76,13 +76,44 @@ impl Annotations {
         }
     }
 
+    /// Serializes `value` as JSON bytes and stores it under `key`.
+    ///
+    /// Use this when the stored value must be readable as a
+    /// [`serde_json::Value`] via [`get`](Self::get), since postcard's binary
+    /// format is not compatible with `serde_json::Value`'s deserializer.
+    ///
+    /// If `key` already exists, its value is overwritten in place.
+    /// If `key` is new, it is appended to the end.
+    pub fn set_json<T: Serialize>(&mut self, key: &str, value: &T) {
+        let bytes = serde_json::to_vec(value).expect("JSON serialization must not fail");
+        if let Some(entry) = self.entries.iter_mut().find(|e| e.key == key) {
+            entry.value = bytes;
+        } else {
+            self.entries.push(Annotation {
+                key: key.to_owned(),
+                value: bytes,
+            });
+        }
+    }
+
     /// Deserializes the value stored under `key` as type `T`.
     ///
-    /// Returns `None` if the key is absent or if deserialization fails
-    /// (e.g. the stored bytes were written with a different type).
+    /// Tries postcard deserialization first. If that fails, falls back to
+    /// JSON deserialization. This dual strategy allows values stored via
+    /// [`set`] (postcard) and [`set_json`](Self::set_json) (JSON) to be
+    /// retrieved with the same method.
+    ///
+    /// Returns `None` if the key is absent or if both postcard and JSON
+    /// deserialization fail (e.g. the stored bytes were written with a
+    /// different type).
     pub fn get<T: DeserializeOwned>(&self, key: &str) -> Option<T> {
         let entry = self.entries.iter().find(|e| e.key == key)?;
-        postcard::from_bytes(&entry.value).ok()
+        // Try postcard first (the common case for most annotations).
+        if let Ok(val) = postcard::from_bytes(&entry.value) {
+            return Some(val);
+        }
+        // Fall back to JSON for values written via set_json (e.g. spring.route).
+        serde_json::from_slice(&entry.value).ok()
     }
 
     /// Returns `true` if an annotation with the given `key` exists.

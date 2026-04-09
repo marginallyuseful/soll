@@ -21,5 +21,8 @@ napi = { version = "2", features = ["napi4"] }
 napi-derive = "2"
 rustc-hash = "2"
 
+[dev-dependencies]
+serde = { version = "1", features = ["derive"] }
+
 [build-dependencies]
 napi-build = "2"

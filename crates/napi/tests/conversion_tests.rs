@@ -50,9 +50,11 @@ fn napi_conversion_empty_diagnostic_bag() {
 fn napi_conversion_js_affected_file_equality() {
     let a = JsAffectedFile {
         path: "src/app.ts".to_string(),
+        annotations: vec![],
     };
     let b = JsAffectedFile {
         path: "src/app.ts".to_string(),
+        annotations: vec![],
     };
     assert_eq!(a, b);
 }

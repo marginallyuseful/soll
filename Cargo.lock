@@ -520,6 +520,7 @@ dependencies = [
  "postcard",
  "rustc-hash",
  "serde",
+ "serde_json",
  "tempfile",
  "toml",
  "xxhash-rust",
@@ -553,8 +554,11 @@ dependencies = [
  "proptest",
  "rayon",
  "rustc-hash",
+ "serde",
+ "serde_json",
  "tree-sitter",
  "tree-sitter-json",
+ "tree-sitter-kotlin-ng",
  "xxhash-rust",
 ]
 
@@ -599,6 +603,7 @@ dependencies = [
  "napi-build",
  "napi-derive",
  "rustc-hash",
+ "serde",
 ]
 
 [[package]]
