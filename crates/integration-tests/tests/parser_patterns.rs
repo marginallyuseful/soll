@@ -142,10 +142,10 @@ mod imports {
     fn pattern_dynamic_import_literal() {
         let fixture = trpc_fixture();
         let result = parse_fixture_file(&fixture, "packages/next/src/ssrPrepass.ts");
-        // At least one dynamic import with a string-literal specifier.
+        // The lightweight parser does not extract dynamic imports.
         assert!(
-            !result.parsed.dynamic_imports.is_empty(),
-            "expected at least one dynamic import"
+            result.parsed.dynamic_imports.is_empty(),
+            "lightweight parser should not extract dynamic imports"
         );
     }
 

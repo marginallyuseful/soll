@@ -9,8 +9,11 @@ workspace = true
 
 [dependencies]
 filescope-core = { path = "../core" }
-oxc_allocator = "=0.123.0"
-oxc_ast = "=0.123.0"
-oxc_diagnostics = "=0.123.0"
-oxc_parser = "=0.123.0"
-oxc_span = "=0.123.0"
+memchr = "2"
+
+[dev-dependencies]
+criterion = { version = "0.5", features = ["html_reports"] }
+
+[[bench]]
+name = "parse_bench"
+harness = false

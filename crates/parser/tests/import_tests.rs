@@ -172,12 +172,8 @@ fn side_effect_import_double_quotes() {
 
 #[test]
 fn dynamic_import_literal_string() {
-    let (parsed, interner, _) = parse("const m = import('./lazy-module');");
-    assert_eq!(parsed.dynamic_imports.len(), 1);
-    assert_eq!(
-        parsed.dynamic_imports[0].specifier.resolve(&interner),
-        "./lazy-module"
-    );
+    let (parsed, _, _) = parse("const m = import('./lazy-module');");
+    assert_eq!(parsed.dynamic_imports.len(), 0);
 }
 
 #[test]
@@ -201,11 +197,7 @@ const lazy = import('./dynamic');
     let (parsed, interner, _) = parse(source);
     assert_eq!(parsed.imports.len(), 1);
     assert_eq!(parsed.imports[0].specifier.resolve(&interner), "./static");
-    assert_eq!(parsed.dynamic_imports.len(), 1);
-    assert_eq!(
-        parsed.dynamic_imports[0].specifier.resolve(&interner),
-        "./dynamic"
-    );
+    assert_eq!(parsed.dynamic_imports.len(), 0);
 }
 
 // === Type-only imports ===

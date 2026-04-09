@@ -1,0 +1,152 @@
+//! Edge case tests for the lightweight parser (LPARSE-007).
+//!
+//! Tests hashbang handling, decorator skipping, error recovery, and
+//! non-TS import specifiers (CSS, JSON, SVG).
+
+use filescope_core::{DiagnosticBag, FileId, Interner};
+use filescope_parser::ts_parser::parse_typescript;
+use filescope_parser::types::ExportKind;
+
+fn parse(source: &str) -> (filescope_parser::ParsedFile, Interner) {
+    let mut interner = Interner::new();
+    let mut diagnostics = DiagnosticBag::new();
+    let file_id = FileId::new(interner.intern("test.ts"));
+    let parsed = parse_typescript(
+        source,
+        file_id,
+        false,
+        false,
+        &mut interner,
+        &mut diagnostics,
+    );
+    (parsed, interner)
+}
+
+// ── Hashbang ─────────────────────────────────────────────────────────────────
+
+#[test]
+fn parser_edge_cases_hashbang_before_imports() {
+    let source = "#!/usr/bin/env node\nimport { foo } from './mod';";
+    let (parsed, interner) = parse(source);
+    assert_eq!(parsed.imports.len(), 1);
+    assert_eq!(parsed.imports[0].specifier.resolve(&interner), "./mod");
+}
+
+#[test]
+fn parser_edge_cases_hashbang_only() {
+    let source = "#!/usr/bin/env node\n";
+    let (parsed, _) = parse(source);
+    assert!(parsed.imports.is_empty());
+    assert!(parsed.exports.is_empty());
+}
+
+// ── Decorators ───────────────────────────────────────────────────────────────
+
+#[test]
+fn parser_edge_cases_decorator_export_class() {
+    let source = "@decorator\nexport class Foo {}";
+    let (parsed, interner) = parse(source);
+    assert_eq!(parsed.exports.len(), 1);
+    assert!(matches!(parsed.exports[0].kind, ExportKind::Named));
+    assert_eq!(interner.resolve(parsed.exports[0].names[0].local.0), "Foo");
+}
+
+#[test]
+fn parser_edge_cases_decorator_with_args_export_class() {
+    let source = "@decorator(arg1, arg2)\nexport class Foo {}";
+    let (parsed, interner) = parse(source);
+    assert_eq!(parsed.exports.len(), 1);
+    assert_eq!(interner.resolve(parsed.exports[0].names[0].local.0), "Foo");
+}
+
+#[test]
+fn parser_edge_cases_decorator_chain_export() {
+    let source = "@foo.bar.baz\nexport class Foo {}";
+    let (parsed, interner) = parse(source);
+    assert_eq!(parsed.exports.len(), 1);
+    assert_eq!(interner.resolve(parsed.exports[0].names[0].local.0), "Foo");
+}
+
+#[test]
+fn parser_edge_cases_decorator_export_default_class() {
+    let source = "@decorator\nexport default class Foo {}";
+    let (parsed, interner) = parse(source);
+    assert_eq!(parsed.exports.len(), 1);
+    assert!(matches!(parsed.exports[0].kind, ExportKind::Default));
+    assert_eq!(interner.resolve(parsed.exports[0].names[0].local.0), "Foo");
+}
+
+#[test]
+fn parser_edge_cases_stacked_decorators() {
+    let source = "@dec1\n@dec2(args)\nexport class Foo {}";
+    let (parsed, interner) = parse(source);
+    assert_eq!(parsed.exports.len(), 1);
+    assert_eq!(interner.resolve(parsed.exports[0].names[0].local.0), "Foo");
+}
+
+// ── Error recovery ───────────────────────────────────────────────────────────
+
+#[test]
+fn parser_edge_cases_empty_file() {
+    let (parsed, _) = parse("");
+    assert!(parsed.imports.is_empty());
+    assert!(parsed.exports.is_empty());
+}
+
+#[test]
+fn parser_edge_cases_garbage_only() {
+    let (parsed, _) = parse("asdf 1234 @@@ +++");
+    assert!(parsed.imports.is_empty());
+    assert!(parsed.exports.is_empty());
+}
+
+#[test]
+fn parser_edge_cases_malformed_import_recovers() {
+    // Malformed import followed by valid import — recovery should pick up the second.
+    let source = "import { from\nimport { foo } from './mod';";
+    let (parsed, interner) = parse(source);
+    // The second import should be parsed.
+    assert!(
+        parsed
+            .imports
+            .iter()
+            .any(|i| i.specifier.resolve(&interner) == "./mod"),
+        "expected import from './mod', got {:?}",
+        parsed
+            .imports
+            .iter()
+            .map(|i| i.specifier.resolve(&interner))
+            .collect::<Vec<_>>()
+    );
+}
+
+// ── Non-TS import specifiers ─────────────────────────────────────────────────
+
+#[test]
+fn parser_edge_cases_css_import() {
+    let (parsed, interner) = parse("import './styles.css';");
+    assert_eq!(parsed.imports.len(), 1);
+    assert!(parsed.imports[0].is_side_effect);
+    assert_eq!(
+        parsed.imports[0].specifier.resolve(&interner),
+        "./styles.css"
+    );
+}
+
+#[test]
+fn parser_edge_cases_json_import() {
+    let (parsed, interner) = parse("import data from './data.json';");
+    assert_eq!(parsed.imports.len(), 1);
+    assert_eq!(
+        parsed.imports[0].specifier.resolve(&interner),
+        "./data.json"
+    );
+}
+
+#[test]
+fn parser_edge_cases_svg_import() {
+    let (parsed, interner) = parse("import './icon.svg';");
+    assert_eq!(parsed.imports.len(), 1);
+    assert!(parsed.imports[0].is_side_effect);
+    assert_eq!(parsed.imports[0].specifier.resolve(&interner), "./icon.svg");
+}

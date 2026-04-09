@@ -1,0 +1,699 @@
+//! Lightweight TypeScript import/export parser.
+//!
+//! Uses the minimal [`Lexer`](crate::token::Lexer) to extract static import
+//! and export statements directly from source text. Does NOT extract dynamic
+//! `import()` calls — `ParsedFile::dynamic_imports` is always empty.
+//!
+//! The entry point is [`parse_typescript`], which has the same signature as the
+//! OXC-backed version so callers can swap between them without changes.
+
+use filescope_core::{DiagnosticBag, FileId, Interner, ModuleSpecifier, Span, SymbolId};
+
+use crate::token::{Lexer, TokenKind};
+use crate::types::{
+    ExportKind, ExportRecord, ExportedName, ImportRecord, ImportedName, ParsedFile,
+};
+
+/// Parses a TypeScript/TSX source string into a [`ParsedFile`] using the
+/// lightweight custom lexer.
+///
+/// Extracts static import and export declarations. Does NOT extract dynamic
+/// `import()` calls — `dynamic_imports` is always empty. The `is_tsx` and
+/// `is_dts` flags are accepted for API compatibility but have no effect.
+pub fn parse_typescript(
+    source: &str,
+    file_id: FileId,
+    _is_tsx: bool,
+    _is_dts: bool,
+    interner: &mut Interner,
+    _diagnostics: &mut DiagnosticBag,
+) -> ParsedFile {
+    // Skip hashbang line if present (e.g. `#!/usr/bin/env node`).
+    let effective_source = if source.starts_with("#!") {
+        match source.find('\n') {
+            Some(pos) => &source[pos + 1..],
+            None => "",
+        }
+    } else {
+        source
+    };
+
+    let mut lexer = Lexer::new(effective_source);
+    let mut imports: Vec<ImportRecord> = Vec::new();
+    let mut exports: Vec<ExportRecord> = Vec::new();
+
+    loop {
+        let tok = lexer.next_token();
+        match tok.kind {
+            TokenKind::Import => {
+                if let Some(record) =
+                    parse_import(&mut lexer, effective_source, tok.span.start, interner)
+                {
+                    imports.push(record);
+                }
+            }
+            TokenKind::Export => {
+                if let Some(record) =
+                    parse_export(&mut lexer, effective_source, tok.span.start, interner)
+                {
+                    exports.push(record);
+                }
+            }
+            // Decorator before export: `@decorator export class …`
+            TokenKind::At => {
+                skip_decorator(&mut lexer);
+                // After skipping the decorator, check if next is Export.
+                let next = lexer.peek();
+                if next.kind == TokenKind::Export {
+                    let export_tok = lexer.next_token();
+                    if let Some(record) = parse_export(
+                        &mut lexer,
+                        effective_source,
+                        export_tok.span.start,
+                        interner,
+                    ) {
+                        exports.push(record);
+                    }
+                } else if next.kind == TokenKind::At {
+                    // Stacked decorators — the main loop will handle the next @.
+                    continue;
+                }
+                // Otherwise: not export after decorator, main loop continues.
+            }
+            TokenKind::EOF => break,
+            _ => {
+                let next = lexer.skip_to_next_top_level_import_export();
+                match next.kind {
+                    TokenKind::Import => {
+                        if let Some(record) =
+                            parse_import(&mut lexer, effective_source, next.span.start, interner)
+                        {
+                            imports.push(record);
+                        }
+                    }
+                    TokenKind::Export => {
+                        if let Some(record) =
+                            parse_export(&mut lexer, effective_source, next.span.start, interner)
+                        {
+                            exports.push(record);
+                        }
+                    }
+                    TokenKind::EOF => break,
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    ParsedFile {
+        file_id,
+        imports,
+        exports,
+        dynamic_imports: Vec::new(),
+    }
+}
+
+/// Skip a decorator expression: `@ident.chain(args)`.
+///
+/// Consumes the identifier chain (dot-separated names) and an optional
+/// balanced-parentheses argument list. Does NOT parse the arguments.
+fn skip_decorator(lexer: &mut Lexer<'_>) {
+    // Consume identifier chain: @ident.ident.ident
+    loop {
+        let tok = lexer.next_token();
+        if tok.kind != TokenKind::Ident {
+            break;
+        }
+        if lexer.peek().kind == TokenKind::Dot {
+            lexer.next_token(); // consume `.`
+        } else {
+            break;
+        }
+    }
+
+    // Optional parenthesised arguments: @decorator(args)
+    if lexer.peek().kind == TokenKind::LParen {
+        lexer.next_token(); // consume `(`
+        let mut depth: u32 = 1;
+        while depth > 0 {
+            let tok = lexer.next_token();
+            match tok.kind {
+                TokenKind::LParen => depth += 1,
+                TokenKind::RParen => depth -= 1,
+                TokenKind::EOF => break,
+                _ => {}
+            }
+        }
+    }
+}
+
+// ── Import parsing ───────────────────────────────────────────────────────────
+
+/// Accumulated binding information for an import being parsed.
+struct ImportBindings {
+    /// The default binding, e.g. `Foo` in `import Foo from '…'`.
+    default: Option<SymbolId>,
+    /// The namespace binding, e.g. `ns` in `import * as ns from '…'`.
+    namespace: Option<SymbolId>,
+    /// Named bindings from `{ a, b as c }`.
+    names: Vec<ImportedName>,
+    /// Whether the import carries the `type` modifier.
+    is_type_only: bool,
+}
+
+/// Parse a single static `import` declaration.
+///
+/// Called when the lexer has already consumed the `import` keyword. Returns
+/// `None` if the statement cannot be parsed (e.g. a dynamic `import()` call).
+fn parse_import(
+    lexer: &mut Lexer<'_>,
+    source: &str,
+    start: u32,
+    interner: &mut Interner,
+) -> Option<ImportRecord> {
+    // Bail on dynamic import: `import(…)`
+    if lexer.peek().kind == TokenKind::LParen {
+        return None;
+    }
+
+    let mut bindings = ImportBindings {
+        default: None,
+        namespace: None,
+        names: Vec::new(),
+        is_type_only: false,
+    };
+
+    // Detect `import type …` — but only when `type` is followed by `{`, `*`,
+    // or an identifier. If followed by `from` it means `import type from '…'`
+    // where `type` is the default binding name.
+    if lexer.peek().kind == TokenKind::Type {
+        lexer.next_token(); // consume `type`
+        let after_type = lexer.peek().kind;
+        if matches!(
+            after_type,
+            TokenKind::LBrace | TokenKind::Star | TokenKind::Ident
+        ) {
+            bindings.is_type_only = true;
+        } else {
+            // `type` is the default binding identifier.
+            bindings.default = Some(SymbolId::new(interner.intern("type")));
+            return finish_with_from(lexer, source, start, &bindings, interner);
+        }
+    }
+
+    let tok = lexer.next_token();
+    match tok.kind {
+        // Side-effect import: `import './mod'`
+        TokenKind::StringLiteral => {
+            let specifier = strip_quotes_and_intern(source, tok.span, interner);
+            return Some(ImportRecord {
+                specifier,
+                names: Vec::new(),
+                default: None,
+                namespace: None,
+                is_type_only: bindings.is_type_only,
+                is_side_effect: true,
+                span: Span {
+                    start,
+                    end: tok.span.end,
+                },
+            });
+        }
+
+        // Named imports: `{ a, b as c }`
+        TokenKind::LBrace => {
+            bindings.names = parse_named_bindings(lexer, source, interner);
+        }
+
+        // Namespace import: `* as ns`
+        TokenKind::Star => {
+            bindings.namespace = parse_namespace_binding(lexer, source, interner);
+        }
+
+        // Default import, possibly combined with named or namespace.
+        TokenKind::Ident => {
+            let ident_text = &source[tok.span.start as usize..tok.span.end as usize];
+            bindings.default = Some(SymbolId::new(interner.intern(ident_text)));
+
+            if lexer.peek().kind == TokenKind::Comma {
+                lexer.next_token(); // consume `,`
+                match lexer.peek().kind {
+                    TokenKind::LBrace => {
+                        lexer.next_token(); // consume `{`
+                        bindings.names = parse_named_bindings(lexer, source, interner);
+                    }
+                    TokenKind::Star => {
+                        lexer.next_token(); // consume `*`
+                        bindings.namespace = parse_namespace_binding(lexer, source, interner);
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        _ => return None,
+    }
+
+    finish_with_from(lexer, source, start, &bindings, interner)
+}
+
+/// Expect `from <StringLiteral>` and build the final [`ImportRecord`].
+fn finish_with_from(
+    lexer: &mut Lexer<'_>,
+    source: &str,
+    start: u32,
+    bindings: &ImportBindings,
+    interner: &mut Interner,
+) -> Option<ImportRecord> {
+    if lexer.next_token().kind != TokenKind::From {
+        return None;
+    }
+
+    let str_tok = lexer.next_token();
+    if str_tok.kind != TokenKind::StringLiteral {
+        return None;
+    }
+
+    let specifier = strip_quotes_and_intern(source, str_tok.span, interner);
+
+    Some(ImportRecord {
+        specifier,
+        names: bindings.names.clone(),
+        default: bindings.default,
+        namespace: bindings.namespace,
+        is_type_only: bindings.is_type_only,
+        is_side_effect: false,
+        span: Span {
+            start,
+            end: str_tok.span.end,
+        },
+    })
+}
+
+// ── Binding helpers ──────────────────────────────────────────────────────────
+
+/// Parse the contents of a named import clause `{ a, b as c, … }`.
+///
+/// Assumes the opening `{` has already been consumed.
+fn parse_named_bindings(
+    lexer: &mut Lexer<'_>,
+    source: &str,
+    interner: &mut Interner,
+) -> Vec<ImportedName> {
+    let mut names = Vec::new();
+
+    loop {
+        let tok = lexer.next_token();
+        match tok.kind {
+            TokenKind::RBrace | TokenKind::EOF => break,
+            TokenKind::Comma => continue,
+            _ => {
+                let imported_text = &source[tok.span.start as usize..tok.span.end as usize];
+                let imported_id = interner.intern(imported_text);
+
+                if lexer.peek().kind == TokenKind::As {
+                    lexer.next_token(); // consume `as`
+                    let alias_tok = lexer.next_token();
+                    let local_text =
+                        &source[alias_tok.span.start as usize..alias_tok.span.end as usize];
+                    let local_id = interner.intern(local_text);
+                    names.push(ImportedName {
+                        local: SymbolId::new(local_id),
+                        imported: SymbolId::new(imported_id),
+                    });
+                } else {
+                    names.push(ImportedName {
+                        local: SymbolId::new(imported_id),
+                        imported: SymbolId::new(imported_id),
+                    });
+                }
+            }
+        }
+    }
+
+    names
+}
+
+/// Parse `* as ns` — assumes `*` has already been consumed.
+fn parse_namespace_binding(
+    lexer: &mut Lexer<'_>,
+    source: &str,
+    interner: &mut Interner,
+) -> Option<SymbolId> {
+    if lexer.peek().kind != TokenKind::As {
+        return None;
+    }
+    lexer.next_token(); // consume `as`
+
+    let alias_tok = lexer.next_token();
+    if alias_tok.kind != TokenKind::Ident {
+        return None;
+    }
+
+    let alias_text = &source[alias_tok.span.start as usize..alias_tok.span.end as usize];
+    Some(SymbolId::new(interner.intern(alias_text)))
+}
+
+// ── String helpers ───────────────────────────────────────────────────────────
+
+/// Intern a module specifier, stripping the surrounding quote characters.
+fn strip_quotes_and_intern(source: &str, span: Span, interner: &mut Interner) -> ModuleSpecifier {
+    let raw = &source[span.start as usize..span.end as usize];
+    let inner = if raw.len() >= 2 {
+        &raw[1..raw.len() - 1]
+    } else {
+        raw
+    };
+    ModuleSpecifier::new(interner.intern(inner))
+}
+
+/// Extract the source text for a token span.
+fn span_text(source: &str, span: Span) -> &str {
+    &source[span.start as usize..span.end as usize]
+}
+
+// ── Export parsing ───────────────────────────────────────────────────────────
+
+/// Parse a single `export` statement. Called after the `export` keyword.
+fn parse_export(
+    lexer: &mut Lexer<'_>,
+    source: &str,
+    start: u32,
+    interner: &mut Interner,
+) -> Option<ExportRecord> {
+    let tok = lexer.next_token();
+    match tok.kind {
+        // export { a, b } [from '…']
+        TokenKind::LBrace => parse_export_clause(lexer, source, start, interner, false),
+
+        // export * [as ns] from '…'
+        TokenKind::Star => parse_export_star(lexer, source, start, interner, false),
+
+        // export type …
+        TokenKind::Type => parse_export_type(lexer, source, start, interner),
+
+        // export default …
+        TokenKind::Default => parse_export_default(lexer, source, start, interner),
+
+        // export const/let/var name = …
+        TokenKind::Const | TokenKind::Let | TokenKind::Var => {
+            let name_tok = lexer.next_token();
+            if name_tok.kind == TokenKind::Ident {
+                let sym = SymbolId::new(interner.intern(span_text(source, name_tok.span)));
+                Some(ExportRecord {
+                    kind: ExportKind::Named,
+                    names: vec![ExportedName {
+                        local: sym,
+                        exported: sym,
+                    }],
+                    is_type_only: false,
+                    span: Span {
+                        start,
+                        end: name_tok.span.end,
+                    },
+                })
+                // Body/initializer skipped by the main loop calling skip_to_next
+            } else {
+                None
+            }
+        }
+
+        // export function/class/interface/enum Name …
+        TokenKind::Function | TokenKind::Class | TokenKind::Interface | TokenKind::Enum => {
+            let name_tok = lexer.next_token();
+            if name_tok.kind == TokenKind::Ident {
+                let sym = SymbolId::new(interner.intern(span_text(source, name_tok.span)));
+                Some(ExportRecord {
+                    kind: ExportKind::Named,
+                    names: vec![ExportedName {
+                        local: sym,
+                        exported: sym,
+                    }],
+                    is_type_only: false,
+                    span: Span {
+                        start,
+                        end: name_tok.span.end,
+                    },
+                })
+            } else {
+                None
+            }
+        }
+
+        _ => None,
+    }
+}
+
+/// Parse `{ a, b as c } [from '…']` after the opening `{`.
+fn parse_export_clause(
+    lexer: &mut Lexer<'_>,
+    source: &str,
+    start: u32,
+    interner: &mut Interner,
+    is_type_only: bool,
+) -> Option<ExportRecord> {
+    let names = parse_export_named_bindings(lexer, source, interner);
+
+    // Check for `from '…'` — makes it a re-export.
+    if lexer.peek().kind == TokenKind::From {
+        lexer.next_token(); // consume `from`
+        let str_tok = lexer.next_token();
+        if str_tok.kind == TokenKind::StringLiteral {
+            let source_spec = strip_quotes_and_intern(source, str_tok.span, interner);
+            return Some(ExportRecord {
+                kind: ExportKind::ReExportNamed {
+                    source: source_spec,
+                },
+                names,
+                is_type_only,
+                span: Span {
+                    start,
+                    end: str_tok.span.end,
+                },
+            });
+        }
+    }
+
+    Some(ExportRecord {
+        kind: ExportKind::Named,
+        names,
+        is_type_only,
+        span: Span {
+            start,
+            end: lexer.peek().span.start,
+        },
+    })
+}
+
+/// Parse the specifiers inside `{ a, b as c, type Foo }` for exports.
+///
+/// Handles per-specifier `type` modifier: `{ type Foo, bar }`.
+fn parse_export_named_bindings(
+    lexer: &mut Lexer<'_>,
+    source: &str,
+    interner: &mut Interner,
+) -> Vec<ExportedName> {
+    let mut names = Vec::new();
+    loop {
+        let tok = lexer.next_token();
+        match tok.kind {
+            TokenKind::RBrace | TokenKind::EOF => break,
+            TokenKind::Comma => continue,
+            // Per-specifier `type` modifier — consume, then read actual name.
+            TokenKind::Type => {
+                let next = lexer.peek();
+                match next.kind {
+                    TokenKind::Ident => {
+                        let name_tok = lexer.next_token();
+                        let (local, exported) =
+                            parse_export_maybe_alias(lexer, source, name_tok.span, interner);
+                        names.push(ExportedName { local, exported });
+                    }
+                    TokenKind::Comma | TokenKind::RBrace | TokenKind::EOF => {
+                        // `type` is itself the export name.
+                        let sym = SymbolId::new(interner.intern("type"));
+                        names.push(ExportedName {
+                            local: sym,
+                            exported: sym,
+                        });
+                    }
+                    _ => {}
+                }
+            }
+            _ => {
+                let (local, exported) = parse_export_maybe_alias(lexer, source, tok.span, interner);
+                names.push(ExportedName { local, exported });
+            }
+        }
+    }
+    names
+}
+
+/// Check for `as alias` after an export specifier name.
+/// Returns `(local, exported)`.
+fn parse_export_maybe_alias(
+    lexer: &mut Lexer<'_>,
+    source: &str,
+    name_span: Span,
+    interner: &mut Interner,
+) -> (SymbolId, SymbolId) {
+    let name_text = span_text(source, name_span);
+    if lexer.peek().kind == TokenKind::As {
+        lexer.next_token(); // consume `as`
+        let alias_tok = lexer.next_token();
+        let alias_text = span_text(source, alias_tok.span);
+        (
+            SymbolId::new(interner.intern(name_text)),
+            SymbolId::new(interner.intern(alias_text)),
+        )
+    } else {
+        let sym = SymbolId::new(interner.intern(name_text));
+        (sym, sym)
+    }
+}
+
+/// Parse `* [as ns] from '…'`.
+fn parse_export_star(
+    lexer: &mut Lexer<'_>,
+    source: &str,
+    start: u32,
+    interner: &mut Interner,
+    is_type_only: bool,
+) -> Option<ExportRecord> {
+    let namespace = if lexer.peek().kind == TokenKind::As {
+        lexer.next_token(); // consume `as`
+        let name_tok = lexer.next_token();
+        if name_tok.kind == TokenKind::Ident {
+            Some(SymbolId::new(
+                interner.intern(span_text(source, name_tok.span)),
+            ))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    if lexer.next_token().kind != TokenKind::From {
+        return None;
+    }
+    let str_tok = lexer.next_token();
+    if str_tok.kind != TokenKind::StringLiteral {
+        return None;
+    }
+
+    let source_spec = strip_quotes_and_intern(source, str_tok.span, interner);
+    let kind = match namespace {
+        Some(ns) => ExportKind::ReExportNamespace {
+            source: source_spec,
+            namespace: ns,
+        },
+        None => ExportKind::ReExportWildcard {
+            source: source_spec,
+        },
+    };
+
+    Some(ExportRecord {
+        kind,
+        names: vec![],
+        is_type_only,
+        span: Span {
+            start,
+            end: str_tok.span.end,
+        },
+    })
+}
+
+/// Dispatch `export type …` — could be type-only clause, wildcard, or type alias.
+fn parse_export_type(
+    lexer: &mut Lexer<'_>,
+    source: &str,
+    start: u32,
+    interner: &mut Interner,
+) -> Option<ExportRecord> {
+    let tok = lexer.next_token();
+    match tok.kind {
+        // export type { … }
+        TokenKind::LBrace => parse_export_clause(lexer, source, start, interner, true),
+
+        // export type * …
+        TokenKind::Star => parse_export_star(lexer, source, start, interner, true),
+
+        // export type Foo …
+        TokenKind::Ident => {
+            let name = span_text(source, tok.span);
+            // Check for `=` → type alias: `export type Foo = …`
+            if lexer.peek().kind == TokenKind::Eq {
+                let sym = SymbolId::new(interner.intern(name));
+                Some(ExportRecord {
+                    kind: ExportKind::Named,
+                    names: vec![ExportedName {
+                        local: sym,
+                        exported: sym,
+                    }],
+                    is_type_only: true,
+                    span: Span {
+                        start,
+                        end: tok.span.end,
+                    },
+                })
+                // Initializer skipped by main loop
+            } else {
+                // `type` used as an identifier name (rare)
+                let sym = SymbolId::new(interner.intern(name));
+                Some(ExportRecord {
+                    kind: ExportKind::Named,
+                    names: vec![ExportedName {
+                        local: sym,
+                        exported: sym,
+                    }],
+                    is_type_only: false,
+                    span: Span {
+                        start,
+                        end: tok.span.end,
+                    },
+                })
+            }
+        }
+
+        _ => None,
+    }
+}
+
+/// Parse `export default …`.
+fn parse_export_default(
+    lexer: &mut Lexer<'_>,
+    source: &str,
+    start: u32,
+    interner: &mut Interner,
+) -> Option<ExportRecord> {
+    let tok = lexer.next_token();
+
+    let names = match tok.kind {
+        TokenKind::Function | TokenKind::Class => {
+            if lexer.peek().kind == TokenKind::Ident {
+                let name_tok = lexer.next_token();
+                let local_sym = SymbolId::new(interner.intern(span_text(source, name_tok.span)));
+                let default_sym = SymbolId::new(interner.intern("default"));
+                vec![ExportedName {
+                    local: local_sym,
+                    exported: default_sym,
+                }]
+            } else {
+                vec![]
+            }
+        }
+        _ => vec![],
+    };
+
+    Some(ExportRecord {
+        kind: ExportKind::Default,
+        names,
+        is_type_only: false,
+        span: Span {
+            start,
+            end: tok.span.end,
+        },
+    })
+    // Body/expression skipped by main loop
+}

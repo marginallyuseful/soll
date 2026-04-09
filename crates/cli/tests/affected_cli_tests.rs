@@ -12,7 +12,7 @@ use filescope_core::annotations::Annotations;
 use filescope_core::{MemoryFs, WorkspaceTopology};
 use filescope_graph::affected::AffectedSet;
 use filescope_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
-    use filescope_graph::reducer::cache::ReducerCache;
+use filescope_graph::reducer::cache::ReducerCache;
 
 // ---------------------------------------------------------------------------
 // Helper: build a graph from MemoryFs files and return the build result.
