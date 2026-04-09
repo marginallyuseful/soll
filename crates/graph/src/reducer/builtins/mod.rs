@@ -11,6 +11,8 @@ pub mod exact_match;
 pub mod extension_probe;
 /// File-relative specifier resolution via path joining and file-set lookup.
 pub mod file_relative;
+/// Kotlin package-qualified import resolution.
+pub mod kotlin;
 /// Lockfile-based package specifier resolution.
 pub mod package_manager;
 /// Shared file-relative resolution utilities used by multiple reducers.
@@ -19,5 +21,3 @@ pub mod resolve_utils;
 pub mod tsconfig_paths;
 /// Workspace package specifier resolution.
 pub mod workspace;
-/// Kotlin package-qualified import resolution.
-pub mod kotlin;

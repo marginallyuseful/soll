@@ -71,3 +71,14 @@ pub const BACKSTAGE: (&str, &str, &str) = (
     "https://github.com/backstage/backstage",
     "main",
 );
+
+/// spring-projects/spring-petclinic — canonical Spring Boot Kotlin sample app.
+///
+/// Exercises the full Kotlin pipeline: tree-sitter parsing, convention-based
+/// resolution, Maven workspace discovery, and Spring route annotation
+/// collection against a real-world Spring Boot project.
+pub const SPRING_PETCLINIC: (&str, &str, &str) = (
+    "spring-petclinic",
+    "https://github.com/spring-petclinic/spring-petclinic-kotlin",
+    "main",
+);

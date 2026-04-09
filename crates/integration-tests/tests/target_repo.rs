@@ -14,7 +14,7 @@
 use filescope_core::vfs::OsFs;
 use filescope_graph::affected::AffectedSet;
 use filescope_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
-    use filescope_graph::reducer::cache::ReducerCache;
+use filescope_graph::reducer::cache::ReducerCache;
 
 use integration_tests::harness::RepoFixture;
 use integration_tests::suite::{collect_ts_files, discover_workspace};

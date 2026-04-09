@@ -158,7 +158,10 @@ mod kotlin_resolver {
             &vfs,
         );
 
-        assert!(result.is_err(), "Should fail for non-existent workspace file");
+        assert!(
+            result.is_err(),
+            "Should fail for non-existent workspace file"
+        );
     }
 
     // --- Wildcard imports ---

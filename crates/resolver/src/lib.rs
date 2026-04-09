@@ -10,6 +10,7 @@ pub mod composite_discovery;
 pub mod dependency_index;
 pub mod extension_probing;
 pub mod kotlin;
+pub mod kotlin_index;
 pub mod lockfile;
 pub mod package_json;
 pub mod package_json_discovery;

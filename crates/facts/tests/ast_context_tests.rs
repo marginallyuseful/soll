@@ -72,8 +72,14 @@ mod ast_context {
         let path = RootRelativePath::new("src/__tests__/test.ts".to_string());
         let file_id = FileId::from_root_relative(&path, &mut interner);
 
-        let parsed =
-            parse_typescript(source, file_id, false, false, &mut interner, &mut diagnostics);
+        let parsed = parse_typescript(
+            source,
+            file_id,
+            false,
+            false,
+            &mut interner,
+            &mut diagnostics,
+        );
 
         let ctx = CollectorContext {
             ast: AstContext::TypeScript {

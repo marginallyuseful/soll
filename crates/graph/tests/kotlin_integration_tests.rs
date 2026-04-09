@@ -7,7 +7,7 @@ use std::path::Path;
 
 use filescope_core::{MemoryFs, WorkspaceTopology};
 use filescope_graph::affected::AffectedSet;
-use filescope_graph::facts_pipeline::FactsPipelineBuilder;
+use filescope_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
 use filescope_graph::reducer::cache::ReducerCache;
 
 /// Builds a small Kotlin project on a MemoryFs using conventional layout.
@@ -40,16 +40,16 @@ fn build_kotlin_project() -> filescope_graph::facts_pipeline::GraphBuildResult {
         "/p/src/main/kotlin/com/example/Standalone.kt".into(),
     ];
 
-    let (result, _timing) = FactsPipelineBuilder::new().build(
-        &files,
-        Path::new("/p"),
-        &topology,
-        &fs,
-        None,
-        None,
-        None,
-        &mut ReducerCache::new(),
-    );
+    let input = PipelineInput {
+        files: &files,
+        root: Path::new("/p"),
+        topology: &topology,
+        vfs: &fs,
+        file_set: None,
+        extension_index: None,
+        git_unchanged: None,
+    };
+    let (result, _timing) = FactsPipelineBuilder::new().build(&input, &mut ReducerCache::new());
 
     result
 }
@@ -62,7 +62,11 @@ mod kotlin_integration {
     #[test]
     fn nodes_exist_for_all_kt_files() {
         let result = build_kotlin_project();
-        assert_eq!(result.graph.node_count(), 4, "expected 4 nodes (one per .kt file)");
+        assert_eq!(
+            result.graph.node_count(),
+            4,
+            "expected 4 nodes (one per .kt file)"
+        );
     }
 
     #[test]
@@ -100,7 +104,10 @@ mod kotlin_integration {
             .expect("Standalone.kt node must exist");
 
         let outgoing = result.graph.imports(standalone_id);
-        assert!(outgoing.is_empty(), "Standalone.kt should have no outgoing edges");
+        assert!(
+            outgoing.is_empty(),
+            "Standalone.kt should have no outgoing edges"
+        );
     }
 
     // --- Affected-set tests ---
@@ -132,7 +139,10 @@ mod kotlin_integration {
             .map(|n| n.file_id)
             .expect("App.kt must be in the graph");
 
-        assert!(affected.is_affected(logger_id), "Logger imports StringHelper");
+        assert!(
+            affected.is_affected(logger_id),
+            "Logger imports StringHelper"
+        );
         assert!(affected.is_affected(app_id), "App imports StringHelper");
     }
 
@@ -147,7 +157,11 @@ mod kotlin_integration {
             .expect("Standalone.kt must be in the graph");
 
         let affected = AffectedSet::compute(&[standalone_id], &result.graph);
-        assert_eq!(affected.all_files().len(), 1, "only Standalone should be affected");
+        assert_eq!(
+            affected.all_files().len(),
+            1,
+            "only Standalone should be affected"
+        );
     }
 
     // --- TS compatibility ---
@@ -169,18 +183,25 @@ mod kotlin_integration {
             "/p/src/main/kotlin/com/example/MyClass.kt".into(),
         ];
 
-        let (result, _timing) = FactsPipelineBuilder::new().build(
-            &files,
-            Path::new("/p"),
-            &topology,
-            &fs,
-            None,
-            None,
-            None,
-            &mut ReducerCache::new(),
-        );
+        let input = PipelineInput {
+            files: &files,
+            root: Path::new("/p"),
+            topology: &topology,
+            vfs: &fs,
+            file_set: None,
+            extension_index: None,
+            git_unchanged: None,
+        };
+        let (result, _timing) = FactsPipelineBuilder::new().build(&input, &mut ReducerCache::new());
 
-        assert_eq!(result.graph.node_count(), 3, "expected 3 nodes (2 TS + 1 KT)");
-        assert!(result.graph.edge_count() >= 1, "app.ts → utils.ts edge must resolve");
+        assert_eq!(
+            result.graph.node_count(),
+            3,
+            "expected 3 nodes (2 TS + 1 KT)"
+        );
+        assert!(
+            result.graph.edge_count() >= 1,
+            "app.ts → utils.ts edge must resolve"
+        );
     }
 }

@@ -9,7 +9,7 @@ use std::path::Path;
 use filescope_core::vfs::MemoryFs;
 use filescope_core::workspace::WorkspaceTopology;
 use filescope_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
-    use filescope_graph::reducer::cache::ReducerCache;
+use filescope_graph::reducer::cache::ReducerCache;
 use filescope_graph::types::ImportGraph;
 
 /// Helper to build a graph from a set of in-memory files.

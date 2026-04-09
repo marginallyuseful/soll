@@ -176,7 +176,10 @@ class UserController(private val userService: UserService) {
 }
 "#;
         let (parsed, interner, diagnostics) = parse_kotlin(source);
-        assert!(diagnostics.is_empty(), "Valid Kotlin should parse without errors");
+        assert!(
+            diagnostics.is_empty(),
+            "Valid Kotlin should parse without errors"
+        );
         assert_eq!(parsed.imports.len(), 4);
         assert_eq!(
             parsed.imports[3].specifier.resolve(&interner),
