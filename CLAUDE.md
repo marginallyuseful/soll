@@ -24,7 +24,7 @@ crates/
 - `docs/concept.md` — constraints, guarantees, design decisions
 - `docs/tech-strategy.md` — component architecture, API surfaces, performance discipline
 - `docs/test-strategy.md` — test layers, verification pipeline, component scenarios, task schema
-- `docs/dev-workflow.md` — 3-phase workflow: scope → plan → implement
+- `docs/dev-workflow.md` — 4-phase workflow: design → plan → implement → complete
 
 ## Plan system
 
@@ -82,40 +82,79 @@ Mutation testing runs every 5th plan (not every post-plan). A watermark timestam
 - Each docblock must explain **why** something exists and **how** to use it.
 - **Every package must have a README.md** covering: why the package exists, where it sits in the architecture, how to use it, and how to develop it.
 
+## Workflow: Design session (Phase 1)
+
+When asked to design a feature, use the **brainstorming** superpowers skill:
+
+1. Explore project context (read `concept.md`, `tech-strategy.md`, `test-strategy.md`, recent commits)
+2. Ask clarifying questions one at a time — drawing from `docs/guided-feature-flow.md` question bank
+3. Propose 2-3 approaches with trade-offs and a recommendation
+4. Present design section by section for approval
+5. Write validated brief to `docs/briefs/<name>.md`
+6. Self-review: placeholder scan, internal consistency, scope check, ambiguity check
+7. Human reviews written brief
+
 ## Workflow: Planning session (Phase 2)
 
-When asked to plan a feature:
+When asked to plan a feature (with an approved design brief):
 
-1. Read the feature brief provided by the developer
+1. Read the design brief from `docs/briefs/<name>.md`
 2. Read relevant docs (`concept.md`, `tech-strategy.md`, `test-strategy.md`)
-3. Ask clarifying questions — see `docs/guided-feature-flow.md` for the questionnaire
-4. Propose tasks following **type-first decomposition**: types → errors → traits → impl → integration
-5. For each task, fill the full schema including the `smart` criteria object
-6. Write test files as specs (pre-written tests that define correctness)
+3. Propose tasks following **type-first decomposition**: types → errors → traits → impl → integration
+4. For each task, fill the full schema including the `smart` criteria object
+5. Write test files as specs (pre-written tests that define correctness)
+6. Self-review before presenting to human:
+   - **Spec coverage:** every requirement in the design brief maps to a task
+   - **Placeholder scan:** no TBD/TODO in task definitions or test files
+   - **Type consistency:** interface contracts across tasks use consistent names/signatures
+   - **Test isolation:** each test file compiles independently of unimplemented tasks
 7. Present task definitions and tests for human review
 
 ## Workflow: Implementation session (Phase 3)
 
-Context boundary: discard the planning session. Start fresh. Read only:
-- This file (`CLAUDE.md`)
-- The plan file (`plans/todo/<plan-name>.json`)
-- Test files referenced by each task
+Context boundary: discard the planning session. Start fresh.
 
-Agent loop:
+Use the **subagent-driven-development** superpowers skill with **using-git-worktrees** for isolation:
 
-1. `cargo xtask task next --plan <name>` — pick the first unblocked pending task
-2. Read `context_files` and `test_file` from the task
-3. `cargo xtask verify --filter <test_filter>` — confirm RED (tests fail)
-4. Implement the deliverables
-5. `cargo xtask verify --filter <test_filter>` — confirm GREEN (tests pass)
-6. `cargo xtask verify` — full pipeline passes
-7. **Before marking done**: search all files you created or modified for `TODO`, `FIXME`, `HACK`, or `XXX` comments. If any exist, the task is **not done** — either implement the missing functionality or escalate to the user. Never mark a task as done with open TODO/FIXME comments in deliverable code.
-8. `cargo xtask task done --plan <name> <TASK-ID>`
+### Setup
+
+1. Create an isolated workspace on a feature branch (using-git-worktrees skill)
+2. Read the plan (`plans/todo/<plan-name>.json`), extract all tasks
+
+### Per-task loop
+
+1. Dispatch an **implementer subagent** with: task JSON, test file content, context file content
+2. Subagent runs:
+   - `cargo xtask task start --plan <name> <TASK-ID>`
+   - `cargo xtask verify --filter <test_filter>` — confirm RED (tests fail)
+   - Implement the deliverables
+   - `cargo xtask verify --filter <test_filter>` — confirm GREEN (tests pass)
+   - `cargo xtask verify` — full pipeline passes
+   - Check all created/modified files for `TODO`, `FIXME`, `HACK`, `XXX` — if any exist, the task is **not done**
+   - Commit
+3. Dispatch **spec reviewer subagent** — checks implementation against task objective, interface contract, and deliverables
+4. If issues: implementer fixes, re-review
+5. Dispatch **code quality reviewer subagent** — checks Rust conventions (docblocks, borrowing over cloning, error handling)
+6. If issues: implementer fixes, re-review
+7. `cargo xtask task done --plan <name> <TASK-ID>`
+
+### Debugging
+
+When tests fail unexpectedly or a subagent is stuck, use the **systematic-debugging** superpowers skill. Find root cause before attempting fixes.
 
 ### Post-plan verification
 
 - When `cargo xtask task done` reports `"archived": true`, run `cargo xtask verify --post-plan` (never include `--mutants`, regardless of `mutants_due`)
 - Only report "plan complete" after post-plan verification passes
+
+### Completion
+
+After post-plan verification passes, use the **finishing-a-development-branch** superpowers skill:
+
+1. Present options: merge locally, create PR, keep branch, discard
+2. After merge or PR merge: switch to main worktree, `git pull`, `cargo xtask verify` on main worktree
+3. Clean up worktree
+4. Confirm to user: branch name, commit(s) landed, verify status
 
 ## General instructions
 

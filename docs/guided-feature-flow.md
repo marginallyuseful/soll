@@ -1,52 +1,25 @@
 # FileScope — Guided Feature Flow
 
-How to start a new feature, from scope definition through task planning to implementation handoff.
+How to start a new feature, from design through task planning to implementation handoff.
 
 ---
 
-## Phase 1 — Define feature scope (you, the developer)
+## Phase 1 — Design session (agent + human)
 
-Before starting a planning session, prepare a short feature brief.
+Start a Claude Code session. Provide your feature idea — it can be rough ("add PHP support") or detailed.
 
-### Prep checklist
+The agent uses the **brainstorming** superpowers skill to drive the design:
 
-- [ ] Read the relevant sections of `docs/concept.md` (constraints, guarantees)
-- [ ] Read the relevant sections of `docs/tech-strategy.md` (component architecture, API surfaces)
-- [ ] Read the relevant sections of `docs/test-strategy.md` (test scenarios for affected components)
-- [ ] Identify which components are affected (parser, resolver, graph, store, cli, napi, core)
-- [ ] Write a 1-3 sentence feature brief
+1. Explores project context (reads `concept.md`, `tech-strategy.md`, `test-strategy.md`, recent commits)
+2. Asks clarifying questions one at a time
+3. Proposes 2-3 approaches with trade-offs and a recommendation
+4. Presents design section by section for approval
+5. Writes validated brief to `docs/briefs/<name>.md`
+6. Self-review: placeholder scan, internal consistency, scope check, ambiguity check
 
-### Feature brief template
+### Question bank
 
-> **Feature:** [one-line summary]
->
-> **Affected components:** [parser, resolver, graph, ...]
->
-> **Context:** [why this is needed, what problem it solves]
->
-> **Constraints:** [anything that limits the approach — performance, compatibility, etc.]
-
-### Example
-
-> **Feature:** Add support for tsconfig `paths` alias resolution in the resolver.
->
-> **Affected components:** resolver, core (new types)
->
-> **Context:** Many TS projects use path aliases (`@utils/*` → `src/utils/*`). Without this, those imports are unresolvable and fall back to file-level.
->
-> **Constraints:** Must match TypeScript `bundler` resolution behavior. Must handle wildcard patterns.
-
----
-
-## Phase 2 — Planning session (agent + human review)
-
-Start a Claude Code session dedicated to planning. Provide your feature brief and say:
-
-> Plan the implementation for this feature.
-
-### Planning questionnaire
-
-The agent should ask these questions to fill gaps in the brief. Not all apply to every feature — skip irrelevant ones.
+The agent draws from these topics when asking clarifying questions. Not all apply to every feature — skip irrelevant ones.
 
 | # | Question | Purpose |
 |---|----------|---------|
@@ -61,9 +34,28 @@ The agent should ask these questions to fill gaps in the brief. Not all apply to
 | 9 | Are there cross-component dependencies? | Ordering and dependency graph |
 | 10 | Does this affect the CLI output contract or napi surface? | API stability |
 
+### Human review gate — design brief
+
+Review the brief in `docs/briefs/<name>.md`. Check that:
+
+- The scope is clear and bounded
+- The approach aligns with your understanding of the codebase
+- Edge cases and constraints are captured
+- The brief is self-contained
+
+Revise as many times as needed. **Do not proceed until the brief is right.**
+
+---
+
+## Phase 2 — Planning session (agent + human review)
+
+Start a new Claude Code session. Provide the approved brief and say:
+
+> Plan the implementation for this feature.
+
 ### Task decomposition
 
-After gathering answers, the agent proposes tasks following **type-first decomposition**:
+The agent reads the design brief and proposes tasks following **type-first decomposition**:
 
 1. **Types** — data structures, enums, error variants
 2. **Errors** — error types for the component
@@ -106,9 +98,16 @@ For each task, fill the full schema (see `plans/tasks.schema.json`):
 
 The agent also writes test files that serve as the spec for each task.
 
----
+### Self-review before presenting
 
-## Human review gate
+The agent checks its own work:
+
+- **Spec coverage:** every requirement in the design brief maps to a task
+- **Placeholder scan:** no TBD/TODO in task definitions or test files
+- **Type consistency:** interface contracts across tasks use consistent names/signatures
+- **Test isolation:** each test file compiles independently of unimplemented tasks
+
+### Human review gate — task definitions and tests
 
 **This is the most critical review in the entire workflow.** Task definitions and tests receive more scrutiny than implementation code, because:
 
@@ -116,7 +115,7 @@ The agent also writes test files that serve as the spec for each task.
 - Tests define correctness — wrong tests mean a passing implementation is wrong
 - Interface contracts lock in design — changing them means redoing work
 
-### Review checklist
+Review checklist:
 
 | # | Check | What to look for |
 |---|-------|-----------------|
@@ -145,10 +144,18 @@ This tests that the task definitions are truly self-contained.
 
 ---
 
-## Phase 3 — Implementation
+## Phase 3 — Implementation (subagent-driven)
 
 In the new session, say:
 
-> Implement the next pending task.
+> Implement plan <plan-name>.
 
-The agent will follow the TDD loop described in `CLAUDE.md`.
+The agent uses the **subagent-driven-development** superpowers skill with **using-git-worktrees** for isolation. See `CLAUDE.md` and `dev-workflow.md` for the full per-task loop (implementer subagent → spec reviewer → code quality reviewer → task done).
+
+---
+
+## Phase 4 — Completion
+
+After all tasks are done and `cargo xtask verify --post-plan` passes, the agent uses the **finishing-a-development-branch** superpowers skill to present options (merge, PR, keep, discard) and land changes on the main worktree.
+
+Work isn't "done" until it's on the main branch in the main worktree and `cargo xtask verify` passes there.
