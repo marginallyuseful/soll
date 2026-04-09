@@ -84,7 +84,7 @@ impl IndexStat {
 - Per entry: 40 bytes stat fields, 20 bytes OID, 2 bytes flags (+ 2 bytes extended flags for v3 when extended bit set), NUL-terminated path, padding to 8-byte boundary.
 - Extensions and footer checksum are skipped.
 
-**v4 handling:** v4 uses prefix-compression on paths (sequential decode required). Rare in practice — only enabled by `git update-index --index-version 4`. `parse()` returns `None`; callers fall back to gix. This is safe degradation to today's performance.
+**v4 handling:** v4 uses prefix-compression on paths — each entry stores how many bytes to strip from the previous path, then the new suffix. No padding between entries. The parser handles this by maintaining a running path buffer and applying the strip+append for each entry. This is sequential (can't skip entries), but the parse is CPU-bound and fast — the data is already in memory. Expected ~2ms for 93K entries (same ballpark as v2/v3, slightly more CPU for the prefix decode but less I/O since v4 files are smaller).
 
 ### Component 2: Listing optimization
 
@@ -109,7 +109,66 @@ Add a `cached_raw_index: Option<(IndexFileStat, Vec<u8>, GitIndex)>` field with 
 
 The parsed `GitIndex` is also returned to the caller (`build_graph_with_mode`) for reuse in Component 3.
 
-**Scope:** Only the `GitTracked` path. `GitAll` mode (local development, includes untracked files) still uses gix `dirwalk_iter()` for untracked file detection, but uses the fast index parser for the tracked-files portion.
+**Scope:** Both `GitTracked` and `GitAll` modes use the fast index parser for tracked files.
+
+#### Untracked file detection (`GitAll` / local dev mode)
+
+The user's 487ms listing was measured via NAPI which uses `DiscoveryMode::Auto` → `GitAll` on local dev — so it **includes the untracked file dirwalk**.
+
+Benchmarks on personio-web (93K files, 57K directories):
+
+| Approach | Time |
+|---|---|
+| gix `dirwalk_iter()` (current) | ~1650ms |
+| `ignore` crate parallel walk | ~580ms |
+| `git ls-files --others` subprocess | ~2000ms |
+
+Untracked detection is fundamentally a filesystem walk — there's no shortcut to discovering files that git doesn't know about. The `ignore` crate's parallel walker (`WalkBuilder::build_parallel`) is ~3x faster than gix dirwalk because it fans out directory reads across all cores. It already respects `.gitignore` rules natively and is already a workspace dependency (used by `crates/resolver`).
+
+**Change:** Replace gix `dirwalk_iter()` with `ignore::WalkBuilder::build_parallel()` for untracked file collection:
+
+```rust
+fn collect_untracked_parallel(
+    root: &Path,
+    tracked: &HashSet<&Path>,  // from our fast index parse
+) -> Vec<PathBuf> {
+    let files = Mutex::new(Vec::new());
+    let walker = ignore::WalkBuilder::new(root)
+        .hidden(false)
+        .git_global(true)
+        .git_ignore(true)
+        .git_exclude(true)
+        .threads(0)
+        .build_parallel();
+    walker.run(|| {
+        let tracked = &tracked;
+        let files = &files;
+        Box::new(move |entry| {
+            if let Ok(entry) = entry {
+                if entry.file_type().map_or(false, |ft| ft.is_file()) {
+                    let path = entry.into_path();
+                    if !tracked.contains(path.as_path()) {
+                        files.lock().unwrap().push(path);
+                    }
+                }
+            }
+            ignore::WalkState::Continue
+        })
+    });
+    files.into_inner().unwrap()
+}
+```
+
+This runs in parallel alongside the fast index parse (which finishes in ~2ms). The tracked-file `HashSet` is built from the already-parsed index entries (zero-copy paths). The parallel walk skips tracked files via set lookup. No gix needed.
+
+**Expected: ~580ms** for 93K-file repos. This is the filesystem-walk floor — further optimization would require OS-level filesystem monitoring (watchman/fsmonitor), which is out of scope.
+
+**`discover_all` new flow:**
+1. Parse index via `GitIndex::parse()` (~2ms)
+2. Build `HashSet` of tracked paths (~3ms)
+3. Parallel `ignore` walk, filtering out tracked files (~580ms)
+4. Combine tracked + untracked, apply extension/exclude filters
+5. **Total: ~585ms** (down from ~1700ms with gix, and the tracked portion is ~2ms instead of ~40ms)
 
 ### Component 3: gitUnchanged optimization
 
@@ -293,7 +352,6 @@ if let Some(ref c) = opts.cache {
 ### What stays on gix
 
 gix is not removed. It remains for:
-- `discover_all()` → `dirwalk_iter()` for untracked files (GitAll mode)
 - `compute_all_changes()` → tree diff for `--base` flag (affected-set against a branch)
 - `compute_merge_base()` → already a subprocess, unrelated to this work
 
@@ -301,11 +359,13 @@ gix is not removed. It remains for:
 
 | Operation | Before | After |
 |---|---|---|
-| Listing (93K files) | 40ms | ~2-3ms |
+| Listing — tracked (93K files) | 40ms (gix index) | ~2-3ms (custom parser) |
+| Listing — untracked (GitAll) | ~1650ms (gix dirwalk) | ~580ms (ignore parallel) |
 | gitUnchanged upfront | 400-2100ms | ~7ms |
 | HEAD resolution | 35ms | ~0.1ms |
 | Dirty detection | 150-480ms (subprocess) | ~3-5ms (stat, parallel) |
-| **Total saved** | **~600-2600ms** | **~12ms** |
+| **GitTracked total** | **~600-2600ms** | **~12ms** |
+| **GitAll total** | **~2200-3200ms** | **~590ms** |
 
 ## Testing
 
@@ -313,7 +373,7 @@ gix is not removed. It remains for:
 
 - Parse valid v2 index (constructed in-memory): verify paths, OIDs, stat fields.
 - Parse valid v3 index with extended flags.
-- Reject v4 index (returns `None`).
+- Parse valid v4 index with prefix-compressed paths: construct entries with shared prefixes, verify decoded paths match.
 - Reject truncated header, bad magic, truncated entries.
 - Round-trip against the filescope repo's own `.git/index`: entry count matches `git ls-files | wc -l`.
 - Long paths (>0xFFF bytes): NUL-scan fallback.
@@ -341,21 +401,22 @@ gix is not removed. It remains for:
 ## Scope
 
 **In scope:**
-- New `crates/git-index` crate.
+- New `crates/git-index` crate (v2/v3/v4 parser).
 - `CacheValidator` replacing `compute_git_unchanged_set`.
 - OID snapshot storage in `FactsCache` trait + `FlatFileCache` implementation.
 - Direct `.git/HEAD` resolution replacing `git rev-parse` subprocess.
-- Listing fast path in `GitSourceDiscovery` for `GitTracked` mode.
+- Listing fast path in `GitSourceDiscovery` for both `GitTracked` and `GitAll` modes.
+- Replace gix `dirwalk_iter()` with `ignore` crate parallel walk for untracked detection.
 
 **Not in scope:**
-- Removing gix from dependencies (still needed for dirwalk, `--base` tree diff).
-- Optimizing `discover_all` / untracked file discovery.
+- Removing gix from dependencies (still needed for `--base` tree diff).
 - Changing the facts cache file format (OID snapshot is a separate file).
 - NAPI layer changes (NAPI already passes `git_unchanged: None`).
 
 ## Risks
 
-- **Index format stability:** v2/v3 have been stable for 15+ years. v4 is gracefully handled (fallback to gix).
+- **Index format stability:** v2/v3 have been stable for 15+ years. v4 adds prefix-compression but the format is well-documented and straightforward to implement.
 - **Racy git:** File modified in same second as last `git add` — false negative on stat check. Impact: one file gets a stale tier-1 hit. Mitigated by comparing `mtime_nsec`. Extremely rare in practice.
 - **Packed refs:** HEAD resolution must handle packed refs (ref file missing, OID in `.git/packed-refs`). Handled by the fallback path.
 - **Worktrees:** Git worktrees store `.git` as a file pointing to the real git dir. The index path would be different. Not in scope — filescope doesn't currently support git worktrees as analysis targets.
+- **ignore crate gitignore parity:** The `ignore` crate's `.gitignore` handling is battle-tested (used by ripgrep) but may have subtle differences from git's implementation. Risk is low — any discrepancy would only affect untracked file detection, not correctness of the graph.
