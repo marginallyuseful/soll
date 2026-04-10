@@ -155,12 +155,16 @@ impl GitIndex {
         &self.entries
     }
 
-    /// Iterator yielding `(&path_bytes, &oid)` pairs.
+    /// Iterator yielding `(&str, &oid)` pairs.
     ///
     /// Convenience accessor for callers that only need paths and OIDs, e.g.
-    /// when building an OID snapshot map.
-    pub fn oid_pairs(&self) -> impl Iterator<Item = (&[u8], &[u8; 20])> {
-        self.entries.iter().map(|e| (e.path.as_slice(), &e.oid))
+    /// when building an OID snapshot map. Paths that are not valid UTF-8 are
+    /// silently skipped (extremely rare in practice).
+    pub fn oid_pairs(&self) -> impl Iterator<Item = (&str, &[u8; 20])> {
+        self.entries.iter().filter_map(|e| {
+            let path = std::str::from_utf8(e.path.as_slice()).ok()?;
+            Some((path, &e.oid))
+        })
     }
 
     /// Construct a `GitIndex` directly from a pre-built list of entries.
