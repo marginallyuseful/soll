@@ -729,28 +729,24 @@ fn load_and_invalidate_resolution_cache(
 
 /// Computes the invalidation key for the resolution cache.
 ///
-/// The key is an xxHash3-64 digest of the sorted file set and config hash.
-/// If any of these change between runs, the entire resolution cache is
-/// discarded — preventing stale entries from surviving structural changes
-/// like added/removed files or config flag flips.
+/// The key is an xxHash3-64 digest of the order-independent file set hash and
+/// config hash. Using `order_independent_hash` avoids the O(n log n) sort and
+/// Vec allocation of the previous approach while still detecting any change to
+/// the set of files or config flags that would make cached resolutions stale.
 fn resolution_invalidation_key(file_set: &FxHashSet<String>, config: &FilescopeConfig) -> [u8; 8] {
-    let mut sorted: Vec<&str> = file_set.iter().map(|s| s.as_str()).collect();
-    sorted.sort_unstable();
     let mut hasher_input = Vec::new();
-    for s in &sorted {
-        hasher_input.extend_from_slice(s.as_bytes());
-        hasher_input.push(0);
-    }
+    hasher_input.extend_from_slice(&order_independent_hash(file_set));
     hasher_input.extend_from_slice(&config.content_hash().to_le_bytes());
     xxh3_64(&hasher_input).to_le_bytes()
 }
 
 /// Computes the invalidation key for the graph cache.
 ///
-/// The key is an xxHash3-64 digest of the HEAD revision (or file set hash as
-/// fallback), the sorted file set, and the config hash. If any fact changed
-/// (new HEAD), file was added/removed, or config changed, the key changes
-/// and the graph cache is discarded.
+/// The key is an xxHash3-64 digest of the HEAD revision (or a zero byte as
+/// fallback), the order-independent file set hash, and the config hash. Using
+/// `order_independent_hash` avoids the O(n log n) sort and Vec allocation of
+/// the previous approach while still invalidating the cache on any change to
+/// HEAD, the set of files, or config flags.
 fn graph_invalidation_key(
     file_set: &FxHashSet<String>,
     config: &FilescopeConfig,
@@ -761,12 +757,7 @@ fn graph_invalidation_key(
         input.extend_from_slice(rev.as_bytes());
     }
     input.push(0);
-    let mut sorted: Vec<&str> = file_set.iter().map(|s| s.as_str()).collect();
-    sorted.sort_unstable();
-    for s in &sorted {
-        input.extend_from_slice(s.as_bytes());
-        input.push(0);
-    }
+    input.extend_from_slice(&order_independent_hash(file_set));
     input.extend_from_slice(&config.content_hash().to_le_bytes());
     xxh3_64(&input).to_le_bytes()
 }
