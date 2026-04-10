@@ -10,6 +10,7 @@ pub mod base_build;
 pub mod compose;
 pub mod cycles;
 pub mod facts_pipeline;
+pub mod graph_cache;
 pub mod reducer;
 pub mod types;
 

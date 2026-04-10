@@ -4,6 +4,7 @@
 //! This ensures that graph keys, cache keys, and serialized output are consistent across
 //! operating systems and reproducible across working-directory changes.
 
+use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 /// A path relative to the workspace root, stored as a forward-slash-separated string.
@@ -16,7 +17,7 @@ use std::path::{Path, PathBuf};
 /// Use `RootRelativePath::from_absolute` to derive one from an absolute OS path, or
 /// `RootRelativePath::new` when you already have a normalised relative string (e.g. when
 /// deserialising from the cache).
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct RootRelativePath(String);
 
 impl RootRelativePath {
