@@ -44,7 +44,7 @@ fn discovers_all_packages_from_known_files() {
         root.join("packages/gamma/package.json"),
     ];
 
-    let topology = discover_topology_with_files(root, &fs, Some(&files));
+    let topology = discover_topology_with_files(root, &fs, Some(&files), None);
     let mut names: Vec<_> = topology.packages().iter().map(|p| p.name.clone()).collect();
     names.sort();
     assert_eq!(names, vec!["@scope/alpha", "@scope/beta", "@scope/gamma"]);
@@ -74,7 +74,7 @@ fn skips_packages_without_name() {
         root.join("packages/anonymous/package.json"),
     ];
 
-    let topology = discover_topology_with_files(root, &fs, Some(&files));
+    let topology = discover_topology_with_files(root, &fs, Some(&files), None);
     assert_eq!(topology.packages().len(), 1);
     assert_eq!(topology.packages()[0].name, "@scope/named");
 }

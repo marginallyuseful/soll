@@ -113,8 +113,8 @@ impl FileScopeJni {
         let root_path = PathBuf::from(root);
         let file_paths: Vec<PathBuf> = files.iter().map(PathBuf::from).collect();
 
-        let topology = discover_topology_with_files(&root_path, vfs, Some(&file_paths));
-
+        // Build file_set before topology discovery so entry-point probing can
+        // use O(1) set lookups instead of VFS is_file() calls.
         let mut file_set: FxHashSet<String> =
             FxHashSet::with_capacity_and_hasher(file_paths.len(), Default::default());
         for p in &file_paths {
@@ -122,6 +122,9 @@ impl FileScopeJni {
                 file_set.insert(rel.as_str().to_owned());
             }
         }
+
+        let topology =
+            discover_topology_with_files(&root_path, vfs, Some(&file_paths), Some(&file_set));
 
         let extension_index = build_extension_index(&file_set);
 

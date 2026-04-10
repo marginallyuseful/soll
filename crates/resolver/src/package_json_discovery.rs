@@ -6,6 +6,9 @@
 //! [`expand_workspace_globs`](crate::workspace_util::expand_workspace_globs).
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use rustc_hash::FxHashSet;
 
 use filescope_core::{
     error::{Diagnostic, DiagnosticBag, ErrorCode},
@@ -23,16 +26,26 @@ use crate::workspace_util::expand_workspace_globs;
 ///
 /// When constructed with [`Self::with_known_files`], candidate directories
 /// are derived from the file list instead of walking the filesystem.
+/// When constructed with [`Self::with_known_files_and_set`], entry-point
+/// probing also uses O(1) set lookups instead of VFS `is_file()` calls.
 pub struct PackageJsonWorkspaceDiscovery {
     /// Pre-discovered file list used to skip the recursive directory walk.
     known_files: Option<Vec<PathBuf>>,
+    /// Root-relative file set for O(1) entry-point probing without VFS calls.
+    ///
+    /// Stored behind an [`Arc`] so the set is shared with sibling strategies
+    /// via cheap atomic reference-count increments rather than deep copies.
+    file_set: Option<Arc<FxHashSet<String>>>,
 }
 
 impl PackageJsonWorkspaceDiscovery {
     /// Creates a new instance that walks the filesystem to find candidate
     /// directories.
     pub fn new() -> Self {
-        Self { known_files: None }
+        Self {
+            known_files: None,
+            file_set: None,
+        }
     }
 
     /// Creates an instance that derives candidate directories from
@@ -40,6 +53,19 @@ impl PackageJsonWorkspaceDiscovery {
     pub fn with_known_files(files: Vec<PathBuf>) -> Self {
         Self {
             known_files: Some(files),
+            file_set: None,
+        }
+    }
+
+    /// Creates an instance that derives candidate directories from `files`
+    /// and uses `file_set` for O(1) entry-point probing without VFS calls.
+    ///
+    /// Accepts an [`Arc`]-wrapped set so the caller can share it across
+    /// multiple strategies via cheap atomic reference-count clones.
+    pub fn with_known_files_and_set(files: Vec<PathBuf>, file_set: Arc<FxHashSet<String>>) -> Self {
+        Self {
+            known_files: Some(files),
+            file_set: Some(file_set),
         }
     }
 }
@@ -93,7 +119,15 @@ impl WorkspaceDiscovery for PackageJsonWorkspaceDiscovery {
             bag
         })?;
 
-        let packages = expand_workspace_globs(root, &patterns, vfs, self.known_files.as_deref())?;
+        let packages = expand_workspace_globs(
+            root,
+            &patterns,
+            vfs,
+            self.known_files.as_deref(),
+            // Deref Arc<FxHashSet<String>> → &FxHashSet<String> so expand_workspace_globs
+            // receives a plain reference; it borrows but never stores the set.
+            self.file_set.as_deref(),
+        )?;
 
         Ok(WorkspaceTopology::new(root.to_path_buf(), packages))
     }
