@@ -44,7 +44,7 @@ fn collect_facts_empty_list_returns_empty_map() {
         vfs: &fs,
         registry: &registry,
         cache: None,
-        git_unchanged: None,
+        cache_validator: None,
     };
     let (map, _profile, _sub_timing) = collect_facts(&[], &mut interner, &mut diagnostics, &ctx);
 
@@ -74,7 +74,7 @@ fn collect_facts_two_ts_files_returns_map_with_len_two() {
         vfs: &fs,
         registry: &registry,
         cache: None,
-        git_unchanged: None,
+        cache_validator: None,
     };
     let (map, _profile, _sub_timing) = collect_facts(&files, &mut interner, &mut diagnostics, &ctx);
 
@@ -99,7 +99,7 @@ fn collect_facts_skips_json_files_without_diagnostic() {
         vfs: &fs,
         registry: &registry,
         cache: None,
-        git_unchanged: None,
+        cache_validator: None,
     };
     let (map, _profile, _sub_timing) = collect_facts(&files, &mut interner, &mut diagnostics, &ctx);
 
@@ -130,7 +130,7 @@ fn collect_facts_nonexistent_file_adds_diagnostic_and_returns_other_facts() {
         vfs: &fs,
         registry: &registry,
         cache: None,
-        git_unchanged: None,
+        cache_validator: None,
     };
     let (map, _profile, _sub_timing) = collect_facts(&files, &mut interner, &mut diagnostics, &ctx);
 
@@ -161,7 +161,7 @@ fn collect_facts_oversized_file_excluded_from_map_and_timing() {
         vfs: &fs,
         registry: &registry,
         cache: None,
-        git_unchanged: None,
+        cache_validator: None,
     };
     let (map, profile, _sub_timing) = collect_facts(&files, &mut interner, &mut diagnostics, &ctx);
 

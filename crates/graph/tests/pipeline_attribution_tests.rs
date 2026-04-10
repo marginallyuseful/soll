@@ -34,7 +34,7 @@ mod pipeline_attribution {
             vfs: fs,
             registry: &registry,
             cache: None,
-            git_unchanged: None,
+            cache_validator: None,
         };
         let (facts, _profile, _sub_timing) = collect_facts(&paths, &mut interner, &mut diag, &ctx);
         let graph = BaseGraphBuilder::build(&facts, Path::new("/p"), &mut interner);

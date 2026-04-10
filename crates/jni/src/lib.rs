@@ -144,7 +144,7 @@ impl FileScopeJni {
             vfs,
             file_set: Some(&file_set),
             extension_index: Some(&extension_index),
-            git_unchanged: None,
+            cache_validator: None,
         };
         let (result, _timing) = builder.build(&input, &mut reducer_cache);
 

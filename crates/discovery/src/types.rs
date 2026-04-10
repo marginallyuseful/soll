@@ -6,6 +6,8 @@
 
 use std::path::PathBuf;
 
+use filescope_git_index::GitIndex;
+
 /// The result of source discovery: which files exist and which changed.
 ///
 /// Produced by a discoverer implementation and consumed by the downstream
@@ -23,6 +25,13 @@ pub struct SourceSnapshot {
     /// Wall-clock time in milliseconds for computing changed files (tree diff).
     /// Zero when change detection was not requested.
     pub diff_ms: u64,
+    /// Parsed git index, when available.
+    ///
+    /// Populated by [`crate::git::GitSourceDiscovery`] so that downstream
+    /// layers (CLI graph builder) can construct a [`filescope_git_index::CacheValidator`]
+    /// without re-reading `.git/index`.  `None` for explicit-source discovery
+    /// or when the index could not be parsed.
+    pub git_index: Option<GitIndex>,
 }
 
 /// How the git-based discoverer should collect files.

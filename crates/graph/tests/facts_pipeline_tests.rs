@@ -17,7 +17,7 @@ fn facts_pipeline_empty_files_produces_empty_graph() {
         vfs: &fs,
         file_set: None,
         extension_index: None,
-        git_unchanged: None,
+        cache_validator: None,
     };
     let (result, _timing) = FactsPipelineBuilder::new().build(&input, &mut ReducerCache::new());
     assert_eq!(result.graph.node_count(), 0);
@@ -38,7 +38,7 @@ fn facts_pipeline_single_file_creates_one_node() {
         vfs: &fs,
         file_set: None,
         extension_index: None,
-        git_unchanged: None,
+        cache_validator: None,
     };
     let (result, _timing) = FactsPipelineBuilder::new().build(&input, &mut ReducerCache::new());
     assert_eq!(result.graph.node_count(), 1);
@@ -59,7 +59,7 @@ fn facts_pipeline_resolves_relative_imports() {
         vfs: &fs,
         file_set: None,
         extension_index: None,
-        git_unchanged: None,
+        cache_validator: None,
     };
     let (result, _timing) = FactsPipelineBuilder::new().build(&input, &mut ReducerCache::new());
     assert_eq!(result.graph.node_count(), 2);
@@ -82,7 +82,7 @@ fn facts_pipeline_handles_external_packages_without_panic() {
         vfs: &fs,
         file_set: None,
         extension_index: None,
-        git_unchanged: None,
+        cache_validator: None,
     };
     let (result, _timing) = FactsPipelineBuilder::new().build(&input, &mut ReducerCache::new());
     assert_eq!(result.graph.node_count(), 1);
@@ -113,7 +113,7 @@ fn facts_pipeline_build_returns_timing() {
         vfs: &fs,
         file_set: None,
         extension_index: None,
-        git_unchanged: None,
+        cache_validator: None,
     };
     let (_result, timing) = FactsPipelineBuilder::new().build(&input, &mut ReducerCache::new());
 

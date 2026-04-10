@@ -24,7 +24,7 @@ fn build(fs: &MemoryFs, files: &[&str]) -> filescope_graph::facts_pipeline::Grap
         vfs: fs,
         file_set: None,
         extension_index: None,
-        git_unchanged: None,
+        cache_validator: None,
     };
     let (result, _timing) = FactsPipelineBuilder::new().build(&input, &mut ReducerCache::new());
     result

@@ -114,6 +114,7 @@ impl FileScopeInner {
             changed_files: None,
             listing_ms: 0,
             diff_ms: 0,
+            git_index: None,
         };
 
         let snapshot: SourceSnapshot = if input.files.is_empty() {
@@ -171,7 +172,7 @@ impl FileScopeInner {
             vfs,
             file_set: Some(&file_set),
             extension_index: Some(&extension_index),
-            git_unchanged: None,
+            cache_validator: None,
         };
 
         let mut builder = FactsPipelineBuilder::new().with_config(config.clone());
@@ -181,7 +182,7 @@ impl FileScopeInner {
 
         let (result, _timing) = builder.build(&input, &mut reducer_cache);
 
-        // Flush the cache with no revision for now (git_unchanged is skipped in NAPI).
+        // Flush the cache with no revision for now (cache_validator is skipped in NAPI).
         // Content-addressing via tier-2 is the primary optimization here.
         if let Some(ref c) = cache {
             c.flush(None);
@@ -317,7 +318,7 @@ impl FileScopeInner {
 
         // Re-run pipeline with cached config/topology, updated file_set/extension_index,
         // reusing the persistent cache and reducer_cache.
-        // git_unchanged = None (content-addressing handles invalidation).
+        // cache_validator = None (content-addressing handles invalidation).
         let mut builder = FactsPipelineBuilder::new().with_config(self.config.clone());
         if let Some(ref c) = self.cache {
             builder = builder.with_cache(c.clone());
@@ -330,7 +331,7 @@ impl FileScopeInner {
             vfs,
             file_set: Some(&self.file_set),
             extension_index: Some(&self.extension_index),
-            git_unchanged: None,
+            cache_validator: None,
         };
         let (result, _timing) = builder.build(&input, &mut self.reducer_cache);
 

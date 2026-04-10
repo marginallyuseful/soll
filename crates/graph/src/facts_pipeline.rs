@@ -17,6 +17,7 @@ use filescope_core::{DiagnosticBag, FileId, Interner, Vfs, WorkspaceTopology};
 use filescope_facts::collection::{collect_facts, CollectFactsContext};
 pub use filescope_facts::collection::{CollectFactsTiming, ParseTimingProfile};
 use filescope_facts::custom::registry::FactCollectorRegistry;
+use filescope_git_index::CacheValidator;
 use filescope_parser::types::ParsedFile;
 use filescope_resolver::extension_probing::ExtensionIndex;
 use filescope_store::traits::FactsCache;
@@ -124,9 +125,12 @@ pub struct PipelineInput<'a> {
     /// Pre-built extension index for single-lookup resolution.
     /// Pass `None` to fall back to `file_set` or VFS probing.
     pub extension_index: Option<&'a ExtensionIndex>,
-    /// Set of absolute paths unchanged since the cached git revision (tier-1 eligibility).
+    /// Git index-based cache validator for tier-1 cache eligibility.
+    ///
+    /// When present, files whose index OID and filesystem stat match are
+    /// eligible for path-only cache lookups (no VFS read, no hashing).
     /// Pass `None` when no cache or no git info is available.
-    pub git_unchanged: Option<&'a FxHashSet<PathBuf>>,
+    pub cache_validator: Option<&'a CacheValidator>,
 }
 
 impl FactsPipelineBuilder {
@@ -163,7 +167,7 @@ impl FactsPipelineBuilder {
     /// Sets the facts cache to use for three-tier parse avoidance.
     ///
     /// When set, `collect_facts` will check the cache before parsing each file.
-    /// Combine with `git_unchanged` in the [`build`](Self::build) call for
+    /// Combine with `cache_validator` in the [`build`](Self::build) call for
     /// tier-1 path-only lookups.
     pub fn with_cache(mut self, cache: Arc<dyn FactsCache>) -> Self {
         self.cache = Some(cache);
@@ -190,7 +194,7 @@ impl FactsPipelineBuilder {
             vfs: input.vfs,
             registry: &self.registry,
             cache: self.cache.as_ref(),
-            git_unchanged: input.git_unchanged,
+            cache_validator: input.cache_validator,
         };
         let (facts, parse_timing, collect_timing) = collect_facts(
             input.files,
@@ -283,7 +287,7 @@ impl FactsPipelineBuilder {
             vfs: input.vfs,
             registry: &self.registry,
             cache: self.cache.as_ref(),
-            git_unchanged: input.git_unchanged,
+            cache_validator: input.cache_validator,
         };
         let (facts, parse_timing, collect_timing) = collect_facts(
             input.files,

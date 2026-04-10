@@ -2,6 +2,11 @@
 //!
 //! Verifies that cache stats flow through BuildTiming and that a second build
 //! against the same files produces cache hits instead of full parses.
+//!
+//! Tier-1 (CacheValidator-based) integration is not tested here because
+//! `CacheValidator::is_unchanged` requires real filesystem stat calls that are
+//! incompatible with `MemoryFs`. Tier-1 correctness is verified in the
+//! `filescope-git-index` crate's validator tests.
 
 mod cache_pipeline {
     use std::path::Path;
@@ -30,7 +35,7 @@ mod cache_pipeline {
             vfs: &fs,
             file_set: None,
             extension_index: None,
-            git_unchanged: None,
+            cache_validator: None,
         };
         let (_result, timing) = FactsPipelineBuilder::new()
             .with_cache(cache)
@@ -47,7 +52,7 @@ mod cache_pipeline {
         );
     }
 
-    /// Second build against the same files (with no git_unchanged) should
+    /// Second build against the same files (with no cache_validator) should
     /// produce tier-2 cache hits via content-hash matching.
     #[test]
     fn second_build_reports_cache_hits() {
@@ -66,7 +71,7 @@ mod cache_pipeline {
             vfs: &fs,
             file_set: None,
             extension_index: None,
-            git_unchanged: None,
+            cache_validator: None,
         };
 
         // First build: populates the cache.
@@ -101,7 +106,7 @@ mod cache_pipeline {
             vfs: &fs,
             file_set: None,
             extension_index: None,
-            git_unchanged: None,
+            cache_validator: None,
         };
         let (_result, timing) = FactsPipelineBuilder::new().build(&input, &mut ReducerCache::new());
 
@@ -110,60 +115,5 @@ mod cache_pipeline {
         assert_eq!(timing.cache_misses, 0);
         assert_eq!(timing.cache_read_us, 0);
         assert_eq!(timing.cache_write_us, 0);
-    }
-
-    /// Second build with git_unchanged covering all files should produce
-    /// tier-1 hits (path-only lookups, no VFS read).
-    #[test]
-    fn tier1_hits_with_git_unchanged() {
-        use rustc_hash::FxHashSet;
-        use std::path::PathBuf;
-
-        let mut fs = MemoryFs::new();
-        fs.add_file("/p/src/a.ts", "export const a = 1;");
-        let topology = WorkspaceTopology::empty();
-
-        let cache = Arc::new(MemoryFactsCache::new());
-
-        let files = vec!["/p/src/a.ts".into()];
-        let input = PipelineInput {
-            files: &files,
-            root: Path::new("/p"),
-            topology: &topology,
-            vfs: &fs,
-            file_set: None,
-            extension_index: None,
-            git_unchanged: None,
-        };
-
-        // First build: populates cache.
-        let _ = FactsPipelineBuilder::new()
-            .with_cache(cache.clone())
-            .build(&input, &mut ReducerCache::new());
-
-        // Build git_unchanged set containing a.ts.
-        let mut unchanged: FxHashSet<PathBuf> =
-            FxHashSet::with_capacity_and_hasher(1, Default::default());
-        unchanged.insert(PathBuf::from("/p/src/a.ts"));
-
-        // Second build with git_unchanged — should get tier-1 hit.
-        let input2 = PipelineInput {
-            files: &files,
-            root: Path::new("/p"),
-            topology: &topology,
-            vfs: &fs,
-            file_set: None,
-            extension_index: None,
-            git_unchanged: Some(&unchanged),
-        };
-        let (_result, timing) = FactsPipelineBuilder::new()
-            .with_cache(cache)
-            .build(&input2, &mut ReducerCache::new());
-
-        assert!(
-            timing.cache_tier1_hits > 0,
-            "second build with git_unchanged must report tier-1 hits, got {}",
-            timing.cache_tier1_hits
-        );
     }
 }

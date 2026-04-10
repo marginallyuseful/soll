@@ -35,7 +35,7 @@ mod provision_diagnostics {
             vfs: &fs,
             file_set: None,
             extension_index: None,
-            git_unchanged: None,
+            cache_validator: None,
         };
         let (result, _) = FactsPipelineBuilder::new()
             .with_config(cfg)
@@ -85,7 +85,7 @@ mod provision_diagnostics {
             vfs: &fs,
             file_set: None,
             extension_index: None,
-            git_unchanged: None,
+            cache_validator: None,
         };
         let (result, _) = FactsPipelineBuilder::new()
             .with_config(cfg)

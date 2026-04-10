@@ -32,6 +32,7 @@ use filescope_core::ids::{FileId, ModuleSpecifier, SymbolId};
 use filescope_core::interner::InternId;
 use filescope_core::path::RootRelativePath;
 use filescope_core::{DiagnosticBag, Interner, Vfs};
+use filescope_git_index::CacheValidator;
 use filescope_parser::types::{
     DynamicImportRecord, ExportKind, ExportRecord, ExportedName, ImportRecord, ImportedName,
     ParsedFile,
@@ -39,7 +40,6 @@ use filescope_parser::types::{
 use filescope_store::traits::FactsCache;
 use filescope_store::types::CachedFileFact;
 use rayon::prelude::*;
-use rustc_hash::FxHashSet;
 
 use crate::cache_convert::{from_cached, to_cached};
 use crate::custom::registry::FactCollectorRegistry;
@@ -59,8 +59,11 @@ pub struct CollectFactsContext<'a> {
     pub registry: &'a FactCollectorRegistry,
     /// Optional facts cache for three-tier parse avoidance.
     pub cache: Option<&'a Arc<dyn FactsCache>>,
-    /// Set of paths unchanged since the cached git revision (tier-1 eligibility).
-    pub git_unchanged: Option<&'a FxHashSet<PathBuf>>,
+    /// Git index-based cache validator for tier-1 eligibility.
+    ///
+    /// When present, files whose index OID and filesystem stat match are
+    /// eligible for path-only cache lookups (no VFS read, no hashing).
+    pub cache_validator: Option<&'a CacheValidator>,
 }
 
 /// Payload produced by the parallel extraction phase for a single file.
@@ -159,8 +162,8 @@ pub struct ParseTimingProfile {
 /// When `cache` is provided, a three-tier lookup strategy avoids redundant
 /// parsing:
 ///
-/// - **Tier 1**: if the file is in `git_unchanged`, look up by path alone
-///   (no VFS read, no hashing).
+/// - **Tier 1**: if the file passes `cache_validator.is_unchanged()`, look up
+///   by path alone (no VFS read, no hashing).
 /// - **Tier 2**: read the file and compute its content hash, then look up
 ///   by path + hash (skips parsing on a match).
 /// - **Tier 3 (miss)**: full extraction via [`extract_file_fact`], then
@@ -174,7 +177,7 @@ pub struct ParseTimingProfile {
 /// - `diagnostics` — accumulator for non-fatal errors encountered during
 ///   extraction; callers should inspect this after the call.
 /// - `ctx` — shared immutable context (root, vfs, registry, cache,
-///   git_unchanged) — see [`CollectFactsContext`].
+///   cache_validator) — see [`CollectFactsContext`].
 ///
 /// # Returns
 ///
@@ -228,9 +231,12 @@ pub fn collect_facts(
             // Compute root-relative path for cache key lookups.
             let rel_path = RootRelativePath::from_absolute(path, ctx.root);
 
-            // --- Tier 1: path-only lookup (git-unchanged, no VFS read) ---
+            // --- Tier 1: path-only lookup (cache-validator, no VFS read) ---
             if let (Some(ref rp), Some(c)) = (&rel_path, ctx.cache) {
-                if ctx.git_unchanged.is_some_and(|s| s.contains(path)) {
+                if ctx
+                    .cache_validator
+                    .is_some_and(|v| v.is_unchanged(path, ctx.root))
+                {
                     let read_start = Instant::now();
                     let cached = c.get_by_path(rp.as_str());
                     cache_read_us += read_start.elapsed().as_micros() as u64;

@@ -493,7 +493,7 @@ test('hello', () => {});
             vfs: &vfs,
             registry: &registry,
             cache: None,
-            git_unchanged: None,
+            cache_validator: None,
         };
         let (facts, _profile, _sub_timing) = filescope_facts::collection::collect_facts(
             &[file_path.clone()],

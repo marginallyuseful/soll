@@ -32,6 +32,7 @@ fn source_snapshot_empty() {
         changed_files: None,
         listing_ms: 0,
         diff_ms: 0,
+        git_index: None,
     };
     assert!(snap.all_files.is_empty());
     assert!(snap.changed_files.is_none());
@@ -44,6 +45,7 @@ fn source_snapshot_with_changed_files() {
         changed_files: Some(vec![PathBuf::from("/src/lib.rs")]),
         listing_ms: 0,
         diff_ms: 0,
+        git_index: None,
     };
     assert_eq!(snap.all_files.len(), 2);
     let changed = snap.changed_files.expect("changed_files should be Some");

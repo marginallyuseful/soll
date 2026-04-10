@@ -47,7 +47,7 @@ fn build_kotlin_project() -> filescope_graph::facts_pipeline::GraphBuildResult {
         vfs: &fs,
         file_set: None,
         extension_index: None,
-        git_unchanged: None,
+        cache_validator: None,
     };
     let (result, _timing) = FactsPipelineBuilder::new().build(&input, &mut ReducerCache::new());
 
@@ -190,7 +190,7 @@ mod kotlin_integration {
             vfs: &fs,
             file_set: None,
             extension_index: None,
-            git_unchanged: None,
+            cache_validator: None,
         };
         let (result, _timing) = FactsPipelineBuilder::new().build(&input, &mut ReducerCache::new());
 

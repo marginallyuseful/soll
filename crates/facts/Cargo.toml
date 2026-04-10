@@ -9,6 +9,7 @@ workspace = true
 
 [dependencies]
 filescope-core = { path = "../core" }
+filescope-git-index = { path = "../git-index" }
 filescope-parser = { path = "../parser" }
 oxc_allocator = "=0.123.0"
 oxc_ast = "=0.123.0"

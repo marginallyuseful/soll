@@ -43,7 +43,7 @@ fn collect_facts_returns_sub_phase_timing() {
         vfs: &fs,
         registry: &registry,
         cache: None,
-        git_unchanged: None,
+        cache_validator: None,
     };
     let (facts, profile, sub_timing) = collect_facts(&paths, &mut interner, &mut diagnostics, &ctx);
 
@@ -80,7 +80,7 @@ fn single_file_timing() {
         vfs: &fs,
         registry: &registry,
         cache: None,
-        git_unchanged: None,
+        cache_validator: None,
     };
     let (_facts, _profile, sub_timing) =
         collect_facts(&[path], &mut interner, &mut diagnostics, &ctx);
