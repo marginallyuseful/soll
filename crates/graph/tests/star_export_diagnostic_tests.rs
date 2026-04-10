@@ -49,7 +49,7 @@ fn run_barrel_classifier(files: &[(&str, &str)]) -> DiagnosticBag {
         config: None,
         reducer_cache: &mut cache,
     };
-    pipeline.execute(&mut ctx);
+    pipeline.execute(&mut ctx, None);
     diag
 }
 

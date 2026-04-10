@@ -107,7 +107,7 @@ mod pipeline_attribution {
             reducer_cache: &mut cache,
         };
 
-        let (_timing, attribution) = pipeline.execute_with_attribution(&mut ctx);
+        let (_timing, attribution) = pipeline.execute_with_attribution(&mut ctx, None);
 
         assert!(
             attribution.specifier_wins.contains_key("ExactMatch"),
@@ -158,7 +158,7 @@ mod pipeline_attribution {
             reducer_cache: &mut cache,
         };
 
-        let (_timing, attribution) = pipeline.execute_with_attribution(&mut ctx);
+        let (_timing, attribution) = pipeline.execute_with_attribution(&mut ctx, None);
 
         // ExactMatch should handle "src/utils.ts"
         assert!(
@@ -212,7 +212,7 @@ mod pipeline_attribution {
             config: None,
             reducer_cache: &mut cache1,
         };
-        pipeline1.execute(&mut ctx1);
+        pipeline1.execute(&mut ctx1, None);
 
         let mut cache2 = ReducerCache::new();
         let mut ctx2 = ReducerContext {
@@ -228,7 +228,7 @@ mod pipeline_attribution {
             config: None,
             reducer_cache: &mut cache2,
         };
-        let (_timing, _attr) = pipeline2.execute_with_attribution(&mut ctx2);
+        let (_timing, _attr) = pipeline2.execute_with_attribution(&mut ctx2, None);
 
         assert_eq!(
             graph1.edge_count(),

@@ -53,7 +53,7 @@ fn run_barrel_classifier(fs: &MemoryFs, files: &[&str]) -> filescope_graph::type
         config: None,
         reducer_cache: &mut cache,
     };
-    pipeline.execute(&mut ctx);
+    pipeline.execute(&mut ctx, None);
 
     graph
 }

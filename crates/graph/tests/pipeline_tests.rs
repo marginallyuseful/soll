@@ -117,7 +117,7 @@ fn pipeline_empty_pipeline_produces_no_edges() {
         config: None,
         reducer_cache: &mut ReducerCache::new(),
     };
-    pipeline.execute(&mut ctx);
+    pipeline.execute(&mut ctx, None);
     assert_eq!(graph.edge_count(), 0);
 }
 
@@ -161,7 +161,7 @@ fn pipeline_specifier_reducer_creates_edges() {
         config: None,
         reducer_cache: &mut ReducerCache::new(),
     };
-    pipeline.execute(&mut ctx);
+    pipeline.execute(&mut ctx, None);
     assert!(graph.edge_count() > 0, "resolver should have created edges");
 }
 
@@ -200,7 +200,7 @@ fn pipeline_enrichment_reducer_modifies_nodes() {
         config: None,
         reducer_cache: &mut ReducerCache::new(),
     };
-    pipeline.execute(&mut ctx);
+    pipeline.execute(&mut ctx, None);
 
     let node = graph.nodes().next().unwrap();
     assert!(

@@ -11,7 +11,7 @@ use std::time::Instant;
 use rustc_hash::FxHashMap;
 
 use super::traits::{EnrichmentReducer, GraphReducer, SpecifierReducer};
-use super::types::{ReducerContext, SpecifierResolution};
+use super::types::{CacheScope, ReducerContext, SpecifierResolution};
 use crate::reducer::builtins::resolve_utils::is_relative_specifier;
 use crate::types::{EdgeKind, FileEdge};
 use filescope_core::error::{Diagnostic, ErrorCode};
@@ -76,6 +76,15 @@ pub struct PipelineTiming {
     pub graph_reducers: Vec<(String, u64)>,
     /// Per-reducer durations for enrichment reducers.
     pub enrichment_reducers: Vec<(String, u64)>,
+    /// Resolution cache entries produced during this pipeline run.
+    ///
+    /// Each entry carries `(cache_key, resolution, reducer_name, scope)`.
+    /// The caller uses these to persist the resolution cache across runs so
+    /// subsequent invocations can skip the reducer chain for already-resolved
+    /// specifiers. Entries whose winning reducer declares [`CacheScope::FileLocal`]
+    /// are only valid for the importing file; [`CacheScope::Global`] entries are
+    /// valid workspace-wide until any file changes.
+    pub resolution_entries: Vec<(String, SpecifierResolution, String, CacheScope)>,
 }
 
 /// Composable pipeline of reducers that transforms a base [`ImportGraph`]
@@ -153,9 +162,18 @@ impl Pipeline {
     ///
     /// **Enrichment phase**: each enrichment reducer annotates the graph.
     ///
-    /// Returns [`PipelineTiming`] with per-reducer wall-clock measurements.
-    pub fn execute(&self, ctx: &mut ReducerContext<'_>) -> PipelineTiming {
-        self.execute_inner(ctx, None)
+    /// Pass `pre_resolved` to seed the resolve loop with entries from a
+    /// persistent cache. Cache hits skip the reducer chain entirely, keeping
+    /// only the in-memory deduplication cache warm.
+    ///
+    /// Returns [`PipelineTiming`] with per-reducer wall-clock measurements and
+    /// all resolution entries collected during this run.
+    pub fn execute(
+        &self,
+        ctx: &mut ReducerContext<'_>,
+        pre_resolved: Option<&FxHashMap<String, (SpecifierResolution, String)>>,
+    ) -> PipelineTiming {
+        self.execute_inner(ctx, None, pre_resolved)
     }
 
     /// Execute all reducers like [`execute`](Self::execute) but also track
@@ -163,22 +181,28 @@ impl Pipeline {
     ///
     /// The graph result is identical to `execute()`; the only difference is
     /// the additional attribution data returned alongside the timing.
+    /// Pass `pre_resolved` to seed the resolve loop with persistent cache entries.
     pub fn execute_with_attribution(
         &self,
         ctx: &mut ReducerContext<'_>,
+        pre_resolved: Option<&FxHashMap<String, (SpecifierResolution, String)>>,
     ) -> (PipelineTiming, PipelineAttribution) {
         let mut attribution = PipelineAttribution::new();
-        let timing = self.execute_inner(ctx, Some(&mut attribution));
+        let timing = self.execute_inner(ctx, Some(&mut attribution), pre_resolved);
         (timing, attribution)
     }
 
     /// Shared implementation for `execute` and `execute_with_attribution`.
     ///
     /// When `attribution` is `Some`, records which reducer won each specifier.
+    /// When `pre_resolved` is `Some`, the resolve loop checks it before running
+    /// the reducer chain, allowing persistent cache entries to short-circuit
+    /// reducer execution.
     fn execute_inner(
         &self,
         ctx: &mut ReducerContext<'_>,
         mut attribution: Option<&mut PipelineAttribution>,
+        pre_resolved: Option<&FxHashMap<String, (SpecifierResolution, String)>>,
     ) -> PipelineTiming {
         // Phase 1: Resolve specifiers and create edges.
         let work_build_start = Instant::now();
@@ -278,9 +302,16 @@ impl Pipeline {
 
             let (resolution, winner_name) =
                 if let Some(cached) = resolution_cache.get(key_buf.as_str()) {
+                    // In-memory deduplication hit — reuse result from this run.
                     let winner = winner_cache.get(key_buf.as_str()).cloned().unwrap_or(None);
                     (cached.clone(), winner)
+                } else if let Some(pre) = pre_resolved.and_then(|p| p.get(key_buf.as_str())) {
+                    // Persistent cache hit — skip reducer chain entirely.
+                    resolution_cache.insert(key_buf.clone(), pre.0.clone());
+                    winner_cache.insert(key_buf.clone(), Some(pre.1.clone()));
+                    (pre.0.clone(), Some(pre.1.clone()))
                 } else {
+                    // Cache miss — run reducer chain.
                     let (result, winner) = self.resolve_specifier_timed_with_winner(
                         &specifier,
                         &from_path,
@@ -353,6 +384,25 @@ impl Pipeline {
 
         let resolve_loop_ns = resolve_loop_start.elapsed().as_nanos();
 
+        // Build resolution_entries: collect all entries from this run with their scope.
+        // Only entries resolved by the reducer chain (not pre-populated hits) appear here,
+        // but entries that were in-memory-deduplicated within this run are also included.
+        // The winner_cache is the authoritative source of which reducer won each key.
+        let resolution_entries: Vec<(String, SpecifierResolution, String, CacheScope)> =
+            resolution_cache
+                .into_iter()
+                .filter_map(|(key, resolution)| {
+                    let winner = winner_cache.get(&key)?.as_ref()?;
+                    let scope = self
+                        .specifier_reducers
+                        .iter()
+                        .find(|r| r.name() == winner)
+                        .map(|r| r.cache_scope())
+                        .unwrap_or(CacheScope::Global);
+                    Some((key, resolution, winner.clone(), scope))
+                })
+                .collect();
+
         let specifier_reducers: Vec<(String, u64)> = self
             .specifier_reducers
             .iter()
@@ -385,6 +435,7 @@ impl Pipeline {
             specifier_reducers,
             graph_reducers,
             enrichment_reducers,
+            resolution_entries,
         }
     }
 

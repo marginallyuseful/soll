@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use filescope_core::config::FilescopeConfig;
 use filescope_core::{DiagnosticBag, FileId, Interner, Vfs, WorkspaceTopology};
@@ -41,7 +41,7 @@ pub struct GraphBuildResult {
     pub parse_timing: ParseTimingProfile,
 }
 use crate::reducer::pipeline::{PipelineAttribution, PipelineTiming};
-use crate::reducer::types::ReducerContext;
+use crate::reducer::types::{ReducerContext, SpecifierResolution};
 
 /// Per-phase wall-clock timing returned by [`FactsPipelineBuilder::build`].
 ///
@@ -104,6 +104,14 @@ pub struct FactsPipelineBuilder {
     /// Defaults to [`FilescopeConfig::default()`] which enables all reducers.
     /// Override via [`with_config`](Self::with_config).
     config: FilescopeConfig,
+    /// Optional pre-populated resolution cache from a previous run.
+    ///
+    /// When set, the resolve loop checks this map before invoking the reducer
+    /// chain. Cache hits carry the pre-interned [`SpecifierResolution`] and the
+    /// name of the reducer that produced it. The caller must re-intern all
+    /// `Resolved { file_id }` entries against the current interner before
+    /// calling [`build`](Self::build).
+    resolution_cache: Option<FxHashMap<String, (SpecifierResolution, String)>>,
 }
 
 /// Inputs to a single [`FactsPipelineBuilder::build`] invocation.
@@ -150,6 +158,7 @@ impl FactsPipelineBuilder {
             registry: FactCollectorRegistry::new(),
             cache: None,
             config: FilescopeConfig::default(),
+            resolution_cache: None,
         }
     }
 
@@ -159,6 +168,23 @@ impl FactsPipelineBuilder {
     /// conditionally includes reducers based on feature flags.
     pub fn with_config(mut self, config: FilescopeConfig) -> Self {
         self.config = config;
+        self
+    }
+
+    /// Seeds the resolve loop with pre-populated resolution cache entries.
+    ///
+    /// Each entry maps a cache key (`<from_dir>\0<specifier>`) to a
+    /// `(SpecifierResolution, reducer_name)` pair loaded from a prior run's
+    /// persistent cache. During resolve, the pipeline checks this map before
+    /// invoking the reducer chain, skipping reducer execution for known specifiers.
+    ///
+    /// The caller is responsible for re-interning any `Resolved { file_id }` entries
+    /// against the current interner before passing this map.
+    pub fn with_resolution_cache(
+        mut self,
+        cache: FxHashMap<String, (SpecifierResolution, String)>,
+    ) -> Self {
+        self.resolution_cache = Some(cache);
         self
     }
 
@@ -235,7 +261,7 @@ impl FactsPipelineBuilder {
                 config: Some(&self.config),
                 reducer_cache,
             };
-            pipeline.execute(&mut ctx)
+            pipeline.execute(&mut ctx, self.resolution_cache.as_ref())
         };
 
         // Collect parsed files from facts for backward compatibility.
@@ -327,7 +353,7 @@ impl FactsPipelineBuilder {
                 config: Some(&self.config),
                 reducer_cache,
             };
-            pipeline.execute_with_attribution(&mut ctx)
+            pipeline.execute_with_attribution(&mut ctx, self.resolution_cache.as_ref())
         };
 
         let parsed_files = facts

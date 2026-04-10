@@ -92,7 +92,7 @@ fn reexport_pipeline_named_reexport_creates_edge() {
         config: None,
         reducer_cache: &mut ReducerCache::new(),
     };
-    pipeline.execute(&mut ctx);
+    pipeline.execute(&mut ctx, None);
 
     assert!(
         graph.edge_count() > 0,
@@ -140,7 +140,7 @@ fn reexport_pipeline_wildcard_reexport_creates_edge() {
         config: None,
         reducer_cache: &mut ReducerCache::new(),
     };
-    pipeline.execute(&mut ctx);
+    pipeline.execute(&mut ctx, None);
 
     assert!(
         graph.edge_count() > 0,
@@ -188,7 +188,7 @@ fn reexport_pipeline_namespace_reexport_creates_edge() {
         config: None,
         reducer_cache: &mut ReducerCache::new(),
     };
-    pipeline.execute(&mut ctx);
+    pipeline.execute(&mut ctx, None);
 
     assert!(
         graph.edge_count() > 0,
@@ -236,7 +236,7 @@ fn reexport_pipeline_type_only_reexport_creates_type_only_edge() {
         config: None,
         reducer_cache: &mut ReducerCache::new(),
     };
-    pipeline.execute(&mut ctx);
+    pipeline.execute(&mut ctx, None);
 
     let index_fact = facts
         .iter()
@@ -303,7 +303,7 @@ fn reexport_pipeline_mixed_import_and_reexport() {
         config: None,
         reducer_cache: &mut ReducerCache::new(),
     };
-    pipeline.execute(&mut ctx);
+    pipeline.execute(&mut ctx, None);
 
     let index_fact = facts
         .iter()
