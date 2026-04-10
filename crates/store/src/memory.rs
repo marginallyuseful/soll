@@ -102,4 +102,12 @@ impl FactsCache for MemoryFactsCache {
     /// Silently discards the provided cache so callers can use this backend
     /// as a drop-in test double without needing to special-case persistence.
     fn store_graph_cache(&self, _cache: &GraphCacheFile) {}
+
+    /// Always returns `None`: `MemoryFactsCache` has no persisted string table.
+    ///
+    /// The in-memory backend never writes a v2 cache file, so there is no
+    /// interner to recover on open.
+    fn take_interner(&self) -> Option<filescope_core::interner::Interner> {
+        None
+    }
 }

@@ -6,6 +6,7 @@
 //! content-addressed lookups (tier 2) depending on the trust model.
 
 use crate::types::{CachedFileFact, GraphCacheFile, ResolutionCacheFile};
+use filescope_core::interner::Interner;
 
 /// A thread-safe cache for parsed file facts.
 ///
@@ -96,4 +97,11 @@ pub trait FactsCache: Send + Sync {
     /// `.filescope/cache.graph` on the next `flush` call. Calling this
     /// method multiple times before `flush` replaces the previous value.
     fn store_graph_cache(&self, cache: &GraphCacheFile);
+
+    /// Take the interner loaded from the cache's persisted string table.
+    ///
+    /// Returns `Some(Interner)` on the first call after `open()` if the cache
+    /// file contained a v2 string table. Returns `None` on subsequent calls
+    /// or when the cache was empty / v1 format.
+    fn take_interner(&self) -> Option<Interner>;
 }

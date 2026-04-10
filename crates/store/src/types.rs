@@ -377,7 +377,7 @@ pub const CACHE_FILE_MAGIC: &[u8; 8] = b"FSCACHE\0";
 ///
 /// Bump this when the on-disk layout changes in a backwards-incompatible way.
 /// Readers reject files whose version does not match.
-pub const CACHE_FILE_VERSION: u32 = 1;
+pub const CACHE_FILE_VERSION: u32 = 2;
 
 /// Top-level structure serialized into the flat cache file.
 ///
