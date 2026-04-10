@@ -6,7 +6,8 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
 
 use filescope_cli::graph_builder::{build_graph, GraphBuildOptions};
 use filescope_core::config::FilescopeConfig;
@@ -22,13 +23,18 @@ use filescope_store::types::{
 /// A spy `FactsCache` wrapper that counts `store_graph_cache` invocations.
 ///
 /// Delegates all methods to an inner `MemoryFactsCache` but increments a
-/// counter each time `store_graph_cache` is called. Tests use this to assert
-/// that the graph cache write is (or is not) performed.
+/// counter each time `store_graph_cache` is called. Also signals a `Condvar`
+/// when `flush` is called so tests can wait for the background thread to
+/// complete before asserting on counts.
 struct GraphCacheSpyCache {
     /// Underlying no-op cache for all non-spy operations.
     inner: MemoryFactsCache,
     /// Number of times `store_graph_cache` was called.
     store_graph_cache_calls: AtomicU32,
+    /// Set to `true` when `flush` is called; protected by `flush_cvar`.
+    flush_done: Mutex<bool>,
+    /// Notified when `flush` is called so waiting tests can unblock.
+    flush_cvar: Condvar,
 }
 
 impl GraphCacheSpyCache {
@@ -37,12 +43,30 @@ impl GraphCacheSpyCache {
         Self {
             inner: MemoryFactsCache::new(),
             store_graph_cache_calls: AtomicU32::new(0),
+            flush_done: Mutex::new(false),
+            flush_cvar: Condvar::new(),
         }
     }
 
     /// Return the number of times `store_graph_cache` has been called.
     fn graph_cache_write_count(&self) -> u32 {
         self.store_graph_cache_calls.load(Ordering::SeqCst)
+    }
+
+    /// Block the calling thread until `flush` has been called, up to 5 s.
+    ///
+    /// Because cache writes now happen on a background thread, tests must wait
+    /// for `flush` before asserting on spy counts.
+    fn wait_for_flush(&self) {
+        let guard = self.flush_done.lock().expect("flush_done lock poisoned");
+        let (_guard, timed_out) = self
+            .flush_cvar
+            .wait_timeout_while(guard, Duration::from_secs(5), |done| !*done)
+            .expect("flush condvar wait failed");
+        assert!(
+            !timed_out.timed_out(),
+            "background flush thread did not call flush within 5 s"
+        );
     }
 }
 
@@ -60,7 +84,10 @@ impl FactsCache for GraphCacheSpyCache {
     }
 
     fn flush(&self, head_rev: Option<&str>) {
-        self.inner.flush(head_rev)
+        self.inner.flush(head_rev);
+        let mut done = self.flush_done.lock().expect("flush_done lock poisoned");
+        *done = true;
+        self.flush_cvar.notify_all();
     }
 
     fn stored_revision(&self) -> Option<String> {
@@ -360,6 +387,10 @@ fn skip_graph_cache_write_when_dirty_clean_tree_writes_cache() {
         },
     )
     .expect("build_graph must not fail");
+
+    // Cache writes happen on a background thread — wait for flush to complete
+    // before asserting on the spy counter.
+    spy.wait_for_flush();
 
     // When there is no CacheValidator (no git index), skip_graph_write is false:
     // the graph cache must be written exactly once.

@@ -476,36 +476,76 @@ pub fn build_graph_with_mode(
     let pipeline_ms = pipeline_start.elapsed().as_millis() as u64;
 
     // Phase 4: Flush the cache with OID snapshot from the git index.
+    //
+    // All CPU-bound work (graph serialisation, resolution entry building) is
+    // done here on the main thread. Only the I/O — store_* calls and flush() —
+    // is deferred to a background thread so the caller receives `GraphInput`
+    // without waiting for disk writes to complete.
     let cache_flush_start = Instant::now();
-    if let Some(ref c) = opts.cache {
-        // Store the OID snapshot from the git index so next run can build
-        // a CacheValidator without re-reading HEAD tree.
-        if let Some(ref index) = snapshot.git_index {
-            let pairs: Vec<(&str, &[u8; 20])> = index.oid_pairs().collect();
-            c.store_oid_snapshot(&pairs);
-        }
+    if let Some(c) = opts.cache.clone() {
+        // Collect OID pairs as owned data before spawning so the background
+        // thread does not borrow the git index across the thread boundary.
+        let oid_pairs: Vec<(String, [u8; 20])> = snapshot
+            .git_index
+            .as_ref()
+            .map(|index| {
+                index
+                    .oid_pairs()
+                    .map(|(path, oid)| (path.to_owned(), *oid))
+                    .collect()
+            })
+            .unwrap_or_default();
 
         // Persist the resolution cache produced by this run's resolve loop.
+        // build_resolution_cache_entries is CPU-bound (string interning lookups),
+        // so it runs on the main thread before the spawn.
         let res_entries =
             build_resolution_cache_entries(&build_timing.pipeline.resolution_entries, &result);
-        c.store_resolution_cache(&ResolutionCacheFile {
-            invalidation_key: res_inv_key,
-            entries: res_entries,
-        });
+        let res_inv_key_owned = res_inv_key;
 
-        // Only persist the graph cache when the working tree is clean.
-        // A dirty tree means the graph includes uncommitted changes and would
-        // be invalidated on the next run anyway — writing it is wasted work.
+        // graph_to_cached is CPU-bound (graph traversal + serialisation), so
+        // it also runs on the main thread. Only persist when the working tree
+        // is clean — a dirty tree means uncommitted edits are included and the
+        // cache would be invalidated on the very next run anyway.
         let skip_graph_write = cache_validator
             .as_ref()
             .is_some_and(|v| v.has_oid_changes());
-        if !skip_graph_write {
-            let mut graph_cache_data = graph_to_cached(&result.graph, &result.interner);
-            graph_cache_data.invalidation_key = graph_inv_key;
-            c.store_graph_cache(&graph_cache_data);
-        }
+        let graph_cache_data = if skip_graph_write {
+            None
+        } else {
+            let mut gcd = graph_to_cached(&result.graph, &result.interner);
+            gcd.invalidation_key = graph_inv_key;
+            Some(gcd)
+        };
 
-        c.flush(head_rev.as_deref());
+        let head_rev_owned = head_rev.clone();
+
+        // Spawn a background thread for all I/O. The thread owns all data it
+        // needs; the main thread returns immediately after the spawn. Caching
+        // is best-effort — if the process exits before flush completes the
+        // next run simply starts cold.
+        std::thread::spawn(move || {
+            // Store OID snapshot so the next run can build a CacheValidator
+            // without re-reading the HEAD tree.
+            if !oid_pairs.is_empty() {
+                let borrowed: Vec<(&str, &[u8; 20])> =
+                    oid_pairs.iter().map(|(p, o)| (p.as_str(), o)).collect();
+                c.store_oid_snapshot(&borrowed);
+            }
+
+            // Store resolution cache.
+            c.store_resolution_cache(&ResolutionCacheFile {
+                invalidation_key: res_inv_key_owned,
+                entries: res_entries,
+            });
+
+            // Store graph cache when the working tree was clean.
+            if let Some(gcd) = graph_cache_data {
+                c.store_graph_cache(&gcd);
+            }
+
+            c.flush(head_rev_owned.as_deref());
+        });
     }
     let cache_flush_ms = cache_flush_start.elapsed().as_millis() as u64;
 
