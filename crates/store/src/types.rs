@@ -519,6 +519,27 @@ pub struct ExtensionIndexCacheFile {
     pub entries: Vec<(String, String)>,
 }
 
+// ─── Topology cache types ─────────────────────────────────────────────────────
+
+/// Cached workspace topology file.
+///
+/// Persisted to `.filescope/cache.topology`. The invalidation key covers
+/// both the file set (which package.json files exist) and the content
+/// hashes of all package.json files (workspace declarations, exports maps).
+///
+/// On a cache hit the ~107ms topology discovery is skipped entirely.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TopologyCacheFile {
+    /// Invalidation key covering file set + package.json content hashes.
+    ///
+    /// Computed as xxHash3-64 over the order-independent file set hash followed
+    /// by per-package.json content hashes sorted by path, so the key changes
+    /// whenever a package.json is added, removed, or edited.
+    pub invalidation_key: [u8; 8],
+    /// The cached workspace topology.
+    pub topology: filescope_core::WorkspaceTopology,
+}
+
 // ─── Graph cache types ────────────────────────────────────────────────────────
 
 /// Top-level container for the graph cache file.

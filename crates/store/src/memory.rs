@@ -10,7 +10,9 @@ use std::sync::RwLock;
 use std::sync::Mutex;
 
 use crate::traits::FactsCache;
-use crate::types::{CachedFileFact, ExtensionIndexCacheFile, GraphCacheFile, ResolutionCacheFile};
+use crate::types::{
+    CachedFileFact, ExtensionIndexCacheFile, GraphCacheFile, ResolutionCacheFile, TopologyCacheFile,
+};
 
 /// An in-memory facts cache backed by `RwLock<HashMap>`.
 ///
@@ -25,6 +27,8 @@ pub struct MemoryFactsCache {
     revision: RwLock<Option<String>>,
     /// In-memory extension index cache (not persisted across processes).
     ext_index_cache: Mutex<Option<ExtensionIndexCacheFile>>,
+    /// In-memory topology cache (not persisted across processes).
+    topology_cache: Mutex<Option<TopologyCacheFile>>,
 }
 
 impl MemoryFactsCache {
@@ -129,6 +133,31 @@ impl FactsCache for MemoryFactsCache {
             .ext_index_cache
             .lock()
             .expect("ext_index_cache lock poisoned");
+        *guard = Some(cache.clone());
+    }
+
+    /// Return the stored topology cache if one has been stored in this session.
+    ///
+    /// Because `MemoryFactsCache` holds no on-disk state, this returns `Some`
+    /// only when `store_topology_cache` was called earlier in the same
+    /// process. Useful for round-trip tests without filesystem access.
+    fn load_topology_cache(&self) -> Option<TopologyCacheFile> {
+        let guard = self
+            .topology_cache
+            .lock()
+            .expect("topology_cache lock poisoned");
+        guard.clone()
+    }
+
+    /// Buffer the topology cache in memory.
+    ///
+    /// Replaces any previously stored value. Unlike `FlatFileCache`, this
+    /// backend holds the data in memory only — it is not flushed to disk.
+    fn store_topology_cache(&self, cache: &TopologyCacheFile) {
+        let mut guard = self
+            .topology_cache
+            .lock()
+            .expect("topology_cache lock poisoned");
         *guard = Some(cache.clone());
     }
 

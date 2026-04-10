@@ -39,7 +39,7 @@ use crate::types::{
     CompactCachedAnnotation, CompactCachedDynamicImportRecord, CompactCachedExportKind,
     CompactCachedExportRecord, CompactCachedExportedName, CompactCachedFileFact,
     CompactCachedImportRecord, CompactCachedImportedName, ExtensionIndexCacheFile, GraphCacheFile,
-    ResolutionCacheFile, CACHE_FILE_MAGIC, CACHE_FILE_VERSION,
+    ResolutionCacheFile, TopologyCacheFile, CACHE_FILE_MAGIC, CACHE_FILE_VERSION,
 };
 
 /// Owned OID snapshot entry list used in the pending buffer.
@@ -118,6 +118,8 @@ pub struct FlatFileCache {
     pending_graph_cache: Mutex<Option<GraphCacheFile>>,
     /// Buffered extension index cache waiting for the next `flush`.
     pending_ext_index_cache: Mutex<Option<ExtensionIndexCacheFile>>,
+    /// Buffered topology cache waiting for the next `flush`.
+    pending_topology_cache: Mutex<Option<TopologyCacheFile>>,
     /// Schema version string used for invalidation.
     schema_version: String,
     /// Stored git revision from the last flush.
@@ -168,6 +170,7 @@ impl FlatFileCache {
             pending_resolution_cache: Mutex::new(None),
             pending_graph_cache: Mutex::new(None),
             pending_ext_index_cache: Mutex::new(None),
+            pending_topology_cache: Mutex::new(None),
             schema_version: schema_version.to_string(),
             revision: RwLock::new(revision),
             loaded_interner: Mutex::new(interner),
@@ -304,6 +307,14 @@ impl FlatFileCache {
     /// e.g. `.filescope/cache.ext-index` for `.filescope/cache.bin`.
     fn ext_index_cache_path(&self) -> PathBuf {
         self.file_path.with_extension("ext-index")
+    }
+
+    /// Return the path where the topology cache file is stored.
+    ///
+    /// Kept next to the main cache file with a `.topology` extension,
+    /// e.g. `.filescope/cache.topology` for `.filescope/cache.bin`.
+    fn topology_cache_path(&self) -> PathBuf {
+        self.file_path.with_extension("topology")
     }
 
     /// Write a postcard-serialized value to a path atomically via temp+fsync+rename.
@@ -585,6 +596,16 @@ impl FactsCache for FlatFileCache {
             let path = self.ext_index_cache_path();
             Self::atomic_write_postcard(&path, &cache, "extension index cache");
         }
+
+        // Write pending topology cache if present.
+        let mut topo_pending = self
+            .pending_topology_cache
+            .lock()
+            .expect("pending_topology_cache lock poisoned");
+        if let Some(cache) = topo_pending.take() {
+            let path = self.topology_cache_path();
+            Self::atomic_write_postcard(&path, &cache, "topology cache");
+        }
     }
 
     /// Return the stored git revision from the last flush.
@@ -686,6 +707,29 @@ impl FactsCache for FlatFileCache {
             .pending_ext_index_cache
             .lock()
             .expect("pending_ext_index_cache lock poisoned");
+        *guard = Some(cache.clone());
+    }
+
+    /// Load the topology cache from `.filescope/cache.topology`.
+    ///
+    /// Reads and postcard-deserializes the file. Returns `None` if the file
+    /// does not exist or is malformed. The caller must verify the
+    /// `invalidation_key` against the current file set + package.json hashes
+    /// before using the returned topology.
+    fn load_topology_cache(&self) -> Option<crate::types::TopologyCacheFile> {
+        let data = std::fs::read(self.topology_cache_path()).ok()?;
+        postcard::from_bytes(&data).ok()
+    }
+
+    /// Buffer a topology cache for atomic write on the next `flush`.
+    ///
+    /// Replaces any previously buffered topology cache. The actual write
+    /// to `.filescope/cache.topology` happens in `flush`.
+    fn store_topology_cache(&self, cache: &crate::types::TopologyCacheFile) {
+        let mut guard = self
+            .pending_topology_cache
+            .lock()
+            .expect("pending_topology_cache lock poisoned");
         *guard = Some(cache.clone());
     }
 

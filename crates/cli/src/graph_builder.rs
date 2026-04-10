@@ -45,7 +45,7 @@ use crate::file_set_hash::order_independent_hash;
 use filescope_store::traits::FactsCache;
 use filescope_store::types::{
     CachedCacheScope, CachedResolution, ExtensionIndexCacheFile, ResolutionCacheEntry,
-    ResolutionCacheFile,
+    ResolutionCacheFile, TopologyCacheFile,
 };
 
 /// Output of a single graph construction run.
@@ -185,9 +185,54 @@ pub fn build_graph_with_mode(
     // Pass the discovered file list so topology can derive candidate dirs from
     // package.json paths instead of walking the filesystem. Pass file_set so
     // entry-point probing uses O(1) set lookups instead of VFS is_file() calls.
+    // On a warm run with an unchanged file set + unchanged package.json contents,
+    // load from the persisted topology cache to skip the ~107ms discovery entirely.
     let topology_start = Instant::now();
-    let topology =
-        discover_topology_with_files(root, opts.vfs, Some(&snapshot.all_files), Some(&file_set));
+    let topo_inv_key = topology_invalidation_key(&file_set, opts.cache.as_ref());
+    let (topology, _topology_changed) = if let Some(ref cache) = opts.cache {
+        if let Some(cached) = cache.load_topology_cache() {
+            if cached.invalidation_key == topo_inv_key {
+                // Cache hit — use the persisted topology, skip discovery.
+                (cached.topology, false)
+            } else {
+                // Invalidation key mismatch — rediscover and store new cache.
+                let topo = discover_topology_with_files(
+                    root,
+                    opts.vfs,
+                    Some(&snapshot.all_files),
+                    Some(&file_set),
+                );
+                cache.store_topology_cache(&TopologyCacheFile {
+                    invalidation_key: topo_inv_key,
+                    topology: topo.clone(),
+                });
+                (topo, true)
+            }
+        } else {
+            // No cached file — discover and store for next run.
+            let topo = discover_topology_with_files(
+                root,
+                opts.vfs,
+                Some(&snapshot.all_files),
+                Some(&file_set),
+            );
+            cache.store_topology_cache(&TopologyCacheFile {
+                invalidation_key: topo_inv_key,
+                topology: topo.clone(),
+            });
+            (topo, true)
+        }
+    } else {
+        (
+            discover_topology_with_files(
+                root,
+                opts.vfs,
+                Some(&snapshot.all_files),
+                Some(&file_set),
+            ),
+            true,
+        )
+    };
     let topology_ms = topology_start.elapsed().as_millis() as u64;
 
     // Phase 3.5: Build CacheValidator from the git index + stored OID snapshot.
@@ -640,6 +685,40 @@ fn graph_invalidation_key(
     }
     input.extend_from_slice(&config.content_hash().to_le_bytes());
     xxh3_64(&input).to_le_bytes()
+}
+
+/// Computes the invalidation key for the workspace topology cache.
+///
+/// The key is an xxHash3-64 digest of:
+/// 1. The order-independent file set hash (detects added/removed files, including package.json files).
+/// 2. The content hashes of all package.json files in the set, sorted by path for determinism.
+///
+/// This means the key changes whenever a package.json is added, removed, or edited —
+/// the three events that can change workspace topology.
+fn topology_invalidation_key(
+    file_set: &FxHashSet<String>,
+    cache: Option<&Arc<dyn FactsCache>>,
+) -> [u8; 8] {
+    let mut hasher_input = Vec::new();
+    // File set hash — detects added/removed files.
+    hasher_input.extend_from_slice(&order_independent_hash(file_set));
+    // Package.json content hashes — detects edits to existing manifests.
+    if let Some(c) = cache {
+        let mut pkg_hashes: Vec<([u8; 8], &str)> = Vec::new();
+        for path in file_set.iter() {
+            if path.ends_with("package.json") {
+                if let Some(fact) = c.get_by_path(path) {
+                    pkg_hashes.push((fact.content_hash, path.as_str()));
+                }
+            }
+        }
+        // Sort by path for determinism regardless of hash map iteration order.
+        pkg_hashes.sort_by(|a, b| a.1.cmp(b.1));
+        for (hash, _) in &pkg_hashes {
+            hasher_input.extend_from_slice(hash);
+        }
+    }
+    xxh3_64(&hasher_input).to_le_bytes()
 }
 
 /// Determines which root-relative paths have changed since the last cache write.

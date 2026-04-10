@@ -13,7 +13,9 @@ use crate::vfs::Vfs;
 ///
 /// Implements `Serialize`/`Deserialize` so workspace topology can be cached to
 /// disk and restored without re-running discovery.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+///
+/// Implements `PartialEq` to enable cache round-trip assertions in tests.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WorkspacePackage {
     /// The `"name"` field from `package.json`.
     pub name: String,
@@ -36,7 +38,12 @@ pub struct WorkspacePackage {
 /// restored without re-running discovery. The `by_name` index is included in
 /// serialization — it is deterministic given `packages`, so round-tripping it
 /// directly is simpler and cheaper than rebuilding it on every deserialization.
-#[derive(Debug, Serialize, Deserialize)]
+///
+/// Implements `Clone` so the cached topology can be stored and returned from
+/// the topology cache without a full re-discovery.
+///
+/// Implements `PartialEq` to enable cache round-trip assertions in tests.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WorkspaceTopology {
     root: PathBuf,
     packages: Vec<WorkspacePackage>,

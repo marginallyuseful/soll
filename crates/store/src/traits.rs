@@ -5,7 +5,9 @@
 //! strategy so callers can choose between fast path-only lookups (tier 1) and
 //! content-addressed lookups (tier 2) depending on the trust model.
 
-use crate::types::{CachedFileFact, ExtensionIndexCacheFile, GraphCacheFile, ResolutionCacheFile};
+use crate::types::{
+    CachedFileFact, ExtensionIndexCacheFile, GraphCacheFile, ResolutionCacheFile, TopologyCacheFile,
+};
 use filescope_core::interner::Interner;
 
 /// A thread-safe cache for parsed file facts.
@@ -111,6 +113,20 @@ pub trait FactsCache: Send + Sync {
     /// `.filescope/cache.ext-index` on the next `flush` call. Calling this
     /// method multiple times before `flush` replaces the previous value.
     fn store_extension_index_cache(&self, cache: &ExtensionIndexCacheFile);
+
+    /// Load the workspace topology cache from disk.
+    ///
+    /// Returns `None` if no topology cache file exists. The caller is
+    /// responsible for checking the `invalidation_key` against the current
+    /// file set + package.json content hashes before trusting the returned topology.
+    fn load_topology_cache(&self) -> Option<TopologyCacheFile>;
+
+    /// Store the workspace topology cache (buffered, persisted on flush).
+    ///
+    /// The cache is buffered in memory and written atomically to
+    /// `.filescope/cache.topology` on the next `flush` call. Calling this
+    /// method multiple times before `flush` replaces the previous value.
+    fn store_topology_cache(&self, cache: &TopologyCacheFile);
 
     /// Take the interner loaded from the cache's persisted string table.
     ///
