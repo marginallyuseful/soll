@@ -1,9 +1,18 @@
-//! Rust intra-crate module resolver.
+//! Rust module resolver — intra-crate and cross-crate.
 //!
-//! Maps Rust module paths to concrete `.rs` source files within a single crate.
-//! The resolver handles all four intra-crate path kinds recognised by the Rust
-//! module system — `mod` declarations, `crate::` paths, `super::` paths, and
-//! `self::` paths — and supports `#[path = "…"]` overrides on `mod` declarations.
+//! Maps Rust module paths to concrete `.rs` source files within a single crate
+//! or across workspace crates.  The resolver handles all path kinds recognised
+//! by the Rust module system:
+//!
+//! - `mod` declarations (`ModDeclaration`)
+//! - `crate::` paths (`CrateRelative`)
+//! - `super::` paths (`SuperRelative`)
+//! - `self::` paths (`SelfRelative`)
+//! - external crate use paths (`ExternCrate`)
+//! - `extern crate foo;` items (`ExternCrateDecl`)
+//! - `#[macro_use] extern crate foo;` items (`MacroUse`)
+//!
+//! `#[path = "…"]` overrides on `mod` declarations are also supported.
 //!
 //! # How module directories work
 //!
@@ -21,9 +30,25 @@
 //!
 //! # Cross-crate resolution
 //!
-//! `ExternCrate` and `ExternCrateDecl` are handled by RUST-009.  For now they
-//! return [`ResolvedModule::External`] using the first path segment as the
-//! package name so the pipeline can continue without gaps.
+//! `ExternCrate` and `ExternCrateDecl` look up the first `::` segment of the
+//! specifier in `workspace_crates`.  When found, the crate's entry point
+//! (`src/lib.rs` preferred, `src/main.rs` as fallback) is returned as
+//! [`ResolvedModule::Source`].  When not found, [`ResolvedModule::External`] is
+//! returned so the graph engine can record the third-party dependency.
+//!
+//! `MacroUse` always returns [`ResolvedModule::External`].  Proc-macro crates
+//! are never walked as source import edges — only the use site matters.
+//!
+//! ## DepScope and workspace_crates pre-filtering
+//!
+//! The `workspace_crates` map passed to [`RustResolver::new`] is expected to be
+//! **already filtered by the caller (reducer)** according to `dep_scope`:
+//!
+//! - `DepScope::Prod` → `workspace_crates` contains only production crates.
+//! - `DepScope::Dev` → `workspace_crates` contains both production and dev crates.
+//!
+//! The resolver itself does not re-filter; it resolves whatever is present in the
+//! map and returns `External` for anything absent.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -74,20 +99,26 @@ pub enum RustImportKind {
     SelfRelative,
     /// A `use serde::…` path that refers to an external crate.
     ///
-    /// Cross-crate resolution is deferred to RUST-009.  For now returns
-    /// [`ResolvedModule::External`] with the first path segment as the name.
+    /// The first `::` segment is looked up in `workspace_crates`.  When found,
+    /// the crate's entry point is returned as [`ResolvedModule::Source`].
+    /// When not found, [`ResolvedModule::External`] is returned with the first
+    /// segment as the package name.
     ExternCrate,
     /// An `extern crate foo;` item declaration.
     ///
-    /// Cross-crate resolution is deferred to RUST-009.
+    /// Resolved identically to [`ExternCrate`](Self::ExternCrate): the crate
+    /// name is looked up in `workspace_crates` and returns `Source` or
+    /// `External` accordingly.
     ExternCrateDecl,
     /// A `#[macro_use] extern crate foo;` declaration.
     ///
-    /// Cross-crate resolution is deferred to RUST-009.
+    /// Always returns [`ResolvedModule::External`].  Proc-macro crates are not
+    /// walked as source import edges — the macro use site is the relevant node.
     MacroUse,
 }
 
-/// Resolves Rust module paths to source files within a single crate.
+/// Resolves Rust module paths to source files within a single crate or across
+/// workspace crates.
 ///
 /// Constructed once per crate being analysed and reused across all import
 /// edges in that crate.  All filesystem access goes through the [`Vfs`] trait
@@ -103,12 +134,11 @@ pub enum RustImportKind {
 /// let resolver = RustResolver::new(
 ///     PathBuf::from("/repo/src/lib.rs"),
 ///     PathBuf::from("/repo/src"),
-///     HashMap::new(),
+///     HashMap::new(), // populate with workspace crates for cross-crate edges
 ///     DepScope::Prod,
 /// );
 /// ```
 #[derive(Debug)]
-#[allow(dead_code)] // dep_scope will be used in RUST-009
 pub struct RustResolver {
     /// Absolute path to the crate entry file (`src/lib.rs` or `src/main.rs`).
     ///
@@ -123,14 +153,15 @@ pub struct RustResolver {
     crate_src_dir: PathBuf,
 
     /// Map from crate name to the root directory of that crate within the
-    /// workspace.  Used by `ExternCrate` resolution (RUST-009).
+    /// workspace.  Pre-filtered by the caller according to `dep_scope` — see
+    /// module-level docs for the filtering contract.
     workspace_crates: HashMap<String, PathBuf>,
 
     /// Whether this crate is a production or development dependency.
     ///
-    /// Stored for use by the graph engine (RUST-009) which needs to know
-    /// whether dev-only edges should be included in the affected set.
-    /// Not yet read by intra-crate resolution (RUST-008).
+    /// Carried so the graph engine can inspect it when deciding whether to
+    /// include dev-only edges in the affected-set computation.  The resolver
+    /// itself does not filter `workspace_crates` by scope.
     #[allow(dead_code)]
     dep_scope: DepScope,
 }
@@ -193,17 +224,72 @@ impl RustResolver {
             RustImportKind::SelfRelative => {
                 self.resolve_self_relative(specifier, from_file, interner, vfs)
             }
-            RustImportKind::ExternCrate
-            | RustImportKind::ExternCrateDecl
-            | RustImportKind::MacroUse => {
-                // Cross-crate resolution is handled by RUST-009.  Return External
-                // using the first path segment (before `::`) as the package name.
+            RustImportKind::ExternCrate | RustImportKind::ExternCrateDecl => {
+                self.resolve_extern_crate(specifier, from_file, interner, vfs)
+            }
+            RustImportKind::MacroUse => {
+                // Proc-macro crates are not walked as source import edges.
+                // Return External so the graph engine records the dependency
+                // without trying to traverse the macro crate's source tree.
                 let pkg = first_segment(specifier);
                 Ok(ResolvedModule::External {
                     package_name: pkg.to_string(),
                 })
             }
         }
+    }
+
+    // ──────────────────────────────────────────────────────────────────────────
+    // ExternCrate / ExternCrateDecl
+    // ──────────────────────────────────────────────────────────────────────────
+
+    /// Resolves a cross-crate specifier (`use foo::bar` or `extern crate foo`).
+    ///
+    /// Extracts the first `::` segment (the crate name) and looks it up in
+    /// `workspace_crates`.  When found, probes for the crate's entry point:
+    ///
+    /// 1. `{crate_dir}/src/lib.rs` — library crate (preferred).
+    /// 2. `{crate_dir}/src/main.rs` — binary crate (fallback).
+    ///
+    /// Returns [`ResolvedModule::Source`] when an entry point is found,
+    /// [`ResolvedModule::External`] when the crate name is not in
+    /// `workspace_crates`, and [`Err`] when the crate is in the workspace but
+    /// has no recognisable entry point (indicates a misconfigured workspace).
+    fn resolve_extern_crate(
+        &self,
+        specifier: &str,
+        from_file: &Path,
+        interner: &mut Interner,
+        vfs: &dyn Vfs,
+    ) -> Result<ResolvedModule, Diagnostic> {
+        let pkg = first_segment(specifier);
+
+        let Some(crate_dir) = self.workspace_crates.get(pkg) else {
+            // Not a workspace crate — record as an external dependency.
+            return Ok(ResolvedModule::External {
+                package_name: pkg.to_string(),
+            });
+        };
+
+        // Probe lib.rs first (library crate), then main.rs (binary crate).
+        for entry in &["src/lib.rs", "src/main.rs"] {
+            let candidate = crate_dir.join(entry);
+            if vfs.is_file(&candidate) {
+                return Ok(make_source(candidate, interner));
+            }
+        }
+
+        // The crate is listed in the workspace but has no entry point — this
+        // indicates a misconfigured workspace rather than a missing dependency.
+        Err(unresolved(
+            pkg,
+            from_file,
+            format!(
+                "workspace crate '{}' found at '{}' but has no src/lib.rs or src/main.rs",
+                pkg,
+                crate_dir.display()
+            ),
+        ))
     }
 
     // ──────────────────────────────────────────────────────────────────────────
@@ -436,9 +522,9 @@ impl Resolve for RustResolver {
     /// Attempts resolution without a kind annotation.
     ///
     /// Since this method receives no [`RustImportKind`], it cannot determine
-    /// the correct resolution algorithm.  It checks `workspace_crates` first
-    /// (treating the specifier as an extern crate name) and falls back to
-    /// returning an `External` marker for the first segment.
+    /// the intra-crate resolution algorithm.  It checks `workspace_crates`
+    /// first (treating the first segment as a crate name) and falls back to
+    /// returning [`ResolvedModule::External`] for the first segment.
     ///
     /// The reducer always calls [`resolve_with_kind`](RustResolver::resolve_with_kind)
     /// directly; this implementation satisfies the trait contract and handles
