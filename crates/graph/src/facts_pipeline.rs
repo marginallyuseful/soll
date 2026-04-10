@@ -21,6 +21,7 @@ use filescope_git_index::CacheValidator;
 use filescope_parser::types::ParsedFile;
 use filescope_resolver::extension_probing::ExtensionIndex;
 use filescope_store::traits::FactsCache;
+use filescope_store::types::ResolutionCacheEntry;
 
 use crate::base_build::BaseGraphBuilder;
 use crate::compose::compose_pipeline;
@@ -104,14 +105,14 @@ pub struct FactsPipelineBuilder {
     /// Defaults to [`FilescopeConfig::default()`] which enables all reducers.
     /// Override via [`with_config`](Self::with_config).
     config: FilescopeConfig,
-    /// Optional pre-populated resolution cache from a previous run.
+    /// Optional pre-resolved entries loaded from a persistent resolution cache.
     ///
-    /// When set, the resolve loop checks this map before invoking the reducer
-    /// chain. Cache hits carry the pre-interned [`SpecifierResolution`] and the
-    /// name of the reducer that produced it. The caller must re-intern all
-    /// `Resolved { file_id }` entries against the current interner before
-    /// calling [`build`](Self::build).
-    resolution_cache: Option<FxHashMap<String, (SpecifierResolution, String)>>,
+    /// Stored as serialization-stable [`ResolutionCacheEntry`] values because the
+    /// interner is not available at load time. Conversion to the in-memory
+    /// `FxHashMap<String, (SpecifierResolution, String)>` happens inside
+    /// [`build`](Self::build) / [`build_with_attribution`](Self::build_with_attribution)
+    /// where the interner can re-intern resolved paths.
+    pre_resolved: Option<Vec<ResolutionCacheEntry>>,
 }
 
 /// Inputs to a single [`FactsPipelineBuilder::build`] invocation.
@@ -158,7 +159,7 @@ impl FactsPipelineBuilder {
             registry: FactCollectorRegistry::new(),
             cache: None,
             config: FilescopeConfig::default(),
-            resolution_cache: None,
+            pre_resolved: None,
         }
     }
 
@@ -171,20 +172,15 @@ impl FactsPipelineBuilder {
         self
     }
 
-    /// Seeds the resolve loop with pre-populated resolution cache entries.
+    /// Seeds the resolve loop with pre-resolved entries from a persistent cache.
     ///
-    /// Each entry maps a cache key (`<from_dir>\0<specifier>`) to a
-    /// `(SpecifierResolution, reducer_name)` pair loaded from a prior run's
-    /// persistent cache. During resolve, the pipeline checks this map before
-    /// invoking the reducer chain, skipping reducer execution for known specifiers.
-    ///
-    /// The caller is responsible for re-interning any `Resolved { file_id }` entries
-    /// against the current interner before passing this map.
-    pub fn with_resolution_cache(
-        mut self,
-        cache: FxHashMap<String, (SpecifierResolution, String)>,
-    ) -> Self {
-        self.resolution_cache = Some(cache);
+    /// Accepts serialization-stable [`ResolutionCacheEntry`] values that were
+    /// loaded from disk and filtered for invalidation by the caller. The builder
+    /// converts these to the in-memory `FxHashMap<String, (SpecifierResolution, String)>`
+    /// inside [`build`](Self::build) where the interner is available to re-intern
+    /// resolved paths into fresh [`FileId`] handles.
+    pub fn with_pre_resolved(mut self, entries: Vec<ResolutionCacheEntry>) -> Self {
+        self.pre_resolved = Some(entries);
         self
     }
 
@@ -206,6 +202,39 @@ impl FactsPipelineBuilder {
     pub fn with_cache(mut self, cache: Arc<dyn FactsCache>) -> Self {
         self.cache = Some(cache);
         self
+    }
+
+    /// Converts pre-resolved cache entries into the in-memory map the pipeline
+    /// uses for cache lookups during specifier resolution.
+    ///
+    /// Re-interns resolved paths against the current interner so that
+    /// `SpecifierResolution::Resolved { file_id }` values carry valid
+    /// [`FileId`] handles for this build session.
+    fn materialize_pre_resolved(
+        entries: &[ResolutionCacheEntry],
+        interner: &mut filescope_core::Interner,
+    ) -> FxHashMap<String, (SpecifierResolution, String)> {
+        entries
+            .iter()
+            .map(|entry| {
+                let resolution = if entry.resolution.is_external {
+                    SpecifierResolution::External {
+                        package_name: entry.resolution.external_package.clone(),
+                    }
+                } else if entry.resolution.resolved_path.is_empty() {
+                    SpecifierResolution::Unresolved
+                } else {
+                    let id = interner.intern(&entry.resolution.resolved_path);
+                    SpecifierResolution::Resolved {
+                        file_id: FileId::new(id),
+                    }
+                };
+                (
+                    entry.key.clone(),
+                    (resolution, entry.resolution.reducer_name.clone()),
+                )
+            })
+            .collect()
     }
 
     /// Build the import graph from a set of source files.
@@ -245,6 +274,14 @@ impl FactsPipelineBuilder {
         let base_graph_ms = base_graph_start.elapsed().as_millis() as u64;
 
         // Phase 3: Run the reducer pipeline — returns per-reducer timing.
+        // Convert pre-resolved cache entries to in-memory map before entering
+        // the resolve loop. This must happen after interner is populated by
+        // fact collection so that new strings don't collide.
+        let pre_resolved_map = self
+            .pre_resolved
+            .as_deref()
+            .map(|entries| Self::materialize_pre_resolved(entries, &mut self.interner));
+
         let pipeline = compose_pipeline(&self.config);
 
         let pipeline_timing = {
@@ -261,7 +298,7 @@ impl FactsPipelineBuilder {
                 config: Some(&self.config),
                 reducer_cache,
             };
-            pipeline.execute(&mut ctx, self.resolution_cache.as_ref())
+            pipeline.execute(&mut ctx, pre_resolved_map.as_ref())
         };
 
         // Collect parsed files from facts for backward compatibility.
@@ -337,6 +374,11 @@ impl FactsPipelineBuilder {
         let mut graph = BaseGraphBuilder::build(&facts, input.root, &mut self.interner);
         let base_graph_ms = base_graph_start.elapsed().as_millis() as u64;
 
+        let pre_resolved_map = self
+            .pre_resolved
+            .as_deref()
+            .map(|entries| Self::materialize_pre_resolved(entries, &mut self.interner));
+
         let pipeline = compose_pipeline(&self.config);
 
         let (pipeline_timing, attribution) = {
@@ -353,7 +395,7 @@ impl FactsPipelineBuilder {
                 config: Some(&self.config),
                 reducer_cache,
             };
-            pipeline.execute_with_attribution(&mut ctx, self.resolution_cache.as_ref())
+            pipeline.execute_with_attribution(&mut ctx, pre_resolved_map.as_ref())
         };
 
         let parsed_files = facts

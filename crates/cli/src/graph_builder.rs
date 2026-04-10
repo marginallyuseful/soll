@@ -21,6 +21,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use rustc_hash::FxHashSet;
+use xxhash_rust::xxh3::xxh3_64;
 
 use filescope_core::config::FilescopeConfig;
 use filescope_core::vfs::Vfs;
@@ -33,9 +34,13 @@ use filescope_graph::facts_pipeline::{
 };
 use filescope_graph::reducer::cache::ReducerCache;
 use filescope_graph::reducer::pipeline::PipelineAttribution;
+use filescope_graph::reducer::types::{CacheScope, SpecifierResolution};
 use filescope_resolver::composite_discovery::discover_topology_with_files;
 use filescope_resolver::extension_probing::build_extension_index;
 use filescope_store::traits::FactsCache;
+use filescope_store::types::{
+    CachedCacheScope, CachedResolution, ResolutionCacheEntry, ResolutionCacheFile,
+};
 
 /// Output of a single graph construction run.
 ///
@@ -206,6 +211,20 @@ pub fn build_graph_with_mode(
                 .collect()
         });
 
+    // Compute the resolution cache invalidation key once — reused for both
+    // load (pre-populate) and store (persist) of the resolution cache.
+    let res_inv_key = resolution_invalidation_key(&file_set, &opts.config);
+
+    // Load and invalidate the resolution cache so the resolve loop can skip
+    // the reducer chain for specifiers that were already resolved in a prior run.
+    let pre_resolved = load_and_invalidate_resolution_cache(
+        &opts.cache,
+        &res_inv_key,
+        &snapshot.all_files,
+        root,
+        cache_validator.as_ref(),
+    );
+
     let pipeline_input = PipelineInput {
         files: &snapshot.all_files,
         root,
@@ -223,6 +242,7 @@ pub fn build_graph_with_mode(
         opts.cache.clone(),
         opts.config,
         &mut ReducerCache::new(),
+        pre_resolved,
     );
     let pipeline_ms = pipeline_start.elapsed().as_millis() as u64;
 
@@ -237,6 +257,14 @@ pub fn build_graph_with_mode(
             let pairs: Vec<(&str, &[u8; 20])> = index.oid_pairs().collect();
             c.store_oid_snapshot(&pairs);
         }
+
+        // Persist the resolution cache produced by this run's resolve loop.
+        let res_entries =
+            build_resolution_cache_entries(&build_timing.pipeline.resolution_entries, &result);
+        c.store_resolution_cache(&ResolutionCacheFile {
+            invalidation_key: res_inv_key,
+            entries: res_entries,
+        });
 
         c.flush(head_rev.as_deref());
     }
@@ -351,6 +379,10 @@ fn discover_sources(
 
 /// Runs the [`FactsPipelineBuilder`] pipeline and returns the result with timing.
 ///
+/// When `pre_resolved` is `Some`, the surviving resolution cache entries are
+/// passed to the pipeline builder so the resolve loop can skip the reducer
+/// chain for already-resolved specifiers.
+///
 /// Returns `(result, build_timing)` where `build_timing` contains per-phase
 /// and per-reducer breakdowns from the full facts pipeline.
 fn run_pipeline(
@@ -359,12 +391,16 @@ fn run_pipeline(
     cache: Option<Arc<dyn FactsCache>>,
     config: FilescopeConfig,
     reducer_cache: &mut ReducerCache,
+    pre_resolved: Option<Vec<ResolutionCacheEntry>>,
 ) -> (GraphBuildResult, BuildTiming) {
     let mut builder = FactsPipelineBuilder::new()
         .with_registry(registry)
         .with_config(config);
     if let Some(c) = cache {
         builder = builder.with_cache(c);
+    }
+    if let Some(entries) = pre_resolved {
+        builder = builder.with_pre_resolved(entries);
     }
     builder.build(input, reducer_cache)
 }
@@ -383,6 +419,158 @@ fn build_cache_validator(
     let cache = cache.as_ref()?;
     let stored_oids = cache.load_oid_snapshot()?;
     Some(CacheValidator::new(git_index, &stored_oids))
+}
+
+/// Loads the persistent resolution cache and applies per-scope invalidation.
+///
+/// Returns `None` (cold start) when:
+/// - No cache backend is configured
+/// - No resolution cache file exists on disk
+/// - The invalidation key (file set + config hash) mismatches
+///
+/// When the key matches, entries are filtered by scope and changed-file set:
+/// - **Global** entries are discarded if any file changed.
+/// - **Core / FileLocal** entries are discarded when a changed file lives in
+///   the same directory as the entry's `from_dir` key prefix.
+fn load_and_invalidate_resolution_cache(
+    cache: &Option<Arc<dyn FactsCache>>,
+    inv_key: &[u8; 8],
+    all_files: &[PathBuf],
+    root: &Path,
+    cache_validator: Option<&CacheValidator>,
+) -> Option<Vec<ResolutionCacheEntry>> {
+    let c = cache.as_ref()?;
+    let res_cache = c.load_resolution_cache()?;
+    if res_cache.invalidation_key != *inv_key {
+        return None; // Key mismatch — start cold.
+    }
+
+    let changed = changed_file_set(all_files, root, cache_validator);
+    let has_changes = !changed.is_empty();
+
+    // Pre-compute the set of directories that contain changed files so the
+    // per-entry filter is O(1) instead of O(changed_files).
+    let changed_dirs: FxHashSet<&str> = changed
+        .iter()
+        .map(|cf| cf.rfind('/').map_or("", |i| &cf[..i]))
+        .collect();
+
+    let surviving: Vec<ResolutionCacheEntry> = res_cache
+        .entries
+        .into_iter()
+        .filter(|entry| {
+            let from_dir = entry.key.split('\0').next().unwrap_or("");
+            match entry.resolution.scope {
+                CachedCacheScope::Core | CachedCacheScope::FileLocal => {
+                    // Invalidate entries whose from_dir matches a changed file's directory.
+                    !changed_dirs.contains(from_dir)
+                }
+                CachedCacheScope::Global => {
+                    // Discard all global entries if any file changed.
+                    !has_changes
+                }
+            }
+        })
+        .collect();
+
+    Some(surviving)
+}
+
+/// Computes the invalidation key for the resolution cache.
+///
+/// The key is an xxHash3-64 digest of the sorted file set and config hash.
+/// If any of these change between runs, the entire resolution cache is
+/// discarded — preventing stale entries from surviving structural changes
+/// like added/removed files or config flag flips.
+fn resolution_invalidation_key(file_set: &FxHashSet<String>, config: &FilescopeConfig) -> [u8; 8] {
+    let mut sorted: Vec<&str> = file_set.iter().map(|s| s.as_str()).collect();
+    sorted.sort_unstable();
+    let mut hasher_input = Vec::new();
+    for s in &sorted {
+        hasher_input.extend_from_slice(s.as_bytes());
+        hasher_input.push(0);
+    }
+    hasher_input.extend_from_slice(&config.content_hash().to_le_bytes());
+    xxh3_64(&hasher_input).to_le_bytes()
+}
+
+/// Determines which root-relative paths have changed since the last cache write.
+///
+/// A file is "changed" if the [`CacheValidator`] says it is not unchanged
+/// (OID or stat mismatch). When no validator is available, all files are
+/// considered changed so the caller falls back to a cold start.
+fn changed_file_set(
+    all_files: &[PathBuf],
+    root: &Path,
+    cache_validator: Option<&CacheValidator>,
+) -> FxHashSet<String> {
+    let validator = match cache_validator {
+        Some(v) => v,
+        None => {
+            return all_files
+                .iter()
+                .filter_map(|p| {
+                    p.strip_prefix(root)
+                        .ok()
+                        .map(|r| r.to_string_lossy().into_owned())
+                })
+                .collect();
+        }
+    };
+    all_files
+        .iter()
+        .filter_map(|abs_path| {
+            if validator.is_unchanged(abs_path, root) {
+                None
+            } else {
+                abs_path
+                    .strip_prefix(root)
+                    .ok()
+                    .map(|r| r.to_string_lossy().into_owned())
+            }
+        })
+        .collect()
+}
+
+/// Converts pipeline resolution entries to the persistent cache format.
+///
+/// Resolves [`FileId`] handles back to root-relative path strings via the
+/// interner so the cache file is self-contained across runs where the
+/// interner is rebuilt from scratch.
+fn build_resolution_cache_entries(
+    entries: &[(String, SpecifierResolution, String, CacheScope)],
+    result: &GraphBuildResult,
+) -> Vec<ResolutionCacheEntry> {
+    entries
+        .iter()
+        .map(|(key, resolution, reducer_name, scope)| {
+            let (resolved_path, is_external, external_package) = match resolution {
+                SpecifierResolution::Resolved { file_id } => {
+                    let path = file_id.resolve(&result.interner).to_owned();
+                    (path, false, String::new())
+                }
+                SpecifierResolution::External { package_name } => {
+                    (String::new(), true, package_name.clone())
+                }
+                SpecifierResolution::Unresolved | SpecifierResolution::Skip => {
+                    (String::new(), false, String::new())
+                }
+            };
+            ResolutionCacheEntry {
+                key: key.clone(),
+                resolution: CachedResolution {
+                    resolved_path,
+                    reducer_name: reducer_name.clone(),
+                    is_external,
+                    external_package,
+                    scope: match scope {
+                        CacheScope::FileLocal => CachedCacheScope::FileLocal,
+                        CacheScope::Global => CachedCacheScope::Global,
+                    },
+                },
+            }
+        })
+        .collect()
 }
 
 /// Resolves the current HEAD revision without shelling out.
