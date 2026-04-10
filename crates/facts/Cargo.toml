@@ -24,13 +24,13 @@ rayon = "1"
 rustc-hash = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tree-sitter = "0.24"
+tree-sitter = "0.25"
 xxhash-rust = { version = "0.8", features = ["xxh3"] }
 
 [dev-dependencies]
 xxhash-rust = { version = "0.8", features = ["xxh3"] }
 proptest = "1"
 serde_json = "1"
-tree-sitter = "0.24"
+tree-sitter = "0.25"
 tree-sitter-json = "0.24"
 tree-sitter-kotlin-ng = "1.1.0"
