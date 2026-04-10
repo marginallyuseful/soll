@@ -13,6 +13,7 @@ use crate::reducer::builtins::file_relative::FileRelativeReducer;
 use crate::reducer::builtins::kotlin::KotlinReducer;
 use crate::reducer::builtins::package_manager::PackageManagerReducer;
 use crate::reducer::builtins::php::PhpReducer;
+use crate::reducer::builtins::rust::RustReducer;
 use crate::reducer::builtins::tsconfig_paths::TsconfigPathsReducer;
 use crate::reducer::builtins::workspace::WorkspaceReducer;
 use crate::reducer::pipeline::Pipeline;
@@ -20,12 +21,15 @@ use crate::reducer::pipeline::Pipeline;
 /// Builds a reducer [`Pipeline`] from a [`FilescopeConfig`].
 ///
 /// Pipeline ordering for specifier reducers:
-/// 1. **Always**: [`ExactMatchReducer`] — root-relative, fully-specified lookups
-/// 2. If `resolve.file_relative`: [`FileRelativeReducer`] — file-relative, fully-specified
-/// 3. If `resolve.file_relative`: [`ExtensionProbeReducer`] — file-relative with extension probing
-/// 4. If `resolve.package_manager`: [`PackageManagerReducer`] — lockfile-validated bare specifiers
-/// 5. If `resolve.workspaces`: [`WorkspaceReducer`] — workspace package specifiers
-/// 6. If `resolve.tsconfig_paths`: [`TsconfigPathsReducer`] — tsconfig paths alias resolution
+/// 1. **Always**: [`KotlinReducer`] — Kotlin package-qualified imports
+/// 2. **Always**: [`PhpReducer`] — PHP namespace-qualified imports
+/// 3. **Always**: [`RustReducer`] — Rust module-path imports
+/// 4. **Always**: [`ExactMatchReducer`] — root-relative, fully-specified lookups
+/// 5. If `resolve.file_relative`: [`FileRelativeReducer`] — file-relative, fully-specified
+/// 6. If `resolve.file_relative`: [`ExtensionProbeReducer`] — file-relative with extension probing
+/// 7. If `resolve.package_manager`: [`PackageManagerReducer`] — lockfile-validated bare specifiers
+/// 8. If `resolve.workspaces`: [`WorkspaceReducer`] — workspace package specifiers
+/// 9. If `resolve.tsconfig_paths`: [`TsconfigPathsReducer`] — tsconfig paths alias resolution
 ///
 /// Enrichment reducers:
 /// - If `analysis.barrels`: [`BarrelClassifierReducer`]
@@ -41,9 +45,11 @@ pub fn compose_pipeline(config: &FilescopeConfig) -> Pipeline {
     // ExactMatchReducer is always present — it handles the core ideal case.
     // KotlinReducer is always present — it handles .kt file imports and skips non-Kotlin.
     // PhpReducer is always present — it handles .php file imports and skips non-PHP.
+    // RustReducer is always present — it handles .rs file imports and skips non-Rust.
     let mut p = Pipeline::new()
         .add_specifier_reducer(KotlinReducer::new())
         .add_specifier_reducer(PhpReducer::new())
+        .add_specifier_reducer(RustReducer::new())
         .add_specifier_reducer(ExactMatchReducer);
     if config.resolve.file_relative {
         p = p.add_specifier_reducer(FileRelativeReducer);

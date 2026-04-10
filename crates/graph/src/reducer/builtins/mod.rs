@@ -19,6 +19,8 @@ pub mod package_manager;
 pub mod php;
 /// Shared file-relative resolution utilities used by multiple reducers.
 pub mod resolve_utils;
+/// Rust module-path import resolution.
+pub mod rust;
 /// Tsconfig paths alias resolution for bare specifiers.
 pub mod tsconfig_paths;
 /// Workspace package specifier resolution.

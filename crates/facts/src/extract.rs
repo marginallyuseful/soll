@@ -71,7 +71,10 @@ pub fn extract_file_fact(
     let category = FileCategory::from_path(path);
     let language = match category {
         FileCategory::Source(lang)
-            if lang.is_typescript_family() || lang.is_kotlin() || lang.is_php() =>
+            if lang.is_typescript_family()
+                || lang.is_kotlin()
+                || lang.is_php()
+                || lang.is_rust() =>
         {
             lang
         }
@@ -234,6 +237,28 @@ pub fn extract_file_fact(
             content_hash,
             parsed,
             annotations,
+        });
+    }
+
+    // Step 5d (Rust): Rust files use tree-sitter-rust via RustParser.
+    // No oxc-based collectors for Rust yet, so skip the re-parse step.
+    if matches!(language, Language::Rust) {
+        let rust_parser = filescope_parser::RustParser;
+        let parsed = filescope_parser::traits::LanguageParser::parse(
+            &rust_parser,
+            &content,
+            &rel_path,
+            file_id,
+            interner,
+            diagnostics,
+        );
+        return Some(FileFact {
+            file_id,
+            path: rel_path,
+            category,
+            content_hash,
+            parsed,
+            annotations: Annotations::new(),
         });
     }
 
