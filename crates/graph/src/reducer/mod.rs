@@ -13,3 +13,5 @@ pub mod cache;
 pub mod pipeline;
 pub mod traits;
 pub mod types;
+
+pub use types::CacheScope;

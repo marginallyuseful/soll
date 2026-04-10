@@ -10,7 +10,7 @@ use std::path::Path;
 
 use super::resolve_utils::{is_relative_specifier, resolve_relative_base};
 use crate::reducer::traits::SpecifierReducer;
-use crate::reducer::types::{ReducerContext, SpecifierResolution};
+use crate::reducer::types::{CacheScope, ReducerContext, SpecifierResolution};
 use filescope_core::FileId;
 
 /// Resolves file-relative, fully-specified specifiers via path joining and file-set lookup.
@@ -26,6 +26,12 @@ pub struct FileRelativeReducer;
 impl SpecifierReducer for FileRelativeReducer {
     fn name(&self) -> &str {
         "FileRelative"
+    }
+
+    /// Returns [`CacheScope::FileLocal`] because resolution depends only on
+    /// `(from_file, specifier, file_set)` — no tsconfig, lockfiles, or topology.
+    fn cache_scope(&self) -> CacheScope {
+        CacheScope::FileLocal
     }
 
     fn resolve_specifier(

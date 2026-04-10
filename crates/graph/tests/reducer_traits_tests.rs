@@ -1,7 +1,7 @@
 //! Tests for reducer traits — verifies they can be implemented and used.
 
 use filescope_graph::reducer::traits::{EnrichmentReducer, GraphReducer, SpecifierReducer};
-use filescope_graph::reducer::types::{ReducerContext, SpecifierResolution};
+use filescope_graph::reducer::types::{CacheScope, ReducerContext, SpecifierResolution};
 use std::path::Path;
 
 /// A no-op specifier reducer for testing.
@@ -63,4 +63,37 @@ fn reducer_traits_graph_reducer_is_implementable() {
 fn reducer_traits_enrichment_reducer_is_implementable() {
     let r = NoopEnrichmentReducer;
     let _debug = format!("{r:?}");
+}
+
+#[test]
+fn specifier_reducer_default_cache_scope_is_global() {
+    let reducer = NoopSpecifierReducer;
+    assert_eq!(reducer.cache_scope(), CacheScope::Global);
+}
+
+#[test]
+fn exact_match_is_file_local() {
+    use filescope_graph::reducer::builtins::exact_match::ExactMatchReducer;
+    assert_eq!(ExactMatchReducer.cache_scope(), CacheScope::FileLocal);
+}
+
+#[test]
+fn file_relative_is_file_local() {
+    use filescope_graph::reducer::builtins::file_relative::FileRelativeReducer;
+    assert_eq!(FileRelativeReducer.cache_scope(), CacheScope::FileLocal);
+}
+
+#[test]
+fn extension_probe_is_file_local() {
+    use filescope_graph::reducer::builtins::extension_probe::ExtensionProbeReducer;
+    assert_eq!(
+        ExtensionProbeReducer::new().cache_scope(),
+        CacheScope::FileLocal
+    );
+}
+
+#[test]
+fn workspace_is_global() {
+    use filescope_graph::reducer::builtins::workspace::WorkspaceReducer;
+    assert_eq!(WorkspaceReducer::new().cache_scope(), CacheScope::Global);
 }

@@ -10,7 +10,7 @@
 
 use std::path::Path;
 
-use super::types::{ReducerContext, SpecifierResolution};
+use super::types::{CacheScope, ReducerContext, SpecifierResolution};
 
 /// Resolves a single import specifier to a file, external package, or nothing.
 ///
@@ -24,6 +24,16 @@ pub trait SpecifierReducer: std::fmt::Debug {
     /// The name appears in the `specifierReducers.items[].name` field of the
     /// JSON timing envelope. Use a short PascalCase identifier (e.g. `"ExtensionProbe"`).
     fn name(&self) -> &str;
+
+    /// Declares the caching scope for this reducer's resolution results.
+    ///
+    /// The default is [`CacheScope::Global`], which is always safe but
+    /// conservative. Override to [`CacheScope::FileLocal`] when the
+    /// reducer's resolution depends only on `(from_file, specifier, file_set)`
+    /// and never reads other files' content or out-of-band data.
+    fn cache_scope(&self) -> CacheScope {
+        CacheScope::Global
+    }
 
     /// Attempt to resolve `specifier` imported from `from_file`.
     fn resolve_specifier(

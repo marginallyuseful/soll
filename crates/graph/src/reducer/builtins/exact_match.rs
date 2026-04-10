@@ -13,7 +13,7 @@ use std::path::Path;
 use filescope_core::FileId;
 
 use crate::reducer::traits::SpecifierReducer;
-use crate::reducer::types::{ReducerContext, SpecifierResolution};
+use crate::reducer::types::{CacheScope, ReducerContext, SpecifierResolution};
 
 /// Resolves root-relative, fully-specified specifiers via a single file-set lookup.
 ///
@@ -27,6 +27,12 @@ pub struct ExactMatchReducer;
 impl SpecifierReducer for ExactMatchReducer {
     fn name(&self) -> &str {
         "ExactMatch"
+    }
+
+    /// Returns [`CacheScope::FileLocal`] because resolution depends only on
+    /// `(from_file, specifier, file_set)` — no tsconfig, lockfiles, or topology.
+    fn cache_scope(&self) -> CacheScope {
+        CacheScope::FileLocal
     }
 
     fn resolve_specifier(
