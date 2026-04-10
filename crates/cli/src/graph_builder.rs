@@ -493,10 +493,17 @@ pub fn build_graph_with_mode(
             entries: res_entries,
         });
 
-        // Persist the graph cache so the next run with no changes can skip the pipeline.
-        let mut graph_cache_data = graph_to_cached(&result.graph, &result.interner);
-        graph_cache_data.invalidation_key = graph_inv_key;
-        c.store_graph_cache(&graph_cache_data);
+        // Only persist the graph cache when the working tree is clean.
+        // A dirty tree means the graph includes uncommitted changes and would
+        // be invalidated on the next run anyway — writing it is wasted work.
+        let skip_graph_write = cache_validator
+            .as_ref()
+            .is_some_and(|v| v.has_oid_changes());
+        if !skip_graph_write {
+            let mut graph_cache_data = graph_to_cached(&result.graph, &result.interner);
+            graph_cache_data.invalidation_key = graph_inv_key;
+            c.store_graph_cache(&graph_cache_data);
+        }
 
         c.flush(head_rev.as_deref());
     }

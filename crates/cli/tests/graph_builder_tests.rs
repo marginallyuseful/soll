@@ -3,14 +3,115 @@
 //! All tests use [`MemoryFs`] so no disk I/O is required. File discovery via
 //! git is bypassed by passing an explicit `files_override`.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 
 use filescope_cli::graph_builder::{build_graph, GraphBuildOptions};
 use filescope_core::config::FilescopeConfig;
+use filescope_core::interner::Interner;
 use filescope_core::vfs::MemoryFs;
 use filescope_facts::custom::registry::FactCollectorRegistry;
 use filescope_store::memory::MemoryFactsCache;
+use filescope_store::traits::FactsCache;
+use filescope_store::types::{
+    CachedFileFact, ExtensionIndexCacheFile, GraphCacheFile, ResolutionCacheFile, TopologyCacheFile,
+};
+
+/// A spy `FactsCache` wrapper that counts `store_graph_cache` invocations.
+///
+/// Delegates all methods to an inner `MemoryFactsCache` but increments a
+/// counter each time `store_graph_cache` is called. Tests use this to assert
+/// that the graph cache write is (or is not) performed.
+struct GraphCacheSpyCache {
+    /// Underlying no-op cache for all non-spy operations.
+    inner: MemoryFactsCache,
+    /// Number of times `store_graph_cache` was called.
+    store_graph_cache_calls: AtomicU32,
+}
+
+impl GraphCacheSpyCache {
+    /// Create a new spy cache with zero recorded calls.
+    fn new() -> Self {
+        Self {
+            inner: MemoryFactsCache::new(),
+            store_graph_cache_calls: AtomicU32::new(0),
+        }
+    }
+
+    /// Return the number of times `store_graph_cache` has been called.
+    fn graph_cache_write_count(&self) -> u32 {
+        self.store_graph_cache_calls.load(Ordering::SeqCst)
+    }
+}
+
+impl FactsCache for GraphCacheSpyCache {
+    fn get_by_path(&self, path: &str) -> Option<CachedFileFact> {
+        self.inner.get_by_path(path)
+    }
+
+    fn get_by_content(&self, path: &str, hash: &[u8; 8]) -> Option<CachedFileFact> {
+        self.inner.get_by_content(path, hash)
+    }
+
+    fn put(&self, fact: &CachedFileFact) {
+        self.inner.put(fact)
+    }
+
+    fn flush(&self, head_rev: Option<&str>) {
+        self.inner.flush(head_rev)
+    }
+
+    fn stored_revision(&self) -> Option<String> {
+        self.inner.stored_revision()
+    }
+
+    fn store_oid_snapshot(&self, entries: &[(&str, &[u8; 20])]) {
+        self.inner.store_oid_snapshot(entries)
+    }
+
+    fn load_oid_snapshot(&self) -> Option<HashMap<String, [u8; 20]>> {
+        self.inner.load_oid_snapshot()
+    }
+
+    fn load_resolution_cache(&self) -> Option<ResolutionCacheFile> {
+        self.inner.load_resolution_cache()
+    }
+
+    fn store_resolution_cache(&self, cache: &ResolutionCacheFile) {
+        self.inner.store_resolution_cache(cache)
+    }
+
+    fn load_graph_cache(&self) -> Option<GraphCacheFile> {
+        self.inner.load_graph_cache()
+    }
+
+    fn store_graph_cache(&self, cache: &GraphCacheFile) {
+        self.store_graph_cache_calls.fetch_add(1, Ordering::SeqCst);
+        self.inner.store_graph_cache(cache)
+    }
+
+    fn load_extension_index_cache(&self) -> Option<ExtensionIndexCacheFile> {
+        self.inner.load_extension_index_cache()
+    }
+
+    fn store_extension_index_cache(&self, cache: &ExtensionIndexCacheFile) {
+        self.inner.store_extension_index_cache(cache)
+    }
+
+    fn load_topology_cache(&self) -> Option<TopologyCacheFile> {
+        self.inner.load_topology_cache()
+    }
+
+    fn store_topology_cache(&self, cache: &TopologyCacheFile) {
+        self.inner.store_topology_cache(cache)
+    }
+
+    fn take_interner(&self) -> Option<Interner> {
+        self.inner.take_interner()
+    }
+}
 
 /// Builds a [`MemoryFs`] pre-populated with a pair of TypeScript files:
 /// `src/a.ts` imports `./b` and `src/b.ts` exports a constant.
@@ -228,5 +329,43 @@ fn graph_cache_gating_falls_through_when_no_validator() {
     assert!(
         result.timing.pipeline_ms >= 0,
         "pipeline_ms must be a valid non-negative duration"
+    );
+}
+
+// ── graph cache skip on dirty trees ──────────────────────────────────────────
+
+/// Verifies that the graph cache IS written when the working tree is clean
+/// (no OID changes). In this test setup the cache has no stored OID snapshot,
+/// so `build_cache_validator` returns `None`, which means `has_oid_changes()`
+/// is not called — `skip_graph_write` defaults to `false` and the graph cache
+/// write proceeds. The spy records the call.
+///
+/// This is the "clean tree" branch: `cache_validator.as_ref().map_or(false, |v|
+/// v.has_oid_changes())` evaluates to `false`, so the write is not skipped.
+#[test]
+fn skip_graph_cache_write_when_dirty_clean_tree_writes_cache() {
+    let (fs, root, files) = two_file_vfs();
+    let spy = Arc::new(GraphCacheSpyCache::new());
+    let cache: Arc<dyn FactsCache> = spy.clone();
+
+    build_graph(
+        &root,
+        Some(files),
+        None,
+        GraphBuildOptions {
+            vfs: &fs,
+            registry: FactCollectorRegistry::new(),
+            cache: Some(cache),
+            config: FilescopeConfig::default(),
+        },
+    )
+    .expect("build_graph must not fail");
+
+    // When there is no CacheValidator (no git index), skip_graph_write is false:
+    // the graph cache must be written exactly once.
+    assert_eq!(
+        spy.graph_cache_write_count(),
+        1,
+        "graph cache must be written once when the working tree has no OID changes"
     );
 }
