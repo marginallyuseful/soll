@@ -100,6 +100,16 @@ impl Interner {
     pub fn lookup(&self, s: &str) -> Option<InternId> {
         self.map.get(s).copied()
     }
+
+    /// Constructs an `Interner` from pre-built parts.
+    ///
+    /// Used by [`ConcurrentInterner::into_interner`](crate::ConcurrentInterner::into_interner)
+    /// to hand off its internal state without re-hashing every string. The
+    /// caller must ensure that `map` and `strings` are consistent: for every
+    /// `(s, id)` in `map`, `strings[id.0 as usize] == s`.
+    pub(crate) fn from_parts(map: FxHashMap<String, InternId>, strings: Vec<String>) -> Self {
+        Self { map, strings }
+    }
 }
 
 /// Convenience extension for interning filesystem paths.
