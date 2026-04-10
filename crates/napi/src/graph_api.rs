@@ -373,7 +373,7 @@ impl FileScopeInner {
             to: to_id,
             kind: Default::default(),
             is_type_only: false,
-            annotations: Annotations::new(),
+            symbol_flow: None,
         });
     }
 

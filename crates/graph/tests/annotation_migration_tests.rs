@@ -1,10 +1,10 @@
 //! Tests verifying the migration from direct is_barrel/symbols fields
-//! to Annotations-based storage on FileNode and FileEdge.
+//! to Annotations-based storage on FileNode and SymbolFlow on FileEdge.
 
 mod annotation_migration {
     use filescope_core::annotations::Annotations;
     use filescope_core::path::RootRelativePath;
-    use filescope_core::symbol_flow::{SymbolFlow, SYMBOL_FLOW_KEY};
+    use filescope_core::symbol_flow::SymbolFlow;
     use filescope_core::{FileId, Interner, SymbolId};
     use filescope_graph::reducer::builtins::barrel_classifier::{BarrelInfo, BARREL_KEY};
     use filescope_graph::types::{EdgeKind, FileEdge, FileNode, ImportGraph};
@@ -53,7 +53,7 @@ mod annotation_migration {
     }
 
     #[test]
-    fn file_edge_has_annotations_field() {
+    fn file_edge_has_symbol_flow_field() {
         let mut interner = Interner::new();
         let from = FileId::new(interner.intern("src/a.ts"));
         let to = FileId::new(interner.intern("src/b.ts"));
@@ -62,32 +62,29 @@ mod annotation_migration {
             to,
             kind: EdgeKind::Resolved,
             is_type_only: false,
-            annotations: Annotations::new(),
+            symbol_flow: None,
         };
-        assert!(edge.annotations.is_empty());
+        assert!(edge.symbol_flow.is_none());
     }
 
     #[test]
-    fn file_edge_symbol_flow_via_annotation() {
+    fn file_edge_symbol_flow_named() {
         let mut interner = Interner::new();
         let from = FileId::new(interner.intern("src/a.ts"));
         let to = FileId::new(interner.intern("src/b.ts"));
         let sym = SymbolId::new(interner.intern("foo"));
 
-        let mut annotations = Annotations::new();
-        annotations.set(SYMBOL_FLOW_KEY, &SymbolFlow::named(vec![sym]));
-
         let edge = FileEdge {
             from,
             to,
             kind: EdgeKind::Resolved,
             is_type_only: false,
-            annotations,
+            symbol_flow: Some(SymbolFlow::named(vec![sym])),
         };
 
-        let flow: SymbolFlow = edge
-            .annotations
-            .get(SYMBOL_FLOW_KEY)
+        let flow = edge
+            .symbol_flow
+            .as_ref()
             .expect("edge should have symbol flow");
         assert_eq!(flow.names.len(), 1);
         assert_eq!(flow.names[0], sym);
@@ -99,18 +96,15 @@ mod annotation_migration {
         let from = FileId::new(interner.intern("src/barrel.ts"));
         let to = FileId::new(interner.intern("src/impl.ts"));
 
-        let mut annotations = Annotations::new();
-        annotations.set(SYMBOL_FLOW_KEY, &SymbolFlow::wildcard());
-
         let edge = FileEdge {
             from,
             to,
             kind: EdgeKind::Resolved,
             is_type_only: false,
-            annotations,
+            symbol_flow: Some(SymbolFlow::wildcard()),
         };
 
-        let flow: SymbolFlow = edge.annotations.get(SYMBOL_FLOW_KEY).unwrap();
+        let flow = edge.symbol_flow.as_ref().unwrap();
         assert!(flow.is_wildcard);
     }
 
@@ -120,19 +114,16 @@ mod annotation_migration {
         let from = FileId::new(interner.intern("src/app.ts"));
         let to = FileId::new(interner.intern("src/styles.css"));
 
-        let mut annotations = Annotations::new();
-        annotations.set(SYMBOL_FLOW_KEY, &SymbolFlow::file_level());
-
+        // File-level (side-effect) edges have no named symbols → symbol_flow is None.
         let edge = FileEdge {
             from,
             to,
             kind: EdgeKind::SideEffect,
             is_type_only: false,
-            annotations,
+            symbol_flow: None,
         };
 
-        let flow: SymbolFlow = edge.annotations.get(SYMBOL_FLOW_KEY).unwrap();
-        assert!(flow.is_file_level());
+        assert!(edge.symbol_flow.is_none());
     }
 
     #[test]
@@ -179,12 +170,12 @@ mod annotation_migration {
 }
 
 /// Integration tests verifying that Pipeline::execute() creates SymbolFlow
-/// annotations on edges during the specifier resolution phase.
+/// on edges during the specifier resolution phase.
 mod pipeline_symbolflow {
     use std::path::{Path, PathBuf};
 
     use filescope_core::config::FilescopeConfig;
-    use filescope_core::symbol_flow::{SymbolFlow, SYMBOL_FLOW_KEY};
+    use filescope_core::symbol_flow::SymbolFlow;
     use filescope_core::workspace::WorkspaceTopology;
     use filescope_core::{FileId, MemoryFs};
     use filescope_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
@@ -231,10 +222,10 @@ mod pipeline_symbolflow {
             "should have resolved edge from app.ts"
         );
 
-        let flow: SymbolFlow = resolved_edges[0]
-            .annotations
-            .get(SYMBOL_FLOW_KEY)
-            .expect("resolved edge should have SymbolFlow annotation");
+        let flow: &SymbolFlow = resolved_edges[0]
+            .symbol_flow
+            .as_ref()
+            .expect("resolved edge should have SymbolFlow");
         assert!(!flow.is_wildcard, "named import should not be wildcard");
         assert!(
             !flow.names.is_empty(),
@@ -282,14 +273,10 @@ mod pipeline_symbolflow {
             "should have resolved edge from barrel.ts"
         );
 
-        let flow: SymbolFlow = resolved_edges[0]
-            .annotations
-            .get(SYMBOL_FLOW_KEY)
-            .expect("re-export edge should have SymbolFlow annotation");
-        // export * has empty symbols vec -> file_level flow
+        // export * has empty symbols vec -> symbol_flow is None (file-level)
         assert!(
-            flow.is_file_level(),
-            "star re-export should produce file-level flow (empty names, not wildcard)"
+            resolved_edges[0].symbol_flow.is_none(),
+            "star re-export should produce no symbol_flow (file-level)"
         );
     }
 
@@ -324,23 +311,19 @@ mod pipeline_symbolflow {
                 .expect("app.ts should be interned"),
         );
         let edges = result.graph.imports(app_id);
-        // Side-effect imports have no symbol names
+        // Side-effect imports have no symbol names → symbol_flow is None
         for edge in edges {
             if edge.kind == EdgeKind::Resolved || edge.kind == EdgeKind::Unresolved {
-                let flow: SymbolFlow = edge
-                    .annotations
-                    .get(SYMBOL_FLOW_KEY)
-                    .expect("edge should have SymbolFlow annotation");
                 assert!(
-                    flow.is_file_level(),
-                    "side-effect import should produce file-level flow"
+                    edge.symbol_flow.is_none(),
+                    "side-effect import should have no symbol_flow"
                 );
             }
         }
     }
 
     #[test]
-    fn every_resolved_edge_has_symbol_flow_annotation() {
+    fn every_resolved_named_edge_has_symbol_flow() {
         let mut fs = MemoryFs::new();
         let root = Path::new("/project");
         fs.add_file(
@@ -376,11 +359,14 @@ mod pipeline_symbolflow {
         );
         let edges = result.graph.imports(index_id);
         for edge in edges {
-            let flow: Option<SymbolFlow> = edge.annotations.get(SYMBOL_FLOW_KEY);
+            // Named imports like `{ a }` and `{ b }` must have a symbol_flow with names.
+            let flow = edge
+                .symbol_flow
+                .as_ref()
+                .expect("named import edge should have symbol_flow");
             assert!(
-                flow.is_some(),
-                "every edge should have a SymbolFlow annotation, but edge to {:?} does not",
-                edge.to
+                !flow.names.is_empty(),
+                "named import edge should carry symbol names"
             );
         }
     }

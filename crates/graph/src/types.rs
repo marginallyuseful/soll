@@ -1,5 +1,6 @@
 use filescope_core::annotations::Annotations;
 use filescope_core::path::RootRelativePath;
+use filescope_core::symbol_flow::SymbolFlow;
 use filescope_core::FileId;
 use std::collections::HashMap;
 
@@ -94,9 +95,8 @@ pub struct FileNode {
 /// A directed edge in the import graph from one file to another.
 ///
 /// Represents an import statement: `from` imports symbols from `to`.
-/// Symbol-level information is stored as a [`SymbolFlow`] annotation
-/// under the [`SYMBOL_FLOW_KEY`] in the `annotations` bag. When no
-/// `SymbolFlow` annotation is present, the edge is treated as file-level.
+/// Symbol-level information is stored directly as an `Option<SymbolFlow>` field.
+/// `None` means the edge carries no named imports (file-level or side-effect import).
 ///
 /// The `kind` field classifies the edge for consumers that need to distinguish
 /// resolved from unresolved, dynamic, type-only, or side-effect imports.
@@ -115,12 +115,13 @@ pub struct FileEdge {
     pub kind: EdgeKind,
     /// Whether this is a type-only import (`import type`).
     pub is_type_only: bool,
-    /// Typed key-value metadata bag for edge-level annotations.
+    /// Symbol-level import information. `None` means file-level import (no named symbols).
     ///
-    /// Symbol flow information is stored under [`SYMBOL_FLOW_KEY`] as a
-    /// [`SymbolFlow`] value. Other edge metadata can be attached without
-    /// modifying this struct.
-    pub annotations: Annotations,
+    /// This replaces the generic `Annotations` bag previously used to store `SymbolFlow`
+    /// under `SYMBOL_FLOW_KEY`. By storing `SymbolFlow` directly, we avoid three allocations
+    /// per edge: the `Vec` for the annotations list, the `String` key, and the postcard
+    /// serialization buffer.
+    pub symbol_flow: Option<SymbolFlow>,
 }
 
 /// The central import graph: a directed graph with forward (imports) and

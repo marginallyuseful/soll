@@ -138,7 +138,7 @@ fn external_edge_existing_file_edges_unaffected() {
     graph.add_edge(FileEdge {
         from: id_a,
         to: id_b,
-        annotations: Annotations::new(),
+        symbol_flow: None,
         is_type_only: false,
         kind: EdgeKind::Resolved,
     });

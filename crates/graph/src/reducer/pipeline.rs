@@ -14,9 +14,8 @@ use super::traits::{EnrichmentReducer, GraphReducer, SpecifierReducer};
 use super::types::{ReducerContext, SpecifierResolution};
 use crate::reducer::builtins::resolve_utils::is_relative_specifier;
 use crate::types::{EdgeKind, FileEdge};
-use filescope_core::annotations::Annotations;
 use filescope_core::error::{Diagnostic, ErrorCode};
-use filescope_core::symbol_flow::{SymbolFlow, SYMBOL_FLOW_KEY};
+use filescope_core::symbol_flow::SymbolFlow;
 use filescope_core::FileId;
 use filescope_parser::types::ExportKind;
 
@@ -64,6 +63,10 @@ impl PipelineAttribution {
 /// Returned by [`Pipeline::execute`] so callers can surface per-reducer
 /// durations in the CLI timing envelope. Each `Vec` entry is `(name, ms)`.
 pub struct PipelineTiming {
+    /// Time spent building the import/re-export work lists before specifier resolution in milliseconds.
+    pub work_build_ms: u64,
+    /// Wall-clock time for the specifier resolution loop (resolution + edge creation) in milliseconds.
+    pub resolve_loop_ms: u64,
     /// Per-reducer durations for specifier reducers, accumulated across all import resolutions.
     ///
     /// Each entry is `(reducer_name, total_ms)` where `total_ms` is summed across all
@@ -178,6 +181,7 @@ impl Pipeline {
         mut attribution: Option<&mut PipelineAttribution>,
     ) -> PipelineTiming {
         // Phase 1: Resolve specifiers and create edges.
+        let work_build_start = Instant::now();
         let import_work: Vec<_> = ctx
             .facts
             .iter()
@@ -247,6 +251,8 @@ impl Pipeline {
             })
             .collect();
 
+        let work_build_ns = work_build_start.elapsed().as_nanos();
+
         let mut spec_timing_ns: HashMap<&str, u128> = self
             .specifier_reducers
             .iter()
@@ -261,6 +267,7 @@ impl Pipeline {
         let mut winner_cache: FxHashMap<String, Option<String>> =
             FxHashMap::with_capacity_and_hasher(resolved_work.len(), Default::default());
 
+        let resolve_loop_start = Instant::now();
         for (from_file_id, from_path, specifier, is_type_only, symbols) in resolved_work {
             let from_str = from_path.to_str().unwrap_or("");
             let dir_end = from_str.rfind('/').unwrap_or(0);
@@ -292,13 +299,11 @@ impl Pipeline {
                 }
             }
 
-            let mut edge_annotations = Annotations::new();
-            let flow = if symbols.is_empty() {
-                SymbolFlow::file_level()
+            let symbol_flow = if symbols.is_empty() {
+                None
             } else {
-                SymbolFlow::named(symbols)
+                Some(SymbolFlow::named(symbols))
             };
-            edge_annotations.set(SYMBOL_FLOW_KEY, &flow);
 
             match resolution {
                 SpecifierResolution::Resolved { file_id, .. } => {
@@ -307,7 +312,7 @@ impl Pipeline {
                         to: file_id,
                         is_type_only,
                         kind: EdgeKind::Resolved,
-                        annotations: edge_annotations,
+                        symbol_flow,
                     });
                 }
                 SpecifierResolution::External { package_name } => {
@@ -321,7 +326,7 @@ impl Pipeline {
                         to: placeholder_id,
                         is_type_only,
                         kind: EdgeKind::Unresolved,
-                        annotations: edge_annotations,
+                        symbol_flow,
                     });
 
                     if let Some(config) = ctx.config {
@@ -345,6 +350,8 @@ impl Pipeline {
                 }
             }
         }
+
+        let resolve_loop_ns = resolve_loop_start.elapsed().as_nanos();
 
         let specifier_reducers: Vec<(String, u64)> = self
             .specifier_reducers
@@ -373,6 +380,8 @@ impl Pipeline {
         }
 
         PipelineTiming {
+            work_build_ms: (work_build_ns / 1_000_000) as u64,
+            resolve_loop_ms: (resolve_loop_ns / 1_000_000) as u64,
             specifier_reducers,
             graph_reducers,
             enrichment_reducers,

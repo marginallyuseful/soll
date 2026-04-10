@@ -1,6 +1,6 @@
 use filescope_core::annotations::Annotations;
 use filescope_core::path::RootRelativePath;
-use filescope_core::symbol_flow::{SymbolFlow, SYMBOL_FLOW_KEY};
+use filescope_core::symbol_flow::SymbolFlow;
 use filescope_core::{FileId, Interner, SymbolId};
 use filescope_graph::{EdgeKind, FileEdge, FileNode, ImportGraph};
 
@@ -9,7 +9,7 @@ fn setup_interner() -> Interner {
     Interner::new()
 }
 
-/// Helper: create a FileEdge with a SymbolFlow annotation.
+/// Helper: create a FileEdge with an inline SymbolFlow.
 fn make_edge(
     from: FileId,
     to: FileId,
@@ -17,19 +17,17 @@ fn make_edge(
     is_type_only: bool,
     kind: EdgeKind,
 ) -> FileEdge {
-    let mut annotations = Annotations::new();
-    let flow = if symbols.is_empty() {
-        SymbolFlow::file_level()
+    let symbol_flow = if symbols.is_empty() {
+        None
     } else {
-        SymbolFlow::named(symbols)
+        Some(SymbolFlow::named(symbols))
     };
-    annotations.set(SYMBOL_FLOW_KEY, &flow);
     FileEdge {
         from,
         to,
         kind,
         is_type_only,
-        annotations,
+        symbol_flow,
     }
 }
 
@@ -113,9 +111,9 @@ fn graph_types_add_edge_creates_forward_and_reverse_indices() {
     assert_eq!(imports.len(), 1);
     assert_eq!(imports[0].from, from_id);
     assert_eq!(imports[0].to, to_id);
-    let flow: SymbolFlow = imports[0]
-        .annotations
-        .get(SYMBOL_FLOW_KEY)
+    let flow = imports[0]
+        .symbol_flow
+        .as_ref()
         .expect("edge should have symbol flow");
     assert_eq!(flow.names.len(), 1);
     assert_eq!(flow.names[0], sym_id);
@@ -260,9 +258,9 @@ fn graph_types_edge_with_multiple_symbols() {
     ));
 
     let imports = graph.imports(from_id);
-    let flow: SymbolFlow = imports[0]
-        .annotations
-        .get(SYMBOL_FLOW_KEY)
+    let flow = imports[0]
+        .symbol_flow
+        .as_ref()
         .expect("edge should have symbol flow");
     assert_eq!(flow.names.len(), 3);
 }

@@ -27,7 +27,7 @@ fn build_graph(num_nodes: usize, edges: &[(usize, usize)]) -> (ImportGraph, Inte
             graph.add_edge(FileEdge {
                 from: ids[from],
                 to: ids[to],
-                annotations: Annotations::new(),
+                symbol_flow: None,
                 is_type_only: false,
                 kind: EdgeKind::Resolved,
             });

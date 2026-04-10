@@ -33,7 +33,7 @@ fn all_graph_node_ids_resolve_to_root_relative() {
     graph.add_edge(FileEdge {
         from: a,
         to: b,
-        annotations: Annotations::new(),
+        symbol_flow: None,
         is_type_only: false,
         kind: filescope_graph::types::EdgeKind::Resolved,
     });
