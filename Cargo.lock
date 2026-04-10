@@ -666,6 +666,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "filescope-git-index"
+version = "0.1.0"
+dependencies = [
+ "bstr",
+ "rustc-hash",
+ "tempfile",
+]
+
+[[package]]
+name = "filescope-git-odb"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "tempfile",
+]
+
+[[package]]
 name = "filescope-graph"
 version = "0.1.0"
 dependencies = [
