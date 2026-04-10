@@ -58,7 +58,7 @@ fn run_collect(
         cache_validator: None,
         index_sizes: None,
     };
-    let (map, _profile, timing) = collect_facts(files, &mut interner, &mut diagnostics, &ctx);
+    let (map, _profile, timing) = collect_facts(files, &mut interner, &mut diagnostics, &ctx, None);
     (map, timing)
 }
 

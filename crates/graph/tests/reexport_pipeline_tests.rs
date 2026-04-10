@@ -74,6 +74,7 @@ fn reexport_pipeline_named_reexport_creates_edge() {
         &mut interner,
         &mut diag,
         &ctx,
+        None,
     );
     let mut graph = BaseGraphBuilder::build(&facts, Path::new("/p"), &mut interner);
 
@@ -122,6 +123,7 @@ fn reexport_pipeline_wildcard_reexport_creates_edge() {
         &mut interner,
         &mut diag,
         &ctx,
+        None,
     );
     let mut graph = BaseGraphBuilder::build(&facts, Path::new("/p"), &mut interner);
 
@@ -170,6 +172,7 @@ fn reexport_pipeline_namespace_reexport_creates_edge() {
         &mut interner,
         &mut diag,
         &ctx,
+        None,
     );
     let mut graph = BaseGraphBuilder::build(&facts, Path::new("/p"), &mut interner);
 
@@ -218,6 +221,7 @@ fn reexport_pipeline_type_only_reexport_creates_type_only_edge() {
         &mut interner,
         &mut diag,
         &ctx,
+        None,
     );
     let mut graph = BaseGraphBuilder::build(&facts, Path::new("/p"), &mut interner);
 
@@ -285,6 +289,7 @@ fn reexport_pipeline_mixed_import_and_reexport() {
         &mut interner,
         &mut diag,
         &ctx,
+        None,
     );
     let mut graph = BaseGraphBuilder::build(&facts, Path::new("/p"), &mut interner);
 

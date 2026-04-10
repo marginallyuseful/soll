@@ -98,8 +98,13 @@ fn pipeline_empty_pipeline_produces_no_edges() {
         cache_validator: None,
         index_sizes: None,
     };
-    let (facts, _profile, _sub_timing) =
-        collect_facts(&["/p/src/a.ts".into()], &mut interner, &mut diag, &ctx);
+    let (facts, _profile, _sub_timing) = collect_facts(
+        &["/p/src/a.ts".into()],
+        &mut interner,
+        &mut diag,
+        &ctx,
+        None,
+    );
     let mut graph = BaseGraphBuilder::build(&facts, Path::new("/p"), &mut interner);
 
     let topology = WorkspaceTopology::empty();
@@ -143,6 +148,7 @@ fn pipeline_specifier_reducer_creates_edges() {
         &mut interner,
         &mut diag,
         &ctx,
+        None,
     );
     let mut graph = BaseGraphBuilder::build(&facts, Path::new("/p"), &mut interner);
 
@@ -181,8 +187,13 @@ fn pipeline_enrichment_reducer_modifies_nodes() {
         cache_validator: None,
         index_sizes: None,
     };
-    let (facts, _profile, _sub_timing) =
-        collect_facts(&["/p/src/index.ts".into()], &mut interner, &mut diag, &ctx);
+    let (facts, _profile, _sub_timing) = collect_facts(
+        &["/p/src/index.ts".into()],
+        &mut interner,
+        &mut diag,
+        &ctx,
+        None,
+    );
     let mut graph = BaseGraphBuilder::build(&facts, Path::new("/p"), &mut interner);
 
     let topology = WorkspaceTopology::empty();

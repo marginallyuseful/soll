@@ -502,6 +502,7 @@ test('hello', () => {});
             &mut interner,
             &mut diagnostics,
             &ctx,
+            None,
         );
 
         // Should have one fact.

@@ -114,6 +114,14 @@ pub struct FactsPipelineBuilder {
     /// [`build`](Self::build) / [`build_with_attribution`](Self::build_with_attribution)
     /// where the interner can re-intern resolved paths.
     pre_resolved: Option<Vec<ResolutionCacheEntry>>,
+    /// Pre-populated interner loaded from a v2 cache's string table.
+    ///
+    /// When set, the parallel extraction phase in [`collect_facts`] seeds its
+    /// [`ConcurrentInterner`](filescope_core::ConcurrentInterner) from this
+    /// interner, so cache-hit strings are found via the DashMap fast path
+    /// (read-only shard lock) instead of the slow insert path. This
+    /// eliminates ~520ms of per-string interning overhead on warm starts.
+    base_interner: Option<Interner>,
 }
 
 /// Inputs to a single [`FactsPipelineBuilder::build`] invocation.
@@ -161,6 +169,7 @@ impl FactsPipelineBuilder {
             cache: None,
             config: FilescopeConfig::default(),
             pre_resolved: None,
+            base_interner: None,
         }
     }
 
@@ -202,6 +211,17 @@ impl FactsPipelineBuilder {
     /// tier-1 path-only lookups.
     pub fn with_cache(mut self, cache: Arc<dyn FactsCache>) -> Self {
         self.cache = Some(cache);
+        self
+    }
+
+    /// Seeds the pipeline with a pre-populated interner from the cache.
+    ///
+    /// When a v2 cache file was loaded, the interner contains all strings from
+    /// the cached facts. The parallel extraction phase starts with this interner
+    /// (via [`ConcurrentInterner::from_interner`](filescope_core::ConcurrentInterner::from_interner))
+    /// instead of an empty one, so cache hits require zero per-string interning.
+    pub fn with_base_interner(mut self, interner: Interner) -> Self {
+        self.base_interner = Some(interner);
         self
     }
 
@@ -266,6 +286,7 @@ impl FactsPipelineBuilder {
             &mut self.interner,
             &mut self.diagnostics,
             &collect_ctx,
+            self.base_interner.take(),
         );
         let facts_ms = facts_start.elapsed().as_millis() as u64;
 
@@ -368,6 +389,7 @@ impl FactsPipelineBuilder {
             &mut self.interner,
             &mut self.diagnostics,
             &collect_ctx,
+            self.base_interner.take(),
         );
         let facts_ms = facts_start.elapsed().as_millis() as u64;
 

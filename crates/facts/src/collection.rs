@@ -189,6 +189,7 @@ pub fn collect_facts(
     interner: &mut Interner,
     diagnostics: &mut DiagnosticBag,
     ctx: &CollectFactsContext<'_>,
+    base_interner: Option<Interner>,
 ) -> (FactsMap, ParseTimingProfile, CollectFactsTiming) {
     let root_prefix = format!("{}/", ctx.root.display());
     let collector_fp = ctx.registry.fingerprint();
@@ -221,7 +222,10 @@ pub fn collect_facts(
     /// dentry cache hits and reducing path resolution overhead.
     const IO_CHUNK_SIZE: usize = 64;
 
-    let concurrent = ConcurrentInterner::new();
+    let concurrent = match base_interner {
+        Some(base) => ConcurrentInterner::from_interner(base),
+        None => ConcurrentInterner::new(),
+    };
     let parse_start = Instant::now();
     let results: Vec<ExtractResult> = files
         .par_chunks(IO_CHUNK_SIZE)

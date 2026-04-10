@@ -479,6 +479,11 @@ fn run_pipeline(
     let mut builder = FactsPipelineBuilder::new()
         .with_registry(registry)
         .with_config(config);
+    if let Some(ref c) = cache {
+        if let Some(interner) = c.take_interner() {
+            builder = builder.with_base_interner(interner);
+        }
+    }
     if let Some(c) = cache {
         builder = builder.with_cache(c);
     }

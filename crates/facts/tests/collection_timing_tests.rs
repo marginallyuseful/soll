@@ -46,7 +46,8 @@ fn collect_facts_returns_sub_phase_timing() {
         cache_validator: None,
         index_sizes: None,
     };
-    let (facts, profile, sub_timing) = collect_facts(&paths, &mut interner, &mut diagnostics, &ctx);
+    let (facts, profile, sub_timing) =
+        collect_facts(&paths, &mut interner, &mut diagnostics, &ctx, None);
 
     // We got facts for all files
     assert!(facts.len() >= 20);
@@ -85,7 +86,7 @@ fn single_file_timing() {
         index_sizes: None,
     };
     let (_facts, _profile, sub_timing) =
-        collect_facts(&[path], &mut interner, &mut diagnostics, &ctx);
+        collect_facts(&[path], &mut interner, &mut diagnostics, &ctx, None);
 
     let _parse_ms = sub_timing.parse_parallel_ms;
     let _merge_ms = sub_timing.merge_sequential_ms;

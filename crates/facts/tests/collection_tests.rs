@@ -47,7 +47,8 @@ fn collect_facts_empty_list_returns_empty_map() {
         cache_validator: None,
         index_sizes: None,
     };
-    let (map, _profile, _sub_timing) = collect_facts(&[], &mut interner, &mut diagnostics, &ctx);
+    let (map, _profile, _sub_timing) =
+        collect_facts(&[], &mut interner, &mut diagnostics, &ctx, None);
 
     assert_eq!(map.len(), 0, "empty input must yield empty map");
     assert!(diagnostics.is_empty(), "no diagnostics for empty input");
@@ -78,7 +79,8 @@ fn collect_facts_two_ts_files_returns_map_with_len_two() {
         cache_validator: None,
         index_sizes: None,
     };
-    let (map, _profile, _sub_timing) = collect_facts(&files, &mut interner, &mut diagnostics, &ctx);
+    let (map, _profile, _sub_timing) =
+        collect_facts(&files, &mut interner, &mut diagnostics, &ctx, None);
 
     assert_eq!(map.len(), 2, "expected two facts for two TS files");
     assert!(diagnostics.is_empty(), "no diagnostics for valid TS files");
@@ -104,7 +106,8 @@ fn collect_facts_skips_json_files_without_diagnostic() {
         cache_validator: None,
         index_sizes: None,
     };
-    let (map, _profile, _sub_timing) = collect_facts(&files, &mut interner, &mut diagnostics, &ctx);
+    let (map, _profile, _sub_timing) =
+        collect_facts(&files, &mut interner, &mut diagnostics, &ctx, None);
 
     assert_eq!(map.len(), 0, "JSON file must not produce a fact");
     assert!(
@@ -136,7 +139,8 @@ fn collect_facts_nonexistent_file_adds_diagnostic_and_returns_other_facts() {
         cache_validator: None,
         index_sizes: None,
     };
-    let (map, _profile, _sub_timing) = collect_facts(&files, &mut interner, &mut diagnostics, &ctx);
+    let (map, _profile, _sub_timing) =
+        collect_facts(&files, &mut interner, &mut diagnostics, &ctx, None);
 
     assert_eq!(map.len(), 1, "valid file must still produce a fact");
     assert_eq!(diagnostics.len(), 1, "one diagnostic for the missing file");
@@ -168,7 +172,8 @@ fn collect_facts_oversized_file_excluded_from_map_and_timing() {
         cache_validator: None,
         index_sizes: None,
     };
-    let (map, profile, _sub_timing) = collect_facts(&files, &mut interner, &mut diagnostics, &ctx);
+    let (map, profile, _sub_timing) =
+        collect_facts(&files, &mut interner, &mut diagnostics, &ctx, None);
 
     assert_eq!(map.len(), 1, "only the small file should be in the map");
     assert_eq!(
@@ -222,7 +227,7 @@ fn chunked_dispatch_produces_same_results() {
         .flat_map(|dir| (0..5).map(move |i| root.join(format!("{dir}/file{i}.ts"))))
         .collect();
 
-    let (map, profile, _) = collect_facts(&files, &mut interner, &mut diagnostics, &ctx);
+    let (map, profile, _) = collect_facts(&files, &mut interner, &mut diagnostics, &ctx, None);
 
     assert_eq!(map.len(), 15);
     assert_eq!(profile.file_count, 15);
@@ -257,6 +262,7 @@ fn oversized_file_skipped_via_index_sizes() {
         &mut interner,
         &mut diagnostics,
         &ctx,
+        None,
     );
 
     assert!(
@@ -293,6 +299,7 @@ fn normal_file_not_skipped_via_index_sizes() {
         &mut interner,
         &mut diagnostics,
         &ctx,
+        None,
     );
 
     assert_eq!(map.len(), 1, "small file should NOT be skipped");
@@ -336,6 +343,7 @@ fn collect_facts_concurrent_interner_multi_file() {
         &mut interner,
         &mut diagnostics,
         &ctx,
+        None,
     );
 
     assert_eq!(map.len(), 3);
