@@ -337,7 +337,7 @@
     {
       "id": "RUST-011",
       "title": "Wire CargoWorkspaceDiscovery into composite discovery",
-      "status": "in-progress",
+      "status": "done",
       "depends_on": [
         "RUST-006",
         "RUST-010"
@@ -363,7 +363,8 @@
         "relevant": "Without this, Rust workspaces won't have topology.",
         "timebound": "~30 lines of wiring code, completable in one agent session."
       },
-      "started_at": "2026-04-10T22:43:47.988861Z"
+      "started_at": "2026-04-10T22:43:47.988861Z",
+      "completed_at": "2026-04-10T23:02:31.653771Z"
     },
     {
       "id": "RUST-012",
@@ -405,7 +406,7 @@
     {
       "id": "RUST-013",
       "title": "RustMacroUseCollector and RustVisibilityCollector",
-      "status": "in-progress",
+      "status": "done",
       "depends_on": [
         "RUST-012"
       ],
@@ -435,7 +436,8 @@
         "relevant": "Macro use creates implicit edges; visibility metadata enables downstream filtering.",
         "timebound": "~200 lines, completable in one agent session."
       },
-      "started_at": "2026-04-10T22:43:49.233666Z"
+      "started_at": "2026-04-10T22:43:49.233666Z",
+      "completed_at": "2026-04-10T23:04:31.994953Z"
     },
     {
       "id": "RUST-014",
