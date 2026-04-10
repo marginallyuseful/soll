@@ -93,7 +93,10 @@ fn extension_probe_is_file_local() {
 }
 
 #[test]
-fn workspace_is_global() {
+fn workspace_is_topology_dependent() {
     use filescope_graph::reducer::builtins::workspace::WorkspaceReducer;
-    assert_eq!(WorkspaceReducer::new().cache_scope(), CacheScope::Global);
+    assert_eq!(
+        WorkspaceReducer::new().cache_scope(),
+        CacheScope::TopologyDependent
+    );
 }

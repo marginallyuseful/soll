@@ -441,8 +441,9 @@ pub enum CachedCacheScope {
     /// Topology/config-dependent reducers — kept when topology unchanged.
     ///
     /// Corresponds to [`CacheScope::TopologyDependent`] in the graph crate.
-    /// Refined invalidation logic is added in CACHE-010; for now treated the
-    /// same as `Global` in the invalidation pass.
+    /// Entries survive source-only changes and are only discarded when the
+    /// topology invalidation key changes (i.e. a package.json or lockfile
+    /// was added, removed, or edited).
     TopologyDependent,
     /// Global reducers — invalidated on any change.
     Global,

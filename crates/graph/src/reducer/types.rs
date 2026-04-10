@@ -34,9 +34,9 @@ pub enum CacheScope {
     /// Resolution depends on workspace topology or config but not on source
     /// file contents.
     ///
-    /// Cached results survive source-only changes as long as the topology
-    /// invalidation key is unchanged. Refined invalidation logic is added in
-    /// CACHE-010; for now these entries are treated the same as `Global`.
+    /// Cached results survive source-only changes and are only discarded when
+    /// the topology invalidation key changes (i.e. a package.json or lockfile
+    /// was added, removed, or edited).
     TopologyDependent,
     /// Resolution may depend on other files' content or out-of-band data.
     ///

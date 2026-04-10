@@ -189,7 +189,7 @@ pub fn build_graph_with_mode(
     // load from the persisted topology cache to skip the ~107ms discovery entirely.
     let topology_start = Instant::now();
     let topo_inv_key = topology_invalidation_key(&file_set, opts.cache.as_ref());
-    let (topology, _topology_changed) = if let Some(ref cache) = opts.cache {
+    let (topology, topology_changed) = if let Some(ref cache) = opts.cache {
         if let Some(cached) = cache.load_topology_cache() {
             if cached.invalidation_key == topo_inv_key {
                 // Cache hit — use the persisted topology, skip discovery.
@@ -378,8 +378,12 @@ pub fn build_graph_with_mode(
 
     // Load and invalidate the resolution cache so the resolve loop can skip
     // the reducer chain for specifiers that were already resolved in a prior run.
-    let pre_resolved =
-        load_and_invalidate_resolution_cache(&opts.cache, &res_inv_key, &changed_files);
+    let pre_resolved = load_and_invalidate_resolution_cache(
+        &opts.cache,
+        &res_inv_key,
+        &changed_files,
+        topology_changed,
+    );
 
     let pipeline_input = PipelineInput {
         files: &snapshot.all_files,
@@ -592,14 +596,18 @@ fn build_cache_validator(
 /// - No resolution cache file exists on disk
 /// - The invalidation key (file set + config hash) mismatches
 ///
-/// When the key matches, entries are filtered by scope and changed-file set:
+/// When the key matches, entries are filtered by scope, changed-file set, and
+/// the `topology_changed` flag:
 /// - **Global** entries are discarded if any file changed.
 /// - **Core / FileLocal** entries are discarded when a changed file lives in
 ///   the same directory as the entry's `from_dir` key prefix.
+/// - **TopologyDependent** entries survive source-only changes and are only
+///   discarded when `topology_changed` is `true`.
 fn load_and_invalidate_resolution_cache(
     cache: &Option<Arc<dyn FactsCache>>,
     inv_key: &[u8; 8],
     changed: &FxHashSet<String>,
+    topology_changed: bool,
 ) -> Option<Vec<ResolutionCacheEntry>> {
     let c = cache.as_ref()?;
     let res_cache = c.load_resolution_cache()?;
@@ -627,10 +635,10 @@ fn load_and_invalidate_resolution_cache(
                     !changed_dirs.contains(from_dir)
                 }
                 CachedCacheScope::TopologyDependent => {
-                    // Topology-dependent entries are currently treated the same as Global:
-                    // discard all of them if any file changed. CACHE-010 will introduce
-                    // a topology-key check so only topology changes flush these entries.
-                    !has_changes
+                    // Keep when topology is unchanged — source-only changes do not affect
+                    // workspace package, tsconfig paths, or lockfile resolutions.
+                    // Discard only when the topology invalidation key changed.
+                    !topology_changed
                 }
                 CachedCacheScope::Global => {
                     // Discard all global entries if any file changed.
