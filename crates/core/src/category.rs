@@ -58,6 +58,15 @@ impl Language {
         matches!(self, Language::Kotlin)
     }
 
+    /// Returns `true` when this language is Rust.
+    ///
+    /// Use this predicate to gate Rust-specific logic (e.g. selecting the
+    /// Rust tree-sitter grammar or `use`-path resolver strategy) without
+    /// writing a verbose match arm on every call site.
+    pub fn is_rust(&self) -> bool {
+        matches!(self, Language::Rust)
+    }
+
     /// Returns `true` when this language is PHP.
     ///
     /// Use this predicate to gate PHP-specific parser and resolver logic
