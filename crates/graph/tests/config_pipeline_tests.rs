@@ -134,7 +134,6 @@ mod config_pipeline_wiring {
             let resolved_to_util: Vec<_> = result
                 .graph
                 .imports(iid)
-                .iter()
                 .filter(|e| e.to == uid && e.kind == EdgeKind::Resolved)
                 .collect();
             assert!(

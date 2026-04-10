@@ -212,9 +212,9 @@ mod pipeline_symbolflow {
                 .lookup("src/app.ts")
                 .expect("app.ts should be interned"),
         );
-        let edges = result.graph.imports(app_id);
-        let resolved_edges: Vec<_> = edges
-            .iter()
+        let resolved_edges: Vec<_> = result
+            .graph
+            .imports(app_id)
             .filter(|e| e.kind == EdgeKind::Resolved)
             .collect();
         assert!(
@@ -263,9 +263,9 @@ mod pipeline_symbolflow {
                 .lookup("src/barrel.ts")
                 .expect("barrel.ts should be interned"),
         );
-        let edges = result.graph.imports(barrel_id);
-        let resolved_edges: Vec<_> = edges
-            .iter()
+        let resolved_edges: Vec<_> = result
+            .graph
+            .imports(barrel_id)
             .filter(|e| e.kind == EdgeKind::Resolved)
             .collect();
         assert!(

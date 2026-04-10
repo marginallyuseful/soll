@@ -87,9 +87,7 @@ mod kotlin_affected_smoke {
                 .map(|n| n.file_id);
 
             match (from_id, to_id) {
-                (Some(from), Some(to)) => {
-                    self.result.graph.imports(from).iter().any(|e| e.to == to)
-                }
+                (Some(from), Some(to)) => self.result.graph.imports(from).any(|e| e.to == to),
                 _ => false,
             }
         }

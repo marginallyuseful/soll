@@ -240,7 +240,7 @@ fn reexport_pipeline_type_only_reexport_creates_type_only_edge() {
         .map(|(_, f)| f)
         .expect("index.ts fact should exist");
 
-    let edges = graph.imports(index_fact.file_id);
+    let edges: Vec<_> = graph.imports(index_fact.file_id).collect();
     assert!(
         !edges.is_empty(),
         "type-only re-export should create at least one edge"
@@ -306,9 +306,8 @@ fn reexport_pipeline_mixed_import_and_reexport() {
         .map(|(_, f)| f)
         .expect("index.ts fact should exist");
 
-    let edges = graph.imports(index_fact.file_id);
     assert_eq!(
-        edges.len(),
+        graph.import_count(index_fact.file_id),
         2,
         "index.ts should have edges to both a.ts (import) and b.ts (re-export)"
     );

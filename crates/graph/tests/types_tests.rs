@@ -107,7 +107,7 @@ fn graph_types_add_edge_creates_forward_and_reverse_indices() {
     assert_eq!(graph.edge_count(), 1);
 
     // Forward: app.ts imports utils.ts
-    let imports = graph.imports(from_id);
+    let imports: Vec<_> = graph.imports(from_id).collect();
     assert_eq!(imports.len(), 1);
     assert_eq!(imports[0].from, from_id);
     assert_eq!(imports[0].to, to_id);
@@ -120,7 +120,7 @@ fn graph_types_add_edge_creates_forward_and_reverse_indices() {
     assert!(!imports[0].is_type_only);
 
     // Reverse: utils.ts is imported by app.ts
-    let importers = graph.imported_by(to_id);
+    let importers: Vec<_> = graph.imported_by(to_id).collect();
     assert_eq!(importers.len(), 1);
     assert_eq!(importers[0].from, from_id);
     assert_eq!(importers[0].to, to_id);
@@ -153,7 +153,7 @@ fn graph_types_type_only_edge() {
         EdgeKind::Resolved,
     ));
 
-    let imports = graph.imports(from_id);
+    let imports: Vec<_> = graph.imports(from_id).collect();
     assert_eq!(imports.len(), 1);
     assert!(imports[0].is_type_only);
 }
@@ -182,9 +182,9 @@ fn graph_types_multiple_edges_from_same_file() {
     graph.add_edge(make_edge(from_id, to_b, vec![], false, EdgeKind::Resolved));
 
     assert_eq!(graph.edge_count(), 2);
-    assert_eq!(graph.imports(from_id).len(), 2);
-    assert_eq!(graph.imported_by(to_a).len(), 1);
-    assert_eq!(graph.imported_by(to_b).len(), 1);
+    assert_eq!(graph.import_count(from_id), 2);
+    assert_eq!(graph.imported_by_count(to_a), 1);
+    assert_eq!(graph.imported_by_count(to_b), 1);
 }
 
 #[test]
@@ -193,8 +193,8 @@ fn graph_types_imports_returns_empty_for_unknown_file() {
     let unknown_id = FileId::new(interner.intern("nonexistent.ts"));
     let graph = ImportGraph::new();
 
-    assert!(graph.imports(unknown_id).is_empty());
-    assert!(graph.imported_by(unknown_id).is_empty());
+    assert!(graph.has_no_imports(unknown_id));
+    assert!(graph.imported_by(unknown_id).next().is_none());
 }
 
 #[test]
@@ -257,7 +257,7 @@ fn graph_types_edge_with_multiple_symbols() {
         EdgeKind::Resolved,
     ));
 
-    let imports = graph.imports(from_id);
+    let imports: Vec<_> = graph.imports(from_id).collect();
     let flow = imports[0]
         .symbol_flow
         .as_ref()

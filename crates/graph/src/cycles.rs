@@ -52,7 +52,7 @@ pub fn detect_cycles(graph: &ImportGraph) -> Vec<Cycle> {
             }
             if scc.len() == 1 {
                 let id = scc[0];
-                return graph.imports(id).iter().any(|e| e.to == id);
+                return graph.imports(id).any(|e| e.to == id);
             }
             false
         })

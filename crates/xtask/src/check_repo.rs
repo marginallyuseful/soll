@@ -99,7 +99,6 @@ fn extract_filescope_edges(
             .result
             .graph
             .imports(node.file_id)
-            .iter()
             .filter_map(|e| {
                 let to_path = e.to.resolve(&output.result.interner);
                 strip_root(to_path, root)

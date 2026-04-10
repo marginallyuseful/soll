@@ -77,7 +77,7 @@ mod kotlin_oss {
         let files_with_imports = result
             .graph
             .nodes()
-            .filter(|n| !result.graph.imports(n.file_id).is_empty())
+            .filter(|n| !result.graph.has_no_imports(n.file_id))
             .count();
         assert!(
             files_with_imports >= 3,
