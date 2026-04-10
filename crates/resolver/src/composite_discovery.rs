@@ -5,6 +5,7 @@
 //! then falls back to `package.json` workspaces (via
 //! [`PackageJsonWorkspaceDiscovery`](crate::package_json_discovery::PackageJsonWorkspaceDiscovery)),
 //! then Composer (via [`ComposerWorkspaceDiscovery`]),
+//! then Cargo (via [`CargoWorkspaceDiscovery`](filescope_discovery::CargoWorkspaceDiscovery)),
 //! and returns an empty topology when no strategy finds packages.
 
 use std::path::{Path, PathBuf};
@@ -17,7 +18,7 @@ use filescope_core::{
     vfs::Vfs,
     workspace::{WorkspaceDiscovery, WorkspaceTopology},
 };
-use filescope_discovery::ComposerWorkspaceDiscovery;
+use filescope_discovery::{CargoWorkspaceDiscovery, ComposerWorkspaceDiscovery};
 
 use crate::package_json_discovery::PackageJsonWorkspaceDiscovery;
 use crate::pnpm_discovery::PnpmWorkspaceDiscovery;
@@ -60,9 +61,11 @@ pub fn discover_topology_with_files(
 }
 
 /// Tries pnpm workspace discovery first, falls back to package.json
-/// workspaces, and returns an empty topology when neither finds packages.
+/// workspaces, then Composer, then Cargo, and returns an empty topology when
+/// no strategy finds packages.
 ///
-/// Priority order: `pnpm-workspace.yaml` > `package.json` workspaces > empty.
+/// Priority order: `pnpm-workspace.yaml` > `package.json` workspaces >
+/// Composer > Cargo > empty.
 /// This strategy never returns `Err` — it always gracefully falls back to an
 /// empty topology.
 pub struct CompositeWorkspaceDiscovery {
@@ -106,9 +109,10 @@ impl WorkspaceDiscovery for CompositeWorkspaceDiscovery {
     /// 1. If `pnpm-workspace.yaml` exists, delegates to [`PnpmWorkspaceDiscovery`].
     /// 2. Otherwise, delegates to [`PackageJsonWorkspaceDiscovery`].
     /// 3. If neither JS strategy finds packages, tries [`ComposerWorkspaceDiscovery`].
-    /// 4. If no strategy finds packages, returns an empty topology.
+    /// 4. If Composer finds no packages, tries [`CargoWorkspaceDiscovery`].
+    /// 5. If no strategy finds packages, returns an empty topology.
     ///
-    /// Priority: pnpm > package.json > Composer > empty.
+    /// Priority: pnpm > package.json > Composer > Cargo > empty.
     fn discover(&self, root: &Path, vfs: &dyn Vfs) -> Result<WorkspaceTopology, DiagnosticBag> {
         if vfs.is_file(&root.join("pnpm-workspace.yaml")) {
             let discovery = match (&self.known_files, &self.file_set) {
@@ -138,12 +142,20 @@ impl WorkspaceDiscovery for CompositeWorkspaceDiscovery {
             _ => {}
         }
 
-        // Try Composer as fallback before returning empty topology.
+        // Try Composer as fallback before Cargo.
         let composer_topology = ComposerWorkspaceDiscovery
             .discover(root, vfs)
             .unwrap_or_else(|_| WorkspaceTopology::new(root.to_path_buf(), Vec::new()));
         if !composer_topology.is_empty() {
             return Ok(composer_topology);
+        }
+
+        // Try Cargo as fallback before returning empty topology.
+        let cargo_topology = CargoWorkspaceDiscovery
+            .discover(root, vfs)
+            .unwrap_or_else(|_| WorkspaceTopology::new(root.to_path_buf(), Vec::new()));
+        if !cargo_topology.is_empty() {
+            return Ok(cargo_topology);
         }
 
         Ok(WorkspaceTopology::new(root.to_path_buf(), Vec::new()))
