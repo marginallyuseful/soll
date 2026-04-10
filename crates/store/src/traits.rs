@@ -5,7 +5,7 @@
 //! strategy so callers can choose between fast path-only lookups (tier 1) and
 //! content-addressed lookups (tier 2) depending on the trust model.
 
-use crate::types::CachedFileFact;
+use crate::types::{CachedFileFact, GraphCacheFile, ResolutionCacheFile};
 
 /// A thread-safe cache for parsed file facts.
 ///
@@ -68,4 +68,32 @@ pub trait FactsCache: Send + Sync {
     /// been called since `store_oid_snapshot` was last invoked, or the backend
     /// does not support persistence).
     fn load_oid_snapshot(&self) -> Option<std::collections::HashMap<String, [u8; 20]>>;
+
+    /// Load the resolution cache from disk.
+    ///
+    /// Returns `None` if no resolution cache file exists. The caller is
+    /// responsible for checking the invalidation key against the current
+    /// resolver configuration before trusting the returned entries.
+    fn load_resolution_cache(&self) -> Option<ResolutionCacheFile>;
+
+    /// Store the resolution cache (buffered, persisted on flush).
+    ///
+    /// The cache is buffered in memory and written atomically to
+    /// `.filescope/cache.resolutions` on the next `flush` call. Calling this
+    /// method multiple times before `flush` replaces the previous value.
+    fn store_resolution_cache(&self, cache: &ResolutionCacheFile);
+
+    /// Load the graph cache from disk.
+    ///
+    /// Returns `None` if no graph cache file exists. The caller is
+    /// responsible for checking the invalidation key against the current
+    /// graph configuration before trusting the returned data.
+    fn load_graph_cache(&self) -> Option<GraphCacheFile>;
+
+    /// Store the graph cache (buffered, persisted on flush).
+    ///
+    /// The cache is buffered in memory and written atomically to
+    /// `.filescope/cache.graph` on the next `flush` call. Calling this
+    /// method multiple times before `flush` replaces the previous value.
+    fn store_graph_cache(&self, cache: &GraphCacheFile);
 }

@@ -19,7 +19,8 @@ use std::sync::{Mutex, RwLock};
 
 use crate::traits::FactsCache;
 use crate::types::{
-    CacheFile, CacheFileEntry, CachedFileFact, CACHE_FILE_MAGIC, CACHE_FILE_VERSION,
+    CacheFile, CacheFileEntry, CachedFileFact, GraphCacheFile, ResolutionCacheFile,
+    CACHE_FILE_MAGIC, CACHE_FILE_VERSION,
 };
 
 /// Owned OID snapshot entry list used in the pending buffer.
@@ -68,6 +69,9 @@ struct CacheEntry {
 /// recorded at the last index run. Its binary format is:
 /// `[4-byte count LE] [per entry: 2-byte path_len LE, path bytes, 20-byte OID]`
 ///
+/// Resolution and graph caches are stored as plain postcard bytes in
+/// `<cache>.resolutions` and `<cache>.graph` respectively.
+///
 /// # Usage
 ///
 /// ```no_run
@@ -87,6 +91,10 @@ pub struct FlatFileCache {
     pending: Mutex<Vec<CachedFileFact>>,
     /// Buffered OID snapshot waiting for the next `flush`.
     pending_oid_snapshot: Mutex<Option<OidSnapshotEntries>>,
+    /// Buffered resolution cache waiting for the next `flush`.
+    pending_resolution_cache: Mutex<Option<ResolutionCacheFile>>,
+    /// Buffered graph cache waiting for the next `flush`.
+    pending_graph_cache: Mutex<Option<GraphCacheFile>>,
     /// Schema version string used for invalidation.
     schema_version: String,
     /// Stored git revision from the last flush.
@@ -128,6 +136,8 @@ impl FlatFileCache {
             entries: RwLock::new(entries),
             pending: Mutex::new(Vec::new()),
             pending_oid_snapshot: Mutex::new(None),
+            pending_resolution_cache: Mutex::new(None),
+            pending_graph_cache: Mutex::new(None),
             schema_version: schema_version.to_string(),
             revision: RwLock::new(revision),
         })
@@ -222,6 +232,57 @@ impl FlatFileCache {
     /// extension, e.g. `/tmp/cache.oids` for `/tmp/cache.bin`.
     fn oid_snapshot_path(&self) -> PathBuf {
         self.file_path.with_extension("oids")
+    }
+
+    /// Return the path where the resolution cache file is stored.
+    ///
+    /// Kept next to the main cache file with a `.resolutions` extension,
+    /// e.g. `.filescope/cache.resolutions` for `.filescope/cache.bin`.
+    fn resolution_cache_path(&self) -> PathBuf {
+        self.file_path.with_extension("resolutions")
+    }
+
+    /// Return the path where the graph cache file is stored.
+    ///
+    /// Kept next to the main cache file with a `.graph` extension,
+    /// e.g. `.filescope/cache.graph` for `.filescope/cache.bin`.
+    fn graph_cache_path(&self) -> PathBuf {
+        self.file_path.with_extension("graph")
+    }
+
+    /// Write a postcard-serialized value to a path atomically via temp+fsync+rename.
+    ///
+    /// The temp file is given a `.tmp` extension derived from the target path.
+    /// I/O errors are printed to stderr rather than panicking — cache writes
+    /// are best-effort and a failed flush just means a cold start next run.
+    fn atomic_write_postcard<T: serde::Serialize>(path: &Path, value: &T, label: &str) {
+        let encoded = match postcard::to_allocvec(value) {
+            Ok(b) => b,
+            Err(e) => {
+                eprintln!("filescope: {label} serialize failed: {e}");
+                return;
+            }
+        };
+        let file_name = path
+            .file_name()
+            .expect("cache path must have a file name")
+            .to_string_lossy();
+        let tmp_path = path.with_file_name(format!("{file_name}.tmp"));
+        match std::fs::File::create(&tmp_path) {
+            Ok(mut f) => {
+                if f.write_all(&encoded).is_ok() && f.sync_all().is_ok() {
+                    drop(f);
+                    if let Err(e) = std::fs::rename(&tmp_path, path) {
+                        eprintln!("filescope: {label} flush failed (rename): {e}");
+                    }
+                } else {
+                    eprintln!("filescope: {label} flush failed (write/fsync)");
+                }
+            }
+            Err(e) => {
+                eprintln!("filescope: {label} flush failed (create): {e}");
+            }
+        }
     }
 
     /// Encode an OID snapshot to its binary representation.
@@ -409,6 +470,26 @@ impl FactsCache for FlatFileCache {
                 }
             }
         }
+
+        // Write pending resolution cache if present.
+        let mut res_pending = self
+            .pending_resolution_cache
+            .lock()
+            .expect("pending_resolution_cache lock poisoned");
+        if let Some(cache) = res_pending.take() {
+            let path = self.resolution_cache_path();
+            Self::atomic_write_postcard(&path, &cache, "resolution cache");
+        }
+
+        // Write pending graph cache if present.
+        let mut graph_pending = self
+            .pending_graph_cache
+            .lock()
+            .expect("pending_graph_cache lock poisoned");
+        if let Some(cache) = graph_pending.take() {
+            let path = self.graph_cache_path();
+            Self::atomic_write_postcard(&path, &cache, "graph cache");
+        }
     }
 
     /// Return the stored git revision from the last flush.
@@ -444,5 +525,49 @@ impl FactsCache for FlatFileCache {
     fn load_oid_snapshot(&self) -> Option<std::collections::HashMap<String, [u8; 20]>> {
         let data = std::fs::read(self.oid_snapshot_path()).ok()?;
         Self::decode_oid_snapshot(&data)
+    }
+
+    /// Load the resolution cache from `.filescope/cache.resolutions`.
+    ///
+    /// Reads and postcard-deserializes the file. Returns `None` if the file
+    /// does not exist or is malformed. The caller must verify the
+    /// `invalidation_key` before using the returned entries.
+    fn load_resolution_cache(&self) -> Option<crate::types::ResolutionCacheFile> {
+        let data = std::fs::read(self.resolution_cache_path()).ok()?;
+        postcard::from_bytes(&data).ok()
+    }
+
+    /// Buffer a resolution cache for atomic write on the next `flush`.
+    ///
+    /// Replaces any previously buffered resolution cache. The actual write
+    /// to `.filescope/cache.resolutions` happens in `flush`.
+    fn store_resolution_cache(&self, cache: &crate::types::ResolutionCacheFile) {
+        let mut guard = self
+            .pending_resolution_cache
+            .lock()
+            .expect("pending_resolution_cache lock poisoned");
+        *guard = Some(cache.clone());
+    }
+
+    /// Load the graph cache from `.filescope/cache.graph`.
+    ///
+    /// Reads and postcard-deserializes the file. Returns `None` if the file
+    /// does not exist or is malformed. The caller must verify the
+    /// `invalidation_key` before using the returned data.
+    fn load_graph_cache(&self) -> Option<crate::types::GraphCacheFile> {
+        let data = std::fs::read(self.graph_cache_path()).ok()?;
+        postcard::from_bytes(&data).ok()
+    }
+
+    /// Buffer a graph cache for atomic write on the next `flush`.
+    ///
+    /// Replaces any previously buffered graph cache. The actual write
+    /// to `.filescope/cache.graph` happens in `flush`.
+    fn store_graph_cache(&self, cache: &crate::types::GraphCacheFile) {
+        let mut guard = self
+            .pending_graph_cache
+            .lock()
+            .expect("pending_graph_cache lock poisoned");
+        *guard = Some(cache.clone());
     }
 }

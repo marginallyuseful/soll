@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::sync::RwLock;
 
 use crate::traits::FactsCache;
-use crate::types::CachedFileFact;
+use crate::types::{CachedFileFact, GraphCacheFile, ResolutionCacheFile};
 
 /// An in-memory facts cache backed by `RwLock<HashMap>`.
 ///
@@ -74,4 +74,32 @@ impl FactsCache for MemoryFactsCache {
     fn load_oid_snapshot(&self) -> Option<std::collections::HashMap<String, [u8; 20]>> {
         None
     }
+
+    /// Always returns `None`: `MemoryFactsCache` does not persist the resolution cache.
+    ///
+    /// Call this method to satisfy the trait contract when using an in-memory
+    /// cache as a test double; no data is retained between runs.
+    fn load_resolution_cache(&self) -> Option<ResolutionCacheFile> {
+        None
+    }
+
+    /// No-op: `MemoryFactsCache` does not persist the resolution cache across runs.
+    ///
+    /// Silently discards the provided cache so callers can use this backend
+    /// as a drop-in test double without needing to special-case persistence.
+    fn store_resolution_cache(&self, _cache: &ResolutionCacheFile) {}
+
+    /// Always returns `None`: `MemoryFactsCache` does not persist the graph cache.
+    ///
+    /// Call this method to satisfy the trait contract when using an in-memory
+    /// cache as a test double; no data is retained between runs.
+    fn load_graph_cache(&self) -> Option<GraphCacheFile> {
+        None
+    }
+
+    /// No-op: `MemoryFactsCache` does not persist the graph cache across runs.
+    ///
+    /// Silently discards the provided cache so callers can use this backend
+    /// as a drop-in test double without needing to special-case persistence.
+    fn store_graph_cache(&self, _cache: &GraphCacheFile) {}
 }
