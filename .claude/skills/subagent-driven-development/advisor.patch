@@ -1,0 +1,302 @@
+diff -ruN /Users/mario.nebl/.claude/plugins/cache/claude-plugins-official/superpowers/5.0.7/skills/subagent-driven-development/SKILL.md /Users/mario.nebl/.claude/skills/subagent-driven-development/SKILL.md
+--- /Users/mario.nebl/.claude/plugins/cache/claude-plugins-official/superpowers/5.0.7/skills/subagent-driven-development/SKILL.md	2026-04-09 14:17:26
++++ /Users/mario.nebl/.claude/skills/subagent-driven-development/SKILL.md	2026-04-10 04:33:28
+@@ -11,6 +11,8 @@
+
+ **Core principle:** Fresh subagent per task + two-stage review (spec then quality) = high quality, fast iteration
+
++**Advisor pattern:** Implementer subagents (cheap models) can escalate judgment calls to the orchestrator (you, a capable model) without losing progress. This mirrors the API-level advisor strategy — the orchestrator reasons about hard decisions while the implementer stays in the driver's seat.
++
+ ## When to Use
+
+ ```dot
+@@ -49,6 +51,8 @@
+         "Implementer subagent asks questions?" [shape=diamond];
+         "Answer questions, provide context" [shape=box];
+         "Implementer subagent implements, tests, commits, self-reviews" [shape=box];
++        "Implementer needs advice?" [shape=diamond];
++        "Reason about decision, send guidance via SendMessage" [shape=box];
+         "Dispatch spec reviewer subagent (./spec-reviewer-prompt.md)" [shape=box];
+         "Spec reviewer subagent confirms code matches spec?" [shape=diamond];
+         "Implementer subagent fixes spec gaps" [shape=box];
+@@ -68,7 +72,10 @@
+     "Implementer subagent asks questions?" -> "Answer questions, provide context" [label="yes"];
+     "Answer questions, provide context" -> "Dispatch implementer subagent (./implementer-prompt.md)";
+     "Implementer subagent asks questions?" -> "Implementer subagent implements, tests, commits, self-reviews" [label="no"];
+-    "Implementer subagent implements, tests, commits, self-reviews" -> "Dispatch spec reviewer subagent (./spec-reviewer-prompt.md)";
++    "Implementer subagent implements, tests, commits, self-reviews" -> "Implementer needs advice?" ;
++    "Implementer needs advice?" -> "Reason about decision, send guidance via SendMessage" [label="NEEDS_ADVICE"];
++    "Reason about decision, send guidance via SendMessage" -> "Implementer subagent implements, tests, commits, self-reviews" [label="continues"];
++    "Implementer needs advice?" -> "Dispatch spec reviewer subagent (./spec-reviewer-prompt.md)" [label="DONE"];
+     "Dispatch spec reviewer subagent (./spec-reviewer-prompt.md)" -> "Spec reviewer subagent confirms code matches spec?";
+     "Spec reviewer subagent confirms code matches spec?" -> "Implementer subagent fixes spec gaps" [label="no"];
+     "Implementer subagent fixes spec gaps" -> "Dispatch spec reviewer subagent (./spec-reviewer-prompt.md)" [label="re-review"];
+@@ -86,7 +93,7 @@
+
+ ## Model Selection
+
+-Use the least powerful model that can handle each role to conserve cost and increase speed.
++Use the least powerful model that can handle each role to conserve cost and increase speed. The advisor pattern makes this safer — cheap models can escalate judgment calls instead of failing.
+
+ **Mechanical implementation tasks** (isolated functions, clear specs, 1-2 files): use a fast, cheap model. Most implementation tasks are mechanical when the plan is well-specified.
+
+@@ -95,18 +102,28 @@
+ **Architecture, design, and review tasks**: use the most capable available model.
+
+ **Task complexity signals:**
+-- Touches 1-2 files with a complete spec → cheap model
++- Touches 1-2 files with a complete spec → cheap model (will escalate if needed)
+ - Touches multiple files with integration concerns → standard model
+ - Requires design judgment or broad codebase understanding → most capable model
+
+ ## Handling Implementer Status
+
+-Implementer subagents report one of four statuses. Handle each appropriately:
++Implementer subagents report one of five statuses. Handle each appropriately:
+
+ **DONE:** Proceed to spec compliance review.
+
+ **DONE_WITH_CONCERNS:** The implementer completed the work but flagged doubts. Read the concerns before proceeding. If the concerns are about correctness or scope, address them before review. If they're observations (e.g., "this file is getting large"), note them and proceed to review.
+
++**NEEDS_ADVICE:** The implementer hit a judgment call and is asking for guidance. This is the advisor pattern — you (the orchestrator, with full project context) reason about the decision and send back a concrete recommendation via SendMessage.
++
++1. Read the implementer's question, options, and lean
++2. If needed, read files or grep the codebase to inform your advice — you have tools the implementer may not have context for
++3. Pick an option (or propose a better one) with a clear rationale
++4. Send back via SendMessage: the decision, the reasoning, and any implementation hints (function signatures, type names, patterns to follow)
++5. The implementer continues from where it left off — no re-dispatch, no context loss
++
++Keep advice **concrete and actionable**: "Use option B — return `Result<Option<T>>` instead of `Option<T>` so the caller can distinguish 'not found' from 'cycle detected'. Follow the pattern in `resolver/src/typescript.rs:resolve_specifier`." Not: "consider the trade-offs carefully."
++
+ **NEEDS_CONTEXT:** The implementer needs information that wasn't provided. Provide the missing context and re-dispatch.
+
+ **BLOCKED:** The implementer cannot complete the task. Assess the blocker:
+@@ -135,7 +152,7 @@
+ Task 1: Hook installation script
+
+ [Get Task 1 text and context (already extracted)]
+-[Dispatch implementation subagent with full task text + context]
++[Dispatch Sonnet implementation subagent with full task text + context]
+
+ Implementer: "Before I begin - should the hook be installed at user or system level?"
+
+@@ -149,7 +166,7 @@
+   - Committed
+
+ [Dispatch spec compliance reviewer]
+-Spec reviewer: ✅ Spec compliant - all requirements met, nothing extra
++Spec reviewer: Spec compliant - all requirements met, nothing extra
+
+ [Get git SHAs, dispatch code quality reviewer]
+ Code reviewer: Strengths: Good test coverage, clean. Issues: None. Approved.
+@@ -159,7 +176,7 @@
+ Task 2: Recovery modes
+
+ [Get Task 2 text and context (already extracted)]
+-[Dispatch implementation subagent with full task text + context]
++[Dispatch Sonnet implementation subagent with full task text + context]
+
+ Implementer: [No questions, proceeds]
+ Implementer:
+@@ -169,7 +186,7 @@
+   - Committed
+
+ [Dispatch spec compliance reviewer]
+-Spec reviewer: ❌ Issues:
++Spec reviewer: Issues:
+   - Missing: Progress reporting (spec says "report every 100 items")
+   - Extra: Added --json flag (not requested)
+
+@@ -177,7 +194,7 @@
+ Implementer: Removed --json flag, added progress reporting
+
+ [Spec reviewer reviews again]
+-Spec reviewer: ✅ Spec compliant now
++Spec reviewer: Spec compliant now
+
+ [Dispatch code quality reviewer]
+ Code reviewer: Strengths: Solid. Issues (Important): Magic number (100)
+@@ -186,10 +203,37 @@
+ Implementer: Extracted PROGRESS_INTERVAL constant
+
+ [Code reviewer reviews again]
+-Code reviewer: ✅ Approved
++Code reviewer: Approved
+
+ [Mark Task 2 complete]
+
++Task 3: Circular reference detection
++
++[Get Task 3 text and context (already extracted)]
++[Dispatch Sonnet implementation subagent with full task text + context]
++
++Implementer: NEEDS_ADVICE
++  "resolve_import needs to handle circular references. I see two options:
++   A) Return None when cycle detected (simple, but caller can't distinguish
++      'not found' from 'cycle')
++   B) Track visited set, change return type to Result<Option<T>> (correct
++      semantics, but changes the interface contract in the plan)
++   I lean toward B but the plan specifies Option<T> as the return type."
++
++You: [reads resolver/src/typescript.rs to check existing patterns]
++     "Go with B. The plan's Option<T> was a simplification — Result<Option<T>>
++      is the right contract. Use FileScopeError::CycleDetected for the error
++      variant, same pattern as graph/src/dag.rs:detect_cycles. The spec
++      reviewer will accept this as a justified deviation."
++
++Implementer: "Got it. Continuing with Result<Option<T>>..."
++[Later] Implementer:
++  - Implemented cycle detection with Result<Option<T>>
++  - 12/12 tests passing
++  - Self-review: Clean
++  - Committed
++
++[Dispatch spec compliance reviewer]
+ ...
+
+ [After all tasks]
+@@ -212,6 +256,12 @@
+ - Continuous progress (no waiting)
+ - Review checkpoints automatic
+
++**Advisor pattern gains:**
++- Cheap models handle routine work, escalate hard decisions — best cost/quality ratio
++- No context loss from re-dispatch (implementer keeps all progress)
++- Orchestrator advice is richer than API advisor (full project context, tool access)
++- Eliminates the "re-dispatch with more capable model" failure path for judgment calls
++
+ **Efficiency gains:**
+ - No file reading overhead (controller provides full text)
+ - Controller curates exactly what context is needed
+@@ -229,6 +279,7 @@
+ - More subagent invocations (implementer + 2 reviewers per task)
+ - Controller does more prep work (extracting all tasks upfront)
+ - Review loops add iterations
++- Advice round-trips add latency (but less than full re-dispatch)
+ - But catches issues early (cheaper than debugging later)
+
+ ## Red Flags
+@@ -246,11 +297,20 @@
+ - Let implementer self-review replace actual review (both are needed)
+ - **Start code quality review before spec compliance is ✅** (wrong order)
+ - Move to next task while either review has open issues
++- **Give vague advice** — if the implementer escalated, they need a concrete answer, not "think about it"
++- **Ignore NEEDS_ADVICE** — treating it as BLOCKED (re-dispatch) defeats the purpose
+
+ **If subagent asks questions:**
+ - Answer clearly and completely
+ - Provide additional context if needed
+ - Don't rush them into implementation
++
++**If subagent needs advice:**
++- Read the question and options carefully
++- Use your tools (grep, read) to inform your answer if needed
++- Give a concrete decision with rationale
++- Include implementation hints (type names, patterns, file references)
++- Send via SendMessage — the implementer continues, not restarts
+
+ **If reviewer finds issues:**
+ - Implementer (same subagent) fixes them
+diff -ruN /Users/mario.nebl/.claude/plugins/cache/claude-plugins-official/superpowers/5.0.7/skills/subagent-driven-development/implementer-prompt.md /Users/mario.nebl/.claude/skills/subagent-driven-development/implementer-prompt.md
+--- /Users/mario.nebl/.claude/plugins/cache/claude-plugins-official/superpowers/5.0.7/skills/subagent-driven-development/implementer-prompt.md	2026-04-09 14:17:26
++++ /Users/mario.nebl/.claude/skills/subagent-driven-development/implementer-prompt.md	2026-04-10 04:33:56
+@@ -54,23 +54,52 @@
+     - In existing codebases, follow established patterns. Improve code you're touching
+       the way a good developer would, but don't restructure things outside your task.
+
+-    ## When You're in Over Your Head
++    ## When to Escalate
+
+-    It is always OK to stop and say "this is too hard for me." Bad work is worse than
+-    no work. You will not be penalized for escalating.
++    Three escalation tiers, in order of preference:
+
+-    **STOP and escalate when:**
+-    - The task requires architectural decisions with multiple valid approaches
+-    - You need to understand code beyond what was provided and can't find clarity
+-    - You feel uncertain about whether your approach is correct
+-    - The task involves restructuring existing code in ways the plan didn't anticipate
+-    - You've been reading file after file trying to understand the system without progress
++    ### NEEDS_ADVICE — "I can continue if you guide me"
+
+-    **How to escalate:** Report back with status BLOCKED or NEEDS_CONTEXT. Describe
+-    specifically what you're stuck on, what you've tried, and what kind of help you need.
+-    The controller can provide more context, re-dispatch with a more capable model,
+-    or break the task into smaller pieces.
++    Use when you face a **judgment call** you shouldn't make alone:
++    - Architectural decision with multiple valid approaches
++    - Debugging dead-end: you've tried 2-3 things and aren't converging
++    - Ambiguous spec: requirement could mean X or Y, choice affects implementation
++    - Cross-task interface: your approach works but might conflict with other tasks
++    - Plan says one thing but the code you're reading suggests another pattern
+
++    **How to ask for advice:**
++    - State the decision you face (not just "I'm confused")
++    - List the options you see with trade-offs
++    - Say which option you lean toward and why
++    - Include the specific code/file context the advisor needs
++
++    Good: "Method `resolve_import` needs to handle circular refs. Option A: return
++    `None` (simple, but caller must handle). Option B: track visited set (correct,
++    but changes the signature from the plan). I lean B but it changes the interface
++    contract. Which approach?"
++
++    Bad: "Not sure how to handle circular refs, what should I do?"
++
++    After receiving advice, **continue working** — don't re-report status. Pick up
++    from where you left off with the guidance applied.
++
++    ### NEEDS_CONTEXT — "I need information I don't have"
++
++    Use when you need **files, specs, or facts** that weren't provided:
++    - A file you need to read but wasn't included in context
++    - A dependency's API you need to understand
++    - A requirement that references something you can't see
++
++    ### BLOCKED — "I cannot proceed"
++
++    Use as last resort when the task **fundamentally cannot be completed**:
++    - The plan contradicts itself
++    - A prerequisite task wasn't done
++    - The codebase is in a state the plan didn't anticipate
++
++    **Prefer NEEDS_ADVICE over BLOCKED.** If there's any path forward with guidance,
++    ask for advice. BLOCKED means "no amount of guidance helps here."
++
+     ## Before Reporting Back: Self-Review
+
+     Review your work with fresh eyes. Ask yourself:
+@@ -100,14 +129,17 @@
+     ## Report Format
+
+     When done, report:
+-    - **Status:** DONE | DONE_WITH_CONCERNS | BLOCKED | NEEDS_CONTEXT
+-    - What you implemented (or what you attempted, if blocked)
++    - **Status:** DONE | DONE_WITH_CONCERNS | NEEDS_ADVICE | NEEDS_CONTEXT | BLOCKED
++    - What you implemented (or what you attempted, if stuck)
+     - What you tested and test results
+     - Files changed
+     - Self-review findings (if any)
+     - Any issues or concerns
+
+     Use DONE_WITH_CONCERNS if you completed the work but have doubts about correctness.
+-    Use BLOCKED if you cannot complete the task. Use NEEDS_CONTEXT if you need
+-    information that wasn't provided. Never silently produce work you're unsure about.
++    Use NEEDS_ADVICE if you face a judgment call — include the decision, your options,
++    and your lean. You'll receive guidance and can continue from where you left off.
++    Use NEEDS_CONTEXT if you need information that wasn't provided.
++    Use BLOCKED if you cannot complete the task.
++    Never silently produce work you're unsure about.
+ ```
+diff -ruN /Users/mario.nebl/.claude/plugins/cache/claude-plugins-official/superpowers/5.0.7/skills/subagent-driven-development/spec-reviewer-prompt.md /Users/mario.nebl/.claude/skills/subagent-driven-development/spec-reviewer-prompt.md
+--- /Users/mario.nebl/.claude/plugins/cache/claude-plugins-official/superpowers/5.0.7/skills/subagent-driven-development/spec-reviewer-prompt.md	2026-04-09 14:17:26
++++ /Users/mario.nebl/.claude/skills/subagent-driven-development/spec-reviewer-prompt.md	2026-04-10 04:34:01
+@@ -56,6 +56,6 @@
+     **Verify by reading code, not by trusting report.**
+
+     Report:
+-    - ✅ Spec compliant (if everything matches after code inspection)
+-    - ❌ Issues found: [list specifically what's missing or extra, with file:line references]
++    - Spec compliant (if everything matches after code inspection)
++    - Issues found: [list specifically what's missing or extra, with file:line references]
+ ```
