@@ -32,4 +32,5 @@ filescope-core = { path = "../core" }
 filescope-facts = { path = "../facts" }
 filescope-graph = { path = "../graph" }
 filescope-lockfile = { path = "../lockfile" }
+filescope-store = { path = "../store" }
 tempfile = "3"

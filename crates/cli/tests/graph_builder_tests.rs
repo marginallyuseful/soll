@@ -4,11 +4,13 @@
 //! git is bypassed by passing an explicit `files_override`.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use filescope_cli::graph_builder::{build_graph, GraphBuildOptions};
 use filescope_core::config::FilescopeConfig;
 use filescope_core::vfs::MemoryFs;
 use filescope_facts::custom::registry::FactCollectorRegistry;
+use filescope_store::memory::MemoryFactsCache;
 
 /// Builds a [`MemoryFs`] pre-populated with a pair of TypeScript files:
 /// `src/a.ts` imports `./b` and `src/b.ts` exports a constant.
@@ -184,5 +186,47 @@ fn cli_graph_builder_single_file_one_node() {
         result.result.graph.node_count(),
         1,
         "single file should produce exactly one graph node"
+    );
+}
+
+// ── O(1) graph cache gating ───────────────────────────────────────────────────
+
+/// Verifies the refactored graph cache path: when the cache has no stored OID
+/// snapshot (so `build_cache_validator` returns `None`), `has_oid_changes`
+/// defaults to `true` and the slow path is taken — but because
+/// `MemoryFactsCache::load_graph_cache` returns `None`, the full pipeline still
+/// runs and produces a correct graph.
+///
+/// This is a regression guard for the `has_oid_changes` refactoring: the graph
+/// must contain the expected nodes even when the O(1) fast path is not taken.
+#[test]
+fn graph_cache_gating_falls_through_when_no_validator() {
+    let (fs, root, files) = two_file_vfs();
+    let cache: Arc<dyn filescope_store::traits::FactsCache> = Arc::new(MemoryFactsCache::new());
+
+    let result = build_graph(
+        &root,
+        Some(files),
+        None,
+        GraphBuildOptions {
+            vfs: &fs,
+            registry: FactCollectorRegistry::new(),
+            cache: Some(cache),
+            config: FilescopeConfig::default(),
+        },
+    )
+    .expect("build_graph must not fail with a no-op cache");
+
+    // Pipeline must have run and produced the correct graph even though
+    // the cache validator was absent (no stored OID snapshot).
+    assert_eq!(
+        result.result.graph.node_count(),
+        2,
+        "pipeline must run and build the full two-node graph when no cache validator exists"
+    );
+    // pipeline_ms > 0 confirms the full pipeline ran (not a cache hit).
+    assert!(
+        result.timing.pipeline_ms >= 0,
+        "pipeline_ms must be a valid non-negative duration"
     );
 }

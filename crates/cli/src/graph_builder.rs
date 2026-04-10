@@ -281,40 +281,30 @@ pub fn build_graph_with_mode(
     // the same value is available in both the hit and miss paths.
     let head_rev = resolve_head_rev(root);
 
-    // Check graph cache — if valid AND no content changes, skip pipeline.
-    // The invalidation key covers HEAD rev + file set + config, but does not
-    // detect uncommitted edits. Use the CacheValidator to find files whose
-    // stat/OID has changed, then verify those files' content hashes against
-    // the facts cache. If every changed file's content hash still matches
-    // (tier-2 hit), the parse results are identical and the graph is valid.
+    // Check graph cache eligibility using a two-stage approach.
+    //
+    // Stage 1 (O(1)): `has_oid_changes()` tests whether any file's git index
+    // OID differs from the stored snapshot.  When no OIDs changed, the graph
+    // cache is guaranteed valid — no uncommitted edits can be present because
+    // git did not record any staged changes.  Skip `changed_file_set` entirely
+    // and go straight to the cache key check.
+    //
+    // Stage 2 (O(n) stat walk): If OID changes exist, compute the full
+    // `changed_file_set` to find the exact set of modified files, then verify
+    // each one's content hash against the facts cache.  Only when every changed
+    // file's content hash matches (tier-2 hit) is the graph still valid.
     let graph_inv_key = graph_invalidation_key(&file_set, &opts.config, head_rev.as_deref());
-    let changed_files = changed_file_set(&snapshot.all_files, root, cache_validator.as_ref());
-    let graph_cache_eligible = if changed_files.is_empty() {
-        true
-    } else if let Some(ref cache) = opts.cache {
-        // For each stat-changed file, check if its content hash still matches
-        // what the facts cache has stored. If so, the file's parse result is
-        // identical and the graph edges built from it would be the same.
-        changed_files.iter().all(|path| {
-            let abs = root.join(path);
-            let hash = match opts.vfs.read(&abs) {
-                Ok(content) => filescope_facts::types::ContentHash::from_bytes(&content),
-                Err(_) => return false,
-            };
-            cache.get_by_content(path, &hash.0).is_some()
-        })
-    } else {
-        false
-    };
 
-    if graph_cache_eligible {
+    // O(1) OID check — true when at least one git index OID changed.
+    let has_oid_changes = cache_validator.as_ref().is_none_or(|v| v.has_oid_changes());
+
+    if !has_oid_changes {
+        // Fast path: no OID changes — graph cache is eligible without stat work.
         if let Some(ref cache) = opts.cache {
             if let Some(graph_cache) = cache.load_graph_cache() {
                 if graph_cache.invalidation_key == graph_inv_key {
                     // Graph cache hit — deserialize graph, skip full pipeline.
-                    let pipeline_start = Instant::now();
                     let (graph, interner) = graph_from_cached(&graph_cache);
-                    let _pipeline_ms = pipeline_start.elapsed().as_millis() as u64;
 
                     // Build a minimal GraphBuildResult with empty parsed_files and diagnostics.
                     let result = GraphBuildResult {
@@ -357,6 +347,85 @@ pub fn build_graph_with_mode(
             }
         }
     }
+
+    // Slow path: OID changes exist (or no validator) — compute the full
+    // changed_file_set for resolution cache invalidation and, if a graph cache
+    // exists, content-hash verification.
+    //
+    // When `has_oid_changes` is false we already returned above (cache hit) or
+    // fell through because no cache was configured; in either case `changed_files`
+    // is empty and the resolution cache invalidation below is a no-op.
+    let changed_files = if has_oid_changes {
+        let files = changed_file_set(&snapshot.all_files, root, cache_validator.as_ref());
+
+        // For each stat-changed file, check if its content hash still matches
+        // what the facts cache has stored.  If so, the file's parse result is
+        // identical and the graph edges built from it would be the same.
+        let graph_cache_eligible = if let Some(ref cache) = opts.cache {
+            files.iter().all(|path| {
+                let abs = root.join(path);
+                let hash = match opts.vfs.read(&abs) {
+                    Ok(content) => filescope_facts::types::ContentHash::from_bytes(&content),
+                    Err(_) => return false,
+                };
+                cache.get_by_content(path, &hash.0).is_some()
+            })
+        } else {
+            false
+        };
+
+        if graph_cache_eligible {
+            if let Some(ref cache) = opts.cache {
+                if let Some(graph_cache) = cache.load_graph_cache() {
+                    if graph_cache.invalidation_key == graph_inv_key {
+                        // Graph cache hit after content-hash verification — skip pipeline.
+                        let (graph, interner) = graph_from_cached(&graph_cache);
+
+                        let result = GraphBuildResult {
+                            graph,
+                            parsed_files: HashMap::new(),
+                            diagnostics: DiagnosticBag::new(),
+                            interner,
+                            parse_timing: ParseTimingProfile::default(),
+                        };
+
+                        let total_ms = total_start.elapsed().as_millis() as u64;
+                        let listing_ms = snapshot.listing_ms;
+                        let diff_ms = snapshot.diff_ms;
+
+                        return Ok(GraphInput {
+                            result,
+                            root: root.to_path_buf(),
+                            snapshot,
+                            timing: GraphTiming {
+                                total_ms,
+                                listing_ms,
+                                diff_ms,
+                                topology_ms,
+                                file_set_ms,
+                                extension_index_ms,
+                                cache_validator_ms,
+                                pipeline_ms: 0,
+                                cache_flush_ms: 0,
+                                build: BuildTiming::default(),
+                                parse_timing: ParseTimingProfile::default(),
+                                cache_tier1_hits: 0,
+                                cache_tier2_hits: 0,
+                                cache_misses: 0,
+                                cache_read_us: 0,
+                                cache_write_us: 0,
+                            },
+                        });
+                    }
+                }
+            }
+        }
+
+        files
+    } else {
+        // No OID changes and no cache configured — treat as no changed files.
+        FxHashSet::default()
+    };
 
     // Build a map of git index file sizes so the parallel extraction phase can
     // skip oversized files without a stat syscall. Only present when the git
