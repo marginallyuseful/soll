@@ -293,6 +293,12 @@ pub enum CachedCacheScope {
     Core,
     /// FileLocal reducers — invalidated per-file, fully on file set change.
     FileLocal,
+    /// Topology/config-dependent reducers — kept when topology unchanged.
+    ///
+    /// Corresponds to [`CacheScope::TopologyDependent`] in the graph crate.
+    /// Refined invalidation logic is added in CACHE-010; for now treated the
+    /// same as `Global` in the invalidation pass.
+    TopologyDependent,
     /// Global reducers — invalidated on any change.
     Global,
 }

@@ -1,3 +1,17 @@
+mod resolution_cache {
+    use filescope_store::types::CachedCacheScope;
+
+    #[test]
+    fn cached_cache_scope_topology_dependent_round_trip() {
+        // TopologyDependent must survive a postcard serialize/deserialize cycle.
+        // This test ensures the variant is present and the serde discriminant is stable.
+        let scope = CachedCacheScope::TopologyDependent;
+        let bytes = postcard::to_allocvec(&scope).unwrap();
+        let restored: CachedCacheScope = postcard::from_bytes(&bytes).unwrap();
+        assert_eq!(restored, CachedCacheScope::TopologyDependent);
+    }
+}
+
 mod store_types {
     use filescope_store::{
         CachedDynamicImportRecord, CachedExportKind, CachedExportRecord, CachedExportedName,

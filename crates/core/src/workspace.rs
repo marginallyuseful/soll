@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use serde::{Deserialize, Serialize};
+
 use crate::error::DiagnosticBag;
 use crate::vfs::Vfs;
 
@@ -8,7 +10,10 @@ use crate::vfs::Vfs;
 ///
 /// Corresponds to a directory with a `package.json` (or equivalent manifest)
 /// that participates in the monorepo's dependency graph.
-#[derive(Debug, Clone)]
+///
+/// Implements `Serialize`/`Deserialize` so workspace topology can be cached to
+/// disk and restored without re-running discovery.
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WorkspacePackage {
     /// The `"name"` field from `package.json`.
     pub name: String,
@@ -26,7 +31,12 @@ pub struct WorkspacePackage {
 ///
 /// Constructed by [`WorkspaceDiscovery::discover`] and passed to the resolver
 /// so it can map bare specifiers (e.g. `"@scope/pkg"`) to on-disk paths.
-#[derive(Debug)]
+///
+/// Implements `Serialize`/`Deserialize` so topology can be stored to disk and
+/// restored without re-running discovery. The `by_name` index is included in
+/// serialization — it is deterministic given `packages`, so round-tripping it
+/// directly is simpler and cheaper than rebuilding it on every deserialization.
+#[derive(Debug, Serialize, Deserialize)]
 pub struct WorkspaceTopology {
     root: PathBuf,
     packages: Vec<WorkspacePackage>,

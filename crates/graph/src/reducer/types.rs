@@ -31,6 +31,13 @@ pub enum CacheScope {
     /// Cached results survive when other files change. Invalidated when
     /// the importing file's facts change or the file set changes.
     FileLocal,
+    /// Resolution depends on workspace topology or config but not on source
+    /// file contents.
+    ///
+    /// Cached results survive source-only changes as long as the topology
+    /// invalidation key is unchanged. Refined invalidation logic is added in
+    /// CACHE-010; for now these entries are treated the same as `Global`.
+    TopologyDependent,
     /// Resolution may depend on other files' content or out-of-band data.
     ///
     /// All cached results are discarded when any file changes.

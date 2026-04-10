@@ -1,6 +1,23 @@
 use filescope_core::workspace::{WorkspaceDiscovery, WorkspacePackage, WorkspaceTopology};
 use std::path::PathBuf;
 
+#[test]
+fn workspace_topology_serde_round_trip() {
+    let topology = WorkspaceTopology::new(
+        PathBuf::from("/repo"),
+        vec![WorkspacePackage {
+            name: "pkg-a".to_string(),
+            path: PathBuf::from("packages/a"),
+            main_entry: Some("packages/a/src/index.ts".to_string()),
+            source_entry: None,
+        }],
+    );
+    let json = serde_json::to_string(&topology).unwrap();
+    let restored: WorkspaceTopology = serde_json::from_str(&json).unwrap();
+    assert_eq!(restored.len(), 1);
+    assert_eq!(restored.find_by_name("pkg-a").unwrap().name, "pkg-a");
+}
+
 fn sample_packages() -> Vec<WorkspacePackage> {
     vec![
         WorkspacePackage {

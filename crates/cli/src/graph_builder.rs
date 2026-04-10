@@ -545,6 +545,12 @@ fn load_and_invalidate_resolution_cache(
                     // Invalidate entries whose from_dir matches a changed file's directory.
                     !changed_dirs.contains(from_dir)
                 }
+                CachedCacheScope::TopologyDependent => {
+                    // Topology-dependent entries are currently treated the same as Global:
+                    // discard all of them if any file changed. CACHE-010 will introduce
+                    // a topology-key check so only topology changes flush these entries.
+                    !has_changes
+                }
                 CachedCacheScope::Global => {
                     // Discard all global entries if any file changed.
                     !has_changes
@@ -671,6 +677,7 @@ fn build_resolution_cache_entries(
                     external_package,
                     scope: match scope {
                         CacheScope::FileLocal => CachedCacheScope::FileLocal,
+                        CacheScope::TopologyDependent => CachedCacheScope::TopologyDependent,
                         CacheScope::Global => CachedCacheScope::Global,
                     },
                 },
