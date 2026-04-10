@@ -23,7 +23,6 @@ use std::time::Instant;
 use rustc_hash::FxHashSet;
 
 use filescope_core::config::FilescopeConfig;
-use filescope_core::path::{normalize_path, RootRelativePath};
 use filescope_core::vfs::Vfs;
 use filescope_discovery::types::{DiscoveryMode, SourceSnapshot};
 use filescope_discovery::{DiscoveryOptions, ExplicitSources, GitSourceDiscovery, SourceDiscovery};
@@ -69,6 +68,16 @@ pub struct GraphTiming {
     pub diff_ms: u64,
     /// Time spent in workspace topology discovery in milliseconds.
     pub topology_ms: u64,
+    /// Time spent building the root-relative file set (FxHashSet) in milliseconds.
+    pub file_set_ms: u64,
+    /// Time spent building the extension index for single-lookup resolution in milliseconds.
+    pub extension_index_ms: u64,
+    /// Time spent building the CacheValidator from the OID snapshot in milliseconds.
+    pub cache_validator_ms: u64,
+    /// Wall-clock time for the `run_pipeline` call (facts + base_graph + reducers + clone) in milliseconds.
+    pub pipeline_ms: u64,
+    /// Time spent flushing the cache to disk (OID snapshot + write) in milliseconds.
+    pub cache_flush_ms: u64,
     /// Granular timing from the facts pipeline phases.
     pub build: BuildTiming,
     /// Per-file parse timing profile with p95 outliers.
@@ -151,31 +160,37 @@ pub fn build_graph_with_mode(
     // Phase 1: Discover source files.
     let snapshot = discover_sources(root, files_override, base_ref, mode)?;
 
-    // Phase 2: Discover workspace topology so the resolver can map bare
+    // Phase 2: Build a normalized file set for O(1) extension-probe lookups
+    // and topology entry-point probing. Built before topology discovery so it
+    // can be passed to entry-point probing, eliminating up to 6 VFS is_file()
+    // calls per package. Use pre-computed root-relative paths from the snapshot
+    // instead of re-deriving them via normalize_path + RootRelativePath::from_absolute.
+    let file_set_start = Instant::now();
+    let file_set: FxHashSet<String> = snapshot.all_files_relative.iter().cloned().collect();
+    let file_set_ms = file_set_start.elapsed().as_millis() as u64;
+
+    // Phase 3: Discover workspace topology so the resolver can map bare
     // specifiers (e.g. "@scope/utils") to on-disk paths — measure wall-clock time.
     // Pass the discovered file list so topology can derive candidate dirs from
-    // package.json paths instead of walking the filesystem.
+    // package.json paths instead of walking the filesystem. Pass file_set so
+    // entry-point probing uses O(1) set lookups instead of VFS is_file() calls.
     let topology_start = Instant::now();
-    let topology = discover_topology_with_files(root, opts.vfs, Some(&snapshot.all_files));
+    let topology =
+        discover_topology_with_files(root, opts.vfs, Some(&snapshot.all_files), Some(&file_set));
     let topology_ms = topology_start.elapsed().as_millis() as u64;
 
-    // Phase 2.5: Build CacheValidator from the git index + stored OID snapshot.
+    // Phase 3.5: Build CacheValidator from the git index + stored OID snapshot.
     // Files that pass both the OID check and filesystem stat check can use
     // the fast tier-1 path-only cache lookup (no VFS read, no hashing).
+    let cache_validator_start = Instant::now();
     let cache_validator = build_cache_validator(&snapshot, &opts.cache);
+    let cache_validator_ms = cache_validator_start.elapsed().as_millis() as u64;
 
-    // Phase 3: Run the full facts pipeline — returns granular BuildTiming.
-    // Build a normalized file set for O(1) extension-probe lookups.
-    let mut file_set: FxHashSet<String> =
-        FxHashSet::with_capacity_and_hasher(snapshot.all_files.len(), Default::default());
-    for p in &snapshot.all_files {
-        if let Some(rel) = RootRelativePath::from_absolute(&normalize_path(p), root) {
-            file_set.insert(rel.as_str().to_owned());
-        }
-    }
     // Build the extension index for single-lookup resolution (replaces
     // up to 5 hash probes per specifier with 1).
+    let ext_index_start = Instant::now();
     let extension_index = build_extension_index(&file_set);
+    let extension_index_ms = ext_index_start.elapsed().as_millis() as u64;
     let pipeline_input = PipelineInput {
         files: &snapshot.all_files,
         root,
@@ -185,6 +200,7 @@ pub fn build_graph_with_mode(
         extension_index: Some(&extension_index),
         cache_validator: cache_validator.as_ref(),
     };
+    let pipeline_start = Instant::now();
     let (result, build_timing) = run_pipeline(
         &pipeline_input,
         opts.registry,
@@ -192,8 +208,10 @@ pub fn build_graph_with_mode(
         opts.config,
         &mut ReducerCache::new(),
     );
+    let pipeline_ms = pipeline_start.elapsed().as_millis() as u64;
 
     // Phase 4: Flush the cache with OID snapshot from the git index.
+    let cache_flush_start = Instant::now();
     if let Some(ref c) = opts.cache {
         let head_rev = resolve_head_rev(root);
 
@@ -206,6 +224,7 @@ pub fn build_graph_with_mode(
 
         c.flush(head_rev.as_deref());
     }
+    let cache_flush_ms = cache_flush_start.elapsed().as_millis() as u64;
 
     let total_ms = total_start.elapsed().as_millis() as u64;
     let parse_timing = result.parse_timing.clone();
@@ -222,6 +241,11 @@ pub fn build_graph_with_mode(
             listing_ms,
             diff_ms,
             topology_ms,
+            file_set_ms,
+            extension_index_ms,
+            cache_validator_ms,
+            pipeline_ms,
+            cache_flush_ms,
             cache_tier1_hits: build_timing.cache_tier1_hits,
             cache_tier2_hits: build_timing.cache_tier2_hits,
             cache_misses: build_timing.cache_misses,
@@ -249,15 +273,13 @@ pub fn build_graph_for_diagnose(
 ) -> Result<(GraphBuildResult, PipelineAttribution), String> {
     let snapshot = discover_sources(root, None, None, DiscoveryMode::Auto)?;
 
-    let topology = discover_topology_with_files(root, vfs, Some(&snapshot.all_files));
+    // Build file_set before topology so entry-point probing uses O(1) set
+    // lookups instead of VFS is_file() calls. Use pre-computed root-relative
+    // paths from the snapshot instead of re-deriving them.
+    let file_set: FxHashSet<String> = snapshot.all_files_relative.iter().cloned().collect();
 
-    let mut file_set: FxHashSet<String> =
-        FxHashSet::with_capacity_and_hasher(snapshot.all_files.len(), Default::default());
-    for p in &snapshot.all_files {
-        if let Some(rel) = RootRelativePath::from_absolute(&normalize_path(p), root) {
-            file_set.insert(rel.as_str().to_owned());
-        }
-    }
+    let topology =
+        discover_topology_with_files(root, vfs, Some(&snapshot.all_files), Some(&file_set));
 
     let extension_index = build_extension_index(&file_set);
 

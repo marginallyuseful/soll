@@ -30,7 +30,8 @@ fn tsconfig_e2e_nextjs_style_at_alias() {
 
     let topology = WorkspaceTopology::new(Path::new("/repo").to_path_buf(), vec![]);
     let store = TsconfigStore::new();
-    let resolver = TypeScriptResolver::with_tsconfig(topology, store);
+    let resolver =
+        TypeScriptResolver::with_tsconfig(topology, Path::new("/repo").to_path_buf(), store);
     let mut interner = Interner::new();
 
     // Resolve @/components/button from app/page.tsx
@@ -77,7 +78,8 @@ fn tsconfig_e2e_package_overrides_root() {
 
     let topology = WorkspaceTopology::new(Path::new("/repo").to_path_buf(), vec![]);
     let store = TsconfigStore::new();
-    let resolver = TypeScriptResolver::with_tsconfig(topology, store);
+    let resolver =
+        TypeScriptResolver::with_tsconfig(topology, Path::new("/repo").to_path_buf(), store);
     let mut interner = Interner::new();
 
     // @web/* resolves (nearest tsconfig has it).
@@ -122,7 +124,8 @@ fn tsconfig_e2e_extends_inherits_paths() {
 
     let topology = WorkspaceTopology::new(Path::new("/repo").to_path_buf(), vec![]);
     let store = TsconfigStore::new();
-    let resolver = TypeScriptResolver::with_tsconfig(topology, store);
+    let resolver =
+        TypeScriptResolver::with_tsconfig(topology, Path::new("/repo").to_path_buf(), store);
     let mut interner = Interner::new();
 
     let result = resolver
@@ -165,7 +168,8 @@ fn tsconfig_e2e_alias_and_workspace_coexist() {
         }],
     );
     let store = TsconfigStore::new();
-    let resolver = TypeScriptResolver::with_tsconfig(topology, store);
+    let resolver =
+        TypeScriptResolver::with_tsconfig(topology, Path::new("/repo").to_path_buf(), store);
     let mut interner = Interner::new();
 
     // Alias resolves.
@@ -211,7 +215,8 @@ fn tsconfig_e2e_base_url_src() {
 
     let topology = WorkspaceTopology::new(Path::new("/repo").to_path_buf(), vec![]);
     let store = TsconfigStore::new();
-    let resolver = TypeScriptResolver::with_tsconfig(topology, store);
+    let resolver =
+        TypeScriptResolver::with_tsconfig(topology, Path::new("/repo").to_path_buf(), store);
     let mut interner = Interner::new();
 
     let result = resolver
@@ -247,7 +252,8 @@ fn tsconfig_e2e_multiple_apps_different_configs() {
 
     let topology = WorkspaceTopology::new(Path::new("/repo").to_path_buf(), vec![]);
     let store = TsconfigStore::new();
-    let resolver = TypeScriptResolver::with_tsconfig(topology, store);
+    let resolver =
+        TypeScriptResolver::with_tsconfig(topology, Path::new("/repo").to_path_buf(), store);
     let mut interner = Interner::new();
 
     // Web app uses @web/* alias.
@@ -301,7 +307,8 @@ fn tsconfig_e2e_alias_match_but_file_missing_falls_through() {
 
     let topology = WorkspaceTopology::new(Path::new("/repo").to_path_buf(), vec![]);
     let store = TsconfigStore::new();
-    let resolver = TypeScriptResolver::with_tsconfig(topology, store);
+    let resolver =
+        TypeScriptResolver::with_tsconfig(topology, Path::new("/repo").to_path_buf(), store);
     let mut interner = Interner::new();
 
     let result = resolver
@@ -324,7 +331,8 @@ fn tsconfig_e2e_multiple_candidates_first_wins() {
 
     let topology = WorkspaceTopology::new(Path::new("/repo").to_path_buf(), vec![]);
     let store = TsconfigStore::new();
-    let resolver = TypeScriptResolver::with_tsconfig(topology, store);
+    let resolver =
+        TypeScriptResolver::with_tsconfig(topology, Path::new("/repo").to_path_buf(), store);
     let mut interner = Interner::new();
 
     let result = resolver
@@ -349,7 +357,8 @@ fn tsconfig_e2e_alias_resolves_into_workspace_package() {
 
     let topology = WorkspaceTopology::new(Path::new("/repo").to_path_buf(), vec![]);
     let store = TsconfigStore::new();
-    let resolver = TypeScriptResolver::with_tsconfig(topology, store);
+    let resolver =
+        TypeScriptResolver::with_tsconfig(topology, Path::new("/repo").to_path_buf(), store);
     let mut interner = Interner::new();
 
     let result = resolver

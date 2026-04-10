@@ -103,9 +103,8 @@ mod kotlin_integration {
             .map(|n| n.file_id)
             .expect("Standalone.kt node must exist");
 
-        let outgoing = result.graph.imports(standalone_id);
         assert!(
-            outgoing.is_empty(),
+            result.graph.has_no_imports(standalone_id),
             "Standalone.kt should have no outgoing edges"
         );
     }

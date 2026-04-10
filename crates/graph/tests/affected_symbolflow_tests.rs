@@ -1,10 +1,10 @@
-//! Tests verifying that affected-set computation reads SymbolFlow from edge
-//! annotations rather than a direct symbols field.
+//! Tests verifying that affected-set computation reads SymbolFlow from the
+//! inline `symbol_flow` field on `FileEdge`.
 
 mod affected_symbolflow {
     use filescope_core::annotations::Annotations;
     use filescope_core::path::RootRelativePath;
-    use filescope_core::symbol_flow::{SymbolFlow, SYMBOL_FLOW_KEY};
+    use filescope_core::symbol_flow::SymbolFlow;
     use filescope_core::{FileId, Interner, SymbolId};
     use filescope_graph::affected::AffectedSet;
     use filescope_graph::reducer::builtins::barrel_classifier::{BarrelInfo, BARREL_KEY};
@@ -35,14 +35,18 @@ mod affected_symbolflow {
     }
 
     fn make_edge(graph: &mut ImportGraph, from: FileId, to: FileId, flow: SymbolFlow) {
-        let mut annotations = Annotations::new();
-        annotations.set(SYMBOL_FLOW_KEY, &flow);
+        // A file-level flow means no named symbols — store as None.
+        let symbol_flow = if flow.is_file_level() {
+            None
+        } else {
+            Some(flow)
+        };
         graph.add_edge(FileEdge {
             from,
             to,
             kind: EdgeKind::Resolved,
             is_type_only: false,
-            annotations,
+            symbol_flow,
         });
     }
 

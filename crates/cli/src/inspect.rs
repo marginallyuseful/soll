@@ -10,7 +10,6 @@
 use std::path::Path;
 
 use filescope_core::path::normalize_path;
-use filescope_core::symbol_flow::{SymbolFlow, SYMBOL_FLOW_KEY};
 use filescope_graph::facts_pipeline::GraphBuildResult;
 use filescope_graph::reducer::builtins::barrel_classifier::{BarrelInfo, BARREL_KEY};
 use filescope_graph::types::EdgeKind;
@@ -151,7 +150,6 @@ pub fn inspect_file(
     let imports = result
         .graph
         .imports(file_id)
-        .iter()
         .map(|edge| {
             let path = if let Some(node) = result.graph.node(edge.to) {
                 node.path.as_str().to_owned()
@@ -160,8 +158,9 @@ pub fn inspect_file(
                 let raw = edge.to.resolve(&result.interner).to_string();
                 strip_root_prefix(&raw, root)
             };
-            let flow: Option<SymbolFlow> = edge.annotations.get::<SymbolFlow>(SYMBOL_FLOW_KEY);
-            let symbols: Vec<String> = flow
+            let symbols: Vec<String> = edge
+                .symbol_flow
+                .as_ref()
                 .map(|f| {
                     f.names
                         .iter()
@@ -181,7 +180,6 @@ pub fn inspect_file(
     let imported_by: Vec<InspectEdge> = result
         .graph
         .imported_by(file_id)
-        .iter()
         .map(|edge| {
             let path = if let Some(from_node) = result.graph.node(edge.from) {
                 from_node.path.as_str().to_owned()
@@ -189,8 +187,9 @@ pub fn inspect_file(
                 let raw = edge.from.resolve(&result.interner).to_string();
                 strip_root_prefix(&raw, root)
             };
-            let flow: Option<SymbolFlow> = edge.annotations.get::<SymbolFlow>(SYMBOL_FLOW_KEY);
-            let symbols: Vec<String> = flow
+            let symbols: Vec<String> = edge
+                .symbol_flow
+                .as_ref()
                 .map(|f| {
                     f.names
                         .iter()

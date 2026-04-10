@@ -40,7 +40,7 @@ fn affected_with_deps_file_only_changes_backward_compat() {
     graph.add_edge(FileEdge {
         from: id_b,
         to: id_a,
-        annotations: Annotations::new(),
+        symbol_flow: None,
         is_type_only: false,
         kind: EdgeKind::Resolved,
     });
@@ -92,7 +92,7 @@ fn affected_with_deps_package_change_propagates_to_importers_of_importers() {
     graph.add_edge(FileEdge {
         from: id_b,
         to: id_a,
-        annotations: Annotations::new(),
+        symbol_flow: None,
         is_type_only: false,
         kind: EdgeKind::Resolved,
     });
@@ -125,7 +125,7 @@ fn affected_with_deps_mixed_file_and_package_changes() {
     graph.add_edge(FileEdge {
         from: id_b,
         to: id_a,
-        annotations: Annotations::new(),
+        symbol_flow: None,
         is_type_only: false,
         kind: EdgeKind::Resolved,
     });

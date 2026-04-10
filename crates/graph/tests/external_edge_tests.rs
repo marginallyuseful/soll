@@ -138,7 +138,7 @@ fn external_edge_existing_file_edges_unaffected() {
     graph.add_edge(FileEdge {
         from: id_a,
         to: id_b,
-        annotations: Annotations::new(),
+        symbol_flow: None,
         is_type_only: false,
         kind: EdgeKind::Resolved,
     });
@@ -148,8 +148,8 @@ fn external_edge_existing_file_edges_unaffected() {
     graph.add_file_to_external_edge(id_a, "lodash");
 
     // File edges still work.
-    assert_eq!(graph.imports(id_a).len(), 1);
-    assert_eq!(graph.imported_by(id_b).len(), 1);
+    assert_eq!(graph.import_count(id_a), 1);
+    assert_eq!(graph.imported_by_count(id_b), 1);
 
     // External edges work too.
     let importers = graph.files_importing_external("lodash");

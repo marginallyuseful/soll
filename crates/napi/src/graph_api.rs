@@ -111,6 +111,7 @@ impl FileScopeInner {
 
         let empty_snapshot = || SourceSnapshot {
             all_files: vec![],
+            all_files_relative: vec![],
             changed_files: None,
             listing_ms: 0,
             diff_ms: 0,
@@ -134,15 +135,15 @@ impl FileScopeInner {
 
         let files = &snapshot.all_files;
 
-        let topology = discover_topology_with_files(&root, vfs, Some(files));
-
         // Use provided config, or fall back to loading from filescope.toml / default.
         let config = input
             .config
             .unwrap_or_else(|| FilescopeConfig::load_or_default(&root, vfs));
 
         // Build a normalized root-relative file set for O(1) extension-probe
-        // lookups. Mirrors the pattern used in crates/cli/src/graph_builder.rs.
+        // lookups and topology entry-point probing. Built before topology
+        // discovery so it can be passed to entry-point probing, eliminating
+        // up to 6 VFS is_file() calls per package.
         let mut file_set: FxHashSet<String> =
             FxHashSet::with_capacity_and_hasher(files.len(), Default::default());
         for p in files {
@@ -150,6 +151,8 @@ impl FileScopeInner {
                 file_set.insert(rel.as_str().to_owned());
             }
         }
+
+        let topology = discover_topology_with_files(&root, vfs, Some(files), Some(&file_set));
 
         // Build the extension index for single-lookup resolution.
         let extension_index = build_extension_index(&file_set);
@@ -372,7 +375,7 @@ impl FileScopeInner {
             to: to_id,
             kind: Default::default(),
             is_type_only: false,
-            annotations: Annotations::new(),
+            symbol_flow: None,
         });
     }
 

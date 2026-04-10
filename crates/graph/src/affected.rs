@@ -11,7 +11,6 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use filescope_core::symbol_flow::{SymbolFlow, SYMBOL_FLOW_KEY};
 use filescope_core::{FileId, SymbolId};
 
 use crate::reducer::builtins::barrel_classifier::{BarrelInfo, BARREL_KEY};
@@ -163,10 +162,11 @@ impl AffectedSet {
                         continue;
                     }
 
-                    let edge_flow: Option<SymbolFlow> =
-                        edge.annotations.get::<SymbolFlow>(SYMBOL_FLOW_KEY);
-                    let edge_symbols: Vec<SymbolId> =
-                        edge_flow.map(|f| f.names.clone()).unwrap_or_default();
+                    let edge_symbols: Vec<SymbolId> = edge
+                        .symbol_flow
+                        .as_ref()
+                        .map(|f| f.names.clone())
+                        .unwrap_or_default();
                     if let Some(importer_constraint) =
                         Self::importer_constraint(&propagated, &edge_symbols)
                     {
@@ -207,8 +207,11 @@ impl AffectedSet {
                 Some(c) => c,
             };
 
-            let flow: Option<SymbolFlow> = edge.annotations.get::<SymbolFlow>(SYMBOL_FLOW_KEY);
-            let symbols: Vec<SymbolId> = flow.map(|f| f.names.clone()).unwrap_or_default();
+            let symbols: Vec<SymbolId> = edge
+                .symbol_flow
+                .as_ref()
+                .map(|f| f.names.clone())
+                .unwrap_or_default();
 
             if symbols.is_empty() {
                 // Star re-export or file-level → unconditional.

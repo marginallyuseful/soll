@@ -39,7 +39,7 @@ fn workspace_subpath_source_prefers_types_condition() {
         source_entry: Some("src/index.d.ts".to_string()),
     }];
     let topology = WorkspaceTopology::new(PathBuf::from("project"), packages);
-    let resolver = TypeScriptResolver::new(topology);
+    let resolver = TypeScriptResolver::new(topology, PathBuf::from("project"));
     let mut interner = Interner::new();
 
     let from_file = PathBuf::from("project/packages/client/src/index.ts");
@@ -94,7 +94,7 @@ fn workspace_subpath_source_plain_string_falls_through_without_types() {
         source_entry: None,
     }];
     let topology = WorkspaceTopology::new(PathBuf::from("project"), packages);
-    let resolver = TypeScriptResolver::new(topology);
+    let resolver = TypeScriptResolver::new(topology, PathBuf::from("project"));
     let mut interner = Interner::new();
 
     let from_file = PathBuf::from("project/packages/client/src/index.ts");
@@ -147,7 +147,7 @@ fn workspace_subpath_source_nested_import_types() {
         source_entry: None,
     }];
     let topology = WorkspaceTopology::new(PathBuf::from("project"), packages);
-    let resolver = TypeScriptResolver::new(topology);
+    let resolver = TypeScriptResolver::new(topology, PathBuf::from("project"));
     let mut interner = Interner::new();
 
     let from_file = PathBuf::from("project/packages/client/src/index.ts");
@@ -186,7 +186,7 @@ fn workspace_subpath_source_filesystem_fallback_still_works() {
         source_entry: None,
     }];
     let topology = WorkspaceTopology::new(PathBuf::from("project"), packages);
-    let resolver = TypeScriptResolver::new(topology);
+    let resolver = TypeScriptResolver::new(topology, PathBuf::from("project"));
     let mut interner = Interner::new();
 
     let from_file = PathBuf::from("project/packages/client/src/index.ts");

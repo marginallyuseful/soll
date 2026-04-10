@@ -27,7 +27,7 @@ fn build_graph(num_nodes: usize, edges: &[(usize, usize)]) -> (ImportGraph, Inte
             graph.add_edge(FileEdge {
                 from: ids[from],
                 to: ids[to],
-                annotations: Annotations::new(),
+                symbol_flow: None,
                 is_type_only: false,
                 kind: EdgeKind::Resolved,
             });
@@ -55,8 +55,7 @@ proptest! {
 
         for &id in &ids {
             for edge in graph.imports(id) {
-                let reverse_edges = graph.imported_by(edge.to);
-                let has_reverse = reverse_edges.iter().any(|re| re.from == edge.from && re.to == edge.to);
+                let has_reverse = graph.imported_by(edge.to).any(|re| re.from == edge.from && re.to == edge.to);
                 prop_assert!(has_reverse, "Missing reverse edge for {:?} → {:?}", edge.from, edge.to);
             }
         }
@@ -143,7 +142,7 @@ proptest! {
     fn property_edge_count_consistency((num_nodes, edges) in graph_strategy()) {
         let (graph, _interner, ids) = build_graph(num_nodes, &edges);
 
-        let sum_forward: usize = ids.iter().map(|id| graph.imports(*id).len()).sum();
+        let sum_forward: usize = ids.iter().map(|id| graph.import_count(*id)).sum();
         prop_assert_eq!(graph.edge_count(), sum_forward);
     }
 

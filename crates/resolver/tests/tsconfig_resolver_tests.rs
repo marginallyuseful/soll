@@ -24,7 +24,11 @@ fn tsconfig_resolver_path_alias_resolves_to_source() {
     fs.add_file("/repo/src/app.ts", "import { x } from '@/src/utils';");
 
     let store = TsconfigStore::new();
-    let resolver = TypeScriptResolver::with_tsconfig(empty_topology(), store);
+    let resolver = TypeScriptResolver::with_tsconfig(
+        empty_topology(),
+        Path::new("/repo").to_path_buf(),
+        store,
+    );
     let mut interner = Interner::new();
 
     let result = resolver
@@ -61,7 +65,11 @@ fn tsconfig_resolver_alias_with_extension_probing() {
     );
 
     let store = TsconfigStore::new();
-    let resolver = TypeScriptResolver::with_tsconfig(empty_topology(), store);
+    let resolver = TypeScriptResolver::with_tsconfig(
+        empty_topology(),
+        Path::new("/repo").to_path_buf(),
+        store,
+    );
     let mut interner = Interner::new();
 
     let result = resolver
@@ -92,7 +100,11 @@ fn tsconfig_resolver_alias_with_index_probing() {
     fs.add_file("/repo/src/app.ts", "");
 
     let store = TsconfigStore::new();
-    let resolver = TypeScriptResolver::with_tsconfig(empty_topology(), store);
+    let resolver = TypeScriptResolver::with_tsconfig(
+        empty_topology(),
+        Path::new("/repo").to_path_buf(),
+        store,
+    );
     let mut interner = Interner::new();
 
     let result = resolver
@@ -140,7 +152,8 @@ fn tsconfig_resolver_no_match_falls_through_to_workspace() {
     );
 
     let store = TsconfigStore::new();
-    let resolver = TypeScriptResolver::with_tsconfig(topology, store);
+    let resolver =
+        TypeScriptResolver::with_tsconfig(topology, Path::new("/repo").to_path_buf(), store);
     let mut interner = Interner::new();
 
     let result = resolver
@@ -170,7 +183,11 @@ fn tsconfig_resolver_no_match_falls_through_to_external() {
     fs.add_file("/repo/src/app.ts", "");
 
     let store = TsconfigStore::new();
-    let resolver = TypeScriptResolver::with_tsconfig(empty_topology(), store);
+    let resolver = TypeScriptResolver::with_tsconfig(
+        empty_topology(),
+        Path::new("/repo").to_path_buf(),
+        store,
+    );
     let mut interner = Interner::new();
 
     let result = resolver
@@ -196,7 +213,11 @@ fn tsconfig_resolver_relative_imports_bypass_paths() {
     fs.add_file("/repo/src/app.ts", "");
 
     let store = TsconfigStore::new();
-    let resolver = TypeScriptResolver::with_tsconfig(empty_topology(), store);
+    let resolver = TypeScriptResolver::with_tsconfig(
+        empty_topology(),
+        Path::new("/repo").to_path_buf(),
+        store,
+    );
     let mut interner = Interner::new();
 
     let result = resolver
@@ -217,7 +238,7 @@ fn tsconfig_resolver_none_store_backward_compatible() {
     fs.add_file("/repo/src/utils.ts", "export const x = 1;");
     fs.add_file("/repo/src/app.ts", "");
 
-    let resolver = TypeScriptResolver::new(empty_topology());
+    let resolver = TypeScriptResolver::new(empty_topology(), Path::new("/repo").to_path_buf());
     let mut interner = Interner::new();
 
     // Without tsconfig store, unresolved bare specifier falls through to External.
@@ -249,7 +270,11 @@ fn tsconfig_resolver_candidate_not_found_falls_through() {
     fs.add_file("/repo/src/app.ts", "");
 
     let store = TsconfigStore::new();
-    let resolver = TypeScriptResolver::with_tsconfig(empty_topology(), store);
+    let resolver = TypeScriptResolver::with_tsconfig(
+        empty_topology(),
+        Path::new("/repo").to_path_buf(),
+        store,
+    );
     let mut interner = Interner::new();
 
     // Pattern matches but file doesn't exist — should fall through to External.
@@ -273,7 +298,11 @@ fn tsconfig_resolver_candidate_not_found_falls_through() {
 #[test]
 fn tsconfig_resolver_trait_object_safety() {
     let store = TsconfigStore::new();
-    let resolver = TypeScriptResolver::with_tsconfig(empty_topology(), store);
+    let resolver = TypeScriptResolver::with_tsconfig(
+        empty_topology(),
+        Path::new("/repo").to_path_buf(),
+        store,
+    );
     // Verify it can be used as a trait object.
     let _boxed: Box<dyn Resolve> = Box::new(resolver);
 }

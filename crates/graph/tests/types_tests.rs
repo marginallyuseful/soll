@@ -1,6 +1,6 @@
 use filescope_core::annotations::Annotations;
 use filescope_core::path::RootRelativePath;
-use filescope_core::symbol_flow::{SymbolFlow, SYMBOL_FLOW_KEY};
+use filescope_core::symbol_flow::SymbolFlow;
 use filescope_core::{FileId, Interner, SymbolId};
 use filescope_graph::{EdgeKind, FileEdge, FileNode, ImportGraph};
 
@@ -9,7 +9,7 @@ fn setup_interner() -> Interner {
     Interner::new()
 }
 
-/// Helper: create a FileEdge with a SymbolFlow annotation.
+/// Helper: create a FileEdge with an inline SymbolFlow.
 fn make_edge(
     from: FileId,
     to: FileId,
@@ -17,19 +17,17 @@ fn make_edge(
     is_type_only: bool,
     kind: EdgeKind,
 ) -> FileEdge {
-    let mut annotations = Annotations::new();
-    let flow = if symbols.is_empty() {
-        SymbolFlow::file_level()
+    let symbol_flow = if symbols.is_empty() {
+        None
     } else {
-        SymbolFlow::named(symbols)
+        Some(SymbolFlow::named(symbols))
     };
-    annotations.set(SYMBOL_FLOW_KEY, &flow);
     FileEdge {
         from,
         to,
         kind,
         is_type_only,
-        annotations,
+        symbol_flow,
     }
 }
 
@@ -109,20 +107,20 @@ fn graph_types_add_edge_creates_forward_and_reverse_indices() {
     assert_eq!(graph.edge_count(), 1);
 
     // Forward: app.ts imports utils.ts
-    let imports = graph.imports(from_id);
+    let imports: Vec<_> = graph.imports(from_id).collect();
     assert_eq!(imports.len(), 1);
     assert_eq!(imports[0].from, from_id);
     assert_eq!(imports[0].to, to_id);
-    let flow: SymbolFlow = imports[0]
-        .annotations
-        .get(SYMBOL_FLOW_KEY)
+    let flow = imports[0]
+        .symbol_flow
+        .as_ref()
         .expect("edge should have symbol flow");
     assert_eq!(flow.names.len(), 1);
     assert_eq!(flow.names[0], sym_id);
     assert!(!imports[0].is_type_only);
 
     // Reverse: utils.ts is imported by app.ts
-    let importers = graph.imported_by(to_id);
+    let importers: Vec<_> = graph.imported_by(to_id).collect();
     assert_eq!(importers.len(), 1);
     assert_eq!(importers[0].from, from_id);
     assert_eq!(importers[0].to, to_id);
@@ -155,7 +153,7 @@ fn graph_types_type_only_edge() {
         EdgeKind::Resolved,
     ));
 
-    let imports = graph.imports(from_id);
+    let imports: Vec<_> = graph.imports(from_id).collect();
     assert_eq!(imports.len(), 1);
     assert!(imports[0].is_type_only);
 }
@@ -184,9 +182,9 @@ fn graph_types_multiple_edges_from_same_file() {
     graph.add_edge(make_edge(from_id, to_b, vec![], false, EdgeKind::Resolved));
 
     assert_eq!(graph.edge_count(), 2);
-    assert_eq!(graph.imports(from_id).len(), 2);
-    assert_eq!(graph.imported_by(to_a).len(), 1);
-    assert_eq!(graph.imported_by(to_b).len(), 1);
+    assert_eq!(graph.import_count(from_id), 2);
+    assert_eq!(graph.imported_by_count(to_a), 1);
+    assert_eq!(graph.imported_by_count(to_b), 1);
 }
 
 #[test]
@@ -195,8 +193,8 @@ fn graph_types_imports_returns_empty_for_unknown_file() {
     let unknown_id = FileId::new(interner.intern("nonexistent.ts"));
     let graph = ImportGraph::new();
 
-    assert!(graph.imports(unknown_id).is_empty());
-    assert!(graph.imported_by(unknown_id).is_empty());
+    assert!(graph.has_no_imports(unknown_id));
+    assert!(graph.imported_by(unknown_id).next().is_none());
 }
 
 #[test]
@@ -259,10 +257,10 @@ fn graph_types_edge_with_multiple_symbols() {
         EdgeKind::Resolved,
     ));
 
-    let imports = graph.imports(from_id);
-    let flow: SymbolFlow = imports[0]
-        .annotations
-        .get(SYMBOL_FLOW_KEY)
+    let imports: Vec<_> = graph.imports(from_id).collect();
+    let flow = imports[0]
+        .symbol_flow
+        .as_ref()
         .expect("edge should have symbol flow");
     assert_eq!(flow.names.len(), 3);
 }

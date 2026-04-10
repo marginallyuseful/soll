@@ -126,12 +126,7 @@ pub fn assert_standard_suite(fixture: &RepoFixture, spec: &RepoSpec, output: &Re
                 .map(FileId::new);
 
             if let Some(to_id) = expected_id {
-                let edge_exists = output
-                    .result
-                    .graph
-                    .imports(from_id)
-                    .iter()
-                    .any(|e| e.to == to_id);
+                let edge_exists = output.result.graph.imports(from_id).any(|e| e.to == to_id);
                 assert!(
                     edge_exists,
                     "[{}] expected import edge from '{}' to '{}' but none found",

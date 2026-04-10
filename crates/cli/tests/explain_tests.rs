@@ -37,7 +37,7 @@ fn add_edge(graph: &mut ImportGraph, from: FileId, to: FileId) {
     graph.add_edge(FileEdge {
         from,
         to,
-        annotations: Annotations::new(),
+        symbol_flow: None,
         is_type_only: false,
         kind: EdgeKind::Resolved,
     });

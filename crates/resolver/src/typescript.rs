@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use filescope_core::error::{Diagnostic, ErrorCode};
 use filescope_core::ids::FileId;
 use filescope_core::interner::Interner;
-use filescope_core::path::normalize_path;
+use filescope_core::path::{normalize_path, RootRelativePath};
 use filescope_core::vfs::Vfs;
 use filescope_core::workspace::WorkspaceTopology;
 
@@ -88,6 +88,10 @@ pub fn resolve_workspace_package(
 /// 4. **External** — marked as third-party with no filesystem resolution.
 pub struct TypeScriptResolver {
     topology: WorkspaceTopology,
+    /// Workspace root used to derive root-relative [`FileId`]s from resolved
+    /// absolute (or root-anchored relative) paths. All resolved paths must be
+    /// stripped to root-relative before interning.
+    root: PathBuf,
     /// Optional tsconfig paths store for alias resolution. When present,
     /// bare specifiers are checked against tsconfig `paths` before falling
     /// through to workspace package lookup.
@@ -97,24 +101,38 @@ pub struct TypeScriptResolver {
 impl TypeScriptResolver {
     /// Creates a resolver with workspace topology only (no tsconfig paths).
     ///
+    /// The `root` parameter is the workspace root directory. All resolved
+    /// file paths are stripped to root-relative before being interned as
+    /// [`FileId`]s, ensuring identity across the pipeline.
+    ///
     /// Bare specifiers that don't match a workspace package are classified
     /// as external. Use [`with_tsconfig`](Self::with_tsconfig) to enable
     /// path alias resolution.
-    pub fn new(topology: WorkspaceTopology) -> Self {
+    pub fn new(topology: WorkspaceTopology, root: PathBuf) -> Self {
         Self {
             topology,
+            root,
             tsconfig_store: None,
         }
     }
 
     /// Creates a resolver with both workspace topology and tsconfig paths.
     ///
+    /// The `root` parameter is the workspace root directory. All resolved
+    /// file paths are stripped to root-relative before being interned as
+    /// [`FileId`]s.
+    ///
     /// Path aliases from `tsconfig.json` are resolved after relative imports
     /// and before workspace package lookup, matching TypeScript's resolution
     /// order.
-    pub fn with_tsconfig(topology: WorkspaceTopology, tsconfig_store: TsconfigStore) -> Self {
+    pub fn with_tsconfig(
+        topology: WorkspaceTopology,
+        root: PathBuf,
+        tsconfig_store: TsconfigStore,
+    ) -> Self {
         Self {
             topology,
+            root,
             tsconfig_store: Some(tsconfig_store),
         }
     }
@@ -136,7 +154,9 @@ impl Resolve for TypeScriptResolver {
             let resolved_base = normalize_path(&base_dir.join(specifier));
             if let Some(path) = probe_extensions(&resolved_base, vfs) {
                 let path = normalize_path(&path);
-                let file_id = FileId::new(interner.intern(path.to_string_lossy().as_ref()));
+                let rel = RootRelativePath::from_absolute(&path, &self.root)
+                    .expect("resolved path must be under root");
+                let file_id = FileId::from_root_relative(&rel, interner);
                 return Ok(ResolvedModule::Source { file_id, path });
             }
             return Err(Diagnostic::new(
@@ -157,7 +177,9 @@ impl Resolve for TypeScriptResolver {
                 for candidate in candidates {
                     if let Some(path) = probe_extensions(&candidate, vfs) {
                         let path = normalize_path(&path);
-                        let file_id = FileId::new(interner.intern(path.to_string_lossy().as_ref()));
+                        let rel = RootRelativePath::from_absolute(&path, &self.root)
+                            .expect("resolved path must be under root");
+                        let file_id = FileId::from_root_relative(&rel, interner);
                         return Ok(ResolvedModule::Source { file_id, path });
                     }
                 }
@@ -166,12 +188,15 @@ impl Resolve for TypeScriptResolver {
 
         // 2. Workspace package — exact name match.
         if let Some(path) = resolve_workspace_package(specifier, &self.topology, vfs) {
-            let file_id = FileId::new(interner.intern(path.to_string_lossy().as_ref()));
+            let rel = RootRelativePath::from_absolute(&path, &self.root)
+                .expect("resolved path must be under root");
+            let file_id = FileId::from_root_relative(&rel, interner);
             return Ok(ResolvedModule::Source { file_id, path });
         }
 
         // 3. Workspace package subpath — e.g. `@scope/pkg/sub/path`.
-        if let Some(resolved) = resolve_workspace_subpath(specifier, &self.topology, interner, vfs)
+        if let Some(resolved) =
+            resolve_workspace_subpath(specifier, &self.topology, &self.root, interner, vfs)
         {
             return Ok(resolved);
         }
@@ -215,10 +240,13 @@ fn split_package_subpath(specifier: &str) -> Option<(&str, &str)> {
 /// 3. Falls back to filesystem probing relative to the package root.
 /// 4. Returns `None` if nothing resolves (caller falls through to External).
 ///
-/// All filesystem access goes through the provided [`Vfs`] implementation.
+/// The `root` parameter is the workspace root used to derive root-relative
+/// [`FileId`]s from resolved paths. All filesystem access goes through the
+/// provided [`Vfs`] implementation.
 fn resolve_workspace_subpath(
     specifier: &str,
     topology: &WorkspaceTopology,
+    root: &Path,
     interner: &mut Interner,
     vfs: &dyn Vfs,
 ) -> Option<ResolvedModule> {
@@ -237,7 +265,9 @@ fn resolve_workspace_subpath(
             let target = pkg.path.join(strip_dot_slash(&exported));
             if let Some(path) = probe_extensions(&target, vfs) {
                 let path = normalize_path(&path);
-                let file_id = FileId::new(interner.intern(path.to_string_lossy().as_ref()));
+                let rel = RootRelativePath::from_absolute(&path, root)
+                    .expect("resolved path must be under root");
+                let file_id = FileId::from_root_relative(&rel, interner);
                 return Some(ResolvedModule::Source { file_id, path });
             }
         }
@@ -247,7 +277,9 @@ fn resolve_workspace_subpath(
     let target = pkg.path.join(subpath);
     if let Some(path) = probe_extensions(&target, vfs) {
         let path = normalize_path(&path);
-        let file_id = FileId::new(interner.intern(path.to_string_lossy().as_ref()));
+        let rel =
+            RootRelativePath::from_absolute(&path, root).expect("resolved path must be under root");
+        let file_id = FileId::from_root_relative(&rel, interner);
         return Some(ResolvedModule::Source { file_id, path });
     }
 

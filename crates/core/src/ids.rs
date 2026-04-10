@@ -32,7 +32,25 @@ impl FileId {
     /// This is the canonical constructor for `FileId` — it makes the invariant
     /// explicit that file identifiers always use root-relative paths (no leading `/`).
     pub fn from_root_relative(path: &RootRelativePath, interner: &mut Interner) -> Self {
-        Self(interner.intern(path.as_str()))
+        let id = interner.intern(path.as_str());
+        Self::debug_assert_relative(id, interner);
+        Self(id)
+    }
+
+    /// Debug-only check that a resolved FileId string is root-relative.
+    ///
+    /// Call after interning to validate the contract. Zero-cost in release.
+    /// FileIds must always use root-relative paths (no leading `/`, no drive letter)
+    /// to ensure identity across the pipeline.
+    #[inline]
+    pub fn debug_assert_relative(id: InternId, interner: &Interner) {
+        if cfg!(debug_assertions) {
+            let s = interner.resolve(id);
+            debug_assert!(
+                !s.starts_with('/') && !s.contains(":\\"),
+                "FileId interned with absolute path: '{s}'. Use root-relative paths."
+            );
+        }
     }
 
     /// Resolves this id back to the original file path string via the interner.

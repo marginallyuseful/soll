@@ -9,6 +9,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use rayon::prelude::*;
+use rustc_hash::FxHashSet;
 
 use filescope_core::{
     error::{Diagnostic, DiagnosticBag, ErrorCode},
@@ -44,6 +45,40 @@ pub fn probe_source_entry(pkg_dir: &Path, vfs: &dyn Vfs) -> Option<String> {
     None
 }
 
+/// Probes for conventional source entry points using an in-memory file set.
+///
+/// An O(1) alternative to [`probe_source_entry`] for use when the full set
+/// of root-relative file paths is already available (e.g. from the git index
+/// snapshot). Avoids up to 6 VFS `is_file()` filesystem calls per package by
+/// checking against a pre-built [`FxHashSet`] instead.
+///
+/// `pkg_dir_relative` must be a root-relative forward-slash path to the
+/// package directory (e.g. `"packages/utils"`). An empty string means the
+/// package is at the workspace root.
+pub fn probe_source_entry_from_set(
+    pkg_dir_relative: &str,
+    file_set: &FxHashSet<String>,
+) -> Option<String> {
+    for candidate in &[
+        "src/index.ts",
+        "src/index.tsx",
+        "lib/index.ts",
+        "lib/index.tsx",
+        "index.ts",
+        "index.tsx",
+    ] {
+        let key = if pkg_dir_relative.is_empty() {
+            candidate.to_string()
+        } else {
+            format!("{pkg_dir_relative}/{candidate}")
+        };
+        if file_set.contains(&key) {
+            return Some(candidate.to_string());
+        }
+    }
+    None
+}
+
 /// Expands glob patterns against a workspace root and discovers packages.
 ///
 /// For each positive pattern, constructs a glob rooted at `root`, walks the
@@ -56,6 +91,10 @@ pub fn probe_source_entry(pkg_dir: &Path, vfs: &dyn Vfs) -> Option<String> {
 /// matching directories from the results. A directory is excluded when any
 /// negation pattern matches its path relative to `root`.
 ///
+/// When `file_set` is `Some`, entry-point probing uses [`probe_source_entry_from_set`]
+/// for O(1) in-memory lookups instead of VFS `is_file()` calls — eliminating
+/// up to 6 filesystem reads per package.
+///
 /// All filesystem access goes through the provided [`Vfs`] trait object,
 /// enabling fully in-memory testing without touching the real disk.
 pub fn expand_workspace_globs(
@@ -63,6 +102,7 @@ pub fn expand_workspace_globs(
     patterns: &[String],
     vfs: &dyn Vfs,
     known_files: Option<&[PathBuf]>,
+    file_set: Option<&FxHashSet<String>>,
 ) -> Result<Vec<WorkspacePackage>, DiagnosticBag> {
     let mut exclusions = Vec::new();
     for pattern in patterns {
@@ -131,15 +171,32 @@ pub fn expand_workspace_globs(
 
     // Read PackageJson and probe source entries in parallel using rayon.
     // Each candidate directory is independent, so no synchronisation is needed.
+    // When file_set is available, use probe_source_entry_from_set for O(1)
+    // in-memory lookups instead of VFS is_file() calls.
     let mut discovered: Vec<WorkspacePackage> = filtered_candidates
         .par_iter()
         .filter_map(|entry| {
             let pkg_json_path = entry.join("package.json");
             let pkg = PackageJson::from_path(&pkg_json_path, vfs).ok()?;
             let name = pkg.name.clone()?;
-            let source_entry = pkg
-                .source_entry_point()
-                .or_else(|| probe_source_entry(entry, vfs));
+            let source_entry = pkg.source_entry_point().or_else(|| {
+                if let Some(fs) = file_set {
+                    // Derive root-relative package dir for set-based probing.
+                    let pkg_dir_relative = entry
+                        .strip_prefix(root)
+                        .ok()
+                        .map(|rel| {
+                            rel.components()
+                                .map(|c| c.as_os_str().to_string_lossy())
+                                .collect::<Vec<_>>()
+                                .join("/")
+                        })
+                        .unwrap_or_default();
+                    probe_source_entry_from_set(&pkg_dir_relative, fs)
+                } else {
+                    probe_source_entry(entry, vfs)
+                }
+            });
             Some(WorkspacePackage {
                 name,
                 path: entry.clone(),

@@ -17,6 +17,14 @@ use filescope_git_index::GitIndex;
 pub struct SourceSnapshot {
     /// All source files in the project (absolute paths).
     pub all_files: Vec<PathBuf>,
+    /// Root-relative paths for all source files (forward-slash separated).
+    ///
+    /// Computed once at discovery time from the git index entries. Indices
+    /// correspond 1:1 with `all_files`. Downstream consumers should use these
+    /// instead of re-deriving root-relative paths from `all_files` via
+    /// `normalize_path` + `RootRelativePath::from_absolute`, which is O(path_depth)
+    /// per file and adds up significantly at scale.
+    pub all_files_relative: Vec<String>,
     /// Files that changed relative to a base ref, if determinable.
     /// `None` means "change detection was not requested or not available".
     pub changed_files: Option<Vec<PathBuf>>,

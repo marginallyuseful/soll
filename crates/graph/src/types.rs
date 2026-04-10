@@ -1,5 +1,6 @@
 use filescope_core::annotations::Annotations;
 use filescope_core::path::RootRelativePath;
+use filescope_core::symbol_flow::SymbolFlow;
 use filescope_core::FileId;
 use std::collections::HashMap;
 
@@ -94,9 +95,8 @@ pub struct FileNode {
 /// A directed edge in the import graph from one file to another.
 ///
 /// Represents an import statement: `from` imports symbols from `to`.
-/// Symbol-level information is stored as a [`SymbolFlow`] annotation
-/// under the [`SYMBOL_FLOW_KEY`] in the `annotations` bag. When no
-/// `SymbolFlow` annotation is present, the edge is treated as file-level.
+/// Symbol-level information is stored directly as an `Option<SymbolFlow>` field.
+/// `None` means the edge carries no named imports (file-level or side-effect import).
 ///
 /// The `kind` field classifies the edge for consumers that need to distinguish
 /// resolved from unresolved, dynamic, type-only, or side-effect imports.
@@ -115,12 +115,13 @@ pub struct FileEdge {
     pub kind: EdgeKind,
     /// Whether this is a type-only import (`import type`).
     pub is_type_only: bool,
-    /// Typed key-value metadata bag for edge-level annotations.
+    /// Symbol-level import information. `None` means file-level import (no named symbols).
     ///
-    /// Symbol flow information is stored under [`SYMBOL_FLOW_KEY`] as a
-    /// [`SymbolFlow`] value. Other edge metadata can be attached without
-    /// modifying this struct.
-    pub annotations: Annotations,
+    /// This replaces the generic `Annotations` bag previously used to store `SymbolFlow`
+    /// under `SYMBOL_FLOW_KEY`. By storing `SymbolFlow` directly, we avoid three allocations
+    /// per edge: the `Vec` for the annotations list, the `String` key, and the postcard
+    /// serialization buffer.
+    pub symbol_flow: Option<SymbolFlow>,
 }
 
 /// The central import graph: a directed graph with forward (imports) and
@@ -130,6 +131,12 @@ pub struct FileEdge {
 /// Both file-edge indices are maintained in sync by [`add_edge`](ImportGraph::add_edge)
 /// so that forward and reverse lookups are O(1) per file.
 ///
+/// Edges are stored once in a `Vec<FileEdge>` arena. Both forward and reverse
+/// adjacency lists hold `u32` indices into the arena instead of full edge copies,
+/// eliminating the deep clone previously required by `add_edge`. For a graph with
+/// N edges this reduces allocations from 2N edge copies to N edge inserts + 2N
+/// four-byte integer pushes.
+///
 /// External packages are represented as [`ExternalNode`]s. The reverse index
 /// `external_imported_by` maps each package name to the source files that import
 /// it, enabling affected-set BFS to propagate from changed packages to source files.
@@ -137,12 +144,12 @@ pub struct FileEdge {
 pub struct ImportGraph {
     /// All file nodes keyed by their interned file id.
     nodes: HashMap<FileId, FileNode>,
-    /// Forward index: file → edges for files it imports.
-    imports: HashMap<FileId, Vec<FileEdge>>,
-    /// Reverse index: file → edges for files that import it.
-    imported_by: HashMap<FileId, Vec<FileEdge>>,
-    /// Total number of edges in the graph.
-    edge_count: usize,
+    /// All edges stored once in insertion order (the arena).
+    edges: Vec<FileEdge>,
+    /// Forward index: file → edge indices for files it imports.
+    imports: HashMap<FileId, Vec<u32>>,
+    /// Reverse index: file → edge indices for files that import it.
+    imported_by: HashMap<FileId, Vec<u32>>,
     /// All external package nodes keyed by package name.
     external_nodes: HashMap<String, ExternalNode>,
     /// Reverse index: package name → source files that import it.
@@ -152,9 +159,6 @@ pub struct ImportGraph {
     /// Supports multi-hop external → external → file propagation.
     external_deps_rev: HashMap<String, Vec<String>>,
 }
-
-/// Sentinel empty slice returned when a file has no edges in a given direction.
-const EMPTY_EDGES: &[FileEdge] = &[];
 
 impl ImportGraph {
     /// Creates an empty import graph with no nodes or edges.
@@ -171,18 +175,19 @@ impl ImportGraph {
 
     /// Adds a directed edge and updates both forward and reverse indices.
     ///
-    /// The edge is cloned into the reverse index so that both directions
-    /// can be queried independently. Callers should ensure that `from` and
-    /// `to` nodes have been added before adding edges, though this is not
-    /// enforced (edges to unknown nodes simply won't appear in node lookups).
+    /// The edge is stored once in the arena (`edges` vec). Both the forward
+    /// (`imports`) and reverse (`imported_by`) adjacency lists record only a
+    /// `u32` index into the arena, eliminating the deep clone previously needed
+    /// to maintain two independent copies of each edge.
+    ///
+    /// Callers should ensure that `from` and `to` nodes have been added before
+    /// adding edges, though this is not enforced (edges to unknown nodes simply
+    /// won't appear in node lookups).
     pub fn add_edge(&mut self, edge: FileEdge) {
-        let reverse = edge.clone();
-        self.imports.entry(edge.from).or_default().push(edge);
-        self.imported_by
-            .entry(reverse.to)
-            .or_default()
-            .push(reverse);
-        self.edge_count += 1;
+        let idx = self.edges.len() as u32;
+        self.imports.entry(edge.from).or_default().push(idx);
+        self.imported_by.entry(edge.to).or_default().push(idx);
+        self.edges.push(edge);
     }
 
     /// Returns the node for the given file id, or `None` if not in the graph.
@@ -198,20 +203,53 @@ impl ImportGraph {
         self.nodes.get_mut(&id)
     }
 
-    /// Returns the forward edges (files imported by `id`).
+    /// Returns an iterator over the forward edges (files imported by `id`).
     ///
-    /// Returns an empty slice if `id` has no outgoing edges.
-    pub fn imports(&self, id: FileId) -> &[FileEdge] {
-        self.imports.get(&id).map_or(EMPTY_EDGES, |v| v.as_slice())
+    /// Resolves `u32` arena indices to `&FileEdge` references on the fly.
+    /// Returns an empty iterator if `id` has no outgoing edges.
+    pub fn imports(&self, id: FileId) -> impl Iterator<Item = &FileEdge> + '_ {
+        self.imports
+            .get(&id)
+            .map(|indices| indices.as_slice())
+            .unwrap_or(&[])
+            .iter()
+            .map(|&idx| &self.edges[idx as usize])
     }
 
-    /// Returns the reverse edges (files that import `id`).
+    /// Returns an iterator over the reverse edges (files that import `id`).
     ///
-    /// Returns an empty slice if `id` has no incoming edges.
-    pub fn imported_by(&self, id: FileId) -> &[FileEdge] {
+    /// Resolves `u32` arena indices to `&FileEdge` references on the fly.
+    /// Returns an empty iterator if `id` has no incoming edges.
+    pub fn imported_by(&self, id: FileId) -> impl Iterator<Item = &FileEdge> + '_ {
         self.imported_by
             .get(&id)
-            .map_or(EMPTY_EDGES, |v| v.as_slice())
+            .map(|indices| indices.as_slice())
+            .unwrap_or(&[])
+            .iter()
+            .map(|&idx| &self.edges[idx as usize])
+    }
+
+    /// Returns the number of forward edges (imports) for `id`.
+    ///
+    /// Equivalent to `graph.imports(id).count()` but O(1) — reads the index
+    /// list length directly without traversing the arena.
+    pub fn import_count(&self, id: FileId) -> usize {
+        self.imports.get(&id).map_or(0, |v| v.len())
+    }
+
+    /// Returns the number of reverse edges (imported_by) for `id`.
+    ///
+    /// Equivalent to `graph.imported_by(id).count()` but O(1) — reads the
+    /// index list length directly without traversing the arena.
+    pub fn imported_by_count(&self, id: FileId) -> usize {
+        self.imported_by.get(&id).map_or(0, |v| v.len())
+    }
+
+    /// Returns `true` if `id` has no outgoing import edges.
+    ///
+    /// Equivalent to `graph.imports(id).next().is_none()` but O(1).
+    pub fn has_no_imports(&self, id: FileId) -> bool {
+        self.imports.get(&id).is_none_or(|v| v.is_empty())
     }
 
     /// Iterates over all file nodes in the graph.
@@ -224,9 +262,14 @@ impl ImportGraph {
         self.nodes.len()
     }
 
-    /// Returns the total number of directed edges in the graph.
+    /// Returns the total number of active directed edges in the graph.
+    ///
+    /// Counts by summing the forward adjacency list lengths, which accurately
+    /// reflects edges even after `remove_edge` soft-deletes — removed edges have
+    /// their indices purged from the forward lists. O(nodes) but `edge_count`
+    /// is called infrequently (once per graph build at reporting time).
     pub fn edge_count(&self) -> usize {
-        self.edge_count
+        self.imports.values().map(|v| v.len()).sum()
     }
 
     /// Adds an external package node to the graph.
@@ -282,24 +325,27 @@ impl ImportGraph {
             .map_or(&[], |v| v.as_slice())
     }
 
-    /// Removes all edges between `from` and `to` from both indices.
+    /// Removes all edges between `from` and `to` from both adjacency index lists.
     ///
     /// Returns the number of edges removed. If no matching edge exists, returns 0.
-    /// Both the forward (`imports`) and reverse (`imported_by`) indices are updated.
+    /// Both the forward (`imports`) and reverse (`imported_by`) index lists are updated.
+    ///
+    /// Note: removed edges are soft-deleted — their arena slots are retained so
+    /// that existing `u32` indices held by other parts of the index remain valid.
+    /// The arena is short-lived (one graph build), so compaction is unnecessary.
     pub fn remove_edge(&mut self, from: FileId, to: FileId) -> usize {
         let mut removed = 0;
 
-        if let Some(edges) = self.imports.get_mut(&from) {
-            let before = edges.len();
-            edges.retain(|e| e.to != to);
-            removed = before - edges.len();
+        if let Some(indices) = self.imports.get_mut(&from) {
+            let before = indices.len();
+            indices.retain(|&idx| self.edges[idx as usize].to != to);
+            removed = before - indices.len();
         }
 
-        if let Some(edges) = self.imported_by.get_mut(&to) {
-            edges.retain(|e| e.from != from);
+        if let Some(indices) = self.imported_by.get_mut(&to) {
+            indices.retain(|&idx| self.edges[idx as usize].from != from);
         }
 
-        self.edge_count = self.edge_count.saturating_sub(removed);
         removed
     }
 

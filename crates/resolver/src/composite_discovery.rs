@@ -8,6 +8,9 @@
 //! and returns an empty topology when no strategy finds packages.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use rustc_hash::FxHashSet;
 
 use filescope_core::{
     error::DiagnosticBag,
@@ -27,21 +30,31 @@ use crate::pnpm_discovery::PnpmWorkspaceDiscovery;
 /// Prefer [`discover_topology_with_files`] when a pre-discovered file list
 /// is available — it skips the recursive walk entirely.
 pub fn discover_topology(root: &Path, vfs: &dyn Vfs) -> WorkspaceTopology {
-    discover_topology_with_files(root, vfs, None)
+    discover_topology_with_files(root, vfs, None, None)
 }
 
 /// Like [`discover_topology`], but derives candidate package directories
-/// from `known_files` instead of walking the filesystem.
+/// from `known_files` instead of walking the filesystem, and optionally
+/// uses `file_set` for O(1) entry-point probing without VFS calls.
 ///
 /// When `known_files` is `Some`, paths ending in `package.json` are used
 /// to identify candidate directories — eliminating all recursive directory
 /// traversal I/O. When `None`, falls back to the full directory walk.
+///
+/// When `file_set` is `Some`, entry-point probing uses O(1) set lookups
+/// instead of VFS `is_file()` calls — eliminating up to 6 filesystem reads
+/// per package. Pass `None` to use VFS-based probing as before.
 pub fn discover_topology_with_files(
     root: &Path,
     vfs: &dyn Vfs,
     known_files: Option<&[PathBuf]>,
+    file_set: Option<&FxHashSet<String>>,
 ) -> WorkspaceTopology {
-    CompositeWorkspaceDiscovery::new(known_files.map(|f| f.to_vec()))
+    // Wrap the caller's borrow in an Arc so child discovery strategies can share
+    // it via cheap atomic reference-count increments instead of deep-cloning the
+    // entire set (~70 K heap-allocated strings) for each child strategy invocation.
+    let file_set_arc = file_set.map(|fs| Arc::new(fs.clone()));
+    CompositeWorkspaceDiscovery::new(known_files.map(|f| f.to_vec()), file_set_arc)
         .discover(root, vfs)
         .unwrap_or_else(|_| WorkspaceTopology::new(root.to_path_buf(), Vec::new()))
 }
@@ -55,19 +68,35 @@ pub fn discover_topology_with_files(
 pub struct CompositeWorkspaceDiscovery {
     /// Pre-discovered file list forwarded to child discovery strategies.
     known_files: Option<Vec<PathBuf>>,
+    /// Root-relative file set for O(1) entry-point probing without VFS calls.
+    ///
+    /// Stored behind an [`Arc`] so child strategies can take a cheap clone
+    /// (atomic reference-count increment) rather than deep-copying the full set
+    /// of ~70 K heap-allocated strings for every child strategy invocation.
+    file_set: Option<Arc<FxHashSet<String>>>,
 }
 
 impl CompositeWorkspaceDiscovery {
     /// Creates a new instance, optionally with a pre-discovered file list
-    /// to skip the recursive directory walk during glob expansion.
-    pub fn new(known_files: Option<Vec<PathBuf>>) -> Self {
-        Self { known_files }
+    /// to skip the recursive directory walk during glob expansion, and an
+    /// optional file set for O(1) entry-point probing.
+    ///
+    /// Pass an [`Arc`]-wrapped set so that child strategies share ownership
+    /// without deep-cloning the full entry set.
+    pub fn new(
+        known_files: Option<Vec<PathBuf>>,
+        file_set: Option<Arc<FxHashSet<String>>>,
+    ) -> Self {
+        Self {
+            known_files,
+            file_set,
+        }
     }
 }
 
 impl Default for CompositeWorkspaceDiscovery {
     fn default() -> Self {
-        Self::new(None)
+        Self::new(None, None)
     }
 }
 
@@ -82,16 +111,27 @@ impl WorkspaceDiscovery for CompositeWorkspaceDiscovery {
     /// Priority: pnpm > package.json > Composer > empty.
     fn discover(&self, root: &Path, vfs: &dyn Vfs) -> Result<WorkspaceTopology, DiagnosticBag> {
         if vfs.is_file(&root.join("pnpm-workspace.yaml")) {
-            let discovery = match &self.known_files {
-                Some(files) => PnpmWorkspaceDiscovery::with_known_files(files.clone()),
-                None => PnpmWorkspaceDiscovery::new(),
+            let discovery = match (&self.known_files, &self.file_set) {
+                (Some(files), Some(fs)) => {
+                    // Clone the Arc (cheap atomic increment) — not the underlying set.
+                    PnpmWorkspaceDiscovery::with_known_files_and_set(files.clone(), Arc::clone(fs))
+                }
+                (Some(files), None) => PnpmWorkspaceDiscovery::with_known_files(files.clone()),
+                _ => PnpmWorkspaceDiscovery::new(),
             };
             return discovery.discover(root, vfs);
         }
 
-        let discovery = match &self.known_files {
-            Some(files) => PackageJsonWorkspaceDiscovery::with_known_files(files.clone()),
-            None => PackageJsonWorkspaceDiscovery::new(),
+        let discovery = match (&self.known_files, &self.file_set) {
+            (Some(files), Some(fs)) => {
+                // Clone the Arc (cheap atomic increment) — not the underlying set.
+                PackageJsonWorkspaceDiscovery::with_known_files_and_set(
+                    files.clone(),
+                    Arc::clone(fs),
+                )
+            }
+            (Some(files), None) => PackageJsonWorkspaceDiscovery::with_known_files(files.clone()),
+            _ => PackageJsonWorkspaceDiscovery::new(),
         };
         match discovery.discover(root, vfs) {
             Ok(topology) if !topology.is_empty() => return Ok(topology),

@@ -26,7 +26,6 @@ use std::path::{Path, PathBuf};
 use filescope_core::error::{Diagnostic, ErrorCode};
 use filescope_core::ids::FileId;
 use filescope_core::interner::Interner;
-use filescope_core::path::RootRelativePath;
 use filescope_core::vfs::Vfs;
 
 use crate::types::{Resolve, ResolvedModule};
@@ -149,10 +148,14 @@ impl Resolve for KotlinResolver {
         for root in &self.source_roots {
             let candidate: PathBuf = root.join(&subpath);
             if vfs.is_file(&candidate) {
-                // Build a RootRelativePath from the candidate path string so
-                // that FileId is consistent regardless of source root depth.
-                let rel = RootRelativePath::new(candidate.to_string_lossy().into_owned());
-                let file_id = FileId::from_root_relative(&rel, interner);
+                // Intern the absolute candidate path as a placeholder FileId.
+                // The KotlinReducer (the only caller) discards this FileId and
+                // re-derives a proper root-relative one from `path` using
+                // `RootRelativePath::from_absolute`. We use `FileId::new` here
+                // (bypassing the root-relative assertion) because the path at
+                // this level is absolute — we don't have access to the workspace
+                // root to strip it.
+                let file_id = FileId::new(interner.intern(candidate.to_string_lossy().as_ref()));
                 return Ok(ResolvedModule::Source {
                     file_id,
                     path: candidate,

@@ -161,7 +161,7 @@ fn make_subpath_workspace(fs: &mut MemoryFs) -> WorkspaceTopology {
 fn workspace_subpath_via_exports_map() {
     let mut fs = MemoryFs::new();
     let topology = make_subpath_workspace(&mut fs);
-    let resolver = TypeScriptResolver::new(topology);
+    let resolver = TypeScriptResolver::new(topology, PathBuf::from("project"));
     let mut interner = Interner::new();
 
     let from = PathBuf::from("project/apps/web/src/main.ts");
@@ -184,7 +184,7 @@ fn workspace_subpath_via_exports_map() {
 fn workspace_subpath_via_filesystem_probe() {
     let mut fs = MemoryFs::new();
     let topology = make_subpath_workspace(&mut fs);
-    let resolver = TypeScriptResolver::new(topology);
+    let resolver = TypeScriptResolver::new(topology, PathBuf::from("project"));
     let mut interner = Interner::new();
 
     // @scope/client/src/utils/helper — no matching exports entry, but file exists.
@@ -208,7 +208,7 @@ fn workspace_subpath_via_filesystem_probe() {
 fn workspace_subpath_not_found_falls_back_to_external() {
     let mut fs = MemoryFs::new();
     let topology = make_subpath_workspace(&mut fs);
-    let resolver = TypeScriptResolver::new(topology);
+    let resolver = TypeScriptResolver::new(topology, PathBuf::from("project"));
     let mut interner = Interner::new();
 
     // @scope/server/nonexistent — subpath doesn't exist in exports or filesystem.
@@ -229,7 +229,7 @@ fn workspace_subpath_not_found_falls_back_to_external() {
 fn workspace_exact_name_still_works() {
     let mut fs = MemoryFs::new();
     let topology = make_subpath_workspace(&mut fs);
-    let resolver = TypeScriptResolver::new(topology);
+    let resolver = TypeScriptResolver::new(topology, PathBuf::from("project"));
     let mut interner = Interner::new();
 
     // Exact workspace package name should still resolve to the package entry point.
@@ -250,7 +250,7 @@ fn workspace_exact_name_still_works() {
 fn non_workspace_scoped_package_still_external() {
     let mut fs = MemoryFs::new();
     let topology = make_subpath_workspace(&mut fs);
-    let resolver = TypeScriptResolver::new(topology);
+    let resolver = TypeScriptResolver::new(topology, PathBuf::from("project"));
     let mut interner = Interner::new();
 
     // @other/pkg is not a workspace package — should remain External.
@@ -290,7 +290,7 @@ fn workspace_subpath_unscoped_package() {
             source_entry: Some("src/index.ts".to_string()),
         }],
     );
-    let resolver = TypeScriptResolver::new(topology);
+    let resolver = TypeScriptResolver::new(topology, PathBuf::from("project"));
     let mut interner = Interner::new();
 
     let from = PathBuf::from("project/apps/web/src/main.ts");
@@ -322,7 +322,7 @@ fn bare_dot_resolves_to_index_in_same_directory() {
     fs.add_file("project/src/consumer.ts", "");
 
     let topology = WorkspaceTopology::new(PathBuf::from("project"), vec![]);
-    let resolver = TypeScriptResolver::new(topology);
+    let resolver = TypeScriptResolver::new(topology, PathBuf::from("project"));
     let mut interner = Interner::new();
 
     let from = PathBuf::from("project/src/consumer.ts");
@@ -343,7 +343,7 @@ fn bare_dot_resolves_to_index_tsx_in_same_directory() {
     fs.add_file("project/src/consumer.tsx", "");
 
     let topology = WorkspaceTopology::new(PathBuf::from("project"), vec![]);
-    let resolver = TypeScriptResolver::new(topology);
+    let resolver = TypeScriptResolver::new(topology, PathBuf::from("project"));
     let mut interner = Interner::new();
 
     let from = PathBuf::from("project/src/consumer.tsx");
@@ -368,7 +368,7 @@ fn relative_import_with_parent_dir_components() {
     fs.add_file("project/src/b/bar.ts", "");
 
     let topology = WorkspaceTopology::new(PathBuf::from("project"), vec![]);
-    let resolver = TypeScriptResolver::new(topology);
+    let resolver = TypeScriptResolver::new(topology, PathBuf::from("project"));
     let mut interner = Interner::new();
 
     // From src/a/foo.ts, import ../b/bar should resolve to src/b/bar.ts
@@ -397,7 +397,7 @@ fn relative_import_with_dot_components() {
     fs.add_file("project/src/main.ts", "");
 
     let topology = WorkspaceTopology::new(PathBuf::from("project"), vec![]);
-    let resolver = TypeScriptResolver::new(topology);
+    let resolver = TypeScriptResolver::new(topology, PathBuf::from("project"));
     let mut interner = Interner::new();
 
     // From src/main.ts, import ./utils should resolve cleanly.

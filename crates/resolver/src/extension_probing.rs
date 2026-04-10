@@ -302,22 +302,32 @@ pub fn probe_extensions_with_set_parts(
 /// The resulting map allows [`probe_extensions_with_index`] to resolve any
 /// specifier with a single hash lookup instead of the 5 sequential probes
 /// used by [`probe_extensions_with_set`].
+///
+/// # Performance
+///
+/// Pre-allocates the map at ~5 entries per file and merges priority tracking
+/// into a single map (key -> (value, priority)) to halve hash lookups.
+/// Key strings are built with direct push_str calls instead of format!() to
+/// avoid format machinery allocations.
 pub fn build_extension_index(file_set: &FxHashSet<String>) -> ExtensionIndex {
-    // Priority values: lower wins. We use a parallel map to track the best
-    // priority for each key, inserting into the result only when priority improves.
-    let mut priorities: FxHashMap<String, u8> = FxHashMap::default();
-    let mut index: ExtensionIndex = FxHashMap::default();
+    // Single map stores (value, priority) together — one lookup per insert
+    // instead of the two-map approach (priorities + index).
+    // Pre-allocate at ~5 entries per file to avoid rehashing.
+    let mut index: FxHashMap<String, (String, u8)> =
+        FxHashMap::with_capacity_and_hasher(file_set.len() * 5, Default::default());
 
     // Helper closure: insert (key, value) only if priority improves.
-    let mut insert = |key: String, value: &str, priority: u8| {
-        let current = priorities.get(&key).copied().unwrap_or(u8::MAX);
-        if priority < current {
-            priorities.insert(key.clone(), priority);
-            index.insert(key, value.to_owned());
+    // Uses the entry API for a single hash lookup per call.
+    let mut insert = |key: String, value: &str, priority: u8| match index.entry(key) {
+        std::collections::hash_map::Entry::Vacant(e) => {
+            e.insert((value.to_owned(), priority));
+        }
+        std::collections::hash_map::Entry::Occupied(mut e) => {
+            if priority < e.get().1 {
+                e.insert((value.to_owned(), priority));
+            }
         }
     };
-
-    let sep = '/';
 
     for file in file_set {
         // Identity mapping: explicit TS extension -> itself (priority 0).
@@ -331,13 +341,21 @@ pub fn build_extension_index(file_set: &FxHashSet<String>) -> ExtensionIndex {
             // Guard: don't treat ".d.ts" as ".ts" here (handled below).
             if !stem.ends_with(".d") {
                 insert(stem.to_owned(), file, 1);
-                insert(format!("{stem}.js"), file, 1);
+
+                // stem + ".js" key
+                let mut js_key = String::with_capacity(stem.len() + 3);
+                js_key.push_str(stem);
+                js_key.push_str(".js");
+                insert(js_key, file, 1);
 
                 // Directory-index stem: if filename is "index.ts", key is the parent dir.
-                if let Some(dir) = stem.strip_suffix(&format!("{sep}index")) {
+                if let Some(dir) = stem.strip_suffix("/index") {
                     insert(dir.to_owned(), file, 4);
                     // JS index remap: "dir/index.js" -> "dir/index.ts"
-                    insert(format!("{stem}.js"), file, 1);
+                    let mut js_index_key = String::with_capacity(stem.len() + 3);
+                    js_index_key.push_str(stem);
+                    js_index_key.push_str(".js");
+                    insert(js_index_key, file, 1);
                 }
             }
         }
@@ -345,49 +363,86 @@ pub fn build_extension_index(file_set: &FxHashSet<String>) -> ExtensionIndex {
         // .tsx -> extensionless (priority 2), .js remap (priority 2), .jsx remap (priority 1)
         if let Some(stem) = file.strip_suffix(".tsx") {
             insert(stem.to_owned(), file, 2);
-            insert(format!("{stem}.js"), file, 2);
-            insert(format!("{stem}.jsx"), file, 1);
+
+            // stem + ".js" key
+            let mut js_key = String::with_capacity(stem.len() + 3);
+            js_key.push_str(stem);
+            js_key.push_str(".js");
+            insert(js_key, file, 2);
+
+            // stem + ".jsx" key
+            let mut jsx_key = String::with_capacity(stem.len() + 4);
+            jsx_key.push_str(stem);
+            jsx_key.push_str(".jsx");
+            insert(jsx_key, file, 1);
 
             // Directory-index stem: if filename is "index.tsx", key is the parent dir.
-            if let Some(dir) = stem.strip_suffix(&format!("{sep}index")) {
+            if let Some(dir) = stem.strip_suffix("/index") {
                 insert(dir.to_owned(), file, 5);
-                insert(format!("{stem}.js"), file, 2);
+
+                let mut js_index_key = String::with_capacity(stem.len() + 3);
+                js_index_key.push_str(stem);
+                js_index_key.push_str(".js");
+                insert(js_index_key, file, 2);
             }
         }
 
         // .d.ts -> extensionless (priority 3), .js remap (priority 3), .jsx remap (priority 2)
         if let Some(stem) = file.strip_suffix(".d.ts") {
             insert(stem.to_owned(), file, 3);
-            insert(format!("{stem}.js"), file, 3);
-            insert(format!("{stem}.jsx"), file, 2);
+
+            // stem + ".js" key
+            let mut js_key = String::with_capacity(stem.len() + 3);
+            js_key.push_str(stem);
+            js_key.push_str(".js");
+            insert(js_key, file, 3);
+
+            // stem + ".jsx" key
+            let mut jsx_key = String::with_capacity(stem.len() + 4);
+            jsx_key.push_str(stem);
+            jsx_key.push_str(".jsx");
+            insert(jsx_key, file, 2);
         }
 
         // .mts -> .mjs remap (priority 1)
         if let Some(stem) = file.strip_suffix(".mts") {
             if !stem.ends_with(".d") {
-                insert(format!("{stem}.mjs"), file, 1);
+                let mut mjs_key = String::with_capacity(stem.len() + 4);
+                mjs_key.push_str(stem);
+                mjs_key.push_str(".mjs");
+                insert(mjs_key, file, 1);
             }
         }
 
         // .d.mts -> .mjs remap (priority 2)
         if let Some(stem) = file.strip_suffix(".d.mts") {
-            insert(format!("{stem}.mjs"), file, 2);
+            let mut mjs_key = String::with_capacity(stem.len() + 4);
+            mjs_key.push_str(stem);
+            mjs_key.push_str(".mjs");
+            insert(mjs_key, file, 2);
         }
 
         // .cts -> .cjs remap (priority 1)
         if let Some(stem) = file.strip_suffix(".cts") {
             if !stem.ends_with(".d") {
-                insert(format!("{stem}.cjs"), file, 1);
+                let mut cjs_key = String::with_capacity(stem.len() + 4);
+                cjs_key.push_str(stem);
+                cjs_key.push_str(".cjs");
+                insert(cjs_key, file, 1);
             }
         }
 
         // .d.cts -> .cjs remap (priority 2)
         if let Some(stem) = file.strip_suffix(".d.cts") {
-            insert(format!("{stem}.cjs"), file, 2);
+            let mut cjs_key = String::with_capacity(stem.len() + 4);
+            cjs_key.push_str(stem);
+            cjs_key.push_str(".cjs");
+            insert(cjs_key, file, 2);
         }
     }
 
-    index
+    // Strip priority values — the final ExtensionIndex only stores (key -> value).
+    index.into_iter().map(|(k, (v, _))| (k, v)).collect()
 }
 
 /// Resolves a specifier via a single O(1) lookup in a pre-built [`ExtensionIndex`].
