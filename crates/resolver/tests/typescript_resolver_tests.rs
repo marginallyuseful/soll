@@ -67,7 +67,7 @@ fn make_workspace(fs: &mut MemoryFs) -> WorkspaceTopology {
 fn typescript_resolver_relative_import_with_probing() {
     let mut fs = MemoryFs::new();
     let topology = make_workspace(&mut fs);
-    let resolver = TypeScriptResolver::new(topology);
+    let resolver = TypeScriptResolver::new(topology, PathBuf::from("project"));
     let mut interner = Interner::new();
 
     // From apps/automerge/src/clients/github-pull-request.ts, import ../logger
@@ -88,7 +88,7 @@ fn typescript_resolver_relative_import_with_probing() {
 fn typescript_resolver_relative_import_subdirectory() {
     let mut fs = MemoryFs::new();
     let topology = make_workspace(&mut fs);
-    let resolver = TypeScriptResolver::new(topology);
+    let resolver = TypeScriptResolver::new(topology, PathBuf::from("project"));
     let mut interner = Interner::new();
 
     // From apps/automerge/src/index.ts, import ./clients/github-pull-request
@@ -118,7 +118,7 @@ fn typescript_resolver_relative_import_subdirectory() {
 fn typescript_resolver_relative_import_index_file() {
     let mut fs = MemoryFs::new();
     let topology = make_workspace(&mut fs);
-    let resolver = TypeScriptResolver::new(topology);
+    let resolver = TypeScriptResolver::new(topology, PathBuf::from("project"));
     let mut interner = Interner::new();
 
     // From apps/automerge/src/clients/foo.ts, import ../queries (resolves to queries/index.ts)
@@ -143,7 +143,7 @@ fn typescript_resolver_relative_import_index_file() {
 fn typescript_resolver_relative_import_not_found() {
     let mut fs = MemoryFs::new();
     let topology = make_workspace(&mut fs);
-    let resolver = TypeScriptResolver::new(topology);
+    let resolver = TypeScriptResolver::new(topology, PathBuf::from("project"));
     let mut interner = Interner::new();
 
     let from = PathBuf::from("project/apps/automerge/src/index.ts");
@@ -158,7 +158,7 @@ fn typescript_resolver_relative_import_not_found() {
 fn typescript_resolver_workspace_package_logger() {
     let mut fs = MemoryFs::new();
     let topology = make_workspace(&mut fs);
-    let resolver = TypeScriptResolver::new(topology);
+    let resolver = TypeScriptResolver::new(topology, PathBuf::from("project"));
     let mut interner = Interner::new();
 
     let from = PathBuf::from("project/apps/automerge/src/index.ts");
@@ -179,7 +179,7 @@ fn typescript_resolver_workspace_package_logger() {
 fn typescript_resolver_workspace_package_env_config() {
     let mut fs = MemoryFs::new();
     let topology = make_workspace(&mut fs);
-    let resolver = TypeScriptResolver::new(topology);
+    let resolver = TypeScriptResolver::new(topology, PathBuf::from("project"));
     let mut interner = Interner::new();
 
     let from = PathBuf::from("project/apps/automerge/src/env.ts");
@@ -202,7 +202,7 @@ fn typescript_resolver_workspace_package_env_config() {
 fn typescript_resolver_external_package() {
     let mut fs = MemoryFs::new();
     let topology = make_workspace(&mut fs);
-    let resolver = TypeScriptResolver::new(topology);
+    let resolver = TypeScriptResolver::new(topology, PathBuf::from("project"));
     let mut interner = Interner::new();
 
     let from = PathBuf::from("project/apps/automerge/src/index.ts");
@@ -221,7 +221,7 @@ fn typescript_resolver_external_package() {
 fn typescript_resolver_scoped_external_package() {
     let mut fs = MemoryFs::new();
     let topology = make_workspace(&mut fs);
-    let resolver = TypeScriptResolver::new(topology);
+    let resolver = TypeScriptResolver::new(topology, PathBuf::from("project"));
     let mut interner = Interner::new();
 
     let from = PathBuf::from("project/apps/automerge/src/index.ts");
@@ -242,7 +242,7 @@ fn typescript_resolver_scoped_external_package() {
 fn typescript_resolver_external_with_subpath() {
     let mut fs = MemoryFs::new();
     let topology = make_workspace(&mut fs);
-    let resolver = TypeScriptResolver::new(topology);
+    let resolver = TypeScriptResolver::new(topology, PathBuf::from("project"));
     let mut interner = Interner::new();
 
     let from = PathBuf::from("project/apps/automerge/src/index.ts");
@@ -265,7 +265,8 @@ fn typescript_resolver_external_with_subpath() {
 fn typescript_resolver_as_dyn_resolve() {
     let mut fs = MemoryFs::new();
     let topology = make_workspace(&mut fs);
-    let resolver: Box<dyn Resolve> = Box::new(TypeScriptResolver::new(topology));
+    let resolver: Box<dyn Resolve> =
+        Box::new(TypeScriptResolver::new(topology, PathBuf::from("project")));
     let mut interner = Interner::new();
 
     let from = PathBuf::from("project/apps/automerge/src/index.ts");

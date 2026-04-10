@@ -71,7 +71,7 @@ fn barrel_resolve_barrel_single_level() {
     parsed_files.insert(logger_id, logger_file);
 
     let topology = WorkspaceTopology::new(PathBuf::from("project"), vec![]);
-    let resolver = TypeScriptResolver::new(topology);
+    let resolver = TypeScriptResolver::new(topology, PathBuf::from(""));
 
     let mut barrel = BarrelResolver::new(&parsed_files, &resolver, &mut interner, &fs);
     let mut diags = DiagnosticBag::new();
@@ -155,7 +155,7 @@ fn barrel_resolve_barrel_two_levels() {
     parsed_files.insert(schemas_id, schemas_file);
 
     let topology = WorkspaceTopology::new(PathBuf::from("project"), vec![]);
-    let resolver = TypeScriptResolver::new(topology);
+    let resolver = TypeScriptResolver::new(topology, PathBuf::from(""));
 
     let mut barrel = BarrelResolver::new(&parsed_files, &resolver, &mut interner, &fs);
     let mut diags = DiagnosticBag::new();
@@ -207,7 +207,7 @@ fn barrel_resolve_barrel_cycle_protection() {
     parsed_files.insert(b_id, b_file);
 
     let topology = WorkspaceTopology::new(PathBuf::from("project"), vec![]);
-    let resolver = TypeScriptResolver::new(topology);
+    let resolver = TypeScriptResolver::new(topology, PathBuf::from(""));
 
     let mut barrel = BarrelResolver::new(&parsed_files, &resolver, &mut interner, &fs);
     let mut diags = DiagnosticBag::new();
@@ -245,7 +245,7 @@ fn barrel_resolve_barrel_no_reexports() {
     parsed_files.insert(index_id, index_file);
 
     let topology = WorkspaceTopology::new(PathBuf::from("project"), vec![]);
-    let resolver = TypeScriptResolver::new(topology);
+    let resolver = TypeScriptResolver::new(topology, PathBuf::from(""));
 
     let mut barrel = BarrelResolver::new(&parsed_files, &resolver, &mut interner, &fs);
     let mut diags = DiagnosticBag::new();
@@ -300,7 +300,7 @@ fn barrel_resolve_symbol_origin() {
     parsed_files.insert(logger_id, logger_file);
 
     let topology = WorkspaceTopology::new(PathBuf::from("project"), vec![]);
-    let resolver = TypeScriptResolver::new(topology);
+    let resolver = TypeScriptResolver::new(topology, PathBuf::from(""));
 
     let mut barrel = BarrelResolver::new(&parsed_files, &resolver, &mut interner, &fs);
     let mut diags = DiagnosticBag::new();
@@ -353,7 +353,7 @@ fn barrel_resolve_symbol_origin_not_found() {
     parsed_files.insert(logger_id, logger_file);
 
     let topology = WorkspaceTopology::new(PathBuf::from("project"), vec![]);
-    let resolver = TypeScriptResolver::new(topology);
+    let resolver = TypeScriptResolver::new(topology, PathBuf::from(""));
 
     let mut barrel = BarrelResolver::new(&parsed_files, &resolver, &mut interner, &fs);
     let mut diags = DiagnosticBag::new();
