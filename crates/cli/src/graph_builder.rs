@@ -205,54 +205,79 @@ pub fn build_graph_with_mode(
     // the same value is available in both the hit and miss paths.
     let head_rev = resolve_head_rev(root);
 
-    // Check graph cache — if valid, skip facts + resolution entirely.
+    // Check graph cache — if valid AND no content changes, skip pipeline.
+    // The invalidation key covers HEAD rev + file set + config, but does not
+    // detect uncommitted edits. Use the CacheValidator to find files whose
+    // stat/OID has changed, then verify those files' content hashes against
+    // the facts cache. If every changed file's content hash still matches
+    // (tier-2 hit), the parse results are identical and the graph is valid.
     let graph_inv_key = graph_invalidation_key(&file_set, &opts.config, head_rev.as_deref());
+    let changed_files = changed_file_set(&snapshot.all_files, root, cache_validator.as_ref());
+    let graph_cache_eligible = if changed_files.is_empty() {
+        true
+    } else if let Some(ref cache) = opts.cache {
+        // For each stat-changed file, check if its content hash still matches
+        // what the facts cache has stored. If so, the file's parse result is
+        // identical and the graph edges built from it would be the same.
+        changed_files.iter().all(|path| {
+            let abs = root.join(path);
+            let hash = match opts.vfs.read(&abs) {
+                Ok(content) => filescope_facts::types::ContentHash::from_bytes(&content),
+                Err(_) => return false,
+            };
+            cache.get_by_content(path, &hash.0).is_some()
+        })
+    } else {
+        false
+    };
 
-    if let Some(ref cache) = opts.cache {
-        if let Some(graph_cache) = cache.load_graph_cache() {
-            if graph_cache.invalidation_key == graph_inv_key {
-                // Graph cache hit — deserialize graph, skip full pipeline.
-                let pipeline_start = Instant::now();
-                let (graph, interner) = graph_from_cached(&graph_cache);
-                let _pipeline_ms = pipeline_start.elapsed().as_millis() as u64;
+    if graph_cache_eligible {
+        if let Some(ref cache) = opts.cache {
+            if let Some(graph_cache) = cache.load_graph_cache() {
+                if graph_cache.invalidation_key == graph_inv_key {
+                    // Graph cache hit — deserialize graph, skip full pipeline.
+                    let pipeline_start = Instant::now();
+                    let (graph, interner) = graph_from_cached(&graph_cache);
+                    let _pipeline_ms = pipeline_start.elapsed().as_millis() as u64;
 
-                // Build a minimal GraphBuildResult with empty parsed_files and diagnostics.
-                let result = GraphBuildResult {
-                    graph,
-                    parsed_files: HashMap::new(),
-                    diagnostics: DiagnosticBag::new(),
-                    interner,
-                    parse_timing: ParseTimingProfile::default(),
-                };
-
-                // Build minimal timing indicating cache hit.
-                let total_ms = total_start.elapsed().as_millis() as u64;
-                let listing_ms = snapshot.listing_ms;
-                let diff_ms = snapshot.diff_ms;
-
-                return Ok(GraphInput {
-                    result,
-                    root: root.to_path_buf(),
-                    snapshot,
-                    timing: GraphTiming {
-                        total_ms,
-                        listing_ms,
-                        diff_ms,
-                        topology_ms,
-                        file_set_ms,
-                        extension_index_ms,
-                        cache_validator_ms,
-                        pipeline_ms: 0,
-                        cache_flush_ms: 0,
-                        build: BuildTiming::default(),
+                    // Build a minimal GraphBuildResult with empty parsed_files and diagnostics.
+                    let result = GraphBuildResult {
+                        graph,
+                        parsed_files: HashMap::new(),
+                        diagnostics: DiagnosticBag::new(),
+                        interner,
                         parse_timing: ParseTimingProfile::default(),
-                        cache_tier1_hits: 0,
-                        cache_tier2_hits: 0,
-                        cache_misses: 0,
-                        cache_read_us: 0,
-                        cache_write_us: 0,
-                    },
-                });
+                    };
+
+                    // Build minimal timing indicating cache hit.
+                    let total_ms = total_start.elapsed().as_millis() as u64;
+                    let listing_ms = snapshot.listing_ms;
+                    let diff_ms = snapshot.diff_ms;
+
+                    return Ok(GraphInput {
+                        result,
+                        root: root.to_path_buf(),
+                        snapshot,
+                        timing: GraphTiming {
+                            total_ms,
+                            listing_ms,
+                            diff_ms,
+                            topology_ms,
+                            file_set_ms,
+                            extension_index_ms,
+                            cache_validator_ms,
+                            pipeline_ms: 0,
+                            cache_flush_ms: 0,
+                            build: BuildTiming::default(),
+                            parse_timing: ParseTimingProfile::default(),
+                            cache_tier1_hits: 0,
+                            cache_tier2_hits: 0,
+                            cache_misses: 0,
+                            cache_read_us: 0,
+                            cache_write_us: 0,
+                        },
+                    });
+                }
             }
         }
     }
@@ -277,13 +302,8 @@ pub fn build_graph_with_mode(
 
     // Load and invalidate the resolution cache so the resolve loop can skip
     // the reducer chain for specifiers that were already resolved in a prior run.
-    let pre_resolved = load_and_invalidate_resolution_cache(
-        &opts.cache,
-        &res_inv_key,
-        &snapshot.all_files,
-        root,
-        cache_validator.as_ref(),
-    );
+    let pre_resolved =
+        load_and_invalidate_resolution_cache(&opts.cache, &res_inv_key, &changed_files);
 
     let pipeline_input = PipelineInput {
         files: &snapshot.all_files,
@@ -498,9 +518,7 @@ fn build_cache_validator(
 fn load_and_invalidate_resolution_cache(
     cache: &Option<Arc<dyn FactsCache>>,
     inv_key: &[u8; 8],
-    all_files: &[PathBuf],
-    root: &Path,
-    cache_validator: Option<&CacheValidator>,
+    changed: &FxHashSet<String>,
 ) -> Option<Vec<ResolutionCacheEntry>> {
     let c = cache.as_ref()?;
     let res_cache = c.load_resolution_cache()?;
@@ -508,7 +526,6 @@ fn load_and_invalidate_resolution_cache(
         return None; // Key mismatch — start cold.
     }
 
-    let changed = changed_file_set(all_files, root, cache_validator);
     let has_changes = !changed.is_empty();
 
     // Pre-compute the set of directories that contain changed files so the
