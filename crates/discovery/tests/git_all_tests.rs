@@ -5,6 +5,9 @@ use filescope_discovery::{DiscoveryMode, DiscoveryOptions, GitSourceDiscovery, S
 use tempfile::TempDir;
 
 /// Create a git repo in a temp dir with the given files committed.
+///
+/// Disables GPG/SSH commit signing to avoid blocking on credential prompts
+/// (e.g. 1Password) when global git config has `commit.gpgsign = true`.
 fn setup_repo(files: &[(&str, &str)]) -> TempDir {
     let dir = TempDir::new().unwrap();
     let root = dir.path();
@@ -21,6 +24,11 @@ fn setup_repo(files: &[(&str, &str)]) -> TempDir {
         .unwrap();
     Command::new("git")
         .args(["config", "user.name", "Test"])
+        .current_dir(root)
+        .output()
+        .unwrap();
+    Command::new("git")
+        .args(["config", "commit.gpgsign", "false"])
         .current_dir(root)
         .output()
         .unwrap();

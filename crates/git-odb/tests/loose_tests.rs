@@ -7,6 +7,9 @@ use std::process::Command;
 use tempfile::TempDir;
 
 /// Helper: create a temp git repo and return (dir, odb).
+///
+/// Disables GPG/SSH commit signing to avoid blocking on credential prompts
+/// (e.g. 1Password) when global git config has `commit.gpgsign = true`.
 fn make_repo() -> (TempDir, GitOdb) {
     let dir = TempDir::new().unwrap();
     Command::new("git")
@@ -22,6 +25,11 @@ fn make_repo() -> (TempDir, GitOdb) {
         .unwrap();
     Command::new("git")
         .args(["config", "user.name", "Test"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    Command::new("git")
+        .args(["config", "commit.gpgsign", "false"])
         .current_dir(dir.path())
         .output()
         .unwrap();
