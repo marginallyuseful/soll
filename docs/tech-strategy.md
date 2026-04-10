@@ -349,6 +349,26 @@ The goal is that steady-state operation (incremental rebuild after small change)
 
 ---
 
+## Path Handling
+
+### Root-relative path convention
+
+All `FileId` values use forward-slash-separated root-relative paths. Never absolute paths.
+
+**Why:** Identity — two references to the same file must produce the same `FileId`. Absolute paths vary by machine; root-relative paths are stable across environments.
+
+### Single derivation point
+
+Root-relative paths are computed once at discovery time and stored in `SourceSnapshot.all_files_relative`. Downstream code (file_set build, facts collection, extension index) must use pre-computed paths instead of re-deriving them from absolute paths.
+
+**Why:** Performance — `normalize_path` + `RootRelativePath::from_absolute` is O(path_depth) per file. With 70K files across multiple consumers, redundant derivation costs hundreds of milliseconds.
+
+### Debug guard
+
+`FileId::debug_assert_relative()` fires in debug/test builds when an absolute path is interned as a FileId. This is zero-cost in release builds. The assertion is checked automatically in `FileId::from_root_relative()` and `BaseGraphBuilder::build()`.
+
+---
+
 ## Error handling — source-located diagnostics
 
 Every error the system produces must be traceable to a specific source location. Errors without context are bugs.
