@@ -279,3 +279,161 @@ pub struct CacheStats {
     /// Cumulative microseconds spent writing to the cache.
     pub write_us: u64,
 }
+
+// ─── Resolution cache types ───────────────────────────────────────────────────
+
+/// Serialization-stable mirror of the in-memory `CacheScope` enum.
+///
+/// Kept in the store crate (no dependency on graph crate) so the cache
+/// schema can evolve independently. Variants map 1-to-1 with the live
+/// enum so conversion is a straightforward `match`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CachedCacheScope {
+    /// ExactMatch — always incrementally safe regardless of file set changes.
+    Core,
+    /// FileLocal reducers — invalidated per-file, fully on file set change.
+    FileLocal,
+    /// Global reducers — invalidated on any change.
+    Global,
+}
+
+/// A single cached specifier resolution result.
+///
+/// Stored in the resolution cache keyed by `(directory, specifier)`.
+/// All fields are strings (not InternIds) so the cache is self-contained
+/// across runs where the interner is rebuilt from scratch.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CachedResolution {
+    /// Root-relative path of the resolved file, or empty for External/Unresolved.
+    pub resolved_path: String,
+    /// Name of the reducer that produced this resolution (e.g. "ExactMatch").
+    pub reducer_name: String,
+    /// Whether this resolved to an external package (not a project file).
+    pub is_external: bool,
+    /// Package name if `is_external` is true, empty otherwise.
+    pub external_package: String,
+    /// Cache scope of the reducer that produced this resolution.
+    pub scope: CachedCacheScope,
+}
+
+/// A single entry in the resolution cache file.
+///
+/// Pairs the cache key with its resolution result for bulk serialization.
+/// The composite key encodes both the lookup directory and the raw specifier
+/// so that the full `(directory, specifier)` identity is preserved on disk.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ResolutionCacheEntry {
+    /// Cache key in `directory_prefix\0specifier` format.
+    pub key: String,
+    /// The cached resolution result.
+    pub resolution: CachedResolution,
+}
+
+/// Top-level container for the resolution cache file.
+///
+/// Serialized to `.filescope/cache.resolutions` via postcard.
+/// The `invalidation_key` acts as a coarse guard: if it mismatches
+/// on load the entire file is discarded and the resolver starts cold.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ResolutionCacheFile {
+    /// Invalidation key: hash of (sorted file set, active reducer names, config).
+    ///
+    /// If this doesn't match on load, the entire cache is discarded.
+    pub invalidation_key: [u8; 8],
+    /// Resolution entries keyed by `directory\0specifier`.
+    pub entries: Vec<ResolutionCacheEntry>,
+}
+
+// ─── Graph cache types ────────────────────────────────────────────────────────
+
+/// Top-level container for the graph cache file.
+///
+/// Serialized to `.filescope/cache.graph` via postcard. Contains the
+/// pre-reducer `ImportGraph` with all `FileId`s converted to string indices
+/// so the cache is self-contained without a live interner.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GraphCacheFile {
+    /// Invalidation key: hash of (facts revision, file set, config).
+    ///
+    /// If this doesn't match on load, the entire cache is discarded.
+    pub invalidation_key: [u8; 8],
+    /// All interned strings, indexed by InternId value.
+    ///
+    /// Position in this vec corresponds to the original `InternId(idx)` from
+    /// the build run. Edges and nodes reference positions in this vec.
+    pub strings: Vec<String>,
+    /// Graph nodes — one entry per file tracked in the graph.
+    pub nodes: Vec<CachedGraphNode>,
+    /// Edge arena — all import edges in insertion order.
+    pub edges: Vec<CachedGraphEdge>,
+    /// Forward adjacency: `(file_string_idx, [edge_indices])`.
+    ///
+    /// Each element maps a file (by its index into `strings`) to the indices
+    /// of its outgoing edges in the `edges` vec.
+    pub forward: Vec<(u32, Vec<u32>)>,
+    /// Reverse adjacency: `(file_string_idx, [edge_indices])`.
+    ///
+    /// Each element maps a file (by its index into `strings`) to the indices
+    /// of edges that point *into* it, enabling fast reverse traversal.
+    pub reverse: Vec<(u32, Vec<u32>)>,
+    /// External package nodes.
+    pub external_nodes: Vec<CachedExternalNode>,
+    /// External imported-by: `(package_name, [importing_file_string_indices])`.
+    ///
+    /// Captures which project files import each external package so that
+    /// reverse queries across the package boundary remain fast after a warm load.
+    pub external_imported_by: Vec<(String, Vec<u32>)>,
+}
+
+/// A cached graph node representing a single file in the import graph.
+///
+/// Stores the minimum information needed to reconstruct a live `GraphNode`
+/// without re-parsing: the interned path index, the root-relative path string,
+/// and any collector-contributed annotations.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CachedGraphNode {
+    /// String index for the file's interned path (index into `GraphCacheFile.strings`).
+    pub file_id_idx: u32,
+    /// Root-relative path of the file.
+    pub path: String,
+    /// Serialized annotations (e.g. barrel classification).
+    ///
+    /// Reuses `CachedAnnotation` so the encoding matches the fact-cache format
+    /// and no additional serialization logic is needed.
+    pub annotations: Vec<CachedAnnotation>,
+}
+
+/// A cached graph edge representing an import relationship between two files.
+///
+/// All file identities are stored as indices into `GraphCacheFile.strings`
+/// rather than live `FileId` values, making the cache fully self-contained.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CachedGraphEdge {
+    /// String index of the importing file (index into `GraphCacheFile.strings`).
+    pub from_idx: u32,
+    /// String index of the imported file (index into `GraphCacheFile.strings`).
+    pub to_idx: u32,
+    /// Edge kind as a string (e.g. "Resolved", "Unresolved", "Dynamic").
+    ///
+    /// Stored as a string so the cache format is not tied to the live enum layout.
+    pub kind: String,
+    /// Whether this is a type-only import (`import type { ... }`).
+    pub is_type_only: bool,
+    /// Symbol names flowing through this edge, empty if none were tracked.
+    pub symbols: Vec<String>,
+    /// Whether this is a wildcard re-export (`export * from "..."`).
+    pub is_wildcard: bool,
+}
+
+/// A cached external package node.
+///
+/// Captures the set of project files that import a given external package.
+/// Stored separately from `CachedGraphNode` because external packages have no
+/// path on disk and are keyed by name only.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CachedExternalNode {
+    /// Package name (e.g. `"react"`, `"@scope/pkg"`).
+    pub name: String,
+    /// String indices of files (into `GraphCacheFile.strings`) that import this package.
+    pub imported_by: Vec<u32>,
+}
