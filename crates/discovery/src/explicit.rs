@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::filter::apply_filters;
+use crate::filter::{apply_filters, apply_filters_paths_only};
 use crate::traits::SourceDiscovery;
 use crate::{DiscoveryError, DiscoveryOptions, SourceSnapshot};
 
@@ -53,15 +53,31 @@ impl SourceDiscovery for ExplicitSources {
         root: &Path,
         options: &DiscoveryOptions,
     ) -> Result<SourceSnapshot, DiscoveryError> {
-        let all_files = apply_filters(self.files.clone(), root, options);
+        // Derive root-relative strings by stripping the root prefix and
+        // normalizing path separators to forward slashes.
+        let relatives: Vec<String> = self
+            .files
+            .iter()
+            .map(|p| {
+                let rel = p.strip_prefix(root).unwrap_or(p);
+                rel.components()
+                    .map(|c| c.as_os_str().to_string_lossy())
+                    .collect::<Vec<_>>()
+                    .join("/")
+            })
+            .collect();
+
+        let (all_files, all_files_relative) =
+            apply_filters(self.files.clone(), relatives, root, options);
 
         let changed_files = self
             .changed
             .as_ref()
-            .map(|changed| apply_filters(changed.clone(), root, options));
+            .map(|changed| apply_filters_paths_only(changed.clone(), root, options));
 
         Ok(SourceSnapshot {
             all_files,
+            all_files_relative,
             changed_files,
             listing_ms: 0,
             diff_ms: 0,

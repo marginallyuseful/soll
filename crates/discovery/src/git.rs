@@ -32,7 +32,7 @@ use filescope_git_index::GitIndex;
 use filescope_git_odb::GitOdb;
 
 use crate::error::DiscoveryError;
-use crate::filter::apply_filters;
+use crate::filter::{apply_filters, apply_filters_paths_only};
 use crate::traits::SourceDiscovery;
 use crate::types::{DiscoveryMode, DiscoveryOptions, SourceSnapshot};
 
@@ -172,16 +172,18 @@ impl SourceDiscovery for GitSourceDiscovery {
 impl GitSourceDiscovery {
     /// Discover all files tracked in the git index.
     ///
-    /// Reads the cached index, collects entry paths as absolute paths, then
-    /// applies extension and exclude filters from `options`.
+    /// Reads the cached index, collects entry paths as absolute paths and their
+    /// root-relative strings (already available from the index), then applies
+    /// extension and exclude filters from `options`. The `all_files` and
+    /// `all_files_relative` lists remain 1:1 index-aligned after filtering.
     fn discover_tracked(
         &mut self,
         root: &Path,
         options: &DiscoveryOptions,
     ) -> Result<SourceSnapshot, DiscoveryError> {
         let listing_start = Instant::now();
-        let (files, git_index) = self.collect_tracked_files(root)?;
-        let filtered = apply_filters(files, root, options);
+        let (files, relatives, git_index) = self.collect_tracked_files(root)?;
+        let (all_files, all_files_relative) = apply_filters(files, relatives, root, options);
         let listing_ms = listing_start.elapsed().as_millis() as u64;
 
         let diff_start = Instant::now();
@@ -189,7 +191,8 @@ impl GitSourceDiscovery {
         let diff_ms = diff_start.elapsed().as_millis() as u64;
 
         Ok(SourceSnapshot {
-            all_files: filtered,
+            all_files,
+            all_files_relative,
             changed_files,
             listing_ms,
             diff_ms,
@@ -203,6 +206,12 @@ impl GitSourceDiscovery {
     /// (ignore crate parallel walker) in parallel via [`rayon::join`], so total
     /// wall-clock time is `max(tracked, untracked)` instead of `tracked + untracked`.
     /// The two result sets are deduplicated using a borrowed `HashSet<&Path>`.
+    ///
+    /// Tracked files obtain their relative paths directly from the git index
+    /// entries (already forward-slash separated). Untracked files derive their
+    /// relative paths via `strip_prefix(root)` with OS separator conversion.
+    /// The `all_files` and `all_files_relative` lists remain 1:1 index-aligned
+    /// after deduplication and filtering.
     fn discover_all(
         &mut self,
         root: &Path,
@@ -226,33 +235,52 @@ impl GitSourceDiscovery {
         };
 
         // Collect tracked files from the parsed index.
-        let tracked: Vec<PathBuf> = git_index
+        // The index entries are already forward-slash separated root-relative strings.
+        let (tracked, tracked_relatives): (Vec<PathBuf>, Vec<String>) = git_index
             .entries()
             .iter()
             .map(|entry| {
                 let path_str = String::from_utf8_lossy(entry.path.as_ref());
-                root.join(path_str.as_ref())
+                let relative = path_str.into_owned();
+                let absolute = root.join(&relative);
+                (absolute, relative)
             })
-            .collect();
+            .unzip();
 
         // Collect untracked files using the ignore crate's parallel walker.
         let root_owned = root.to_path_buf();
         let untracked = collect_untracked_files(&root_owned)?;
 
         // Deduplicate using a borrowed set (zero PathBuf clones).
-        let novel_untracked: Vec<PathBuf> = {
+        // For untracked files, derive relative paths via strip_prefix and normalize separators.
+        let novel_untracked: Vec<(PathBuf, String)> = {
             let seen: HashSet<&Path> = tracked.iter().map(|p| p.as_path()).collect();
             untracked
                 .into_iter()
                 .filter(|p| !seen.contains(p.as_path()))
+                .filter_map(|p| {
+                    let rel = p.strip_prefix(root).ok()?;
+                    // Convert OS-specific separators to forward slashes.
+                    let rel_str = rel
+                        .components()
+                        .map(|c| c.as_os_str().to_string_lossy())
+                        .collect::<Vec<_>>()
+                        .join("/");
+                    Some((p, rel_str))
+                })
                 .collect()
         };
 
         let mut files = tracked;
+        let mut relatives = tracked_relatives;
         files.reserve(novel_untracked.len());
-        files.extend(novel_untracked);
+        relatives.reserve(novel_untracked.len());
+        for (abs, rel) in novel_untracked {
+            files.push(abs);
+            relatives.push(rel);
+        }
 
-        let filtered = apply_filters(files, root, options);
+        let (all_files, all_files_relative) = apply_filters(files, relatives, root, options);
         let listing_ms = listing_start.elapsed().as_millis() as u64;
 
         let diff_start = Instant::now();
@@ -260,7 +288,8 @@ impl GitSourceDiscovery {
         let diff_ms = diff_start.elapsed().as_millis() as u64;
 
         Ok(SourceSnapshot {
-            all_files: filtered,
+            all_files,
+            all_files_relative,
             changed_files,
             listing_ms,
             diff_ms,
@@ -322,28 +351,36 @@ impl GitSourceDiscovery {
 
         let files: Vec<PathBuf> = changed_paths.iter().map(|rel| root.join(rel)).collect();
 
-        Ok(apply_filters(files, root, options))
+        Ok(apply_filters_paths_only(files, root, options))
     }
 
     /// Collect tracked files from the cached git index.
     ///
     /// Uses [`Self::ensure_index`] to obtain a potentially-cached index,
-    /// then iterates its entries to produce a list of absolute paths.
+    /// then iterates its entries to produce a list of absolute paths and their
+    /// root-relative strings. The index entries are already forward-slash
+    /// separated root-relative strings, so no path manipulation is needed.
     /// Also returns a clone of the parsed `GitIndex` for the snapshot.
+    ///
+    /// The returned `(files, relatives, git_index)` triple has `files[i]` and
+    /// `relatives[i]` referring to the same entry.
     fn collect_tracked_files(
         &mut self,
         root: &Path,
-    ) -> Result<(Vec<PathBuf>, GitIndex), DiscoveryError> {
+    ) -> Result<(Vec<PathBuf>, Vec<String>, GitIndex), DiscoveryError> {
         let index = self.ensure_index(root)?;
 
         let mut files: Vec<PathBuf> = Vec::with_capacity(index.len());
+        let mut relatives: Vec<String> = Vec::with_capacity(index.len());
         for entry in index.entries() {
             let path_str = String::from_utf8_lossy(entry.path.as_ref());
-            files.push(root.join(path_str.as_ref()));
+            let relative = path_str.into_owned();
+            files.push(root.join(&relative));
+            relatives.push(relative);
         }
 
         let git_index = index.clone();
-        Ok((files, git_index))
+        Ok((files, relatives, git_index))
     }
 
     /// Finds the git repository root from any directory within a repo.

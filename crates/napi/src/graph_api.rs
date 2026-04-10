@@ -111,6 +111,7 @@ impl FileScopeInner {
 
         let empty_snapshot = || SourceSnapshot {
             all_files: vec![],
+            all_files_relative: vec![],
             changed_files: None,
             listing_ms: 0,
             diff_ms: 0,

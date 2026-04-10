@@ -29,12 +29,14 @@ fn discovery_options_default() {
 fn source_snapshot_empty() {
     let snap = SourceSnapshot {
         all_files: vec![],
+        all_files_relative: vec![],
         changed_files: None,
         listing_ms: 0,
         diff_ms: 0,
         git_index: None,
     };
     assert!(snap.all_files.is_empty());
+    assert!(snap.all_files_relative.is_empty());
     assert!(snap.changed_files.is_none());
 }
 
@@ -42,6 +44,7 @@ fn source_snapshot_empty() {
 fn source_snapshot_with_changed_files() {
     let snap = SourceSnapshot {
         all_files: vec![PathBuf::from("/src/main.rs"), PathBuf::from("/src/lib.rs")],
+        all_files_relative: vec!["src/main.rs".to_string(), "src/lib.rs".to_string()],
         changed_files: Some(vec![PathBuf::from("/src/lib.rs")]),
         listing_ms: 0,
         diff_ms: 0,
