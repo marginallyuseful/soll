@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use xxhash_rust::xxh3::xxh3_64;
 
 use filescope_core::config::FilescopeConfig;
@@ -40,9 +40,12 @@ use filescope_graph::reducer::pipeline::PipelineAttribution;
 use filescope_graph::reducer::types::{CacheScope, SpecifierResolution};
 use filescope_resolver::composite_discovery::discover_topology_with_files;
 use filescope_resolver::extension_probing::build_extension_index;
+
+use crate::file_set_hash::order_independent_hash;
 use filescope_store::traits::FactsCache;
 use filescope_store::types::{
-    CachedCacheScope, CachedResolution, ResolutionCacheEntry, ResolutionCacheFile,
+    CachedCacheScope, CachedResolution, ExtensionIndexCacheFile, ResolutionCacheEntry,
+    ResolutionCacheFile,
 };
 
 /// Output of a single graph construction run.
@@ -195,9 +198,37 @@ pub fn build_graph_with_mode(
     let cache_validator_ms = cache_validator_start.elapsed().as_millis() as u64;
 
     // Build the extension index for single-lookup resolution (replaces
-    // up to 5 hash probes per specifier with 1).
+    // up to 5 hash probes per specifier with 1). On a warm run with an
+    // unchanged file set, load from the persisted ext-index cache to skip
+    // the ~59ms rebuild entirely.
     let ext_index_start = Instant::now();
-    let extension_index = build_extension_index(&file_set);
+    let ext_index_key = order_independent_hash(&file_set);
+    let extension_index: FxHashMap<String, String> = if let Some(ref cache) = opts.cache {
+        if let Some(cached) = cache.load_extension_index_cache() {
+            if cached.invalidation_key == ext_index_key {
+                // Cache hit — deserialize entries into an FxHashMap.
+                cached.entries.into_iter().collect()
+            } else {
+                // Invalidation key mismatch — rebuild and store the new index.
+                let idx = build_extension_index(&file_set);
+                cache.store_extension_index_cache(&ExtensionIndexCacheFile {
+                    invalidation_key: ext_index_key,
+                    entries: idx.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+                });
+                idx
+            }
+        } else {
+            // No cached file — build and store for next run.
+            let idx = build_extension_index(&file_set);
+            cache.store_extension_index_cache(&ExtensionIndexCacheFile {
+                invalidation_key: ext_index_key,
+                entries: idx.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+            });
+            idx
+        }
+    } else {
+        build_extension_index(&file_set)
+    };
     let extension_index_ms = ext_index_start.elapsed().as_millis() as u64;
 
     // Resolve HEAD revision once — used for both the graph invalidation key

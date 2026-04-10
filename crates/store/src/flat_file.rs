@@ -38,8 +38,8 @@ use crate::types::{
     CachedExportedName, CachedFileFact, CachedImportRecord, CachedImportedName,
     CompactCachedAnnotation, CompactCachedDynamicImportRecord, CompactCachedExportKind,
     CompactCachedExportRecord, CompactCachedExportedName, CompactCachedFileFact,
-    CompactCachedImportRecord, CompactCachedImportedName, GraphCacheFile, ResolutionCacheFile,
-    CACHE_FILE_MAGIC, CACHE_FILE_VERSION,
+    CompactCachedImportRecord, CompactCachedImportedName, ExtensionIndexCacheFile, GraphCacheFile,
+    ResolutionCacheFile, CACHE_FILE_MAGIC, CACHE_FILE_VERSION,
 };
 
 /// Owned OID snapshot entry list used in the pending buffer.
@@ -116,6 +116,8 @@ pub struct FlatFileCache {
     pending_resolution_cache: Mutex<Option<ResolutionCacheFile>>,
     /// Buffered graph cache waiting for the next `flush`.
     pending_graph_cache: Mutex<Option<GraphCacheFile>>,
+    /// Buffered extension index cache waiting for the next `flush`.
+    pending_ext_index_cache: Mutex<Option<ExtensionIndexCacheFile>>,
     /// Schema version string used for invalidation.
     schema_version: String,
     /// Stored git revision from the last flush.
@@ -165,6 +167,7 @@ impl FlatFileCache {
             pending_oid_snapshot: Mutex::new(None),
             pending_resolution_cache: Mutex::new(None),
             pending_graph_cache: Mutex::new(None),
+            pending_ext_index_cache: Mutex::new(None),
             schema_version: schema_version.to_string(),
             revision: RwLock::new(revision),
             loaded_interner: Mutex::new(interner),
@@ -293,6 +296,14 @@ impl FlatFileCache {
     /// e.g. `.filescope/cache.graph` for `.filescope/cache.bin`.
     fn graph_cache_path(&self) -> PathBuf {
         self.file_path.with_extension("graph")
+    }
+
+    /// Return the path where the extension index cache file is stored.
+    ///
+    /// Kept next to the main cache file with a `.ext-index` extension,
+    /// e.g. `.filescope/cache.ext-index` for `.filescope/cache.bin`.
+    fn ext_index_cache_path(&self) -> PathBuf {
+        self.file_path.with_extension("ext-index")
     }
 
     /// Write a postcard-serialized value to a path atomically via temp+fsync+rename.
@@ -564,6 +575,16 @@ impl FactsCache for FlatFileCache {
             let path = self.graph_cache_path();
             Self::atomic_write_postcard(&path, &cache, "graph cache");
         }
+
+        // Write pending extension index cache if present.
+        let mut ext_pending = self
+            .pending_ext_index_cache
+            .lock()
+            .expect("pending_ext_index_cache lock poisoned");
+        if let Some(cache) = ext_pending.take() {
+            let path = self.ext_index_cache_path();
+            Self::atomic_write_postcard(&path, &cache, "extension index cache");
+        }
     }
 
     /// Return the stored git revision from the last flush.
@@ -642,6 +663,29 @@ impl FactsCache for FlatFileCache {
             .pending_graph_cache
             .lock()
             .expect("pending_graph_cache lock poisoned");
+        *guard = Some(cache.clone());
+    }
+
+    /// Load the extension index cache from `.filescope/cache.ext-index`.
+    ///
+    /// Reads and postcard-deserializes the file. Returns `None` if the file
+    /// does not exist or is malformed. The caller must verify the
+    /// `invalidation_key` against the current file set hash before using
+    /// the returned entries.
+    fn load_extension_index_cache(&self) -> Option<crate::types::ExtensionIndexCacheFile> {
+        let data = std::fs::read(self.ext_index_cache_path()).ok()?;
+        postcard::from_bytes(&data).ok()
+    }
+
+    /// Buffer an extension index cache for atomic write on the next `flush`.
+    ///
+    /// Replaces any previously buffered extension index cache. The actual write
+    /// to `.filescope/cache.ext-index` happens in `flush`.
+    fn store_extension_index_cache(&self, cache: &crate::types::ExtensionIndexCacheFile) {
+        let mut guard = self
+            .pending_ext_index_cache
+            .lock()
+            .expect("pending_ext_index_cache lock poisoned");
         *guard = Some(cache.clone());
     }
 

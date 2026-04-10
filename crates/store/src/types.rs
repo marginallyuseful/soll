@@ -495,6 +495,30 @@ pub struct ResolutionCacheFile {
     pub entries: Vec<ResolutionCacheEntry>,
 }
 
+// ─── Extension index cache types ─────────────────────────────────────────────
+
+/// Cached extension index file.
+///
+/// The extension index is a pure function of the file set. Persisted to
+/// `.filescope/cache.ext-index`. Invalidated when the file set hash changes
+/// (file added, removed, or renamed).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExtensionIndexCacheFile {
+    /// Order-independent hash of the file set.
+    ///
+    /// Computed via XOR of per-path xxh3 hashes so the result is independent
+    /// of iteration order. A changed hash means the extension index must be
+    /// rebuilt.
+    pub invalidation_key: [u8; 8],
+    /// Extension index entries: `(specifier_key, resolved_path)`.
+    ///
+    /// Each entry maps a bare module specifier (without extension) to the
+    /// on-disk path of the file that satisfies the probe. Stored as a flat
+    /// `Vec` for compact postcard serialization; converted to an
+    /// `FxHashMap` on load.
+    pub entries: Vec<(String, String)>,
+}
+
 // ─── Graph cache types ────────────────────────────────────────────────────────
 
 /// Top-level container for the graph cache file.

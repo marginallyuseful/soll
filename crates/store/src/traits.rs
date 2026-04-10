@@ -5,7 +5,7 @@
 //! strategy so callers can choose between fast path-only lookups (tier 1) and
 //! content-addressed lookups (tier 2) depending on the trust model.
 
-use crate::types::{CachedFileFact, GraphCacheFile, ResolutionCacheFile};
+use crate::types::{CachedFileFact, ExtensionIndexCacheFile, GraphCacheFile, ResolutionCacheFile};
 use filescope_core::interner::Interner;
 
 /// A thread-safe cache for parsed file facts.
@@ -97,6 +97,20 @@ pub trait FactsCache: Send + Sync {
     /// `.filescope/cache.graph` on the next `flush` call. Calling this
     /// method multiple times before `flush` replaces the previous value.
     fn store_graph_cache(&self, cache: &GraphCacheFile);
+
+    /// Load the extension index cache from disk.
+    ///
+    /// Returns `None` if no extension index cache file exists. The caller is
+    /// responsible for checking the `invalidation_key` against the current
+    /// file set hash before trusting the returned entries.
+    fn load_extension_index_cache(&self) -> Option<ExtensionIndexCacheFile>;
+
+    /// Store the extension index cache (buffered, persisted on flush).
+    ///
+    /// The cache is buffered in memory and written atomically to
+    /// `.filescope/cache.ext-index` on the next `flush` call. Calling this
+    /// method multiple times before `flush` replaces the previous value.
+    fn store_extension_index_cache(&self, cache: &ExtensionIndexCacheFile);
 
     /// Take the interner loaded from the cache's persisted string table.
     ///

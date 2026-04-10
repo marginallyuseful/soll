@@ -7,8 +7,10 @@
 use std::collections::HashMap;
 use std::sync::RwLock;
 
+use std::sync::Mutex;
+
 use crate::traits::FactsCache;
-use crate::types::{CachedFileFact, GraphCacheFile, ResolutionCacheFile};
+use crate::types::{CachedFileFact, ExtensionIndexCacheFile, GraphCacheFile, ResolutionCacheFile};
 
 /// An in-memory facts cache backed by `RwLock<HashMap>`.
 ///
@@ -21,6 +23,8 @@ pub struct MemoryFactsCache {
     entries: RwLock<HashMap<String, CachedFileFact>>,
     /// The git revision recorded at the last `flush` call.
     revision: RwLock<Option<String>>,
+    /// In-memory extension index cache (not persisted across processes).
+    ext_index_cache: Mutex<Option<ExtensionIndexCacheFile>>,
 }
 
 impl MemoryFactsCache {
@@ -102,6 +106,31 @@ impl FactsCache for MemoryFactsCache {
     /// Silently discards the provided cache so callers can use this backend
     /// as a drop-in test double without needing to special-case persistence.
     fn store_graph_cache(&self, _cache: &GraphCacheFile) {}
+
+    /// Return the stored extension index cache if one has been stored in this session.
+    ///
+    /// Because `MemoryFactsCache` holds no on-disk state, this returns `Some`
+    /// only when `store_extension_index_cache` was called earlier in the same
+    /// process. Useful for round-trip tests without filesystem access.
+    fn load_extension_index_cache(&self) -> Option<ExtensionIndexCacheFile> {
+        let guard = self
+            .ext_index_cache
+            .lock()
+            .expect("ext_index_cache lock poisoned");
+        guard.clone()
+    }
+
+    /// Buffer the extension index cache in memory.
+    ///
+    /// Replaces any previously stored value. Unlike `FlatFileCache`, this
+    /// backend holds the data in memory only — it is not flushed to disk.
+    fn store_extension_index_cache(&self, cache: &ExtensionIndexCacheFile) {
+        let mut guard = self
+            .ext_index_cache
+            .lock()
+            .expect("ext_index_cache lock poisoned");
+        *guard = Some(cache.clone());
+    }
 
     /// Always returns `None`: `MemoryFactsCache` has no persisted string table.
     ///
