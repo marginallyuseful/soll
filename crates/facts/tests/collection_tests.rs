@@ -190,6 +190,45 @@ fn collect_facts_oversized_file_excluded_from_map_and_timing() {
 // rayon scheduling jitter.
 
 #[test]
+fn chunked_dispatch_produces_same_results() {
+    // Verifies that switching from par_iter to par_chunks does not change the
+    // behavioral contract of collect_facts: all 15 files across three directories
+    // must be extracted and counted, regardless of which rayon chunk they fall in.
+    let mut fs = MemoryFs::new();
+    let root = Path::new("/project");
+    for dir in &["src/a", "src/b", "src/c"] {
+        for i in 0..5 {
+            fs.add_file(
+                &format!("/project/{dir}/file{i}.ts"),
+                &format!("import './file{}';\nexport const x{i} = 1;", (i + 1) % 5),
+            );
+        }
+    }
+
+    let mut interner = Interner::new();
+    let mut diagnostics = DiagnosticBag::new();
+    let registry = FactCollectorRegistry::new();
+    let ctx = CollectFactsContext {
+        root,
+        vfs: &fs,
+        registry: &registry,
+        cache: None,
+        cache_validator: None,
+        index_sizes: None,
+    };
+
+    let files: Vec<_> = ["src/a", "src/b", "src/c"]
+        .iter()
+        .flat_map(|dir| (0..5).map(move |i| root.join(format!("{dir}/file{i}.ts"))))
+        .collect();
+
+    let (map, profile, _) = collect_facts(&files, &mut interner, &mut diagnostics, &ctx);
+
+    assert_eq!(map.len(), 15);
+    assert_eq!(profile.file_count, 15);
+}
+
+#[test]
 fn oversized_file_skipped_via_index_sizes() {
     // When index_sizes reports a file as larger than MAX_PARSE_SIZE, the file
     // must be skipped without going through the stat syscall path.

@@ -216,33 +216,92 @@ pub fn collect_facts(
         u64,
         u64,
     );
+    /// Chunk size for directory-sorted rayon dispatch.
+    ///
+    /// Files from the git index are lexicographically sorted, so files in the
+    /// same directory are adjacent. Chunking preserves this locality — each
+    /// rayon task processes files from the same directory, maximizing kernel
+    /// dentry cache hits and reducing path resolution overhead.
+    const IO_CHUNK_SIZE: usize = 64;
+
     let concurrent = ConcurrentInterner::new();
     let parse_start = Instant::now();
     let results: Vec<ExtractResult> = files
-        .par_iter()
-        .map(|path| {
-            let mut local_interner = Interner::new();
-            let mut local_diagnostics = DiagnosticBag::new();
+        .par_chunks(IO_CHUNK_SIZE)
+        .flat_map_iter(|chunk| {
+            chunk.iter().map(|path| {
+                let mut local_interner = Interner::new();
+                let mut local_diagnostics = DiagnosticBag::new();
 
-            // Per-file cache tracking.
-            let mut tier1_hits: u64 = 0;
-            let mut tier2_hits: u64 = 0;
-            let mut misses: u64 = 0;
-            let mut cache_read_us: u64 = 0;
-            let mut cached_for_write: Option<CachedFileFact> = None;
+                // Per-file cache tracking.
+                let mut tier1_hits: u64 = 0;
+                let mut tier2_hits: u64 = 0;
+                let mut misses: u64 = 0;
+                let mut cache_read_us: u64 = 0;
+                let mut cached_for_write: Option<CachedFileFact> = None;
 
-            // Compute root-relative path for cache key lookups.
-            let rel_path = RootRelativePath::from_absolute(path, ctx.root);
+                // Compute root-relative path for cache key lookups.
+                let rel_path = RootRelativePath::from_absolute(path, ctx.root);
 
-            // Pre-check file size using git index data to avoid a stat syscall.
-            //
-            // When `index_sizes` is available and the file's root-relative path
-            // is present in the map, we can skip the `vfs.file_size()` syscall
-            // inside `extract_file_fact` for files that are already known to be
-            // oversized. Files not in the map fall through to the normal stat path.
-            if let (Some(ref rp), Some(sizes)) = (&rel_path, ctx.index_sizes) {
-                if let Some(&size) = sizes.get(rp.as_str()) {
-                    if size as usize > crate::extract::MAX_PARSE_SIZE {
+                // Pre-check file size using git index data to avoid a stat syscall.
+                //
+                // When `index_sizes` is available and the file's root-relative path
+                // is present in the map, we can skip the `vfs.file_size()` syscall
+                // inside `extract_file_fact` for files that are already known to be
+                // oversized. Files not in the map fall through to the normal stat path.
+                if let (Some(ref rp), Some(sizes)) = (&rel_path, ctx.index_sizes) {
+                    if let Some(&size) = sizes.get(rp.as_str()) {
+                        if size as usize > crate::extract::MAX_PARSE_SIZE {
+                            return (
+                                ExtractPayload::Empty,
+                                local_diagnostics,
+                                None,
+                                None,
+                                tier1_hits,
+                                tier2_hits,
+                                misses,
+                                cache_read_us,
+                            );
+                        }
+                    }
+                }
+
+                // --- Tier 1: path-only lookup (cache-validator, no VFS read) ---
+                if let (Some(ref rp), Some(c)) = (&rel_path, ctx.cache) {
+                    if ctx
+                        .cache_validator
+                        .is_some_and(|v| v.is_unchanged(path, ctx.root))
+                    {
+                        let read_start = Instant::now();
+                        let cached = c.get_by_path(rp.as_str());
+                        cache_read_us += read_start.elapsed().as_micros() as u64;
+
+                        // Reject if collector fingerprint doesn't match.
+                        if let Some(cached) =
+                            cached.filter(|c| c.collector_fingerprint == collector_fp)
+                        {
+                            tier1_hits = 1;
+                            return (
+                                ExtractPayload::Cached(cached),
+                                local_diagnostics,
+                                None,
+                                None,
+                                tier1_hits,
+                                tier2_hits,
+                                misses,
+                                cache_read_us,
+                            );
+                        }
+                    }
+                }
+
+                // Normal extraction path — read file, hash, possibly check tier 2.
+                // Use root-relative path for FileId interning so that fresh-parsed
+                // and cached FileIds are identical (both use root-relative strings).
+                let file_id = match &rel_path {
+                    Some(rp) => FileId::from_root_relative(rp, &mut local_interner),
+                    None => {
+                        // Path is not under root — skip this file silently.
                         return (
                             ExtractPayload::Empty,
                             local_diagnostics,
@@ -254,27 +313,43 @@ pub fn collect_facts(
                             cache_read_us,
                         );
                     }
-                }
-            }
+                };
+                let file_start = Instant::now();
+                let fact = extract_file_fact(
+                    path,
+                    ctx.root,
+                    file_id,
+                    &mut local_interner,
+                    ctx.vfs,
+                    &mut local_diagnostics,
+                    ctx.registry,
+                );
+                let timing = fact.as_ref().map(|_| {
+                    let elapsed_us = file_start.elapsed().as_micros();
+                    let rel = path
+                        .to_string_lossy()
+                        .strip_prefix(&root_prefix)
+                        .unwrap_or(&path.to_string_lossy())
+                        .to_string();
+                    (rel, elapsed_us)
+                });
 
-            // --- Tier 1: path-only lookup (cache-validator, no VFS read) ---
-            if let (Some(ref rp), Some(c)) = (&rel_path, ctx.cache) {
-                if ctx
-                    .cache_validator
-                    .is_some_and(|v| v.is_unchanged(path, ctx.root))
-                {
+                // --- Tier 2: content-addressed lookup ---
+                // Only applicable when we have a cache, a valid rel_path, and the
+                // file was successfully extracted (so we have a content hash).
+                if let (Some(ref fact), Some(ref rp), Some(c)) = (&fact, &rel_path, ctx.cache) {
                     let read_start = Instant::now();
-                    let cached = c.get_by_path(rp.as_str());
+                    let cached = c.get_by_content(rp.as_str(), &fact.content_hash.0);
                     cache_read_us += read_start.elapsed().as_micros() as u64;
 
                     // Reject if collector fingerprint doesn't match.
                     if let Some(cached) = cached.filter(|c| c.collector_fingerprint == collector_fp)
                     {
-                        tier1_hits = 1;
+                        tier2_hits = 1;
                         return (
                             ExtractPayload::Cached(cached),
                             local_diagnostics,
-                            None,
+                            timing,
                             None,
                             tier1_hits,
                             tier2_hits,
@@ -283,102 +358,39 @@ pub fn collect_facts(
                         );
                     }
                 }
-            }
 
-            // Normal extraction path — read file, hash, possibly check tier 2.
-            // Use root-relative path for FileId interning so that fresh-parsed
-            // and cached FileIds are identical (both use root-relative strings).
-            let file_id = match &rel_path {
-                Some(rp) => FileId::from_root_relative(rp, &mut local_interner),
-                None => {
-                    // Path is not under root — skip this file silently.
-                    return (
-                        ExtractPayload::Empty,
-                        local_diagnostics,
-                        None,
-                        None,
-                        tier1_hits,
-                        tier2_hits,
-                        misses,
-                        cache_read_us,
-                    );
+                // --- Tier 3: cache miss — schedule write if cache is active ---
+                // `to_cached` must run BEFORE the remap because it resolves InternIds
+                // via the local interner. After remap the local IDs are invalidated.
+                if let (Some(ref fact), Some(_c)) = (&fact, ctx.cache) {
+                    let cf = to_cached(fact, &local_interner, &collector_fp);
+                    cached_for_write = Some(cf);
+                    misses = 1;
                 }
-            };
-            let file_start = Instant::now();
-            let fact = extract_file_fact(
-                path,
-                ctx.root,
-                file_id,
-                &mut local_interner,
-                ctx.vfs,
-                &mut local_diagnostics,
-                ctx.registry,
-            );
-            let timing = fact.as_ref().map(|_| {
-                let elapsed_us = file_start.elapsed().as_micros();
-                let rel = path
-                    .to_string_lossy()
-                    .strip_prefix(&root_prefix)
-                    .unwrap_or(&path.to_string_lossy())
-                    .to_string();
-                (rel, elapsed_us)
-            });
 
-            // --- Tier 2: content-addressed lookup ---
-            // Only applicable when we have a cache, a valid rel_path, and the
-            // file was successfully extracted (so we have a content hash).
-            if let (Some(ref fact), Some(ref rp), Some(c)) = (&fact, &rel_path, ctx.cache) {
-                let read_start = Instant::now();
-                let cached = c.get_by_content(rp.as_str(), &fact.content_hash.0);
-                cache_read_us += read_start.elapsed().as_micros() as u64;
+                // Remap InternIds from local interner space into the shared
+                // ConcurrentInterner space, still inside the rayon task. This
+                // eliminates the sequential merge-phase interning cost.
+                let payload = match fact {
+                    Some(mut fact) => {
+                        let remap_table = build_remap_table(&local_interner, &concurrent);
+                        remap_fact_via_table(&mut fact, &remap_table);
+                        ExtractPayload::Parsed(fact)
+                    }
+                    None => ExtractPayload::Empty,
+                };
 
-                // Reject if collector fingerprint doesn't match.
-                if let Some(cached) = cached.filter(|c| c.collector_fingerprint == collector_fp) {
-                    tier2_hits = 1;
-                    return (
-                        ExtractPayload::Cached(cached),
-                        local_diagnostics,
-                        timing,
-                        None,
-                        tier1_hits,
-                        tier2_hits,
-                        misses,
-                        cache_read_us,
-                    );
-                }
-            }
-
-            // --- Tier 3: cache miss — schedule write if cache is active ---
-            // `to_cached` must run BEFORE the remap because it resolves InternIds
-            // via the local interner. After remap the local IDs are invalidated.
-            if let (Some(ref fact), Some(_c)) = (&fact, ctx.cache) {
-                let cf = to_cached(fact, &local_interner, &collector_fp);
-                cached_for_write = Some(cf);
-                misses = 1;
-            }
-
-            // Remap InternIds from local interner space into the shared
-            // ConcurrentInterner space, still inside the rayon task. This
-            // eliminates the sequential merge-phase interning cost.
-            let payload = match fact {
-                Some(mut fact) => {
-                    let remap_table = build_remap_table(&local_interner, &concurrent);
-                    remap_fact_via_table(&mut fact, &remap_table);
-                    ExtractPayload::Parsed(fact)
-                }
-                None => ExtractPayload::Empty,
-            };
-
-            (
-                payload,
-                local_diagnostics,
-                timing,
-                cached_for_write,
-                tier1_hits,
-                tier2_hits,
-                misses,
-                cache_read_us,
-            )
+                (
+                    payload,
+                    local_diagnostics,
+                    timing,
+                    cached_for_write,
+                    tier1_hits,
+                    tier2_hits,
+                    misses,
+                    cache_read_us,
+                )
+            })
         })
         .collect();
     let parse_parallel_ms = parse_start.elapsed().as_millis() as u64;
