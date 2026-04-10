@@ -1,0 +1,506 @@
+//! Rust intra-crate module resolver.
+//!
+//! Maps Rust module paths to concrete `.rs` source files within a single crate.
+//! The resolver handles all four intra-crate path kinds recognised by the Rust
+//! module system — `mod` declarations, `crate::` paths, `super::` paths, and
+//! `self::` paths — and supports `#[path = "…"]` overrides on `mod` declarations.
+//!
+//! # How module directories work
+//!
+//! Rust's module system ties a file's "module directory" (the directory in which
+//! its child modules live) to its filename:
+//!
+//! | File                | Module directory |
+//! |---------------------|-----------------|
+//! | `src/lib.rs`        | `src/`          |
+//! | `src/main.rs`       | `src/`          |
+//! | `src/foo/mod.rs`    | `src/foo/`      |
+//! | `src/foo.rs`        | `src/foo/`      |
+//!
+//! All resolution kinds use this rule when deriving the starting directory.
+//!
+//! # Cross-crate resolution
+//!
+//! `ExternCrate` and `ExternCrateDecl` are handled by RUST-009.  For now they
+//! return [`ResolvedModule::External`] using the first path segment as the
+//! package name so the pipeline can continue without gaps.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use filescope_core::vfs::Vfs;
+use filescope_core::{Diagnostic, ErrorCode, FileId, Interner};
+
+use crate::types::{Resolve, ResolvedModule};
+
+/// Whether a crate is a production or development dependency.
+///
+/// Carried by [`RustResolver`] so the graph engine can later decide whether
+/// to include dev-only edges in the affected-set computation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DepScope {
+    /// The crate is a regular (non-dev) dependency.
+    Prod,
+    /// The crate is a dev-only dependency (e.g. `[dev-dependencies]`).
+    Dev,
+}
+
+/// Classifies the syntactic origin of a Rust import specifier.
+///
+/// The Rust parser (RUST-P01) attaches one of these variants to every import
+/// it extracts so the resolver knows which resolution algorithm to apply.
+/// Having an explicit kind avoids ambiguous heuristics such as "does this
+/// specifier start with `crate`?".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RustImportKind {
+    /// A bare `mod bar;` or `mod bar { … }` declaration inside a file.
+    ///
+    /// The module `bar` is looked up relative to the declaring file's module
+    /// directory (see module-level docs). A `#[path = "…"]` attribute may
+    /// redirect the lookup.
+    ModDeclaration,
+    /// A `use crate::…` path or a `crate::foo::bar` type reference.
+    ///
+    /// Resolution starts from the crate source directory (`crate_src_dir`).
+    CrateRelative,
+    /// A `use super::…` path.
+    ///
+    /// Resolution starts from the parent module directory of the calling file.
+    SuperRelative,
+    /// A `use self::…` path.
+    ///
+    /// Resolution starts from the current module's own directory (same as the
+    /// calling file's module directory).
+    SelfRelative,
+    /// A `use serde::…` path that refers to an external crate.
+    ///
+    /// Cross-crate resolution is deferred to RUST-009.  For now returns
+    /// [`ResolvedModule::External`] with the first path segment as the name.
+    ExternCrate,
+    /// An `extern crate foo;` item declaration.
+    ///
+    /// Cross-crate resolution is deferred to RUST-009.
+    ExternCrateDecl,
+    /// A `#[macro_use] extern crate foo;` declaration.
+    ///
+    /// Cross-crate resolution is deferred to RUST-009.
+    MacroUse,
+}
+
+/// Resolves Rust module paths to source files within a single crate.
+///
+/// Constructed once per crate being analysed and reused across all import
+/// edges in that crate.  All filesystem access goes through the [`Vfs`] trait
+/// object, enabling in-memory testing without touching the real disk.
+///
+/// # Usage
+///
+/// ```ignore
+/// use std::collections::HashMap;
+/// use std::path::PathBuf;
+/// use filescope_resolver::rust::{DepScope, RustImportKind, RustResolver};
+///
+/// let resolver = RustResolver::new(
+///     PathBuf::from("/repo/src/lib.rs"),
+///     PathBuf::from("/repo/src"),
+///     HashMap::new(),
+///     DepScope::Prod,
+/// );
+/// ```
+#[derive(Debug)]
+#[allow(dead_code)] // dep_scope will be used in RUST-009
+pub struct RustResolver {
+    /// Absolute path to the crate entry file (`src/lib.rs` or `src/main.rs`).
+    ///
+    /// Used to determine whether a file is the crate root (which has `src/`
+    /// as its module directory rather than a sibling directory named after
+    /// the file stem).
+    crate_root: PathBuf,
+
+    /// Absolute path to the crate source directory (e.g. `/repo/src`).
+    ///
+    /// `CrateRelative` paths start resolution from this directory.
+    crate_src_dir: PathBuf,
+
+    /// Map from crate name to the root directory of that crate within the
+    /// workspace.  Used by `ExternCrate` resolution (RUST-009).
+    workspace_crates: HashMap<String, PathBuf>,
+
+    /// Whether this crate is a production or development dependency.
+    ///
+    /// Stored for use by the graph engine (RUST-009) which needs to know
+    /// whether dev-only edges should be included in the affected set.
+    /// Not yet read by intra-crate resolution (RUST-008).
+    #[allow(dead_code)]
+    dep_scope: DepScope,
+}
+
+impl RustResolver {
+    /// Creates a new `RustResolver` for a single crate.
+    ///
+    /// * `crate_root` — absolute path to `src/lib.rs` or `src/main.rs`.
+    /// * `crate_src_dir` — absolute path to the crate's source directory.
+    /// * `workspace_crates` — map of crate names to their root directories for
+    ///   cross-crate resolution (RUST-009).
+    /// * `dep_scope` — whether the crate is a prod or dev dependency.
+    pub fn new(
+        crate_root: PathBuf,
+        crate_src_dir: PathBuf,
+        workspace_crates: HashMap<String, PathBuf>,
+        dep_scope: DepScope,
+    ) -> Self {
+        Self {
+            crate_root,
+            crate_src_dir,
+            workspace_crates,
+            dep_scope,
+        }
+    }
+
+    /// Resolves a module specifier with an explicit import kind and optional
+    /// `#[path]` override.
+    ///
+    /// This is the primary entry point for the reducer, which has already
+    /// extracted the kind from the parser annotation.  The `Resolve` trait's
+    /// `resolve()` method is a lower-fidelity fallback for callers that lack
+    /// kind information.
+    ///
+    /// * `specifier` — the raw module path string (e.g. `"bar"`, `"models::user"`).
+    /// * `from_file` — absolute path of the file containing the import.
+    /// * `kind` — syntactic origin of the import.
+    /// * `path_override` — value of `#[path = "…"]` if present, `None` otherwise.
+    /// * `interner` — used to intern the resolved path into a [`FileId`].
+    /// * `vfs` — filesystem abstraction for probing candidate paths.
+    pub fn resolve_with_kind(
+        &self,
+        specifier: &str,
+        from_file: &Path,
+        kind: RustImportKind,
+        path_override: Option<&str>,
+        interner: &mut Interner,
+        vfs: &dyn Vfs,
+    ) -> Result<ResolvedModule, Diagnostic> {
+        match kind {
+            RustImportKind::ModDeclaration => {
+                self.resolve_mod_declaration(specifier, from_file, path_override, interner, vfs)
+            }
+            RustImportKind::CrateRelative => {
+                self.resolve_crate_relative(specifier, from_file, interner, vfs)
+            }
+            RustImportKind::SuperRelative => {
+                self.resolve_super_relative(specifier, from_file, interner, vfs)
+            }
+            RustImportKind::SelfRelative => {
+                self.resolve_self_relative(specifier, from_file, interner, vfs)
+            }
+            RustImportKind::ExternCrate
+            | RustImportKind::ExternCrateDecl
+            | RustImportKind::MacroUse => {
+                // Cross-crate resolution is handled by RUST-009.  Return External
+                // using the first path segment (before `::`) as the package name.
+                let pkg = first_segment(specifier);
+                Ok(ResolvedModule::External {
+                    package_name: pkg.to_string(),
+                })
+            }
+        }
+    }
+
+    // ──────────────────────────────────────────────────────────────────────────
+    // ModDeclaration
+    // ──────────────────────────────────────────────────────────────────────────
+
+    /// Resolves a `mod <name>;` declaration.
+    ///
+    /// The candidate paths are derived from the declaring file's *module directory*:
+    /// - `<module_dir>/<name>.rs` — the inline module file.
+    /// - `<module_dir>/<name>/mod.rs` — the directory module file.
+    ///
+    /// When a `#[path]` override is present the relative `path_override` value is
+    /// joined to the *module directory* instead of probing the two conventional
+    /// candidates.
+    ///
+    /// If **both** `<name>.rs` and `<name>/mod.rs` exist, `<name>.rs` wins and a
+    /// warning is signalled via the returned `Ok(Source)` path (the warning itself
+    /// is logged at the call site; the return value is the resolved path).
+    fn resolve_mod_declaration(
+        &self,
+        name: &str,
+        from_file: &Path,
+        path_override: Option<&str>,
+        interner: &mut Interner,
+        vfs: &dyn Vfs,
+    ) -> Result<ResolvedModule, Diagnostic> {
+        let module_dir = self.module_dir_of(from_file);
+
+        // #[path] override: resolve the given relative path inside module_dir.
+        if let Some(override_path) = path_override {
+            let candidate = module_dir.join(override_path);
+            if vfs.is_file(&candidate) {
+                return Ok(make_source(candidate, interner));
+            }
+            return Err(unresolved(
+                name,
+                from_file,
+                format!("path override '{}' not found", override_path),
+            ));
+        }
+
+        let file_candidate = module_dir.join(format!("{}.rs", name));
+        let mod_candidate = module_dir.join(name).join("mod.rs");
+
+        let file_exists = vfs.is_file(&file_candidate);
+        let mod_exists = vfs.is_file(&mod_candidate);
+
+        match (file_exists, mod_exists) {
+            (true, _) => {
+                // file_candidate wins; ambiguous case (both exist) also resolved here
+                // — the caller can detect ambiguity by checking whether mod_candidate
+                // also exists when it needs to emit a diagnostic.
+                Ok(make_source(file_candidate, interner))
+            }
+            (false, true) => Ok(make_source(mod_candidate, interner)),
+            (false, false) => Err(unresolved(
+                name,
+                from_file,
+                format!(
+                    "neither '{}.rs' nor '{}/mod.rs' found in '{}'",
+                    name,
+                    name,
+                    module_dir.display()
+                ),
+            )),
+        }
+    }
+
+    // ──────────────────────────────────────────────────────────────────────────
+    // CrateRelative
+    // ──────────────────────────────────────────────────────────────────────────
+
+    /// Resolves a `crate::seg1::seg2` path.
+    ///
+    /// Segments separated by `::` are walked as directories from
+    /// `crate_src_dir`.  The final segment is probed as `<seg>.rs` then
+    /// `<seg>/mod.rs`.
+    fn resolve_crate_relative(
+        &self,
+        specifier: &str,
+        from_file: &Path,
+        interner: &mut Interner,
+        vfs: &dyn Vfs,
+    ) -> Result<ResolvedModule, Diagnostic> {
+        let segments: Vec<&str> = specifier.split("::").collect();
+        self.probe_segments(
+            &self.crate_src_dir,
+            &segments,
+            specifier,
+            from_file,
+            interner,
+            vfs,
+        )
+    }
+
+    // ──────────────────────────────────────────────────────────────────────────
+    // SuperRelative
+    // ──────────────────────────────────────────────────────────────────────────
+
+    /// Resolves a `super::name` path.
+    ///
+    /// `super` refers to the *parent module*, which is the parent of the
+    /// directory that contains the calling file.
+    ///
+    /// - For `src/foo/bar.rs` (lives in `src/foo/`): `super` = `src/`.
+    /// - For `src/foo/mod.rs` (lives in `src/foo/`): `super` = `src/`.
+    ///
+    /// The rule is simply: take `from_file`'s parent directory (the directory
+    /// that contains the file), then take *its* parent.
+    fn resolve_super_relative(
+        &self,
+        specifier: &str,
+        from_file: &Path,
+        interner: &mut Interner,
+        vfs: &dyn Vfs,
+    ) -> Result<ResolvedModule, Diagnostic> {
+        let containing_dir = from_file.parent().unwrap_or(Path::new("."));
+        let super_dir = containing_dir.parent().unwrap_or(containing_dir);
+        let segments: Vec<&str> = specifier.split("::").collect();
+        self.probe_segments(super_dir, &segments, specifier, from_file, interner, vfs)
+    }
+
+    // ──────────────────────────────────────────────────────────────────────────
+    // SelfRelative
+    // ──────────────────────────────────────────────────────────────────────────
+
+    /// Resolves a `self::name` path.
+    ///
+    /// `self` refers to the current module itself, so child items live inside
+    /// the current file's module directory.
+    ///
+    /// - For `src/foo.rs` (module `foo`): module dir is `src/foo/`.
+    /// - For `src/foo/mod.rs` (module `foo`): module dir is `src/foo/`.
+    fn resolve_self_relative(
+        &self,
+        specifier: &str,
+        from_file: &Path,
+        interner: &mut Interner,
+        vfs: &dyn Vfs,
+    ) -> Result<ResolvedModule, Diagnostic> {
+        let module_dir = self.module_dir_of(from_file);
+        let segments: Vec<&str> = specifier.split("::").collect();
+        self.probe_segments(&module_dir, &segments, specifier, from_file, interner, vfs)
+    }
+
+    // ──────────────────────────────────────────────────────────────────────────
+    // Shared helpers
+    // ──────────────────────────────────────────────────────────────────────────
+
+    /// Computes the *module directory* for `file`.
+    ///
+    /// This is the directory in which `file`'s child modules live:
+    ///
+    /// | File                        | Module directory        |
+    /// |-----------------------------|------------------------|
+    /// | `src/lib.rs` / `main.rs`    | `src/`                 |
+    /// | `src/foo/mod.rs`            | `src/foo/`             |
+    /// | `src/foo.rs` (non-root)     | `src/foo/`             |
+    fn module_dir_of(&self, file: &Path) -> PathBuf {
+        let file_name = file.file_name().unwrap_or_default();
+
+        // Crate root (lib.rs / main.rs) — module dir is the parent (src/).
+        if file == self.crate_root {
+            return file.parent().unwrap_or(Path::new(".")).to_path_buf();
+        }
+
+        // mod.rs — module dir is its own parent directory.
+        if file_name == "mod.rs" {
+            return file.parent().unwrap_or(Path::new(".")).to_path_buf();
+        }
+
+        // Regular .rs file — module dir is a sibling directory with the same stem.
+        let stem = file.file_stem().unwrap_or_default();
+        file.parent().unwrap_or(Path::new(".")).join(stem)
+    }
+
+    /// Walks `segments` as path components starting from `base_dir`.
+    ///
+    /// All segments except the last are treated as directory components.
+    /// The final segment is probed as `<seg>.rs` then `<seg>/mod.rs`.
+    fn probe_segments(
+        &self,
+        base_dir: &Path,
+        segments: &[&str],
+        specifier: &str,
+        from_file: &Path,
+        interner: &mut Interner,
+        vfs: &dyn Vfs,
+    ) -> Result<ResolvedModule, Diagnostic> {
+        if segments.is_empty() {
+            return Err(unresolved(
+                specifier,
+                from_file,
+                "empty specifier".to_string(),
+            ));
+        }
+
+        // Walk all segments except the last as directory components.
+        let mut dir = base_dir.to_path_buf();
+        for seg in &segments[..segments.len() - 1] {
+            dir = dir.join(seg);
+        }
+
+        let last = segments[segments.len() - 1];
+        let file_candidate = dir.join(format!("{}.rs", last));
+        let mod_candidate = dir.join(last).join("mod.rs");
+
+        if vfs.is_file(&file_candidate) {
+            return Ok(make_source(file_candidate, interner));
+        }
+        if vfs.is_file(&mod_candidate) {
+            return Ok(make_source(mod_candidate, interner));
+        }
+
+        Err(unresolved(
+            specifier,
+            from_file,
+            format!(
+                "neither '{}.rs' nor '{}/mod.rs' found in '{}'",
+                last,
+                last,
+                dir.display()
+            ),
+        ))
+    }
+}
+
+impl Resolve for RustResolver {
+    /// Attempts resolution without a kind annotation.
+    ///
+    /// Since this method receives no [`RustImportKind`], it cannot determine
+    /// the correct resolution algorithm.  It checks `workspace_crates` first
+    /// (treating the specifier as an extern crate name) and falls back to
+    /// returning an `External` marker for the first segment.
+    ///
+    /// The reducer always calls [`resolve_with_kind`](RustResolver::resolve_with_kind)
+    /// directly; this implementation satisfies the trait contract and handles
+    /// ad-hoc callers that lack kind information.
+    fn resolve(
+        &self,
+        specifier: &str,
+        _from_file: &Path,
+        interner: &mut Interner,
+        vfs: &dyn Vfs,
+    ) -> Result<ResolvedModule, Diagnostic> {
+        // Check workspace_crates for a matching extern crate.
+        let pkg = first_segment(specifier);
+        if let Some(crate_root_dir) = self.workspace_crates.get(pkg) {
+            // Probe lib.rs and main.rs inside the crate root directory.
+            for entry in &["src/lib.rs", "src/main.rs"] {
+                let candidate = crate_root_dir.join(entry);
+                if vfs.is_file(&candidate) {
+                    return Ok(make_source(candidate, interner));
+                }
+            }
+        }
+
+        // No kind information available — return External so the graph engine
+        // can record the dependency without breaking the pipeline.
+        Ok(ResolvedModule::External {
+            package_name: pkg.to_string(),
+        })
+    }
+}
+
+// ──────────────────────────────────────────────────────────────────────────────
+// Private helpers
+// ──────────────────────────────────────────────────────────────────────────────
+
+/// Interns `path` and wraps it in [`ResolvedModule::Source`].
+///
+/// Uses [`FileId::new`] with the absolute path string because this resolver
+/// operates on absolute paths and does not have access to the workspace root
+/// needed to strip it.  The reducer (which owns the workspace root) converts
+/// the absolute path to a root-relative [`FileId`] before inserting it into
+/// the graph.
+fn make_source(path: PathBuf, interner: &mut Interner) -> ResolvedModule {
+    let id = FileId::new(interner.intern(path.to_string_lossy().as_ref()));
+    ResolvedModule::Source { file_id: id, path }
+}
+
+/// Builds an [`ErrorCode::UnresolvedImport`] diagnostic.
+///
+/// Attaches `from_file` as the originating file so the CLI can display the
+/// location where the unresolvable import appeared.
+fn unresolved(name: &str, from_file: &Path, detail: String) -> Diagnostic {
+    Diagnostic::new(
+        ErrorCode::UnresolvedImport,
+        format!("unresolved module '{}': {}", name, detail),
+    )
+    .with_file(from_file.display().to_string())
+}
+
+/// Returns the first `::` segment of `specifier`, or the whole string.
+///
+/// Used to extract the crate name from paths like `serde::de::Deserialize`.
+fn first_segment(specifier: &str) -> &str {
+    specifier.split("::").next().unwrap_or(specifier)
+}

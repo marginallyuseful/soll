@@ -17,6 +17,7 @@ pub mod package_json_discovery;
 pub mod php;
 pub mod php_index;
 pub mod pnpm_discovery;
+pub mod rust;
 pub mod tsconfig;
 pub mod types;
 pub mod typescript;
