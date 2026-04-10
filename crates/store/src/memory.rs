@@ -60,4 +60,18 @@ impl FactsCache for MemoryFactsCache {
         let revision = self.revision.read().expect("revision lock poisoned");
         revision.clone()
     }
+
+    /// No-op: `MemoryFactsCache` does not persist OID snapshots across runs.
+    ///
+    /// Call this method to satisfy the trait contract when using an in-memory
+    /// cache as a test double; it silently discards the provided entries.
+    fn store_oid_snapshot(&self, _entries: &[(&str, &[u8; 20])]) {}
+
+    /// Always returns `None`: `MemoryFactsCache` has no persistent snapshot.
+    ///
+    /// Because this backend holds no on-disk state, there is no snapshot file
+    /// to load between runs.
+    fn load_oid_snapshot(&self) -> Option<std::collections::HashMap<String, [u8; 20]>> {
+        None
+    }
 }

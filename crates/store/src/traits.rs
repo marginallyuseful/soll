@@ -54,4 +54,18 @@ pub trait FactsCache: Send + Sync {
     /// Returns `None` if no flush has occurred or if the last flush was called
     /// with `None`.
     fn stored_revision(&self) -> Option<String>;
+
+    /// Store an index OID snapshot for cross-run cache invalidation.
+    ///
+    /// Each entry is a `(path, oid)` pair where `path` is a workspace-relative
+    /// file path and `oid` is the 20-byte git object ID recorded at index time.
+    /// The snapshot is buffered and written to disk on the next `flush` call.
+    fn store_oid_snapshot(&self, entries: &[(&str, &[u8; 20])]);
+
+    /// Load the OID snapshot from the last flush.
+    ///
+    /// Returns `None` if no OID snapshot file exists (i.e. `flush` has not
+    /// been called since `store_oid_snapshot` was last invoked, or the backend
+    /// does not support persistence).
+    fn load_oid_snapshot(&self) -> Option<std::collections::HashMap<String, [u8; 20]>>;
 }
