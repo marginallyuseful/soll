@@ -16,13 +16,13 @@
 //! # Parallelism strategy
 //!
 //! Extraction is embarrassingly parallel: each file is independent. We use
-//! rayon to parse files concurrently. Because [`Interner`] and [`DiagnosticBag`]
-//! are not thread-safe, each rayon task uses its own local copies. After all
-//! tasks complete, a sequential merge pass re-interns strings from every local
-//! interner into the shared one, remapping [`InternId`] values in the facts,
-//! and merges diagnostics. The merge cost is proportional to the number of
-//! unique strings interned, which is small compared to parse time for large
-//! codebases.
+//! rayon to parse files concurrently. Each rayon task creates a local
+//! [`Interner`] for the parser (which requires `&mut Interner`), then remaps
+//! all [`InternId`] values into a shared [`ConcurrentInterner`] while still
+//! inside the rayon task. After `par_iter` completes, the `ConcurrentInterner`
+//! is converted to a sequential `Interner` via [`into_interner`](filescope_core::ConcurrentInterner::into_interner).
+//! The merge phase only needs to handle cache hits (a small fraction) and
+//! collect pre-remapped facts — no per-fact interning is required.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -31,7 +31,7 @@ use std::time::Instant;
 use filescope_core::ids::{FileId, ModuleSpecifier, SymbolId};
 use filescope_core::interner::InternId;
 use filescope_core::path::RootRelativePath;
-use filescope_core::{DiagnosticBag, Interner, Vfs};
+use filescope_core::{ConcurrentInterner, DiagnosticBag, Interner, Vfs};
 use filescope_git_index::CacheValidator;
 use filescope_parser::types::{
     DynamicImportRecord, ExportKind, ExportRecord, ExportedName, ImportRecord, ImportedName,
@@ -74,26 +74,22 @@ pub struct CollectFactsContext<'a> {
 /// Payload produced by the parallel extraction phase for a single file.
 ///
 /// Discriminates between cache hits and misses so the merge phase can handle
-/// each case with the optimal interning strategy:
+/// each case with the optimal strategy:
 ///
 /// - **`Cached`** — the file was served from tier-1 or tier-2 cache. Carries the
 ///   raw `CachedFileFact` (string-based) without any local interner, deferring
 ///   interning to the merge phase where it can be done directly into the shared
 ///   interner.
 /// - **`Parsed`** — the file was fully parsed (cache miss or no cache). Carries the
-///   `FileFact` with `InternId`s referencing the accompanying local `Interner`.
+///   `FileFact` with `InternId`s already remapped into the shared
+///   `ConcurrentInterner`'s ID space during the parallel phase.
 /// - **`Empty`** — extraction produced no fact (unsupported language, outside root,
 ///   etc.).
 pub(crate) enum ExtractPayload {
-    /// Cache hit: raw cached fact, no local interner needed.
+    /// Cache hit: raw cached fact, deferred to merge phase for interning.
     Cached(CachedFileFact),
-    /// Cache miss: parsed fact with local interner for remapping.
-    Parsed {
-        /// The extracted file fact with `InternId`s in the local interner's space.
-        fact: FileFact,
-        /// The local interner that owns the `InternId` values in `fact`.
-        local_interner: Interner,
-    },
+    /// Cache miss: parsed fact already remapped to shared interner ID space.
+    Parsed(FileFact),
     /// No fact produced (unsupported file, outside root, I/O error, etc.).
     Empty,
 }
@@ -202,13 +198,14 @@ pub fn collect_facts(
 
     // Phase 1: parallel extraction — each file gets its own local Interner and
     // DiagnosticBag so there is no sharing or locking between rayon threads.
-    // `vfs` is immutably shared across threads because `Vfs: Send + Sync`.
-    // Each task also records its wall-clock duration for profiling.
+    // A shared `ConcurrentInterner` receives all interned strings from every
+    // rayon task via lock-free concurrent insertion. Each task remaps its local
+    // `InternId`s into the concurrent interner's ID space before returning, so
+    // the merge phase never needs to re-intern parsed facts.
     //
     // The result tuple carries an `ExtractPayload` that distinguishes cache
     // hits (carrying a raw `CachedFileFact`) from misses (carrying a `FileFact`
-    // plus the local interner that produced it). Cache hits skip the local
-    // interner entirely in the parallel phase.
+    // already remapped into the concurrent interner's ID space).
     type ExtractResult = (
         ExtractPayload,
         DiagnosticBag,
@@ -219,6 +216,7 @@ pub fn collect_facts(
         u64,
         u64,
     );
+    let concurrent = ConcurrentInterner::new();
     let parse_start = Instant::now();
     let results: Vec<ExtractResult> = files
         .par_iter()
@@ -351,17 +349,23 @@ pub fn collect_facts(
             }
 
             // --- Tier 3: cache miss — schedule write if cache is active ---
+            // `to_cached` must run BEFORE the remap because it resolves InternIds
+            // via the local interner. After remap the local IDs are invalidated.
             if let (Some(ref fact), Some(_c)) = (&fact, ctx.cache) {
                 let cf = to_cached(fact, &local_interner, &collector_fp);
                 cached_for_write = Some(cf);
                 misses = 1;
             }
 
+            // Remap InternIds from local interner space into the shared
+            // ConcurrentInterner space, still inside the rayon task. This
+            // eliminates the sequential merge-phase interning cost.
             let payload = match fact {
-                Some(fact) => ExtractPayload::Parsed {
-                    fact,
-                    local_interner,
-                },
+                Some(mut fact) => {
+                    let remap_table = build_remap_table(&local_interner, &concurrent);
+                    remap_fact_via_table(&mut fact, &remap_table);
+                    ExtractPayload::Parsed(fact)
+                }
                 None => ExtractPayload::Empty,
             };
 
@@ -379,9 +383,12 @@ pub fn collect_facts(
         .collect();
     let parse_parallel_ms = parse_start.elapsed().as_millis() as u64;
 
-    // Phase 2: sequential merge — re-intern all strings and remap InternId
-    // values from each local interner into the shared one, then collect facts.
-    // Also accumulate cache stats and write missed entries to the cache.
+    // Convert the concurrent interner into a sequential interner for downstream
+    // phases. All parsed facts already reference IDs in this interner's space.
+    *interner = concurrent.into_interner();
+
+    // Phase 2: sequential merge — collect pre-remapped facts, intern cache hits
+    // into the now-sequential interner, and write cache misses.
     let merge_start = Instant::now();
     let mut map = FactsMap::new();
     let mut timings: Vec<(String, u128)> = Vec::new();
@@ -406,12 +413,8 @@ pub fn collect_facts(
                 let fact = from_cached(cached, interner);
                 map.insert(fact);
             }
-            ExtractPayload::Parsed {
-                mut fact,
-                local_interner,
-            } => {
-                // Cache miss: remap InternIds from local to shared interner.
-                remap_fact(&mut fact, &local_interner, interner);
+            ExtractPayload::Parsed(fact) => {
+                // Already remapped to shared interner space during par_iter.
                 map.insert(fact);
             }
             ExtractPayload::Empty => {}
@@ -502,174 +505,135 @@ fn build_timing_profile(timings: &[(String, u128)]) -> ParseTimingProfile {
 }
 
 // ---------------------------------------------------------------------------
-// Remap helpers
+// Table-based remap helpers
 // ---------------------------------------------------------------------------
 
-/// Resolves `local_id` via `local` and re-interns it in `shared`, returning
-/// the new id in the shared interner's ID space.
+/// Builds a remap table that maps each local [`InternId`] to its corresponding
+/// ID in the shared [`ConcurrentInterner`].
 ///
-/// This is the core operation of the merge phase: every `InternId` produced by
-/// a local interner must be translated before it can be used alongside IDs from
-/// the shared interner or other local interners.
-fn remap_intern_id(local_id: InternId, local: &Interner, shared: &mut Interner) -> InternId {
-    let s = local.resolve(local_id);
-    shared.intern(s)
+/// Iterates every string in `local` (indexed by `InternId`) and interns it into
+/// the concurrent interner. The returned `Vec` is indexed by the local
+/// `InternId::0` value; `table[local_id.0 as usize]` yields the shared ID.
+///
+/// This runs inside a rayon task, so the concurrent interner handles
+/// deduplication across threads via lock-free shard access.
+fn build_remap_table(local: &Interner, concurrent: &ConcurrentInterner) -> Vec<InternId> {
+    let len = local.len();
+    let mut table = Vec::with_capacity(len);
+    for idx in 0..len {
+        let local_id = InternId(idx as u32);
+        let s = local.resolve(local_id);
+        table.push(concurrent.intern(s));
+    }
+    table
 }
 
-/// Remaps the `InternId` inside a [`FileId`].
-fn remap_file_id(id: FileId, local: &Interner, shared: &mut Interner) -> FileId {
-    FileId::new(remap_intern_id(id.0, local, shared))
+/// Translates a local [`InternId`] to the shared ID space via a pre-built remap table.
+///
+/// The table must have been produced by [`build_remap_table`] for the same local
+/// interner. Panics (in debug) if `local_id` is out of bounds.
+#[inline]
+fn table_remap_id(local_id: InternId, table: &[InternId]) -> InternId {
+    table[local_id.0 as usize]
 }
 
-/// Remaps the `InternId` inside a [`SymbolId`].
-fn remap_symbol_id(id: SymbolId, local: &Interner, shared: &mut Interner) -> SymbolId {
-    SymbolId::new(remap_intern_id(id.0, local, shared))
+/// Translates a [`FileId`] via the remap table.
+#[inline]
+fn table_remap_file_id(id: FileId, table: &[InternId]) -> FileId {
+    FileId::new(table_remap_id(id.0, table))
 }
 
-/// Remaps the `InternId` inside a [`ModuleSpecifier`].
-fn remap_module_specifier(
-    spec: ModuleSpecifier,
-    local: &Interner,
-    shared: &mut Interner,
-) -> ModuleSpecifier {
-    ModuleSpecifier::new(remap_intern_id(spec.0, local, shared))
+/// Translates a [`SymbolId`] via the remap table.
+#[inline]
+fn table_remap_symbol_id(id: SymbolId, table: &[InternId]) -> SymbolId {
+    SymbolId::new(table_remap_id(id.0, table))
 }
 
-/// Remaps an [`ImportedName`] by re-interning both `local` and `imported` symbols.
-fn remap_imported_name(
-    name: ImportedName,
-    local_interner: &Interner,
-    shared: &mut Interner,
-) -> ImportedName {
-    ImportedName {
-        local: remap_symbol_id(name.local, local_interner, shared),
-        imported: remap_symbol_id(name.imported, local_interner, shared),
+/// Translates a [`ModuleSpecifier`] via the remap table.
+#[inline]
+fn table_remap_module_specifier(spec: ModuleSpecifier, table: &[InternId]) -> ModuleSpecifier {
+    ModuleSpecifier::new(table_remap_id(spec.0, table))
+}
+
+/// Remaps an [`ImportedName`] via the remap table.
+fn table_remap_imported_name(name: &mut ImportedName, table: &[InternId]) {
+    name.local = table_remap_symbol_id(name.local, table);
+    name.imported = table_remap_symbol_id(name.imported, table);
+}
+
+/// Remaps an [`ExportedName`] via the remap table.
+fn table_remap_exported_name(name: &mut ExportedName, table: &[InternId]) {
+    name.local = table_remap_symbol_id(name.local, table);
+    name.exported = table_remap_symbol_id(name.exported, table);
+}
+
+/// Remaps an [`ImportRecord`] in-place via the remap table.
+fn table_remap_import_record(rec: &mut ImportRecord, table: &[InternId]) {
+    rec.specifier = table_remap_module_specifier(rec.specifier, table);
+    for name in &mut rec.names {
+        table_remap_imported_name(name, table);
+    }
+    if let Some(ref mut s) = rec.default {
+        *s = table_remap_symbol_id(*s, table);
+    }
+    if let Some(ref mut s) = rec.namespace {
+        *s = table_remap_symbol_id(*s, table);
     }
 }
 
-/// Remaps an [`ExportedName`] by re-interning both `local` and `exported` symbols.
-fn remap_exported_name(
-    name: ExportedName,
-    local_interner: &Interner,
-    shared: &mut Interner,
-) -> ExportedName {
-    ExportedName {
-        local: remap_symbol_id(name.local, local_interner, shared),
-        exported: remap_symbol_id(name.exported, local_interner, shared),
-    }
-}
-
-/// Remaps an [`ImportRecord`], re-interning the specifier and all symbol names.
-fn remap_import_record(
-    mut rec: ImportRecord,
-    local_interner: &Interner,
-    shared: &mut Interner,
-) -> ImportRecord {
-    rec.specifier = remap_module_specifier(rec.specifier, local_interner, shared);
-    rec.names = rec
-        .names
-        .into_iter()
-        .map(|n| remap_imported_name(n, local_interner, shared))
-        .collect();
-    rec.default = rec
-        .default
-        .map(|s| remap_symbol_id(s, local_interner, shared));
-    rec.namespace = rec
-        .namespace
-        .map(|s| remap_symbol_id(s, local_interner, shared));
-    rec
-}
-
-/// Remaps an [`ExportRecord`], re-interning the kind and all exported names.
-fn remap_export_record(
-    mut rec: ExportRecord,
-    local_interner: &Interner,
-    shared: &mut Interner,
-) -> ExportRecord {
+/// Remaps an [`ExportRecord`] in-place via the remap table.
+fn table_remap_export_record(rec: &mut ExportRecord, table: &[InternId]) {
     rec.kind = match rec.kind {
         ExportKind::Named => ExportKind::Named,
         ExportKind::Default => ExportKind::Default,
         ExportKind::ReExportNamed { source } => ExportKind::ReExportNamed {
-            source: remap_module_specifier(source, local_interner, shared),
+            source: table_remap_module_specifier(source, table),
         },
         ExportKind::ReExportWildcard { source } => ExportKind::ReExportWildcard {
-            source: remap_module_specifier(source, local_interner, shared),
+            source: table_remap_module_specifier(source, table),
         },
         ExportKind::ReExportNamespace { source, namespace } => ExportKind::ReExportNamespace {
-            source: remap_module_specifier(source, local_interner, shared),
-            namespace: remap_symbol_id(namespace, local_interner, shared),
+            source: table_remap_module_specifier(source, table),
+            namespace: table_remap_symbol_id(namespace, table),
         },
     };
-    rec.names = rec
-        .names
-        .into_iter()
-        .map(|n| remap_exported_name(n, local_interner, shared))
-        .collect();
-    rec
-}
-
-/// Remaps a [`DynamicImportRecord`], re-interning the specifier.
-fn remap_dynamic_import(
-    mut rec: DynamicImportRecord,
-    local_interner: &Interner,
-    shared: &mut Interner,
-) -> DynamicImportRecord {
-    rec.specifier = remap_module_specifier(rec.specifier, local_interner, shared);
-    rec
-}
-
-/// Remaps a [`ParsedFile`], re-interning all `InternId`-based fields.
-fn remap_parsed_file(
-    parsed: ParsedFile,
-    local_interner: &Interner,
-    shared: &mut Interner,
-) -> ParsedFile {
-    ParsedFile {
-        file_id: remap_file_id(parsed.file_id, local_interner, shared),
-        imports: parsed
-            .imports
-            .into_iter()
-            .map(|r| remap_import_record(r, local_interner, shared))
-            .collect(),
-        exports: parsed
-            .exports
-            .into_iter()
-            .map(|r| remap_export_record(r, local_interner, shared))
-            .collect(),
-        dynamic_imports: parsed
-            .dynamic_imports
-            .into_iter()
-            .map(|r| remap_dynamic_import(r, local_interner, shared))
-            .collect(),
-        annotations: parsed.annotations,
+    for name in &mut rec.names {
+        table_remap_exported_name(name, table);
     }
 }
 
-/// Remaps every [`InternId`]-containing field in a [`FileFact`] from the
-/// `local` interner's ID space into the `shared` interner's ID space.
+/// Remaps a [`DynamicImportRecord`] in-place via the remap table.
+fn table_remap_dynamic_import(rec: &mut DynamicImportRecord, table: &[InternId]) {
+    rec.specifier = table_remap_module_specifier(rec.specifier, table);
+}
+
+/// Remaps a [`ParsedFile`] in-place, translating all [`InternId`]-based fields
+/// via a pre-built remap table.
+fn table_remap_parsed_file(parsed: &mut ParsedFile, table: &[InternId]) {
+    parsed.file_id = table_remap_file_id(parsed.file_id, table);
+    for rec in &mut parsed.imports {
+        table_remap_import_record(rec, table);
+    }
+    for rec in &mut parsed.exports {
+        table_remap_export_record(rec, table);
+    }
+    for rec in &mut parsed.dynamic_imports {
+        table_remap_dynamic_import(rec, table);
+    }
+}
+
+/// Remaps every [`InternId`]-containing field in a [`FileFact`] from a local
+/// interner's ID space into the shared concurrent interner's ID space, using a
+/// pre-built remap table.
 ///
-/// This must be called on every fact produced by a rayon worker before it is
-/// inserted into the shared [`FactsMap`], because `InternId` values from
-/// different interners are not compatible with one another.
-fn remap_fact(fact: &mut FileFact, local: &Interner, shared: &mut Interner) {
-    // Remap the primary file_id — this becomes the FactsMap key.
-    fact.file_id = remap_file_id(fact.file_id, local, shared);
-    // Remap all InternIds inside the parsed data in-place by replacing the
-    // parsed field with a fully remapped version.
-    let parsed = std::mem::replace(
-        &mut fact.parsed,
-        ParsedFile {
-            file_id: fact.file_id,
-            imports: Vec::new(),
-            exports: Vec::new(),
-            dynamic_imports: Vec::new(),
-            annotations: filescope_core::Annotations::new(),
-        },
-    );
-    fact.parsed = remap_parsed_file(parsed, local, shared);
-    // Ensure the parsed file_id is consistent with the fact file_id after
-    // remapping (remap_parsed_file re-interns it from the local interner,
-    // which will yield the same shared id since the string is identical).
+/// This is called inside each rayon task after parsing, so the remap happens in
+/// parallel rather than sequentially in the merge phase. The `table` must have
+/// been produced by [`build_remap_table`] for the same local interner that
+/// created the IDs in `fact`.
+fn remap_fact_via_table(fact: &mut FileFact, table: &[InternId]) {
+    fact.file_id = table_remap_file_id(fact.file_id, table);
+    table_remap_parsed_file(&mut fact.parsed, table);
+    // Ensure consistency between the top-level file_id and parsed.file_id.
     fact.parsed.file_id = fact.file_id;
 }
 

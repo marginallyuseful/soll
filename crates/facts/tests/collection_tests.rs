@@ -258,3 +258,60 @@ fn normal_file_not_skipped_via_index_sizes() {
 
     assert_eq!(map.len(), 1, "small file should NOT be skipped");
 }
+
+#[test]
+fn collect_facts_concurrent_interner_multi_file() {
+    // Verifies that the concurrent interner path correctly remaps InternIds
+    // across multiple files parsed in parallel, producing consistent specifiers
+    // and file paths in the shared interner.
+    let mut fs = MemoryFs::new();
+    let root = Path::new("/project");
+    fs.add_file(
+        "/project/src/a.ts",
+        "import { x } from './b';\nexport const y = 1;",
+    );
+    fs.add_file("/project/src/b.ts", "export const x = 2;");
+    fs.add_file(
+        "/project/src/c.ts",
+        "import { y } from './a';\nexport default function() {}",
+    );
+
+    let mut interner = Interner::new();
+    let mut diagnostics = DiagnosticBag::new();
+    let registry = FactCollectorRegistry::new();
+    let ctx = CollectFactsContext {
+        root,
+        vfs: &fs,
+        registry: &registry,
+        cache: None,
+        cache_validator: None,
+        index_sizes: None,
+    };
+
+    let (map, profile, _timing) = collect_facts(
+        &[
+            root.join("src/a.ts"),
+            root.join("src/b.ts"),
+            root.join("src/c.ts"),
+        ],
+        &mut interner,
+        &mut diagnostics,
+        &ctx,
+    );
+
+    assert_eq!(map.len(), 3);
+    assert_eq!(profile.file_count, 3);
+    // Verify cross-file specifier resolution: "./b" and "./a" should be interned
+    assert!(
+        interner.lookup("./b").is_some(),
+        "specifier './b' should be interned"
+    );
+    assert!(
+        interner.lookup("./a").is_some(),
+        "specifier './a' should be interned"
+    );
+    // Verify file paths are interned
+    assert!(interner.lookup("src/a.ts").is_some());
+    assert!(interner.lookup("src/b.ts").is_some());
+    assert!(interner.lookup("src/c.ts").is_some());
+}
