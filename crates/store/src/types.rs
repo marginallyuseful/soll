@@ -222,6 +222,151 @@ pub enum CachedDataLanguage {
     Toml,
 }
 
+// ─── Compact cache entry types (v2 format) ──────────────────────────────────
+
+/// Compact cached file fact — uses u32 string-table indices instead of String.
+///
+/// This is the on-disk representation for cache format v2. All string fields
+/// are replaced with u32 indices into the string table stored in the cache
+/// file header. This eliminates per-string allocation on load and enables
+/// the persisted-interner optimization.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CompactCachedFileFact {
+    /// String-table index of the workspace-relative path.
+    pub path: u32,
+    /// 8-byte content hash (xxHash64).
+    pub content_hash: [u8; 8],
+    /// File category (unchanged from full format — no strings inside).
+    pub category: CachedFileCategory,
+    /// Static imports with u32 string references.
+    pub imports: Vec<CompactCachedImportRecord>,
+    /// Export declarations with u32 string references.
+    pub exports: Vec<CompactCachedExportRecord>,
+    /// Dynamic imports with u32 string references.
+    pub dynamic_imports: Vec<CompactCachedDynamicImportRecord>,
+    /// Annotations with u32 key references (value bytes unchanged).
+    pub annotations: Vec<CompactCachedAnnotation>,
+    /// Collector fingerprint (unchanged — not a string).
+    pub collector_fingerprint: [u8; 8],
+}
+
+/// Compact static import record — all string fields replaced with u32 indices.
+///
+/// Mirrors [`CachedImportRecord`] but stores every string (specifier, bindings)
+/// as an index into the file-level string table, reducing allocation overhead
+/// on cache load.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CompactCachedImportRecord {
+    /// String-table index of the module specifier.
+    pub specifier: u32,
+    /// Named import bindings.
+    pub names: Vec<CompactCachedImportedName>,
+    /// String-table index of the default import binding, if any.
+    pub default: Option<u32>,
+    /// String-table index of the namespace binding, if any.
+    pub namespace: Option<u32>,
+    /// Whether this is `import type { ... }`.
+    pub is_type_only: bool,
+    /// Whether this is a side-effect-only import.
+    pub is_side_effect: bool,
+    /// Source span of the import statement.
+    pub span: CachedSpan,
+}
+
+/// Compact export record — all string fields replaced with u32 indices.
+///
+/// Mirrors [`CachedExportRecord`] but stores re-export source specifiers and
+/// namespace names as string-table indices rather than owned `String` values.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CompactCachedExportRecord {
+    /// Export kind with u32 source references for re-exports.
+    pub kind: CompactCachedExportKind,
+    /// Exported name bindings.
+    pub names: Vec<CompactCachedExportedName>,
+    /// Whether this is `export type { ... }`.
+    pub is_type_only: bool,
+    /// Source span.
+    pub span: CachedSpan,
+}
+
+/// Compact export kind discriminant — re-export source specifiers are u32 indices.
+///
+/// Mirrors [`CachedExportKind`] but uses string-table indices in all variants
+/// that carry a source module specifier or namespace name.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum CompactCachedExportKind {
+    /// `export { a, b }` or `export const x = ...`.
+    Named,
+    /// `export default ...`.
+    Default,
+    /// `export { a } from "source"`.
+    ReExportNamed {
+        /// String-table index of the source module specifier.
+        source: u32,
+    },
+    /// `export * from "source"`.
+    ReExportWildcard {
+        /// String-table index of the source module specifier.
+        source: u32,
+    },
+    /// `export * as ns from "source"`.
+    ReExportNamespace {
+        /// String-table index of the source module specifier.
+        source: u32,
+        /// String-table index of the namespace binding name.
+        namespace: u32,
+    },
+}
+
+/// Compact dynamic import record — specifier replaced with a u32 index.
+///
+/// Mirrors [`CachedDynamicImportRecord`] but stores the specifier as a
+/// string-table index to avoid per-entry allocation on cache load.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CompactCachedDynamicImportRecord {
+    /// String-table index of the module specifier.
+    pub specifier: u32,
+    /// Source span.
+    pub span: CachedSpan,
+}
+
+/// Compact named import binding — both names replaced with u32 indices.
+///
+/// Mirrors [`CachedImportedName`] but stores the local and imported names as
+/// string-table indices rather than owned `String` values.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CompactCachedImportedName {
+    /// String-table index of the local binding.
+    pub local: u32,
+    /// String-table index of the imported name from the source module.
+    pub imported: u32,
+}
+
+/// Compact named export binding — both names replaced with u32 indices.
+///
+/// Mirrors [`CachedExportedName`] but stores the local and exported names as
+/// string-table indices rather than owned `String` values.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CompactCachedExportedName {
+    /// String-table index of the local name.
+    pub local: u32,
+    /// String-table index of the exported name visible to importers.
+    pub exported: u32,
+}
+
+/// Compact annotation entry — key replaced with a u32 index, value bytes unchanged.
+///
+/// Mirrors [`CachedAnnotation`] but stores the annotation key as a string-table
+/// index. The raw postcard-serialized value bytes are kept as-is because they are
+/// already compact and their structure is opaque to the cache layer.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CompactCachedAnnotation {
+    /// String-table index of the annotation key.
+    pub key: u32,
+    /// Raw postcard-serialized value bytes (unchanged).
+    pub value: Vec<u8>,
+}
+
 /// Magic bytes identifying a FlatFileCache file on disk.
 ///
 /// Used during `open` to detect corrupted or unrelated files before
