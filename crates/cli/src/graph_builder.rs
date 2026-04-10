@@ -191,6 +191,21 @@ pub fn build_graph_with_mode(
     let ext_index_start = Instant::now();
     let extension_index = build_extension_index(&file_set);
     let extension_index_ms = ext_index_start.elapsed().as_millis() as u64;
+
+    // Build a map of git index file sizes so the parallel extraction phase can
+    // skip oversized files without a stat syscall. Only present when the git
+    // index is available from the discovery snapshot.
+    let index_sizes: Option<rustc_hash::FxHashMap<String, u32>> =
+        snapshot.git_index.as_ref().map(|idx| {
+            idx.entries()
+                .iter()
+                .filter_map(|e| {
+                    let path = std::str::from_utf8(e.path.as_slice()).ok()?;
+                    Some((path.to_owned(), e.stat.size))
+                })
+                .collect()
+        });
+
     let pipeline_input = PipelineInput {
         files: &snapshot.all_files,
         root,
@@ -199,6 +214,7 @@ pub fn build_graph_with_mode(
         file_set: Some(&file_set),
         extension_index: Some(&extension_index),
         cache_validator: cache_validator.as_ref(),
+        index_sizes: index_sizes.as_ref(),
     };
     let pipeline_start = Instant::now();
     let (result, build_timing) = run_pipeline(
@@ -291,6 +307,7 @@ pub fn build_graph_for_diagnose(
         file_set: Some(&file_set),
         extension_index: Some(&extension_index),
         cache_validator: None,
+        index_sizes: None,
     };
 
     let builder = FactsPipelineBuilder::new()

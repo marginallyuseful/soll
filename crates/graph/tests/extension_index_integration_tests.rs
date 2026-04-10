@@ -147,6 +147,7 @@ fn pipeline_without_extension_index_resolves_imports() {
         file_set: Some(&file_set),
         extension_index: None, // no extension_index — falls back to file_set
         cache_validator: None,
+        index_sizes: None,
     };
     let (result, _) = FactsPipelineBuilder::new().build(&input, &mut ReducerCache::new());
 
@@ -183,6 +184,7 @@ fn pipeline_with_extension_index_resolves_imports() {
         file_set: Some(&file_set),
         extension_index: Some(&extension_index),
         cache_validator: None,
+        index_sizes: None,
     };
     let (result, _) = FactsPipelineBuilder::new().build(&input, &mut ReducerCache::new());
 
@@ -219,6 +221,7 @@ fn pipeline_with_extension_index_resolves_js_remap() {
         file_set: Some(&file_set),
         extension_index: Some(&extension_index),
         cache_validator: None,
+        index_sizes: None,
     };
     let (result, _) = FactsPipelineBuilder::new().build(&input, &mut ReducerCache::new());
 
@@ -255,6 +258,7 @@ fn pipeline_with_extension_index_resolves_directory_index() {
         file_set: Some(&file_set),
         extension_index: Some(&extension_index),
         cache_validator: None,
+        index_sizes: None,
     };
     let (result, _) = FactsPipelineBuilder::new().build(&input, &mut ReducerCache::new());
 
@@ -308,6 +312,7 @@ fn pipeline_resolves_bare_dotdot_to_parent_index() {
         file_set: Some(&file_set),
         extension_index: Some(&extension_index),
         cache_validator: None,
+        index_sizes: None,
     };
     let (result, _) = FactsPipelineBuilder::new().build(&input, &mut ReducerCache::new());
 

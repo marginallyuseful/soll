@@ -495,6 +495,7 @@ test('hello', () => {});
             registry: &registry,
             cache: None,
             cache_validator: None,
+            index_sizes: None,
         };
         let (facts, _profile, _sub_timing) = filescope_facts::collection::collect_facts(
             &[file_path.clone()],

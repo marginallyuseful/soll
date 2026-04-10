@@ -32,6 +32,7 @@ fn run_barrel_classifier(fs: &MemoryFs, files: &[&str]) -> filescope_graph::type
         registry: &registry,
         cache: None,
         cache_validator: None,
+        index_sizes: None,
     };
     let (facts, _profile, _timing) = collect_facts(&paths, &mut interner, &mut diag, &ctx);
     let mut graph = BaseGraphBuilder::build(&facts, root, &mut interner);

@@ -64,6 +64,11 @@ pub struct CollectFactsContext<'a> {
     /// When present, files whose index OID and filesystem stat match are
     /// eligible for path-only cache lookups (no VFS read, no hashing).
     pub cache_validator: Option<&'a CacheValidator>,
+    /// Git index file sizes for tracked files, keyed by root-relative path.
+    ///
+    /// When present, used to skip oversized files without a `stat` syscall.
+    /// Falls back to `vfs.file_size()` for files not in this map.
+    pub index_sizes: Option<&'a rustc_hash::FxHashMap<String, u32>>,
 }
 
 /// Payload produced by the parallel extraction phase for a single file.
@@ -230,6 +235,29 @@ pub fn collect_facts(
 
             // Compute root-relative path for cache key lookups.
             let rel_path = RootRelativePath::from_absolute(path, ctx.root);
+
+            // Pre-check file size using git index data to avoid a stat syscall.
+            //
+            // When `index_sizes` is available and the file's root-relative path
+            // is present in the map, we can skip the `vfs.file_size()` syscall
+            // inside `extract_file_fact` for files that are already known to be
+            // oversized. Files not in the map fall through to the normal stat path.
+            if let (Some(ref rp), Some(sizes)) = (&rel_path, ctx.index_sizes) {
+                if let Some(&size) = sizes.get(rp.as_str()) {
+                    if size as usize > crate::extract::MAX_PARSE_SIZE {
+                        return (
+                            ExtractPayload::Empty,
+                            local_diagnostics,
+                            None,
+                            None,
+                            tier1_hits,
+                            tier2_hits,
+                            misses,
+                            cache_read_us,
+                        );
+                    }
+                }
+            }
 
             // --- Tier 1: path-only lookup (cache-validator, no VFS read) ---
             if let (Some(ref rp), Some(c)) = (&rel_path, ctx.cache) {

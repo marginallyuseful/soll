@@ -36,6 +36,7 @@ mod cache_pipeline {
             file_set: None,
             extension_index: None,
             cache_validator: None,
+            index_sizes: None,
         };
         let (_result, timing) = FactsPipelineBuilder::new()
             .with_cache(cache)
@@ -72,6 +73,7 @@ mod cache_pipeline {
             file_set: None,
             extension_index: None,
             cache_validator: None,
+            index_sizes: None,
         };
 
         // First build: populates the cache.
@@ -107,6 +109,7 @@ mod cache_pipeline {
             file_set: None,
             extension_index: None,
             cache_validator: None,
+            index_sizes: None,
         };
         let (_result, timing) = FactsPipelineBuilder::new().build(&input, &mut ReducerCache::new());
 

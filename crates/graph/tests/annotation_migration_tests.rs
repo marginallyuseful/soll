@@ -201,6 +201,7 @@ mod pipeline_symbolflow {
             file_set: None,
             extension_index: None,
             cache_validator: None,
+            index_sizes: None,
         };
         let (result, _timing) = FactsPipelineBuilder::new()
             .with_config(FilescopeConfig::default())
@@ -252,6 +253,7 @@ mod pipeline_symbolflow {
             file_set: None,
             extension_index: None,
             cache_validator: None,
+            index_sizes: None,
         };
         let (result, _timing) = FactsPipelineBuilder::new()
             .with_config(FilescopeConfig::default())
@@ -299,6 +301,7 @@ mod pipeline_symbolflow {
             file_set: None,
             extension_index: None,
             cache_validator: None,
+            index_sizes: None,
         };
         let (result, _timing) = FactsPipelineBuilder::new()
             .with_config(FilescopeConfig::default())
@@ -346,6 +349,7 @@ mod pipeline_symbolflow {
             file_set: None,
             extension_index: None,
             cache_validator: None,
+            index_sizes: None,
         };
         let (result, _timing) = FactsPipelineBuilder::new()
             .with_config(FilescopeConfig::default())

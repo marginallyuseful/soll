@@ -34,7 +34,7 @@ use crate::types::{ContentHash, FileFact};
 /// 100 KiB is chosen to include all hand-written source and test files
 /// (the largest observed test file is ~81 KiB) while still excluding
 /// bundled output files which are typically hundreds of KiB or more.
-const MAX_PARSE_SIZE: usize = 100 * 1024;
+pub(crate) const MAX_PARSE_SIZE: usize = 100 * 1024;
 
 /// Extracts a [`FileFact`] from a single file.
 ///

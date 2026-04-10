@@ -59,6 +59,7 @@ pub fn build_repo_graph(fixture: &RepoFixture, spec: &RepoSpec) -> RepoBuildOutp
         file_set: None,
         extension_index: None,
         cache_validator: None,
+        index_sizes: None,
     };
     let (result, _timing) = FactsPipelineBuilder::new().build(&input, &mut ReducerCache::new());
     let elapsed = start.elapsed();

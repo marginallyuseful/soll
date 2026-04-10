@@ -45,6 +45,7 @@ fn collect_facts_empty_list_returns_empty_map() {
         registry: &registry,
         cache: None,
         cache_validator: None,
+        index_sizes: None,
     };
     let (map, _profile, _sub_timing) = collect_facts(&[], &mut interner, &mut diagnostics, &ctx);
 
@@ -75,6 +76,7 @@ fn collect_facts_two_ts_files_returns_map_with_len_two() {
         registry: &registry,
         cache: None,
         cache_validator: None,
+        index_sizes: None,
     };
     let (map, _profile, _sub_timing) = collect_facts(&files, &mut interner, &mut diagnostics, &ctx);
 
@@ -100,6 +102,7 @@ fn collect_facts_skips_json_files_without_diagnostic() {
         registry: &registry,
         cache: None,
         cache_validator: None,
+        index_sizes: None,
     };
     let (map, _profile, _sub_timing) = collect_facts(&files, &mut interner, &mut diagnostics, &ctx);
 
@@ -131,6 +134,7 @@ fn collect_facts_nonexistent_file_adds_diagnostic_and_returns_other_facts() {
         registry: &registry,
         cache: None,
         cache_validator: None,
+        index_sizes: None,
     };
     let (map, _profile, _sub_timing) = collect_facts(&files, &mut interner, &mut diagnostics, &ctx);
 
@@ -162,6 +166,7 @@ fn collect_facts_oversized_file_excluded_from_map_and_timing() {
         registry: &registry,
         cache: None,
         cache_validator: None,
+        index_sizes: None,
     };
     let (map, profile, _sub_timing) = collect_facts(&files, &mut interner, &mut diagnostics, &ctx);
 
@@ -183,3 +188,73 @@ fn collect_facts_oversized_file_excluded_from_map_and_timing() {
 // Note: outlier suppression (stddev gate) is tested via unit tests in
 // collection.rs::tests::build_timing_profile_* which don't suffer from
 // rayon scheduling jitter.
+
+#[test]
+fn oversized_file_skipped_via_index_sizes() {
+    // When index_sizes reports a file as larger than MAX_PARSE_SIZE, the file
+    // must be skipped without going through the stat syscall path.
+    let mut fs = MemoryFs::new();
+    let root = Path::new("/project");
+    fs.add_file("/project/src/big.ts", "export const x = 1;");
+
+    let mut interner = Interner::new();
+    let mut diagnostics = DiagnosticBag::new();
+    let registry = FactCollectorRegistry::new();
+
+    let mut index_sizes = rustc_hash::FxHashMap::default();
+    index_sizes.insert("src/big.ts".to_owned(), 200 * 1024);
+
+    let ctx = CollectFactsContext {
+        root,
+        vfs: &fs,
+        registry: &registry,
+        cache: None,
+        cache_validator: None,
+        index_sizes: Some(&index_sizes),
+    };
+
+    let (map, _profile, _timing) = collect_facts(
+        &[root.join("src/big.ts")],
+        &mut interner,
+        &mut diagnostics,
+        &ctx,
+    );
+
+    assert!(
+        map.is_empty(),
+        "oversized file should be skipped via index_sizes"
+    );
+}
+
+#[test]
+fn normal_file_not_skipped_via_index_sizes() {
+    // When index_sizes reports a file as small, it should be extracted normally.
+    let mut fs = MemoryFs::new();
+    let root = Path::new("/project");
+    fs.add_file("/project/src/small.ts", "export const x = 1;");
+
+    let mut interner = Interner::new();
+    let mut diagnostics = DiagnosticBag::new();
+    let registry = FactCollectorRegistry::new();
+
+    let mut index_sizes = rustc_hash::FxHashMap::default();
+    index_sizes.insert("src/small.ts".to_owned(), 100); // small
+
+    let ctx = CollectFactsContext {
+        root,
+        vfs: &fs,
+        registry: &registry,
+        cache: None,
+        cache_validator: None,
+        index_sizes: Some(&index_sizes),
+    };
+
+    let (map, _profile, _timing) = collect_facts(
+        &[root.join("src/small.ts")],
+        &mut interner,
+        &mut diagnostics,
+        &ctx,
+    );
+
+    assert_eq!(map.len(), 1, "small file should NOT be skipped");
+}

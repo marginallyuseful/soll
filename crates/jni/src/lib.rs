@@ -148,6 +148,7 @@ impl FileScopeJni {
             file_set: Some(&file_set),
             extension_index: Some(&extension_index),
             cache_validator: None,
+            index_sizes: None,
         };
         let (result, _timing) = builder.build(&input, &mut reducer_cache);
 

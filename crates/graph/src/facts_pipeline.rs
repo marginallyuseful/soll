@@ -131,6 +131,14 @@ pub struct PipelineInput<'a> {
     /// eligible for path-only cache lookups (no VFS read, no hashing).
     /// Pass `None` when no cache or no git info is available.
     pub cache_validator: Option<&'a CacheValidator>,
+    /// Git index file sizes, keyed by root-relative path. Used to skip
+    /// oversized files without stat syscalls.
+    ///
+    /// When present, the parallel extraction phase checks each file's size
+    /// against this map before falling through to `vfs.file_size()`. Files
+    /// not present in the map fall back to the normal stat path.
+    /// Pass `None` when no git index is available.
+    pub index_sizes: Option<&'a rustc_hash::FxHashMap<String, u32>>,
 }
 
 impl FactsPipelineBuilder {
@@ -195,6 +203,7 @@ impl FactsPipelineBuilder {
             registry: &self.registry,
             cache: self.cache.as_ref(),
             cache_validator: input.cache_validator,
+            index_sizes: input.index_sizes,
         };
         let (facts, parse_timing, collect_timing) = collect_facts(
             input.files,
@@ -288,6 +297,7 @@ impl FactsPipelineBuilder {
             registry: &self.registry,
             cache: self.cache.as_ref(),
             cache_validator: input.cache_validator,
+            index_sizes: input.index_sizes,
         };
         let (facts, parse_timing, collect_timing) = collect_facts(
             input.files,

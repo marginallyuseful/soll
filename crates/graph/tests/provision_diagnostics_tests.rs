@@ -36,6 +36,7 @@ mod provision_diagnostics {
             file_set: None,
             extension_index: None,
             cache_validator: None,
+            index_sizes: None,
         };
         let (result, _) = FactsPipelineBuilder::new()
             .with_config(cfg)
@@ -86,6 +87,7 @@ mod provision_diagnostics {
             file_set: None,
             extension_index: None,
             cache_validator: None,
+            index_sizes: None,
         };
         let (result, _) = FactsPipelineBuilder::new()
             .with_config(cfg)

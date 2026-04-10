@@ -56,6 +56,7 @@ fn run_collect(
         registry: &registry,
         cache,
         cache_validator: None,
+        index_sizes: None,
     };
     let (map, _profile, timing) = collect_facts(files, &mut interner, &mut diagnostics, &ctx);
     (map, timing)
