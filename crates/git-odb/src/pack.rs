@@ -47,6 +47,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use flate2::read::ZlibDecoder;
+use memmap2::Mmap;
 
 use crate::types::{GitObject, ObjectKind};
 
@@ -58,7 +59,7 @@ const MAX_DELTA_DEPTH: usize = 64;
 /// Holds the raw bytes of the `.idx` file and the path to the corresponding
 /// `.pack` file. The fanout table and OID table are read directly from the
 /// memory-mapped index data.
-struct PackIndex {
+pub(crate) struct PackIndex {
     /// Raw bytes of the entire `.idx` file.
     data: Vec<u8>,
     /// Path to the companion `.pack` file.
@@ -478,10 +479,95 @@ fn zlib_decompress(compressed: &[u8], expected_size: usize) -> Option<Vec<u8>> {
     Some(result)
 }
 
+/// A loaded pack file with its index, ready for repeated lookups.
+///
+/// Holds a parsed [`PackIndex`] (for OID-to-offset binary search) and a
+/// memory-mapped view of the `.pack` data. This avoids re-reading the
+/// (potentially hundreds-of-MB) pack and index files on every object lookup.
+///
+/// Created by [`load_all_packs`] at `GitOdb::open()` time and reused for
+/// all subsequent `read_object()` calls.
+pub(crate) struct CachedPack {
+    /// The parsed pack index, providing OID-to-offset lookup.
+    index: PackIndex,
+    /// Memory-mapped contents of the `.pack` file. Derefs to `&[u8]`, so
+    /// it plugs directly into `read_pack_object()`.
+    data: Mmap,
+}
+
+/// Load all pack indices in `objects_dir/pack/` and mmap their companion
+/// `.pack` files.
+///
+/// Called once during `GitOdb::open()` to cache pack data for the lifetime
+/// of the ODB handle. Each `.idx` file is parsed into a [`PackIndex`] and
+/// its `.pack` file is memory-mapped into a [`CachedPack`].
+///
+/// Returns an empty vec if no packs exist or the directory is unreadable.
+pub(crate) fn load_all_packs(objects_dir: &Path) -> Vec<CachedPack> {
+    let pack_dir = objects_dir.join("pack");
+    let entries = match fs::read_dir(&pack_dir) {
+        Ok(e) => e,
+        Err(_) => return Vec::new(),
+    };
+
+    let mut packs = Vec::new();
+
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("idx") {
+            continue;
+        }
+
+        let index = match PackIndex::load(&path) {
+            Some(i) => i,
+            None => continue,
+        };
+
+        let file = match fs::File::open(&index.pack_path) {
+            Ok(f) => f,
+            Err(_) => continue,
+        };
+
+        // SAFETY: The file is opened read-only and the mmap is used only for
+        // the lifetime of the CachedPack. If another process truncates the
+        // pack file while we hold the mmap, reads from the mapping will
+        // return zeros or SIGBUS — but this is the same safety profile as
+        // git's own mmap-based pack reader.
+        let mmap = match unsafe { Mmap::map(&file) } {
+            Ok(m) => m,
+            Err(_) => continue,
+        };
+
+        packs.push(CachedPack { index, data: mmap });
+    }
+
+    packs
+}
+
+/// Search pre-loaded packs for an object by OID.
+///
+/// Iterates the cached pack indices to find the OID, then reads the object
+/// from the corresponding memory-mapped pack data. This is O(packs * log N)
+/// per lookup with zero disk I/O, compared to the uncached path which
+/// re-reads the full `.idx` and `.pack` files each time.
+pub(crate) fn read_object_from_packs(packs: &[CachedPack], oid: &[u8; 20]) -> Option<GitObject> {
+    for pack in packs {
+        if let Some(offset) = pack.index.find_offset(oid) {
+            return read_pack_object(&pack.data, offset, &pack.index, 0);
+        }
+    }
+    None
+}
+
 /// Read a pack object by OID, searching all pack indices in the objects directory.
 ///
 /// Scans `.git/objects/pack/*.idx` for the given OID and reads the object
 /// from the corresponding `.pack` file, resolving any delta chains.
+///
+/// **Note:** This function re-reads the `.idx` and `.pack` files from disk on
+/// every call. Prefer [`read_object_from_packs`] with pre-loaded [`CachedPack`]s
+/// for repeated lookups.
+#[allow(dead_code)]
 pub fn read_pack_object_by_oid(objects_dir: &Path, oid: &[u8; 20]) -> Option<GitObject> {
     let pack_dir = objects_dir.join("pack");
     let entries = fs::read_dir(&pack_dir).ok()?;

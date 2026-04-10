@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use crate::commit::parse_commit;
 use crate::loose::read_loose_object;
 use crate::merge_base::merge_base;
-use crate::pack::read_pack_object_by_oid;
+use crate::pack::{load_all_packs, read_object_from_packs, CachedPack};
 use crate::refs::resolve_ref;
 use crate::tree::diff_trees;
 use crate::types::{GitObject, ObjectKind};
@@ -27,6 +27,10 @@ pub struct GitOdb {
     git_dir: PathBuf,
     /// Path to `.git/objects`.
     objects_dir: PathBuf,
+    /// Pre-loaded pack indices and memory-mapped pack data. Populated once
+    /// during [`open`](Self::open) so that subsequent object lookups avoid
+    /// re-reading `.idx` and `.pack` files from disk.
+    packs: Vec<CachedPack>,
 }
 
 impl GitOdb {
@@ -73,9 +77,12 @@ impl GitOdb {
             git_dir.join("objects")
         };
 
+        let packs = load_all_packs(&objects_dir);
+
         Some(GitOdb {
             git_dir,
             objects_dir,
+            packs,
         })
     }
 
@@ -89,8 +96,8 @@ impl GitOdb {
             return Some(obj);
         }
 
-        // Fall back to packs.
-        read_pack_object_by_oid(&self.objects_dir, oid)
+        // Fall back to cached packs (indices loaded + data mmap'd at open time).
+        read_object_from_packs(&self.packs, oid)
     }
 
     /// Resolve a ref name (e.g. "HEAD", "refs/heads/main") to a 20-byte OID.
