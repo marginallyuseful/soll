@@ -16,6 +16,7 @@
 //! When `files_override` is `None`, [`GitSourceDiscovery`] is used to find
 //! all tracked files under `root`.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
@@ -25,6 +26,7 @@ use xxhash_rust::xxh3::xxh3_64;
 
 use filescope_core::config::FilescopeConfig;
 use filescope_core::vfs::Vfs;
+use filescope_core::DiagnosticBag;
 use filescope_discovery::types::{DiscoveryMode, SourceSnapshot};
 use filescope_discovery::{DiscoveryOptions, ExplicitSources, GitSourceDiscovery, SourceDiscovery};
 use filescope_facts::custom::registry::FactCollectorRegistry;
@@ -32,6 +34,7 @@ use filescope_git_index::CacheValidator;
 use filescope_graph::facts_pipeline::{
     BuildTiming, FactsPipelineBuilder, GraphBuildResult, ParseTimingProfile, PipelineInput,
 };
+use filescope_graph::graph_cache::{graph_from_cached, graph_to_cached};
 use filescope_graph::reducer::cache::ReducerCache;
 use filescope_graph::reducer::pipeline::PipelineAttribution;
 use filescope_graph::reducer::types::{CacheScope, SpecifierResolution};
@@ -197,6 +200,63 @@ pub fn build_graph_with_mode(
     let extension_index = build_extension_index(&file_set);
     let extension_index_ms = ext_index_start.elapsed().as_millis() as u64;
 
+    // Resolve HEAD revision once — used for both the graph invalidation key
+    // and the cache flush at the end. Moved before the graph cache check so
+    // the same value is available in both the hit and miss paths.
+    let head_rev = resolve_head_rev(root);
+
+    // Check graph cache — if valid, skip facts + resolution entirely.
+    let graph_inv_key = graph_invalidation_key(&file_set, &opts.config, head_rev.as_deref());
+
+    if let Some(ref cache) = opts.cache {
+        if let Some(graph_cache) = cache.load_graph_cache() {
+            if graph_cache.invalidation_key == graph_inv_key {
+                // Graph cache hit — deserialize graph, skip full pipeline.
+                let pipeline_start = Instant::now();
+                let (graph, interner) = graph_from_cached(&graph_cache);
+                let _pipeline_ms = pipeline_start.elapsed().as_millis() as u64;
+
+                // Build a minimal GraphBuildResult with empty parsed_files and diagnostics.
+                let result = GraphBuildResult {
+                    graph,
+                    parsed_files: HashMap::new(),
+                    diagnostics: DiagnosticBag::new(),
+                    interner,
+                    parse_timing: ParseTimingProfile::default(),
+                };
+
+                // Build minimal timing indicating cache hit.
+                let total_ms = total_start.elapsed().as_millis() as u64;
+                let listing_ms = snapshot.listing_ms;
+                let diff_ms = snapshot.diff_ms;
+
+                return Ok(GraphInput {
+                    result,
+                    root: root.to_path_buf(),
+                    snapshot,
+                    timing: GraphTiming {
+                        total_ms,
+                        listing_ms,
+                        diff_ms,
+                        topology_ms,
+                        file_set_ms,
+                        extension_index_ms,
+                        cache_validator_ms,
+                        pipeline_ms: 0,
+                        cache_flush_ms: 0,
+                        build: BuildTiming::default(),
+                        parse_timing: ParseTimingProfile::default(),
+                        cache_tier1_hits: 0,
+                        cache_tier2_hits: 0,
+                        cache_misses: 0,
+                        cache_read_us: 0,
+                        cache_write_us: 0,
+                    },
+                });
+            }
+        }
+    }
+
     // Build a map of git index file sizes so the parallel extraction phase can
     // skip oversized files without a stat syscall. Only present when the git
     // index is available from the discovery snapshot.
@@ -249,8 +309,6 @@ pub fn build_graph_with_mode(
     // Phase 4: Flush the cache with OID snapshot from the git index.
     let cache_flush_start = Instant::now();
     if let Some(ref c) = opts.cache {
-        let head_rev = resolve_head_rev(root);
-
         // Store the OID snapshot from the git index so next run can build
         // a CacheValidator without re-reading HEAD tree.
         if let Some(ref index) = snapshot.git_index {
@@ -265,6 +323,11 @@ pub fn build_graph_with_mode(
             invalidation_key: res_inv_key,
             entries: res_entries,
         });
+
+        // Persist the graph cache so the next run with no changes can skip the pipeline.
+        let mut graph_cache_data = graph_to_cached(&result.graph, &result.interner);
+        graph_cache_data.invalidation_key = graph_inv_key;
+        c.store_graph_cache(&graph_cache_data);
 
         c.flush(head_rev.as_deref());
     }
@@ -492,6 +555,32 @@ fn resolution_invalidation_key(file_set: &FxHashSet<String>, config: &FilescopeC
     }
     hasher_input.extend_from_slice(&config.content_hash().to_le_bytes());
     xxh3_64(&hasher_input).to_le_bytes()
+}
+
+/// Computes the invalidation key for the graph cache.
+///
+/// The key is an xxHash3-64 digest of the HEAD revision (or file set hash as
+/// fallback), the sorted file set, and the config hash. If any fact changed
+/// (new HEAD), file was added/removed, or config changed, the key changes
+/// and the graph cache is discarded.
+fn graph_invalidation_key(
+    file_set: &FxHashSet<String>,
+    config: &FilescopeConfig,
+    head_rev: Option<&str>,
+) -> [u8; 8] {
+    let mut input = Vec::new();
+    if let Some(rev) = head_rev {
+        input.extend_from_slice(rev.as_bytes());
+    }
+    input.push(0);
+    let mut sorted: Vec<&str> = file_set.iter().map(|s| s.as_str()).collect();
+    sorted.sort_unstable();
+    for s in &sorted {
+        input.extend_from_slice(s.as_bytes());
+        input.push(0);
+    }
+    input.extend_from_slice(&config.content_hash().to_le_bytes());
+    xxh3_64(&input).to_le_bytes()
 }
 
 /// Determines which root-relative paths have changed since the last cache write.

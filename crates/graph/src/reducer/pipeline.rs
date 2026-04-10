@@ -62,6 +62,7 @@ impl PipelineAttribution {
 ///
 /// Returned by [`Pipeline::execute`] so callers can surface per-reducer
 /// durations in the CLI timing envelope. Each `Vec` entry is `(name, ms)`.
+#[derive(Default)]
 pub struct PipelineTiming {
     /// Time spent building the import/re-export work lists before specifier resolution in milliseconds.
     pub work_build_ms: u64,

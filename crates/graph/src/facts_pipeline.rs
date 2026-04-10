@@ -48,6 +48,7 @@ use crate::reducer::types::{ReducerContext, SpecifierResolution};
 ///
 /// Lets callers surface granular pipeline timing in the CLI output envelope
 /// without embedding measurement logic in unrelated layers.
+#[derive(Default)]
 pub struct BuildTiming {
     /// Time spent in `collect_facts` (parsing all source files) in milliseconds.
     pub facts_ms: u64,

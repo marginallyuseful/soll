@@ -136,7 +136,7 @@ pub struct CollectFactsTiming {
 /// Carries per-file timing for files above the p95 threshold, plus summary
 /// statistics so callers can surface performance data in the CLI output
 /// without post-processing the full timing vector.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct ParseTimingProfile {
     /// Per-file timings for files whose duration exceeds the p95 threshold,
     /// sorted descending by duration.
