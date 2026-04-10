@@ -24,6 +24,7 @@
 //! assert_eq!(snapshot.all_files.len(), 2);
 //! ```
 
+pub mod cargo;
 pub mod ci;
 pub mod composer;
 pub mod error;
@@ -35,6 +36,7 @@ pub mod maven;
 pub mod traits;
 pub mod types;
 
+pub use cargo::CargoWorkspaceDiscovery;
 pub use composer::ComposerWorkspaceDiscovery;
 pub use error::DiscoveryError;
 pub use explicit::ExplicitSources;

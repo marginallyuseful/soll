@@ -1,7 +1,7 @@
 //! Rust source file parser using tree-sitter-rust.
 //!
 //! `RustParser` implements [`LanguageParser`] for `.rs` files. It uses the
-//! tree-sitter Rust grammar to extract flat `use` declarations from each file,
+//! tree-sitter Rust grammar to extract `use` declarations from each file,
 //! producing a [`ParsedFile`] that feeds into the graph-construction pipeline.
 //!
 //! Each `use` declaration is represented as an [`ImportRecord`] whose specifier
@@ -9,8 +9,9 @@
 //! kind of the leading prefix is stored in the `"rust.kind"` annotation as a
 //! `HashMap<String, String>` mapping specifier string → kind string.
 //!
-//! Nested use trees (`use std::{a, b}`) and wildcards (`use foo::*`) are not
-//! handled here — they are deferred to RUST-003.
+//! Nested use trees (`use std::{a, b}`) are recursively flattened into
+//! individual `ImportRecord` entries. Wildcards (`use foo::*`) produce a single
+//! record with `namespace = Some("*")`.
 
 use std::collections::HashMap;
 
@@ -68,16 +69,14 @@ impl RustKind {
 ///
 /// Uses tree-sitter-rust to parse `.rs` source files. For each file it
 /// extracts:
-/// - All flat `use` declarations as [`ImportRecord`] entries. The specifier is
-///   the use path with any leading `crate::`, `super::`, or `self::` prefix
-///   stripped (e.g. `use crate::foo::Bar` → specifier `"foo::Bar"`). Bare
-///   external crate paths (e.g. `use serde::Serialize`) are stored verbatim.
+/// - All `use` declarations (including nested use trees and wildcards) as
+///   [`ImportRecord`] entries. Nested trees are recursively flattened — for
+///   example `use std::{collections::HashMap, io::Write}` yields two records.
+///   The specifier is the full use path with any leading `crate::`, `super::`,
+///   or `self::` prefix stripped.
 /// - A `"rust.kind"` annotation (`HashMap<String, String>`) that maps each
 ///   specifier string to its kind (`"CrateRelative"`, `"SuperRelative"`,
 ///   `"SelfRelative"`, `"ExternCrate"`).
-///
-/// Nested use trees (`use std::{a, b}`) and wildcard imports (`use foo::*`)
-/// are silently skipped — they will be handled in RUST-003.
 ///
 /// Rust has no explicit export syntax and no dynamic `import()` expressions,
 /// so `exports` and `dynamic_imports` are always empty.
@@ -108,7 +107,7 @@ impl LanguageParser for RustParser {
         RUST_LANGUAGES
     }
 
-    /// Parses Rust source and returns flat use declarations as imports.
+    /// Parses Rust source and returns use declarations as imports.
     ///
     /// Parse errors are silently tolerated — tree-sitter always returns a
     /// best-effort tree, even for malformed input — so `diagnostics` is
@@ -147,10 +146,20 @@ impl LanguageParser for RustParser {
         let mut cursor = root.walk();
         for child in root.children(&mut cursor) {
             if child.kind() == "use_declaration" {
-                if let Some(record) =
-                    extract_use_declaration(&child, source_bytes, interner, &mut rust_kinds)
-                {
-                    imports.push(record);
+                let span = Span {
+                    start: child.start_byte() as u32,
+                    end: child.end_byte() as u32,
+                };
+                if let Some(argument) = child.child_by_field_name("argument") {
+                    extract_use_tree(
+                        &argument,
+                        source_bytes,
+                        span,
+                        "",
+                        interner,
+                        &mut rust_kinds,
+                        &mut imports,
+                    );
                 }
             }
         }
@@ -169,47 +178,114 @@ impl LanguageParser for RustParser {
     }
 }
 
-/// Extracts a single import record from a `use_declaration` tree-sitter node.
+/// Recursively walks a use tree node and appends `ImportRecord` entries to
+/// `out`.
 ///
-/// Returns `None` when the use declaration contains a nested use tree
-/// (`use_list`, `scoped_use_list`) or a wildcard (`use_wildcard`) — these are
-/// deferred to RUST-003. Returns `None` for any other unrecognised shape.
+/// `prefix` is the accumulated path from parent `scoped_use_list` nodes. Each
+/// leaf of the use tree produces exactly one `ImportRecord`. The kind is
+/// determined from the leftmost token in the entire path (including `prefix`).
 ///
-/// Populates `rust_kinds` with a mapping from the specifier string to its kind
-/// string so the caller can collect all kinds into the `"rust.kind"` annotation.
-fn extract_use_declaration(
+/// Tree shapes handled:
+/// - `identifier` — bare leaf (e.g. `HashMap`, `config`)
+/// - `scoped_identifier` — multi-segment path (e.g. `utils::helper`)
+/// - `use_as_clause` — aliased leaf (e.g. `HashMap as HM`)
+/// - `scoped_use_list` — `<path>::{…}` — recurse with accumulated prefix
+/// - `use_list` — `{…}` — recurse each item with the current prefix
+/// - `use_wildcard` — `<path>::*` or bare `*` — emit a wildcard record
+/// - `self` — the `self` keyword inside a use list — emit the parent path as
+///   the specifier (leaf = parent path itself)
+/// - `crate` / `super` — bare keyword prefixes with no path after them; skip
+fn extract_use_tree(
     node: &tree_sitter::Node<'_>,
     source: &[u8],
+    span: Span,
+    prefix: &str,
     interner: &mut Interner,
     rust_kinds: &mut HashMap<String, String>,
-) -> Option<ImportRecord> {
-    // use_declaration has a required field named "argument" that holds the
-    // actual use tree. We retrieve it via child_by_field_name.
-    let argument = node.child_by_field_name("argument")?;
+    out: &mut Vec<ImportRecord>,
+) {
+    match node.kind() {
+        "scoped_use_list" => {
+            // `<path>::{<list>}` — extract the path prefix and recurse into the list.
+            //
+            // The `path` field holds the LHS path (e.g. `std::collections` or
+            // `super`). The `list` field holds the `use_list` node.
+            let path_node = match node.child_by_field_name("path") {
+                Some(n) => n,
+                None => return,
+            };
+            let list_node = match node.child_by_field_name("list") {
+                Some(n) => n,
+                None => return,
+            };
 
-    let span = Span {
-        start: node.start_byte() as u32,
-        end: node.end_byte() as u32,
-    };
+            // Build the new accumulated prefix by concatenating the parent
+            // prefix with the text of the path node.
+            let path_text = match path_node.utf8_text(source) {
+                Ok(t) => t,
+                Err(_) => return,
+            };
+            let new_prefix = build_prefix(prefix, path_text);
 
-    match argument.kind() {
-        "use_as_clause" => {
-            // `use <path> as <alias>;`
-            // The `path` field is the use path and `alias` is the new local name.
-            extract_use_as_clause(&argument, source, span, interner, rust_kinds)
+            // Recurse into the use_list's direct children.
+            extract_use_tree(
+                &list_node,
+                source,
+                span,
+                &new_prefix,
+                interner,
+                rust_kinds,
+                out,
+            );
         }
-        "scoped_identifier" => {
-            // `use a::b::C;` (multi-segment, no alias)
-            extract_scoped_identifier(&argument, source, span, interner, rust_kinds, None)
+
+        "use_list" => {
+            // `{<item>, <item>, …}` — iterate the named children (skipping
+            // punctuation tokens like `{`, `}`, `,`).
+            let mut cursor = node.walk();
+            for child in node.children(&mut cursor) {
+                match child.kind() {
+                    // Skip structural punctuation.
+                    "{" | "}" | "," => continue,
+                    _ => extract_use_tree(&child, source, span, prefix, interner, rust_kinds, out),
+                }
+            }
         }
-        "identifier" => {
-            // `use serde;` (bare single-segment, no prefix)
-            let name = argument.utf8_text(source).ok()?;
-            let specifier_str = name.to_owned();
-            let kind = RustKind::ExternCrate;
-            rust_kinds.insert(specifier_str.clone(), kind.as_str().to_owned());
-            let specifier = ModuleSpecifier::new(interner.intern(&specifier_str));
-            Some(ImportRecord {
+
+        "use_wildcard" => {
+            // `<path>::*` — the prefix before `*` becomes the specifier.
+            //
+            // The path can be a `scoped_identifier`, an `identifier`, `crate`,
+            // `super`, or `self`. Everything up to (but not including) the `*`
+            // child is the path.
+            let wildcard_path = build_wildcard_path(node, source);
+            let full_path = build_prefix(prefix, &wildcard_path);
+            let (kind, specifier_str) = classify_and_strip(&full_path);
+
+            rust_kinds.insert(specifier_str.to_owned(), kind.as_str().to_owned());
+            let specifier = ModuleSpecifier::new(interner.intern(specifier_str));
+            let star = SymbolId::new(interner.intern("*"));
+            out.push(ImportRecord {
+                specifier,
+                names: vec![],
+                default: None,
+                namespace: Some(star),
+                is_type_only: false,
+                is_side_effect: false,
+                span,
+            });
+        }
+
+        "self" => {
+            // `use foo::{self, …}` — `self` is the module itself; emit the
+            // parent prefix as the specifier (stripping the leading keyword).
+            if prefix.is_empty() {
+                return;
+            }
+            let (kind, specifier_str) = classify_and_strip(prefix);
+            rust_kinds.insert(specifier_str.to_owned(), kind.as_str().to_owned());
+            let specifier = ModuleSpecifier::new(interner.intern(specifier_str));
+            out.push(ImportRecord {
                 specifier,
                 names: vec![],
                 default: None,
@@ -217,58 +293,83 @@ fn extract_use_declaration(
                 is_type_only: false,
                 is_side_effect: false,
                 span,
-            })
+            });
         }
-        // Nested use trees and wildcards — deferred to RUST-003.
-        "use_list" | "scoped_use_list" | "use_wildcard" => None,
-        // `use crate;` / `use super;` / `use self;` — bare keywords with no path.
-        // Unusual in practice; skip for now.
-        "crate" | "super" | "self" => None,
-        _ => None,
-    }
-}
 
-/// Extracts a `use_as_clause` node (`use <path> as <alias>`).
-///
-/// The `path` child is the underlying use path (either a `scoped_identifier`
-/// or a bare `identifier`). The `alias` field is the local binding name.
-fn extract_use_as_clause(
-    node: &tree_sitter::Node<'_>,
-    source: &[u8],
-    span: Span,
-    interner: &mut Interner,
-    rust_kinds: &mut HashMap<String, String>,
-) -> Option<ImportRecord> {
-    // `use_as_clause` has fields: `path` (the original path) and `alias` (the
-    // new local name). The `path` field corresponds to the `argument` of an
-    // ordinary use, but without its own `as` clause.
-    let path_node = node.child_by_field_name("path")?;
-    let alias_node = node.child_by_field_name("alias")?;
-    let alias_text = alias_node.utf8_text(source).ok()?;
-
-    match path_node.kind() {
-        "scoped_identifier" => {
-            // Delegate to the scoped_identifier extractor with an alias.
-            extract_scoped_identifier(
-                &path_node,
-                source,
-                span,
-                interner,
-                rust_kinds,
-                Some(alias_text),
-            )
-        }
         "identifier" => {
-            // `use serde as s;`
-            let name = path_node.utf8_text(source).ok()?;
-            let specifier_str = name.to_owned();
-            let kind = RustKind::ExternCrate;
-            rust_kinds.insert(specifier_str.clone(), kind.as_str().to_owned());
+            // Simple bare name leaf (e.g. `HashMap`, `config`).
+            let name = match node.utf8_text(source) {
+                Ok(t) => t,
+                Err(_) => return,
+            };
+            let full_path = build_prefix(prefix, name);
+            let (kind, specifier_str) = classify_and_strip(&full_path);
+            rust_kinds.insert(specifier_str.to_owned(), kind.as_str().to_owned());
+            let specifier = ModuleSpecifier::new(interner.intern(specifier_str));
+            out.push(ImportRecord {
+                specifier,
+                names: vec![],
+                default: None,
+                namespace: None,
+                is_type_only: false,
+                is_side_effect: false,
+                span,
+            });
+        }
 
-            let specifier = ModuleSpecifier::new(interner.intern(&specifier_str));
+        "scoped_identifier" => {
+            // Multi-segment path leaf (e.g. `utils::helper`, `collections::HashMap`).
+            let path_text = match node.utf8_text(source) {
+                Ok(t) => t,
+                Err(_) => return,
+            };
+            let full_path = build_prefix(prefix, path_text);
+            let (kind, specifier_str) = classify_and_strip(&full_path);
+            rust_kinds.insert(specifier_str.to_owned(), kind.as_str().to_owned());
+            let specifier = ModuleSpecifier::new(interner.intern(specifier_str));
+            out.push(ImportRecord {
+                specifier,
+                names: vec![],
+                default: None,
+                namespace: None,
+                is_type_only: false,
+                is_side_effect: false,
+                span,
+            });
+        }
+
+        "use_as_clause" => {
+            // `<path> as <alias>` — the path is either an `identifier` or a
+            // `scoped_identifier`. The alias becomes the local binding name and
+            // the last segment of the path becomes the imported name.
+            let path_node = match node.child_by_field_name("path") {
+                Some(n) => n,
+                None => return,
+            };
+            let alias_node = match node.child_by_field_name("alias") {
+                Some(n) => n,
+                None => return,
+            };
+            let alias_text = match alias_node.utf8_text(source) {
+                Ok(t) => t,
+                Err(_) => return,
+            };
+            let path_text = match path_node.utf8_text(source) {
+                Ok(t) => t,
+                Err(_) => return,
+            };
+
+            // The last segment of the path is the imported symbol name.
+            let imported_name = last_segment(path_text);
+
+            let full_path = build_prefix(prefix, path_text);
+            let (kind, specifier_str) = classify_and_strip(&full_path);
+
+            rust_kinds.insert(specifier_str.to_owned(), kind.as_str().to_owned());
+            let specifier = ModuleSpecifier::new(interner.intern(specifier_str));
             let local = SymbolId::new(interner.intern(alias_text));
-            let imported = SymbolId::new(interner.intern(name));
-            Some(ImportRecord {
+            let imported = SymbolId::new(interner.intern(imported_name));
+            out.push(ImportRecord {
                 specifier,
                 names: vec![ImportedName { local, imported }],
                 default: None,
@@ -276,104 +377,90 @@ fn extract_use_as_clause(
                 is_type_only: false,
                 is_side_effect: false,
                 span,
-            })
+            });
         }
-        // `use crate as c;` — unusual; skip.
-        _ => None,
+
+        // Bare keyword nodes that appear directly as the use_declaration's
+        // argument (e.g. `use crate;`, `use super;`, `use self;`) — unusual
+        // in practice; skip.
+        "crate" | "super" => {}
+
+        // Unknown or unsupported node kinds — skip silently.
+        _ => {}
     }
 }
 
-/// Extracts an import record from a `scoped_identifier` node.
+/// Collects the path text from a `use_wildcard` node, excluding the `*` child.
 ///
-/// Recursively inspects the leftmost node in the path chain to determine the
-/// `RustKind`, then assembles the specifier string by stripping the leading
-/// keyword prefix (`crate::`, `super::`, `self::`).
+/// A `use_wildcard` node looks like `<path>::*`. The path child can be a
+/// `scoped_identifier`, an `identifier`, `crate`, `super`, or `self`. This
+/// function returns the text of that path child. If there is no path child (a
+/// bare `*`, which is not valid Rust but which tree-sitter may produce on error
+/// recovery), it returns an empty string.
+fn build_wildcard_path(node: &tree_sitter::Node<'_>, source: &[u8]) -> String {
+    // Walk children and collect everything that is not `::` or `*`.
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        match child.kind() {
+            "::" | "*" => continue,
+            _ => {
+                if let Ok(text) = child.utf8_text(source) {
+                    return text.to_owned();
+                }
+            }
+        }
+    }
+    String::new()
+}
+
+/// Combines an accumulated `prefix` with a new `segment`, joining with `::`.
 ///
-/// `alias` is `Some(name)` when the call originates from a `use_as_clause`.
-fn extract_scoped_identifier(
-    node: &tree_sitter::Node<'_>,
-    source: &[u8],
-    span: Span,
-    interner: &mut Interner,
-    rust_kinds: &mut HashMap<String, String>,
-    alias: Option<&str>,
-) -> Option<ImportRecord> {
-    // Find the leftmost prefix to classify the kind.
-    let kind = classify_scoped_identifier(node);
-
-    // Build the full text of the scoped_identifier (e.g. "crate::foo::Bar").
-    let full_text = node.utf8_text(source).ok()?;
-
-    // Strip the leading keyword prefix to get the specifier.
-    let specifier_str = strip_prefix(full_text, kind);
-
-    rust_kinds.insert(specifier_str.to_owned(), kind.as_str().to_owned());
-    let specifier = ModuleSpecifier::new(interner.intern(specifier_str));
-
-    // For aliased imports, extract the last segment of the path as the
-    // `imported` name and use the alias as `local`.
-    let names = if let Some(alias_name) = alias {
-        // The `name` field of the outermost scoped_identifier is the imported symbol.
-        let name_node = node.child_by_field_name("name")?;
-        let imported_text = name_node.utf8_text(source).ok()?;
-        let local = SymbolId::new(interner.intern(alias_name));
-        let imported = SymbolId::new(interner.intern(imported_text));
-        vec![ImportedName { local, imported }]
+/// Returns the segment unchanged when the prefix is empty, avoiding a spurious
+/// leading `::`.
+fn build_prefix(prefix: &str, segment: &str) -> String {
+    if prefix.is_empty() {
+        segment.to_owned()
     } else {
-        vec![]
-    };
-
-    Some(ImportRecord {
-        specifier,
-        names,
-        default: None,
-        namespace: None,
-        is_type_only: false,
-        is_side_effect: false,
-        span,
-    })
-}
-
-/// Determines the [`RustKind`] of a `scoped_identifier` by walking to the
-/// leftmost node in the path chain.
-///
-/// The leftmost node is the one whose `path` field is absent (i.e. it is the
-/// root of the nested `scoped_identifier` chain). Its kind is:
-/// - `"crate"` → [`RustKind::CrateRelative`]
-/// - `"super"` → [`RustKind::SuperRelative`]
-/// - `"self"`  → [`RustKind::SelfRelative`]
-/// - `"identifier"` → [`RustKind::ExternCrate`]
-fn classify_scoped_identifier(node: &tree_sitter::Node<'_>) -> RustKind {
-    // Walk down the `path` chain until we reach the leftmost node that has no
-    // further `path` field (i.e. its `path` field is absent or is a leaf).
-    let mut current = *node;
-    while let Some(path_child) = current.child_by_field_name("path") {
-        current = path_child;
-    }
-
-    match current.kind() {
-        "crate" => RustKind::CrateRelative,
-        "super" => RustKind::SuperRelative,
-        "self" => RustKind::SelfRelative,
-        // Any identifier (e.g. "serde", "std") means external crate.
-        _ => RustKind::ExternCrate,
+        format!("{}::{}", prefix, segment)
     }
 }
 
-/// Strips the leading keyword prefix from a full use path text.
+/// Classifies the [`RustKind`] of a full path string and strips its leading
+/// keyword prefix, returning `(kind, specifier_str)`.
 ///
-/// Given the full text of a `scoped_identifier` and the detected kind, returns
-/// the portion of the path after the prefix:
-/// - `"crate::foo::Bar"` with `CrateRelative` → `"foo::Bar"`
-/// - `"super::util"` with `SuperRelative` → `"util"`
-/// - `"self::helper"` with `SelfRelative` → `"helper"`
-/// - `"serde::Serialize"` with `ExternCrate` → `"serde::Serialize"` (unchanged)
-fn strip_prefix(full_text: &str, kind: RustKind) -> &str {
-    let prefix = match kind {
-        RustKind::CrateRelative => "crate::",
-        RustKind::SuperRelative => "super::",
-        RustKind::SelfRelative => "self::",
-        RustKind::ExternCrate => return full_text,
-    };
-    full_text.strip_prefix(prefix).unwrap_or(full_text)
+/// Examples:
+/// - `"crate::foo::Bar"` → `(CrateRelative, "foo::Bar")`
+/// - `"super::util"` → `(SuperRelative, "util")`
+/// - `"self::helper"` → `(SelfRelative, "helper")`
+/// - `"serde::Serialize"` → `(ExternCrate, "serde::Serialize")`
+/// - `"crate"` → `(CrateRelative, "")` — bare `crate` keyword
+/// - `"super"` → `(SuperRelative, "")` — bare `super` keyword
+fn classify_and_strip(full_path: &str) -> (RustKind, &str) {
+    if let Some(rest) = full_path.strip_prefix("crate::") {
+        (RustKind::CrateRelative, rest)
+    } else if full_path == "crate" {
+        (RustKind::CrateRelative, "")
+    } else if let Some(rest) = full_path.strip_prefix("super::") {
+        (RustKind::SuperRelative, rest)
+    } else if full_path == "super" {
+        (RustKind::SuperRelative, "")
+    } else if let Some(rest) = full_path.strip_prefix("self::") {
+        (RustKind::SelfRelative, rest)
+    } else if full_path == "self" {
+        (RustKind::SelfRelative, "")
+    } else {
+        (RustKind::ExternCrate, full_path)
+    }
+}
+
+/// Returns the last `::`-delimited segment of a path string.
+///
+/// For example:
+/// - `"collections::HashMap"` → `"HashMap"`
+/// - `"HashMap"` → `"HashMap"`
+///
+/// Used when building `ImportedName.imported` for aliased imports inside use
+/// lists — the imported symbol is always the last named segment of the path.
+fn last_segment(path: &str) -> &str {
+    path.rsplit("::").next().unwrap_or(path)
 }

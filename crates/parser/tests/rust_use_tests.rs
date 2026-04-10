@@ -278,24 +278,33 @@ use super::helpers::Bar;
         assert_eq!(kinds["helpers::Bar"], "SuperRelative");
     }
 
-    // --- Nested use trees (use_list) are skipped for now ---
+    // --- Nested use trees (use_list) are flattened (RUST-003) ---
 
     #[test]
-    fn nested_use_list_is_skipped() {
-        // RUST-003 handles nested use trees — for now they produce no imports
+    fn nested_use_list_produces_imports() {
+        // RUST-003 implements nested use tree flattening.
+        // `use std::{collections::HashMap, fmt::Write}` yields 2 imports.
         let source = "use std::{collections::HashMap, fmt::Write};";
-        let (parsed, _, _) = parse_rust(source);
-        // use_list nodes are skipped in RUST-002
-        assert_eq!(parsed.imports.len(), 0);
+        let (parsed, interner, _) = parse_rust(source);
+        assert_eq!(parsed.imports.len(), 2);
+        let specs: Vec<&str> = parsed
+            .imports
+            .iter()
+            .map(|i| i.specifier.resolve(&interner))
+            .collect();
+        assert!(specs.contains(&"std::collections::HashMap"));
+        assert!(specs.contains(&"std::fmt::Write"));
     }
 
-    // --- Wildcard imports are skipped for now ---
+    // --- Wildcard imports produce an ImportRecord (RUST-003) ---
 
     #[test]
-    fn wildcard_import_is_skipped() {
+    fn wildcard_import_produces_import() {
+        // RUST-003 implements wildcard flattening.
         let source = "use std::io::*;";
-        let (parsed, _, _) = parse_rust(source);
-        // use_wildcard nodes are skipped in RUST-002
-        assert_eq!(parsed.imports.len(), 0);
+        let (parsed, interner, _) = parse_rust(source);
+        assert_eq!(parsed.imports.len(), 1);
+        assert_eq!(parsed.imports[0].specifier.resolve(&interner), "std::io");
+        assert_eq!(parsed.imports[0].namespace.unwrap().resolve(&interner), "*");
     }
 }
