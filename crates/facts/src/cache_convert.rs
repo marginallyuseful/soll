@@ -16,7 +16,7 @@ use filescope_core::annotations::{Annotation, Annotations};
 use filescope_core::category::{DataLanguage, FileCategory, Language};
 use filescope_core::interner::Interner;
 use filescope_core::path::RootRelativePath;
-use filescope_core::{FileId, ModuleSpecifier, Span, SymbolId};
+use filescope_core::{ConcurrentInterner, FileId, ModuleSpecifier, Span, SymbolId};
 use filescope_parser::types::{
     DynamicImportRecord, ExportKind, ExportRecord, ExportedName, ImportRecord, ImportedName,
     ParsedFile,
@@ -123,6 +123,61 @@ pub fn from_cached(cached: &CachedFileFact, interner: &mut Interner) -> crate::t
                 .dynamic_imports
                 .iter()
                 .map(|di| convert_dynamic_import_from_cached(di, interner))
+                .collect(),
+            annotations: Annotations::new(),
+        },
+        annotations,
+    }
+}
+
+/// Like [`from_cached`] but interns into a [`ConcurrentInterner`] for use in
+/// the parallel extraction phase.
+///
+/// The `ConcurrentInterner` provides thread-safe `intern(&self, &str)` so this
+/// function can be called from multiple rayon tasks without a mutable borrow.
+/// The resulting `FileFact` uses `InternId`s from the concurrent interner's ID
+/// space — they will be valid after calling
+/// [`ConcurrentInterner::into_interner`].
+pub fn from_cached_concurrent(
+    cached: &CachedFileFact,
+    interner: &ConcurrentInterner,
+) -> crate::types::FileFact {
+    let path_id = interner.intern(&cached.path);
+    let file_id = FileId::new(path_id);
+    let rel_path = RootRelativePath::new(cached.path.clone());
+
+    let annotations = Annotations::from_raw(
+        cached
+            .annotations
+            .iter()
+            .map(|ca| Annotation {
+                key: ca.key.clone(),
+                value: ca.value.clone(),
+            })
+            .collect(),
+    );
+
+    crate::types::FileFact {
+        file_id,
+        path: rel_path,
+        category: convert_category_from_cached(cached.category),
+        content_hash: crate::types::ContentHash(cached.content_hash),
+        parsed: ParsedFile {
+            file_id,
+            imports: cached
+                .imports
+                .iter()
+                .map(|imp| convert_import_from_cached_concurrent(imp, interner))
+                .collect(),
+            exports: cached
+                .exports
+                .iter()
+                .map(|exp| convert_export_from_cached_concurrent(exp, interner))
+                .collect(),
+            dynamic_imports: cached
+                .dynamic_imports
+                .iter()
+                .map(|di| convert_dynamic_import_from_cached_concurrent(di, interner))
                 .collect(),
             annotations: Annotations::new(),
         },
@@ -353,6 +408,98 @@ fn convert_dynamic_import_to_cached(
 fn convert_dynamic_import_from_cached(
     di: &CachedDynamicImportRecord,
     interner: &mut Interner,
+) -> DynamicImportRecord {
+    DynamicImportRecord {
+        specifier: ModuleSpecifier::new(interner.intern(&di.specifier)),
+        span: convert_span_from_cached(di.span),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Concurrent (ConcurrentInterner) from_cached helpers
+// ---------------------------------------------------------------------------
+
+/// Converts a [`CachedImportRecord`] into an [`ImportRecord`] using a
+/// [`ConcurrentInterner`] for thread-safe interning in the parallel phase.
+fn convert_import_from_cached_concurrent(
+    imp: &CachedImportRecord,
+    interner: &ConcurrentInterner,
+) -> ImportRecord {
+    ImportRecord {
+        specifier: ModuleSpecifier::new(interner.intern(&imp.specifier)),
+        names: imp
+            .names
+            .iter()
+            .map(|n| ImportedName {
+                local: SymbolId::new(interner.intern(&n.local)),
+                imported: SymbolId::new(interner.intern(&n.imported)),
+            })
+            .collect(),
+        default: imp
+            .default
+            .as_ref()
+            .map(|s| SymbolId::new(interner.intern(s))),
+        namespace: imp
+            .namespace
+            .as_ref()
+            .map(|s| SymbolId::new(interner.intern(s))),
+        is_type_only: imp.is_type_only,
+        is_side_effect: imp.is_side_effect,
+        span: convert_span_from_cached(imp.span),
+    }
+}
+
+/// Converts a [`CachedExportRecord`] into an [`ExportRecord`] using a
+/// [`ConcurrentInterner`] for thread-safe interning in the parallel phase.
+fn convert_export_from_cached_concurrent(
+    exp: &CachedExportRecord,
+    interner: &ConcurrentInterner,
+) -> ExportRecord {
+    ExportRecord {
+        kind: convert_export_kind_from_cached_concurrent(&exp.kind, interner),
+        names: exp
+            .names
+            .iter()
+            .map(|n| ExportedName {
+                local: SymbolId::new(interner.intern(&n.local)),
+                exported: SymbolId::new(interner.intern(&n.exported)),
+            })
+            .collect(),
+        is_type_only: exp.is_type_only,
+        span: convert_span_from_cached(exp.span),
+    }
+}
+
+/// Converts a [`CachedExportKind`] into an [`ExportKind`] using a
+/// [`ConcurrentInterner`] for thread-safe interning in the parallel phase.
+fn convert_export_kind_from_cached_concurrent(
+    kind: &CachedExportKind,
+    interner: &ConcurrentInterner,
+) -> ExportKind {
+    match kind {
+        CachedExportKind::Named => ExportKind::Named,
+        CachedExportKind::Default => ExportKind::Default,
+        CachedExportKind::ReExportNamed { source } => ExportKind::ReExportNamed {
+            source: ModuleSpecifier::new(interner.intern(source)),
+        },
+        CachedExportKind::ReExportWildcard { source } => ExportKind::ReExportWildcard {
+            source: ModuleSpecifier::new(interner.intern(source)),
+        },
+        CachedExportKind::ReExportNamespace { source, namespace } => {
+            ExportKind::ReExportNamespace {
+                source: ModuleSpecifier::new(interner.intern(source)),
+                namespace: SymbolId::new(interner.intern(namespace)),
+            }
+        }
+    }
+}
+
+/// Converts a [`CachedDynamicImportRecord`] into a [`DynamicImportRecord`]
+/// using a [`ConcurrentInterner`] for thread-safe interning in the parallel
+/// phase.
+fn convert_dynamic_import_from_cached_concurrent(
+    di: &CachedDynamicImportRecord,
+    interner: &ConcurrentInterner,
 ) -> DynamicImportRecord {
     DynamicImportRecord {
         specifier: ModuleSpecifier::new(interner.intern(&di.specifier)),

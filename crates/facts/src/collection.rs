@@ -21,8 +21,10 @@
 //! all [`InternId`] values into a shared [`ConcurrentInterner`] while still
 //! inside the rayon task. After `par_iter` completes, the `ConcurrentInterner`
 //! is converted to a sequential `Interner` via [`into_interner`](filescope_core::ConcurrentInterner::into_interner).
-//! The merge phase only needs to handle cache hits (a small fraction) and
-//! collect pre-remapped facts — no per-fact interning is required.
+//! Cache hits call [`crate::cache_convert::from_cached_concurrent`] inside the
+//! rayon task, so all interning — parsed and cached alike — happens in parallel.
+//! The merge phase only collects pre-remapped facts; no per-fact interning is
+//! required.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -41,7 +43,7 @@ use filescope_store::traits::FactsCache;
 use filescope_store::types::CachedFileFact;
 use rayon::prelude::*;
 
-use crate::cache_convert::{from_cached, to_cached};
+use crate::cache_convert::{from_cached_concurrent, to_cached};
 use crate::custom::registry::FactCollectorRegistry;
 use crate::extract::extract_file_fact;
 use crate::types::{FactsMap, FileFact};
@@ -73,22 +75,17 @@ pub struct CollectFactsContext<'a> {
 
 /// Payload produced by the parallel extraction phase for a single file.
 ///
-/// Discriminates between cache hits and misses so the merge phase can handle
-/// each case with the optimal strategy:
+/// Both cache hits and cache misses produce a `Parsed` payload — cache hits
+/// call [`crate::cache_convert::from_cached_concurrent`] inside the rayon task
+/// so all interning happens in parallel. The merge phase never needs to intern:
 ///
-/// - **`Cached`** — the file was served from tier-1 or tier-2 cache. Carries the
-///   raw `CachedFileFact` (string-based) without any local interner, deferring
-///   interning to the merge phase where it can be done directly into the shared
-///   interner.
-/// - **`Parsed`** — the file was fully parsed (cache miss or no cache). Carries the
-///   `FileFact` with `InternId`s already remapped into the shared
-///   `ConcurrentInterner`'s ID space during the parallel phase.
+/// - **`Parsed`** — the file was parsed or served from cache with `InternId`s
+///   already remapped into the shared `ConcurrentInterner`'s ID space during
+///   the parallel phase.
 /// - **`Empty`** — extraction produced no fact (unsupported language, outside root,
 ///   etc.).
 pub(crate) enum ExtractPayload {
-    /// Cache hit: raw cached fact, deferred to merge phase for interning.
-    Cached(CachedFileFact),
-    /// Cache miss: parsed fact already remapped to shared interner ID space.
+    /// Parsed or cache-hit fact already remapped to shared interner ID space.
     Parsed(FileFact),
     /// No fact produced (unsupported file, outside root, I/O error, etc.).
     Empty,
@@ -203,9 +200,9 @@ pub fn collect_facts(
     // `InternId`s into the concurrent interner's ID space before returning, so
     // the merge phase never needs to re-intern parsed facts.
     //
-    // The result tuple carries an `ExtractPayload` that distinguishes cache
-    // hits (carrying a raw `CachedFileFact`) from misses (carrying a `FileFact`
-    // already remapped into the concurrent interner's ID space).
+    // Cache hits call `from_cached_concurrent` inside each rayon task, so they
+    // arrive pre-remapped just like parsed facts. The result tuple always
+    // carries either `ExtractPayload::Parsed` (remapped) or `::Empty`.
     type ExtractResult = (
         ExtractPayload,
         DiagnosticBag,
@@ -281,8 +278,9 @@ pub fn collect_facts(
                             cached.filter(|c| c.collector_fingerprint == collector_fp)
                         {
                             tier1_hits = 1;
+                            let fact = from_cached_concurrent(&cached, &concurrent);
                             return (
-                                ExtractPayload::Cached(cached),
+                                ExtractPayload::Parsed(fact),
                                 local_diagnostics,
                                 None,
                                 None,
@@ -346,8 +344,9 @@ pub fn collect_facts(
                     if let Some(cached) = cached.filter(|c| c.collector_fingerprint == collector_fp)
                     {
                         tier2_hits = 1;
+                        let fact = from_cached_concurrent(&cached, &concurrent);
                         return (
-                            ExtractPayload::Cached(cached),
+                            ExtractPayload::Parsed(fact),
                             local_diagnostics,
                             timing,
                             None,
@@ -399,8 +398,8 @@ pub fn collect_facts(
     // phases. All parsed facts already reference IDs in this interner's space.
     *interner = concurrent.into_interner();
 
-    // Phase 2: sequential merge — collect pre-remapped facts, intern cache hits
-    // into the now-sequential interner, and write cache misses.
+    // Phase 2: sequential merge — collect pre-remapped facts (all interning was
+    // done in the parallel phase) and write cache misses to the cache backend.
     let merge_start = Instant::now();
     let mut map = FactsMap::new();
     let mut timings: Vec<(String, u128)> = Vec::new();
@@ -419,14 +418,10 @@ pub fn collect_facts(
         total_read_us += read_us;
 
         match payload {
-            ExtractPayload::Cached(ref cached) => {
-                // Cache hit: intern directly into the shared interner
-                // (single pass, no local interner involved).
-                let fact = from_cached(cached, interner);
-                map.insert(fact);
-            }
             ExtractPayload::Parsed(fact) => {
                 // Already remapped to shared interner space during par_iter.
+                // Cache hits are also interned in the parallel phase via
+                // `from_cached_concurrent`, so all payloads arrive pre-remapped.
                 map.insert(fact);
             }
             ExtractPayload::Empty => {}
