@@ -65,6 +65,7 @@ impl SourceDiscovery for ExplicitSources {
             changed_files,
             listing_ms: 0,
             diff_ms: 0,
+            git_index: None,
         })
     }
 }

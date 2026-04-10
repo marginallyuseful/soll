@@ -66,7 +66,7 @@ fn reexport_pipeline_named_reexport_creates_edge() {
         vfs: &fs,
         registry: &registry,
         cache: None,
-        git_unchanged: None,
+        cache_validator: None,
     };
     let (facts, _profile, _timing) = collect_facts(
         &["/p/src/a.ts".into(), "/p/src/index.ts".into()],
@@ -113,7 +113,7 @@ fn reexport_pipeline_wildcard_reexport_creates_edge() {
         vfs: &fs,
         registry: &registry,
         cache: None,
-        git_unchanged: None,
+        cache_validator: None,
     };
     let (facts, _profile, _timing) = collect_facts(
         &["/p/src/a.ts".into(), "/p/src/index.ts".into()],
@@ -160,7 +160,7 @@ fn reexport_pipeline_namespace_reexport_creates_edge() {
         vfs: &fs,
         registry: &registry,
         cache: None,
-        git_unchanged: None,
+        cache_validator: None,
     };
     let (facts, _profile, _timing) = collect_facts(
         &["/p/src/a.ts".into(), "/p/src/index.ts".into()],
@@ -207,7 +207,7 @@ fn reexport_pipeline_type_only_reexport_creates_type_only_edge() {
         vfs: &fs,
         registry: &registry,
         cache: None,
-        git_unchanged: None,
+        cache_validator: None,
     };
     let (facts, _profile, _timing) = collect_facts(
         &["/p/src/a.ts".into(), "/p/src/index.ts".into()],
@@ -269,7 +269,7 @@ fn reexport_pipeline_mixed_import_and_reexport() {
         vfs: &fs,
         registry: &registry,
         cache: None,
-        git_unchanged: None,
+        cache_validator: None,
     };
     let (facts, _profile, _timing) = collect_facts(
         &[

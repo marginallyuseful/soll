@@ -169,7 +169,7 @@ proptest! {
             vfs: &fs1,
             registry: &reg1,
             cache: None,
-            git_unchanged: None,
+            cache_validator: None,
         };
         let (map1, _profile1, _sub1) = collect_facts(&paths, &mut int1, &mut d1, &ctx1);
 
@@ -180,7 +180,7 @@ proptest! {
             vfs: &fs2,
             registry: &reg2,
             cache: None,
-            git_unchanged: None,
+            cache_validator: None,
         };
         let (map2, _profile2, _sub2) = collect_facts(&paths, &mut int2, &mut d2, &ctx2);
 

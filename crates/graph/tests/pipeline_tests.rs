@@ -95,7 +95,7 @@ fn pipeline_empty_pipeline_produces_no_edges() {
         vfs: &fs,
         registry: &registry,
         cache: None,
-        git_unchanged: None,
+        cache_validator: None,
     };
     let (facts, _profile, _sub_timing) =
         collect_facts(&["/p/src/a.ts".into()], &mut interner, &mut diag, &ctx);
@@ -134,7 +134,7 @@ fn pipeline_specifier_reducer_creates_edges() {
         vfs: &fs,
         registry: &registry,
         cache: None,
-        git_unchanged: None,
+        cache_validator: None,
     };
     let (facts, _profile, _sub_timing) = collect_facts(
         &["/p/src/a.ts".into(), "/p/src/b.ts".into()],
@@ -176,7 +176,7 @@ fn pipeline_enrichment_reducer_modifies_nodes() {
         vfs: &fs,
         registry: &registry,
         cache: None,
-        git_unchanged: None,
+        cache_validator: None,
     };
     let (facts, _profile, _sub_timing) =
         collect_facts(&["/p/src/index.ts".into()], &mut interner, &mut diag, &ctx);

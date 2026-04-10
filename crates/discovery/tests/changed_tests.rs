@@ -14,25 +14,32 @@ use filescope_discovery::{
 use tempfile::TempDir;
 
 /// Create a temporary git repo with an initial commit containing the given files.
+///
+/// Disables GPG/SSH commit signing to avoid blocking on credential prompts
+/// (e.g. 1Password) when global git config has `commit.gpgsign = true`.
 fn setup_repo(files: &[(&str, &str)]) -> TempDir {
     let dir = TempDir::new().unwrap();
     let root = dir.path();
 
-    Command::new("git")
-        .args(["init"])
-        .current_dir(root)
-        .output()
-        .unwrap();
-    Command::new("git")
-        .args(["config", "user.email", "test@test.com"])
-        .current_dir(root)
-        .output()
-        .unwrap();
-    Command::new("git")
-        .args(["config", "user.name", "Test"])
-        .current_dir(root)
-        .output()
-        .unwrap();
+    let git = |args: &[&str]| {
+        let output = Command::new("git")
+            .args(args)
+            .current_dir(root)
+            .output()
+            .expect("failed to execute git");
+        assert!(
+            output.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&output.stderr)
+        );
+        output
+    };
+
+    git(&["init"]);
+    git(&["config", "user.email", "test@test.com"]);
+    git(&["config", "user.name", "Test"]);
+    git(&["config", "commit.gpgsign", "false"]);
 
     for (path, content) in files {
         let file_path = root.join(path);
@@ -42,27 +49,37 @@ fn setup_repo(files: &[(&str, &str)]) -> TempDir {
         fs::write(&file_path, content).unwrap();
     }
 
-    Command::new("git")
-        .args(["add", "."])
-        .current_dir(root)
-        .output()
-        .unwrap();
-    Command::new("git")
-        .args(["commit", "-m", "initial"])
-        .current_dir(root)
-        .output()
-        .unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-m", "initial"]);
 
     dir
 }
 
-/// Helper: get the current HEAD commit hash.
-fn head_sha(root: &std::path::Path) -> String {
+/// Run a git command in the given directory, asserting success.
+///
+/// Panics with the stderr output if the command fails. This ensures that
+/// issues like signing failures are caught immediately.
+fn git(root: &std::path::Path, args: &[&str]) -> std::process::Output {
     let output = Command::new("git")
-        .args(["rev-parse", "HEAD"])
+        .args(args)
         .current_dir(root)
         .output()
-        .unwrap();
+        .expect("failed to execute git");
+    assert!(
+        output.status.success(),
+        "git {:?} failed: {}",
+        args,
+        String::from_utf8_lossy(&output.stderr)
+    );
+    output
+}
+
+/// Helper: get the current HEAD commit hash.
+///
+/// Asserts that `git rev-parse HEAD` succeeds so that a missing commit
+/// is caught immediately rather than producing a misleading ref string.
+fn head_sha(root: &std::path::Path) -> String {
+    let output = git(root, &["rev-parse", "HEAD"]);
     String::from_utf8(output.stdout).unwrap().trim().to_string()
 }
 
@@ -74,16 +91,8 @@ fn changed_files_populated_with_base_ref() {
 
     // Add a new file and commit
     fs::write(root.join("b.ts"), "new file").unwrap();
-    Command::new("git")
-        .args(["add", "."])
-        .current_dir(root)
-        .output()
-        .unwrap();
-    Command::new("git")
-        .args(["commit", "-m", "second"])
-        .current_dir(root)
-        .output()
-        .unwrap();
+    git(root, &["add", "."]);
+    git(root, &["commit", "-m", "second"]);
 
     let mut disco = GitSourceDiscovery::new();
     let options = DiscoveryOptions {
@@ -117,16 +126,8 @@ fn changed_files_are_absolute() {
     let base_ref = head_sha(root);
 
     fs::write(root.join("b.ts"), "").unwrap();
-    Command::new("git")
-        .args(["add", "."])
-        .current_dir(root)
-        .output()
-        .unwrap();
-    Command::new("git")
-        .args(["commit", "-m", "second"])
-        .current_dir(root)
-        .output()
-        .unwrap();
+    git(root, &["add", "."]);
+    git(root, &["commit", "-m", "second"]);
 
     let mut disco = GitSourceDiscovery::new();
     let options = DiscoveryOptions {
@@ -148,16 +149,8 @@ fn changed_files_filtered_by_extension() {
 
     fs::write(root.join("b.ts"), "").unwrap();
     fs::write(root.join("c.rs"), "").unwrap();
-    Command::new("git")
-        .args(["add", "."])
-        .current_dir(root)
-        .output()
-        .unwrap();
-    Command::new("git")
-        .args(["commit", "-m", "second"])
-        .current_dir(root)
-        .output()
-        .unwrap();
+    git(root, &["add", "."]);
+    git(root, &["commit", "-m", "second"]);
 
     let mut disco = GitSourceDiscovery::new();
     let options = DiscoveryOptions {
@@ -195,16 +188,8 @@ fn changed_files_includes_modified_existing_file() {
 
     // Modify existing file and commit
     fs::write(root.join("a.ts"), "modified content").unwrap();
-    Command::new("git")
-        .args(["add", "."])
-        .current_dir(root)
-        .output()
-        .unwrap();
-    Command::new("git")
-        .args(["commit", "-m", "modify a.ts"])
-        .current_dir(root)
-        .output()
-        .unwrap();
+    git(root, &["add", "."]);
+    git(root, &["commit", "-m", "modify a.ts"]);
 
     let mut disco = GitSourceDiscovery::new();
     let options = DiscoveryOptions {
@@ -227,16 +212,8 @@ fn changed_files_filtered_by_excludes() {
     fs::create_dir_all(root.join("vendor")).unwrap();
     fs::write(root.join("b.ts"), "").unwrap();
     fs::write(root.join("vendor/c.ts"), "").unwrap();
-    Command::new("git")
-        .args(["add", "."])
-        .current_dir(root)
-        .output()
-        .unwrap();
-    Command::new("git")
-        .args(["commit", "-m", "second"])
-        .current_dir(root)
-        .output()
-        .unwrap();
+    git(root, &["add", "."]);
+    git(root, &["commit", "-m", "second"]);
 
     let mut disco = GitSourceDiscovery::new();
     let options = DiscoveryOptions {

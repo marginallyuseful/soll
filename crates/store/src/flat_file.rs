@@ -22,6 +22,11 @@ use crate::types::{
     CacheFile, CacheFileEntry, CachedFileFact, CACHE_FILE_MAGIC, CACHE_FILE_VERSION,
 };
 
+/// Owned OID snapshot entry list used in the pending buffer.
+///
+/// Each element pairs a workspace-relative path string with a 20-byte git OID.
+type OidSnapshotEntries = Vec<(String, [u8; 20])>;
+
 /// Result of streaming-decoding the cache file header and entries.
 ///
 /// Contains the git revision (if stored) and the pre-built HashMap of cache
@@ -59,6 +64,10 @@ struct CacheEntry {
 /// postcard-serialized [`CacheFile`] struct containing the schema version,
 /// the stored git revision, and all entries.
 ///
+/// An optional OID snapshot file (`<cache>.oids`) stores the git object IDs
+/// recorded at the last index run. Its binary format is:
+/// `[4-byte count LE] [per entry: 2-byte path_len LE, path bytes, 20-byte OID]`
+///
 /// # Usage
 ///
 /// ```no_run
@@ -76,6 +85,8 @@ pub struct FlatFileCache {
     entries: RwLock<HashMap<String, CacheEntry>>,
     /// Buffered writes waiting for the next `flush`.
     pending: Mutex<Vec<CachedFileFact>>,
+    /// Buffered OID snapshot waiting for the next `flush`.
+    pending_oid_snapshot: Mutex<Option<OidSnapshotEntries>>,
     /// Schema version string used for invalidation.
     schema_version: String,
     /// Stored git revision from the last flush.
@@ -116,6 +127,7 @@ impl FlatFileCache {
             file_path: file_path.to_path_buf(),
             entries: RwLock::new(entries),
             pending: Mutex::new(Vec::new()),
+            pending_oid_snapshot: Mutex::new(None),
             schema_version: schema_version.to_string(),
             revision: RwLock::new(revision),
         })
@@ -203,6 +215,65 @@ impl FlatFileCache {
         }
         None
     }
+
+    /// Return the path where the OID snapshot file is stored.
+    ///
+    /// The snapshot is kept next to the main cache file with a `.oids`
+    /// extension, e.g. `/tmp/cache.oids` for `/tmp/cache.bin`.
+    fn oid_snapshot_path(&self) -> PathBuf {
+        self.file_path.with_extension("oids")
+    }
+
+    /// Encode an OID snapshot to its binary representation.
+    ///
+    /// Binary format:
+    /// `[4-byte count LE] [per entry: 2-byte path_len LE, path bytes, 20-byte OID]`
+    fn encode_oid_snapshot(entries: &OidSnapshotEntries) -> Vec<u8> {
+        let count = entries.len() as u32;
+        // Pre-allocate: 4 bytes count + per entry (2 + path_len + 20).
+        let total = 4 + entries.iter().map(|(p, _)| 2 + p.len() + 20).sum::<usize>();
+        let mut buf = Vec::with_capacity(total);
+        buf.extend_from_slice(&count.to_le_bytes());
+        for (path, oid) in entries {
+            let path_len = path.len() as u16;
+            buf.extend_from_slice(&path_len.to_le_bytes());
+            buf.extend_from_slice(path.as_bytes());
+            buf.extend_from_slice(oid);
+        }
+        buf
+    }
+
+    /// Decode an OID snapshot from its binary representation.
+    ///
+    /// Returns `None` if the bytes are too short or malformed. On success
+    /// returns a `HashMap` mapping path strings to 20-byte OIDs.
+    fn decode_oid_snapshot(data: &[u8]) -> Option<HashMap<String, [u8; 20]>> {
+        if data.len() < 4 {
+            return None;
+        }
+        let count = u32::from_le_bytes([data[0], data[1], data[2], data[3]]) as usize;
+        let mut pos = 4;
+        let mut map = HashMap::with_capacity(count);
+        for _ in 0..count {
+            if pos + 2 > data.len() {
+                return None;
+            }
+            let path_len = u16::from_le_bytes([data[pos], data[pos + 1]]) as usize;
+            pos += 2;
+            if pos + path_len + 20 > data.len() {
+                return None;
+            }
+            let path = std::str::from_utf8(&data[pos..pos + path_len])
+                .ok()?
+                .to_string();
+            pos += path_len;
+            let mut oid = [0u8; 20];
+            oid.copy_from_slice(&data[pos..pos + 20]);
+            pos += 20;
+            map.insert(path, oid);
+        }
+        Some(map)
+    }
 }
 
 impl FactsCache for FlatFileCache {
@@ -243,6 +314,9 @@ impl FactsCache for FlatFileCache {
     /// Merges pending facts into the in-memory map, serializes everything to
     /// a temporary file, fsyncs it, and atomically renames it over the cache
     /// file. This ensures readers never see a partially-written file.
+    ///
+    /// If a pending OID snapshot has been registered via `store_oid_snapshot`,
+    /// it is written atomically to `<cache>.oids` in the same flush pass.
     fn flush(&self, head_rev: Option<&str>) {
         let mut pending = self.pending.lock().expect("pending lock poisoned");
         let mut entries = self.entries.write().expect("entries lock poisoned");
@@ -309,6 +383,32 @@ impl FactsCache for FlatFileCache {
         // Update in-memory revision.
         let mut revision = self.revision.write().expect("revision lock poisoned");
         *revision = head_rev.map(String::from);
+
+        // Write pending OID snapshot if present.
+        let mut oid_pending = self
+            .pending_oid_snapshot
+            .lock()
+            .expect("pending_oid_snapshot lock poisoned");
+        if let Some(snapshot) = oid_pending.take() {
+            let encoded = Self::encode_oid_snapshot(&snapshot);
+            let oids_path = self.oid_snapshot_path();
+            let oids_tmp = oids_path.with_extension("oids.tmp");
+            match std::fs::File::create(&oids_tmp) {
+                Ok(mut f) => {
+                    if f.write_all(&encoded).is_ok() && f.sync_all().is_ok() {
+                        drop(f);
+                        if let Err(e) = std::fs::rename(&oids_tmp, &oids_path) {
+                            eprintln!("filescope: oid snapshot flush failed (rename): {e}");
+                        }
+                    } else {
+                        eprintln!("filescope: oid snapshot flush failed (write/fsync)");
+                    }
+                }
+                Err(e) => {
+                    eprintln!("filescope: oid snapshot flush failed (create): {e}");
+                }
+            }
+        }
     }
 
     /// Return the stored git revision from the last flush.
@@ -318,5 +418,31 @@ impl FactsCache for FlatFileCache {
     fn stored_revision(&self) -> Option<String> {
         let revision = self.revision.read().expect("revision lock poisoned");
         revision.clone()
+    }
+
+    /// Buffer an OID snapshot to be written on the next `flush`.
+    ///
+    /// The entries are cloned from the caller's slices into owned storage.
+    /// Calling this method multiple times before `flush` replaces the previous
+    /// snapshot; only the last call's data is persisted.
+    fn store_oid_snapshot(&self, entries: &[(&str, &[u8; 20])]) {
+        let owned: Vec<(String, [u8; 20])> = entries
+            .iter()
+            .map(|(path, oid)| (path.to_string(), **oid))
+            .collect();
+        let mut guard = self
+            .pending_oid_snapshot
+            .lock()
+            .expect("pending_oid_snapshot lock poisoned");
+        *guard = Some(owned);
+    }
+
+    /// Load the OID snapshot written by the last `flush`.
+    ///
+    /// Reads the `.oids` file from disk and decodes the binary format. Returns
+    /// `None` if the file does not exist or is malformed.
+    fn load_oid_snapshot(&self) -> Option<std::collections::HashMap<String, [u8; 20]>> {
+        let data = std::fs::read(self.oid_snapshot_path()).ok()?;
+        Self::decode_oid_snapshot(&data)
     }
 }

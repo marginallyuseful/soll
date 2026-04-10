@@ -1,0 +1,135 @@
+//! Cache validation against the Git index.
+//!
+//! `CacheValidator` determines per-file tier-1 cache eligibility by combining
+//! two orthogonal signals:
+//!
+//! 1. **OID diffing** — the 20-byte object ID recorded in the current index is
+//!    compared against the snapshot stored in the filescope cache.  A mismatch
+//!    means the file was staged or committed since the last cache write.
+//!
+//! 2. **Filesystem stat validation** — even when OIDs agree, the working-tree
+//!    copy may have been modified without a `git add`.  `IndexStat::matches`
+//!    checks file size and mtime against the index stat recorded at staging
+//!    time, mirroring the same heuristic `git status` uses.
+//!
+//! Combining both signals keeps false-negatives (stale cache hits) at zero
+//! while avoiding expensive re-hashing of unchanged files.
+
+use std::collections::HashMap;
+use std::path::Path;
+
+use bstr::BString;
+use rustc_hash::FxHashSet;
+
+use crate::parse::{GitIndex, IndexStat};
+
+// ── Public API ────────────────────────────────────────────────────────────────
+
+/// Validates filescope parse-cache entries against the current Git index.
+///
+/// # Construction
+///
+/// ```rust,ignore
+/// let current = GitIndex::parse(&index_bytes).unwrap();
+/// let validator = CacheValidator::new(&current, &stored_oids);
+/// ```
+///
+/// # Usage
+///
+/// Call [`CacheValidator::is_unchanged`] for each file you want to look up in
+/// the tier-1 cache.  When it returns `true` the cached parse result is still
+/// valid; when it returns `false` you must re-parse and re-cache.
+pub struct CacheValidator {
+    /// Workspace-relative paths whose index OID differs from the stored
+    /// snapshot.  Membership here means the file was staged or committed since
+    /// the last cache write — it is *definitely* changed.
+    changed_oids: FxHashSet<BString>,
+    /// Current index stat fields keyed by workspace-relative path.
+    ///
+    /// Used in the second validation step: even when OIDs agree, the
+    /// working-tree file may have been modified without a `git add`.
+    index_stats: HashMap<BString, IndexStat>,
+}
+
+impl CacheValidator {
+    /// Build a validator by diffing current index OIDs against stored OIDs.
+    ///
+    /// `current_index` is the freshly parsed `.git/index`.  `stored_oids` is
+    /// the OID snapshot previously persisted by the filescope cache layer,
+    /// mapping workspace-relative path strings to 20-byte object identifiers.
+    ///
+    /// Any path whose current OID differs from the stored OID is added to the
+    /// `changed_oids` set and will fail `is_unchanged` immediately.
+    pub fn new(current_index: &GitIndex, stored_oids: &HashMap<String, [u8; 20]>) -> Self {
+        let mut changed_oids = FxHashSet::default();
+        let mut index_stats = HashMap::with_capacity(current_index.len());
+
+        for entry in current_index.entries() {
+            // Record the stat unconditionally — needed for unstaged-change detection.
+            index_stats.insert(entry.path.clone(), entry.stat);
+
+            // Look up the stored OID for this path.
+            let path_str = entry.path.to_string();
+            match stored_oids.get(&path_str) {
+                Some(stored) if stored == &entry.oid => {
+                    // OIDs agree — this path is not in the changed set.
+                }
+                _ => {
+                    // Either the path is new (not in stored snapshot) or the
+                    // OID has changed since the last cache write.
+                    changed_oids.insert(entry.path.clone());
+                }
+            }
+        }
+
+        CacheValidator {
+            changed_oids,
+            index_stats,
+        }
+    }
+
+    /// Check if a file is eligible for tier-1 cache lookup.
+    ///
+    /// Returns `true` only when **both** conditions hold:
+    ///
+    /// 1. The file's index OID matches the stored OID (no committed/staged
+    ///    changes since the last cache write).
+    /// 2. The file's filesystem stat matches the index stat recorded at `git
+    ///    add` time (no unstaged modifications in the working tree).
+    ///
+    /// `abs_path` is the absolute path to the file on disk.  `root` is the
+    /// workspace root used to derive the index-relative path.
+    ///
+    /// Returns `false` for untracked files, deleted files, or any path that
+    /// cannot be stripped relative to `root`.
+    pub fn is_unchanged(&self, abs_path: &Path, root: &Path) -> bool {
+        // Step 1: derive the workspace-relative path.
+        let rel = match abs_path.strip_prefix(root) {
+            Ok(r) => r,
+            Err(_) => return false,
+        };
+
+        // Convert to a byte string for index lookups (paths may be non-UTF-8).
+        let rel_bstr = BString::from(rel.to_string_lossy().as_bytes());
+
+        // Step 2: OID check — if the path is in the changed set it's stale.
+        if self.changed_oids.contains(&rel_bstr) {
+            return false;
+        }
+
+        // Step 3: stat lookup — untracked files are not in the index.
+        let index_stat = match self.index_stats.get(&rel_bstr) {
+            Some(s) => s,
+            None => return false,
+        };
+
+        // Step 4: filesystem stat — deleted or unreadable files are stale.
+        let meta = match std::fs::metadata(abs_path) {
+            Ok(m) => m,
+            Err(_) => return false,
+        };
+
+        // Step 5: compare size + mtime.
+        index_stat.matches(&meta)
+    }
+}

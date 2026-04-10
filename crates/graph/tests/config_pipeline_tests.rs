@@ -28,7 +28,7 @@ mod config_pipeline_wiring {
             vfs: &fs,
             file_set: None,
             extension_index: None,
-            git_unchanged: None,
+            cache_validator: None,
         };
         let (result, _timing) = FactsPipelineBuilder::new()
             .with_config(config)
@@ -79,7 +79,7 @@ mod config_pipeline_wiring {
             vfs: &fs,
             file_set: None,
             extension_index: None,
-            git_unchanged: None,
+            cache_validator: None,
         };
         let (result, _timing) = FactsPipelineBuilder::new()
             .with_config(FilescopeConfig::default())
@@ -113,7 +113,7 @@ mod config_pipeline_wiring {
             vfs: &fs,
             file_set: None,
             extension_index: None,
-            git_unchanged: None,
+            cache_validator: None,
         };
         let (result, _timing) = FactsPipelineBuilder::new()
             .with_config(cfg)

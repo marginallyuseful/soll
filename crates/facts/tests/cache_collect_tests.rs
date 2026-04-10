@@ -2,7 +2,7 @@
 //!
 //! Verifies that `collect_facts` correctly integrates with `FactsCache`:
 //!
-//! - Tier 1: path-only lookup when `git_unchanged` covers the file.
+//! - Tier 1: CacheValidator-based path-only lookup (tested at the git-index layer).
 //! - Tier 2: content-addressed lookup after reading + hashing.
 //! - Tier 3: full extraction on cache miss, with write-back.
 //! - `cache=None` path works identically to pre-cache behaviour.
@@ -15,7 +15,6 @@ use filescope_facts::collection::{collect_facts, CollectFactsContext};
 use filescope_facts::custom::registry::FactCollectorRegistry;
 use filescope_store::memory::MemoryFactsCache;
 use filescope_store::traits::FactsCache;
-use rustc_hash::FxHashSet;
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -35,12 +34,15 @@ fn make_fs(entries: &[(&str, &str)]) -> MemoryFs {
     fs
 }
 
-/// Runs `collect_facts` with the given cache and git_unchanged set.
+/// Runs `collect_facts` with the given cache and no cache_validator.
+///
+/// Tier-1 (CacheValidator-based) lookups are not exercised here because
+/// `CacheValidator` requires a real git index and filesystem stats. Those
+/// are tested at the `filescope-git-index` crate level.
 fn run_collect(
     files: &[PathBuf],
     fs: &MemoryFs,
     cache: Option<&Arc<dyn FactsCache>>,
-    git_unchanged: Option<&FxHashSet<PathBuf>>,
 ) -> (
     filescope_facts::types::FactsMap,
     filescope_facts::collection::CollectFactsTiming,
@@ -53,7 +55,7 @@ fn run_collect(
         vfs: fs,
         registry: &registry,
         cache,
-        git_unchanged,
+        cache_validator: None,
     };
     let (map, _profile, timing) = collect_facts(files, &mut interner, &mut diagnostics, &ctx);
     (map, timing)
@@ -75,7 +77,7 @@ fn cache_collect_empty_cache_all_misses() {
         PathBuf::from("/project/src/b.ts"),
     ];
 
-    let (map, timing) = run_collect(&files, &fs, Some(&cache), None);
+    let (map, timing) = run_collect(&files, &fs, Some(&cache));
 
     assert_eq!(map.len(), 2, "both files should produce facts");
     assert_eq!(timing.cache_tier1_hits, 0, "no tier-1 hits on empty cache");
@@ -84,50 +86,17 @@ fn cache_collect_empty_cache_all_misses() {
 }
 
 #[test]
-fn cache_collect_second_call_git_unchanged_tier1_hits() {
-    let fs = make_fs(&[
-        ("/project/src/a.ts", "export const a = 1;"),
-        ("/project/src/b.ts", "export const b = 2;"),
-    ]);
-    let cache: Arc<dyn FactsCache> = Arc::new(MemoryFactsCache::new());
-    let files = vec![
-        PathBuf::from("/project/src/a.ts"),
-        PathBuf::from("/project/src/b.ts"),
-    ];
-
-    // First call: populates the cache (all misses).
-    let (map1, timing1) = run_collect(&files, &fs, Some(&cache), None);
-    assert_eq!(map1.len(), 2);
-    assert_eq!(timing1.cache_misses, 2);
-
-    // Second call: all files in git_unchanged → tier 1 hits.
-    let mut unchanged: FxHashSet<PathBuf> = FxHashSet::default();
-    unchanged.insert(PathBuf::from("/project/src/a.ts"));
-    unchanged.insert(PathBuf::from("/project/src/b.ts"));
-
-    let (map2, timing2) = run_collect(&files, &fs, Some(&cache), Some(&unchanged));
-
-    assert_eq!(map2.len(), 2, "both files should produce facts from cache");
-    assert_eq!(
-        timing2.cache_tier1_hits, 2,
-        "both files should be tier-1 hits"
-    );
-    assert_eq!(timing2.cache_tier2_hits, 0);
-    assert_eq!(timing2.cache_misses, 0);
-}
-
-#[test]
-fn cache_collect_same_content_without_git_unchanged_tier2_hits() {
+fn cache_collect_same_content_without_validator_tier2_hits() {
     let fs = make_fs(&[("/project/src/a.ts", "export const a = 1;")]);
     let cache: Arc<dyn FactsCache> = Arc::new(MemoryFactsCache::new());
     let files = vec![PathBuf::from("/project/src/a.ts")];
 
     // First call: populates the cache.
-    let (_, timing1) = run_collect(&files, &fs, Some(&cache), None);
+    let (_, timing1) = run_collect(&files, &fs, Some(&cache));
     assert_eq!(timing1.cache_misses, 1);
 
-    // Second call: no git_unchanged set, but content is the same → tier 2 hit.
-    let (map2, timing2) = run_collect(&files, &fs, Some(&cache), None);
+    // Second call: no cache_validator, but content is the same → tier 2 hit.
+    let (map2, timing2) = run_collect(&files, &fs, Some(&cache));
 
     assert_eq!(
         map2.len(),
@@ -155,7 +124,7 @@ fn cache_collect_changed_content_causes_miss() {
     ];
 
     // First call: populates cache.
-    let (_, timing1) = run_collect(&files, &fs1, Some(&cache), None);
+    let (_, timing1) = run_collect(&files, &fs1, Some(&cache));
     assert_eq!(timing1.cache_misses, 2);
 
     // Second call with changed content for b.ts.
@@ -164,7 +133,7 @@ fn cache_collect_changed_content_causes_miss() {
         ("/project/src/b.ts", "export const b_changed = 99;"),
     ]);
 
-    let (map2, timing2) = run_collect(&files, &fs2, Some(&cache), None);
+    let (map2, timing2) = run_collect(&files, &fs2, Some(&cache));
 
     assert_eq!(map2.len(), 2, "both files should produce facts");
     assert_eq!(
@@ -186,7 +155,7 @@ fn cache_collect_cache_none_works_identically() {
     ];
 
     // Call without cache — should work just like the original behaviour.
-    let (map, timing) = run_collect(&files, &fs, None, None);
+    let (map, timing) = run_collect(&files, &fs, None);
 
     assert_eq!(
         map.len(),

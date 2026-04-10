@@ -1,0 +1,6 @@
+{
+  "name": "index-native-perf",
+  "description": "Index-native performance optimization — custom git index parser, ODB reader, gix removal",
+  "status": "todo",
+  "tasks": []
+}

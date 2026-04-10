@@ -1,17 +1,17 @@
-//! Git-based source discovery using the repository index and working tree.
+//! Git-based source discovery using our custom git-index and git-odb crates.
 //!
-//! [`GitSourceDiscovery`] reads the git index via `gix` (gitoxide) for
-//! tracked files and uses the gix dirwalk API for untracked file detection.
-//! This is the default discoverer used when no explicit file list is provided.
+//! [`GitSourceDiscovery`] reads the git index via `filescope-git-index` for
+//! tracked files and uses the `ignore` crate's parallel walker for untracked
+//! file detection. This is the default discoverer used when no explicit file
+//! list is provided.
 //!
 //! # Caching
 //!
-//! The struct keeps an open [`gix::Repository`] handle and a parsed
-//! [`gix::index::File`] between calls. The index is re-parsed only when the
-//! mtime or file size of `.git/index` changes, following the same stat-based
-//! invalidation strategy that git itself uses. This avoids redundant disk I/O
-//! on repeated invocations within the same process (e.g., the language-server
-//! or watch mode).
+//! The struct keeps a parsed [`filescope_git_index::GitIndex`] between calls.
+//! The index is re-parsed only when the mtime or file size of `.git/index`
+//! changes, following the same stat-based invalidation strategy that git itself
+//! uses. This avoids redundant disk I/O on repeated invocations within the
+//! same process (e.g., the language-server or watch mode).
 //!
 //! # Modes
 //!
@@ -25,7 +25,11 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime};
+
+use filescope_git_index::GitIndex;
+use filescope_git_odb::GitOdb;
 
 use crate::error::DiscoveryError;
 use crate::filter::apply_filters;
@@ -52,25 +56,22 @@ struct IndexStat {
 /// skip re-parsing the index when the underlying `.git/index` file has not
 /// changed on disk.
 struct CachedIndex {
-    /// The reference-counted git index snapshot, ready to iterate entries.
-    index: gix::worktree::Index,
+    /// The parsed git index snapshot, ready to iterate entries.
+    index: GitIndex,
     /// The stat identity of `.git/index` when this cache was filled.
     stat: IndexStat,
 }
 
-/// Git-based source discovery using the repository index and working tree.
+/// Git-based source discovery using our custom git-index and git-odb crates.
 ///
-/// Keeps a cached [`gix::Repository`] handle (opened once, on first use) and
-/// a [`CachedIndex`] that is invalidated by mtime+size when `.git/index`
-/// changes. This avoids the cost of re-opening the repository and re-parsing
-/// the index on every `discover` call, which matters in long-lived processes
-/// such as a language server or watch-mode daemon.
+/// Keeps a [`CachedIndex`] that is invalidated by mtime+size when `.git/index`
+/// changes. This avoids the cost of re-parsing the index on every `discover`
+/// call, which matters in long-lived processes such as a language server or
+/// watch-mode daemon.
 ///
 /// Construct via [`GitSourceDiscovery::new`] (lazy) or [`GitSourceDiscovery::open`]
 /// (eager), then call [`SourceDiscovery::discover`] with the desired options.
 pub struct GitSourceDiscovery {
-    /// The opened repository handle, initialised on first use.
-    repo: Option<gix::Repository>,
     /// Parsed git index with its stat for invalidation.
     cached_index: Option<CachedIndex>,
 }
@@ -78,40 +79,25 @@ pub struct GitSourceDiscovery {
 impl GitSourceDiscovery {
     /// Create a new git-based discoverer with lazy initialisation.
     ///
-    /// The repository is opened and the index is parsed on the first
-    /// [`SourceDiscovery::discover`] call. Prefer [`Self::open`] when
-    /// you already know the root and want to catch repository errors early.
+    /// The index is parsed on the first [`SourceDiscovery::discover`] call.
+    /// Prefer [`Self::open`] when you already know the root and want to catch
+    /// repository errors early.
     pub fn new() -> Self {
-        Self {
-            repo: None,
-            cached_index: None,
-        }
+        Self { cached_index: None }
     }
 
     /// Open the repository at `root` eagerly and return a ready discoverer.
     ///
     /// Use this when you want to validate that `root` is inside a git repository
     /// before the first `discover` call. Returns [`DiscoveryError::Git`] if the
-    /// repository cannot be opened.
+    /// `.git` directory cannot be found.
     pub fn open(root: &Path) -> Result<Self, DiscoveryError> {
-        let repo = gix::open(root).map_err(|e| DiscoveryError::Git(Box::new(e)))?;
-        Ok(Self {
-            repo: Some(repo),
-            cached_index: None,
-        })
-    }
-
-    /// Return a reference to the open repository, opening it if necessary.
-    ///
-    /// After the first successful call `self.repo` is always `Some`, so
-    /// subsequent calls are a no-op. This avoids reopening the
-    /// repository on every `discover` invocation.
-    fn ensure_repo(&mut self, root: &Path) -> Result<&gix::Repository, DiscoveryError> {
-        if self.repo.is_none() {
-            let repo = gix::open(root).map_err(|e| DiscoveryError::Git(Box::new(e)))?;
-            self.repo = Some(repo);
+        let git_dir = resolve_git_dir(root)
+            .ok_or_else(|| DiscoveryError::Git("not a git repository (no .git found)".into()))?;
+        if !git_dir.exists() {
+            return Err(DiscoveryError::Git("git directory does not exist".into()));
         }
-        Ok(self.repo.as_ref().expect("repo was just set"))
+        Ok(Self { cached_index: None })
     }
 
     /// Return a reference to the cached index, re-parsing it only if stale.
@@ -119,21 +105,26 @@ impl GitSourceDiscovery {
     /// Staleness is determined by comparing both the `modified` timestamp and
     /// file size of `.git/index` against the values stored in [`CachedIndex::stat`].
     /// This mirrors git's own stat cache invalidation strategy.
-    fn ensure_index(&mut self, root: &Path) -> Result<&gix::worktree::Index, DiscoveryError> {
-        let current_stat = index_stat(root);
+    fn ensure_index(&mut self, root: &Path) -> Result<&GitIndex, DiscoveryError> {
+        let git_dir = resolve_git_dir(root)
+            .ok_or_else(|| DiscoveryError::Git("not a git repository (no .git found)".into()))?;
+        let index_path = git_dir.join("index");
+        let current_stat = index_stat_from_path(&index_path);
         let needs_refresh = match (&self.cached_index, &current_stat) {
             (Some(cached), Some(stat)) => cached.stat != *stat,
             _ => true,
         };
 
         if needs_refresh {
-            self.ensure_repo(root)?;
-            let index = self
-                .repo
-                .as_ref()
-                .expect("repo was just ensured")
-                .index_or_empty()
-                .map_err(|e| DiscoveryError::Git(Box::new(e)))?;
+            // Handle missing index (e.g. freshly initialised repo with no commits).
+            let index = match std::fs::read(&index_path) {
+                Ok(data) => GitIndex::parse(&data)
+                    .ok_or_else(|| DiscoveryError::Git("failed to parse .git/index".into()))?,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    GitIndex::from_entries(Vec::new())
+                }
+                Err(e) => return Err(DiscoveryError::Io(e)),
+            };
             self.cached_index = Some(CachedIndex {
                 index,
                 stat: current_stat.unwrap_or(IndexStat {
@@ -189,7 +180,7 @@ impl GitSourceDiscovery {
         options: &DiscoveryOptions,
     ) -> Result<SourceSnapshot, DiscoveryError> {
         let listing_start = Instant::now();
-        let files = self.collect_tracked_files(root)?;
+        let (files, git_index) = self.collect_tracked_files(root)?;
         let filtered = apply_filters(files, root, options);
         let listing_ms = listing_start.elapsed().as_millis() as u64;
 
@@ -202,15 +193,16 @@ impl GitSourceDiscovery {
             changed_files,
             listing_ms,
             diff_ms,
+            git_index: Some(git_index),
         })
     }
 
     /// Discover all files visible to the developer: tracked + untracked non-ignored.
     ///
     /// Runs tracked-file collection (index read) and untracked-file collection
-    /// (gix dirwalk) in parallel via [`rayon::join`], so total wall-clock time is
-    /// `max(tracked, untracked)` instead of `tracked + untracked`. The two result
-    /// sets are deduplicated using a borrowed `HashSet<&Path>` (zero clones).
+    /// (ignore crate parallel walker) in parallel via [`rayon::join`], so total
+    /// wall-clock time is `max(tracked, untracked)` instead of `tracked + untracked`.
+    /// The two result sets are deduplicated using a borrowed `HashSet<&Path>`.
     fn discover_all(
         &mut self,
         root: &Path,
@@ -218,53 +210,34 @@ impl GitSourceDiscovery {
     ) -> Result<SourceSnapshot, DiscoveryError> {
         let listing_start = Instant::now();
 
-        // Run both collections in parallel. Each closure opens its own repo
-        // because gix::Repository is !Sync. The cost of the second open is
-        // small compared to the wall-clock savings from overlapping I/O.
-        let (tracked_result, untracked_result) = rayon::join(
-            || -> Result<Vec<PathBuf>, DiscoveryError> {
-                let repo = gix::open(root).map_err(|e| DiscoveryError::Git(Box::new(e)))?;
-                let index = repo
-                    .index_or_empty()
-                    .map_err(|e| DiscoveryError::Git(Box::new(e)))?;
-                let mut files = Vec::with_capacity(index.entries().len());
-                for entry in index.entries() {
-                    let path_bstr = entry.path(&index);
-                    files.push(root.join(PathBuf::from(path_bstr.to_string())));
-                }
-                Ok(files)
-            },
-            || -> Result<Vec<PathBuf>, DiscoveryError> {
-                let repo = gix::open(root).map_err(|e| DiscoveryError::Git(Box::new(e)))?;
-                let index = repo
-                    .index_or_empty()
-                    .map_err(|e| DiscoveryError::Git(Box::new(e)))?;
-                let dw_options = repo
-                    .dirwalk_options()
-                    .map_err(|e| DiscoveryError::Git(Box::new(e)))?
-                    .emit_untracked(gix::dir::walk::EmissionMode::Matching);
-                let iter = repo
-                    .dirwalk_iter(
-                        index,
-                        std::iter::empty::<gix::bstr::BString>(),
-                        Default::default(),
-                        dw_options,
-                    )
-                    .map_err(|e| DiscoveryError::Git(Box::new(e)))?;
-                let mut files = Vec::new();
-                for item in iter {
-                    let item = item.map_err(|e| DiscoveryError::Git(Box::new(e)))?;
-                    if item.entry.status == gix::dir::entry::Status::Untracked {
-                        let rel = gix::path::from_bstr(item.entry.rela_path);
-                        files.push(root.join(rel));
-                    }
-                }
-                Ok(files)
-            },
-        );
+        // We need to read the index once for the tracked path and also pass
+        // a copy of the git_index to the snapshot. Since GitIndex is Clone,
+        // we parse it here and share.
+        let git_dir = resolve_git_dir(root)
+            .ok_or_else(|| DiscoveryError::Git("not a git repository (no .git found)".into()))?;
+        let index_path = git_dir.join("index");
+        let git_index = match std::fs::read(&index_path) {
+            Ok(data) => GitIndex::parse(&data)
+                .ok_or_else(|| DiscoveryError::Git("failed to parse .git/index".into()))?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                GitIndex::from_entries(Vec::new())
+            }
+            Err(e) => return Err(DiscoveryError::Io(e)),
+        };
 
-        let tracked = tracked_result?;
-        let untracked = untracked_result?;
+        // Collect tracked files from the parsed index.
+        let tracked: Vec<PathBuf> = git_index
+            .entries()
+            .iter()
+            .map(|entry| {
+                let path_str = String::from_utf8_lossy(entry.path.as_ref());
+                root.join(path_str.as_ref())
+            })
+            .collect();
+
+        // Collect untracked files using the ignore crate's parallel walker.
+        let root_owned = root.to_path_buf();
+        let untracked = collect_untracked_files(&root_owned)?;
 
         // Deduplicate using a borrowed set (zero PathBuf clones).
         let novel_untracked: Vec<PathBuf> = {
@@ -291,6 +264,7 @@ impl GitSourceDiscovery {
             changed_files,
             listing_ms,
             diff_ms,
+            git_index: Some(git_index),
         })
     }
 
@@ -309,12 +283,10 @@ impl GitSourceDiscovery {
         }
     }
 
-    /// Compute files changed between a base ref and HEAD using in-process gix tree diff.
+    /// Compute files changed between a base ref and HEAD using in-process git-odb tree diff.
     ///
-    /// Resolves both refs to their commit trees and uses the low-level
-    /// [`gix_diff::tree`] API to walk changes by OID comparison only — no blob
-    /// diffing, no rename tracking. This avoids the ~150ms overhead of spawning
-    /// a `git diff` subprocess.
+    /// Resolves both refs to their commit OIDs and uses [`GitOdb::diff_tree_paths`]
+    /// to walk changes by OID comparison only — no blob diffing, no rename tracking.
     ///
     /// Returns absolute paths filtered by the same extension/exclude rules as the
     /// main file list. Returns [`DiscoveryError::InvalidBaseRef`] if the ref cannot
@@ -325,71 +297,30 @@ impl GitSourceDiscovery {
         base_ref: &str,
         options: &DiscoveryOptions,
     ) -> Result<Vec<PathBuf>, DiscoveryError> {
-        self.ensure_repo(root)?;
-        let repo = self.repo.as_ref().expect("repo was just ensured");
+        let odb = GitOdb::open(root).ok_or_else(|| DiscoveryError::InvalidBaseRef {
+            ref_name: base_ref.to_string(),
+            reason: "cannot open git object database".to_string(),
+        })?;
 
-        // Resolve base ref and HEAD to tree objects.
-        let base_id = repo
-            .rev_parse_single(base_ref)
-            .map_err(|_| DiscoveryError::InvalidBaseRef {
+        // Resolve base ref.
+        let base_oid = resolve_ref_to_oid(&odb, root, base_ref).ok_or_else(|| {
+            DiscoveryError::InvalidBaseRef {
                 ref_name: base_ref.to_string(),
                 reason: format!("cannot resolve '{base_ref}'"),
-            })?
-            .detach();
+            }
+        })?;
 
-        let head_id = repo
-            .rev_parse_single("HEAD")
-            .map_err(|e| DiscoveryError::Git(Box::new(e)))?
-            .detach();
+        // Resolve HEAD.
+        let head_oid = odb
+            .resolve_ref("HEAD")
+            .ok_or_else(|| DiscoveryError::Git("cannot resolve HEAD".into()))?;
 
-        let base_tree = repo
-            .find_object(base_id)
-            .map_err(|e| DiscoveryError::Git(Box::new(e)))?
-            .peel_to_tree()
-            .map_err(|e| DiscoveryError::Git(Box::new(e)))?;
+        // Diff the two trees.
+        let changed_paths = odb
+            .diff_tree_paths(&base_oid, &head_oid)
+            .ok_or_else(|| DiscoveryError::Git("tree diff failed".into()))?;
 
-        let head_tree = repo
-            .find_object(head_id)
-            .map_err(|e| DiscoveryError::Git(Box::new(e)))?
-            .peel_to_tree()
-            .map_err(|e| DiscoveryError::Git(Box::new(e)))?;
-
-        // Low-level tree diff: compares entries by OID only, no blob diffing.
-        let mut recorder = gix_diff::tree::Recorder::default();
-        gix_diff::tree(
-            gix_object::TreeRefIter::from_bytes(&base_tree.data),
-            gix_object::TreeRefIter::from_bytes(&head_tree.data),
-            gix_diff::tree::State::default(),
-            &repo.objects,
-            &mut recorder,
-        )
-        .map_err(|e| DiscoveryError::Git(Box::new(e)))?;
-
-        // Collect non-tree changes as absolute paths.
-        use gix_diff::tree::recorder::Change as RecChange;
-        let files: Vec<PathBuf> = recorder
-            .records
-            .iter()
-            .filter_map(|change| {
-                let (path, mode) = match change {
-                    RecChange::Addition {
-                        path, entry_mode, ..
-                    } => (path, entry_mode),
-                    RecChange::Deletion {
-                        path, entry_mode, ..
-                    } => (path, entry_mode),
-                    RecChange::Modification {
-                        path, entry_mode, ..
-                    } => (path, entry_mode),
-                };
-                // Skip tree (directory) entries — only collect file-level changes.
-                if mode.is_tree() {
-                    return None;
-                }
-                let rel = gix::path::from_bstr(gix::bstr::BStr::new(path.as_slice()));
-                Some(root.join(rel))
-            })
-            .collect();
+        let files: Vec<PathBuf> = changed_paths.iter().map(|rel| root.join(rel)).collect();
 
         Ok(apply_filters(files, root, options))
     }
@@ -398,32 +329,42 @@ impl GitSourceDiscovery {
     ///
     /// Uses [`Self::ensure_index`] to obtain a potentially-cached index,
     /// then iterates its entries to produce a list of absolute paths.
-    fn collect_tracked_files(&mut self, root: &Path) -> Result<Vec<PathBuf>, DiscoveryError> {
+    /// Also returns a clone of the parsed `GitIndex` for the snapshot.
+    fn collect_tracked_files(
+        &mut self,
+        root: &Path,
+    ) -> Result<(Vec<PathBuf>, GitIndex), DiscoveryError> {
         let index = self.ensure_index(root)?;
 
-        let mut files: Vec<PathBuf> = Vec::with_capacity(index.entries().len());
+        let mut files: Vec<PathBuf> = Vec::with_capacity(index.len());
         for entry in index.entries() {
-            let path_bstr = entry.path(index);
-            let rel_path = PathBuf::from(path_bstr.to_string());
-            files.push(root.join(rel_path));
+            let path_str = String::from_utf8_lossy(entry.path.as_ref());
+            files.push(root.join(path_str.as_ref()));
         }
 
-        Ok(files)
+        let git_index = index.clone();
+        Ok((files, git_index))
     }
 
     /// Finds the git repository root from any directory within a repo.
     ///
-    /// Opens the repository via `gix::discover` which walks up the directory
-    /// tree to find the `.git` directory, then returns the canonicalized
-    /// working directory path. Returns [`DiscoveryError::Git`] if the
-    /// directory is not inside a git repository.
+    /// Walks up the directory tree looking for a `.git` directory or file.
+    /// Returns the canonicalized working directory path.
+    /// Returns [`DiscoveryError::Git`] if the directory is not inside a
+    /// git repository.
     pub fn find_git_root(dir: &Path) -> Result<PathBuf, DiscoveryError> {
-        let repo = gix::discover(dir).map_err(|e| DiscoveryError::Git(Box::new(e)))?;
-        let work_dir = repo
-            .work_dir()
-            .ok_or_else(|| DiscoveryError::Git("bare repository has no working directory".into()))?
-            .to_path_buf();
-        std::fs::canonicalize(&work_dir).map_err(DiscoveryError::Io)
+        let mut current = dir.to_path_buf();
+        loop {
+            let dot_git = current.join(".git");
+            if dot_git.exists() {
+                return std::fs::canonicalize(&current).map_err(DiscoveryError::Io);
+            }
+            if !current.pop() {
+                return Err(DiscoveryError::Git(
+                    "not a git repository (no .git found)".into(),
+                ));
+            }
+        }
     }
 
     /// Detects the default branch of the repository (`main` or `master`).
@@ -431,18 +372,48 @@ impl GitSourceDiscovery {
     /// Checks local branch refs — returns `"main"` if it exists, otherwise
     /// falls back to `"master"`.
     pub fn detect_default_branch(root: &Path) -> Result<String, DiscoveryError> {
-        let repo = gix::open(root).map_err(|e| DiscoveryError::Git(Box::new(e)))?;
-        if repo.find_reference("refs/heads/main").is_ok() {
+        let git_dir = resolve_git_dir(root)
+            .ok_or_else(|| DiscoveryError::Git("not a git repository".into()))?;
+
+        // Check loose ref first.
+        if git_dir.join("refs/heads/main").exists() {
             return Ok("main".to_string());
         }
+
+        // Check packed-refs.
+        if let Ok(packed) = std::fs::read_to_string(git_dir.join("packed-refs")) {
+            for line in packed.lines() {
+                if line.starts_with('#') {
+                    continue;
+                }
+                if let Some((_oid, name)) = line.split_once(' ') {
+                    if name == "refs/heads/main" {
+                        return Ok("main".to_string());
+                    }
+                }
+            }
+        }
+
         Ok("master".to_string())
     }
 
     /// Computes the merge-base (common ancestor) between HEAD and a branch.
     ///
-    /// Uses `git merge-base HEAD <branch>` subprocess because the gix
-    /// merge-base API is complex and version-sensitive.
+    /// Uses [`GitOdb::merge_base`] for in-process computation, falling back
+    /// to `git merge-base` subprocess if the in-process approach fails.
     pub fn compute_merge_base(root: &Path, branch: &str) -> Result<String, DiscoveryError> {
+        // Try in-process merge-base first.
+        if let Some(odb) = GitOdb::open(root) {
+            if let Some(head_oid) = odb.resolve_ref("HEAD") {
+                if let Some(branch_oid) = resolve_ref_to_oid(&odb, root, branch) {
+                    if let Some(base_oid) = odb.merge_base(&head_oid, &branch_oid) {
+                        return Ok(filescope_git_odb::bytes_to_hex(&base_oid));
+                    }
+                }
+            }
+        }
+
+        // Fallback: subprocess (handles edge cases like shallow clones).
         let output = Command::new("git")
             .args(["merge-base", "HEAD", branch])
             .current_dir(root)
@@ -459,6 +430,7 @@ impl GitSourceDiscovery {
     /// Collects uncommitted changes (staged + unstaged) relative to HEAD.
     ///
     /// Runs `git diff --name-only HEAD` subprocess and returns absolute paths.
+    /// This is only used on the `--base` cold path, not the hot path.
     fn collect_uncommitted_changes(root: &Path) -> Result<Vec<PathBuf>, DiscoveryError> {
         let output = Command::new("git")
             .args(["diff", "--name-only", "HEAD"])
@@ -481,7 +453,7 @@ impl GitSourceDiscovery {
     /// Computes all changed files: committed since merge-base + uncommitted + untracked.
     ///
     /// Auto-detects the default branch if `base_branch` is `None`. Combines:
-    /// 1. Committed changes between merge-base and HEAD (gix tree diff)
+    /// 1. Committed changes between merge-base and HEAD (git-odb tree diff)
     /// 2. Uncommitted changes (staged + unstaged vs HEAD)
     /// 3. Untracked non-ignored files
     ///
@@ -536,44 +508,134 @@ impl GitSourceDiscovery {
     }
 }
 
-/// Collect untracked, non-ignored files from the working tree using gix dirwalk.
+/// Collect untracked, non-ignored files from the working tree using the `ignore` crate.
 ///
-/// Opens a fresh repository handle and uses the dirwalk API to enumerate
-/// files that are present on disk but not tracked by git, respecting
-/// `.gitignore` rules.
+/// Uses `ignore::WalkBuilder` with parallel walking to enumerate files that
+/// are present on disk but not tracked by git, respecting `.gitignore` rules.
 fn collect_untracked_files(root: &Path) -> Result<Vec<PathBuf>, DiscoveryError> {
-    let repo = gix::open(root).map_err(|e| DiscoveryError::Git(Box::new(e)))?;
-    let index = repo
-        .index_or_empty()
-        .map_err(|e| DiscoveryError::Git(Box::new(e)))?;
-    let dw_options = repo
-        .dirwalk_options()
-        .map_err(|e| DiscoveryError::Git(Box::new(e)))?
-        .emit_untracked(gix::dir::walk::EmissionMode::Matching);
-    let iter = repo
-        .dirwalk_iter(
-            index,
-            std::iter::empty::<gix::bstr::BString>(),
-            Default::default(),
-            dw_options,
-        )
-        .map_err(|e| DiscoveryError::Git(Box::new(e)))?;
-    let mut files = Vec::new();
-    for item in iter {
-        let item = item.map_err(|e| DiscoveryError::Git(Box::new(e)))?;
-        if item.entry.status == gix::dir::entry::Status::Untracked {
-            let rel = gix::path::from_bstr(item.entry.rela_path);
-            files.push(root.join(rel));
+    // Read the git index to know which files are tracked.
+    let git_dir = resolve_git_dir(root)
+        .ok_or_else(|| DiscoveryError::Git("not a git repository (no .git found)".into()))?;
+    let index_path = git_dir.join("index");
+    let tracked_set: HashSet<PathBuf> = if let Ok(data) = std::fs::read(&index_path) {
+        if let Some(index) = GitIndex::parse(&data) {
+            index
+                .entries()
+                .iter()
+                .map(|entry| {
+                    let path_str = String::from_utf8_lossy(entry.path.as_ref());
+                    root.join(path_str.as_ref())
+                })
+                .collect()
+        } else {
+            HashSet::new()
         }
-    }
+    } else {
+        HashSet::new()
+    };
+
+    // Walk the working tree with gitignore support.
+    // `hidden(false)` includes dot-files (like `.eslintrc`) which git also
+    // considers as untracked. The `.git/` directory is explicitly filtered
+    // out in the callback because the `ignore` crate's gitignore handling
+    // may not exclude it in all configurations.
+    let dot_git = root.join(".git");
+    let results: Arc<Mutex<Vec<PathBuf>>> = Arc::new(Mutex::new(Vec::new()));
+    let tracked_set = Arc::new(tracked_set);
+    let walker = ignore::WalkBuilder::new(root)
+        .hidden(false)
+        .git_global(true)
+        .git_ignore(true)
+        .git_exclude(true)
+        .build_parallel();
+
+    walker.run(|| {
+        let dot_git = dot_git.clone();
+        let tracked_set = Arc::clone(&tracked_set);
+        let results = Arc::clone(&results);
+        Box::new(move |entry| {
+            if let Ok(entry) = entry {
+                let path = entry.path();
+                // Skip .git directory and its contents.
+                if path.starts_with(&dot_git) {
+                    return ignore::WalkState::Continue;
+                }
+                if entry.file_type().is_some_and(|ft| ft.is_file()) {
+                    let path = entry.into_path();
+                    if !tracked_set.contains(&path) {
+                        if let Ok(mut files) = results.lock() {
+                            files.push(path);
+                        }
+                    }
+                }
+            }
+            ignore::WalkState::Continue
+        })
+    });
+
+    let files = Arc::try_unwrap(results)
+        .expect("all walker threads finished")
+        .into_inner()
+        .expect("mutex should not be poisoned");
     Ok(files)
 }
 
-/// Read the stat identity (mtime + size) of `.git/index` at `root`.
+/// Resolve the `.git` directory, handling worktrees where `.git` is a file.
+///
+/// If `.git` is a directory, returns it directly. If `.git` is a file
+/// containing `gitdir: <path>`, resolves to the actual git directory.
+/// Returns `None` if `.git` does not exist.
+fn resolve_git_dir(root: &Path) -> Option<PathBuf> {
+    let dot_git = root.join(".git");
+    if dot_git.is_dir() {
+        Some(dot_git)
+    } else if dot_git.is_file() {
+        let content = std::fs::read_to_string(&dot_git).ok()?;
+        let gitdir = content.strip_prefix("gitdir: ")?.trim();
+        let path = Path::new(gitdir);
+        if path.is_absolute() {
+            Some(path.to_path_buf())
+        } else {
+            Some(root.join(path))
+        }
+    } else {
+        None
+    }
+}
+
+/// Resolve a ref (possibly symbolic) to a 20-byte OID via the git-odb crate.
+///
+/// Handles both direct SHA refs and short branch names like `"main"` by
+/// trying `refs/heads/<name>` as a fallback.
+fn resolve_ref_to_oid(odb: &GitOdb, _root: &Path, refname: &str) -> Option<[u8; 20]> {
+    // Try as a direct ref first (e.g. "HEAD", "refs/heads/main", or a full hex SHA).
+    if let Some(oid) = odb.resolve_ref(refname) {
+        return Some(oid);
+    }
+
+    // Try as a hex SHA.
+    if refname.len() == 40 {
+        if let Some(oid) = filescope_git_odb::hex_to_bytes(refname) {
+            return Some(oid);
+        }
+    }
+
+    // Try as a branch name.
+    let branch_ref = format!("refs/heads/{refname}");
+    if let Some(oid) = odb.resolve_ref(&branch_ref) {
+        return Some(oid);
+    }
+
+    // Try as a tag.
+    let tag_ref = format!("refs/tags/{refname}");
+    odb.resolve_ref(&tag_ref)
+}
+
+/// Read the stat identity (mtime + size) of an index file path.
 ///
 /// Returns `None` if the file does not exist or its metadata cannot be read.
-fn index_stat(root: &Path) -> Option<IndexStat> {
-    let meta = std::fs::metadata(root.join(".git/index")).ok()?;
+fn index_stat_from_path(path: &Path) -> Option<IndexStat> {
+    let meta = std::fs::metadata(path).ok()?;
     Some(IndexStat {
         mtime: meta.modified().ok()?,
         size: meta.len(),

@@ -145,12 +145,6 @@ pub struct Timing {
     pub diff_ms: u64,
     /// Time spent discovering workspace topology in milliseconds.
     pub topology_ms: u64,
-    /// Time spent computing the git-unchanged set for tier-1 cache in milliseconds.
-    pub git_unchanged_ms: u64,
-    /// Time spent building the file set and extension index in milliseconds.
-    pub index_build_ms: u64,
-    /// Time spent flushing the facts cache to disk in milliseconds.
-    pub cache_flush_ms: u64,
     /// Time spent in `collect_facts` (parsing all source files) in milliseconds.
     pub facts_ms: u64,
     /// Time spent in the parallel parse sub-phase within `collect_facts` in milliseconds.

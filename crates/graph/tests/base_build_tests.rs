@@ -30,7 +30,7 @@ fn base_build_one_fact_creates_one_node() {
         vfs: &fs,
         registry: &registry,
         cache: None,
-        git_unchanged: None,
+        cache_validator: None,
     };
     let (facts, _profile, _sub_timing) = collect_facts(
         &["/project/src/index.ts".into()],
@@ -58,7 +58,7 @@ fn base_build_two_facts_creates_two_nodes_zero_edges() {
         vfs: &fs,
         registry: &registry,
         cache: None,
-        git_unchanged: None,
+        cache_validator: None,
     };
     let (facts, _profile, _sub_timing) = collect_facts(
         &["/project/src/a.ts".into(), "/project/src/b.ts".into()],
@@ -85,7 +85,7 @@ fn base_build_node_has_correct_file_id() {
         vfs: &fs,
         registry: &registry,
         cache: None,
-        git_unchanged: None,
+        cache_validator: None,
     };
     let (facts, _profile, _sub_timing) = collect_facts(
         &["/project/src/main.ts".into()],
