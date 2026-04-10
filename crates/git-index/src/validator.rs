@@ -88,6 +88,16 @@ impl CacheValidator {
         }
     }
 
+    /// Returns `true` if any file's git index OID differs from the stored snapshot.
+    ///
+    /// This is a fast O(1) check that avoids the full [`CacheValidator::is_unchanged`]
+    /// computation (which stats every file on disk).  Use it to gate the graph cache
+    /// check: if no OIDs changed, the graph cache is guaranteed valid without further
+    /// work.
+    pub fn has_oid_changes(&self) -> bool {
+        !self.changed_oids.is_empty()
+    }
+
     /// Check if a file is eligible for tier-1 cache lookup.
     ///
     /// Returns `true` only when **both** conditions hold:
