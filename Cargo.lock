@@ -647,6 +647,7 @@ dependencies = [
  "tree-sitter",
  "tree-sitter-json",
  "tree-sitter-kotlin-ng",
+ "tree-sitter-rust",
  "xxhash-rust",
 ]
 

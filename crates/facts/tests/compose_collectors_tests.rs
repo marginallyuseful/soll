@@ -5,13 +5,13 @@ mod compose_collectors {
     use filescope_facts::compose::compose_collectors;
 
     #[test]
-    fn default_config_registers_four_collectors() {
+    fn default_config_registers_eight_collectors() {
         let cfg = FilescopeConfig::default();
         let registry = compose_collectors(&cfg);
         assert_eq!(
             registry.collectors().len(),
-            4,
-            "default config should register 4 collectors"
+            8,
+            "default config should register 8 collectors"
         );
     }
 

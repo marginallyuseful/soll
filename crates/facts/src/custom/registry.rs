@@ -3,7 +3,7 @@
 //! The registry is the composition point for the fact collector pipeline.
 //! Callers build a registry by chaining [`add`](FactCollectorRegistry::add)
 //! calls or by calling [`with_defaults`](FactCollectorRegistry::with_defaults)
-//! to register the four built-in collectors at once.
+//! to register the eight built-in collectors at once.
 
 use filescope_core::{category::Language, RootRelativePath};
 
@@ -12,6 +12,10 @@ use crate::custom::{
     jest_mock::JestMockCollector,
     php_exports::PhpExportCollector,
     react_lazy::ReactLazyCollector,
+    rust_cfg::RustCfgCollector,
+    rust_macro_use::RustMacroUseCollector,
+    rust_test::RustTestDetector,
+    rust_visibility::RustVisibilityCollector,
     traits::{AstRequirement, FactCollector},
 };
 
@@ -20,7 +24,7 @@ use crate::custom::{
 /// Callers compose the set they need at pipeline construction time.
 /// Different entry points slot in different collectors:
 ///
-/// - The CLI default uses `with_defaults()` (all 4 built-in collectors).
+/// - The CLI default uses `with_defaults()` (all 8 built-in collectors).
 /// - The Jest adapter uses `TestCaseCollector` + `JestMockCollector`.
 /// - A bundler analysis might use only `ReactLazyCollector`.
 /// - A CI lint scope needs no collectors (core import/export edges suffice).
@@ -66,6 +70,10 @@ impl FactCollectorRegistry {
     /// 2. [`DynamicRequireCollector`] — detects `require()` calls
     /// 3. [`ReactLazyCollector`] — detects `import()` expressions
     /// 4. [`PhpExportCollector`] — extracts PHP top-level declarations
+    /// 5. [`RustCfgCollector`] — propagates `#[cfg(test)]` to block-level imports
+    /// 6. [`RustTestDetector`] — detects `#[cfg(test)] mod` blocks and `#[test]` functions
+    /// 7. [`RustMacroUseCollector`] — detects `#[macro_use]` on mod and extern crate items
+    /// 8. [`RustVisibilityCollector`] — extracts visibility modifiers from nested module bodies
     ///
     /// This is the recommended setup for the CLI and full-featured adapters.
     pub fn with_defaults(self) -> Self {
@@ -73,6 +81,10 @@ impl FactCollectorRegistry {
             .add(DynamicRequireCollector::new())
             .add(ReactLazyCollector::new())
             .add(PhpExportCollector::new())
+            .add(RustCfgCollector::new())
+            .add(RustTestDetector::new())
+            .add(RustMacroUseCollector::new())
+            .add(RustVisibilityCollector::new())
     }
 
     /// Returns a slice of all registered collectors.
