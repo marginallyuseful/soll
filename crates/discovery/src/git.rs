@@ -247,28 +247,42 @@ impl GitSourceDiscovery {
             })
             .unzip();
 
-        // Collect untracked files using the ignore crate's parallel walker.
-        let root_owned = root.to_path_buf();
-        let untracked = collect_untracked_files(&root_owned)?;
-
-        // Deduplicate using a borrowed set (zero PathBuf clones).
-        // For untracked files, derive relative paths via strip_prefix and normalize separators.
+        // Collect untracked files. When core.fsmonitor is configured to use
+        // Watchman, query it via IPC — this is much faster than a directory
+        // walk (~300ms vs ~800ms on 93K-file repos). Gating on core.fsmonitor
+        // ensures the repo has been set up with proper .watchmanconfig ignore
+        // rules, so the Watchman file list is reasonably close to what
+        // gitignore would produce. Fall back to the ignore-crate parallel
+        // walker when Watchman is not configured or the query fails.
         let novel_untracked: Vec<(PathBuf, String)> = {
-            let seen: HashSet<&Path> = tracked.iter().map(|p| p.as_path()).collect();
-            untracked
-                .into_iter()
-                .filter(|p| !seen.contains(p.as_path()))
-                .filter_map(|p| {
-                    let rel = p.strip_prefix(root).ok()?;
-                    // Convert OS-specific separators to forward slashes.
-                    let rel_str = rel
-                        .components()
-                        .map(|c| c.as_os_str().to_string_lossy())
-                        .collect::<Vec<_>>()
-                        .join("/");
-                    Some((p, rel_str))
-                })
-                .collect()
+            let tracked_set: HashSet<&str> = tracked_relatives.iter().map(|s| s.as_str()).collect();
+
+            let watchman_result = if has_watchman_fsmonitor(&git_dir) {
+                try_watchman_untracked(root, &tracked_set)
+            } else {
+                None
+            };
+
+            if let Some(untracked) = watchman_result {
+                untracked
+            } else {
+                let root_owned = root.to_path_buf();
+                let untracked = collect_untracked_files(&root_owned)?;
+                let seen: HashSet<&Path> = tracked.iter().map(|p| p.as_path()).collect();
+                untracked
+                    .into_iter()
+                    .filter(|p| !seen.contains(p.as_path()))
+                    .filter_map(|p| {
+                        let rel = p.strip_prefix(root).ok()?;
+                        let rel_str = rel
+                            .components()
+                            .map(|c| c.as_os_str().to_string_lossy())
+                            .collect::<Vec<_>>()
+                            .join("/");
+                        Some((p, rel_str))
+                    })
+                    .collect()
+            }
         };
 
         let mut files = tracked;
@@ -543,6 +557,66 @@ impl GitSourceDiscovery {
 
         Ok(files)
     }
+}
+
+/// Checks whether the git config has `core.fsmonitor` set to a Watchman hook.
+///
+/// Reads `.git/config` directly (no subprocess) and looks for `fsmonitor`
+/// in the `[core]` section. Returns `true` when the value contains "watchman"
+/// (e.g. `rs-git-fsmonitor`, `/path/to/watchman-hook`, or any custom script
+/// with "watchman" in its path).
+fn has_watchman_fsmonitor(git_dir: &Path) -> bool {
+    let config_path = git_dir.join("config");
+    let content = match std::fs::read_to_string(&config_path) {
+        Ok(c) => c,
+        Err(_) => return false,
+    };
+
+    // Simple INI parse: find [core] section, then look for fsmonitor key.
+    let mut in_core = false;
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') {
+            in_core = trimmed.eq_ignore_ascii_case("[core]");
+            continue;
+        }
+        if in_core {
+            if let Some(value) = trimmed
+                .strip_prefix("fsmonitor")
+                .and_then(|rest| rest.trim_start().strip_prefix('='))
+            {
+                let val = value.trim();
+                return val.contains("watchman");
+            }
+        }
+    }
+    false
+}
+
+/// Attempts to find untracked files via Watchman IPC.
+///
+/// Queries Watchman for all files under `root`, then subtracts the git-tracked
+/// set to find only truly untracked files. Returns `None` if Watchman is not
+/// available or the query fails, so the caller can fall back to the directory walk.
+fn try_watchman_untracked(
+    root: &Path,
+    tracked_set: &HashSet<&str>,
+) -> Option<Vec<(PathBuf, String)>> {
+    let mut wm = filescope_watchman::client::WatchmanClient::connect_auto(
+        std::time::Duration::from_millis(50),
+    )?;
+    let all_files = wm.query_all_files(root).ok()?;
+
+    let novel: Vec<(PathBuf, String)> = all_files
+        .into_iter()
+        .filter(|rel| !tracked_set.contains(rel.as_str()))
+        .map(|rel| {
+            let abs = root.join(&rel);
+            (abs, rel)
+        })
+        .collect();
+
+    Some(novel)
 }
 
 /// Collect untracked, non-ignored files from the working tree using the `ignore` crate.

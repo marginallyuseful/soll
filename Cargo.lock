@@ -615,6 +615,7 @@ dependencies = [
  "filescope-core",
  "filescope-git-index",
  "filescope-git-odb",
+ "filescope-watchman",
  "ignore",
  "quick-xml",
  "rayon",
@@ -772,6 +773,15 @@ dependencies = [
  "postcard",
  "rustc-hash",
  "serde",
+ "tempfile",
+]
+
+[[package]]
+name = "filescope-watchman"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
  "tempfile",
 ]
 
