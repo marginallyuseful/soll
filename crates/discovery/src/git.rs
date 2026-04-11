@@ -219,6 +219,50 @@ impl GitSourceDiscovery {
     ) -> Result<SourceSnapshot, DiscoveryError> {
         let listing_start = Instant::now();
 
+        // Watchman fast path: if a Watchman daemon is reachable, query it for the
+        // complete file list instead of parsing the git index + running a directory walk.
+        // This replaces both the tracked file collection and the untracked file walk.
+        // If either the connect or query fails, execution silently falls through to
+        // the standard git-index code path — no error output, no panic.
+        if let Some(mut wm) = filescope_watchman::client::WatchmanClient::connect_auto(
+            std::time::Duration::from_millis(50),
+        ) {
+            if let Ok(wm_files) = wm.query_all_files(root) {
+                let (files, relatives): (Vec<PathBuf>, Vec<String>) = wm_files
+                    .into_iter()
+                    .map(|rel| {
+                        let abs = root.join(&rel);
+                        (abs, rel)
+                    })
+                    .unzip();
+
+                let (all_files, all_files_relative) =
+                    apply_filters(files, relatives, root, options);
+                let listing_ms = listing_start.elapsed().as_millis() as u64;
+
+                // Still read the git index for downstream cache validation (OID diffing).
+                let git_dir = resolve_git_dir(root);
+                let git_index = git_dir.and_then(|gd| {
+                    std::fs::read(gd.join("index"))
+                        .ok()
+                        .and_then(|data| GitIndex::parse(&data))
+                });
+
+                let diff_start = Instant::now();
+                let changed_files = self.maybe_compute_changed(root, options)?;
+                let diff_ms = diff_start.elapsed().as_millis() as u64;
+
+                return Ok(SourceSnapshot {
+                    all_files,
+                    all_files_relative,
+                    changed_files,
+                    listing_ms,
+                    diff_ms,
+                    git_index,
+                });
+            }
+        }
+
         // We need to read the index once for the tracked path and also pass
         // a copy of the git_index to the snapshot. Since GitIndex is Clone,
         // we parse it here and share.

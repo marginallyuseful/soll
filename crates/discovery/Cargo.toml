@@ -8,6 +8,7 @@ license.workspace = true
 filescope-core = { path = "../core" }
 filescope-git-index = { path = "../git-index" }
 filescope-git-odb = { path = "../git-odb" }
+filescope-watchman = { path = "../watchman" }
 ignore = "0.4"
 quick-xml = "0.39"
 rayon = "1"

@@ -132,6 +132,14 @@ struct AffectedArgs {
     #[arg(long)]
     base: Option<String>,
 
+    /// Include untracked files even when --base is provided.
+    ///
+    /// By default, when `--base` is specified, only git-tracked files are
+    /// discovered (skipping the ~1s untracked-file walk). Use this flag
+    /// to force full file discovery including untracked files.
+    #[arg(long)]
+    include_untracked: bool,
+
     /// Path to the old lockfile for comparison.
     ///
     /// Must be used together with `--lockfile-new`. The two lockfiles are
@@ -263,6 +271,10 @@ struct InspectArgs {
     /// Disable all provisions and collectors (pure core pipeline).
     #[arg(long)]
     core_only: bool,
+
+    /// Include untracked files even when --base is provided.
+    #[arg(long)]
+    include_untracked: bool,
 }
 
 fn main() {
@@ -345,7 +357,9 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
     // Use GitTracked mode when --base or --changed is provided: these are
     // CI-like invocations where only committed files are relevant. Skipping
     // the untracked-file subprocess saves ~50-100ms.
-    let mode = if args.base.is_some() || !args.changed.is_empty() {
+    // The --include-untracked flag overrides this, forcing full discovery
+    // even in CI-like mode (useful when local untracked files must be included).
+    let mode = if (args.base.is_some() || !args.changed.is_empty()) && !args.include_untracked {
         filescope_discovery::types::DiscoveryMode::GitTracked
     } else {
         filescope_discovery::types::DiscoveryMode::Auto

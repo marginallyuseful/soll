@@ -4,7 +4,7 @@
     {
       "id": "WATCH-001",
       "title": "Create watchman crate with socket discovery",
-      "status": "pending",
+      "status": "done",
       "depends_on": [],
       "objective": "Create crates/watchman/ with Cargo.toml, lib.rs, socket.rs providing discover_socket() that finds the Watchman Unix socket via $WATCHMAN_SOCK env var then well-known platform paths. No subprocesses.",
       "context_files": [
@@ -28,13 +28,17 @@
         "actionable": "Yes — pure function checking env vars and filesystem paths, no external dependencies.",
         "relevant": "WATCH-002 depends on socket discovery to connect to Watchman.",
         "timebound": "Yes — small crate scaffold + one function, completable in one session."
-      }
+      },
+      "started_at": "2026-04-11T05:07:27.129134Z",
+      "completed_at": "2026-04-11T05:07:27.683863Z"
     },
     {
       "id": "WATCH-002",
       "title": "Implement Watchman JSON client with file query",
-      "status": "pending",
-      "depends_on": ["WATCH-001"],
+      "status": "done",
+      "depends_on": [
+        "WATCH-001"
+      ],
       "objective": "Implement WatchmanClient that connects to a Watchman Unix socket, sends JSON-over-newline requests, and provides query_all_files() returning all file paths under a root. Uses synchronous I/O, no tokio dependency.",
       "context_files": [
         "crates/watchman/src/lib.rs",
@@ -54,12 +58,14 @@
         "actionable": "Yes — JSON serialization via serde_json, Unix socket via std::os::unix, mock server in tests.",
         "relevant": "WATCH-004 uses WatchmanClient::connect_auto + query_all_files in discover_all.",
         "timebound": "Yes — straightforward socket I/O + JSON parsing, one session."
-      }
+      },
+      "started_at": "2026-04-11T05:07:28.242199Z",
+      "completed_at": "2026-04-11T05:07:29.051521Z"
     },
     {
       "id": "WATCH-003",
       "title": "Add include_untracked field to DiscoveryOptions",
-      "status": "pending",
+      "status": "done",
       "depends_on": [],
       "objective": "Add pub include_untracked: bool to DiscoveryOptions (default false) so callers can force untracked file discovery even when base_ref is provided.",
       "context_files": [
@@ -80,13 +86,18 @@
         "actionable": "Yes — single field addition to an existing struct.",
         "relevant": "WATCH-004 depends on this field for mode selection and CLI wiring.",
         "timebound": "Yes — trivial change, one session."
-      }
+      },
+      "started_at": "2026-04-11T05:07:31.422297Z",
+      "completed_at": "2026-04-11T05:07:32.086485Z"
     },
     {
       "id": "WATCH-004",
       "title": "Integrate Watchman into discover_all and wire CLI flag",
       "status": "pending",
-      "depends_on": ["WATCH-002", "WATCH-003"],
+      "depends_on": [
+        "WATCH-002",
+        "WATCH-003"
+      ],
       "objective": "Modify discover_all in git.rs to try WatchmanClient before the directory walk. Add --include-untracked flag to affected and inspect CLI commands. When base_ref is provided and include_untracked is false, the affected command already forces GitTracked mode (existing behavior at main.rs:348) — add the flag to override this.",
       "context_files": [
         "crates/discovery/src/git.rs",
@@ -123,12 +134,18 @@
     {
       "id": 1,
       "name": "Watchman crate foundation",
-      "task_ids": ["WATCH-001", "WATCH-002"]
+      "task_ids": [
+        "WATCH-001",
+        "WATCH-002"
+      ]
     },
     {
       "id": 2,
       "name": "Discovery + CLI integration",
-      "task_ids": ["WATCH-003", "WATCH-004"]
+      "task_ids": [
+        "WATCH-003",
+        "WATCH-004"
+      ]
     }
   ]
 }

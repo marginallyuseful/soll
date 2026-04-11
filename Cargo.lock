@@ -603,6 +603,7 @@ dependencies = [
  "filescope-core",
  "filescope-git-index",
  "filescope-git-odb",
+ "filescope-watchman",
  "ignore",
  "quick-xml",
  "rayon",
