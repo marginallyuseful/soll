@@ -139,20 +139,22 @@ Use the **subagent-driven-development** superpowers skill with **using-git-workt
 
 ### Per-task loop
 
-1. Dispatch an **implementer subagent** with: task JSON, test file content, context file content
+1. Dispatch an **implementer subagent** with: task JSON, test file content, context file content (plus cross-task notes if prior tasks affected this task's files)
 2. Subagent runs:
    - `cargo xtask task start --plan <name> <TASK-ID>`
    - `cargo xtask verify --filter <test_filter>` — confirm RED (tests fail)
    - Implement the deliverables
    - `cargo xtask verify --filter <test_filter>` — confirm GREEN (tests pass)
-   - `cargo xtask verify` — full pipeline passes
+   - Blast radius: `cargo run --bin filescope -- affected --changed <files>`
+   - Scoped verify: `cargo fmt --check` + `cargo clippy -- -D warnings` (full) + `cargo nextest run -p <affected-crates>` (scoped)
    - Check all created/modified files for `TODO`, `FIXME`, `HACK`, `XXX` — if any exist, the task is **not done**
-   - Commit
-3. Dispatch **spec reviewer subagent** — checks implementation against task objective, interface contract, and deliverables
+   - Commit (report includes blast radius: affected file count, crate list)
+3. Dispatch **spec reviewer subagent** with affected set — checks implementation against task objective, interface contract, deliverables, and blast radius scope
 4. If issues: implementer fixes, re-review
-5. Dispatch **code quality reviewer subagent** — checks Rust conventions (docblocks, borrowing over cloning, error handling)
+5. Dispatch **code quality reviewer subagent** with affected set — checks Rust conventions (docblocks, borrowing over cloning, error handling) plus coupling via `filescope inspect`
 6. If issues: implementer fixes, re-review
-7. `cargo xtask task done --plan <name> <TASK-ID>`
+7. Note affected set for cross-task awareness
+8. `cargo xtask task done --plan <name> <TASK-ID>`
 
 ### Debugging
 
