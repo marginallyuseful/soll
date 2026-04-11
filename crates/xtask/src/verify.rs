@@ -60,9 +60,6 @@ fn build_verify_steps(
     post_plan: bool,
     affected: &AffectedScope,
 ) -> Result<Vec<VerifyStep>, String> {
-    if post_plan && filter.is_some() {
-        return Err("--post-plan and --filter are incompatible".to_string());
-    }
     if filter.is_some() && !matches!(affected, AffectedScope::None) {
         return Err("--filter and --affected are incompatible".to_string());
     }
@@ -161,17 +158,23 @@ fn build_verify_steps(
     }
 
     if post_plan {
-        steps.push(VerifyStep {
-            label: "cargo nextest run -p integration-tests --run-ignored=all".to_string(),
-            args: vec![
-                "cargo".into(),
-                "nextest".into(),
-                "run".into(),
-                "-p".into(),
-                "integration-tests".into(),
-                "--run-ignored=all".into(),
-            ],
-        });
+        let mut args = vec![
+            "cargo".into(),
+            "nextest".into(),
+            "run".into(),
+            "-p".into(),
+            "integration-tests".into(),
+            "--run-ignored=all".into(),
+        ];
+        let mut label = "cargo nextest run -p integration-tests --run-ignored=all".to_string();
+        if let Some(f) = filter {
+            let expr = format!("test({f})");
+            label = format!("{label} --no-tests=pass -E '{expr}'");
+            args.push("--no-tests=pass".into());
+            args.push("-E".into());
+            args.push(expr);
+        }
+        steps.push(VerifyStep { label, args });
     }
 
     Ok(steps)
@@ -364,6 +367,65 @@ mod tests {
             .filter(|s| s.label.contains("mutants"))
             .collect();
         assert_eq!(mutant_steps.len(), 1);
+    }
+
+    #[test]
+    fn verify_steps_post_plan_with_filter_applies_filter_to_integration() {
+        let steps = build_verify_steps(Some("resolver::tests"), false, true, &none()).unwrap();
+        let integration = steps
+            .iter()
+            .find(|s| s.label.contains("integration-tests"))
+            .expect("should have integration step");
+        assert!(integration.args.contains(&"-E".to_string()));
+        assert!(
+            integration
+                .args
+                .contains(&"test(resolver::tests)".to_string()),
+            "integration step should use the same filter expression"
+        );
+    }
+
+    #[test]
+    fn verify_steps_post_plan_with_filter_allows_zero_matches() {
+        let steps = build_verify_steps(Some("resolver::tests"), false, true, &none()).unwrap();
+        let integration = steps
+            .iter()
+            .find(|s| s.label.contains("integration-tests"))
+            .expect("should have integration step");
+        assert!(
+            integration.args.contains(&"--no-tests=pass".to_string()),
+            "filtered integration step must tolerate zero matches"
+        );
+    }
+
+    #[test]
+    fn verify_steps_post_plan_without_filter_requires_tests() {
+        let steps = build_verify_steps(None, false, true, &none()).unwrap();
+        let integration = steps
+            .iter()
+            .find(|s| s.label.contains("integration-tests"))
+            .expect("should have integration step");
+        assert!(
+            !integration.args.contains(&"--no-tests=pass".to_string()),
+            "unfiltered integration step should fail if no tests found"
+        );
+    }
+
+    #[test]
+    fn verify_steps_post_plan_with_filter_also_filters_main_nextest() {
+        let steps = build_verify_steps(Some("resolver::tests"), false, true, &none()).unwrap();
+        let nextest_steps: Vec<&VerifyStep> = steps
+            .iter()
+            .filter(|s| s.label.contains("nextest"))
+            .collect();
+        assert_eq!(
+            nextest_steps.len(),
+            2,
+            "should have both main and integration nextest steps"
+        );
+        assert!(nextest_steps[0]
+            .args
+            .contains(&"test(resolver::tests)".to_string()));
     }
 
     #[test]
