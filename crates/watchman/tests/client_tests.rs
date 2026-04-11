@@ -18,7 +18,10 @@ fn spawn_mock_watchman(dir: &std::path::Path, files: &[&str]) -> PathBuf {
     let sock_path = dir.join("mock-watchman.sock");
     let listener = UnixListener::bind(&sock_path).unwrap();
 
-    let files_json: Vec<String> = files.iter().map(|f| format!("{{\"name\":\"{f}\"}}")).collect();
+    let files_json: Vec<String> = files
+        .iter()
+        .map(|f| format!("{{\"name\":\"{f}\"}}"))
+        .collect();
     let files_array = files_json.join(",");
     let root = dir.to_string_lossy().to_string();
 
@@ -34,9 +37,8 @@ fn spawn_mock_watchman(dir: &std::path::Path, files: &[&str]) -> PathBuf {
             line.contains("watch-project"),
             "first request should be watch-project, got: {line}"
         );
-        let watch_resp = format!(
-            "{{\"version\":\"test\",\"watch\":\"{root}\",\"relative_path\":\"\"}}\n"
-        );
+        let watch_resp =
+            format!("{{\"version\":\"test\",\"watch\":\"{root}\",\"relative_path\":\"\"}}\n");
         writer.write_all(watch_resp.as_bytes()).unwrap();
         writer.flush().unwrap();
 
