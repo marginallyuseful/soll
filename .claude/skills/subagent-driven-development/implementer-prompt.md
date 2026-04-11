@@ -31,10 +31,13 @@ Task tool (general-purpose):
     Once you're clear on requirements:
     1. Implement exactly what the task specifies
     2. Write tests (following TDD if task says to)
-    3. Verify implementation works
-    4. Commit your work
-    5. Self-review (see below)
-    6. Report back
+    3. Verify implementation works (task-specific filter)
+    4. Run blast radius analysis (see below)
+    5. Run scoped verification (see below)
+    6. Check all created/modified files for TODO, FIXME, HACK, XXX — if any exist, you are not done
+    7. Commit your work
+    8. Self-review (see below)
+    9. Report back
 
     Work from: [directory]
 
@@ -100,6 +103,28 @@ Task tool (general-purpose):
     **Prefer NEEDS_ADVICE over BLOCKED.** If there's any path forward with guidance,
     ask for advice. BLOCKED means "no amount of guidance helps here."
 
+    ## Blast Radius Analysis
+
+    After your implementation passes task-specific tests, analyse the blast radius
+    of your changes before running scoped verification:
+
+    1. Get changed files: `git diff --name-only HEAD`
+    2. Run: `cargo run --bin filescope -- affected --changed <files...>`
+    3. Parse the JSON output: note `data.files` (affected paths) and derive affected
+       crates from the paths (e.g., `crates/resolver/src/foo.rs` → `filescope-resolver`)
+
+    ## Scoped Verification
+
+    Use the blast radius to scope your verification run. This replaces the full
+    `cargo xtask verify` pipeline:
+
+    1. `cargo fmt --check` (full workspace — fast, always run full)
+    2. `cargo clippy -- -D warnings` (full workspace)
+    3. `cargo nextest run -p <crate1> -p <crate2> ...` (scoped to affected crates only)
+
+    If the affected command fails or returns errors, fall back to `cargo xtask verify`
+    (full pipeline).
+
     ## Before Reporting Back: Self-Review
 
     Review your work with fresh eyes. Ask yourself:
@@ -133,6 +158,8 @@ Task tool (general-purpose):
     - What you implemented (or what you attempted, if stuck)
     - What you tested and test results
     - Files changed
+    - **Blast radius:** affected file count, affected crate list, whether the radius
+      was wider than expected given the task scope
     - Self-review findings (if any)
     - Any issues or concerns
 
