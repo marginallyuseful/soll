@@ -239,11 +239,27 @@ impl SpecifierReducer for RustReducer {
             .crate_map
             .get_or_init(|| CrateMap::build(ctx.root, ctx.topology, ctx.vfs));
 
-        // 3. Convert from_file to a root-relative path so we can look up the
-        //    owning crate. If the path is outside the workspace root, bail.
-        let from_rel = match RootRelativePath::from_absolute(from_file, ctx.root) {
-            Some(r) => r,
-            None => return SpecifierResolution::Unresolved,
+        // 3. Derive the root-relative path and the absolute path for this file.
+        //
+        // `from_file` may arrive as either an absolute path (direct API callers,
+        // unit tests) or a root-relative path (the pipeline's `execute_inner`
+        // constructs `from_path` from `fact.path.as_str()`, which is already
+        // root-relative).  We normalise to both forms so that:
+        //  - `from_rel` can be used for owning-crate lookup and interner queries.
+        //  - `from_abs` can be passed to [`RustResolver`], which expects an
+        //    absolute path for directory operations (`parent()`, VFS probing).
+        let (from_rel, from_abs) = if from_file.is_absolute() {
+            // Caller passed an absolute path — compute root-relative from it.
+            let rel = match RootRelativePath::from_absolute(from_file, ctx.root) {
+                Some(r) => r,
+                None => return SpecifierResolution::Unresolved,
+            };
+            (rel, from_file.to_path_buf())
+        } else {
+            // Caller passed a root-relative path — reconstruct the absolute path.
+            let rel = RootRelativePath::new(from_file.to_string_lossy().into_owned());
+            let abs = ctx.root.join(from_file);
+            (rel, abs)
         };
 
         // 4. Find the crate that owns from_file via longest-prefix matching.
@@ -335,7 +351,7 @@ impl SpecifierReducer for RustReducer {
 
         match resolver.resolve_with_kind(
             specifier,
-            from_file,
+            &from_abs,
             kind,
             path_override,
             ctx.interner,
