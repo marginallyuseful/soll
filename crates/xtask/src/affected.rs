@@ -28,17 +28,20 @@ pub(crate) enum AffectedTargets {
 pub(crate) fn compute_affected_targets() -> Result<AffectedTargets, String> {
     let workspace_root = crate::task_model::find_workspace_root()?;
 
+    // Get dirty files from git (uncommitted changes against HEAD).
+    let changed_files = git_dirty_files(&workspace_root)?;
+    if changed_files.is_empty() {
+        return Ok(AffectedTargets::Packages(vec![]));
+    }
+
+    // Build the filescope command with explicit --changed files.
+    let mut cmd_args = vec!["run", "--release", "--bin", "filescope", "--", "affected"];
+    cmd_args.push("--changed");
+    let changed_refs: Vec<&str> = changed_files.iter().map(|s| s.as_str()).collect();
+    cmd_args.extend(changed_refs.iter());
+
     let output = std::process::Command::new("cargo")
-        .args([
-            "run",
-            "--release",
-            "--bin",
-            "filescope",
-            "--",
-            "affected",
-            "--base",
-            "HEAD",
-        ])
+        .args(&cmd_args)
         .current_dir(&workspace_root)
         .stderr(std::process::Stdio::inherit())
         .output()
@@ -155,6 +158,42 @@ fn resolve_package_name(file: &str, workspace_root: &Path) -> Option<String> {
         .join(parts[1])
         .join("Cargo.toml");
     read_package_name(&cargo_toml)
+}
+
+/// Returns root-relative paths of files with uncommitted changes.
+///
+/// Runs `git diff --name-only HEAD` to get modified tracked files and
+/// `git ls-files --others --exclude-standard` for new untracked files.
+fn git_dirty_files(workspace_root: &Path) -> Result<Vec<String>, String> {
+    let diff_output = std::process::Command::new("git")
+        .args(["diff", "--name-only", "HEAD"])
+        .current_dir(workspace_root)
+        .output()
+        .map_err(|e| format!("failed to run git diff: {e}"))?;
+
+    let mut files: Vec<String> = String::from_utf8_lossy(&diff_output.stdout)
+        .lines()
+        .filter(|l| !l.is_empty())
+        .map(|l| l.to_string())
+        .collect();
+
+    // Also include untracked files (new files not yet committed).
+    let untracked = std::process::Command::new("git")
+        .args(["ls-files", "--others", "--exclude-standard"])
+        .current_dir(workspace_root)
+        .output()
+        .map_err(|e| format!("failed to run git ls-files: {e}"))?;
+
+    files.extend(
+        String::from_utf8_lossy(&untracked.stdout)
+            .lines()
+            .filter(|l| !l.is_empty())
+            .map(|l| l.to_string()),
+    );
+
+    files.sort();
+    files.dedup();
+    Ok(files)
 }
 
 /// Parses the `data.files` array from filescope's JSON output envelope.
