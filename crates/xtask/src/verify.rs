@@ -15,6 +15,15 @@ pub struct VerifyArgs {
     /// Run post-plan verification: OSS integration tests
     #[arg(long)]
     pub post_plan: bool,
+
+    /// Run only tests in crates affected by uncommitted changes.
+    ///
+    /// Uses `filescope affected --base HEAD` to compute the affected set,
+    /// maps affected files to their owning Cargo crate, and scopes
+    /// `cargo nextest run` to only those packages. Falls back to the full
+    /// suite if filescope is unavailable or fails.
+    #[arg(long, conflicts_with = "filter")]
+    pub affected: bool,
 }
 
 #[derive(Debug, PartialEq)]
@@ -25,15 +34,23 @@ struct VerifyStep {
 
 /// Builds the ordered list of verification steps based on flags.
 ///
-/// Returns `Err` if `--post-plan` and `--filter` are both set, since
-/// post-plan verification runs the full suite and filtering contradicts that.
+/// When `affected_packages` is `Some(non-empty)`, the nextest step is scoped
+/// to only those packages via `-p` flags. When `Some(empty)`, the nextest step
+/// is skipped entirely (no affected crates). When `None`, the full suite runs.
+///
+/// Returns `Err` if `--post-plan` and `--filter` are both set, or if
+/// `--filter` and `affected_packages` are both provided.
 fn build_verify_steps(
     filter: Option<&str>,
     mutants: bool,
     post_plan: bool,
+    affected_packages: Option<&[String]>,
 ) -> Result<Vec<VerifyStep>, String> {
     if post_plan && filter.is_some() {
         return Err("--post-plan and --filter are incompatible".to_string());
+    }
+    if filter.is_some() && affected_packages.is_some() {
+        return Err("--filter and --affected are incompatible".to_string());
     }
 
     let mut steps = vec![
@@ -53,8 +70,8 @@ fn build_verify_steps(
         },
     ];
 
-    match filter {
-        Some(f) => {
+    match (filter, affected_packages) {
+        (Some(f), None) => {
             let expr = format!("test({f})");
             steps.push(VerifyStep {
                 label: format!("cargo nextest run -E '{expr}'"),
@@ -68,7 +85,29 @@ fn build_verify_steps(
                 ],
             });
         }
-        None => {
+        (None, Some([])) => {
+            // No affected crates — skip nextest entirely.
+        }
+        (None, Some(packages)) => {
+            let pkg_display = packages.join(" -p ");
+            steps.push(VerifyStep {
+                label: format!("cargo nextest run -p {pkg_display}"),
+                args: {
+                    let mut args = vec![
+                        "cargo".into(),
+                        "nextest".into(),
+                        "run".into(),
+                        "--no-tests=pass".into(),
+                    ];
+                    for pkg in packages {
+                        args.push("-p".into());
+                        args.push(pkg.clone());
+                    }
+                    args
+                },
+            });
+        }
+        (None, None) => {
             steps.push(VerifyStep {
                 label: "cargo nextest run".to_string(),
                 args: vec![
@@ -79,6 +118,8 @@ fn build_verify_steps(
                 ],
             });
         }
+        // filter + affected already rejected above
+        _ => unreachable!(),
     }
 
     if mutants {
@@ -110,7 +151,37 @@ fn build_verify_steps(
 }
 
 pub fn run(args: VerifyArgs) -> Result<(), String> {
-    let steps = build_verify_steps(args.filter.as_deref(), args.mutants, args.post_plan)?;
+    let affected_packages = if args.affected {
+        match crate::affected::compute_affected_packages() {
+            Ok(packages) => {
+                if packages.is_empty() {
+                    eprintln!("--- filescope: no affected crates, skipping nextest ---");
+                } else {
+                    eprintln!(
+                        "--- filescope: {} affected crate(s): {} ---",
+                        packages.len(),
+                        packages.join(", ")
+                    );
+                }
+                Some(packages)
+            }
+            Err(e) => {
+                eprintln!(
+                    "--- warning: filescope affected failed: {e}, falling back to full suite ---"
+                );
+                None
+            }
+        }
+    } else {
+        None
+    };
+
+    let steps = build_verify_steps(
+        args.filter.as_deref(),
+        args.mutants,
+        args.post_plan,
+        affected_packages.as_deref(),
+    )?;
     for step in &steps {
         run_step(&step.label, &step.args)?;
     }
@@ -149,13 +220,13 @@ mod tests {
 
     #[test]
     fn verify_steps_without_filter_has_three_steps() {
-        let steps = build_verify_steps(None, false, false).unwrap();
+        let steps = build_verify_steps(None, false, false, None).unwrap();
         assert_eq!(steps.len(), 3);
     }
 
     #[test]
     fn verify_steps_order_is_fmt_clippy_nextest() {
-        let steps = build_verify_steps(None, false, false).unwrap();
+        let steps = build_verify_steps(None, false, false, None).unwrap();
         assert!(steps[0].label.contains("fmt"), "first step should be fmt");
         assert!(
             steps[1].label.contains("clippy"),
@@ -169,7 +240,7 @@ mod tests {
 
     #[test]
     fn verify_steps_without_filter_runs_full_nextest() {
-        let steps = build_verify_steps(None, false, false).unwrap();
+        let steps = build_verify_steps(None, false, false, None).unwrap();
         let last = &steps[2];
         assert_eq!(
             last.args,
@@ -179,7 +250,7 @@ mod tests {
 
     #[test]
     fn verify_steps_with_filter_produces_test_expression() {
-        let steps = build_verify_steps(Some("parser::tests"), false, false).unwrap();
+        let steps = build_verify_steps(Some("parser::tests"), false, false, None).unwrap();
         let last = &steps[2];
         assert!(last.args.contains(&"-E".to_string()));
         assert!(last.args.contains(&"test(parser::tests)".to_string()));
@@ -187,7 +258,7 @@ mod tests {
 
     #[test]
     fn verify_steps_with_mutants_appends_mutants_step() {
-        let steps = build_verify_steps(None, true, false).unwrap();
+        let steps = build_verify_steps(None, true, false, None).unwrap();
         assert_eq!(steps.len(), 4);
         assert!(steps[3].label.contains("mutants"));
         assert!(steps[3].args.contains(&"--test-tool=nextest".to_string()));
@@ -195,13 +266,13 @@ mod tests {
 
     #[test]
     fn verify_steps_without_mutants_has_no_mutants_step() {
-        let steps = build_verify_steps(None, false, false).unwrap();
+        let steps = build_verify_steps(None, false, false, None).unwrap();
         assert!(steps.iter().all(|s| !s.label.contains("mutants")));
     }
 
     #[test]
     fn verify_step_labels_are_human_readable() {
-        let steps = build_verify_steps(None, false, false).unwrap();
+        let steps = build_verify_steps(None, false, false, None).unwrap();
         for step in &steps {
             assert!(
                 !step.label.is_empty(),
@@ -216,7 +287,7 @@ mod tests {
 
     #[test]
     fn verify_steps_post_plan_appends_integration_only() {
-        let steps = build_verify_steps(None, false, true).unwrap();
+        let steps = build_verify_steps(None, false, true, None).unwrap();
         assert_eq!(steps.len(), 4, "post_plan should add integration step only");
         let labels: Vec<&str> = steps.iter().map(|s| s.label.as_str()).collect();
         assert!(labels.iter().any(|l| l.contains("integration-tests")));
@@ -230,7 +301,7 @@ mod tests {
 
     #[test]
     fn verify_steps_post_plan_integration_step_targets_correct_package() {
-        let steps = build_verify_steps(None, false, true).unwrap();
+        let steps = build_verify_steps(None, false, true, None).unwrap();
         let integration_step = steps
             .iter()
             .find(|s| s.label.contains("integration-tests"))
@@ -246,7 +317,7 @@ mod tests {
 
     #[test]
     fn verify_steps_post_plan_has_no_mutants_step() {
-        let steps = build_verify_steps(None, false, true).unwrap();
+        let steps = build_verify_steps(None, false, true, None).unwrap();
         assert!(
             steps.iter().all(|s| !s.label.contains("mutants")),
             "post-plan should not include any mutants step"
@@ -255,7 +326,7 @@ mod tests {
 
     #[test]
     fn verify_steps_post_plan_with_mutants_flag_has_one_mutant_step() {
-        let steps = build_verify_steps(None, true, true).unwrap();
+        let steps = build_verify_steps(None, true, true, None).unwrap();
         let mutant_steps: Vec<&VerifyStep> = steps
             .iter()
             .filter(|s| s.label.contains("mutants"))
@@ -269,7 +340,82 @@ mod tests {
 
     #[test]
     fn verify_steps_without_post_plan_has_no_integration_step() {
-        let steps = build_verify_steps(None, false, false).unwrap();
+        let steps = build_verify_steps(None, false, false, None).unwrap();
         assert!(steps.iter().all(|s| !s.label.contains("integration-tests")));
+    }
+
+    // --- affected package tests ---
+
+    #[test]
+    fn verify_steps_with_affected_packages_scopes_nextest() {
+        let packages = vec!["filescope-core".to_string(), "filescope-parser".to_string()];
+        let steps = build_verify_steps(None, false, false, Some(&packages)).unwrap();
+        assert_eq!(steps.len(), 3);
+        let nextest = &steps[2];
+        assert!(nextest.args.contains(&"-p".to_string()));
+        assert!(nextest.args.contains(&"filescope-core".to_string()));
+        assert!(nextest.args.contains(&"filescope-parser".to_string()));
+    }
+
+    #[test]
+    fn verify_steps_with_empty_affected_packages_skips_nextest() {
+        let packages: Vec<String> = vec![];
+        let steps = build_verify_steps(None, false, false, Some(&packages)).unwrap();
+        assert_eq!(steps.len(), 2, "should only have fmt and clippy");
+        assert!(steps.iter().all(|s| !s.label.contains("nextest")));
+    }
+
+    #[test]
+    fn verify_steps_with_affected_none_runs_full_nextest() {
+        let steps = build_verify_steps(None, false, false, None).unwrap();
+        assert_eq!(steps.len(), 3);
+        let nextest = &steps[2];
+        assert!(!nextest.args.contains(&"-p".to_string()));
+    }
+
+    #[test]
+    fn verify_steps_affected_conflicts_with_filter() {
+        let packages = vec!["filescope-core".to_string()];
+        let result = build_verify_steps(Some("test"), false, false, Some(&packages));
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn verify_steps_affected_with_post_plan_adds_integration() {
+        let packages = vec!["filescope-core".to_string()];
+        let steps = build_verify_steps(None, false, true, Some(&packages)).unwrap();
+        assert!(steps.iter().any(|s| s.label.contains("integration-tests")));
+        assert!(steps.iter().any(|s| s.args.contains(&"-p".to_string())));
+    }
+
+    #[test]
+    fn verify_steps_affected_with_mutants_adds_mutants() {
+        let packages = vec!["filescope-core".to_string()];
+        let steps = build_verify_steps(None, true, false, Some(&packages)).unwrap();
+        assert!(steps.iter().any(|s| s.label.contains("mutants")));
+        assert!(steps.iter().any(|s| s.args.contains(&"-p".to_string())));
+    }
+
+    #[test]
+    fn verify_steps_affected_nextest_has_no_tests_pass_flag() {
+        let packages = vec!["filescope-core".to_string()];
+        let steps = build_verify_steps(None, false, false, Some(&packages)).unwrap();
+        let nextest = &steps[2];
+        assert!(nextest.args.contains(&"--no-tests=pass".to_string()));
+    }
+
+    #[test]
+    fn verify_steps_affected_nextest_label_shows_packages() {
+        let packages = vec!["filescope-core".to_string(), "filescope-parser".to_string()];
+        let steps = build_verify_steps(None, false, false, Some(&packages)).unwrap();
+        let nextest = &steps[2];
+        assert!(
+            nextest.label.contains("filescope-core"),
+            "label should show affected package names"
+        );
+        assert!(
+            nextest.label.contains("filescope-parser"),
+            "label should show all affected package names"
+        );
     }
 }
