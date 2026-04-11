@@ -16,6 +16,34 @@ use filescope_resolver::extension_probing::ExtensionIndex;
 use crate::reducer::cache::ReducerCache;
 use crate::types::ImportGraph;
 
+/// Declares how a specifier reducer's resolution results can be cached
+/// across runs.
+///
+/// Reducers whose results depend only on the importing file and the file
+/// set can safely be cached file-locally — invalidated only when the
+/// importing file changes. Reducers that may read other files' content or
+/// out-of-band data (tsconfig, lockfiles, topology) must declare `Global`
+/// so the cache discards all their results when any file changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CacheScope {
+    /// Resolution depends only on `(from_file, specifier, file_set)`.
+    ///
+    /// Cached results survive when other files change. Invalidated when
+    /// the importing file's facts change or the file set changes.
+    FileLocal,
+    /// Resolution depends on workspace topology or config but not on source
+    /// file contents.
+    ///
+    /// Cached results survive source-only changes and are only discarded when
+    /// the topology invalidation key changes (i.e. a package.json or lockfile
+    /// was added, removed, or edited).
+    TopologyDependent,
+    /// Resolution may depend on other files' content or out-of-band data.
+    ///
+    /// All cached results are discarded when any file changes.
+    Global,
+}
+
 /// Result of attempting to resolve a single import specifier.
 ///
 /// Returned by [`super::traits::SpecifierReducer::resolve_specifier`].

@@ -15,7 +15,7 @@ use filescope_resolver::extension_probing::{
 
 use super::resolve_utils::is_relative_specifier;
 use crate::reducer::traits::SpecifierReducer;
-use crate::reducer::types::{ReducerContext, SpecifierResolution};
+use crate::reducer::types::{CacheScope, ReducerContext, SpecifierResolution};
 
 /// SpecifierReducer that resolves relative imports by probing TypeScript extensions.
 ///
@@ -40,6 +40,12 @@ impl Default for ExtensionProbeReducer {
 impl SpecifierReducer for ExtensionProbeReducer {
     fn name(&self) -> &str {
         "ExtensionProbe"
+    }
+
+    /// Returns [`CacheScope::FileLocal`] because resolution depends only on
+    /// `(from_file, specifier, file_set)` — no tsconfig, lockfiles, or topology.
+    fn cache_scope(&self) -> CacheScope {
+        CacheScope::FileLocal
     }
 
     fn resolve_specifier(

@@ -4,9 +4,9 @@
 //!
 //! This crate defines the serialization-stable types that represent parsed file
 //! facts (imports, exports, test cases) as they are stored in and retrieved from
-//! the on-disk cache. It intentionally has **no dependency on `filescope-core`**
-//! so that the cache schema can evolve independently of the in-memory graph
-//! representation.
+//! the on-disk cache. It depends on `filescope-core` for the `Interner` type
+//! so the v2 cache format can persist and restore the string table, eliminating
+//! re-interning on warm starts.
 
 pub mod flat_file;
 pub mod memory;

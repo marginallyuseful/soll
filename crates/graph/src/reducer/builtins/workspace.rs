@@ -10,7 +10,7 @@ use filescope_core::FileId;
 use filescope_resolver::typescript::resolve_workspace_package;
 
 use crate::reducer::traits::SpecifierReducer;
-use crate::reducer::types::{ReducerContext, SpecifierResolution};
+use crate::reducer::types::{CacheScope, ReducerContext, SpecifierResolution};
 
 /// SpecifierReducer that resolves bare package specifiers to workspace packages.
 ///
@@ -36,6 +36,14 @@ impl Default for WorkspaceReducer {
 impl SpecifierReducer for WorkspaceReducer {
     fn name(&self) -> &str {
         "Workspace"
+    }
+
+    /// Workspace package resolution depends on workspace topology (package.json
+    /// files and their declared names/exports), not on individual source file
+    /// contents. Results are safe to reuse across source-only changes and must
+    /// only be discarded when the topology invalidation key changes.
+    fn cache_scope(&self) -> CacheScope {
+        CacheScope::TopologyDependent
     }
 
     fn resolve_specifier(

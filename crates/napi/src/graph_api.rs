@@ -181,6 +181,9 @@ impl FileScopeInner {
 
         let mut builder = FactsPipelineBuilder::new().with_config(config.clone());
         if let Some(ref c) = cache {
+            if let Some(interner) = c.take_interner() {
+                builder = builder.with_base_interner(interner);
+            }
             builder = builder.with_cache(c.clone());
         }
 
@@ -325,6 +328,9 @@ impl FileScopeInner {
         // cache_validator = None (content-addressing handles invalidation).
         let mut builder = FactsPipelineBuilder::new().with_config(self.config.clone());
         if let Some(ref c) = self.cache {
+            if let Some(interner) = c.take_interner() {
+                builder = builder.with_base_interner(interner);
+            }
             builder = builder.with_cache(c.clone());
         }
 

@@ -42,6 +42,31 @@ impl ConcurrentInterner {
         }
     }
 
+    /// Seeds a `ConcurrentInterner` from an existing sequential [`Interner`].
+    ///
+    /// All strings from the source interner are pre-populated in the concurrent
+    /// map with their original [`InternId`] values. New strings interned after
+    /// construction are assigned IDs that continue monotonically from where
+    /// the source interner left off. This enables the persisted-interner
+    /// optimization: load the cached string table into an [`Interner`], convert
+    /// to `ConcurrentInterner` for the parallel extraction phase, and only
+    /// intern genuinely new strings discovered during parsing.
+    ///
+    /// Takes ownership of the source interner via [`Interner::into_parts`] to
+    /// avoid cloning the string data.
+    pub fn from_interner(interner: Interner) -> Self {
+        let (map, strings) = interner.into_parts();
+        let next_id = strings.len() as u32;
+        let forward = DashMap::with_capacity(strings.len());
+        for (s, id) in map {
+            forward.insert(s, id);
+        }
+        Self {
+            forward,
+            next_id: AtomicU32::new(next_id),
+        }
+    }
+
     /// Returns the [`InternId`] for `s`, inserting it if not already present.
     ///
     /// Thread-safe: multiple threads can call this concurrently. The DashMap

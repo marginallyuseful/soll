@@ -107,8 +107,22 @@ impl Interner {
     /// to hand off its internal state without re-hashing every string. The
     /// caller must ensure that `map` and `strings` are consistent: for every
     /// `(s, id)` in `map`, `strings[id.0 as usize] == s`.
-    pub(crate) fn from_parts(map: FxHashMap<String, InternId>, strings: Vec<String>) -> Self {
+    ///
+    /// Also used by the cache layer to restore a persisted string table into
+    /// an `Interner` before seeding a [`ConcurrentInterner`] for the parallel
+    /// extraction phase.
+    pub fn from_parts(map: FxHashMap<String, InternId>, strings: Vec<String>) -> Self {
         Self { map, strings }
+    }
+
+    /// Decomposes the interner into its constituent parts.
+    ///
+    /// Returns the forward map (string → `InternId`) and the reverse vector
+    /// (`InternId` → string). This is the inverse of [`from_parts`](Self::from_parts)
+    /// and enables transferring the interner's contents to a [`ConcurrentInterner`]
+    /// without cloning. The caller takes ownership of both collections.
+    pub fn into_parts(self) -> (FxHashMap<String, InternId>, Vec<String>) {
+        (self.map, self.strings)
     }
 }
 

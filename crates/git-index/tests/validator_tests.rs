@@ -124,3 +124,55 @@ fn unchanged_stat_mismatch_returns_false() {
     let validator = CacheValidator::new(&index, &stored);
     assert!(!validator.is_unchanged(&file_path, dir.path()));
 }
+
+/// When all index OIDs match the stored snapshot, `has_oid_changes` returns false.
+///
+/// Scenario: cache was written after the last `git add`; nothing has changed.
+#[test]
+fn has_oid_changes_returns_false_when_oids_match() {
+    let oid = [0xAA; 20];
+    let index = GitIndex::from_entries(vec![
+        make_entry("src/lib.rs", oid, 0, 10),
+        make_entry("src/main.rs", oid, 0, 20),
+    ]);
+    let stored: HashMap<String, [u8; 20]> = [
+        ("src/lib.rs".to_owned(), oid),
+        ("src/main.rs".to_owned(), oid),
+    ]
+    .into_iter()
+    .collect();
+
+    let validator = CacheValidator::new(&index, &stored);
+    assert!(!validator.has_oid_changes());
+}
+
+/// When at least one index OID differs from the stored snapshot, `has_oid_changes` returns true.
+///
+/// Scenario: `src/lib.rs` was re-staged since the last cache write — its OID changed.
+#[test]
+fn has_oid_changes_returns_true_when_oid_differs() {
+    let oid_a = [0xAA; 20];
+    let oid_b = [0xBB; 20];
+    // Index now records oid_b for src/lib.rs.
+    let index = GitIndex::from_entries(vec![make_entry("src/lib.rs", oid_b, 0, 10)]);
+    // Stored snapshot still has oid_a.
+    let stored: HashMap<String, [u8; 20]> =
+        [("src/lib.rs".to_owned(), oid_a)].into_iter().collect();
+
+    let validator = CacheValidator::new(&index, &stored);
+    assert!(validator.has_oid_changes());
+}
+
+/// When the index contains a file not present in the stored snapshot, `has_oid_changes` returns true.
+///
+/// Scenario: a new file was added to the index after the last cache write.
+#[test]
+fn has_oid_changes_returns_true_when_file_is_new() {
+    let oid = [0xCC; 20];
+    // Index has new_file.rs but stored snapshot is empty.
+    let index = GitIndex::from_entries(vec![make_entry("new_file.rs", oid, 0, 5)]);
+    let stored: HashMap<String, [u8; 20]> = HashMap::new();
+
+    let validator = CacheValidator::new(&index, &stored);
+    assert!(validator.has_oid_changes());
+}

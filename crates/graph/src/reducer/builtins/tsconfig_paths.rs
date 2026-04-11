@@ -16,7 +16,7 @@ use filescope_resolver::tsconfig::TsconfigStore;
 
 use super::resolve_utils::is_relative_specifier;
 use crate::reducer::traits::SpecifierReducer;
-use crate::reducer::types::{ReducerContext, SpecifierResolution};
+use crate::reducer::types::{CacheScope, ReducerContext, SpecifierResolution};
 
 /// Resolves bare specifiers through tsconfig `paths` alias patterns.
 ///
@@ -54,6 +54,15 @@ impl Default for TsconfigPathsReducer {
 impl SpecifierReducer for TsconfigPathsReducer {
     fn name(&self) -> &str {
         "TsconfigPaths"
+    }
+
+    /// Tsconfig `paths` alias resolution depends on tsconfig.json files in the
+    /// workspace tree, not on individual source file contents. Results are safe
+    /// to reuse across source-only changes and must only be discarded when the
+    /// topology invalidation key changes (which covers tsconfig.json edits via
+    /// the file-set + content-hash key).
+    fn cache_scope(&self) -> CacheScope {
+        CacheScope::TopologyDependent
     }
 
     fn resolve_specifier(

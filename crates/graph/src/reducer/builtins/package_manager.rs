@@ -19,7 +19,7 @@ use filescope_resolver::dependency_index::{DependencyIndex, LockfileDependencyIn
 use filescope_resolver::lockfile::{load_dependency_index, lockfile_content_hash};
 
 use crate::reducer::traits::SpecifierReducer;
-use crate::reducer::types::{ReducerContext, SpecifierResolution};
+use crate::reducer::types::{CacheScope, ReducerContext, SpecifierResolution};
 
 /// Cache entry that pairs a parsed [`LockfileDependencyIndex`] with the
 /// content hash of the lockfile it was built from.
@@ -74,6 +74,14 @@ impl PackageManagerReducer {
 impl SpecifierReducer for PackageManagerReducer {
     fn name(&self) -> &str {
         "PackageManager"
+    }
+
+    /// Lockfile-based dependency resolution depends on the lockfile (topology
+    /// configuration), not on individual source file contents. Results are safe
+    /// to reuse across source-only changes and must only be discarded when the
+    /// topology invalidation key changes (which covers lockfile edits).
+    fn cache_scope(&self) -> CacheScope {
+        CacheScope::TopologyDependent
     }
 
     fn resolve_specifier(

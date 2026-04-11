@@ -137,6 +137,9 @@ impl FileScopeJni {
         let mut reducer_cache = ReducerCache::new();
         let mut builder = FactsPipelineBuilder::new();
         if let Some(ref c) = cache {
+            if let Some(interner) = c.take_interner() {
+                builder = builder.with_base_interner(interner);
+            }
             builder = builder.with_cache(c.clone());
         }
 

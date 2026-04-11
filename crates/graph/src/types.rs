@@ -2,6 +2,7 @@ use filescope_core::annotations::Annotations;
 use filescope_core::path::RootRelativePath;
 use filescope_core::symbol_flow::SymbolFlow;
 use filescope_core::FileId;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 /// Classification of an import edge in the graph.
@@ -12,7 +13,7 @@ use std::collections::HashMap;
 ///
 /// The `Default` impl returns `Resolved` so that call sites constructing
 /// `FileEdge` without an explicit kind remain backward-compatible.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum EdgeKind {
     /// Successfully resolved to a source file.
     ///
@@ -57,7 +58,7 @@ pub enum EdgeKind {
 ///
 /// External nodes never have edges pointing back to `FileNode`s — the
 /// `node_modules/` boundary is preserved.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ExternalNode {
     /// The package name (e.g. `"lodash"`, `"@trpc/server"`).
     pub name: String,
@@ -73,7 +74,7 @@ pub struct ExternalNode {
 /// `path` is stored as a `RootRelativePath` — a forward-slash-separated string
 /// relative to the workspace root. This guarantees that the graph never contains
 /// absolute paths, matching the tech-strategy.md invariant.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FileNode {
     /// Interned identifier for this file's git-root-relative path.
     pub file_id: FileId,
@@ -102,7 +103,7 @@ pub struct FileNode {
 /// resolved from unresolved, dynamic, type-only, or side-effect imports.
 /// Existing construction sites that do not set `kind` should use
 /// `kind: EdgeKind::Resolved` (the `Default`) for backward compatibility.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FileEdge {
     /// The file that contains the import statement.
     pub from: FileId,
@@ -352,6 +353,76 @@ impl ImportGraph {
     /// Returns the number of external nodes in the graph.
     pub fn external_node_count(&self) -> usize {
         self.external_nodes.len()
+    }
+
+    /// Returns a reference to the edge arena.
+    ///
+    /// Exposes the raw `Vec<FileEdge>` so that serialization and cache layers can
+    /// iterate edges without going through the adjacency index.
+    pub fn edge_arena(&self) -> &[FileEdge] {
+        &self.edges
+    }
+
+    /// Returns an iterator over `(file_id, edge_indices)` for the forward adjacency index.
+    ///
+    /// Used by the graph cache to snapshot the forward index without re-computing it
+    /// from the edge arena. Each yielded pair maps a file to the `u32` indices of its
+    /// outgoing edges in the arena.
+    pub fn forward_index(&self) -> impl Iterator<Item = (&FileId, &[u32])> + '_ {
+        self.imports.iter().map(|(id, v)| (id, v.as_slice()))
+    }
+
+    /// Returns an iterator over `(file_id, edge_indices)` for the reverse adjacency index.
+    ///
+    /// Used by the graph cache to snapshot the reverse index without re-computing it
+    /// from the edge arena. Each yielded pair maps a file to the `u32` indices of edges
+    /// that point into it.
+    pub fn reverse_index(&self) -> impl Iterator<Item = (&FileId, &[u32])> + '_ {
+        self.imported_by.iter().map(|(id, v)| (id, v.as_slice()))
+    }
+
+    /// Returns an iterator over `(package_name, &ExternalNode)` for all external nodes.
+    ///
+    /// Used by the graph cache to serialize external package metadata without exposing
+    /// the internal `HashMap` directly.
+    pub fn external_nodes_iter(&self) -> impl Iterator<Item = (&str, &ExternalNode)> + '_ {
+        self.external_nodes.iter().map(|(k, v)| (k.as_str(), v))
+    }
+
+    /// Returns an iterator over `(package_name, file_id_slice)` for the external
+    /// imported-by reverse index.
+    ///
+    /// Used by the graph cache to serialize the reverse index mapping each external
+    /// package to the source files that import it.
+    pub fn external_imported_by_iter(&self) -> impl Iterator<Item = (&str, &[FileId])> + '_ {
+        self.external_imported_by
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_slice()))
+    }
+
+    /// Reconstructs an `ImportGraph` from its constituent parts.
+    ///
+    /// Used by the graph cache deserialization to rebuild the graph without
+    /// replaying the full pipeline. The caller must ensure that the adjacency
+    /// indices (`imports`, `imported_by`) are consistent with the edge arena so
+    /// that `u32` index lookups remain valid.
+    pub fn from_parts(
+        nodes: HashMap<FileId, FileNode>,
+        edges: Vec<FileEdge>,
+        imports: HashMap<FileId, Vec<u32>>,
+        imported_by: HashMap<FileId, Vec<u32>>,
+        external_nodes: HashMap<String, ExternalNode>,
+        external_imported_by: HashMap<String, Vec<FileId>>,
+    ) -> Self {
+        Self {
+            nodes,
+            edges,
+            imports,
+            imported_by,
+            external_nodes,
+            external_imported_by,
+            external_deps_rev: HashMap::new(),
+        }
     }
 }
 

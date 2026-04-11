@@ -1,3 +1,4 @@
+use filescope_core::concurrent_interner::ConcurrentInterner;
 use filescope_core::interner::{InternId, Interner, InternerExt};
 use std::path::Path;
 
@@ -99,4 +100,39 @@ fn interner_many_strings() {
     for (i, id) in ids.iter().enumerate() {
         assert_eq!(interner.resolve(*id), format!("str_{}", i));
     }
+}
+
+#[test]
+fn from_parts_is_publicly_accessible() {
+    let mut map = rustc_hash::FxHashMap::default();
+    map.insert("hello".to_string(), InternId(0));
+    map.insert("world".to_string(), InternId(1));
+    let strings = vec!["hello".to_string(), "world".to_string()];
+    let interner = Interner::from_parts(map, strings);
+    assert_eq!(interner.resolve(InternId(0)), "hello");
+    assert_eq!(interner.resolve(InternId(1)), "world");
+    assert_eq!(interner.len(), 2);
+}
+
+#[test]
+fn concurrent_interner_from_interner_preserves_existing_strings() {
+    let mut interner = Interner::new();
+    let id_a = interner.intern("alpha");
+    let id_b = interner.intern("beta");
+    let concurrent = ConcurrentInterner::from_interner(interner);
+    assert_eq!(concurrent.intern("alpha"), id_a);
+    assert_eq!(concurrent.intern("beta"), id_b);
+    assert_eq!(concurrent.len(), 2);
+}
+
+#[test]
+fn concurrent_interner_from_interner_appends_new_strings() {
+    let mut interner = Interner::new();
+    interner.intern("cached");
+    let concurrent = ConcurrentInterner::from_interner(interner);
+    let new_id = concurrent.intern("fresh");
+    assert_eq!(concurrent.len(), 2);
+    let final_interner = concurrent.into_interner();
+    assert_eq!(final_interner.resolve(InternId(0)), "cached");
+    assert_eq!(final_interner.resolve(new_id), "fresh");
 }

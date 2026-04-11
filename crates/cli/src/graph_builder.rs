@@ -16,14 +16,17 @@
 //! When `files_override` is `None`, [`GitSourceDiscovery`] is used to find
 //! all tracked files under `root`.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
+use xxhash_rust::xxh3::xxh3_64;
 
 use filescope_core::config::FilescopeConfig;
 use filescope_core::vfs::Vfs;
+use filescope_core::DiagnosticBag;
 use filescope_discovery::types::{DiscoveryMode, SourceSnapshot};
 use filescope_discovery::{DiscoveryOptions, ExplicitSources, GitSourceDiscovery, SourceDiscovery};
 use filescope_facts::custom::registry::FactCollectorRegistry;
@@ -31,11 +34,19 @@ use filescope_git_index::CacheValidator;
 use filescope_graph::facts_pipeline::{
     BuildTiming, FactsPipelineBuilder, GraphBuildResult, ParseTimingProfile, PipelineInput,
 };
+use filescope_graph::graph_cache::{graph_from_cached, graph_to_cached};
 use filescope_graph::reducer::cache::ReducerCache;
 use filescope_graph::reducer::pipeline::PipelineAttribution;
+use filescope_graph::reducer::types::{CacheScope, SpecifierResolution};
 use filescope_resolver::composite_discovery::discover_topology_with_files;
 use filescope_resolver::extension_probing::build_extension_index;
+
+use crate::file_set_hash::order_independent_hash;
 use filescope_store::traits::FactsCache;
+use filescope_store::types::{
+    CachedCacheScope, CachedResolution, ExtensionIndexCacheFile, ResolutionCacheEntry,
+    ResolutionCacheFile, TopologyCacheFile,
+};
 
 /// Output of a single graph construction run.
 ///
@@ -51,6 +62,25 @@ pub struct GraphInput {
     pub snapshot: SourceSnapshot,
     /// Per-phase wall-clock timing for the JSON output envelope.
     pub timing: GraphTiming,
+    /// Handle to the background cache flush thread, if one was spawned.
+    ///
+    /// Callers should call [`GraphInput::wait_for_flush`] after they have
+    /// finished using the graph (e.g. after printing CLI output) to ensure
+    /// the cache is persisted before the process exits.
+    pub flush_handle: Option<std::thread::JoinHandle<()>>,
+}
+
+impl GraphInput {
+    /// Blocks until the background cache flush completes.
+    ///
+    /// No-op if no flush was spawned (e.g. caching disabled).
+    /// Call this after producing output but before process exit so the
+    /// cache file is written to disk.
+    pub fn wait_for_flush(self) {
+        if let Some(handle) = self.flush_handle {
+            let _ = handle.join();
+        }
+    }
 }
 
 /// Per-phase wall-clock timing breakdown in milliseconds.
@@ -174,9 +204,54 @@ pub fn build_graph_with_mode(
     // Pass the discovered file list so topology can derive candidate dirs from
     // package.json paths instead of walking the filesystem. Pass file_set so
     // entry-point probing uses O(1) set lookups instead of VFS is_file() calls.
+    // On a warm run with an unchanged file set + unchanged package.json contents,
+    // load from the persisted topology cache to skip the ~107ms discovery entirely.
     let topology_start = Instant::now();
-    let topology =
-        discover_topology_with_files(root, opts.vfs, Some(&snapshot.all_files), Some(&file_set));
+    let topo_inv_key = topology_invalidation_key(&file_set, opts.cache.as_ref());
+    let (topology, topology_changed) = if let Some(ref cache) = opts.cache {
+        if let Some(cached) = cache.load_topology_cache() {
+            if cached.invalidation_key == topo_inv_key {
+                // Cache hit — use the persisted topology, skip discovery.
+                (cached.topology, false)
+            } else {
+                // Invalidation key mismatch — rediscover and store new cache.
+                let topo = discover_topology_with_files(
+                    root,
+                    opts.vfs,
+                    Some(&snapshot.all_files),
+                    Some(&file_set),
+                );
+                cache.store_topology_cache(&TopologyCacheFile {
+                    invalidation_key: topo_inv_key,
+                    topology: topo.clone(),
+                });
+                (topo, true)
+            }
+        } else {
+            // No cached file — discover and store for next run.
+            let topo = discover_topology_with_files(
+                root,
+                opts.vfs,
+                Some(&snapshot.all_files),
+                Some(&file_set),
+            );
+            cache.store_topology_cache(&TopologyCacheFile {
+                invalidation_key: topo_inv_key,
+                topology: topo.clone(),
+            });
+            (topo, true)
+        }
+    } else {
+        (
+            discover_topology_with_files(
+                root,
+                opts.vfs,
+                Some(&snapshot.all_files),
+                Some(&file_set),
+            ),
+            true,
+        )
+    };
     let topology_ms = topology_start.elapsed().as_millis() as u64;
 
     // Phase 3.5: Build CacheValidator from the git index + stored OID snapshot.
@@ -187,10 +262,191 @@ pub fn build_graph_with_mode(
     let cache_validator_ms = cache_validator_start.elapsed().as_millis() as u64;
 
     // Build the extension index for single-lookup resolution (replaces
-    // up to 5 hash probes per specifier with 1).
+    // up to 5 hash probes per specifier with 1). On a warm run with an
+    // unchanged file set, load from the persisted ext-index cache to skip
+    // the ~59ms rebuild entirely.
     let ext_index_start = Instant::now();
-    let extension_index = build_extension_index(&file_set);
+    let ext_index_key = order_independent_hash(&file_set);
+    let extension_index: FxHashMap<String, String> = if let Some(ref cache) = opts.cache {
+        if let Some(cached) = cache.load_extension_index_cache() {
+            if cached.invalidation_key == ext_index_key {
+                // Cache hit — deserialize entries into an FxHashMap.
+                cached.entries.into_iter().collect()
+            } else {
+                // Invalidation key mismatch — rebuild and store the new index.
+                let idx = build_extension_index(&file_set);
+                cache.store_extension_index_cache(&ExtensionIndexCacheFile {
+                    invalidation_key: ext_index_key,
+                    entries: idx.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+                });
+                idx
+            }
+        } else {
+            // No cached file — build and store for next run.
+            let idx = build_extension_index(&file_set);
+            cache.store_extension_index_cache(&ExtensionIndexCacheFile {
+                invalidation_key: ext_index_key,
+                entries: idx.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+            });
+            idx
+        }
+    } else {
+        build_extension_index(&file_set)
+    };
     let extension_index_ms = ext_index_start.elapsed().as_millis() as u64;
+
+    // Resolve HEAD revision once — used for both the graph invalidation key
+    // and the cache flush at the end. Moved before the graph cache check so
+    // the same value is available in both the hit and miss paths.
+    let head_rev = resolve_head_rev(root);
+
+    // Check graph cache eligibility using a two-stage approach.
+    //
+    // Stage 1 (O(1)): `has_oid_changes()` tests whether any file's git index
+    // OID differs from the stored snapshot.  When no OIDs changed, the graph
+    // cache is guaranteed valid — no uncommitted edits can be present because
+    // git did not record any staged changes.  Skip `changed_file_set` entirely
+    // and go straight to the cache key check.
+    //
+    // Stage 2 (O(n) stat walk): If OID changes exist, compute the full
+    // `changed_file_set` to find the exact set of modified files, then verify
+    // each one's content hash against the facts cache.  Only when every changed
+    // file's content hash matches (tier-2 hit) is the graph still valid.
+    let graph_inv_key = graph_invalidation_key(&file_set, &opts.config, head_rev.as_deref());
+
+    // O(1) OID check — true when at least one git index OID changed.
+    let has_oid_changes = cache_validator.as_ref().is_none_or(|v| v.has_oid_changes());
+
+    if !has_oid_changes {
+        // Fast path: no OID changes — graph cache is eligible without stat work.
+        if let Some(ref cache) = opts.cache {
+            if let Some(graph_cache) = cache.load_graph_cache() {
+                if graph_cache.invalidation_key == graph_inv_key {
+                    // Graph cache hit — deserialize graph, skip full pipeline.
+                    let (graph, interner) = graph_from_cached(&graph_cache);
+
+                    // Build a minimal GraphBuildResult with empty parsed_files and diagnostics.
+                    let result = GraphBuildResult {
+                        graph,
+                        parsed_files: HashMap::new(),
+                        diagnostics: DiagnosticBag::new(),
+                        interner,
+                        parse_timing: ParseTimingProfile::default(),
+                    };
+
+                    // Build minimal timing indicating cache hit.
+                    let total_ms = total_start.elapsed().as_millis() as u64;
+                    let listing_ms = snapshot.listing_ms;
+                    let diff_ms = snapshot.diff_ms;
+
+                    return Ok(GraphInput {
+                        result,
+                        root: root.to_path_buf(),
+                        snapshot,
+                        timing: GraphTiming {
+                            total_ms,
+                            listing_ms,
+                            diff_ms,
+                            topology_ms,
+                            file_set_ms,
+                            extension_index_ms,
+                            cache_validator_ms,
+                            pipeline_ms: 0,
+                            cache_flush_ms: 0,
+                            build: BuildTiming::default(),
+                            parse_timing: ParseTimingProfile::default(),
+                            cache_tier1_hits: 0,
+                            cache_tier2_hits: 0,
+                            cache_misses: 0,
+                            cache_read_us: 0,
+                            cache_write_us: 0,
+                        },
+                        flush_handle: None,
+                    });
+                }
+            }
+        }
+    }
+
+    // Slow path: OID changes exist (or no validator) — compute the full
+    // changed_file_set for resolution cache invalidation and, if a graph cache
+    // exists, content-hash verification.
+    //
+    // When `has_oid_changes` is false we already returned above (cache hit) or
+    // fell through because no cache was configured; in either case `changed_files`
+    // is empty and the resolution cache invalidation below is a no-op.
+    let changed_files = if has_oid_changes {
+        let files = changed_file_set(&snapshot.all_files, root, cache_validator.as_ref());
+
+        // For each stat-changed file, check if its content hash still matches
+        // what the facts cache has stored.  If so, the file's parse result is
+        // identical and the graph edges built from it would be the same.
+        let graph_cache_eligible = if let Some(ref cache) = opts.cache {
+            files.iter().all(|path| {
+                let abs = root.join(path);
+                let hash = match opts.vfs.read(&abs) {
+                    Ok(content) => filescope_facts::types::ContentHash::from_bytes(&content),
+                    Err(_) => return false,
+                };
+                cache.get_by_content(path, &hash.0).is_some()
+            })
+        } else {
+            false
+        };
+
+        if graph_cache_eligible {
+            if let Some(ref cache) = opts.cache {
+                if let Some(graph_cache) = cache.load_graph_cache() {
+                    if graph_cache.invalidation_key == graph_inv_key {
+                        // Graph cache hit after content-hash verification — skip pipeline.
+                        let (graph, interner) = graph_from_cached(&graph_cache);
+
+                        let result = GraphBuildResult {
+                            graph,
+                            parsed_files: HashMap::new(),
+                            diagnostics: DiagnosticBag::new(),
+                            interner,
+                            parse_timing: ParseTimingProfile::default(),
+                        };
+
+                        let total_ms = total_start.elapsed().as_millis() as u64;
+                        let listing_ms = snapshot.listing_ms;
+                        let diff_ms = snapshot.diff_ms;
+
+                        return Ok(GraphInput {
+                            result,
+                            root: root.to_path_buf(),
+                            snapshot,
+                            timing: GraphTiming {
+                                total_ms,
+                                listing_ms,
+                                diff_ms,
+                                topology_ms,
+                                file_set_ms,
+                                extension_index_ms,
+                                cache_validator_ms,
+                                pipeline_ms: 0,
+                                cache_flush_ms: 0,
+                                build: BuildTiming::default(),
+                                parse_timing: ParseTimingProfile::default(),
+                                cache_tier1_hits: 0,
+                                cache_tier2_hits: 0,
+                                cache_misses: 0,
+                                cache_read_us: 0,
+                                cache_write_us: 0,
+                            },
+                            flush_handle: None,
+                        });
+                    }
+                }
+            }
+        }
+
+        files
+    } else {
+        // No OID changes and no cache configured — treat as no changed files.
+        FxHashSet::default()
+    };
 
     // Build a map of git index file sizes so the parallel extraction phase can
     // skip oversized files without a stat syscall. Only present when the git
@@ -205,6 +461,19 @@ pub fn build_graph_with_mode(
                 })
                 .collect()
         });
+
+    // Compute the resolution cache invalidation key once — reused for both
+    // load (pre-populate) and store (persist) of the resolution cache.
+    let res_inv_key = resolution_invalidation_key(&file_set, &opts.config);
+
+    // Load and invalidate the resolution cache so the resolve loop can skip
+    // the reducer chain for specifiers that were already resolved in a prior run.
+    let pre_resolved = load_and_invalidate_resolution_cache(
+        &opts.cache,
+        &res_inv_key,
+        &changed_files,
+        topology_changed,
+    );
 
     let pipeline_input = PipelineInput {
         files: &snapshot.all_files,
@@ -223,23 +492,85 @@ pub fn build_graph_with_mode(
         opts.cache.clone(),
         opts.config,
         &mut ReducerCache::new(),
+        pre_resolved,
     );
     let pipeline_ms = pipeline_start.elapsed().as_millis() as u64;
 
     // Phase 4: Flush the cache with OID snapshot from the git index.
+    //
+    // All CPU-bound work (graph serialisation, resolution entry building) is
+    // done here on the main thread. Only the I/O — store_* calls and flush() —
+    // is deferred to a background thread so the caller receives `GraphInput`
+    // without waiting for disk writes to complete.
     let cache_flush_start = Instant::now();
-    if let Some(ref c) = opts.cache {
-        let head_rev = resolve_head_rev(root);
+    let flush_handle = if let Some(c) = opts.cache.clone() {
+        // Collect OID pairs as owned data before spawning so the background
+        // thread does not borrow the git index across the thread boundary.
+        let oid_pairs: Vec<(String, [u8; 20])> = snapshot
+            .git_index
+            .as_ref()
+            .map(|index| {
+                index
+                    .oid_pairs()
+                    .map(|(path, oid)| (path.to_owned(), *oid))
+                    .collect()
+            })
+            .unwrap_or_default();
 
-        // Store the OID snapshot from the git index so next run can build
-        // a CacheValidator without re-reading HEAD tree.
-        if let Some(ref index) = snapshot.git_index {
-            let pairs: Vec<(&str, &[u8; 20])> = index.oid_pairs().collect();
-            c.store_oid_snapshot(&pairs);
-        }
+        // Persist the resolution cache produced by this run's resolve loop.
+        // build_resolution_cache_entries is CPU-bound (string interning lookups),
+        // so it runs on the main thread before the spawn.
+        let res_entries =
+            build_resolution_cache_entries(&build_timing.pipeline.resolution_entries, &result);
+        let res_inv_key_owned = res_inv_key;
 
-        c.flush(head_rev.as_deref());
-    }
+        // graph_to_cached is CPU-bound (graph traversal + serialisation), so
+        // it also runs on the main thread. Only persist when the working tree
+        // is clean — a dirty tree means uncommitted edits are included and the
+        // cache would be invalidated on the very next run anyway.
+        let skip_graph_write = cache_validator
+            .as_ref()
+            .is_some_and(|v| v.has_oid_changes());
+        let graph_cache_data = if skip_graph_write {
+            None
+        } else {
+            let mut gcd = graph_to_cached(&result.graph, &result.interner);
+            gcd.invalidation_key = graph_inv_key;
+            Some(gcd)
+        };
+
+        let head_rev_owned = head_rev.clone();
+
+        // Spawn a background thread for all I/O. The thread owns all data it
+        // needs; the main thread returns immediately after the spawn. Caching
+        // is best-effort — if the process exits before flush completes the
+        // next run simply starts cold.
+        let flush_handle = std::thread::spawn(move || {
+            // Store OID snapshot so the next run can build a CacheValidator
+            // without re-reading the HEAD tree.
+            if !oid_pairs.is_empty() {
+                let borrowed: Vec<(&str, &[u8; 20])> =
+                    oid_pairs.iter().map(|(p, o)| (p.as_str(), o)).collect();
+                c.store_oid_snapshot(&borrowed);
+            }
+
+            // Store resolution cache.
+            c.store_resolution_cache(&ResolutionCacheFile {
+                invalidation_key: res_inv_key_owned,
+                entries: res_entries,
+            });
+
+            // Store graph cache when the working tree was clean.
+            if let Some(gcd) = graph_cache_data {
+                c.store_graph_cache(&gcd);
+            }
+
+            c.flush(head_rev_owned.as_deref());
+        });
+        Some(flush_handle)
+    } else {
+        None
+    };
     let cache_flush_ms = cache_flush_start.elapsed().as_millis() as u64;
 
     let total_ms = total_start.elapsed().as_millis() as u64;
@@ -270,6 +601,7 @@ pub fn build_graph_with_mode(
             build: build_timing,
             parse_timing,
         },
+        flush_handle,
     })
 }
 
@@ -351,6 +683,10 @@ fn discover_sources(
 
 /// Runs the [`FactsPipelineBuilder`] pipeline and returns the result with timing.
 ///
+/// When `pre_resolved` is `Some`, the surviving resolution cache entries are
+/// passed to the pipeline builder so the resolve loop can skip the reducer
+/// chain for already-resolved specifiers.
+///
 /// Returns `(result, build_timing)` where `build_timing` contains per-phase
 /// and per-reducer breakdowns from the full facts pipeline.
 fn run_pipeline(
@@ -359,12 +695,21 @@ fn run_pipeline(
     cache: Option<Arc<dyn FactsCache>>,
     config: FilescopeConfig,
     reducer_cache: &mut ReducerCache,
+    pre_resolved: Option<Vec<ResolutionCacheEntry>>,
 ) -> (GraphBuildResult, BuildTiming) {
     let mut builder = FactsPipelineBuilder::new()
         .with_registry(registry)
         .with_config(config);
+    if let Some(ref c) = cache {
+        if let Some(interner) = c.take_interner() {
+            builder = builder.with_base_interner(interner);
+        }
+    }
     if let Some(c) = cache {
         builder = builder.with_cache(c);
+    }
+    if let Some(entries) = pre_resolved {
+        builder = builder.with_pre_resolved(entries);
     }
     builder.build(input, reducer_cache)
 }
@@ -383,6 +728,217 @@ fn build_cache_validator(
     let cache = cache.as_ref()?;
     let stored_oids = cache.load_oid_snapshot()?;
     Some(CacheValidator::new(git_index, &stored_oids))
+}
+
+/// Loads the persistent resolution cache and applies per-scope invalidation.
+///
+/// Returns `None` (cold start) when:
+/// - No cache backend is configured
+/// - No resolution cache file exists on disk
+/// - The invalidation key (file set + config hash) mismatches
+///
+/// When the key matches, entries are filtered by scope, changed-file set, and
+/// the `topology_changed` flag:
+/// - **Global** entries are discarded if any file changed.
+/// - **Core / FileLocal** entries are discarded when a changed file lives in
+///   the same directory as the entry's `from_dir` key prefix.
+/// - **TopologyDependent** entries survive source-only changes and are only
+///   discarded when `topology_changed` is `true`.
+fn load_and_invalidate_resolution_cache(
+    cache: &Option<Arc<dyn FactsCache>>,
+    inv_key: &[u8; 8],
+    changed: &FxHashSet<String>,
+    topology_changed: bool,
+) -> Option<Vec<ResolutionCacheEntry>> {
+    let c = cache.as_ref()?;
+    let res_cache = c.load_resolution_cache()?;
+    if res_cache.invalidation_key != *inv_key {
+        return None; // Key mismatch — start cold.
+    }
+
+    let has_changes = !changed.is_empty();
+
+    // Pre-compute the set of directories that contain changed files so the
+    // per-entry filter is O(1) instead of O(changed_files).
+    let changed_dirs: FxHashSet<&str> = changed
+        .iter()
+        .map(|cf| cf.rfind('/').map_or("", |i| &cf[..i]))
+        .collect();
+
+    let surviving: Vec<ResolutionCacheEntry> = res_cache
+        .entries
+        .into_iter()
+        .filter(|entry| {
+            let from_dir = entry.key.split('\0').next().unwrap_or("");
+            match entry.resolution.scope {
+                CachedCacheScope::Core | CachedCacheScope::FileLocal => {
+                    // Invalidate entries whose from_dir matches a changed file's directory.
+                    !changed_dirs.contains(from_dir)
+                }
+                CachedCacheScope::TopologyDependent => {
+                    // Keep when topology is unchanged — source-only changes do not affect
+                    // workspace package, tsconfig paths, or lockfile resolutions.
+                    // Discard only when the topology invalidation key changed.
+                    !topology_changed
+                }
+                CachedCacheScope::Global => {
+                    // Discard all global entries if any file changed.
+                    !has_changes
+                }
+            }
+        })
+        .collect();
+
+    Some(surviving)
+}
+
+/// Computes the invalidation key for the resolution cache.
+///
+/// The key is an xxHash3-64 digest of the order-independent file set hash and
+/// config hash. Using `order_independent_hash` avoids the O(n log n) sort and
+/// Vec allocation of the previous approach while still detecting any change to
+/// the set of files or config flags that would make cached resolutions stale.
+fn resolution_invalidation_key(file_set: &FxHashSet<String>, config: &FilescopeConfig) -> [u8; 8] {
+    let mut hasher_input = Vec::new();
+    hasher_input.extend_from_slice(&order_independent_hash(file_set));
+    hasher_input.extend_from_slice(&config.content_hash().to_le_bytes());
+    xxh3_64(&hasher_input).to_le_bytes()
+}
+
+/// Computes the invalidation key for the graph cache.
+///
+/// The key is an xxHash3-64 digest of the HEAD revision (or a zero byte as
+/// fallback), the order-independent file set hash, and the config hash. Using
+/// `order_independent_hash` avoids the O(n log n) sort and Vec allocation of
+/// the previous approach while still invalidating the cache on any change to
+/// HEAD, the set of files, or config flags.
+fn graph_invalidation_key(
+    file_set: &FxHashSet<String>,
+    config: &FilescopeConfig,
+    head_rev: Option<&str>,
+) -> [u8; 8] {
+    let mut input = Vec::new();
+    if let Some(rev) = head_rev {
+        input.extend_from_slice(rev.as_bytes());
+    }
+    input.push(0);
+    input.extend_from_slice(&order_independent_hash(file_set));
+    input.extend_from_slice(&config.content_hash().to_le_bytes());
+    xxh3_64(&input).to_le_bytes()
+}
+
+/// Computes the invalidation key for the workspace topology cache.
+///
+/// The key is an xxHash3-64 digest of:
+/// 1. The order-independent file set hash (detects added/removed files, including package.json files).
+/// 2. The content hashes of all package.json files in the set, sorted by path for determinism.
+///
+/// This means the key changes whenever a package.json is added, removed, or edited —
+/// the three events that can change workspace topology.
+fn topology_invalidation_key(
+    file_set: &FxHashSet<String>,
+    cache: Option<&Arc<dyn FactsCache>>,
+) -> [u8; 8] {
+    let mut hasher_input = Vec::new();
+    // File set hash — detects added/removed files.
+    hasher_input.extend_from_slice(&order_independent_hash(file_set));
+    // Package.json content hashes — detects edits to existing manifests.
+    if let Some(c) = cache {
+        let mut pkg_hashes: Vec<([u8; 8], &str)> = Vec::new();
+        for path in file_set.iter() {
+            if path.ends_with("package.json") {
+                if let Some(fact) = c.get_by_path(path) {
+                    pkg_hashes.push((fact.content_hash, path.as_str()));
+                }
+            }
+        }
+        // Sort by path for determinism regardless of hash map iteration order.
+        pkg_hashes.sort_by(|a, b| a.1.cmp(b.1));
+        for (hash, _) in &pkg_hashes {
+            hasher_input.extend_from_slice(hash);
+        }
+    }
+    xxh3_64(&hasher_input).to_le_bytes()
+}
+
+/// Determines which root-relative paths have changed since the last cache write.
+///
+/// A file is "changed" if the [`CacheValidator`] says it is not unchanged
+/// (OID or stat mismatch). When no validator is available, all files are
+/// considered changed so the caller falls back to a cold start.
+fn changed_file_set(
+    all_files: &[PathBuf],
+    root: &Path,
+    cache_validator: Option<&CacheValidator>,
+) -> FxHashSet<String> {
+    let validator = match cache_validator {
+        Some(v) => v,
+        None => {
+            return all_files
+                .iter()
+                .filter_map(|p| {
+                    p.strip_prefix(root)
+                        .ok()
+                        .map(|r| r.to_string_lossy().into_owned())
+                })
+                .collect();
+        }
+    };
+    all_files
+        .iter()
+        .filter_map(|abs_path| {
+            if validator.is_unchanged(abs_path, root) {
+                None
+            } else {
+                abs_path
+                    .strip_prefix(root)
+                    .ok()
+                    .map(|r| r.to_string_lossy().into_owned())
+            }
+        })
+        .collect()
+}
+
+/// Converts pipeline resolution entries to the persistent cache format.
+///
+/// Resolves [`FileId`] handles back to root-relative path strings via the
+/// interner so the cache file is self-contained across runs where the
+/// interner is rebuilt from scratch.
+fn build_resolution_cache_entries(
+    entries: &[(String, SpecifierResolution, String, CacheScope)],
+    result: &GraphBuildResult,
+) -> Vec<ResolutionCacheEntry> {
+    entries
+        .iter()
+        .map(|(key, resolution, reducer_name, scope)| {
+            let (resolved_path, is_external, external_package) = match resolution {
+                SpecifierResolution::Resolved { file_id } => {
+                    let path = file_id.resolve(&result.interner).to_owned();
+                    (path, false, String::new())
+                }
+                SpecifierResolution::External { package_name } => {
+                    (String::new(), true, package_name.clone())
+                }
+                SpecifierResolution::Unresolved | SpecifierResolution::Skip => {
+                    (String::new(), false, String::new())
+                }
+            };
+            ResolutionCacheEntry {
+                key: key.clone(),
+                resolution: CachedResolution {
+                    resolved_path,
+                    reducer_name: reducer_name.clone(),
+                    is_external,
+                    external_package,
+                    scope: match scope {
+                        CacheScope::FileLocal => CachedCacheScope::FileLocal,
+                        CacheScope::TopologyDependent => CachedCacheScope::TopologyDependent,
+                        CacheScope::Global => CachedCacheScope::Global,
+                    },
+                },
+            }
+        })
+        .collect()
 }
 
 /// Resolves the current HEAD revision without shelling out.

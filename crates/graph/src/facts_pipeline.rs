@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use filescope_core::config::FilescopeConfig;
 use filescope_core::{DiagnosticBag, FileId, Interner, Vfs, WorkspaceTopology};
@@ -21,6 +21,7 @@ use filescope_git_index::CacheValidator;
 use filescope_parser::types::ParsedFile;
 use filescope_resolver::extension_probing::ExtensionIndex;
 use filescope_store::traits::FactsCache;
+use filescope_store::types::ResolutionCacheEntry;
 
 use crate::base_build::BaseGraphBuilder;
 use crate::compose::compose_pipeline;
@@ -41,12 +42,13 @@ pub struct GraphBuildResult {
     pub parse_timing: ParseTimingProfile,
 }
 use crate::reducer::pipeline::{PipelineAttribution, PipelineTiming};
-use crate::reducer::types::ReducerContext;
+use crate::reducer::types::{ReducerContext, SpecifierResolution};
 
 /// Per-phase wall-clock timing returned by [`FactsPipelineBuilder::build`].
 ///
 /// Lets callers surface granular pipeline timing in the CLI output envelope
 /// without embedding measurement logic in unrelated layers.
+#[derive(Default)]
 pub struct BuildTiming {
     /// Time spent in `collect_facts` (parsing all source files) in milliseconds.
     pub facts_ms: u64,
@@ -104,6 +106,22 @@ pub struct FactsPipelineBuilder {
     /// Defaults to [`FilescopeConfig::default()`] which enables all reducers.
     /// Override via [`with_config`](Self::with_config).
     config: FilescopeConfig,
+    /// Optional pre-resolved entries loaded from a persistent resolution cache.
+    ///
+    /// Stored as serialization-stable [`ResolutionCacheEntry`] values because the
+    /// interner is not available at load time. Conversion to the in-memory
+    /// `FxHashMap<String, (SpecifierResolution, String)>` happens inside
+    /// [`build`](Self::build) / [`build_with_attribution`](Self::build_with_attribution)
+    /// where the interner can re-intern resolved paths.
+    pre_resolved: Option<Vec<ResolutionCacheEntry>>,
+    /// Pre-populated interner loaded from a v2 cache's string table.
+    ///
+    /// When set, the parallel extraction phase in [`collect_facts`] seeds its
+    /// [`ConcurrentInterner`](filescope_core::ConcurrentInterner) from this
+    /// interner, so cache-hit strings are found via the DashMap fast path
+    /// (read-only shard lock) instead of the slow insert path. This
+    /// eliminates ~520ms of per-string interning overhead on warm starts.
+    base_interner: Option<Interner>,
 }
 
 /// Inputs to a single [`FactsPipelineBuilder::build`] invocation.
@@ -150,6 +168,8 @@ impl FactsPipelineBuilder {
             registry: FactCollectorRegistry::new(),
             cache: None,
             config: FilescopeConfig::default(),
+            pre_resolved: None,
+            base_interner: None,
         }
     }
 
@@ -159,6 +179,18 @@ impl FactsPipelineBuilder {
     /// conditionally includes reducers based on feature flags.
     pub fn with_config(mut self, config: FilescopeConfig) -> Self {
         self.config = config;
+        self
+    }
+
+    /// Seeds the resolve loop with pre-resolved entries from a persistent cache.
+    ///
+    /// Accepts serialization-stable [`ResolutionCacheEntry`] values that were
+    /// loaded from disk and filtered for invalidation by the caller. The builder
+    /// converts these to the in-memory `FxHashMap<String, (SpecifierResolution, String)>`
+    /// inside [`build`](Self::build) where the interner is available to re-intern
+    /// resolved paths into fresh [`FileId`] handles.
+    pub fn with_pre_resolved(mut self, entries: Vec<ResolutionCacheEntry>) -> Self {
+        self.pre_resolved = Some(entries);
         self
     }
 
@@ -180,6 +212,50 @@ impl FactsPipelineBuilder {
     pub fn with_cache(mut self, cache: Arc<dyn FactsCache>) -> Self {
         self.cache = Some(cache);
         self
+    }
+
+    /// Seeds the pipeline with a pre-populated interner from the cache.
+    ///
+    /// When a v2 cache file was loaded, the interner contains all strings from
+    /// the cached facts. The parallel extraction phase starts with this interner
+    /// (via [`ConcurrentInterner::from_interner`](filescope_core::ConcurrentInterner::from_interner))
+    /// instead of an empty one, so cache hits require zero per-string interning.
+    pub fn with_base_interner(mut self, interner: Interner) -> Self {
+        self.base_interner = Some(interner);
+        self
+    }
+
+    /// Converts pre-resolved cache entries into the in-memory map the pipeline
+    /// uses for cache lookups during specifier resolution.
+    ///
+    /// Re-interns resolved paths against the current interner so that
+    /// `SpecifierResolution::Resolved { file_id }` values carry valid
+    /// [`FileId`] handles for this build session.
+    fn materialize_pre_resolved(
+        entries: &[ResolutionCacheEntry],
+        interner: &mut filescope_core::Interner,
+    ) -> FxHashMap<String, (SpecifierResolution, String)> {
+        entries
+            .iter()
+            .map(|entry| {
+                let resolution = if entry.resolution.is_external {
+                    SpecifierResolution::External {
+                        package_name: entry.resolution.external_package.clone(),
+                    }
+                } else if entry.resolution.resolved_path.is_empty() {
+                    SpecifierResolution::Unresolved
+                } else {
+                    let id = interner.intern(&entry.resolution.resolved_path);
+                    SpecifierResolution::Resolved {
+                        file_id: FileId::new(id),
+                    }
+                };
+                (
+                    entry.key.clone(),
+                    (resolution, entry.resolution.reducer_name.clone()),
+                )
+            })
+            .collect()
     }
 
     /// Build the import graph from a set of source files.
@@ -210,6 +286,7 @@ impl FactsPipelineBuilder {
             &mut self.interner,
             &mut self.diagnostics,
             &collect_ctx,
+            self.base_interner.take(),
         );
         let facts_ms = facts_start.elapsed().as_millis() as u64;
 
@@ -219,6 +296,14 @@ impl FactsPipelineBuilder {
         let base_graph_ms = base_graph_start.elapsed().as_millis() as u64;
 
         // Phase 3: Run the reducer pipeline — returns per-reducer timing.
+        // Convert pre-resolved cache entries to in-memory map before entering
+        // the resolve loop. This must happen after interner is populated by
+        // fact collection so that new strings don't collide.
+        let pre_resolved_map = self
+            .pre_resolved
+            .as_deref()
+            .map(|entries| Self::materialize_pre_resolved(entries, &mut self.interner));
+
         let pipeline = compose_pipeline(&self.config);
 
         let pipeline_timing = {
@@ -235,7 +320,7 @@ impl FactsPipelineBuilder {
                 config: Some(&self.config),
                 reducer_cache,
             };
-            pipeline.execute(&mut ctx)
+            pipeline.execute(&mut ctx, pre_resolved_map.as_ref())
         };
 
         // Collect parsed files from facts for backward compatibility.
@@ -304,12 +389,18 @@ impl FactsPipelineBuilder {
             &mut self.interner,
             &mut self.diagnostics,
             &collect_ctx,
+            self.base_interner.take(),
         );
         let facts_ms = facts_start.elapsed().as_millis() as u64;
 
         let base_graph_start = Instant::now();
         let mut graph = BaseGraphBuilder::build(&facts, input.root, &mut self.interner);
         let base_graph_ms = base_graph_start.elapsed().as_millis() as u64;
+
+        let pre_resolved_map = self
+            .pre_resolved
+            .as_deref()
+            .map(|entries| Self::materialize_pre_resolved(entries, &mut self.interner));
 
         let pipeline = compose_pipeline(&self.config);
 
@@ -327,7 +418,7 @@ impl FactsPipelineBuilder {
                 config: Some(&self.config),
                 reducer_cache,
             };
-            pipeline.execute_with_attribution(&mut ctx)
+            pipeline.execute_with_attribution(&mut ctx, pre_resolved_map.as_ref())
         };
 
         let parsed_files = facts

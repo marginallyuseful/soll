@@ -370,6 +370,7 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
         },
     )?;
 
+    let flush_handle = graph_input.flush_handle;
     let snapshot = graph_input.snapshot;
     let build_result = graph_input.result;
     let graph = &build_result.graph;
@@ -483,6 +484,11 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
     let response = CliResponse::ok(data, errors, timing_to_output(&timing, affected_ms));
     response.print();
 
+    // Wait for the background cache flush to finish before the process exits.
+    if let Some(handle) = flush_handle {
+        let _ = handle.join();
+    }
+
     if args.strict && has_errors {
         Ok(1)
     } else {
@@ -559,6 +565,7 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
         1i32
     })?;
 
+    let flush_handle_inspect = graph_input.flush_handle;
     let file_str = args.file.to_string_lossy();
     let (data, mut errors) = inspect_file(&file_str, &cwd, &graph_input.result);
 
@@ -587,6 +594,11 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
     } else {
         CliResponse::<InspectData>::err(errors).print();
         return Err(1);
+    }
+
+    // Wait for the background cache flush to finish before the process exits.
+    if let Some(handle) = flush_handle_inspect {
+        let _ = handle.join();
     }
 
     if args.strict && has_errors {

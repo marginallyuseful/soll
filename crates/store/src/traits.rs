@@ -5,7 +5,10 @@
 //! strategy so callers can choose between fast path-only lookups (tier 1) and
 //! content-addressed lookups (tier 2) depending on the trust model.
 
-use crate::types::CachedFileFact;
+use crate::types::{
+    CachedFileFact, ExtensionIndexCacheFile, GraphCacheFile, ResolutionCacheFile, TopologyCacheFile,
+};
+use filescope_core::interner::Interner;
 
 /// A thread-safe cache for parsed file facts.
 ///
@@ -68,4 +71,67 @@ pub trait FactsCache: Send + Sync {
     /// been called since `store_oid_snapshot` was last invoked, or the backend
     /// does not support persistence).
     fn load_oid_snapshot(&self) -> Option<std::collections::HashMap<String, [u8; 20]>>;
+
+    /// Load the resolution cache from disk.
+    ///
+    /// Returns `None` if no resolution cache file exists. The caller is
+    /// responsible for checking the invalidation key against the current
+    /// resolver configuration before trusting the returned entries.
+    fn load_resolution_cache(&self) -> Option<ResolutionCacheFile>;
+
+    /// Store the resolution cache (buffered, persisted on flush).
+    ///
+    /// The cache is buffered in memory and written atomically to
+    /// `.filescope/cache.resolutions` on the next `flush` call. Calling this
+    /// method multiple times before `flush` replaces the previous value.
+    fn store_resolution_cache(&self, cache: &ResolutionCacheFile);
+
+    /// Load the graph cache from disk.
+    ///
+    /// Returns `None` if no graph cache file exists. The caller is
+    /// responsible for checking the invalidation key against the current
+    /// graph configuration before trusting the returned data.
+    fn load_graph_cache(&self) -> Option<GraphCacheFile>;
+
+    /// Store the graph cache (buffered, persisted on flush).
+    ///
+    /// The cache is buffered in memory and written atomically to
+    /// `.filescope/cache.graph` on the next `flush` call. Calling this
+    /// method multiple times before `flush` replaces the previous value.
+    fn store_graph_cache(&self, cache: &GraphCacheFile);
+
+    /// Load the extension index cache from disk.
+    ///
+    /// Returns `None` if no extension index cache file exists. The caller is
+    /// responsible for checking the `invalidation_key` against the current
+    /// file set hash before trusting the returned entries.
+    fn load_extension_index_cache(&self) -> Option<ExtensionIndexCacheFile>;
+
+    /// Store the extension index cache (buffered, persisted on flush).
+    ///
+    /// The cache is buffered in memory and written atomically to
+    /// `.filescope/cache.ext-index` on the next `flush` call. Calling this
+    /// method multiple times before `flush` replaces the previous value.
+    fn store_extension_index_cache(&self, cache: &ExtensionIndexCacheFile);
+
+    /// Load the workspace topology cache from disk.
+    ///
+    /// Returns `None` if no topology cache file exists. The caller is
+    /// responsible for checking the `invalidation_key` against the current
+    /// file set + package.json content hashes before trusting the returned topology.
+    fn load_topology_cache(&self) -> Option<TopologyCacheFile>;
+
+    /// Store the workspace topology cache (buffered, persisted on flush).
+    ///
+    /// The cache is buffered in memory and written atomically to
+    /// `.filescope/cache.topology` on the next `flush` call. Calling this
+    /// method multiple times before `flush` replaces the previous value.
+    fn store_topology_cache(&self, cache: &TopologyCacheFile);
+
+    /// Take the interner loaded from the cache's persisted string table.
+    ///
+    /// Returns `Some(Interner)` on the first call after `open()` if the cache
+    /// file contained a v2 string table. Returns `None` on subsequent calls
+    /// or when the cache was empty / v1 format.
+    fn take_interner(&self) -> Option<Interner>;
 }
