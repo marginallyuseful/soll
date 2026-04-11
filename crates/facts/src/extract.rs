@@ -71,7 +71,10 @@ pub fn extract_file_fact(
     let category = FileCategory::from_path(path);
     let language = match category {
         FileCategory::Source(lang)
-            if lang.is_typescript_family() || lang.is_kotlin() || lang.is_php() =>
+            if lang.is_typescript_family()
+                || lang.is_kotlin()
+                || lang.is_php()
+                || lang.is_rust() =>
         {
             lang
         }
@@ -188,6 +191,83 @@ pub fn extract_file_fact(
                     program: &empty_program,
                     is_tsx: false,
                 },
+                source: &content,
+                path: &rel_path,
+                file_id,
+                imports: &parsed.imports,
+            };
+
+            let mut merged_actions = HashMap::with_capacity(registry.collectors().len());
+            for collector in registry.collectors() {
+                if !collector.languages().contains(&language) {
+                    continue;
+                }
+                let output = collector.collect(&ctx, interner, diagnostics);
+                for (specifier, action) in output.import_actions {
+                    merged_actions
+                        .entry(specifier)
+                        .and_modify(|existing: &mut ImportAction| {
+                            if matches!(action, ImportAction::Remove) {
+                                *existing = ImportAction::Remove;
+                            }
+                        })
+                        .or_insert(action);
+                }
+                annotations.merge(output.annotations);
+            }
+
+            for (specifier, action) in merged_actions {
+                match action {
+                    ImportAction::Add { span } => {
+                        parsed
+                            .dynamic_imports
+                            .push(filescope_parser::types::DynamicImportRecord { specifier, span });
+                    }
+                    ImportAction::Remove => {
+                        parsed.imports.retain(|imp| imp.specifier != specifier);
+                    }
+                }
+            }
+        }
+
+        return Some(FileFact {
+            file_id,
+            path: rel_path,
+            category,
+            content_hash,
+            parsed,
+            annotations,
+        });
+    }
+
+    // Step 5d (Rust): Rust files use tree-sitter-rust via RustParser.
+    // Collectors that declare Language::Rust run when needs_deep_parse returns true.
+    if matches!(language, Language::Rust) {
+        let rust_parser = filescope_parser::RustParser;
+        let mut parsed = filescope_parser::traits::LanguageParser::parse(
+            &rust_parser,
+            &content,
+            &rel_path,
+            file_id,
+            interner,
+            diagnostics,
+        );
+
+        let mut annotations = parsed.annotations.clone();
+
+        // Run Rust-aware collectors if any registered collector needs AST for
+        // this specific file. Re-parse with tree-sitter-rust to obtain the tree.
+        if registry.needs_deep_parse(&rel_path, language) {
+            let mut ts_parser = tree_sitter::Parser::new();
+            ts_parser
+                .set_language(&tree_sitter_rust::LANGUAGE.into())
+                .expect("tree-sitter-rust grammar must load successfully");
+            let tree = ts_parser
+                .parse(content.as_bytes(), None)
+                .expect("tree-sitter::Parser::parse must return a tree");
+
+            let ctx = CollectorContext {
+                ast: AstContext::Rust { tree: &tree },
                 source: &content,
                 path: &rel_path,
                 file_id,

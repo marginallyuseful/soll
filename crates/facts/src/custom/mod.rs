@@ -31,3 +31,15 @@ pub mod kotlin_spring_route;
 /// `PhpExportCollector` — extracts top-level PHP class, interface, trait, enum,
 /// function, and constant declarations from PHP source files.
 pub mod php_exports;
+
+/// `RustCfgCollector` — propagates `#[cfg(test)]` from block `mod` bodies to imports.
+pub mod rust_cfg;
+
+/// `RustTestDetector` — detects `#[cfg(test)] mod` blocks and `#[test]` functions.
+pub mod rust_test;
+
+/// `RustMacroUseCollector` — detects `#[macro_use]` on mod and extern crate declarations.
+pub mod rust_macro_use;
+
+/// `RustVisibilityCollector` — extracts visibility modifiers from items inside inline mod bodies.
+pub mod rust_visibility;

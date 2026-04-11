@@ -1,0 +1,527 @@
+//! Cargo workspace discovery and dependency mapping.
+//!
+//! Parses `Cargo.toml` at the workspace root to produce a [`WorkspaceTopology`]
+//! for Rust Cargo projects. Implements the [`WorkspaceDiscovery`] trait from
+//! `filescope-core`.
+//!
+//! Also exposes [`build_cargo_crate_map`] which extracts per-crate dependency
+//! information (prod deps, dev deps, non-standard lib paths) for use by the
+//! import graph reducer.
+//!
+//! # Supported project layouts
+//!
+//! 1. **Single crate** — `Cargo.toml` with a `[package]` section and no
+//!    `[workspace]` section. Normalised to a one-member topology rooted at `"."`.
+//!
+//! 2. **Regular workspace** — `Cargo.toml` with `[workspace]` and a `members`
+//!    list. Each member path is resolved relative to the root, and the member's
+//!    own `Cargo.toml` is parsed for the crate name.
+//!
+//! 3. **Virtual workspace** — `Cargo.toml` with `[workspace]` but no
+//!    `[package]`. Treated identically to a regular workspace.
+//!
+//! 4. **Glob members** — `members` patterns containing `*` (e.g. `"crates/*"`)
+//!    are expanded via `vfs.read_dir()`. Only subdirectories that contain a
+//!    `Cargo.toml` are included.
+//!
+//! # Entry points
+//!
+//! For each discovered crate, the implementation checks, in order:
+//! - `src/lib.rs` — sets `source_entry` when present.
+//! - `src/main.rs` — sets `main_entry` when `src/lib.rs` is absent.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use cargo_toml::{Dependency, DepsSet, Manifest};
+use filescope_core::{
+    error::DiagnosticBag,
+    vfs::Vfs,
+    workspace::{WorkspaceDiscovery, WorkspacePackage, WorkspaceTopology},
+};
+
+// ── Dependency mapping types ──────────────────────────────────────────────────
+
+/// Per-crate metadata extracted from `Cargo.toml` dependency sections.
+///
+/// Produced by [`build_cargo_crate_map`] for every crate in the workspace.
+/// The reducer (RUST-010) consumes this to resolve `use` paths across crate
+/// boundaries.
+///
+/// All map keys use Cargo's code-name convention: hyphens are normalised to
+/// underscores (e.g. `filescope-core` → `filescope_core`).
+#[derive(Debug, Default)]
+pub struct CrateMetadata {
+    /// Path dependencies from `[dependencies]`, keyed by the local (code) name.
+    ///
+    /// Only path-based entries are included; registry and git dependencies are
+    /// excluded because they have no on-disk source to trace.
+    /// Values are absolute, canonicalised paths to the dependency crate directory.
+    pub prod_deps: HashMap<String, PathBuf>,
+
+    /// Path dependencies from `[dev-dependencies]`, keyed by the local (code) name.
+    ///
+    /// Populated identically to `prod_deps` but from the `[dev-dependencies]`
+    /// section. Dev-only dependencies appear here and not in `prod_deps`.
+    pub dev_deps: HashMap<String, PathBuf>,
+
+    /// Non-standard library source path from `[lib] path = "..."`, if present.
+    ///
+    /// `None` when the crate uses the conventional `src/lib.rs` location.
+    /// When set, the resolver should use this path instead of the default.
+    pub lib_path: Option<String>,
+}
+
+/// Map from normalised crate name to its [`CrateMetadata`].
+///
+/// Keyed by the underscore-normalised crate name (hyphens replaced with
+/// underscores). Built by [`build_cargo_crate_map`] and consumed by the
+/// import graph reducer to resolve cross-crate dependencies.
+///
+/// Exposes a thin wrapper around `HashMap` with helpers for common operations.
+#[derive(Debug, Default)]
+pub struct CargoCrateMap {
+    /// Inner map from normalised crate name to metadata.
+    inner: HashMap<String, CrateMetadata>,
+}
+
+impl CargoCrateMap {
+    /// Creates an empty crate map.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Looks up metadata by normalised crate name.
+    ///
+    /// Returns `None` when no entry exists for the given name.
+    pub fn get(&self, name: &str) -> Option<&CrateMetadata> {
+        self.inner.get(name)
+    }
+
+    /// Returns the number of crates in the map.
+    pub fn len(&self) -> usize {
+        self.inner.len()
+    }
+
+    /// Returns `true` when the map contains no crates.
+    pub fn is_empty(&self) -> bool {
+        self.inner.is_empty()
+    }
+
+    /// Inserts a crate entry by normalised name.
+    fn insert(&mut self, name: String, meta: CrateMetadata) {
+        self.inner.insert(name, meta);
+    }
+}
+
+// ── Public API ────────────────────────────────────────────────────────────────
+
+/// Builds a [`CargoCrateMap`] for all crates reachable from `root`.
+///
+/// Reads the root `Cargo.toml` via `vfs`, discovers workspace members (or
+/// treats the root as a single crate), and for each member parses its
+/// `Cargo.toml` to extract `[dependencies]`, `[dev-dependencies]`, and
+/// the optional `[lib] path`.
+///
+/// Only path-based dependencies are included in the maps; registry and git
+/// dependencies are skipped. Relative paths are resolved to absolute paths
+/// anchored at the crate directory.
+///
+/// Returns an empty map (not an error) on any parse failure so that callers
+/// can safely probe without aborting.
+pub fn build_cargo_crate_map(root: &Path, vfs: &dyn Vfs) -> CargoCrateMap {
+    let manifest_path = root.join("Cargo.toml");
+    if !vfs.is_file(&manifest_path) {
+        return CargoCrateMap::new();
+    }
+
+    let content = match vfs.read_to_string(&manifest_path) {
+        Ok(c) => c,
+        Err(_) => return CargoCrateMap::new(),
+    };
+
+    let manifest: Manifest = match Manifest::from_str(&content) {
+        Ok(m) => m,
+        Err(_) => return CargoCrateMap::new(),
+    };
+
+    let mut map = CargoCrateMap::new();
+
+    if let Some(workspace) = &manifest.workspace {
+        // Workspace project: collect metadata for every member.
+        for pattern in &workspace.members {
+            if pattern.contains('*') {
+                collect_glob_member_metadata(root, pattern, vfs, &mut map);
+            } else {
+                collect_member_metadata(root, pattern, vfs, &mut map);
+            }
+        }
+    } else if let Some(package) = &manifest.package {
+        // Single-crate project: the root Cargo.toml is the only manifest.
+        if let Some(meta) = extract_crate_metadata(root, &manifest) {
+            let name = normalise_name(package.name());
+            map.insert(name, meta);
+        }
+    }
+
+    map
+}
+
+// ── Internal helpers ──────────────────────────────────────────────────────────
+
+/// Normalises a crate name by replacing hyphens with underscores.
+///
+/// Cargo converts hyphens to underscores in `use` and `extern crate`
+/// statements (e.g. `filescope-core` → `filescope_core`). This normalisation
+/// ensures map keys match the identifiers used in source code.
+fn normalise_name(name: &str) -> String {
+    name.replace('-', "_")
+}
+
+/// Collects metadata for a literal (non-glob) workspace member.
+fn collect_member_metadata(
+    workspace_root: &Path,
+    rel_path: &str,
+    vfs: &dyn Vfs,
+    map: &mut CargoCrateMap,
+) {
+    let crate_dir = workspace_root.join(rel_path);
+    let manifest_path = crate_dir.join("Cargo.toml");
+    if !vfs.is_file(&manifest_path) {
+        return;
+    }
+
+    let content = match vfs.read_to_string(&manifest_path) {
+        Ok(c) => c,
+        Err(_) => return,
+    };
+
+    let manifest: Manifest = match Manifest::from_str(&content) {
+        Ok(m) => m,
+        Err(_) => return,
+    };
+
+    let Some(package) = manifest.package.as_ref() else {
+        return;
+    };
+
+    let name = normalise_name(package.name());
+    if let Some(meta) = extract_crate_metadata(&crate_dir, &manifest) {
+        map.insert(name, meta);
+    }
+}
+
+/// Collects metadata for all members matching a single-level glob pattern.
+fn collect_glob_member_metadata(
+    workspace_root: &Path,
+    pattern: &str,
+    vfs: &dyn Vfs,
+    map: &mut CargoCrateMap,
+) {
+    let (prefix, _tail) = match pattern.rsplit_once('/') {
+        Some(pair) => pair,
+        None => ("", pattern),
+    };
+
+    let search_dir = if prefix.is_empty() {
+        workspace_root.to_path_buf()
+    } else {
+        workspace_root.join(prefix)
+    };
+
+    let entries = match vfs.read_dir(&search_dir) {
+        Ok(e) => e,
+        Err(_) => return,
+    };
+
+    for entry in entries {
+        if !vfs.is_dir(&entry) {
+            continue;
+        }
+
+        let manifest_path = entry.join("Cargo.toml");
+        if !vfs.is_file(&manifest_path) {
+            continue;
+        }
+
+        let rel_path = entry
+            .strip_prefix(workspace_root)
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
+
+        collect_member_metadata(workspace_root, &rel_path, vfs, map);
+    }
+}
+
+/// Extracts [`CrateMetadata`] from a parsed `Manifest`, relative to `crate_dir`.
+///
+/// Returns `None` only when the manifest has no `[package]` section (nested
+/// virtual workspace — silently ignored).
+fn extract_crate_metadata(crate_dir: &Path, manifest: &Manifest) -> Option<CrateMetadata> {
+    let prod_deps = collect_path_deps(&manifest.dependencies, crate_dir);
+    let dev_deps = collect_path_deps(&manifest.dev_dependencies, crate_dir);
+    let lib_path = manifest.lib.as_ref().and_then(|lib| lib.path.clone());
+
+    Some(CrateMetadata {
+        prod_deps,
+        dev_deps,
+        lib_path,
+    })
+}
+
+/// Extracts path-based dependency entries from a `[dependencies]` section.
+///
+/// For each entry:
+/// - `Dependency::Simple` (version string only) — skipped; no path to resolve.
+/// - `Dependency::Detailed` with `path = "..."` — included; the path is
+///   resolved relative to `crate_dir` and canonicalised with `normalize_path`.
+/// - `Dependency::Detailed` without a path — skipped (registry or git dep).
+/// - `Dependency::Inherited` — skipped (workspace inheritance; path is in the
+///   root manifest, not the member, so we cannot resolve it here).
+///
+/// When a `package` key is present the local alias is used as the map key
+/// (e.g. `my_serde = { package = "serde", path = "../serde" }` → key `my_serde`).
+/// Otherwise the dependency name from the TOML table key is used.
+fn collect_path_deps(deps: &DepsSet, crate_dir: &Path) -> HashMap<String, PathBuf> {
+    let mut map = HashMap::new();
+
+    for (dep_name, dep) in deps {
+        let detail = match dep {
+            Dependency::Detailed(detail) => detail,
+            // Simple version string or inherited workspace dep — no local path.
+            _ => continue,
+        };
+
+        let path_str = match detail.path.as_deref() {
+            Some(p) => p,
+            // Detailed dep without a path (registry or git with extra flags).
+            None => continue,
+        };
+
+        // The local (code) name is the TOML key, not the `package` field.
+        // Cargo uses the TOML key as the crate name in `use` statements when
+        // a `package` renaming is in effect.
+        let local_name = normalise_name(dep_name);
+
+        // Resolve relative to the crate directory and normalise the path.
+        let resolved = filescope_core::path::normalize_path(&crate_dir.join(path_str));
+        map.insert(local_name, resolved);
+    }
+
+    map
+}
+
+/// Cargo workspace discovery implementation.
+///
+/// Reads `Cargo.toml` from the workspace root and builds a
+/// [`WorkspaceTopology`] containing one entry per discovered Rust crate.
+///
+/// Returns an empty topology (not an error) when no `Cargo.toml` exists or
+/// when the file cannot be parsed, enabling language auto-detection to safely
+/// probe for Rust projects without aborting the discovery chain.
+#[derive(Debug)]
+pub struct CargoWorkspaceDiscovery;
+
+impl WorkspaceDiscovery for CargoWorkspaceDiscovery {
+    /// Discovers all Cargo crates under `root` and returns the workspace topology.
+    ///
+    /// Reads `root/Cargo.toml` via `vfs`, parses it with the `cargo_toml`
+    /// crate, and expands workspace members (including glob patterns) into
+    /// [`WorkspacePackage`] entries.
+    ///
+    /// All filesystem access goes through `vfs` — no `std::fs` calls are made.
+    fn discover(&self, root: &Path, vfs: &dyn Vfs) -> Result<WorkspaceTopology, DiagnosticBag> {
+        let manifest_path = root.join("Cargo.toml");
+
+        // Return empty topology when no Cargo.toml exists (safe probe for Rust projects).
+        if !vfs.is_file(&manifest_path) {
+            return Ok(WorkspaceTopology::empty());
+        }
+
+        let content = match vfs.read_to_string(&manifest_path) {
+            Ok(c) => c,
+            Err(_) => return Ok(WorkspaceTopology::empty()),
+        };
+
+        // Gracefully return empty topology on malformed TOML.
+        let manifest: Manifest = match Manifest::from_str(&content) {
+            Ok(m) => m,
+            Err(_) => return Ok(WorkspaceTopology::empty()),
+        };
+
+        // Dispatch to single-crate or workspace handler based on manifest contents.
+        if let Some(workspace) = &manifest.workspace {
+            // Workspace (regular or virtual): expand members list.
+            let packages = discover_workspace_members(root, workspace.members.as_slice(), vfs);
+            Ok(WorkspaceTopology::new(root.to_path_buf(), packages))
+        } else if let Some(package) = &manifest.package {
+            // Single-crate project: normalise to a one-member topology.
+            let pkg = build_package(package.name(), PathBuf::from("."), root, vfs);
+            Ok(WorkspaceTopology::new(root.to_path_buf(), vec![pkg]))
+        } else {
+            // Cargo.toml has neither [package] nor [workspace] — treat as empty.
+            Ok(WorkspaceTopology::empty())
+        }
+    }
+}
+
+/// Expands workspace member patterns into [`WorkspacePackage`] entries.
+///
+/// Each `member` string may be a plain relative path (e.g. `"crates/alpha"`)
+/// or a single-level glob (e.g. `"crates/*"`). Glob patterns are expanded by
+/// listing the parent directory via `vfs.read_dir()` and filtering to
+/// sub-directories that contain a `Cargo.toml`.
+///
+/// Member Cargo.toml files that are missing or unparseable are silently
+/// skipped so that partial workspace states remain usable.
+fn discover_workspace_members(
+    root: &Path,
+    members: &[String],
+    vfs: &dyn Vfs,
+) -> Vec<WorkspacePackage> {
+    let mut packages = Vec::new();
+
+    for pattern in members {
+        if pattern.contains('*') {
+            // Glob pattern: expand the parent directory.
+            expand_glob_member(root, pattern, vfs, &mut packages);
+        } else {
+            // Literal path: resolve and parse directly.
+            if let Some(pkg) = resolve_member(root, pattern, vfs) {
+                packages.push(pkg);
+            }
+        }
+    }
+
+    packages
+}
+
+/// Expands a single-level glob member pattern (e.g. `"crates/*"`) into packages.
+///
+/// Lists the parent directory indicated by the pattern prefix and includes any
+/// subdirectory that contains a `Cargo.toml`. Patterns with `*` in a path
+/// component other than the last segment are not supported and are silently
+/// skipped.
+fn expand_glob_member(
+    root: &Path,
+    pattern: &str,
+    vfs: &dyn Vfs,
+    packages: &mut Vec<WorkspacePackage>,
+) {
+    // Split `crates/*` into `("crates", "*")`.
+    let (prefix, _tail) = match pattern.rsplit_once('/') {
+        Some(pair) => pair,
+        // Pattern with no slash — glob at the root level (e.g. `"*"`).
+        None => ("", pattern),
+    };
+
+    let search_dir = if prefix.is_empty() {
+        root.to_path_buf()
+    } else {
+        root.join(prefix)
+    };
+
+    let entries = match vfs.read_dir(&search_dir) {
+        Ok(e) => e,
+        Err(_) => return,
+    };
+
+    for entry in entries {
+        // Only include directories (not stray files).
+        if !vfs.is_dir(&entry) {
+            continue;
+        }
+
+        // Only include directories that contain a Cargo.toml.
+        let member_manifest = entry.join("Cargo.toml");
+        if !vfs.is_file(&member_manifest) {
+            continue;
+        }
+
+        // Compute the relative path from the workspace root.
+        let rel_path = entry
+            .strip_prefix(root)
+            .map(|p| p.to_path_buf())
+            .unwrap_or_else(|_| entry.clone());
+
+        if let Some(pkg) = parse_member_manifest(root, &rel_path, &member_manifest, vfs) {
+            packages.push(pkg);
+        }
+    }
+}
+
+/// Resolves a literal member path and parses its `Cargo.toml`.
+///
+/// Returns `None` when the member directory has no `Cargo.toml` or when
+/// parsing fails, so that the caller can skip the entry gracefully.
+fn resolve_member(root: &Path, rel_path: &str, vfs: &dyn Vfs) -> Option<WorkspacePackage> {
+    let member_dir = root.join(rel_path);
+    let manifest_path = member_dir.join("Cargo.toml");
+
+    if !vfs.is_file(&manifest_path) {
+        return None;
+    }
+
+    parse_member_manifest(root, &PathBuf::from(rel_path), &manifest_path, vfs)
+}
+
+/// Parses a member's `Cargo.toml` and constructs a [`WorkspacePackage`].
+///
+/// Returns `None` when the file cannot be read or parsed, or when the manifest
+/// contains no `[package]` section (which would indicate a nested virtual
+/// workspace — an unsupported case that is safely ignored).
+fn parse_member_manifest(
+    root: &Path,
+    rel_path: &Path,
+    manifest_path: &Path,
+    vfs: &dyn Vfs,
+) -> Option<WorkspacePackage> {
+    let content = vfs.read_to_string(manifest_path).ok()?;
+    let manifest: Manifest = Manifest::from_str(&content).ok()?;
+    let package = manifest.package.as_ref()?;
+    Some(build_package(
+        package.name(),
+        rel_path.to_path_buf(),
+        root,
+        vfs,
+    ))
+}
+
+/// Constructs a [`WorkspacePackage`] and probes for conventional entry points.
+///
+/// Checks `src/lib.rs` first (sets `source_entry`), then falls back to
+/// `src/main.rs` (sets `main_entry`). The `crate_root` is the absolute path
+/// to the crate directory; `rel_path` is its path relative to the workspace root.
+fn build_package(
+    name: &str,
+    rel_path: PathBuf,
+    workspace_root: &Path,
+    vfs: &dyn Vfs,
+) -> WorkspacePackage {
+    // Resolve the absolute path to this crate's directory.
+    let abs_crate_root = if rel_path.as_os_str() == "." {
+        workspace_root.to_path_buf()
+    } else {
+        workspace_root.join(&rel_path)
+    };
+
+    let lib_rs = abs_crate_root.join("src/lib.rs");
+    let main_rs = abs_crate_root.join("src/main.rs");
+
+    let (source_entry, main_entry) = if vfs.is_file(&lib_rs) {
+        // src/lib.rs takes priority: set source_entry, leave main_entry empty.
+        (Some("src/lib.rs".to_string()), None)
+    } else if vfs.is_file(&main_rs) {
+        // Only src/main.rs exists: set main_entry.
+        (None, Some("src/main.rs".to_string()))
+    } else {
+        (None, None)
+    };
+
+    WorkspacePackage {
+        name: name.to_string(),
+        path: rel_path,
+        main_entry,
+        source_entry,
+    }
+}

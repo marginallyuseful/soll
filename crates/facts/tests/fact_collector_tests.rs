@@ -155,15 +155,19 @@ mod collector_registry {
     }
 
     #[test]
-    fn with_defaults_registers_four_collectors() {
+    fn with_defaults_registers_eight_collectors() {
         let registry = FactCollectorRegistry::new().with_defaults();
-        assert_eq!(registry.collectors().len(), 4);
+        assert_eq!(registry.collectors().len(), 8);
 
         let names: Vec<&str> = registry.collectors().iter().map(|c| c.name()).collect();
         assert!(names.contains(&"JestMock"));
         assert!(names.contains(&"DynamicRequire"));
         assert!(names.contains(&"ReactLazy"));
         assert!(names.contains(&"PhpExport"));
+        assert!(names.contains(&"RustCfg"));
+        assert!(names.contains(&"RustTest"));
+        assert!(names.contains(&"RustMacroUse"));
+        assert!(names.contains(&"RustVisibility"));
     }
 }
 

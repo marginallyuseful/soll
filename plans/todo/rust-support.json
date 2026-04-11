@@ -1,0 +1,531 @@
+{
+  "$schema": "../tasks.schema.json",
+  "tasks": [
+    {
+      "id": "RUST-001",
+      "title": "Add is_rust() predicate to Language enum",
+      "status": "done",
+      "depends_on": [],
+      "objective": "Add an is_rust() predicate method on the Language enum so downstream components can dispatch on Rust files. Language::Rust already exists; only the helper is missing.",
+      "context_files": [
+        "crates/core/src/category.rs"
+      ],
+      "interface_contract": "impl Language {\n    /// Returns `true` when this language is Rust.\n    pub fn is_rust(&self) -> bool {\n        matches!(self, Language::Rust)\n    }\n}",
+      "test_file": "crates/core/tests/rust_category_tests.rs",
+      "test_filter": "rust_category",
+      "verify_command": "cargo xtask verify --filter rust_category",
+      "deliverables": [
+        "crates/core/src/category.rs",
+        "crates/core/tests/rust_category_tests.rs"
+      ],
+      "smart": {
+        "specific": "Adds is_rust() predicate to Language enum and .rs extension mapping verification in tests.",
+        "measurable": "cargo xtask verify --filter rust_category exits 0.",
+        "actionable": "Pure type addition following the is_kotlin()/is_php() pattern.",
+        "relevant": "All Rust pipeline tasks depend on this predicate for dispatch.",
+        "timebound": "Single predicate, completable in one agent session."
+      },
+      "started_at": "2026-04-10T21:21:30.844190Z",
+      "completed_at": "2026-04-10T21:21:31.390824Z"
+    },
+    {
+      "id": "RUST-002",
+      "title": "RustParser scaffold and basic use declaration extraction",
+      "status": "done",
+      "depends_on": [
+        "RUST-001"
+      ],
+      "objective": "Create the RustParser struct implementing LanguageParser using tree-sitter-rust. Extract basic use declarations (single-segment and multi-segment) as ImportRecords. Determine the rust.kind annotation (CrateRelative, SuperRelative, SelfRelative, ExternCrate) from the use prefix. Handle use aliases (as). Store rust.kind per-import in the file-level annotations keyed by specifier string.",
+      "context_files": [
+        "crates/parser/src/traits.rs",
+        "crates/parser/src/types.rs",
+        "crates/parser/src/kotlin.rs",
+        "crates/parser/src/lib.rs",
+        "crates/parser/Cargo.toml",
+        "crates/core/src/annotations.rs",
+        "docs/briefs/24-rust-language-support.md"
+      ],
+      "interface_contract": "static RUST_LANGUAGES: &[Language] = &[Language::Rust];\n\n#[derive(Debug)]\npub struct RustParser;\n\nimpl RustParser {\n    pub fn new() -> Self { Self }\n}\n\nimpl Default for RustParser {\n    fn default() -> Self { Self::new() }\n}\n\nimpl LanguageParser for RustParser {\n    fn languages(&self) -> &[Language] { RUST_LANGUAGES }\n    fn parse(&self, source: &str, path: &RootRelativePath, file_id: FileId, interner: &mut Interner, diagnostics: &mut DiagnosticBag) -> ParsedFile { /* ... */ }\n}\n\n// Annotation keys:\n// \"rust.kind\" -> HashMap<String, String>: specifier_string -> kind_string\n// kind_string is one of: \"CrateRelative\", \"SuperRelative\", \"SelfRelative\", \"ExternCrate\", \"ModDeclaration\", \"ExternCrateDecl\"\n\n// Import mapping (flat, no nested use trees yet):\n// use crate::foo::Bar; -> specifier \"foo::Bar\", rust.kind[\"foo::Bar\"] = \"CrateRelative\"\n// use super::util;     -> specifier \"util\",      rust.kind[\"util\"] = \"SuperRelative\"\n// use self::helper;    -> specifier \"helper\",    rust.kind[\"helper\"] = \"SelfRelative\"\n// use serde::Serialize; -> specifier \"serde::Serialize\", rust.kind[\"serde::Serialize\"] = \"ExternCrate\"\n// use serde::Serialize as S; -> specifier \"serde::Serialize\", names[0] = ImportedName { local: intern(\"S\"), imported: intern(\"Serialize\") }\n// is_type_only is always false.\n// is_side_effect is false for use declarations.",
+      "test_file": "crates/parser/tests/rust_use_tests.rs",
+      "test_filter": "rust_use",
+      "verify_command": "cargo xtask verify --filter rust_use",
+      "deliverables": [
+        "crates/parser/src/rust.rs",
+        "crates/parser/src/lib.rs",
+        "crates/parser/Cargo.toml",
+        "crates/parser/tests/rust_use_tests.rs"
+      ],
+      "smart": {
+        "specific": "Creates crates/parser/src/rust.rs with RustParser, tree-sitter-rust grammar, basic use extraction with rust.kind annotations. Adds tree-sitter-rust dependency.",
+        "measurable": "cargo xtask verify --filter rust_use exits 0.",
+        "actionable": "Follows kotlin.rs pattern with tree-sitter; use_declaration is a single tree-sitter node type.",
+        "relevant": "RUST-003 and RUST-004 build on this for nested trees and mod declarations.",
+        "timebound": "~200 lines of parser code, completable in one agent session."
+      },
+      "started_at": "2026-04-10T21:21:40.848274Z",
+      "completed_at": "2026-04-10T21:32:56.402160Z"
+    },
+    {
+      "id": "RUST-003",
+      "title": "Nested use tree flattening and use self",
+      "status": "done",
+      "depends_on": [
+        "RUST-002"
+      ],
+      "objective": "Extend RustParser to recursively flatten nested use trees (use foo::{A, bar::{B, C}}) into individual ImportRecords. Handle use self within use trees (use foo::{self, Bar} flattens self to the parent path). Each leaf gets its own ImportRecord with fully qualified specifier.",
+      "context_files": [
+        "crates/parser/src/rust.rs",
+        "crates/parser/src/types.rs",
+        "crates/parser/tests/rust_use_tests.rs"
+      ],
+      "interface_contract": "// use std::collections::{HashMap, hash_map::{self, Entry as E}};\n// Produces 3 ImportRecords:\n// 1. specifier \"std::collections::HashMap\", kind \"ExternCrate\"\n// 2. specifier \"std::collections::hash_map\", kind \"ExternCrate\" (from self)\n// 3. specifier \"std::collections::hash_map::Entry\", kind \"ExternCrate\", names[0] = { local: \"E\", imported: \"Entry\" }\n\n// use crate::models::{User, Post};\n// Produces 2 ImportRecords:\n// 1. specifier \"models::User\", kind \"CrateRelative\"\n// 2. specifier \"models::Post\", kind \"CrateRelative\"\n\n// use super::{config, utils::helper};\n// Produces 2 ImportRecords:\n// 1. specifier \"config\", kind \"SuperRelative\"\n// 2. specifier \"utils::helper\", kind \"SuperRelative\"\n\n// use foo::*;\n// Produces 1 ImportRecord:\n// specifier \"foo\", kind \"ExternCrate\", namespace = Some(intern(\"*\"))",
+      "test_file": "crates/parser/tests/rust_use_tree_tests.rs",
+      "test_filter": "rust_use_tree",
+      "verify_command": "cargo xtask verify --filter rust_use_tree",
+      "deliverables": [
+        "crates/parser/src/rust.rs",
+        "crates/parser/tests/rust_use_tree_tests.rs"
+      ],
+      "smart": {
+        "specific": "Extends RustParser to recursively walk use_tree nodes, accumulate path segments, and produce a flat ImportRecord per leaf.",
+        "measurable": "cargo xtask verify --filter rust_use_tree exits 0.",
+        "actionable": "tree-sitter-rust use_tree has scoped_identifier, use_list, use_as_clause, use_wildcard children.",
+        "relevant": "Required for real-world Rust code where nested use trees are ubiquitous.",
+        "timebound": "~100 lines of recursive flattening logic, completable in one agent session."
+      },
+      "started_at": "2026-04-10T21:34:32.506598Z",
+      "completed_at": "2026-04-10T21:46:16.129647Z"
+    },
+    {
+      "id": "RUST-004",
+      "title": "mod declarations, extern crate, and pub use exports",
+      "status": "done",
+      "depends_on": [
+        "RUST-002"
+      ],
+      "objective": "Extend RustParser to extract: (1) mod foo; declarations as ImportRecords with kind ModDeclaration and is_side_effect=true, (2) extern crate declarations as ImportRecords with kind ExternCrateDecl, (3) pub use re-exports as ExportRecords with appropriate ExportKind. Skip inline mod foo { ... } blocks.",
+      "context_files": [
+        "crates/parser/src/rust.rs",
+        "crates/parser/src/types.rs",
+        "docs/briefs/24-rust-language-support.md"
+      ],
+      "interface_contract": "// mod foo;          -> ImportRecord { specifier: \"foo\", kind: \"ModDeclaration\", is_side_effect: true }\n// mod foo { ... }   -> NOT an import (inline module, skip)\n// extern crate log; -> ImportRecord { specifier: \"log\", kind: \"ExternCrateDecl\" }\n// extern crate foo as bar; -> ImportRecord { specifier: \"foo\", kind: \"ExternCrateDecl\", namespace: Some(intern(\"bar\")) }\n\n// pub use foo::Bar;  -> ExportRecord { kind: ReExportNamed { source: intern(\"foo::Bar\") }, .. }\n//                     + ImportRecord { specifier: \"foo::Bar\", kind based on prefix }\n// pub use foo::*;    -> ExportRecord { kind: ReExportWildcard { source: intern(\"foo\") }, .. }\n//                     + ImportRecord { specifier: \"foo\", kind based on prefix }\n// pub mod bar;       -> ExportRecord { kind: Named, names: [ExportedName { local: \"bar\", exported: \"bar\" }] }\n//                     + ImportRecord { specifier: \"bar\", kind: \"ModDeclaration\" }",
+      "test_file": "crates/parser/tests/rust_mod_tests.rs",
+      "test_filter": "rust_mod",
+      "verify_command": "cargo xtask verify --filter rust_mod",
+      "deliverables": [
+        "crates/parser/src/rust.rs",
+        "crates/parser/tests/rust_mod_tests.rs"
+      ],
+      "smart": {
+        "specific": "Extends RustParser to handle mod_item (with/without body), extern_crate_declaration, and pub use/pub mod as ExportRecords.",
+        "measurable": "cargo xtask verify --filter rust_mod exits 0.",
+        "actionable": "tree-sitter-rust has distinct node types for each construct.",
+        "relevant": "mod declarations are the primary mechanism for Rust's file-based module system.",
+        "timebound": "~150 lines of extraction logic, completable in one agent session."
+      },
+      "started_at": "2026-04-10T21:49:03.983291Z",
+      "completed_at": "2026-04-10T22:09:00.723408Z"
+    },
+    {
+      "id": "RUST-005",
+      "title": "Attribute annotations: #[cfg], #[path], visibility, include! detection",
+      "status": "done",
+      "depends_on": [
+        "RUST-004"
+      ],
+      "objective": "Extend RustParser to extract: (1) #[cfg(...)] conditions on use/mod items as rust.cfg annotation, (2) #[path = \"...\"] on mod items as rust.path_override annotation, (3) visibility modifiers (pub, pub(crate), pub(super), pub(in path)) as rust.visibility annotation, (4) include!(\"...\") macro invocations emitting informational diagnostics.",
+      "context_files": [
+        "crates/parser/src/rust.rs",
+        "crates/core/src/error.rs",
+        "crates/core/src/annotations.rs",
+        "docs/briefs/24-rust-language-support.md"
+      ],
+      "interface_contract": "// #[cfg(test)]\n// mod tests;  -> ImportRecord with annotation rust.cfg[\"tests\"] = \"test\"\n\n// #[cfg(feature = \"serde\")]\n// use serde::Serialize; -> ImportRecord with annotation rust.cfg[\"serde::Serialize\"] = \"feature = \\\"serde\\\"\"\n\n// #[path = \"custom_path.rs\"]\n// mod foo; -> ImportRecord with annotation rust.path_override[\"foo\"] = \"custom_path.rs\"\n\n// pub use foo::Bar;       -> rust.visibility[\"foo::Bar\"] = \"pub\"\n// pub(crate) mod internal; -> rust.visibility[\"internal\"] = \"pub(crate)\"\n// pub(super) use super::X; -> rust.visibility[\"super::X\"] = \"pub(super)\"\n\n// include!(\"generated.rs\"); -> Diagnostic { code: ErrorCode::ProvisionAvailable, message: includes path }",
+      "test_file": "crates/parser/tests/rust_attr_tests.rs",
+      "test_filter": "rust_attr",
+      "verify_command": "cargo xtask verify --filter rust_attr",
+      "deliverables": [
+        "crates/parser/src/rust.rs",
+        "crates/parser/tests/rust_attr_tests.rs"
+      ],
+      "smart": {
+        "specific": "Extends RustParser to extract cfg, path, visibility annotations and detect include! macros.",
+        "measurable": "cargo xtask verify --filter rust_attr exits 0.",
+        "actionable": "tree-sitter-rust attribute_item has predictable structure; visibility_modifier is a direct child of use/mod nodes.",
+        "relevant": "Annotations are consumed by the resolver (#[path]), reducer (#[cfg]), and fact collectors (visibility).",
+        "timebound": "~200 lines of attribute scanning logic, completable in one agent session."
+      },
+      "started_at": "2026-04-10T22:09:08.220234Z",
+      "completed_at": "2026-04-10T22:30:59.760042Z"
+    },
+    {
+      "id": "RUST-006",
+      "title": "CargoWorkspaceDiscovery: single crate, workspace, and glob expansion",
+      "status": "done",
+      "depends_on": [
+        "RUST-001"
+      ],
+      "objective": "Create CargoWorkspaceDiscovery implementing WorkspaceDiscovery. Parse Cargo.toml using the cargo_toml crate. Handle: (1) single-crate projects normalized to one-member workspace, (2) regular workspaces, (3) virtual workspaces, (4) workspace member glob expansion. Return WorkspacePackage with conventional entry points.",
+      "context_files": [
+        "crates/core/src/workspace.rs",
+        "crates/core/src/vfs.rs",
+        "crates/discovery/src/composer.rs",
+        "crates/discovery/src/lib.rs",
+        "crates/discovery/Cargo.toml",
+        "docs/briefs/24-rust-language-support.md"
+      ],
+      "interface_contract": "#[derive(Debug)]\npub struct CargoWorkspaceDiscovery;\n\nimpl WorkspaceDiscovery for CargoWorkspaceDiscovery {\n    fn discover(&self, root: &Path, vfs: &dyn Vfs) -> Result<WorkspaceTopology, DiagnosticBag> { /* ... */ }\n}\n\n// Single crate: Cargo.toml with [package] name = \"my-app\", no [workspace]\n// -> WorkspaceTopology { packages: [{ name: \"my-app\", path: \".\", main_entry: Some(\"src/lib.rs\") }] }\n\n// Workspace: [workspace] members = [\"crates/*\"]\n// -> expand globs, parse each member Cargo.toml, return WorkspaceTopology\n\n// Virtual workspace: [workspace] without [package], treated identically.\n// No Cargo.toml -> empty topology.\n// Entry points: src/lib.rs (preferred) or src/main.rs (fallback).",
+      "test_file": "crates/discovery/tests/cargo_discovery_tests.rs",
+      "test_filter": "cargo_discovery",
+      "verify_command": "cargo xtask verify --filter cargo_discovery",
+      "deliverables": [
+        "crates/discovery/src/cargo.rs",
+        "crates/discovery/src/lib.rs",
+        "crates/discovery/Cargo.toml",
+        "crates/discovery/tests/cargo_discovery_tests.rs"
+      ],
+      "smart": {
+        "specific": "Creates CargoWorkspaceDiscovery with Cargo.toml parsing, workspace member discovery, glob expansion, and conventional entry point detection.",
+        "measurable": "cargo xtask verify --filter cargo_discovery exits 0.",
+        "actionable": "Follows ComposerWorkspaceDiscovery pattern; cargo_toml crate handles TOML parsing.",
+        "relevant": "Workspace topology feeds the resolver for cross-crate resolution and the reducer for crate map building.",
+        "timebound": "~250 lines, completable in one agent session."
+      },
+      "started_at": "2026-04-10T21:34:33.028156Z",
+      "completed_at": "2026-04-10T21:46:59.023379Z"
+    },
+    {
+      "id": "RUST-007",
+      "title": "Cargo dependency mapping: prod/dev deps, renaming, non-standard paths",
+      "status": "done",
+      "depends_on": [
+        "RUST-006"
+      ],
+      "objective": "Extend CargoWorkspaceDiscovery to extract per-crate dependency mappings from [dependencies] and [dev-dependencies]: (1) filter to path entries, (2) resolve paths, (3) build separate prod/dev maps, (4) handle dependency renaming (package key), (5) handle non-standard source paths ([lib] path). Store as annotations on WorkspacePackage.",
+      "context_files": [
+        "crates/discovery/src/cargo.rs",
+        "crates/core/src/workspace.rs",
+        "docs/briefs/24-rust-language-support.md"
+      ],
+      "interface_contract": "// Dependency mapping stored as annotations on WorkspacePackage or in topology metadata.\n// [dependencies] filescope-core = { path = \"../core\" }\n// -> prod_deps[\"filescope_core\"] = resolved_path_to_core_dir\n// Note: hyphens in crate names are normalized to underscores (Cargo convention).\n\n// [dev-dependencies] test-utils = { path = \"../test-utils\" }\n// -> dev_deps[\"test_utils\"] = resolved_path\n\n// Renaming: my_serde = { package = \"serde\", path = \"../serde\" }\n// -> prod_deps[\"my_serde\"] = resolved_path (code name is the key)\n\n// Non-standard: [lib] path = \"src/core.rs\"\n// -> WorkspacePackage.main_entry = Some(\"src/core.rs\")",
+      "test_file": "crates/discovery/tests/cargo_deps_tests.rs",
+      "test_filter": "cargo_deps",
+      "verify_command": "cargo xtask verify --filter cargo_deps",
+      "deliverables": [
+        "crates/discovery/src/cargo.rs",
+        "crates/discovery/tests/cargo_deps_tests.rs"
+      ],
+      "smart": {
+        "specific": "Extends CargoWorkspaceDiscovery to parse dependencies with path entries, handle renaming, and non-standard [lib] path.",
+        "measurable": "cargo xtask verify --filter cargo_deps exits 0.",
+        "actionable": "cargo_toml crate provides typed access to dependency entries.",
+        "relevant": "Dependency maps feed RustResolver for cross-crate resolution and prod/dev scope separation.",
+        "timebound": "~150 lines, completable in one agent session."
+      },
+      "started_at": "2026-04-10T22:09:08.779229Z",
+      "completed_at": "2026-04-10T22:32:14.843231Z"
+    },
+    {
+      "id": "RUST-008",
+      "title": "RustResolver: intra-crate resolution (mod, crate::, super::, self::)",
+      "status": "done",
+      "depends_on": [
+        "RUST-002"
+      ],
+      "objective": "Create RustResolver implementing Resolve. Handle intra-crate resolution for ModDeclaration, CrateRelative, SuperRelative, SelfRelative. Support #[path] override. Emit ambiguous mod diagnostic when both foo.rs and foo/mod.rs exist.",
+      "context_files": [
+        "crates/resolver/src/types.rs",
+        "crates/resolver/src/kotlin.rs",
+        "crates/resolver/src/lib.rs",
+        "crates/core/src/vfs.rs",
+        "crates/core/src/error.rs",
+        "docs/briefs/24-rust-language-support.md"
+      ],
+      "interface_contract": "pub struct RustResolver {\n    crate_root: PathBuf,\n    crate_src_dir: PathBuf,\n    workspace_crates: HashMap<String, PathBuf>,\n    dep_scope: DepScope,\n}\n\n#[derive(Debug, Clone, Copy, PartialEq, Eq)]\npub enum DepScope { Prod, Dev }\n\n#[derive(Debug, Clone, Copy, PartialEq, Eq)]\npub enum RustImportKind { CrateRelative, SuperRelative, SelfRelative, ExternCrate, ModDeclaration, ExternCrateDecl, MacroUse }\n\nimpl RustResolver {\n    pub fn new(crate_root: PathBuf, crate_src_dir: PathBuf, workspace_crates: HashMap<String, PathBuf>, dep_scope: DepScope) -> Self;\n    pub fn resolve_with_kind(&self, specifier: &str, from_file: &Path, kind: RustImportKind, path_override: Option<&str>, interner: &mut Interner, vfs: &dyn Vfs) -> Result<ResolvedModule, Diagnostic>;\n}\n\nimpl Resolve for RustResolver {\n    fn resolve(&self, specifier: &str, from_file: &Path, interner: &mut Interner, vfs: &dyn Vfs) -> Result<ResolvedModule, Diagnostic>;\n}\n\n// ModDeclaration \"bar\" from /repo/src/foo.rs -> probe /repo/src/foo/bar.rs, /repo/src/foo/bar/mod.rs\n// CrateRelative \"models::User\" with src_dir /repo/src -> /repo/src/models/User.rs or .../mod.rs\n// SuperRelative \"util\" from /repo/src/foo/bar.rs -> /repo/src/util.rs or .../mod.rs\n// SelfRelative \"helper\" from /repo/src/foo.rs -> /repo/src/foo/helper.rs or .../mod.rs\n// With path_override \"custom.rs\" for ModDeclaration -> /repo/src/foo/custom.rs",
+      "test_file": "crates/resolver/tests/rust_resolver_tests.rs",
+      "test_filter": "rust_resolver",
+      "verify_command": "cargo xtask verify --filter rust_resolver",
+      "deliverables": [
+        "crates/resolver/src/rust.rs",
+        "crates/resolver/src/lib.rs",
+        "crates/resolver/tests/rust_resolver_tests.rs"
+      ],
+      "smart": {
+        "specific": "Creates RustResolver with intra-crate resolution for mod, crate::, super::, self:: with file probing and #[path] override.",
+        "measurable": "cargo xtask verify --filter rust_resolver exits 0.",
+        "actionable": "Follows KotlinResolver pattern; file probing is straightforward VFS is_file checks.",
+        "relevant": "Core resolution engine — consumed by RUST-010 (RustReducer).",
+        "timebound": "~300 lines, completable in one agent session."
+      },
+      "started_at": "2026-04-10T21:34:33.565736Z",
+      "completed_at": "2026-04-10T21:48:37.866382Z"
+    },
+    {
+      "id": "RUST-009",
+      "title": "RustResolver: cross-crate resolution and prod/dev scoping",
+      "status": "done",
+      "depends_on": [
+        "RUST-008",
+        "RUST-007"
+      ],
+      "objective": "Extend RustResolver to handle cross-crate resolution: ExternCrate and ExternCrateDecl kinds — look up first segment in workspace_crates, return Source or External. Use dep_scope to filter prod vs dev dependencies. Handle lib+bin entry point model.",
+      "context_files": [
+        "crates/resolver/src/rust.rs",
+        "crates/resolver/src/types.rs",
+        "crates/discovery/src/cargo.rs",
+        "docs/briefs/24-rust-language-support.md"
+      ],
+      "interface_contract": "// ExternCrate \"filescope_core::FileId\":\n// 1. first segment = \"filescope_core\"\n// 2. workspace_crates[\"filescope_core\"] = /repo/crates/core\n// 3. Return Source { path: /repo/crates/core/src/lib.rs }\n\n// ExternCrate \"serde::Serialize\":\n// 1. first segment = \"serde\"\n// 2. not in workspace_crates\n// 3. Return External { package_name: \"serde\" }\n\n// DepScope::Prod: only prod deps resolvable\n// DepScope::Dev: prod + dev deps resolvable",
+      "test_file": "crates/resolver/tests/rust_cross_crate_tests.rs",
+      "test_filter": "rust_cross_crate",
+      "verify_command": "cargo xtask verify --filter rust_cross_crate",
+      "deliverables": [
+        "crates/resolver/src/rust.rs",
+        "crates/resolver/tests/rust_cross_crate_tests.rs"
+      ],
+      "smart": {
+        "specific": "Extends RustResolver with workspace_crates lookup, dep_scope filtering, and entry point resolution.",
+        "measurable": "cargo xtask verify --filter rust_cross_crate exits 0.",
+        "actionable": "Simple HashMap lookup + conventional entry point probing.",
+        "relevant": "Cross-crate resolution is essential for workspace-level dependency graphs.",
+        "timebound": "~100 lines extending existing resolver, completable in one agent session."
+      },
+      "started_at": "2026-04-10T21:49:04.505931Z",
+      "completed_at": "2026-04-10T22:09:01.268924Z"
+    },
+    {
+      "id": "RUST-010",
+      "title": "RustReducer: specifier reducer with crate map and pipeline wiring",
+      "status": "done",
+      "depends_on": [
+        "RUST-009",
+        "RUST-005"
+      ],
+      "objective": "Create RustReducer implementing SpecifierReducer. Build a crate map from topology via OnceLock. For each .rs file specifier: read rust.kind, look up owning crate, resolve, convert to SpecifierResolution. Wire into compose_pipeline(). Add Rust branch to extract_file_fact(). Update language filter.",
+      "context_files": [
+        "crates/graph/src/reducer/builtins/kotlin.rs",
+        "crates/graph/src/reducer/builtins/php.rs",
+        "crates/graph/src/reducer/builtins/mod.rs",
+        "crates/graph/src/reducer/traits.rs",
+        "crates/graph/src/reducer/types.rs",
+        "crates/graph/src/compose.rs",
+        "crates/facts/src/extract.rs",
+        "docs/briefs/24-rust-language-support.md"
+      ],
+      "interface_contract": "#[derive(Debug)]\npub struct RustReducer {\n    crate_map: OnceLock<CrateMap>,\n}\n\nstruct CrateMap {\n    entries: Vec<(String, CrateInfo)>,\n}\n\nstruct CrateInfo {\n    crate_root: PathBuf,\n    crate_src_dir: PathBuf,\n    prod_deps: HashMap<String, PathBuf>,\n    dev_deps: HashMap<String, PathBuf>,\n}\n\nimpl SpecifierReducer for RustReducer {\n    fn name(&self) -> &str { \"Rust\" }\n    fn resolve_specifier(&self, specifier: &str, from_file: &Path, ctx: &mut ReducerContext<'_>) -> SpecifierResolution;\n}\n\n// compose.rs: add .add_specifier_reducer(RustReducer::new()) before ExactMatchReducer\n// extract.rs: add Rust branch after PHP, update language filter to include is_rust()",
+      "test_file": "crates/graph/tests/rust_reducer_tests.rs",
+      "test_filter": "rust_reducer",
+      "verify_command": "cargo xtask verify --filter rust_reducer",
+      "deliverables": [
+        "crates/graph/src/reducer/builtins/rust.rs",
+        "crates/graph/src/reducer/builtins/mod.rs",
+        "crates/graph/src/compose.rs",
+        "crates/facts/src/extract.rs",
+        "crates/graph/tests/rust_reducer_tests.rs"
+      ],
+      "smart": {
+        "specific": "Creates RustReducer with OnceLock crate map, wires into compose_pipeline and extract.rs.",
+        "measurable": "cargo xtask verify --filter rust_reducer exits 0.",
+        "actionable": "Follows PHP/Kotlin reducer patterns; crate map built from topology.",
+        "relevant": "Integration point connecting parsing to resolution in the graph pipeline.",
+        "timebound": "~300 lines across multiple files, completable in one agent session."
+      },
+      "started_at": "2026-04-10T22:32:22.385674Z",
+      "completed_at": "2026-04-10T22:42:40.693604Z"
+    },
+    {
+      "id": "RUST-011",
+      "title": "Wire CargoWorkspaceDiscovery into composite discovery",
+      "status": "done",
+      "depends_on": [
+        "RUST-006",
+        "RUST-010"
+      ],
+      "objective": "Register CargoWorkspaceDiscovery in the composite discovery chain after Composer, so Cargo.toml topology is discovered automatically.",
+      "context_files": [
+        "crates/resolver/src/composite_discovery.rs",
+        "crates/discovery/src/cargo.rs",
+        "crates/discovery/src/lib.rs"
+      ],
+      "interface_contract": "// In composite_discovery.rs, after Composer fallback:\n// let cargo_topology = CargoWorkspaceDiscovery\n//     .discover(root, vfs)\n//     .unwrap_or_else(|_| WorkspaceTopology::new(root.to_path_buf(), Vec::new()));\n// if !cargo_topology.is_empty() { return Ok(cargo_topology); }\n\n// Priority: pnpm > package.json > Composer > Cargo > empty",
+      "test_file": "crates/resolver/tests/cargo_composite_tests.rs",
+      "test_filter": "cargo_composite",
+      "verify_command": "cargo xtask verify --filter cargo_composite",
+      "deliverables": [
+        "crates/resolver/src/composite_discovery.rs",
+        "crates/resolver/tests/cargo_composite_tests.rs"
+      ],
+      "smart": {
+        "specific": "Adds CargoWorkspaceDiscovery to composite discovery chain after Composer.",
+        "measurable": "cargo xtask verify --filter cargo_composite exits 0.",
+        "actionable": "Small change following the existing Composer fallback pattern.",
+        "relevant": "Without this, Rust workspaces won't have topology.",
+        "timebound": "~30 lines of wiring code, completable in one agent session."
+      },
+      "started_at": "2026-04-10T22:43:47.988861Z",
+      "completed_at": "2026-04-10T23:02:31.653771Z"
+    },
+    {
+      "id": "RUST-012",
+      "title": "RustCfgCollector and RustTestDetector fact collectors",
+      "status": "in-progress",
+      "depends_on": [
+        "RUST-005",
+        "RUST-010"
+      ],
+      "objective": "Create RustCfgCollector (cfg block inheritance) and RustTestDetector (#[cfg(test)] mod + #[test] fn detection). Add AstContext::Rust variant. Register in with_defaults().",
+      "context_files": [
+        "crates/facts/src/custom/traits.rs",
+        "crates/facts/src/custom/registry.rs",
+        "crates/facts/src/custom/mod.rs",
+        "crates/parser/src/rust.rs",
+        "docs/briefs/24-rust-language-support.md"
+      ],
+      "interface_contract": "// AstContext::Rust { tree: &'a tree_sitter::Tree }\n\n// RustCfgCollector: annotates imports inside #[cfg(test)] blocks with inherited cfg\n// RustTestDetector: sets rust.has_test_module (bool) and rust.test_fn_count (u32)\n\n// Register: .add(RustCfgCollector::new()).add(RustTestDetector::new())",
+      "test_file": "crates/facts/tests/rust_collector_tests.rs",
+      "test_filter": "rust_collector",
+      "verify_command": "cargo xtask verify --filter rust_collector",
+      "deliverables": [
+        "crates/facts/src/custom/rust_cfg.rs",
+        "crates/facts/src/custom/rust_test.rs",
+        "crates/facts/src/custom/mod.rs",
+        "crates/facts/src/custom/traits.rs",
+        "crates/facts/src/custom/registry.rs",
+        "crates/facts/tests/rust_collector_tests.rs"
+      ],
+      "smart": {
+        "specific": "Creates RustCfgCollector and RustTestDetector, adds AstContext::Rust, registers in with_defaults().",
+        "measurable": "cargo xtask verify --filter rust_collector exits 0.",
+        "actionable": "Follows existing collector patterns; tree-sitter queries are straightforward.",
+        "relevant": "Cfg collector enables cfg-aware filtering; test detector enables test classification.",
+        "timebound": "~250 lines, completable in one agent session."
+      },
+      "started_at": "2026-04-10T22:43:48.590881Z"
+    },
+    {
+      "id": "RUST-013",
+      "title": "RustMacroUseCollector and RustVisibilityCollector",
+      "status": "done",
+      "depends_on": [
+        "RUST-012"
+      ],
+      "objective": "Create RustMacroUseCollector (#[macro_use] detection -> synthetic imports) and RustVisibilityCollector (nested visibility extraction). Register in with_defaults().",
+      "context_files": [
+        "crates/facts/src/custom/traits.rs",
+        "crates/facts/src/custom/rust_cfg.rs",
+        "crates/facts/src/custom/rust_test.rs",
+        "crates/facts/src/custom/registry.rs",
+        "docs/briefs/24-rust-language-support.md"
+      ],
+      "interface_contract": "// RustMacroUseCollector: #[macro_use] mod/extern crate -> ImportAction::Add with kind MacroUse\n// RustVisibilityCollector: nested pub use/pub mod visibility extraction\n// Register: .add(RustMacroUseCollector::new()).add(RustVisibilityCollector::new())",
+      "test_file": "crates/facts/tests/rust_macro_vis_tests.rs",
+      "test_filter": "rust_macro_vis",
+      "verify_command": "cargo xtask verify --filter rust_macro_vis",
+      "deliverables": [
+        "crates/facts/src/custom/rust_macro_use.rs",
+        "crates/facts/src/custom/rust_visibility.rs",
+        "crates/facts/src/custom/mod.rs",
+        "crates/facts/src/custom/registry.rs",
+        "crates/facts/tests/rust_macro_vis_tests.rs"
+      ],
+      "smart": {
+        "specific": "Creates RustMacroUseCollector and RustVisibilityCollector, registers in with_defaults().",
+        "measurable": "cargo xtask verify --filter rust_macro_vis exits 0.",
+        "actionable": "Follows existing collector patterns.",
+        "relevant": "Macro use creates implicit edges; visibility metadata enables downstream filtering.",
+        "timebound": "~200 lines, completable in one agent session."
+      },
+      "started_at": "2026-04-10T22:43:49.233666Z",
+      "completed_at": "2026-04-10T23:04:31.994953Z"
+    },
+    {
+      "id": "RUST-014",
+      "title": "Dogfooding: run on FileScope's own Cargo workspace",
+      "status": "pending",
+      "depends_on": [
+        "RUST-010",
+        "RUST-011",
+        "RUST-013"
+      ],
+      "objective": "Integration test running FileScope on its own workspace. Validate: all .rs files as nodes, mod edges correct, intra-crate resolution works, cross-crate resolution works, external crates classified, no false edges, minimal unresolved diagnostics.",
+      "context_files": [
+        "crates/integration-tests/",
+        "crates/cli/src/graph_builder.rs",
+        "docs/briefs/24-rust-language-support.md"
+      ],
+      "interface_contract": "// Integration test using real filesystem:\n// 1. build_graph() on repo root\n// 2. Assert .rs files in crates/ appear as nodes\n// 3. Assert mod declaration edges exist\n// 4. Assert cross-crate imports resolve\n// 5. Assert external crates classified as External\n// 6. Assert unresolved count is acceptable",
+      "test_file": "crates/integration-tests/tests/rust_dogfood_test.rs",
+      "test_filter": "rust_dogfood",
+      "verify_command": "cargo xtask verify --filter rust_dogfood",
+      "deliverables": [
+        "crates/integration-tests/tests/rust_dogfood_test.rs"
+      ],
+      "smart": {
+        "specific": "Integration test verifying end-to-end Rust pipeline on FileScope's own workspace.",
+        "measurable": "cargo xtask verify --filter rust_dogfood exits 0.",
+        "actionable": "Uses existing build_graph API with real project files.",
+        "relevant": "Validates the entire pipeline on a real-world workspace.",
+        "timebound": "~100 lines, completable in one agent session."
+      }
+    }
+  ],
+  "phases": [
+    {
+      "id": 1,
+      "name": "Core Types",
+      "task_ids": [
+        "RUST-001"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "Parser",
+      "task_ids": [
+        "RUST-002",
+        "RUST-003",
+        "RUST-004",
+        "RUST-005"
+      ]
+    },
+    {
+      "id": 3,
+      "name": "Workspace Discovery",
+      "task_ids": [
+        "RUST-006",
+        "RUST-007"
+      ]
+    },
+    {
+      "id": 4,
+      "name": "Resolver",
+      "task_ids": [
+        "RUST-008",
+        "RUST-009"
+      ]
+    },
+    {
+      "id": 5,
+      "name": "Graph Reducer & Integration",
+      "task_ids": [
+        "RUST-010",
+        "RUST-011"
+      ]
+    },
+    {
+      "id": 6,
+      "name": "Fact Collectors",
+      "task_ids": [
+        "RUST-012",
+        "RUST-013"
+      ]
+    },
+    {
+      "id": 7,
+      "name": "Dogfooding",
+      "task_ids": [
+        "RUST-014"
+      ]
+    }
+  ]
+}

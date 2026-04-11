@@ -42,6 +42,16 @@ pub enum AstContext<'a> {
         /// Immutable reference to the tree-sitter parse tree.
         tree: &'a tree_sitter::Tree,
     },
+    /// A tree-sitter-parsed Rust source file.
+    ///
+    /// Use this variant when the file has been parsed by the Rust
+    /// tree-sitter grammar. Existing TypeScript-only and Kotlin-only
+    /// collectors should return `CollectorOutput::default()` for this
+    /// variant.
+    Rust {
+        /// Immutable reference to the tree-sitter parse tree.
+        tree: &'a tree_sitter::Tree,
+    },
 }
 
 /// What level of AST access a collector requires.
@@ -250,6 +260,7 @@ pub struct CollectorContext<'a> {
     /// Matches one of the [`AstContext`] variants. TypeScript collectors
     /// should destructure `AstContext::TypeScript { program, is_tsx }`.
     /// Kotlin collectors should destructure `AstContext::Kotlin { tree }`.
+    /// Rust collectors should destructure `AstContext::Rust { tree }`.
     /// Any other variant should return `CollectorOutput::default()`.
     pub ast: AstContext<'a>,
 

@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+cargo_toml = "0.22"
 filescope-core = { path = "../core" }
 filescope-git-index = { path = "../git-index" }
 filescope-git-odb = { path = "../git-odb" }
