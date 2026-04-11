@@ -33,9 +33,10 @@ mod pipeline_attribution {
             root: Path::new("/p"),
             vfs: fs,
             registry: &registry,
-            cache: None,
             cache_validator: None,
             index_sizes: None,
+            blob_cache: None,
+            resolved_manifest: None,
         };
         let (facts, _profile, _sub_timing) =
             collect_facts(&paths, &mut interner, &mut diag, &ctx, None);

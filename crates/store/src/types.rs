@@ -11,7 +11,12 @@ use serde::{Deserialize, Serialize};
 ///
 /// Bump this whenever the serialized layout changes in a backwards-incompatible
 /// way. Readers must reject data whose version does not match.
-pub const CACHE_SCHEMA_VERSION: u32 = 1;
+///
+/// Version history:
+/// - v1: Initial format with entries + collector_fingerprint only.
+/// - v2: Added config_hash, resolutions, graph_bytes, extension_index,
+///   topology_bytes, and interner_strings for cache consolidation.
+pub const CACHE_SCHEMA_VERSION: u32 = 2;
 
 /// A single key-value annotation entry in the cached format.
 ///
@@ -222,209 +227,6 @@ pub enum CachedDataLanguage {
     Toml,
 }
 
-// ─── Compact cache entry types (v2 format) ──────────────────────────────────
-
-/// Compact cached file fact — uses u32 string-table indices instead of String.
-///
-/// This is the on-disk representation for cache format v2. All string fields
-/// are replaced with u32 indices into the string table stored in the cache
-/// file header. This eliminates per-string allocation on load and enables
-/// the persisted-interner optimization.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct CompactCachedFileFact {
-    /// String-table index of the workspace-relative path.
-    pub path: u32,
-    /// 8-byte content hash (xxHash64).
-    pub content_hash: [u8; 8],
-    /// File category (unchanged from full format — no strings inside).
-    pub category: CachedFileCategory,
-    /// Static imports with u32 string references.
-    pub imports: Vec<CompactCachedImportRecord>,
-    /// Export declarations with u32 string references.
-    pub exports: Vec<CompactCachedExportRecord>,
-    /// Dynamic imports with u32 string references.
-    pub dynamic_imports: Vec<CompactCachedDynamicImportRecord>,
-    /// Annotations with u32 key references (value bytes unchanged).
-    pub annotations: Vec<CompactCachedAnnotation>,
-    /// Collector fingerprint (unchanged — not a string).
-    pub collector_fingerprint: [u8; 8],
-}
-
-/// Compact static import record — all string fields replaced with u32 indices.
-///
-/// Mirrors [`CachedImportRecord`] but stores every string (specifier, bindings)
-/// as an index into the file-level string table, reducing allocation overhead
-/// on cache load.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct CompactCachedImportRecord {
-    /// String-table index of the module specifier.
-    pub specifier: u32,
-    /// Named import bindings.
-    pub names: Vec<CompactCachedImportedName>,
-    /// String-table index of the default import binding, if any.
-    pub default: Option<u32>,
-    /// String-table index of the namespace binding, if any.
-    pub namespace: Option<u32>,
-    /// Whether this is `import type { ... }`.
-    pub is_type_only: bool,
-    /// Whether this is a side-effect-only import.
-    pub is_side_effect: bool,
-    /// Source span of the import statement.
-    pub span: CachedSpan,
-}
-
-/// Compact export record — all string fields replaced with u32 indices.
-///
-/// Mirrors [`CachedExportRecord`] but stores re-export source specifiers and
-/// namespace names as string-table indices rather than owned `String` values.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct CompactCachedExportRecord {
-    /// Export kind with u32 source references for re-exports.
-    pub kind: CompactCachedExportKind,
-    /// Exported name bindings.
-    pub names: Vec<CompactCachedExportedName>,
-    /// Whether this is `export type { ... }`.
-    pub is_type_only: bool,
-    /// Source span.
-    pub span: CachedSpan,
-}
-
-/// Compact export kind discriminant — re-export source specifiers are u32 indices.
-///
-/// Mirrors [`CachedExportKind`] but uses string-table indices in all variants
-/// that carry a source module specifier or namespace name.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub enum CompactCachedExportKind {
-    /// `export { a, b }` or `export const x = ...`.
-    Named,
-    /// `export default ...`.
-    Default,
-    /// `export { a } from "source"`.
-    ReExportNamed {
-        /// String-table index of the source module specifier.
-        source: u32,
-    },
-    /// `export * from "source"`.
-    ReExportWildcard {
-        /// String-table index of the source module specifier.
-        source: u32,
-    },
-    /// `export * as ns from "source"`.
-    ReExportNamespace {
-        /// String-table index of the source module specifier.
-        source: u32,
-        /// String-table index of the namespace binding name.
-        namespace: u32,
-    },
-}
-
-/// Compact dynamic import record — specifier replaced with a u32 index.
-///
-/// Mirrors [`CachedDynamicImportRecord`] but stores the specifier as a
-/// string-table index to avoid per-entry allocation on cache load.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct CompactCachedDynamicImportRecord {
-    /// String-table index of the module specifier.
-    pub specifier: u32,
-    /// Source span.
-    pub span: CachedSpan,
-}
-
-/// Compact named import binding — both names replaced with u32 indices.
-///
-/// Mirrors [`CachedImportedName`] but stores the local and imported names as
-/// string-table indices rather than owned `String` values.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct CompactCachedImportedName {
-    /// String-table index of the local binding.
-    pub local: u32,
-    /// String-table index of the imported name from the source module.
-    pub imported: u32,
-}
-
-/// Compact named export binding — both names replaced with u32 indices.
-///
-/// Mirrors [`CachedExportedName`] but stores the local and exported names as
-/// string-table indices rather than owned `String` values.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct CompactCachedExportedName {
-    /// String-table index of the local name.
-    pub local: u32,
-    /// String-table index of the exported name visible to importers.
-    pub exported: u32,
-}
-
-/// Compact annotation entry — key replaced with a u32 index, value bytes unchanged.
-///
-/// Mirrors [`CachedAnnotation`] but stores the annotation key as a string-table
-/// index. The raw postcard-serialized value bytes are kept as-is because they are
-/// already compact and their structure is opaque to the cache layer.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct CompactCachedAnnotation {
-    /// String-table index of the annotation key.
-    pub key: u32,
-    /// Raw postcard-serialized value bytes (unchanged).
-    pub value: Vec<u8>,
-}
-
-/// Magic bytes identifying a FlatFileCache file on disk.
-///
-/// Used during `open` to detect corrupted or unrelated files before
-/// attempting deserialization.
-pub const CACHE_FILE_MAGIC: &[u8; 8] = b"FSCACHE\0";
-
-/// Binary format version for the flat cache file.
-///
-/// Bump this when the on-disk layout changes in a backwards-incompatible way.
-/// Readers reject files whose version does not match.
-pub const CACHE_FILE_VERSION: u32 = 2;
-
-/// Top-level structure serialized into the flat cache file.
-///
-/// Contains the schema version, the stored git revision, and all cached
-/// file entries. Serialized via postcard after the magic+version header.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct CacheFile {
-    /// Schema version string used to detect incompatible cache formats.
-    pub schema_version: String,
-    /// Git HEAD revision recorded at the last flush.
-    pub head_rev: Option<String>,
-    /// All cached file fact entries.
-    pub entries: Vec<CacheFileEntry>,
-}
-
-/// A single entry in the flat cache file.
-///
-/// Stores the workspace-relative path, the content hash for fast rejection,
-/// and the postcard-serialized `CachedFileFact` blob.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct CacheFileEntry {
-    /// Workspace-relative path of the source file.
-    pub path: String,
-    /// 8-byte content hash for content-addressed lookup.
-    pub hash: [u8; 8],
-    /// Postcard-serialized `CachedFileFact` bytes.
-    pub data: Vec<u8>,
-}
-
-/// Runtime statistics for cache operations.
-///
-/// Collected during a pipeline run and exposed in timing output so developers
-/// can evaluate cache effectiveness and tune cache size.
-#[derive(Debug, Clone, Default)]
-pub struct CacheStats {
-    /// Number of cache hits from the in-memory (tier-1) cache.
-    pub tier1_hits: u64,
-    /// Number of cache hits from the on-disk (tier-2) cache.
-    pub tier2_hits: u64,
-    /// Number of cache misses that required a full parse.
-    pub misses: u64,
-    /// Cumulative microseconds spent reading from the cache.
-    pub read_us: u64,
-    /// Cumulative microseconds spent writing to the cache.
-    pub write_us: u64,
-}
-
 // ─── Resolution cache types ───────────────────────────────────────────────────
 
 /// Serialization-stable mirror of the in-memory `CacheScope` enum.
@@ -483,7 +285,7 @@ pub struct ResolutionCacheEntry {
 
 /// Top-level container for the resolution cache file.
 ///
-/// Serialized to `.filescope/cache.resolutions` via postcard.
+/// Serialized via postcard and stored in per-commit manifests.
 /// The `invalidation_key` acts as a coarse guard: if it mismatches
 /// on load the entire file is discarded and the resolver starts cold.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -501,7 +303,7 @@ pub struct ResolutionCacheFile {
 /// Cached extension index file.
 ///
 /// The extension index is a pure function of the file set. Persisted to
-/// `.filescope/cache.ext-index`. Invalidated when the file set hash changes
+/// Stored in per-commit manifests. Invalidated when the file set hash changes
 /// (file added, removed, or renamed).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ExtensionIndexCacheFile {
@@ -524,7 +326,7 @@ pub struct ExtensionIndexCacheFile {
 
 /// Cached workspace topology file.
 ///
-/// Persisted to `.filescope/cache.topology`. The invalidation key covers
+/// Stored in per-commit manifests. The invalidation key covers
 /// both the file set (which package.json files exist) and the content
 /// hashes of all package.json files (workspace declarations, exports maps).
 ///
@@ -545,7 +347,7 @@ pub struct TopologyCacheFile {
 
 /// Top-level container for the graph cache file.
 ///
-/// Serialized to `.filescope/cache.graph` via postcard. Contains the
+/// Serialized via postcard and stored in per-commit manifests. Contains the
 /// pre-reducer `ImportGraph` with all `FileId`s converted to string indices
 /// so the cache is self-contained without a live interner.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -633,4 +435,129 @@ pub struct CachedExternalNode {
     pub name: String,
     /// String indices of files (into `GraphCacheFile.strings`) that import this package.
     pub imported_by: Vec<u32>,
+}
+
+// ─── Git-aware cache types ──────────────────────────────────────────────────
+
+/// Per-commit manifest mapping every discovered file to its cached fact's content hash.
+///
+/// Manifests are the index layer of the git-aware cache. Each manifest captures the
+/// complete set of files known at a particular commit. Combined with the content-addressed
+/// blob store, a manifest alone can reconstruct the full cache state for that commit.
+///
+/// As of v2, manifests also carry context-dependent caches (resolution, graph,
+/// extension index, topology, interner) so all cache data for a commit travels
+/// together in a single artifact.
+///
+/// Serialized with postcard, then compressed with zstd before writing to disk.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Manifest {
+    /// Schema version for forward compatibility. Manifests with mismatched versions are rejected.
+    pub schema_version: u32,
+    /// xxHash3-64 fingerprint of the active collector set at write time.
+    /// Manifests with mismatched fingerprints are ignored — the cached facts may be
+    /// missing annotations from a newly-enabled collector.
+    pub collector_fingerprint: [u8; 8],
+    /// xxHash3-64 hash of the `FilescopeConfig` at write time.
+    ///
+    /// Used to reject manifests produced under a different configuration
+    /// (e.g. changed tsconfig paths, different reducer set). Zero when no
+    /// configuration was active.
+    #[serde(default)]
+    pub config_hash: u64,
+    /// Sorted entries: (root-relative path, content_hash). One per tracked file.
+    pub entries: Vec<(String, [u8; 8])>,
+    /// Resolution cache entries from this build.
+    ///
+    /// `None` on cold builds, when resolution was skipped, or for v1 manifests
+    /// (deserialized with `serde(default)`).
+    #[serde(default)]
+    pub resolutions: Option<Vec<ResolutionCacheEntry>>,
+    /// Postcard-serialized `GraphCacheFile` from this build.
+    ///
+    /// `None` when the tree was dirty, the graph was not built, or for v1 manifests.
+    #[serde(default)]
+    pub graph_bytes: Option<Vec<u8>>,
+    /// Extension index entries: `(specifier_key, resolved_path)`.
+    ///
+    /// `None` on cold builds or for v1 manifests.
+    #[serde(default)]
+    pub extension_index: Option<Vec<(String, String)>>,
+    /// Postcard-serialized `WorkspaceTopology` from this build.
+    ///
+    /// `None` on cold builds or for v1 manifests.
+    #[serde(default)]
+    pub topology_bytes: Option<Vec<u8>>,
+    /// Persisted interner string table, ordered by `InternId`.
+    ///
+    /// Seeds `ConcurrentInterner` on warm starts to avoid per-string allocation
+    /// overhead. Never stale — safe to use from ancestor manifests and across
+    /// worktrees. Excluded from packs (`None`).
+    #[serde(default)]
+    pub interner_strings: Option<Vec<String>>,
+}
+
+/// Result of resolving the best available manifest for the current HEAD.
+///
+/// Produced by [`crate::git_cache::GitCache::resolve_manifest`] after walking commit ancestry.
+/// The `changed_since` field is the key optimization: it narrows which files
+/// need content verification vs. which can trust the manifest entry directly.
+///
+/// As of v2, also carries context-dependent cache data (resolution, graph,
+/// extension index, topology, interner) from the matched manifest.
+#[derive(Debug, Clone)]
+pub struct ResolvedManifest {
+    /// The commit OID this manifest was written for.
+    pub commit: [u8; 20],
+    /// Files changed between the manifest's commit and HEAD, as root-relative paths.
+    /// `None` when the manifest commit equals HEAD (exact hit — tier-1 for everything).
+    /// `Some(vec)` for ancestor manifests — files in the vec need content verification.
+    pub changed_since: Option<Vec<String>>,
+    /// The manifest's entries: path → content_hash.
+    pub entries: Vec<(String, [u8; 8])>,
+    /// Collector fingerprint from the manifest, for validation against the active set.
+    pub collector_fingerprint: [u8; 8],
+    /// xxHash3-64 hash of the `FilescopeConfig` at manifest write time.
+    ///
+    /// Used by callers to reject manifests produced under a different configuration.
+    pub config_hash: u64,
+    /// Resolution cache entries from the matched manifest.
+    ///
+    /// `None` when the manifest has no resolution data (cold build, v1 manifest).
+    pub resolutions: Option<Vec<ResolutionCacheEntry>>,
+    /// Postcard-serialized `GraphCacheFile` from the matched manifest.
+    ///
+    /// `None` when the manifest has no graph data (dirty tree, v1 manifest).
+    pub graph_bytes: Option<Vec<u8>>,
+    /// Extension index entries from the matched manifest.
+    ///
+    /// `None` when the manifest has no extension index (cold build, v1 manifest).
+    pub extension_index: Option<Vec<(String, String)>>,
+    /// Postcard-serialized `WorkspaceTopology` from the matched manifest.
+    ///
+    /// `None` when the manifest has no topology data (cold build, v1 manifest).
+    pub topology_bytes: Option<Vec<u8>>,
+    /// Persisted interner string table from the matched manifest.
+    ///
+    /// `None` when the manifest has no interner data (cold build, v1 manifest, pack).
+    pub interner_strings: Option<Vec<String>>,
+}
+
+/// Magic bytes identifying a cache pack file.
+pub const PACK_MAGIC: &[u8; 8] = b"FSCPACK\0";
+
+/// Binary format version for pack files.
+pub const PACK_VERSION: u32 = 1;
+
+/// Self-contained bundle of a manifest and its referenced blobs for CI transfer.
+///
+/// A pack is the transport unit for external cache exchange (CI artifacts, future
+/// remote cache service). It contains everything needed to seed a cache: the
+/// manifest defines which blobs are needed, and the blobs carry the actual facts.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Pack {
+    /// The manifest for this commit.
+    pub manifest: Manifest,
+    /// Content-addressed blobs: (content_hash, postcard-serialized CachedFileFact bytes).
+    pub blobs: Vec<([u8; 8], Vec<u8>)>,
 }

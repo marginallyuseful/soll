@@ -7,7 +7,6 @@
 use std::collections::HashMap;
 use std::path::Path;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::time::Instant;
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -20,8 +19,9 @@ use filescope_facts::custom::registry::FactCollectorRegistry;
 use filescope_git_index::CacheValidator;
 use filescope_parser::types::ParsedFile;
 use filescope_resolver::extension_probing::ExtensionIndex;
-use filescope_store::traits::FactsCache;
+use filescope_store::traits::BlobCache;
 use filescope_store::types::ResolutionCacheEntry;
+use filescope_store::types::ResolvedManifest;
 
 use crate::base_build::BaseGraphBuilder;
 use crate::compose::compose_pipeline;
@@ -40,6 +40,12 @@ pub struct GraphBuildResult {
     pub interner: Interner,
     /// Per-file parse timing profile with p95 outliers.
     pub parse_timing: ParseTimingProfile,
+    /// Per-file content hashes extracted from the facts map.
+    ///
+    /// Each entry is `(root_relative_path, content_hash)`. Used by the
+    /// git-aware cache to write manifests after the pipeline completes.
+    /// Empty when no cache integration is needed.
+    pub content_hashes: Vec<(String, [u8; 8])>,
 }
 use crate::reducer::pipeline::{PipelineAttribution, PipelineTiming};
 use crate::reducer::types::{ReducerContext, SpecifierResolution};
@@ -96,11 +102,6 @@ pub struct FactsPipelineBuilder {
     /// Defaults to an empty registry (no collectors). Callers can register
     /// built-in or custom collectors via [`with_registry`](Self::with_registry).
     registry: FactCollectorRegistry,
-    /// Optional facts cache for skipping redundant parsing across runs.
-    ///
-    /// When set, the pipeline delegates to `collect_facts` with cache and
-    /// git-unchanged parameters to enable three-tier cache lookups.
-    cache: Option<Arc<dyn FactsCache>>,
     /// Pipeline configuration that controls which reducers are active.
     ///
     /// Defaults to [`FilescopeConfig::default()`] which enables all reducers.
@@ -114,7 +115,7 @@ pub struct FactsPipelineBuilder {
     /// [`build`](Self::build) / [`build_with_attribution`](Self::build_with_attribution)
     /// where the interner can re-intern resolved paths.
     pre_resolved: Option<Vec<ResolutionCacheEntry>>,
-    /// Pre-populated interner loaded from a v2 cache's string table.
+    /// Pre-populated interner loaded from a manifest's string table.
     ///
     /// When set, the parallel extraction phase in [`collect_facts`] seeds its
     /// [`ConcurrentInterner`](filescope_core::ConcurrentInterner) from this
@@ -157,6 +158,18 @@ pub struct PipelineInput<'a> {
     /// not present in the map fall back to the normal stat path.
     /// Pass `None` when no git index is available.
     pub index_sizes: Option<&'a rustc_hash::FxHashMap<String, u32>>,
+    /// Git-aware blob cache for content-addressed lookups.
+    ///
+    /// When present, the facts collection phase can use content-addressed
+    /// tier-2 cache lookups to avoid redundant parsing across branches.
+    /// Pass `None` when no blob cache is available.
+    pub blob_cache: Option<&'a dyn BlobCache>,
+    /// Resolved manifest with entries and changed_since for tier decisions.
+    ///
+    /// When present, the facts collection phase uses the manifest to determine
+    /// which cache tier is appropriate for each file. Pass `None` when no
+    /// manifest is available (disables manifest-driven tier selection).
+    pub resolved_manifest: Option<&'a ResolvedManifest>,
 }
 
 impl FactsPipelineBuilder {
@@ -166,7 +179,6 @@ impl FactsPipelineBuilder {
             interner: Interner::new(),
             diagnostics: DiagnosticBag::new(),
             registry: FactCollectorRegistry::new(),
-            cache: None,
             config: FilescopeConfig::default(),
             pre_resolved: None,
             base_interner: None,
@@ -204,22 +216,12 @@ impl FactsPipelineBuilder {
         self
     }
 
-    /// Sets the facts cache to use for three-tier parse avoidance.
+    /// Seeds the pipeline with a pre-populated interner from a manifest.
     ///
-    /// When set, `collect_facts` will check the cache before parsing each file.
-    /// Combine with `cache_validator` in the [`build`](Self::build) call for
-    /// tier-1 path-only lookups.
-    pub fn with_cache(mut self, cache: Arc<dyn FactsCache>) -> Self {
-        self.cache = Some(cache);
-        self
-    }
-
-    /// Seeds the pipeline with a pre-populated interner from the cache.
-    ///
-    /// When a v2 cache file was loaded, the interner contains all strings from
-    /// the cached facts. The parallel extraction phase starts with this interner
-    /// (via [`ConcurrentInterner::from_interner`](filescope_core::ConcurrentInterner::from_interner))
-    /// instead of an empty one, so cache hits require zero per-string interning.
+    /// When a manifest's `interner_strings` is available, the interner contains
+    /// all strings from the previous build. The parallel extraction phase starts
+    /// with this interner via [`ConcurrentInterner::from_interner`] instead of
+    /// an empty one, so cache-hit strings are found via the fast path.
     pub fn with_base_interner(mut self, interner: Interner) -> Self {
         self.base_interner = Some(interner);
         self
@@ -277,9 +279,10 @@ impl FactsPipelineBuilder {
             root: input.root,
             vfs: input.vfs,
             registry: &self.registry,
-            cache: self.cache.as_ref(),
             cache_validator: input.cache_validator,
             index_sizes: input.index_sizes,
+            blob_cache: input.blob_cache,
+            resolved_manifest: input.resolved_manifest,
         };
         let (facts, parse_timing, collect_timing) = collect_facts(
             input.files,
@@ -323,10 +326,15 @@ impl FactsPipelineBuilder {
             pipeline.execute(&mut ctx, pre_resolved_map.as_ref())
         };
 
-        // Collect parsed files from facts for backward compatibility.
+        // Collect parsed files and content hashes from facts before consuming.
         let parsed_files = facts
             .iter()
             .map(|(fid, fact)| (*fid, fact.parsed.clone()))
+            .collect();
+
+        let content_hashes: Vec<(String, [u8; 8])> = facts
+            .iter()
+            .map(|(_fid, fact)| (fact.path.as_str().to_owned(), fact.content_hash.0))
             .collect();
 
         let result = GraphBuildResult {
@@ -335,6 +343,7 @@ impl FactsPipelineBuilder {
             diagnostics: self.diagnostics,
             interner: self.interner,
             parse_timing,
+            content_hashes,
         };
 
         // Build per-collector timing entries. Currently we record 0 ms per
@@ -380,9 +389,10 @@ impl FactsPipelineBuilder {
             root: input.root,
             vfs: input.vfs,
             registry: &self.registry,
-            cache: self.cache.as_ref(),
             cache_validator: input.cache_validator,
             index_sizes: input.index_sizes,
+            blob_cache: input.blob_cache,
+            resolved_manifest: input.resolved_manifest,
         };
         let (facts, parse_timing, collect_timing) = collect_facts(
             input.files,
@@ -426,12 +436,18 @@ impl FactsPipelineBuilder {
             .map(|(fid, fact)| (*fid, fact.parsed.clone()))
             .collect();
 
+        let content_hashes: Vec<(String, [u8; 8])> = facts
+            .iter()
+            .map(|(_fid, fact)| (fact.path.as_str().to_owned(), fact.content_hash.0))
+            .collect();
+
         let result = GraphBuildResult {
             graph,
             parsed_files,
             diagnostics: self.diagnostics,
             interner: self.interner,
             parse_timing,
+            content_hashes,
         };
 
         let fact_collectors: Vec<(String, u64)> = self

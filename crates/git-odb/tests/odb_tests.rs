@@ -1,7 +1,8 @@
 /// Integration tests for the unified GitOdb API.
 ///
-/// Creates branched repos and tests ref resolution, tree diffing, and
-/// merge-base computation against `git` CLI output.
+/// Creates branched repos and tests ref resolution, tree diffing,
+/// merge-base computation, ancestor walking, and tree collection against
+/// `git` CLI output.
 use filescope_git_odb::{bytes_to_hex, hex_to_bytes, GitOdb};
 use std::process::Command;
 use tempfile::TempDir;
@@ -232,4 +233,76 @@ fn resolve_ref_packed() {
     let expected = rev_parse(p, "refs/heads/main");
     let oid = odb.resolve_ref("refs/heads/main").unwrap();
     assert_eq!(bytes_to_hex(&oid), expected);
+}
+
+#[test]
+fn walk_ancestors_linear_history() {
+    // Three commits: c1 → c2 → c3 (HEAD).
+    // Ancestors of HEAD should be [c2, c1] (2 entries).
+    let dir = make_repo();
+    let p = dir.path();
+    git(p, &["commit", "--allow-empty", "-m", "c1"]);
+    git(p, &["commit", "--allow-empty", "-m", "c2"]);
+    git(p, &["commit", "--allow-empty", "-m", "c3"]);
+
+    let odb = GitOdb::open(p).unwrap();
+    let head = odb.resolve_ref("HEAD").unwrap();
+    let ancestors = odb.walk_ancestors(&head, 10);
+    assert_eq!(ancestors.len(), 2);
+}
+
+#[test]
+fn walk_ancestors_depth_limit() {
+    // Three commits; requesting depth=1 should return only one ancestor.
+    let dir = make_repo();
+    let p = dir.path();
+    git(p, &["commit", "--allow-empty", "-m", "c1"]);
+    git(p, &["commit", "--allow-empty", "-m", "c2"]);
+    git(p, &["commit", "--allow-empty", "-m", "c3"]);
+
+    let odb = GitOdb::open(p).unwrap();
+    let head = odb.resolve_ref("HEAD").unwrap();
+    let ancestors = odb.walk_ancestors(&head, 1);
+    assert_eq!(ancestors.len(), 1);
+}
+
+#[test]
+fn walk_ancestors_root_commit() {
+    // Root commit has no parents; ancestor list must be empty.
+    let dir = make_repo();
+    let p = dir.path();
+    git(p, &["commit", "--allow-empty", "-m", "root"]);
+
+    let odb = GitOdb::open(p).unwrap();
+    let head = odb.resolve_ref("HEAD").unwrap();
+    let ancestors = odb.walk_ancestors(&head, 10);
+    assert!(ancestors.is_empty());
+}
+
+#[test]
+fn git_common_dir_normal_repo() {
+    // For a plain (non-worktree) repository the common dir equals `.git`.
+    let dir = make_repo();
+    let p = dir.path();
+    let odb = GitOdb::open(p).unwrap();
+    assert_eq!(odb.git_common_dir(), p.join(".git"));
+}
+
+#[test]
+fn collect_tree_oids_flat_repo() {
+    // A commit with two files at the repo root must produce a map with two
+    // entries whose keys match the file names exactly.
+    let dir = make_repo();
+    let p = dir.path();
+    std::fs::write(p.join("a.txt"), "hello").unwrap();
+    std::fs::write(p.join("b.txt"), "world").unwrap();
+    git(p, &["add", "."]);
+    git(p, &["commit", "-m", "init"]);
+
+    let odb = GitOdb::open(p).unwrap();
+    let head = odb.resolve_ref("HEAD").unwrap();
+    let oids = odb.collect_tree_oids(&head).unwrap();
+    assert_eq!(oids.len(), 2);
+    assert!(oids.contains_key("a.txt"));
+    assert!(oids.contains_key("b.txt"));
 }

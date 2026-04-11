@@ -53,8 +53,7 @@ use filescope_facts::custom::jest_mock::JestMockCollector;
 use filescope_facts::custom::react_lazy::ReactLazyCollector;
 use filescope_facts::custom::registry::FactCollectorRegistry;
 use filescope_graph::affected::AffectedSet;
-use filescope_store::flat_file::FlatFileCache;
-use filescope_store::types::CACHE_SCHEMA_VERSION;
+use filescope_store::git_cache::GitCache;
 
 use filescope_lockfile::composite::compute_composite_hashes;
 use filescope_lockfile::diff::diff_lockfiles;
@@ -278,6 +277,15 @@ struct InspectArgs {
 }
 
 fn main() {
+    // One-time migration: remove legacy `.filescope/` directory if it exists.
+    // All cache data now lives in `.git/filescope/` (shared across worktrees).
+    if let Ok(cwd) = std::env::current_dir() {
+        let legacy_dir = cwd.join(".filescope");
+        if legacy_dir.is_dir() {
+            let _ = std::fs::remove_dir_all(&legacy_dir);
+        }
+    }
+
     let cli = Cli::parse();
     match cli.command {
         Command::Affected(args) => {
@@ -338,13 +346,6 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
     // Build a fact collector registry from the --collectors flag.
     let registry = build_registry_from_flag(args.collectors.as_deref());
 
-    // Open the on-disk facts cache unless --no-cache was passed.
-    let cache: Option<Arc<dyn filescope_store::traits::FactsCache>> = if args.no_cache {
-        None
-    } else {
-        open_facts_cache(&cwd, &registry)
-    };
-
     // Build the import graph using the shared build_graph helper.
     // Skip base_ref when --changed is explicitly provided: the caller already
     // knows which files changed, so the tree diff is wasted work.
@@ -371,6 +372,7 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
         &args.collector,
         args.core_only,
     )?;
+    let git_cache = open_git_cache(&cwd);
     let graph_input = build_graph_with_mode(
         &cwd,
         files_override,
@@ -379,7 +381,7 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
         GraphBuildOptions {
             vfs: &OsFs,
             registry,
-            cache,
+            git_cache,
             config,
         },
     )?;
@@ -526,13 +528,6 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
     // Build a fact collector registry from the --collectors flag.
     let registry = build_registry_from_flag(args.collectors.as_deref());
 
-    // Open the on-disk facts cache unless --no-cache was passed.
-    let cache: Option<Arc<dyn filescope_store::traits::FactsCache>> = if args.no_cache {
-        None
-    } else {
-        open_facts_cache(&cwd, &registry)
-    };
-
     // Load config from filescope.toml (or default if missing), then merge CLI flags.
     let base_config = FilescopeConfig::load_or_default(&cwd, &OsFs);
     let config = merge_config(
@@ -555,6 +550,7 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
     })?;
 
     // Build the full graph using auto-discovery (no files_override, no base_ref).
+    let git_cache = open_git_cache(&cwd);
     let graph_input = build_graph(
         &cwd,
         None,
@@ -562,7 +558,7 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
         GraphBuildOptions {
             vfs: &OsFs,
             registry,
-            cache,
+            git_cache,
             config,
         },
     )
@@ -639,16 +635,11 @@ fn run_diagnose(args: DiagnoseArgs) -> Result<(), i32> {
     // Use all collectors for full detection.
     let registry = FactCollectorRegistry::new().with_defaults();
 
-    // Use the facts cache for parse avoidance — parsed imports are identical
-    // whether cached or fresh, so attribution is unaffected. The resolution
-    // and graph caches are intentionally skipped so every reducer runs.
-    let cache = open_facts_cache(&cwd, &registry);
-
     // Build using the graph_builder helper to get discovery + topology,
     // but use build_with_attribution via the facts pipeline directly.
     use filescope_cli::graph_builder::build_graph_for_diagnose;
-    let (result, attribution) = build_graph_for_diagnose(&cwd, &OsFs, registry, config, cache)
-        .map_err(|e| {
+    let (result, attribution) =
+        build_graph_for_diagnose(&cwd, &OsFs, registry, config).map_err(|e| {
             eprintln!("error: {e}");
             1i32
         })?;
@@ -926,27 +917,14 @@ fn parse_and_hash(
     Ok(compute_composite_hashes(&lockfile))
 }
 
-/// Opens the on-disk facts cache at `<root>/.filescope/cache.bin`.
+/// Opens the git-aware cache for the repository at `root`.
 ///
-/// Computes a schema version string from the numeric [`CACHE_SCHEMA_VERSION`]
-/// and the sorted list of active collector names, so the cache is automatically
-/// invalidated when the collector set changes. Returns `None` and logs to stderr
-/// on any open error (graceful degradation).
-fn open_facts_cache(
-    root: &std::path::Path,
-    registry: &FactCollectorRegistry,
-) -> Option<Arc<dyn filescope_store::traits::FactsCache>> {
-    let mut collector_names: Vec<&str> = registry.collectors().iter().map(|c| c.name()).collect();
-    collector_names.sort();
-    let schema_version = format!("{}:{}", CACHE_SCHEMA_VERSION, collector_names.join(","));
-    let cache_path = root.join(".filescope").join("cache.bin");
-    match FlatFileCache::open(&cache_path, &schema_version) {
-        Ok(c) => Some(Arc::new(c)),
-        Err(e) => {
-            eprintln!("warning: failed to open facts cache: {e}");
-            None
-        }
-    }
+/// The cache lives inside `.git/filescope/` (shared across worktrees) and
+/// provides content-addressed blob storage and per-commit manifests.
+/// Returns `None` if `root` is not inside a git repository or if any
+/// underlying store fails to initialize.
+fn open_git_cache(root: &std::path::Path) -> Option<Arc<GitCache>> {
+    GitCache::open(root).map(Arc::new)
 }
 
 /// Reads the HEAD version of a file using `git show HEAD:<path>`.

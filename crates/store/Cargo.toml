@@ -12,6 +12,11 @@ filescope-core = { path = "../core" }
 serde = { version = "1", features = ["derive"] }
 postcard = { version = "1", features = ["alloc"] }
 rustc-hash = "2"
+redb = "2"
+zstd = "0.13"
+filescope-git-odb = { path = "../git-odb" }
+filescope-git-index = { path = "../git-index" }
 
 [dev-dependencies]
 tempfile = "3"
+zstd = "0.13"

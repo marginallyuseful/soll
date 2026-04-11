@@ -1,0 +1,165 @@
+use filescope_store::git_cache::GitCache;
+use filescope_store::traits::BlobCache;
+use filescope_store::types::{
+    CachedFileCategory, CachedFileFact, CachedLanguage, CACHE_SCHEMA_VERSION,
+};
+use tempfile::TempDir;
+
+fn run(dir: &std::path::Path, args: &[&str]) -> String {
+    let output = std::process::Command::new(args[0])
+        .args(&args[1..])
+        .current_dir(dir)
+        .env("GIT_AUTHOR_NAME", "Test")
+        .env("GIT_AUTHOR_EMAIL", "test@test.com")
+        .env("GIT_COMMITTER_NAME", "Test")
+        .env("GIT_COMMITTER_EMAIL", "test@test.com")
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&output.stdout).to_string()
+}
+
+fn make_fact(path: &str, content_hash: [u8; 8], fingerprint: [u8; 8]) -> CachedFileFact {
+    CachedFileFact {
+        path: path.to_string(),
+        content_hash,
+        category: CachedFileCategory::Source(CachedLanguage::TypeScript),
+        imports: vec![],
+        exports: vec![],
+        dynamic_imports: vec![],
+        annotations: vec![],
+        collector_fingerprint: fingerprint,
+    }
+}
+
+#[test]
+fn open_creates_directory_structure() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    run(root, &["git", "init"]);
+    run(root, &["git", "commit", "--allow-empty", "-m", "init"]);
+    let _cache = GitCache::open(root).unwrap();
+    assert!(root
+        .join(".git")
+        .join("filescope")
+        .join("manifests")
+        .is_dir());
+}
+
+#[test]
+fn write_and_resolve_manifest_exact_hit() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    run(root, &["git", "init"]);
+    std::fs::write(root.join("a.ts"), "export const a = 1;").unwrap();
+    run(root, &["git", "add", "."]);
+    run(root, &["git", "commit", "-m", "init"]);
+
+    let fp = [0xAA; 8];
+    let cache = GitCache::open(root).unwrap();
+    let entries = vec![("a.ts".to_string(), [0x01; 8])];
+    cache.put(&make_fact("a.ts", [0x01; 8], fp));
+    cache.flush().unwrap();
+    cache
+        .write_manifest(
+            &entries,
+            &fp,
+            filescope_store::git_cache::ManifestWriteData {
+                config_hash: 0,
+                resolutions: None,
+                graph_bytes: None,
+                extension_index: None,
+                topology_bytes: None,
+                interner_strings: None,
+            },
+        )
+        .unwrap();
+
+    let resolved = cache
+        .resolve_manifest(100, CACHE_SCHEMA_VERSION, &fp, 0)
+        .unwrap();
+    assert!(resolved.changed_since.is_none());
+    assert_eq!(resolved.entries.len(), 1);
+}
+
+#[test]
+fn resolve_manifest_ancestor_hit() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    run(root, &["git", "init"]);
+    std::fs::write(root.join("a.ts"), "export const a = 1;").unwrap();
+    run(root, &["git", "add", "."]);
+    run(root, &["git", "commit", "-m", "c1"]);
+
+    let fp = [0xAA; 8];
+    let cache = GitCache::open(root).unwrap();
+    cache.put(&make_fact("a.ts", [0x01; 8], fp));
+    cache.flush().unwrap();
+    cache
+        .write_manifest(
+            &[("a.ts".to_string(), [0x01; 8])],
+            &fp,
+            filescope_store::git_cache::ManifestWriteData {
+                config_hash: 0,
+                resolutions: None,
+                graph_bytes: None,
+                extension_index: None,
+                topology_bytes: None,
+                interner_strings: None,
+            },
+        )
+        .unwrap();
+
+    // Drop first cache to release redb lock before re-opening.
+    drop(cache);
+
+    std::fs::write(root.join("b.ts"), "export const b = 2;").unwrap();
+    run(root, &["git", "add", "."]);
+    run(root, &["git", "commit", "-m", "c2"]);
+
+    // Re-open to pick up new HEAD.
+    let cache = GitCache::open(root).unwrap();
+    let resolved = cache
+        .resolve_manifest(100, CACHE_SCHEMA_VERSION, &fp, 0)
+        .unwrap();
+    assert!(resolved.changed_since.is_some());
+    let changed = resolved.changed_since.unwrap();
+    assert!(changed.contains(&"b.ts".to_string()));
+}
+
+#[test]
+fn resolve_manifest_no_manifest_returns_none() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    run(root, &["git", "init"]);
+    run(root, &["git", "commit", "--allow-empty", "-m", "init"]);
+    let cache = GitCache::open(root).unwrap();
+    assert!(cache
+        .resolve_manifest(100, CACHE_SCHEMA_VERSION, &[0; 8], 0)
+        .is_none());
+}
+
+#[test]
+fn is_tree_clean_on_clean_repo() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    run(root, &["git", "init"]);
+    std::fs::write(root.join("a.ts"), "hello").unwrap();
+    run(root, &["git", "add", "."]);
+    run(root, &["git", "commit", "-m", "init"]);
+    let cache = GitCache::open(root).unwrap();
+    assert!(cache.is_tree_clean());
+}
+
+#[test]
+fn is_tree_clean_on_dirty_repo() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    run(root, &["git", "init"]);
+    std::fs::write(root.join("a.ts"), "hello").unwrap();
+    run(root, &["git", "add", "."]);
+    run(root, &["git", "commit", "-m", "init"]);
+    std::fs::write(root.join("a.ts"), "modified").unwrap();
+    run(root, &["git", "add", "."]);
+    let cache = GitCache::open(root).unwrap();
+    assert!(!cache.is_tree_clean());
+}

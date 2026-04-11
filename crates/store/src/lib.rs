@@ -8,8 +8,11 @@
 //! so the v2 cache format can persist and restore the string table, eliminating
 //! re-interning on warm starts.
 
-pub mod flat_file;
-pub mod memory;
+pub mod blob_store;
+pub mod gc;
+pub mod git_cache;
+pub mod manifest;
+pub mod pack;
 pub mod traits;
 pub mod types;
 

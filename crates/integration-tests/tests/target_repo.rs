@@ -43,6 +43,8 @@ fn build_target(fixture: &RepoFixture) -> filescope_graph::GraphBuildResult {
         extension_index: None,
         cache_validator: None,
         index_sizes: None,
+        blob_cache: None,
+        resolved_manifest: None,
     };
     let (result, _timing) = FactsPipelineBuilder::new().build(&input, &mut ReducerCache::new());
     result
@@ -168,6 +170,8 @@ fn target_repo_performance_under_10s() {
         extension_index: None,
         cache_validator: None,
         index_sizes: None,
+        blob_cache: None,
+        resolved_manifest: None,
     };
     let start = std::time::Instant::now();
     let (result, _timing) = FactsPipelineBuilder::new().build(&input, &mut ReducerCache::new());

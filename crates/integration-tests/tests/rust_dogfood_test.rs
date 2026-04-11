@@ -157,6 +157,8 @@ fn rust_dogfood_node_coverage() {
         extension_index: None,
         cache_validator: None,
         index_sizes: None,
+        blob_cache: None,
+        resolved_manifest: None,
     };
     let (result, _timing) = FactsPipelineBuilder::new().build(&input, &mut ReducerCache::new());
 
@@ -202,6 +204,8 @@ fn rust_dogfood_mod_declaration_edge() {
         extension_index: None,
         cache_validator: None,
         index_sizes: None,
+        blob_cache: None,
+        resolved_manifest: None,
     };
     let (result, _timing) = FactsPipelineBuilder::new().build(&input, &mut ReducerCache::new());
 
@@ -271,6 +275,8 @@ fn rust_dogfood_intra_crate_use_resolution() {
         extension_index: None,
         cache_validator: None,
         index_sizes: None,
+        blob_cache: None,
+        resolved_manifest: None,
     };
     let (result, _timing) = FactsPipelineBuilder::new().build(&input, &mut ReducerCache::new());
 
@@ -337,6 +343,8 @@ fn rust_dogfood_cross_crate_resolution() {
         extension_index: None,
         cache_validator: None,
         index_sizes: None,
+        blob_cache: None,
+        resolved_manifest: None,
     };
     let (result, _timing) = FactsPipelineBuilder::new().build(&input, &mut ReducerCache::new());
 
@@ -407,6 +415,8 @@ fn rust_dogfood_external_crate_classification() {
         extension_index: None,
         cache_validator: None,
         index_sizes: None,
+        blob_cache: None,
+        resolved_manifest: None,
     };
     let (result, _timing) = FactsPipelineBuilder::new().build(&input, &mut ReducerCache::new());
 
@@ -448,6 +458,8 @@ fn rust_dogfood_diagnostic_quality() {
         extension_index: None,
         cache_validator: None,
         index_sizes: None,
+        blob_cache: None,
+        resolved_manifest: None,
     };
     let (result, _timing) = FactsPipelineBuilder::new().build(&input, &mut ReducerCache::new());
 

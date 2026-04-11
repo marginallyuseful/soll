@@ -27,7 +27,6 @@
 //! required.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::time::Instant;
 
 use filescope_core::ids::{FileId, ModuleSpecifier, SymbolId};
@@ -39,9 +38,10 @@ use filescope_parser::types::{
     DynamicImportRecord, ExportKind, ExportRecord, ExportedName, ImportRecord, ImportedName,
     ParsedFile,
 };
-use filescope_store::traits::FactsCache;
-use filescope_store::types::CachedFileFact;
+use filescope_store::traits::BlobCache;
+use filescope_store::types::{CachedFileFact, ResolvedManifest};
 use rayon::prelude::*;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::cache_convert::{from_cached_concurrent, to_cached};
 use crate::custom::registry::FactCollectorRegistry;
@@ -59,8 +59,6 @@ pub struct CollectFactsContext<'a> {
     pub vfs: &'a dyn Vfs,
     /// Registry of custom fact collectors to run after parsing.
     pub registry: &'a FactCollectorRegistry,
-    /// Optional facts cache for three-tier parse avoidance.
-    pub cache: Option<&'a Arc<dyn FactsCache>>,
     /// Git index-based cache validator for tier-1 eligibility.
     ///
     /// When present, files whose index OID and filesystem stat match are
@@ -71,6 +69,19 @@ pub struct CollectFactsContext<'a> {
     /// When present, used to skip oversized files without a `stat` syscall.
     /// Falls back to `vfs.file_size()` for files not in this map.
     pub index_sizes: Option<&'a rustc_hash::FxHashMap<String, u32>>,
+    /// New git-aware blob cache for content-addressed lookups.
+    ///
+    /// When present, enables a parallel cache path that uses the resolved
+    /// manifest for tier-1 lookups and content-hash blobs for tier-2 lookups.
+    /// This path is checked before the legacy `FactsCache` path because manifest
+    /// lookups are O(1) HashMap hits — faster than stat+read.
+    pub blob_cache: Option<&'a dyn BlobCache>,
+    /// Resolved manifest with entries and changed_since for tier decisions.
+    ///
+    /// Provides the mapping from root-relative paths to content hashes and the
+    /// set of files changed since the manifest's commit. Used together with
+    /// `blob_cache` to avoid parsing unchanged files.
+    pub resolved_manifest: Option<&'a ResolvedManifest>,
 }
 
 /// Payload produced by the parallel extraction phase for a single file.
@@ -194,6 +205,32 @@ pub fn collect_facts(
     let root_prefix = format!("{}/", ctx.root.display());
     let collector_fp = ctx.registry.fingerprint();
 
+    // Build lookup structures from the resolved manifest (if available).
+    //
+    // `manifest_entries` maps root-relative path → content_hash for O(1) lookups.
+    // `changed_set` is `None` for exact-hit manifests (tier-1 eligible for all files)
+    // or `Some(set)` listing files that changed since the manifest commit.
+    let manifest_entries: Option<FxHashMap<&str, [u8; 8]>> =
+        ctx.resolved_manifest.as_ref().map(|m| {
+            m.entries
+                .iter()
+                .map(|(path, hash)| (path.as_str(), *hash))
+                .collect()
+        });
+    let changed_set: Option<Option<FxHashSet<&str>>> = ctx.resolved_manifest.as_ref().map(|m| {
+        m.changed_since
+            .as_ref()
+            .map(|paths| paths.iter().map(|p| p.as_str()).collect())
+    });
+    // Also check the manifest's collector fingerprint matches the active set.
+    // If it doesn't, the blob cache is stale and we skip the new path entirely.
+    let blob_cache_active = ctx.blob_cache.is_some()
+        && manifest_entries.is_some()
+        && ctx
+            .resolved_manifest
+            .as_ref()
+            .is_some_and(|m| m.collector_fingerprint == collector_fp);
+
     // Phase 1: parallel extraction — each file gets its own local Interner and
     // DiagnosticBag so there is no sharing or locking between rayon threads.
     // A shared `ConcurrentInterner` receives all interned strings from every
@@ -267,32 +304,49 @@ pub fn collect_facts(
                     }
                 }
 
-                // --- Tier 1: path-only lookup (cache-validator, no VFS read) ---
-                if let (Some(ref rp), Some(c)) = (&rel_path, ctx.cache) {
-                    if ctx
-                        .cache_validator
-                        .is_some_and(|v| v.is_unchanged(path, ctx.root))
-                    {
-                        let read_start = Instant::now();
-                        let cached = c.get_by_path(rp.as_str());
-                        cache_read_us += read_start.elapsed().as_micros() as u64;
+                // --- Blob-cache tier 1: manifest-based path-only lookup ---
+                // When the blob cache is active and the file is NOT in the
+                // changed set (or the manifest is an exact hit), look up the
+                // content hash from the manifest and retrieve the blob.
+                if let (true, Some(ref rp), Some(bc), Some(ref entries)) = (
+                    blob_cache_active,
+                    &rel_path,
+                    ctx.blob_cache,
+                    &manifest_entries,
+                ) {
+                    // Determine whether this file is eligible for tier-1:
+                    // - exact hit (changed_set outer Option is Some, inner is None) → all files eligible
+                    // - ancestor hit → eligible only if the file is NOT in changed_set
+                    let tier1_eligible = match &changed_set {
+                        Some(None) => true, // exact hit
+                        Some(Some(set)) => !set.contains(rp.as_str()),
+                        None => false, // no manifest
+                    };
+                    if tier1_eligible {
+                        if let Some(content_hash) = entries.get(rp.as_str()) {
+                            let read_start = Instant::now();
+                            let cached = bc.get(content_hash);
+                            cache_read_us += read_start.elapsed().as_micros() as u64;
 
-                        // Reject if collector fingerprint doesn't match.
-                        if let Some(cached) =
-                            cached.filter(|c| c.collector_fingerprint == collector_fp)
-                        {
-                            tier1_hits = 1;
-                            let fact = from_cached_concurrent(&cached, &concurrent);
-                            return (
-                                ExtractPayload::Parsed(fact),
-                                local_diagnostics,
-                                None,
-                                None,
-                                tier1_hits,
-                                tier2_hits,
-                                misses,
-                                cache_read_us,
-                            );
+                            if let Some(mut cached) =
+                                cached.filter(|c| c.collector_fingerprint == collector_fp)
+                            {
+                                // Override path — blob store is content-addressed,
+                                // so the stored path is meaningless.
+                                cached.path = rp.as_str().to_owned();
+                                tier1_hits = 1;
+                                let fact = from_cached_concurrent(&cached, &concurrent);
+                                return (
+                                    ExtractPayload::Parsed(fact),
+                                    local_diagnostics,
+                                    None,
+                                    None,
+                                    tier1_hits,
+                                    tier2_hits,
+                                    misses,
+                                    cache_read_us,
+                                );
+                            }
                         }
                     }
                 }
@@ -336,17 +390,20 @@ pub fn collect_facts(
                     (rel, elapsed_us)
                 });
 
-                // --- Tier 2: content-addressed lookup ---
-                // Only applicable when we have a cache, a valid rel_path, and the
-                // file was successfully extracted (so we have a content hash).
-                if let (Some(ref fact), Some(ref rp), Some(c)) = (&fact, &rel_path, ctx.cache) {
+                // --- Blob-cache tier 2: content-addressed lookup after parsing ---
+                // File was in the changed set (or not in manifest), so we parsed
+                // it. Now check the blob cache by content hash.
+                if let (Some(ref fact), Some(ref rp), Some(bc)) = (&fact, &rel_path, ctx.blob_cache)
+                {
                     let read_start = Instant::now();
-                    let cached = c.get_by_content(rp.as_str(), &fact.content_hash.0);
+                    let cached = bc.get(&fact.content_hash.0);
                     cache_read_us += read_start.elapsed().as_micros() as u64;
 
-                    // Reject if collector fingerprint doesn't match.
-                    if let Some(cached) = cached.filter(|c| c.collector_fingerprint == collector_fp)
+                    if let Some(mut cached) =
+                        cached.filter(|c| c.collector_fingerprint == collector_fp)
                     {
+                        // Override path — blob store is content-addressed.
+                        cached.path = rp.as_str().to_owned();
                         tier2_hits = 1;
                         let fact = from_cached_concurrent(&cached, &concurrent);
                         return (
@@ -365,7 +422,9 @@ pub fn collect_facts(
                 // --- Tier 3: cache miss — schedule write if cache is active ---
                 // `to_cached` must run BEFORE the remap because it resolves InternIds
                 // via the local interner. After remap the local IDs are invalidated.
-                if let (Some(ref fact), Some(_c)) = (&fact, ctx.cache) {
+                // Buffer for blob cache when available.
+                let needs_cache_write = ctx.blob_cache.is_some();
+                if let (Some(ref fact), true) = (&fact, needs_cache_write) {
                     let cf = to_cached(fact, &local_interner, &collector_fp);
                     cached_for_write = Some(cf);
                     misses = 1;
@@ -433,12 +492,25 @@ pub fn collect_facts(
         if let Some(t) = timing {
             timings.push(t);
         }
-        // Write cache misses to the cache backend.
-        if let (Some(ref cf), Some(c)) = (&cached_for_write, ctx.cache) {
-            let write_start = Instant::now();
-            c.put(cf);
-            total_write_us += write_start.elapsed().as_micros() as u64;
+        // Write cache misses to blob cache.
+        if let Some(ref cf) = cached_for_write {
+            if let Some(bc) = ctx.blob_cache {
+                let write_start = Instant::now();
+                bc.put(cf);
+                total_write_us += write_start.elapsed().as_micros() as u64;
+            }
         }
+    }
+    // Flush buffered blob cache writes to the store.
+    if let Some(bc) = ctx.blob_cache {
+        let flush_start = Instant::now();
+        if let Err(e) = bc.flush() {
+            diagnostics.push(filescope_core::Diagnostic::new(
+                filescope_core::ErrorCode::IoError,
+                format!("blob cache flush failed: {e}"),
+            ));
+        }
+        total_write_us += flush_start.elapsed().as_micros() as u64;
     }
     let merge_sequential_ms = merge_start.elapsed().as_millis() as u64;
 

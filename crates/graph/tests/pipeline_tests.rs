@@ -94,9 +94,10 @@ fn pipeline_empty_pipeline_produces_no_edges() {
         root: Path::new("/p"),
         vfs: &fs,
         registry: &registry,
-        cache: None,
         cache_validator: None,
         index_sizes: None,
+        blob_cache: None,
+        resolved_manifest: None,
     };
     let (facts, _profile, _sub_timing) = collect_facts(
         &["/p/src/a.ts".into()],
@@ -139,9 +140,10 @@ fn pipeline_specifier_reducer_creates_edges() {
         root: Path::new("/p"),
         vfs: &fs,
         registry: &registry,
-        cache: None,
         cache_validator: None,
         index_sizes: None,
+        blob_cache: None,
+        resolved_manifest: None,
     };
     let (facts, _profile, _sub_timing) = collect_facts(
         &["/p/src/a.ts".into(), "/p/src/b.ts".into()],
@@ -183,9 +185,10 @@ fn pipeline_enrichment_reducer_modifies_nodes() {
         root: Path::new("/p"),
         vfs: &fs,
         registry: &registry,
-        cache: None,
         cache_validator: None,
         index_sizes: None,
+        blob_cache: None,
+        resolved_manifest: None,
     };
     let (facts, _profile, _sub_timing) = collect_facts(
         &["/p/src/index.ts".into()],

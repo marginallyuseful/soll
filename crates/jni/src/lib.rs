@@ -23,9 +23,6 @@
 //! }
 //! ```
 
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
-
 use filescope_core::path::{normalize_path, RootRelativePath};
 #[cfg(not(test))]
 use filescope_core::vfs::OsFs;
@@ -36,11 +33,9 @@ use filescope_graph::facts_pipeline::{FactsPipelineBuilder, GraphBuildResult, Pi
 use filescope_graph::reducer::cache::ReducerCache;
 use filescope_resolver::composite_discovery::discover_topology_with_files;
 use filescope_resolver::extension_probing::build_extension_index;
-use filescope_store::flat_file::FlatFileCache;
-use filescope_store::traits::FactsCache;
-use filescope_store::types::CACHE_SCHEMA_VERSION;
 use rustc_hash::FxHashSet;
 use serde::Serialize;
+use std::path::{Path, PathBuf};
 
 /// JSON-serializable graph build result returned to JVM consumers.
 #[derive(Debug, Serialize)]
@@ -128,20 +123,8 @@ impl FileScopeJni {
 
         let extension_index = build_extension_index(&file_set);
 
-        let schema_version = CACHE_SCHEMA_VERSION.to_string();
-        let cache_path = root_path.join(".filescope").join("cache.bin");
-        let cache: Option<Arc<dyn FactsCache>> = FlatFileCache::open(&cache_path, &schema_version)
-            .ok()
-            .map(|c| Arc::new(c) as Arc<dyn FactsCache>);
-
         let mut reducer_cache = ReducerCache::new();
-        let mut builder = FactsPipelineBuilder::new();
-        if let Some(ref c) = cache {
-            if let Some(interner) = c.take_interner() {
-                builder = builder.with_base_interner(interner);
-            }
-            builder = builder.with_cache(c.clone());
-        }
+        let builder = FactsPipelineBuilder::new();
 
         let input = PipelineInput {
             files: &file_paths,
@@ -152,6 +135,8 @@ impl FileScopeJni {
             extension_index: Some(&extension_index),
             cache_validator: None,
             index_sizes: None,
+            blob_cache: None,
+            resolved_manifest: None,
         };
         let (result, _timing) = builder.build(&input, &mut reducer_cache);
 

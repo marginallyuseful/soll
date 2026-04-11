@@ -1,6 +1,5 @@
 //! Tests for NAPI FileScope rebuild functionality.
 //!
-//! WATCH-005: napi_cache tests verify FlatFileCache wiring in constructor.
 //! WATCH-006: rebuild tests verify the rebuild() method on FileScopeInner.
 
 use filescope_core::vfs::MemoryFs;

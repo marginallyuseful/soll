@@ -130,6 +130,57 @@ pub fn from_cached(cached: &CachedFileFact, interner: &mut Interner) -> crate::t
     }
 }
 
+/// Like [`from_cached`], but overrides the path with the provided value.
+///
+/// Used when retrieving blobs from the content-addressed store where the
+/// stored path may be empty or belong to a different file with the same content.
+pub fn from_cached_with_path(
+    cached: &CachedFileFact,
+    path: &str,
+    interner: &mut Interner,
+) -> crate::types::FileFact {
+    let rel_path = RootRelativePath::new(path.to_owned());
+    let file_id = FileId::from_root_relative(&rel_path, interner);
+
+    let annotations = Annotations::from_raw(
+        cached
+            .annotations
+            .iter()
+            .map(|ca| Annotation {
+                key: ca.key.clone(),
+                value: ca.value.clone(),
+            })
+            .collect(),
+    );
+
+    crate::types::FileFact {
+        file_id,
+        path: rel_path,
+        category: convert_category_from_cached(cached.category),
+        content_hash: crate::types::ContentHash(cached.content_hash),
+        parsed: ParsedFile {
+            file_id,
+            imports: cached
+                .imports
+                .iter()
+                .map(|imp| convert_import_from_cached(imp, interner))
+                .collect(),
+            exports: cached
+                .exports
+                .iter()
+                .map(|exp| convert_export_from_cached(exp, interner))
+                .collect(),
+            dynamic_imports: cached
+                .dynamic_imports
+                .iter()
+                .map(|di| convert_dynamic_import_from_cached(di, interner))
+                .collect(),
+            annotations: Annotations::new(),
+        },
+        annotations,
+    }
+}
+
 /// Converts a string-based [`CachedFileFact`] back into an in-memory [`FileFact`],
 /// using a pre-populated interner to avoid redundant allocations.
 ///

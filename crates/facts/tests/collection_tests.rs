@@ -43,9 +43,10 @@ fn collect_facts_empty_list_returns_empty_map() {
         root,
         vfs: &fs,
         registry: &registry,
-        cache: None,
         cache_validator: None,
         index_sizes: None,
+        blob_cache: None,
+        resolved_manifest: None,
     };
     let (map, _profile, _sub_timing) =
         collect_facts(&[], &mut interner, &mut diagnostics, &ctx, None);
@@ -75,9 +76,10 @@ fn collect_facts_two_ts_files_returns_map_with_len_two() {
         root,
         vfs: &fs,
         registry: &registry,
-        cache: None,
         cache_validator: None,
         index_sizes: None,
+        blob_cache: None,
+        resolved_manifest: None,
     };
     let (map, _profile, _sub_timing) =
         collect_facts(&files, &mut interner, &mut diagnostics, &ctx, None);
@@ -102,9 +104,10 @@ fn collect_facts_skips_json_files_without_diagnostic() {
         root,
         vfs: &fs,
         registry: &registry,
-        cache: None,
         cache_validator: None,
         index_sizes: None,
+        blob_cache: None,
+        resolved_manifest: None,
     };
     let (map, _profile, _sub_timing) =
         collect_facts(&files, &mut interner, &mut diagnostics, &ctx, None);
@@ -135,9 +138,10 @@ fn collect_facts_nonexistent_file_adds_diagnostic_and_returns_other_facts() {
         root,
         vfs: &fs,
         registry: &registry,
-        cache: None,
         cache_validator: None,
         index_sizes: None,
+        blob_cache: None,
+        resolved_manifest: None,
     };
     let (map, _profile, _sub_timing) =
         collect_facts(&files, &mut interner, &mut diagnostics, &ctx, None);
@@ -168,9 +172,10 @@ fn collect_facts_oversized_file_excluded_from_map_and_timing() {
         root,
         vfs: &fs,
         registry: &registry,
-        cache: None,
         cache_validator: None,
         index_sizes: None,
+        blob_cache: None,
+        resolved_manifest: None,
     };
     let (map, profile, _sub_timing) =
         collect_facts(&files, &mut interner, &mut diagnostics, &ctx, None);
@@ -217,9 +222,10 @@ fn chunked_dispatch_produces_same_results() {
         root,
         vfs: &fs,
         registry: &registry,
-        cache: None,
         cache_validator: None,
         index_sizes: None,
+        blob_cache: None,
+        resolved_manifest: None,
     };
 
     let files: Vec<_> = ["src/a", "src/b", "src/c"]
@@ -252,9 +258,10 @@ fn oversized_file_skipped_via_index_sizes() {
         root,
         vfs: &fs,
         registry: &registry,
-        cache: None,
         cache_validator: None,
         index_sizes: Some(&index_sizes),
+        blob_cache: None,
+        resolved_manifest: None,
     };
 
     let (map, _profile, _timing) = collect_facts(
@@ -289,9 +296,10 @@ fn normal_file_not_skipped_via_index_sizes() {
         root,
         vfs: &fs,
         registry: &registry,
-        cache: None,
         cache_validator: None,
         index_sizes: Some(&index_sizes),
+        blob_cache: None,
+        resolved_manifest: None,
     };
 
     let (map, _profile, _timing) = collect_facts(
@@ -329,9 +337,10 @@ fn collect_facts_concurrent_interner_multi_file() {
         root,
         vfs: &fs,
         registry: &registry,
-        cache: None,
         cache_validator: None,
         index_sizes: None,
+        blob_cache: None,
+        resolved_manifest: None,
     };
 
     let (map, profile, _timing) = collect_facts(

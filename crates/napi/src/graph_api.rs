@@ -9,7 +9,6 @@
 //! is excluded from test builds (`#[cfg(not(test))]`).
 
 use std::path::PathBuf;
-use std::sync::Arc;
 
 use filescope_core::annotations::Annotations;
 use filescope_core::config::FilescopeConfig;
@@ -25,9 +24,6 @@ use filescope_graph::reducer::cache::ReducerCache;
 use filescope_graph::types::{FileEdge, FileNode};
 use filescope_resolver::composite_discovery::discover_topology_with_files;
 use filescope_resolver::extension_probing::{build_extension_index, ExtensionIndex};
-use filescope_store::flat_file::FlatFileCache;
-use filescope_store::traits::FactsCache;
-use filescope_store::types::CACHE_SCHEMA_VERSION;
 use rustc_hash::FxHashSet;
 
 use crate::conversions::{
@@ -82,11 +78,6 @@ pub struct FileScopeInner {
     pub snapshot: SourceSnapshot,
     /// On-disk facts cache for three-tier parse avoidance across invocations.
     ///
-    /// Wrapped in `Option` because cache creation is best-effort: if the cache
-    /// file cannot be opened (e.g. MemoryFs in tests, or permission error), we
-    /// fall back to `None` and parse every file fresh. The `Arc` is required
-    /// because [`FactsPipelineBuilder::with_cache`] takes `Arc<dyn FactsCache>`.
-    cache: Option<Arc<dyn FactsCache>>,
     /// Cross-rebuild persistent cache for reducers.
     ///
     /// Allocated once in [`build`] and reused by every [`rebuild`] call so that
@@ -104,7 +95,7 @@ impl FileScopeInner {
     /// The `vfs` parameter controls filesystem access for the graph
     /// pipeline (discovery always uses the real filesystem).
     ///
-    /// Cache creation is best-effort: if [`FlatFileCache::open`] fails (e.g.
+    /// Cache creation is best-effort: if [`GitCache::open`] fails (e.g.
     /// when using [`MemoryFs`] in tests), the pipeline runs without a cache.
     pub fn build(input: BuildGraphInput, vfs: &dyn Vfs) -> (Self, JsGraphResult) {
         let root = PathBuf::from(&input.root);
@@ -157,15 +148,6 @@ impl FileScopeInner {
         // Build the extension index for single-lookup resolution.
         let extension_index = build_extension_index(&file_set);
 
-        // Open the on-disk facts cache at <root>/.filescope/cache.bin.
-        // Best-effort: if the cache cannot be opened (e.g. MemoryFs in tests,
-        // permission error, or first run), we proceed without it.
-        let schema_version = CACHE_SCHEMA_VERSION.to_string();
-        let cache_path = root.join(".filescope").join("cache.bin");
-        let cache: Option<Arc<dyn FactsCache>> = FlatFileCache::open(&cache_path, &schema_version)
-            .ok()
-            .map(|c| Arc::new(c) as Arc<dyn FactsCache>);
-
         let mut reducer_cache = ReducerCache::new();
 
         let input = PipelineInput {
@@ -177,23 +159,13 @@ impl FileScopeInner {
             extension_index: Some(&extension_index),
             cache_validator: None,
             index_sizes: None,
+            blob_cache: None,
+            resolved_manifest: None,
         };
 
-        let mut builder = FactsPipelineBuilder::new().with_config(config.clone());
-        if let Some(ref c) = cache {
-            if let Some(interner) = c.take_interner() {
-                builder = builder.with_base_interner(interner);
-            }
-            builder = builder.with_cache(c.clone());
-        }
+        let builder = FactsPipelineBuilder::new().with_config(config.clone());
 
         let (result, _timing) = builder.build(&input, &mut reducer_cache);
-
-        // Flush the cache with no revision for now (cache_validator is skipped in NAPI).
-        // Content-addressing via tier-2 is the primary optimization here.
-        if let Some(ref c) = cache {
-            c.flush(None);
-        }
 
         let file_count = result.graph.node_count() as u32;
         let edge_count = result.graph.edge_count() as u32;
@@ -213,7 +185,6 @@ impl FileScopeInner {
             file_set,
             extension_index,
             snapshot,
-            cache,
             reducer_cache,
         };
         (inner, js_result)
@@ -326,13 +297,7 @@ impl FileScopeInner {
         // Re-run pipeline with cached config/topology, updated file_set/extension_index,
         // reusing the persistent cache and reducer_cache.
         // cache_validator = None (content-addressing handles invalidation).
-        let mut builder = FactsPipelineBuilder::new().with_config(self.config.clone());
-        if let Some(ref c) = self.cache {
-            if let Some(interner) = c.take_interner() {
-                builder = builder.with_base_interner(interner);
-            }
-            builder = builder.with_cache(c.clone());
-        }
+        let builder = FactsPipelineBuilder::new().with_config(self.config.clone());
 
         let input = PipelineInput {
             files: &files,
@@ -343,13 +308,10 @@ impl FileScopeInner {
             extension_index: Some(&self.extension_index),
             cache_validator: None,
             index_sizes: None,
+            blob_cache: None,
+            resolved_manifest: None,
         };
         let (result, _timing) = builder.build(&input, &mut self.reducer_cache);
-
-        // Flush the cache after rebuild as well.
-        if let Some(ref c) = self.cache {
-            c.flush(None);
-        }
 
         let js_result = JsGraphResult {
             file_count: result.graph.node_count() as u32,

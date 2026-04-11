@@ -7,6 +7,7 @@
 /// This is the main entry point for consumers of this crate. It composes
 /// all the lower-level modules (loose, pack, refs, commit, tree, merge_base)
 /// into a single coherent interface.
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use crate::commit::parse_commit;
@@ -14,7 +15,7 @@ use crate::loose::read_loose_object;
 use crate::merge_base::merge_base;
 use crate::pack::{load_all_packs, read_object_from_packs, CachedPack};
 use crate::refs::resolve_ref;
-use crate::tree::diff_trees;
+use crate::tree::{diff_trees, parse_tree};
 use crate::types::{GitObject, ObjectKind};
 
 /// A read-only handle to a git repository's object database.
@@ -160,5 +161,123 @@ impl GitOdb {
             let info = parse_commit(&obj.data)?;
             Some(info.parents)
         })
+    }
+
+    /// Return the common git directory for this repository.
+    ///
+    /// For a normal (non-worktree) repository this is the `.git` directory
+    /// itself. For a linked worktree, the worktree-private git dir contains a
+    /// `commondir` file whose contents point back to the main `.git` directory.
+    /// This method follows that indirection and returns the shared common dir.
+    ///
+    /// The returned path is always absolute.
+    pub fn git_common_dir(&self) -> PathBuf {
+        let commondir_file = self.git_dir.join("commondir");
+        if commondir_file.exists() {
+            if let Ok(content) = std::fs::read_to_string(&commondir_file) {
+                let common_path = content.trim();
+                let path = Path::new(common_path);
+                if path.is_absolute() {
+                    return path.to_path_buf();
+                } else {
+                    return self.git_dir.join(path);
+                }
+            }
+        }
+        self.git_dir.clone()
+    }
+
+    /// Walk the first-parent ancestry chain starting from `start`.
+    ///
+    /// Returns up to `max_depth` ancestor OIDs, NOT including `start` itself.
+    /// Only the first parent is followed at each step (merge commits are treated
+    /// as if they have a single parent). Stops early when a root commit is
+    /// reached (no parents) or when `max_depth` ancestors have been collected.
+    ///
+    /// Unknown or unreadable commits silently terminate the walk.
+    pub fn walk_ancestors(&self, start: &[u8; 20], max_depth: u32) -> Vec<[u8; 20]> {
+        let mut ancestors = Vec::new();
+        let mut current = *start;
+
+        for _ in 0..max_depth {
+            let obj = match self.read_object(&current) {
+                Some(o) if o.kind == ObjectKind::Commit => o,
+                _ => break,
+            };
+            let info = match parse_commit(&obj.data) {
+                Some(i) => i,
+                None => break,
+            };
+            // Root commit: no parents — stop.
+            let first_parent = match info.parents.into_iter().next() {
+                Some(p) => p,
+                None => break,
+            };
+            ancestors.push(first_parent);
+            current = first_parent;
+        }
+
+        ancestors
+    }
+
+    /// Collect every file path and its blob OID from the tree of a commit.
+    ///
+    /// Reads the given commit, resolves its root tree, and recursively walks
+    /// all subtrees to build a flat map of `root-relative-path → blob OID`.
+    /// Directory entries are not included in the map — only blobs (files).
+    ///
+    /// Returns `None` if the commit or its tree cannot be read or parsed.
+    pub fn collect_tree_oids(&self, commit_oid: &[u8; 20]) -> Option<HashMap<String, [u8; 20]>> {
+        let commit_obj = self.read_object(commit_oid)?;
+        if commit_obj.kind != ObjectKind::Commit {
+            return None;
+        }
+        let info = parse_commit(&commit_obj.data)?;
+
+        let tree_obj = self.read_object(&info.tree_oid)?;
+        if tree_obj.kind != ObjectKind::Tree {
+            return None;
+        }
+
+        let mut map = HashMap::new();
+        self.collect_tree_entries(&tree_obj.data, "", &mut map)?;
+        Some(map)
+    }
+
+    /// Recursively collect file entries from a raw tree object into `map`.
+    ///
+    /// `prefix` is the slash-separated path accumulated by parent recursion
+    /// levels. For each blob entry the final path is recorded in `map`; for
+    /// tree entries the method recurses with the entry name appended to the
+    /// prefix.
+    ///
+    /// Returns `None` if the tree data is malformed.
+    fn collect_tree_entries(
+        &self,
+        tree_data: &[u8],
+        prefix: &str,
+        map: &mut HashMap<String, [u8; 20]>,
+    ) -> Option<()> {
+        let entries = parse_tree(tree_data)?;
+
+        for entry in &entries {
+            let name = String::from_utf8_lossy(&entry.name);
+            let path = if prefix.is_empty() {
+                name.to_string()
+            } else {
+                format!("{prefix}/{name}")
+            };
+
+            if entry.is_tree() {
+                let subtree_obj = self.read_object(&entry.oid)?;
+                if subtree_obj.kind == ObjectKind::Tree {
+                    self.collect_tree_entries(&subtree_obj.data, &path, map)?;
+                }
+            } else {
+                map.insert(path, entry.oid);
+            }
+        }
+
+        Some(())
     }
 }

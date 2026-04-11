@@ -497,9 +497,10 @@ test('hello', () => {});
             root,
             vfs: &vfs,
             registry: &registry,
-            cache: None,
             cache_validator: None,
             index_sizes: None,
+            blob_cache: None,
+            resolved_manifest: None,
         };
         let (facts, _profile, _sub_timing) = filescope_facts::collection::collect_facts(
             &[file_path.clone()],
