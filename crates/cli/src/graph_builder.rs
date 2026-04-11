@@ -62,6 +62,25 @@ pub struct GraphInput {
     pub snapshot: SourceSnapshot,
     /// Per-phase wall-clock timing for the JSON output envelope.
     pub timing: GraphTiming,
+    /// Handle to the background cache flush thread, if one was spawned.
+    ///
+    /// Callers should call [`GraphInput::wait_for_flush`] after they have
+    /// finished using the graph (e.g. after printing CLI output) to ensure
+    /// the cache is persisted before the process exits.
+    pub flush_handle: Option<std::thread::JoinHandle<()>>,
+}
+
+impl GraphInput {
+    /// Blocks until the background cache flush completes.
+    ///
+    /// No-op if no flush was spawned (e.g. caching disabled).
+    /// Call this after producing output but before process exit so the
+    /// cache file is written to disk.
+    pub fn wait_for_flush(self) {
+        if let Some(handle) = self.flush_handle {
+            let _ = handle.join();
+        }
+    }
 }
 
 /// Per-phase wall-clock timing breakdown in milliseconds.
@@ -342,6 +361,7 @@ pub fn build_graph_with_mode(
                             cache_read_us: 0,
                             cache_write_us: 0,
                         },
+                        flush_handle: None,
                     });
                 }
             }
@@ -415,6 +435,7 @@ pub fn build_graph_with_mode(
                                 cache_read_us: 0,
                                 cache_write_us: 0,
                             },
+                            flush_handle: None,
                         });
                     }
                 }
@@ -482,7 +503,7 @@ pub fn build_graph_with_mode(
     // is deferred to a background thread so the caller receives `GraphInput`
     // without waiting for disk writes to complete.
     let cache_flush_start = Instant::now();
-    if let Some(c) = opts.cache.clone() {
+    let flush_handle = if let Some(c) = opts.cache.clone() {
         // Collect OID pairs as owned data before spawning so the background
         // thread does not borrow the git index across the thread boundary.
         let oid_pairs: Vec<(String, [u8; 20])> = snapshot
@@ -524,7 +545,7 @@ pub fn build_graph_with_mode(
         // needs; the main thread returns immediately after the spawn. Caching
         // is best-effort — if the process exits before flush completes the
         // next run simply starts cold.
-        std::thread::spawn(move || {
+        let flush_handle = std::thread::spawn(move || {
             // Store OID snapshot so the next run can build a CacheValidator
             // without re-reading the HEAD tree.
             if !oid_pairs.is_empty() {
@@ -546,7 +567,10 @@ pub fn build_graph_with_mode(
 
             c.flush(head_rev_owned.as_deref());
         });
-    }
+        Some(flush_handle)
+    } else {
+        None
+    };
     let cache_flush_ms = cache_flush_start.elapsed().as_millis() as u64;
 
     let total_ms = total_start.elapsed().as_millis() as u64;
@@ -577,6 +601,7 @@ pub fn build_graph_with_mode(
             build: build_timing,
             parse_timing,
         },
+        flush_handle,
     })
 }
 
