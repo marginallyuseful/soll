@@ -618,6 +618,7 @@ pub fn build_graph_for_diagnose(
     vfs: &dyn Vfs,
     registry: FactCollectorRegistry,
     config: FilescopeConfig,
+    cache: Option<Arc<dyn FactsCache>>,
 ) -> Result<(GraphBuildResult, PipelineAttribution), String> {
     let snapshot = discover_sources(root, None, None, DiscoveryMode::Auto)?;
 
@@ -631,6 +632,23 @@ pub fn build_graph_for_diagnose(
 
     let extension_index = build_extension_index(&file_set);
 
+    // Use the facts cache for parse avoidance (tier-1/tier-2) — parsed
+    // imports are identical whether cached or fresh, so attribution is
+    // unaffected. We intentionally skip the *resolution* cache and *graph*
+    // cache so the full reducer chain runs and records attribution.
+    let cache_validator = build_cache_validator(&snapshot, &cache);
+
+    let index_sizes: Option<rustc_hash::FxHashMap<String, u32>> =
+        snapshot.git_index.as_ref().map(|idx| {
+            idx.entries()
+                .iter()
+                .filter_map(|e| {
+                    let path = std::str::from_utf8(e.path.as_slice()).ok()?;
+                    Some((path.to_owned(), e.stat.size))
+                })
+                .collect()
+        });
+
     let pipeline_input = PipelineInput {
         files: &snapshot.all_files,
         root,
@@ -638,13 +656,17 @@ pub fn build_graph_for_diagnose(
         vfs,
         file_set: Some(&file_set),
         extension_index: Some(&extension_index),
-        cache_validator: None,
-        index_sizes: None,
+        cache_validator: cache_validator.as_ref(),
+        index_sizes: index_sizes.as_ref(),
     };
 
-    let builder = FactsPipelineBuilder::new()
+    let mut builder = FactsPipelineBuilder::new()
         .with_registry(registry)
         .with_config(config);
+
+    if let Some(c) = cache {
+        builder = builder.with_cache(c);
+    }
 
     let (result, _timing, attribution) =
         builder.build_with_attribution(&pipeline_input, &mut ReducerCache::new());

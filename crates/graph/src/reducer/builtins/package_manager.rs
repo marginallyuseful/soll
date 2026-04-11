@@ -100,20 +100,25 @@ impl SpecifierReducer for PackageManagerReducer {
             return SpecifierResolution::Skip;
         }
 
-        // Compute the current lockfile hash for freshness comparison.
+        // Fast path: when the ReducerCache already holds an entry, reuse it
+        // without re-reading the lockfile from disk. The hash is only checked
+        // once per pipeline run (on the first call that seeds the cache); for
+        // watch-mode freshness the ReducerCache is cleared between rebuilds.
+        if let Some(entry) = ctx.reducer_cache.get::<CachedLockfileEntry>() {
+            let pkg_name = extract_package_name(specifier);
+            return if entry.index.lookup(pkg_name).is_some() {
+                SpecifierResolution::External {
+                    package_name: pkg_name.to_string(),
+                }
+            } else {
+                SpecifierResolution::Skip
+            };
+        }
+
+        // Cache miss — load and parse the lockfile once, then seed the cache.
         let current_hash = lockfile_content_hash(ctx.root, ctx.vfs);
-
-        // Retrieve the cached entry. Cloned out so we can later re-insert without
-        // holding a shared reference across the mutable borrow.
-        let cached = ctx.reducer_cache.get::<CachedLockfileEntry>().cloned();
-
-        // Resolve which index to use, updating the cache as needed.
-        let index: LockfileDependencyIndex = match (cached, current_hash) {
-            // Cache hit and hash still matches — reuse without re-parsing.
-            (Some(entry), Some(hash)) if entry.hash == hash => entry.index,
-
-            // Cache hit but hash changed — lockfile was modified; re-parse.
-            (Some(_), Some(hash)) => {
+        let index = match current_hash {
+            Some(hash) => {
                 let fresh = load_dependency_index(ctx.root, ctx.vfs)
                     .ok()
                     .flatten()
@@ -124,41 +129,13 @@ impl SpecifierReducer for PackageManagerReducer {
                 });
                 fresh
             }
-
-            // Cache miss with a lockfile present — parse it and seed the cache.
-            (None, Some(hash)) => {
-                let fresh = load_dependency_index(ctx.root, ctx.vfs)
-                    .ok()
-                    .flatten()
-                    .unwrap_or_default();
-                ctx.reducer_cache.insert(CachedLockfileEntry {
-                    hash,
-                    index: fresh.clone(),
-                });
-                fresh
-            }
-
-            // Cache miss and no lockfile on disk — store an empty index with
-            // a zero sentinel hash so a later rebuild that finds a lockfile
-            // will replace the entry.
-            (None, None) => {
+            None => {
                 let empty = LockfileDependencyIndex::default();
                 ctx.reducer_cache.insert(CachedLockfileEntry {
                     hash: [0u8; 8],
                     index: empty.clone(),
                 });
                 empty
-            }
-
-            // Cache present but lockfile disappeared — fall back to cached index.
-            // The zero hash ensures the entry is replaced if a lockfile reappears.
-            (Some(entry), None) => {
-                let index = entry.index;
-                ctx.reducer_cache.insert(CachedLockfileEntry {
-                    hash: [0u8; 8],
-                    index: index.clone(),
-                });
-                index
             }
         };
 

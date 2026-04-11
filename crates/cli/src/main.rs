@@ -639,13 +639,16 @@ fn run_diagnose(args: DiagnoseArgs) -> Result<(), i32> {
     // Use all collectors for full detection.
     let registry = FactCollectorRegistry::new().with_defaults();
 
-    // No cache for diagnose — we want fresh results.
+    // Use the facts cache for parse avoidance — parsed imports are identical
+    // whether cached or fresh, so attribution is unaffected. The resolution
+    // and graph caches are intentionally skipped so every reducer runs.
+    let cache = open_facts_cache(&cwd, &registry);
 
     // Build using the graph_builder helper to get discovery + topology,
     // but use build_with_attribution via the facts pipeline directly.
     use filescope_cli::graph_builder::build_graph_for_diagnose;
-    let (result, attribution) =
-        build_graph_for_diagnose(&cwd, &OsFs, registry, config).map_err(|e| {
+    let (result, attribution) = build_graph_for_diagnose(&cwd, &OsFs, registry, config, cache)
+        .map_err(|e| {
             eprintln!("error: {e}");
             1i32
         })?;

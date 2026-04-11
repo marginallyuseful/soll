@@ -11,7 +11,9 @@ use std::path::Path;
 
 use filescope_core::path::RootRelativePath;
 use filescope_core::FileId;
-use filescope_resolver::extension_probing::probe_extensions;
+use filescope_resolver::extension_probing::{
+    probe_extensions, probe_extensions_with_index, probe_extensions_with_set,
+};
 use filescope_resolver::tsconfig::TsconfigStore;
 
 use super::resolve_utils::is_relative_specifier;
@@ -99,10 +101,29 @@ impl SpecifierReducer for TsconfigPathsReducer {
             if candidates.is_empty() {
                 SpecifierResolution::Skip
             } else {
-                // Probe each candidate with extension probing.
+                // Probe each candidate with extension probing, preferring
+                // the O(1) extension index / file set over VFS stat calls.
                 let mut resolved = SpecifierResolution::Skip;
                 for candidate in &candidates {
-                    if let Some(resolved_path) = probe_extensions(candidate, ctx.vfs) {
+                    if let Some(rel) = RootRelativePath::from_absolute(candidate, ctx.root) {
+                        let rel_str = rel.as_str();
+                        let found = if let Some(idx) = ctx.extension_index {
+                            probe_extensions_with_index(rel_str, idx)
+                                .map(|s| FileId::new(ctx.interner.intern(s)))
+                        } else if let Some(set) = ctx.file_set {
+                            probe_extensions_with_set(rel_str, set)
+                                .map(|s| FileId::new(ctx.interner.intern(&s)))
+                        } else {
+                            probe_extensions(candidate, ctx.vfs).and_then(|p| {
+                                RootRelativePath::from_absolute(&p, ctx.root)
+                                    .map(|r| FileId::from_root_relative(&r, ctx.interner))
+                            })
+                        };
+                        if let Some(file_id) = found {
+                            resolved = SpecifierResolution::Resolved { file_id };
+                            break;
+                        }
+                    } else if let Some(resolved_path) = probe_extensions(candidate, ctx.vfs) {
                         if let Some(rel) = RootRelativePath::from_absolute(&resolved_path, ctx.root)
                         {
                             let file_id = FileId::from_root_relative(&rel, ctx.interner);
