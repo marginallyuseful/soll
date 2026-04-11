@@ -1,6 +1,6 @@
 # FileScope — Project Context
 
-Static import graph analyzer for TypeScript/TSX and Rust projects. Scopes developer workflows (tests, lint, builds) to only the files affected by a change.
+Static import graph analyzer for TypeScript/TSX, Rust, Kotlin, and PHP projects. Scopes developer workflows (tests, lint, builds) to only the files affected by a change.
 
 ## Architecture
 
@@ -8,15 +8,22 @@ Rust workspace with crates under `crates/`. See `docs/tech-strategy.md` for full
 
 ```
 crates/
-  core/       # shared types, error types, string interner
-  discovery/  # source file discovery & change detection (git, watcher)
-  parser/     # tree-sitter parsing (TS/TSX + Rust)
-  resolver/   # per-language module resolution
-  graph/      # DAG construction, affected-set, hashing
-  store/      # KV store trait + backend
-  cli/        # filescope binary, JSON output contract
-  napi/       # napi-rs Node.js bindings
-  xtask/      # cargo xtask verify, cargo xtask task, cargo xtask plan (unit tested, 50 tests)
+  core/              # shared types, error types, string interner
+  discovery/         # source file discovery & change detection (git, watcher)
+  parser/            # tree-sitter parsing (TS/TSX, Rust, Kotlin, PHP)
+  facts/             # file-level fact extraction and caching pipeline
+  resolver/          # per-language module resolution
+  graph/             # DAG construction, affected-set, hashing
+  store/             # git-aware content-addressed cache
+  git-index/         # zero-dependency git index parser for cache validation
+  git-odb/           # minimal read-only git object database
+  lockfile/          # lockfile parsing and dependency diffing
+  watchman/          # watchman socket discovery and client
+  cli/               # filescope binary, JSON output contract
+  napi/              # napi-rs Node.js bindings
+  jni/               # JNI bindings (Kotlin/JVM)
+  xtask/             # cargo xtask verify, cargo xtask task, cargo xtask plan
+  integration-tests/ # cross-crate integration tests
 ```
 
 ## Key docs

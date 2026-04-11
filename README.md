@@ -1,6 +1,6 @@
 # FileScope
 
-Static import graph analyzer for TypeScript/TSX projects. Scopes developer workflows — tests, lint, builds — to only the files affected by a change.
+Static import graph analyzer for TypeScript/TSX, Rust, Kotlin, and PHP projects. Scopes developer workflows — tests, lint, builds — to only the files affected by a change.
 
 ## What it does
 
@@ -14,41 +14,35 @@ FileScope builds a file-level import graph and computes the minimal affected set
 
 ## How it works
 
-1. Parses TypeScript/TSX with tree-sitter to extract imports and exports
-2. Resolves modules using TypeScript-compatible resolution (extensions, `package.json` exports, tsconfig paths)
+1. Parses source files with tree-sitter (TS/TSX, Rust, Kotlin, PHP grammars) to extract imports and exports
+2. Resolves modules using language-specific resolution (TS bundler semantics, Cargo module paths, etc.)
 3. Builds a DAG of file dependencies with content hashes
 4. Given a diff, walks the graph to compute the transitive affected set
 
 ## CLI
 
 ```sh
-filescope graph                          # Build import graph
 filescope affected --base main           # Files affected since main
 filescope affected --files src/foo.ts    # Files affected by specific changes
-filescope explain src/bar.test.ts --base main  # Why is this test affected?
 filescope inspect src/baz.ts             # Show imports/exports for a file
-filescope diagnostics                    # List fallbacks and parse errors
-filescope cache status                   # Cache info
-filescope cache clear                    # Clear cache
+filescope diagnose                       # Auto-detect provisions, show diagnostics
+filescope config                         # Show active configuration
 ```
 
-Output is machine-readable JSON by default. Use `--format=pretty` for human-readable output.
+Output is machine-readable JSON by default.
 
 ## Tool adapters
 
 Integration with developer tools happens through dedicated npm adapter packages:
 
-- `@filescope/vitest` — scoped test runs for Vitest
-- `@filescope/jest` — scoped test runs for Jest
-- `@filescope/eslint` — scoped linting
+- `@file-scopr/jest` — scoped test runs for Jest
 
 Each adapter reads the tool's native config for test/file discovery and translates the affected set into tool-specific invocations.
 
 ## Architecture
 
-- **Core:** Rust binary using tree-sitter for parsing, with embedded SQLite/redb for graph caching
+- **Core:** Rust binary using tree-sitter for parsing, with git-aware content-addressed caching
 - **Node binding:** napi-rs for zero-copy in-process calls from adapters
-- **Distribution:** Prebuilt binaries (macOS/Linux/Windows) via standalone installer
 
 ## License
 

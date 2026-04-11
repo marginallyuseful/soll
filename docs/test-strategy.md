@@ -41,20 +41,19 @@ cargo install cargo-mutants --locked
 Configuration in `.cargo/mutants.toml`:
 
 ```toml
-# Target critical crates/modules for mutation testing
 examine_globs = [
-  "crates/resolver/src/**/*.rs",
-  "crates/graph/src/**/*.rs",
-  "crates/parser/src/**/*.rs",
+  "crates/xtask/src/task_model.rs",
+  "crates/xtask/src/task.rs",
+  "crates/xtask/src/plan.rs",
+  "crates/xtask/src/verify.rs",
 ]
 
-# Exclude test files and generated code
 exclude_globs = [
   "**/tests/**",
-  "**/test_*.rs",
-  "**/benches/**",
 ]
 ```
+
+Equivalence mutations and integration-dependent functions are excluded via `exclude_re` patterns — see `.cargo/mutants.toml` for the full list.
 
 ---
 
@@ -271,18 +270,23 @@ All repos must pass — failures are bugs. Repos are checked out on demand (not 
 
 ### Repo cache
 
-A test helper clones repos at pinned commit hashes to `tests/.repo-cache/`. Existing clones are reused across runs. The cache directory is `.gitignore`d.
+A test helper clones repos at pinned commit hashes to `packages/jest/tests/.oss-cache/`. Existing clones are reused across runs. The cache directory is `.gitignore`d.
+
+### Running
+
+```bash
+pnpm --filter @file-scopr/jest test:oss   # sets FILESCOPE_OSS=1
+```
+
+Without `FILESCOPE_OSS=1`, all OSS tests gracefully skip (unit test run stays fast).
 
 ### Target repos
 
-| Repo | What it tests |
-|------|---------------|
-| Effect-TS | 35+ pkgs, pnpm, `workspace:^`, rich exports, wildcard exports, barrel files |
-| Turborepo kitchen-sink | Multi-framework, dual ESM/CJS, `workspace:*`, tsconfig inheritance |
-| Radix UI Primitives | 30+ pkgs, tsconfig paths, inter-component deps |
-| tRPC | Type-only cross-package refs, complex exports |
-| shadcn/ui | Workspace aliases, exports patterns |
-| Remix / React Router | tsconfig path edge cases |
+| Repo | Scenarios | What it tests |
+|------|-----------|---------------|
+| swr | 14 | Single-package, re-exports, workspace resolution |
+| jest (monorepo) | 11 | Multi-package, cross-package imports, workspace topology |
+| symbol tests | 6 | Symbol-level import/export extraction |
 
 ### Integration test pattern (per repo)
 
@@ -290,7 +294,6 @@ A test helper clones repos at pinned commit hashes to `tests/.repo-cache/`. Exis
 2. Assert workspace discovery (expected package count)
 3. Assert cross-package resolution (sampled imports resolve)
 4. Assert affected-set pruning: affected set < total file count
-5. Assert performance: full graph build <30s
 
 ---
 

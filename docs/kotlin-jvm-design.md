@@ -21,7 +21,7 @@ The parser crate currently exposes `parse_typescript()` as bare functions. Kotli
 /// Trait for language-specific source file parsing.
 ///
 /// Implementations extract imports, exports, and declarations from source
-/// files using language-appropriate parsing (oxc for TS, tree-sitter for Kotlin).
+/// files using language-appropriate parsing (tree-sitter for TS/Kotlin/Rust/PHP).
 pub trait LanguageParser: Debug + Send + Sync {
     /// Languages this parser handles.
     fn languages(&self) -> &[Language];

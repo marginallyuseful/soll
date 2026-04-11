@@ -1,7 +1,7 @@
 # FileScope — Concept & Constraints
 
 ## Concept (high-level)
-FileScope is a static-first tooling layer that builds a file-level import graph for TypeScript/TSX projects and uses that graph to scope developer workflows (tests, lint, builds, previews, analysis). It prefers precise symbol-resolution where possible and falls back to file-level scoping when static resolution is ambiguous or impossible. The system is fast (Rust binary), embeddable in CI, and designed for zero-config adoption from a starter template.
+FileScope is a static-first tooling layer that builds a file-level import graph for TypeScript/TSX, Rust, Kotlin, and PHP projects and uses that graph to scope developer workflows (tests, lint, builds, previews, analysis). It prefers precise symbol-resolution where possible and falls back to file-level scoping when static resolution is ambiguous or impossible. The system is fast (Rust binary), embeddable in CI, and designed for zero-config adoption from a starter template.
 
 ## Core value proposition
 - Reduce CI and developer feedback latency by running only the minimal set of tasks that are provably affected by a change.
@@ -52,7 +52,7 @@ FileScope is a static-first tooling layer that builds a file-level import graph 
 - Each adapter (vitest, jest, etc.) reads the respective tool's config to determine test file patterns (`include`/`exclude`/`testMatch`), following the same semantics as the tool itself.
 
 ## Adapter / plugin system
-- Integration with developer tools happens through dedicated adapters: plugins/extensions/presets for vitest, jest, eslint, and others.
+- Integration with developer tools happens through dedicated adapters: plugins/extensions/presets (currently Jest; vitest and others planned).
 - Adapters are the public integration surface. They are responsible for:
   - Test discovery (reading tool-specific config for test file patterns).
   - Entry point overrides (framework-specific conventions).
@@ -60,10 +60,9 @@ FileScope is a static-first tooling layer that builds a file-level import graph 
 - The core Rust binary provides the graph, affected set, and resolution logic. Adapters consume this output and wire it into specific tools.
 
 ## Graph storage & caching
-- Graph and hash data persisted in an embedded key-value store (SQLite or redb) for fast incremental updates.
-- Simple `key → value` interface: content-hash-based keys, serialized graph/hash data as values.
+- Graph and hash data persisted in a git-aware content-addressed cache for fast incremental updates.
 - Cache invalidation is content-hash-based: files are re-parsed only when their content hash changes.
-- Single-file storage — portable, no external dependencies, supports concurrent reads.
+- Shared across worktrees via `.git/filescope/`. Age-based + reachability GC.
 
 ## Fallback / ambiguity cases (will expand to file-level)
 - Dynamic imports with non-literal specifiers (e.g., `import(x)` where x is computed at runtime).
@@ -83,15 +82,13 @@ FileScope is a static-first tooling layer that builds a file-level import graph 
 - Adapter/plugin packages (npm) are the public integration surface for developer tools.
 
 ## Outputs to consumers (examples)
-- `filescope graph` → JSON with file nodes, imports, imported_by, exports where resolvable (discovers files automatically)
 - `filescope affected --base=main` → JSON with affected files, tests, entry points (discovers files and computes changes automatically)
-- `filescope affected --base=main --explain` → includes fallback rationale showing why each file is in the affected set
 - `filescope affected --files src/a.ts src/b.ts` → explicit file list override (opt-out from automatic discovery)
-- `filescope affected --changed src/a.ts` → explicit changed-file override (opt-out from automatic change detection)
 - `filescope inspect <file>` → JSON with imports, exports, and dependents for a single file
-- `filescope diagnostics` → JSON listing all fallbacks, ambiguities, and parse errors
+- `filescope diagnose` → auto-detect required provisions and show diagnostics
+- `filescope config` → show the active configuration after merging filescope.toml with CLI overrides
 
-All CLI commands output structured JSON by default (`--format=json`). The CLI's JSON output is the canonical machine API — CI scripts, AI agents, and editor integrations consume it directly. No separate API server.
+All CLI commands output structured JSON by default. The CLI's JSON output is the canonical machine API — CI scripts, AI agents, and editor integrations consume it directly. No separate API server.
 
 ## Error modes & UX
 - Graceful conservative fallback: ambiguous cases produce a transparent note and expand to file-level.
@@ -116,7 +113,7 @@ All CLI commands output structured JSON by default (`--format=json`). The CLI's 
 ---
 
 ## Resolved decisions
-- **Adapter distribution:** Separate npm packages per tool (`@filescope/vitest`, `@filescope/jest`, `@filescope/eslint`, etc.) to keep dependency trees clean.
+- **Adapter distribution:** Separate npm packages per tool (e.g., `@file-scopr/jest`) to keep dependency trees clean.
 - **Binary invocation from adapters:** Node binding via napi-rs for in-process calls. Avoids serialization overhead and process spawn cost.
 - **Workspace cycles:** Hard error, same policy as file-level cycles. Circular workspace dependencies are reported with the full cycle path.
 - **Non-TS file symbol tracking:** File-level only. Symbol-level tracking is limited to TypeScript/TSX files. Non-TS imports (CSS, JSON, images, etc.) are graph nodes but not symbol-resolved.
