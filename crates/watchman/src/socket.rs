@@ -45,6 +45,26 @@ pub fn discover_socket() -> Option<PathBuf> {
         .or_else(|_| std::env::var("LOGNAME"))
         .ok()?;
 
+    // 2a. XDG state home — used when Watchman is compiled with
+    // WATCHMAN_USE_XDG_STATE_HOME (default on recent Homebrew builds).
+    // Path: $XDG_STATE_HOME/watchman/{user}-state/sock
+    // Falls back to $HOME/.local/state/watchman/{user}-state/sock.
+    let xdg_state = std::env::var("XDG_STATE_HOME").ok().or_else(|| {
+        std::env::var("HOME")
+            .ok()
+            .map(|h| format!("{h}/.local/state"))
+    });
+    if let Some(state_home) = xdg_state {
+        let path = PathBuf::from(state_home)
+            .join("watchman")
+            .join(format!("{user}-state"))
+            .join("sock");
+        if path.exists() {
+            return Some(path);
+        }
+    }
+
+    // 2b. Traditional state directories (Homebrew, system-local, system).
     for base in WATCHMAN_STATE_DIRS {
         let path = PathBuf::from(base)
             .join(format!("{user}-state"))

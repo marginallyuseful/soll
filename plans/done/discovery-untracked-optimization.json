@@ -93,7 +93,7 @@
     {
       "id": "WATCH-004",
       "title": "Integrate Watchman into discover_all and wire CLI flag",
-      "status": "pending",
+      "status": "done",
       "depends_on": [
         "WATCH-002",
         "WATCH-003"
@@ -127,7 +127,9 @@
         "actionable": "Yes — all integration points specified with exact code locations and signatures.",
         "relevant": "This is the final integration task that delivers the full feature.",
         "timebound": "Yes — focused modifications to existing functions, one session."
-      }
+      },
+      "started_at": "2026-04-11T05:12:21.970864Z",
+      "completed_at": "2026-04-11T05:12:22.524229Z"
     }
   ],
   "phases": [

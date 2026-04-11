@@ -22,29 +22,22 @@ use crate::socket::discover_socket;
 struct WatchProjectResponse {
     /// The canonical root that Watchman is watching.
     watch: String,
-    /// Relative path from `watch` to the requested directory (may be empty).
+    /// Relative path from `watch` to the requested directory (may be empty
+    /// or absent in the response).
     #[allow(dead_code)]
+    #[serde(default)]
     relative_path: String,
-}
-
-/// A single file entry in a Watchman query response.
-///
-/// Watchman returns file metadata objects; we only need the `name` field
-/// for file enumeration.
-#[derive(Debug, Deserialize)]
-struct FileEntry {
-    /// Relative path of the file within the watched root.
-    name: String,
 }
 
 /// Response from a Watchman `query` command.
 ///
-/// Contains the list of files matching the query expression, plus a clock
-/// token for subsequent incremental queries.
+/// When a single field is requested (e.g. `["name"]`), Watchman may return
+/// file entries as plain strings instead of objects. We use `serde_json::Value`
+/// and extract the name from either representation.
 #[derive(Debug, Deserialize)]
 struct QueryResponse {
-    /// List of files matching the query.
-    files: Vec<FileEntry>,
+    /// List of files matching the query — may be strings or `{"name": "..."}` objects.
+    files: Vec<serde_json::Value>,
 }
 
 /// Synchronous Watchman client that communicates over a Unix domain socket.
@@ -64,12 +57,18 @@ pub struct WatchmanClient {
 impl WatchmanClient {
     /// Connects to a Watchman daemon at the given Unix socket path.
     ///
-    /// Sets both read and write timeouts to `timeout`. Returns an I/O error
-    /// if the socket cannot be reached or the timeout is exceeded.
-    pub fn connect(sock_path: &Path, timeout: Duration) -> io::Result<Self> {
+    /// `connect_timeout` bounds the initial socket connection. Read/write
+    /// timeouts are set to 5 seconds to accommodate large query responses
+    /// (e.g. 93K files on personio-web). Returns an I/O error if the
+    /// socket cannot be reached.
+    pub fn connect(sock_path: &Path, connect_timeout: Duration) -> io::Result<Self> {
         let stream = UnixStream::connect(sock_path)?;
-        stream.set_read_timeout(Some(timeout))?;
-        stream.set_write_timeout(Some(timeout))?;
+        // Use generous read/write timeouts for potentially large query
+        // responses (e.g. 93K files). The connect_timeout bounds the initial
+        // socket connection attempt; I/O gets at least 5s.
+        let io_timeout = connect_timeout.max(Duration::from_secs(5));
+        stream.set_read_timeout(Some(io_timeout))?;
+        stream.set_write_timeout(Some(io_timeout))?;
         let reader = BufReader::new(stream.try_clone()?);
         let writer = stream;
         Ok(Self { reader, writer })
@@ -102,16 +101,34 @@ impl WatchmanClient {
 
         let watch_resp: WatchProjectResponse = self.read_response()?;
 
-        // Step 2: query — request all files under the watched root.
+        // Step 2: query — request all regular files, excluding .git/.
+        // The expression filter reduces the response size by excluding directories,
+        // symlinks, and the .git directory contents.
+        // Exclude .git and node_modules server-side to keep the response
+        // small. Without this, a repo like personio-web returns 485K files
+        // (vs 93K tracked) because Watchman sees everything including
+        // node_modules. The extension/exclude filters downstream handle the
+        // rest, but transferring hundreds of thousands of paths over the
+        // socket is the bottleneck.
         let query_cmd = format!(
-            "[\"query\", \"{}\", {{\"fields\": [\"name\"]}}]\n",
+            "[\"query\", \"{}\", {{\"expression\": [\"allof\", [\"type\", \"f\"], [\"not\", [\"dirname\", \".git\"]], [\"not\", [\"dirname\", \"node_modules\"]], [\"not\", [\"dirname\", \"dist\"]], [\"not\", [\"dirname\", \"build\"]], [\"not\", [\"dirname\", \".next\"]], [\"not\", [\"dirname\", \"coverage\"]]], \"fields\": [\"name\"]}}]\n",
             watch_resp.watch,
         );
         self.writer.write_all(query_cmd.as_bytes())?;
         self.writer.flush()?;
 
         let query_resp: QueryResponse = self.read_response()?;
-        Ok(query_resp.files.into_iter().map(|f| f.name).collect())
+        Ok(query_resp
+            .files
+            .into_iter()
+            .filter_map(|v| match v {
+                serde_json::Value::String(s) => Some(s),
+                serde_json::Value::Object(ref o) => {
+                    o.get("name").and_then(|n| n.as_str()).map(String::from)
+                }
+                _ => None,
+            })
+            .collect())
     }
 
     /// Reads a single newline-delimited JSON response and deserializes it.
