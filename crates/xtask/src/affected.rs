@@ -88,10 +88,14 @@ fn build_nextest_filter(files: &[String], workspace_root: &Path) -> String {
             continue;
         }
 
-        // Quick test presence check: read the file and look for #[test] or #[cfg(test)].
+        // Quick test presence check: look for #[test] or #[cfg(test)] as actual
+        // attributes (line starts with the attribute, not in doc comments).
         let abs_path = workspace_root.join(file);
         let has_tests = match std::fs::read_to_string(&abs_path) {
-            Ok(content) => content.contains("#[test]") || content.contains("#[cfg(test)]"),
+            Ok(content) => content.lines().any(|line| {
+                let t = line.trim();
+                t == "#[test]" || t.starts_with("#[cfg(test)]")
+            }),
             Err(_) => false,
         };
         if !has_tests {
