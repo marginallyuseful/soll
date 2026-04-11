@@ -53,13 +53,14 @@ digraph process {
         "Implementer subagent implements, tests, commits, self-reviews" [shape=box];
         "Implementer needs advice?" [shape=diamond];
         "Reason about decision, send guidance via SendMessage" [shape=box];
-        "Dispatch spec reviewer subagent (./spec-reviewer-prompt.md)" [shape=box];
+        "Dispatch spec reviewer subagent with affected set (./spec-reviewer-prompt.md)" [shape=box];
         "Spec reviewer subagent confirms code matches spec?" [shape=diamond];
         "Implementer subagent fixes spec gaps" [shape=box];
-        "Dispatch code quality reviewer subagent (./code-quality-reviewer-prompt.md)" [shape=box];
+        "Dispatch code quality reviewer subagent with affected set (./code-quality-reviewer-prompt.md)" [shape=box];
         "Code quality reviewer subagent approves?" [shape=diamond];
         "Implementer subagent fixes quality issues" [shape=box];
         "Mark task complete in TodoWrite" [shape=box];
+        "Note affected set for cross-task awareness" [shape=box];
     }
 
     "Read plan, extract all tasks with full text, note context, create TodoWrite" [shape=box];
@@ -75,16 +76,17 @@ digraph process {
     "Implementer subagent implements, tests, commits, self-reviews" -> "Implementer needs advice?" ;
     "Implementer needs advice?" -> "Reason about decision, send guidance via SendMessage" [label="NEEDS_ADVICE"];
     "Reason about decision, send guidance via SendMessage" -> "Implementer subagent implements, tests, commits, self-reviews" [label="continues"];
-    "Implementer needs advice?" -> "Dispatch spec reviewer subagent (./spec-reviewer-prompt.md)" [label="DONE"];
-    "Dispatch spec reviewer subagent (./spec-reviewer-prompt.md)" -> "Spec reviewer subagent confirms code matches spec?";
+    "Implementer needs advice?" -> "Dispatch spec reviewer subagent with affected set (./spec-reviewer-prompt.md)" [label="DONE"];
+    "Dispatch spec reviewer subagent with affected set (./spec-reviewer-prompt.md)" -> "Spec reviewer subagent confirms code matches spec?";
     "Spec reviewer subagent confirms code matches spec?" -> "Implementer subagent fixes spec gaps" [label="no"];
-    "Implementer subagent fixes spec gaps" -> "Dispatch spec reviewer subagent (./spec-reviewer-prompt.md)" [label="re-review"];
-    "Spec reviewer subagent confirms code matches spec?" -> "Dispatch code quality reviewer subagent (./code-quality-reviewer-prompt.md)" [label="yes"];
-    "Dispatch code quality reviewer subagent (./code-quality-reviewer-prompt.md)" -> "Code quality reviewer subagent approves?";
+    "Implementer subagent fixes spec gaps" -> "Dispatch spec reviewer subagent with affected set (./spec-reviewer-prompt.md)" [label="re-review"];
+    "Spec reviewer subagent confirms code matches spec?" -> "Dispatch code quality reviewer subagent with affected set (./code-quality-reviewer-prompt.md)" [label="yes"];
+    "Dispatch code quality reviewer subagent with affected set (./code-quality-reviewer-prompt.md)" -> "Code quality reviewer subagent approves?";
     "Code quality reviewer subagent approves?" -> "Implementer subagent fixes quality issues" [label="no"];
-    "Implementer subagent fixes quality issues" -> "Dispatch code quality reviewer subagent (./code-quality-reviewer-prompt.md)" [label="re-review"];
+    "Implementer subagent fixes quality issues" -> "Dispatch code quality reviewer subagent with affected set (./code-quality-reviewer-prompt.md)" [label="re-review"];
     "Code quality reviewer subagent approves?" -> "Mark task complete in TodoWrite" [label="yes"];
-    "Mark task complete in TodoWrite" -> "More tasks remain?";
+    "Mark task complete in TodoWrite" -> "Note affected set for cross-task awareness";
+    "Note affected set for cross-task awareness" -> "More tasks remain?";
     "More tasks remain?" -> "Dispatch implementer subagent (./implementer-prompt.md)" [label="yes"];
     "More tasks remain?" -> "Dispatch final code reviewer subagent for entire implementation" [label="no"];
     "Dispatch final code reviewer subagent for entire implementation" -> "Use superpowers:finishing-a-development-branch";
@@ -133,6 +135,30 @@ Keep advice **concrete and actionable**: "Use option B — return `Result<Option
 4. If the plan itself is wrong, escalate to the human
 
 **Never** ignore an escalation or force the same model to retry without changes. If the implementer said it's stuck, something needs to change.
+
+## Passing Affected Sets to Reviewers
+
+When the implementer reports DONE or DONE_WITH_CONCERNS, their report includes a blast
+radius section (affected file count, affected crate list). Pass this data to both reviewers:
+
+- **Spec reviewer:** Include the blast radius as a context block so the reviewer can
+  check whether the scope matches expectations.
+- **Code quality reviewer:** Include the blast radius so the reviewer knows which crates
+  are affected. The reviewer also runs `filescope inspect` independently on changed files.
+
+## Cross-Task Awareness
+
+After each task completes (reviews passed, task marked done), note the affected set from
+the implementer's report.
+
+Before dispatching the next task's implementer, check whether any of the next task's
+context files or deliverable files appear in the previous task's affected set. If so,
+include a note in the implementer's context:
+
+> "Task N-1 changed files that affect your work area: [list]. Read these files fresh
+> rather than relying on pre-provided content."
+
+No additional filescope invocations needed — reuse the affected set from the implementer's report.
 
 ## Prompt Templates
 

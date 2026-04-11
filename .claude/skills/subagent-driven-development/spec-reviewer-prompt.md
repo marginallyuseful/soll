@@ -18,6 +18,11 @@ Task tool (general-purpose):
 
     [From implementer's report]
 
+    ## Blast Radius (from implementer report)
+
+    [Paste the implementer's blast radius data: affected file count, affected crate
+    list, and any notes about whether the radius was wider than expected]
+
     ## CRITICAL: Do Not Trust the Report
 
     The implementer finished suspiciously quickly. Their report may be incomplete,
@@ -52,6 +57,13 @@ Task tool (general-purpose):
     - Did they interpret requirements differently than intended?
     - Did they solve the wrong problem?
     - Did they implement the right feature but wrong way?
+
+    **Scope violations:**
+    - Does the blast radius stay within the crates the task was expected to touch?
+    - Are there affected files in unexpected crates? Is the transitive dependency
+      justified or does it indicate accidental coupling?
+    - Is the affected file count proportionate to the change size? A small change
+      affecting many downstream files warrants scrutiny.
 
     **Verify by reading code, not by trusting report.**
 
