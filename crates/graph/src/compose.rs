@@ -14,6 +14,7 @@ use crate::reducer::builtins::kotlin::KotlinReducer;
 use crate::reducer::builtins::package_manager::PackageManagerReducer;
 use crate::reducer::builtins::php::PhpReducer;
 use crate::reducer::builtins::rust::RustReducer;
+use crate::reducer::builtins::rust_test_filter::RustTestFilterEnricher;
 use crate::reducer::builtins::tsconfig_paths::TsconfigPathsReducer;
 use crate::reducer::builtins::workspace::WorkspaceReducer;
 use crate::reducer::pipeline::Pipeline;
@@ -66,6 +67,9 @@ pub fn compose_pipeline(config: &FilescopeConfig) -> Pipeline {
     }
     if config.analysis.barrels {
         p = p.add_enrichment_reducer(BarrelClassifierReducer::new());
+    }
+    if config.analysis.rust_test_filters {
+        p = p.add_enrichment_reducer(RustTestFilterEnricher::new());
     }
     p
 }

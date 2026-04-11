@@ -163,6 +163,7 @@ impl From<JsFilescopeConfig> for filescope_core::config::FilescopeConfig {
         let analysis = if let Some(a) = js.analysis {
             filescope_core::config::AnalysisConfig {
                 barrels: a.barrels.unwrap_or(defaults.analysis.barrels),
+                rust_test_filters: defaults.analysis.rust_test_filters,
             }
         } else {
             defaults.analysis

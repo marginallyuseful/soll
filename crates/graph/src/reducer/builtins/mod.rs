@@ -21,6 +21,8 @@ pub mod php;
 pub mod resolve_utils;
 /// Rust module-path import resolution.
 pub mod rust;
+/// Nextest filter expression enrichment for Rust test files.
+pub mod rust_test_filter;
 /// Tsconfig paths alias resolution for bare specifiers.
 pub mod tsconfig_paths;
 /// Workspace package specifier resolution.

@@ -684,6 +684,7 @@ dependencies = [
  "proptest",
  "rustc-hash",
  "serde",
+ "toml 0.8.23",
  "xxhash-rust",
 ]
 
@@ -2771,7 +2772,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
- "toml",
+ "toml 0.8.23",
 ]
 
 [[package]]

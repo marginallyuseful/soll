@@ -8,3 +8,4 @@ package-manager = false
 
 [analysis]
 barrels = false
+rust-test-filters = true

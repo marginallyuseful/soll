@@ -1,22 +1,31 @@
-//! Affected package computation for test selection.
+//! Affected package and file-level test filter computation.
 //!
 //! Shells out to `filescope affected --base HEAD` to determine which files
-//! are affected by uncommitted changes, then maps those files to their owning
-//! Cargo package names. Used by `cargo xtask verify --affected` to scope
-//! `cargo nextest` to only affected crates.
+//! are affected by uncommitted changes, then either:
+//! - Maps affected files to Cargo package names (crate-level filtering), or
+//! - Derives per-file nextest filter expressions (file-level filtering).
+//!
+//! Used by `cargo xtask verify --affected` to scope `cargo nextest` to only
+//! the tests that matter.
 
 use std::path::Path;
 
-/// Runs `filescope affected --base HEAD` and returns the Cargo package names
-/// of all affected crates.
+/// The result of computing affected targets — either package names for
+/// crate-level filtering or a nextest filter expression for file-level filtering.
+pub(crate) enum AffectedTargets {
+    /// Crate-level: run all tests in these packages via `-p pkg1 -p pkg2`.
+    Packages(Vec<String>),
+    /// File-level: run only matching tests via `-E '<expression>'`.
+    FilterExpression(String),
+}
+
+/// Runs `filescope affected --base HEAD` and returns either a nextest filter
+/// expression (file-level) or a list of affected package names (crate-level
+/// fallback).
 ///
-/// Shells out to the `filescope` binary (built as part of the workspace),
-/// parses its JSON output, and maps affected file paths to their owning
-/// crate's package name via Cargo.toml. Returns a sorted, deduplicated list.
-///
-/// Returns `Err` if the filescope binary is unavailable, exits non-zero,
-/// or produces unparseable output.
-pub(crate) fn compute_affected_packages() -> Result<Vec<String>, String> {
+/// Attempts file-level filtering first. Falls back to crate-level when no
+/// test files are found among the affected set.
+pub(crate) fn compute_affected_targets() -> Result<AffectedTargets, String> {
     let workspace_root = crate::task_model::find_workspace_root()?;
 
     let output = std::process::Command::new("cargo")
@@ -46,14 +55,109 @@ pub(crate) fn compute_affected_packages() -> Result<Vec<String>, String> {
         String::from_utf8(output.stdout).map_err(|e| format!("filescope output not UTF-8: {e}"))?;
 
     let files = parse_affected_files(&json)?;
-    Ok(map_files_to_packages(&files, &workspace_root))
+
+    // Try file-level filtering first.
+    let filter_expr = build_nextest_filter(&files, &workspace_root);
+    if !filter_expr.is_empty() {
+        return Ok(AffectedTargets::FilterExpression(filter_expr));
+    }
+
+    // Fall back to crate-level filtering.
+    Ok(AffectedTargets::Packages(map_files_to_packages(
+        &files,
+        &workspace_root,
+    )))
+}
+
+/// Builds a nextest filter expression from affected file paths.
+///
+/// For each `.rs` file that likely contains tests, derives its module path
+/// and package name, then constructs a filter component. Components are joined
+/// with `|` to form a single `-E` expression.
+///
+/// Returns an empty string if no test files are found.
+fn build_nextest_filter(files: &[String], workspace_root: &Path) -> String {
+    let mut components = Vec::new();
+    let mut seen_full_packages = std::collections::HashSet::new();
+
+    for file in files {
+        if !file.ends_with(".rs") {
+            continue;
+        }
+
+        // Quick test presence check: read the file and look for #[test] or #[cfg(test)].
+        let abs_path = workspace_root.join(file);
+        let has_tests = match std::fs::read_to_string(&abs_path) {
+            Ok(content) => content.contains("#[test]") || content.contains("#[cfg(test)]"),
+            Err(_) => false,
+        };
+        if !has_tests {
+            continue;
+        }
+
+        let Some(module_path) = derive_module_path(file) else {
+            continue;
+        };
+        let Some(pkg_name) = resolve_package_name(file, workspace_root) else {
+            continue;
+        };
+
+        if module_path.is_empty() {
+            // Root module (lib.rs/main.rs): include entire package.
+            if seen_full_packages.insert(pkg_name.clone()) {
+                components.push(format!("package({pkg_name})"));
+            }
+        } else if !seen_full_packages.contains(&pkg_name) {
+            components.push(format!("package({pkg_name}) & test(/^{module_path}::/)"));
+        }
+    }
+
+    components.join(" | ")
+}
+
+/// Derives the Rust module path from a root-relative file path.
+///
+/// Finds the `src/` segment, strips it, removes the `.rs` extension, and
+/// handles special cases (`lib.rs`, `main.rs`, `mod.rs`).
+fn derive_module_path(root_relative_path: &str) -> Option<String> {
+    let after_src = if let Some(idx) = root_relative_path.find("/src/") {
+        &root_relative_path[idx + "/src/".len()..]
+    } else if let Some(rest) = root_relative_path.strip_prefix("src/") {
+        rest
+    } else {
+        return None;
+    };
+
+    let without_ext = after_src.strip_suffix(".rs")?;
+
+    if without_ext == "lib" || without_ext == "main" {
+        return Some(String::new());
+    }
+
+    if let Some(parent) = without_ext.strip_suffix("/mod") {
+        return Some(parent.replace('/', "::"));
+    }
+    if without_ext == "mod" {
+        return Some(String::new());
+    }
+
+    Some(without_ext.replace('/', "::"))
+}
+
+/// Resolves the Cargo package name for a file path.
+fn resolve_package_name(file: &str, workspace_root: &Path) -> Option<String> {
+    let parts: Vec<&str> = file.split('/').collect();
+    if parts.len() < 3 || parts[0] != "crates" {
+        return None;
+    }
+    let cargo_toml = workspace_root
+        .join("crates")
+        .join(parts[1])
+        .join("Cargo.toml");
+    read_package_name(&cargo_toml)
 }
 
 /// Parses the `data.files` array from filescope's JSON output envelope.
-///
-/// Expects the standard `{"data": {"files": [...]}, ...}` format where
-/// `files` is an array of root-relative path strings (non-explain mode).
-/// Returns the list of root-relative file paths.
 fn parse_affected_files(json: &str) -> Result<Vec<String>, String> {
     #[derive(serde::Deserialize)]
     struct Envelope {
@@ -75,20 +179,12 @@ fn parse_affected_files(json: &str) -> Result<Vec<String>, String> {
 }
 
 /// Maps root-relative file paths to their owning Cargo package names.
-///
-/// Extracts the crate directory from each path (e.g., `crates/parser/src/lib.rs`
-/// → `crates/parser/`), reads the `Cargo.toml` to extract `[package] name`,
-/// and returns a deduplicated sorted list of package names.
-///
-/// Paths that don't match the `crates/<name>/...` pattern or whose crate
-/// directory lacks a valid `Cargo.toml` are silently skipped.
 fn map_files_to_packages(files: &[String], workspace_root: &Path) -> Vec<String> {
     let mut seen_dirs = std::collections::HashSet::new();
     let mut packages = Vec::new();
 
     for file in files {
         let parts: Vec<&str> = file.split('/').collect();
-        // Match crates/<name>/... pattern (at least 3 segments)
         if parts.len() < 3 || parts[0] != "crates" {
             continue;
         }
@@ -107,9 +203,6 @@ fn map_files_to_packages(files: &[String], workspace_root: &Path) -> Vec<String>
 }
 
 /// Reads the `[package] name` field from a Cargo.toml file.
-///
-/// Uses a minimal TOML parse to extract just the package name.
-/// Returns `None` if the file cannot be read or lacks a `[package] name` field.
 fn read_package_name(path: &Path) -> Option<String> {
     let content = std::fs::read_to_string(path).ok()?;
 
@@ -129,6 +222,8 @@ fn read_package_name(path: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // --- parse_affected_files tests ---
 
     #[test]
     fn parse_affected_files_extracts_paths() {
@@ -159,6 +254,8 @@ mod tests {
         let result = parse_affected_files(json);
         assert!(result.is_err());
     }
+
+    // --- map_files_to_packages tests ---
 
     #[test]
     fn map_files_to_packages_extracts_crate_packages() {
@@ -251,16 +348,180 @@ mod tests {
             .unwrap();
         }
 
-        // Files listed in reverse order of package name
         let files = vec![
             "crates/parser/src/lib.rs".to_string(),
             "crates/core/src/lib.rs".to_string(),
         ];
         let packages = map_files_to_packages(&files, workspace.path());
+        assert_eq!(packages, vec!["filescope-core", "filescope-parser"]);
+    }
+
+    // --- derive_module_path tests ---
+
+    #[test]
+    fn module_path_regular_file() {
         assert_eq!(
-            packages,
-            vec!["filescope-core", "filescope-parser"],
-            "packages should be sorted alphabetically"
+            derive_module_path("crates/parser/src/rust.rs"),
+            Some("rust".to_string())
         );
+    }
+
+    #[test]
+    fn module_path_lib_rs() {
+        assert_eq!(
+            derive_module_path("crates/core/src/lib.rs"),
+            Some(String::new())
+        );
+    }
+
+    #[test]
+    fn module_path_main_rs() {
+        assert_eq!(
+            derive_module_path("crates/cli/src/main.rs"),
+            Some(String::new())
+        );
+    }
+
+    #[test]
+    fn module_path_nested() {
+        assert_eq!(
+            derive_module_path("crates/graph/src/reducer/builtins/rust.rs"),
+            Some("reducer::builtins::rust".to_string())
+        );
+    }
+
+    #[test]
+    fn module_path_mod_rs() {
+        assert_eq!(
+            derive_module_path("crates/parser/src/utils/mod.rs"),
+            Some("utils".to_string())
+        );
+    }
+
+    #[test]
+    fn module_path_no_src_segment() {
+        assert_eq!(derive_module_path("tests/integration.rs"), None);
+    }
+
+    // --- build_nextest_filter tests ---
+
+    #[test]
+    fn nextest_filter_single_test_file() {
+        let workspace = tempfile::tempdir().unwrap();
+        // Create crate with Cargo.toml
+        let crate_dir = workspace.path().join("crates/parser");
+        let src_dir = crate_dir.join("src");
+        std::fs::create_dir_all(&src_dir).unwrap();
+        std::fs::write(
+            crate_dir.join("Cargo.toml"),
+            "[package]\nname = \"filescope-parser\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        )
+        .unwrap();
+        // Create a file with tests
+        std::fs::write(
+            src_dir.join("rust.rs"),
+            "#[cfg(test)]\nmod tests {\n    #[test]\n    fn it_works() {}\n}\n",
+        )
+        .unwrap();
+
+        let files = vec!["crates/parser/src/rust.rs".to_string()];
+        let filter = build_nextest_filter(&files, workspace.path());
+        assert_eq!(filter, "package(filescope-parser) & test(/^rust::/)");
+    }
+
+    #[test]
+    fn nextest_filter_lib_rs_includes_whole_package() {
+        let workspace = tempfile::tempdir().unwrap();
+        let crate_dir = workspace.path().join("crates/core");
+        let src_dir = crate_dir.join("src");
+        std::fs::create_dir_all(&src_dir).unwrap();
+        std::fs::write(
+            crate_dir.join("Cargo.toml"),
+            "[package]\nname = \"filescope-core\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        )
+        .unwrap();
+        std::fs::write(src_dir.join("lib.rs"), "#[cfg(test)]\nmod tests {}\n").unwrap();
+
+        let files = vec!["crates/core/src/lib.rs".to_string()];
+        let filter = build_nextest_filter(&files, workspace.path());
+        assert_eq!(filter, "package(filescope-core)");
+    }
+
+    #[test]
+    fn nextest_filter_skips_non_test_files() {
+        let workspace = tempfile::tempdir().unwrap();
+        let crate_dir = workspace.path().join("crates/core");
+        let src_dir = crate_dir.join("src");
+        std::fs::create_dir_all(&src_dir).unwrap();
+        std::fs::write(
+            crate_dir.join("Cargo.toml"),
+            "[package]\nname = \"filescope-core\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        )
+        .unwrap();
+        // File without tests
+        std::fs::write(src_dir.join("types.rs"), "pub struct Foo;\n").unwrap();
+
+        let files = vec!["crates/core/src/types.rs".to_string()];
+        let filter = build_nextest_filter(&files, workspace.path());
+        assert!(filter.is_empty());
+    }
+
+    #[test]
+    fn nextest_filter_multiple_files_joined_with_or() {
+        let workspace = tempfile::tempdir().unwrap();
+        for (dir, name) in [
+            ("crates/core", "filescope-core"),
+            ("crates/parser", "filescope-parser"),
+        ] {
+            let crate_dir = workspace.path().join(dir);
+            let src_dir = crate_dir.join("src");
+            std::fs::create_dir_all(&src_dir).unwrap();
+            std::fs::write(
+                crate_dir.join("Cargo.toml"),
+                format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"),
+            )
+            .unwrap();
+            std::fs::write(
+                src_dir.join("foo.rs"),
+                "#[cfg(test)]\nmod tests {\n    #[test]\n    fn it() {}\n}\n",
+            )
+            .unwrap();
+        }
+
+        let files = vec![
+            "crates/core/src/foo.rs".to_string(),
+            "crates/parser/src/foo.rs".to_string(),
+        ];
+        let filter = build_nextest_filter(&files, workspace.path());
+        assert!(filter.contains("package(filescope-core) & test(/^foo::/)"));
+        assert!(filter.contains("package(filescope-parser) & test(/^foo::/)"));
+        assert!(filter.contains(" | "));
+    }
+
+    #[test]
+    fn nextest_filter_lib_rs_subsumes_module_in_same_crate() {
+        let workspace = tempfile::tempdir().unwrap();
+        let crate_dir = workspace.path().join("crates/core");
+        let src_dir = crate_dir.join("src");
+        std::fs::create_dir_all(&src_dir).unwrap();
+        std::fs::write(
+            crate_dir.join("Cargo.toml"),
+            "[package]\nname = \"filescope-core\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        )
+        .unwrap();
+        std::fs::write(src_dir.join("lib.rs"), "#[cfg(test)]\nmod tests {}\n").unwrap();
+        std::fs::write(
+            src_dir.join("foo.rs"),
+            "#[cfg(test)]\nmod tests {\n    #[test]\n    fn it() {}\n}\n",
+        )
+        .unwrap();
+
+        let files = vec![
+            "crates/core/src/lib.rs".to_string(),
+            "crates/core/src/foo.rs".to_string(),
+        ];
+        let filter = build_nextest_filter(&files, workspace.path());
+        // lib.rs triggers full package — no module-level filter for foo.rs
+        assert_eq!(filter, "package(filescope-core)");
     }
 }

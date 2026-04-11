@@ -56,7 +56,10 @@ mod napi_config {
                 workspaces: false,
                 package_manager: false,
             },
-            analysis: filescope_core::config::AnalysisConfig { barrels: false },
+            analysis: filescope_core::config::AnalysisConfig {
+                barrels: false,
+                rust_test_filters: false,
+            },
         };
 
         let input = BuildGraphInput {

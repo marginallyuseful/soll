@@ -47,6 +47,7 @@ pub const KNOWN_PROVISIONS: &[&str] = &[
     "workspaces",
     "package-manager",
     "barrels",
+    "rust-test-filters",
 ];
 
 /// Known collector names that map to fact collectors.
@@ -68,7 +69,10 @@ impl FilescopeConfig {
                 workspaces: false,
                 package_manager: false,
             },
-            analysis: AnalysisConfig { barrels: false },
+            analysis: AnalysisConfig {
+                barrels: false,
+                rust_test_filters: false,
+            },
         }
     }
 
@@ -84,7 +88,10 @@ impl FilescopeConfig {
                 workspaces: true,
                 package_manager: true,
             },
-            analysis: AnalysisConfig { barrels: true },
+            analysis: AnalysisConfig {
+                barrels: true,
+                rust_test_filters: true,
+            },
         }
     }
 
@@ -99,6 +106,7 @@ impl FilescopeConfig {
             "workspaces" => self.resolve.workspaces = true,
             "package-manager" => self.resolve.package_manager = true,
             "barrels" => self.analysis.barrels = true,
+            "rust-test-filters" => self.analysis.rust_test_filters = true,
             _ => {
                 return Err(format!(
                     "unknown provision '{}'. Valid provisions: {}",
@@ -212,10 +220,22 @@ pub struct AnalysisConfig {
     /// Default: `true`.
     #[serde(default = "default_true")]
     pub barrels: bool,
+
+    /// When `true`, enables nextest filter expression enrichment for Rust test files.
+    ///
+    /// Maps to [`RustTestFilterEnricher`] in the pipeline. Annotates graph nodes
+    /// with `rust.nextest_filter` containing a per-file nextest filter expression
+    /// derived from the file's module path and owning crate.
+    /// Default: `false`.
+    #[serde(default)]
+    pub rust_test_filters: bool,
 }
 
 impl Default for AnalysisConfig {
     fn default() -> Self {
-        Self { barrels: true }
+        Self {
+            barrels: true,
+            rust_test_filters: false,
+        }
     }
 }
