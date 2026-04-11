@@ -89,4 +89,7 @@ pub struct DiscoveryOptions {
     /// Example: `vec!["node_modules".into(), "dist".into()]` to skip
     /// generated and vendored directories.
     pub exclude: Vec<String>,
+    /// When `true`, forces untracked file discovery even if `base_ref` is set.
+    /// Default: `false`. Backing field for the CLI `--include-untracked` flag.
+    pub include_untracked: bool,
 }
