@@ -1,3 +1,4 @@
+mod affected;
 mod check_repo;
 mod plan;
 mod task;
