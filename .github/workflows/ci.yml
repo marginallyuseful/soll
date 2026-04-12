@@ -141,9 +141,26 @@ jobs:
         with:
           target: ${{ matrix.target }}
 
+  # ─── Check workspace packages ─────────────────────────────────────
+  check-packages:
+    needs: scope
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: jdx/mise-action@v2
+        with:
+          cache: true
+          install_args: "node pnpm"
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm -r --filter './packages/*' run build
+      - run: pnpm -r --filter './packages/*' run typecheck
+      - run: pnpm -r --filter './packages/*' run test
+
   # ─── Publish npm ──────────────────────────────────────────────────
   publish-npm:
-    needs: [scope, build-napi]
+    needs: [scope, build-napi, check-packages]
     runs-on: blacksmith-4vcpu-ubuntu-2404
     permissions:
       packages: write
