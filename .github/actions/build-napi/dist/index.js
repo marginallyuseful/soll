@@ -103100,7 +103100,7 @@ async function run() {
     if (!info2) {
       throw new Error(`Unsupported target: ${target}`);
     }
-    const nodeFileName = `native.${info2.platformName}.node`;
+    const nodeFileName = `soll-native.${info2.platformName}.node`;
     const artifactNameStr = `napi-${info2.platformName}`;
     core.info(
       `Building NAPI for ${target} \u2192 ${nodeFileName} (artifact: ${artifactNameStr})`

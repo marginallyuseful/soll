@@ -19880,8 +19880,8 @@ async function run() {
     const registry = core.getInput("registry") || "https://registry.npmjs.org";
     const tag = core.getInput("tag") || "latest";
     const provenance = core.getInput("provenance") === "true";
-    const scope = "@soll";
-    const baseName = "native";
+    const scope = "@marginallyuseful";
+    const baseName = "soll-native";
     if (mode === "promote") {
       const fromVersion = core.getInput("from-version", { required: true });
       for (const target of PLATFORM_TARGETS) {

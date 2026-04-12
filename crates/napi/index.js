@@ -66,9 +66,9 @@ if (!nativeBinding) {
   const tried = candidates.map((c) => `  - ${c}`).join("\n");
   const errDetail = errors.length ? `\nErrors:\n${errors.join("\n")}` : "";
   throw new Error(
-    `@soll/native: could not load the native binary.\n` +
+    `@marginallyuseful/soll-native: could not load the native binary.\n` +
       `Tried:\n${tried}\n\n` +
-      `Build it first:\n  pnpm --filter @soll/native build\n` +
+      `Build it first:\n  pnpm --filter @marginallyuseful/soll-native build\n` +
       `(run from the workspace root)${errDetail}`
   );
 }

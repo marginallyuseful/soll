@@ -1,5 +1,5 @@
 /**
- * TypeScript types for the @soll/native napi-rs addon.
+ * TypeScript types for the @marginallyuseful/soll-native napi-rs addon.
  *
  * These mirror the Rust types defined in crates/napi/src/conversions.rs
  * and the Soll class in crates/napi/src/graph_api.rs.

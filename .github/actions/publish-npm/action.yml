@@ -1,5 +1,5 @@
 name: "Publish Soll npm Packages"
-description: "Publish or promote @soll/native platform packages on npm"
+description: "Publish or promote @marginallyuseful/soll-native platform packages on npm"
 
 inputs:
   mode:

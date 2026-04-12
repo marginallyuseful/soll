@@ -43,7 +43,7 @@ async function run(): Promise<void> {
       throw new Error(`Unsupported target: ${target}`);
     }
 
-    const nodeFileName = `native.${info.platformName}.node`;
+    const nodeFileName = `soll-native.${info.platformName}.node`;
     const artifactNameStr = `napi-${info.platformName}`;
 
     core.info(

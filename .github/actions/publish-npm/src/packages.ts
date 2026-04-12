@@ -47,7 +47,7 @@ export function generatePlatformPackageJson(
 }
 
 /**
- * Generate the root package.json for the main `@soll/native` package.
+ * Generate the root package.json for the main `@marginallyuseful/soll-native` package.
  *
  * The root package declares all platform packages as `optionalDependencies`.
  * npm installs only the one matching the user's platform/arch/libc.

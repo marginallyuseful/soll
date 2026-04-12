@@ -192,7 +192,7 @@ jobs:
 
             if (hasNapi) {
               const ver = `0.0.0-pr.${prNum}.${sha}`;
-              summary += '### npm\n```bash\nnpm install @soll/native@' + ver + ' --registry=https://npm.pkg.github.com\n```\n\n';
+              summary += '### npm\n```bash\nnpm install @marginallyuseful/soll-native@' + ver + ' --registry=https://npm.pkg.github.com\n```\n\n';
             }
 
             if (!hasCli && !hasNapi) {

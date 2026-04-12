@@ -20,43 +20,43 @@ describe("generatePlatformPackageJson", () => {
   };
 
   it("generates correct darwin package", () => {
-    const pkg = generatePlatformPackageJson("@soll", "native", "1.1.0", darwinArm64);
-    expect(pkg.name).toBe("@soll/native-darwin-arm64");
+    const pkg = generatePlatformPackageJson("@marginallyuseful", "soll-native", "1.1.0", darwinArm64);
+    expect(pkg.name).toBe("@marginallyuseful/soll-native-darwin-arm64");
     expect(pkg.version).toBe("1.1.0");
     expect(pkg.os).toEqual(["darwin"]);
     expect(pkg.cpu).toEqual(["arm64"]);
     expect(pkg).not.toHaveProperty("libc");
-    expect(pkg.main).toBe("native.darwin-arm64.node");
-    expect(pkg.files).toEqual(["native.darwin-arm64.node"]);
+    expect(pkg.main).toBe("soll-native.darwin-arm64.node");
+    expect(pkg.files).toEqual(["soll-native.darwin-arm64.node"]);
   });
 
   it("generates correct linux glibc package with libc field", () => {
-    const pkg = generatePlatformPackageJson("@soll", "native", "1.2.0", linuxX64Gnu);
-    expect(pkg.name).toBe("@soll/native-linux-x64-gnu");
+    const pkg = generatePlatformPackageJson("@marginallyuseful", "soll-native", "1.2.0", linuxX64Gnu);
+    expect(pkg.name).toBe("@marginallyuseful/soll-native-linux-x64-gnu");
     expect(pkg.libc).toEqual(["glibc"]);
   });
 
   it("uses correct license", () => {
-    const pkg = generatePlatformPackageJson("@soll", "native", "1.1.0", darwinArm64);
+    const pkg = generatePlatformPackageJson("@marginallyuseful", "soll-native", "1.1.0", darwinArm64);
     expect(pkg.license).toBe("LicenseRef-Proprietary");
   });
 });
 
 describe("generateRootPackageJson", () => {
   it("lists all platform packages as optional dependencies", () => {
-    const pkg = generateRootPackageJson("@soll", "native", "1.3.0", PLATFORM_TARGETS);
-    expect(pkg.name).toBe("@soll/native");
+    const pkg = generateRootPackageJson("@marginallyuseful", "soll-native", "1.3.0", PLATFORM_TARGETS);
+    expect(pkg.name).toBe("@marginallyuseful/soll-native");
     expect(pkg.version).toBe("1.3.0");
     expect(pkg.optionalDependencies).toEqual({
-      "@soll/native-darwin-arm64": "1.3.0",
-      "@soll/native-darwin-x64": "1.3.0",
-      "@soll/native-linux-x64-gnu": "1.3.0",
-      "@soll/native-linux-arm64-gnu": "1.3.0",
+      "@marginallyuseful/soll-native-darwin-arm64": "1.3.0",
+      "@marginallyuseful/soll-native-darwin-x64": "1.3.0",
+      "@marginallyuseful/soll-native-linux-x64-gnu": "1.3.0",
+      "@marginallyuseful/soll-native-linux-arm64-gnu": "1.3.0",
     });
   });
 
   it("includes index.js and index.d.ts in files", () => {
-    const pkg = generateRootPackageJson("@soll", "native", "1.1.0", PLATFORM_TARGETS);
+    const pkg = generateRootPackageJson("@marginallyuseful", "soll-native", "1.1.0", PLATFORM_TARGETS);
     expect(pkg.main).toBe("index.js");
     expect(pkg.types).toBe("index.d.ts");
     expect(pkg.files).toContain("index.js");
