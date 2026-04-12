@@ -57,13 +57,13 @@ jobs:
       matrix:
         include:
           - target: aarch64-apple-darwin
-            runner: macos-14
+            runner: blacksmith-macos-14
           - target: x86_64-apple-darwin
-            runner: macos-15
+            runner: blacksmith-macos-15
           - target: x86_64-unknown-linux-gnu
-            runner: ubuntu-latest
-          - target: blacksmith-4vcpu-ubuntu-2404-arm
-            runner: ubuntu-24.04-arm
+            runner: blacksmith-4vcpu-ubuntu-2404
+          - target: aarch64-unknown-linux-gnu
+            runner: blacksmith-4vcpu-ubuntu-2404-arm
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v6
@@ -98,13 +98,13 @@ jobs:
       matrix:
         include:
           - target: aarch64-apple-darwin
-            runner: macos-14
+            runner: blacksmith-macos-14
           - target: x86_64-apple-darwin
-            runner: macos-15
+            runner: blacksmith-macos-15
           - target: x86_64-unknown-linux-gnu
-            runner: ubuntu-latest
-          - target: blacksmith-4vcpu-ubuntu-2404-arm
-            runner: ubuntu-24.04-arm
+            runner: blacksmith-4vcpu-ubuntu-2404
+          - target: aarch64-unknown-linux-gnu
+            runner: blacksmith-4vcpu-ubuntu-2404-arm
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v6
