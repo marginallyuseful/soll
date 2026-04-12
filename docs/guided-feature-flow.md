@@ -63,7 +63,7 @@ The agent reads the design brief and proposes tasks following **type-first decom
 4. **Implementation** — the actual logic
 5. **Integration** — wiring components together
 
-For each task, fill the full schema (see `plans/tasks.schema.json`):
+For each task, fill the full schema (see `docs/plans/tasks.schema.json`):
 
 ```json
 {
@@ -137,7 +137,7 @@ Revise as many times as needed. **Do not proceed until task definitions and test
 After review approval, **discard the planning session**. Start a new Claude Code session for implementation. The planning context is intentionally thrown away so the agent approaches implementation fresh, guided only by:
 
 - `CLAUDE.md` — project-level context
-- `plans/todo/<plan-name>.json` — the reviewed task definitions
+- `docs/plans/todo/<plan-name>.json` — the reviewed task definitions
 - Test files — the reviewed specs
 
 This tests that the task definitions are truly self-contained.

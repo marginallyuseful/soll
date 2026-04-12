@@ -115,18 +115,18 @@ pub struct PlanInfo {
 }
 
 pub fn plans_todo_dir(workspace_root: &Path) -> PathBuf {
-    workspace_root.join("plans").join("todo")
+    workspace_root.join("docs").join("plans").join("todo")
 }
 
 pub fn plans_done_dir(workspace_root: &Path) -> PathBuf {
-    workspace_root.join("plans").join("done")
+    workspace_root.join("docs").join("plans").join("done")
 }
 
 pub fn all_tasks_done(tasks: &[Task]) -> bool {
     !tasks.is_empty() && tasks.iter().all(|t| t.status == TaskStatus::Done)
 }
 
-/// Resolve a plan by name, searching `plans/todo/` first, then `plans/done/`.
+/// Resolve a plan by name, searching `docs/plans/todo/` first, then `docs/plans/done/`.
 pub fn resolve_plan(workspace_root: &Path, name: &str) -> Result<PlanInfo, String> {
     let todo_path = plans_todo_dir(workspace_root).join(format!("{name}.json"));
     if todo_path.exists() {
@@ -157,12 +157,12 @@ pub fn resolve_plan(workspace_root: &Path, name: &str) -> Result<PlanInfo, Strin
     }
 
     Err(format!(
-        "plan '{name}' not found in plans/todo/ or plans/done/"
+        "plan '{name}' not found in docs/plans/todo/ or docs/plans/done/"
     ))
 }
 
-/// Resolve a plan that must be mutable (only in `plans/todo/`).
-/// Returns an error if the plan is archived in `plans/done/`.
+/// Resolve a plan that must be mutable (only in `docs/plans/todo/`).
+/// Returns an error if the plan is archived in `docs/plans/done/`.
 pub fn resolve_plan_mutable(workspace_root: &Path, name: &str) -> Result<PlanInfo, String> {
     let todo_path = plans_todo_dir(workspace_root).join(format!("{name}.json"));
     if todo_path.exists() {
@@ -186,11 +186,11 @@ pub fn resolve_plan_mutable(workspace_root: &Path, name: &str) -> Result<PlanInf
     let done_path = plans_done_dir(workspace_root).join(format!("{name}.json"));
     if done_path.exists() {
         return Err(format!(
-            "plan '{name}' is archived in plans/done/ and cannot be modified"
+            "plan '{name}' is archived in docs/plans/done/ and cannot be modified"
         ));
     }
 
-    Err(format!("plan '{name}' not found in plans/todo/"))
+    Err(format!("plan '{name}' not found in docs/plans/todo/"))
 }
 
 /// Move a file atomically to a destination directory (same filesystem rename).
@@ -272,12 +272,12 @@ pub fn is_unblocked(task: &Task, tasks: &[Task]) -> bool {
 
 // -- Mutants watermark --
 // Tracks when the last successful mutation testing run happened.
-// Stored as an RFC 3339 timestamp in `plans/.mutants-watermark`.
+// Stored as an RFC 3339 timestamp in `docs/plans/.mutants-watermark`.
 // Plans archived after this timestamp are "untested by mutants".
 
 /// Path to the mutants watermark file.
 pub fn mutants_watermark_path(workspace_root: &Path) -> PathBuf {
-    workspace_root.join("plans").join(".mutants-watermark")
+    workspace_root.join("docs").join("plans").join(".mutants-watermark")
 }
 
 /// Read the last mutation testing timestamp. Returns `None` if the file
@@ -307,7 +307,7 @@ pub fn plan_archived_at(file: &TasksFile) -> Option<DateTime<Utc>> {
     file.tasks.iter().filter_map(|t| t.completed_at).max()
 }
 
-/// Returns the names of plans in `plans/done/` that were archived after
+/// Returns the names of plans in `docs/plans/done/` that were archived after
 /// the mutants watermark. If no watermark exists, all done plans are returned.
 pub fn plans_since_last_mutants(workspace_root: &Path) -> Result<Vec<String>, String> {
     let watermark = read_mutants_watermark(workspace_root);
@@ -411,8 +411,8 @@ pub(crate) mod tests {
     pub(crate) fn setup_workspace(file: &TasksFile, name: &str, loc: PlanLocation) -> TempDir {
         let tmp = TempDir::new().expect("failed to create tempdir");
         let dir = match loc {
-            PlanLocation::Todo => tmp.path().join("plans").join("todo"),
-            PlanLocation::Done => tmp.path().join("plans").join("done"),
+            PlanLocation::Todo => tmp.path().join("docs").join("plans").join("todo"),
+            PlanLocation::Done => tmp.path().join("docs").join("plans").join("done"),
         };
         fs::create_dir_all(&dir).expect("failed to create plan dir");
         let path = dir.join(format!("{name}.json"));
@@ -570,7 +570,7 @@ pub(crate) mod tests {
             make_task("T-002", TaskStatus::Done),
         ]);
         let tmp = setup_workspace(&file, "test-plan", PlanLocation::Todo);
-        let path = tmp.path().join("plans/todo/test-plan.json");
+        let path = tmp.path().join("docs/plans/todo/test-plan.json");
         let loaded = load(&path).unwrap();
         assert_eq!(loaded.tasks.len(), 2);
         assert_eq!(loaded.tasks[0].status, TaskStatus::Pending);
@@ -621,7 +621,7 @@ pub(crate) mod tests {
         let file = make_tasks_file(vec![make_task("T-001", TaskStatus::Pending)]);
         let tmp = setup_workspace(&file, "my-plan", PlanLocation::Todo);
         // Also put a copy in done/
-        let done_dir = tmp.path().join("plans/done");
+        let done_dir = tmp.path().join("docs/plans/done");
         fs::create_dir_all(&done_dir).unwrap();
         save(&done_dir.join("my-plan.json"), &file).unwrap();
 
@@ -671,7 +671,7 @@ pub(crate) mod tests {
     #[test]
     fn stamp_and_read_watermark_round_trips() {
         let tmp = TempDir::new().unwrap();
-        fs::create_dir_all(tmp.path().join("plans")).unwrap();
+        fs::create_dir_all(tmp.path().join("docs/plans")).unwrap();
         let stamped = stamp_mutants_watermark(tmp.path()).unwrap();
         let read_back = read_mutants_watermark(tmp.path()).unwrap();
         // Timestamps should match to the second (rfc3339 serialization may truncate sub-second).
@@ -683,7 +683,7 @@ pub(crate) mod tests {
         let root = Path::new("/workspace");
         assert_eq!(
             mutants_watermark_path(root),
-            PathBuf::from("/workspace/plans/.mutants-watermark")
+            PathBuf::from("/workspace/docs/plans/.mutants-watermark")
         );
     }
 
@@ -708,7 +708,7 @@ pub(crate) mod tests {
     #[test]
     fn plans_since_last_mutants_no_watermark_returns_all_done() {
         let tmp = TempDir::new().unwrap();
-        let done_dir = tmp.path().join("plans/done");
+        let done_dir = tmp.path().join("docs/plans/done");
         fs::create_dir_all(&done_dir).unwrap();
         // Create a done plan with completed_at
         let mut t = make_task("T-001", TaskStatus::Done);
@@ -723,7 +723,7 @@ pub(crate) mod tests {
     #[test]
     fn plans_since_last_mutants_filters_by_watermark() {
         let tmp = TempDir::new().unwrap();
-        let done_dir = tmp.path().join("plans/done");
+        let done_dir = tmp.path().join("docs/plans/done");
         fs::create_dir_all(&done_dir).unwrap();
 
         // Plan archived before watermark
@@ -733,7 +733,7 @@ pub(crate) mod tests {
         save(&done_dir.join("old-plan.json"), &old_file).unwrap();
 
         // Stamp watermark
-        fs::create_dir_all(tmp.path().join("plans")).unwrap();
+        fs::create_dir_all(tmp.path().join("docs/plans")).unwrap();
         stamp_mutants_watermark(tmp.path()).unwrap();
 
         // Plan archived after watermark
@@ -749,14 +749,14 @@ pub(crate) mod tests {
     #[test]
     fn plans_since_last_mutants_excludes_plan_archived_at_watermark_time() {
         let tmp = TempDir::new().unwrap();
-        let done_dir = tmp.path().join("plans/done");
+        let done_dir = tmp.path().join("docs/plans/done");
         fs::create_dir_all(&done_dir).unwrap();
 
         // Use a fixed timestamp for both watermark and plan.
         let fixed_time = Utc::now();
 
         // Write watermark with fixed time.
-        let wm_path = tmp.path().join("plans/.mutants-watermark");
+        let wm_path = tmp.path().join("docs/plans/.mutants-watermark");
         fs::write(&wm_path, format!("{}\n", fixed_time.to_rfc3339())).unwrap();
 
         // Plan archived at exactly the watermark time should NOT be included
@@ -776,7 +776,7 @@ pub(crate) mod tests {
     #[test]
     fn plans_since_last_mutants_empty_done_dir_returns_empty() {
         let tmp = TempDir::new().unwrap();
-        let done_dir = tmp.path().join("plans/done");
+        let done_dir = tmp.path().join("docs/plans/done");
         fs::create_dir_all(&done_dir).unwrap();
         let untested = plans_since_last_mutants(tmp.path()).unwrap();
         assert!(untested.is_empty());

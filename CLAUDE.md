@@ -35,13 +35,13 @@ crates/
 
 ## Plan system
 
-Plans live in `plans/todo/<name>.json` (active) and `plans/done/<name>.json` (archived).
-When all tasks in a plan are marked done, the plan is automatically archived to `plans/done/`.
+Plans live in `docs/plans/todo/<name>.json` (active) and `docs/plans/done/<name>.json` (archived).
+When all tasks in a plan are marked done, the plan is automatically archived to `docs/plans/done/`.
 
 ```bash
 cargo xtask plan list                          # list all plans (todo + done)
-cargo xtask plan create --name <name>          # create empty plan in plans/todo/
-cargo xtask plan migrate                       # migrate legacy tasks/*.json to plans/
+cargo xtask plan create --name <name>          # create empty plan in docs/plans/todo/
+cargo xtask plan migrate                       # migrate legacy tasks/*.json to docs/plans/
 ```
 
 ## Task system
@@ -56,7 +56,7 @@ cargo xtask task done --plan <name> <TASK-ID>
 cargo xtask task next --plan <name>
 ```
 
-Task schema: `plans/tasks.schema.json`
+Task schema: `docs/plans/tasks.schema.json`
 
 ## Verification
 
@@ -68,7 +68,7 @@ cargo xtask verify --mutants      # + mutation testing (resets mutation counter)
 
 Runs sequentially: `cargo fmt --check` → `cargo clippy -- -D warnings` → `cargo nextest run`.
 
-Mutation testing runs every 5th plan (not every post-plan). A watermark timestamp in `plans/.mutants-watermark` records the last successful run. When `cargo xtask task done` archives a plan, the confirmation output lists untested plans (archived after the watermark) and signals whether `--mutants` is due.
+Mutation testing runs every 5th plan (not every post-plan). A watermark timestamp in `docs/plans/.mutants-watermark` records the last successful run. When `cargo xtask task done` archives a plan, the confirmation output lists untested plans (archived after the watermark) and signals whether `--mutants` is due.
 
 ## Blast radius analysis
 
@@ -142,7 +142,7 @@ Use the **subagent-driven-development** superpowers skill with **using-git-workt
 ### Setup
 
 1. Create an isolated workspace on a feature branch (using-git-worktrees skill)
-2. Read the plan (`plans/todo/<plan-name>.json`), extract all tasks
+2. Read the plan (`docs/plans/todo/<plan-name>.json`), extract all tasks
 
 ### Per-task loop
 

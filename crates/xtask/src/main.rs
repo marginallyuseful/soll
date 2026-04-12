@@ -19,7 +19,7 @@ struct Cli {
 enum Command {
     /// Manage tasks in a plan
     Task {
-        /// Plan name (resolves plans/todo/<name>.json or plans/done/<name>.json)
+        /// Plan name (resolves docs/plans/todo/<name>.json or docs/plans/done/<name>.json)
         #[arg(long)]
         plan: String,
 

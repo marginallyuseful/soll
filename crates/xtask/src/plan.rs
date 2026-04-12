@@ -9,11 +9,11 @@ pub enum PlanCommand {
     List,
     /// Create a new empty plan
     Create {
-        /// Plan name (creates plans/todo/<name>.json)
+        /// Plan name (creates docs/plans/todo/<name>.json)
         #[arg(long)]
         name: String,
     },
-    /// Migrate plans from legacy tasks/ directory to plans/todo|done/
+    /// Migrate plans from legacy tasks/ directory to docs/plans/todo|done/
     Migrate,
 }
 
@@ -103,7 +103,7 @@ fn cmd_create(workspace_root: &Path, name: &str) -> Result<(), String> {
     }
 
     let todo_dir = task_model::plans_todo_dir(workspace_root);
-    fs::create_dir_all(&todo_dir).map_err(|e| format!("failed to create plans/todo/: {e}"))?;
+    fs::create_dir_all(&todo_dir).map_err(|e| format!("failed to create docs/plans/todo/: {e}"))?;
 
     let plan_path = todo_dir.join(format!("{name}.json"));
     let content = serde_json::json!({
@@ -185,11 +185,11 @@ fn cmd_migrate(workspace_root: &Path) -> Result<(), String> {
         }));
     }
 
-    // Copy schema file to plans/
+    // Copy schema file to docs/plans/
     let schema_src = tasks_dir.join("tasks.schema.json");
     if schema_src.exists() {
-        let plans_dir = workspace_root.join("plans");
-        fs::create_dir_all(&plans_dir).map_err(|e| format!("failed to create plans/: {e}"))?;
+        let plans_dir = workspace_root.join("docs").join("plans");
+        fs::create_dir_all(&plans_dir).map_err(|e| format!("failed to create docs/plans/: {e}"))?;
         let schema_dest = plans_dir.join("tasks.schema.json");
         fs::copy(&schema_src, &schema_dest).map_err(|e| format!("failed to copy schema: {e}"))?;
     }
@@ -291,8 +291,8 @@ mod tests {
     #[test]
     fn cmd_list_groups_by_todo_and_done() {
         let tmp = TempDir::new().unwrap();
-        let todo_dir = tmp.path().join("plans/todo");
-        let done_dir = tmp.path().join("plans/done");
+        let todo_dir = tmp.path().join("docs/plans/todo");
+        let done_dir = tmp.path().join("docs/plans/done");
         fs::create_dir_all(&todo_dir).unwrap();
         fs::create_dir_all(&done_dir).unwrap();
 
@@ -310,7 +310,7 @@ mod tests {
         let tmp = TempDir::new().unwrap();
         cmd_create(tmp.path(), "new-plan").unwrap();
 
-        let path = tmp.path().join("plans/todo/new-plan.json");
+        let path = tmp.path().join("docs/plans/todo/new-plan.json");
         assert!(path.exists());
 
         let loaded = task_model::load(&path).unwrap();
@@ -338,7 +338,7 @@ mod tests {
 
         cmd_migrate(tmp.path()).unwrap();
 
-        let done_path = tmp.path().join("plans/done/completed.json");
+        let done_path = tmp.path().join("docs/plans/done/completed.json");
         assert!(done_path.exists(), "completed plan should be in done/");
         assert!(
             !tasks_dir.join("completed.json").exists(),
@@ -360,7 +360,7 @@ mod tests {
 
         cmd_migrate(tmp.path()).unwrap();
 
-        let todo_path = tmp.path().join("plans/todo/wip.json");
+        let todo_path = tmp.path().join("docs/plans/todo/wip.json");
         assert!(todo_path.exists(), "incomplete plan should be in todo/");
     }
 
@@ -386,7 +386,7 @@ mod tests {
 
         cmd_migrate(tmp.path()).unwrap();
 
-        let schema_dest = tmp.path().join("plans/tasks.schema.json");
-        assert!(schema_dest.exists(), "schema should be copied to plans/");
+        let schema_dest = tmp.path().join("docs/plans/tasks.schema.json");
+        assert!(schema_dest.exists(), "schema should be copied to docs/plans/");
     }
 }

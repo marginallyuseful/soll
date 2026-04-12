@@ -136,7 +136,7 @@ fn cmd_done(workspace_root: &Path, path: &Path, id: &str) -> Result<(), String> 
     file.tasks[idx].completed_at = Some(Utc::now());
     task_model::save(path, &file)?;
 
-    // Check if all tasks are done — auto-archive to plans/done/
+    // Check if all tasks are done — auto-archive to docs/plans/done/
     let archived = if task_model::all_tasks_done(&file.tasks) {
         let done_dir = task_model::plans_done_dir(workspace_root);
         task_model::atomic_move(path, &done_dir)?;
@@ -256,8 +256,8 @@ mod tests {
 
     fn plan_info(tmp: &tempfile::TempDir, name: &str, loc: PlanLocation) -> PlanInfo {
         let dir = match loc {
-            PlanLocation::Todo => tmp.path().join("plans/todo"),
-            PlanLocation::Done => tmp.path().join("plans/done"),
+            PlanLocation::Todo => tmp.path().join("docs/plans/todo"),
+            PlanLocation::Done => tmp.path().join("docs/plans/done"),
         };
         PlanInfo {
             name: name.to_string(),
@@ -306,7 +306,7 @@ mod tests {
     fn cmd_show_valid_id_returns_ok() {
         let file = make_tasks_file(vec![make_task("T-001", TaskStatus::Pending)]);
         let tmp = setup_workspace(&file, "test", PlanLocation::Todo);
-        let path = tmp.path().join("plans/todo/test.json");
+        let path = tmp.path().join("docs/plans/todo/test.json");
         assert!(cmd_show(&path, "T-001").is_ok());
     }
 
@@ -314,7 +314,7 @@ mod tests {
     fn cmd_show_unknown_id_returns_error() {
         let file = make_tasks_file(vec![make_task("T-001", TaskStatus::Pending)]);
         let tmp = setup_workspace(&file, "test", PlanLocation::Todo);
-        let path = tmp.path().join("plans/todo/test.json");
+        let path = tmp.path().join("docs/plans/todo/test.json");
         let err = cmd_show(&path, "NONEXISTENT").unwrap_err();
         assert!(err.contains("task not found"), "got: {err}");
     }
@@ -323,7 +323,7 @@ mod tests {
     fn cmd_start_pending_transitions_to_in_progress() {
         let file = make_tasks_file(vec![make_task("T-001", TaskStatus::Pending)]);
         let tmp = setup_workspace(&file, "test", PlanLocation::Todo);
-        let path = tmp.path().join("plans/todo/test.json");
+        let path = tmp.path().join("docs/plans/todo/test.json");
         cmd_start(&path, "T-001").unwrap();
 
         let reloaded = task_model::load(&path).unwrap();
@@ -335,7 +335,7 @@ mod tests {
     fn cmd_start_non_pending_returns_error() {
         let file = make_tasks_file(vec![make_task("T-001", TaskStatus::InProgress)]);
         let tmp = setup_workspace(&file, "test", PlanLocation::Todo);
-        let path = tmp.path().join("plans/todo/test.json");
+        let path = tmp.path().join("docs/plans/todo/test.json");
         let err = cmd_start(&path, "T-001").unwrap_err();
         assert!(err.contains("expected 'pending'"), "got: {err}");
     }
@@ -347,7 +347,7 @@ mod tests {
             make_task("T-002", TaskStatus::Pending),
         ]);
         let tmp = setup_workspace(&file, "test", PlanLocation::Todo);
-        let path = tmp.path().join("plans/todo/test.json");
+        let path = tmp.path().join("docs/plans/todo/test.json");
         cmd_done(tmp.path(), &path, "T-001").unwrap();
 
         let reloaded = task_model::load(&path).unwrap();
@@ -359,7 +359,7 @@ mod tests {
     fn cmd_done_non_in_progress_returns_error() {
         let file = make_tasks_file(vec![make_task("T-001", TaskStatus::Pending)]);
         let tmp = setup_workspace(&file, "test", PlanLocation::Todo);
-        let path = tmp.path().join("plans/todo/test.json");
+        let path = tmp.path().join("docs/plans/todo/test.json");
         let err = cmd_done(tmp.path(), &path, "T-001").unwrap_err();
         assert!(err.contains("expected 'in-progress'"), "got: {err}");
     }
@@ -368,12 +368,12 @@ mod tests {
     fn cmd_done_last_task_triggers_archive() {
         let file = make_tasks_file(vec![make_task("T-001", TaskStatus::InProgress)]);
         let tmp = setup_workspace(&file, "test", PlanLocation::Todo);
-        let path = tmp.path().join("plans/todo/test.json");
+        let path = tmp.path().join("docs/plans/todo/test.json");
         cmd_done(tmp.path(), &path, "T-001").unwrap();
 
         // File should have moved to done/
         assert!(!path.exists(), "file should be moved from todo/");
-        let done_path = tmp.path().join("plans/done/test.json");
+        let done_path = tmp.path().join("docs/plans/done/test.json");
         assert!(done_path.exists(), "file should be in done/");
     }
 

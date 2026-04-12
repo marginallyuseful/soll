@@ -301,7 +301,7 @@ Without `FILESCOPE_OSS=1`, all OSS tests gracefully skip (unit test run stays fa
 
 ### Task tracking — JSON schema
 
-Tasks are tracked in `plans/todo/<plan-name>.json` (active) or `plans/done/<plan-name>.json` (archived), checked into the repo.
+Tasks are tracked in `docs/plans/todo/<plan-name>.json` (active) or `docs/plans/done/<plan-name>.json` (archived), checked into the repo.
 
 ```json
 {
@@ -340,8 +340,8 @@ Tasks are tracked in `plans/todo/<plan-name>.json` (active) or `plans/done/<plan
 
 ```bash
 cargo xtask plan list                          # List all plans (todo + done)
-cargo xtask plan create --name <name>          # Create empty plan in plans/todo/
-cargo xtask plan migrate                       # Migrate legacy tasks/*.json to plans/
+cargo xtask plan create --name <name>          # Create empty plan in docs/plans/todo/
+cargo xtask plan migrate                       # Migrate legacy tasks/*.json to docs/plans/
 ```
 
 ### Task CLI
