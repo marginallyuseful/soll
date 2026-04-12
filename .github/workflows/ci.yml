@@ -216,9 +216,11 @@ jobs:
       - name: Publish workspace packages
         run: |
           VERSION="${{ steps.version.outputs.npm }}"
-          pnpm -r --filter '!./crates/**' exec npm pkg set version="$VERSION"
-          pnpm -r --filter '!./crates/**' run build
-          pnpm -r --filter '!./crates/**' publish --access public --tag latest --no-git-checks || true
+          FILTER="--filter './packages/*'"
+          pnpm install --frozen-lockfile
+          pnpm -r $FILTER exec npm pkg set version="$VERSION"
+          pnpm -r $FILTER run build
+          pnpm -r $FILTER publish --access public --tag latest --no-git-checks || true
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
