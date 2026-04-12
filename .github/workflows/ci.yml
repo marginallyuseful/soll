@@ -40,7 +40,7 @@ jobs:
             echo "ref=$(git rev-parse HEAD~1)" >> "$GITHUB_OUTPUT"
           fi
 
-      - uses: jdx/mise-action@v2
+      - uses: ./.github/actions/mise
         with:
           cache: true
           install_args: "rust github:nextest-rs/nextest"
@@ -66,7 +66,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - uses: jdx/mise-action@v2
+      - uses: ./.github/actions/mise
         with:
           cache: true
           install_args: "rust github:nextest-rs/nextest"
@@ -111,7 +111,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - uses: jdx/mise-action@v2
+      - uses: ./.github/actions/mise
         with:
           cache: true
           install_args: "rust github:nextest-rs/nextest"
@@ -155,7 +155,7 @@ jobs:
           name: napi-linux-x64-gnu
           path: crates/napi
 
-      - uses: jdx/mise-action@v2
+      - uses: ./.github/actions/mise
         with:
           cache: true
           install_args: "node pnpm"
@@ -184,7 +184,7 @@ jobs:
           path: artifacts
           pattern: napi-*
 
-      - uses: jdx/mise-action@v2
+      - uses: ./.github/actions/mise
         with:
           cache: true
           install_args: "node pnpm"
