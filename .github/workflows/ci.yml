@@ -70,17 +70,7 @@ jobs:
 
       - uses: useblacksmith/stickydisk@v1
         with:
-          key: cargo-registry
-          path: ~/.cargo/registry
-
-      - uses: useblacksmith/stickydisk@v1
-        with:
-          key: cargo-git
-          path: ~/.cargo/git
-
-      - uses: useblacksmith/stickydisk@v1
-        with:
-          key: cli-target-${{ matrix.target }}
+          key: cli-${{ matrix.target }}
           path: target
 
       - run: rustup target add ${{ matrix.target }}
@@ -112,17 +102,7 @@ jobs:
 
       - uses: useblacksmith/stickydisk@v1
         with:
-          key: cargo-registry
-          path: ~/.cargo/registry
-
-      - uses: useblacksmith/stickydisk@v1
-        with:
-          key: cargo-git
-          path: ~/.cargo/git
-
-      - uses: useblacksmith/stickydisk@v1
-        with:
-          key: napi-target-${{ matrix.target }}
+          key: napi-${{ matrix.target }}
           path: target
 
       - run: rustup target add ${{ matrix.target }}
