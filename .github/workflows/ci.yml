@@ -141,7 +141,7 @@ jobs:
   preview-npm-pr:
     if: github.event_name == 'pull_request'
     needs: [scope, build-napi]
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     permissions:
       packages: write
     steps:
@@ -220,10 +220,7 @@ jobs:
   publish-npm-dev:
     if: github.ref == 'refs/heads/main'
     needs: [scope, build-napi]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      id-token: write
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     steps:
       - uses: actions/checkout@v6
 
@@ -236,6 +233,8 @@ jobs:
         with:
           node-version: '24'
           registry-url: https://registry.npmjs.org
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
       - uses: ./.github/actions/publish-npm
         with:
@@ -246,7 +245,8 @@ jobs:
           artifacts-dir: artifacts
           index-js-path: crates/napi/index.js
           index-dts-path: crates/napi/index.d.ts
-          provenance: "true"
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
   publish-cli-dev:
     if: github.ref == 'refs/heads/main'
@@ -428,10 +428,7 @@ jobs:
   promote-npm:
     if: github.ref == 'refs/heads/main'
     needs: [scope, request-release]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      id-token: write
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     steps:
       - uses: actions/checkout@v6
 
@@ -439,6 +436,8 @@ jobs:
         with:
           node-version: '24'
           registry-url: https://registry.npmjs.org
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
       - uses: ./.github/actions/publish-npm
         with:
@@ -447,6 +446,8 @@ jobs:
           from-version: 0.0.0-dev.${{ github.sha }}
           tag: latest
           registry: https://registry.npmjs.org
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
   promote-homebrew:
     if: github.ref == 'refs/heads/main'
