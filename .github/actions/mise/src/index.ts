@@ -6,13 +6,15 @@ import { join } from "path";
 import { createHash } from "crypto";
 import { readFileSync } from "fs";
 
-/** Mise data directory — where tools are installed. */
+const HOME = process.env["HOME"] ?? "/root";
+
+/** Directory where the mise binary itself is installed by the installer script. */
+const MISE_INSTALL_DIR = join(HOME, ".local/bin");
+
+/** Mise data directory — where tool installations and shims live. */
 const MISE_DATA_DIR =
   process.env["MISE_DATA_DIR"] ??
-  join(process.env["HOME"] ?? "/root", ".local/share/mise");
-
-/** Mise binary directory. */
-const MISE_BIN_DIR = join(MISE_DATA_DIR, "bin");
+  join(HOME, ".local/share/mise");
 
 /** Mise shims directory — added to PATH so installed tools are callable. */
 const MISE_SHIMS_DIR = join(MISE_DATA_DIR, "shims");
@@ -36,7 +38,7 @@ async function run(): Promise<void> {
   if (cacheEnabled) {
     const key = buildCacheKey(installArgs);
     core.saveState("cacheKey", key);
-    const restored = await cache.restoreCache([MISE_DATA_DIR], key);
+    const restored = await cache.restoreCache([MISE_INSTALL_DIR, MISE_DATA_DIR], key);
     if (restored) {
       core.info(`Cache restored: ${restored}`);
       core.saveState("cacheHit", "true");
@@ -67,7 +69,7 @@ async function post(): Promise<void> {
   if (!cacheKey || cacheHit) return;
 
   try {
-    await cache.saveCache([MISE_DATA_DIR], cacheKey);
+    await cache.saveCache([MISE_INSTALL_DIR, MISE_DATA_DIR], cacheKey);
     core.info(`Cache saved: ${cacheKey}`);
   } catch (err) {
     core.warning(`Cache save failed: ${err}`);
@@ -76,7 +78,7 @@ async function post(): Promise<void> {
 
 /** Install mise via the official installer script. */
 async function installMise(): Promise<void> {
-  if (existsSync(join(MISE_BIN_DIR, "mise"))) {
+  if (existsSync(join(MISE_INSTALL_DIR, "mise"))) {
     core.info("mise binary already present, skipping install");
     return;
   }
@@ -86,7 +88,7 @@ async function installMise(): Promise<void> {
 
 /** Run a mise command using the full binary path. */
 async function runMise(args: string[]): Promise<void> {
-  const miseBin = join(MISE_BIN_DIR, "mise");
+  const miseBin = join(MISE_INSTALL_DIR, "mise");
   await exec.exec(miseBin, args, {
     env: {
       ...process.env,
@@ -99,7 +101,7 @@ async function runMise(args: string[]): Promise<void> {
 
 /** Add mise bin and shims directories to PATH. */
 function addToPath(): void {
-  core.addPath(MISE_BIN_DIR);
+  core.addPath(MISE_INSTALL_DIR);
   core.addPath(MISE_SHIMS_DIR);
 }
 

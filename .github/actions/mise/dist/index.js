@@ -71023,8 +71023,9 @@ var import_fs = require("fs");
 var import_path = require("path");
 var import_crypto = require("crypto");
 var import_fs2 = require("fs");
-var MISE_DATA_DIR = process.env["MISE_DATA_DIR"] ?? (0, import_path.join)(process.env["HOME"] ?? "/root", ".local/share/mise");
-var MISE_BIN_DIR = (0, import_path.join)(MISE_DATA_DIR, "bin");
+var HOME = process.env["HOME"] ?? "/root";
+var MISE_INSTALL_DIR = (0, import_path.join)(HOME, ".local/bin");
+var MISE_DATA_DIR = process.env["MISE_DATA_DIR"] ?? (0, import_path.join)(HOME, ".local/share/mise");
 var MISE_SHIMS_DIR = (0, import_path.join)(MISE_DATA_DIR, "shims");
 var isPost = !!core.getState("isPost");
 async function run() {
@@ -71038,7 +71039,7 @@ async function run() {
   if (cacheEnabled) {
     const key = buildCacheKey(installArgs);
     core.saveState("cacheKey", key);
-    const restored = await cache.restoreCache([MISE_DATA_DIR], key);
+    const restored = await cache.restoreCache([MISE_INSTALL_DIR, MISE_DATA_DIR], key);
     if (restored) {
       core.info(`Cache restored: ${restored}`);
       core.saveState("cacheHit", "true");
@@ -71060,14 +71061,14 @@ async function post() {
   const cacheHit = core.getState("cacheHit");
   if (!cacheKey || cacheHit) return;
   try {
-    await cache.saveCache([MISE_DATA_DIR], cacheKey);
+    await cache.saveCache([MISE_INSTALL_DIR, MISE_DATA_DIR], cacheKey);
     core.info(`Cache saved: ${cacheKey}`);
   } catch (err) {
     core.warning(`Cache save failed: ${err}`);
   }
 }
 async function installMise() {
-  if ((0, import_fs.existsSync)((0, import_path.join)(MISE_BIN_DIR, "mise"))) {
+  if ((0, import_fs.existsSync)((0, import_path.join)(MISE_INSTALL_DIR, "mise"))) {
     core.info("mise binary already present, skipping install");
     return;
   }
@@ -71075,7 +71076,7 @@ async function installMise() {
   await exec.exec("bash", ["-c", "curl -fsSL https://mise.jdx.dev/install.sh | bash"]);
 }
 async function runMise(args) {
-  const miseBin = (0, import_path.join)(MISE_BIN_DIR, "mise");
+  const miseBin = (0, import_path.join)(MISE_INSTALL_DIR, "mise");
   await exec.exec(miseBin, args, {
     env: {
       ...process.env,
@@ -71086,7 +71087,7 @@ async function runMise(args) {
   });
 }
 function addToPath() {
-  core.addPath(MISE_BIN_DIR);
+  core.addPath(MISE_INSTALL_DIR);
   core.addPath(MISE_SHIMS_DIR);
 }
 function buildCacheKey(installArgs) {
