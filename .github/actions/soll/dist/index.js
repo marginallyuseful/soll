@@ -71058,7 +71058,8 @@ function determineScope(affectedFiles, changedFiles) {
 
 // soll/src/index.ts
 var CACHE_KEY_PREFIX = "soll-binary-";
-var BINARY_PATH = "/usr/local/bin/soll";
+var INSTALL_ROOT = `${process.env.HOME ?? "/home/runner"}/.local`;
+var BINARY_PATH = `${INSTALL_ROOT}/bin/soll`;
 async function bootstrapSoll() {
   const cacheKey = `${CACHE_KEY_PREFIX}${process.env.GITHUB_SHA}`;
   const restoreKeys = [CACHE_KEY_PREFIX];
@@ -71073,12 +71074,11 @@ async function bootstrapSoll() {
     "--path",
     "crates/cli",
     "--bin",
-    "filescope",
+    "soll",
     "--root",
-    "/usr/local",
+    INSTALL_ROOT,
     "--debug"
   ]);
-  await exec.exec("mv", ["/usr/local/bin/filescope", BINARY_PATH]);
   return BINARY_PATH;
 }
 async function getChangedFiles(baseRef) {

@@ -4,7 +4,9 @@ import * as cache from "@actions/cache";
 import { determineScope } from "./scope";
 
 const CACHE_KEY_PREFIX = "soll-binary-";
-const BINARY_PATH = "/usr/local/bin/soll";
+const INSTALL_ROOT =
+  `${process.env.HOME ?? "/home/runner"}/.local`;
+const BINARY_PATH = `${INSTALL_ROOT}/bin/soll`;
 
 /** Restore cached soll binary, falling back to cargo install. */
 async function bootstrapSoll(): Promise<string> {
@@ -23,13 +25,11 @@ async function bootstrapSoll(): Promise<string> {
     "--path",
     "crates/cli",
     "--bin",
-    "filescope",
+    "soll",
     "--root",
-    "/usr/local",
+    INSTALL_ROOT,
     "--debug",
   ]);
-  // Rename filescope → soll for consistent naming
-  await exec.exec("mv", ["/usr/local/bin/filescope", BINARY_PATH]);
   return BINARY_PATH;
 }
 

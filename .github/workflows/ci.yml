@@ -415,11 +415,11 @@ jobs:
           path: soll-cache
 
       - name: Stage soll binary for caching
-        run: cp soll-cache/soll /usr/local/bin/soll && chmod +x /usr/local/bin/soll
+        run: mkdir -p "$HOME/.local/bin" && cp soll-cache/soll "$HOME/.local/bin/soll" && chmod +x "$HOME/.local/bin/soll"
 
       - uses: actions/cache/save@v4
         with:
-          path: /usr/local/bin/soll
+          path: ~/.local/bin/soll
           key: soll-binary-${{ github.sha }}
 
   promote-npm:
