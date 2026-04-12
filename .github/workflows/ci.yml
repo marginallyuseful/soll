@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  contents: write
+  contents: read
   id-token: write
 
 env:
@@ -208,100 +208,6 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
-  publish-cli:
-    if: github.ref == 'refs/heads/main'
-    needs: [scope, build-cli]
-    runs-on: blacksmith-4vcpu-ubuntu-2404
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-
-      - uses: actions/download-artifact@v4
-        with:
-          path: artifacts
-          pattern: soll-*
-
-      - name: Create release
-        uses: actions/github-script@v7
-        with:
-          script: |
-            const fs = require('fs');
-            const path = require('path');
-            const sha = '${{ github.sha }}'.slice(0, 8);
-            const counter = `0.0.1-${sha}`;
-
-            // Create tag (idempotent)
-            try {
-              await github.rest.git.createRef({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                ref: `refs/tags/${counter}`,
-                sha: '${{ github.sha }}',
-              });
-            } catch (e) {
-              if (e.status !== 422) throw e;
-            }
-
-            // Create or find release
-            let release;
-            try {
-              release = await github.rest.repos.getReleaseByTag({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                tag: counter,
-              });
-            } catch {
-              release = await github.rest.repos.createRelease({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                tag_name: counter,
-                name: counter,
-                generate_release_notes: false,
-              });
-            }
-
-            // Upload artifacts
-            const artifactsDir = 'artifacts';
-            const dirs = fs.readdirSync(artifactsDir);
-            for (const dir of dirs) {
-              const dirPath = path.join(artifactsDir, dir);
-              if (!fs.statSync(dirPath).isDirectory()) continue;
-              const files = fs.readdirSync(dirPath);
-              for (const file of files) {
-                const filePath = path.join(dirPath, file);
-                const data = fs.readFileSync(filePath);
-                try {
-                  await github.rest.repos.uploadReleaseAsset({
-                    owner: context.repo.owner,
-                    repo: context.repo.repo,
-                    release_id: release.data.id,
-                    name: `${dir}-${file}`,
-                    data,
-                  });
-                } catch (e) {
-                  if (e.status !== 422) throw e;
-                  // Asset already exists — idempotent retry
-                }
-              }
-            }
-
-      # Cache the soll binary for future scope-check bootstraps
-      - uses: actions/download-artifact@v4
-        with:
-          name: soll-linux-x64-gnu
-          path: soll-cache
-
-      - name: Stage soll binary for caching
-        run: mkdir -p "$HOME/.local/bin" && cp soll-cache/soll "$HOME/.local/bin/soll" && chmod +x "$HOME/.local/bin/soll"
-
-      - uses: actions/cache/save@v5
-        with:
-          path: ~/.local/bin/soll
-          key: soll-binary-${{ github.sha }}
-
   publish-homebrew:
     if: github.ref == 'refs/heads/main'
     needs: [scope, build-cli]
@@ -320,7 +226,7 @@ jobs:
         id: assets
         run: |
           SHA=$(echo "${{ github.sha }}" | cut -c1-8)
-          echo "version=0.0.1-${SHA}" >> "$GITHUB_OUTPUT"
+          echo "version=soll-0.0.1-${SHA}" >> "$GITHUB_OUTPUT"
 
           # Read checksums and build assets JSON with local paths
           get_sha() { cut -d' ' -f1 "artifacts/$1/sha256.txt"; }
@@ -348,3 +254,12 @@ jobs:
           version: ${{ steps.assets.outputs.version }}
           assets: ${{ steps.assets.outputs.assets }}
           token: ${{ steps.app-token.outputs.token }}
+
+      # Cache the soll binary for future scope-check bootstraps
+      - name: Stage soll binary for caching
+        run: mkdir -p "$HOME/.local/bin" && cp artifacts/soll-linux-x64-gnu/soll "$HOME/.local/bin/soll" && chmod +x "$HOME/.local/bin/soll"
+
+      - uses: actions/cache/save@v5
+        with:
+          path: ~/.local/bin/soll
+          key: soll-binary-${{ github.sha }}
