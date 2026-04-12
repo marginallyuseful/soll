@@ -2,7 +2,11 @@
   "extends": "./tsconfig.json",
   "compilerOptions": {
     "noEmit": false,
-    "emitDeclarationOnly": true
+    "emitDeclarationOnly": true,
+    "paths": {
+      "-/crates/napi/src/index.ts": ["../../crates/napi/dist/index"],
+      "-/*": ["../../*"]
+    }
   },
   "exclude": ["node_modules", "dist", "**/*.test.ts", "src/__tests__"]
 }

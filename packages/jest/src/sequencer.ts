@@ -11,7 +11,7 @@
 
 import type { Test } from "@jest/test-result";
 import Sequencer from "@jest/test-sequencer";
-import { getGitRoot, getChangedFiles } from "-/crates/napi/index.ts";
+import { getGitRoot, getChangedFiles } from "-/crates/napi/src/index.ts";
 import { getAffectedTests } from "-/packages/jest/src/index.ts";
 
 /**

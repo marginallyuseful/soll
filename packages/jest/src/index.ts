@@ -1,4 +1,4 @@
-import { Soll } from "-/crates/napi/index.ts";
+import { Soll } from "-/crates/napi/src/index.ts";
 import * as path from "path";
 
 /**

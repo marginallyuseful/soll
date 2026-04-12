@@ -11,7 +11,7 @@
  */
 
 import type { JestHookSubscriber, UsageData } from "jest-watcher";
-import { Soll, getGitRoot, getChangedFiles } from "-/crates/napi/index.ts";
+import { Soll, getGitRoot, getChangedFiles, type SollInstance } from "-/crates/napi/src/index.ts";
 import * as path from "path";
 
 /** Options passed to watch plugins by Jest. */
@@ -31,7 +31,7 @@ class SollWatchPlugin {
   /** Whether git initialization failed — disables filtering for this session. */
   private readonly isDisabled: boolean;
 
-  private readonly scope: Soll;
+  private readonly scope: SollInstance;
 
   constructor(options: WatchPluginOptions) {
     try {

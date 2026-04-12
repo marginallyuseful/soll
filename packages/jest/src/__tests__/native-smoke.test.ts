@@ -1,4 +1,4 @@
-import native from "-/crates/napi/index.ts";
+import native from "-/crates/napi/src/index.ts";
 /**
  * Smoke test for the @marginallyuseful/soll-native binary.
  *

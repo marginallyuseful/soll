@@ -208,7 +208,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
 
       - name: Build napi TypeScript loader
-        run: cd crates/napi && npx tsc && cp dist/index.js dist/index.d.ts . && rm -rf dist
+        run: cd crates/napi && npx tsc
 
       - uses: ./.github/actions/publish-npm
         with:
@@ -217,8 +217,8 @@ jobs:
           registry: ${{ steps.config.outputs.registry }}
           tag: ${{ steps.config.outputs.tag }}
           artifacts-dir: artifacts
-          index-js-path: crates/napi/index.js
-          index-dts-path: crates/napi/index.d.ts
+          index-js-path: crates/napi/dist/index.js
+          index-dts-path: crates/napi/dist/index.d.ts
         env:
           NODE_AUTH_TOKEN: ${{ github.event_name == 'pull_request' && secrets.GITHUB_TOKEN || secrets.NPM_TOKEN }}
 

@@ -12,7 +12,7 @@ const mockRebuild = jest.fn(() => ({
   diagnostics: [],
 }));
 
-jest.mock("-/crates/napi/index.ts", () => ({
+jest.mock("-/crates/napi/src/index.ts", () => ({
   Soll: jest.fn().mockImplementation(() => ({
     graph: { fileCount: 0, edgeCount: 0, diagnostics: [] },
     getAffectedFiles: mockGetAffectedFiles,
@@ -23,7 +23,7 @@ jest.mock("-/crates/napi/index.ts", () => ({
   getGitRoot: jest.fn((cwd: string) => cwd),
 }));
 
-import { getChangedFiles } from "-/crates/napi/index.ts";
+import { getChangedFiles } from "-/crates/napi/src/index.ts";
 import SollWatchPlugin from "-/packages/jest/src/watch-plugin.ts";
 
 const mockedGetChangedFiles = getChangedFiles as jest.MockedFunction<

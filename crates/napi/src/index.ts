@@ -72,7 +72,7 @@ interface NativeBindings {
 }
 
 /** Instance returned by `new Soll(options)`. */
-interface SollInstance {
+export interface SollInstance {
   readonly graph: GraphResult;
   rebuild(changedFiles: string[]): GraphResult;
   getAffectedFiles(changedFiles: string[]): AffectedResult;
