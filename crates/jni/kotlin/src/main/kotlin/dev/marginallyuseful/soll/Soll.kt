@@ -1,28 +1,28 @@
-package dev.filescope
+package dev.marginallyuseful.soll
 
 /**
- * JNI bridge to the FileScope native library.
+ * JNI bridge to the Soll native library.
  *
- * Provides static methods that delegate to the Rust `filescope-jni` crate
+ * Provides static methods that delegate to the Rust `soll-jni` crate
  * via JNI. The native library must be loaded before calling any methods
  * (see [loadNativeLibrary]).
  *
  * ## Usage
  *
  * ```kotlin
- * FileScope.loadNativeLibrary()
- * val graphJson = FileScope.buildGraph("/path/to/project", """["src/main.kt"]""")
- * val affectedJson = FileScope.getAffectedFiles("""["src/changed.kt"]""")
+ * Soll.loadNativeLibrary()
+ * val graphJson = Soll.buildGraph("/path/to/project", """["src/main.kt"]""")
+ * val affectedJson = Soll.getAffectedFiles("""["src/changed.kt"]""")
  * ```
  */
-object FileScope {
+object Soll {
 
     private var loaded = false
 
     /**
-     * Loads the native FileScope library.
+     * Loads the native Soll library.
      *
-     * Attempts to load `filescope_jni` from `java.library.path`. Call this
+     * Attempts to load `soll_jni` from `java.library.path`. Call this
      * once before using any native methods. Subsequent calls are no-ops.
      *
      * @throws UnsatisfiedLinkError if the native library cannot be found
@@ -30,7 +30,7 @@ object FileScope {
     @JvmStatic
     fun loadNativeLibrary() {
         if (!loaded) {
-            System.loadLibrary("filescope_jni")
+            System.loadLibrary("soll_jni")
             loaded = true
         }
     }
