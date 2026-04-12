@@ -19817,7 +19817,6 @@ var import_path = require("path");
 // publish-npm/src/packages.ts
 var PLATFORM_TARGETS = [
   { name: "darwin-arm64", os: "darwin", cpu: "arm64" },
-  { name: "darwin-x64", os: "darwin", cpu: "x64" },
   { name: "linux-x64-gnu", os: "linux", cpu: "x64", libc: "glibc" },
   { name: "linux-arm64-gnu", os: "linux", cpu: "arm64", libc: "glibc" }
 ];

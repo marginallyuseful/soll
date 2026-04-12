@@ -103074,7 +103074,6 @@ var import_path = require("path");
 function artifactName(target) {
   const map = {
     "aarch64-apple-darwin": "soll-darwin-arm64",
-    "x86_64-apple-darwin": "soll-darwin-x64",
     "x86_64-unknown-linux-gnu": "soll-linux-x64-gnu",
     "aarch64-unknown-linux-gnu": "soll-linux-arm64-gnu"
   };

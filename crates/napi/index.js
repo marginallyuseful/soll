@@ -19,7 +19,6 @@ function platformFilename() {
   const key = `${platform}-${arch}`;
   const map = {
     "darwin-arm64": "soll-napi.darwin-arm64.node",
-    "darwin-x64": "soll-napi.darwin-x64.node",
     "linux-x64": "soll-napi.linux-x64-gnu.node",
     "linux-arm64": "soll-napi.linux-arm64-gnu.node",
     "win32-x64": "soll-napi.win32-x64-msvc.node",

@@ -12,7 +12,6 @@ interface TargetInfo {
 
 const TARGET_MAP: Record<string, TargetInfo> = {
   "aarch64-apple-darwin": { platformName: "darwin-arm64", libExt: ".dylib" },
-  "x86_64-apple-darwin": { platformName: "darwin-x64", libExt: ".dylib" },
   "x86_64-unknown-linux-gnu": { platformName: "linux-x64-gnu", libExt: ".so" },
   "aarch64-unknown-linux-gnu": { platformName: "linux-arm64-gnu", libExt: ".so" },
 };

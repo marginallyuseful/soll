@@ -49,7 +49,6 @@ describe("generateRootPackageJson", () => {
     expect(pkg.version).toBe("1.3.0");
     expect(pkg.optionalDependencies).toEqual({
       "@marginallyuseful/soll-native-darwin-arm64": "1.3.0",
-      "@marginallyuseful/soll-native-darwin-x64": "1.3.0",
       "@marginallyuseful/soll-native-linux-x64-gnu": "1.3.0",
       "@marginallyuseful/soll-native-linux-arm64-gnu": "1.3.0",
     });
@@ -65,14 +64,13 @@ describe("generateRootPackageJson", () => {
 });
 
 describe("PLATFORM_TARGETS", () => {
-  it("has 4 targets", () => {
-    expect(PLATFORM_TARGETS).toHaveLength(4);
+  it("has 3 targets", () => {
+    expect(PLATFORM_TARGETS).toHaveLength(3);
   });
 
   it("covers all expected platforms", () => {
     const names = PLATFORM_TARGETS.map((t) => t.name);
     expect(names).toContain("darwin-arm64");
-    expect(names).toContain("darwin-x64");
     expect(names).toContain("linux-x64-gnu");
     expect(names).toContain("linux-arm64-gnu");
   });

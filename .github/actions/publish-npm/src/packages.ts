@@ -13,7 +13,6 @@ export interface PlatformTarget {
 /** All supported platform targets. */
 export const PLATFORM_TARGETS: PlatformTarget[] = [
   { name: "darwin-arm64", os: "darwin", cpu: "arm64" },
-  { name: "darwin-x64", os: "darwin", cpu: "x64" },
   { name: "linux-x64-gnu", os: "linux", cpu: "x64", libc: "glibc" },
   { name: "linux-arm64-gnu", os: "linux", cpu: "arm64", libc: "glibc" },
 ];
