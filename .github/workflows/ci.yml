@@ -40,9 +40,13 @@ jobs:
             echo "ref=$(git rev-parse HEAD~1)" >> "$GITHUB_OUTPUT"
           fi
 
+      - uses: useblacksmith/stickydisk@v1
+        with:
+          key: mise-scope
+          path: ~/.local/share/mise
+
       - uses: ./.github/actions/mise
         with:
-          cache: true
           install_args: "rust github:nextest-rs/nextest"
 
       - uses: ./.github/actions/soll
@@ -66,9 +70,14 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
+      - uses: useblacksmith/stickydisk@v1
+        if: runner.os == 'Linux'
+        with:
+          key: mise-cli-${{ matrix.target }}
+          path: ~/.local/share/mise
+
       - uses: ./.github/actions/mise
         with:
-          cache: true
           install_args: "rust github:nextest-rs/nextest"
 
       - uses: useblacksmith/stickydisk@v1
@@ -111,9 +120,14 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
+      - uses: useblacksmith/stickydisk@v1
+        if: runner.os == 'Linux'
+        with:
+          key: mise-napi-${{ matrix.target }}
+          path: ~/.local/share/mise
+
       - uses: ./.github/actions/mise
         with:
-          cache: true
           install_args: "rust github:nextest-rs/nextest"
 
       - uses: useblacksmith/stickydisk@v1
@@ -155,9 +169,13 @@ jobs:
           name: napi-linux-x64-gnu
           path: crates/napi
 
+      - uses: useblacksmith/stickydisk@v1
+        with:
+          key: mise-check-packages
+          path: ~/.local/share/mise
+
       - uses: ./.github/actions/mise
         with:
-          cache: true
           install_args: "node pnpm"
 
       - run: pnpm install --frozen-lockfile
@@ -184,9 +202,13 @@ jobs:
           path: artifacts
           pattern: napi-*
 
+      - uses: useblacksmith/stickydisk@v1
+        with:
+          key: mise-publish-npm
+          path: ~/.local/share/mise
+
       - uses: ./.github/actions/mise
         with:
-          cache: true
           install_args: "node pnpm"
 
       - name: Determine version and registry

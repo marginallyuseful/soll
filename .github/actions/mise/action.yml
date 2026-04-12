@@ -1,17 +1,12 @@
 name: "Setup mise"
-description: "Install mise, restore cache, install tools, and add shims to PATH"
+description: "Install mise, install tools, and add shims to PATH"
 
 inputs:
   install_args:
     description: "Arguments passed to `mise install` (e.g. 'node pnpm rust')"
     required: false
     default: ""
-  cache:
-    description: "Enable caching of mise tool installations"
-    required: false
-    default: "true"
 
 runs:
   using: "node24"
   main: "dist/index.js"
-  post: "dist/index.js"

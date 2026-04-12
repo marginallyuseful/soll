@@ -1,10 +1,7 @@
 import * as core from "@actions/core";
 import * as exec from "@actions/exec";
-import * as cache from "@actions/cache";
 import { existsSync } from "fs";
 import { join } from "path";
-import { createHash } from "crypto";
-import { readFileSync } from "fs";
 
 const HOME = process.env["HOME"] ?? "/root";
 
@@ -19,60 +16,21 @@ const MISE_DATA_DIR =
 /** Mise shims directory — added to PATH so installed tools are callable. */
 const MISE_SHIMS_DIR = join(MISE_DATA_DIR, "shims");
 
-/** Whether we're in the post step (cache save). */
-const isPost = !!core.getState("isPost");
-
 async function run(): Promise<void> {
-  if (isPost) {
-    await post();
-    return;
-  }
-
-  // Mark that main has run so the post step can detect itself.
-  core.saveState("isPost", "true");
-
   const installArgs = core.getInput("install_args");
-  const cacheEnabled = core.getInput("cache") === "true";
 
-  // 1. Restore cache (before installing mise, since mise itself is cached)
-  if (cacheEnabled) {
-    const key = buildCacheKey(installArgs);
-    core.saveState("cacheKey", key);
-    const restored = await cache.restoreCache([MISE_INSTALL_DIR, MISE_DATA_DIR], key);
-    if (restored) {
-      core.info(`Cache restored: ${restored}`);
-      core.saveState("cacheHit", "true");
-    } else {
-      core.info("Cache miss — installing tools from scratch");
-    }
-  }
-
-  // 2. Install mise binary (may already exist from cache)
+  // 1. Install mise binary (may already exist from stickydisk)
   await installMise();
 
-  // 3. Always run mise install — even on cache hit, to ensure tools are present
+  // 2. Run mise install
   const args = ["install"];
   if (installArgs) {
     args.push(...installArgs.split(/\s+/));
   }
   await runMise(args);
 
-  // 4. Add shims to PATH
+  // 3. Add shims to PATH
   addToPath();
-}
-
-/** Post step: save cache if it wasn't a hit. */
-async function post(): Promise<void> {
-  const cacheKey = core.getState("cacheKey");
-  const cacheHit = core.getState("cacheHit");
-  if (!cacheKey || cacheHit) return;
-
-  try {
-    await cache.saveCache([MISE_INSTALL_DIR, MISE_DATA_DIR], cacheKey);
-    core.info(`Cache saved: ${cacheKey}`);
-  } catch (err) {
-    core.warning(`Cache save failed: ${err}`);
-  }
 }
 
 /** Install mise via the official installer script. */
@@ -102,32 +60,6 @@ async function runMise(args: string[]): Promise<void> {
 function addToPath(): void {
   core.addPath(MISE_INSTALL_DIR);
   core.addPath(MISE_SHIMS_DIR);
-}
-
-/** Build a deterministic cache key from install_args and config files. */
-function buildCacheKey(installArgs: string): string {
-  const parts = ["mise", process.platform, process.arch];
-
-  // Include mise.toml hash if present for reproducibility.
-  const workspace = process.env["GITHUB_WORKSPACE"] ?? ".";
-  const configFile = join(workspace, ".mise.toml");
-  if (existsSync(configFile)) {
-    const hash = createHash("sha256")
-      .update(readFileSync(configFile))
-      .digest("hex")
-      .slice(0, 16);
-    parts.push(hash);
-  }
-
-  if (installArgs) {
-    const hash = createHash("sha256")
-      .update(installArgs)
-      .digest("hex")
-      .slice(0, 8);
-    parts.push(hash);
-  }
-
-  return parts.join("-");
 }
 
 run().catch((err) => core.setFailed(err instanceof Error ? err.message : String(err)));
