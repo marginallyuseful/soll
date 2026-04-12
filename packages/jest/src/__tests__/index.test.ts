@@ -82,7 +82,7 @@ describe("index_wiring — native addon integration", () => {
       tests: [],
     };
     getAffectedTests(config);
-    expect(native.Soll).toHaveBeenCalledWith({
+    expect(native!.Soll).toHaveBeenCalledWith({
       root: "/repo",
       include: ["/repo/src/a.ts", "/repo/src/b.ts"],
     });
@@ -130,7 +130,7 @@ describe("auto_discovery — omitted include uses empty array", () => {
       tests: [],
     };
     getAffectedTests(config);
-    expect(native.Soll).toHaveBeenCalledWith({
+    expect(native!.Soll).toHaveBeenCalledWith({
       root: "/repo",
       include: [],
     });
