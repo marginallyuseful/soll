@@ -384,7 +384,20 @@ jobs:
             const devRelease = releases.data.find(r => r.tag_name === devTag);
             if (!devRelease) throw new Error(`Dev release ${devTag} not found`);
 
-            // Update it: rename tag, mark as non-prerelease
+            // Create the counter tag first
+            try {
+              await github.rest.git.createRef({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                ref: `refs/tags/${counter}`,
+                sha: '${{ github.sha }}',
+              });
+            } catch (e) {
+              if (e.status !== 422) throw e;
+              // Tag already exists — idempotent retry
+            }
+
+            // Update release: rename tag, mark as non-prerelease
             await github.rest.repos.updateRelease({
               owner: context.repo.owner,
               repo: context.repo.repo,
@@ -392,14 +405,6 @@ jobs:
               tag_name: counter,
               name: counter,
               prerelease: false,
-            });
-
-            // Create the counter tag
-            await github.rest.git.createRef({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              ref: `refs/tags/${counter}`,
-              sha: '${{ github.sha }}',
             });
 
             // Clean up dev tag
