@@ -93,16 +93,19 @@ function platformFilename(): string | null {
   return map[key] ?? null;
 }
 
+/** Package root is one directory up from src/. */
+const packageRoot = resolve(__dirname, "..");
+
 /** Workspace root is 2 directories up from crates/napi/. */
-const workspaceRoot = resolve(__dirname, "..", "..");
+const workspaceRoot = resolve(packageRoot, "..", "..");
 
 const filename = platformFilename();
 
 const candidates: string[] = [
-  // 1. Prebuilt alongside this file (placed by `node build.mjs`)
-  filename ? join(__dirname, filename) : null,
+  // 1. Prebuilt alongside package root (placed by `node build.mjs`)
+  filename ? join(packageRoot, filename) : null,
   // 2. Generic prebuilt name
-  join(__dirname, "soll-napi.node"),
+  join(packageRoot, "soll-napi.node"),
   // 3. Raw cargo debug output (macOS dylib)
   join(workspaceRoot, "target", "debug", "libsoll_napi.dylib"),
   // 4. Raw cargo debug output (Linux .so)
