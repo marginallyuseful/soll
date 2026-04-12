@@ -19849,7 +19849,7 @@ function generateFormula(name, version, assets) {
   end
 
   def install
-    bin.install "${name}"
+    bin.install Dir.glob("*").first => "${name}"
   end
 
   test do

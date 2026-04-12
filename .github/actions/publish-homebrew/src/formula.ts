@@ -54,7 +54,7 @@ export function generateFormula(
   end
 
   def install
-    bin.install "${name}"
+    bin.install Dir.glob("*").first => "${name}"
   end
 
   test do
