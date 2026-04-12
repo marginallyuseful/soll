@@ -1,6 +1,7 @@
 /target
 /mutants.out
 /.repo-cache/
+packages/tests/.oss-cache/
 /.claude/.worktrees/
 node_modules/
 **/node_modules/
