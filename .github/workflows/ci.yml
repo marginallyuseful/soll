@@ -143,20 +143,26 @@ jobs:
 
   # ─── Check workspace packages ─────────────────────────────────────
   check-packages:
-    needs: scope
+    needs: [scope, build-napi]
     runs-on: blacksmith-4vcpu-ubuntu-2404
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@v6
 
+      - uses: actions/download-artifact@v4
+        with:
+          name: napi-linux-x64-gnu
+          path: crates/napi
+
       - uses: jdx/mise-action@v2
         with:
           cache: true
-          install_args: "node pnpm rust"
+          install_args: "node pnpm"
 
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @marginallyuseful/soll-native run build
+      - name: Compile napi TypeScript loader
+        run: cd crates/napi && npx tsc
       - run: pnpm -r --filter './packages/*' run build
       - run: pnpm -r --filter './packages/*' run typecheck
       - run: pnpm -r --filter './packages/*' run test
