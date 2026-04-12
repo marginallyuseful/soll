@@ -23,7 +23,7 @@
         "crates/watchman/README.md"
       ],
       "smart": {
-        "specific": "Produces crates/watchman/ with Cargo.toml (depends on filescope-core), src/lib.rs (re-exports socket + client modules), src/socket.rs (discover_socket fn), README.md.",
+        "specific": "Produces crates/watchman/ with Cargo.toml (depends on soll-core), src/lib.rs (re-exports socket + client modules), src/socket.rs (discover_socket fn), README.md.",
         "measurable": "cargo xtask verify --filter socket_tests exits 0.",
         "actionable": "Yes — pure function checking env vars and filesystem paths, no external dependencies.",
         "relevant": "WATCH-002 depends on socket discovery to connect to Watchman.",

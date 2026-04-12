@@ -2,11 +2,11 @@
 
 ## Problem Statement
 
-FileScope supports TypeScript/JavaScript, Kotlin, and PHP but cannot analyze Rust projects. Rust is a first-class target mentioned in both the concept doc and tech strategy. Without Rust support, FileScope cannot be dogfooded on its own Cargo workspace, and Rust teams cannot scope their workflows to affected files.
+Soll supports TypeScript/JavaScript, Kotlin, and PHP but cannot analyze Rust projects. Rust is a first-class target mentioned in both the concept doc and tech strategy. Without Rust support, Soll cannot be dogfooded on its own Cargo workspace, and Rust teams cannot scope their workflows to affected files.
 
 ## Goal
 
-Broad Rust ecosystem support — arbitrary Cargo workspaces, all editions, single-crate and multi-crate projects. FileScope's own workspace is the first validation target.
+Broad Rust ecosystem support — arbitrary Cargo workspaces, all editions, single-crate and multi-crate projects. Soll's own workspace is the first validation target.
 
 ## Scope
 
@@ -227,7 +227,7 @@ All `.rs` files are included via git-based filesystem discovery. No mod-tree wal
 
 ## Dogfooding Validation
 
-First validation target: FileScope's own Cargo workspace.
+First validation target: Soll's own Cargo workspace.
 
 **Exercises:** virtual workspace, `members = ["crates/*"]` glob, cross-crate path deps, nested module trees, `pub use` re-exports, `#[cfg(test)]` modules, integration test files.
 

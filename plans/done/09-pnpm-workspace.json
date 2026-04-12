@@ -21,7 +21,7 @@
       ],
       "smart": {
         "specific": "Produces pnpm-workspace.yaml with packages/* glob and root package.json with private:true, workspace scripts (build, test, typecheck), and typescript devDependency.",
-        "measurable": "pnpm install at repo root succeeds and recognises @file-scopr/jest as a workspace package.",
+        "measurable": "pnpm install at repo root succeeds and recognises @soll/jest as a workspace package.",
         "actionable": "Yes — standard pnpm workspace setup, all info in the brief.",
         "relevant": "All subsequent tasks depend on the workspace being configured.",
         "timebound": "Yes — two small files, completable in one agent session."
@@ -31,7 +31,7 @@
     },
     {
       "id": "PNPM-002",
-      "title": "Migrate @file-scopr/jest to workspace",
+      "title": "Migrate @soll/jest to workspace",
       "status": "done",
       "depends_on": [
         "PNPM-001"
@@ -42,15 +42,15 @@
         "packages/jest/package.json"
       ],
       "interface_contract": "// packages/jest/package.json changes:\n// 1. Remove \"dependencies\" block (typescript moves to root devDependencies)\n// 2. No local package-lock.json\n// 3. No local node_modules (recreated by workspace install)\n\n// Delete: packages/jest/package-lock.json\n// Delete: packages/jest/node_modules/",
-      "test_file": "N/A — verified by pnpm install + pnpm --filter @file-scopr/jest test",
+      "test_file": "N/A — verified by pnpm install + pnpm --filter @soll/jest test",
       "test_filter": "N/A",
-      "verify_command": "pnpm install && pnpm --filter @file-scopr/jest test",
+      "verify_command": "pnpm install && pnpm --filter @soll/jest test",
       "deliverables": [
         "packages/jest/package.json"
       ],
       "smart": {
         "specific": "Updated packages/jest/package.json without typescript in dependencies; deleted package-lock.json and node_modules.",
-        "measurable": "pnpm install succeeds and pnpm --filter @file-scopr/jest test runs the jest test suite.",
+        "measurable": "pnpm install succeeds and pnpm --filter @soll/jest test runs the jest test suite.",
         "actionable": "Yes — straightforward package.json edit and file deletions.",
         "relevant": "Required for workspace-level install and scripts to work (PNPM-003).",
         "timebound": "Yes — minor edits and deletions, completable in one agent session."
@@ -65,13 +65,13 @@
       "depends_on": [
         "PNPM-002"
       ],
-      "objective": "Validate that all workspace-level scripts work end-to-end: pnpm -r build, pnpm -r test, pnpm -r typecheck, and pnpm --filter @file-scopr/jest test. Fix any issues discovered.",
+      "objective": "Validate that all workspace-level scripts work end-to-end: pnpm -r build, pnpm -r test, pnpm -r typecheck, and pnpm --filter @soll/jest test. Fix any issues discovered.",
       "context_files": [
         "docs/briefs/09-pnpm-workspace.md",
         "package.json",
         "packages/jest/package.json"
       ],
-      "interface_contract": "// All commands must exit 0:\n// pnpm -r build\n// pnpm -r test\n// pnpm -r typecheck\n// pnpm --filter @file-scopr/jest test",
+      "interface_contract": "// All commands must exit 0:\n// pnpm -r build\n// pnpm -r test\n// pnpm -r typecheck\n// pnpm --filter @soll/jest test",
       "test_file": "N/A — verified by running workspace scripts",
       "test_filter": "N/A",
       "verify_command": "pnpm -r build && pnpm -r test && pnpm -r typecheck",

@@ -2,7 +2,7 @@
 
 ## Problem Statement
 
-Three issues observed when running `filescope affected` against a real-world monorepo (~926 files):
+Three issues observed when running `soll affected` against a real-world monorepo (~926 files):
 
 ### 1. Absolute paths in output
 

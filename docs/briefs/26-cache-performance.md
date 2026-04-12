@@ -82,7 +82,7 @@ cache materialization → ~20ms total).
 ### 2. Cached Extension Index
 
 The `ExtensionIndex` (`FxHashMap<String, String>`, ~350K entries) is a
-pure function of the file set. Persist to `.filescope/cache.ext-index`.
+pure function of the file set. Persist to `.soll/cache.ext-index`.
 
 **Invalidation key:** `xxh3_64(order_independent_file_set_hash)`. If a
 file is added, removed, or renamed, the key changes and the index is
@@ -92,7 +92,7 @@ rebuilt. Content changes don't affect it.
 
 ### 3. Cached Topology
 
-`WorkspaceTopology` is persisted to `.filescope/cache.topology`.
+`WorkspaceTopology` is persisted to `.soll/cache.topology`.
 
 **Invalidation key:** `xxh3_64(file_set_hash + sorted_package_json_content_hashes)`.
 The topology depends on which files exist (to discover package.json

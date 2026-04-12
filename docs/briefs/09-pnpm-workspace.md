@@ -2,7 +2,7 @@
 
 ## Problem
 
-The `packages/` directory contains TypeScript packages (currently `@file-scopr/jest`) that manage
+The `packages/` directory contains TypeScript packages (currently `@soll/jest`) that manage
 dependencies independently with per-package `package-lock.json` and local `node_modules`. There is no
 root-level workspace configuration, which means:
 
@@ -24,7 +24,7 @@ compound.
 pnpm install
 
 # Workspace-aware scripts
-pnpm --filter @file-scopr/jest test
+pnpm --filter @soll/jest test
 pnpm -r build        # build all packages in dependency order
 pnpm -r test         # test all packages
 ```
@@ -69,7 +69,7 @@ Minimal root package — not published, just orchestrates the workspace:
   `devDependencies` with `catalog:` / shared version)
 - Remove local `package-lock.json` and `node_modules` (replaced by workspace-level lockfile and
   hoisted `node_modules`)
-- Ensure `"name"` follows `@file-scopr/<pkg>` convention (already done for jest)
+- Ensure `"name"` follows `@soll/<pkg>` convention (already done for jest)
 
 ### `.npmrc` (optional)
 
@@ -111,7 +111,7 @@ first.
 
 ---
 
-### PNPM-002 — Migrate `@file-scopr/jest` to workspace
+### PNPM-002 — Migrate `@soll/jest` to workspace
 
 **Deliverable:** Updated `packages/jest/package.json`, removed local lockfile and node_modules.
 
@@ -119,7 +119,7 @@ first.
 - `packages/jest/package-lock.json` is deleted
 - `packages/jest/node_modules/` is deleted (will be recreated by workspace install)
 - `typescript` is removed from `packages/jest/dependencies` (kept in `devDependencies` or root)
-- `pnpm install` at root succeeds and resolves all deps for `@file-scopr/jest`
+- `pnpm install` at root succeeds and resolves all deps for `@soll/jest`
 
 ---
 
@@ -128,9 +128,9 @@ first.
 **Deliverable:** All workspace-level scripts work end-to-end.
 
 **Smart criteria:**
-- `pnpm -r build` compiles `@file-scopr/jest` successfully
-- `pnpm -r test` runs jest tests for `@file-scopr/jest` successfully
-- `pnpm --filter @file-scopr/jest test` runs only the jest package tests
+- `pnpm -r build` compiles `@soll/jest` successfully
+- `pnpm -r test` runs jest tests for `@soll/jest` successfully
+- `pnpm --filter @soll/jest test` runs only the jest package tests
 - `pnpm -r typecheck` passes
 
 ---
@@ -159,7 +159,7 @@ pnpm -r test
 pnpm -r typecheck
 
 # 3. Filtering works
-pnpm --filter @file-scopr/jest test
+pnpm --filter @soll/jest test
 ```
 
 ---

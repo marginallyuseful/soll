@@ -41,7 +41,7 @@
         "crates/integration-tests/src/suite.rs",
         "tools/"
       ],
-      "interface_contract": "CLI: deno run --allow-read --allow-env tools/tsc-oracle.ts --root <path> --changed <rel-path> [--exclude-prefix <prefix>]... | Output JSON: { edges: Record<string, string[]>, affected: string[], files: string[] } where all paths are repo-root-relative. Collects .ts files matching filescope's logic (skip node_modules, dist, .git, .d.ts, .tsx). Resolves imports via ts.resolveModuleName with nearest tsconfig.json compilerOptions. Computes affected set via BFS on reverse edges.",
+      "interface_contract": "CLI: deno run --allow-read --allow-env tools/tsc-oracle.ts --root <path> --changed <rel-path> [--exclude-prefix <prefix>]... | Output JSON: { edges: Record<string, string[]>, affected: string[], files: string[] } where all paths are repo-root-relative. Collects .ts files matching soll's logic (skip node_modules, dist, .git, .d.ts, .tsx). Resolves imports via ts.resolveModuleName with nearest tsconfig.json compilerOptions. Computes affected set via BFS on reverse edges.",
       "test_file": "tools/tsc-oracle.test.ts",
       "test_filter": "oracle",
       "verify_command": "deno test --allow-read --allow-env --allow-write tools/tsc-oracle.test.ts",
@@ -68,7 +68,7 @@
         "ORACLE-001",
         "ORACLE-002"
       ],
-      "objective": "After running the standard suite, check_repo extracts filescope's edges and affected set from RepoBuildOutput, spawns the tsc-oracle Deno script, parses its JSON output, and compares both edge sets and affected sets — hard-failing on any missing edges or affected files.",
+      "objective": "After running the standard suite, check_repo extracts soll's edges and affected set from RepoBuildOutput, spawns the tsc-oracle Deno script, parses its JSON output, and compares both edge sets and affected sets — hard-failing on any missing edges or affected files.",
       "context_files": [
         "crates/xtask/src/check_repo.rs",
         "crates/integration-tests/src/suite.rs",
@@ -77,7 +77,7 @@
         "crates/graph/src/build.rs",
         "tools/tsc-oracle.ts"
       ],
-      "interface_contract": "In check_repo::run: (1) call build_repo_graph then assert_standard_suite, (2) extract filescope edges as HashMap<String, BTreeSet<String>> from graph + interner, (3) extract affected set as BTreeSet<String>, (4) spawn deno run tools/tsc-oracle.ts with --root fixture.root --changed changed_file and --exclude-prefix flags, (5) parse JSON stdout into OracleOutput { edges, affected, files }, (6) compare edges — report extra/missing, (7) compare affected — hard fail if oracle has files filescope missed, extra filescope files are OK (conservative).",
+      "interface_contract": "In check_repo::run: (1) call build_repo_graph then assert_standard_suite, (2) extract soll edges as HashMap<String, BTreeSet<String>> from graph + interner, (3) extract affected set as BTreeSet<String>, (4) spawn deno run tools/tsc-oracle.ts with --root fixture.root --changed changed_file and --exclude-prefix flags, (5) parse JSON stdout into OracleOutput { edges, affected, files }, (6) compare edges — report extra/missing, (7) compare affected — hard fail if oracle has files soll missed, extra soll files are OK (conservative).",
       "test_file": "crates/xtask/src/check_repo.rs",
       "test_filter": "check_repo",
       "verify_command": "cargo run -p xtask -- verify",
@@ -88,7 +88,7 @@
         "specific": "Modifies check_repo.rs to call build_repo_graph/assert_standard_suite instead of run_standard_suite, adds oracle spawn + JSON parse + comparison logic with edge diff and affected diff.",
         "measurable": "cargo run -p xtask -- verify exits 0. Manual test: cargo run -p xtask -- check-repo with a cached repo prints oracle comparison results.",
         "actionable": "Yes — RepoBuildOutput exposes graph and interner. Oracle JSON contract is defined. Comparison is set difference.",
-        "relevant": "End goal — validates filescope's import graph against tsc ground truth.",
+        "relevant": "End goal — validates soll's import graph against tsc ground truth.",
         "timebound": "Yes — subprocess spawn, JSON parse, two set comparisons."
       },
       "notes": "Use std::process::Command to spawn deno. Locate tools/tsc-oracle.ts relative to CARGO_MANIFEST_DIR (workspace root). For edge extraction: iterate graph.nodes(), for each node get graph.imports(id), resolve FileIds to relative paths via interner. The oracle script path should be resolved from the workspace root.",

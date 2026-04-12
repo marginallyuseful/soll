@@ -1,17 +1,17 @@
-# filescope-watchman
+# soll-watchman
 
-Watchman socket discovery and client communication for FileScope.
+Watchman socket discovery and client communication for Soll.
 
 ## Why this crate exists
 
-FileScope can use [Watchman](https://facebook.github.io/watchman/) as a
+Soll can use [Watchman](https://facebook.github.io/watchman/) as a
 high-performance file-change notification source. Instead of walking directories
-and stat-ing every file, FileScope asks the Watchman daemon which files changed
+and stat-ing every file, Soll asks the Watchman daemon which files changed
 since a given clock, dramatically reducing I/O on large repositories.
 
 This crate encapsulates all Watchman-specific logic: finding the daemon socket,
 speaking its JSON-over-Unix-socket protocol, and translating responses into
-FileScope-native types.
+Soll-native types.
 
 ## Where it sits in the architecture
 
@@ -21,14 +21,14 @@ discovery ──→ watchman (socket discovery + client)
                 └──→ Watchman daemon (external process)
 ```
 
-The `discovery` crate calls into `filescope-watchman` to detect whether Watchman
+The `discovery` crate calls into `soll-watchman` to detect whether Watchman
 is available and to query for changed files. No other crate depends on Watchman
 directly.
 
 ## How to use it
 
 ```rust
-use filescope_watchman::socket::discover_socket;
+use soll_watchman::socket::discover_socket;
 
 // Check if Watchman is available
 if let Some(sock_path) = discover_socket() {

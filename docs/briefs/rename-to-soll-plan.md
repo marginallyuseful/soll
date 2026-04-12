@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Rename all project references from FileScope/file-scopr/filescope to Soll across Rust, Node.js, JVM, config, and documentation layers.
+**Goal:** Rename all project references from Soll/soll/soll to Soll across Rust, Node.js, JVM, config, and documentation layers.
 
 **Architecture:** Big-bang mechanical rename — scripted find-and-replace per layer, one commit per layer, final verification at the end. ~293 Rust files, ~1518 Rust occurrences, plus Node.js/JVM/docs.
 
@@ -15,7 +15,7 @@
 All 17 Cargo.toml files need crate name and dependency updates. Cargo.lock will be regenerated after.
 
 **Files:**
-- Modify: `Cargo.toml` (workspace root — no changes needed, no filescope references)
+- Modify: `Cargo.toml` (workspace root — no changes needed, no soll references)
 - Modify: `crates/cli/Cargo.toml`
 - Modify: `crates/core/Cargo.toml`
 - Modify: `crates/discovery/Cargo.toml`
@@ -41,29 +41,29 @@ Use sed to replace in all Cargo.toml files:
 ```bash
 # In all Cargo.toml files under crates/:
 find crates/ -name 'Cargo.toml' -exec sed -i '' \
-  -e 's/name = "filescope-/name = "soll-/g' \
-  -e 's/name = "filescope_/name = "soll_/g' \
-  -e 's/name = "filescope"/name = "soll"/g' \
-  -e 's/filescope-core/soll-core/g' \
-  -e 's/filescope-discovery/soll-discovery/g' \
-  -e 's/filescope-facts/soll-facts/g' \
-  -e 's/filescope-git-index/soll-git-index/g' \
-  -e 's/filescope-git-odb/soll-git-odb/g' \
-  -e 's/filescope-graph/soll-graph/g' \
-  -e 's/filescope-jni/soll-jni/g' \
-  -e 's/filescope-lockfile/soll-lockfile/g' \
-  -e 's/filescope-napi/soll-napi/g' \
-  -e 's/filescope-parser/soll-parser/g' \
-  -e 's/filescope-resolver/soll-resolver/g' \
-  -e 's/filescope-store/soll-store/g' \
-  -e 's/filescope-watchman/soll-watchman/g' \
-  -e 's/filescope-cli/soll-cli/g' \
+  -e 's/name = "soll-/name = "soll-/g' \
+  -e 's/name = "soll_/name = "soll_/g' \
+  -e 's/name = "soll"/name = "soll"/g' \
+  -e 's/soll-core/soll-core/g' \
+  -e 's/soll-discovery/soll-discovery/g' \
+  -e 's/soll-facts/soll-facts/g' \
+  -e 's/soll-git-index/soll-git-index/g' \
+  -e 's/soll-git-odb/soll-git-odb/g' \
+  -e 's/soll-graph/soll-graph/g' \
+  -e 's/soll-jni/soll-jni/g' \
+  -e 's/soll-lockfile/soll-lockfile/g' \
+  -e 's/soll-napi/soll-napi/g' \
+  -e 's/soll-parser/soll-parser/g' \
+  -e 's/soll-resolver/soll-resolver/g' \
+  -e 's/soll-store/soll-store/g' \
+  -e 's/soll-watchman/soll-watchman/g' \
+  -e 's/soll-cli/soll-cli/g' \
   {} +
 ```
 
 - [ ] **Step 2: Fix the CLI Cargo.toml lib and bin names**
 
-In `crates/cli/Cargo.toml`, the lib name `filescope_cli` and bin name `filescope` need specific attention:
+In `crates/cli/Cargo.toml`, the lib name `soll_cli` and bin name `soll` need specific attention:
 
 ```toml
 [lib]
@@ -75,10 +75,10 @@ name = "soll"
 path = "src/main.rs"
 ```
 
-- [ ] **Step 3: Verify all Cargo.toml files have no remaining filescope references**
+- [ ] **Step 3: Verify all Cargo.toml files have no remaining soll references**
 
 ```bash
-grep -r 'filescope' crates/*/Cargo.toml
+grep -r 'soll' crates/*/Cargo.toml
 # Expected: no output
 ```
 
@@ -97,7 +97,7 @@ cargo build 2>&1 | head -50
 # The Cargo.toml layer is correct if cargo can resolve all crate dependencies
 ```
 
-Actually, cargo build will fail because the source code still uses `filescope_*` module names. That's expected — we verify after Task 2.
+Actually, cargo build will fail because the source code still uses `soll_*` module names. That's expected — we verify after Task 2.
 
 - [ ] **Step 6: Verify Cargo.toml dependency resolution works**
 
@@ -119,88 +119,88 @@ cargo metadata --format-version 1 | head -5
 
 | Pattern | Replacement | Context |
 |---------|-------------|---------|
-| `FilescopeConfig` | `SollConfig` | Struct name in core/src/config.rs |
-| `FileScopeJni` | `SollJni` | Struct name in jni/src/lib.rs |
-| `FileScopeInner` | `SollInner` | Struct name in napi/ |
-| `FileScope` | `Soll` | Class name references (napi, jni, docs) |
-| `filescope_core` | `soll_core` | Module/crate name |
-| `filescope_discovery` | `soll_discovery` | Module/crate name |
-| `filescope_facts` | `soll_facts` | Module/crate name |
-| `filescope_git_index` | `soll_git_index` | Module/crate name |
-| `filescope_git_odb` | `soll_git_odb` | Module/crate name |
-| `filescope_graph` | `soll_graph` | Module/crate name |
-| `filescope_jni` | `soll_jni` | Module/crate name |
-| `filescope_lockfile` | `soll_lockfile` | Module/crate name |
-| `filescope_napi` | `soll_napi` | Module/crate name |
-| `filescope_parser` | `soll_parser` | Module/crate name |
-| `filescope_resolver` | `soll_resolver` | Module/crate name |
-| `filescope_store` | `soll_store` | Module/crate name |
-| `filescope_watchman` | `soll_watchman` | Module/crate name |
-| `filescope_cli` | `soll_cli` | Module/crate name |
-| `filescope-core` | `soll-core` | Crate name in comments/strings |
-| `filescope-discovery` | `soll-discovery` | Crate name in comments/strings |
-| `filescope-facts` | `soll-facts` | Crate name in comments/strings |
-| `filescope-git-index` | `soll-git-index` | Crate name in comments/strings |
-| `filescope-git-odb` | `soll-git-odb` | Crate name in comments/strings |
-| `filescope-graph` | `soll-graph` | Crate name in comments/strings |
-| `filescope-jni` | `soll-jni` | Crate name in comments/strings |
-| `filescope-lockfile` | `soll-lockfile` | Crate name in comments/strings |
-| `filescope-napi` | `soll-napi` | Crate name in comments/strings |
-| `filescope-parser` | `soll-parser` | Crate name in comments/strings |
-| `filescope-resolver` | `soll-resolver` | Crate name in comments/strings |
-| `filescope-store` | `soll-store` | Crate name in comments/strings |
-| `filescope-watchman` | `soll-watchman` | Crate name in comments/strings |
-| `filescope-cli` | `soll-cli` | Crate name in comments/strings |
-| `filescope.toml` | `soll.toml` | Config file reference |
-| `.filescope/` | `.soll/` | Cache directory reference |
-| `.filescope` | `.soll` | Cache directory reference (without trailing slash) |
-| `filescope` | `soll` | Remaining: binary name, generic references |
+| `SollConfig` | `SollConfig` | Struct name in core/src/config.rs |
+| `SollJni` | `SollJni` | Struct name in jni/src/lib.rs |
+| `SollInner` | `SollInner` | Struct name in napi/ |
+| `Soll` | `Soll` | Class name references (napi, jni, docs) |
+| `soll_core` | `soll_core` | Module/crate name |
+| `soll_discovery` | `soll_discovery` | Module/crate name |
+| `soll_facts` | `soll_facts` | Module/crate name |
+| `soll_git_index` | `soll_git_index` | Module/crate name |
+| `soll_git_odb` | `soll_git_odb` | Module/crate name |
+| `soll_graph` | `soll_graph` | Module/crate name |
+| `soll_jni` | `soll_jni` | Module/crate name |
+| `soll_lockfile` | `soll_lockfile` | Module/crate name |
+| `soll_napi` | `soll_napi` | Module/crate name |
+| `soll_parser` | `soll_parser` | Module/crate name |
+| `soll_resolver` | `soll_resolver` | Module/crate name |
+| `soll_store` | `soll_store` | Module/crate name |
+| `soll_watchman` | `soll_watchman` | Module/crate name |
+| `soll_cli` | `soll_cli` | Module/crate name |
+| `soll-core` | `soll-core` | Crate name in comments/strings |
+| `soll-discovery` | `soll-discovery` | Crate name in comments/strings |
+| `soll-facts` | `soll-facts` | Crate name in comments/strings |
+| `soll-git-index` | `soll-git-index` | Crate name in comments/strings |
+| `soll-git-odb` | `soll-git-odb` | Crate name in comments/strings |
+| `soll-graph` | `soll-graph` | Crate name in comments/strings |
+| `soll-jni` | `soll-jni` | Crate name in comments/strings |
+| `soll-lockfile` | `soll-lockfile` | Crate name in comments/strings |
+| `soll-napi` | `soll-napi` | Crate name in comments/strings |
+| `soll-parser` | `soll-parser` | Crate name in comments/strings |
+| `soll-resolver` | `soll-resolver` | Crate name in comments/strings |
+| `soll-store` | `soll-store` | Crate name in comments/strings |
+| `soll-watchman` | `soll-watchman` | Crate name in comments/strings |
+| `soll-cli` | `soll-cli` | Crate name in comments/strings |
+| `soll.toml` | `soll.toml` | Config file reference |
+| `.soll/` | `.soll/` | Cache directory reference |
+| `.soll` | `.soll` | Cache directory reference (without trailing slash) |
+| `soll` | `soll` | Remaining: binary name, generic references |
 
 - [ ] **Step 1: Run scripted replacement on all .rs files**
 
 ```bash
 find crates/ -name '*.rs' -exec sed -i '' \
-  -e 's/FilescopeConfig/SollConfig/g' \
-  -e 's/FileScopeJni/SollJni/g' \
-  -e 's/FileScopeInner/SollInner/g' \
-  -e 's/FileScope/Soll/g' \
-  -e 's/filescope_core/soll_core/g' \
-  -e 's/filescope_discovery/soll_discovery/g' \
-  -e 's/filescope_facts/soll_facts/g' \
-  -e 's/filescope_git_index/soll_git_index/g' \
-  -e 's/filescope_git_odb/soll_git_odb/g' \
-  -e 's/filescope_graph/soll_graph/g' \
-  -e 's/filescope_jni/soll_jni/g' \
-  -e 's/filescope_lockfile/soll_lockfile/g' \
-  -e 's/filescope_napi/soll_napi/g' \
-  -e 's/filescope_parser/soll_parser/g' \
-  -e 's/filescope_resolver/soll_resolver/g' \
-  -e 's/filescope_store/soll_store/g' \
-  -e 's/filescope_watchman/soll_watchman/g' \
-  -e 's/filescope_cli/soll_cli/g' \
-  -e 's/filescope-core/soll-core/g' \
-  -e 's/filescope-discovery/soll-discovery/g' \
-  -e 's/filescope-facts/soll-facts/g' \
-  -e 's/filescope-git-index/soll-git-index/g' \
-  -e 's/filescope-git-odb/soll-git-odb/g' \
-  -e 's/filescope-graph/soll-graph/g' \
-  -e 's/filescope-jni/soll-jni/g' \
-  -e 's/filescope-lockfile/soll-lockfile/g' \
-  -e 's/filescope-napi/soll-napi/g' \
-  -e 's/filescope-parser/soll-parser/g' \
-  -e 's/filescope-resolver/soll-resolver/g' \
-  -e 's/filescope-store/soll-store/g' \
-  -e 's/filescope-watchman/soll-watchman/g' \
-  -e 's/filescope-cli/soll-cli/g' \
-  -e 's/filescope\.toml/soll.toml/g' \
-  -e 's/\.filescope/\.soll/g' \
-  -e 's/filescope/soll/g' \
+  -e 's/SollConfig/SollConfig/g' \
+  -e 's/SollJni/SollJni/g' \
+  -e 's/SollInner/SollInner/g' \
+  -e 's/Soll/Soll/g' \
+  -e 's/soll_core/soll_core/g' \
+  -e 's/soll_discovery/soll_discovery/g' \
+  -e 's/soll_facts/soll_facts/g' \
+  -e 's/soll_git_index/soll_git_index/g' \
+  -e 's/soll_git_odb/soll_git_odb/g' \
+  -e 's/soll_graph/soll_graph/g' \
+  -e 's/soll_jni/soll_jni/g' \
+  -e 's/soll_lockfile/soll_lockfile/g' \
+  -e 's/soll_napi/soll_napi/g' \
+  -e 's/soll_parser/soll_parser/g' \
+  -e 's/soll_resolver/soll_resolver/g' \
+  -e 's/soll_store/soll_store/g' \
+  -e 's/soll_watchman/soll_watchman/g' \
+  -e 's/soll_cli/soll_cli/g' \
+  -e 's/soll-core/soll-core/g' \
+  -e 's/soll-discovery/soll-discovery/g' \
+  -e 's/soll-facts/soll-facts/g' \
+  -e 's/soll-git-index/soll-git-index/g' \
+  -e 's/soll-git-odb/soll-git-odb/g' \
+  -e 's/soll-graph/soll-graph/g' \
+  -e 's/soll-jni/soll-jni/g' \
+  -e 's/soll-lockfile/soll-lockfile/g' \
+  -e 's/soll-napi/soll-napi/g' \
+  -e 's/soll-parser/soll-parser/g' \
+  -e 's/soll-resolver/soll-resolver/g' \
+  -e 's/soll-store/soll-store/g' \
+  -e 's/soll-watchman/soll-watchman/g' \
+  -e 's/soll-cli/soll-cli/g' \
+  -e 's/soll\.toml/soll.toml/g' \
+  -e 's/\.soll/\.soll/g' \
+  -e 's/soll/soll/g' \
   {} +
 ```
 
 - [ ] **Step 2: Handle JNI function names specifically**
 
-The JNI exports in `crates/jni/src/lib.rs` have Java-convention function names. The sed above will have converted `Java_dev_filescope_FileScope_` to `Java_dev_soll_Soll_`. We need to fix these to the full package path:
+The JNI exports in `crates/jni/src/lib.rs` have Java-convention function names. The sed above will have converted `Java_dev_soll_Soll_` to `Java_dev_soll_Soll_`. We need to fix these to the full package path:
 
 ```bash
 sed -i '' \
@@ -209,12 +209,12 @@ sed -i '' \
   crates/jni/src/lib.rs
 ```
 
-Also update the doc comment Java example class reference from `dev.soll.Soll` to `dev.marginallyuseful.soll.Soll`.
+Also update the doc comment Java example class reference from `dev.marginallyuseful.soll.Soll` to `dev.marginallyuseful.soll.Soll`.
 
-- [ ] **Step 3: Verify no remaining filescope references in .rs files**
+- [ ] **Step 3: Verify no remaining soll references in .rs files**
 
 ```bash
-grep -r 'filescope\|FileScope\|FILESCOPE' crates/ --include='*.rs' | head -20
+grep -r 'soll\|Soll\|SOLL' crates/ --include='*.rs' | head -20
 # Expected: no output
 ```
 
@@ -243,9 +243,9 @@ cargo fmt --check && cargo clippy -- -D warnings
 
 ```bash
 git add -A
-git commit -m "refactor: rename filescope → soll in Rust layer
+git commit -m "refactor: rename soll → soll in Rust layer
 
-Renames all 14 crates from filescope-* to soll-*, updates binary name
+Renames all 14 crates from soll-* to soll-*, updates binary name
 to soll, and updates all source references across 293 .rs files."
 ```
 
@@ -268,26 +268,26 @@ to soll, and updates all source references across 293 .rs files."
 
 | Pattern | Replacement |
 |---------|-------------|
-| `@file-scopr/native` | `@soll/native` |
-| `@file-scopr/jest` | `@soll/jest` |
-| `@file-scopr/tsc-oracle` | `@soll/tsc-oracle` |
-| `file-scopr` | `soll` |
-| `filescope-napi` | `soll-napi` |
-| `filescope_napi` | `soll_napi` |
-| `libfilescope_napi` | `libsoll_napi` |
-| `filescope` | `soll` |
-| `FileScope` | `Soll` |
+| `@soll/native` | `@soll/native` |
+| `@soll/jest` | `@soll/jest` |
+| `@soll/tsc-oracle` | `@soll/tsc-oracle` |
+| `soll` | `soll` |
+| `soll-napi` | `soll-napi` |
+| `soll_napi` | `soll_napi` |
+| `libsoll_napi` | `libsoll_napi` |
+| `soll` | `soll` |
+| `Soll` | `Soll` |
 
 - [ ] **Step 1: Run scripted replacement on package.json files**
 
 ```bash
 for f in crates/napi/package.json packages/jest/package.json packages/tsc-oracle/package.json; do
   sed -i '' \
-    -e 's/@file-scopr\/native/@soll\/native/g' \
-    -e 's/@file-scopr\/jest/@soll\/jest/g' \
-    -e 's/@file-scopr\/tsc-oracle/@soll\/tsc-oracle/g' \
-    -e 's/file-scopr/soll/g' \
-    -e 's/filescope/soll/g' \
+    -e 's/@soll\/native/@soll\/native/g' \
+    -e 's/@soll\/jest/@soll\/jest/g' \
+    -e 's/@soll\/tsc-oracle/@soll\/tsc-oracle/g' \
+    -e 's/soll/soll/g' \
+    -e 's/soll/soll/g' \
     "$f"
 done
 ```
@@ -296,11 +296,11 @@ done
 
 ```bash
 sed -i '' \
-  -e 's/filescope-napi/soll-napi/g' \
-  -e 's/filescope_napi/soll_napi/g' \
-  -e 's/libfilescope_napi/libsoll_napi/g' \
-  -e 's/@file-scopr\/native/@soll\/native/g' \
-  -e 's/filescope/soll/g' \
+  -e 's/soll-napi/soll-napi/g' \
+  -e 's/soll_napi/soll_napi/g' \
+  -e 's/libsoll_napi/libsoll_napi/g' \
+  -e 's/@soll\/native/@soll\/native/g' \
+  -e 's/soll/soll/g' \
   crates/napi/index.js
 ```
 
@@ -308,9 +308,9 @@ sed -i '' \
 
 ```bash
 sed -i '' \
-  -e 's/@file-scopr\/native/@soll\/native/g' \
-  -e 's/FileScope/Soll/g' \
-  -e 's/filescope/soll/g' \
+  -e 's/@soll\/native/@soll\/native/g' \
+  -e 's/Soll/Soll/g' \
+  -e 's/soll/soll/g' \
   crates/napi/index.d.ts
 ```
 
@@ -319,14 +319,14 @@ sed -i '' \
 ```bash
 for f in crates/napi/build.mjs packages/jest/build.mjs packages/tsc-oracle/build.mjs; do
   sed -i '' \
-    -e 's/filescope-napi/soll-napi/g' \
-    -e 's/filescope_napi/soll_napi/g' \
-    -e 's/libfilescope_napi/libsoll_napi/g' \
-    -e 's/@file-scopr\/native/@soll\/native/g' \
-    -e 's/@file-scopr\/jest/@soll\/jest/g' \
-    -e 's/@file-scopr\/tsc-oracle/@soll\/tsc-oracle/g' \
-    -e 's/file-scopr/soll/g' \
-    -e 's/filescope/soll/g' \
+    -e 's/soll-napi/soll-napi/g' \
+    -e 's/soll_napi/soll_napi/g' \
+    -e 's/libsoll_napi/libsoll_napi/g' \
+    -e 's/@soll\/native/@soll\/native/g' \
+    -e 's/@soll\/jest/@soll\/jest/g' \
+    -e 's/@soll\/tsc-oracle/@soll\/tsc-oracle/g' \
+    -e 's/soll/soll/g' \
+    -e 's/soll/soll/g' \
     "$f"
 done
 ```
@@ -335,19 +335,19 @@ done
 
 ```bash
 find packages/ -name '*.ts' -exec sed -i '' \
-  -e 's/@file-scopr\/native/@soll\/native/g' \
-  -e 's/@file-scopr\/jest/@soll\/jest/g' \
-  -e 's/@file-scopr\/tsc-oracle/@soll\/tsc-oracle/g' \
-  -e 's/file-scopr/soll/g' \
-  -e 's/FileScope/Soll/g' \
-  -e 's/filescope/soll/g' \
+  -e 's/@soll\/native/@soll\/native/g' \
+  -e 's/@soll\/jest/@soll\/jest/g' \
+  -e 's/@soll\/tsc-oracle/@soll\/tsc-oracle/g' \
+  -e 's/soll/soll/g' \
+  -e 's/Soll/Soll/g' \
+  -e 's/soll/soll/g' \
   {} +
 ```
 
 - [ ] **Step 6: Verify no remaining old references**
 
 ```bash
-grep -r 'filescope\|file-scopr\|FileScope' crates/napi/ packages/ --include='*.js' --include='*.ts' --include='*.mjs' --include='*.json' --include='*.d.ts' | head -20
+grep -r 'soll\|soll\|Soll' crates/napi/ packages/ --include='*.js' --include='*.ts' --include='*.mjs' --include='*.json' --include='*.d.ts' | head -20
 # Expected: no output
 ```
 
@@ -362,7 +362,7 @@ pnpm install
 
 ```bash
 git add -A
-git commit -m "refactor: rename file-scopr → soll in Node.js layer
+git commit -m "refactor: rename soll → soll in Node.js layer
 
 Renames npm packages to @soll/* scope, updates NAPI binary filenames,
 and updates all import/require statements."
@@ -374,9 +374,9 @@ and updates all import/require statements."
 
 **Files:**
 - Modify: `crates/jni/kotlin/build.gradle.kts`
-- Move: `crates/jni/kotlin/src/main/kotlin/dev/filescope/FileScope.kt` → `crates/jni/kotlin/src/main/kotlin/dev/marginallyuseful/soll/Soll.kt`
-- Move: `crates/jni/kotlin/src/main/kotlin/dev/filescope/junit/FileScopeTestFilter.kt` → `crates/jni/kotlin/src/main/kotlin/dev/marginallyuseful/soll/junit/SollTestFilter.kt`
-- Delete: `crates/jni/kotlin/src/main/kotlin/dev/filescope/` (after move)
+- Move: `crates/jni/kotlin/src/main/kotlin/dev/soll/Soll.kt` → `crates/jni/kotlin/src/main/kotlin/dev/marginallyuseful/soll/Soll.kt`
+- Move: `crates/jni/kotlin/src/main/kotlin/dev/soll/junit/SollTestFilter.kt` → `crates/jni/kotlin/src/main/kotlin/dev/marginallyuseful/soll/junit/SollTestFilter.kt`
+- Delete: `crates/jni/kotlin/src/main/kotlin/dev/soll/` (after move)
 
 - [ ] **Step 1: Update build.gradle.kts**
 
@@ -384,8 +384,8 @@ Replace in `crates/jni/kotlin/build.gradle.kts`:
 
 ```bash
 sed -i '' \
-  -e 's/group = "dev.filescope"/group = "dev.marginallyuseful.soll"/g' \
-  -e 's/artifactId = "filescope-junit"/artifactId = "soll-junit"/g' \
+  -e 's/group = "dev.marginallyuseful.soll"/group = "dev.marginallyuseful.soll"/g' \
+  -e 's/artifactId = "soll-junit"/artifactId = "soll-junit"/g' \
   crates/jni/kotlin/build.gradle.kts
 ```
 
@@ -395,10 +395,10 @@ sed -i '' \
 mkdir -p crates/jni/kotlin/src/main/kotlin/dev/marginallyuseful/soll/junit
 ```
 
-- [ ] **Step 3: Move and rename FileScope.kt → Soll.kt**
+- [ ] **Step 3: Move and rename Soll.kt → Soll.kt**
 
 ```bash
-cp crates/jni/kotlin/src/main/kotlin/dev/filescope/FileScope.kt \
+cp crates/jni/kotlin/src/main/kotlin/dev/soll/Soll.kt \
    crates/jni/kotlin/src/main/kotlin/dev/marginallyuseful/soll/Soll.kt
 ```
 
@@ -406,18 +406,18 @@ Then update the content of `Soll.kt`:
 
 ```bash
 sed -i '' \
-  -e 's/package dev.filescope/package dev.marginallyuseful.soll/g' \
-  -e 's/object FileScope/object Soll/g' \
-  -e 's/FileScope/Soll/g' \
-  -e 's/filescope_jni/soll_jni/g' \
-  -e 's/filescope/soll/g' \
+  -e 's/package dev.marginallyuseful.soll/package dev.marginallyuseful.soll/g' \
+  -e 's/object Soll/object Soll/g' \
+  -e 's/Soll/Soll/g' \
+  -e 's/soll_jni/soll_jni/g' \
+  -e 's/soll/soll/g' \
   crates/jni/kotlin/src/main/kotlin/dev/marginallyuseful/soll/Soll.kt
 ```
 
-- [ ] **Step 4: Move and rename FileScopeTestFilter.kt → SollTestFilter.kt**
+- [ ] **Step 4: Move and rename SollTestFilter.kt → SollTestFilter.kt**
 
 ```bash
-cp crates/jni/kotlin/src/main/kotlin/dev/filescope/junit/FileScopeTestFilter.kt \
+cp crates/jni/kotlin/src/main/kotlin/dev/soll/junit/SollTestFilter.kt \
    crates/jni/kotlin/src/main/kotlin/dev/marginallyuseful/soll/junit/SollTestFilter.kt
 ```
 
@@ -425,26 +425,26 @@ Then update the content:
 
 ```bash
 sed -i '' \
-  -e 's/package dev.filescope.junit/package dev.marginallyuseful.soll.junit/g' \
-  -e 's/import dev.filescope.FileScope/import dev.marginallyuseful.soll.Soll/g' \
-  -e 's/class FileScopeTestFilter/class SollTestFilter/g' \
-  -e 's/FileScope\./Soll./g' \
-  -e 's/FileScope/Soll/g' \
-  -e 's/filescope\./soll./g' \
-  -e 's/filescope/soll/g' \
+  -e 's/package dev.marginallyuseful.soll.junit/package dev.marginallyuseful.soll.junit/g' \
+  -e 's/import dev.marginallyuseful.soll.Soll/import dev.marginallyuseful.soll.Soll/g' \
+  -e 's/class SollTestFilter/class SollTestFilter/g' \
+  -e 's/Soll\./Soll./g' \
+  -e 's/Soll/Soll/g' \
+  -e 's/soll\./soll./g' \
+  -e 's/soll/soll/g' \
   crates/jni/kotlin/src/main/kotlin/dev/marginallyuseful/soll/junit/SollTestFilter.kt
 ```
 
 - [ ] **Step 5: Delete old directory**
 
 ```bash
-rm -rf crates/jni/kotlin/src/main/kotlin/dev/filescope
+rm -rf crates/jni/kotlin/src/main/kotlin/dev/soll
 ```
 
 - [ ] **Step 6: Verify no remaining old references in Kotlin files**
 
 ```bash
-grep -r 'filescope\|FileScope\|file-scopr' crates/jni/kotlin/ | head -20
+grep -r 'soll\|Soll\|soll' crates/jni/kotlin/ | head -20
 # Expected: no output
 ```
 
@@ -459,10 +459,10 @@ grep 'Java_dev_' crates/jni/src/lib.rs
 
 ```bash
 git add -A
-git commit -m "refactor: rename filescope → soll in JVM layer
+git commit -m "refactor: rename soll → soll in JVM layer
 
-Moves Kotlin package from dev.filescope to dev.marginallyuseful.soll,
-renames FileScope class to Soll, updates build.gradle.kts artifact."
+Moves Kotlin package from dev.marginallyuseful.soll to dev.marginallyuseful.soll,
+renames Soll class to Soll, updates build.gradle.kts artifact."
 ```
 
 ---
@@ -470,16 +470,16 @@ renames FileScope class to Soll, updates build.gradle.kts artifact."
 ### Task 5: Rename config and environment variables
 
 **Files:**
-- Rename: `filescope.toml` → `soll.toml`
+- Rename: `soll.toml` → `soll.toml`
 - Modify: `soll.toml` (update header comment)
 - Modify: `.cargo/mutants.toml` (update references)
-- Modify: All files referencing `FILESCOPE_OSS`
-- Modify: All files referencing `.filescope/` cache dir
+- Modify: All files referencing `SOLL_OSS`
+- Modify: All files referencing `.soll/` cache dir
 
-- [ ] **Step 1: Rename filescope.toml**
+- [ ] **Step 1: Rename soll.toml**
 
 ```bash
-git mv filescope.toml soll.toml
+git mv soll.toml soll.toml
 ```
 
 - [ ] **Step 2: Update soll.toml header comment**
@@ -487,57 +487,57 @@ git mv filescope.toml soll.toml
 Replace the first line:
 
 ```bash
-sed -i '' 's/# filescope.toml/# soll.toml/g; s/filescope diagnose/soll diagnose/g' soll.toml
+sed -i '' 's/# soll.toml/# soll.toml/g; s/soll diagnose/soll diagnose/g' soll.toml
 ```
 
 - [ ] **Step 3: Update .cargo/mutants.toml**
 
 ```bash
 sed -i '' \
-  -e 's/filescope/soll/g' \
+  -e 's/soll/soll/g' \
   -e 's/Soll_edges/soll_edges/g' \
   -e 's/Soll_affected/soll_affected/g' \
   .cargo/mutants.toml
 ```
 
-Wait — the mutants.toml references function names like `extract_filescope_edges` and `extract_filescope_affected`. The sed in Task 2 already renamed those in the .rs files to `extract_soll_edges` and `extract_soll_affected`. So this sed should match:
+Wait — the mutants.toml references function names like `extract_soll_edges` and `extract_soll_affected`. The sed in Task 2 already renamed those in the .rs files to `extract_soll_edges` and `extract_soll_affected`. So this sed should match:
 
 ```bash
-sed -i '' 's/filescope/soll/g' .cargo/mutants.toml
+sed -i '' 's/soll/soll/g' .cargo/mutants.toml
 ```
 
-- [ ] **Step 4: Update FILESCOPE_OSS → SOLL_OSS everywhere**
+- [ ] **Step 4: Update SOLL_OSS → SOLL_OSS everywhere**
 
 ```bash
 # package.json scripts
-sed -i '' 's/FILESCOPE_OSS/SOLL_OSS/g' packages/jest/package.json
+sed -i '' 's/SOLL_OSS/SOLL_OSS/g' packages/jest/package.json
 
 # Any .ts test files referencing the env var
-find packages/ -name '*.ts' -exec sed -i '' 's/FILESCOPE_OSS/SOLL_OSS/g' {} +
+find packages/ -name '*.ts' -exec sed -i '' 's/SOLL_OSS/SOLL_OSS/g' {} +
 
-# Any .rs files (already handled by Task 2's generic filescope→soll, but double-check)
-grep -r 'FILESCOPE' crates/ --include='*.rs' | head -5
+# Any .rs files (already handled by Task 2's generic soll→soll, but double-check)
+grep -r 'SOLL' crates/ --include='*.rs' | head -5
 # Expected: no output (already handled)
 ```
 
 - [ ] **Step 5: Verify .gitignore**
 
-Check if `.gitignore` references `.filescope/` or `filescope`:
+Check if `.gitignore` references `.soll/` or `soll`:
 
 ```bash
-grep 'filescope' .gitignore
+grep 'soll' .gitignore
 # If any output, update:
-sed -i '' 's/filescope/soll/g' .gitignore
+sed -i '' 's/soll/soll/g' .gitignore
 ```
 
 - [ ] **Step 6: Commit**
 
 ```bash
 git add -A
-git commit -m "refactor: rename config and env vars filescope → soll
+git commit -m "refactor: rename config and env vars soll → soll
 
-Renames filescope.toml → soll.toml, FILESCOPE_OSS → SOLL_OSS,
-.filescope/ → .soll/ cache dir references."
+Renames soll.toml → soll.toml, SOLL_OSS → SOLL_OSS,
+.soll/ → .soll/ cache dir references."
 ```
 
 ---
@@ -551,7 +551,7 @@ Renames filescope.toml → soll.toml, FILESCOPE_OSS → SOLL_OSS,
 - Modify: All `packages/*/README.md`
 - Modify: `docs/concept.md`, `docs/tech-strategy.md`, `docs/test-strategy.md`, `docs/dev-workflow.md`
 - Modify: All docs under `docs/briefs/`
-- Rename: `docs/research/filescope-cloud.md` → `docs/research/soll-cloud.md`
+- Rename: `docs/research/soll-cloud.md` → `docs/research/soll-cloud.md`
 - Modify: `plans/tasks.schema.json` (if it has references)
 
 - [ ] **Step 1: Run scripted replacement on all .md files**
@@ -563,40 +563,40 @@ find . -name '*.md' \
   -not -path './target/*' \
   -not -path './.claude/*' \
   -exec sed -i '' \
-  -e 's/@file-scopr\/native/@soll\/native/g' \
-  -e 's/@file-scopr\/jest/@soll\/jest/g' \
-  -e 's/@file-scopr\/tsc-oracle/@soll\/tsc-oracle/g' \
-  -e 's/file-scopr/soll/g' \
-  -e 's/# FileScope/# Soll/g' \
-  -e 's/FileScope/Soll/g' \
-  -e 's/filescope-napi/soll-napi/g' \
-  -e 's/filescope-core/soll-core/g' \
-  -e 's/filescope-cli/soll-cli/g' \
-  -e 's/filescope-graph/soll-graph/g' \
-  -e 's/filescope-resolver/soll-resolver/g' \
-  -e 's/filescope-discovery/soll-discovery/g' \
-  -e 's/filescope-facts/soll-facts/g' \
-  -e 's/filescope-parser/soll-parser/g' \
-  -e 's/filescope-store/soll-store/g' \
-  -e 's/filescope-lockfile/soll-lockfile/g' \
-  -e 's/filescope-jni/soll-jni/g' \
-  -e 's/filescope-git-index/soll-git-index/g' \
-  -e 's/filescope-git-odb/soll-git-odb/g' \
-  -e 's/filescope-watchman/soll-watchman/g' \
-  -e 's/filescope-junit/soll-junit/g' \
-  -e 's/filescope_core/soll_core/g' \
-  -e 's/filescope_graph/soll_graph/g' \
-  -e 's/filescope_napi/soll_napi/g' \
-  -e 's/filescope_jni/soll_jni/g' \
-  -e 's/filescope\.toml/soll.toml/g' \
-  -e 's/\.filescope/\.soll/g' \
-  -e 's/FILESCOPE_OSS/SOLL_OSS/g' \
-  -e 's/FILESCOPE/SOLL/g' \
-  -e 's/filescope/soll/g' \
+  -e 's/@soll\/native/@soll\/native/g' \
+  -e 's/@soll\/jest/@soll\/jest/g' \
+  -e 's/@soll\/tsc-oracle/@soll\/tsc-oracle/g' \
+  -e 's/soll/soll/g' \
+  -e 's/# Soll/# Soll/g' \
+  -e 's/Soll/Soll/g' \
+  -e 's/soll-napi/soll-napi/g' \
+  -e 's/soll-core/soll-core/g' \
+  -e 's/soll-cli/soll-cli/g' \
+  -e 's/soll-graph/soll-graph/g' \
+  -e 's/soll-resolver/soll-resolver/g' \
+  -e 's/soll-discovery/soll-discovery/g' \
+  -e 's/soll-facts/soll-facts/g' \
+  -e 's/soll-parser/soll-parser/g' \
+  -e 's/soll-store/soll-store/g' \
+  -e 's/soll-lockfile/soll-lockfile/g' \
+  -e 's/soll-jni/soll-jni/g' \
+  -e 's/soll-git-index/soll-git-index/g' \
+  -e 's/soll-git-odb/soll-git-odb/g' \
+  -e 's/soll-watchman/soll-watchman/g' \
+  -e 's/soll-junit/soll-junit/g' \
+  -e 's/soll_core/soll_core/g' \
+  -e 's/soll_graph/soll_graph/g' \
+  -e 's/soll_napi/soll_napi/g' \
+  -e 's/soll_jni/soll_jni/g' \
+  -e 's/soll\.toml/soll.toml/g' \
+  -e 's/\.soll/\.soll/g' \
+  -e 's/SOLL_OSS/SOLL_OSS/g' \
+  -e 's/SOLL/SOLL/g' \
+  -e 's/soll/soll/g' \
   {} +
 ```
 
-- [ ] **Step 2: Update dev.filescope references to dev.marginallyuseful.soll in .md files**
+- [ ] **Step 2: Update dev.marginallyuseful.soll references to dev.marginallyuseful.soll in .md files**
 
 ```bash
 find . -name '*.md' \
@@ -609,27 +609,27 @@ find . -name '*.md' \
   {} +
 ```
 
-Note: this runs after step 1 because step 1 converts `dev.filescope` → `dev.soll`, and this step fixes it to `dev.marginallyuseful.soll`.
+Note: this runs after step 1 because step 1 converts `dev.marginallyuseful.soll` → `dev.marginallyuseful.soll`, and this step fixes it to `dev.marginallyuseful.soll`.
 
-- [ ] **Step 3: Rename filescope-cloud.md**
+- [ ] **Step 3: Rename soll-cloud.md**
 
 ```bash
-git mv docs/research/filescope-cloud.md docs/research/soll-cloud.md
+git mv docs/research/soll-cloud.md docs/research/soll-cloud.md
 ```
 
 - [ ] **Step 4: Update JSON schema files**
 
 ```bash
 find plans/ -name '*.json' -exec sed -i '' \
-  -e 's/filescope/soll/g' \
-  -e 's/FileScope/Soll/g' \
+  -e 's/soll/soll/g' \
+  -e 's/Soll/Soll/g' \
   {} +
 ```
 
 - [ ] **Step 5: Verify no remaining old references in docs**
 
 ```bash
-grep -r 'filescope\|file-scopr\|FileScope\|FILESCOPE' \
+grep -r 'soll\|soll\|Soll\|SOLL' \
   --include='*.md' --include='*.json' \
   . \
   --exclude-dir=.git --exclude-dir=node_modules --exclude-dir=target --exclude-dir=.claude \
@@ -641,7 +641,7 @@ grep -r 'filescope\|file-scopr\|FileScope\|FILESCOPE' \
 
 ```bash
 git add -A
-git commit -m "docs: rename filescope → soll across all documentation
+git commit -m "docs: rename soll → soll across all documentation
 
 Updates README, CLAUDE.md, all crate/package READMEs, design docs,
 briefs, and schema files."
@@ -654,7 +654,7 @@ briefs, and schema files."
 - [ ] **Step 1: Full grep for any remaining references**
 
 ```bash
-grep -r 'filescope\|file-scopr\|FileScope\|FILESCOPE' \
+grep -r 'soll\|soll\|Soll\|SOLL' \
   . \
   --exclude-dir=.git --exclude-dir=node_modules --exclude-dir=target --exclude-dir=.claude \
   --exclude-dir=mutants.out --exclude-dir=mutants.out.old \

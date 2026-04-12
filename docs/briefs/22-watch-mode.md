@@ -10,7 +10,7 @@ Most of that remaining 1.4s is one-time setup (topology discovery, git listing, 
 
 ## Goal
 
-Add a `rebuild` method to `FileScope` that re-runs the pipeline without repeating one-time setup. Two trigger modes:
+Add a `rebuild` method to `Soll` that re-runs the pipeline without repeating one-time setup. Two trigger modes:
 
 - **Manual**: caller tells us which files changed, we rebuild. This is the priority — Jest already has its own watcher.
 - **Automatic** (stretch): we watch the filesystem ourselves and rebuild on change.
@@ -32,7 +32,7 @@ Keep the architecture simple: **no incremental graph mutation**. Instead:
 ### NAPI API surface
 
 ```ts
-class FileScope {
+class Soll {
   // Existing — unchanged
   constructor(options: GraphOptions);
   get graph(): GraphResult;
@@ -86,7 +86,7 @@ Give reducers an opaque, typed cache on the context they can use to store and re
 /// Type-erased cache bucket that reducers use to persist data across rebuilds.
 ///
 /// Each reducer gets its own isolated namespace (keyed by reducer name).
-/// The cache lives on the `FileScope` instance and survives across `rebuild()` calls.
+/// The cache lives on the `Soll` instance and survives across `rebuild()` calls.
 /// Reducers are responsible for their own invalidation — the core system
 /// just stores and retrieves `Any` values.
 pub struct ReducerCache { /* TypeMap or HashMap<TypeId, Box<dyn Any>> */ }
@@ -174,11 +174,11 @@ impl SpecifierReducer for PackageManagerReducer {
 
 ```ts
 class FileScoprWatchPlugin {
-  private scope: FileScope;
+  private scope: Soll;
   private testsToRun: Set<string> | null = null;
 
   constructor(options) {
-    this.scope = new FileScope({ root: gitRoot, include: [] });
+    this.scope = new Soll({ root: gitRoot, include: [] });
   }
 
   apply(hooks) {
@@ -213,7 +213,7 @@ The reducer cache saves the per-reducer config parsing cost (lockfile, package.j
 ### Automatic mode (stretch goal)
 
 ```ts
-class FileScope {
+class Soll {
   // Starts a filesystem watcher. On each change, calls rebuild() internally
   // and fires the callback with the updated graph result.
   watch(cb: (result: GraphResult) => void): void;
@@ -228,7 +228,7 @@ Uses the `notify` crate on the Rust side. Debounces FS events, then calls `rebui
 
 The NAPI layer currently passes `None` for facts cache, extension index, and git-unchanged. Before watch mode, we need to:
 
-1. Wire up `FlatFileCache` in the NAPI `FileScope` constructor (same as CLI does today).
+1. Wire up `FlatFileCache` in the NAPI `Soll` constructor (same as CLI does today).
 2. Build and cache `ExtensionIndex` and `file_set` on the instance.
 3. Compute `git_unchanged` on first build.
 
@@ -242,5 +242,5 @@ This is useful independent of watch mode — it makes the first `getAffectedFile
 ## Success criteria
 
 - `rebuild()` on a 70k-file repo completes in <500ms (vs. ~3,600ms cold baseline).
-- Graph correctness: `rebuild` produces the same graph as a fresh `new FileScope()`.
+- Graph correctness: `rebuild` produces the same graph as a fresh `new Soll()`.
 - No API breakage: existing constructor and query methods unchanged.

@@ -1,6 +1,6 @@
 # Workflow + Superpowers Integration Design
 
-> Adapt the FileScope 3-phase developer workflow to use superpowers skills as a process layer, with `cargo xtask plan/task` remaining the source of truth for plan and task management.
+> Adapt the Soll 3-phase developer workflow to use superpowers skills as a process layer, with `cargo xtask plan/task` remaining the source of truth for plan and task management.
 
 ## Approach
 

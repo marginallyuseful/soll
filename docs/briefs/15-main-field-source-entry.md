@@ -3,7 +3,7 @@
 ## Problem
 
 When a workspace package's `package.json` declares a `main` field pointing to a
-TypeScript source file (e.g. `"main": "src/env-config.ts"`), filescope ignores it.
+TypeScript source file (e.g. `"main": "src/env-config.ts"`), soll ignores it.
 Instead, `probe_source_entry()` finds `src/index.ts` and returns that as the entry
 point. The oracle follows TypeScript's resolution, which respects the `main` field.
 
@@ -26,7 +26,7 @@ export function loadEnv() { ... }
 ```
 
 Oracle resolves: `apps/team-sync/src/env.ts → libs/env-config/src/env-config.ts`
-Filescope resolves: `apps/team-sync/src/env.ts → libs/env-config/src/index.ts`
+Soll resolves: `apps/team-sync/src/env.ts → libs/env-config/src/index.ts`
 
 ### Impact
 

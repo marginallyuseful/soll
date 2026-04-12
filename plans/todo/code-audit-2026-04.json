@@ -104,7 +104,7 @@
         "crates/store/src/traits.rs",
         "crates/store/tests/flat_file_tests.rs"
       ],
-      "interface_contract": "// FlatFileCache::flush() — replace I/O expect() with match + early return:\n//   let mut file = match std::fs::File::create(&tmp_path) {\n//       Ok(f) => f,\n//       Err(e) => { eprintln!(\"filescope: cache flush failed (create): {e}\"); return; }\n//   };\n//   if let Err(e) = file.write_all(&buf) {\n//       eprintln!(\"filescope: cache flush failed (write): {e}\"); return;\n//   }\n//   if let Err(e) = file.sync_all() {\n//       eprintln!(\"filescope: cache flush failed (fsync): {e}\"); return;\n//   }\n//   drop(file);\n//   if let Err(e) = std::fs::rename(&tmp_path, &self.file_path) {\n//       eprintln!(\"filescope: cache flush failed (rename): {e}\"); return;\n//   }\n// Keep expect() on Mutex/RwLock locks and postcard serialization.",
+      "interface_contract": "// FlatFileCache::flush() — replace I/O expect() with match + early return:\n//   let mut file = match std::fs::File::create(&tmp_path) {\n//       Ok(f) => f,\n//       Err(e) => { eprintln!(\"soll: cache flush failed (create): {e}\"); return; }\n//   };\n//   if let Err(e) = file.write_all(&buf) {\n//       eprintln!(\"soll: cache flush failed (write): {e}\"); return;\n//   }\n//   if let Err(e) = file.sync_all() {\n//       eprintln!(\"soll: cache flush failed (fsync): {e}\"); return;\n//   }\n//   drop(file);\n//   if let Err(e) = std::fs::rename(&tmp_path, &self.file_path) {\n//       eprintln!(\"soll: cache flush failed (rename): {e}\"); return;\n//   }\n// Keep expect() on Mutex/RwLock locks and postcard serialization.",
       "test_file": "crates/store/tests/flat_file_tests.rs",
       "test_filter": "test(flat_file)",
       "verify_command": "cargo xtask verify --filter flat_file",
@@ -213,7 +213,7 @@
         "relevant": "Prevents Jest crashes when git state is unavailable.",
         "timebound": "Yes — four small edits."
       },
-      "notes": "The sequencer test file may not exist yet — check and create a basic test if needed. Fallback behavior (return all tests) matches what Jest does natively without file-scopr."
+      "notes": "The sequencer test file may not exist yet — check and create a basic test if needed. Fallback behavior (return all tests) matches what Jest does natively without soll."
     }
   ],
   "phases": [

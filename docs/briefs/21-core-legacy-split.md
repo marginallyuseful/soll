@@ -164,12 +164,12 @@ This means: switching from core-only to `jest-mock = true` causes a full re-pars
 
 ## Design
 
-### 1. Configuration via `filescope.toml`
+### 1. Configuration via `soll.toml`
 
 Introduce a project-level configuration file at the repository root:
 
 ```toml
-# filescope.toml
+# soll.toml
 
 # Provisions extend core with legacy pattern support.
 # Each provision is off by default — core assumes ideal sources.
@@ -193,12 +193,12 @@ react-lazy = true          # React.lazy(() => import('./path')) → dependency e
 
 **Semantics:**
 
-- Missing `filescope.toml` = all provisions and collectors disabled (pure core)
+- Missing `soll.toml` = all provisions and collectors disabled (pure core)
 - Missing key = that provision/collector disabled
 - `true` = enabled, `false` = explicitly disabled (same as missing)
 - Unknown keys = hard error (catches typos)
 
-**Discovery:** The CLI and napi entry points look for `filescope.toml` at the git root. The file is optional. Config is parsed once at startup and threaded through the pipeline as an immutable `FilescopeConfig` struct.
+**Discovery:** The CLI and napi entry points look for `soll.toml` at the git root. The file is optional. Config is parsed once at startup and threaded through the pipeline as an immutable `SollConfig` struct.
 
 ### 2. Pipeline composition from config
 
@@ -219,7 +219,7 @@ After the split, composition is config-driven:
 ///
 /// Core reducers (ExtensionProbeReducer) always run.
 /// Legacy provisions are added only when enabled in config.
-pub fn compose_pipeline(config: &FilescopeConfig) -> Pipeline {
+pub fn compose_pipeline(config: &SollConfig) -> Pipeline {
     let mut pipeline = Pipeline::new()
         .add_specifier_reducer(ExactMatchReducer::new());
 
@@ -257,7 +257,7 @@ pub fn compose_pipeline(config: &FilescopeConfig) -> Pipeline {
 Similarly, collector composition:
 
 ```rust
-pub fn compose_collectors(config: &FilescopeConfig) -> FactCollectorRegistry {
+pub fn compose_collectors(config: &SollConfig) -> FactCollectorRegistry {
     let mut registry = FactCollectorRegistry::new();
 
     if config.collectors.jest_mock {
@@ -509,15 +509,15 @@ tsconfig path resolution exists in the resolver crate (`TsconfigStore`) but is *
 - Namespace import symbols are resolved to their individual exports
 - Enables symbol-level affected filtering for namespace consumers
 
-### 6. `FilescopeConfig` type
+### 6. `SollConfig` type
 
 ```rust
-/// Project-level configuration parsed from filescope.toml.
+/// Project-level configuration parsed from soll.toml.
 ///
 /// Controls which provisions and collectors are active for this repository.
 /// Missing file or missing keys default to disabled (pure core pipeline).
 #[derive(Debug, Clone, Default)]
-pub struct FilescopeConfig {
+pub struct SollConfig {
     pub provisions: Provisions,
     pub collectors: Collectors,
 }
@@ -546,7 +546,7 @@ Lives in `crates/core/` since it's consumed by multiple crates (graph pipeline, 
 
 ### 7. Cache invalidation
 
-The `filescope.toml` content hash is included in the graph cache key. When provisions change (e.g., enabling `barrels`), the entire graph is rebuilt. This is correct because the same source files produce different graph structures depending on which provisions are active.
+The `soll.toml` content hash is included in the graph cache key. When provisions change (e.g., enabling `barrels`), the entire graph is rebuilt. This is correct because the same source files produce different graph structures depending on which provisions are active.
 
 Individual file caches (parsed imports/exports) remain valid across config changes — only the graph-level cache is invalidated. Collector outputs are keyed by the set of active collectors, so enabling a new collector invalidates only collector caches.
 
@@ -554,24 +554,24 @@ Individual file caches (parsed imports/exports) remain valid across config chang
 
 ```bash
 # Show active config
-filescope config
+soll config
 
 # Override provisions via CLI flags (useful for CI, debugging)
-filescope affected --base main --provision workspaces --provision barrels
-filescope affected --base main --collector jest-mock
+soll affected --base main --provision workspaces --provision barrels
+soll affected --base main --collector jest-mock
 
-# Disable all provisions (force core-only, even if filescope.toml enables them)
-filescope affected --base main --core-only
+# Disable all provisions (force core-only, even if soll.toml enables them)
+soll affected --base main --core-only
 
 # Analyse the codebase and suggest the matching configuration
-filescope diagnose
+soll diagnose
 ```
 
-CLI flags merge with (and override) `filescope.toml`. `--core-only` is a convenience flag that disables all provisions and collectors regardless of config file.
+CLI flags merge with (and override) `soll.toml`. `--core-only` is a convenience flag that disables all provisions and collectors regardless of config file.
 
-#### `filescope diagnose` — automatic configuration suggestion
+#### `soll diagnose` — automatic configuration suggestion
 
-Recommends the minimal `filescope.toml` by running the full pipeline with all provisions and collectors enabled, then observing which ones actually produced meaningful output. This is the primary onboarding path — no bespoke detection heuristics, just the existing reducer and collector logic telling you what your codebase needs.
+Recommends the minimal `soll.toml` by running the full pipeline with all provisions and collectors enabled, then observing which ones actually produced meaningful output. This is the primary onboarding path — no bespoke detection heuristics, just the existing reducer and collector logic telling you what your codebase needs.
 
 **How it works:**
 
@@ -612,10 +612,10 @@ Recommends the minimal `filescope.toml` by running the full pipeline with all pr
 
     This is the key insight: **no separate detection heuristics**. The reducers and collectors *are* the detection logic. If the reducer resolved something, the provision is needed. If it didn't, it isn't.
 
-6. **Output** — the recommended `filescope.toml` content, with comments showing attribution counts and examples:
+6. **Output** — the recommended `soll.toml` content, with comments showing attribution counts and examples:
 
 ```toml
-# Generated by `filescope diagnose`
+# Generated by `soll diagnose`
 # FileRelativeReducer resolved 1847 specifiers
 #   e.g. src/utils/helpers.ts → ./format.ts
 # ExtensionProbeReducer resolved 2089 specifiers
@@ -637,22 +637,22 @@ jest-mock = true
 
 Only provisions and collectors that produced output are included. Everything else is omitted (not written as `false`).
 
-7. **Optional `--write` flag** — writes the recommended config directly to `filescope.toml`:
+7. **Optional `--write` flag** — writes the recommended config directly to `soll.toml`:
 
 ```bash
 # Preview what would be written (prints to stdout)
-filescope diagnose
+soll diagnose
 
-# Write the recommended config to filescope.toml
-filescope diagnose --write
+# Write the recommended config to soll.toml
+soll diagnose --write
 ```
 
-`--write` creates `filescope.toml` at the git root (or updates an existing one, preserving user-added comments and merging with existing overrides). Without `--write`, the TOML is printed to stdout for review.
+`--write` creates `soll.toml` at the git root (or updates an existing one, preserving user-added comments and merging with existing overrides). Without `--write`, the TOML is printed to stdout for review.
 
 **Why this design:**
 
 - **No detection heuristic drift** — if a reducer's logic changes (e.g., ExtensionProbeReducer gains support for `.mts`), diagnose automatically reflects the new behaviour without any detection code changes.
-- **Single pipeline run** — diagnose runs the same pipeline as a normal `filescope affected`, just with everything enabled and attribution tracking on. No separate scanning passes.
+- **Single pipeline run** — diagnose runs the same pipeline as a normal `soll affected`, just with everything enabled and attribution tracking on. No separate scanning passes.
 - **Testable** — the attribution tracking is a small addition to `Pipeline::execute`. Tests can assert that specific reducers win specific specifiers in fixture repos.
 - **Zero maintenance for new provisions** — adding a new provision/collector to the pipeline automatically makes it discoverable by diagnose. The diagnose command just reads the attribution map and collector outputs.
 
@@ -666,7 +666,7 @@ info[PROVISION_DISABLED]: bare specifier 'lodash' requires 'workspaces' provisio
    |
  3 | import { debounce } from 'lodash';
    |                           ^^^^^^^^
-   = help: add `workspaces = true` to [provisions] in filescope.toml
+   = help: add `workspaces = true` to [provisions] in soll.toml
    = note: specifier resolved as external package (no graph edge)
 ```
 
@@ -686,7 +686,7 @@ Don't emit `PROVISION_DISABLED` for every bare specifier — that would be noisy
 
 1. **Scoped packages matching the repo's org** — if the repo contains `@myorg/foo` as a workspace package and core encounters `import from '@myorg/bar'`, that's likely a workspace package. But core doesn't know workspace topology (that's the whole point).
 
-2. **Better approach: no diagnostic for bare specifiers in core mode.** Bare specifiers silently resolve as `External`. The `workspaces` provision is opt-in, and its absence is the user's explicit choice. The `filescope config` command shows what's enabled and what's not — that's the discovery path.
+2. **Better approach: no diagnostic for bare specifiers in core mode.** Bare specifiers silently resolve as `External`. The `workspaces` provision is opt-in, and its absence is the user's explicit choice. The `soll config` command shows what's enabled and what's not — that's the discovery path.
 
 **The `package-manager` provision** fills this gap. Without it, core treats all bare specifiers as `External` with no further information. With it, the pipeline parses lockfiles to build a dependency index that distinguishes installed packages from unknown specifiers.
 
@@ -713,8 +713,8 @@ This helps users understand why certain patterns are handled conservatively and 
 ## Scope
 
 ### In scope
-- `FilescopeConfig` type in `crates/core/`
-- TOML parser for `filescope.toml` (use `toml` crate)
+- `SollConfig` type in `crates/core/`
+- TOML parser for `soll.toml` (use `toml` crate)
 - `Annotations` bag type in `crates/core/` (used by facts, nodes, edges)
 - `SymbolFlow` edge annotation type in `crates/core/`
 - `ExactMatchReducer` (core specifier reducer — direct file-set lookup, no probing)
@@ -728,11 +728,11 @@ This helps users understand why certain patterns are handled conservatively and 
 - Replace `FileNode::is_barrel` with node annotation
 - Barrel-aware affected propagation reads `SymbolFlow` annotations
 - `--provision`, `--collector`, `--core-only` CLI flags
-- `filescope config` CLI command
-- `filescope diagnose` CLI command (pattern detection, config suggestion, `--write`)
+- `soll config` CLI command
+- `soll diagnose` CLI command (pattern detection, config suggestion, `--write`)
 - Diagnostics for disabled-provision encounters
 - Config content hash in graph cache key
-- Thread `FilescopeConfig` through napi bindings
+- Thread `SollConfig` through napi bindings
 - Performance benchmarking of core-only vs full pipeline
 
 ### Out of scope
@@ -740,4 +740,4 @@ This helps users understand why certain patterns are handled conservatively and 
 - New fact collectors beyond the existing three
 - User-defined fact collectors (WASM/dylib plugin system)
 - Refactoring existing reducers to leverage core simplifications is **in scope** — e.g., `ExtensionProbeReducer` may inherit file-relative resolution concerns from `FileRelativeReducer`, or the `ExactMatchReducer` may absorb logic currently spread across multiple reducers. New reducers (`ExactMatchReducer`, `FileRelativeReducer`, `PackageManagerReducer`, `TsconfigPathsReducer`) are explicitly in scope. Existing reducers (`ExtensionProbeReducer`, `WorkspaceReducer`, `BarrelClassifierReducer`) may be refactored to work cleanly with the core/provision boundary.
-- Migration tooling to help repos generate their initial `filescope.toml`
+- Migration tooling to help repos generate their initial `soll.toml`

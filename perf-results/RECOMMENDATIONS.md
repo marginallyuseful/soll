@@ -68,7 +68,7 @@ if head_rev.as_deref() == Some(cached_rev.as_str()) {
 // Otherwise: full gix tree diff
 ```
 
-**Expected impact:** Saves 200-640ms on every run where HEAD hasn't moved. This is the most common developer workflow (edit files, run filescope, repeat).
+**Expected impact:** Saves 200-640ms on every run where HEAD hasn't moved. This is the most common developer workflow (edit files, run soll, repeat).
 
 ## R3: SQLite mmap for faster preload (~200ms → ~50ms)
 
@@ -212,7 +212,7 @@ struct CacheFileEntry {
 - Pro: 4x faster preload, 25% smaller on disk, no C compilation (drops `rusqlite` dep, saves ~15s build time)
 - Pro: simpler code — no connection management, no SQL strings, no Mutex around Connection
 - Con: flush rewrites the entire file (~39MB). At current sizes this is ~50ms, acceptable. At 500K files (~300MB) this could become a bottleneck → would need incremental format.
-- Con: no `sqlite3` CLI for debugging (mitigated: add a `filescope cache dump` command)
+- Con: no `sqlite3` CLI for debugging (mitigated: add a `soll cache dump` command)
 - Con: atomic rename doesn't protect against mid-write power loss leaving a partial temp file (mitigated: fsync before rename)
 
 ### When NOT to switch

@@ -144,8 +144,8 @@
       ],
       "interface_contract": "// crates/core/src/lib.rs\npub mod error;\npub mod interner;\npub mod ids;\npub mod workspace;\n\n// Re-exports for convenience\npub use error::{Diagnostic, DiagnosticBag, ErrorCode, Span};\npub use interner::{InternId, Interner, InternerExt};\npub use ids::{FileId, ModuleSpecifier, SymbolId};\npub use workspace::{WorkspaceDiscovery, WorkspacePackage, WorkspaceTopology};",
       "test_file": "crates/core/tests/integration_test.rs",
-      "test_filter": "package(filescope-core)",
-      "verify_command": "cargo xtask verify --filter package(filescope-core)",
+      "test_filter": "package(soll-core)",
+      "verify_command": "cargo xtask verify --filter package(soll-core)",
       "deliverables": [
         "crates/core/src/lib.rs",
         "crates/core/Cargo.toml",
@@ -153,7 +153,7 @@
       ],
       "smart": {
         "specific": "Produces lib.rs with all module declarations and re-exports; updates Cargo.toml with any needed dependencies; adds integration test verifying re-exports work.",
-        "measurable": "cargo xtask verify --filter package(filescope-core) exits 0 — all core tests pass including integration.",
+        "measurable": "cargo xtask verify --filter package(soll-core) exits 0 — all core tests pass including integration.",
         "actionable": "Yes — all source modules are prior deliverables; this task only wires them together.",
         "relevant": "CORE-005 is the gateway dependency for all three downstream crates (parser, resolver, graph).",
         "timebound": "Yes — wiring task only, completable in one agent session."

@@ -3,7 +3,7 @@
 ## Problem
 
 The oracle comparison (2026-03-29) reports ~300 extra edges across trpc (246), react-router
-(53), and radix-ui (1) where filescope resolves workspace package imports to dist artifacts
+(53), and radix-ui (1) where soll resolves workspace package imports to dist artifacts
 (`dist/index.cjs`, `dist/development/index.js`) instead of source `.ts` files.
 
 Brief 09 (Source Entry Resolution, commit `02292be`) already addressed the primary mechanism:

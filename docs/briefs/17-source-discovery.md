@@ -2,23 +2,23 @@
 
 ## Problem
 
-Today, every consumer of FileScope must assemble its own file list before calling the graph pipeline. The NAPI binding requires an explicit `files: Vec<String>`, the CLI takes `--changed` paths, and integration tests implement ad-hoc `collect_ts_files` walkers. This creates three problems:
+Today, every consumer of Soll must assemble its own file list before calling the graph pipeline. The NAPI binding requires an explicit `files: Vec<String>`, the CLI takes `--changed` paths, and integration tests implement ad-hoc `collect_ts_files` walkers. This creates three problems:
 
 1. **Friction.** Users must wire up file-discovery glue before they get any value. A zero-config promise rings hollow when the first thing you do is write a glob walk.
 2. **Duplication.** Every adapter, test harness, and CI script re-implements the same "find source files" logic with slightly different exclusion rules and extension lists.
 3. **Correctness risk.** Ad-hoc walkers silently diverge from what git knows about. Untracked files leak into CI graphs; `.gitignore`d build artifacts appear in local runs; dirty files are missed.
 
-The right default is: FileScope discovers its own inputs. Users who need control can override, but the common case should be plug-and-play.
+The right default is: Soll discovers its own inputs. Users who need control can override, but the common case should be plug-and-play.
 
 ---
 
 ## Desired Outcome
 
-- **CI case (clean checkout):** FileScope discovers ALL files known to git (`git ls-files`). No user-supplied file list required.
+- **CI case (clean checkout):** Soll discovers ALL files known to git (`git ls-files`). No user-supplied file list required.
 > CI case for changed files - on non-default branches it is changes relative to merge-base, on default branch changes since last build; default to HEAD^1 for now
 
-- **Local case (developer workstation):** FileScope discovers all tracked files PLUS dirty (modified/staged) and untracked files. This ensures local graph builds reflect reality, including files not yet committed.
-- **Changed-file detection:** FileScope computes the set of changed files itself (via `git diff` / `git status`) rather than requiring the caller to pass `--changed`. The default base ref is configurable (e.g., `main`, `HEAD~1`, merge-base).
+- **Local case (developer workstation):** Soll discovers all tracked files PLUS dirty (modified/staged) and untracked files. This ensures local graph builds reflect reality, including files not yet committed.
+- **Changed-file detection:** Soll computes the set of changed files itself (via `git diff` / `git status`) rather than requiring the caller to pass `--changed`. The default base ref is configurable (e.g., `main`, `HEAD~1`, merge-base).
 - **Speed:** Source discovery must be a sub-second operation even for large monorepos (50k+ files). It is a precondition for all downstream analysis and must never be the bottleneck.
 - **Override / opt-out:** Users can still pass explicit file lists or changed-file lists. When provided, these override the automatic discovery. This is the escape hatch, not the default.
 - **Future-ready:** The design must accommodate a file-watching backend (e.g., Watchman, `inotify`, `FSEvents`) without restructuring. The watcher would be an alternative `SourceDiscovery` implementation that keeps the file set incrementally up to date, but implementing it is out of scope for now.
@@ -143,13 +143,13 @@ The CLI gains automatic discovery as the default. Explicit `--files` overrides i
 
 ```bash
 # Zero-config: discovers files automatically
-filescope affected --base main
+soll affected --base main
 
 # Override: explicit file list
-filescope affected --base main --files src/a.ts src/b.ts
+soll affected --base main --files src/a.ts src/b.ts
 
 # Override: explicit changed files (skips git diff)
-filescope affected --changed src/a.ts src/b.ts
+soll affected --changed src/a.ts src/b.ts
 ```
 
 #### `FactsPipelineBuilder`
@@ -211,7 +211,7 @@ crates/
 
 - Implement `git ls-files` based discovery for `GitTracked` mode.
 - Extension filtering and exclusion rules.
-- Integration test against the file-scopr repo itself.
+- Integration test against the soll repo itself.
 
 ### DISC-004 — `GitSourceDiscovery` — dirty & untracked files
 
@@ -233,7 +233,7 @@ crates/
 
 ### DISC-007 — CLI integration
 
-- Wire `GitSourceDiscovery` as default for `filescope affected`.
+- Wire `GitSourceDiscovery` as default for `soll affected`.
 - Add `--files` flag for explicit override.
 - Keep `--changed` for explicit changed-file override.
 
@@ -246,7 +246,7 @@ crates/
 cargo xtask verify --filter discovery
 
 # Integration: discovery against real git repo
-cargo test -p filescope-discovery -- --ignored
+cargo test -p soll-discovery -- --ignored
 
 # Full pipeline: ensure NAPI and CLI still pass
 cargo xtask verify

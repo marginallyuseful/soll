@@ -3,17 +3,17 @@
   "tasks": [
     {
       "id": "CFG-001",
-      "title": "Define FilescopeConfig struct with serde derives and content hash",
+      "title": "Define SollConfig struct with serde derives and content hash",
       "status": "done",
       "depends_on": [],
-      "objective": "Create the FilescopeConfig struct in crates/core/ with nested ResolveConfig and AnalysisConfig, serde Serialize/Deserialize derives with kebab-case rename, deny_unknown_fields, sensible defaults, and an xxHash3-64 content_hash() method for cache invalidation.",
+      "objective": "Create the SollConfig struct in crates/core/ with nested ResolveConfig and AnalysisConfig, serde Serialize/Deserialize derives with kebab-case rename, deny_unknown_fields, sensible defaults, and an xxHash3-64 content_hash() method for cache invalidation.",
       "context_files": [
         "docs/briefs/21-core-legacy-split.md",
         "crates/core/src/lib.rs",
         "crates/core/Cargo.toml",
         "Cargo.toml"
       ],
-      "interface_contract": "#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)] #[serde(deny_unknown_fields, rename_all = \"kebab-case\")] pub struct FilescopeConfig { #[serde(default)] pub resolve: ResolveConfig, #[serde(default)] pub analysis: AnalysisConfig } #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)] #[serde(deny_unknown_fields, rename_all = \"kebab-case\")] pub struct ResolveConfig { #[serde(default = \"default_true\")] pub file_relative: bool, #[serde(default)] pub tsconfig_paths: bool, #[serde(default = \"default_true\")] pub workspaces: bool } #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)] #[serde(deny_unknown_fields, rename_all = \"kebab-case\")] pub struct AnalysisConfig { #[serde(default = \"default_true\")] pub barrels: bool } impl Default for FilescopeConfig { /* all fields default */ } impl Default for ResolveConfig { /* file_relative=true, tsconfig_paths=false, workspaces=true */ } impl Default for AnalysisConfig { /* barrels=true */ } impl FilescopeConfig { pub fn content_hash(&self) -> u64 { /* xxHash3-64 of canonical TOML serialization */ } }",
+      "interface_contract": "#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)] #[serde(deny_unknown_fields, rename_all = \"kebab-case\")] pub struct SollConfig { #[serde(default)] pub resolve: ResolveConfig, #[serde(default)] pub analysis: AnalysisConfig } #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)] #[serde(deny_unknown_fields, rename_all = \"kebab-case\")] pub struct ResolveConfig { #[serde(default = \"default_true\")] pub file_relative: bool, #[serde(default)] pub tsconfig_paths: bool, #[serde(default = \"default_true\")] pub workspaces: bool } #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)] #[serde(deny_unknown_fields, rename_all = \"kebab-case\")] pub struct AnalysisConfig { #[serde(default = \"default_true\")] pub barrels: bool } impl Default for SollConfig { /* all fields default */ } impl Default for ResolveConfig { /* file_relative=true, tsconfig_paths=false, workspaces=true */ } impl Default for AnalysisConfig { /* barrels=true */ } impl SollConfig { pub fn content_hash(&self) -> u64 { /* xxHash3-64 of canonical TOML serialization */ } }",
       "test_file": "crates/core/tests/config_tests.rs",
       "test_filter": "config_struct::",
       "verify_command": "cargo xtask verify --filter 'config_struct::'",
@@ -24,10 +24,10 @@
         "crates/core/tests/config_tests.rs"
       ],
       "smart": {
-        "specific": "Creates config.rs with FilescopeConfig, ResolveConfig, AnalysisConfig structs; updates lib.rs to export config module; adds serde, toml, xxhash-rust deps to Cargo.toml",
+        "specific": "Creates config.rs with SollConfig, ResolveConfig, AnalysisConfig structs; updates lib.rs to export config module; adds serde, toml, xxhash-rust deps to Cargo.toml",
         "measurable": "cargo xtask verify --filter 'test(config_struct::)' exits 0",
         "actionable": "Yes — all types are new, no existing code to read beyond Cargo.toml and lib.rs",
-        "relevant": "CFG-002 depends on this for TOML parsing; CFG-003/004/005 consume FilescopeConfig",
+        "relevant": "CFG-002 depends on this for TOML parsing; CFG-003/004/005 consume SollConfig",
         "timebound": "Yes — single session"
       },
       "started_at": "2026-04-06T12:15:18.822994Z",
@@ -40,14 +40,14 @@
       "depends_on": [
         "CFG-001"
       ],
-      "objective": "Add FilescopeConfig::from_toml(s: &str) for parsing TOML strings and FilescopeConfig::load_or_default(root: &Path, vfs: &dyn Vfs) that reads filescope.toml from root or returns Default. Unknown keys must produce hard errors.",
+      "objective": "Add SollConfig::from_toml(s: &str) for parsing TOML strings and SollConfig::load_or_default(root: &Path, vfs: &dyn Vfs) that reads soll.toml from root or returns Default. Unknown keys must produce hard errors.",
       "context_files": [
         "docs/briefs/21-core-legacy-split.md",
         "crates/core/src/config.rs",
         "crates/core/src/vfs.rs",
         "crates/core/src/lib.rs"
       ],
-      "interface_contract": "impl FilescopeConfig { pub fn from_toml(s: &str) -> Result<Self, String> { /* toml::from_str, map error to String */ } pub fn load_or_default(root: &std::path::Path, vfs: &dyn crate::Vfs) -> Self { /* read root/filescope.toml via vfs, parse, return default on missing file, panic/error on parse failure */ } }",
+      "interface_contract": "impl SollConfig { pub fn from_toml(s: &str) -> Result<Self, String> { /* toml::from_str, map error to String */ } pub fn load_or_default(root: &std::path::Path, vfs: &dyn crate::Vfs) -> Self { /* read root/soll.toml via vfs, parse, return default on missing file, panic/error on parse failure */ } }",
       "test_file": "crates/core/tests/config_tests.rs",
       "test_filter": "config_parsing::",
       "verify_command": "cargo xtask verify --filter 'config_parsing::'",
@@ -56,7 +56,7 @@
         "crates/core/tests/config_tests.rs"
       ],
       "smart": {
-        "specific": "Adds from_toml() and load_or_default() methods to FilescopeConfig; tests cover valid TOML, unknown keys error, missing file defaults, partial config",
+        "specific": "Adds from_toml() and load_or_default() methods to SollConfig; tests cover valid TOML, unknown keys error, missing file defaults, partial config",
         "measurable": "cargo xtask verify --filter 'test(config_parsing::)' exits 0",
         "actionable": "Yes — config.rs from CFG-001 and vfs.rs provide all needed context",
         "relevant": "CFG-003, CFG-004, CFG-005 all depend on being able to load config",
@@ -72,7 +72,7 @@
       "depends_on": [
         "CFG-002"
       ],
-      "objective": "Create a compose_pipeline(config: &FilescopeConfig) -> Pipeline function in crates/graph/ that conditionally adds ExtensionProbeReducer (when file_relative=true), WorkspaceReducer (when workspaces=true), and BarrelClassifierReducer (when barrels=true).",
+      "objective": "Create a compose_pipeline(config: &SollConfig) -> Pipeline function in crates/graph/ that conditionally adds ExtensionProbeReducer (when file_relative=true), WorkspaceReducer (when workspaces=true), and BarrelClassifierReducer (when barrels=true).",
       "context_files": [
         "docs/briefs/21-core-legacy-split.md",
         "crates/core/src/config.rs",
@@ -83,7 +83,7 @@
         "crates/graph/src/reducer/builtins/barrel_classifier.rs",
         "crates/graph/src/facts_pipeline.rs"
       ],
-      "interface_contract": "pub fn compose_pipeline(config: &filescope_core::FilescopeConfig) -> Pipeline { let mut p = Pipeline::new(); if config.resolve.file_relative { p = p.add_specifier_reducer(ExtensionProbeReducer::new()); } if config.resolve.workspaces { p = p.add_specifier_reducer(WorkspaceReducer::new()); } if config.analysis.barrels { p = p.add_enrichment_reducer(BarrelClassifierReducer::new()); } p }",
+      "interface_contract": "pub fn compose_pipeline(config: &soll_core::SollConfig) -> Pipeline { let mut p = Pipeline::new(); if config.resolve.file_relative { p = p.add_specifier_reducer(ExtensionProbeReducer::new()); } if config.resolve.workspaces { p = p.add_specifier_reducer(WorkspaceReducer::new()); } if config.analysis.barrels { p = p.add_enrichment_reducer(BarrelClassifierReducer::new()); } p }",
       "test_file": "crates/graph/tests/compose_pipeline_tests.rs",
       "test_filter": "compose_pipeline::",
       "verify_command": "cargo xtask verify --filter 'compose_pipeline::'",
@@ -94,7 +94,7 @@
         "crates/graph/tests/compose_pipeline_tests.rs"
       ],
       "smart": {
-        "specific": "Creates compose.rs with compose_pipeline(); updates lib.rs to export it; adds filescope-core dep for config types",
+        "specific": "Creates compose.rs with compose_pipeline(); updates lib.rs to export it; adds soll-core dep for config types",
         "measurable": "cargo xtask verify --filter 'test(compose_pipeline::)' exits 0",
         "actionable": "Yes — Pipeline builder API and reducer types are all in context_files",
         "relevant": "CFG-005 uses compose_pipeline() in FactsPipelineBuilder; plan 21c will add ExactMatchReducer to this function",
@@ -111,7 +111,7 @@
       "depends_on": [
         "CFG-002"
       ],
-      "objective": "Create a compose_collectors(config: &FilescopeConfig) -> FactCollectorRegistry function in crates/facts/ that replaces with_defaults() with config-aware composition. Currently all 3 default collectors are always added (the config does not yet gate individual collectors), but the function exists so future config fields can toggle them.",
+      "objective": "Create a compose_collectors(config: &SollConfig) -> FactCollectorRegistry function in crates/facts/ that replaces with_defaults() with config-aware composition. Currently all 3 default collectors are always added (the config does not yet gate individual collectors), but the function exists so future config fields can toggle them.",
       "context_files": [
         "docs/briefs/21-core-legacy-split.md",
         "crates/core/src/config.rs",
@@ -121,7 +121,7 @@
         "crates/facts/src/custom/dynamic_require.rs",
         "crates/facts/src/custom/react_lazy.rs"
       ],
-      "interface_contract": "pub fn compose_collectors(_config: &filescope_core::FilescopeConfig) -> FactCollectorRegistry { FactCollectorRegistry::new().with_defaults() }",
+      "interface_contract": "pub fn compose_collectors(_config: &soll_core::SollConfig) -> FactCollectorRegistry { FactCollectorRegistry::new().with_defaults() }",
       "test_file": "crates/facts/tests/compose_collectors_tests.rs",
       "test_filter": "compose_collectors::",
       "verify_command": "cargo xtask verify --filter 'compose_collectors::'",
@@ -132,7 +132,7 @@
         "crates/facts/tests/compose_collectors_tests.rs"
       ],
       "smart": {
-        "specific": "Creates compose.rs with compose_collectors(); updates lib.rs to export; adds filescope-core dep",
+        "specific": "Creates compose.rs with compose_collectors(); updates lib.rs to export; adds soll-core dep",
         "measurable": "cargo xtask verify --filter 'test(compose_collectors::)' exits 0",
         "actionable": "Yes — FactCollectorRegistry API is in context_files",
         "relevant": "CFG-005 uses compose_collectors() in the CLI entry point",
@@ -144,13 +144,13 @@
     },
     {
       "id": "CFG-005",
-      "title": "Wire FilescopeConfig into FactsPipelineBuilder and CLI",
+      "title": "Wire SollConfig into FactsPipelineBuilder and CLI",
       "status": "done",
       "depends_on": [
         "CFG-003",
         "CFG-004"
       ],
-      "objective": "Thread FilescopeConfig through FactsPipelineBuilder (replacing hardcoded pipeline construction) and the CLI graph_builder entry point (loading config from filescope.toml). The builder accepts a config and uses compose_pipeline() instead of constructing Pipeline::new() with hardcoded reducers.",
+      "objective": "Thread SollConfig through FactsPipelineBuilder (replacing hardcoded pipeline construction) and the CLI graph_builder entry point (loading config from soll.toml). The builder accepts a config and uses compose_pipeline() instead of constructing Pipeline::new() with hardcoded reducers.",
       "context_files": [
         "docs/briefs/21-core-legacy-split.md",
         "crates/core/src/config.rs",
@@ -163,7 +163,7 @@
         "crates/cli/Cargo.toml",
         "crates/napi/src/graph_api.rs"
       ],
-      "interface_contract": "impl FactsPipelineBuilder { pub fn with_config(mut self, config: filescope_core::FilescopeConfig) -> Self; } // FactsPipelineBuilder::build() uses compose_pipeline(config) instead of hardcoded Pipeline::new().add_*() // CLI graph_builder::build_graph() loads config via FilescopeConfig::load_or_default(root, vfs) and passes to builder // NAPI graph_api keeps using default config (FilescopeConfig::default())",
+      "interface_contract": "impl FactsPipelineBuilder { pub fn with_config(mut self, config: soll_core::SollConfig) -> Self; } // FactsPipelineBuilder::build() uses compose_pipeline(config) instead of hardcoded Pipeline::new().add_*() // CLI graph_builder::build_graph() loads config via SollConfig::load_or_default(root, vfs) and passes to builder // NAPI graph_api keeps using default config (SollConfig::default())",
       "test_file": "crates/graph/tests/config_pipeline_tests.rs",
       "test_filter": "config_pipeline_wiring::",
       "verify_command": "cargo xtask verify --filter 'config_pipeline_wiring::'",
@@ -174,7 +174,7 @@
         "crates/graph/tests/config_pipeline_tests.rs"
       ],
       "smart": {
-        "specific": "Modifies FactsPipelineBuilder to accept and use FilescopeConfig; modifies CLI to load config; modifies NAPI to use default config",
+        "specific": "Modifies FactsPipelineBuilder to accept and use SollConfig; modifies CLI to load config; modifies NAPI to use default config",
         "measurable": "cargo xtask verify --filter 'test(config_pipeline_wiring::)' exits 0, plus full cargo xtask verify passes",
         "actionable": "Yes — compose_pipeline() and compose_collectors() from CFG-003/004 provide the composition functions",
         "relevant": "Completes the config-driven pipeline; enables future config fields to toggle features without code changes",

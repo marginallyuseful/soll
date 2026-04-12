@@ -2,7 +2,7 @@
 
 ## Goal
 
-Extend FileScope to support Kotlin/JVM projects, starting with intra-language affected-set computation and JUnit test selection. Lay groundwork for cross-language e2e test selection (Phase 2) and future languages (Python, then others).
+Extend Soll to support Kotlin/JVM projects, starting with intra-language affected-set computation and JUnit test selection. Lay groundwork for cross-language e2e test selection (Phase 2) and future languages (Python, then others).
 
 ## Phases
 
@@ -75,7 +75,7 @@ When the assumption holds, the resolver only needs the import specifier — no A
 
 **When convention doesn't hold** (multiple declarations per file, name mismatch):
 - The import is `Unresolved` — same as any other resolution failure.
-- `filescope diagnose` suggests enabling the declaration index provision for precise resolution.
+- `soll diagnose` suggests enabling the declaration index provision for precise resolution.
 
 **Detection:** At parse time, if a file has multiple public top-level declarations or the file name doesn't match the primary declaration, emit a diagnostic.
 
@@ -219,9 +219,9 @@ JNI bindings for JVM ↔ Rust communication. Parallel to `crates/napi/`.
 - `getAffectedFiles(graph, changedFiles?) → AffectedSet`
 - `getAffectedTests(graph, changedFiles?, testFiles?) → String[]`
 
-**Distribution:** Maven Central / Gradle Plugin Portal. Multi-platform native binary JARs with OS/arch classifiers (same pattern as SQLite JDBC, Netty tcnative). Artifact: `dev.filescope:filescope-jni`.
+**Distribution:** Maven Central / Gradle Plugin Portal. Multi-platform native binary JARs with OS/arch classifiers (same pattern as SQLite JDBC, Netty tcnative). Artifact: `dev.marginallyuseful.soll:soll-jni`.
 
-**JUnit filter:** `LauncherDiscoveryRequest` filter that calls `getAffectedTests()` via JNI. Discovers all tests, marks unaffected ones as skipped (visible in reports as "skipped — not affected"). Published as `dev.filescope:filescope-junit`.
+**JUnit filter:** `LauncherDiscoveryRequest` filter that calls `getAffectedTests()` via JNI. Discovers all tests, marks unaffected ones as skipped (visible in reports as "skipped — not affected"). Published as `dev.marginallyuseful.soll:soll-junit`.
 
 ### Gradle Tooling API (separate concern)
 
@@ -286,7 +286,7 @@ kotlin = ["dep:tree-sitter", "dep:tree-sitter-kotlin"]
 
 ## Language Auto-Detection
 
-FileScope auto-detects languages from project files at the repository root:
+Soll auto-detects languages from project files at the repository root:
 - `package.json` → TypeScript
 - `Cargo.toml` → Rust
 - `build.gradle.kts` / `build.gradle` / `settings.gradle.kts` / `settings.gradle` → Kotlin (Gradle)
@@ -296,7 +296,7 @@ FileScope auto-detects languages from project files at the repository root:
 Auto-detection is the default. Config overrides:
 
 ```toml
-# filescope.toml
+# soll.toml
 [kotlin]
 # kotlin-specific overrides
 
@@ -350,9 +350,9 @@ Mixed-language repos (e.g., monorepo with TS frontend + Kotlin backend) enable a
 
 ## Future: Cross-Language E2E Selection (Phase 2)
 
-The Kotlin repo CI runs `filescope affected --base=main` and extracts impacted route annotations from the output. This route list is passed to the Playwright/TS repo (transport mechanism is external to FileScope). The Playwright repo's FileScope setup receives the impacted routes and filters e2e tests accordingly, combining static URL extraction from test code with runtime route-listening data.
+The Kotlin repo CI runs `soll affected --base=main` and extracts impacted route annotations from the output. This route list is passed to the Playwright/TS repo (transport mechanism is external to Soll). The Playwright repo's Soll setup receives the impacted routes and filters e2e tests accordingly, combining static URL extraction from test code with runtime route-listening data.
 
-FileScope's role: produce the affected annotations. The cross-repo orchestration and test filtering logic are external concerns.
+Soll's role: produce the affected annotations. The cross-repo orchestration and test filtering logic are external concerns.
 
 ## Future: Python Support
 

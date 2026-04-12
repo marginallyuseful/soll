@@ -1,4 +1,4 @@
-# FileScope — Guided Feature Flow
+# Soll — Guided Feature Flow
 
 How to start a new feature, from design through task planning to implementation handoff.
 

@@ -208,7 +208,7 @@
         "crates/core/src/workspace.rs",
         "docs/briefs/24-rust-language-support.md"
       ],
-      "interface_contract": "// Dependency mapping stored as annotations on WorkspacePackage or in topology metadata.\n// [dependencies] filescope-core = { path = \"../core\" }\n// -> prod_deps[\"filescope_core\"] = resolved_path_to_core_dir\n// Note: hyphens in crate names are normalized to underscores (Cargo convention).\n\n// [dev-dependencies] test-utils = { path = \"../test-utils\" }\n// -> dev_deps[\"test_utils\"] = resolved_path\n\n// Renaming: my_serde = { package = \"serde\", path = \"../serde\" }\n// -> prod_deps[\"my_serde\"] = resolved_path (code name is the key)\n\n// Non-standard: [lib] path = \"src/core.rs\"\n// -> WorkspacePackage.main_entry = Some(\"src/core.rs\")",
+      "interface_contract": "// Dependency mapping stored as annotations on WorkspacePackage or in topology metadata.\n// [dependencies] soll-core = { path = \"../core\" }\n// -> prod_deps[\"soll_core\"] = resolved_path_to_core_dir\n// Note: hyphens in crate names are normalized to underscores (Cargo convention).\n\n// [dev-dependencies] test-utils = { path = \"../test-utils\" }\n// -> dev_deps[\"test_utils\"] = resolved_path\n\n// Renaming: my_serde = { package = \"serde\", path = \"../serde\" }\n// -> prod_deps[\"my_serde\"] = resolved_path (code name is the key)\n\n// Non-standard: [lib] path = \"src/core.rs\"\n// -> WorkspacePackage.main_entry = Some(\"src/core.rs\")",
       "test_file": "crates/discovery/tests/cargo_deps_tests.rs",
       "test_filter": "cargo_deps",
       "verify_command": "cargo xtask verify --filter cargo_deps",
@@ -276,7 +276,7 @@
         "crates/discovery/src/cargo.rs",
         "docs/briefs/24-rust-language-support.md"
       ],
-      "interface_contract": "// ExternCrate \"filescope_core::FileId\":\n// 1. first segment = \"filescope_core\"\n// 2. workspace_crates[\"filescope_core\"] = /repo/crates/core\n// 3. Return Source { path: /repo/crates/core/src/lib.rs }\n\n// ExternCrate \"serde::Serialize\":\n// 1. first segment = \"serde\"\n// 2. not in workspace_crates\n// 3. Return External { package_name: \"serde\" }\n\n// DepScope::Prod: only prod deps resolvable\n// DepScope::Dev: prod + dev deps resolvable",
+      "interface_contract": "// ExternCrate \"soll_core::FileId\":\n// 1. first segment = \"soll_core\"\n// 2. workspace_crates[\"soll_core\"] = /repo/crates/core\n// 3. Return Source { path: /repo/crates/core/src/lib.rs }\n\n// ExternCrate \"serde::Serialize\":\n// 1. first segment = \"serde\"\n// 2. not in workspace_crates\n// 3. Return External { package_name: \"serde\" }\n\n// DepScope::Prod: only prod deps resolvable\n// DepScope::Dev: prod + dev deps resolvable",
       "test_file": "crates/resolver/tests/rust_cross_crate_tests.rs",
       "test_filter": "rust_cross_crate",
       "verify_command": "cargo xtask verify --filter rust_cross_crate",
@@ -441,14 +441,14 @@
     },
     {
       "id": "RUST-014",
-      "title": "Dogfooding: run on FileScope's own Cargo workspace",
+      "title": "Dogfooding: run on Soll's own Cargo workspace",
       "status": "pending",
       "depends_on": [
         "RUST-010",
         "RUST-011",
         "RUST-013"
       ],
-      "objective": "Integration test running FileScope on its own workspace. Validate: all .rs files as nodes, mod edges correct, intra-crate resolution works, cross-crate resolution works, external crates classified, no false edges, minimal unresolved diagnostics.",
+      "objective": "Integration test running Soll on its own workspace. Validate: all .rs files as nodes, mod edges correct, intra-crate resolution works, cross-crate resolution works, external crates classified, no false edges, minimal unresolved diagnostics.",
       "context_files": [
         "crates/integration-tests/",
         "crates/cli/src/graph_builder.rs",
@@ -462,7 +462,7 @@
         "crates/integration-tests/tests/rust_dogfood_test.rs"
       ],
       "smart": {
-        "specific": "Integration test verifying end-to-end Rust pipeline on FileScope's own workspace.",
+        "specific": "Integration test verifying end-to-end Rust pipeline on Soll's own workspace.",
         "measurable": "cargo xtask verify --filter rust_dogfood exits 0.",
         "actionable": "Uses existing build_graph API with real project files.",
         "relevant": "Validates the entire pipeline on a real-world workspace.",

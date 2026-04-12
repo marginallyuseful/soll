@@ -3,7 +3,7 @@
   "tasks": [
     {
       "id": "OSS-001",
-      "title": "Scaffold @file-scopr/native npm package",
+      "title": "Scaffold @soll/native npm package",
       "status": "done",
       "depends_on": [],
       "objective": "Create the npm package that wraps the napi-rs Rust binary so it can be loaded from Node.js. Adds package.json, index.js (platform-aware .node loader), and index.d.ts (TypeScript types mirroring conversions.rs) to crates/napi/. Updates pnpm-workspace.yaml to include crates/napi. Adds a scripts/build-native.sh helper that builds the Rust crate and copies the output .dylib to the correct .node path.",
@@ -13,7 +13,7 @@
         "crates/napi/Cargo.toml",
         "pnpm-workspace.yaml"
       ],
-      "interface_contract": "// crates/napi/package.json\n// { \"name\": \"@file-scopr/native\", \"version\": \"0.1.0\", \"main\": \"index.js\", \"types\": \"index.d.ts\" }\n\n// crates/napi/index.js\n// Loads filescope-napi.darwin-arm64.node (or platform equivalent).\n// Falls back to target/debug/libfilescope_napi.dylib.\n// Throws descriptive error if neither found.\n\n// crates/napi/index.d.ts\n// export interface GraphOptions { root: string; include: string[]; testPattern?: string }\n// export interface AffectedFile { path: string; isTestFile: boolean }\n// export interface AffectedTestCase { filePath: string; testName: string; kind: string; affectedSymbols: string[] }\n// export interface Diagnostic { code: string; message: string; file?: string; help?: string }\n// export interface GraphResult { fileCount: number; edgeCount: number; diagnostics: Diagnostic[] }\n// export interface AffectedResult { affectedFiles: AffectedFile[]; affectedTestFiles: AffectedFile[]; diagnostics: Diagnostic[] }\n// export function buildGraph(options: GraphOptions): GraphResult\n// export function getAffectedFiles(changedFiles: string[]): AffectedResult\n// export function getAffectedTests(changedFiles: string[]): AffectedResult\n// export function getAffectedTestCases(changedFiles: string[]): AffectedTestCase[]",
+      "interface_contract": "// crates/napi/package.json\n// { \"name\": \"@soll/native\", \"version\": \"0.1.0\", \"main\": \"index.js\", \"types\": \"index.d.ts\" }\n\n// crates/napi/index.js\n// Loads soll-napi.darwin-arm64.node (or platform equivalent).\n// Falls back to target/debug/libsoll_napi.dylib.\n// Throws descriptive error if neither found.\n\n// crates/napi/index.d.ts\n// export interface GraphOptions { root: string; include: string[]; testPattern?: string }\n// export interface AffectedFile { path: string; isTestFile: boolean }\n// export interface AffectedTestCase { filePath: string; testName: string; kind: string; affectedSymbols: string[] }\n// export interface Diagnostic { code: string; message: string; file?: string; help?: string }\n// export interface GraphResult { fileCount: number; edgeCount: number; diagnostics: Diagnostic[] }\n// export interface AffectedResult { affectedFiles: AffectedFile[]; affectedTestFiles: AffectedFile[]; diagnostics: Diagnostic[] }\n// export function buildGraph(options: GraphOptions): GraphResult\n// export function getAffectedFiles(changedFiles: string[]): AffectedResult\n// export function getAffectedTests(changedFiles: string[]): AffectedResult\n// export function getAffectedTestCases(changedFiles: string[]): AffectedTestCase[]",
       "test_file": "packages/jest/src/__tests__/native-smoke.test.ts",
       "test_filter": "native_smoke",
       "verify_command": "cd packages/jest && npx jest --testPathPattern=native-smoke --passWithNoTests 2>&1",
@@ -27,7 +27,7 @@
       ],
       "smart": {
         "specific": "Produces package.json, index.js loader, index.d.ts types in crates/napi/ and a build helper script.",
-        "measurable": "native-smoke.test.ts passes: requires @file-scopr/native and checks buildGraph is a function (skips if binary not yet built).",
+        "measurable": "native-smoke.test.ts passes: requires @soll/native and checks buildGraph is a function (skips if binary not yet built).",
         "actionable": "Yes — crates/napi/src/conversions.rs provides all type information needed for index.d.ts; loader is a standard napi-rs pattern.",
         "relevant": "OSS-002 (wiring getAffectedTests) and all OSS scenario tasks depend on this package being loadable.",
         "timebound": "Yes — file creation only, completable in one agent session."
@@ -42,7 +42,7 @@
       "depends_on": [
         "OSS-001"
       ],
-      "objective": "Replace the TODO stub in packages/jest/src/index.ts with real calls to @file-scopr/native buildGraph() + getAffectedTests(). Add @file-scopr/native as a workspace dependency in packages/jest/package.json. Support symbol granularity by delegating to getAffectedTestCases() when config.granularity === 'symbol'.",
+      "objective": "Replace the TODO stub in packages/jest/src/index.ts with real calls to @soll/native buildGraph() + getAffectedTests(). Add @soll/native as a workspace dependency in packages/jest/package.json. Support symbol granularity by delegating to getAffectedTestCases() when config.granularity === 'symbol'.",
       "context_files": [
         "packages/jest/src/index.ts",
         "packages/jest/src/file-granularity.ts",
@@ -50,7 +50,7 @@
         "packages/jest/package.json",
         "crates/napi/index.d.ts"
       ],
-      "interface_contract": "// packages/jest/src/index.ts\n// getAffectedTests(config: FileScoprConfig): AffectedTestResult\n//\n// Implementation:\n// 1. const native = require('@file-scopr/native')\n// 2. native.buildGraph({ root: config.root, include: config.include, testPattern: config.testPattern })\n// 3a. If granularity === 'symbol': cases = native.getAffectedTestCases(config.changedFiles)\n//     → computeSymbolGranularityResult({ affectedTestCases: cases.map(...), totalTestFileCount })\n// 3b. Otherwise: result = native.getAffectedTests(config.changedFiles)\n//     → computeAffectedFileResult({ affectedTestFiles: result.affectedTestFiles.map(f => f.path), totalTestFileCount })\n//\n// packages/jest/package.json: add \"@file-scopr/native\": \"workspace:*\" to dependencies",
+      "interface_contract": "// packages/jest/src/index.ts\n// getAffectedTests(config: FileScoprConfig): AffectedTestResult\n//\n// Implementation:\n// 1. const native = require('@soll/native')\n// 2. native.buildGraph({ root: config.root, include: config.include, testPattern: config.testPattern })\n// 3a. If granularity === 'symbol': cases = native.getAffectedTestCases(config.changedFiles)\n//     → computeSymbolGranularityResult({ affectedTestCases: cases.map(...), totalTestFileCount })\n// 3b. Otherwise: result = native.getAffectedTests(config.changedFiles)\n//     → computeAffectedFileResult({ affectedTestFiles: result.affectedTestFiles.map(f => f.path), totalTestFileCount })\n//\n// packages/jest/package.json: add \"@soll/native\": \"workspace:*\" to dependencies",
       "test_file": "packages/jest/src/__tests__/index.test.ts",
       "test_filter": "index_wiring",
       "verify_command": "cd packages/jest && npx jest --testPathPattern=index.test 2>&1",
@@ -60,7 +60,7 @@
       ],
       "smart": {
         "specific": "Modifies index.ts to call native.buildGraph() and native.getAffectedTests()/getAffectedTestCases(). Updates package.json deps.",
-        "measurable": "index.test.ts passes: existing tests updated to mock @file-scopr/native and verify the new code paths.",
+        "measurable": "index.test.ts passes: existing tests updated to mock @soll/native and verify the new code paths.",
         "actionable": "Yes — interface_contract specifies exact call sequence; crates/napi/index.d.ts provides the expected API.",
         "relevant": "All OSS scenario tasks (OSS-004 through OSS-006) exercise the full stack wired up here.",
         "timebound": "Yes — targeted modification, completable in one agent session."
@@ -122,18 +122,18 @@
       "interface_contract": "// packages/jest/src/__tests__/oss/swr.oss.test.ts\n//\n// describe('vercel/swr | SC-L-01 leaf change — pure utility')\n//   it('includes test files that import the changed utility')\n//   it('skips at least 80% of all test files')\n//\n// describe('vercel/swr | SC-L-02 test file changed directly')\n//   it('includes exactly the changed test file and nothing else')\n//\n// describe('vercel/swr | SC-L-03 new untracked file with no importers')\n//   it('produces an empty affected set')\n//\n// describe('vercel/swr | SC-Z-01 README.md changed')\n//   it('produces an empty affected set')\n//\n// describe('vercel/swr | SC-Z-02 package.json changed')\n//   it('produces an empty affected set')\n//\n// describe('vercel/swr | SC-M-01 shared utility imported by ~30% of tests')\n//   it('affected fraction is between 10% and 60%')\n//   it('includes known consumer test files')\n//   it('excludes test files from unrelated subtrees')\n//\n// describe('vercel/swr | SC-W-03 two unrelated files changed simultaneously')\n//   it('result is the union of each individual change')\n//   it('result is no larger than the sum of individual changes')",
       "test_file": "packages/jest/src/__tests__/oss/swr.oss.test.ts",
       "test_filter": "oss_swr",
-      "verify_command": "cd packages/jest && FILESCOPE_OSS=1 npx jest --testPathPattern=swr.oss --testTimeout=120000 2>&1",
+      "verify_command": "cd packages/jest && SOLL_OSS=1 npx jest --testPathPattern=swr.oss --testTimeout=120000 2>&1",
       "deliverables": [
         "packages/jest/src/__tests__/oss/swr.oss.test.ts"
       ],
       "smart": {
         "specific": "Produces swr.oss.test.ts with 7 describe blocks and ≥12 it() assertions covering leaf, zero, mid-tree, and multi-file scenarios.",
-        "measurable": "FILESCOPE_OSS=1 npx jest --testPathPattern=swr.oss exits 0 (skips gracefully if native binary absent).",
+        "measurable": "SOLL_OSS=1 npx jest --testPathPattern=swr.oss exits 0 (skips gracefully if native binary absent).",
         "actionable": "Yes — harness.ts, assertions.ts, and pinned-repos.ts provide all needed primitives; brief specifies exact scenario structure.",
         "relevant": "Provides coverage of the most common single-package change patterns; directly validates the core affected-set guarantees.",
         "timebound": "Yes — completable in one agent session once harness is in place."
       },
-      "notes": "All tests must use beforeAll to clone the repo once and share the root path. Skip entire suite if native binary absent or FILESCOPE_OSS env var not set.",
+      "notes": "All tests must use beforeAll to clone the repo once and share the root path. Skip entire suite if native binary absent or SOLL_OSS env var not set.",
       "started_at": "2026-03-31T07:29:20.778311Z",
       "completed_at": "2026-03-31T07:39:59.360011Z"
     },
@@ -155,13 +155,13 @@
       "interface_contract": "// packages/jest/src/__tests__/oss/jest-monorepo.oss.test.ts\n//\n// describe('jestjs/jest | SC-X-01 change jest-util (shared utility package)')\n//   it('includes test files from ≥3 distinct packages that depend on jest-util')\n//   it('affected fraction is bounded (< 80% of all tests)')\n//\n// describe('jestjs/jest | SC-X-02 change jest-fake-timers (leaf — nothing depends on it)')\n//   it('includes only test files inside the jest-fake-timers package')\n//   it('skips test files from all other packages')\n//\n// describe('jestjs/jest | SC-W-01 change jest-circus/src/index.ts (barrel)')\n//   it('includes tests from packages that import from jest-circus')\n//   it('affected fraction > 5%')\n//\n// describe('jestjs/jest | SC-W-02 change a widely-imported constants file')\n//   it('affected fraction is high (≥ 30%)')\n//\n// describe('jestjs/jest | SC-E-04 empty changed-files list')\n//   it('returns an empty affected set instantly (< 500ms)')\n//   it('testPathPattern is empty string')",
       "test_file": "packages/jest/src/__tests__/oss/jest-monorepo.oss.test.ts",
       "test_filter": "oss_jest_monorepo",
-      "verify_command": "cd packages/jest && FILESCOPE_OSS=1 npx jest --testPathPattern=jest-monorepo.oss --testTimeout=180000 2>&1",
+      "verify_command": "cd packages/jest && SOLL_OSS=1 npx jest --testPathPattern=jest-monorepo.oss --testTimeout=180000 2>&1",
       "deliverables": [
         "packages/jest/src/__tests__/oss/jest-monorepo.oss.test.ts"
       ],
       "smart": {
         "specific": "Produces jest-monorepo.oss.test.ts with 5 describe blocks covering cross-package, leaf-isolation, barrel, wide-fanout, and empty-changeset scenarios.",
-        "measurable": "FILESCOPE_OSS=1 npx jest --testPathPattern=jest-monorepo.oss exits 0.",
+        "measurable": "SOLL_OSS=1 npx jest --testPathPattern=jest-monorepo.oss exits 0.",
         "actionable": "Yes — jestjs/jest package structure is well-known (jest-util, jest-circus, jest-fake-timers packages); harness provides repo root.",
         "relevant": "Validates the core monorepo value proposition: cross-package graph traversal and leaf isolation.",
         "timebound": "Yes — completable in one agent session."
@@ -189,15 +189,15 @@
       "interface_contract": "// packages/jest/src/__tests__/oss/symbol.oss.test.ts\n//\n// describe('symbol granularity | SC-S-01 change a named export function')\n//   it('affectedTestCases is non-empty')\n//   it('testNamePattern is set and non-empty')\n//   it('affected test cases reference the changed symbol name')\n//\n// describe('symbol granularity | SC-S-02 change multiple named exports in one file')\n//   it('testNamePattern covers test cases for both exports')\n//   it('result.affectedTestCases.length >= 2')\n//\n// describe('symbol granularity | SC-S-04 change a file with only a default export')\n//   it('falls back to file-level: testNamePattern is undefined')\n//   it('affectedTestFiles is non-empty')\n//   it('affectedTestCases is undefined or empty')",
       "test_file": "packages/jest/src/__tests__/oss/symbol.oss.test.ts",
       "test_filter": "oss_symbol",
-      "verify_command": "cd packages/jest && FILESCOPE_OSS=1 npx jest --testPathPattern=symbol.oss --testTimeout=120000 2>&1",
+      "verify_command": "cd packages/jest && SOLL_OSS=1 npx jest --testPathPattern=symbol.oss --testTimeout=120000 2>&1",
       "deliverables": [
         "packages/jest/src/__tests__/oss/symbol.oss.test.ts"
       ],
       "smart": {
         "specific": "Produces symbol.oss.test.ts with 3 describe blocks and ≥8 it() assertions validating symbol-granularity output.",
-        "measurable": "FILESCOPE_OSS=1 npx jest --testPathPattern=symbol.oss exits 0.",
+        "measurable": "SOLL_OSS=1 npx jest --testPathPattern=symbol.oss exits 0.",
         "actionable": "Yes — vercel/swr is already cloned by OSS-004; symbol mode is wired in OSS-002.",
-        "relevant": "Validates the symbol-granularity codepath which is the highest-value feature of @file-scopr/jest.",
+        "relevant": "Validates the symbol-granularity codepath which is the highest-value feature of @soll/jest.",
         "timebound": "Yes — completable in one agent session once OSS-003 and OSS-004 are done."
       },
       "notes": "If getAffectedTestCases returns empty for a repo (parser may not extract all test case names), document this as a known limitation and assert result.affectedTestCases !== undefined rather than checking specific names.",

@@ -1,7 +1,7 @@
 # Cache Performance Report — personio-web
 
 **Repo:** personio-web (138,522 TS/TSX files, 344 packages, 8.4 MB source)
-**Binary:** filescope (release build, Rust)
+**Binary:** soll (release build, Rust)
 **Date:** 2026-04-03
 **Machine:** macOS Darwin 24.6.0, Apple Silicon
 

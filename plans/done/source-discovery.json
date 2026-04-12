@@ -214,7 +214,7 @@
       "depends_on": [
         "DISC-006"
       ],
-      "objective": "Wire GitSourceDiscovery as default file source for filescope affected. Add --files for explicit override and --base for base ref. Keep --changed for explicit changed-file override.",
+      "objective": "Wire GitSourceDiscovery as default file source for soll affected. Add --files for explicit override and --base for base ref. Keep --changed for explicit changed-file override.",
       "context_files": [
         "crates/cli/src/main.rs",
         "crates/cli/Cargo.toml",

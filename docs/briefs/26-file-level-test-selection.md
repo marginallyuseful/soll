@@ -7,16 +7,16 @@ affected **crates** via `-p pkg1 -p pkg2`. This skips unaffected crates entirely
 but within an affected crate, ALL tests still run — even tests in modules that
 have nothing to do with the changed file.
 
-For a crate with many test modules (e.g., `filescope-graph` with 15+ test files),
+For a crate with many test modules (e.g., `soll-graph` with 15+ test files),
 a change to one module still compiles and executes every test in the crate.
 
 ### Concrete scenario
 
 ```
 # Developer modifies crates/parser/src/rust.rs
-# Brief 25: cargo nextest run -p filescope-parser
+# Brief 25: cargo nextest run -p soll-parser
 #   → runs ALL parser tests (~80 tests across 4 test files)
-# This brief: cargo nextest run -E 'package(filescope-parser) & test(/^rust::/)'
+# This brief: cargo nextest run -E 'package(soll-parser) & test(/^rust::/)'
 #   → runs only tests in the rust module (~20 tests)
 ```
 
@@ -28,7 +28,7 @@ a change to one module still compiles and executes every test in the crate.
 
 - Enrichment reducer that annotates graph nodes with nextest filter expressions
 - Config provision `rust-test-filters` to enable the reducer
-- `filescope.toml` at project root enabling the provision
+- `soll.toml` at project root enabling the provision
 - xtask `--affected` enhanced to produce file-level `-E` filter expressions
 - Derive module paths from file paths for nextest filter construction
 
@@ -74,7 +74,7 @@ This makes the filter available to graph consumers (NAPI, future adapters).
 
 ### Component 2: Config provision
 
-Add `rust-test-filters: bool` to `[analysis]` section in `FilescopeConfig`.
+Add `rust-test-filters: bool` to `[analysis]` section in `SollConfig`.
 Wire into `compose_pipeline` to conditionally add the enrichment reducer.
 
 ### Component 3: xtask file-level filtering
@@ -135,6 +135,6 @@ cargo xtask verify --filter verify::tests
 # Manual: modify one file, check filter expression
 echo "// change" >> crates/parser/src/rust.rs
 cargo xtask verify --affected
-# Should show: cargo nextest run -E 'package(filescope-parser) & test(/^rust::/)'
+# Should show: cargo nextest run -E 'package(soll-parser) & test(/^rust::/)'
 git checkout crates/parser/src/rust.rs
 ```

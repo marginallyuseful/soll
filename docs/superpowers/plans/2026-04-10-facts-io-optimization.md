@@ -143,7 +143,7 @@ mod tests {
 
 - [ ] **Step 2: Run tests to verify they fail**
 
-Run: `cargo nextest run -p filescope-core concurrent_interner`
+Run: `cargo nextest run -p soll-core concurrent_interner`
 Expected: compilation errors — `ConcurrentInterner::new`, `intern`, `into_interner`, `len` not implemented.
 
 - [ ] **Step 3: Add dashmap dependency**
@@ -250,7 +250,7 @@ pub use concurrent_interner::ConcurrentInterner;
 
 - [ ] **Step 7: Run tests to verify they pass**
 
-Run: `cargo nextest run -p filescope-core concurrent_interner`
+Run: `cargo nextest run -p soll-core concurrent_interner`
 Expected: all 6 tests pass.
 
 - [ ] **Step 8: Run full verification**
@@ -320,7 +320,7 @@ fn oversized_file_skipped_via_index_sizes() {
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `cargo nextest run -p filescope-facts oversized_file_skipped_via_index_sizes`
+Run: `cargo nextest run -p soll-facts oversized_file_skipped_via_index_sizes`
 Expected: compilation error — `index_sizes` field not found on `CollectFactsContext`.
 
 - [ ] **Step 3: Add `index_sizes` field to `CollectFactsContext`**
@@ -372,7 +372,7 @@ Add `index_sizes: None` to every place that creates a `CollectFactsContext`:
 
 - [ ] **Step 6: Run test to verify it passes**
 
-Run: `cargo nextest run -p filescope-facts oversized_file_skipped_via_index_sizes`
+Run: `cargo nextest run -p soll-facts oversized_file_skipped_via_index_sizes`
 Expected: PASS.
 
 - [ ] **Step 7: Wire `index_sizes` through from graph_builder**
@@ -495,7 +495,7 @@ fn collect_facts_uses_shared_interner_no_merge() {
 
 - [ ] **Step 2: Run test to confirm it passes (baseline — existing code)**
 
-Run: `cargo nextest run -p filescope-facts collect_facts_uses_shared_interner_no_merge`
+Run: `cargo nextest run -p soll-facts collect_facts_uses_shared_interner_no_merge`
 Expected: PASS (this test works with the existing code too — it validates the contract that won't change).
 
 - [ ] **Step 3: Make parser accept `&ConcurrentInterner`**
@@ -624,7 +624,7 @@ The merge phase simplifies to just collecting facts and cache writes — no inte
 
 - [ ] **Step 4: Run tests**
 
-Run: `cargo nextest run -p filescope-facts`
+Run: `cargo nextest run -p soll-facts`
 Expected: all pass.
 
 - [ ] **Step 5: Delete dead code from merge phase**
@@ -728,7 +728,7 @@ fn chunked_dispatch_produces_same_results() {
 
 - [ ] **Step 2: Run test to confirm it passes (baseline)**
 
-Run: `cargo nextest run -p filescope-facts chunked_dispatch`
+Run: `cargo nextest run -p soll-facts chunked_dispatch`
 Expected: PASS.
 
 - [ ] **Step 3: Replace `par_iter` with `par_chunks`**
@@ -767,7 +767,7 @@ Note: `flat_map_iter` (not `flat_map`) ensures the inner iterator runs sequentia
 
 - [ ] **Step 4: Run tests**
 
-Run: `cargo nextest run -p filescope-facts`
+Run: `cargo nextest run -p soll-facts`
 Expected: all pass.
 
 - [ ] **Step 5: Run full verification**
@@ -811,7 +811,7 @@ Expected: all pass.
 ```bash
 cd /Users/mario.nebl/Development/work/personio-web
 for i in 1 2 3; do
-  /path/to/target/release/filescope affected --changed libs/ui/src/index.ts --no-cache 2>&1 | \
+  /path/to/target/release/soll affected --changed libs/ui/src/index.ts --no-cache 2>&1 | \
     python3 -c "import sys,json; t=json.load(sys.stdin)['timing']; print(json.dumps({k:v for k,v in t.items() if not isinstance(v,dict) and not isinstance(v,list)}, indent=2))"
 done
 ```

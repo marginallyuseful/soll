@@ -2,7 +2,7 @@
 
 ## Problem
 
-When filescope's `resolve_workspace_package()` cannot determine a source entry point
+When soll's `resolve_workspace_package()` cannot determine a source entry point
 for a workspace package, it returns the **package directory path** as the resolution
 target. This creates two problems:
 
@@ -23,7 +23,7 @@ import { BrowserRouter } from "react-router-dom"
 ```
 
 Oracle resolves: `examples/basic/src/App.tsx → packages/react-router-dom/index.ts`
-Filescope resolves: `examples/basic/src/App.tsx → packages/react-router-dom` (directory)
+Soll resolves: `examples/basic/src/App.tsx → packages/react-router-dom` (directory)
 
 This happens because:
 1. `main` points to `dist/index.js` (a build artifact, not source)

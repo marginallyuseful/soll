@@ -1,4 +1,4 @@
-# FileScope — User Research
+# Soll — User Research
 
 ## Research goal
 Validate that file-level import graph scoping solves a real, frequent pain point for TypeScript teams — and understand what it takes to earn trust in a tool that decides which tests to skip.
@@ -124,6 +124,6 @@ After completing interviews, synthesize findings into:
 1. **Pain severity score** (1-5) per interviewee: how much does CI/test scoping hurt?
 2. **Current workarounds:** What are people doing today? How much effort do they spend on it?
 3. **Trust requirements:** What does each interviewee need to adopt a test-skipping tool?
-4. **Adoption blockers:** What would stop them from using FileScope specifically?
+4. **Adoption blockers:** What would stop them from using Soll specifically?
 5. **Surprise findings:** Anything unexpected that changes our assumptions?
 6. **Go/no-go recommendation:** Based on the evidence, should we proceed with v1 as specced?

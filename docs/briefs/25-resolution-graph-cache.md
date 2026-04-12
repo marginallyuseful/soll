@@ -27,7 +27,7 @@ Persists the resolve loop's specifier resolution results across runs. On
 subsequent runs, pre-populates the in-memory resolution cache so the
 reducer chain is skipped for cached specifiers.
 
-**Storage**: `.filescope/cache.resolutions` — postcard-serialized, same
+**Storage**: `.soll/cache.resolutions` — postcard-serialized, same
 atomic flush pattern as facts cache.
 
 **Key**: `(directory_prefix, specifier)` — both strings, no InternIds
@@ -104,7 +104,7 @@ Caches the full `ImportGraph` after specifier resolution but before
 graph/enrichment reducers. When nothing changed, loads the graph directly
 and skips facts + resolution entirely.
 
-**Storage**: `.filescope/cache.graph` — postcard-serialized.
+**Storage**: `.soll/cache.graph` — postcard-serialized.
 
 **Contents**:
 - Serialized `ImportGraph` (nodes, edge arena, forward/reverse indices,
@@ -178,10 +178,10 @@ data that we don't track, so their output cannot be cached reliably.
 ```
 
 **Cache files**:
-- `.filescope/cache.bin` — facts (existing, unchanged)
-- `.filescope/cache.bin.oids` — OID snapshot (existing, unchanged)
-- `.filescope/cache.resolutions` — resolution cache (new)
-- `.filescope/cache.graph` — graph cache (new)
+- `.soll/cache.bin` — facts (existing, unchanged)
+- `.soll/cache.bin.oids` — OID snapshot (existing, unchanged)
+- `.soll/cache.resolutions` — resolution cache (new)
+- `.soll/cache.graph` — graph cache (new)
 
 **`--no-cache` flag**: Disables all caches. Existing behavior preserved.
 

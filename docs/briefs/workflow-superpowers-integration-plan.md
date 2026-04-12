@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Update FileScope's workflow documentation to integrate superpowers skills as a process layer on top of the existing xtask plan/task system.
+**Goal:** Update Soll's workflow documentation to integrate superpowers skills as a process layer on top of the existing xtask plan/task system.
 
 **Architecture:** Three files need updating: `CLAUDE.md` (agent instructions), `docs/dev-workflow.md` (human-facing workflow), and `docs/guided-feature-flow.md` (feature flow guide). All changes are documentation — no Rust code, no tests. The xtask plan/task system is unchanged.
 

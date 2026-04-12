@@ -2,7 +2,7 @@
 
 ## Problem
 
-Filescope's TypeScript resolver does not read or expand tsconfig `compilerOptions.paths`
+Soll's TypeScript resolver does not read or expand tsconfig `compilerOptions.paths`
 mappings. Imports using path aliases (e.g. `@/lib/audit`, `~/components/Button`) are
 treated as bare specifiers. When the specifier doesn't match a workspace package name,
 the import is silently dropped — producing a false negative.
@@ -22,7 +22,7 @@ the import is silently dropped — producing a false negative.
 import { Button } from "@/components/ui/button"
 //                       ^^^^^^^^^^^^^^^^^^^^^^^^
 // Oracle resolves:  src/components/ui/button.tsx
-// Filescope:        (unresolved — edge dropped)
+// Soll:        (unresolved — edge dropped)
 ```
 
 This is the single largest source of false negatives across our OSS test suite:

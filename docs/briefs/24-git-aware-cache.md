@@ -2,7 +2,7 @@
 
 ## Problem
 
-FileScope's current cache (`FlatFileCache` in `.filescope/cache.bin`) is a single flat file local to one worktree. This causes two pain points:
+Soll's current cache (`FlatFileCache` in `.soll/cache.bin`) is a single flat file local to one worktree. This causes two pain points:
 
 1. **Cold-start latency** — fresh worktrees and CI clones have no cache, requiring a full parse of every file.
 2. **No cache sharing** — multiple worktrees on the same machine, CI runners, and (eventually) remote developers cannot benefit from each other's cached work.
@@ -11,14 +11,14 @@ FileScope's current cache (`FlatFileCache` in `.filescope/cache.bin`) is a singl
 
 ### Storage location
 
-The cache moves from `.filescope/cache.bin` (inside the worktree) to `.git/filescope/` (shared across worktrees). The path is resolved in-process by reading the `.git` entry in the worktree root: if it's a directory, it's the git dir; if it's a file, it contains `gitdir: <path>` pointing to `.git/worktrees/<name>`, and the common dir is its grandparent. No git subprocesses — all git operations (commit walk, tree diff, dirty check) use `git-odb` and `git-index` crates to read git objects and index entries directly.
+The cache moves from `.soll/cache.bin` (inside the worktree) to `.git/soll/` (shared across worktrees). The path is resolved in-process by reading the `.git` entry in the worktree root: if it's a directory, it's the git dir; if it's a file, it contains `gitdir: <path>` pointing to `.git/worktrees/<name>`, and the common dir is its grandparent. No git subprocesses — all git operations (commit walk, tree diff, dirty check) use `git-odb` and `git-index` crates to read git objects and index entries directly.
 
 An optional external location supports CI and (future) remote scenarios. The pack format (Section 5) is the transport unit for external cache exchange.
 
 ### On-disk layout
 
 ```
-.git/filescope/
+.git/soll/
   blobs.redb                          # content-addressed fact store
   manifests/<commit-sha>.manifest     # per-commit path -> content_hash maps
   packs/<commit-sha>.pack             # self-contained bundles for CI transfer
@@ -68,7 +68,7 @@ A manifest is written when the tracked tree is clean: no staged or unstaged modi
 2. Check if `manifests/<HEAD>.manifest` exists. If so, exact hit.
 3. Otherwise walk commit ancestry in-process: read commit objects from the git object database (`git-odb`), follow parent links up to N commits.
 4. For each ancestor, check if a manifest file exists. First hit = baseline.
-5. If no manifest found within N commits (default 100, configurable via `FILESCOPE_CACHE_DEPTH` env var or `.git/filescope/config`), proceed with cold start.
+5. If no manifest found within N commits (default 100, configurable via `SOLL_CACHE_DEPTH` env var or `.git/soll/config`), proceed with cold start.
 
 The commit walk reads small commit objects (~200 bytes each) sequentially from disk — cheap, ~1ms for 100 commits.
 
@@ -110,7 +110,7 @@ Every manifest is self-contained: it alone plus the blob store can reconstruct t
 
 ### Worktree sharing
 
-All worktrees for the same repo share the same `.git` directory. By locating the cache at `<git-common-dir>/filescope/`, worktree sharing is automatic:
+All worktrees for the same repo share the same `.git` directory. By locating the cache at `<git-common-dir>/soll/`, worktree sharing is automatic:
 
 - Main worktree writes manifests and blobs.
 - Feature worktree reads the same manifests and blobs — zero configuration, zero copying.
@@ -136,22 +136,22 @@ CLI commands:
 
 ```bash
 # Full pack
-filescope cache export --commit HEAD --output cache.pack
+soll cache export --commit HEAD --output cache.pack
 
 # Thin pack (only blobs new since base commit)
-filescope cache export --commit HEAD --base <prev-commit> --output cache.pack
+soll cache export --commit HEAD --base <prev-commit> --output cache.pack
 
 # Import
-filescope cache import cache.pack
+soll cache import cache.pack
 ```
 
 Thin packs compare current vs base manifest and include only blobs whose content_hash appears in the current but not the base. The manifest itself is always included in full (it's small).
 
 CI workflow:
 1. Download pack from artifact store (keyed by parent commit or branch).
-2. `filescope cache import cache.pack`
-3. Run filescope (incremental rebuild from imported baseline).
-4. `filescope cache export --commit HEAD --base <imported-commit> --output cache.pack`
+2. `soll cache import cache.pack`
+3. Run soll (incremental rebuild from imported baseline).
+4. `soll cache export --commit HEAD --base <imported-commit> --output cache.pack`
 5. Upload pack.
 
 The pack format is also the natural transport unit for a future remote cache service (phase C).
@@ -163,13 +163,13 @@ The pack format is also the natural transport unit for a future remote cache ser
 Piggybacks on every manifest write (near-zero cost):
 
 1. Scan `manifests/` directory.
-2. Delete manifests and packs with mtime older than 30 days (configurable via `FILESCOPE_CACHE_TTL_DAYS`).
+2. Delete manifests and packs with mtime older than 30 days (configurable via `SOLL_CACHE_TTL_DAYS`).
 3. No blob pruning here — too expensive.
 
 #### Manual: full reachability GC
 
 ```bash
-filescope cache gc [--dry-run]
+soll cache gc [--dry-run]
 ```
 
 1. Enumerate all live manifests.
@@ -181,7 +181,7 @@ filescope cache gc [--dry-run]
 #### Size reporting
 
 ```bash
-filescope cache info
+soll cache info
 ```
 
 Reports: manifest count/size, blob count/size, pack count/size, estimated reclaimable space.
@@ -234,11 +234,11 @@ The old `get_by_path` / `get_by_content` two-tier lookup collapses. The manifest
 - **`store`** — gains `ManifestStore`, redb backend, pack format. `FlatFileCache` and `MemoryFactsCache` removed.
 - **`discovery`** — unchanged.
 - **`graph`** — `FactsPipelineBuilder` takes new `FactsCache` + `ResolvedManifest`.
-- **`cli`** — resolves `.git/filescope/` by parsing the `.git` entry in-process (directory = git dir; file = follow `gitdir:` pointer to common dir). New subcommands: `cache export`, `cache import`, `cache gc`, `cache info`.
+- **`cli`** — resolves `.git/soll/` by parsing the `.git` entry in-process (directory = git dir; file = follow `gitdir:` pointer to common dir). New subcommands: `cache export`, `cache import`, `cache gc`, `cache info`.
 
 ### No migration
 
-There are no outside users. The old `FlatFileCache` and `.filescope/cache.bin` are removed entirely.
+There are no outside users. The old `FlatFileCache` and `.soll/cache.bin` are removed entirely.
 
 ## Testing strategy
 
@@ -258,6 +258,6 @@ There are no outside users. The old `FlatFileCache` and `.filescope/cache.bin` a
 
 ### End-to-end tests (CLI)
 
-- Full cycle: run filescope, commit, modify, run again -> ancestor manifest found, incremental rebuild.
+- Full cycle: run soll, commit, modify, run again -> ancestor manifest found, incremental rebuild.
 - CI workflow: export pack, wipe store, import pack, run -> same results.
 - Dirty tree: modify without committing -> blobs written, no manifest.

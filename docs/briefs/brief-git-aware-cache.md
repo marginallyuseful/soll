@@ -2,7 +2,7 @@
 
 ## Problem Statement
 
-Every invocation of `filescope affected` or `filescope inspect` re-parses and re-extracts facts for *every* file in the workspace, even when the vast majority have not changed since the last run. In a ~926-file monorepo the facts phase takes ~30-50ms (post-oxc migration), which is acceptable — but as workspaces grow to 5k-20k files, this linear cost will dominate the pipeline and break the "millisecond-level feedback" promise.
+Every invocation of `soll affected` or `soll inspect` re-parses and re-extracts facts for *every* file in the workspace, even when the vast majority have not changed since the last run. In a ~926-file monorepo the facts phase takes ~30-50ms (post-oxc migration), which is acceptable — but as workspaces grow to 5k-20k files, this linear cost will dominate the pipeline and break the "millisecond-level feedback" promise.
 
 The key observation: **parsing is a pure function of file contents**. Given the same bytes, `extract_file_fact` always produces the same `FileFact`. Since git already tracks content identity via object hashes, we can use the git object hash (or our own `ContentHash`) as a cache key to skip re-parsing unchanged files entirely.
 
@@ -66,7 +66,7 @@ Import/export records use raw strings instead of `InternId`/`ModuleSpecifier`/`S
 
 ### Storage Backend
 
-A single-file SQLite database at `<root>/.filescope/cache.db` (gitignored). SQLite because:
+A single-file SQLite database at `<root>/.soll/cache.db` (gitignored). SQLite because:
 
 - Single-file, zero-config, no daemon
 - Concurrent reads from parallel rayon workers (WAL mode)
@@ -196,7 +196,7 @@ The full `ImportGraph` could be cached and incrementally updated: load the previ
   - Accept optional `&Arc<dyn FactsCache>` in `collect_facts`
   - Cache-probe before parse, cache-write after parse
   - Batch writes after parallel phase
-- `.filescope/` directory creation and `.gitignore` entry
+- `.soll/` directory creation and `.gitignore` entry
 - Cache statistics in `CollectFactsTiming` (tier1Hits, tier2Hits, misses, hitRate, readUs, writeUs) surfaced in the CLI timing envelope
 - `--no-cache` CLI flag to bypass cache (for benchmarking / debugging)
 

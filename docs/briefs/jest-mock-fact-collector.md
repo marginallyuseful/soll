@@ -88,7 +88,7 @@ No edge churn (build then remove), no new reducer type, collector owns full logi
 
 ### 2. Manual edges via NAPI fluent API
 
-`scope.addEdge(from, to)` and `scope.removeEdge(from, to)` on the `FileScope` instance. The Jest integration calls these before `getAffectedFiles()`. The NAPI `removeEdge` is for use cases like config-driven mocks or other test runners — not needed for Jest mock severance (which the collector handles).
+`scope.addEdge(from, to)` and `scope.removeEdge(from, to)` on the `Soll` instance. The Jest integration calls these before `getAffectedFiles()`. The NAPI `removeEdge` is for use cases like config-driven mocks or other test runners — not needed for Jest mock severance (which the collector handles).
 
 ### 3. No persistence
 
@@ -160,7 +160,7 @@ Post-construction (JS side):
 ### NAPI surface
 
 ```ts
-const scope = new FileScope({ root, include });
+const scope = new Soll({ root, include });
 
 scope
   .addEdge('src/app.test.ts', 'jest.config.ts')

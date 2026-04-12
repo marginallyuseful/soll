@@ -46,7 +46,7 @@
         "docs/briefs/08-grammar-upgrade.md",
         ".gitmodules"
       ],
-      "interface_contract": "Update docs/tech-strategy.md § 'Tree-sitter grammar maintenance (TypeScript)' to document: submodule location vendor/tree-sitter-typescript/, local iteration workflow (edit submodule → build file-scopr → test), upstream PR workflow (branch in submodule → push to fork → file PR against upstream), CI requirement (git submodule update --init --recursive before build).",
+      "interface_contract": "Update docs/tech-strategy.md § 'Tree-sitter grammar maintenance (TypeScript)' to document: submodule location vendor/tree-sitter-typescript/, local iteration workflow (edit submodule → build soll → test), upstream PR workflow (branch in submodule → push to fork → file PR against upstream), CI requirement (git submodule update --init --recursive before build).",
       "test_file": "docs/tech-strategy.md",
       "test_filter": "",
       "verify_command": "cargo run -p xtask -- verify",

@@ -2,11 +2,11 @@
 
 ## Problem
 
-Filescope's TypeScript resolver fails to resolve a significant fraction of relative imports
+Soll's TypeScript resolver fails to resolve a significant fraction of relative imports
 (`./foo`, `../bar`) that the TypeScript compiler resolves successfully. The oracle comparison
 (using `ts.resolveModuleName` as ground truth) shows 2131+ missing edges across 3 OSS repos
 (trpc: 1401, react-router: 726, radix-ui: 4), with 2 additional repos blocked by unrelated
-issues. This is the dominant correctness gap between filescope and tsc.
+issues. This is the dominant correctness gap between soll and tsc.
 
 ### Failure patterns from the oracle report
 
@@ -79,7 +79,7 @@ TypeScript resolves `./utils` where `utils/` is a directory by checking:
 2. `utils/package.json` `main` field (e.g., `"main": "src/index.ts"`)
 3. `utils/index.ts`, `utils/index.tsx` (index file fallback)
 
-Filescope skips step 2 — it goes directly from extension probing to index files. In
+Soll skips step 2 — it goes directly from extension probing to index files. In
 monorepos where packages import sibling packages via relative paths (rather than via
 workspace names), this causes resolution failures.
 
@@ -303,7 +303,7 @@ cargo xtask check-repo \
 
 1. **Oracle parity for relative imports:** All relative imports (specifiers starting with
    `./` or `../`) that `ts.resolveModuleName` resolves successfully are also resolved by
-   filescope. Zero missing edges in the "relative import" category across all tested repos.
+   soll. Zero missing edges in the "relative import" category across all tested repos.
 
 2. **No regressions:** All existing resolver tests pass. The JS-to-TS remapping,
    workspace package resolution, and external package classification are unaffected.

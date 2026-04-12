@@ -175,10 +175,10 @@
         "packages/jest/src/__tests__/index.test.ts",
         "packages/jest/src/__tests__/native-smoke.test.ts"
       ],
-      "interface_contract": "// crates/napi/index.d.ts:\nexport interface GraphOptions { root: string; include: string[] }\nexport interface AffectedFile { path: string }\nexport interface GraphResult { fileCount: number; edgeCount: number; diagnostics: Diagnostic[] }\nexport interface AffectedResult { affectedFiles: AffectedFile[]; diagnostics: Diagnostic[] }\nexport class FileScope {\n  constructor(options: GraphOptions);\n  readonly graph: GraphResult;\n  getAffectedFiles(changedFiles: string[]): AffectedResult;\n  getFiles(): string[];\n}\n\n// packages/jest/src/index.ts:\nexport interface FileScoprConfig {\n  root: string;\n  include?: string[];\n  changedFiles: string[];\n  tests: string[];  // replaces testPattern\n}\n// Remove: granularity, testPattern, AffectedTestCase, testNamePattern, affectedTestCases\n// Delete: packages/jest/src/symbol-granularity.ts",
+      "interface_contract": "// crates/napi/index.d.ts:\nexport interface GraphOptions { root: string; include: string[] }\nexport interface AffectedFile { path: string }\nexport interface GraphResult { fileCount: number; edgeCount: number; diagnostics: Diagnostic[] }\nexport interface AffectedResult { affectedFiles: AffectedFile[]; diagnostics: Diagnostic[] }\nexport class Soll {\n  constructor(options: GraphOptions);\n  readonly graph: GraphResult;\n  getAffectedFiles(changedFiles: string[]): AffectedResult;\n  getFiles(): string[];\n}\n\n// packages/jest/src/index.ts:\nexport interface FileScoprConfig {\n  root: string;\n  include?: string[];\n  changedFiles: string[];\n  tests: string[];  // replaces testPattern\n}\n// Remove: granularity, testPattern, AffectedTestCase, testNamePattern, affectedTestCases\n// Delete: packages/jest/src/symbol-granularity.ts",
       "test_file": "packages/jest/src/__tests__/index.test.ts",
       "test_filter": "",
-      "verify_command": "pnpm --filter @file-scopr/jest test",
+      "verify_command": "pnpm --filter @soll/jest test",
       "deliverables": [
         "crates/napi/index.d.ts",
         "packages/jest/src/index.ts",
@@ -188,7 +188,7 @@
       ],
       "smart": {
         "specific": "Update index.d.ts, rewrite index.ts to filter by tests list, delete symbol-granularity.ts, update TS tests.",
-        "measurable": "pnpm --filter @file-scopr/jest test exits 0.",
+        "measurable": "pnpm --filter @soll/jest test exits 0.",
         "actionable": "Yes — code example provided in plan, all files listed.",
         "relevant": "Final task; completes the migration of test classification to Jest.",
         "timebound": "Yes — focused TS changes with clear code example."

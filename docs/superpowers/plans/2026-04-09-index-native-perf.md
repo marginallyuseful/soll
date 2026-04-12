@@ -23,7 +23,7 @@
 
 ```toml
 [package]
-name = "filescope-git-index"
+name = "soll-git-index"
 version = "0.1.0"
 edition.workspace = true
 license.workspace = true
@@ -42,13 +42,13 @@ workspace = true
 - [ ] **Step 2: Create README.md**
 
 ```markdown
-# filescope-git-index
+# soll-git-index
 
-Minimal git index (`.git/index`) parser for FileScope.
+Minimal git index (`.git/index`) parser for Soll.
 
 ## Why this crate exists
 
-FileScope needs to enumerate tracked files and compare index OIDs across runs for cache invalidation. The full `gix` crate is expensive (~25ms to parse the index on large repos). This crate parses the binary index format directly in ~1.5ms for 93K entries.
+Soll needs to enumerate tracked files and compare index OIDs across runs for cache invalidation. The full `gix` crate is expensive (~25ms to parse the index on large repos). This crate parses the binary index format directly in ~1.5ms for 93K entries.
 
 ## Where it sits in the architecture
 
@@ -67,7 +67,7 @@ facts ───────→ git-index  (CacheValidator for tier-1 eligibility
 ## How to use
 
 ```rust
-use filescope_git_index::GitIndex;
+use soll_git_index::GitIndex;
 
 let bytes = std::fs::read(".git/index").unwrap();
 let index = GitIndex::parse(&bytes).unwrap();
@@ -79,14 +79,14 @@ for entry in index.entries() {
 ## How to develop
 
 ```bash
-cargo nextest run -p filescope-git-index
+cargo nextest run -p soll-git-index
 ```
 ```
 
 - [ ] **Step 3: Create lib.rs with module declarations and public types**
 
 ```rust
-//! Minimal git index parser for FileScope.
+//! Minimal git index parser for Soll.
 //!
 //! Parses `.git/index` binary format (v2/v3/v4) to extract file paths,
 //! SHA-1 OIDs, and stat fields. Used for fast file listing and
@@ -179,7 +179,7 @@ pub struct CacheValidator;
 
 - [ ] **Step 5: Verify compilation**
 
-Run: `cargo check -p filescope-git-index`
+Run: `cargo check -p soll-git-index`
 Expected: compiles with no errors
 
 - [ ] **Step 6: Commit**
@@ -203,7 +203,7 @@ Create `crates/git-index/tests/parse_tests.rs`:
 ```rust
 //! Tests for git index binary format parsing.
 
-use filescope_git_index::{GitIndex, IndexEntry};
+use soll_git_index::{GitIndex, IndexEntry};
 
 /// Build a minimal v2 index binary with the given entries.
 /// Each entry is (path, oid_byte, mtime_sec, size).
@@ -304,7 +304,7 @@ fn parse_v2_long_path() {
 
 - [ ] **Step 2: Run tests to verify they fail**
 
-Run: `cargo nextest run -p filescope-git-index`
+Run: `cargo nextest run -p soll-git-index`
 Expected: FAIL — `parse` returns `None` for everything
 
 - [ ] **Step 3: Implement v2/v3 parser**
@@ -518,12 +518,12 @@ impl GitIndex {
 
 - [ ] **Step 4: Run tests to verify they pass**
 
-Run: `cargo nextest run -p filescope-git-index`
+Run: `cargo nextest run -p soll-git-index`
 Expected: all 6 tests PASS
 
 - [ ] **Step 5: Verify formatting and lints**
 
-Run: `cargo fmt -p filescope-git-index --check && cargo clippy -p filescope-git-index -- -D warnings`
+Run: `cargo fmt -p soll-git-index --check && cargo clippy -p soll-git-index -- -D warnings`
 Expected: clean
 
 - [ ] **Step 6: Commit**
@@ -654,7 +654,7 @@ fn parse_real_repo_index() {
 
 - [ ] **Step 2: Run tests**
 
-Run: `cargo nextest run -p filescope-git-index`
+Run: `cargo nextest run -p soll-git-index`
 Expected: all 9 tests PASS
 
 - [ ] **Step 3: Commit**
@@ -678,7 +678,7 @@ Create `crates/git-index/tests/validator_tests.rs`:
 ```rust
 //! Tests for CacheValidator tier-1 eligibility checks.
 
-use filescope_git_index::{CacheValidator, GitIndex, IndexStat};
+use soll_git_index::{CacheValidator, GitIndex, IndexStat};
 use std::collections::HashMap;
 use std::io::Write;
 use tempfile::TempDir;
@@ -832,7 +832,7 @@ fn changed_when_not_in_stored_oids() {
 
 - [ ] **Step 2: Run tests to verify they fail**
 
-Run: `cargo nextest run -p filescope-git-index`
+Run: `cargo nextest run -p soll-git-index`
 Expected: FAIL — `CacheValidator` has no `new` or `is_unchanged` methods
 
 - [ ] **Step 3: Implement CacheValidator**
@@ -957,7 +957,7 @@ impl IndexStat {
 
 - [ ] **Step 4: Run tests**
 
-Run: `cargo nextest run -p filescope-git-index`
+Run: `cargo nextest run -p soll-git-index`
 Expected: all tests PASS
 
 - [ ] **Step 5: Commit**
@@ -983,8 +983,8 @@ Create `crates/store/tests/oid_snapshot_tests.rs`:
 ```rust
 //! Tests for OID snapshot storage.
 
-use filescope_store::flat_file::FlatFileCache;
-use filescope_store::traits::FactsCache;
+use soll_store::flat_file::FlatFileCache;
+use soll_store::traits::FactsCache;
 use tempfile::TempDir;
 
 #[test]
@@ -1036,7 +1036,7 @@ fn oid_snapshot_missing_file() {
 
 - [ ] **Step 2: Run tests to verify they fail**
 
-Run: `cargo nextest run -p filescope-store`
+Run: `cargo nextest run -p soll-store`
 Expected: FAIL — methods don't exist
 
 - [ ] **Step 3: Add trait methods**
@@ -1182,7 +1182,7 @@ In `crates/store/src/memory.rs`:
 
 - [ ] **Step 6: Run tests**
 
-Run: `cargo nextest run -p filescope-store`
+Run: `cargo nextest run -p soll-store`
 Expected: all tests PASS
 
 - [ ] **Step 7: Commit**
@@ -1207,7 +1207,7 @@ feat(store): add OID snapshot storage for cross-run cache invalidation
 
 ```toml
 [package]
-name = "filescope-git-odb"
+name = "soll-git-odb"
 version = "0.1.0"
 edition.workspace = true
 license.workspace = true
@@ -1225,13 +1225,13 @@ workspace = true
 - [ ] **Step 2: Create README.md**
 
 ```markdown
-# filescope-git-odb
+# soll-git-odb
 
-Minimal read-only git object database for FileScope.
+Minimal read-only git object database for Soll.
 
 ## Why this crate exists
 
-FileScope needs to diff tree objects and compute merge-bases for the `--base` flag. Rather than depending on the heavy `gix` crate (~40 transitive deps), this crate reads git objects directly from loose files and pack files.
+Soll needs to diff tree objects and compute merge-bases for the `--base` flag. Rather than depending on the heavy `gix` crate (~40 transitive deps), this crate reads git objects directly from loose files and pack files.
 
 ## Where it sits in the architecture
 
@@ -1239,7 +1239,7 @@ FileScope needs to diff tree objects and compute merge-bases for the `--base` fl
 discovery ──→ git-odb  (tree diff, merge-base for --base flag)
 ```
 
-Only used on the `--base` cold path. The hot path (listing + cache invalidation) uses `filescope-git-index` instead.
+Only used on the `--base` cold path. The hot path (listing + cache invalidation) uses `soll-git-index` instead.
 
 ## Supported operations
 
@@ -1252,7 +1252,7 @@ Only used on the `--base` cold path. The hot path (listing + cache invalidation)
 ## How to develop
 
 ```bash
-cargo nextest run -p filescope-git-odb
+cargo nextest run -p soll-git-odb
 ```
 ```
 
@@ -1339,7 +1339,7 @@ pub fn read_loose(objects_dir: &Path, hex_oid: &str) -> Option<GitObject> {
 - [ ] **Step 5: Create lib.rs**
 
 ```rust
-//! Minimal read-only git object database for FileScope.
+//! Minimal read-only git object database for Soll.
 //!
 //! Reads loose objects and pack files (with delta resolution) to support
 //! tree diffs and merge-base computation for the `--base` flag.
@@ -1357,7 +1357,7 @@ Create `crates/git-odb/tests/loose_tests.rs`:
 ```rust
 //! Tests for loose object reading.
 
-use filescope_git_odb::types::ObjectKind;
+use soll_git_odb::types::ObjectKind;
 use flate2::write::ZlibEncoder;
 use flate2::Compression;
 use std::io::Write;
@@ -1434,7 +1434,7 @@ fn read_loose_blob() {
 
     let hex_oid = create_blob_via_git(&objects_dir, b"hello world\n");
 
-    let obj = filescope_git_odb::loose::read_loose(&objects_dir, &hex_oid)
+    let obj = soll_git_odb::loose::read_loose(&objects_dir, &hex_oid)
         .expect("should read loose blob");
     assert_eq!(obj.kind, ObjectKind::Blob);
     assert_eq!(obj.data, b"hello world\n");
@@ -1454,7 +1454,7 @@ Replace `crates/git-odb/tests/loose_tests.rs` with:
 ```rust
 //! Tests for loose git object reading via a real git repo.
 
-use filescope_git_odb::types::ObjectKind;
+use soll_git_odb::types::ObjectKind;
 use std::io::Write;
 use tempfile::TempDir;
 
@@ -1503,7 +1503,7 @@ fn read_loose_blob() {
     let hex_oid = write_blob(dir.path(), b"hello world\n");
     let objects_dir = dir.path().join(".git/objects");
 
-    let obj = filescope_git_odb::loose::read_loose(&objects_dir, &hex_oid)
+    let obj = soll_git_odb::loose::read_loose(&objects_dir, &hex_oid)
         .expect("should read loose blob");
     assert_eq!(obj.kind, ObjectKind::Blob);
     assert_eq!(obj.data, b"hello world\n");
@@ -1515,7 +1515,7 @@ fn read_loose_returns_none_for_missing() {
     init_git_repo(dir.path());
     let objects_dir = dir.path().join(".git/objects");
 
-    assert!(filescope_git_odb::loose::read_loose(&objects_dir, "deadbeef").is_none());
+    assert!(soll_git_odb::loose::read_loose(&objects_dir, "deadbeef").is_none());
 }
 ```
 
@@ -1526,7 +1526,7 @@ Update lib.rs to make `loose` pub:
 pub mod loose;
 ```
 
-Run: `cargo nextest run -p filescope-git-odb`
+Run: `cargo nextest run -p soll-git-odb`
 Expected: all tests PASS
 
 - [ ] **Step 8: Commit**
@@ -1559,7 +1559,7 @@ Create `crates/git-odb/tests/pack_tests.rs`:
 //! These tests create a real git repo, repack it, then read objects
 //! from the pack file and verify against `git cat-file` output.
 
-use filescope_git_odb::types::ObjectKind;
+use soll_git_odb::types::ObjectKind;
 use std::path::Path;
 use tempfile::TempDir;
 
@@ -1664,7 +1664,7 @@ fn read_packed_commit() {
 
     let oid_hex = head_oid(dir.path());
     let objects_dir = dir.path().join(".git/objects");
-    let obj = filescope_git_odb::pack::read_packed(&objects_dir, &oid_hex)
+    let obj = soll_git_odb::pack::read_packed(&objects_dir, &oid_hex)
         .expect("should read packed commit");
     assert_eq!(obj.kind, ObjectKind::Commit);
     // Verify commit data contains "tree" line
@@ -1688,7 +1688,7 @@ fn read_packed_blob_matches_cat_file() {
     let blob_oid = String::from_utf8_lossy(&output.stdout).trim().to_string();
 
     let objects_dir = dir.path().join(".git/objects");
-    let obj = filescope_git_odb::pack::read_packed(&objects_dir, &blob_oid)
+    let obj = soll_git_odb::pack::read_packed(&objects_dir, &blob_oid)
         .expect("should read packed blob");
     assert_eq!(obj.kind, ObjectKind::Blob);
     assert_eq!(obj.data, content.as_bytes());
@@ -1697,7 +1697,7 @@ fn read_packed_blob_matches_cat_file() {
 
 - [ ] **Step 2: Run tests to verify they fail**
 
-Run: `cargo nextest run -p filescope-git-odb`
+Run: `cargo nextest run -p soll-git-odb`
 Expected: FAIL — `pack` module doesn't exist
 
 - [ ] **Step 3: Implement pack reader**
@@ -2081,7 +2081,7 @@ pub use types::{GitObject, ObjectKind};
 
 - [ ] **Step 5: Run tests**
 
-Run: `cargo nextest run -p filescope-git-odb`
+Run: `cargo nextest run -p soll-git-odb`
 Expected: all tests PASS
 
 - [ ] **Step 6: Commit**
@@ -2161,11 +2161,11 @@ fn git_output(dir: &std::path::Path, args: &[&str]) -> String {
 #[test]
 fn resolve_head_ref() {
     let dir = setup_branched_repo();
-    let odb = filescope_git_odb::odb::GitOdb::open(dir.path()).unwrap();
+    let odb = soll_git_odb::odb::GitOdb::open(dir.path()).unwrap();
     let head = odb.resolve_ref("HEAD").unwrap();
     let expected = git_output(dir.path(), &["rev-parse", "HEAD"]);
     assert_eq!(
-        filescope_git_odb::pack::bytes_to_hex(&head),
+        soll_git_odb::pack::bytes_to_hex(&head),
         expected
     );
 }
@@ -2173,11 +2173,11 @@ fn resolve_head_ref() {
 #[test]
 fn resolve_branch_ref() {
     let dir = setup_branched_repo();
-    let odb = filescope_git_odb::odb::GitOdb::open(dir.path()).unwrap();
+    let odb = soll_git_odb::odb::GitOdb::open(dir.path()).unwrap();
     let feature = odb.resolve_ref("refs/heads/feature").unwrap();
     let expected = git_output(dir.path(), &["rev-parse", "feature"]);
     assert_eq!(
-        filescope_git_odb::pack::bytes_to_hex(&feature),
+        soll_git_odb::pack::bytes_to_hex(&feature),
         expected
     );
 }
@@ -2190,9 +2190,9 @@ fn diff_tree_paths_detects_changes() {
     let base_oid = git_output(d, &["merge-base", "main", "feature"]);
     let feature_oid = git_output(d, &["rev-parse", "feature"]);
 
-    let odb = filescope_git_odb::odb::GitOdb::open(d).unwrap();
-    let base_bytes = filescope_git_odb::pack::hex_to_bytes(&base_oid).unwrap();
-    let feat_bytes = filescope_git_odb::pack::hex_to_bytes(&feature_oid).unwrap();
+    let odb = soll_git_odb::odb::GitOdb::open(d).unwrap();
+    let base_bytes = soll_git_odb::pack::hex_to_bytes(&base_oid).unwrap();
+    let feat_bytes = soll_git_odb::pack::hex_to_bytes(&feature_oid).unwrap();
 
     let mut changed = odb.diff_tree_paths(&base_bytes, &feat_bytes).unwrap();
     changed.sort();
@@ -2207,19 +2207,19 @@ fn merge_base_matches_git() {
     let d = dir.path();
 
     let expected = git_output(d, &["merge-base", "main", "feature"]);
-    let odb = filescope_git_odb::odb::GitOdb::open(d).unwrap();
+    let odb = soll_git_odb::odb::GitOdb::open(d).unwrap();
 
     let main_oid = odb.resolve_ref("refs/heads/main").unwrap();
     let feature_oid = odb.resolve_ref("refs/heads/feature").unwrap();
 
     let base = odb.merge_base(&main_oid, &feature_oid).unwrap();
-    assert_eq!(filescope_git_odb::pack::bytes_to_hex(&base), expected);
+    assert_eq!(soll_git_odb::pack::bytes_to_hex(&base), expected);
 }
 ```
 
 - [ ] **Step 2: Run tests to verify they fail**
 
-Run: `cargo nextest run -p filescope-git-odb`
+Run: `cargo nextest run -p soll-git-odb`
 Expected: FAIL — modules don't exist
 
 - [ ] **Step 3: Implement refs.rs**
@@ -2657,7 +2657,7 @@ impl GitOdb {
 - [ ] **Step 8: Update lib.rs**
 
 ```rust
-//! Minimal read-only git object database for FileScope.
+//! Minimal read-only git object database for Soll.
 
 pub mod commit;
 pub mod loose;
@@ -2674,7 +2674,7 @@ pub use types::{GitObject, ObjectKind};
 
 - [ ] **Step 9: Run all tests**
 
-Run: `cargo nextest run -p filescope-git-odb`
+Run: `cargo nextest run -p soll-git-odb`
 Expected: all tests PASS
 
 - [ ] **Step 10: Commit**
@@ -2701,9 +2701,9 @@ Replace gix dependencies with our new crates:
 
 ```toml
 [dependencies]
-filescope-core = { path = "../core" }
-filescope-git-index = { path = "../git-index" }
-filescope-git-odb = { path = "../git-odb" }
+soll-core = { path = "../core" }
+soll-git-index = { path = "../git-index" }
+soll-git-odb = { path = "../git-odb" }
 ignore = "0.4"
 quick-xml = "0.39"
 rayon = "1"
@@ -2717,7 +2717,7 @@ Remove: `gix`, `gix-diff`, `gix-object`.
 In `crates/discovery/src/types.rs`, add:
 
 ```rust
-use filescope_git_index::GitIndex;
+use soll_git_index::GitIndex;
 ```
 
 Add a new field to `SourceSnapshot`:
@@ -2784,7 +2784,7 @@ Replace `discover_all` untracked part with `ignore` parallel walk. Replace tree 
 
 - [ ] **Step 4: Run existing discovery tests**
 
-Run: `cargo nextest run -p filescope-discovery`
+Run: `cargo nextest run -p soll-discovery`
 Expected: all existing tests PASS (API surface unchanged)
 
 - [ ] **Step 5: Commit**
@@ -2809,7 +2809,7 @@ refactor(discovery): replace gix with git-index + git-odb + ignore
 In `crates/cli/Cargo.toml`, replace gix deps:
 
 ```toml
-filescope-git-index = { path = "../git-index" }
+soll-git-index = { path = "../git-index" }
 ```
 
 Remove: `gix`, `gix-diff`, `gix-object`.
@@ -2817,7 +2817,7 @@ Remove: `gix`, `gix-diff`, `gix-object`.
 In `crates/facts/Cargo.toml`, add:
 
 ```toml
-filescope-git-index = { path = "../git-index" }
+soll-git-index = { path = "../git-index" }
 ```
 
 - [ ] **Step 2: Update PipelineInput and CollectFactsContext**
@@ -2828,7 +2828,7 @@ In `crates/graph/src/facts_pipeline.rs`, change:
 // Before:
 pub git_unchanged: Option<&'a FxHashSet<PathBuf>>,
 // After:
-pub cache_validator: Option<&'a filescope_git_index::CacheValidator>,
+pub cache_validator: Option<&'a soll_git_index::CacheValidator>,
 ```
 
 In `crates/facts/src/collection.rs`, change `CollectFactsContext`:
@@ -2837,7 +2837,7 @@ In `crates/facts/src/collection.rs`, change `CollectFactsContext`:
 // Before:
 pub git_unchanged: Option<&'a FxHashSet<PathBuf>>,
 // After:
-pub cache_validator: Option<&'a filescope_git_index::CacheValidator>,
+pub cache_validator: Option<&'a soll_git_index::CacheValidator>,
 ```
 
 And the tier-1 check:
@@ -2958,8 +2958,8 @@ Expected: no output (gix completely removed)
 refactor: remove gix dependency entirely
 
 Replaces ~40 transitive gix crates with:
-- filescope-git-index (~300 lines, index v2/v3/v4 parser)
-- filescope-git-odb (~600 lines, loose/pack reader with delta resolution)
+- soll-git-index (~300 lines, index v2/v3/v4 parser)
+- soll-git-odb (~600 lines, loose/pack reader with delta resolution)
 - ignore crate (parallel .gitignore-aware file walk)
 ```
 

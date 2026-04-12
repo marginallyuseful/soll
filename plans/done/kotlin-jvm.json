@@ -370,7 +370,7 @@
       "depends_on": [
         "GRAPH-001"
       ],
-      "objective": "Create the crates/jni/ crate that exposes FileScope's graph and affected-set API to JVM consumers via JNI. Parallel to crates/napi/ for Node.js.",
+      "objective": "Create the crates/jni/ crate that exposes Soll's graph and affected-set API to JVM consumers via JNI. Parallel to crates/napi/ for Node.js.",
       "context_files": [
         "docs/kotlin-jvm-design.md",
         "crates/napi/src/graph_api.rs",
@@ -404,22 +404,22 @@
       "depends_on": [
         "JNI-001"
       ],
-      "objective": "Create a JUnit 5 PostDiscoveryFilter that calls FileScope via JNI to get the affected test list, then marks unaffected tests as skipped.",
+      "objective": "Create a JUnit 5 PostDiscoveryFilter that calls Soll via JNI to get the affected test list, then marks unaffected tests as skipped.",
       "context_files": [
         "docs/kotlin-jvm-design.md",
         "crates/jni/src/lib.rs"
       ],
-      "interface_contract": "Kotlin class dev.filescope.junit.FileScopeTestFilter : PostDiscoveryFilter. Loads native library. Calls getAffectedTests via JNI. Tests not in affected list are excluded with reason 'Not affected by current changes'. Published as dev.filescope:filescope-junit artifact.",
+      "interface_contract": "Kotlin class dev.marginallyuseful.soll.junit.SollTestFilter : PostDiscoveryFilter. Loads native library. Calls getAffectedTests via JNI. Tests not in affected list are excluded with reason 'Not affected by current changes'. Published as dev.marginallyuseful.soll:soll-junit artifact.",
       "test_file": "crates/jni/tests/junit_filter_tests.rs",
       "test_filter": "test(junit_filter::)",
       "verify_command": "cargo xtask verify --filter 'test(junit_filter::)'",
       "deliverables": [
-        "crates/jni/kotlin/src/main/kotlin/dev/filescope/junit/FileScopeTestFilter.kt",
+        "crates/jni/kotlin/src/main/kotlin/dev/soll/junit/SollTestFilter.kt",
         "crates/jni/kotlin/build.gradle.kts",
         "crates/jni/tests/junit_filter_tests.rs"
       ],
       "smart": {
-        "specific": "Creates Kotlin JUnit filter class and Gradle build for the filescope-junit artifact",
+        "specific": "Creates Kotlin JUnit filter class and Gradle build for the soll-junit artifact",
         "measurable": "cargo xtask verify --filter 'test(junit_filter::)' exits 0",
         "actionable": "Yes — JNI API from JNI-001 is the interface, JUnit 5 PostDiscoveryFilter API is well-documented",
         "relevant": "End-user integration point for Kotlin test selection in Gradle builds",
@@ -475,7 +475,7 @@
         "docs/kotlin-jvm-design.md",
         "crates/graph/tests/kotlin_integration_tests.rs"
       ],
-      "interface_contract": "Test module kotlin_oss with env var gating (FILESCOPE_OSS=1). Clones spring-petclinic to a cache dir. Verifies: file discovery finds .kt files, parser extracts imports, resolver resolves cross-package imports, graph has correct edges, spring route annotations are extracted, affected-set for a controller change includes expected files.",
+      "interface_contract": "Test module kotlin_oss with env var gating (SOLL_OSS=1). Clones spring-petclinic to a cache dir. Verifies: file discovery finds .kt files, parser extracts imports, resolver resolves cross-package imports, graph has correct edges, spring route annotations are extracted, affected-set for a controller change includes expected files.",
       "test_file": "crates/integration-tests/tests/kotlin_oss_tests.rs",
       "test_filter": "test(kotlin_oss::)",
       "verify_command": "cargo xtask verify --filter 'test(kotlin_oss::)'",

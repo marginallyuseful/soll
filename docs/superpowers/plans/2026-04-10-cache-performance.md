@@ -78,7 +78,7 @@ fn has_oid_changes_returns_true_when_file_is_new() {
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `cargo nextest run -p filescope-git-index has_oid_changes`
+Run: `cargo nextest run -p soll-git-index has_oid_changes`
 Expected: compilation error — `has_oid_changes` not found.
 
 - [ ] **Step 3: Implement `has_oid_changes`**
@@ -98,7 +98,7 @@ pub fn has_oid_changes(&self) -> bool {
 
 - [ ] **Step 4: Run test to verify it passes**
 
-Run: `cargo nextest run -p filescope-git-index has_oid_changes`
+Run: `cargo nextest run -p soll-git-index has_oid_changes`
 Expected: PASS
 
 - [ ] **Step 5: Full verify + commit**
@@ -162,7 +162,7 @@ fn concurrent_interner_from_interner_appends_new_strings() {
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `cargo nextest run -p filescope-core from_parts_is_publicly_accessible`
+Run: `cargo nextest run -p soll-core from_parts_is_publicly_accessible`
 Expected: compilation error — `from_parts` is not accessible or `from_interner` not found.
 
 - [ ] **Step 3: Make `from_parts` pub**
@@ -221,7 +221,7 @@ pub fn into_parts(self) -> (FxHashMap<String, InternId>, Vec<String>) {
 
 - [ ] **Step 5: Run tests + full verify + commit**
 
-Run: `cargo nextest run -p filescope-core from_parts_is_publicly_accessible concurrent_interner_from_interner`
+Run: `cargo nextest run -p soll-core from_parts_is_publicly_accessible concurrent_interner_from_interner`
 Run: `cargo xtask verify`
 
 ---
@@ -284,7 +284,7 @@ fn cached_cache_scope_topology_dependent_round_trip() {
 
 - [ ] **Step 2: Run tests to verify they fail**
 
-Run: `cargo nextest run -p filescope-core workspace_topology_serde_round_trip`
+Run: `cargo nextest run -p soll-core workspace_topology_serde_round_trip`
 Expected: compilation error — WorkspaceTopology doesn't implement Serialize/Deserialize.
 
 - [ ] **Step 3: Add Serialize/Deserialize to WorkspaceTopology**
@@ -341,7 +341,7 @@ Run: `cargo xtask verify`
 Create `crates/store/tests/compact_types_tests.rs`:
 
 ```rust
-use filescope_store::types::{
+use soll_store::types::{
     CompactCachedFileFact, CompactCachedImportRecord, CompactCachedExportRecord,
     CompactCachedExportKind, CompactCachedDynamicImportRecord, CompactCachedAnnotation,
     CachedSpan, CachedFileCategory, CachedLanguage,
@@ -383,7 +383,7 @@ fn compact_export_kinds_use_u32_source() {
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `cargo nextest run -p filescope-store compact_types_tests`
+Run: `cargo nextest run -p soll-store compact_types_tests`
 Expected: compilation error — `CompactCachedFileFact` not found.
 
 - [ ] **Step 3: Add compact types**
@@ -482,10 +482,10 @@ Run: `cargo xtask verify`
 Create `crates/store/tests/flat_file_v2_tests.rs`:
 
 ```rust
-use filescope_store::flat_file::FlatFileCache;
-use filescope_store::traits::FactsCache;
-use filescope_store::types::*;
-use filescope_core::interner::Interner;
+use soll_store::flat_file::FlatFileCache;
+use soll_store::traits::FactsCache;
+use soll_store::types::*;
+use soll_core::interner::Interner;
 use tempfile::NamedTempFile;
 
 #[test]
@@ -582,7 +582,7 @@ fn v1_cache_file_triggers_cold_start_on_v2_open() {
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `cargo nextest run -p filescope-store flat_file_v2_tests`
+Run: `cargo nextest run -p soll-store flat_file_v2_tests`
 Expected: compilation error — `take_interner` not found.
 
 - [ ] **Step 3: Bump cache version + implement v2 format**
@@ -627,9 +627,9 @@ Run: `cargo xtask verify`
 Create `crates/facts/tests/persisted_interner_tests.rs`:
 
 ```rust
-use filescope_core::interner::Interner;
-use filescope_facts::cache_convert::from_cached_with_interner;
-use filescope_store::types::*;
+use soll_core::interner::Interner;
+use soll_facts::cache_convert::from_cached_with_interner;
+use soll_store::types::*;
 
 #[test]
 fn from_cached_with_interner_skips_interning() {
@@ -703,7 +703,7 @@ fn from_cached_with_interner_falls_back_for_unknown_strings() {
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `cargo nextest run -p filescope-facts persisted_interner_tests`
+Run: `cargo nextest run -p soll-facts persisted_interner_tests`
 Expected: compilation error — `from_cached_with_interner` not found.
 
 - [ ] **Step 3: Add `from_cached_with_interner` in cache_convert.rs**
@@ -748,7 +748,7 @@ Run: `cargo xtask verify`
 Create `crates/cli/tests/file_set_hash_tests.rs`:
 
 ```rust
-use filescope_cli::file_set_hash::order_independent_hash;
+use soll_cli::file_set_hash::order_independent_hash;
 use rustc_hash::FxHashSet;
 
 #[test]
@@ -782,7 +782,7 @@ fn empty_set_produces_deterministic_hash() {
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `cargo nextest run -p filescope-cli file_set_hash_tests`
+Run: `cargo nextest run -p soll-cli file_set_hash_tests`
 Expected: compilation error — module `file_set_hash` not found.
 
 - [ ] **Step 3: Implement order-independent hash**
@@ -836,9 +836,9 @@ Run: `cargo xtask verify`
 Create `crates/cli/tests/ext_index_cache_tests.rs`:
 
 ```rust
-use filescope_store::traits::FactsCache;
-use filescope_store::types::ExtensionIndexCacheFile;
-use filescope_store::memory::MemoryCache;
+use soll_store::traits::FactsCache;
+use soll_store::types::ExtensionIndexCacheFile;
+use soll_store::memory::MemoryCache;
 
 #[test]
 fn ext_index_cache_round_trip() {
@@ -870,7 +870,7 @@ fn ext_index_cache_invalidation_key_mismatch_discards() {
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `cargo nextest run -p filescope-cli ext_index_cache_tests`
+Run: `cargo nextest run -p soll-cli ext_index_cache_tests`
 Expected: compilation error — `ExtensionIndexCacheFile` not found.
 
 - [ ] **Step 3: Add types + trait methods + implementations**
@@ -881,7 +881,7 @@ In `crates/store/src/types.rs`:
 /// Cached extension index file.
 ///
 /// The extension index is a pure function of the file set. Persisted to
-/// `.filescope/cache.ext-index`. Invalidated when the file set hash changes
+/// `.soll/cache.ext-index`. Invalidated when the file set hash changes
 /// (file added, removed, or renamed).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ExtensionIndexCacheFile {
@@ -899,7 +899,7 @@ fn load_extension_index_cache(&self) -> Option<ExtensionIndexCacheFile>;
 fn store_extension_index_cache(&self, cache: &ExtensionIndexCacheFile);
 ```
 
-Implement in `FlatFileCache` (postcard to `.filescope/cache.ext-index`) and `MemoryCache`.
+Implement in `FlatFileCache` (postcard to `.soll/cache.ext-index`) and `MemoryCache`.
 
 - [ ] **Step 4: Wire into graph_builder.rs**
 
@@ -929,10 +929,10 @@ Run: `cargo xtask verify`
 Create `crates/cli/tests/topology_cache_tests.rs`:
 
 ```rust
-use filescope_store::traits::FactsCache;
-use filescope_store::types::TopologyCacheFile;
-use filescope_store::memory::MemoryCache;
-use filescope_core::WorkspaceTopology;
+use soll_store::traits::FactsCache;
+use soll_store::types::TopologyCacheFile;
+use soll_store::memory::MemoryCache;
+use soll_core::WorkspaceTopology;
 use std::path::PathBuf;
 
 #[test]
@@ -952,7 +952,7 @@ fn topology_cache_round_trip() {
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `cargo nextest run -p filescope-cli topology_cache_tests`
+Run: `cargo nextest run -p soll-cli topology_cache_tests`
 Expected: compilation error — `TopologyCacheFile` not found.
 
 - [ ] **Step 3: Add types + trait methods + implementations**
@@ -962,13 +962,13 @@ In `crates/store/src/types.rs`:
 ```rust
 /// Cached workspace topology file.
 ///
-/// Persisted to `.filescope/cache.topology`. The invalidation key covers
+/// Persisted to `.soll/cache.topology`. The invalidation key covers
 /// both the file set (which package.json files exist) and the content
 /// hashes of all package.json files (workspace declarations, exports maps).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TopologyCacheFile {
     pub invalidation_key: [u8; 8],
-    pub topology: filescope_core::WorkspaceTopology,
+    pub topology: soll_core::WorkspaceTopology,
 }
 ```
 
@@ -979,7 +979,7 @@ fn load_topology_cache(&self) -> Option<TopologyCacheFile>;
 fn store_topology_cache(&self, cache: &TopologyCacheFile);
 ```
 
-Implement in `FlatFileCache` (postcard to `.filescope/cache.topology`) and `MemoryCache`.
+Implement in `FlatFileCache` (postcard to `.soll/cache.topology`) and `MemoryCache`.
 
 - [ ] **Step 4: Wire into graph_builder.rs**
 
@@ -1050,7 +1050,7 @@ fn topology_dependent_entries_discarded_when_topology_changes() {
 
 - [ ] **Step 2: Run tests to verify they fail**
 
-Run: `cargo nextest run -p filescope-graph workspace_reducer_cache_scope_is_topology_dependent`
+Run: `cargo nextest run -p soll-graph workspace_reducer_cache_scope_is_topology_dependent`
 
 - [ ] **Step 3: Override `cache_scope()` on target reducers**
 
@@ -1181,7 +1181,7 @@ Run: `cargo xtask verify`
 ```rust
 #[test]
 fn resolution_inv_key_is_order_independent() {
-    let config = FilescopeConfig::default();
+    let config = SollConfig::default();
     let a: FxHashSet<String> = ["x.ts", "y.ts"].into_iter().map(String::from).collect();
     let b: FxHashSet<String> = ["y.ts", "x.ts"].into_iter().map(String::from).collect();
     assert_eq!(
@@ -1192,7 +1192,7 @@ fn resolution_inv_key_is_order_independent() {
 
 #[test]
 fn graph_inv_key_is_order_independent() {
-    let config = FilescopeConfig::default();
+    let config = SollConfig::default();
     let a: FxHashSet<String> = ["x.ts", "y.ts"].into_iter().map(String::from).collect();
     let b: FxHashSet<String> = ["y.ts", "x.ts"].into_iter().map(String::from).collect();
     assert_eq!(

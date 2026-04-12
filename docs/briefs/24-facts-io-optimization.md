@@ -146,7 +146,7 @@ Conservative estimate: **250–300ms** improvement on personio-web (70K files).
 
 ## Dependencies
 
-- `dashmap` crate added as dependency to `filescope-core`.
+- `dashmap` crate added as dependency to `soll-core`.
 
 ## Scope exclusions
 

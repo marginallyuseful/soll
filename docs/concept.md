@@ -1,7 +1,7 @@
-# FileScope — Concept & Constraints
+# Soll — Concept & Constraints
 
 ## Concept (high-level)
-FileScope is a static-first tooling layer that builds a file-level import graph for TypeScript/TSX, Rust, Kotlin, and PHP projects and uses that graph to scope developer workflows (tests, lint, builds, previews, analysis). It prefers precise symbol-resolution where possible and falls back to file-level scoping when static resolution is ambiguous or impossible. The system is fast (Rust binary), embeddable in CI, and designed for zero-config adoption from a starter template.
+Soll is a static-first tooling layer that builds a file-level import graph for TypeScript/TSX, Rust, Kotlin, and PHP projects and uses that graph to scope developer workflows (tests, lint, builds, previews, analysis). It prefers precise symbol-resolution where possible and falls back to file-level scoping when static resolution is ambiguous or impossible. The system is fast (Rust binary), embeddable in CI, and designed for zero-config adoption from a starter template.
 
 ## Core value proposition
 - Reduce CI and developer feedback latency by running only the minimal set of tasks that are provably affected by a change.
@@ -16,8 +16,8 @@ FileScope is a static-first tooling layer that builds a file-level import graph 
 - Explainable diagnostics showing when and why the system fell back from symbol-level to file-level scoping.
 
 ## Key constraints and design decisions
-- Git-repo assumption: FileScope assumes it always runs inside a git repository. All file paths throughout the system (graph nodes, cache keys, diagnostic locations, CLI output, napi API) are expressed relative to the git root. This makes graphs and caches portable across machines and worktrees — the same cache is valid regardless of where the repo is checked out. Absolute paths never appear in persisted data or user-facing output.
-- Plug-and-play file discovery: FileScope discovers its own source files and changed files by default — users should never have to pass file lists for the common case. In CI (clean checkout), discovery uses `git ls-files` to find all tracked files. Locally, it additionally includes dirty (modified/staged) and untracked files so the graph reflects the developer's working tree. Changed-file detection uses `git diff` against a configurable base ref. Explicit file lists and changed-file overrides are supported as opt-out escape hatches, not the default path. Discovery must be sub-second even for large monorepos (50k+ files) since it is a precondition for all downstream analysis.
+- Git-repo assumption: Soll assumes it always runs inside a git repository. All file paths throughout the system (graph nodes, cache keys, diagnostic locations, CLI output, napi API) are expressed relative to the git root. This makes graphs and caches portable across machines and worktrees — the same cache is valid regardless of where the repo is checked out. Absolute paths never appear in persisted data or user-facing output.
+- Plug-and-play file discovery: Soll discovers its own source files and changed files by default — users should never have to pass file lists for the common case. In CI (clean checkout), discovery uses `git ls-files` to find all tracked files. Locally, it additionally includes dirty (modified/staged) and untracked files so the graph reflects the developer's working tree. Changed-file detection uses `git diff` against a configurable base ref. Explicit file lists and changed-file overrides are supported as opt-out escape hatches, not the default path. Discovery must be sub-second even for large monorepos (50k+ files) since it is a precondition for all downstream analysis.
 - Static-first only: parsing and resolution are entirely static; no runtime tracing is required for core functionality.
 - Parser choice: tree-sitter for TS/TSX to get fast, reliable ASTs; semantic gaps are expected and handled by conservative fallbacks.
 - Resolver requirement: implement TypeScript-like module resolution (extensions order, index files, package.json exports, tsconfig paths/baseUrl, project references) separate from the parser.
@@ -62,7 +62,7 @@ FileScope is a static-first tooling layer that builds a file-level import graph 
 ## Graph storage & caching
 - Graph and hash data persisted in a git-aware content-addressed cache for fast incremental updates.
 - Cache invalidation is content-hash-based: files are re-parsed only when their content hash changes.
-- Shared across worktrees via `.git/filescope/`. Age-based + reachability GC.
+- Shared across worktrees via `.git/soll/`. Age-based + reachability GC.
 
 ## Fallback / ambiguity cases (will expand to file-level)
 - Dynamic imports with non-literal specifiers (e.g., `import(x)` where x is computed at runtime).
@@ -82,11 +82,11 @@ FileScope is a static-first tooling layer that builds a file-level import graph 
 - Adapter/plugin packages (npm) are the public integration surface for developer tools.
 
 ## Outputs to consumers (examples)
-- `filescope affected --base=main` → JSON with affected files, tests, entry points (discovers files and computes changes automatically)
-- `filescope affected --files src/a.ts src/b.ts` → explicit file list override (opt-out from automatic discovery)
-- `filescope inspect <file>` → JSON with imports, exports, and dependents for a single file
-- `filescope diagnose` → auto-detect required provisions and show diagnostics
-- `filescope config` → show the active configuration after merging filescope.toml with CLI overrides
+- `soll affected --base=main` → JSON with affected files, tests, entry points (discovers files and computes changes automatically)
+- `soll affected --files src/a.ts src/b.ts` → explicit file list override (opt-out from automatic discovery)
+- `soll inspect <file>` → JSON with imports, exports, and dependents for a single file
+- `soll diagnose` → auto-detect required provisions and show diagnostics
+- `soll config` → show the active configuration after merging soll.toml with CLI overrides
 
 All CLI commands output structured JSON by default. The CLI's JSON output is the canonical machine API — CI scripts, AI agents, and editor integrations consume it directly. No separate API server.
 
@@ -113,7 +113,7 @@ All CLI commands output structured JSON by default. The CLI's JSON output is the
 ---
 
 ## Resolved decisions
-- **Adapter distribution:** Separate npm packages per tool (e.g., `@file-scopr/jest`) to keep dependency trees clean.
+- **Adapter distribution:** Separate npm packages per tool (e.g., `@soll/jest`) to keep dependency trees clean.
 - **Binary invocation from adapters:** Node binding via napi-rs for in-process calls. Avoids serialization overhead and process spawn cost.
 - **Workspace cycles:** Hard error, same policy as file-level cycles. Circular workspace dependencies are reported with the full cycle path.
 - **Non-TS file symbol tracking:** File-level only. Symbol-level tracking is limited to TypeScript/TSX files. Non-TS imports (CSS, JSON, images, etc.) are graph nodes but not symbol-resolved.

@@ -190,7 +190,7 @@ pub trait FactsCache: Send + Sync {
 }
 ```
 
-**Storage:** Separate file alongside the facts cache (e.g., `.filescope-oids.bin`). Simple binary format: `[4 bytes: entry count LE] [per entry: 2 bytes path_len LE, path bytes, 20 bytes OID]`. No serde/postcard dependency.
+**Storage:** Separate file alongside the facts cache (e.g., `.soll-oids.bin`). Simple binary format: `[4 bytes: entry count LE] [per entry: 2 bytes path_len LE, path bytes, 20 bytes OID]`. No serde/postcard dependency.
 
 Size: ~3.5 MB for 93K entries. Written atomically (write to temp + rename).
 
@@ -466,7 +466,7 @@ For typical diffs (few files changed), most subtree OIDs match and the recursion
 
 **Dependencies:** Only `flate2` (already in workspace for zlib decompression). Zero git-specific dependencies.
 
-**Testing:** Round-trip tests against the filescope repo's own pack files. Verify `diff_tree_paths` matches `git diff --name-only` output for known commit ranges. Verify `merge_base` matches `git merge-base` for known refs.
+**Testing:** Round-trip tests against the soll repo's own pack files. Verify `diff_tree_paths` matches `git diff --name-only` output for known commit ranges. Verify `merge_base` matches `git merge-base` for known refs.
 
 #### `compute_changed()` using ODB
 
@@ -524,7 +524,7 @@ This removes a significant dependency subtree (~40 crates), improving compile ti
 - Parse valid v3 index with extended flags.
 - Parse valid v4 index with prefix-compressed paths: construct entries with shared prefixes, verify decoded paths match.
 - Reject truncated header, bad magic, truncated entries.
-- Round-trip against the filescope repo's own `.git/index`: entry count matches `git ls-files | wc -l`.
+- Round-trip against the soll repo's own `.git/index`: entry count matches `git ls-files | wc -l`.
 - Long paths (>0xFFF bytes): NUL-scan fallback.
 
 ### Unit tests — `CacheValidator`
@@ -561,8 +561,8 @@ This removes a significant dependency subtree (~40 crates), improving compile ti
 
 - **Listing parity:** Compare `collect_tracked_files_fast` output against `git ls-files` (same extension filters). Must produce identical sorted file lists.
 - **Cache validator parity:** Two successive `build_graph_with_mode` calls — first populates cache + OID snapshot, second uses CacheValidator. Tier-1 hit count must match or exceed the old `git_unchanged` approach.
-- **Tree diff parity:** Run `GitOdb::diff_tree_paths` on filescope repo for HEAD~10..HEAD, verify output matches `git diff --name-only HEAD~10..HEAD`.
-- **Merge-base parity:** Run `GitOdb::merge_base` on filescope repo, verify output matches `git merge-base`.
+- **Tree diff parity:** Run `GitOdb::diff_tree_paths` on soll repo for HEAD~10..HEAD, verify output matches `git diff --name-only HEAD~10..HEAD`.
+- **Merge-base parity:** Run `GitOdb::merge_base` on soll repo, verify output matches `git merge-base`.
 
 ## Scope
 
@@ -588,6 +588,6 @@ This removes a significant dependency subtree (~40 crates), improving compile ti
 - **Delta resolution correctness:** The copy/insert instruction format in pack deltas is fiddly (bit-field encoding). This is the #1 source of bugs in from-scratch git implementations. Mitigated by extensive testing against real pack files and comparison with `git cat-file` output.
 - **Racy git:** File modified in same second as last `git add` — false negative on stat check. Impact: one file gets a stale tier-1 hit. Mitigated by comparing `mtime_nsec`. Extremely rare in practice.
 - **Packed refs:** HEAD resolution must handle packed refs (ref file missing, OID in `.git/packed-refs`). Handled by the fallback path.
-- **Worktrees:** Git worktrees store `.git` as a file pointing to the real git dir. The index path would be different. Not in scope — filescope doesn't currently support git worktrees as analysis targets.
+- **Worktrees:** Git worktrees store `.git` as a file pointing to the real git dir. The index path would be different. Not in scope — soll doesn't currently support git worktrees as analysis targets.
 - **ignore crate gitignore parity:** The `ignore` crate's `.gitignore` handling is battle-tested (used by ripgrep) but may have subtle differences from git's implementation. Risk is low — any discrepancy would only affect untracked file detection, not correctness of the graph.
 - **Multi-pack-index:** Repos with multiple pack files use a `.midx` file for unified lookup. Our initial implementation iterates pack files sequentially. This is correct but slower than `.midx` for repos with many packs. Can be optimized later if needed.

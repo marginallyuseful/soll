@@ -3,19 +3,19 @@
   "tasks": [
     {
       "id": "CFG-001",
-      "title": "Define FilescopeConfig, Provisions, and Collectors types",
+      "title": "Define SollConfig, Provisions, and Collectors types",
       "status": "pending",
       "depends_on": [],
-      "objective": "Create the configuration types that represent the parsed filescope.toml file, with all provision and collector boolean flags defaulting to false.",
+      "objective": "Create the configuration types that represent the parsed soll.toml file, with all provision and collector boolean flags defaulting to false.",
       "context_files": [
         "docs/briefs/21-core-legacy-split.md",
         "crates/core/src/lib.rs",
         "crates/core/Cargo.toml"
       ],
-      "interface_contract": "#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)] pub struct FilescopeConfig { pub provisions: Provisions, pub collectors: Collectors } #[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)] pub struct Provisions { #[serde(default)] pub file_relative: bool, #[serde(default)] pub extension_probing: bool, #[serde(default)] pub package_manager: bool, #[serde(default)] pub workspaces: bool, #[serde(default)] pub tsconfig_paths: bool, #[serde(default)] pub barrels: bool, #[serde(default)] pub star_exports: bool, #[serde(default)] pub star_imports: bool } #[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)] pub struct Collectors { #[serde(default, alias = \"jest-mock\")] pub jest_mock: bool, #[serde(default, alias = \"dynamic-require\")] pub dynamic_require: bool, #[serde(default, alias = \"react-lazy\")] pub react_lazy: bool } impl FilescopeConfig { pub fn core_only() -> Self; pub fn content_hash(&self) -> [u8; 8]; }",
+      "interface_contract": "#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)] pub struct SollConfig { pub provisions: Provisions, pub collectors: Collectors } #[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)] pub struct Provisions { #[serde(default)] pub file_relative: bool, #[serde(default)] pub extension_probing: bool, #[serde(default)] pub package_manager: bool, #[serde(default)] pub workspaces: bool, #[serde(default)] pub tsconfig_paths: bool, #[serde(default)] pub barrels: bool, #[serde(default)] pub star_exports: bool, #[serde(default)] pub star_imports: bool } #[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)] pub struct Collectors { #[serde(default, alias = \"jest-mock\")] pub jest_mock: bool, #[serde(default, alias = \"dynamic-require\")] pub dynamic_require: bool, #[serde(default, alias = \"react-lazy\")] pub react_lazy: bool } impl SollConfig { pub fn core_only() -> Self; pub fn content_hash(&self) -> [u8; 8]; }",
       "test_file": "crates/core/tests/config_tests.rs",
-      "test_filter": "test(filescope_config::)",
-      "verify_command": "cargo xtask verify --filter 'test(filescope_config::)'",
+      "test_filter": "test(soll_config::)",
+      "verify_command": "cargo xtask verify --filter 'test(soll_config::)'",
       "deliverables": [
         "crates/core/src/config.rs",
         "crates/core/src/lib.rs",
@@ -23,8 +23,8 @@
         "crates/core/tests/config_tests.rs"
       ],
       "smart": {
-        "specific": "Creates config.rs with FilescopeConfig, Provisions, Collectors structs; adds toml dep to Cargo.toml; re-exports from lib.rs",
-        "measurable": "cargo xtask verify --filter 'test(filescope_config::)' exits 0",
+        "specific": "Creates config.rs with SollConfig, Provisions, Collectors structs; adds toml dep to Cargo.toml; re-exports from lib.rs",
+        "measurable": "cargo xtask verify --filter 'test(soll_config::)' exits 0",
         "actionable": "Yes — self-contained types, serde derives handle TOML deserialization",
         "relevant": "CFG-002 uses these types for file parsing; CFG-003 uses them for pipeline composition",
         "timebound": "Yes — single session"
@@ -32,16 +32,16 @@
     },
     {
       "id": "CFG-002",
-      "title": "Implement filescope.toml discovery and parsing",
+      "title": "Implement soll.toml discovery and parsing",
       "status": "pending",
       "depends_on": ["CFG-001"],
-      "objective": "Implement loading filescope.toml from the git root, parsing it into FilescopeConfig, and reporting hard errors for unknown keys.",
+      "objective": "Implement loading soll.toml from the git root, parsing it into SollConfig, and reporting hard errors for unknown keys.",
       "context_files": [
         "docs/briefs/21-core-legacy-split.md",
         "crates/core/src/config.rs",
         "crates/core/src/error.rs"
       ],
-      "interface_contract": "impl FilescopeConfig { pub fn load(root: &Path) -> Result<Self, ConfigError>; pub fn from_toml(content: &str) -> Result<Self, ConfigError>; } #[derive(Debug, thiserror::Error)] pub enum ConfigError { #[error(\"failed to read filescope.toml: {0}\")] IoError(#[from] std::io::Error), #[error(\"invalid filescope.toml: {0}\")] ParseError(String), #[error(\"unknown key '{key}' in [{section}]\")] UnknownKey { section: String, key: String } } — load() looks for filescope.toml at root, returns Default if missing. from_toml() parses content, validates no unknown keys in [provisions] and [collectors].",
+      "interface_contract": "impl SollConfig { pub fn load(root: &Path) -> Result<Self, ConfigError>; pub fn from_toml(content: &str) -> Result<Self, ConfigError>; } #[derive(Debug, thiserror::Error)] pub enum ConfigError { #[error(\"failed to read soll.toml: {0}\")] IoError(#[from] std::io::Error), #[error(\"invalid soll.toml: {0}\")] ParseError(String), #[error(\"unknown key '{key}' in [{section}]\")] UnknownKey { section: String, key: String } } — load() looks for soll.toml at root, returns Default if missing. from_toml() parses content, validates no unknown keys in [provisions] and [collectors].",
       "test_file": "crates/core/tests/config_tests.rs",
       "test_filter": "test(config_loading::)",
       "verify_command": "cargo xtask verify --filter 'test(config_loading::)'",
@@ -73,7 +73,7 @@
         "crates/graph/src/reducer/builtins/workspace.rs",
         "crates/graph/src/reducer/builtins/barrel_classifier.rs"
       ],
-      "interface_contract": "pub fn compose_pipeline(config: &FilescopeConfig) -> Pipeline — always adds ExactMatchReducer (new). Conditionally adds: FileRelativeReducer (file_relative), ExtensionProbeReducer (extension_probing), WorkspaceReducer (workspaces), BarrelClassifierReducer (barrels). FactsPipelineBuilder gains: pub fn with_config(self, config: &FilescopeConfig) -> Self. FactsPipelineBuilder::build() calls compose_pipeline() instead of hardcoded pipeline construction.",
+      "interface_contract": "pub fn compose_pipeline(config: &SollConfig) -> Pipeline — always adds ExactMatchReducer (new). Conditionally adds: FileRelativeReducer (file_relative), ExtensionProbeReducer (extension_probing), WorkspaceReducer (workspaces), BarrelClassifierReducer (barrels). FactsPipelineBuilder gains: pub fn with_config(self, config: &SollConfig) -> Self. FactsPipelineBuilder::build() calls compose_pipeline() instead of hardcoded pipeline construction.",
       "test_file": "crates/graph/tests/config_pipeline_tests.rs",
       "test_filter": "test(config_pipeline::)",
       "verify_command": "cargo xtask verify --filter 'test(config_pipeline::)'",
@@ -82,7 +82,7 @@
         "crates/graph/tests/config_pipeline_tests.rs"
       ],
       "smart": {
-        "specific": "Modifies FactsPipelineBuilder to accept FilescopeConfig, compose_pipeline() conditionally adds reducers",
+        "specific": "Modifies FactsPipelineBuilder to accept SollConfig, compose_pipeline() conditionally adds reducers",
         "measurable": "cargo xtask verify --filter 'test(config_pipeline::)' exits 0, then cargo xtask verify passes full suite",
         "actionable": "Yes — all reducer types exist; ExactMatchReducer is created in 21c-core-pipeline but pipeline composition can gate existing reducers now",
         "relevant": "All provision-gated behaviour depends on this; 21e CLI passes config here",
@@ -106,7 +106,7 @@
         "crates/graph/src/facts_pipeline.rs",
         "crates/cli/src/graph_builder.rs"
       ],
-      "interface_contract": "pub fn compose_collectors(config: &FilescopeConfig) -> FactCollectorRegistry — conditionally adds JestMockCollector (jest_mock), DynamicRequireCollector (dynamic_require), ReactLazyCollector (react_lazy). Returns empty registry when no collectors enabled. graph_builder.rs and facts_pipeline.rs call compose_collectors() instead of with_defaults().",
+      "interface_contract": "pub fn compose_collectors(config: &SollConfig) -> FactCollectorRegistry — conditionally adds JestMockCollector (jest_mock), DynamicRequireCollector (dynamic_require), ReactLazyCollector (react_lazy). Returns empty registry when no collectors enabled. graph_builder.rs and facts_pipeline.rs call compose_collectors() instead of with_defaults().",
       "test_file": "crates/facts/tests/config_collector_tests.rs",
       "test_filter": "test(config_collectors::)",
       "verify_command": "cargo xtask verify --filter 'test(config_collectors::)'",
@@ -129,7 +129,7 @@
       "title": "Include config content hash in graph cache key",
       "status": "pending",
       "depends_on": ["CFG-002"],
-      "objective": "Include FilescopeConfig::content_hash() in the graph-level cache key so that changing provisions or collectors triggers a full graph rebuild.",
+      "objective": "Include SollConfig::content_hash() in the graph-level cache key so that changing provisions or collectors triggers a full graph rebuild.",
       "context_files": [
         "docs/briefs/21-core-legacy-split.md",
         "crates/core/src/config.rs",

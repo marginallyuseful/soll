@@ -248,7 +248,7 @@
         "crates/lockfile/src/types.rs",
         "crates/core/src/vfs.rs"
       ],
-      "interface_contract": "// crates/lockfile/src/composite.rs\nuse crate::types::{PackageCompositeHash, ParsedLockfile};\nuse std::collections::HashMap;\n\n/// Computes composite hashes for all packages by walking the dependency\n/// graph bottom-up (topological order). Leaf packages hash their own\n/// identity; parents hash identity + composite hashes of deps.\n/// Uses Tarjan's SCC for cycle handling (packages in an SCC are hashed\n/// together, sorted by name for determinism).\npub fn compute_composite_hashes(\n    lockfile: &ParsedLockfile,\n) -> HashMap<String, PackageCompositeHash>;\n\n/// Enriches a ParsedLockfile's resolved_deps with peer dependency\n/// information read from node_modules/<pkg>/package.json.\n/// Used for yarn v1 where peer deps are not in the lockfile.\n/// Silently skips packages whose node_modules entry doesn't exist.\npub fn enrich_peer_deps(\n    lockfile: &mut ParsedLockfile,\n    node_modules_root: &std::path::Path,\n    vfs: &dyn filescope_core::Vfs,\n);",
+      "interface_contract": "// crates/lockfile/src/composite.rs\nuse crate::types::{PackageCompositeHash, ParsedLockfile};\nuse std::collections::HashMap;\n\n/// Computes composite hashes for all packages by walking the dependency\n/// graph bottom-up (topological order). Leaf packages hash their own\n/// identity; parents hash identity + composite hashes of deps.\n/// Uses Tarjan's SCC for cycle handling (packages in an SCC are hashed\n/// together, sorted by name for determinism).\npub fn compute_composite_hashes(\n    lockfile: &ParsedLockfile,\n) -> HashMap<String, PackageCompositeHash>;\n\n/// Enriches a ParsedLockfile's resolved_deps with peer dependency\n/// information read from node_modules/<pkg>/package.json.\n/// Used for yarn v1 where peer deps are not in the lockfile.\n/// Silently skips packages whose node_modules entry doesn't exist.\npub fn enrich_peer_deps(\n    lockfile: &mut ParsedLockfile,\n    node_modules_root: &std::path::Path,\n    vfs: &dyn soll_core::Vfs,\n);",
       "test_file": "crates/lockfile/tests/composite_hash_tests.rs",
       "test_filter": "test(lockfile_composite)",
       "verify_command": "cargo xtask verify --filter lockfile_composite",
@@ -373,7 +373,7 @@
       "depends_on": [
         "LOCK-011"
       ],
-      "objective": "Add --lockfile-old, --lockfile-new, and --lockfile-diff CLI flags to the filescope affected command. Wire the full pipeline: parse lockfiles → compute composite hashes → diff → feed changed packages into compute_with_deps. The --lockfile-diff variant reads old version from git show HEAD:<path>.",
+      "objective": "Add --lockfile-old, --lockfile-new, and --lockfile-diff CLI flags to the soll affected command. Wire the full pipeline: parse lockfiles → compute composite hashes → diff → feed changed packages into compute_with_deps. The --lockfile-diff variant reads old version from git show HEAD:<path>.",
       "context_files": [
         "docs/briefs/12-lockfile-dependency-changes.md",
         "crates/cli/src/main.rs",

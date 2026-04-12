@@ -1,4 +1,4 @@
-# FileScope — Project Context
+# Soll — Project Context
 
 Static import graph analyzer for TypeScript/TSX, Rust, Kotlin, and PHP projects. Scopes developer workflows (tests, lint, builds) to only the files affected by a change.
 
@@ -19,7 +19,7 @@ crates/
   git-odb/           # minimal read-only git object database
   lockfile/          # lockfile parsing and dependency diffing
   watchman/          # watchman socket discovery and client
-  cli/               # filescope binary, JSON output contract
+  cli/               # soll binary, JSON output contract
   napi/              # napi-rs Node.js bindings
   jni/               # JNI bindings (Kotlin/JVM)
   xtask/             # cargo xtask verify, cargo xtask task, cargo xtask plan
@@ -72,17 +72,17 @@ Mutation testing runs every 5th plan (not every post-plan). A watermark timestam
 
 ## Blast radius analysis
 
-Dog-food `filescope` on this repo's own import graph to scope verification and understand change impact.
+Dog-food `soll` on this repo's own import graph to scope verification and understand change impact.
 
 ```bash
 # Affected files (transitive dependents of changed files)
-cargo run --bin filescope -- affected --changed <files...>
+cargo run --bin soll -- affected --changed <files...>
 
 # Single file edges (forward imports + reverse importedBy)
-cargo run --bin filescope -- inspect <file>
+cargo run --bin soll -- inspect <file>
 ```
 
-The `affected` command returns JSON: `data.files` (affected paths), `data.changedFiles`, `data.nodeCount`, `data.edgeCount`. Derive affected crates from paths (e.g., `crates/resolver/src/foo.rs` → `filescope-resolver` crate).
+The `affected` command returns JSON: `data.files` (affected paths), `data.changedFiles`, `data.nodeCount`, `data.edgeCount`. Derive affected crates from paths (e.g., `crates/resolver/src/foo.rs` → `soll-resolver` crate).
 
 Used by implementer subagents for scoped verification and by reviewers for scope/coupling checks. See the subagent-driven-development skill for details.
 
@@ -152,13 +152,13 @@ Use the **subagent-driven-development** superpowers skill with **using-git-workt
    - `cargo xtask verify --filter <test_filter>` — confirm RED (tests fail)
    - Implement the deliverables
    - `cargo xtask verify --filter <test_filter>` — confirm GREEN (tests pass)
-   - Blast radius: `cargo run --bin filescope -- affected --changed <files>`
+   - Blast radius: `cargo run --bin soll -- affected --changed <files>`
    - Scoped verify: `cargo fmt --check` + `cargo clippy -- -D warnings` (full) + `cargo nextest run -p <affected-crates>` (scoped)
    - Check all created/modified files for `TODO`, `FIXME`, `HACK`, `XXX` — if any exist, the task is **not done**
    - Commit (report includes blast radius: affected file count, crate list)
 3. Dispatch **spec reviewer subagent** with affected set — checks implementation against task objective, interface contract, deliverables, and blast radius scope
 4. If issues: implementer fixes, re-review
-5. Dispatch **code quality reviewer subagent** with affected set — checks Rust conventions (docblocks, borrowing over cloning, error handling) plus coupling via `filescope inspect`
+5. Dispatch **code quality reviewer subagent** with affected set — checks Rust conventions (docblocks, borrowing over cloning, error handling) plus coupling via `soll inspect`
 6. If issues: implementer fixes, re-review
 7. Note affected set for cross-task awareness
 8. `cargo xtask task done --plan <name> <TASK-ID>`
