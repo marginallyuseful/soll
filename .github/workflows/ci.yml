@@ -32,11 +32,7 @@ jobs:
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             echo "ref=${{ github.event.pull_request.base.sha }}" >> "$GITHUB_OUTPUT"
           else
-            LATEST=$(git tag --sort=-v:refname | head -1)
-            if [ -z "$LATEST" ]; then
-              LATEST=$(git rev-list --max-parents=0 HEAD)
-            fi
-            echo "ref=$LATEST" >> "$GITHUB_OUTPUT"
+            echo "ref=HEAD~1" >> "$GITHUB_OUTPUT"
           fi
 
       - uses: jdx/mise-action@v2
