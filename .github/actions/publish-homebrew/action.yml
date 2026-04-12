@@ -1,0 +1,21 @@
+name: "Publish Soll Homebrew Formula"
+description: "Update the Homebrew formula in marginallyuseful/homebrew-tap"
+
+inputs:
+  version:
+    description: "Release version (counter number)"
+    required: true
+  assets:
+    description: "JSON array of FormulaAsset objects ({platform, arch, url, sha256})"
+    required: true
+  tap-repo:
+    description: "GitHub repo for the Homebrew tap"
+    required: false
+    default: "marginallyuseful/homebrew-tap"
+  token:
+    description: "GitHub token with write access to the tap repo"
+    required: true
+
+runs:
+  using: "node20"
+  main: "dist/index.js"
