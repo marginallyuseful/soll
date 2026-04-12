@@ -16,7 +16,7 @@ async function npmPublish(
   tag: string,
   provenance: boolean,
 ): Promise<void> {
-  const args = ["publish", "--registry", registry, "--tag", tag];
+  const args = ["publish", "--registry", registry, "--tag", tag, "--access", "public"];
   if (provenance) {
     args.push("--provenance");
   }

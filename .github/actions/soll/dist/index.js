@@ -71087,30 +71087,25 @@ async function bootstrapSoll() {
   }
   return BINARY_PATH;
 }
-async function getChangedFiles(baseRef) {
-  let output = "";
-  await exec.exec("git", ["diff", "--name-only", `${baseRef}...HEAD`], {
-    listeners: { stdout: (data) => output += data.toString() }
-  });
-  return output.trim().split("\n").filter(Boolean);
-}
-async function getAffectedFiles(sollPath, changedFiles) {
-  if (changedFiles.length === 0) return [];
+async function runSollAffected(sollPath, baseRef) {
   let output = "";
   try {
-    await exec.exec(sollPath, ["affected", "--changed", ...changedFiles], {
+    await exec.exec(sollPath, ["affected", "--base", baseRef], {
       listeners: { stdout: (data) => output += data.toString() }
     });
   } catch {
     core.warning("soll affected failed \u2014 treating all files as affected");
-    return changedFiles;
+    return { affectedFiles: [], changedFiles: [] };
   }
   try {
     const result = JSON.parse(output);
-    return result.data?.files ?? [];
+    return {
+      affectedFiles: result.data?.files ?? [],
+      changedFiles: result.data?.changedFiles ?? []
+    };
   } catch {
-    core.warning("Failed to parse soll output \u2014 treating changed as affected");
-    return changedFiles;
+    core.warning("Failed to parse soll output \u2014 treating all as affected");
+    return { affectedFiles: [], changedFiles: [] };
   }
 }
 async function run() {
@@ -71126,10 +71121,8 @@ async function run() {
       return;
     }
     const sollPath = await bootstrapSoll();
-    const changedFiles = await getChangedFiles(baseRef);
-    core.info(`Changed files: ${changedFiles.length}`);
-    const affectedFiles = await getAffectedFiles(sollPath, changedFiles);
-    core.info(`Affected files: ${affectedFiles.length}`);
+    const { affectedFiles, changedFiles } = await runSollAffected(sollPath, baseRef);
+    core.info(`Affected files: ${affectedFiles.length}, Changed files: ${changedFiles.length}`);
     const scope = determineScope(affectedFiles, changedFiles);
     core.setOutput("build-cli", scope.buildCli);
     core.setOutput("build-napi", scope.buildNapi);

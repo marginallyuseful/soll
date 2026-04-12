@@ -19855,7 +19855,7 @@ function generateRootPackageJson(scope, baseName, version, targets) {
 
 // publish-npm/src/index.ts
 async function npmPublish(packageDir, registry, tag, provenance) {
-  const args = ["publish", "--registry", registry, "--tag", tag];
+  const args = ["publish", "--registry", registry, "--tag", tag, "--access", "public"];
   if (provenance) {
     args.push("--provenance");
   }
