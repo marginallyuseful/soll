@@ -141,43 +141,12 @@ jobs:
         with:
           target: ${{ matrix.target }}
 
-  # ─── PR preview ───────────────────────────────────────────────────
-  preview-npm-pr:
-    if: github.event_name == 'pull_request'
+  # ─── Publish npm ──────────────────────────────────────────────────
+  publish-npm:
     needs: [scope, build-napi]
     runs-on: blacksmith-4vcpu-ubuntu-2404
     permissions:
       packages: write
-    steps:
-      - uses: actions/checkout@v6
-
-      - uses: actions/download-artifact@v4
-        with:
-          path: artifacts
-          pattern: napi-*
-
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '24'
-          registry-url: https://npm.pkg.github.com
-
-      - uses: ./.github/actions/publish-npm
-        with:
-          mode: publish
-          version: 0.0.0-pr.${{ github.event.number }}.${{ github.sha }}
-          registry: https://npm.pkg.github.com
-          tag: pr-${{ github.event.number }}
-          artifacts-dir: artifacts
-          index-js-path: crates/napi/index.js
-          index-dts-path: crates/napi/index.d.ts
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-  # ─── Main: publish ─────────────────────────────────────────────────
-  publish-npm:
-    if: github.ref == 'refs/heads/main'
-    needs: [scope, build-napi]
-    runs-on: blacksmith-4vcpu-ubuntu-2404
     steps:
       - uses: actions/checkout@v6
         with:
@@ -193,32 +162,44 @@ jobs:
           cache: true
           install_args: "node pnpm"
 
-      - name: Configure npm registry
-        run: npm config set //registry.npmjs.org/:_authToken "$NODE_AUTH_TOKEN"
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-
-      - name: Determine npm version
-        id: version
+      - name: Determine version and registry
+        id: config
         run: |
           SHA=$(echo "${{ github.sha }}" | cut -c1-8)
-          echo "npm=0.0.1-${SHA}" >> "$GITHUB_OUTPUT"
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            echo "version=0.0.0-pr.${{ github.event.number }}.${SHA}" >> "$GITHUB_OUTPUT"
+            echo "registry=https://npm.pkg.github.com" >> "$GITHUB_OUTPUT"
+            echo "tag=pr-${{ github.event.number }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=0.0.1-${SHA}" >> "$GITHUB_OUTPUT"
+            echo "registry=https://registry.npmjs.org" >> "$GITHUB_OUTPUT"
+            echo "tag=latest" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Configure npm registry
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            npm config set //npm.pkg.github.com/:_authToken "${{ secrets.GITHUB_TOKEN }}"
+          else
+            npm config set //registry.npmjs.org/:_authToken "${{ secrets.NPM_TOKEN }}"
+          fi
 
       - uses: ./.github/actions/publish-npm
         with:
           mode: publish
-          version: ${{ steps.version.outputs.npm }}
-          registry: https://registry.npmjs.org
-          tag: latest
+          version: ${{ steps.config.outputs.version }}
+          registry: ${{ steps.config.outputs.registry }}
+          tag: ${{ steps.config.outputs.tag }}
           artifacts-dir: artifacts
           index-js-path: crates/napi/index.js
           index-dts-path: crates/napi/index.d.ts
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NODE_AUTH_TOKEN: ${{ github.event_name == 'pull_request' && secrets.GITHUB_TOKEN || secrets.NPM_TOKEN }}
 
       - name: Publish workspace packages
+        if: github.ref == 'refs/heads/main'
         run: |
-          VERSION="${{ steps.version.outputs.npm }}"
+          VERSION="${{ steps.config.outputs.version }}"
           FILTER="--filter './packages/*'"
           pnpm install --frozen-lockfile
           pnpm -r $FILTER exec npm pkg set version="$VERSION"
