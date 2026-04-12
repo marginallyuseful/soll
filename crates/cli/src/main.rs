@@ -287,7 +287,6 @@ fn main() {
     let cli = Cli::parse();
     match cli.command {
         Command::Affected(args) => {
-            let strict = args.strict;
             match run_affected(args) {
                 Ok(exit_code) => process::exit(exit_code),
                 Err(e) => {
@@ -300,10 +299,7 @@ fn main() {
                         help: None,
                     }]);
                     response.print();
-                    if strict {
-                        process::exit(1);
-                    }
-                    process::exit(0);
+                    process::exit(1);
                 }
             }
         }

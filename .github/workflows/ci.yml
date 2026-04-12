@@ -33,7 +33,7 @@ jobs:
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             echo "ref=${{ github.event.pull_request.base.sha }}" >> "$GITHUB_OUTPUT"
           else
-            echo "ref=HEAD~1" >> "$GITHUB_OUTPUT"
+            echo "ref=$(git rev-parse HEAD~1)" >> "$GITHUB_OUTPUT"
           fi
 
       - uses: jdx/mise-action@v2
@@ -68,19 +68,22 @@ jobs:
           cache: true
           install_args: "rust github:nextest-rs/nextest"
 
-      - run: rustup target add ${{ matrix.target }}
-
-      - name: Restore Rust cache
-        uses: actions/cache@v5
+      - uses: useblacksmith/stickydisk@v1
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target/${{ matrix.target }}
-          key: ${{ github.ref == 'refs/heads/main' && 'main' || 'pr' }}-cli-${{ matrix.target }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: |
-            ${{ github.ref == 'refs/heads/main' && 'main' || 'pr' }}-cli-${{ matrix.target }}-
-            main-cli-${{ matrix.target }}-
+          key: cargo-registry
+          path: ~/.cargo/registry
+
+      - uses: useblacksmith/stickydisk@v1
+        with:
+          key: cargo-git
+          path: ~/.cargo/git
+
+      - uses: useblacksmith/stickydisk@v1
+        with:
+          key: cli-target-${{ matrix.target }}
+          path: target
+
+      - run: rustup target add ${{ matrix.target }}
 
       - uses: ./.github/actions/build-cli
         with:
@@ -107,19 +110,22 @@ jobs:
           cache: true
           install_args: "rust github:nextest-rs/nextest"
 
-      - run: rustup target add ${{ matrix.target }}
-
-      - name: Restore Rust cache
-        uses: actions/cache@v5
+      - uses: useblacksmith/stickydisk@v1
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target/${{ matrix.target }}
-          key: ${{ github.ref == 'refs/heads/main' && 'main' || 'pr' }}-napi-${{ matrix.target }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: |
-            ${{ github.ref == 'refs/heads/main' && 'main' || 'pr' }}-napi-${{ matrix.target }}-
-            main-napi-${{ matrix.target }}-
+          key: cargo-registry
+          path: ~/.cargo/registry
+
+      - uses: useblacksmith/stickydisk@v1
+        with:
+          key: cargo-git
+          path: ~/.cargo/git
+
+      - uses: useblacksmith/stickydisk@v1
+        with:
+          key: napi-target-${{ matrix.target }}
+          path: target
+
+      - run: rustup target add ${{ matrix.target }}
 
       - uses: ./.github/actions/build-napi
         with:
