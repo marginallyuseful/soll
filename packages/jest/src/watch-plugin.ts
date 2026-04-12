@@ -29,20 +29,17 @@ class SollWatchPlugin {
   private testsToRun: Set<string> | null = null;
 
   /** Whether git initialization failed — disables filtering for this session. */
-  private readonly disabled: boolean;
+  private readonly isDisabled: boolean;
 
   private readonly scope: Soll;
-
-  /** Whether git initialization failed — disables filtering for this session. */
-  private readonly disabled: boolean;
 
   constructor(options: WatchPluginOptions) {
     try {
       this.gitRoot = getGitRoot(options.config.rootDir);
-      this.disabled = false;
+      this.isDisabled = false;
     } catch {
       this.gitRoot = options.config.rootDir;
-      this.disabled = true;
+      this.isDisabled = true;
     }
 
     this.scope = new Soll({ root: this.gitRoot, include: [] });
@@ -70,7 +67,7 @@ class SollWatchPlugin {
     });
 
     hooks.shouldRunTestSuite(async (testSuiteInfo) => {
-      if (process.argv.includes("--watchAll") || this.disabled || this.testsToRun === null) {
+      if (process.argv.includes("--watchAll") || this.isDisabled || this.testsToRun === null) {
         return true;
       }
 
