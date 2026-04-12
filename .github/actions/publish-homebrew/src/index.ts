@@ -26,6 +26,16 @@ async function run(): Promise<void> {
       "1",
     ]);
 
+    // Configure git identity for CI commits
+    await exec.exec("git", ["-C", tapDir, "config", "user.name", "Soll CI"]);
+    await exec.exec("git", [
+      "-C",
+      tapDir,
+      "config",
+      "user.email",
+      "noreply@github.com",
+    ]);
+
     const formulaPath = join(tapDir, "Formula", "soll.rb");
     writeFileSync(formulaPath, formula);
 
