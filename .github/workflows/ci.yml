@@ -139,8 +139,9 @@ jobs:
           path: artifacts
           pattern: napi-*
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
+          node-version: '24'
           registry-url: https://npm.pkg.github.com
 
       - uses: ./.github/actions/publish-npm
@@ -218,11 +219,10 @@ jobs:
           path: artifacts
           pattern: napi-*
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
+          node-version: '24'
           registry-url: https://registry.npmjs.org
-        env:
-          NODE_AUTH_TOKEN: ""
 
       - uses: ./.github/actions/publish-npm
         with:
@@ -422,11 +422,10 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
+          node-version: '24'
           registry-url: https://registry.npmjs.org
-        env:
-          NODE_AUTH_TOKEN: ""
 
       - uses: ./.github/actions/publish-npm
         with:
