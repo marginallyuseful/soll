@@ -387,6 +387,9 @@ mod tests {
         cmd_migrate(tmp.path()).unwrap();
 
         let schema_dest = tmp.path().join("docs/plans/tasks.schema.json");
-        assert!(schema_dest.exists(), "schema should be copied to docs/plans/");
+        assert!(
+            schema_dest.exists(),
+            "schema should be copied to docs/plans/"
+        );
     }
 }

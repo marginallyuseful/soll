@@ -277,7 +277,10 @@ pub fn is_unblocked(task: &Task, tasks: &[Task]) -> bool {
 
 /// Path to the mutants watermark file.
 pub fn mutants_watermark_path(workspace_root: &Path) -> PathBuf {
-    workspace_root.join("docs").join("plans").join(".mutants-watermark")
+    workspace_root
+        .join("docs")
+        .join("plans")
+        .join(".mutants-watermark")
 }
 
 /// Read the last mutation testing timestamp. Returns `None` if the file
