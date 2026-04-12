@@ -243,20 +243,14 @@ jobs:
           path: artifacts
           pattern: soll-*
 
-      - name: Determine version
-        id: version
-        run: |
-          LATEST=$(git tag --sort=-v:refname | grep -E '^[0-9]+$' | head -1)
-          NEXT=$((${LATEST:-0} + 1))
-          echo "counter=$NEXT" >> "$GITHUB_OUTPUT"
-
       - name: Create release
         uses: actions/github-script@v7
         with:
           script: |
             const fs = require('fs');
             const path = require('path');
-            const counter = '${{ steps.version.outputs.counter }}';
+            const sha = '${{ github.sha }}'.slice(0, 8);
+            const counter = `0.0.0+${sha}`;
 
             // Create tag (idempotent)
             try {
@@ -344,9 +338,8 @@ jobs:
       - name: Determine version and build assets JSON
         id: assets
         run: |
-          LATEST=$(git tag --sort=-v:refname | grep -E '^[0-9]+$' | head -1)
-          NEXT=$((${LATEST:-0} + 1))
-          echo "version=$NEXT" >> "$GITHUB_OUTPUT"
+          SHA=$(echo "${{ github.sha }}" | cut -c1-8)
+          echo "version=0.0.0+${SHA}" >> "$GITHUB_OUTPUT"
 
           # Read checksums and build assets JSON with local paths
           get_sha() { cut -d' ' -f1 "artifacts/$1/sha256.txt"; }
