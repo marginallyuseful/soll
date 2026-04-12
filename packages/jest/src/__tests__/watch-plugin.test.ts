@@ -1,6 +1,6 @@
 import { JestHook } from "jest-watcher";
 
-// Mock the native addon (includes git helpers and FileScope)
+// Mock the native addon (includes git helpers and Soll)
 const mockGetAffectedFiles = jest.fn(() => ({
   affectedFiles: [] as { path: string }[],
   diagnostics: [],
