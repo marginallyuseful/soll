@@ -10,9 +10,13 @@
     "*.node"
   ],
   "scripts": {
-    "build": "node build.mjs",
-    "build:release": "node build.mjs --release"
+    "build": "node build.mjs && tsc && cp dist/index.js dist/index.d.ts . && rm -rf dist",
+    "build:release": "node build.mjs --release && tsc && cp dist/index.js dist/index.d.ts . && rm -rf dist",
+    "typecheck": "tsc --noEmit"
   },
-  "devDependencies": {},
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "typescript": "^5.0.0"
+  },
   "license": "UNLICENSED"
 }

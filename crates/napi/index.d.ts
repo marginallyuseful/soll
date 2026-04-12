@@ -1,62 +1,74 @@
 /**
- * TypeScript types for the @marginallyuseful/soll-native napi-rs addon.
+ * Platform-aware loader for the soll-napi native addon.
  *
- * These mirror the Rust types defined in crates/napi/src/conversions.rs
- * and the Soll class in crates/napi/src/graph_api.rs.
+ * Resolution order:
+ *   1. Prebuilt .node file co-located with this package (placed by build.mjs)
+ *   2. Debug build output under <workspace-root>/target/debug/
+ *   3. Release build output under <workspace-root>/target/release/
+ *
+ * If none are found, throws a descriptive error pointing to the build script.
  */
-
 /** Options for building the import graph from a set of source files. */
 export interface GraphOptions {
-  /** Workspace root directory (absolute path). */
-  root: string;
-  /**
-   * Explicit list of file paths to include in the graph.
-   * When empty, files are discovered automatically via git.
-   */
-  include: string[];
+    /** Workspace root directory (absolute path). */
+    root: string;
+    /**
+     * Explicit list of file paths to include in the graph.
+     * When empty, files are discovered automatically via git.
+     */
+    include: string[];
 }
-
 /** A file node in the affected set. */
 export interface AffectedFile {
-  /** Git-root-relative file path. */
-  path: string;
+    /** Git-root-relative file path. */
+    path: string;
 }
-
 /** A diagnostic message produced during graph building or resolution. */
 export interface Diagnostic {
-  /** Machine-readable error code (e.g. 'ParseError', 'CycleDetected'). */
-  code: string;
-  /** Human-readable description of the issue. */
-  message: string;
-  /** File where the issue was found (if known). */
-  file?: string;
-  /** Suggestion for fixing the issue (if available). */
-  help?: string;
+    /** Machine-readable error code (e.g. 'ParseError', 'CycleDetected'). */
+    code: string;
+    /** Human-readable description of the issue. */
+    message: string;
+    /** File where the issue was found (if known). */
+    file?: string;
+    /** Suggestion for fixing the issue (if available). */
+    help?: string;
 }
-
 /** Result of a buildGraph() call. */
 export interface GraphResult {
-  /** Number of file nodes in the built graph. */
-  fileCount: number;
-  /** Number of directed import edges in the graph. */
-  edgeCount: number;
-  /** Any diagnostics collected during parsing and resolution. */
-  diagnostics: Diagnostic[];
+    /** Number of file nodes in the built graph. */
+    fileCount: number;
+    /** Number of directed import edges in the graph. */
+    edgeCount: number;
+    /** Any diagnostics collected during parsing and resolution. */
+    diagnostics: Diagnostic[];
 }
-
 /**
  * Result of an affected-set computation.
  * Returned by getAffectedFiles().
  */
 export interface AffectedResult {
-  /**
-   * All files transitively affected by the changed files.
-   */
-  affectedFiles: AffectedFile[];
-  /** Any diagnostics collected during the computation. */
-  diagnostics: Diagnostic[];
+    /**
+     * All files transitively affected by the changed files.
+     */
+    affectedFiles: AffectedFile[];
+    /** Any diagnostics collected during the computation. */
+    diagnostics: Diagnostic[];
 }
-
+/** Shape of the native addon exports loaded from the .node binary. */
+interface NativeBindings {
+    Soll: new (options: GraphOptions) => SollInstance;
+    getGitRoot: (dir: string) => string;
+    getChangedFiles: (root: string, baseBranch?: string) => string[];
+}
+/** Instance returned by `new Soll(options)`. */
+interface SollInstance {
+    readonly graph: GraphResult;
+    rebuild(changedFiles: string[]): GraphResult;
+    getAffectedFiles(changedFiles: string[]): AffectedResult;
+    getFiles(): string[];
+}
+declare let nativeBinding: NativeBindings | null;
 /**
  * Import graph engine for computing affected file sets.
  *
@@ -72,29 +84,7 @@ export interface AffectedResult {
  * const affected = scope.getAffectedFiles(['src/utils.ts']);
  * ```
  */
-export class Soll {
-  /** Builds the import graph from the provided options. */
-  constructor(options: GraphOptions);
-
-  /** Graph build statistics (file count, edge count, diagnostics). */
-  readonly graph: GraphResult;
-
-  /**
-   * Rebuilds the import graph incrementally for the given changed files.
-   *
-   * Re-runs the facts pipeline scoped to changedFiles and updates the internal
-   * graph state. Returns the new graph statistics. Call this in watch mode
-   * whenever the filesystem changes, before calling getAffectedFiles().
-   */
-  rebuild(changedFiles: string[]): GraphResult;
-
-  /** Returns all files transitively affected by changedFiles. */
-  getAffectedFiles(changedFiles: string[]): AffectedResult;
-
-  /** Returns all file paths in the graph. */
-  getFiles(): string[];
-}
-
+export declare const Soll: new (options: GraphOptions) => SollInstance;
 /**
  * Returns the git repository root for a directory.
  *
@@ -102,8 +92,7 @@ export class Soll {
  * canonicalized working directory path. Throws if `dir` is not inside
  * a git repository.
  */
-export function getGitRoot(dir: string): string;
-
+export declare const getGitRoot: (dir: string) => string;
 /**
  * Returns all files changed since the merge-base with the default branch.
  *
@@ -112,4 +101,5 @@ export function getGitRoot(dir: string): string;
  *
  * When `baseBranch` is omitted, auto-detects the default branch (main or master).
  */
-export function getChangedFiles(root: string, baseBranch?: string): string[];
+export declare const getChangedFiles: (root: string, baseBranch?: string) => string[];
+export default nativeBinding;

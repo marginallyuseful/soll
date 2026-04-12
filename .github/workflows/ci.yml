@@ -153,9 +153,10 @@ jobs:
       - uses: jdx/mise-action@v2
         with:
           cache: true
-          install_args: "node pnpm"
+          install_args: "node pnpm rust"
 
       - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @marginallyuseful/soll-native run build
       - run: pnpm -r --filter './packages/*' run build
       - run: pnpm -r --filter './packages/*' run typecheck
       - run: pnpm -r --filter './packages/*' run test
@@ -204,6 +205,11 @@ jobs:
             npm config set //registry.npmjs.org/:_authToken "${{ secrets.NPM_TOKEN }}"
           fi
 
+      - run: pnpm install --frozen-lockfile
+
+      - name: Build napi TypeScript loader
+        run: cd crates/napi && npx tsc && cp dist/index.js dist/index.d.ts . && rm -rf dist
+
       - uses: ./.github/actions/publish-npm
         with:
           mode: publish
@@ -221,7 +227,6 @@ jobs:
         run: |
           VERSION="${{ steps.config.outputs.version }}"
           FILTER="--filter './packages/*'"
-          pnpm install --frozen-lockfile
           pnpm -r $FILTER exec npm pkg set version="$VERSION"
           pnpm -r $FILTER run build
           pnpm -r $FILTER publish --access public --tag latest --no-git-checks || true

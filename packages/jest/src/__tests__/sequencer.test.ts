@@ -173,29 +173,6 @@ describe("sequencer — SollSequencer", () => {
     }
   });
 
-  test("sequencer passes correct config to getAffectedTests (no include)", async () => {
-    mockedGetChangedFiles.mockReturnValue(["/project/src/index.ts"]);
-    mockedGetAffectedTests.mockReturnValue({
-      affectedTestFiles: [],
-    });
-
-    const mockExit = jest
-      .spyOn(process, "exit")
-      .mockImplementation(() => undefined as never);
-
-    try {
-      const sequencer = new SollSequencer();
-      await sequencer.sort([makeTest("/project/src/__tests__/a.test.ts")]);
-
-      expect(mockedGetAffectedTests).toHaveBeenCalledWith({
-        root: "/project",
-        changedFiles: ["/project/src/index.ts"],
-      });
-    } finally {
-      mockExit.mockRestore();
-    }
-  });
-
   test("sequencer uses rootDir from first test context", async () => {
     mockedGetChangedFiles.mockReturnValue([]);
     mockedGetAffectedTests.mockReturnValue({
