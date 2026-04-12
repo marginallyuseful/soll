@@ -15,7 +15,7 @@ env:
 jobs:
   # ─── Scope check ──────────────────────────────────────────────────
   scope:
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     outputs:
       build-cli: ${{ steps.scope.outputs.build-cli }}
       build-napi: ${{ steps.scope.outputs.build-napi }}
@@ -61,7 +61,7 @@ jobs:
             runner: macos-15
           - target: x86_64-unknown-linux-gnu
             runner: ubuntu-latest
-          - target: aarch64-unknown-linux-gnu
+          - target: blacksmith-4vcpu-ubuntu-2404-arm
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
     steps:
@@ -101,7 +101,7 @@ jobs:
             runner: macos-15
           - target: x86_64-unknown-linux-gnu
             runner: ubuntu-latest
-          - target: aarch64-unknown-linux-gnu
+          - target: blacksmith-4vcpu-ubuntu-2404-arm
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
     steps:
@@ -133,7 +133,7 @@ jobs:
   preview-npm-pr:
     if: github.event_name == 'pull_request' && needs.scope.outputs.publish-npm == 'true'
     needs: [scope, build-napi]
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     permissions:
       packages: write
     steps:
@@ -163,7 +163,7 @@ jobs:
   preview-check-pr:
     if: github.event_name == 'pull_request'
     needs: [scope, build-cli, build-napi]
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     permissions:
       checks: write
     steps:
@@ -211,7 +211,7 @@ jobs:
   publish-npm-dev:
     if: github.ref == 'refs/heads/main' && needs.scope.outputs.publish-npm == 'true'
     needs: [scope, build-napi]
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     permissions:
       contents: read
       id-token: write
@@ -241,7 +241,7 @@ jobs:
   publish-cli-dev:
     if: github.ref == 'refs/heads/main' && needs.scope.outputs.build-cli == 'true'
     needs: [scope, build-cli]
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     permissions:
       contents: write
     steps:
@@ -303,7 +303,7 @@ jobs:
   release-check:
     if: github.ref == 'refs/heads/main'
     needs: [scope, build-cli, build-napi, publish-npm-dev, publish-cli-dev]
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     permissions:
       checks: write
     steps:
@@ -337,7 +337,7 @@ jobs:
     outputs:
       counter: ${{ steps.version.outputs.counter }}
       npm: ${{ steps.version.outputs.npm }}
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     environment: release
     permissions:
       contents: write
@@ -418,7 +418,7 @@ jobs:
   promote-npm:
     if: github.ref == 'refs/heads/main' && needs.scope.outputs.publish-npm == 'true'
     needs: [scope, request-release]
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     permissions:
       contents: read
       id-token: write
@@ -440,7 +440,7 @@ jobs:
   promote-homebrew:
     if: github.ref == 'refs/heads/main' && needs.scope.outputs.update-homebrew == 'true'
     needs: [scope, request-release]
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     steps:
       - uses: actions/checkout@v6
         with:
@@ -500,7 +500,7 @@ jobs:
   release-check-update:
     if: github.ref == 'refs/heads/main'
     needs: [request-release, promote-npm, promote-homebrew]
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     permissions:
       checks: write
     steps:
