@@ -42,6 +42,7 @@ jobs:
       - uses: jdx/mise-action@v2
         with:
           cache: true
+          install_args: "rust github:nextest-rs/nextest"
 
       - uses: ./.github/actions/soll
         id: scope
@@ -70,6 +71,7 @@ jobs:
       - uses: jdx/mise-action@v2
         with:
           cache: true
+          install_args: "rust github:nextest-rs/nextest"
 
       - run: rustup target add ${{ matrix.target }}
 
@@ -110,6 +112,7 @@ jobs:
       - uses: jdx/mise-action@v2
         with:
           cache: true
+          install_args: "rust github:nextest-rs/nextest"
 
       - run: rustup target add ${{ matrix.target }}
 
