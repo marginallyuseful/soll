@@ -49,7 +49,6 @@ jobs:
   # ─── Build matrix ─────────────────────────────────────────────────
   build-cli:
     needs: scope
-    if: needs.scope.outputs.build-cli == 'true'
     strategy:
       matrix:
         include:
@@ -67,6 +66,12 @@ jobs:
         with:
           cache: true
           install_args: "rust github:nextest-rs/nextest"
+
+      - uses: useblacksmith/stickydisk@v1
+        if: runner.os == 'Linux'
+        with:
+          key: cargo-registry
+          path: ~/.cargo/registry
 
       - uses: useblacksmith/stickydisk@v1
         if: runner.os == 'Linux'
@@ -89,7 +94,6 @@ jobs:
 
   build-napi:
     needs: scope
-    if: needs.scope.outputs.build-napi == 'true'
     strategy:
       matrix:
         include:
@@ -107,6 +111,12 @@ jobs:
         with:
           cache: true
           install_args: "rust github:nextest-rs/nextest"
+
+      - uses: useblacksmith/stickydisk@v1
+        if: runner.os == 'Linux'
+        with:
+          key: cargo-registry
+          path: ~/.cargo/registry
 
       - uses: useblacksmith/stickydisk@v1
         if: runner.os == 'Linux'
@@ -129,7 +139,7 @@ jobs:
 
   # ─── PR preview ───────────────────────────────────────────────────
   preview-npm-pr:
-    if: github.event_name == 'pull_request' && needs.scope.outputs.publish-npm == 'true'
+    if: github.event_name == 'pull_request'
     needs: [scope, build-napi]
     runs-on: blacksmith-4vcpu-ubuntu-2404
     permissions:
@@ -208,7 +218,7 @@ jobs:
 
   # ─── Main: publish dev previews ───────────────────────────────────
   publish-npm-dev:
-    if: github.ref == 'refs/heads/main' && needs.scope.outputs.publish-npm == 'true'
+    if: github.ref == 'refs/heads/main'
     needs: [scope, build-napi]
     runs-on: blacksmith-4vcpu-ubuntu-2404
     permissions:
@@ -239,7 +249,7 @@ jobs:
           provenance: "true"
 
   publish-cli-dev:
-    if: github.ref == 'refs/heads/main' && needs.scope.outputs.build-cli == 'true'
+    if: github.ref == 'refs/heads/main'
     needs: [scope, build-cli]
     runs-on: blacksmith-4vcpu-ubuntu-2404
     permissions:
@@ -416,7 +426,7 @@ jobs:
           key: soll-binary-${{ github.sha }}
 
   promote-npm:
-    if: github.ref == 'refs/heads/main' && needs.scope.outputs.publish-npm == 'true'
+    if: github.ref == 'refs/heads/main'
     needs: [scope, request-release]
     runs-on: blacksmith-4vcpu-ubuntu-2404
     permissions:
@@ -439,7 +449,7 @@ jobs:
           registry: https://registry.npmjs.org
 
   promote-homebrew:
-    if: github.ref == 'refs/heads/main' && needs.scope.outputs.update-homebrew == 'true'
+    if: github.ref == 'refs/heads/main'
     needs: [scope, request-release]
     runs-on: blacksmith-4vcpu-ubuntu-2404
     steps:
