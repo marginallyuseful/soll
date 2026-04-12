@@ -165,6 +165,7 @@ jobs:
     needs: [scope, build-napi, check-packages]
     runs-on: blacksmith-4vcpu-ubuntu-2404
     permissions:
+      contents: read
       packages: write
     steps:
       - uses: actions/checkout@v6
