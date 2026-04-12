@@ -40,7 +40,7 @@ mod pipeline_attribution {
         };
         let (facts, _profile, _sub_timing) =
             collect_facts(&paths, &mut interner, &mut diag, &ctx, None);
-        let graph = BaseGraphBuilder::build(&facts, Path::new("/p"), &mut interner);
+        let graph = BaseGraphBuilder::build(&facts, &[], Path::new("/p"), &mut interner);
         (facts, graph, interner, diag)
     }
 

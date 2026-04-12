@@ -12,7 +12,7 @@ use soll_graph::base_build::BaseGraphBuilder;
 fn base_build_empty_facts_returns_empty_graph() {
     let facts = FactsMap::new();
     let mut interner = Interner::new();
-    let graph = BaseGraphBuilder::build(&facts, Path::new("/project"), &mut interner);
+    let graph = BaseGraphBuilder::build(&facts, &[], Path::new("/project"), &mut interner);
     assert_eq!(graph.node_count(), 0);
     assert_eq!(graph.edge_count(), 0);
 }
@@ -42,7 +42,7 @@ fn base_build_one_fact_creates_one_node() {
         None,
     );
 
-    let graph = BaseGraphBuilder::build(&facts, Path::new("/project"), &mut interner);
+    let graph = BaseGraphBuilder::build(&facts, &[], Path::new("/project"), &mut interner);
     assert_eq!(graph.node_count(), 1);
     assert_eq!(graph.edge_count(), 0);
 }
@@ -73,7 +73,7 @@ fn base_build_two_facts_creates_two_nodes_zero_edges() {
         None,
     );
 
-    let graph = BaseGraphBuilder::build(&facts, Path::new("/project"), &mut interner);
+    let graph = BaseGraphBuilder::build(&facts, &[], Path::new("/project"), &mut interner);
     assert_eq!(graph.node_count(), 2);
     assert_eq!(graph.edge_count(), 0, "edges are deferred to reducers");
 }
@@ -103,7 +103,7 @@ fn base_build_node_has_correct_file_id() {
         None,
     );
 
-    let graph = BaseGraphBuilder::build(&facts, Path::new("/project"), &mut interner);
+    let graph = BaseGraphBuilder::build(&facts, &[], Path::new("/project"), &mut interner);
     let node = graph.nodes().next().expect("should have one node");
     // Verify the node's file_id matches what's in facts
     assert!(facts.get(node.file_id).is_some());

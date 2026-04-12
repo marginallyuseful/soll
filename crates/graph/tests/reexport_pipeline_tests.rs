@@ -77,7 +77,7 @@ fn reexport_pipeline_named_reexport_creates_edge() {
         &ctx,
         None,
     );
-    let mut graph = BaseGraphBuilder::build(&facts, Path::new("/p"), &mut interner);
+    let mut graph = BaseGraphBuilder::build(&facts, &[], Path::new("/p"), &mut interner);
 
     let topology = WorkspaceTopology::empty();
     let pipeline = Pipeline::new().add_specifier_reducer(SimpleResolver);
@@ -127,7 +127,7 @@ fn reexport_pipeline_wildcard_reexport_creates_edge() {
         &ctx,
         None,
     );
-    let mut graph = BaseGraphBuilder::build(&facts, Path::new("/p"), &mut interner);
+    let mut graph = BaseGraphBuilder::build(&facts, &[], Path::new("/p"), &mut interner);
 
     let topology = WorkspaceTopology::empty();
     let pipeline = Pipeline::new().add_specifier_reducer(SimpleResolver);
@@ -177,7 +177,7 @@ fn reexport_pipeline_namespace_reexport_creates_edge() {
         &ctx,
         None,
     );
-    let mut graph = BaseGraphBuilder::build(&facts, Path::new("/p"), &mut interner);
+    let mut graph = BaseGraphBuilder::build(&facts, &[], Path::new("/p"), &mut interner);
 
     let topology = WorkspaceTopology::empty();
     let pipeline = Pipeline::new().add_specifier_reducer(SimpleResolver);
@@ -227,7 +227,7 @@ fn reexport_pipeline_type_only_reexport_creates_type_only_edge() {
         &ctx,
         None,
     );
-    let mut graph = BaseGraphBuilder::build(&facts, Path::new("/p"), &mut interner);
+    let mut graph = BaseGraphBuilder::build(&facts, &[], Path::new("/p"), &mut interner);
 
     let topology = WorkspaceTopology::empty();
     let pipeline = Pipeline::new().add_specifier_reducer(SimpleResolver);
@@ -296,7 +296,7 @@ fn reexport_pipeline_mixed_import_and_reexport() {
         &ctx,
         None,
     );
-    let mut graph = BaseGraphBuilder::build(&facts, Path::new("/p"), &mut interner);
+    let mut graph = BaseGraphBuilder::build(&facts, &[], Path::new("/p"), &mut interner);
 
     let topology = WorkspaceTopology::empty();
     let pipeline = Pipeline::new().add_specifier_reducer(SimpleResolver);

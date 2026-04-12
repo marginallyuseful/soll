@@ -36,7 +36,7 @@ fn run_barrel_classifier(fs: &MemoryFs, files: &[&str]) -> soll_graph::types::Im
         resolved_manifest: None,
     };
     let (facts, _profile, _timing) = collect_facts(&paths, &mut interner, &mut diag, &ctx, None);
-    let mut graph = BaseGraphBuilder::build(&facts, root, &mut interner);
+    let mut graph = BaseGraphBuilder::build(&facts, &[], root, &mut interner);
 
     let topology = WorkspaceTopology::empty();
     let pipeline = Pipeline::new().add_enrichment_reducer(BarrelClassifierReducer::new());
