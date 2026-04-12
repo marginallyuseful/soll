@@ -19,7 +19,7 @@ Windows is out of scope.
 
 ## Versioning
 
-No semver. A monotonically incrementing counter (`1`, `2`, `3`, …) derived from the latest GitHub Release number. npm requires semver, so packages are published as `0.0.<counter>`. The counter is never manually managed — it auto-increments at release time.
+No semver. A monotonically incrementing counter (`1`, `2`, `3`, …) derived from the latest GitHub Release number. npm requires semver, so packages are published as `1.<counter>.0`. The counter is never manually managed — it auto-increments at release time.
 
 ## Repository structure
 
@@ -28,7 +28,7 @@ No semver. A monotonically incrementing counter (`1`, `2`, `3`, …) derived fro
 ```
 .github/
   actions/
-    scope-check/          # run soll affected, output which artifacts need building
+    soll/                 # run soll affected, output which artifacts need building
     build-cli/            # cross-compile CLI binary for one target
     build-napi/           # cross-compile .node for one target
     publish-npm/          # publish root + platform npm packages to public npm
@@ -89,7 +89,7 @@ The `scope-check` action uses Soll itself to determine which artifacts need rebu
    - **Rust source (via Soll `affected`):**
      - Shared crates (`core`, `graph`, `discovery`, etc.) or `crates/cli/` → CLI needs rebuild
      - Shared crates or `crates/napi/` → NAPI needs rebuild
-   - **CI infrastructure (path-prefix matching on changed files):**
+   - **CI infrastructure (path-prefix matching on changed/affected files):**
      - `.github/actions/build-cli/` or `.github/actions/scope-check/` → CLI needs rebuild
      - `.github/actions/build-napi/` → NAPI needs rebuild
      - `.github/actions/publish-homebrew/` → Homebrew update needed
