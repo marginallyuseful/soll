@@ -1,0 +1,95 @@
+import * as core from "@actions/core";
+import * as exec from "@actions/exec";
+import { writeFileSync, mkdirSync, copyFileSync } from "fs";
+import { join } from "path";
+import {
+  generatePlatformPackageJson,
+  generateRootPackageJson,
+  PLATFORM_TARGETS,
+} from "./packages";
+
+type Mode = "publish" | "promote";
+
+async function npmPublish(
+  packageDir: string,
+  registry: string,
+  tag: string,
+): Promise<void> {
+  await exec.exec("npm", ["publish", "--registry", registry, "--tag", tag], {
+    cwd: packageDir,
+  });
+}
+
+async function npmDistTagAdd(
+  packageSpec: string,
+  tag: string,
+  registry: string,
+): Promise<void> {
+  await exec.exec("npm", [
+    "dist-tag",
+    "add",
+    packageSpec,
+    tag,
+    "--registry",
+    registry,
+  ]);
+}
+
+async function run(): Promise<void> {
+  try {
+    const mode = core.getInput("mode", { required: true }) as Mode;
+    const version = core.getInput("version", { required: true });
+    const registry = core.getInput("registry") || "https://registry.npmjs.org";
+    const tag = core.getInput("tag") || "latest";
+    const scope = "@soll";
+    const baseName = "native";
+
+    if (mode === "promote") {
+      const fromVersion = core.getInput("from-version", { required: true });
+
+      for (const target of PLATFORM_TARGETS) {
+        const pkgName = `${scope}/${baseName}-${target.name}`;
+        await npmDistTagAdd(`${pkgName}@${fromVersion}`, tag, registry);
+        core.info(`Promoted ${pkgName}@${fromVersion} → ${tag}`);
+      }
+
+      const rootPkg = `${scope}/${baseName}`;
+      await npmDistTagAdd(`${rootPkg}@${fromVersion}`, tag, registry);
+      core.info(`Promoted ${rootPkg}@${fromVersion} → ${tag}`);
+      return;
+    }
+
+    const artifactsDir = core.getInput("artifacts-dir", { required: true });
+    const indexJsPath = core.getInput("index-js-path", { required: true });
+    const indexDtsPath = core.getInput("index-dts-path", { required: true });
+
+    for (const target of PLATFORM_TARGETS) {
+      const pkgDir = join("npm-staging", `${baseName}-${target.name}`);
+      mkdirSync(pkgDir, { recursive: true });
+
+      const pkgJson = generatePlatformPackageJson(scope, baseName, version, target);
+      writeFileSync(join(pkgDir, "package.json"), JSON.stringify(pkgJson, null, 2));
+
+      const nodeFile = `${baseName}.${target.name}.node`;
+      copyFileSync(join(artifactsDir, `napi-${target.name}`, nodeFile), join(pkgDir, nodeFile));
+
+      await npmPublish(pkgDir, registry, tag);
+      core.info(`Published ${pkgJson.name}@${version}`);
+    }
+
+    const rootDir = join("npm-staging", baseName);
+    mkdirSync(rootDir, { recursive: true });
+
+    const rootPkg = generateRootPackageJson(scope, baseName, version, PLATFORM_TARGETS);
+    writeFileSync(join(rootDir, "package.json"), JSON.stringify(rootPkg, null, 2));
+    copyFileSync(indexJsPath, join(rootDir, "index.js"));
+    copyFileSync(indexDtsPath, join(rootDir, "index.d.ts"));
+
+    await npmPublish(rootDir, registry, tag);
+    core.info(`Published ${rootPkg.name}@${version}`);
+  } catch (error) {
+    core.setFailed(error instanceof Error ? error.message : String(error));
+  }
+}
+
+run();

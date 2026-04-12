@@ -1,0 +1,537 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # ─── Scope check ──────────────────────────────────────────────────
+  scope:
+    runs-on: ubuntu-latest
+    outputs:
+      build-cli: ${{ steps.scope.outputs.build-cli }}
+      build-napi: ${{ steps.scope.outputs.build-napi }}
+      update-homebrew: ${{ steps.scope.outputs.update-homebrew }}
+      publish-npm: ${{ steps.scope.outputs.publish-npm }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Determine base ref
+        id: base
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            echo "ref=${{ github.event.pull_request.base.sha }}" >> "$GITHUB_OUTPUT"
+          else
+            LATEST=$(git tag --sort=-v:refname | head -1)
+            if [ -z "$LATEST" ]; then
+              LATEST=$(git rev-list --max-parents=0 HEAD)
+            fi
+            echo "ref=$LATEST" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: ./.github/actions/soll
+        id: scope
+        with:
+          base-ref: ${{ steps.base.outputs.ref }}
+
+  # ─── Build matrix ─────────────────────────────────────────────────
+  build-cli:
+    needs: scope
+    if: needs.scope.outputs.build-cli == 'true'
+    strategy:
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            runner: macos-14
+          - target: x86_64-apple-darwin
+            runner: macos-13
+          - target: x86_64-unknown-linux-gnu
+            runner: ubuntu-latest
+          - target: aarch64-unknown-linux-gnu
+            runner: ubuntu-latest
+          - target: x86_64-unknown-linux-musl
+            runner: ubuntu-latest
+          - target: aarch64-unknown-linux-musl
+            runner: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Install cargo-zigbuild
+        if: contains(matrix.target, 'aarch64-unknown-linux') || contains(matrix.target, 'musl')
+        run: pip3 install ziglang && cargo install cargo-zigbuild
+
+      - name: Restore Rust cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target/${{ matrix.target }}
+          key: ${{ github.ref == 'refs/heads/main' && 'main' || 'pr' }}-cli-${{ matrix.target }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            ${{ github.ref == 'refs/heads/main' && 'main' || 'pr' }}-cli-${{ matrix.target }}-
+            main-cli-${{ matrix.target }}-
+
+      - uses: ./.github/actions/build-cli
+        with:
+          target: ${{ matrix.target }}
+
+  build-napi:
+    needs: scope
+    if: needs.scope.outputs.build-napi == 'true'
+    strategy:
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            runner: macos-14
+          - target: x86_64-apple-darwin
+            runner: macos-13
+          - target: x86_64-unknown-linux-gnu
+            runner: ubuntu-latest
+          - target: aarch64-unknown-linux-gnu
+            runner: ubuntu-latest
+          - target: x86_64-unknown-linux-musl
+            runner: ubuntu-latest
+          - target: aarch64-unknown-linux-musl
+            runner: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Install cargo-zigbuild
+        if: contains(matrix.target, 'aarch64-unknown-linux') || contains(matrix.target, 'musl')
+        run: pip3 install ziglang && cargo install cargo-zigbuild
+
+      - name: Restore Rust cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target/${{ matrix.target }}
+          key: ${{ github.ref == 'refs/heads/main' && 'main' || 'pr' }}-napi-${{ matrix.target }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            ${{ github.ref == 'refs/heads/main' && 'main' || 'pr' }}-napi-${{ matrix.target }}-
+            main-napi-${{ matrix.target }}-
+
+      - uses: ./.github/actions/build-napi
+        with:
+          target: ${{ matrix.target }}
+
+  # ─── PR preview ───────────────────────────────────────────────────
+  preview-npm-pr:
+    if: github.event_name == 'pull_request' && needs.scope.outputs.publish-npm == 'true'
+    needs: [scope, build-napi]
+    runs-on: ubuntu-latest
+    permissions:
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          pattern: napi-*
+
+      - uses: actions/setup-node@v4
+        with:
+          registry-url: https://npm.pkg.github.com
+
+      - uses: ./.github/actions/publish-npm
+        with:
+          mode: publish
+          version: 0.0.0-pr.${{ github.event.number }}.${{ github.sha }}
+          registry: https://npm.pkg.github.com
+          tag: pr-${{ github.event.number }}
+          artifacts-dir: artifacts
+          index-js-path: crates/napi/index.js
+          index-dts-path: crates/napi/index.d.ts
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  preview-check-pr:
+    if: github.event_name == 'pull_request'
+    needs: [scope, build-cli, build-napi]
+    runs-on: ubuntu-latest
+    permissions:
+      checks: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Create preview check run
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const hasCli = '${{ needs.scope.outputs.build-cli }}' === 'true';
+            const hasNapi = '${{ needs.scope.outputs.publish-npm }}' === 'true';
+            const runId = '${{ github.run_id }}';
+            const prNum = '${{ github.event.number }}';
+            const sha = '${{ github.sha }}';
+
+            let summary = '## Preview Artifacts\n\n';
+
+            if (hasCli) {
+              summary += '### CLI\n```bash\ngh run download -R marginallyuseful/soll ' + runId + '\n```\n\n';
+            }
+
+            if (hasNapi) {
+              const ver = `0.0.0-pr.${prNum}.${sha}`;
+              summary += '### npm\n```bash\nnpm install @soll/native@' + ver + ' --registry=https://npm.pkg.github.com\n```\n\n';
+            }
+
+            if (!hasCli && !hasNapi) {
+              summary = 'No artifacts affected by this PR.';
+            }
+
+            await github.rest.checks.create({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              name: 'Soll Preview',
+              head_sha: sha,
+              status: 'completed',
+              conclusion: 'success',
+              output: {
+                title: 'Preview artifacts available',
+                summary,
+              },
+            });
+
+  # ─── Main: publish dev previews ───────────────────────────────────
+  publish-npm-dev:
+    if: github.ref == 'refs/heads/main' && needs.scope.outputs.publish-npm == 'true'
+    needs: [scope, build-napi]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          pattern: napi-*
+
+      - uses: actions/setup-node@v4
+        with:
+          registry-url: https://registry.npmjs.org
+
+      - uses: ./.github/actions/publish-npm
+        with:
+          mode: publish
+          version: 0.0.0-dev.${{ github.sha }}
+          registry: https://registry.npmjs.org
+          tag: dev
+          artifacts-dir: artifacts
+          index-js-path: crates/napi/index.js
+          index-dts-path: crates/napi/index.d.ts
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+  publish-cli-dev:
+    if: github.ref == 'refs/heads/main' && needs.scope.outputs.build-cli == 'true'
+    needs: [scope, build-cli]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          pattern: soll-*
+
+      - name: Create dev prerelease
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const path = require('path');
+            const sha = '${{ github.sha }}'.slice(0, 8);
+            const tag = `dev-${sha}`;
+
+            // Create tag
+            await github.rest.git.createRef({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              ref: `refs/tags/${tag}`,
+              sha: '${{ github.sha }}',
+            });
+
+            // Create prerelease
+            const release = await github.rest.repos.createRelease({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              tag_name: tag,
+              name: tag,
+              prerelease: true,
+              generate_release_notes: false,
+            });
+
+            // Upload each artifact directory's contents
+            const artifactsDir = 'artifacts';
+            const dirs = fs.readdirSync(artifactsDir);
+            for (const dir of dirs) {
+              const dirPath = path.join(artifactsDir, dir);
+              if (!fs.statSync(dirPath).isDirectory()) continue;
+              const files = fs.readdirSync(dirPath);
+              for (const file of files) {
+                const filePath = path.join(dirPath, file);
+                const data = fs.readFileSync(filePath);
+                await github.rest.repos.uploadReleaseAsset({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  release_id: release.data.id,
+                  name: `${dir}-${file}`,
+                  data,
+                });
+              }
+            }
+
+  # ─── Main: release gate ───────────────────────────────────────────
+  release-check:
+    if: github.ref == 'refs/heads/main'
+    needs: [scope, build-cli, build-napi, publish-npm-dev, publish-cli-dev]
+    runs-on: ubuntu-latest
+    permissions:
+      checks: write
+    steps:
+      - name: Create release check run
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const runUrl = `https://github.com/${context.repo.owner}/${context.repo.repo}/actions/runs/${{ github.run_id }}`;
+
+            await github.rest.checks.create({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              name: 'Soll Release',
+              head_sha: '${{ github.sha }}',
+              status: 'completed',
+              conclusion: 'action_required',
+              output: {
+                title: 'Ready to release',
+                summary: `Dev previews published. [Approve release](${runUrl})`,
+              },
+              actions: [{
+                label: 'Approve Release',
+                description: 'Promote dev artifacts to release',
+                identifier: 'approve-release',
+              }],
+            });
+
+  request-release:
+    if: github.ref == 'refs/heads/main'
+    needs: [scope, build-cli, build-napi, publish-npm-dev, publish-cli-dev]
+    outputs:
+      counter: ${{ steps.version.outputs.counter }}
+      npm: ${{ steps.version.outputs.npm }}
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Determine next version
+        id: version
+        run: |
+          LATEST=$(git tag --sort=-v:refname | grep -E '^[0-9]+$' | head -1)
+          if [ -z "$LATEST" ]; then
+            NEXT=1
+          else
+            NEXT=$((LATEST + 1))
+          fi
+          echo "counter=$NEXT" >> "$GITHUB_OUTPUT"
+          echo "npm=1.${NEXT}.0" >> "$GITHUB_OUTPUT"
+
+      - name: Promote CLI prerelease to full release
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const sha = '${{ github.sha }}'.slice(0, 8);
+            const devTag = `dev-${sha}`;
+            const counter = '${{ steps.version.outputs.counter }}';
+
+            // Find the dev prerelease
+            const releases = await github.rest.repos.listReleases({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+            });
+            const devRelease = releases.data.find(r => r.tag_name === devTag);
+            if (!devRelease) throw new Error(`Dev release ${devTag} not found`);
+
+            // Update it: rename tag, mark as non-prerelease
+            await github.rest.repos.updateRelease({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              release_id: devRelease.id,
+              tag_name: counter,
+              name: counter,
+              prerelease: false,
+            });
+
+            // Create the counter tag
+            await github.rest.git.createRef({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              ref: `refs/tags/${counter}`,
+              sha: '${{ github.sha }}',
+            });
+
+            // Clean up dev tag
+            try {
+              await github.rest.git.deleteRef({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                ref: `tags/${devTag}`,
+              });
+            } catch { /* ignore if already gone */ }
+
+      # Cache the soll binary for future scope-check bootstraps
+      - uses: actions/download-artifact@v4
+        with:
+          name: soll-linux-x64-gnu
+          path: soll-cache
+
+      - name: Stage soll binary for caching
+        run: cp soll-cache/soll /usr/local/bin/soll && chmod +x /usr/local/bin/soll
+
+      - uses: actions/cache/save@v4
+        with:
+          path: /usr/local/bin/soll
+          key: soll-binary-${{ github.sha }}
+
+  promote-npm:
+    if: github.ref == 'refs/heads/main' && needs.scope.outputs.publish-npm == 'true'
+    needs: [scope, request-release]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          registry-url: https://registry.npmjs.org
+
+      - uses: ./.github/actions/publish-npm
+        with:
+          mode: promote
+          version: unused
+          from-version: 0.0.0-dev.${{ github.sha }}
+          tag: latest
+          registry: https://registry.npmjs.org
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+  promote-homebrew:
+    if: github.ref == 'refs/heads/main' && needs.scope.outputs.update-homebrew == 'true'
+    needs: [scope, request-release]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Determine version and build assets JSON
+        id: assets
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const counter = '${{ needs.request-release.outputs.counter || '1' }}';
+
+            const releases = await github.rest.repos.listReleases({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+            });
+            const release = releases.data.find(r => r.tag_name === counter);
+            if (!release) throw new Error(`Release ${counter} not found`);
+
+            const findAsset = (name) => {
+              const asset = release.assets.find(a => a.name.includes(name));
+              return asset?.browser_download_url ?? '';
+            };
+
+            const getChecksum = async (artifactName) => {
+              const checksumAsset = release.assets.find(a => a.name === `${artifactName}-sha256.txt`);
+              if (!checksumAsset) return '';
+              const resp = await fetch(checksumAsset.browser_download_url);
+              const text = await resp.text();
+              return text.trim().split(/\s+/)[0];
+            };
+
+            const assets = [
+              { platform: 'macos', arch: 'arm64', url: findAsset('darwin-arm64'), sha256: await getChecksum('soll-darwin-arm64') },
+              { platform: 'macos', arch: 'x64', url: findAsset('darwin-x64'), sha256: await getChecksum('soll-darwin-x64') },
+              { platform: 'linux', arch: 'x64', url: findAsset('linux-x64-gnu'), sha256: await getChecksum('soll-linux-x64-gnu') },
+              { platform: 'linux', arch: 'arm64', url: findAsset('linux-arm64-gnu'), sha256: await getChecksum('soll-linux-arm64-gnu') },
+            ];
+
+            core.setOutput('version', counter);
+            core.setOutput('assets', JSON.stringify(assets));
+
+      - uses: actions/create-github-app-token@v1
+        id: app-token
+        with:
+          app-id: ${{ secrets.SOLL_CI_APP_ID }}
+          private-key: ${{ secrets.SOLL_CI_APP_KEY }}
+          repositories: homebrew-tap
+
+      - uses: ./.github/actions/publish-homebrew
+        with:
+          version: ${{ steps.assets.outputs.version }}
+          assets: ${{ steps.assets.outputs.assets }}
+          token: ${{ steps.app-token.outputs.token }}
+
+  # ─── Post-release: update check ──────────────────────────────────
+  release-check-update:
+    if: github.ref == 'refs/heads/main'
+    needs: [request-release, promote-npm, promote-homebrew]
+    runs-on: ubuntu-latest
+    permissions:
+      checks: write
+    steps:
+      - name: Update release check to success
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const checks = await github.rest.checks.listForRef({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              ref: '${{ github.sha }}',
+              check_name: 'Soll Release',
+            });
+
+            if (checks.data.total_count > 0) {
+              const checkRun = checks.data.check_runs[0];
+              await github.rest.checks.update({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                check_run_id: checkRun.id,
+                status: 'completed',
+                conclusion: 'success',
+                output: {
+                  title: 'Released',
+                  summary: 'All artifacts promoted successfully.',
+                },
+              });
+            }

@@ -1,1 +1,2 @@
 packages/jest/native/*.node filter=lfs diff=lfs merge=lfs -text
+.github/actions/*/dist/*.js filter=lfs diff=lfs merge=lfs -text
