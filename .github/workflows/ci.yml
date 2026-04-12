@@ -221,9 +221,6 @@ jobs:
     if: github.ref == 'refs/heads/main'
     needs: [scope, build-napi]
     runs-on: blacksmith-4vcpu-ubuntu-2404
-    permissions:
-      contents: read
-      id-token: write
     steps:
       - uses: actions/checkout@v6
 
@@ -236,6 +233,8 @@ jobs:
         with:
           node-version: '24'
           registry-url: https://registry.npmjs.org
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
       - uses: ./.github/actions/publish-npm
         with:
@@ -246,7 +245,8 @@ jobs:
           artifacts-dir: artifacts
           index-js-path: crates/napi/index.js
           index-dts-path: crates/napi/index.d.ts
-          provenance: "true"
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
   publish-cli-dev:
     if: github.ref == 'refs/heads/main'
@@ -429,9 +429,6 @@ jobs:
     if: github.ref == 'refs/heads/main'
     needs: [scope, request-release]
     runs-on: blacksmith-4vcpu-ubuntu-2404
-    permissions:
-      contents: read
-      id-token: write
     steps:
       - uses: actions/checkout@v6
 
@@ -439,8 +436,12 @@ jobs:
         with:
           node-version: '24'
           registry-url: https://registry.npmjs.org
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
       - uses: ./.github/actions/publish-npm
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         with:
           mode: promote
           version: unused
