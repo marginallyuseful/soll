@@ -137,92 +137,15 @@ jobs:
         with:
           target: ${{ matrix.target }}
 
-  # ─── PR preview ───────────────────────────────────────────────────
-  preview-npm-pr:
-    if: github.event_name == 'pull_request'
-    needs: [scope, build-napi]
-    runs-on: blacksmith-4vcpu-ubuntu-2404
-    permissions:
-      packages: write
-    steps:
-      - uses: actions/checkout@v6
-
-      - uses: actions/download-artifact@v4
-        with:
-          path: artifacts
-          pattern: napi-*
-
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '24'
-          registry-url: https://npm.pkg.github.com
-
-      - uses: ./.github/actions/publish-npm
-        with:
-          mode: publish
-          version: 0.0.0-pr.${{ github.event.number }}.${{ github.sha }}
-          registry: https://npm.pkg.github.com
-          tag: pr-${{ github.event.number }}
-          artifacts-dir: artifacts
-          index-js-path: crates/napi/index.js
-          index-dts-path: crates/napi/index.d.ts
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-  preview-check-pr:
-    if: github.event_name == 'pull_request'
-    needs: [scope, build-cli, build-napi]
-    runs-on: blacksmith-4vcpu-ubuntu-2404
-    permissions:
-      checks: write
-    steps:
-      - uses: actions/checkout@v6
-
-      - name: Create preview check run
-        uses: actions/github-script@v7
-        with:
-          script: |
-            const hasCli = '${{ needs.scope.outputs.build-cli }}' === 'true';
-            const hasNapi = '${{ needs.scope.outputs.publish-npm }}' === 'true';
-            const runId = '${{ github.run_id }}';
-            const prNum = '${{ github.event.number }}';
-            const sha = '${{ github.sha }}';
-
-            let summary = '## Preview Artifacts\n\n';
-
-            if (hasCli) {
-              summary += '### CLI\n```bash\ngh run download -R marginallyuseful/soll ' + runId + '\n```\n\n';
-            }
-
-            if (hasNapi) {
-              const ver = `0.0.0-pr.${prNum}.${sha}`;
-              summary += '### npm\n```bash\nnpm install @marginallyuseful/soll-native@' + ver + ' --registry=https://npm.pkg.github.com\n```\n\n';
-            }
-
-            if (!hasCli && !hasNapi) {
-              summary = 'No artifacts affected by this PR.';
-            }
-
-            await github.rest.checks.create({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              name: 'Soll Preview',
-              head_sha: sha,
-              status: 'completed',
-              conclusion: 'success',
-              output: {
-                title: 'Preview artifacts available',
-                summary,
-              },
-            });
-
-  # ─── Main: publish dev previews ───────────────────────────────────
-  publish-npm-dev:
+  # ─── Main: publish ─────────────────────────────────────────────────
+  publish-npm:
     if: github.ref == 'refs/heads/main'
     needs: [scope, build-napi]
     runs-on: blacksmith-4vcpu-ubuntu-2404
     steps:
       - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
 
       - uses: actions/download-artifact@v4
         with:
@@ -236,19 +159,26 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
+      - name: Determine npm version
+        id: version
+        run: |
+          LATEST=$(git tag --sort=-v:refname | grep -E '^[0-9]+$' | head -1)
+          NEXT=$((${LATEST:-0} + 1))
+          echo "npm=0.${NEXT}.0" >> "$GITHUB_OUTPUT"
+
       - uses: ./.github/actions/publish-npm
         with:
           mode: publish
-          version: 0.0.0-dev.${{ github.sha }}
+          version: ${{ steps.version.outputs.npm }}
           registry: https://registry.npmjs.org
-          tag: dev
+          tag: latest
           artifacts-dir: artifacts
           index-js-path: crates/napi/index.js
           index-dts-path: crates/napi/index.d.ts
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
-  publish-cli-dev:
+  publish-cli:
     if: github.ref == 'refs/heads/main'
     needs: [scope, build-cli]
     runs-on: blacksmith-4vcpu-ubuntu-2404
@@ -256,135 +186,30 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
 
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
           pattern: soll-*
 
-      - name: Create dev prerelease
+      - name: Determine version
+        id: version
+        run: |
+          LATEST=$(git tag --sort=-v:refname | grep -E '^[0-9]+$' | head -1)
+          NEXT=$((${LATEST:-0} + 1))
+          echo "counter=$NEXT" >> "$GITHUB_OUTPUT"
+
+      - name: Create release
         uses: actions/github-script@v7
         with:
           script: |
             const fs = require('fs');
             const path = require('path');
-            const sha = '${{ github.sha }}'.slice(0, 8);
-            const tag = `dev-${sha}`;
-
-            // Create tag
-            await github.rest.git.createRef({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              ref: `refs/tags/${tag}`,
-              sha: '${{ github.sha }}',
-            });
-
-            // Create prerelease
-            const release = await github.rest.repos.createRelease({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              tag_name: tag,
-              name: tag,
-              prerelease: true,
-              generate_release_notes: false,
-            });
-
-            // Upload each artifact directory's contents
-            const artifactsDir = 'artifacts';
-            const dirs = fs.readdirSync(artifactsDir);
-            for (const dir of dirs) {
-              const dirPath = path.join(artifactsDir, dir);
-              if (!fs.statSync(dirPath).isDirectory()) continue;
-              const files = fs.readdirSync(dirPath);
-              for (const file of files) {
-                const filePath = path.join(dirPath, file);
-                const data = fs.readFileSync(filePath);
-                await github.rest.repos.uploadReleaseAsset({
-                  owner: context.repo.owner,
-                  repo: context.repo.repo,
-                  release_id: release.data.id,
-                  name: `${dir}-${file}`,
-                  data,
-                });
-              }
-            }
-
-  # ─── Main: release gate ───────────────────────────────────────────
-  release-check:
-    if: github.ref == 'refs/heads/main'
-    needs: [scope, build-cli, build-napi, publish-npm-dev, publish-cli-dev]
-    runs-on: blacksmith-4vcpu-ubuntu-2404
-    permissions:
-      checks: write
-    steps:
-      - name: Create release check run
-        uses: actions/github-script@v7
-        with:
-          script: |
-            const runUrl = `https://github.com/${context.repo.owner}/${context.repo.repo}/actions/runs/${{ github.run_id }}`;
-
-            await github.rest.checks.create({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              name: 'Soll Release',
-              head_sha: '${{ github.sha }}',
-              status: 'completed',
-              conclusion: 'action_required',
-              output: {
-                title: 'Ready to release',
-                summary: `Dev previews published. [Approve release](${runUrl})`,
-              },
-              actions: [{
-                label: 'Approve Release',
-                description: 'Promote dev artifacts to release',
-                identifier: 'approve-release',
-              }],
-            });
-
-  request-release:
-    if: github.ref == 'refs/heads/main'
-    needs: [scope, build-cli, build-napi, publish-npm-dev, publish-cli-dev]
-    outputs:
-      counter: ${{ steps.version.outputs.counter }}
-      npm: ${{ steps.version.outputs.npm }}
-    runs-on: blacksmith-4vcpu-ubuntu-2404
-    environment: release
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-
-      - name: Determine next version
-        id: version
-        run: |
-          LATEST=$(git tag --sort=-v:refname | grep -E '^[0-9]+$' | head -1)
-          if [ -z "$LATEST" ]; then
-            NEXT=1
-          else
-            NEXT=$((LATEST + 1))
-          fi
-          echo "counter=$NEXT" >> "$GITHUB_OUTPUT"
-          echo "npm=1.${NEXT}.0" >> "$GITHUB_OUTPUT"
-
-      - name: Promote CLI prerelease to full release
-        uses: actions/github-script@v7
-        with:
-          script: |
-            const sha = '${{ github.sha }}'.slice(0, 8);
-            const devTag = `dev-${sha}`;
             const counter = '${{ steps.version.outputs.counter }}';
 
-            // Find the dev prerelease
-            const releases = await github.rest.repos.listReleases({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-            });
-            const devRelease = releases.data.find(r => r.tag_name === devTag);
-            if (!devRelease) throw new Error(`Dev release ${devTag} not found`);
-
-            // Create the counter tag first
+            // Create tag (idempotent)
             try {
               await github.rest.git.createRef({
                 owner: context.repo.owner,
@@ -394,27 +219,50 @@ jobs:
               });
             } catch (e) {
               if (e.status !== 422) throw e;
-              // Tag already exists — idempotent retry
             }
 
-            // Update release: rename tag, mark as non-prerelease
-            await github.rest.repos.updateRelease({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              release_id: devRelease.id,
-              tag_name: counter,
-              name: counter,
-              prerelease: false,
-            });
-
-            // Clean up dev tag
+            // Create or find release
+            let release;
             try {
-              await github.rest.git.deleteRef({
+              release = await github.rest.repos.getReleaseByTag({
                 owner: context.repo.owner,
                 repo: context.repo.repo,
-                ref: `tags/${devTag}`,
+                tag: counter,
               });
-            } catch { /* ignore if already gone */ }
+            } catch {
+              release = await github.rest.repos.createRelease({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                tag_name: counter,
+                name: counter,
+                generate_release_notes: false,
+              });
+            }
+
+            // Upload artifacts
+            const artifactsDir = 'artifacts';
+            const dirs = fs.readdirSync(artifactsDir);
+            for (const dir of dirs) {
+              const dirPath = path.join(artifactsDir, dir);
+              if (!fs.statSync(dirPath).isDirectory()) continue;
+              const files = fs.readdirSync(dirPath);
+              for (const file of files) {
+                const filePath = path.join(dirPath, file);
+                const data = fs.readFileSync(filePath);
+                try {
+                  await github.rest.repos.uploadReleaseAsset({
+                    owner: context.repo.owner,
+                    repo: context.repo.repo,
+                    release_id: release.data.id,
+                    name: `${dir}-${file}`,
+                    data,
+                  });
+                } catch (e) {
+                  if (e.status !== 422) throw e;
+                  // Asset already exists — idempotent retry
+                }
+              }
+            }
 
       # Cache the soll binary for future scope-check bootstraps
       - uses: actions/download-artifact@v4
@@ -430,33 +278,9 @@ jobs:
           path: ~/.local/bin/soll
           key: soll-binary-${{ github.sha }}
 
-  promote-npm:
+  publish-homebrew:
     if: github.ref == 'refs/heads/main'
-    needs: [scope, request-release]
-    runs-on: blacksmith-4vcpu-ubuntu-2404
-    steps:
-      - uses: actions/checkout@v6
-
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '24'
-          registry-url: https://registry.npmjs.org
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-
-      - uses: ./.github/actions/publish-npm
-        with:
-          mode: promote
-          version: unused
-          from-version: 0.0.0-dev.${{ github.sha }}
-          tag: latest
-          registry: https://registry.npmjs.org
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-
-  promote-homebrew:
-    if: github.ref == 'refs/heads/main'
-    needs: [scope, request-release]
+    needs: [scope, publish-cli]
     runs-on: blacksmith-4vcpu-ubuntu-2404
     steps:
       - uses: actions/checkout@v6
@@ -468,14 +292,20 @@ jobs:
         uses: actions/github-script@v7
         with:
           script: |
-            const counter = '${{ needs.request-release.outputs.counter || '1' }}';
-
-            const releases = await github.rest.repos.listReleases({
+            const tags = await github.rest.repos.listTags({
               owner: context.repo.owner,
               repo: context.repo.repo,
             });
-            const release = releases.data.find(r => r.tag_name === counter);
-            if (!release) throw new Error(`Release ${counter} not found`);
+            const counter = tags.data
+              .map(t => t.name)
+              .filter(n => /^\d+$/.test(n))
+              .sort((a, b) => Number(b) - Number(a))[0] || '1';
+
+            const release = (await github.rest.repos.getReleaseByTag({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              tag: counter,
+            })).data;
 
             const findAsset = (name) => {
               const asset = release.assets.find(a => a.name.includes(name));
@@ -511,37 +341,3 @@ jobs:
           version: ${{ steps.assets.outputs.version }}
           assets: ${{ steps.assets.outputs.assets }}
           token: ${{ steps.app-token.outputs.token }}
-
-  # ─── Post-release: update check ──────────────────────────────────
-  release-check-update:
-    if: github.ref == 'refs/heads/main'
-    needs: [request-release, promote-npm, promote-homebrew]
-    runs-on: blacksmith-4vcpu-ubuntu-2404
-    permissions:
-      checks: write
-    steps:
-      - name: Update release check to success
-        uses: actions/github-script@v7
-        with:
-          script: |
-            const checks = await github.rest.checks.listForRef({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              ref: '${{ github.sha }}',
-              check_name: 'Soll Release',
-            });
-
-            if (checks.data.total_count > 0) {
-              const checkRun = checks.data.check_runs[0];
-              await github.rest.checks.update({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                check_run_id: checkRun.id,
-                status: 'completed',
-                conclusion: 'success',
-                output: {
-                  title: 'Released',
-                  summary: 'All artifacts promoted successfully.',
-                },
-              });
-            }
