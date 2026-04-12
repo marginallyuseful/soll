@@ -1,5 +1,5 @@
 /**
- * Platform-aware loader for the soll-napi native addon.
+ * Platform-aware loader for the soll-native native addon.
  *
  * Resolution order:
  *   1. Prebuilt .node file co-located with this package (placed by build.mjs)
@@ -85,10 +85,10 @@ const { platform, arch } = process;
 function platformFilename(): string | null {
   const key = `${platform}-${arch}`;
   const map: Record<string, string> = {
-    "darwin-arm64": "soll-napi.darwin-arm64.node",
-    "linux-x64": "soll-napi.linux-x64-gnu.node",
-    "linux-arm64": "soll-napi.linux-arm64-gnu.node",
-    "win32-x64": "soll-napi.win32-x64-msvc.node",
+    "darwin-arm64": "soll-native.darwin-arm64.node",
+    "linux-x64": "soll-native.linux-x64-gnu.node",
+    "linux-arm64": "soll-native.linux-arm64-gnu.node",
+    "win32-x64": "soll-native.win32-x64-msvc.node",
   };
   return map[key] ?? null;
 }
@@ -105,7 +105,7 @@ const candidates: string[] = [
   // 1. Prebuilt alongside package root (placed by `node build.mjs`)
   filename ? join(packageRoot, filename) : null,
   // 2. Generic prebuilt name
-  join(packageRoot, "soll-napi.node"),
+  join(packageRoot, "soll-native.node"),
   // 3. Raw cargo debug output (macOS dylib)
   join(workspaceRoot, "target", "debug", "libsoll_napi.dylib"),
   // 4. Raw cargo debug output (Linux .so)

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Builds the soll-napi Rust crate and copies the resulting binary
+ * Builds the soll-native Rust crate and copies the resulting binary
  * into this package directory so it can be loaded by index.js.
  *
  * Usage:
@@ -25,8 +25,8 @@ const cargoFlags = isRelease ? "--release" : "";
 // Workspace root is 2 directories up from crates/napi/.
 const workspaceRoot = resolve(__dirname, "..", "..");
 
-console.log(`==> Building soll-napi (${profile})...`);
-execSync(`cargo build ${cargoFlags} -p soll-napi`, {
+console.log(`==> Building soll-native (${profile})...`);
+execSync(`cargo build ${cargoFlags} -p soll-native`, {
   cwd: workspaceRoot,
   stdio: "inherit",
 });
@@ -41,15 +41,15 @@ const archNorm = rawArch === "x64" ? "x64" : rawArch === "arm64" ? "arm64" : raw
 const platformMap = {
   darwin: {
     src: `libsoll_napi.dylib`,
-    dest: `soll-napi.darwin-${archNorm}.node`,
+    dest: `soll-native.darwin-${archNorm}.node`,
   },
   linux: {
     src: `libsoll_napi.so`,
-    dest: `soll-napi.linux-${archNorm}-gnu.node`,
+    dest: `soll-native.linux-${archNorm}-gnu.node`,
   },
   win32: {
     src: `soll_napi.dll`,
-    dest: `soll-napi.win32-${archNorm}-msvc.node`,
+    dest: `soll-native.win32-${archNorm}-msvc.node`,
   },
 };
 
