@@ -1,4 +1,4 @@
-use filescope_core::{Annotations, FileId, ModuleSpecifier, Span, SymbolId};
+use soll_core::{Annotations, FileId, ModuleSpecifier, Span, SymbolId};
 
 /// A single named binding pulled from an import statement.
 ///

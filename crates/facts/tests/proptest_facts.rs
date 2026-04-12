@@ -5,11 +5,11 @@
 
 use std::path::Path;
 
-use filescope_core::{DiagnosticBag, FileId, Interner, MemoryFs};
-use filescope_facts::custom::registry::FactCollectorRegistry;
-use filescope_facts::extract::extract_file_fact;
-use filescope_facts::types::ContentHash;
 use proptest::prelude::*;
+use soll_core::{DiagnosticBag, FileId, Interner, MemoryFs};
+use soll_facts::custom::registry::FactCollectorRegistry;
+use soll_facts::extract::extract_file_fact;
+use soll_facts::types::ContentHash;
 
 /// Generates a valid TypeScript identifier matching `[a-z][a-z0-9]{0,30}`.
 fn ts_identifier() -> impl Strategy<Value = String> {
@@ -137,8 +137,8 @@ proptest! {
     fn proptest_facts_collect_map_length_is_deterministic(
         names in prop::collection::vec(ts_identifier(), 1..8)
     ) {
-        use filescope_core::interner::InternerExt;
-        use filescope_facts::collection::{collect_facts, CollectFactsContext};
+        use soll_core::interner::InternerExt;
+        use soll_facts::collection::{collect_facts, CollectFactsContext};
         use std::path::PathBuf;
 
         let unique: Vec<_> = {

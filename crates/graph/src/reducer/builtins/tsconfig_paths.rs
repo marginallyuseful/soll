@@ -1,20 +1,20 @@
 //! SpecifierReducer that resolves bare specifiers via tsconfig `paths` aliases.
 //!
-//! Wraps the existing [`TsconfigStore`] from `filescope_resolver` into a
+//! Wraps the existing [`TsconfigStore`] from `soll_resolver` into a
 //! [`SpecifierReducer`]. For each bare specifier (non-relative), looks up
 //! the nearest tsconfig.json's `paths` configuration, generates candidate
 //! paths, and probes them with extension probing via the VFS.
 //!
-//! Gated behind the `tsconfig_paths` provision in [`FilescopeConfig`].
+//! Gated behind the `tsconfig_paths` provision in [`SollConfig`].
 
 use std::path::Path;
 
-use filescope_core::path::RootRelativePath;
-use filescope_core::FileId;
-use filescope_resolver::extension_probing::{
+use soll_core::path::RootRelativePath;
+use soll_core::FileId;
+use soll_resolver::extension_probing::{
     probe_extensions, probe_extensions_with_index, probe_extensions_with_set,
 };
-use filescope_resolver::tsconfig::TsconfigStore;
+use soll_resolver::tsconfig::TsconfigStore;
 
 use super::resolve_utils::is_relative_specifier;
 use crate::reducer::traits::SpecifierReducer;

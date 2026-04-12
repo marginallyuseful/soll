@@ -16,22 +16,22 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use filescope_core::annotations::Annotations;
-use filescope_core::config::FilescopeConfig;
-use filescope_core::{category::Language, FileCategory};
-use filescope_core::{
+use soll_core::annotations::Annotations;
+use soll_core::config::SollConfig;
+use soll_core::{category::Language, FileCategory};
+use soll_core::{
     DiagnosticBag, FileId, Interner, MemoryFs, RootRelativePath, WorkspacePackage,
     WorkspaceTopology,
 };
-use filescope_facts::types::{ContentHash, FactsMap, FileFact};
-use filescope_parser::types::ParsedFile;
+use soll_facts::types::{ContentHash, FactsMap, FileFact};
+use soll_parser::types::ParsedFile;
 
-use filescope_graph::compose::compose_pipeline;
-use filescope_graph::reducer::builtins::rust::RustReducer;
-use filescope_graph::reducer::cache::ReducerCache;
-use filescope_graph::reducer::traits::SpecifierReducer;
-use filescope_graph::reducer::types::{ReducerContext, SpecifierResolution};
-use filescope_graph::types::ImportGraph;
+use soll_graph::compose::compose_pipeline;
+use soll_graph::reducer::builtins::rust::RustReducer;
+use soll_graph::reducer::cache::ReducerCache;
+use soll_graph::reducer::traits::SpecifierReducer;
+use soll_graph::reducer::types::{ReducerContext, SpecifierResolution};
+use soll_graph::types::ImportGraph;
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -104,7 +104,7 @@ fn single_crate_topology(crate_rel_path: &str, crate_name: &str) -> WorkspaceTop
 fn make_ctx<'a>(
     graph: &'a mut ImportGraph,
     interner: &'a mut Interner,
-    vfs: &'a dyn filescope_core::Vfs,
+    vfs: &'a dyn soll_core::Vfs,
     diagnostics: &'a mut DiagnosticBag,
     topology: &'a WorkspaceTopology,
     facts: &'a FactsMap,
@@ -716,7 +716,7 @@ mod rust_pipeline {
 
     #[test]
     fn compose_pipeline_includes_rust_reducer() {
-        let cfg = FilescopeConfig::default();
+        let cfg = SollConfig::default();
         let pipeline = compose_pipeline(&cfg);
         let debug = format!("{:?}", pipeline);
         assert!(
@@ -727,7 +727,7 @@ mod rust_pipeline {
 
     #[test]
     fn rust_reducer_appears_before_exact_match() {
-        let cfg = FilescopeConfig::default();
+        let cfg = SollConfig::default();
         let pipeline = compose_pipeline(&cfg);
         let debug = format!("{:?}", pipeline);
         let rust_pos = debug.find("Rust").expect("RustReducer must be in pipeline");

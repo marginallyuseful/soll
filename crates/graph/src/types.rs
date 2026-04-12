@@ -1,8 +1,8 @@
-use filescope_core::annotations::Annotations;
-use filescope_core::path::RootRelativePath;
-use filescope_core::symbol_flow::SymbolFlow;
-use filescope_core::FileId;
 use serde::{Deserialize, Serialize};
+use soll_core::annotations::Annotations;
+use soll_core::path::RootRelativePath;
+use soll_core::symbol_flow::SymbolFlow;
+use soll_core::FileId;
 use std::collections::HashMap;
 
 /// Classification of an import edge in the graph.
@@ -87,7 +87,7 @@ pub struct FileNode {
     /// Typed key-value metadata bag for node-level annotations.
     ///
     /// Barrel classification is stored under the `"barrel"` key as a
-    /// [`BarrelInfo`](filescope_core::annotations::Annotations) value.
+    /// [`BarrelInfo`](soll_core::annotations::Annotations) value.
     /// Other enrichment reducers can add their own keys without changing
     /// this struct.
     pub annotations: Annotations,
@@ -426,5 +426,5 @@ impl ImportGraph {
     }
 }
 
-// ContentHash has been moved to filescope_facts::types::ContentHash.
+// ContentHash has been moved to soll_facts::types::ContentHash.
 // It is re-exported from this crate's lib.rs for backward compatibility.

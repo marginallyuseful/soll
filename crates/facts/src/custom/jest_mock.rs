@@ -8,8 +8,8 @@
 
 use std::collections::HashMap;
 
-use filescope_core::{category::Language, DiagnosticBag, Interner, ModuleSpecifier, Span};
 use oxc_ast::ast::{Argument, Expression, Statement};
+use soll_core::{category::Language, DiagnosticBag, Interner, ModuleSpecifier, Span};
 
 use crate::custom::traits::{
     AstContext, AstRequirement, CollectorContext, CollectorOutput, FactCollector, ImportAction,

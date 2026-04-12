@@ -1,7 +1,7 @@
 use std::fs;
 use std::process::Command;
 
-use filescope_discovery::{DiscoveryMode, DiscoveryOptions, GitSourceDiscovery, SourceDiscovery};
+use soll_discovery::{DiscoveryMode, DiscoveryOptions, GitSourceDiscovery, SourceDiscovery};
 use tempfile::TempDir;
 
 /// Create a temporary git repository with the given files committed.

@@ -1,4 +1,4 @@
-use filescope_core::interner::{Interner, InternerExt};
+use soll_core::interner::{Interner, InternerExt};
 use std::path::Path;
 
 #[test]

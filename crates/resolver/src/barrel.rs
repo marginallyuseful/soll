@@ -7,11 +7,11 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use filescope_core::error::DiagnosticBag;
-use filescope_core::ids::FileId;
-use filescope_core::interner::Interner;
-use filescope_core::vfs::Vfs;
-use filescope_parser::types::{ExportKind, ParsedFile};
+use soll_core::error::DiagnosticBag;
+use soll_core::ids::FileId;
+use soll_core::interner::Interner;
+use soll_core::vfs::Vfs;
+use soll_parser::types::{ExportKind, ParsedFile};
 
 use crate::types::Resolve;
 use crate::typescript::TypeScriptResolver;

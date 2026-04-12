@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use filescope_resolver::tsconfig::TsconfigPaths;
+use soll_resolver::tsconfig::TsconfigPaths;
 
 fn make_config(base_url: &str, paths: Vec<(&str, Vec<&str>)>) -> TsconfigPaths {
     TsconfigPaths {

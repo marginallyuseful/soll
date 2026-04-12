@@ -11,17 +11,17 @@ use std::time::Instant;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use filescope_core::config::FilescopeConfig;
-use filescope_core::{DiagnosticBag, FileId, Interner, Vfs, WorkspaceTopology};
-use filescope_facts::collection::{collect_facts, CollectFactsContext};
-pub use filescope_facts::collection::{CollectFactsTiming, ParseTimingProfile};
-use filescope_facts::custom::registry::FactCollectorRegistry;
-use filescope_git_index::CacheValidator;
-use filescope_parser::types::ParsedFile;
-use filescope_resolver::extension_probing::ExtensionIndex;
-use filescope_store::traits::BlobCache;
-use filescope_store::types::ResolutionCacheEntry;
-use filescope_store::types::ResolvedManifest;
+use soll_core::config::SollConfig;
+use soll_core::{DiagnosticBag, FileId, Interner, Vfs, WorkspaceTopology};
+use soll_facts::collection::{collect_facts, CollectFactsContext};
+pub use soll_facts::collection::{CollectFactsTiming, ParseTimingProfile};
+use soll_facts::custom::registry::FactCollectorRegistry;
+use soll_git_index::CacheValidator;
+use soll_parser::types::ParsedFile;
+use soll_resolver::extension_probing::ExtensionIndex;
+use soll_store::traits::BlobCache;
+use soll_store::types::ResolutionCacheEntry;
+use soll_store::types::ResolvedManifest;
 
 use crate::base_build::BaseGraphBuilder;
 use crate::compose::compose_pipeline;
@@ -104,9 +104,9 @@ pub struct FactsPipelineBuilder {
     registry: FactCollectorRegistry,
     /// Pipeline configuration that controls which reducers are active.
     ///
-    /// Defaults to [`FilescopeConfig::default()`] which enables all reducers.
+    /// Defaults to [`SollConfig::default()`] which enables all reducers.
     /// Override via [`with_config`](Self::with_config).
-    config: FilescopeConfig,
+    config: SollConfig,
     /// Optional pre-resolved entries loaded from a persistent resolution cache.
     ///
     /// Stored as serialization-stable [`ResolutionCacheEntry`] values because the
@@ -118,7 +118,7 @@ pub struct FactsPipelineBuilder {
     /// Pre-populated interner loaded from a manifest's string table.
     ///
     /// When set, the parallel extraction phase in [`collect_facts`] seeds its
-    /// [`ConcurrentInterner`](filescope_core::ConcurrentInterner) from this
+    /// [`ConcurrentInterner`](soll_core::ConcurrentInterner) from this
     /// interner, so cache-hit strings are found via the DashMap fast path
     /// (read-only shard lock) instead of the slow insert path. This
     /// eliminates ~520ms of per-string interning overhead on warm starts.
@@ -179,7 +179,7 @@ impl FactsPipelineBuilder {
             interner: Interner::new(),
             diagnostics: DiagnosticBag::new(),
             registry: FactCollectorRegistry::new(),
-            config: FilescopeConfig::default(),
+            config: SollConfig::default(),
             pre_resolved: None,
             base_interner: None,
         }
@@ -189,7 +189,7 @@ impl FactsPipelineBuilder {
     ///
     /// Replaces the default config. The config drives [`compose_pipeline`] which
     /// conditionally includes reducers based on feature flags.
-    pub fn with_config(mut self, config: FilescopeConfig) -> Self {
+    pub fn with_config(mut self, config: SollConfig) -> Self {
         self.config = config;
         self
     }
@@ -235,7 +235,7 @@ impl FactsPipelineBuilder {
     /// [`FileId`] handles for this build session.
     fn materialize_pre_resolved(
         entries: &[ResolutionCacheEntry],
-        interner: &mut filescope_core::Interner,
+        interner: &mut soll_core::Interner,
     ) -> FxHashMap<String, (SpecifierResolution, String)> {
         entries
             .iter()

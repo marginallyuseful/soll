@@ -10,14 +10,12 @@
 
 use std::path::Path;
 
-use filescope_core::annotations::Annotations;
-use filescope_core::config::FilescopeConfig;
-use filescope_core::{category::Language, FileCategory};
-use filescope_core::{
-    DiagnosticBag, FileId, Interner, MemoryFs, RootRelativePath, WorkspaceTopology,
-};
-use filescope_facts::types::{ContentHash, FactsMap, FileFact};
-use filescope_parser::types::ParsedFile;
+use soll_core::annotations::Annotations;
+use soll_core::config::SollConfig;
+use soll_core::{category::Language, FileCategory};
+use soll_core::{DiagnosticBag, FileId, Interner, MemoryFs, RootRelativePath, WorkspaceTopology};
+use soll_facts::types::{ContentHash, FactsMap, FileFact};
+use soll_parser::types::ParsedFile;
 
 /// Construct an empty ParsedFile for use in test fixtures.
 ///
@@ -33,12 +31,12 @@ fn empty_parsed_file(file_id: FileId) -> ParsedFile {
     }
 }
 
-use filescope_graph::compose::compose_pipeline;
-use filescope_graph::reducer::builtins::php::PhpReducer;
-use filescope_graph::reducer::cache::ReducerCache;
-use filescope_graph::reducer::traits::SpecifierReducer;
-use filescope_graph::reducer::types::{ReducerContext, SpecifierResolution};
-use filescope_graph::types::ImportGraph;
+use soll_graph::compose::compose_pipeline;
+use soll_graph::reducer::builtins::php::PhpReducer;
+use soll_graph::reducer::cache::ReducerCache;
+use soll_graph::reducer::traits::SpecifierReducer;
+use soll_graph::reducer::types::{ReducerContext, SpecifierResolution};
+use soll_graph::types::ImportGraph;
 
 /// Build a minimal FactsMap containing a single PHP file with a namespace annotation.
 ///
@@ -69,7 +67,7 @@ fn make_php_facts(interner: &mut Interner) -> FactsMap {
 fn make_ctx<'a>(
     graph: &'a mut ImportGraph,
     interner: &'a mut Interner,
-    vfs: &'a dyn filescope_core::Vfs,
+    vfs: &'a dyn soll_core::Vfs,
     diagnostics: &'a mut DiagnosticBag,
     topology: &'a WorkspaceTopology,
     facts: &'a FactsMap,
@@ -261,7 +259,7 @@ mod php_pipeline {
 
     #[test]
     fn compose_pipeline_includes_php_reducer() {
-        let cfg = FilescopeConfig::default();
+        let cfg = SollConfig::default();
         let pipeline = compose_pipeline(&cfg);
         let debug = format!("{:?}", pipeline);
         assert!(
@@ -272,7 +270,7 @@ mod php_pipeline {
 
     #[test]
     fn php_reducer_appears_before_exact_match() {
-        let cfg = FilescopeConfig::default();
+        let cfg = SollConfig::default();
         let pipeline = compose_pipeline(&cfg);
         let debug = format!("{:?}", pipeline);
         let php_pos = debug.find("Php").expect("PhpReducer must be in pipeline");

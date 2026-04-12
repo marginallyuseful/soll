@@ -6,8 +6,8 @@
 //!
 //! All tests use [`MemoryFs`] so no real filesystem access occurs.
 
-use filescope_core::MemoryFs;
-use filescope_discovery::cargo::{build_cargo_crate_map, CargoCrateMap};
+use soll_core::MemoryFs;
+use soll_discovery::cargo::{build_cargo_crate_map, CargoCrateMap};
 use std::path::Path;
 
 mod cargo_deps {
@@ -93,12 +93,12 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-filescope-core = { path = "../core" }
+soll-core = { path = "../core" }
 "#,
             ),
             (
                 "/project/../core/Cargo.toml",
-                "[package]\nname = \"filescope-core\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+                "[package]\nname = \"soll-core\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
             ),
         ]);
 
@@ -106,8 +106,8 @@ filescope-core = { path = "../core" }
         let meta = map.get("my_app").expect("crate 'my_app' not found");
 
         assert!(
-            meta.prod_deps.contains_key("filescope_core"),
-            "path dep 'filescope-core' should be in prod_deps as 'filescope_core'"
+            meta.prod_deps.contains_key("soll_core"),
+            "path dep 'soll-core' should be in prod_deps as 'soll_core'"
         );
         assert!(
             meta.dev_deps.is_empty(),

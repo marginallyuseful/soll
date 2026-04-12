@@ -11,16 +11,16 @@
 
 use std::path::Path;
 
-use filescope_core::annotations::Annotations;
-use filescope_core::ids::FileId;
-use filescope_core::Interner;
-use filescope_facts::types::FactsMap;
+use soll_core::annotations::Annotations;
+use soll_core::ids::FileId;
+use soll_core::Interner;
+use soll_facts::types::FactsMap;
 
 use crate::types::{FileNode, ImportGraph};
 
 /// Builds a base [`ImportGraph`] from extracted facts.
 ///
-/// Creates one [`FileNode`] per [`FileFact`](filescope_facts::types::FileFact)
+/// Creates one [`FileNode`] per [`FileFact`](soll_facts::types::FileFact)
 /// in the map. All edges are deferred to the specifier-reducer pipeline, so
 /// the returned graph has `edge_count == 0`.
 pub struct BaseGraphBuilder;
@@ -29,8 +29,8 @@ impl BaseGraphBuilder {
     /// Build a base graph from facts.
     ///
     /// Iterates the `FactsMap` and inserts one [`FileNode`] per
-    /// [`FileFact`](filescope_facts::types::FileFact). Node paths are stored
-    /// directly as [`RootRelativePath`](filescope_core::path::RootRelativePath)
+    /// [`FileFact`](soll_facts::types::FileFact). Node paths are stored
+    /// directly as [`RootRelativePath`](soll_core::path::RootRelativePath)
     /// values — the same root-relative keys already present in each [`FileFact`].
     /// No root-join or stripping is required here.
     ///

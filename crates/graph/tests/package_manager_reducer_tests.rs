@@ -4,18 +4,18 @@ use std::path::Path;
 
 use rustc_hash::FxHashSet;
 
-use filescope_core::config::FilescopeConfig;
-use filescope_core::{DiagnosticBag, Interner, MemoryFs, WorkspaceTopology};
-use filescope_facts::types::FactsMap;
+use soll_core::config::SollConfig;
+use soll_core::{DiagnosticBag, Interner, MemoryFs, WorkspaceTopology};
+use soll_facts::types::FactsMap;
 
-use filescope_resolver::dependency_index::LockfileDependencyIndex;
-use filescope_resolver::lockfile::load_dependency_index;
+use soll_resolver::dependency_index::LockfileDependencyIndex;
+use soll_resolver::lockfile::load_dependency_index;
 
-use filescope_graph::reducer::builtins::package_manager::PackageManagerReducer;
-use filescope_graph::reducer::cache::ReducerCache;
-use filescope_graph::reducer::traits::SpecifierReducer;
-use filescope_graph::reducer::types::{ReducerContext, SpecifierResolution};
-use filescope_graph::types::ImportGraph;
+use soll_graph::reducer::builtins::package_manager::PackageManagerReducer;
+use soll_graph::reducer::cache::ReducerCache;
+use soll_graph::reducer::traits::SpecifierReducer;
+use soll_graph::reducer::types::{ReducerContext, SpecifierResolution};
+use soll_graph::types::ImportGraph;
 
 /// Minimal pnpm v9 lockfile fixture with lodash, react, and @scope/pkg.
 const PNPM_LOCKFILE: &str = r#"lockfileVersion: '9.0'
@@ -60,11 +60,11 @@ snapshots:
 fn make_ctx<'a>(
     graph: &'a mut ImportGraph,
     interner: &'a mut Interner,
-    vfs: &'a dyn filescope_core::Vfs,
+    vfs: &'a dyn soll_core::Vfs,
     diagnostics: &'a mut DiagnosticBag,
     topology: &'a WorkspaceTopology,
     facts: &'a FactsMap,
-    config: Option<&'a FilescopeConfig>,
+    config: Option<&'a SollConfig>,
     reducer_cache: &'a mut ReducerCache,
 ) -> ReducerContext<'a> {
     ReducerContext {
@@ -358,12 +358,12 @@ mod package_manager_reducer {
 }
 
 mod compose_pipeline_package_manager {
-    use filescope_core::config::{FilescopeConfig, ResolveConfig};
-    use filescope_graph::compose::compose_pipeline;
+    use soll_core::config::{ResolveConfig, SollConfig};
+    use soll_graph::compose::compose_pipeline;
 
     #[test]
     fn includes_package_manager_reducer_when_enabled() {
-        let config = FilescopeConfig {
+        let config = SollConfig {
             resolve: ResolveConfig {
                 file_relative: false,
                 tsconfig_paths: false,
@@ -383,7 +383,7 @@ mod compose_pipeline_package_manager {
 
     #[test]
     fn excludes_package_manager_reducer_when_disabled() {
-        let config = FilescopeConfig {
+        let config = SollConfig {
             resolve: ResolveConfig {
                 file_relative: false,
                 tsconfig_paths: false,

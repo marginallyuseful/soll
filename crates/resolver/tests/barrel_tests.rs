@@ -1,12 +1,12 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use filescope_core::vfs::MemoryFs;
-use filescope_core::workspace::WorkspaceTopology;
-use filescope_core::{Annotations, DiagnosticBag, FileId, Interner, ModuleSpecifier, Span};
-use filescope_parser::types::{ExportKind, ExportRecord, ExportedName, ParsedFile};
-use filescope_resolver::barrel::BarrelResolver;
-use filescope_resolver::typescript::TypeScriptResolver;
+use soll_core::vfs::MemoryFs;
+use soll_core::workspace::WorkspaceTopology;
+use soll_core::{Annotations, DiagnosticBag, FileId, Interner, ModuleSpecifier, Span};
+use soll_parser::types::{ExportKind, ExportRecord, ExportedName, ParsedFile};
+use soll_resolver::barrel::BarrelResolver;
+use soll_resolver::typescript::TypeScriptResolver;
 
 /// Creates a minimal parsed file with the given exports and no imports.
 fn make_parsed_file(file_id: FileId, exports: Vec<ExportRecord>) -> ParsedFile {
@@ -52,7 +52,7 @@ fn barrel_resolve_barrel_single_level() {
     );
 
     // logger.ts: export class PLogger {}
-    let plogger_sym = filescope_core::SymbolId::new(interner.intern("PLogger"));
+    let plogger_sym = soll_core::SymbolId::new(interner.intern("PLogger"));
     let logger_file = make_parsed_file(
         logger_id,
         vec![ExportRecord {
@@ -121,7 +121,7 @@ fn barrel_resolve_barrel_two_levels() {
         ],
     );
 
-    let config_sym = filescope_core::SymbolId::new(interner.intern("createEnvConfig"));
+    let config_sym = soll_core::SymbolId::new(interner.intern("createEnvConfig"));
     let config_file = make_parsed_file(
         config_id,
         vec![ExportRecord {
@@ -135,7 +135,7 @@ fn barrel_resolve_barrel_two_levels() {
         }],
     );
 
-    let schema_sym = filescope_core::SymbolId::new(interner.intern("createServiceSchema"));
+    let schema_sym = soll_core::SymbolId::new(interner.intern("createServiceSchema"));
     let schemas_file = make_parsed_file(
         schemas_id,
         vec![ExportRecord {
@@ -227,7 +227,7 @@ fn barrel_resolve_barrel_no_reexports() {
 
     let index_id = FileId::new(interner.intern("project/libs/simple/src/index.ts"));
 
-    let sym = filescope_core::SymbolId::new(interner.intern("foo"));
+    let sym = soll_core::SymbolId::new(interner.intern("foo"));
     let index_file = make_parsed_file(
         index_id,
         vec![ExportRecord {
@@ -281,7 +281,7 @@ fn barrel_resolve_symbol_origin() {
     );
 
     // logger.ts: export class PLogger {}
-    let plogger_sym = filescope_core::SymbolId::new(interner.intern("PLogger"));
+    let plogger_sym = soll_core::SymbolId::new(interner.intern("PLogger"));
     let logger_file = make_parsed_file(
         logger_id,
         vec![ExportRecord {
@@ -334,7 +334,7 @@ fn barrel_resolve_symbol_origin_not_found() {
         }],
     );
 
-    let sym = filescope_core::SymbolId::new(interner.intern("PLogger"));
+    let sym = soll_core::SymbolId::new(interner.intern("PLogger"));
     let logger_file = make_parsed_file(
         logger_id,
         vec![ExportRecord {

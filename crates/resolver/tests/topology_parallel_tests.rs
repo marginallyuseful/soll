@@ -5,8 +5,8 @@
 
 use std::path::{Path, PathBuf};
 
-use filescope_core::vfs::MemoryFs;
-use filescope_resolver::composite_discovery::discover_topology_with_files;
+use soll_core::vfs::MemoryFs;
+use soll_resolver::composite_discovery::discover_topology_with_files;
 
 fn make_package_json(name: &str) -> String {
     format!(r#"{{"name": "{name}", "main": "src/index.ts"}}"#)

@@ -1,8 +1,8 @@
-use filescope_core::annotations::Annotations;
-use filescope_core::path::RootRelativePath;
-use filescope_core::symbol_flow::SymbolFlow;
-use filescope_core::{FileId, Interner, SymbolId};
-use filescope_graph::{EdgeKind, FileEdge, FileNode, ImportGraph};
+use soll_core::annotations::Annotations;
+use soll_core::path::RootRelativePath;
+use soll_core::symbol_flow::SymbolFlow;
+use soll_core::{FileId, Interner, SymbolId};
+use soll_graph::{EdgeKind, FileEdge, FileNode, ImportGraph};
 
 /// Helper: create an interner pre-loaded with some file paths and symbols.
 fn setup_interner() -> Interner {

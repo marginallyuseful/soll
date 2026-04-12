@@ -1,6 +1,6 @@
 //! Tests for SpecifierResolution and ReducerContext types.
 
-use filescope_graph::reducer::types::SpecifierResolution;
+use soll_graph::reducer::types::SpecifierResolution;
 
 #[test]
 fn reducer_types_specifier_resolution_skip_is_distinct() {
@@ -9,7 +9,7 @@ fn reducer_types_specifier_resolution_skip_is_distinct() {
 
 #[test]
 fn reducer_types_specifier_resolution_resolved_stores_file_id() {
-    use filescope_core::{FileId, Interner};
+    use soll_core::{FileId, Interner};
     let mut interner = Interner::new();
     let fid = FileId::new(interner.intern("src/a.ts"));
     let res = SpecifierResolution::Resolved { file_id: fid };

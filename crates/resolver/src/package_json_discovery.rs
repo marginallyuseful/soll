@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use rustc_hash::FxHashSet;
 
-use filescope_core::{
+use soll_core::{
     error::{Diagnostic, DiagnosticBag, ErrorCode},
     vfs::Vfs,
     workspace::{WorkspaceDiscovery, WorkspaceTopology},

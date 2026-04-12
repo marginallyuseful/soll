@@ -1,5 +1,5 @@
 [package]
-name = "filescope-store"
+name = "soll-store"
 version = "0.1.0"
 edition.workspace = true
 license.workspace = true
@@ -8,14 +8,14 @@ license.workspace = true
 workspace = true
 
 [dependencies]
-filescope-core = { path = "../core" }
+soll-core = { path = "../core" }
 serde = { version = "1", features = ["derive"] }
 postcard = { version = "1", features = ["alloc"] }
 rustc-hash = "2"
 redb = "2"
 zstd = "0.13"
-filescope-git-odb = { path = "../git-odb" }
-filescope-git-index = { path = "../git-index" }
+soll-git-odb = { path = "../git-odb" }
+soll-git-index = { path = "../git-index" }
 
 [dev-dependencies]
 tempfile = "3"

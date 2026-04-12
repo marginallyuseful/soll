@@ -1,8 +1,8 @@
 //! Tests for the npm package-lock.json parser (v1 and v2/v3 formats).
 
-use filescope_lockfile::parser::LockfileParser;
-use filescope_lockfile::parsers::npm::NpmLockfileParser;
-use filescope_lockfile::types::LockfileFormat;
+use soll_lockfile::parser::LockfileParser;
+use soll_lockfile::parsers::npm::NpmLockfileParser;
+use soll_lockfile::types::LockfileFormat;
 
 static V2_FIXTURE: &str = include_str!("fixtures/package-lock-v2.json");
 static V1_FIXTURE: &str = include_str!("fixtures/package-lock-v1.json");

@@ -1,6 +1,6 @@
 //! Lockfile-based dependency index construction.
 //!
-//! This module bridges the [`filescope_lockfile`] crate (which handles raw
+//! This module bridges the [`soll_lockfile`] crate (which handles raw
 //! parsing of npm, pnpm, yarn classic, yarn berry, and bun lockfile formats)
 //! with the [`DependencyIndex`] trait used by the `PackageManagerReducer`.
 //!
@@ -20,9 +20,9 @@ pub mod yarn_berry;
 
 use std::path::Path;
 
-use filescope_core::vfs::Vfs;
-use filescope_lockfile::parser::{parser_for_path, LockfileParser};
-use filescope_lockfile::LockfileError;
+use soll_core::vfs::Vfs;
+use soll_lockfile::parser::{parser_for_path, LockfileParser};
+use soll_lockfile::LockfileError;
 use xxhash_rust::xxh3::xxh3_64;
 
 use crate::dependency_index::{ExternalDependency, LockfileDependencyIndex};
@@ -43,7 +43,7 @@ const LOCKFILE_NAMES: &[&str] = &[
 ///
 /// Scans `root` for known lockfile filenames in priority order (see
 /// [`LOCKFILE_NAMES`]). The first lockfile found is read via `vfs`, parsed
-/// by the appropriate backend from [`filescope_lockfile`], and converted
+/// by the appropriate backend from [`soll_lockfile`], and converted
 /// into a [`LockfileDependencyIndex`].
 ///
 /// Returns `Ok(None)` if no lockfile is found in `root`.
@@ -61,8 +61,8 @@ pub fn load_dependency_index(
 
         // For yarn.lock, detect berry format and use the appropriate parser.
         let parser: Box<dyn LockfileParser> = if filename == "yarn.lock" {
-            if filescope_lockfile::parsers::yarn_berry::is_berry(&content) {
-                Box::new(filescope_lockfile::parsers::yarn_berry::YarnBerryParser)
+            if soll_lockfile::parsers::yarn_berry::is_berry(&content) {
+                Box::new(soll_lockfile::parsers::yarn_berry::YarnBerryParser)
             } else {
                 parser_for_path(&lockfile_path)
                     .expect("yarn.lock should be recognized by parser_for_path")
@@ -103,9 +103,7 @@ pub fn lockfile_content_hash(root: &Path, vfs: &dyn Vfs) -> Option<[u8; 8]> {
 /// Iterates all package snapshots and inserts each as an [`ExternalDependency`].
 /// Duplicate package names (possible in some lockfile formats) are resolved
 /// by last-write-wins.
-pub fn parsed_lockfile_to_index(
-    parsed: &filescope_lockfile::ParsedLockfile,
-) -> LockfileDependencyIndex {
+pub fn parsed_lockfile_to_index(parsed: &soll_lockfile::ParsedLockfile) -> LockfileDependencyIndex {
     let mut index = LockfileDependencyIndex::new();
     for snapshot in parsed.packages.values() {
         index.insert(ExternalDependency {

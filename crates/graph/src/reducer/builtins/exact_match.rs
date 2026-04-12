@@ -10,7 +10,7 @@
 
 use std::path::Path;
 
-use filescope_core::FileId;
+use soll_core::FileId;
 
 use crate::reducer::traits::SpecifierReducer;
 use crate::reducer::types::{CacheScope, ReducerContext, SpecifierResolution};

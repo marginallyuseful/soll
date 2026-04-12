@@ -13,9 +13,9 @@
 //! diagnostic for each such statement so consumers can ask authors to replace
 //! them with explicit named re-exports.
 
-use filescope_core::{Diagnostic, ErrorCode};
-use filescope_parser::types::ExportKind;
 use serde::{Deserialize, Serialize};
+use soll_core::{Diagnostic, ErrorCode};
+use soll_parser::types::ExportKind;
 
 use crate::reducer::traits::EnrichmentReducer;
 use crate::reducer::types::ReducerContext;
@@ -78,7 +78,7 @@ impl EnrichmentReducer for BarrelClassifierReducer {
         //   - the root-relative path string (for the diagnostic `file` field)
         //   - whether there are star exports (for BarrelInfo)
         //   - a vec of specifier strings for every `export * from` in the file
-        let barrel_info: Vec<(filescope_core::FileId, String, bool, Vec<String>)> = ctx
+        let barrel_info: Vec<(soll_core::FileId, String, bool, Vec<String>)> = ctx
             .facts
             .iter()
             .filter_map(|(_fid, fact)| {

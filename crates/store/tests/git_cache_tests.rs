@@ -1,8 +1,6 @@
-use filescope_store::git_cache::GitCache;
-use filescope_store::traits::BlobCache;
-use filescope_store::types::{
-    CachedFileCategory, CachedFileFact, CachedLanguage, CACHE_SCHEMA_VERSION,
-};
+use soll_store::git_cache::GitCache;
+use soll_store::traits::BlobCache;
+use soll_store::types::{CachedFileCategory, CachedFileFact, CachedLanguage, CACHE_SCHEMA_VERSION};
 use tempfile::TempDir;
 
 fn run(dir: &std::path::Path, args: &[&str]) -> String {
@@ -38,11 +36,7 @@ fn open_creates_directory_structure() {
     run(root, &["git", "init"]);
     run(root, &["git", "commit", "--allow-empty", "-m", "init"]);
     let _cache = GitCache::open(root).unwrap();
-    assert!(root
-        .join(".git")
-        .join("filescope")
-        .join("manifests")
-        .is_dir());
+    assert!(root.join(".git").join("soll").join("manifests").is_dir());
 }
 
 #[test]
@@ -63,7 +57,7 @@ fn write_and_resolve_manifest_exact_hit() {
         .write_manifest(
             &entries,
             &fp,
-            filescope_store::git_cache::ManifestWriteData {
+            soll_store::git_cache::ManifestWriteData {
                 config_hash: 0,
                 resolutions: None,
                 graph_bytes: None,
@@ -98,7 +92,7 @@ fn resolve_manifest_ancestor_hit() {
         .write_manifest(
             &[("a.ts".to_string(), [0x01; 8])],
             &fp,
-            filescope_store::git_cache::ManifestWriteData {
+            soll_store::git_cache::ManifestWriteData {
                 config_hash: 0,
                 resolutions: None,
                 graph_bytes: None,

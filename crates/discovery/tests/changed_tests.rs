@@ -8,7 +8,7 @@
 use std::fs;
 use std::process::Command;
 
-use filescope_discovery::{
+use soll_discovery::{
     DiscoveryError, DiscoveryMode, DiscoveryOptions, GitSourceDiscovery, SourceDiscovery,
 };
 use tempfile::TempDir;

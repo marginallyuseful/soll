@@ -1,4 +1,4 @@
-//! Shared test infrastructure for the filescope integration test suite.
+//! Shared test infrastructure for the soll integration test suite.
 //!
 //! Provides re-usable helpers for the Layer 4 OSS repository test suite:
 //! - [`harness`] — `RepoFixture` (pinned git clone) and `RepoSpec` (expected values)

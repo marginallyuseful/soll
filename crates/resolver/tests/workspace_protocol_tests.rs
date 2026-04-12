@@ -1,6 +1,6 @@
-use filescope_core::vfs::MemoryFs;
-use filescope_core::workspace::{WorkspacePackage, WorkspaceTopology};
-use filescope_resolver::typescript::{resolve_workspace_package, resolve_workspace_specifier};
+use soll_core::vfs::MemoryFs;
+use soll_core::workspace::{WorkspacePackage, WorkspaceTopology};
+use soll_resolver::typescript::{resolve_workspace_package, resolve_workspace_specifier};
 use std::path::PathBuf;
 
 /// Creates an in-memory topology with virtual files so that

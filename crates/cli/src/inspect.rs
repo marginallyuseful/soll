@@ -1,4 +1,4 @@
-//! Logic for the `filescope inspect <file>` sub-command.
+//! Logic for the `soll inspect <file>` sub-command.
 //!
 //! Exposes [`inspect_file`] as a pure function that takes a [`GraphBuildResult`]
 //! and a target file path, and returns `(Option<InspectData>, Vec<CliError>)`
@@ -9,11 +9,11 @@
 
 use std::path::Path;
 
-use filescope_core::path::normalize_path;
-use filescope_graph::facts_pipeline::GraphBuildResult;
-use filescope_graph::reducer::builtins::barrel_classifier::{BarrelInfo, BARREL_KEY};
-use filescope_graph::types::EdgeKind;
 use serde::Serialize;
+use soll_core::path::normalize_path;
+use soll_graph::facts_pipeline::GraphBuildResult;
+use soll_graph::reducer::builtins::barrel_classifier::{BarrelInfo, BARREL_KEY};
+use soll_graph::types::EdgeKind;
 
 use crate::output::CliError;
 

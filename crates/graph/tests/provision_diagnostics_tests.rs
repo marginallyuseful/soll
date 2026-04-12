@@ -3,12 +3,12 @@
 mod provision_diagnostics {
     use std::path::{Path, PathBuf};
 
-    use filescope_core::config::FilescopeConfig;
-    use filescope_core::error::ErrorCode;
-    use filescope_core::workspace::WorkspaceTopology;
-    use filescope_core::MemoryFs;
-    use filescope_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
-    use filescope_graph::reducer::cache::ReducerCache;
+    use soll_core::config::SollConfig;
+    use soll_core::error::ErrorCode;
+    use soll_core::workspace::WorkspaceTopology;
+    use soll_core::MemoryFs;
+    use soll_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
+    use soll_graph::reducer::cache::ReducerCache;
 
     #[test]
     fn extensionless_with_extension_probing_disabled_emits_diagnostic() {
@@ -24,7 +24,7 @@ mod provision_diagnostics {
         let topology = WorkspaceTopology::new(root.to_path_buf(), vec![]);
 
         // Disable file_relative (which gates ExtensionProbeReducer)
-        let mut cfg = FilescopeConfig::default();
+        let mut cfg = SollConfig::default();
         cfg.resolve.file_relative = false;
         cfg.resolve.workspaces = false;
 
@@ -79,7 +79,7 @@ mod provision_diagnostics {
         let topology = WorkspaceTopology::new(root.to_path_buf(), vec![]);
 
         // Default config has file_relative = true
-        let cfg = FilescopeConfig::default();
+        let cfg = SollConfig::default();
 
         let input = PipelineInput {
             files: &files,

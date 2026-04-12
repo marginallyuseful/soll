@@ -15,8 +15,8 @@
 
 use std::path::Path;
 
-use filescope_resolver::dependency_index::{DependencyIndex, LockfileDependencyIndex};
-use filescope_resolver::lockfile::{load_dependency_index, lockfile_content_hash};
+use soll_resolver::dependency_index::{DependencyIndex, LockfileDependencyIndex};
+use soll_resolver::lockfile::{load_dependency_index, lockfile_content_hash};
 
 use crate::reducer::traits::SpecifierReducer;
 use crate::reducer::types::{CacheScope, ReducerContext, SpecifierResolution};

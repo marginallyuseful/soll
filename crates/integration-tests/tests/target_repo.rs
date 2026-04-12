@@ -11,10 +11,10 @@
 //! is configured.  The tests skip gracefully (via early return) when optional
 //! paths inside the repo are absent.
 
-use filescope_core::vfs::OsFs;
-use filescope_graph::affected::AffectedSet;
-use filescope_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
-use filescope_graph::reducer::cache::ReducerCache;
+use soll_core::vfs::OsFs;
+use soll_graph::affected::AffectedSet;
+use soll_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
+use soll_graph::reducer::cache::ReducerCache;
 
 use integration_tests::harness::RepoFixture;
 use integration_tests::suite::{collect_ts_files, discover_workspace};
@@ -30,7 +30,7 @@ fn target_repo() -> RepoFixture {
 }
 
 /// Helper: build graph for target repo using the new pipeline.
-fn build_target(fixture: &RepoFixture) -> filescope_graph::GraphBuildResult {
+fn build_target(fixture: &RepoFixture) -> soll_graph::GraphBuildResult {
     let files = collect_ts_files(&fixture.root, &[]);
     assert!(!files.is_empty(), "expected TS files in target repo");
     let topology = discover_workspace(&fixture.root, &OsFs);
@@ -60,7 +60,7 @@ fn target_repo_parse_all_files_zero_errors() {
         .diagnostics
         .diagnostics()
         .iter()
-        .filter(|d| d.code == filescope_core::ErrorCode::ParseError)
+        .filter(|d| d.code == soll_core::ErrorCode::ParseError)
         .collect();
 
     assert!(
@@ -104,7 +104,7 @@ fn target_repo_affected_set_logger_change() {
     let logger_id = result
         .interner
         .lookup(logger_path.to_string_lossy().as_ref())
-        .map(filescope_core::FileId::new);
+        .map(soll_core::FileId::new);
 
     if let Some(id) = logger_id {
         let affected = AffectedSet::compute(&[id], &result.graph);
@@ -133,7 +133,7 @@ fn target_repo_affected_set_disconnected_apps() {
     let app_id = result
         .interner
         .lookup(app_file.to_string_lossy().as_ref())
-        .map(filescope_core::FileId::new);
+        .map(soll_core::FileId::new);
 
     let other_app = fixture.root.join("apps/github-backup/src/index.ts");
     if !other_app.exists() {
@@ -143,7 +143,7 @@ fn target_repo_affected_set_disconnected_apps() {
     let other_id = result
         .interner
         .lookup(other_app.to_string_lossy().as_ref())
-        .map(filescope_core::FileId::new);
+        .map(soll_core::FileId::new);
 
     if let (Some(app_id), Some(other_id)) = (app_id, other_id) {
         let affected = AffectedSet::compute(&[app_id], &result.graph);
@@ -188,7 +188,7 @@ fn target_repo_performance_under_10s() {
 #[test]
 #[ignore = "requires gh account mario-nebl_personio"]
 fn target_repo_no_unexpected_cycles() {
-    use filescope_graph::cycles::detect_cycles;
+    use soll_graph::cycles::detect_cycles;
 
     let fixture = target_repo();
     let result = build_target(&fixture);

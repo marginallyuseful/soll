@@ -5,7 +5,7 @@
 /// is the merge-base — the most recent common ancestor of the two commits.
 ///
 /// This is a simplified algorithm that finds *a* merge-base (not necessarily
-/// all merge-bases in the octopus case), which is sufficient for FileScope's
+/// all merge-bases in the octopus case), which is sufficient for Soll's
 /// needs.
 use std::collections::{HashSet, VecDeque};
 

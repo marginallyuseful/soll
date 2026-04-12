@@ -1,4 +1,4 @@
-//! Integration tests for the `filescope inspect` sub-command logic.
+//! Integration tests for the `soll inspect` sub-command logic.
 //!
 //! Tests operate directly on the library API (`inspect_file`) with in-memory
 //! filesystems so they run without the real filesystem and produce
@@ -6,15 +6,15 @@
 
 use std::path::{Path, PathBuf};
 
-use filescope_cli::inspect::inspect_file;
-use filescope_core::{MemoryFs, WorkspaceTopology};
-use filescope_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
-use filescope_graph::reducer::cache::ReducerCache;
+use soll_cli::inspect::inspect_file;
+use soll_core::{MemoryFs, WorkspaceTopology};
+use soll_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
+use soll_graph::reducer::cache::ReducerCache;
 
 // ── helpers ──────────────────────────────────────────────────────────────────
 
 /// Build a graph with the given MemoryFs fixtures rooted at `/p`.
-fn build(fs: &MemoryFs, files: &[&str]) -> filescope_graph::facts_pipeline::GraphBuildResult {
+fn build(fs: &MemoryFs, files: &[&str]) -> soll_graph::facts_pipeline::GraphBuildResult {
     let paths: Vec<PathBuf> = files.iter().map(|s| PathBuf::from(s)).collect();
     let topology = WorkspaceTopology::empty();
     let input = PipelineInput {
@@ -353,7 +353,7 @@ fn inspect_cli_reexport_type_only_edge_kind() {
 
 #[test]
 fn inspect_cli_cli_response_err_envelope_for_file_not_found() {
-    use filescope_cli::output::CliResponse;
+    use soll_cli::output::CliResponse;
 
     let mut fs = MemoryFs::new();
     fs.add_file("/p/src/a.ts", "export const a = 1;");
@@ -364,7 +364,7 @@ fn inspect_cli_cli_response_err_envelope_for_file_not_found() {
     assert!(data.is_none());
     assert!(!errors.is_empty());
 
-    let response: CliResponse<filescope_cli::inspect::InspectData> = CliResponse::err(errors);
+    let response: CliResponse<soll_cli::inspect::InspectData> = CliResponse::err(errors);
     let json = serde_json::to_value(&response).expect("must serialise");
 
     assert_eq!(json["ok"], false);

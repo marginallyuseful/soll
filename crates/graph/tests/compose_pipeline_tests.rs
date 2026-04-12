@@ -1,12 +1,12 @@
 //! Tests for config-driven pipeline composition.
 
 mod compose_pipeline {
-    use filescope_core::config::FilescopeConfig;
-    use filescope_graph::compose::compose_pipeline;
+    use soll_core::config::SollConfig;
+    use soll_graph::compose::compose_pipeline;
 
     #[test]
     fn default_config_includes_extension_probe() {
-        let cfg = FilescopeConfig::default();
+        let cfg = SollConfig::default();
         let pipeline = compose_pipeline(&cfg);
         let debug = format!("{:?}", pipeline);
         assert!(
@@ -17,7 +17,7 @@ mod compose_pipeline {
 
     #[test]
     fn default_config_includes_workspace() {
-        let cfg = FilescopeConfig::default();
+        let cfg = SollConfig::default();
         let pipeline = compose_pipeline(&cfg);
         let debug = format!("{:?}", pipeline);
         assert!(
@@ -28,7 +28,7 @@ mod compose_pipeline {
 
     #[test]
     fn default_config_includes_barrel_classifier() {
-        let cfg = FilescopeConfig::default();
+        let cfg = SollConfig::default();
         let pipeline = compose_pipeline(&cfg);
         let debug = format!("{:?}", pipeline);
         assert!(
@@ -39,7 +39,7 @@ mod compose_pipeline {
 
     #[test]
     fn file_relative_false_excludes_extension_probe() {
-        let mut cfg = FilescopeConfig::default();
+        let mut cfg = SollConfig::default();
         cfg.resolve.file_relative = false;
         let pipeline = compose_pipeline(&cfg);
         let debug = format!("{:?}", pipeline);
@@ -51,7 +51,7 @@ mod compose_pipeline {
 
     #[test]
     fn workspaces_false_excludes_workspace() {
-        let mut cfg = FilescopeConfig::default();
+        let mut cfg = SollConfig::default();
         cfg.resolve.workspaces = false;
         let pipeline = compose_pipeline(&cfg);
         let debug = format!("{:?}", pipeline);
@@ -63,7 +63,7 @@ mod compose_pipeline {
 
     #[test]
     fn barrels_false_excludes_barrel_classifier() {
-        let mut cfg = FilescopeConfig::default();
+        let mut cfg = SollConfig::default();
         cfg.analysis.barrels = false;
         let pipeline = compose_pipeline(&cfg);
         let debug = format!("{:?}", pipeline);
@@ -75,7 +75,7 @@ mod compose_pipeline {
 
     #[test]
     fn all_disabled_only_has_exact_match() {
-        let mut cfg = FilescopeConfig::default();
+        let mut cfg = SollConfig::default();
         cfg.resolve.file_relative = false;
         cfg.resolve.workspaces = false;
         cfg.analysis.barrels = false;

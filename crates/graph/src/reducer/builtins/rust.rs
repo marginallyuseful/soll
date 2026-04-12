@@ -15,17 +15,17 @@
 //! The import kind (e.g. `"ModDeclaration"`, `"CrateRelative"`) and optional
 //! `#[path]` override are read from the `"rust.kind"` and `"rust.path_override"`
 //! annotations on the originating file's [`FileFact`] in `ctx.facts`. These
-//! annotations are written by [`filescope_parser::RustParser`] during fact
+//! annotations are written by [`soll_parser::RustParser`] during fact
 //! extraction.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use filescope_core::path::{normalize_path, RootRelativePath};
-use filescope_core::{FileId, WorkspaceTopology};
-use filescope_discovery::cargo::build_cargo_crate_map;
-use filescope_resolver::rust::{DepScope, RustImportKind, RustResolver};
+use soll_core::path::{normalize_path, RootRelativePath};
+use soll_core::{FileId, WorkspaceTopology};
+use soll_discovery::cargo::build_cargo_crate_map;
+use soll_resolver::rust::{DepScope, RustImportKind, RustResolver};
 
 use crate::reducer::traits::SpecifierReducer;
 use crate::reducer::types::{ReducerContext, SpecifierResolution};
@@ -90,7 +90,7 @@ impl CrateMap {
     ///
     /// The resulting entries are sorted by descending prefix length so that
     /// `find_owning_crate` always matches the most specific crate first.
-    fn build(root: &Path, topology: &WorkspaceTopology, vfs: &dyn filescope_core::Vfs) -> Self {
+    fn build(root: &Path, topology: &WorkspaceTopology, vfs: &dyn soll_core::Vfs) -> Self {
         let cargo_map = build_cargo_crate_map(root, vfs);
         let mut entries: Vec<(String, CrateInfo)> = Vec::new();
 
@@ -357,7 +357,7 @@ impl SpecifierReducer for RustReducer {
             ctx.interner,
             ctx.vfs,
         ) {
-            Ok(filescope_resolver::types::ResolvedModule::Source { path, .. }) => {
+            Ok(soll_resolver::types::ResolvedModule::Source { path, .. }) => {
                 // The resolver returns absolute paths. Convert to root-relative for the graph.
                 let normalized = normalize_path(&path);
                 match RootRelativePath::from_absolute(&normalized, ctx.root) {
@@ -368,7 +368,7 @@ impl SpecifierReducer for RustReducer {
                     None => SpecifierResolution::Unresolved,
                 }
             }
-            Ok(filescope_resolver::types::ResolvedModule::External { package_name }) => {
+            Ok(soll_resolver::types::ResolvedModule::External { package_name }) => {
                 SpecifierResolution::External { package_name }
             }
             Err(_) => SpecifierResolution::Unresolved,

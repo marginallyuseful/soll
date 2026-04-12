@@ -3,7 +3,7 @@
 //! These tests define the correctness contract for Language::Kotlin
 //! and FileCategory classification of .kt/.kts files.
 
-use filescope_core::category::{FileCategory, Language};
+use soll_core::category::{FileCategory, Language};
 use std::path::Path;
 
 // --- Language::is_kotlin ---

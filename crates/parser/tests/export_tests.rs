@@ -1,6 +1,6 @@
-use filescope_core::{DiagnosticBag, FileId, Interner};
-use filescope_parser::parse_typescript;
-use filescope_parser::types::*;
+use soll_core::{DiagnosticBag, FileId, Interner};
+use soll_parser::parse_typescript;
+use soll_parser::types::*;
 
 fn parse(source: &str) -> (ParsedFile, Interner, DiagnosticBag) {
     let mut interner = Interner::new();

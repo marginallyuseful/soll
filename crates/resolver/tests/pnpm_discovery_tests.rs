@@ -1,6 +1,6 @@
-use filescope_core::vfs::MemoryFs;
-use filescope_core::WorkspaceDiscovery;
-use filescope_resolver::pnpm_discovery::PnpmWorkspaceDiscovery;
+use soll_core::vfs::MemoryFs;
+use soll_core::WorkspaceDiscovery;
+use soll_resolver::pnpm_discovery::PnpmWorkspaceDiscovery;
 use std::path::Path;
 
 /// Helper to create a minimal pnpm workspace.

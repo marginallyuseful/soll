@@ -7,14 +7,14 @@
 
 use std::path::Path;
 
-use filescope_core::{DiagnosticBag, Interner, MemoryFs, WorkspaceTopology};
-use filescope_facts::collection::{collect_facts, CollectFactsContext};
-use filescope_facts::custom::registry::FactCollectorRegistry;
-use filescope_graph::base_build::BaseGraphBuilder;
-use filescope_graph::reducer::cache::ReducerCache;
-use filescope_graph::reducer::pipeline::Pipeline;
-use filescope_graph::reducer::traits::SpecifierReducer;
-use filescope_graph::reducer::types::{ReducerContext, SpecifierResolution};
+use soll_core::{DiagnosticBag, Interner, MemoryFs, WorkspaceTopology};
+use soll_facts::collection::{collect_facts, CollectFactsContext};
+use soll_facts::custom::registry::FactCollectorRegistry;
+use soll_graph::base_build::BaseGraphBuilder;
+use soll_graph::reducer::cache::ReducerCache;
+use soll_graph::reducer::pipeline::Pipeline;
+use soll_graph::reducer::traits::SpecifierReducer;
+use soll_graph::reducer::types::{ReducerContext, SpecifierResolution};
 
 /// A test resolver that handles relative specifiers by looking them up in facts.
 #[derive(Debug)]

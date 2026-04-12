@@ -3,11 +3,11 @@
 //! These tests define the correctness contract for Kotlin source file parsing.
 //! KotlinParser extracts import statements and package declarations from .kt files.
 
-use filescope_core::{DiagnosticBag, FileId, Interner, Language, RootRelativePath};
-use filescope_parser::traits::LanguageParser;
-use filescope_parser::KotlinParser;
+use soll_core::{DiagnosticBag, FileId, Interner, Language, RootRelativePath};
+use soll_parser::traits::LanguageParser;
+use soll_parser::KotlinParser;
 
-fn parse_kotlin(source: &str) -> (filescope_parser::ParsedFile, Interner, DiagnosticBag) {
+fn parse_kotlin(source: &str) -> (soll_parser::ParsedFile, Interner, DiagnosticBag) {
     let parser = KotlinParser;
     let mut interner = Interner::new();
     let mut diagnostics = DiagnosticBag::new();

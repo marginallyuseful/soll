@@ -1,8 +1,8 @@
-use filescope_core::annotations::Annotations;
-use filescope_core::path::RootRelativePath;
-use filescope_core::{FileId, Interner};
-use filescope_graph::cycles::{cycles_to_diagnostics, detect_cycles};
-use filescope_graph::types::{EdgeKind, FileEdge, FileNode, ImportGraph};
+use soll_core::annotations::Annotations;
+use soll_core::path::RootRelativePath;
+use soll_core::{FileId, Interner};
+use soll_graph::cycles::{cycles_to_diagnostics, detect_cycles};
+use soll_graph::types::{EdgeKind, FileEdge, FileNode, ImportGraph};
 
 /// Helper: intern a path and create a FileNode.
 fn add_node(graph: &mut ImportGraph, interner: &mut Interner, path: &str) -> FileId {
@@ -139,7 +139,7 @@ fn cycle_to_diagnostics_produces_messages() {
     let diags = cycles_to_diagnostics(&cycles, &interner);
 
     assert_eq!(diags.len(), 1);
-    assert_eq!(diags[0].code, filescope_core::ErrorCode::CycleDetected);
+    assert_eq!(diags[0].code, soll_core::ErrorCode::CycleDetected);
     let msg = &diags[0].message;
     assert!(msg.contains("src/a.ts") || msg.contains("src/b.ts"));
 }

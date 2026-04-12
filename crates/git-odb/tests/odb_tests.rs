@@ -3,7 +3,7 @@
 /// Creates branched repos and tests ref resolution, tree diffing,
 /// merge-base computation, ancestor walking, and tree collection against
 /// `git` CLI output.
-use filescope_git_odb::{bytes_to_hex, hex_to_bytes, GitOdb};
+use soll_git_odb::{bytes_to_hex, hex_to_bytes, GitOdb};
 use std::process::Command;
 use tempfile::TempDir;
 

@@ -23,10 +23,10 @@
 
 use std::path::{Path, PathBuf};
 
-use filescope_core::error::{Diagnostic, ErrorCode};
-use filescope_core::ids::FileId;
-use filescope_core::interner::Interner;
-use filescope_core::vfs::Vfs;
+use soll_core::error::{Diagnostic, ErrorCode};
+use soll_core::ids::FileId;
+use soll_core::interner::Interner;
+use soll_core::vfs::Vfs;
 
 use crate::types::{Resolve, ResolvedModule};
 

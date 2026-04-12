@@ -9,9 +9,9 @@
 //! - Unresolved diagnostic when workspace crate dir has no entry point
 //! - DepScope documentation: workspace_crates is pre-filtered by caller
 
-use filescope_core::{Interner, MemoryFs};
-use filescope_resolver::rust::{DepScope, RustImportKind, RustResolver};
-use filescope_resolver::ResolvedModule;
+use soll_core::{Interner, MemoryFs};
+use soll_resolver::rust::{DepScope, RustImportKind, RustResolver};
+use soll_resolver::ResolvedModule;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -61,17 +61,14 @@ mod rust_cross_crate {
         vfs.add_file("/repo/crates/core/src/lib.rs", "pub struct FileId;");
 
         let mut workspace = HashMap::new();
-        workspace.insert(
-            "filescope_core".to_string(),
-            PathBuf::from("/repo/crates/core"),
-        );
+        workspace.insert("soll_core".to_string(), PathBuf::from("/repo/crates/core"));
 
         let resolver = make_resolver_with_workspace(workspace, DepScope::Prod);
         let mut interner = Interner::new();
 
         let result = resolver
             .resolve_with_kind(
-                "filescope_core::FileId",
+                "soll_core::FileId",
                 Path::new("/repo/crates/my_crate/src/lib.rs"),
                 RustImportKind::ExternCrate,
                 None,
@@ -88,22 +85,19 @@ mod rust_cross_crate {
 
     #[test]
     fn extern_crate_bare_name_resolves_lib_rs() {
-        // "filescope_core" without sub-path — first segment IS the crate name
+        // "soll_core" without sub-path — first segment IS the crate name
         let mut vfs = MemoryFs::new();
         vfs.add_file("/repo/crates/core/src/lib.rs", "");
 
         let mut workspace = HashMap::new();
-        workspace.insert(
-            "filescope_core".to_string(),
-            PathBuf::from("/repo/crates/core"),
-        );
+        workspace.insert("soll_core".to_string(), PathBuf::from("/repo/crates/core"));
 
         let resolver = make_resolver_with_workspace(workspace, DepScope::Prod);
         let mut interner = Interner::new();
 
         let result = resolver
             .resolve_with_kind(
-                "filescope_core",
+                "soll_core",
                 Path::new("/repo/crates/my_crate/src/lib.rs"),
                 RustImportKind::ExternCrate,
                 None,
@@ -274,22 +268,19 @@ mod rust_cross_crate {
 
     #[test]
     fn extern_crate_decl_workspace_crate_resolves_to_source() {
-        // `extern crate filescope_core;` — ExternCrateDecl kind
+        // `extern crate soll_core;` — ExternCrateDecl kind
         let mut vfs = MemoryFs::new();
         vfs.add_file("/repo/crates/core/src/lib.rs", "");
 
         let mut workspace = HashMap::new();
-        workspace.insert(
-            "filescope_core".to_string(),
-            PathBuf::from("/repo/crates/core"),
-        );
+        workspace.insert("soll_core".to_string(), PathBuf::from("/repo/crates/core"));
 
         let resolver = make_resolver_with_workspace(workspace, DepScope::Prod);
         let mut interner = Interner::new();
 
         let result = resolver
             .resolve_with_kind(
-                "filescope_core",
+                "soll_core",
                 Path::new("/repo/crates/my_crate/src/lib.rs"),
                 RustImportKind::ExternCrateDecl,
                 None,
@@ -383,10 +374,7 @@ mod rust_cross_crate {
 
         let mut workspace = HashMap::new();
         // Only prod dep included
-        workspace.insert(
-            "filescope_core".to_string(),
-            PathBuf::from("/repo/crates/core"),
-        );
+        workspace.insert("soll_core".to_string(), PathBuf::from("/repo/crates/core"));
         // "test_helpers" (dev dep) intentionally NOT included
 
         let resolver = make_resolver_with_workspace(workspace, DepScope::Prod);
@@ -395,7 +383,7 @@ mod rust_cross_crate {
         // Prod dep resolves to Source
         let prod_result = resolver
             .resolve_with_kind(
-                "filescope_core",
+                "soll_core",
                 Path::new("/repo/crates/my_crate/src/lib.rs"),
                 RustImportKind::ExternCrate,
                 None,

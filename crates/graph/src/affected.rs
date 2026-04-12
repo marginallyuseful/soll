@@ -11,7 +11,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use filescope_core::{FileId, SymbolId};
+use soll_core::{FileId, SymbolId};
 
 use crate::reducer::builtins::barrel_classifier::{BarrelInfo, BARREL_KEY};
 use crate::types::ImportGraph;

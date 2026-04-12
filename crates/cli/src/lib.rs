@@ -1,8 +1,8 @@
-//! `filescope-cli` library component.
+//! `soll-cli` library component.
 //!
 //! Exposes the JSON output envelope types and shared graph construction
 //! so that integration tests and downstream consumers can import them
-//! without depending on the binary target. The actual `filescope` binary
+//! without depending on the binary target. The actual `soll` binary
 //! entry-point lives in `main.rs`.
 
 pub mod affected;

@@ -1,11 +1,11 @@
 //! npm `package-lock.json` parsing into [`LockfileDependencyIndex`].
 //!
-//! Delegates to [`filescope_lockfile::parsers::npm::NpmLockfileParser`] for the
+//! Delegates to [`soll_lockfile::parsers::npm::NpmLockfileParser`] for the
 //! actual JSON parsing, then converts the result into a dependency index.
 
-use filescope_lockfile::parser::LockfileParser;
-use filescope_lockfile::parsers::npm::NpmLockfileParser;
-use filescope_lockfile::LockfileError;
+use soll_lockfile::parser::LockfileParser;
+use soll_lockfile::parsers::npm::NpmLockfileParser;
+use soll_lockfile::LockfileError;
 
 use crate::dependency_index::LockfileDependencyIndex;
 use crate::lockfile::parsed_lockfile_to_index;

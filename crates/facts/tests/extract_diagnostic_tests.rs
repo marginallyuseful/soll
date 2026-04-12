@@ -7,9 +7,9 @@
 
 use std::path::Path;
 
-use filescope_core::{DiagnosticBag, FileId, Interner, MemoryFs};
-use filescope_facts::custom::registry::FactCollectorRegistry;
-use filescope_facts::extract::extract_file_fact;
+use soll_core::{DiagnosticBag, FileId, Interner, MemoryFs};
+use soll_facts::custom::registry::FactCollectorRegistry;
+use soll_facts::extract::extract_file_fact;
 
 /// Interns `path` and returns the resulting [`FileId`].
 fn make_file_id(path: &str, interner: &mut Interner) -> FileId {

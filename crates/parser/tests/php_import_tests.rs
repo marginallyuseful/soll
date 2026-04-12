@@ -7,8 +7,8 @@
 //! - `use function` and `use const` variants
 //! - Aliases (the `as` clause is ignored — only the original specifier is recorded)
 
-use filescope_core::{DiagnosticBag, FileId, Interner, RootRelativePath};
-use filescope_parser::{LanguageParser, ParsedFile, PhpParser};
+use soll_core::{DiagnosticBag, FileId, Interner, RootRelativePath};
+use soll_parser::{LanguageParser, ParsedFile, PhpParser};
 
 /// Helper that runs `PhpParser::parse` on a PHP source snippet.
 ///

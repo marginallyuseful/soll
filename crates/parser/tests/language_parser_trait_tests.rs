@@ -6,9 +6,9 @@
 //! 3. TypeScriptParser produces the same results as the existing parse_typescript function
 //! 4. TypeScriptParser correctly derives is_tsx/is_dts from file extension
 
-use filescope_core::{DiagnosticBag, FileId, Interner, Language, RootRelativePath};
-use filescope_parser::parse_typescript;
-use filescope_parser::traits::{LanguageParser, TypeScriptParser};
+use soll_core::{DiagnosticBag, FileId, Interner, Language, RootRelativePath};
+use soll_parser::parse_typescript;
+use soll_parser::traits::{LanguageParser, TypeScriptParser};
 
 mod language_parser_trait {
     use super::*;

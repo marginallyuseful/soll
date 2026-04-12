@@ -1,4 +1,4 @@
-use filescope_discovery::DiscoveryOptions;
+use soll_discovery::DiscoveryOptions;
 use std::path::{Path, PathBuf};
 
 // The filter module is pub(crate), so we test it indirectly through
@@ -11,7 +11,7 @@ fn apply_via_explicit(
     root: &Path,
     options: &DiscoveryOptions,
 ) -> Vec<PathBuf> {
-    use filescope_discovery::{ExplicitSources, SourceDiscovery};
+    use soll_discovery::{ExplicitSources, SourceDiscovery};
     let mut sources = ExplicitSources::new(files);
     sources.discover(root, options).unwrap().all_files
 }

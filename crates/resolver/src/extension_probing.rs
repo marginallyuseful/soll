@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use filescope_core::vfs::Vfs;
+use soll_core::vfs::Vfs;
 
 /// Pre-built reverse index mapping specifier keys to resolved file paths.
 ///
@@ -494,7 +494,7 @@ fn has_ts_extension(path: &str) -> bool {
 mod tests {
     use std::path::{Path, PathBuf};
 
-    use filescope_core::vfs::MemoryFs;
+    use soll_core::vfs::MemoryFs;
 
     use super::probe_extensions;
 

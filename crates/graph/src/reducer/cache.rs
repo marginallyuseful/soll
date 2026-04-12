@@ -16,7 +16,7 @@ use std::collections::HashMap;
 /// # Usage
 ///
 /// ```rust
-/// use filescope_graph::reducer::cache::ReducerCache;
+/// use soll_graph::reducer::cache::ReducerCache;
 ///
 /// let mut cache = ReducerCache::new();
 /// cache.insert(42u32);

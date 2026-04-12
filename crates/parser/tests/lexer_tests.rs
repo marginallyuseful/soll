@@ -1,5 +1,5 @@
-use filescope_core::Span;
-use filescope_parser::token::{Lexer, Token, TokenKind};
+use soll_core::Span;
+use soll_parser::token::{Lexer, Token, TokenKind};
 
 // ── LPARSE-001: Type construction tests ──────────────────────────────────────
 

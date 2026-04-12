@@ -1,6 +1,6 @@
 //! Tests for the include_untracked field on DiscoveryOptions.
 
-use filescope_discovery::DiscoveryOptions;
+use soll_discovery::DiscoveryOptions;
 
 #[test]
 fn include_untracked_defaults_to_false() {

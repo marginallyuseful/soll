@@ -1,26 +1,26 @@
 //! WATCH-011: Rebuild correctness integration tests.
 //!
-//! Verifies that rebuild() produces a graph equivalent to a fresh FileScope build.
+//! Verifies that rebuild() produces a graph equivalent to a fresh Soll build.
 //! Each test: build → mutate → rebuild → fresh build on same state → compare.
 
-use filescope_core::vfs::MemoryFs;
-use filescope_napi::graph_api::{BuildGraphInput, FileScopeInner};
+use soll_core::vfs::MemoryFs;
+use soll_napi::graph_api::{BuildGraphInput, SollInner};
 
 fn build_fresh(
     fs: &MemoryFs,
     root: &str,
     files: &[&str],
-) -> (FileScopeInner, filescope_napi::conversions::JsGraphResult) {
+) -> (SollInner, soll_napi::conversions::JsGraphResult) {
     let input = BuildGraphInput {
         root: root.to_string(),
         files: files.iter().map(|f| f.to_string()).collect(),
         base_ref: None,
         config: None,
     };
-    FileScopeInner::build(input, fs)
+    SollInner::build(input, fs)
 }
 
-fn sorted_files(scope: &FileScopeInner) -> Vec<String> {
+fn sorted_files(scope: &SollInner) -> Vec<String> {
     let mut files = scope.get_files();
     files.sort();
     files

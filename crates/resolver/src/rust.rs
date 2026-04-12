@@ -53,8 +53,8 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use filescope_core::vfs::Vfs;
-use filescope_core::{Diagnostic, ErrorCode, FileId, Interner};
+use soll_core::vfs::Vfs;
+use soll_core::{Diagnostic, ErrorCode, FileId, Interner};
 
 use crate::types::{Resolve, ResolvedModule};
 
@@ -129,7 +129,7 @@ pub enum RustImportKind {
 /// ```ignore
 /// use std::collections::HashMap;
 /// use std::path::PathBuf;
-/// use filescope_resolver::rust::{DepScope, RustImportKind, RustResolver};
+/// use soll_resolver::rust::{DepScope, RustImportKind, RustResolver};
 ///
 /// let resolver = RustResolver::new(
 ///     PathBuf::from("/repo/src/lib.rs"),

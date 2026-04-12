@@ -1,8 +1,8 @@
 //! Tests for the Annotations bag type and SymbolFlow annotation type.
 
 mod annotations {
-    use filescope_core::annotations::{Annotation, Annotations};
     use serde::{Deserialize, Serialize};
+    use soll_core::annotations::{Annotation, Annotations};
 
     #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
     struct TestPayload {
@@ -178,10 +178,10 @@ mod annotations {
 }
 
 mod symbol_flow {
-    use filescope_core::annotations::Annotations;
-    use filescope_core::ids::SymbolId;
-    use filescope_core::interner::{Interner, InternerExt};
-    use filescope_core::symbol_flow::{SymbolFlow, SYMBOL_FLOW_KEY};
+    use soll_core::annotations::Annotations;
+    use soll_core::ids::SymbolId;
+    use soll_core::interner::{Interner, InternerExt};
+    use soll_core::symbol_flow::{SymbolFlow, SYMBOL_FLOW_KEY};
 
     fn make_symbol(interner: &mut Interner, name: &str) -> SymbolId {
         SymbolId::new(interner.intern(name))

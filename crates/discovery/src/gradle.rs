@@ -2,7 +2,7 @@
 //!
 //! Parses `settings.gradle.kts` or `settings.gradle` files to discover Gradle
 //! workspace modules and builds a [`WorkspaceTopology`]. Implements the
-//! [`WorkspaceDiscovery`] trait from `filescope-core`.
+//! [`WorkspaceDiscovery`] trait from `soll-core`.
 //!
 //! # Why static settings parsing
 //!
@@ -21,7 +21,7 @@
 
 use std::path::{Path, PathBuf};
 
-use filescope_core::{
+use soll_core::{
     error::DiagnosticBag,
     vfs::Vfs,
     workspace::{WorkspaceDiscovery, WorkspacePackage, WorkspaceTopology},

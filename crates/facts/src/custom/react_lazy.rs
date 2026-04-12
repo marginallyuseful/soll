@@ -6,8 +6,8 @@
 //! tree-sitter version which needed pattern matching on `call_expression` with
 //! an `import` function, oxc exposes a dedicated `ImportExpression` node.
 
-use filescope_core::{category::Language, DiagnosticBag, Interner, ModuleSpecifier, Span};
 use oxc_ast::ast::{Argument, Expression, Statement};
+use soll_core::{category::Language, DiagnosticBag, Interner, ModuleSpecifier, Span};
 
 use crate::custom::traits::{
     AstContext, AstRequirement, CollectorContext, CollectorOutput, FactCollector, ImportAction,
@@ -16,7 +16,7 @@ use crate::custom::traits::{
 /// Detects dynamic `import()` expressions and produces dependency edges.
 ///
 /// Any `import(specifier)` expression with a string-literal specifier is
-/// recorded as a [`DynamicImportRecord`](filescope_parser::types::DynamicImportRecord).
+/// recorded as a [`DynamicImportRecord`](soll_parser::types::DynamicImportRecord).
 /// This collector handles both bare `import('./module')` calls and
 /// `React.lazy(() => import('./Component'))` patterns.
 ///

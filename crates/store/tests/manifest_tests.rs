@@ -1,5 +1,5 @@
-use filescope_store::manifest::{delete_manifest, list_manifests, read_manifest, write_manifest};
-use filescope_store::types::Manifest;
+use soll_store::manifest::{delete_manifest, list_manifests, read_manifest, write_manifest};
+use soll_store::types::Manifest;
 
 #[test]
 fn manifest_postcard_round_trip() {

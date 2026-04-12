@@ -2,8 +2,8 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use filescope_lockfile::composite::compute_composite_hashes;
-use filescope_lockfile::types::{LockfileFormat, PackageSnapshot, ParsedLockfile};
+use soll_lockfile::composite::compute_composite_hashes;
+use soll_lockfile::types::{LockfileFormat, PackageSnapshot, ParsedLockfile};
 
 fn make_lockfile(pkgs: Vec<(&str, &str, Option<&str>, Vec<(&str, &str)>)>) -> ParsedLockfile {
     let mut packages = HashMap::new();

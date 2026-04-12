@@ -1,9 +1,9 @@
-use filescope_core::vfs::MemoryFs;
-use filescope_core::workspace::{WorkspacePackage, WorkspaceTopology};
-use filescope_core::WorkspaceDiscovery;
-use filescope_resolver::pnpm_discovery::PnpmWorkspaceDiscovery;
-use filescope_resolver::types::PackageJson;
-use filescope_resolver::typescript::resolve_workspace_package;
+use soll_core::vfs::MemoryFs;
+use soll_core::workspace::{WorkspacePackage, WorkspaceTopology};
+use soll_core::WorkspaceDiscovery;
+use soll_resolver::pnpm_discovery::PnpmWorkspaceDiscovery;
+use soll_resolver::types::PackageJson;
+use soll_resolver::typescript::resolve_workspace_package;
 use std::path::{Path, PathBuf};
 
 // -- SER-001: PackageJson types field parsing --

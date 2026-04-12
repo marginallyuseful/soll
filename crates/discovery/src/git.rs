@@ -1,13 +1,13 @@
 //! Git-based source discovery using our custom git-index and git-odb crates.
 //!
-//! [`GitSourceDiscovery`] reads the git index via `filescope-git-index` for
+//! [`GitSourceDiscovery`] reads the git index via `soll-git-index` for
 //! tracked files and uses the `ignore` crate's parallel walker for untracked
 //! file detection. This is the default discoverer used when no explicit file
 //! list is provided.
 //!
 //! # Caching
 //!
-//! The struct keeps a parsed [`filescope_git_index::GitIndex`] between calls.
+//! The struct keeps a parsed [`soll_git_index::GitIndex`] between calls.
 //! The index is re-parsed only when the mtime or file size of `.git/index`
 //! changes, following the same stat-based invalidation strategy that git itself
 //! uses. This avoids redundant disk I/O on repeated invocations within the
@@ -28,8 +28,8 @@ use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime};
 
-use filescope_git_index::GitIndex;
-use filescope_git_odb::GitOdb;
+use soll_git_index::GitIndex;
+use soll_git_odb::GitOdb;
 
 use crate::error::DiscoveryError;
 use crate::filter::{apply_filters, apply_filters_paths_only};
@@ -458,7 +458,7 @@ impl GitSourceDiscovery {
             if let Some(head_oid) = odb.resolve_ref("HEAD") {
                 if let Some(branch_oid) = resolve_ref_to_oid(&odb, root, branch) {
                     if let Some(base_oid) = odb.merge_base(&head_oid, &branch_oid) {
-                        return Ok(filescope_git_odb::bytes_to_hex(&base_oid));
+                        return Ok(soll_git_odb::bytes_to_hex(&base_oid));
                     }
                 }
             }
@@ -602,9 +602,8 @@ fn try_watchman_untracked(
     root: &Path,
     tracked_set: &HashSet<&str>,
 ) -> Option<Vec<(PathBuf, String)>> {
-    let mut wm = filescope_watchman::client::WatchmanClient::connect_auto(
-        std::time::Duration::from_millis(50),
-    )?;
+    let mut wm =
+        soll_watchman::client::WatchmanClient::connect_auto(std::time::Duration::from_millis(50))?;
     let all_files = wm.query_all_files(root).ok()?;
 
     let novel: Vec<(PathBuf, String)> = all_files
@@ -726,7 +725,7 @@ fn resolve_ref_to_oid(odb: &GitOdb, _root: &Path, refname: &str) -> Option<[u8; 
 
     // Try as a hex SHA.
     if refname.len() == 40 {
-        if let Some(oid) = filescope_git_odb::hex_to_bytes(refname) {
+        if let Some(oid) = soll_git_odb::hex_to_bytes(refname) {
             return Some(oid);
         }
     }

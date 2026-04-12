@@ -6,7 +6,7 @@
 
 use std::path::PathBuf;
 
-use filescope_git_index::GitIndex;
+use soll_git_index::GitIndex;
 
 /// The result of source discovery: which files exist and which changed.
 ///
@@ -36,7 +36,7 @@ pub struct SourceSnapshot {
     /// Parsed git index, when available.
     ///
     /// Populated by [`crate::git::GitSourceDiscovery`] so that downstream
-    /// layers (CLI graph builder) can construct a [`filescope_git_index::CacheValidator`]
+    /// layers (CLI graph builder) can construct a [`soll_git_index::CacheValidator`]
     /// without re-reading `.git/index`.  `None` for explicit-source discovery
     /// or when the index could not be parsed.
     pub git_index: Option<GitIndex>,

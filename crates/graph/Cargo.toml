@@ -1,5 +1,5 @@
 [package]
-name = "filescope-graph"
+name = "soll-graph"
 version = "0.1.0"
 edition.workspace = true
 license.workspace = true
@@ -8,18 +8,18 @@ license.workspace = true
 workspace = true
 
 [dependencies]
-filescope-core = { path = "../core" }
-filescope-discovery = { path = "../discovery" }
-filescope-git-index = { path = "../git-index" }
-filescope-parser = { path = "../parser" }
-filescope-facts = { path = "../facts" }
-filescope-resolver = { path = "../resolver" }
-filescope-store = { path = "../store" }
+soll-core = { path = "../core" }
+soll-discovery = { path = "../discovery" }
+soll-git-index = { path = "../git-index" }
+soll-parser = { path = "../parser" }
+soll-facts = { path = "../facts" }
+soll-resolver = { path = "../resolver" }
+soll-store = { path = "../store" }
 rustc-hash = "2"
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"
 xxhash-rust = { version = "0.8", features = ["xxh64"] }
 
 [dev-dependencies]
-filescope-store = { path = "../store" }
+soll-store = { path = "../store" }
 proptest = "1"

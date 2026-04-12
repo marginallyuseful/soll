@@ -2,11 +2,11 @@
 
 #[cfg(test)]
 mod cli_config {
-    use filescope_core::config::{FilescopeConfig, KNOWN_COLLECTORS, KNOWN_PROVISIONS};
+    use soll_core::config::{SollConfig, KNOWN_COLLECTORS, KNOWN_PROVISIONS};
 
     #[test]
     fn core_only_disables_all_provisions() {
-        let config = FilescopeConfig::core_only();
+        let config = SollConfig::core_only();
         assert!(!config.resolve.file_relative);
         assert!(!config.resolve.tsconfig_paths);
         assert!(!config.resolve.workspaces);
@@ -16,7 +16,7 @@ mod cli_config {
 
     #[test]
     fn all_provisions_enables_everything() {
-        let config = FilescopeConfig::all_provisions();
+        let config = SollConfig::all_provisions();
         assert!(config.resolve.file_relative);
         assert!(config.resolve.tsconfig_paths);
         assert!(config.resolve.workspaces);
@@ -26,7 +26,7 @@ mod cli_config {
 
     #[test]
     fn enable_provision_sets_correct_field() {
-        let mut config = FilescopeConfig::core_only();
+        let mut config = SollConfig::core_only();
         config.enable_provision("file-relative").unwrap();
         assert!(config.resolve.file_relative);
         assert!(!config.resolve.tsconfig_paths);
@@ -34,7 +34,7 @@ mod cli_config {
 
     #[test]
     fn enable_provision_unknown_returns_error() {
-        let mut config = FilescopeConfig::core_only();
+        let mut config = SollConfig::core_only();
         let result = config.enable_provision("nonexistent");
         assert!(result.is_err());
         let err = result.unwrap_err();
@@ -45,7 +45,7 @@ mod cli_config {
     #[test]
     fn known_provisions_list_is_complete() {
         for name in KNOWN_PROVISIONS {
-            let mut config = FilescopeConfig::core_only();
+            let mut config = SollConfig::core_only();
             config.enable_provision(name).unwrap_or_else(|e| {
                 panic!("known provision '{name}' should be valid: {e}");
             });
@@ -61,7 +61,7 @@ mod cli_config {
 
     #[test]
     fn merge_provision_flags_onto_loaded_config() {
-        let mut config = FilescopeConfig::default();
+        let mut config = SollConfig::default();
         assert!(!config.resolve.tsconfig_paths);
         config.enable_provision("tsconfig-paths").unwrap();
         assert!(config.resolve.tsconfig_paths);
@@ -70,14 +70,14 @@ mod cli_config {
 
     #[test]
     fn core_only_overrides_provision_flags() {
-        let config = FilescopeConfig::core_only();
+        let config = SollConfig::core_only();
         assert!(!config.resolve.file_relative);
         assert!(!config.resolve.workspaces);
     }
 
     #[test]
     fn enable_all_provisions_one_by_one() {
-        let mut config = FilescopeConfig::core_only();
+        let mut config = SollConfig::core_only();
         for name in KNOWN_PROVISIONS {
             config.enable_provision(name).unwrap();
         }
@@ -89,15 +89,15 @@ mod cli_config {
     }
 }
 
-/// Tests for the `filescope config` subcommand output types.
+/// Tests for the `soll config` subcommand output types.
 #[cfg(test)]
 mod cli_config_command {
-    use filescope_cli::output::{AnalysisData, CliResponse, ConfigData, ResolveData, Timing};
-    use filescope_core::config::FilescopeConfig;
+    use soll_cli::output::{AnalysisData, CliResponse, ConfigData, ResolveData, Timing};
+    use soll_core::config::SollConfig;
 
     #[test]
     fn config_data_serializes_to_expected_json_shape() {
-        let config = FilescopeConfig::default();
+        let config = SollConfig::default();
 
         let data = ConfigData {
             config_file: None,
@@ -127,7 +127,7 @@ mod cli_config_command {
     #[test]
     fn config_data_with_config_file_path() {
         let data = ConfigData {
-            config_file: Some("/project/filescope.toml".to_string()),
+            config_file: Some("/project/soll.toml".to_string()),
             resolve: ResolveData {
                 file_relative: true,
                 tsconfig_paths: false,
@@ -140,12 +140,12 @@ mod cli_config_command {
         let response = CliResponse::ok(data, vec![], Timing::default());
         let json = serde_json::to_value(&response).unwrap();
 
-        assert_eq!(json["data"]["configFile"], "/project/filescope.toml");
+        assert_eq!(json["data"]["configFile"], "/project/soll.toml");
     }
 
     #[test]
     fn config_data_core_only_all_false() {
-        let config = FilescopeConfig::core_only();
+        let config = SollConfig::core_only();
 
         let data = ConfigData {
             config_file: None,

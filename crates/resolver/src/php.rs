@@ -18,9 +18,9 @@
 
 use std::path::Path;
 
-use filescope_core::error::Diagnostic;
-use filescope_core::interner::Interner;
-use filescope_core::vfs::Vfs;
+use soll_core::error::Diagnostic;
+use soll_core::interner::Interner;
+use soll_core::vfs::Vfs;
 
 use crate::php_index::PhpNamespaceIndex;
 use crate::types::{Resolve, ResolvedModule};

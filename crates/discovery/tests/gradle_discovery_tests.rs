@@ -6,7 +6,7 @@
 //! 3. Returns empty topology when no Gradle files exist
 //! 4. Handles both Kotlin DSL and Groovy DSL
 
-use filescope_core::{MemoryFs, WorkspaceDiscovery};
+use soll_core::{MemoryFs, WorkspaceDiscovery};
 use std::path::Path;
 
 mod gradle_discovery {
@@ -24,7 +24,7 @@ mod gradle_discovery {
 
     #[test]
     fn returns_empty_topology_when_no_gradle_files() {
-        let discovery = filescope_discovery::GradleWorkspaceDiscovery;
+        let discovery = soll_discovery::GradleWorkspaceDiscovery;
         let vfs = MemoryFs::new();
         let result = discovery.discover(Path::new("/project"), &vfs);
         match result {
@@ -43,7 +43,7 @@ mod gradle_discovery {
             ("/project/build.gradle.kts", ""),
         ]);
 
-        let discovery = filescope_discovery::GradleWorkspaceDiscovery;
+        let discovery = soll_discovery::GradleWorkspaceDiscovery;
         let result = discovery.discover(Path::new("/project"), &vfs).unwrap();
         assert_eq!(result.len(), 1);
         assert!(result.find_by_name("my-app").is_some());
@@ -66,7 +66,7 @@ include(":service-b")
             ("/project/service-b/build.gradle.kts", ""),
         ]);
 
-        let discovery = filescope_discovery::GradleWorkspaceDiscovery;
+        let discovery = soll_discovery::GradleWorkspaceDiscovery;
         let result = discovery.discover(Path::new("/project"), &vfs).unwrap();
         assert_eq!(result.len(), 2);
         assert!(result.find_by_name(":service-a").is_some());
@@ -88,7 +88,7 @@ include(":module-a", ":module-b", ":module-c")
             ("/project/module-c/build.gradle.kts", ""),
         ]);
 
-        let discovery = filescope_discovery::GradleWorkspaceDiscovery;
+        let discovery = soll_discovery::GradleWorkspaceDiscovery;
         let result = discovery.discover(Path::new("/project"), &vfs).unwrap();
         assert_eq!(result.len(), 3);
         assert!(result.find_by_name(":module-a").is_some());
@@ -111,7 +111,7 @@ include ':service-b'
             ("/project/service-b/build.gradle", ""),
         ]);
 
-        let discovery = filescope_discovery::GradleWorkspaceDiscovery;
+        let discovery = soll_discovery::GradleWorkspaceDiscovery;
         let result = discovery.discover(Path::new("/project"), &vfs).unwrap();
         assert_eq!(result.len(), 2);
         assert!(result.find_by_name(":service-a").is_some());
@@ -132,7 +132,7 @@ include ':service-a', ':service-b'
             ("/project/service-b/build.gradle", ""),
         ]);
 
-        let discovery = filescope_discovery::GradleWorkspaceDiscovery;
+        let discovery = soll_discovery::GradleWorkspaceDiscovery;
         let result = discovery.discover(Path::new("/project"), &vfs).unwrap();
         assert_eq!(result.len(), 2);
         assert!(result.find_by_name(":service-a").is_some());
@@ -152,7 +152,7 @@ include(":libs:core")
             ("/project/libs/core/build.gradle.kts", ""),
         ]);
 
-        let discovery = filescope_discovery::GradleWorkspaceDiscovery;
+        let discovery = soll_discovery::GradleWorkspaceDiscovery;
         let result = discovery.discover(Path::new("/project"), &vfs).unwrap();
         assert_eq!(result.len(), 1);
         let pkg = result.find_by_name(":libs:core").unwrap();
@@ -175,7 +175,7 @@ include ':mod-b'
             ("/project/mod-a/build.gradle.kts", ""),
         ]);
 
-        let discovery = filescope_discovery::GradleWorkspaceDiscovery;
+        let discovery = soll_discovery::GradleWorkspaceDiscovery;
         let result = discovery.discover(Path::new("/project"), &vfs).unwrap();
         assert_eq!(result.len(), 1);
         assert!(result.find_by_name(":mod-a").is_some());
@@ -196,7 +196,7 @@ include ":service-b"
             ("/project/service-b/build.gradle", ""),
         ]);
 
-        let discovery = filescope_discovery::GradleWorkspaceDiscovery;
+        let discovery = soll_discovery::GradleWorkspaceDiscovery;
         let result = discovery.discover(Path::new("/project"), &vfs).unwrap();
         assert_eq!(result.len(), 2);
         assert!(result.find_by_name(":service-a").is_some());
@@ -216,7 +216,7 @@ include("service-a")
             ("/project/service-a/build.gradle.kts", ""),
         ]);
 
-        let discovery = filescope_discovery::GradleWorkspaceDiscovery;
+        let discovery = soll_discovery::GradleWorkspaceDiscovery;
         let result = discovery.discover(Path::new("/project"), &vfs).unwrap();
         assert_eq!(result.len(), 1);
         assert!(result.find_by_name("service-a").is_some());

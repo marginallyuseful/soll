@@ -24,27 +24,27 @@ use std::time::Instant;
 use rustc_hash::{FxHashMap, FxHashSet};
 use xxhash_rust::xxh3::xxh3_64;
 
-use filescope_core::config::FilescopeConfig;
-use filescope_core::vfs::Vfs;
-use filescope_core::DiagnosticBag;
-use filescope_discovery::types::{DiscoveryMode, SourceSnapshot};
-use filescope_discovery::{DiscoveryOptions, ExplicitSources, GitSourceDiscovery, SourceDiscovery};
-use filescope_facts::custom::registry::FactCollectorRegistry;
-use filescope_git_index::CacheValidator;
-use filescope_graph::facts_pipeline::{
+use soll_core::config::SollConfig;
+use soll_core::vfs::Vfs;
+use soll_core::DiagnosticBag;
+use soll_discovery::types::{DiscoveryMode, SourceSnapshot};
+use soll_discovery::{DiscoveryOptions, ExplicitSources, GitSourceDiscovery, SourceDiscovery};
+use soll_facts::custom::registry::FactCollectorRegistry;
+use soll_git_index::CacheValidator;
+use soll_graph::facts_pipeline::{
     BuildTiming, FactsPipelineBuilder, GraphBuildResult, ParseTimingProfile, PipelineInput,
 };
-use filescope_graph::graph_cache::{graph_from_cached, graph_to_cached};
-use filescope_graph::reducer::cache::ReducerCache;
-use filescope_graph::reducer::pipeline::PipelineAttribution;
-use filescope_graph::reducer::types::{CacheScope, SpecifierResolution};
-use filescope_resolver::composite_discovery::discover_topology_with_files;
-use filescope_resolver::extension_probing::build_extension_index;
+use soll_graph::graph_cache::{graph_from_cached, graph_to_cached};
+use soll_graph::reducer::cache::ReducerCache;
+use soll_graph::reducer::pipeline::PipelineAttribution;
+use soll_graph::reducer::types::{CacheScope, SpecifierResolution};
+use soll_resolver::composite_discovery::discover_topology_with_files;
+use soll_resolver::extension_probing::build_extension_index;
 
 use crate::file_set_hash::order_independent_hash;
-use filescope_store::git_cache::{GitCache, ManifestWriteData};
-use filescope_store::traits::BlobCache;
-use filescope_store::types::{
+use soll_store::git_cache::{GitCache, ManifestWriteData};
+use soll_store::traits::BlobCache;
+use soll_store::types::{
     CachedCacheScope, CachedResolution, ResolutionCacheEntry, ResolvedManifest,
     CACHE_SCHEMA_VERSION,
 };
@@ -144,7 +144,7 @@ pub struct GraphBuildOptions<'a> {
     /// Pass `None` to disable git-aware caching.
     pub git_cache: Option<Arc<GitCache>>,
     /// Pipeline configuration controlling which reducers are active.
-    pub config: FilescopeConfig,
+    pub config: SollConfig,
 }
 
 /// Builds the import graph from the workspace root.
@@ -267,7 +267,7 @@ pub fn build_graph_with_mode(
             if m.changed_since.is_none() {
                 if let Some(ref graph_bytes) = m.graph_bytes {
                     if let Ok(graph_cache) =
-                        postcard::from_bytes::<filescope_store::types::GraphCacheFile>(graph_bytes)
+                        postcard::from_bytes::<soll_store::types::GraphCacheFile>(graph_bytes)
                     {
                         if graph_cache.invalidation_key == graph_inv_key {
                             let (graph, interner) = graph_from_cached(&graph_cache);
@@ -357,9 +357,9 @@ pub fn build_graph_with_mode(
         .map(|strings| {
             let mut map = rustc_hash::FxHashMap::default();
             for (i, s) in strings.iter().enumerate() {
-                map.insert(s.clone(), filescope_core::interner::InternId(i as u32));
+                map.insert(s.clone(), soll_core::interner::InternId(i as u32));
             }
-            filescope_core::interner::Interner::from_parts(map, strings.clone())
+            soll_core::interner::Interner::from_parts(map, strings.clone())
         });
 
     let pipeline_start = Instant::now();
@@ -433,7 +433,7 @@ pub fn build_graph_with_mode(
                 .map(|i| {
                     result
                         .interner
-                        .resolve(filescope_core::interner::InternId(i as u32))
+                        .resolve(soll_core::interner::InternId(i as u32))
                         .to_owned()
                 })
                 .collect();
@@ -453,7 +453,7 @@ pub fn build_graph_with_mode(
             .ok();
         }
         // Opportunistic age-based pruning (30-day retention).
-        let _ = filescope_store::gc::prune_stale_manifests(
+        let _ = soll_store::gc::prune_stale_manifests(
             gc.manifests_dir(),
             gc.packs_dir(),
             std::time::Duration::from_secs(30 * 24 * 3600),
@@ -505,7 +505,7 @@ pub fn build_graph_for_diagnose(
     root: &Path,
     vfs: &dyn Vfs,
     registry: FactCollectorRegistry,
-    config: FilescopeConfig,
+    config: SollConfig,
 ) -> Result<(GraphBuildResult, PipelineAttribution), String> {
     let snapshot = discover_sources(root, None, None, DiscoveryMode::Auto)?;
 
@@ -595,10 +595,10 @@ fn discover_sources(
 fn run_pipeline(
     input: &PipelineInput<'_>,
     registry: FactCollectorRegistry,
-    config: FilescopeConfig,
+    config: SollConfig,
     reducer_cache: &mut ReducerCache,
     pre_resolved: Option<Vec<ResolutionCacheEntry>>,
-    manifest_interner: Option<filescope_core::interner::Interner>,
+    manifest_interner: Option<soll_core::interner::Interner>,
 ) -> (GraphBuildResult, BuildTiming) {
     let mut builder = FactsPipelineBuilder::new()
         .with_registry(registry)
@@ -643,11 +643,11 @@ fn build_cache_validator(
 /// when the topology was freshly discovered (not loaded from cache).
 fn resolve_topology(
     root: &Path,
-    vfs: &dyn filescope_core::vfs::Vfs,
+    vfs: &dyn soll_core::vfs::Vfs,
     snapshot: &SourceSnapshot,
     file_set: &FxHashSet<String>,
     manifest: Option<&ResolvedManifest>,
-) -> (filescope_core::WorkspaceTopology, bool) {
+) -> (soll_core::WorkspaceTopology, bool) {
     // Try manifest first.
     if let Some(m) = manifest {
         if let Some(ref topo_bytes) = m.topology_bytes {
@@ -658,9 +658,7 @@ fn resolve_topology(
                 .is_some_and(|cs| cs.iter().any(|p| p.ends_with("package.json")));
 
             if is_exact || !pkg_json_changed {
-                if let Ok(topo) =
-                    postcard::from_bytes::<filescope_core::WorkspaceTopology>(topo_bytes)
-                {
+                if let Ok(topo) = postcard::from_bytes::<soll_core::WorkspaceTopology>(topo_bytes) {
                     return (topo, false);
                 }
             }
@@ -757,7 +755,7 @@ fn resolve_resolution_cache(
 /// HEAD, the set of files, or config flags.
 fn graph_invalidation_key(
     file_set: &FxHashSet<String>,
-    config: &FilescopeConfig,
+    config: &SollConfig,
     head_rev: Option<&str>,
 ) -> [u8; 8] {
     let mut input = Vec::new();

@@ -115,7 +115,7 @@ pub fn compute_composite_hashes(
 pub fn enrich_peer_deps(
     lockfile: &mut ParsedLockfile,
     node_modules_root: &std::path::Path,
-    vfs: &dyn filescope_core::Vfs,
+    vfs: &dyn soll_core::Vfs,
 ) {
     let pkg_names: Vec<String> = lockfile.packages.keys().cloned().collect();
 

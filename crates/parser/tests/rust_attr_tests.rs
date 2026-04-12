@@ -9,9 +9,9 @@
 
 use std::collections::HashMap;
 
-use filescope_core::{DiagnosticBag, ErrorCode, FileId, Interner, RootRelativePath};
-use filescope_parser::traits::LanguageParser;
-use filescope_parser::{ParsedFile, RustParser};
+use soll_core::{DiagnosticBag, ErrorCode, FileId, Interner, RootRelativePath};
+use soll_parser::traits::LanguageParser;
+use soll_parser::{ParsedFile, RustParser};
 
 fn parse_rust(source: &str) -> (ParsedFile, Interner, DiagnosticBag) {
     let parser = RustParser::new();

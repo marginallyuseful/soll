@@ -1,4 +1,4 @@
-//! Garbage collection for the FileScope cache.
+//! Garbage collection for the Soll cache.
 //!
 //! This module provides two complementary GC strategies:
 //!

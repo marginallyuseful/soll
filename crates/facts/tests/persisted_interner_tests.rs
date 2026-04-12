@@ -6,9 +6,9 @@
 //! 2. Unknown strings are interned on demand (graceful fallback).
 //! 3. Output is identical to the baseline `from_cached` function.
 
-use filescope_core::interner::Interner;
-use filescope_facts::cache_convert::{from_cached, from_cached_with_interner};
-use filescope_store::types::{
+use soll_core::interner::Interner;
+use soll_facts::cache_convert::{from_cached, from_cached_with_interner};
+use soll_store::types::{
     CachedExportKind, CachedExportRecord, CachedFileCategory, CachedFileFact, CachedImportRecord,
     CachedImportedName, CachedLanguage, CachedSpan,
 };
@@ -80,7 +80,7 @@ fn from_cached_with_interner_interns_unknown_strings() {
     assert!(interner.lookup("./new-module").is_some());
     assert_eq!(
         fact.parsed.imports[0].specifier,
-        filescope_core::ModuleSpecifier::new(interner.lookup("./new-module").unwrap())
+        soll_core::ModuleSpecifier::new(interner.lookup("./new-module").unwrap())
     );
 }
 

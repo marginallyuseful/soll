@@ -4,24 +4,24 @@
 mod pipeline_attribution {
     use std::path::Path;
 
-    use filescope_core::{DiagnosticBag, Interner, MemoryFs, WorkspaceTopology};
-    use filescope_facts::collection::{collect_facts, CollectFactsContext};
-    use filescope_facts::custom::registry::FactCollectorRegistry;
-    use filescope_graph::base_build::BaseGraphBuilder;
-    use filescope_graph::reducer::builtins::exact_match::ExactMatchReducer;
-    use filescope_graph::reducer::builtins::file_relative::FileRelativeReducer;
-    use filescope_graph::reducer::cache::ReducerCache;
-    use filescope_graph::reducer::pipeline::{Pipeline, PipelineAttribution};
-    use filescope_graph::reducer::types::ReducerContext;
     use rustc_hash::FxHashSet;
+    use soll_core::{DiagnosticBag, Interner, MemoryFs, WorkspaceTopology};
+    use soll_facts::collection::{collect_facts, CollectFactsContext};
+    use soll_facts::custom::registry::FactCollectorRegistry;
+    use soll_graph::base_build::BaseGraphBuilder;
+    use soll_graph::reducer::builtins::exact_match::ExactMatchReducer;
+    use soll_graph::reducer::builtins::file_relative::FileRelativeReducer;
+    use soll_graph::reducer::cache::ReducerCache;
+    use soll_graph::reducer::pipeline::{Pipeline, PipelineAttribution};
+    use soll_graph::reducer::types::ReducerContext;
 
     /// Builds facts + graph for the given files.
     fn setup(
         fs: &MemoryFs,
         files: &[&str],
     ) -> (
-        filescope_facts::types::FactsMap,
-        filescope_graph::types::ImportGraph,
+        soll_facts::types::FactsMap,
+        soll_graph::types::ImportGraph,
         Interner,
         DiagnosticBag,
     ) {

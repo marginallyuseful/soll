@@ -6,7 +6,7 @@
 //! `@PatchMapping` annotations. Composed class-prefix + method-path pairs are stored
 //! as a `"spring.route"` JSON annotation on the collector output.
 
-use filescope_core::{category::Language, DiagnosticBag, Interner};
+use soll_core::{category::Language, DiagnosticBag, Interner};
 
 use crate::custom::traits::{
     AstContext, AstRequirement, CollectorContext, CollectorOutput, FactCollector,

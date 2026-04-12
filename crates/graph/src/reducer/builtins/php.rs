@@ -15,10 +15,10 @@
 
 use std::sync::OnceLock;
 
-use filescope_facts::types::FactsMap;
-use filescope_resolver::php::PhpResolver;
-use filescope_resolver::php_index::PhpNamespaceIndex;
-use filescope_resolver::types::Resolve;
+use soll_facts::types::FactsMap;
+use soll_resolver::php::PhpResolver;
+use soll_resolver::php_index::PhpNamespaceIndex;
+use soll_resolver::types::Resolve;
 
 use crate::reducer::traits::SpecifierReducer;
 use crate::reducer::types::{ReducerContext, SpecifierResolution};
@@ -108,10 +108,10 @@ impl SpecifierReducer for PhpReducer {
 
         // 3. Delegate resolution and map result to SpecifierResolution.
         match resolver.resolve(specifier, from_file, ctx.interner, ctx.vfs) {
-            Ok(filescope_resolver::types::ResolvedModule::Source { file_id, .. }) => {
+            Ok(soll_resolver::types::ResolvedModule::Source { file_id, .. }) => {
                 SpecifierResolution::Resolved { file_id }
             }
-            Ok(filescope_resolver::types::ResolvedModule::External { package_name }) => {
+            Ok(soll_resolver::types::ResolvedModule::External { package_name }) => {
                 SpecifierResolution::External { package_name }
             }
             // PhpResolver never returns Err — unknown specifiers yield External.

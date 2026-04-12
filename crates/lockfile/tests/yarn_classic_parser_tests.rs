@@ -1,8 +1,8 @@
 //! Tests for the yarn classic v1 lockfile parser.
 
-use filescope_lockfile::parser::LockfileParser;
-use filescope_lockfile::parsers::yarn_classic::YarnClassicParser;
-use filescope_lockfile::types::LockfileFormat;
+use soll_lockfile::parser::LockfileParser;
+use soll_lockfile::parsers::yarn_classic::YarnClassicParser;
+use soll_lockfile::types::LockfileFormat;
 
 static FIXTURE: &str = include_str!("fixtures/yarn-v1.lock");
 

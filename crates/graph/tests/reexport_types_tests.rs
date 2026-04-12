@@ -1,8 +1,8 @@
-use filescope_core::annotations::Annotations;
-use filescope_core::path::RootRelativePath;
-use filescope_core::{Diagnostic, ErrorCode, FileId, Interner};
-use filescope_graph::reducer::builtins::barrel_classifier::{BarrelInfo, BARREL_KEY};
-use filescope_graph::types::FileNode;
+use soll_core::annotations::Annotations;
+use soll_core::path::RootRelativePath;
+use soll_core::{Diagnostic, ErrorCode, FileId, Interner};
+use soll_graph::reducer::builtins::barrel_classifier::{BarrelInfo, BARREL_KEY};
+use soll_graph::types::FileNode;
 
 /// Verifies that `FileNode::annotations` defaults to empty so that existing
 /// call sites that do not set barrel info remain correct without any changes.

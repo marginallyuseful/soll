@@ -1,7 +1,7 @@
 //! Ad-hoc repository checking via `cargo xtask check-repo`.
 //!
 //! Runs the standard integration test suite against an arbitrary repository
-//! specified entirely through CLI flags, then optionally compares filescope's
+//! specified entirely through CLI flags, then optionally compares soll's
 //! import graph against the TypeScript compiler's ground truth (tsc-oracle).
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -9,10 +9,10 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use clap::Args;
-use filescope_core::FileId;
-use filescope_graph::affected::AffectedSet;
 use integration_tests::harness::{RepoFixture, RepoSpec};
 use integration_tests::suite::{assert_standard_suite, build_repo_graph, RepoBuildOutput};
+use soll_core::FileId;
+use soll_graph::affected::AffectedSet;
 
 /// Run the standard integration test suite against an arbitrary git repository.
 ///
@@ -80,10 +80,10 @@ struct OracleOutput {
     affected: Vec<String>,
 }
 
-/// Extracts filescope's forward edges as repo-root-relative path strings.
+/// Extracts soll's forward edges as repo-root-relative path strings.
 ///
 /// Only includes edges where both source and target are within `root`.
-fn extract_filescope_edges(
+fn extract_soll_edges(
     output: &RepoBuildOutput,
     root: &std::path::Path,
 ) -> BTreeMap<String, BTreeSet<String>> {
@@ -112,7 +112,7 @@ fn extract_filescope_edges(
 }
 
 /// Extracts the affected set for `changed_file_rel` as repo-root-relative strings.
-fn extract_filescope_affected(
+fn extract_soll_affected(
     output: &RepoBuildOutput,
     root: &std::path::Path,
     changed_file_rel: &str,
@@ -206,12 +206,12 @@ fn run_oracle(
         .map_err(|e| format!("failed to parse oracle JSON: {e}"))
 }
 
-/// Compares filescope edges against oracle edges and prints a diff report.
+/// Compares soll edges against oracle edges and prints a diff report.
 ///
-/// Returns `Err` if the oracle has edges that filescope is missing (false negatives).
-/// Extra edges in filescope (false positives / conservative) are reported but not fatal.
+/// Returns `Err` if the oracle has edges that soll is missing (false negatives).
+/// Extra edges in soll (false positives / conservative) are reported but not fatal.
 fn compare_edges(
-    filescope: &BTreeMap<String, BTreeSet<String>>,
+    soll: &BTreeMap<String, BTreeSet<String>>,
     oracle: &BTreeMap<String, Vec<String>>,
 ) -> Result<(), String> {
     let mut missing_count = 0usize;
@@ -219,13 +219,13 @@ fn compare_edges(
 
     for (source, oracle_targets) in oracle {
         let oracle_set: BTreeSet<&str> = oracle_targets.iter().map(|s| s.as_str()).collect();
-        let filescope_set: BTreeSet<&str> = filescope
+        let soll_set: BTreeSet<&str> = soll
             .get(source)
             .map(|s| s.iter().map(|t| t.as_str()).collect())
             .unwrap_or_default();
 
         for &target in &oracle_set {
-            if !filescope_set.contains(target) {
+            if !soll_set.contains(target) {
                 if missing_count < 20 {
                     eprintln!("  MISSING edge: {source} → {target}");
                 }
@@ -233,7 +233,7 @@ fn compare_edges(
             }
         }
 
-        for &target in &filescope_set {
+        for &target in &soll_set {
             if !oracle_set.contains(target) {
                 if extra_count < 20 {
                     eprintln!("  EXTRA edge: {source} → {target}");
@@ -247,23 +247,23 @@ fn compare_edges(
 
     if missing_count > 0 {
         Err(format!(
-            "filescope is missing {missing_count} edges that the oracle found"
+            "soll is missing {missing_count} edges that the oracle found"
         ))
     } else {
         Ok(())
     }
 }
 
-/// Compares filescope affected set against oracle affected set.
+/// Compares soll affected set against oracle affected set.
 ///
-/// Returns `Err` if oracle has files that filescope missed (false negatives).
-/// Extra files in filescope (conservative) are OK.
-fn compare_affected(filescope: &BTreeSet<String>, oracle_vec: &[String]) -> Result<(), String> {
+/// Returns `Err` if oracle has files that soll missed (false negatives).
+/// Extra files in soll (conservative) are OK.
+fn compare_affected(soll: &BTreeSet<String>, oracle_vec: &[String]) -> Result<(), String> {
     let oracle: BTreeSet<&str> = oracle_vec.iter().map(|s| s.as_str()).collect();
-    let filescope_ref: BTreeSet<&str> = filescope.iter().map(|s| s.as_str()).collect();
+    let soll_ref: BTreeSet<&str> = soll.iter().map(|s| s.as_str()).collect();
 
-    let missing: Vec<&&str> = oracle.difference(&filescope_ref).collect();
-    let extra: Vec<&&str> = filescope_ref.difference(&oracle).collect();
+    let missing: Vec<&&str> = oracle.difference(&soll_ref).collect();
+    let extra: Vec<&&str> = soll_ref.difference(&oracle).collect();
 
     if !missing.is_empty() {
         for f in missing.iter().take(20) {
@@ -287,7 +287,7 @@ fn compare_affected(filescope: &BTreeSet<String>, oracle_vec: &[String]) -> Resu
 
     if !missing.is_empty() {
         Err(format!(
-            "filescope missed {} affected files that the oracle found",
+            "soll missed {} affected files that the oracle found",
             missing.len()
         ))
     } else {
@@ -339,9 +339,9 @@ pub fn run(args: CheckRepoArgs) -> Result<(), String> {
     eprintln!("[{name}] Running standard suite assertions...");
     assert_standard_suite(&fixture, &spec, &output);
 
-    // Step 3: extract filescope edges and affected set.
-    let fs_edges = extract_filescope_edges(&output, &fixture.root);
-    let fs_affected = extract_filescope_affected(&output, &fixture.root, changed_file);
+    // Step 3: extract soll edges and affected set.
+    let fs_edges = extract_soll_edges(&output, &fixture.root);
+    let fs_affected = extract_soll_affected(&output, &fixture.root, changed_file);
 
     eprintln!(
         "[{name}] Filescope: {} files, {} edge sources, {} affected",
@@ -430,75 +430,66 @@ mod tests {
     /// the `delete !` mutant that skips counting missing edges.
     /// Also kills the `missing_count += 1` → `*= 1` and `-= 1` mutants.
     #[test]
-    fn compare_edges_returns_ok_when_filescope_matches_oracle() {
-        let mut filescope: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-        filescope
-            .entry("a.ts".into())
-            .or_default()
-            .insert("b.ts".into());
+    fn compare_edges_returns_ok_when_soll_matches_oracle() {
+        let mut soll: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        soll.entry("a.ts".into()).or_default().insert("b.ts".into());
 
         let mut oracle: BTreeMap<String, Vec<String>> = BTreeMap::new();
         oracle.insert("a.ts".into(), vec!["b.ts".into()]);
 
-        assert!(compare_edges(&filescope, &oracle).is_ok());
+        assert!(compare_edges(&soll, &oracle).is_ok());
     }
 
     /// Kills `replace > with ==`, `replace > with <`, `replace > with >=`
     /// on the `missing_count > 0` guard, the `delete !` on contains check,
     /// and the `+=` → `*=` / `-=` mutations on missing_count.
     #[test]
-    fn compare_edges_returns_err_when_oracle_has_edge_missing_in_filescope() {
-        let filescope: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    fn compare_edges_returns_err_when_oracle_has_edge_missing_in_soll() {
+        let soll: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
 
         let mut oracle: BTreeMap<String, Vec<String>> = BTreeMap::new();
         oracle.insert("a.ts".into(), vec!["b.ts".into()]);
 
-        let result = compare_edges(&filescope, &oracle);
+        let result = compare_edges(&soll, &oracle);
         assert!(result.is_err(), "expected Err when oracle edge is missing");
     }
 
     #[test]
-    fn compare_edges_returns_ok_when_filescope_has_extra_edges_not_in_oracle() {
-        let mut filescope: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-        filescope
-            .entry("a.ts".into())
-            .or_default()
-            .insert("b.ts".into());
-        filescope
-            .entry("a.ts".into())
-            .or_default()
-            .insert("c.ts".into()); // extra
+    fn compare_edges_returns_ok_when_soll_has_extra_edges_not_in_oracle() {
+        let mut soll: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        soll.entry("a.ts".into()).or_default().insert("b.ts".into());
+        soll.entry("a.ts".into()).or_default().insert("c.ts".into()); // extra
 
         let mut oracle: BTreeMap<String, Vec<String>> = BTreeMap::new();
         oracle.insert("a.ts".into(), vec!["b.ts".into()]);
 
-        assert!(compare_edges(&filescope, &oracle).is_ok());
+        assert!(compare_edges(&soll, &oracle).is_ok());
     }
 
     // ── compare_affected ─────────────────────────────────────────────────────
 
     /// Kills `replace compare_affected -> Result<(), String> with Ok(())`.
     #[test]
-    fn compare_affected_returns_ok_when_filescope_matches_oracle() {
-        let filescope: BTreeSet<String> = ["a.ts".into(), "b.ts".into()].into();
+    fn compare_affected_returns_ok_when_soll_matches_oracle() {
+        let soll: BTreeSet<String> = ["a.ts".into(), "b.ts".into()].into();
         let oracle = vec!["a.ts".into(), "b.ts".into()];
-        assert!(compare_affected(&filescope, &oracle).is_ok());
+        assert!(compare_affected(&soll, &oracle).is_ok());
     }
 
     /// Kills `delete !` on the `if !missing.is_empty()` return guard (line 289)
     /// and `replace compare_affected -> Result<(), String> with Ok(())`.
     #[test]
-    fn compare_affected_returns_err_when_oracle_has_file_missing_in_filescope() {
-        let filescope: BTreeSet<String> = BTreeSet::new();
+    fn compare_affected_returns_err_when_oracle_has_file_missing_in_soll() {
+        let soll: BTreeSet<String> = BTreeSet::new();
         let oracle = vec!["missing.ts".into()];
-        let result = compare_affected(&filescope, &oracle);
+        let result = compare_affected(&soll, &oracle);
         assert!(result.is_err(), "expected Err when oracle file is missing");
     }
 
     #[test]
-    fn compare_affected_returns_ok_when_filescope_has_extra_files_not_in_oracle() {
-        let filescope: BTreeSet<String> = ["a.ts".into(), "extra.ts".into()].into();
+    fn compare_affected_returns_ok_when_soll_has_extra_files_not_in_oracle() {
+        let soll: BTreeSet<String> = ["a.ts".into(), "extra.ts".into()].into();
         let oracle = vec!["a.ts".into()];
-        assert!(compare_affected(&filescope, &oracle).is_ok());
+        assert!(compare_affected(&soll, &oracle).is_ok());
     }
 }

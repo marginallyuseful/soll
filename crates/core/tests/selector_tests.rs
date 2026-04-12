@@ -3,8 +3,8 @@
 //! Each test focuses on one behavioural dimension of `matches()` so that
 //! failures pinpoint the broken invariant immediately.
 
-use filescope_core::category::{DataLanguage, FileCategory, Language};
-use filescope_core::selector::FactSelector;
+use soll_core::category::{DataLanguage, FileCategory, Language};
+use soll_core::selector::FactSelector;
 
 // ---------------------------------------------------------------------------
 // Default / empty selector

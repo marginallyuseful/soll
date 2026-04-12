@@ -1,14 +1,14 @@
 //! Tests for AffectedSet::compute_with_deps — affected set with external package changes.
 
-use filescope_core::annotations::Annotations;
+use soll_core::annotations::Annotations;
 use std::collections::HashSet;
 use std::path::PathBuf;
 
-use filescope_core::ids::FileId;
-use filescope_core::interner::{Interner, InternerExt};
-use filescope_core::path::RootRelativePath;
-use filescope_graph::affected::AffectedSet;
-use filescope_graph::types::{EdgeKind, ExternalNode, FileEdge, FileNode, ImportGraph};
+use soll_core::ids::FileId;
+use soll_core::interner::{Interner, InternerExt};
+use soll_core::path::RootRelativePath;
+use soll_graph::affected::AffectedSet;
+use soll_graph::types::{EdgeKind, ExternalNode, FileEdge, FileNode, ImportGraph};
 
 fn make_file_id(interner: &mut Interner, path: &str) -> FileId {
     FileId::new(interner.intern_path(&PathBuf::from(path)))

@@ -6,12 +6,12 @@
 //! `git status` uses for cheap change detection.  Reading these fields directly
 //! is orders of magnitude faster than calling `stat(2)` on every tracked file
 //! or shelling out to `git`.  This crate exposes the parsed data so the
-//! filescope cache layer can invalidate stale entries in microseconds.
+//! soll cache layer can invalidate stale entries in microseconds.
 //!
 //! # Quick start
 //!
 //! ```rust,no_run
-//! use filescope_git_index::GitIndex;
+//! use soll_git_index::GitIndex;
 //!
 //! let data = std::fs::read(".git/index").unwrap();
 //! if let Some(index) = GitIndex::parse(&data) {

@@ -2,8 +2,8 @@
 
 use std::path::Path;
 
-use filescope_lockfile::parser::{detect_format, parser_for_path};
-use filescope_lockfile::types::LockfileFormat;
+use soll_lockfile::parser::{detect_format, parser_for_path};
+use soll_lockfile::types::LockfileFormat;
 
 #[test]
 fn lockfile_parser_dispatch_npm_recognized() {

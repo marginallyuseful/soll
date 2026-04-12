@@ -11,13 +11,13 @@
 
 use std::path::Path;
 
-use filescope_core::annotations::Annotations;
-use filescope_core::{
+use oxc_parser::Parser;
+use oxc_span::SourceType;
+use soll_core::annotations::Annotations;
+use soll_core::{
     category::Language, Diagnostic, DiagnosticBag, ErrorCode, FileCategory, FileId, Interner,
     RootRelativePath, Vfs,
 };
-use oxc_parser::Parser;
-use oxc_span::SourceType;
 
 use std::collections::HashMap;
 
@@ -52,7 +52,7 @@ pub(crate) const MAX_PARSE_SIZE: usize = 100 * 1024;
 /// - `interner` — shared string interner; passed through to the parser so
 ///   module specifiers are interned into the same table.
 /// - `vfs` — virtual filesystem used to read file content; injected so tests
-///   can use [`filescope_core::MemoryFs`] without touching the real disk.
+///   can use [`soll_core::MemoryFs`] without touching the real disk.
 /// - `diagnostics` — sink for non-fatal errors encountered during extraction.
 /// - `registry` — fact collectors to run after the core parse. Each collector
 ///   walks the oxc AST and contributes additional facts (test cases, dynamic
@@ -142,8 +142,8 @@ pub fn extract_file_fact(
     // Step 5b (Kotlin): Kotlin files use tree-sitter-kotlin via KotlinParser.
     // No oxc-based collectors for Kotlin yet, so skip the re-parse step.
     if matches!(language, Language::Kotlin) {
-        let kotlin_parser = filescope_parser::KotlinParser;
-        let parsed = filescope_parser::traits::LanguageParser::parse(
+        let kotlin_parser = soll_parser::KotlinParser;
+        let parsed = soll_parser::traits::LanguageParser::parse(
             &kotlin_parser,
             &content,
             &rel_path,
@@ -165,8 +165,8 @@ pub fn extract_file_fact(
     // for import extraction. Deep AST parsing via php-rs-parser runs only when
     // a registered collector needs it for this specific file (file-matching).
     if matches!(language, Language::Php) {
-        let php_parser = filescope_parser::PhpParser;
-        let mut parsed = filescope_parser::traits::LanguageParser::parse(
+        let php_parser = soll_parser::PhpParser;
+        let mut parsed = soll_parser::traits::LanguageParser::parse(
             &php_parser,
             &content,
             &rel_path,
@@ -221,7 +221,7 @@ pub fn extract_file_fact(
                     ImportAction::Add { span } => {
                         parsed
                             .dynamic_imports
-                            .push(filescope_parser::types::DynamicImportRecord { specifier, span });
+                            .push(soll_parser::types::DynamicImportRecord { specifier, span });
                     }
                     ImportAction::Remove => {
                         parsed.imports.retain(|imp| imp.specifier != specifier);
@@ -243,8 +243,8 @@ pub fn extract_file_fact(
     // Step 5d (Rust): Rust files use tree-sitter-rust via RustParser.
     // Collectors that declare Language::Rust run when needs_deep_parse returns true.
     if matches!(language, Language::Rust) {
-        let rust_parser = filescope_parser::RustParser;
-        let mut parsed = filescope_parser::traits::LanguageParser::parse(
+        let rust_parser = soll_parser::RustParser;
+        let mut parsed = soll_parser::traits::LanguageParser::parse(
             &rust_parser,
             &content,
             &rel_path,
@@ -298,7 +298,7 @@ pub fn extract_file_fact(
                     ImportAction::Add { span } => {
                         parsed
                             .dynamic_imports
-                            .push(filescope_parser::types::DynamicImportRecord { specifier, span });
+                            .push(soll_parser::types::DynamicImportRecord { specifier, span });
                     }
                     ImportAction::Remove => {
                         parsed.imports.retain(|imp| imp.specifier != specifier);
@@ -332,14 +332,8 @@ pub fn extract_file_fact(
     // parser operates on a raw source string and has no knowledge of the file
     // system location, so the caller is responsible for this annotation.
     let diag_count_before = diagnostics.len();
-    let mut parsed = filescope_parser::parse_typescript(
-        &content,
-        file_id,
-        is_tsx,
-        is_dts,
-        interner,
-        diagnostics,
-    );
+    let mut parsed =
+        soll_parser::parse_typescript(&content, file_id, is_tsx, is_dts, interner, diagnostics);
     // Attach the root-relative file path to every diagnostic the parser added.
     let rel_path_str = rel_path.as_str().to_owned();
     for diag in &mut diagnostics.diagnostics_mut()[diag_count_before..] {
@@ -403,7 +397,7 @@ pub fn extract_file_fact(
                 ImportAction::Add { span } => {
                     parsed
                         .dynamic_imports
-                        .push(filescope_parser::types::DynamicImportRecord { specifier, span });
+                        .push(soll_parser::types::DynamicImportRecord { specifier, span });
                 }
                 ImportAction::Remove => {
                     parsed.imports.retain(|imp| imp.specifier != specifier);

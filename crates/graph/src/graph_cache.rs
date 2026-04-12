@@ -5,13 +5,13 @@
 //! All FileId values are converted to string indices for serialization since
 //! InternId values are not stable across runs.
 
-use filescope_core::annotations::{Annotation, Annotations};
-use filescope_core::ids::SymbolId;
-use filescope_core::interner::{InternId, Interner};
-use filescope_core::path::RootRelativePath;
-use filescope_core::symbol_flow::SymbolFlow;
-use filescope_core::FileId;
-use filescope_store::types::{
+use soll_core::annotations::{Annotation, Annotations};
+use soll_core::ids::SymbolId;
+use soll_core::interner::{InternId, Interner};
+use soll_core::path::RootRelativePath;
+use soll_core::symbol_flow::SymbolFlow;
+use soll_core::FileId;
+use soll_store::types::{
     CachedAnnotation, CachedExternalNode, CachedGraphEdge, CachedGraphNode, GraphCacheFile,
 };
 use std::collections::HashMap;

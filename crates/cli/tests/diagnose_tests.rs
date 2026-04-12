@@ -1,9 +1,9 @@
-//! Tests for the `filescope diagnose` command.
+//! Tests for the `soll diagnose` command.
 
 #[cfg(test)]
 mod diagnose {
-    use filescope_cli::diagnose::{generate_toml_recommendation, DiagnoseResult};
-    use filescope_core::config::FilescopeConfig;
+    use soll_cli::diagnose::{generate_toml_recommendation, DiagnoseResult};
+    use soll_core::config::SollConfig;
     use std::collections::HashMap;
 
     #[test]
@@ -145,8 +145,8 @@ mod diagnose {
 
         let toml = generate_toml_recommendation(&result);
 
-        // The generated TOML should be parseable as a FilescopeConfig
-        let parsed = FilescopeConfig::from_toml(&toml);
+        // The generated TOML should be parseable as a SollConfig
+        let parsed = SollConfig::from_toml(&toml);
         assert!(
             parsed.is_ok(),
             "Generated TOML should be valid: {:?}",

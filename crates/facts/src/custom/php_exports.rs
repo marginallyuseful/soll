@@ -13,7 +13,7 @@
 use php_ast::ast::{NamespaceBody, StmtKind};
 use serde::{Deserialize, Serialize};
 
-use filescope_core::{category::Language, DiagnosticBag, Interner};
+use soll_core::{category::Language, DiagnosticBag, Interner};
 
 use crate::custom::traits::{
     AstRequirement, CollectorContext, CollectorOutput, FactCollector, FileFilter,

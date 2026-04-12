@@ -11,12 +11,12 @@ use std::path::{Path, PathBuf};
 use rayon::prelude::*;
 use rustc_hash::FxHashSet;
 
-use filescope_core::{
+use ignore::gitignore::{Gitignore, GitignoreBuilder};
+use soll_core::{
     error::{Diagnostic, DiagnosticBag, ErrorCode},
     vfs::Vfs,
     workspace::WorkspacePackage,
 };
-use ignore::gitignore::{Gitignore, GitignoreBuilder};
 
 use crate::types::PackageJson;
 

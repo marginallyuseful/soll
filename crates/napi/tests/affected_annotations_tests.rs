@@ -6,13 +6,13 @@
 //! on every `JsAffectedFile` so that consumers (e.g. the Jest adapter) can
 //! inspect node metadata without a second graph lookup.
 
-use filescope_core::annotations::Annotations;
-use filescope_core::path::RootRelativePath;
-use filescope_core::vfs::MemoryFs;
-use filescope_core::{FileId, Interner};
-use filescope_graph::types::{FileNode, ImportGraph};
-use filescope_napi::graph_api::{BuildGraphInput, FileScopeInner};
 use serde::{Deserialize, Serialize};
+use soll_core::annotations::Annotations;
+use soll_core::path::RootRelativePath;
+use soll_core::vfs::MemoryFs;
+use soll_core::{FileId, Interner};
+use soll_graph::types::{FileNode, ImportGraph};
+use soll_napi::graph_api::{BuildGraphInput, SollInner};
 
 /// A minimal custom annotation type used in tests to verify round-trip
 /// through the postcard serialisation layer without depending on
@@ -25,14 +25,14 @@ struct RouteAnnotation {
     path: String,
 }
 
-fn build(fs: &MemoryFs, root: &str, files: &[&str]) -> FileScopeInner {
+fn build(fs: &MemoryFs, root: &str, files: &[&str]) -> SollInner {
     let input = BuildGraphInput {
         root: root.to_string(),
         files: files.iter().map(|f| f.to_string()).collect(),
         base_ref: None,
         config: None,
     };
-    let (inner, _result) = FileScopeInner::build(input, fs);
+    let (inner, _result) = SollInner::build(input, fs);
     inner
 }
 
@@ -61,7 +61,7 @@ fn affected_file_carries_annotations_set_on_node() {
     // Build a graph, then manually set an annotation on a node to verify
     // that the annotation propagates through to the affected-set output.
     //
-    // We use `add_edge` on `FileScopeInner` which auto-creates nodes, then
+    // We use `add_edge` on `SollInner` which auto-creates nodes, then
     // look up the annotation via the raw annotation bag check on the result.
     // Since the napi API does not expose a `set_annotation` method, we
     // validate the round-trip through the graph + affected-set pathway by
@@ -92,7 +92,7 @@ fn affected_file_carries_annotations_set_on_node() {
     });
 
     // Compute affected set with this single file changed.
-    let affected = filescope_graph::affected::AffectedSet::compute(&[file_id], &graph);
+    let affected = soll_graph::affected::AffectedSet::compute(&[file_id], &graph);
 
     // The file must appear in the affected set.
     assert!(

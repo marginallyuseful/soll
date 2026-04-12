@@ -2,12 +2,12 @@
 
 use std::path::Path;
 
-use filescope_core::interner::Interner;
-use filescope_core::vfs::MemoryFs;
-use filescope_core::workspace::{WorkspacePackage, WorkspaceTopology};
-use filescope_resolver::tsconfig::TsconfigStore;
-use filescope_resolver::types::{Resolve, ResolvedModule};
-use filescope_resolver::typescript::TypeScriptResolver;
+use soll_core::interner::Interner;
+use soll_core::vfs::MemoryFs;
+use soll_core::workspace::{WorkspacePackage, WorkspaceTopology};
+use soll_resolver::tsconfig::TsconfigStore;
+use soll_resolver::types::{Resolve, ResolvedModule};
+use soll_resolver::typescript::TypeScriptResolver;
 
 fn empty_topology() -> WorkspaceTopology {
     WorkspaceTopology::new(Path::new("/repo").to_path_buf(), vec![])

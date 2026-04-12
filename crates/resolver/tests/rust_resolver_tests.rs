@@ -9,9 +9,9 @@
 //! 6. SelfRelative — looks at current module's children
 //! 7. Module directory rules for lib.rs, mod.rs, and regular .rs files
 
-use filescope_core::{Interner, MemoryFs};
-use filescope_resolver::rust::{DepScope, RustImportKind, RustResolver};
-use filescope_resolver::ResolvedModule;
+use soll_core::{Interner, MemoryFs};
+use soll_resolver::rust::{DepScope, RustImportKind, RustResolver};
+use soll_resolver::ResolvedModule;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -492,7 +492,7 @@ mod rust_resolver {
 
     #[test]
     fn resolve_trait_without_kind_returns_unresolved_or_external() {
-        use filescope_resolver::Resolve;
+        use soll_resolver::Resolve;
 
         let resolver = make_resolver("/repo/src/lib.rs", "/repo/src");
         let mut interner = Interner::new();

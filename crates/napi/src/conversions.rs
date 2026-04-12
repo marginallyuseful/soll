@@ -18,18 +18,18 @@ pub struct JsGraphOptions {
     /// Optional pipeline configuration.
     ///
     /// When provided, controls which provisions and collectors are active.
-    /// When `None`, auto-loads from `filescope.toml` at the workspace root.
-    pub config: Option<JsFilescopeConfig>,
+    /// When `None`, auto-loads from `soll.toml` at the workspace root.
+    pub config: Option<JsSollConfig>,
 }
 
 /// JavaScript-facing pipeline configuration.
 ///
-/// Maps to [`FilescopeConfig`] on the Rust side. Fields use camelCase
+/// Maps to [`SollConfig`] on the Rust side. Fields use camelCase
 /// for JavaScript convention. All fields are optional — missing fields
-/// use the default values from [`FilescopeConfig::default()`].
+/// use the default values from [`SollConfig::default()`].
 #[cfg_attr(not(test), napi_derive::napi(object))]
 #[derive(Debug, Clone)]
-pub struct JsFilescopeConfig {
+pub struct JsSollConfig {
     /// Resolution settings.
     pub resolve: Option<JsResolveConfig>,
     /// Analysis settings.
@@ -125,8 +125,8 @@ pub struct JsAffectedResult {
 }
 
 /// Converts an internal [`Diagnostic`] into a JavaScript-friendly [`JsDiagnostic`].
-impl From<&filescope_core::Diagnostic> for JsDiagnostic {
-    fn from(diag: &filescope_core::Diagnostic) -> Self {
+impl From<&soll_core::Diagnostic> for JsDiagnostic {
+    fn from(diag: &soll_core::Diagnostic) -> Self {
         Self {
             code: format!("{:?}", diag.code),
             message: diag.message.clone(),
@@ -137,19 +137,19 @@ impl From<&filescope_core::Diagnostic> for JsDiagnostic {
 }
 
 /// Converts a [`DiagnosticBag`] into a vec of [`JsDiagnostic`].
-pub fn diagnostics_to_js(bag: &filescope_core::DiagnosticBag) -> Vec<JsDiagnostic> {
+pub fn diagnostics_to_js(bag: &soll_core::DiagnosticBag) -> Vec<JsDiagnostic> {
     bag.diagnostics().iter().map(JsDiagnostic::from).collect()
 }
 
-/// Converts a [`JsFilescopeConfig`] to a [`FilescopeConfig`].
+/// Converts a [`JsSollConfig`] to a [`SollConfig`].
 ///
 /// Missing fields fall back to their default values from
-/// [`FilescopeConfig::default()`].
-impl From<JsFilescopeConfig> for filescope_core::config::FilescopeConfig {
-    fn from(js: JsFilescopeConfig) -> Self {
+/// [`SollConfig::default()`].
+impl From<JsSollConfig> for soll_core::config::SollConfig {
+    fn from(js: JsSollConfig) -> Self {
         let defaults = Self::default();
         let resolve = if let Some(r) = js.resolve {
-            filescope_core::config::ResolveConfig {
+            soll_core::config::ResolveConfig {
                 file_relative: r.file_relative.unwrap_or(defaults.resolve.file_relative),
                 tsconfig_paths: r.tsconfig_paths.unwrap_or(defaults.resolve.tsconfig_paths),
                 workspaces: r.workspaces.unwrap_or(defaults.resolve.workspaces),
@@ -161,7 +161,7 @@ impl From<JsFilescopeConfig> for filescope_core::config::FilescopeConfig {
             defaults.resolve
         };
         let analysis = if let Some(a) = js.analysis {
-            filescope_core::config::AnalysisConfig {
+            soll_core::config::AnalysisConfig {
                 barrels: a.barrels.unwrap_or(defaults.analysis.barrels),
                 rust_test_filters: defaults.analysis.rust_test_filters,
             }

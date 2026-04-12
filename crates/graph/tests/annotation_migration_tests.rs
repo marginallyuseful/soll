@@ -2,12 +2,12 @@
 //! to Annotations-based storage on FileNode and SymbolFlow on FileEdge.
 
 mod annotation_migration {
-    use filescope_core::annotations::Annotations;
-    use filescope_core::path::RootRelativePath;
-    use filescope_core::symbol_flow::SymbolFlow;
-    use filescope_core::{FileId, Interner, SymbolId};
-    use filescope_graph::reducer::builtins::barrel_classifier::{BarrelInfo, BARREL_KEY};
-    use filescope_graph::types::{EdgeKind, FileEdge, FileNode, ImportGraph};
+    use soll_core::annotations::Annotations;
+    use soll_core::path::RootRelativePath;
+    use soll_core::symbol_flow::SymbolFlow;
+    use soll_core::{FileId, Interner, SymbolId};
+    use soll_graph::reducer::builtins::barrel_classifier::{BarrelInfo, BARREL_KEY};
+    use soll_graph::types::{EdgeKind, FileEdge, FileNode, ImportGraph};
 
     #[test]
     fn file_node_has_annotations_field() {
@@ -174,13 +174,13 @@ mod annotation_migration {
 mod pipeline_symbolflow {
     use std::path::{Path, PathBuf};
 
-    use filescope_core::config::FilescopeConfig;
-    use filescope_core::symbol_flow::SymbolFlow;
-    use filescope_core::workspace::WorkspaceTopology;
-    use filescope_core::{FileId, MemoryFs};
-    use filescope_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
-    use filescope_graph::reducer::cache::ReducerCache;
-    use filescope_graph::types::EdgeKind;
+    use soll_core::config::SollConfig;
+    use soll_core::symbol_flow::SymbolFlow;
+    use soll_core::workspace::WorkspaceTopology;
+    use soll_core::{FileId, MemoryFs};
+    use soll_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
+    use soll_graph::reducer::cache::ReducerCache;
+    use soll_graph::types::EdgeKind;
 
     #[test]
     fn named_import_creates_named_symbol_flow() {
@@ -206,7 +206,7 @@ mod pipeline_symbolflow {
             resolved_manifest: None,
         };
         let (result, _timing) = FactsPipelineBuilder::new()
-            .with_config(FilescopeConfig::default())
+            .with_config(SollConfig::default())
             .build(&input, &mut ReducerCache::new());
 
         let app_id = FileId::new(
@@ -260,7 +260,7 @@ mod pipeline_symbolflow {
             resolved_manifest: None,
         };
         let (result, _timing) = FactsPipelineBuilder::new()
-            .with_config(FilescopeConfig::default())
+            .with_config(SollConfig::default())
             .build(&input, &mut ReducerCache::new());
 
         let barrel_id = FileId::new(
@@ -310,7 +310,7 @@ mod pipeline_symbolflow {
             resolved_manifest: None,
         };
         let (result, _timing) = FactsPipelineBuilder::new()
-            .with_config(FilescopeConfig::default())
+            .with_config(SollConfig::default())
             .build(&input, &mut ReducerCache::new());
 
         let app_id = FileId::new(
@@ -360,7 +360,7 @@ mod pipeline_symbolflow {
             resolved_manifest: None,
         };
         let (result, _timing) = FactsPipelineBuilder::new()
-            .with_config(FilescopeConfig::default())
+            .with_config(SollConfig::default())
             .build(&input, &mut ReducerCache::new());
 
         let index_id = FileId::new(

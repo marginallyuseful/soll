@@ -4,8 +4,8 @@
 //! Covers: missing manifest, single-crate, regular workspace, virtual workspace,
 //! glob expansion, and entry-point detection (src/lib.rs vs src/main.rs).
 
-use filescope_core::{MemoryFs, WorkspaceDiscovery};
-use filescope_discovery::CargoWorkspaceDiscovery;
+use soll_core::{MemoryFs, WorkspaceDiscovery};
+use soll_discovery::CargoWorkspaceDiscovery;
 use std::path::Path;
 
 mod cargo_discovery {

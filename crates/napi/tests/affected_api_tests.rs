@@ -1,14 +1,14 @@
-use filescope_core::vfs::MemoryFs;
-use filescope_napi::graph_api::{BuildGraphInput, FileScopeInner};
+use soll_core::vfs::MemoryFs;
+use soll_napi::graph_api::{BuildGraphInput, SollInner};
 
-fn build(fs: &MemoryFs, root: &str, files: &[&str]) -> FileScopeInner {
+fn build(fs: &MemoryFs, root: &str, files: &[&str]) -> SollInner {
     let input = BuildGraphInput {
         root: root.to_string(),
         files: files.iter().map(|f| f.to_string()).collect(),
         base_ref: None,
         config: None,
     };
-    let (inner, _result) = FileScopeInner::build(input, fs);
+    let (inner, _result) = SollInner::build(input, fs);
     inner
 }
 

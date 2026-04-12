@@ -1,7 +1,7 @@
 //! Cached fact types that are serialized to and from the persistent cache.
 //!
 //! Every type in this module is designed for compact binary serialization via
-//! `postcard`. The types mirror the in-memory fact structures from `filescope-core`
+//! `postcard`. The types mirror the in-memory fact structures from `soll-core`
 //! but use owned `String` fields instead of interned identifiers, because the
 //! cache must be readable without access to the original string interner.
 
@@ -21,7 +21,7 @@ pub const CACHE_SCHEMA_VERSION: u32 = 2;
 /// A single key-value annotation entry in the cached format.
 ///
 /// Stores the annotation key and its raw postcard-serialized value bytes.
-/// This is the cache representation of [`filescope_core::annotations::Annotation`].
+/// This is the cache representation of [`soll_core::annotations::Annotation`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CachedAnnotation {
     /// Human-readable identifier for this annotation.
@@ -216,7 +216,7 @@ pub enum CachedLanguage {
     Php,
 }
 
-/// Structured data formats that FileScope can inspect for dependency edges.
+/// Structured data formats that Soll can inspect for dependency edges.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CachedDataLanguage {
     /// JSON files.
@@ -340,7 +340,7 @@ pub struct TopologyCacheFile {
     /// whenever a package.json is added, removed, or edited.
     pub invalidation_key: [u8; 8],
     /// The cached workspace topology.
-    pub topology: filescope_core::WorkspaceTopology,
+    pub topology: soll_core::WorkspaceTopology,
 }
 
 // ─── Graph cache types ────────────────────────────────────────────────────────
@@ -458,7 +458,7 @@ pub struct Manifest {
     /// Manifests with mismatched fingerprints are ignored — the cached facts may be
     /// missing annotations from a newly-enabled collector.
     pub collector_fingerprint: [u8; 8],
-    /// xxHash3-64 hash of the `FilescopeConfig` at write time.
+    /// xxHash3-64 hash of the `SollConfig` at write time.
     ///
     /// Used to reject manifests produced under a different configuration
     /// (e.g. changed tsconfig paths, different reducer set). Zero when no
@@ -517,7 +517,7 @@ pub struct ResolvedManifest {
     pub entries: Vec<(String, [u8; 8])>,
     /// Collector fingerprint from the manifest, for validation against the active set.
     pub collector_fingerprint: [u8; 8],
-    /// xxHash3-64 hash of the `FilescopeConfig` at manifest write time.
+    /// xxHash3-64 hash of the `SollConfig` at manifest write time.
     ///
     /// Used by callers to reject manifests produced under a different configuration.
     pub config_hash: u64,

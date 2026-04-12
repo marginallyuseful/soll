@@ -4,22 +4,17 @@
 //! @RestController, @Controller, @RequestMapping, @GetMapping, @PostMapping,
 //! @PutMapping, @DeleteMapping, @PatchMapping.
 
-use filescope_core::{DiagnosticBag, FileId, Interner, Language, RootRelativePath};
-use filescope_facts::custom::traits::{
-    AstContext, AstRequirement, CollectorContext, FactCollector,
-};
+use soll_core::{DiagnosticBag, FileId, Interner, Language, RootRelativePath};
+use soll_facts::custom::traits::{AstContext, AstRequirement, CollectorContext, FactCollector};
 
 mod kotlin_spring_route {
     use super::*;
 
-    fn make_collector() -> filescope_facts::custom::kotlin_spring_route::KotlinSpringRouteCollector
-    {
-        filescope_facts::custom::kotlin_spring_route::KotlinSpringRouteCollector::new()
+    fn make_collector() -> soll_facts::custom::kotlin_spring_route::KotlinSpringRouteCollector {
+        soll_facts::custom::kotlin_spring_route::KotlinSpringRouteCollector::new()
     }
 
-    fn parse_and_collect(
-        source: &str,
-    ) -> (filescope_core::annotations::Annotations, DiagnosticBag) {
+    fn parse_and_collect(source: &str) -> (soll_core::annotations::Annotations, DiagnosticBag) {
         let collector = make_collector();
         let mut interner = Interner::new();
         let mut diagnostics = DiagnosticBag::new();
@@ -36,8 +31,8 @@ mod kotlin_spring_route {
         let tree = parser.parse(source, None).unwrap();
 
         // Parse imports for context
-        let kotlin_parser = filescope_parser::KotlinParser;
-        let parsed = filescope_parser::traits::LanguageParser::parse(
+        let kotlin_parser = soll_parser::KotlinParser;
+        let parsed = soll_parser::traits::LanguageParser::parse(
             &kotlin_parser,
             source,
             &path,

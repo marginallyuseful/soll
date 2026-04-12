@@ -1,5 +1,5 @@
-use filescope_core::{DiagnosticBag, FileId, InternId, Interner};
-use filescope_parser::parse_typescript;
+use soll_core::{DiagnosticBag, FileId, InternId, Interner};
+use soll_parser::parse_typescript;
 
 #[test]
 fn parser_scaffold_returns_empty_parsed_file() {

@@ -1,7 +1,7 @@
-use filescope_core::{DiagnosticBag, FileId, Interner};
-use filescope_parser::parse_typescript;
+use soll_core::{DiagnosticBag, FileId, Interner};
+use soll_parser::parse_typescript;
 
-fn parse_tsx(source: &str) -> (filescope_parser::ParsedFile, Interner, DiagnosticBag) {
+fn parse_tsx(source: &str) -> (soll_parser::ParsedFile, Interner, DiagnosticBag) {
     let mut interner = Interner::new();
     let mut diagnostics = DiagnosticBag::new();
     let file_id = FileId::new(interner.intern("test.tsx"));
@@ -16,7 +16,7 @@ fn parse_tsx(source: &str) -> (filescope_parser::ParsedFile, Interner, Diagnosti
     (parsed, interner, diagnostics)
 }
 
-fn parse_ts(source: &str) -> (filescope_parser::ParsedFile, Interner, DiagnosticBag) {
+fn parse_ts(source: &str) -> (soll_parser::ParsedFile, Interner, DiagnosticBag) {
     let mut interner = Interner::new();
     let mut diagnostics = DiagnosticBag::new();
     let file_id = FileId::new(interner.intern("test.ts"));
@@ -150,10 +150,7 @@ fn tsx_default_export_component_extracted() {
         diagnostics.diagnostics()
     );
     assert_eq!(parsed.exports.len(), 1);
-    assert_eq!(
-        parsed.exports[0].kind,
-        filescope_parser::ExportKind::Default
-    );
+    assert_eq!(parsed.exports[0].kind, soll_parser::ExportKind::Default);
 }
 
 #[test]

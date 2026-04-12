@@ -8,11 +8,11 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use filescope_core::annotations::Annotations;
-use filescope_core::{MemoryFs, WorkspaceTopology};
-use filescope_graph::affected::AffectedSet;
-use filescope_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
-use filescope_graph::reducer::cache::ReducerCache;
+use soll_core::annotations::Annotations;
+use soll_core::{MemoryFs, WorkspaceTopology};
+use soll_graph::affected::AffectedSet;
+use soll_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
+use soll_graph::reducer::cache::ReducerCache;
 
 // ---------------------------------------------------------------------------
 // Helper: build a graph from MemoryFs files and return the build result.
@@ -23,7 +23,7 @@ fn build(
     fs: &MemoryFs,
     files: &[&str],
     root: &str,
-) -> filescope_graph::facts_pipeline::GraphBuildResult {
+) -> soll_graph::facts_pipeline::GraphBuildResult {
     let file_paths: Vec<std::path::PathBuf> = files.iter().map(|f| f.into()).collect();
     let topology = WorkspaceTopology::empty();
     let input = PipelineInput {
@@ -144,10 +144,10 @@ fn affected_cli_graph_node_and_edge_counts_reflect_fixture() {
 /// appear in the affected set.
 #[test]
 fn affected_cli_changed_package_propagates_to_importing_files() {
-    use filescope_core::ids::FileId;
-    use filescope_core::interner::{Interner, InternerExt};
-    use filescope_core::path::RootRelativePath;
-    use filescope_graph::types::{ExternalNode, FileNode, ImportGraph};
+    use soll_core::ids::FileId;
+    use soll_core::interner::{Interner, InternerExt};
+    use soll_core::path::RootRelativePath;
+    use soll_graph::types::{ExternalNode, FileNode, ImportGraph};
     use std::path::PathBuf;
 
     let mut interner = Interner::new();
@@ -182,7 +182,7 @@ fn affected_cli_changed_package_propagates_to_importing_files() {
 #[test]
 fn affected_cli_affected_data_serialises_to_expected_shape() {
     // Import the AffectedData type from the cli crate.
-    use filescope_cli::affected::{AffectedData, AffectedFiles};
+    use soll_cli::affected::{AffectedData, AffectedFiles};
 
     let data = AffectedData {
         files: AffectedFiles::Simple(vec!["src/a.ts".to_string(), "src/b.ts".to_string()]),
@@ -227,8 +227,8 @@ fn affected_cli_affected_data_serialises_to_expected_shape() {
 /// `ok`, `data`, `errors`, and `timing` fields.
 #[test]
 fn affected_cli_cli_response_envelope_has_required_keys() {
-    use filescope_cli::affected::{AffectedData, AffectedFiles};
-    use filescope_cli::output::{CliResponse, Timing};
+    use soll_cli::affected::{AffectedData, AffectedFiles};
+    use soll_cli::output::{CliResponse, Timing};
 
     let data = AffectedData {
         files: AffectedFiles::Simple(vec![]),
@@ -327,7 +327,7 @@ fn affected_cli_partial_parse_error_strict_graph_still_built() {
 /// Verifies that a broken file still produces a graph node (no crash).
 #[test]
 fn extract_broken_file_still_produces_graph_node() {
-    let mut fs = filescope_core::MemoryFs::new();
+    let mut fs = soll_core::MemoryFs::new();
     fs.add_file("/p/src/broken.ts", "export const @@@INVALID@@@ = {{{;");
 
     let result = build(&fs, &["/p/src/broken.ts"], "/p");
@@ -346,7 +346,7 @@ fn extract_broken_file_still_produces_graph_node() {
 /// envelope: `ok: false` and `data: null`.
 #[test]
 fn affected_cli_cli_response_err_produces_ok_false_data_null() {
-    use filescope_cli::output::{CliError, CliResponse};
+    use soll_cli::output::{CliError, CliResponse};
 
     let error = CliError {
         code: "E001".to_string(),

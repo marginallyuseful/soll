@@ -5,23 +5,19 @@
 //! from an empty string (a placeholder), which the PHP collector ignores — it
 //! parses the raw source via php-rs-parser instead.
 
-use filescope_core::{DiagnosticBag, FileId, InternId, Interner, RootRelativePath};
-use filescope_facts::custom::php_exports::{
-    PhpDeclaration, PhpDeclarationKind, PhpExportCollector,
-};
-use filescope_facts::custom::traits::{
-    AstContext, AstRequirement, CollectorContext, FactCollector,
-};
-use filescope_parser::types::ImportRecord;
 use oxc_allocator::Allocator;
 use oxc_parser::Parser;
 use oxc_span::SourceType;
+use soll_core::{DiagnosticBag, FileId, InternId, Interner, RootRelativePath};
+use soll_facts::custom::php_exports::{PhpDeclaration, PhpDeclarationKind, PhpExportCollector};
+use soll_facts::custom::traits::{AstContext, AstRequirement, CollectorContext, FactCollector};
+use soll_parser::types::ImportRecord;
 
 fn php_path() -> RootRelativePath {
     RootRelativePath::from_forward_slash("src/Service.php")
 }
 
-fn run_collector(source: &str) -> filescope_facts::custom::traits::CollectorOutput {
+fn run_collector(source: &str) -> soll_facts::custom::traits::CollectorOutput {
     let collector = PhpExportCollector::new();
     let alloc = Allocator::default();
     let program = Parser::new(&alloc, "", SourceType::ts()).parse().program;
@@ -193,10 +189,7 @@ fn empty_php_file_produces_empty_declarations() {
 fn collector_metadata() {
     let collector = PhpExportCollector::new();
     assert_eq!(collector.name(), "PhpExport");
-    assert_eq!(
-        collector.languages(),
-        &[filescope_core::category::Language::Php]
-    );
+    assert_eq!(collector.languages(), &[soll_core::category::Language::Php]);
     assert_eq!(collector.ast_requirement(), AstRequirement::FullAst);
 }
 

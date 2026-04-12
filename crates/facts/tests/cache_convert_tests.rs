@@ -1,14 +1,14 @@
 //! Tests for bidirectional FileFact ↔ CachedFileFact conversion.
 
 mod cache_convert {
-    use filescope_core::annotations::Annotations;
-    use filescope_core::category::{DataLanguage, FileCategory, Language};
-    use filescope_core::interner::Interner;
-    use filescope_core::path::RootRelativePath;
-    use filescope_core::{FileId, ModuleSpecifier, Span, SymbolId};
-    use filescope_facts::cache_convert::{from_cached, to_cached};
-    use filescope_facts::types::{ContentHash, FileFact};
-    use filescope_parser::types::{
+    use soll_core::annotations::Annotations;
+    use soll_core::category::{DataLanguage, FileCategory, Language};
+    use soll_core::interner::Interner;
+    use soll_core::path::RootRelativePath;
+    use soll_core::{FileId, ModuleSpecifier, Span, SymbolId};
+    use soll_facts::cache_convert::{from_cached, to_cached};
+    use soll_facts::types::{ContentHash, FileFact};
+    use soll_parser::types::{
         DynamicImportRecord, ExportKind, ExportRecord, ExportedName, ImportRecord, ImportedName,
         ParsedFile,
     };
@@ -360,8 +360,8 @@ mod cache_convert {
         );
         assert_eq!(
             cached.category,
-            filescope_store::types::CachedFileCategory::Source(
-                filescope_store::types::CachedLanguage::TypeScriptReact
+            soll_store::types::CachedFileCategory::Source(
+                soll_store::types::CachedLanguage::TypeScriptReact
             )
         );
 
@@ -418,7 +418,7 @@ mod cache_convert {
         assert!(cached.dynamic_imports.is_empty());
         assert_eq!(
             cached.category,
-            filescope_store::types::CachedFileCategory::Unknown
+            soll_store::types::CachedFileCategory::Unknown
         );
 
         let mut fresh = Interner::new();

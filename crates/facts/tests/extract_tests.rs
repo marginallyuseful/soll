@@ -6,11 +6,11 @@
 
 use std::path::Path;
 
-use filescope_core::category::{FileCategory, Language};
-use filescope_core::{DiagnosticBag, ErrorCode, FileId, Interner, MemoryFs};
-use filescope_facts::custom::registry::FactCollectorRegistry;
-use filescope_facts::extract::extract_file_fact;
-use filescope_facts::types::ContentHash;
+use soll_core::category::{FileCategory, Language};
+use soll_core::{DiagnosticBag, ErrorCode, FileId, Interner, MemoryFs};
+use soll_facts::custom::registry::FactCollectorRegistry;
+use soll_facts::extract::extract_file_fact;
+use soll_facts::types::ContentHash;
 
 /// Builds a `FileId` by interning the given path string.
 fn make_file_id(path: &str, interner: &mut Interner) -> FileId {

@@ -1,6 +1,6 @@
-use filescope_core::vfs::MemoryFs;
-use filescope_core::WorkspaceDiscovery;
-use filescope_resolver::composite_discovery::{discover_topology, CompositeWorkspaceDiscovery};
+use soll_core::vfs::MemoryFs;
+use soll_core::WorkspaceDiscovery;
+use soll_resolver::composite_discovery::{discover_topology, CompositeWorkspaceDiscovery};
 use std::path::Path;
 
 // ---- pnpm-only directory ----

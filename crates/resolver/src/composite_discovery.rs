@@ -5,7 +5,7 @@
 //! then falls back to `package.json` workspaces (via
 //! [`PackageJsonWorkspaceDiscovery`](crate::package_json_discovery::PackageJsonWorkspaceDiscovery)),
 //! then Composer (via [`ComposerWorkspaceDiscovery`]),
-//! then Cargo (via [`CargoWorkspaceDiscovery`](filescope_discovery::CargoWorkspaceDiscovery)),
+//! then Cargo (via [`CargoWorkspaceDiscovery`](soll_discovery::CargoWorkspaceDiscovery)),
 //! and returns an empty topology when no strategy finds packages.
 
 use std::path::{Path, PathBuf};
@@ -13,12 +13,12 @@ use std::sync::Arc;
 
 use rustc_hash::FxHashSet;
 
-use filescope_core::{
+use soll_core::{
     error::DiagnosticBag,
     vfs::Vfs,
     workspace::{WorkspaceDiscovery, WorkspaceTopology},
 };
-use filescope_discovery::{CargoWorkspaceDiscovery, ComposerWorkspaceDiscovery};
+use soll_discovery::{CargoWorkspaceDiscovery, ComposerWorkspaceDiscovery};
 
 use crate::package_json_discovery::PackageJsonWorkspaceDiscovery;
 use crate::pnpm_discovery::PnpmWorkspaceDiscovery;

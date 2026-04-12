@@ -5,20 +5,20 @@
 //! re-exports are also barrels. Files with only local exports or no exports
 //! are not barrels.
 
-use filescope_graph::base_build::BaseGraphBuilder;
-use filescope_graph::reducer::builtins::barrel_classifier::BarrelClassifierReducer;
-use filescope_graph::reducer::builtins::barrel_classifier::{BarrelInfo, BARREL_KEY};
-use filescope_graph::reducer::cache::ReducerCache;
-use filescope_graph::reducer::pipeline::Pipeline;
-use filescope_graph::reducer::types::ReducerContext;
+use soll_graph::base_build::BaseGraphBuilder;
+use soll_graph::reducer::builtins::barrel_classifier::BarrelClassifierReducer;
+use soll_graph::reducer::builtins::barrel_classifier::{BarrelInfo, BARREL_KEY};
+use soll_graph::reducer::cache::ReducerCache;
+use soll_graph::reducer::pipeline::Pipeline;
+use soll_graph::reducer::types::ReducerContext;
 use std::path::Path;
 
-use filescope_core::{DiagnosticBag, Interner, MemoryFs, WorkspaceTopology};
-use filescope_facts::collection::{collect_facts, CollectFactsContext};
-use filescope_facts::custom::registry::FactCollectorRegistry;
+use soll_core::{DiagnosticBag, Interner, MemoryFs, WorkspaceTopology};
+use soll_facts::collection::{collect_facts, CollectFactsContext};
+use soll_facts::custom::registry::FactCollectorRegistry;
 
 /// Helper that runs the barrel classifier pipeline over a set of files in a MemoryFs.
-fn run_barrel_classifier(fs: &MemoryFs, files: &[&str]) -> filescope_graph::types::ImportGraph {
+fn run_barrel_classifier(fs: &MemoryFs, files: &[&str]) -> soll_graph::types::ImportGraph {
     let paths: Vec<std::path::PathBuf> = files.iter().map(|p| p.into()).collect();
     let root = Path::new("/p");
 

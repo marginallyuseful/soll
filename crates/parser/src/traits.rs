@@ -1,4 +1,4 @@
-//! Language-agnostic parser abstraction for the filescope import-graph pipeline.
+//! Language-agnostic parser abstraction for the soll import-graph pipeline.
 //!
 //! `LanguageParser` is the extension point that allows new language parsers
 //! (e.g. Kotlin, Java) to plug into the graph-construction pipeline without
@@ -9,9 +9,9 @@
 //! `parse_typescript` function. It handles `.ts`, `.tsx`, `.js`, and `.jsx`
 //! files and derives the correct `is_tsx` / `is_dts` flags from the path.
 
-use filescope_core::category::Language;
-use filescope_core::path::RootRelativePath;
-use filescope_core::{DiagnosticBag, FileId, Interner};
+use soll_core::category::Language;
+use soll_core::path::RootRelativePath;
+use soll_core::{DiagnosticBag, FileId, Interner};
 
 use crate::ts_parser::parse_typescript;
 use crate::types::ParsedFile;

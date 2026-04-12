@@ -1,7 +1,7 @@
 //! `RustVisibilityCollector` — extracts visibility modifiers from items inside
 //! inline module bodies.
 //!
-//! The `RustParser` (in `filescope-parser`) already captures visibility
+//! The `RustParser` (in `soll-parser`) already captures visibility
 //! modifiers for top-level `use` and `mod` declarations. Items nested inside
 //! inline `mod foo { ... }` blocks are not reached by the top-level walk, so
 //! their `pub`, `pub(crate)`, or `pub(super)` annotations are missing from the
@@ -13,7 +13,7 @@
 
 use std::collections::HashMap;
 
-use filescope_core::{category::Language, DiagnosticBag, Interner};
+use soll_core::{category::Language, DiagnosticBag, Interner};
 
 use crate::custom::traits::{
     AstContext, AstRequirement, CollectorContext, CollectorOutput, FactCollector,

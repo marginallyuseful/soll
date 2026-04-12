@@ -1,7 +1,7 @@
-use filescope_core::{DiagnosticBag, FileId, Interner};
-use filescope_parser::parse_typescript;
+use soll_core::{DiagnosticBag, FileId, Interner};
+use soll_parser::parse_typescript;
 
-fn parse(source: &str) -> (filescope_parser::ParsedFile, Interner, DiagnosticBag) {
+fn parse(source: &str) -> (soll_parser::ParsedFile, Interner, DiagnosticBag) {
     let mut interner = Interner::new();
     let mut diagnostics = DiagnosticBag::new();
     let file_id = FileId::new(interner.intern("test.ts"));

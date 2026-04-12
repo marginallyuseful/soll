@@ -14,10 +14,10 @@ use super::traits::{EnrichmentReducer, GraphReducer, SpecifierReducer};
 use super::types::{CacheScope, ReducerContext, SpecifierResolution};
 use crate::reducer::builtins::resolve_utils::is_relative_specifier;
 use crate::types::{EdgeKind, FileEdge};
-use filescope_core::error::{Diagnostic, ErrorCode};
-use filescope_core::symbol_flow::SymbolFlow;
-use filescope_core::FileId;
-use filescope_parser::types::ExportKind;
+use soll_core::error::{Diagnostic, ErrorCode};
+use soll_core::symbol_flow::SymbolFlow;
+use soll_core::FileId;
+use soll_parser::types::ExportKind;
 
 /// Tracks which reducer resolved each specifier during pipeline execution.
 ///
@@ -373,7 +373,7 @@ impl Pipeline {
                                 )
                                 .with_file(from_path.to_string_lossy().into_owned())
                                 .with_help(
-                                    "set `resolve.file-relative = true` in filescope.toml"
+                                    "set `resolve.file-relative = true` in soll.toml"
                                         .to_string(),
                                 ),
                             );

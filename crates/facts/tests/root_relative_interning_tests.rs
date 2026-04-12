@@ -3,14 +3,14 @@
 //! The key invariant: a file parsed fresh and a file loaded from cache must
 //! produce the same `FileId`, because both should intern the root-relative path.
 
-use filescope_core::annotations::Annotations;
-use filescope_core::ids::FileId;
-use filescope_core::interner::Interner;
-use filescope_core::path::RootRelativePath;
-use filescope_facts::cache_convert::{from_cached, to_cached};
-use filescope_facts::types::{ContentHash, FileFact};
-use filescope_parser::types::ParsedFile;
-use filescope_store::types::{CachedFileCategory, CachedFileFact, CachedLanguage};
+use soll_core::annotations::Annotations;
+use soll_core::ids::FileId;
+use soll_core::interner::Interner;
+use soll_core::path::RootRelativePath;
+use soll_facts::cache_convert::{from_cached, to_cached};
+use soll_facts::types::{ContentHash, FileFact};
+use soll_parser::types::ParsedFile;
+use soll_store::types::{CachedFileCategory, CachedFileFact, CachedLanguage};
 
 /// Helper to create a minimal FileFact for testing.
 fn make_file_fact(interner: &mut Interner, rel_path: &str) -> FileFact {
@@ -19,8 +19,8 @@ fn make_file_fact(interner: &mut Interner, rel_path: &str) -> FileFact {
     FileFact {
         file_id,
         path,
-        category: filescope_core::category::FileCategory::Source(
-            filescope_core::category::Language::TypeScript,
+        category: soll_core::category::FileCategory::Source(
+            soll_core::category::Language::TypeScript,
         ),
         content_hash: ContentHash([0u8; 8]),
         parsed: ParsedFile {

@@ -2,7 +2,7 @@
 ///
 /// Creates real git repos via `git init` + `git hash-object` in temporary
 /// directories, then reads the objects back through the loose reader.
-use filescope_git_odb::{GitOdb, ObjectKind};
+use soll_git_odb::{GitOdb, ObjectKind};
 use std::process::Command;
 use tempfile::TempDir;
 
@@ -62,7 +62,7 @@ fn read_loose_blob() {
         .unwrap();
 
     let hex_oid = String::from_utf8(output.stdout).unwrap().trim().to_string();
-    let oid = filescope_git_odb::hex_to_bytes(&hex_oid).unwrap();
+    let oid = soll_git_odb::hex_to_bytes(&hex_oid).unwrap();
 
     let obj = odb.read_object(&oid).unwrap();
     assert_eq!(obj.kind, ObjectKind::Blob);
@@ -92,7 +92,7 @@ fn read_loose_commit() {
         .output()
         .unwrap();
     let hex_oid = String::from_utf8(output.stdout).unwrap().trim().to_string();
-    let oid = filescope_git_odb::hex_to_bytes(&hex_oid).unwrap();
+    let oid = soll_git_odb::hex_to_bytes(&hex_oid).unwrap();
 
     let obj = odb.read_object(&oid).unwrap();
     assert_eq!(obj.kind, ObjectKind::Commit);

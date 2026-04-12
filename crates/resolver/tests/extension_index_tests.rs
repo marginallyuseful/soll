@@ -7,7 +7,7 @@
 
 use rustc_hash::FxHashSet;
 
-use filescope_resolver::extension_probing::{
+use soll_resolver::extension_probing::{
     build_extension_index, probe_extensions_with_index, probe_extensions_with_index_parts,
 };
 

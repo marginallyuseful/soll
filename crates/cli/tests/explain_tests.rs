@@ -7,13 +7,13 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use filescope_core::ids::FileId;
-use filescope_core::interner::{Interner, InternerExt};
-use filescope_core::path::RootRelativePath;
-use filescope_graph::types::{EdgeKind, ExternalNode, FileEdge, FileNode, ImportGraph};
+use soll_core::ids::FileId;
+use soll_core::interner::{Interner, InternerExt};
+use soll_core::path::RootRelativePath;
+use soll_graph::types::{EdgeKind, ExternalNode, FileEdge, FileNode, ImportGraph};
 
-use filescope_cli::explain::{explain_affected, AffectedFileEntry, AffectedReason};
-use filescope_core::annotations::Annotations;
+use soll_cli::explain::{explain_affected, AffectedFileEntry, AffectedReason};
+use soll_core::annotations::Annotations;
 
 /// Helper: intern an absolute path and add a file node to the graph.
 ///

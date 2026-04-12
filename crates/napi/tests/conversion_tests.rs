@@ -1,5 +1,5 @@
-use filescope_core::{Diagnostic, DiagnosticBag, ErrorCode};
-use filescope_napi::conversions::{diagnostics_to_js, JsAffectedFile, JsDiagnostic, JsGraphResult};
+use soll_core::{Diagnostic, DiagnosticBag, ErrorCode};
+use soll_napi::conversions::{diagnostics_to_js, JsAffectedFile, JsDiagnostic, JsGraphResult};
 
 #[test]
 fn napi_conversion_diagnostic_from_core() {

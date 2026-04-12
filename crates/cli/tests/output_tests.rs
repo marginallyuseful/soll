@@ -3,7 +3,7 @@
 //! These tests verify that `CliResponse`, `CliError`, and `Timing` serialise
 //! correctly to the camelCase JSON envelope defined in the tech-strategy spec.
 
-use filescope_cli::output::{CliError, CliResponse, ReducerGroupTiming, ReducerTiming, Timing};
+use soll_cli::output::{CliError, CliResponse, ReducerGroupTiming, ReducerTiming, Timing};
 
 /// Verifies that `CliResponse::ok` serialises with `ok: true`, the provided
 /// data, errors, and timing fields present in the JSON output.

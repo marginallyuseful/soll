@@ -1,4 +1,4 @@
-//! Source file parser for the filescope import-graph analyzer.
+//! Source file parser for the soll import-graph analyzer.
 //!
 //! Uses a lightweight custom lexer to extract static imports and exports from
 //! TypeScript/TSX source files, tree-sitter for Kotlin and Rust files, and a

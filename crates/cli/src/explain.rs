@@ -5,17 +5,17 @@
 //! every result with the reason it was included and the full import chain
 //! (the "via" path) from the changed seed to the affected file.
 //!
-//! Unlike [`filescope_graph::AffectedSet::compute`], this BFS records full
+//! Unlike [`soll_graph::AffectedSet::compute`], this BFS records full
 //! path metadata so the CLI can surface human-readable explanations of *why*
 //! each file is affected.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
 
-use filescope_core::path::RootRelativePath;
-use filescope_core::{FileId, Interner};
-use filescope_graph::ImportGraph;
 use serde::Serialize;
+use soll_core::path::RootRelativePath;
+use soll_core::{FileId, Interner};
+use soll_graph::ImportGraph;
 
 /// The reason a file appears in the affected set.
 ///

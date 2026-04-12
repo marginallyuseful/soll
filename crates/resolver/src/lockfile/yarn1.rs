@@ -1,12 +1,12 @@
 //! Yarn v1 classic `yarn.lock` parsing into [`LockfileDependencyIndex`].
 //!
-//! Delegates to [`filescope_lockfile::parsers::yarn_classic::YarnClassicParser`]
+//! Delegates to [`soll_lockfile::parsers::yarn_classic::YarnClassicParser`]
 //! for the actual text format parsing, then converts the result into a dependency
 //! index.
 
-use filescope_lockfile::parser::LockfileParser;
-use filescope_lockfile::parsers::yarn_classic::YarnClassicParser;
-use filescope_lockfile::LockfileError;
+use soll_lockfile::parser::LockfileParser;
+use soll_lockfile::parsers::yarn_classic::YarnClassicParser;
+use soll_lockfile::LockfileError;
 
 use crate::dependency_index::LockfileDependencyIndex;
 use crate::lockfile::parsed_lockfile_to_index;

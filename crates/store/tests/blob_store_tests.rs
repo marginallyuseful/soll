@@ -1,6 +1,6 @@
-use filescope_store::blob_store::RedbBlobStore;
-use filescope_store::traits::BlobCache;
-use filescope_store::types::{CachedFileCategory, CachedFileFact, CachedLanguage};
+use soll_store::blob_store::RedbBlobStore;
+use soll_store::traits::BlobCache;
+use soll_store::types::{CachedFileCategory, CachedFileFact, CachedLanguage};
 use tempfile::TempDir;
 
 fn make_fact(content_hash: [u8; 8]) -> CachedFileFact {

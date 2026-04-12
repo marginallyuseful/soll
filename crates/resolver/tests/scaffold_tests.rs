@@ -3,15 +3,15 @@
 #[test]
 fn resolver_scaffold_crate_compiles() {
     // If this test compiles, the crate scaffold is valid.
-    let _ = std::any::type_name::<filescope_resolver::ResolvedModule>();
-    let _ = std::any::type_name::<filescope_resolver::ExportsField>();
-    let _ = std::any::type_name::<filescope_resolver::PackageJson>();
+    let _ = std::any::type_name::<soll_resolver::ResolvedModule>();
+    let _ = std::any::type_name::<soll_resolver::ExportsField>();
+    let _ = std::any::type_name::<soll_resolver::PackageJson>();
 }
 
 #[test]
 fn resolver_scaffold_resolve_trait_reexported() {
     // The Resolve trait should be accessible and object-safe via the crate root.
-    let _ = std::any::type_name::<dyn filescope_resolver::Resolve>();
+    let _ = std::any::type_name::<dyn soll_resolver::Resolve>();
 }
 
 #[test]

@@ -3,7 +3,7 @@
 /// Creates repos with multiple commits, forces a repack to move objects
 /// into pack files, then reads them back through the pack reader.
 /// Verifies against `git cat-file` output.
-use filescope_git_odb::{GitOdb, ObjectKind};
+use soll_git_odb::{GitOdb, ObjectKind};
 use std::process::Command;
 use tempfile::TempDir;
 
@@ -112,7 +112,7 @@ fn read_commit_from_pack() {
 
     // Re-open ODB after repack.
     let odb = GitOdb::open(dir.path()).unwrap();
-    let oid = filescope_git_odb::hex_to_bytes(&head_hex).unwrap();
+    let oid = soll_git_odb::hex_to_bytes(&head_hex).unwrap();
 
     let obj = odb.read_object(&oid).unwrap();
     assert_eq!(obj.kind, ObjectKind::Commit);
@@ -163,7 +163,7 @@ fn read_blob_from_pack() {
         .unwrap();
 
     let odb = GitOdb::open(dir.path()).unwrap();
-    let oid = filescope_git_odb::hex_to_bytes(&blob_hex).unwrap();
+    let oid = soll_git_odb::hex_to_bytes(&blob_hex).unwrap();
 
     let obj = odb.read_object(&oid).unwrap();
     assert_eq!(obj.kind, ObjectKind::Blob);
@@ -227,7 +227,7 @@ fn read_delta_object_from_pack() {
         .unwrap();
 
     let odb = GitOdb::open(dir.path()).unwrap();
-    let oid = filescope_git_odb::hex_to_bytes(&blob_hex).unwrap();
+    let oid = soll_git_odb::hex_to_bytes(&blob_hex).unwrap();
 
     let obj = odb.read_object(&oid).unwrap();
     assert_eq!(obj.kind, ObjectKind::Blob);

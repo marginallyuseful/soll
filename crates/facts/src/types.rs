@@ -15,12 +15,12 @@
 
 use std::collections::HashMap;
 
-use filescope_core::annotations::Annotations;
-use filescope_core::category::FileCategory;
-use filescope_core::path::RootRelativePath;
-use filescope_core::selector::FactSelector;
-use filescope_core::FileId;
-use filescope_parser::types::ParsedFile;
+use soll_core::annotations::Annotations;
+use soll_core::category::FileCategory;
+use soll_core::path::RootRelativePath;
+use soll_core::selector::FactSelector;
+use soll_core::FileId;
+use soll_parser::types::ParsedFile;
 
 // ---------------------------------------------------------------------------
 // ContentHash

@@ -12,10 +12,10 @@
 //! cargo nextest run -p integration-tests --run-ignored=all -E 'test(pattern_)'
 //! ```
 
-use filescope_parser::types::ExportKind;
 use integration_tests::harness::RepoFixture;
 use integration_tests::parse_helper::parse_fixture_file;
 use integration_tests::repos::{TRPC, TURBOREPO};
+use soll_parser::types::ExportKind;
 
 /// Ensures the trpc fixture is cloned and returns a [`RepoFixture`].
 fn trpc_fixture() -> RepoFixture {

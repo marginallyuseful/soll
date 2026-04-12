@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use filescope_core::vfs::Vfs;
-use filescope_core::{Diagnostic, ErrorCode, FileId, Interner};
+use soll_core::vfs::Vfs;
+use soll_core::{Diagnostic, ErrorCode, FileId, Interner};
 
 /// The outcome of resolving an import specifier.
 ///

@@ -1,4 +1,4 @@
-//! Lockfile parsing, composite hashing, and dependency diff for FileScope.
+//! Lockfile parsing, composite hashing, and dependency diff for Soll.
 //!
 //! This crate provides the lockfile-based dependency change detection pipeline:
 //!
@@ -9,7 +9,7 @@
 //! 3. **Diff** — compares two sets of composite hashes and returns the set of
 //!    changed package names.
 //!
-//! The diff output feeds into [`filescope_graph`]'s affected-set BFS so that
+//! The diff output feeds into [`soll_graph`]'s affected-set BFS so that
 //! source files importing changed packages are correctly included in the result.
 
 pub mod composite;

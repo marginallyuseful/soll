@@ -1,4 +1,4 @@
-//! JSON output envelope types for the FileScope CLI.
+//! JSON output envelope types for the Soll CLI.
 //!
 //! Every CLI command produces a structured JSON response via [`CliResponse<T>`].
 //! This ensures that all consumers (scripts, CI, editor integrations) can parse
@@ -174,9 +174,9 @@ pub struct Timing {
     pub facts_cache: Option<FactsCacheTiming>,
 }
 
-/// Output data for the `filescope config` subcommand.
+/// Output data for the `soll config` subcommand.
 ///
-/// Shows the active configuration after merging `filescope.toml` with
+/// Shows the active configuration after merging `soll.toml` with
 /// CLI flag overrides. Enables users to verify which provisions and
 /// collectors are active.
 #[derive(Debug, Serialize)]
