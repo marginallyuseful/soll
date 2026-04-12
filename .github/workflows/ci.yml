@@ -210,34 +210,15 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
+      - name: Install pnpm
+        run: npm install -g pnpm
+
       - name: Publish workspace packages
         run: |
           VERSION="${{ steps.version.outputs.npm }}"
-          for pkg in packages/*/package.json; do
-            dir=$(dirname "$pkg")
-            IS_PRIVATE=$(node -e "console.log(require('./$pkg').private || false)")
-            if [ "$IS_PRIVATE" = "true" ]; then
-              echo "Skipping private package: $dir"
-              continue
-            fi
-            echo "Publishing $dir@$VERSION"
-            cd "$dir"
-            npm pkg set version="$VERSION"
-            # Rewrite workspace:* dependencies to the published version
-            node -e "
-              const p = require('./package.json');
-              for (const dep of ['dependencies','peerDependencies','optionalDependencies']) {
-                if (!p[dep]) continue;
-                for (const [k,v] of Object.entries(p[dep])) {
-                  if (v === 'workspace:*') p[dep][k] = '$VERSION';
-                }
-              }
-              require('fs').writeFileSync('package.json', JSON.stringify(p, null, 2) + '\n');
-            "
-            npm run build
-            npm publish --access public --tag latest || true
-            cd -
-          done
+          pnpm -r --filter '!./crates/**' exec npm pkg set version="$VERSION"
+          pnpm -r --filter '!./crates/**' run build
+          pnpm -r --filter '!./crates/**' publish --access public --tag latest --no-git-checks || true
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
