@@ -202,7 +202,7 @@ jobs:
         id: version
         run: |
           SHA=$(echo "${{ github.sha }}" | cut -c1-8)
-          echo "npm=0.0.0+${SHA}" >> "$GITHUB_OUTPUT"
+          echo "npm=0.0.1-${SHA}" >> "$GITHUB_OUTPUT"
 
       - uses: ./.github/actions/publish-npm
         with:
@@ -250,7 +250,7 @@ jobs:
             const fs = require('fs');
             const path = require('path');
             const sha = '${{ github.sha }}'.slice(0, 8);
-            const counter = `0.0.0+${sha}`;
+            const counter = `0.0.1-${sha}`;
 
             // Create tag (idempotent)
             try {
@@ -339,7 +339,7 @@ jobs:
         id: assets
         run: |
           SHA=$(echo "${{ github.sha }}" | cut -c1-8)
-          echo "version=0.0.0+${SHA}" >> "$GITHUB_OUTPUT"
+          echo "version=0.0.1-${SHA}" >> "$GITHUB_OUTPUT"
 
           # Read checksums and build assets JSON with local paths
           get_sha() { cut -d' ' -f1 "artifacts/$1/sha256.txt"; }
