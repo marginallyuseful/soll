@@ -1,7 +1,7 @@
 //! Tests for the shared file-relative resolution utility.
 
 mod resolve_utils {
-    use filescope_graph::reducer::builtins::resolve_utils::{
+    use soll_graph::reducer::builtins::resolve_utils::{
         is_relative_specifier, resolve_relative_base,
     };
     use std::path::Path;

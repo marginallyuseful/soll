@@ -48,7 +48,7 @@ pub enum ErrorCode {
     /// Emitted as an informational diagnostic when the pipeline encounters
     /// patterns that a disabled provision would handle better (e.g. extensionless
     /// specifiers when `file-relative` is disabled). The diagnostic message
-    /// names the provision and suggests the corresponding `filescope.toml` change.
+    /// names the provision and suggests the corresponding `soll.toml` change.
     ProvisionAvailable,
 }
 

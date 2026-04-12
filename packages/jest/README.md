@@ -1,19 +1,19 @@
-# @file-scopr/jest
+# @soll/jest
 
-Jest integration for file-scopr — scope test runs to only the files affected by a set of changed files.
+Jest integration for soll — scope test runs to only the files affected by a set of changed files.
 
 ## Quick start (preset)
 
-The easiest way to use `@file-scopr/jest` is via the preset. Install it and add a single line to your Jest config:
+The easiest way to use `@soll/jest` is via the preset. Install it and add a single line to your Jest config:
 
 ```bash
-npm install --save-dev @file-scopr/jest
+npm install --save-dev @soll/jest
 ```
 
 ```json
 // jest.config.json
 {
-  "preset": "@file-scopr/jest"
+  "preset": "@soll/jest"
 }
 ```
 
@@ -25,12 +25,12 @@ That's it. Jest will automatically:
 
 ## Architecture
 
-Sits in the `packages/` layer of the file-scopr workspace. Consumes the native addon produced by `crates/napi/` (via `require`) and exposes a pure-TypeScript API that returns Jest-compatible filter patterns (`--testPathPattern`, `--testNamePattern`).
+Sits in the `packages/` layer of the soll workspace. Consumes the native addon produced by `crates/napi/` (via `require`) and exposes a pure-TypeScript API that returns Jest-compatible filter patterns (`--testPathPattern`, `--testNamePattern`).
 
 ```
 packages/jest/
   src/
-    index.ts               # public API: FileScoprConfig → AffectedTestResult
+    index.ts               # public API: SollConfig → AffectedTestResult
     file-granularity.ts    # file-level scoping (pattern building, result shaping)
     git.ts                 # git merge-base diff helpers
     discovery.ts           # tsconfig-based source file discovery
@@ -51,7 +51,7 @@ packages/jest/
 
 ## Running all tests
 
-To bypass file-scopr filtering and run every test:
+To bypass soll filtering and run every test:
 
 ```bash
 jest --all          # disables sequencer filtering
@@ -63,7 +63,7 @@ jest --watchAll     # disables watch plugin filtering
 For custom integrations that need more control than the preset provides:
 
 ```ts
-import { getAffectedTests } from "@file-scopr/jest";
+import { getAffectedTests } from "@soll/jest";
 
 const result = getAffectedTests({
   root: process.cwd(),
@@ -79,10 +79,10 @@ const result = getAffectedTests({
 
 | Specifier | Description |
 |---|---|
-| `@file-scopr/jest` | Programmatic API (`getAffectedTests`) |
-| `@file-scopr/jest/sequencer` | Custom TestSequencer class |
-| `@file-scopr/jest/watch-plugin` | Watch mode plugin |
-| `@file-scopr/jest/jest-preset` | Preset configuration object |
+| `@soll/jest` | Programmatic API (`getAffectedTests`) |
+| `@soll/jest/sequencer` | Custom TestSequencer class |
+| `@soll/jest/watch-plugin` | Watch mode plugin |
+| `@soll/jest/jest-preset` | Preset configuration object |
 
 ## Development
 

@@ -6,12 +6,12 @@
 //! counts, paths, edge kinds, symbol flows, and external-package metadata all
 //! survive the round-trip without loss.
 
-use filescope_core::interner::Interner;
-use filescope_core::path::RootRelativePath;
-use filescope_core::symbol_flow::SymbolFlow;
-use filescope_core::{FileId, SymbolId};
-use filescope_graph::graph_cache::{graph_from_cached, graph_to_cached};
-use filescope_graph::types::{EdgeKind, ExternalNode, FileEdge, FileNode, ImportGraph};
+use soll_core::interner::Interner;
+use soll_core::path::RootRelativePath;
+use soll_core::symbol_flow::SymbolFlow;
+use soll_core::{FileId, SymbolId};
+use soll_graph::graph_cache::{graph_from_cached, graph_to_cached};
+use soll_graph::types::{EdgeKind, ExternalNode, FileEdge, FileNode, ImportGraph};
 
 /// Helper that builds an `(ImportGraph, Interner)` pair with three nodes,
 /// two directed edges (one with named symbol flow, one with wildcard), and

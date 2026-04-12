@@ -2,9 +2,9 @@
 
 ## Problem
 
-FileScope's affected-set calculation is purely source-file-centric. When a developer
+Soll's affected-set calculation is purely source-file-centric. When a developer
 runs `npm install`, updates a dependency version, or switches branches with different
-lockfiles, FileScope sees **zero changes** — because no `.ts`/`.tsx` source file was
+lockfiles, Soll sees **zero changes** — because no `.ts`/`.tsx` source file was
 modified. In reality, any file that imports (directly or transitively) from a changed
 third-party package should be considered affected.
 
@@ -15,12 +15,12 @@ third-party package should be considered affected.
 pnpm update lodash
 
 # git diff shows only pnpm-lock.yaml changed
-# FileScope reports: 0 affected files
+# Soll reports: 0 affected files
 # But every file that imports lodash (or imports something that re-exports lodash)
 # should be in the affected set
 ```
 
-This is a **false negative** — the one category of error FileScope's design constraints
+This is a **false negative** — the one category of error Soll's design constraints
 explicitly prohibit (see `docs/concept.md`: "never false negatives").
 
 ---
@@ -37,7 +37,7 @@ explicitly prohibit (see `docs/concept.md`: "never false negatives").
 
 ### Out of scope
 
-- Resolving external packages to files inside `node_modules/` (FileScope correctly
+- Resolving external packages to files inside `node_modules/` (Soll correctly
   classifies these as `External` — we keep that boundary)
 - Detecting _what_ changed inside a package (semver analysis, changelog parsing)
 - Automatic lockfile generation or package installation
@@ -382,13 +382,13 @@ pub fn affected_with_deps(
 
 ```bash
 # Existing: source-only affected set
-filescope affected --changed a.ts b.ts
+soll affected --changed a.ts b.ts
 
 # New: include lockfile changes
-filescope affected --changed a.ts --lockfile-old pnpm-lock.yaml.old --lockfile-new pnpm-lock.yaml
+soll affected --changed a.ts --lockfile-old pnpm-lock.yaml.old --lockfile-new pnpm-lock.yaml
 
 # Shortcut: diff lockfile against git HEAD
-filescope affected --changed a.ts --lockfile-diff pnpm-lock.yaml
+soll affected --changed a.ts --lockfile-diff pnpm-lock.yaml
 ```
 
 The `--lockfile-diff` variant reads the current file from disk and the old version from
@@ -453,7 +453,7 @@ per affected-set calculation.
 
 ### Gap 1: No `node_modules/` graph traversal
 
-FileScope treats external packages as opaque. It does not parse source files inside
+Soll treats external packages as opaque. It does not parse source files inside
 `node_modules/` to discover re-export relationships between external packages.
 
 **Mitigation:** Composite hashing (see design section) makes this a non-issue for
@@ -511,7 +511,7 @@ architecture (parse lockfile → diff → inject into affected set).
 Yarn berry with PnP has no `node_modules/` directory. The lockfile serves as both
 dependency manifest and resolution map. The lockfile diff approach works identically,
 but the lack of `node_modules/` means there's no fallback path resolution. Since
-FileScope already treats externals as opaque, this is not an issue for affected-set
+Soll already treats externals as opaque, this is not an issue for affected-set
 calculation.
 
 ### Gap 7: Optional and platform-specific dependencies
@@ -540,7 +540,7 @@ cargo xtask verify --filter affected_with_deps
 cargo xtask verify --post-plan
 
 # Manual: run against trpc repo with simulated lodash bump
-filescope affected \
+soll affected \
   --lockfile-old fixtures/pnpm-lock-before.yaml \
   --lockfile-new fixtures/pnpm-lock-after.yaml
 ```

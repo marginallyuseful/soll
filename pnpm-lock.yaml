@@ -19,12 +19,12 @@ importers:
 
   packages/jest:
     dependencies:
-      '@file-scopr/native':
-        specifier: workspace:*
-        version: link:../../crates/napi
       '@jest/test-sequencer':
         specifier: ^29.0.0
         version: 29.7.0
+      '@soll/native':
+        specifier: workspace:*
+        version: link:../../crates/napi
     devDependencies:
       '@jest/test-result':
         specifier: ^30.3.0

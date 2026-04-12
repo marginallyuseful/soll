@@ -1,6 +1,6 @@
-use filescope_core::vfs::MemoryFs;
-use filescope_core::{Diagnostic, ErrorCode, FileId, Interner};
-use filescope_resolver::types::{ExportsField, PackageJson, Resolve, ResolvedModule};
+use soll_core::vfs::MemoryFs;
+use soll_core::{Diagnostic, ErrorCode, FileId, Interner};
+use soll_resolver::types::{ExportsField, PackageJson, Resolve, ResolvedModule};
 use std::path::{Path, PathBuf};
 
 // -- ResolvedModule --
@@ -186,7 +186,7 @@ impl Resolve for AlwaysExternalResolver {
         specifier: &str,
         _from_file: &Path,
         _interner: &mut Interner,
-        _vfs: &dyn filescope_core::vfs::Vfs,
+        _vfs: &dyn soll_core::vfs::Vfs,
     ) -> Result<ResolvedModule, Diagnostic> {
         Ok(ResolvedModule::External {
             package_name: specifier.to_string(),

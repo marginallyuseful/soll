@@ -4,11 +4,11 @@
 //! to root-relative strings (no leading `/`), ensuring consistency between
 //! graph node keys and FileNode.path values.
 
-use filescope_core::annotations::Annotations;
-use filescope_core::ids::FileId;
-use filescope_core::interner::Interner;
-use filescope_core::path::RootRelativePath;
-use filescope_graph::types::{FileEdge, FileNode, ImportGraph};
+use soll_core::annotations::Annotations;
+use soll_core::ids::FileId;
+use soll_core::interner::Interner;
+use soll_core::path::RootRelativePath;
+use soll_graph::types::{FileEdge, FileNode, ImportGraph};
 
 /// Helper to add a file node with a root-relative path.
 fn add_node(graph: &mut ImportGraph, interner: &mut Interner, rel_path: &str) -> FileId {
@@ -35,7 +35,7 @@ fn all_graph_node_ids_resolve_to_root_relative() {
         to: b,
         symbol_flow: None,
         is_type_only: false,
-        kind: filescope_graph::types::EdgeKind::Resolved,
+        kind: soll_graph::types::EdgeKind::Resolved,
     });
 
     // Every node's FileId must resolve to its root-relative path

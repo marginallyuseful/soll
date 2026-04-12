@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Builds the filescope-napi Rust crate and copies the resulting binary
+ * Builds the soll-napi Rust crate and copies the resulting binary
  * into this package directory so it can be loaded by index.js.
  *
  * Usage:
@@ -8,7 +8,7 @@
  *   node build.mjs --release  # release build
  *
  * After running, the native module is loadable via:
- *   require('@file-scopr/native')
+ *   require('@soll/native')
  */
 
 import { execSync } from "node:child_process";
@@ -25,8 +25,8 @@ const cargoFlags = isRelease ? "--release" : "";
 // Workspace root is 2 directories up from crates/napi/.
 const workspaceRoot = resolve(__dirname, "..", "..");
 
-console.log(`==> Building filescope-napi (${profile})...`);
-execSync(`cargo build ${cargoFlags} -p filescope-napi`, {
+console.log(`==> Building soll-napi (${profile})...`);
+execSync(`cargo build ${cargoFlags} -p soll-napi`, {
   cwd: workspaceRoot,
   stdio: "inherit",
 });
@@ -40,16 +40,16 @@ const archNorm = rawArch === "x64" ? "x64" : rawArch === "arm64" ? "arm64" : raw
 /** @type {Record<string, { src: string; dest: string }>} */
 const platformMap = {
   darwin: {
-    src: `libfilescope_napi.dylib`,
-    dest: `filescope-napi.darwin-${archNorm}.node`,
+    src: `libsoll_napi.dylib`,
+    dest: `soll-napi.darwin-${archNorm}.node`,
   },
   linux: {
-    src: `libfilescope_napi.so`,
-    dest: `filescope-napi.linux-${archNorm}-gnu.node`,
+    src: `libsoll_napi.so`,
+    dest: `soll-napi.linux-${archNorm}-gnu.node`,
   },
   win32: {
-    src: `filescope_napi.dll`,
-    dest: `filescope-napi.win32-${archNorm}-msvc.node`,
+    src: `soll_napi.dll`,
+    dest: `soll-napi.win32-${archNorm}-msvc.node`,
   },
 };
 
@@ -70,4 +70,4 @@ console.log(`==> Copying ${srcPath} → ${destPath}`);
 copyFileSync(srcPath, destPath);
 
 console.log(`==> Done. Native binary available at ${destPath}`);
-console.log(`    Load via: require('@file-scopr/native')`);
+console.log(`    Load via: require('@soll/native')`);

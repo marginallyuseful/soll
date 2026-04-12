@@ -2,8 +2,8 @@
 
 use std::collections::HashMap;
 
-use filescope_lockfile::diff::diff_lockfiles;
-use filescope_lockfile::types::PackageCompositeHash;
+use soll_lockfile::diff::diff_lockfiles;
+use soll_lockfile::types::PackageCompositeHash;
 
 fn hash(seed: &[u8]) -> PackageCompositeHash {
     PackageCompositeHash::from_bytes(seed)

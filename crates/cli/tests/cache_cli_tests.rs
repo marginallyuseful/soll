@@ -10,7 +10,7 @@ use clap::Parser;
 /// Mirrors the real `Cli` struct from `main.rs` closely enough to validate
 /// that `--no-cache` is wired into both subcommands.
 #[derive(Parser, Debug)]
-#[command(name = "filescope")]
+#[command(name = "soll")]
 struct TestCli {
     #[command(subcommand)]
     command: TestCommand,
@@ -60,7 +60,7 @@ struct TestInspectArgs {
 /// without causing a parse error.
 #[test]
 fn cache_cli_no_cache_flag_accepted_by_affected() {
-    let cli = TestCli::try_parse_from(["filescope", "affected", "--no-cache", "--changed", "a.ts"])
+    let cli = TestCli::try_parse_from(["soll", "affected", "--no-cache", "--changed", "a.ts"])
         .expect("--no-cache must be accepted by affected subcommand");
 
     match cli.command {
@@ -75,7 +75,7 @@ fn cache_cli_no_cache_flag_accepted_by_affected() {
 /// without causing a parse error.
 #[test]
 fn cache_cli_no_cache_flag_accepted_by_inspect() {
-    let cli = TestCli::try_parse_from(["filescope", "inspect", "--no-cache", "src/app.ts"])
+    let cli = TestCli::try_parse_from(["soll", "inspect", "--no-cache", "src/app.ts"])
         .expect("--no-cache must be accepted by inspect subcommand");
 
     match cli.command {
@@ -90,7 +90,7 @@ fn cache_cli_no_cache_flag_accepted_by_inspect() {
 /// affected subcommand.
 #[test]
 fn cache_cli_no_cache_defaults_to_false_for_affected() {
-    let cli = TestCli::try_parse_from(["filescope", "affected", "--changed", "a.ts"])
+    let cli = TestCli::try_parse_from(["soll", "affected", "--changed", "a.ts"])
         .expect("must parse without --no-cache");
 
     match cli.command {
@@ -105,7 +105,7 @@ fn cache_cli_no_cache_defaults_to_false_for_affected() {
 /// inspect subcommand.
 #[test]
 fn cache_cli_no_cache_defaults_to_false_for_inspect() {
-    let cli = TestCli::try_parse_from(["filescope", "inspect", "src/app.ts"])
+    let cli = TestCli::try_parse_from(["soll", "inspect", "src/app.ts"])
         .expect("must parse without --no-cache");
 
     match cli.command {

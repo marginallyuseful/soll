@@ -36,12 +36,10 @@
 
 use std::collections::HashMap;
 
-use filescope_core::category::Language;
-use filescope_core::error::{Diagnostic, ErrorCode};
-use filescope_core::path::RootRelativePath;
-use filescope_core::{
-    Annotations, DiagnosticBag, FileId, Interner, ModuleSpecifier, Span, SymbolId,
-};
+use soll_core::category::Language;
+use soll_core::error::{Diagnostic, ErrorCode};
+use soll_core::path::RootRelativePath;
+use soll_core::{Annotations, DiagnosticBag, FileId, Interner, ModuleSpecifier, Span, SymbolId};
 
 use crate::traits::LanguageParser;
 use crate::types::{
@@ -390,7 +388,7 @@ impl LanguageParser for RustParser {
                                         ErrorCode::ProvisionAvailable,
                                         format!(
                                             "include! macro encountered: \"{}\"; \
-                                             filescope does not inline include! paths",
+                                             soll does not inline include! paths",
                                             path
                                         ),
                                     )

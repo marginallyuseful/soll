@@ -109,11 +109,11 @@ pub const EXPORT_QUERY: &str = "(export_statement ...) @export";
 
 ```bash
 # 1. Path Correctness
-cargo test -p filescope-core path::tests
+cargo test -p soll-core path::tests
 
 # 2. VFS Performance
-cargo test -p filescope-core vfs::tests
+cargo test -p soll-core vfs::tests
 
 # 3. Parser Regression
-cargo test -p filescope-parser
+cargo test -p soll-parser
 ```

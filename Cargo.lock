@@ -576,223 +576,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f1f227452a390804cdb637b74a86990f2a7d7ba4b7d5693aac9b4dd6defd8d6"
 
 [[package]]
-name = "filescope-cli"
-version = "0.1.0"
-dependencies = [
- "clap",
- "filescope-core",
- "filescope-discovery",
- "filescope-facts",
- "filescope-git-index",
- "filescope-graph",
- "filescope-lockfile",
- "filescope-resolver",
- "filescope-store",
- "postcard",
- "rustc-hash",
- "serde",
- "serde_json",
- "tempfile",
- "xxhash-rust",
-]
-
-[[package]]
-name = "filescope-core"
-version = "0.1.0"
-dependencies = [
- "dashmap",
- "postcard",
- "rustc-hash",
- "serde",
- "serde_json",
- "tempfile",
- "toml 0.8.23",
- "xxhash-rust",
-]
-
-[[package]]
-name = "filescope-discovery"
-version = "0.1.0"
-dependencies = [
- "cargo_toml",
- "filescope-core",
- "filescope-git-index",
- "filescope-git-odb",
- "filescope-watchman",
- "ignore",
- "quick-xml",
- "rayon",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 1.0.69",
-]
-
-[[package]]
-name = "filescope-facts"
-version = "0.1.0"
-dependencies = [
- "bumpalo",
- "filescope-core",
- "filescope-git-index",
- "filescope-parser",
- "filescope-store",
- "glob",
- "oxc_allocator",
- "oxc_ast",
- "oxc_parser",
- "oxc_span",
- "php-ast",
- "php-rs-parser",
- "proptest",
- "rayon",
- "rustc-hash",
- "serde",
- "serde_json",
- "tree-sitter",
- "tree-sitter-json",
- "tree-sitter-kotlin-ng",
- "tree-sitter-rust",
- "xxhash-rust",
-]
-
-[[package]]
-name = "filescope-git-index"
-version = "0.1.0"
-dependencies = [
- "bstr",
- "rustc-hash",
- "tempfile",
-]
-
-[[package]]
-name = "filescope-git-odb"
-version = "0.1.0"
-dependencies = [
- "flate2",
- "memmap2",
- "tempfile",
-]
-
-[[package]]
-name = "filescope-graph"
-version = "0.1.0"
-dependencies = [
- "filescope-core",
- "filescope-discovery",
- "filescope-facts",
- "filescope-git-index",
- "filescope-parser",
- "filescope-resolver",
- "filescope-store",
- "proptest",
- "rustc-hash",
- "serde",
- "toml 0.8.23",
- "xxhash-rust",
-]
-
-[[package]]
-name = "filescope-jni"
-version = "0.1.0"
-dependencies = [
- "filescope-core",
- "filescope-discovery",
- "filescope-graph",
- "filescope-resolver",
- "filescope-store",
- "jni",
- "rustc-hash",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "filescope-lockfile"
-version = "0.1.0"
-dependencies = [
- "blake3",
- "filescope-core",
- "serde",
- "serde_json",
- "serde_yaml",
- "thiserror 1.0.69",
-]
-
-[[package]]
-name = "filescope-napi"
-version = "0.1.0"
-dependencies = [
- "filescope-core",
- "filescope-discovery",
- "filescope-graph",
- "filescope-parser",
- "filescope-resolver",
- "filescope-store",
- "napi",
- "napi-build",
- "napi-derive",
- "rustc-hash",
- "serde",
-]
-
-[[package]]
-name = "filescope-parser"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "filescope-core",
- "memchr",
- "tree-sitter",
- "tree-sitter-kotlin-ng",
- "tree-sitter-rust",
-]
-
-[[package]]
-name = "filescope-resolver"
-version = "0.1.0"
-dependencies = [
- "filescope-core",
- "filescope-discovery",
- "filescope-facts",
- "filescope-lockfile",
- "filescope-parser",
- "glob",
- "ignore",
- "postcard",
- "rayon",
- "rustc-hash",
- "serde",
- "serde_json",
- "serde_yaml",
- "xxhash-rust",
-]
-
-[[package]]
-name = "filescope-store"
-version = "0.1.0"
-dependencies = [
- "filescope-core",
- "filescope-git-index",
- "filescope-git-odb",
- "postcard",
- "redb",
- "rustc-hash",
- "serde",
- "tempfile",
- "zstd",
-]
-
-[[package]]
-name = "filescope-watchman"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
- "tempfile",
-]
-
-[[package]]
 name = "find-msvc-tools"
 version = "0.1.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1018,17 +801,17 @@ dependencies = [
 name = "integration-tests"
 version = "0.1.0"
 dependencies = [
- "filescope-core",
- "filescope-discovery",
- "filescope-facts",
- "filescope-graph",
- "filescope-jni",
- "filescope-parser",
- "filescope-resolver",
  "fs2",
  "oxc_allocator",
  "oxc_parser",
  "oxc_span",
+ "soll-core",
+ "soll-discovery",
+ "soll-facts",
+ "soll-graph",
+ "soll-jni",
+ "soll-parser",
+ "soll-resolver",
 ]
 
 [[package]]
@@ -2076,6 +1859,223 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b7c388c1b5e93756d0c740965c41e8822f866621d41acbdf6336a6a168f8840c"
 
 [[package]]
+name = "soll-cli"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "postcard",
+ "rustc-hash",
+ "serde",
+ "serde_json",
+ "soll-core",
+ "soll-discovery",
+ "soll-facts",
+ "soll-git-index",
+ "soll-graph",
+ "soll-lockfile",
+ "soll-resolver",
+ "soll-store",
+ "tempfile",
+ "xxhash-rust",
+]
+
+[[package]]
+name = "soll-core"
+version = "0.1.0"
+dependencies = [
+ "dashmap",
+ "postcard",
+ "rustc-hash",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml 0.8.23",
+ "xxhash-rust",
+]
+
+[[package]]
+name = "soll-discovery"
+version = "0.1.0"
+dependencies = [
+ "cargo_toml",
+ "ignore",
+ "quick-xml",
+ "rayon",
+ "serde",
+ "serde_json",
+ "soll-core",
+ "soll-git-index",
+ "soll-git-odb",
+ "soll-watchman",
+ "tempfile",
+ "thiserror 1.0.69",
+]
+
+[[package]]
+name = "soll-facts"
+version = "0.1.0"
+dependencies = [
+ "bumpalo",
+ "glob",
+ "oxc_allocator",
+ "oxc_ast",
+ "oxc_parser",
+ "oxc_span",
+ "php-ast",
+ "php-rs-parser",
+ "proptest",
+ "rayon",
+ "rustc-hash",
+ "serde",
+ "serde_json",
+ "soll-core",
+ "soll-git-index",
+ "soll-parser",
+ "soll-store",
+ "tree-sitter",
+ "tree-sitter-json",
+ "tree-sitter-kotlin-ng",
+ "tree-sitter-rust",
+ "xxhash-rust",
+]
+
+[[package]]
+name = "soll-git-index"
+version = "0.1.0"
+dependencies = [
+ "bstr",
+ "rustc-hash",
+ "tempfile",
+]
+
+[[package]]
+name = "soll-git-odb"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "memmap2",
+ "tempfile",
+]
+
+[[package]]
+name = "soll-graph"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "rustc-hash",
+ "serde",
+ "soll-core",
+ "soll-discovery",
+ "soll-facts",
+ "soll-git-index",
+ "soll-parser",
+ "soll-resolver",
+ "soll-store",
+ "toml 0.8.23",
+ "xxhash-rust",
+]
+
+[[package]]
+name = "soll-jni"
+version = "0.1.0"
+dependencies = [
+ "jni",
+ "rustc-hash",
+ "serde",
+ "serde_json",
+ "soll-core",
+ "soll-discovery",
+ "soll-graph",
+ "soll-resolver",
+ "soll-store",
+]
+
+[[package]]
+name = "soll-lockfile"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "soll-core",
+ "thiserror 1.0.69",
+]
+
+[[package]]
+name = "soll-napi"
+version = "0.1.0"
+dependencies = [
+ "napi",
+ "napi-build",
+ "napi-derive",
+ "rustc-hash",
+ "serde",
+ "soll-core",
+ "soll-discovery",
+ "soll-graph",
+ "soll-parser",
+ "soll-resolver",
+ "soll-store",
+]
+
+[[package]]
+name = "soll-parser"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "memchr",
+ "soll-core",
+ "tree-sitter",
+ "tree-sitter-kotlin-ng",
+ "tree-sitter-rust",
+]
+
+[[package]]
+name = "soll-resolver"
+version = "0.1.0"
+dependencies = [
+ "glob",
+ "ignore",
+ "postcard",
+ "rayon",
+ "rustc-hash",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "soll-core",
+ "soll-discovery",
+ "soll-facts",
+ "soll-lockfile",
+ "soll-parser",
+ "xxhash-rust",
+]
+
+[[package]]
+name = "soll-store"
+version = "0.1.0"
+dependencies = [
+ "postcard",
+ "redb",
+ "rustc-hash",
+ "serde",
+ "soll-core",
+ "soll-git-index",
+ "soll-git-odb",
+ "tempfile",
+ "zstd",
+]
+
+[[package]]
+name = "soll-watchman"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "spin"
 version = "0.9.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2814,11 +2814,11 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "clap",
- "filescope-core",
- "filescope-graph",
  "integration-tests",
  "serde",
  "serde_json",
+ "soll-core",
+ "soll-graph",
  "tempfile",
  "toml 0.8.23",
 ]

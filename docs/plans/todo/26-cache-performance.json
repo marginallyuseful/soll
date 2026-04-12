@@ -221,7 +221,7 @@
       "depends_on": [
         "CACHE-007"
       ],
-      "objective": "Persist the ExtensionIndex to .filescope/cache.ext-index with an order-independent file-set hash as invalidation key. On cache hit, skip the ~59ms rebuild. Add types, trait methods, and wire into graph_builder.",
+      "objective": "Persist the ExtensionIndex to .soll/cache.ext-index with an order-independent file-set hash as invalidation key. On cache hit, skip the ~59ms rebuild. Add types, trait methods, and wire into graph_builder.",
       "context_files": [
         "crates/store/src/types.rs",
         "crates/store/src/traits.rs",
@@ -259,7 +259,7 @@
         "CACHE-003",
         "CACHE-007"
       ],
-      "objective": "Persist WorkspaceTopology to .filescope/cache.topology with an invalidation key covering the file set hash and package.json content hashes. On cache hit, skip the ~107ms topology discovery.",
+      "objective": "Persist WorkspaceTopology to .soll/cache.topology with an invalidation key covering the file set hash and package.json content hashes. On cache hit, skip the ~107ms topology discovery.",
       "context_files": [
         "crates/store/src/types.rs",
         "crates/store/src/traits.rs",

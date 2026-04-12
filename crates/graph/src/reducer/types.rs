@@ -8,10 +8,10 @@ use std::path::Path;
 
 use rustc_hash::FxHashSet;
 
-use filescope_core::config::FilescopeConfig;
-use filescope_core::{DiagnosticBag, FileId, Interner, Vfs, WorkspaceTopology};
-use filescope_facts::types::FactsMap;
-use filescope_resolver::extension_probing::ExtensionIndex;
+use soll_core::config::SollConfig;
+use soll_core::{DiagnosticBag, FileId, Interner, Vfs, WorkspaceTopology};
+use soll_facts::types::FactsMap;
+use soll_resolver::extension_probing::ExtensionIndex;
 
 use crate::reducer::cache::ReducerCache;
 use crate::types::ImportGraph;
@@ -108,7 +108,7 @@ pub struct ReducerContext<'a> {
     /// When set, the pipeline can emit informational diagnostics when it
     /// encounters patterns that a disabled provision would handle better.
     /// `None` in tests or contexts where config is not available.
-    pub config: Option<&'a FilescopeConfig>,
+    pub config: Option<&'a SollConfig>,
     /// Cross-rebuild persistent cache for reducers.
     ///
     /// Each reducer stores and retrieves its own typed data via [`ReducerCache`].

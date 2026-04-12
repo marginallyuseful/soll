@@ -2,7 +2,7 @@
 
 ## Problem
 
-When resolving workspace package imports (e.g. `import { x } from '@trpc/server'`), filescope
+When resolving workspace package imports (e.g. `import { x } from '@trpc/server'`), soll
 resolves to whichever path `package.json` declares as `"main"` — typically a dist artifact like
 `dist/index.cjs` or `dist/development/index.js`. This creates ~300 extra edges in the oracle
 comparison, pointing into build output directories instead of source files.

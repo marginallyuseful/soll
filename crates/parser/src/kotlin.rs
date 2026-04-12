@@ -12,9 +12,9 @@
 //! so the resolver can map them to file paths via the package-to-directory
 //! convention.
 
-use filescope_core::category::Language;
-use filescope_core::path::RootRelativePath;
-use filescope_core::{Annotations, DiagnosticBag, FileId, Interner, ModuleSpecifier, Span};
+use soll_core::category::Language;
+use soll_core::path::RootRelativePath;
+use soll_core::{Annotations, DiagnosticBag, FileId, Interner, ModuleSpecifier, Span};
 
 use crate::traits::LanguageParser;
 use crate::types::{ImportRecord, ParsedFile};

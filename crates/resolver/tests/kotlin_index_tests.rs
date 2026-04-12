@@ -6,15 +6,15 @@
 //! 3. Respects internal visibility scoping per module
 //! 4. Handles multiple declarations per file
 
-use filescope_core::annotations::Annotations;
-use filescope_core::category::FileCategory;
-use filescope_core::ids::FileId;
-use filescope_core::interner::Interner;
-use filescope_core::path::RootRelativePath;
-use filescope_core::workspace::{WorkspacePackage, WorkspaceTopology};
-use filescope_facts::types::{ContentHash, FactsMap, FileFact};
-use filescope_parser::types::ParsedFile;
-use filescope_resolver::kotlin_index::{KotlinDeclaration, KotlinDeclarationIndex, Visibility};
+use soll_core::annotations::Annotations;
+use soll_core::category::FileCategory;
+use soll_core::ids::FileId;
+use soll_core::interner::Interner;
+use soll_core::path::RootRelativePath;
+use soll_core::workspace::{WorkspacePackage, WorkspaceTopology};
+use soll_facts::types::{ContentHash, FactsMap, FileFact};
+use soll_parser::types::ParsedFile;
+use soll_resolver::kotlin_index::{KotlinDeclaration, KotlinDeclarationIndex, Visibility};
 use std::path::PathBuf;
 
 mod kotlin_declaration_index {
@@ -36,7 +36,7 @@ mod kotlin_declaration_index {
         FileFact {
             file_id,
             path: rel,
-            category: FileCategory::Source(filescope_core::category::Language::Kotlin),
+            category: FileCategory::Source(soll_core::category::Language::Kotlin),
             content_hash: ContentHash::from_bytes(path.as_bytes()),
             parsed: ParsedFile {
                 file_id,
@@ -281,7 +281,7 @@ mod kotlin_declaration_index {
         facts.insert(FileFact {
             file_id,
             path: rel,
-            category: FileCategory::Source(filescope_core::category::Language::Kotlin),
+            category: FileCategory::Source(soll_core::category::Language::Kotlin),
             content_hash: ContentHash::from_bytes(b"no-decls"),
             parsed: ParsedFile {
                 file_id,

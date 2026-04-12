@@ -61,7 +61,7 @@
         "relevant": "This is the core bug fix. REEX-003 and REEX-005 depend on re-export edges existing in the graph.",
         "timebound": "Single function modification with clear pattern to follow from existing import handling — completable in one session"
       },
-      "notes": "The ExportRecord's specifier is a ModuleSpecifier (SymbolId), same type as ImportRecord::specifier — so it resolves identically via ctx.interner. filescope_parser::types must be accessible from the graph crate (check Cargo.toml dependency).",
+      "notes": "The ExportRecord's specifier is a ModuleSpecifier (SymbolId), same type as ImportRecord::specifier — so it resolves identically via ctx.interner. soll_parser::types must be accessible from the graph crate (check Cargo.toml dependency).",
       "started_at": "2026-04-02T22:41:26.696484Z",
       "completed_at": "2026-04-02T22:41:27.194173Z"
     },

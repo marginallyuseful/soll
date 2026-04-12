@@ -1,8 +1,8 @@
-//! Core types and utilities shared across all filescope crates.
+//! Core types and utilities shared across all soll crates.
 //!
 //! Provides the foundational building blocks: error diagnostics, interned identifiers,
 //! string interning, workspace topology, and portable path addressing. Every other crate
-//! in the workspace depends on `filescope_core`.
+//! in the workspace depends on `soll_core`.
 
 pub mod annotations;
 pub mod category;
@@ -20,7 +20,7 @@ pub mod workspace;
 pub use annotations::{Annotation, Annotations};
 pub use category::{DataLanguage, FileCategory, Language};
 pub use concurrent_interner::ConcurrentInterner;
-pub use config::FilescopeConfig;
+pub use config::SollConfig;
 pub use error::{Diagnostic, DiagnosticBag, ErrorCode, LineColumn, Span};
 pub use ids::{FileId, ModuleSpecifier, SymbolId};
 pub use interner::{InternId, Interner, InternerExt};

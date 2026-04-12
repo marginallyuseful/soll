@@ -1,8 +1,8 @@
 //! Tests for the bun bun.lock parser (JSONC array-based format).
 
-use filescope_lockfile::parser::LockfileParser;
-use filescope_lockfile::parsers::bun::BunLockfileParser;
-use filescope_lockfile::types::LockfileFormat;
+use soll_lockfile::parser::LockfileParser;
+use soll_lockfile::parsers::bun::BunLockfileParser;
+use soll_lockfile::types::LockfileFormat;
 
 static FIXTURE: &str = include_str!("fixtures/bun.lock");
 

@@ -4,14 +4,14 @@
 //! These tests exercise the FACT-002 contract: correct xxHash3-64 hashing,
 //! determinism, hex formatting, and FactsMap CRUD / select behaviour.
 
-use filescope_core::annotations::Annotations;
-use filescope_core::category::{FileCategory, Language};
-use filescope_core::ids::FileId;
-use filescope_core::interner::InternId;
-use filescope_core::path::RootRelativePath;
-use filescope_core::selector::FactSelector;
-use filescope_facts::types::{ContentHash, FactsMap, FileFact};
-use filescope_parser::types::ParsedFile;
+use soll_core::annotations::Annotations;
+use soll_core::category::{FileCategory, Language};
+use soll_core::ids::FileId;
+use soll_core::interner::InternId;
+use soll_core::path::RootRelativePath;
+use soll_core::selector::FactSelector;
+use soll_facts::types::{ContentHash, FactsMap, FileFact};
+use soll_parser::types::ParsedFile;
 
 // ---------------------------------------------------------------------------
 // Helpers

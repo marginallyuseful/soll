@@ -6,18 +6,18 @@
 //! 2. `PhpResolver` resolves namespace-qualified specifiers to source files.
 //! 3. Unknown specifiers are returned as `External`.
 
-use filescope_core::annotations::Annotations;
-use filescope_core::category::{FileCategory, Language};
-use filescope_core::ids::FileId;
-use filescope_core::interner::Interner;
-use filescope_core::path::RootRelativePath;
-use filescope_core::MemoryFs;
-use filescope_facts::custom::php_exports::{PhpDeclaration, PhpDeclarationKind};
-use filescope_facts::types::{ContentHash, FactsMap, FileFact};
-use filescope_parser::types::ParsedFile;
-use filescope_resolver::php::PhpResolver;
-use filescope_resolver::php_index::PhpNamespaceIndex;
-use filescope_resolver::{Resolve, ResolvedModule};
+use soll_core::annotations::Annotations;
+use soll_core::category::{FileCategory, Language};
+use soll_core::ids::FileId;
+use soll_core::interner::Interner;
+use soll_core::path::RootRelativePath;
+use soll_core::MemoryFs;
+use soll_facts::custom::php_exports::{PhpDeclaration, PhpDeclarationKind};
+use soll_facts::types::{ContentHash, FactsMap, FileFact};
+use soll_parser::types::ParsedFile;
+use soll_resolver::php::PhpResolver;
+use soll_resolver::php_index::PhpNamespaceIndex;
+use soll_resolver::{Resolve, ResolvedModule};
 use std::path::Path;
 
 /// Constructs a `FileFact` for a PHP file with optional namespace and declarations.

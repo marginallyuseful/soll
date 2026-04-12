@@ -1,6 +1,6 @@
-//! Configuration types for the filescope pipeline.
+//! Configuration types for the soll pipeline.
 //!
-//! [`FilescopeConfig`] represents the contents of a `filescope.toml` file.
+//! [`SollConfig`] represents the contents of a `soll.toml` file.
 //! It controls which reducers and collectors are active in the pipeline.
 //! The struct uses serde with kebab-case field names and `deny_unknown_fields`
 //! so that typos in config files produce hard errors instead of silent misconfig.
@@ -17,9 +17,9 @@ fn default_true() -> bool {
     true
 }
 
-/// Top-level configuration for the filescope pipeline.
+/// Top-level configuration for the soll pipeline.
 ///
-/// Represents the full `filescope.toml` file. All sections are optional and
+/// Represents the full `soll.toml` file. All sections are optional and
 /// default to sensible values, so an empty TOML file is valid. Unknown keys
 /// at any level produce a hard deserialization error.
 ///
@@ -28,7 +28,7 @@ fn default_true() -> bool {
 /// all cached graph data is invalidated.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
-pub struct FilescopeConfig {
+pub struct SollConfig {
     /// Import resolution settings.
     #[serde(default)]
     pub resolve: ResolveConfig,
@@ -56,7 +56,7 @@ pub const KNOWN_PROVISIONS: &[&str] = &[
 /// helpful error messages listing valid options.
 pub const KNOWN_COLLECTORS: &[&str] = &["jest-mock", "dynamic-require", "react-lazy"];
 
-impl FilescopeConfig {
+impl SollConfig {
     /// Returns a config with all provisions and collectors disabled (pure core).
     ///
     /// The resulting pipeline uses only the `ExactMatchReducer` and no
@@ -78,7 +78,7 @@ impl FilescopeConfig {
 
     /// Returns a config with all provisions enabled.
     ///
-    /// Used by `filescope diagnose` to run the full pipeline and observe
+    /// Used by `soll diagnose` to run the full pipeline and observe
     /// which reducers actually resolve specifiers.
     pub fn all_provisions() -> Self {
         Self {
@@ -127,11 +127,11 @@ impl FilescopeConfig {
     ///
     /// Used by the graph crate to detect config changes for cache invalidation.
     pub fn content_hash(&self) -> u64 {
-        let canonical = toml::to_string(self).expect("FilescopeConfig always serializes to TOML");
+        let canonical = toml::to_string(self).expect("SollConfig always serializes to TOML");
         xxh3_64(canonical.as_bytes())
     }
 
-    /// Parses a `FilescopeConfig` from a TOML string.
+    /// Parses a `SollConfig` from a TOML string.
     ///
     /// Returns `Err(String)` when the TOML is syntactically invalid or contains
     /// unknown keys (enforced by `deny_unknown_fields` on every struct).
@@ -139,18 +139,18 @@ impl FilescopeConfig {
         toml::from_str(s).map_err(|e| e.to_string())
     }
 
-    /// Loads config from `filescope.toml` in `root`, or returns [`Default`] if missing.
+    /// Loads config from `soll.toml` in `root`, or returns [`Default`] if missing.
     ///
-    /// Reads `{root}/filescope.toml` through the provided [`Vfs`]. If the file does
-    /// not exist, returns `FilescopeConfig::default()`. If the file exists but
+    /// Reads `{root}/soll.toml` through the provided [`Vfs`]. If the file does
+    /// not exist, returns `SollConfig::default()`. If the file exists but
     /// contains invalid TOML or unknown keys, this function **panics** — a broken
     /// config file is a hard error that should not be silently ignored.
     pub fn load_or_default(root: &Path, vfs: &dyn Vfs) -> Self {
-        let config_path = root.join("filescope.toml");
+        let config_path = root.join("soll.toml");
         match vfs.read_to_string(&config_path) {
             Ok(contents) => Self::from_toml(&contents).unwrap_or_else(|e| {
                 panic!(
-                    "failed to parse filescope.toml at {}: {e}",
+                    "failed to parse soll.toml at {}: {e}",
                     config_path.display()
                 )
             }),

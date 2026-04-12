@@ -2,10 +2,10 @@
 //!
 //! Verifies that `get_affected_tests` correctly intersects the affected set
 //! with a test file list, which is the core operation that
-//! `FileScopeTestFilter` relies on via JNI.
+//! `SollTestFilter` relies on via JNI.
 
-use filescope_core::vfs::MemoryFs;
-use filescope_jni::FileScopeJni;
+use soll_core::vfs::MemoryFs;
+use soll_jni::SollJni;
 
 mod junit_filter {
     use super::*;
@@ -57,7 +57,7 @@ mod junit_filter {
     #[test]
     fn change_to_leaf_service_affects_direct_test() {
         let (fs, files) = build_project_with_tests();
-        let (inner, _) = FileScopeJni::build("project", &files, &fs);
+        let (inner, _) = SollJni::build("project", &files, &fs);
 
         let test_files = vec![
             "src/test/kotlin/com/example/UserServiceTest.kt".to_string(),
@@ -81,7 +81,7 @@ mod junit_filter {
     #[test]
     fn change_to_leaf_service_affects_transitive_test() {
         let (fs, files) = build_project_with_tests();
-        let (inner, _) = FileScopeJni::build("project", &files, &fs);
+        let (inner, _) = SollJni::build("project", &files, &fs);
 
         let test_files = vec![
             "src/test/kotlin/com/example/UserServiceTest.kt".to_string(),
@@ -105,7 +105,7 @@ mod junit_filter {
     #[test]
     fn change_to_leaf_service_does_not_affect_unrelated_test() {
         let (fs, files) = build_project_with_tests();
-        let (inner, _) = FileScopeJni::build("project", &files, &fs);
+        let (inner, _) = SollJni::build("project", &files, &fs);
 
         let test_files = vec![
             "src/test/kotlin/com/example/UserServiceTest.kt".to_string(),
@@ -131,7 +131,7 @@ mod junit_filter {
     #[test]
     fn no_changed_files_returns_empty_affected_tests() {
         let (fs, files) = build_project_with_tests();
-        let (inner, _) = FileScopeJni::build("project", &files, &fs);
+        let (inner, _) = SollJni::build("project", &files, &fs);
 
         let test_files = vec!["src/test/kotlin/com/example/UserServiceTest.kt".to_string()];
 
@@ -145,7 +145,7 @@ mod junit_filter {
     #[test]
     fn no_test_files_returns_empty_affected_tests() {
         let (fs, files) = build_project_with_tests();
-        let (inner, _) = FileScopeJni::build("project", &files, &fs);
+        let (inner, _) = SollJni::build("project", &files, &fs);
 
         let result = inner.get_affected_tests(
             &["src/main/kotlin/com/example/UserService.kt".to_string()],
@@ -162,7 +162,7 @@ mod junit_filter {
     #[test]
     fn affected_tests_json_has_expected_structure() {
         let (fs, files) = build_project_with_tests();
-        let json = filescope_jni::get_affected_tests_inner(
+        let json = soll_jni::get_affected_tests_inner(
             "project",
             &files,
             &["src/main/kotlin/com/example/PaymentService.kt".to_string()],

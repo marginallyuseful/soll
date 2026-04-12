@@ -10,13 +10,13 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use filescope_core::vfs::OsFs;
-use filescope_core::workspace::WorkspaceDiscovery;
-use filescope_core::FileId;
-use filescope_graph::affected::AffectedSet;
-use filescope_graph::facts_pipeline::{FactsPipelineBuilder, GraphBuildResult, PipelineInput};
-use filescope_graph::reducer::cache::ReducerCache;
-use filescope_resolver::composite_discovery::CompositeWorkspaceDiscovery;
+use soll_core::vfs::OsFs;
+use soll_core::workspace::WorkspaceDiscovery;
+use soll_core::FileId;
+use soll_graph::affected::AffectedSet;
+use soll_graph::facts_pipeline::{FactsPipelineBuilder, GraphBuildResult, PipelineInput};
+use soll_graph::reducer::cache::ReducerCache;
+use soll_resolver::composite_discovery::CompositeWorkspaceDiscovery;
 
 use crate::harness::{RepoFixture, RepoSpec};
 
@@ -91,7 +91,7 @@ pub fn assert_standard_suite(fixture: &RepoFixture, spec: &RepoSpec, output: &Re
         .diagnostics
         .diagnostics()
         .iter()
-        .filter(|d| d.code == filescope_core::ErrorCode::ParseError)
+        .filter(|d| d.code == soll_core::ErrorCode::ParseError)
         .count();
 
     assert!(
@@ -334,15 +334,15 @@ fn collect_php_files_recursive(
 ///
 /// Tries pnpm first, then package.json workspaces, and falls back to an
 /// empty topology when neither finds packages.
-/// The `vfs` parameter provides filesystem access -- use [`OsFs`](filescope_core::vfs::OsFs)
-/// for real filesystem access or [`MemoryFs`](filescope_core::vfs::MemoryFs) for testing.
+/// The `vfs` parameter provides filesystem access -- use [`OsFs`](soll_core::vfs::OsFs)
+/// for real filesystem access or [`MemoryFs`](soll_core::vfs::MemoryFs) for testing.
 pub fn discover_workspace(
     root: &Path,
-    vfs: &dyn filescope_core::vfs::Vfs,
-) -> filescope_core::workspace::WorkspaceTopology {
+    vfs: &dyn soll_core::vfs::Vfs,
+) -> soll_core::workspace::WorkspaceTopology {
     let discovery = CompositeWorkspaceDiscovery::default();
     match discovery.discover(root, vfs) {
         Ok(topology) => topology,
-        Err(_) => filescope_core::workspace::WorkspaceTopology::new(root.to_path_buf(), vec![]),
+        Err(_) => soll_core::workspace::WorkspaceTopology::new(root.to_path_buf(), vec![]),
     }
 }

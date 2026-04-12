@@ -18,10 +18,10 @@ pub struct VerifyArgs {
 
     /// Run only tests in crates affected by uncommitted changes.
     ///
-    /// Uses `filescope affected --base HEAD` to compute the affected set,
+    /// Uses `soll affected --base HEAD` to compute the affected set,
     /// maps affected files to their owning Cargo crate, and scopes
     /// `cargo nextest run` to only those packages. Falls back to the full
-    /// suite if filescope is unavailable or fails.
+    /// suite if soll is unavailable or fails.
     #[arg(long, conflicts_with = "filter")]
     pub affected: bool,
 }
@@ -184,15 +184,15 @@ pub fn run(args: VerifyArgs) -> Result<(), String> {
     let affected = if args.affected {
         match crate::affected::compute_affected_targets() {
             Ok(crate::affected::AffectedTargets::FilterExpression(expr)) => {
-                eprintln!("--- filescope: file-level filter: {expr} ---");
+                eprintln!("--- soll: file-level filter: {expr} ---");
                 AffectedScope::Filter(expr)
             }
             Ok(crate::affected::AffectedTargets::Packages(packages)) => {
                 if packages.is_empty() {
-                    eprintln!("--- filescope: no affected crates, skipping nextest ---");
+                    eprintln!("--- soll: no affected crates, skipping nextest ---");
                 } else {
                     eprintln!(
-                        "--- filescope: {} affected crate(s): {} ---",
+                        "--- soll: {} affected crate(s): {} ---",
                         packages.len(),
                         packages.join(", ")
                     );
@@ -200,9 +200,7 @@ pub fn run(args: VerifyArgs) -> Result<(), String> {
                 AffectedScope::Packages(packages)
             }
             Err(e) => {
-                eprintln!(
-                    "--- warning: filescope affected failed: {e}, falling back to full suite ---"
-                );
+                eprintln!("--- warning: soll affected failed: {e}, falling back to full suite ---");
                 AffectedScope::None
             }
         }
@@ -438,13 +436,13 @@ mod tests {
 
     #[test]
     fn verify_steps_with_affected_packages_scopes_nextest() {
-        let scope = pkgs(&["filescope-core", "filescope-parser"]);
+        let scope = pkgs(&["soll-core", "soll-parser"]);
         let steps = build_verify_steps(None, false, false, &scope).unwrap();
         assert_eq!(steps.len(), 3);
         let nextest = &steps[2];
         assert!(nextest.args.contains(&"-p".to_string()));
-        assert!(nextest.args.contains(&"filescope-core".to_string()));
-        assert!(nextest.args.contains(&"filescope-parser".to_string()));
+        assert!(nextest.args.contains(&"soll-core".to_string()));
+        assert!(nextest.args.contains(&"soll-parser".to_string()));
     }
 
     #[test]
@@ -465,14 +463,14 @@ mod tests {
 
     #[test]
     fn verify_steps_affected_conflicts_with_filter() {
-        let scope = pkgs(&["filescope-core"]);
+        let scope = pkgs(&["soll-core"]);
         let result = build_verify_steps(Some("test"), false, false, &scope);
         assert!(result.is_err());
     }
 
     #[test]
     fn verify_steps_affected_with_post_plan_adds_integration() {
-        let scope = pkgs(&["filescope-core"]);
+        let scope = pkgs(&["soll-core"]);
         let steps = build_verify_steps(None, false, true, &scope).unwrap();
         assert!(steps.iter().any(|s| s.label.contains("integration-tests")));
         assert!(steps.iter().any(|s| s.args.contains(&"-p".to_string())));
@@ -480,7 +478,7 @@ mod tests {
 
     #[test]
     fn verify_steps_affected_with_mutants_adds_mutants() {
-        let scope = pkgs(&["filescope-core"]);
+        let scope = pkgs(&["soll-core"]);
         let steps = build_verify_steps(None, true, false, &scope).unwrap();
         assert!(steps.iter().any(|s| s.label.contains("mutants")));
         assert!(steps.iter().any(|s| s.args.contains(&"-p".to_string())));
@@ -488,7 +486,7 @@ mod tests {
 
     #[test]
     fn verify_steps_affected_nextest_has_no_tests_pass_flag() {
-        let scope = pkgs(&["filescope-core"]);
+        let scope = pkgs(&["soll-core"]);
         let steps = build_verify_steps(None, false, false, &scope).unwrap();
         let nextest = &steps[2];
         assert!(nextest.args.contains(&"--no-tests=pass".to_string()));
@@ -496,37 +494,37 @@ mod tests {
 
     #[test]
     fn verify_steps_affected_nextest_label_shows_packages() {
-        let scope = pkgs(&["filescope-core", "filescope-parser"]);
+        let scope = pkgs(&["soll-core", "soll-parser"]);
         let steps = build_verify_steps(None, false, false, &scope).unwrap();
         let nextest = &steps[2];
-        assert!(nextest.label.contains("filescope-core"));
-        assert!(nextest.label.contains("filescope-parser"));
+        assert!(nextest.label.contains("soll-core"));
+        assert!(nextest.label.contains("soll-parser"));
     }
 
     // --- file-level filter tests ---
 
     #[test]
     fn verify_steps_with_filter_expression_uses_dash_e() {
-        let scope = filter("package(filescope-parser) & test(/^rust::/)");
+        let scope = filter("package(soll-parser) & test(/^rust::/)");
         let steps = build_verify_steps(None, false, false, &scope).unwrap();
         assert_eq!(steps.len(), 3);
         let nextest = &steps[2];
         assert!(nextest.args.contains(&"-E".to_string()));
         assert!(nextest
             .args
-            .contains(&"package(filescope-parser) & test(/^rust::/)".to_string()));
+            .contains(&"package(soll-parser) & test(/^rust::/)".to_string()));
     }
 
     #[test]
     fn verify_steps_filter_expression_conflicts_with_filter_flag() {
-        let scope = filter("package(filescope-parser) & test(/^rust::/)");
+        let scope = filter("package(soll-parser) & test(/^rust::/)");
         let result = build_verify_steps(Some("test"), false, false, &scope);
         assert!(result.is_err());
     }
 
     #[test]
     fn verify_steps_filter_expression_label_shows_expression() {
-        let scope = filter("package(filescope-parser) & test(/^rust::/)");
+        let scope = filter("package(soll-parser) & test(/^rust::/)");
         let steps = build_verify_steps(None, false, false, &scope).unwrap();
         let nextest = &steps[2];
         assert!(nextest.label.contains("rust::"));

@@ -1,17 +1,17 @@
 //! Tests for the reducer Pipeline executor.
 
-use filescope_core::annotations::Annotations;
-use filescope_graph::base_build::BaseGraphBuilder;
-use filescope_graph::reducer::builtins::barrel_classifier::{BarrelInfo, BARREL_KEY};
-use filescope_graph::reducer::cache::ReducerCache;
-use filescope_graph::reducer::pipeline::Pipeline;
-use filescope_graph::reducer::traits::{EnrichmentReducer, SpecifierReducer};
-use filescope_graph::reducer::types::{ReducerContext, SpecifierResolution};
+use soll_core::annotations::Annotations;
+use soll_graph::base_build::BaseGraphBuilder;
+use soll_graph::reducer::builtins::barrel_classifier::{BarrelInfo, BARREL_KEY};
+use soll_graph::reducer::cache::ReducerCache;
+use soll_graph::reducer::pipeline::Pipeline;
+use soll_graph::reducer::traits::{EnrichmentReducer, SpecifierReducer};
+use soll_graph::reducer::types::{ReducerContext, SpecifierResolution};
 use std::path::Path;
 
-use filescope_core::{DiagnosticBag, Interner, MemoryFs, WorkspaceTopology};
-use filescope_facts::collection::{collect_facts, CollectFactsContext};
-use filescope_facts::custom::registry::FactCollectorRegistry;
+use soll_core::{DiagnosticBag, Interner, MemoryFs, WorkspaceTopology};
+use soll_facts::collection::{collect_facts, CollectFactsContext};
+use soll_facts::custom::registry::FactCollectorRegistry;
 
 /// A test reducer that resolves relative specifiers by looking up in facts.
 #[derive(Debug)]

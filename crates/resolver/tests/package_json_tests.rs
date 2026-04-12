@@ -1,5 +1,5 @@
-use filescope_core::vfs::MemoryFs;
-use filescope_resolver::types::PackageJson;
+use soll_core::vfs::MemoryFs;
+use soll_resolver::types::PackageJson;
 use std::path::Path;
 
 // -- entry_point --

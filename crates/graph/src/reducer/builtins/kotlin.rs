@@ -7,10 +7,10 @@
 //! The reducer is language-scoped: it only handles imports originating from
 //! `.kt` files, returning [`SpecifierResolution::Skip`] for all other files.
 
-use filescope_core::path::{normalize_path, RootRelativePath};
-use filescope_core::FileId;
-use filescope_resolver::kotlin::KotlinResolver;
-use filescope_resolver::types::Resolve;
+use soll_core::path::{normalize_path, RootRelativePath};
+use soll_core::FileId;
+use soll_resolver::kotlin::KotlinResolver;
+use soll_resolver::types::Resolve;
 
 use crate::reducer::traits::SpecifierReducer;
 use crate::reducer::types::{ReducerContext, SpecifierResolution};
@@ -79,7 +79,7 @@ impl SpecifierReducer for KotlinReducer {
 
         let resolver = KotlinResolver::new(source_roots, workspace_packages);
         match resolver.resolve(specifier, from_file, ctx.interner, ctx.vfs) {
-            Ok(filescope_resolver::types::ResolvedModule::Source { path, .. }) => {
+            Ok(soll_resolver::types::ResolvedModule::Source { path, .. }) => {
                 // The resolver returns absolute paths (since source roots are absolute).
                 // Convert to root-relative for the graph.
                 let normalized = normalize_path(&path);
@@ -91,7 +91,7 @@ impl SpecifierReducer for KotlinReducer {
                     None => SpecifierResolution::Unresolved,
                 }
             }
-            Ok(filescope_resolver::types::ResolvedModule::External { package_name }) => {
+            Ok(soll_resolver::types::ResolvedModule::External { package_name }) => {
                 SpecifierResolution::External { package_name }
             }
             Err(_) => SpecifierResolution::Unresolved,

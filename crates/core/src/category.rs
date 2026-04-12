@@ -1,4 +1,4 @@
-//! File-type classification for the filescope static analysis pipeline.
+//! File-type classification for the soll static analysis pipeline.
 //!
 //! Every file that enters the graph needs a stable, exhaustive category so
 //! downstream components (parser selection, dependency resolution, hashing)
@@ -90,7 +90,7 @@ pub enum DataLanguage {
     Toml,
 }
 
-/// The broad category of a file as seen by the filescope pipeline.
+/// The broad category of a file as seen by the soll pipeline.
 ///
 /// This is the top-level dispatch type: most components switch on
 /// `FileCategory` first and then inspect the inner variant only when
@@ -119,7 +119,7 @@ impl FileCategory {
     /// # Examples
     ///
     /// ```
-    /// use filescope_core::category::{FileCategory, Language};
+    /// use soll_core::category::{FileCategory, Language};
     /// use std::path::Path;
     ///
     /// assert_eq!(

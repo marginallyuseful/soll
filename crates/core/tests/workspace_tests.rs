@@ -1,4 +1,4 @@
-use filescope_core::workspace::{WorkspaceDiscovery, WorkspacePackage, WorkspaceTopology};
+use soll_core::workspace::{WorkspaceDiscovery, WorkspacePackage, WorkspaceTopology};
 use std::path::PathBuf;
 
 #[test]
@@ -109,20 +109,20 @@ fn workspace_topology_root() {
 // Verify the trait is object-safe by using it as a trait object reference
 #[test]
 fn workspace_discovery_trait_is_object_safe() {
-    use filescope_core::vfs::Vfs;
+    use soll_core::vfs::Vfs;
     struct MockDiscovery;
     impl WorkspaceDiscovery for MockDiscovery {
         fn discover(
             &self,
             _root: &std::path::Path,
             _vfs: &dyn Vfs,
-        ) -> Result<WorkspaceTopology, filescope_core::error::DiagnosticBag> {
+        ) -> Result<WorkspaceTopology, soll_core::error::DiagnosticBag> {
             Ok(WorkspaceTopology::new(PathBuf::from("/mock"), vec![]))
         }
     }
 
     let discovery: &dyn WorkspaceDiscovery = &MockDiscovery;
-    let vfs = filescope_core::vfs::MemoryFs::new();
+    let vfs = soll_core::vfs::MemoryFs::new();
     let result = discovery.discover(std::path::Path::new("/test"), &vfs);
     assert!(result.is_ok());
     let topology = result.unwrap();

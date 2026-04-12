@@ -1,8 +1,8 @@
-use filescope_core::vfs::MemoryFs;
-use filescope_core::workspace::{WorkspacePackage, WorkspaceTopology};
-use filescope_core::Interner;
-use filescope_resolver::types::{Resolve, ResolvedModule};
-use filescope_resolver::typescript::TypeScriptResolver;
+use soll_core::vfs::MemoryFs;
+use soll_core::workspace::{WorkspacePackage, WorkspaceTopology};
+use soll_core::Interner;
+use soll_resolver::types::{Resolve, ResolvedModule};
+use soll_resolver::typescript::TypeScriptResolver;
 use std::path::PathBuf;
 
 fn make_workspace(fs: &mut MemoryFs) -> WorkspaceTopology {

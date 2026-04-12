@@ -2,7 +2,7 @@
 
 ## Problem
 
-The on-disk facts cache uses SQLite (`rusqlite` with WAL mode) to store ~70K entries totalling ~53MB. On every `filescope` invocation, **all** entries are loaded into an in-memory `HashMap` via a `SELECT *` scan. After open, SQLite is never queried again until `flush`.
+The on-disk facts cache uses SQLite (`rusqlite` with WAL mode) to store ~70K entries totalling ~53MB. On every `soll` invocation, **all** entries are loaded into an in-memory `HashMap` via a `SELECT *` scan. After open, SQLite is never queried again until `flush`.
 
 Measured preload cost: **~205ms** on personio-web (53MB DB, 70K rows). Memory: **~53MB** resident always, regardless of how many entries are actually accessed.
 
@@ -72,7 +72,7 @@ The tradeoff: redb files are ~20-30% larger on disk due to page checksums and CO
 - Implement `RedbFactsCache` in `crates/store/src/redb_cache.rs`
 - Switch CLI from `SqliteFactsCache` to `RedbFactsCache`
 - Remove `rusqlite` dependency and `sqlite.rs`
-- Cache file path: `.filescope/cache.redb`
+- Cache file path: `.soll/cache.redb`
 
 ## Out of scope
 

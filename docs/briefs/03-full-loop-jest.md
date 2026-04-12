@@ -4,11 +4,11 @@ Target repo: github-platform monorepo (internal)
 
 ## Problem
 
-file-scopr has comprehensive documentation and tooling infrastructure but zero core implementation. No crate beyond `xtask` and the empty `core` stub exists. To prove the architecture works end-to-end, we need the full data pipeline (parse → resolve → graph) plus a real integration (Jest) exercised against a real monorepo.
+soll has comprehensive documentation and tooling infrastructure but zero core implementation. No crate beyond `xtask` and the empty `core` stub exists. To prove the architecture works end-to-end, we need the full data pipeline (parse → resolve → graph) plus a real integration (Jest) exercised against a real monorepo.
 
 ## Target repo profile
 
-A pnpm monorepo (~787 TypeScript files, 0 TSX, ~75+ workspace packages) containing GitHub Actions, Lambda-based apps, shared libraries, and CDK infrastructure. Hosted at a private GitHub org (used only for cloning during integration tests — no references to the org name appear in file-scopr code or output).
+A pnpm monorepo (~787 TypeScript files, 0 TSX, ~75+ workspace packages) containing GitHub Actions, Lambda-based apps, shared libraries, and CDK infrastructure. Hosted at a private GitHub org (used only for cloning during integration tests — no references to the org name appear in soll code or output).
 
 **Structural characteristics:**
 
@@ -71,9 +71,9 @@ Build the core pipeline (parser → resolver → graph engine) and a Jest integr
 ## Desired outcome
 
 ```bash
-# End state: Jest integration consumes file-scopr graph to scope test runs
+# End state: Jest integration consumes soll graph to scope test runs
 cd /path/to/target-repo
-file-scopr affected --base main --files src/libs/logger/src/index.ts --format json
+soll affected --base main --files src/libs/logger/src/index.ts --format json
 # → returns affected files + affected test cases
 
 # Jest integration — file granularity:
@@ -126,7 +126,7 @@ This brief should produce **multiple plans** that can be implemented sequentiall
 
 ### Plan 5: napi bindings + Jest integration
 - napi-rs bindings exposing: `buildGraph`, `getAffectedFiles`, `getAffectedTests`, `getAffectedTestCases`
-- `@file-scopr/jest` — Jest integration that:
+- `@soll/jest` — Jest integration that:
   1. Reads Jest config to discover test file patterns (`testMatch` / `testPathPattern`)
   2. Calls `buildGraph` + `getAffectedFiles` via napi to determine affected test files (file granularity)
   3. Calls `getAffectedTestCases` to determine which `describe`/`it`/`test` blocks within affected files use affected symbols (symbol granularity)

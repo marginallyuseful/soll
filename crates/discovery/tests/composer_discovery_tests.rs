@@ -2,9 +2,9 @@
 //!
 //! All tests use [`MemoryFs`] so no real filesystem access occurs.
 
-use filescope_core::vfs::MemoryFs;
-use filescope_core::workspace::WorkspaceDiscovery;
-use filescope_discovery::ComposerWorkspaceDiscovery;
+use soll_core::vfs::MemoryFs;
+use soll_core::workspace::WorkspaceDiscovery;
+use soll_discovery::ComposerWorkspaceDiscovery;
 use std::path::Path;
 
 /// No composer.json present — should return an empty topology (not an error).

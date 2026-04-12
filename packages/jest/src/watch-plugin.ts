@@ -11,7 +11,7 @@
  */
 
 import type { JestHookSubscriber, UsageData } from "jest-watcher";
-import { FileScope, getGitRoot, getChangedFiles } from "@file-scopr/native";
+import { Soll, getGitRoot, getChangedFiles } from "@soll/native";
 import * as path from "path";
 
 /** Options passed to watch plugins by Jest. */
@@ -22,7 +22,7 @@ interface WatchPluginOptions {
 }
 
 /** Jest watch plugin that scopes test runs to files affected by git changes. */
-class FileScoprWatchPlugin {
+class SollWatchPlugin {
   private readonly gitRoot: string;
 
   /** Absolute paths of tests to run, computed eagerly on each file change. Null means run all. */
@@ -31,7 +31,7 @@ class FileScoprWatchPlugin {
   /** Whether git initialization failed — disables filtering for this session. */
   private readonly disabled: boolean;
 
-  private readonly scope: FileScope;
+  private readonly scope: Soll;
 
   /** Whether git initialization failed — disables filtering for this session. */
   private readonly disabled: boolean;
@@ -45,7 +45,7 @@ class FileScoprWatchPlugin {
       this.disabled = true;
     }
 
-    this.scope = new FileScope({ root: this.gitRoot, include: [] });
+    this.scope = new Soll({ root: this.gitRoot, include: [] });
   }
 
   /**
@@ -82,9 +82,9 @@ class FileScoprWatchPlugin {
   getUsageInfo(): UsageData {
     return {
       key: "s",
-      prompt: "filter by file-scopr affected files",
+      prompt: "filter by soll affected files",
     };
   }
 }
 
-export default FileScoprWatchPlugin;
+export default SollWatchPlugin;

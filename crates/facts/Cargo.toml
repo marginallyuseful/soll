@@ -1,5 +1,5 @@
 [package]
-name = "filescope-facts"
+name = "soll-facts"
 version = "0.1.0"
 edition.workspace = true
 license.workspace = true
@@ -8,14 +8,14 @@ license.workspace = true
 workspace = true
 
 [dependencies]
-filescope-core = { path = "../core" }
-filescope-git-index = { path = "../git-index" }
-filescope-parser = { path = "../parser" }
+soll-core = { path = "../core" }
+soll-git-index = { path = "../git-index" }
+soll-parser = { path = "../parser" }
 oxc_allocator = "=0.123.0"
 oxc_ast = "=0.123.0"
 oxc_parser = "=0.123.0"
 oxc_span = "=0.123.0"
-filescope-store = { path = "../store" }
+soll-store = { path = "../store" }
 bumpalo = "3"
 glob = "0.3"
 php-ast = "=0.4.0"

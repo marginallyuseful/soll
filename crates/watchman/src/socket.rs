@@ -25,7 +25,7 @@ const WATCHMAN_STATE_DIRS: &[&str] = &[
 /// # Examples
 ///
 /// ```no_run
-/// use filescope_watchman::socket::discover_socket;
+/// use soll_watchman::socket::discover_socket;
 ///
 /// if let Some(sock) = discover_socket() {
 ///     println!("Watchman socket at: {}", sock.display());

@@ -1,6 +1,6 @@
 //! Tests for RootRelativePath — verifies creation, conversion, ordering, and trait impls.
 
-use filescope_core::path::RootRelativePath;
+use soll_core::path::RootRelativePath;
 use std::collections::HashMap;
 use std::path::Path;
 

@@ -1,11 +1,11 @@
-//! Integration tests for `filescope_git_index`.
+//! Integration tests for `soll_git_index`.
 //!
 //! Test organisation:
 //! - v2 parsing (single entry, multiple entries, long path, error cases)
 //! - v4 parsing (prefix-compressed paths, no common prefix)
 //! - Real-repo round-trip against this repository's own `.git/index`
 
-use filescope_git_index::GitIndex;
+use soll_git_index::GitIndex;
 
 // ── v2 helpers ────────────────────────────────────────────────────────────────
 

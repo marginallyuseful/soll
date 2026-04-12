@@ -5,10 +5,8 @@
 //! Rust source, wraps it in AstContext::Rust, builds a CollectorContext, and
 //! calls collect().
 
-use filescope_core::{DiagnosticBag, FileId, Interner, Language, RootRelativePath};
-use filescope_facts::custom::traits::{
-    AstContext, AstRequirement, CollectorContext, FactCollector,
-};
+use soll_core::{DiagnosticBag, FileId, Interner, Language, RootRelativePath};
+use soll_facts::custom::traits::{AstContext, AstRequirement, CollectorContext, FactCollector};
 
 // ---------------------------------------------------------------------------
 // Shared helpers
@@ -32,7 +30,7 @@ fn parse_rust(source: &str) -> tree_sitter::Tree {
 fn collect_rust(
     collector: &dyn FactCollector,
     source: &str,
-) -> (filescope_core::annotations::Annotations, DiagnosticBag) {
+) -> (soll_core::annotations::Annotations, DiagnosticBag) {
     let tree = parse_rust(source);
     let mut interner = Interner::new();
     let mut diagnostics = DiagnosticBag::new();
@@ -40,8 +38,8 @@ fn collect_rust(
     let file_id = FileId::from_root_relative(&path, &mut interner);
 
     // Parse with RustParser for the imports slice.
-    let rust_parser = filescope_parser::RustParser;
-    let parsed = filescope_parser::traits::LanguageParser::parse(
+    let rust_parser = soll_parser::RustParser;
+    let parsed = soll_parser::traits::LanguageParser::parse(
         &rust_parser,
         source,
         &path,
@@ -68,7 +66,7 @@ fn collect_rust(
 
 mod rust_cfg_collector {
     use super::*;
-    use filescope_facts::custom::rust_cfg::{RustCfgCollector, RUST_CFG_KEY};
+    use soll_facts::custom::rust_cfg::{RustCfgCollector, RUST_CFG_KEY};
     use std::collections::HashMap;
 
     fn make_collector() -> RustCfgCollector {
@@ -245,7 +243,7 @@ mod tests {
 
 mod rust_test_detector {
     use super::*;
-    use filescope_facts::custom::rust_test::{
+    use soll_facts::custom::rust_test::{
         RustTestDetector, RUST_HAS_TEST_MODULE_KEY, RUST_TEST_FN_COUNT_KEY,
     };
 

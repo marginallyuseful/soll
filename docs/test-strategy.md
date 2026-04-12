@@ -1,4 +1,4 @@
-# FileScope — Test Strategy
+# Soll — Test Strategy
 
 Testing strategy optimized for AI agent (Claude Code) feedback loops, using TDD-guard-enforced red-green-refactor cycles.
 
@@ -108,7 +108,7 @@ Fuzz invariants that must hold for all inputs:
 
 ### Layer 3 — Oracle tests
 
-Resolver output compared against `tsc --traceResolution` on fixture files. The TypeScript compiler is the oracle — FileScope must agree with it on every resolution.
+Resolver output compared against `tsc --traceResolution` on fixture files. The TypeScript compiler is the oracle — Soll must agree with it on every resolution.
 
 ### Layer 4 — Integration tests
 
@@ -206,13 +206,13 @@ Configured via `.cargo/mutants.toml` with per-module examine/exclude globs.
 
 | # | Scenario | Expected |
 |---|----------|----------|
-| 1 | `filescope graph` | JSON with `ok`, `data`, `errors`, `timing` |
-| 2 | `filescope affected` | Affected set in `{ ok, data, errors, timing }` envelope |
-| 3 | `filescope affected --explain` | Includes fallback rationale per affected file |
-| 4 | `filescope inspect` | File's imports, exports, dependents |
-| 5 | `filescope diagnostics` | Fallbacks, ambiguities, parse errors |
-| 6 | `filescope cache status` | Hit rate, stale entries, size |
-| 7 | `filescope cache clear` | Cache cleared, confirmation in response |
+| 1 | `soll graph` | JSON with `ok`, `data`, `errors`, `timing` |
+| 2 | `soll affected` | Affected set in `{ ok, data, errors, timing }` envelope |
+| 3 | `soll affected --explain` | Includes fallback rationale per affected file |
+| 4 | `soll inspect` | File's imports, exports, dependents |
+| 5 | `soll diagnostics` | Fallbacks, ambiguities, parse errors |
+| 6 | `soll cache status` | Hit rate, stale entries, size |
+| 7 | `soll cache clear` | Cache cleared, confirmation in response |
 | 8 | JSON contract | Every command returns `{ ok, data, errors, timing }` |
 | 9 | Error output | Errors include file path, span, code, message, help |
 | 10 | `--format=pretty` | Human-readable rustc-style output |
@@ -275,10 +275,10 @@ A test helper clones repos at pinned commit hashes to `packages/jest/tests/.oss-
 ### Running
 
 ```bash
-pnpm --filter @file-scopr/jest test:oss   # sets FILESCOPE_OSS=1
+pnpm --filter @soll/jest test:oss   # sets SOLL_OSS=1
 ```
 
-Without `FILESCOPE_OSS=1`, all OSS tests gracefully skip (unit test run stays fast).
+Without `SOLL_OSS=1`, all OSS tests gracefully skip (unit test run stays fast).
 
 ### Target repos
 

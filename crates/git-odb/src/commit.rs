@@ -11,13 +11,13 @@
 /// ```
 ///
 /// This module extracts the tree OID and parent OIDs from the commit data,
-/// which is all FileScope needs for tree diffing and merge-base computation.
+/// which is all Soll needs for tree diffing and merge-base computation.
 use crate::util::hex_to_bytes;
 
 /// Parsed commit metadata needed for tree diffing and merge-base.
 ///
 /// Only the tree OID and parent OIDs are extracted; author, committer,
-/// and message are ignored since FileScope doesn't need them.
+/// and message are ignored since Soll doesn't need them.
 #[derive(Debug, Clone)]
 pub struct CommitInfo {
     /// The OID of the tree object this commit points to.

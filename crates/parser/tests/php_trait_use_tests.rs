@@ -11,8 +11,8 @@
 //! - In the global namespace (no `namespace` declaration), qualify as just the short name
 //! - Handle multiple classes each with their own trait uses in a single file
 
-use filescope_core::{DiagnosticBag, FileId, Interner, RootRelativePath};
-use filescope_parser::{LanguageParser, ParsedFile, PhpParser};
+use soll_core::{DiagnosticBag, FileId, Interner, RootRelativePath};
+use soll_parser::{LanguageParser, ParsedFile, PhpParser};
 
 /// Helper that runs `PhpParser::parse` on a PHP source snippet.
 ///

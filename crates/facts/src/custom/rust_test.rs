@@ -10,7 +10,7 @@
 //! These annotations enable downstream tools to quickly identify test files
 //! without re-parsing the source.
 
-use filescope_core::{category::Language, DiagnosticBag, Interner};
+use soll_core::{category::Language, DiagnosticBag, Interner};
 
 use crate::custom::traits::{
     AstContext, AstRequirement, CollectorContext, CollectorOutput, FactCollector,

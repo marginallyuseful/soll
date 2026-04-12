@@ -6,15 +6,15 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use filescope_lockfile::composite::compute_composite_hashes;
-use filescope_lockfile::diff::diff_lockfiles;
-use filescope_lockfile::parser::{detect_format, parser_for_path};
+use soll_lockfile::composite::compute_composite_hashes;
+use soll_lockfile::diff::diff_lockfiles;
+use soll_lockfile::parser::{detect_format, parser_for_path};
 
 /// Parses a lockfile at `path` using `content` and returns the composite hashes.
 fn parse_and_hash(
     path: &Path,
     content: &str,
-) -> std::collections::HashMap<String, filescope_lockfile::types::PackageCompositeHash> {
+) -> std::collections::HashMap<String, soll_lockfile::types::PackageCompositeHash> {
     let parser = parser_for_path(path).expect("parser must be found");
     let lockfile = parser.parse(content).expect("parse must succeed");
     compute_composite_hashes(&lockfile)
@@ -22,7 +22,7 @@ fn parse_and_hash(
 
 #[test]
 fn lockfile_cli_detect_format_for_known_filenames() {
-    use filescope_lockfile::types::LockfileFormat;
+    use soll_lockfile::types::LockfileFormat;
 
     assert_eq!(
         detect_format(Path::new("package-lock.json")),
@@ -122,12 +122,12 @@ fn lockfile_cli_full_pipeline_pnpm_package_added() {
 
 #[test]
 fn lockfile_cli_changed_packages_feed_into_affected_set() {
-    use filescope_core::annotations::Annotations;
-    use filescope_core::ids::FileId;
-    use filescope_core::interner::{Interner, InternerExt};
-    use filescope_core::path::RootRelativePath;
-    use filescope_graph::affected::AffectedSet;
-    use filescope_graph::types::{ExternalNode, FileNode, ImportGraph};
+    use soll_core::annotations::Annotations;
+    use soll_core::ids::FileId;
+    use soll_core::interner::{Interner, InternerExt};
+    use soll_core::path::RootRelativePath;
+    use soll_graph::affected::AffectedSet;
+    use soll_graph::types::{ExternalNode, FileNode, ImportGraph};
     use std::path::PathBuf;
 
     let mut interner = Interner::new();

@@ -1,8 +1,8 @@
-use filescope_store::blob_store::RedbBlobStore;
-use filescope_store::gc::{collect_cache_info, reachability_gc};
-use filescope_store::manifest::write_manifest;
-use filescope_store::traits::BlobCache;
-use filescope_store::types::{CachedFileCategory, CachedFileFact, CachedLanguage, Manifest};
+use soll_store::blob_store::RedbBlobStore;
+use soll_store::gc::{collect_cache_info, reachability_gc};
+use soll_store::manifest::write_manifest;
+use soll_store::traits::BlobCache;
+use soll_store::types::{CachedFileCategory, CachedFileFact, CachedLanguage, Manifest};
 use tempfile::TempDir;
 
 fn make_fact(hash: [u8; 8]) -> CachedFileFact {

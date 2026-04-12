@@ -1,6 +1,6 @@
-//! FileScope CLI — static import graph analyzer for TypeScript/Rust projects.
+//! Soll CLI — static import graph analyzer for TypeScript/Rust projects.
 //!
-//! The `filescope` binary exposes sub-commands for computing affected files and
+//! The `soll` binary exposes sub-commands for computing affected files and
 //! inspecting individual file edges. Source files and changed files are discovered
 //! automatically via git by default; explicit overrides are available via `--files`
 //! and `--changed`.
@@ -9,22 +9,22 @@
 //!
 //! ```text
 //! # Zero-config: discover files and changes automatically
-//! filescope affected --base main
+//! soll affected --base main
 //!
 //! # Override: explicit changed files
-//! filescope affected --changed a.ts b.ts
+//! soll affected --changed a.ts b.ts
 //!
 //! # Override: explicit source file list
-//! filescope affected --files src/a.ts src/b.ts --base main
+//! soll affected --files src/a.ts src/b.ts --base main
 //!
 //! # Include lockfile changes (diff against git HEAD):
-//! filescope affected --changed a.ts --lockfile-diff pnpm-lock.yaml
+//! soll affected --changed a.ts --lockfile-diff pnpm-lock.yaml
 //!
 //! # Fail with exit code 1 if any soft errors are present:
-//! filescope affected --changed a.ts --strict
+//! soll affected --changed a.ts --strict
 //!
 //! # Inspect a single file's edges:
-//! filescope inspect src/components/Button.tsx
+//! soll inspect src/components/Button.tsx
 //! ```
 
 use std::collections::HashSet;
@@ -35,36 +35,34 @@ use std::time::Instant;
 
 use clap::{Args, Parser, Subcommand};
 
-use filescope_cli::affected::{AffectedData, AffectedFiles};
-use filescope_cli::diagnose::{generate_toml_recommendation, DiagnoseResult};
-use filescope_cli::explain::explain_affected;
-use filescope_cli::graph_builder::{
-    build_graph, build_graph_with_mode, GraphBuildOptions, GraphTiming,
-};
-use filescope_cli::inspect::{inspect_file, InspectData};
-use filescope_cli::output::{
+use soll_cli::affected::{AffectedData, AffectedFiles};
+use soll_cli::diagnose::{generate_toml_recommendation, DiagnoseResult};
+use soll_cli::explain::explain_affected;
+use soll_cli::graph_builder::{build_graph, build_graph_with_mode, GraphBuildOptions, GraphTiming};
+use soll_cli::inspect::{inspect_file, InspectData};
+use soll_cli::output::{
     AnalysisData, CliError, CliResponse, ConfigData, FactsCacheTiming, FileTimingEntry,
     ParseProfile, ReducerGroupTiming, ReducerTiming, ResolveData, Timing,
 };
-use filescope_core::config::{FilescopeConfig, KNOWN_COLLECTORS};
-use filescope_core::vfs::OsFs;
-use filescope_facts::custom::dynamic_require::DynamicRequireCollector;
-use filescope_facts::custom::jest_mock::JestMockCollector;
-use filescope_facts::custom::react_lazy::ReactLazyCollector;
-use filescope_facts::custom::registry::FactCollectorRegistry;
-use filescope_graph::affected::AffectedSet;
-use filescope_store::git_cache::GitCache;
+use soll_core::config::{SollConfig, KNOWN_COLLECTORS};
+use soll_core::vfs::OsFs;
+use soll_facts::custom::dynamic_require::DynamicRequireCollector;
+use soll_facts::custom::jest_mock::JestMockCollector;
+use soll_facts::custom::react_lazy::ReactLazyCollector;
+use soll_facts::custom::registry::FactCollectorRegistry;
+use soll_graph::affected::AffectedSet;
+use soll_store::git_cache::GitCache;
 
-use filescope_lockfile::composite::compute_composite_hashes;
-use filescope_lockfile::diff::diff_lockfiles;
-use filescope_lockfile::parser::parser_for_path;
+use soll_lockfile::composite::compute_composite_hashes;
+use soll_lockfile::diff::diff_lockfiles;
+use soll_lockfile::parser::parser_for_path;
 
-/// FileScope — static import graph analyzer.
+/// Soll — static import graph analyzer.
 ///
 /// Scopes developer workflows (tests, lint, builds) to only the files affected
 /// by a change, including changes detected via lockfile diffs.
 #[derive(Parser, Debug)]
-#[command(name = "filescope", version)]
+#[command(name = "soll", version)]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -77,16 +75,16 @@ enum Command {
     Affected(AffectedArgs),
     /// Inspect a single file: show its forward (imports) and reverse (importedBy) edges.
     Inspect(InspectArgs),
-    /// Show the active configuration after merging filescope.toml with CLI overrides.
+    /// Show the active configuration after merging soll.toml with CLI overrides.
     Config(ConfigArgs),
-    /// Auto-detect required provisions and recommend a filescope.toml.
+    /// Auto-detect required provisions and recommend a soll.toml.
     Diagnose(DiagnoseArgs),
 }
 
 /// Arguments for the `diagnose` sub-command.
 #[derive(Args, Debug)]
 struct DiagnoseArgs {
-    /// Write the recommended config to filescope.toml instead of printing to stdout.
+    /// Write the recommended config to soll.toml instead of printing to stdout.
     #[arg(long)]
     write: bool,
 }
@@ -207,7 +205,7 @@ struct AffectedArgs {
     /// Enable a provision by name (repeatable). Provisions extend core resolution.
     ///
     /// Valid names: file-relative, tsconfig-paths, workspaces, package-manager, barrels.
-    /// Enables the named provision on top of the loaded filescope.toml config.
+    /// Enables the named provision on top of the loaded soll.toml config.
     #[arg(long = "provision")]
     provisions: Vec<String>,
 
@@ -220,7 +218,7 @@ struct AffectedArgs {
 
     /// Disable all provisions and collectors (pure core pipeline).
     ///
-    /// Overrides filescope.toml and any --provision / --collector flags.
+    /// Overrides soll.toml and any --provision / --collector flags.
     /// The resulting pipeline uses only ExactMatchReducer with no collectors.
     #[arg(long)]
     core_only: bool,
@@ -277,10 +275,10 @@ struct InspectArgs {
 }
 
 fn main() {
-    // One-time migration: remove legacy `.filescope/` directory if it exists.
-    // All cache data now lives in `.git/filescope/` (shared across worktrees).
+    // One-time migration: remove legacy `.soll/` directory if it exists.
+    // All cache data now lives in `.git/soll/` (shared across worktrees).
     if let Ok(cwd) = std::env::current_dir() {
-        let legacy_dir = cwd.join(".filescope");
+        let legacy_dir = cwd.join(".soll");
         if legacy_dir.is_dir() {
             let _ = std::fs::remove_dir_all(&legacy_dir);
         }
@@ -361,11 +359,11 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
     // The --include-untracked flag overrides this, forcing full discovery
     // even in CI-like mode (useful when local untracked files must be included).
     let mode = if (args.base.is_some() || !args.changed.is_empty()) && !args.include_untracked {
-        filescope_discovery::types::DiscoveryMode::GitTracked
+        soll_discovery::types::DiscoveryMode::GitTracked
     } else {
-        filescope_discovery::types::DiscoveryMode::Auto
+        soll_discovery::types::DiscoveryMode::Auto
     };
-    let base_config = FilescopeConfig::load_or_default(&cwd, &OsFs);
+    let base_config = SollConfig::load_or_default(&cwd, &OsFs);
     let config = merge_config(
         base_config,
         &args.provisions,
@@ -419,16 +417,16 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
     // Resolve changed file paths to FileIds via the interner.
     // FileIds are interned with root-relative paths, so we must convert
     // each changed file to a root-relative path before looking it up.
-    let mut changed_ids: Vec<filescope_core::FileId> = Vec::new();
+    let mut changed_ids: Vec<soll_core::FileId> = Vec::new();
     for path in &changed_file_paths {
         let abs = if path.is_absolute() {
             path.clone()
         } else {
             cwd.join(path)
         };
-        match filescope_core::path::RootRelativePath::from_absolute(&abs, &graph_input.root) {
+        match soll_core::path::RootRelativePath::from_absolute(&abs, &graph_input.root) {
             Some(rel) => match interner.lookup(rel.as_str()) {
-                Some(id) => changed_ids.push(filescope_core::FileId::new(id)),
+                Some(id) => changed_ids.push(soll_core::FileId::new(id)),
                 None => {
                     errors.push(CliError {
                         code: "CHANGED_FILE_NOT_IN_GRAPH".to_string(),
@@ -528,8 +526,8 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
     // Build a fact collector registry from the --collectors flag.
     let registry = build_registry_from_flag(args.collectors.as_deref());
 
-    // Load config from filescope.toml (or default if missing), then merge CLI flags.
-    let base_config = FilescopeConfig::load_or_default(&cwd, &OsFs);
+    // Load config from soll.toml (or default if missing), then merge CLI flags.
+    let base_config = SollConfig::load_or_default(&cwd, &OsFs);
     let config = merge_config(
         base_config,
         &args.provisions,
@@ -621,7 +619,7 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
 ///
 /// Builds the import graph with all provisions and collectors enabled,
 /// using [`Pipeline::execute_with_attribution`] to track which reducers
-/// resolved specifiers. Generates a recommended `filescope.toml` based
+/// resolved specifiers. Generates a recommended `soll.toml` based
 /// on what the project actually needs.
 fn run_diagnose(args: DiagnoseArgs) -> Result<(), i32> {
     let cwd = std::env::current_dir().map_err(|e| {
@@ -630,14 +628,14 @@ fn run_diagnose(args: DiagnoseArgs) -> Result<(), i32> {
     })?;
 
     // Build with all provisions to detect what the project needs.
-    let config = FilescopeConfig::all_provisions();
+    let config = SollConfig::all_provisions();
 
     // Use all collectors for full detection.
     let registry = FactCollectorRegistry::new().with_defaults();
 
     // Build using the graph_builder helper to get discovery + topology,
     // but use build_with_attribution via the facts pipeline directly.
-    use filescope_cli::graph_builder::build_graph_for_diagnose;
+    use soll_cli::graph_builder::build_graph_for_diagnose;
     let (result, attribution) =
         build_graph_for_diagnose(&cwd, &OsFs, registry, config).map_err(|e| {
             eprintln!("error: {e}");
@@ -648,7 +646,7 @@ fn run_diagnose(args: DiagnoseArgs) -> Result<(), i32> {
     let toml = generate_toml_recommendation(&diagnose_result);
 
     if args.write {
-        let config_path = cwd.join("filescope.toml");
+        let config_path = cwd.join("soll.toml");
         std::fs::write(&config_path, &toml).map_err(|e| {
             eprintln!("error: failed to write {}: {e}", config_path.display());
             1i32
@@ -663,7 +661,7 @@ fn run_diagnose(args: DiagnoseArgs) -> Result<(), i32> {
 
 /// Runs the `config` sub-command.
 ///
-/// Loads `filescope.toml` from the current directory, merges CLI flag
+/// Loads `soll.toml` from the current directory, merges CLI flag
 /// overrides (`--provision`, `--collector`, `--core-only`), and prints
 /// the resulting configuration as a [`CliResponse<ConfigData>`] JSON envelope.
 fn run_config(args: ConfigArgs) -> Result<(), i32> {
@@ -672,11 +670,11 @@ fn run_config(args: ConfigArgs) -> Result<(), i32> {
         1i32
     })?;
 
-    let base_config = FilescopeConfig::load_or_default(&cwd, &OsFs);
+    let base_config = SollConfig::load_or_default(&cwd, &OsFs);
 
-    // Check if filescope.toml exists on disk.
+    // Check if soll.toml exists on disk.
     let config_file = {
-        let path = cwd.join("filescope.toml");
+        let path = cwd.join("soll.toml");
         if path.exists() {
             Some(path.display().to_string())
         } else {
@@ -802,17 +800,17 @@ fn reducer_group(items: &[(String, u64)]) -> ReducerGroupTiming {
     }
 }
 
-/// Merges CLI flags into a [`FilescopeConfig`].
+/// Merges CLI flags into a [`SollConfig`].
 ///
 /// Applies `--provision` flags (enabling named provisions), `--collector` flags
-/// (validating names), and `--core-only` (overriding to [`FilescopeConfig::core_only`]).
+/// (validating names), and `--core-only` (overriding to [`SollConfig::core_only`]).
 /// Returns `Err(String)` for unknown provision or collector names.
 fn merge_config(
-    mut config: FilescopeConfig,
+    mut config: SollConfig,
     provisions: &[String],
     collectors: &[String],
     core_only: bool,
-) -> Result<FilescopeConfig, String> {
+) -> Result<SollConfig, String> {
     // Validate collector names early (before core_only override).
     for name in collectors {
         if !KNOWN_COLLECTORS.contains(&name.as_str()) {
@@ -825,7 +823,7 @@ fn merge_config(
     }
 
     if core_only {
-        return Ok(FilescopeConfig::core_only());
+        return Ok(SollConfig::core_only());
     }
 
     // Apply --provision flags.
@@ -905,10 +903,7 @@ fn resolve_changed_packages(args: &AffectedArgs) -> Result<HashSet<String>, Stri
 fn parse_and_hash(
     path: &std::path::Path,
     content: &str,
-) -> Result<
-    std::collections::HashMap<String, filescope_lockfile::types::PackageCompositeHash>,
-    String,
-> {
+) -> Result<std::collections::HashMap<String, soll_lockfile::types::PackageCompositeHash>, String> {
     let parser =
         parser_for_path(path).ok_or_else(|| format!("unsupported lockfile: {}", path.display()))?;
     let lockfile = parser
@@ -919,7 +914,7 @@ fn parse_and_hash(
 
 /// Opens the git-aware cache for the repository at `root`.
 ///
-/// The cache lives inside `.git/filescope/` (shared across worktrees) and
+/// The cache lives inside `.git/soll/` (shared across worktrees) and
 /// provides content-addressed blob storage and per-commit manifests.
 /// Returns `None` if `root` is not inside a git repository or if any
 /// underlying store fails to initialize.

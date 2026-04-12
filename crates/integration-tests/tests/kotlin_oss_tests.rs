@@ -8,16 +8,16 @@
 
 use std::time::Instant;
 
-use filescope_core::vfs::OsFs;
-use filescope_core::workspace::WorkspaceDiscovery;
-use filescope_core::ErrorCode;
-use filescope_discovery::MavenWorkspaceDiscovery;
-use filescope_graph::affected::AffectedSet;
-use filescope_graph::facts_pipeline::{FactsPipelineBuilder, GraphBuildResult, PipelineInput};
-use filescope_graph::reducer::cache::ReducerCache;
 use integration_tests::harness::RepoFixture;
 use integration_tests::repos;
 use integration_tests::suite::collect_kt_files;
+use soll_core::vfs::OsFs;
+use soll_core::workspace::WorkspaceDiscovery;
+use soll_core::ErrorCode;
+use soll_discovery::MavenWorkspaceDiscovery;
+use soll_graph::affected::AffectedSet;
+use soll_graph::facts_pipeline::{FactsPipelineBuilder, GraphBuildResult, PipelineInput};
+use soll_graph::reducer::cache::ReducerCache;
 
 mod kotlin_oss {
     use super::*;
@@ -36,14 +36,11 @@ mod kotlin_oss {
     fn build_graph(
         fixture: &RepoFixture,
         files: &[std::path::PathBuf],
-    ) -> (
-        GraphBuildResult,
-        filescope_core::workspace::WorkspaceTopology,
-    ) {
+    ) -> (GraphBuildResult, soll_core::workspace::WorkspaceTopology) {
         let vfs = OsFs;
         let topology = MavenWorkspaceDiscovery
             .discover(&fixture.root, &vfs)
-            .unwrap_or_else(|_| filescope_core::workspace::WorkspaceTopology::empty());
+            .unwrap_or_else(|_| soll_core::workspace::WorkspaceTopology::empty());
 
         let input = PipelineInput {
             files,

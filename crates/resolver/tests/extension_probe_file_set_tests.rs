@@ -6,7 +6,7 @@
 
 use rustc_hash::FxHashSet;
 
-use filescope_resolver::extension_probing::probe_extensions_with_set;
+use soll_resolver::extension_probing::probe_extensions_with_set;
 
 fn set_with(paths: &[&str]) -> FxHashSet<String> {
     paths.iter().map(|p| p.to_string()).collect()

@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 
-use filescope_core::{Diagnostic, ErrorCode, FileId, Interner};
+use soll_core::{Diagnostic, ErrorCode, FileId, Interner};
 
 use crate::types::ImportGraph;
 

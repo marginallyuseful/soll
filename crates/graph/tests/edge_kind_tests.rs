@@ -3,9 +3,9 @@
 //! These tests define correctness for FGRAPH-001. They run under the
 //! `edge_kind` filter: `cargo xtask verify --filter edge_kind`.
 
-use filescope_core::symbol_flow::SymbolFlow;
-use filescope_core::{FileId, Interner, SymbolId};
-use filescope_graph::types::{EdgeKind, FileEdge};
+use soll_core::symbol_flow::SymbolFlow;
+use soll_core::{FileId, Interner, SymbolId};
+use soll_graph::types::{EdgeKind, FileEdge};
 
 // ── EdgeKind trait bounds ──────────────────────────────────────────────────
 

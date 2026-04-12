@@ -9,11 +9,11 @@ use std::path::PathBuf;
 
 use rustc_hash::FxHashSet;
 
-use filescope_core::vfs::MemoryFs;
-use filescope_core::WorkspaceTopology;
-use filescope_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
-use filescope_graph::reducer::cache::ReducerCache;
-use filescope_resolver::extension_probing::{
+use soll_core::vfs::MemoryFs;
+use soll_core::WorkspaceTopology;
+use soll_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
+use soll_graph::reducer::cache::ReducerCache;
+use soll_resolver::extension_probing::{
     build_extension_index, probe_extensions_with_index, probe_extensions_with_set,
 };
 

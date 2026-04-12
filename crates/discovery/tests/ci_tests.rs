@@ -1,4 +1,4 @@
-use filescope_discovery::ci::is_ci;
+use soll_discovery::ci::is_ci;
 
 #[test]
 fn is_ci_returns_bool_without_panicking() {

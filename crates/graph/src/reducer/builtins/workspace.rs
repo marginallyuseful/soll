@@ -5,9 +5,9 @@
 
 use std::path::Path;
 
-use filescope_core::path::RootRelativePath;
-use filescope_core::FileId;
-use filescope_resolver::typescript::resolve_workspace_package;
+use soll_core::path::RootRelativePath;
+use soll_core::FileId;
+use soll_resolver::typescript::resolve_workspace_package;
 
 use crate::reducer::traits::SpecifierReducer;
 use crate::reducer::types::{CacheScope, ReducerContext, SpecifierResolution};

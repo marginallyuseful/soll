@@ -3,7 +3,7 @@
 //! These tests verify serialization shape and the `skip_serializing_if` behavior
 //! that omits `factsCache` from the JSON envelope when caching is disabled.
 
-use filescope_cli::output::{FactsCacheTiming, Timing};
+use soll_cli::output::{FactsCacheTiming, Timing};
 
 /// Verifies that `FactsCacheTiming` serializes to the expected camelCase JSON
 /// shape with all six fields present.

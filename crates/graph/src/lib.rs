@@ -20,4 +20,4 @@ pub use facts_pipeline::{FactsPipelineBuilder, GraphBuildResult};
 pub use types::{EdgeKind, ExternalNode, FileEdge, FileNode, ImportGraph};
 
 /// Re-export ContentHash from the facts crate (canonical source).
-pub use filescope_facts::types::ContentHash;
+pub use soll_facts::types::ContentHash;

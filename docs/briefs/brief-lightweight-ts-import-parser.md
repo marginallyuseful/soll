@@ -2,7 +2,7 @@
 
 ## Problem
 
-The `filescope-parser` crate depends on 5 `oxc_*` crates (pinned at `=0.123.0`) which pull in ~160 transitive dependency lines. OXC is a full-featured JavaScript/TypeScript parser that builds a complete AST — but FileScope only reads **module-level static import/export statements**. We parse the entire program (expressions, statements, control flow, class bodies, etc.) only to iterate `program.body` and match on `ImportDeclaration`, `ExportNamedDeclaration`, `ExportDefaultDeclaration`, and `ExportAllDeclaration`.
+The `soll-parser` crate depends on 5 `oxc_*` crates (pinned at `=0.123.0`) which pull in ~160 transitive dependency lines. OXC is a full-featured JavaScript/TypeScript parser that builds a complete AST — but Soll only reads **module-level static import/export statements**. We parse the entire program (expressions, statements, control flow, class bodies, etc.) only to iterate `program.body` and match on `ImportDeclaration`, `ExportNamedDeclaration`, `ExportDefaultDeclaration`, and `ExportAllDeclaration`.
 
 ### Costs of the current approach
 
@@ -220,11 +220,11 @@ Before committing to a custom parser, we should prototype and measure:
 
 3. **Performance**: Benchmark parse time per file on a representative corpus (swr repo: ~200 files, jest repo: ~1000 files). Target: equal or faster than OXC for import/export extraction.
 
-4. **Compile time**: Measure `cargo build -p filescope-parser` with OXC vs custom. Target: measurable improvement.
+4. **Compile time**: Measure `cargo build -p soll-parser` with OXC vs custom. Target: measurable improvement.
 
 5. **Binary size**: Measure the parser crate's contribution to the final binary. Target: measurable reduction.
 
-6. **Dependency count**: Target: zero external dependencies beyond `filescope-core`.
+6. **Dependency count**: Target: zero external dependencies beyond `soll-core`.
 
 ## Benchmarking strategy
 
@@ -234,10 +234,10 @@ Before committing to a custom parser, we should prototype and measure:
 |--------|-----|----------|
 | **Parse throughput** (files/sec, MB/sec) | `criterion` benchmark, per-file and batched | OXC `parse_typescript()` on same input |
 | **Parse latency** (p50/p99 per file) | `criterion` with individual file samples | OXC on same files |
-| **Cold compile time** | `cargo build -p filescope-parser --timings` after `cargo clean -p filescope-parser` | OXC-based crate |
+| **Cold compile time** | `cargo build -p soll-parser --timings` after `cargo clean -p soll-parser` | OXC-based crate |
 | **Incremental compile time** | Touch `src/lib.rs`, rebuild | OXC-based crate |
-| **Binary size contribution** | `cargo bloat --crates -p filescope-parser` or `cargo bloat --crates -p filescope-cli` | OXC-based build |
-| **Dependency count** | `cargo tree -p filescope-parser -e no-dev \| wc -l` | 162 lines (current) |
+| **Binary size contribution** | `cargo bloat --crates -p soll-parser` or `cargo bloat --crates -p soll-cli` | OXC-based build |
+| **Dependency count** | `cargo tree -p soll-parser -e no-dev \| wc -l` | 162 lines (current) |
 | **Peak memory** | `/usr/bin/time -l` on a batch parse of the jest corpus | OXC on same corpus |
 
 ### Corpus
@@ -316,7 +316,7 @@ Ship the custom parser if **all** of the following hold:
 
 2. **Expand**: If the spike shows promise, add export parsing (all forms including inline type modifiers, decorators, hashbang). Run against the full test suite.
 
-3. **Validate**: Run the OSS integration tests (`pnpm --filter @file-scopr/jest test:oss`) with the custom parser swapped in. Compare static import graph edges.
+3. **Validate**: Run the OSS integration tests (`pnpm --filter @soll/jest test:oss`) with the custom parser swapped in. Compare static import graph edges.
 
 4. **Benchmark**: Run the full benchmark suite (throughput, compile time, binary size, memory). Compare against decision gate criteria.
 

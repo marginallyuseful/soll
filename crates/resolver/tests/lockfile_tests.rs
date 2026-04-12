@@ -2,11 +2,11 @@
 //!
 //! Tests use real-world lockfile fixture snippets from crates/lockfile/tests/fixtures/.
 
-use filescope_resolver::dependency_index::DependencyIndex;
-use filescope_resolver::lockfile::npm::parse_npm_lockfile;
-use filescope_resolver::lockfile::pnpm::parse_pnpm_lockfile;
-use filescope_resolver::lockfile::yarn1::parse_yarn1_lockfile;
-use filescope_resolver::lockfile::yarn_berry::parse_yarn_berry_lockfile;
+use soll_resolver::dependency_index::DependencyIndex;
+use soll_resolver::lockfile::npm::parse_npm_lockfile;
+use soll_resolver::lockfile::pnpm::parse_pnpm_lockfile;
+use soll_resolver::lockfile::yarn1::parse_yarn1_lockfile;
+use soll_resolver::lockfile::yarn_berry::parse_yarn_berry_lockfile;
 
 mod npm_lockfile {
     use super::*;
@@ -167,9 +167,9 @@ mod yarn_berry_lockfile {
 mod lockfile_detection {
     use std::path::Path;
 
-    use filescope_core::MemoryFs;
-    use filescope_resolver::dependency_index::DependencyIndex;
-    use filescope_resolver::lockfile::{load_dependency_index, lockfile_content_hash};
+    use soll_core::MemoryFs;
+    use soll_resolver::dependency_index::DependencyIndex;
+    use soll_resolver::lockfile::{load_dependency_index, lockfile_content_hash};
 
     const NPM_FIXTURE: &str = include_str!("../../lockfile/tests/fixtures/package-lock-v2.json");
     const PNPM_FIXTURE: &str = include_str!("../../lockfile/tests/fixtures/pnpm-lock-v9.yaml");

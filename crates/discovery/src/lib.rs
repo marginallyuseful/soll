@@ -1,8 +1,8 @@
-//! `filescope-discovery` — automatic source file discovery for FileScope.
+//! `soll-discovery` — automatic source file discovery for Soll.
 //!
 //! # Why this crate exists
 //!
-//! Before FileScope can parse imports or build a dependency graph, it needs to
+//! Before Soll can parse imports or build a dependency graph, it needs to
 //! know which source files exist in the project and which ones changed. This
 //! crate provides that "file discovery" layer, abstracting over git operations
 //! to produce a [`SourceSnapshot`] containing both the full file list and the
@@ -11,7 +11,7 @@
 //! # How to use
 //!
 //! ```rust
-//! use filescope_discovery::{DiscoveryOptions, ExplicitSources, SourceDiscovery};
+//! use soll_discovery::{DiscoveryOptions, ExplicitSources, SourceDiscovery};
 //! use std::path::{Path, PathBuf};
 //!
 //! let mut sources = ExplicitSources::new(vec![

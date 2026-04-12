@@ -1,17 +1,17 @@
-//! Tests for wiring FilescopeConfig into FactsPipelineBuilder.
+//! Tests for wiring SollConfig into FactsPipelineBuilder.
 
 mod config_pipeline_wiring {
     use std::path::{Path, PathBuf};
 
-    use filescope_core::config::FilescopeConfig;
-    use filescope_core::workspace::WorkspaceTopology;
-    use filescope_core::MemoryFs;
-    use filescope_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
-    use filescope_graph::reducer::cache::ReducerCache;
-    use filescope_graph::types::EdgeKind;
+    use soll_core::config::SollConfig;
+    use soll_core::workspace::WorkspaceTopology;
+    use soll_core::MemoryFs;
+    use soll_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
+    use soll_graph::reducer::cache::ReducerCache;
+    use soll_graph::types::EdgeKind;
 
     /// Helper: build a minimal graph with two TS files to verify the pipeline runs.
-    fn build_with_config(config: FilescopeConfig) -> (usize, usize) {
+    fn build_with_config(config: SollConfig) -> (usize, usize) {
         let mut fs = MemoryFs::new();
         let root = Path::new("/project");
         fs.add_file("/project/src/index.ts", "export const x = 1;");
@@ -41,13 +41,13 @@ mod config_pipeline_wiring {
 
     #[test]
     fn default_config_produces_valid_graph() {
-        let (nodes, _edges) = build_with_config(FilescopeConfig::default());
+        let (nodes, _edges) = build_with_config(SollConfig::default());
         assert_eq!(nodes, 2, "should have 2 nodes from 2 files");
     }
 
     #[test]
     fn with_config_accepts_custom_config() {
-        let mut cfg = FilescopeConfig::default();
+        let mut cfg = SollConfig::default();
         cfg.resolve.workspaces = false;
         let (nodes, _edges) = build_with_config(cfg);
         assert_eq!(nodes, 2);
@@ -55,7 +55,7 @@ mod config_pipeline_wiring {
 
     #[test]
     fn all_reducers_disabled_still_builds_graph() {
-        let mut cfg = FilescopeConfig::default();
+        let mut cfg = SollConfig::default();
         cfg.resolve.file_relative = false;
         cfg.resolve.workspaces = false;
         cfg.analysis.barrels = false;
@@ -88,7 +88,7 @@ mod config_pipeline_wiring {
             resolved_manifest: None,
         };
         let (result, _timing) = FactsPipelineBuilder::new()
-            .with_config(FilescopeConfig::default())
+            .with_config(SollConfig::default())
             .build(&input, &mut ReducerCache::new());
         assert!(
             result.graph.edge_count() > 0,
@@ -108,7 +108,7 @@ mod config_pipeline_wiring {
         ];
         let topology = WorkspaceTopology::new(root.to_path_buf(), vec![]);
 
-        let mut cfg = FilescopeConfig::default();
+        let mut cfg = SollConfig::default();
         cfg.resolve.file_relative = false;
         cfg.resolve.workspaces = false;
 
@@ -133,11 +133,11 @@ mod config_pipeline_wiring {
         let index_id = result
             .interner
             .lookup("src/index.ts")
-            .map(filescope_core::FileId::new);
+            .map(soll_core::FileId::new);
         let util_id = result
             .interner
             .lookup("src/util.ts")
-            .map(filescope_core::FileId::new);
+            .map(soll_core::FileId::new);
 
         if let (Some(iid), Some(uid)) = (index_id, util_id) {
             let resolved_to_util: Vec<_> = result
@@ -155,12 +155,12 @@ mod config_pipeline_wiring {
 
 /// Tests for the config-driven pipeline composition with the full reducer ordering.
 mod core_pipeline_composition {
-    use filescope_core::config::FilescopeConfig;
-    use filescope_graph::compose::compose_pipeline;
+    use soll_core::config::SollConfig;
+    use soll_graph::compose::compose_pipeline;
 
     #[test]
     fn always_includes_exact_match() {
-        let cfg = FilescopeConfig::default();
+        let cfg = SollConfig::default();
         let pipeline = compose_pipeline(&cfg);
         let debug = format!("{:?}", pipeline);
         assert!(
@@ -171,7 +171,7 @@ mod core_pipeline_composition {
 
     #[test]
     fn all_disabled_still_has_exact_match() {
-        let mut cfg = FilescopeConfig::default();
+        let mut cfg = SollConfig::default();
         cfg.resolve.file_relative = false;
         cfg.resolve.workspaces = false;
         cfg.analysis.barrels = false;
@@ -185,7 +185,7 @@ mod core_pipeline_composition {
 
     #[test]
     fn file_relative_includes_file_relative_reducer() {
-        let cfg = FilescopeConfig::default(); // file_relative defaults to true
+        let cfg = SollConfig::default(); // file_relative defaults to true
         let pipeline = compose_pipeline(&cfg);
         let debug = format!("{:?}", pipeline);
         assert!(
@@ -196,7 +196,7 @@ mod core_pipeline_composition {
 
     #[test]
     fn file_relative_false_excludes_file_relative_reducer() {
-        let mut cfg = FilescopeConfig::default();
+        let mut cfg = SollConfig::default();
         cfg.resolve.file_relative = false;
         let pipeline = compose_pipeline(&cfg);
         let debug = format!("{:?}", pipeline);
@@ -208,7 +208,7 @@ mod core_pipeline_composition {
 
     #[test]
     fn file_relative_includes_extension_probe() {
-        let cfg = FilescopeConfig::default();
+        let cfg = SollConfig::default();
         let pipeline = compose_pipeline(&cfg);
         let debug = format!("{:?}", pipeline);
         assert!(
@@ -219,7 +219,7 @@ mod core_pipeline_composition {
 
     #[test]
     fn file_relative_false_excludes_extension_probe() {
-        let mut cfg = FilescopeConfig::default();
+        let mut cfg = SollConfig::default();
         cfg.resolve.file_relative = false;
         let pipeline = compose_pipeline(&cfg);
         let debug = format!("{:?}", pipeline);
@@ -231,7 +231,7 @@ mod core_pipeline_composition {
 
     #[test]
     fn ordering_exact_match_before_file_relative() {
-        let cfg = FilescopeConfig::default();
+        let cfg = SollConfig::default();
         let pipeline = compose_pipeline(&cfg);
         let debug = format!("{:?}", pipeline);
         let exact_pos = debug.find("ExactMatch").expect("ExactMatch missing");
@@ -244,7 +244,7 @@ mod core_pipeline_composition {
 
     #[test]
     fn ordering_file_relative_before_extension_probe() {
-        let cfg = FilescopeConfig::default();
+        let cfg = SollConfig::default();
         let pipeline = compose_pipeline(&cfg);
         let debug = format!("{:?}", pipeline);
         let relative_pos = debug.find("FileRelative").expect("FileRelative missing");

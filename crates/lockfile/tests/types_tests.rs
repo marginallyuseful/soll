@@ -1,8 +1,6 @@
 //! Tests for lockfile types: LockfileFormat, PackageSnapshot, ParsedLockfile, PackageCompositeHash.
 
-use filescope_lockfile::types::{
-    LockfileFormat, PackageCompositeHash, PackageSnapshot, ParsedLockfile,
-};
+use soll_lockfile::types::{LockfileFormat, PackageCompositeHash, PackageSnapshot, ParsedLockfile};
 use std::collections::{BTreeMap, HashMap};
 
 #[test]

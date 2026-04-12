@@ -1,4 +1,4 @@
-use filescope_core::{
+use soll_core::{
     Diagnostic, DiagnosticBag, ErrorCode, FileId, InternId, Interner, InternerExt, ModuleSpecifier,
     Span, SymbolId, WorkspaceDiscovery, WorkspacePackage, WorkspaceTopology,
 };
@@ -78,7 +78,7 @@ fn integration_end_to_end_workflow() {
 
 #[test]
 fn integration_workspace_discovery_trait_usable() {
-    use filescope_core::vfs::Vfs;
+    use soll_core::vfs::Vfs;
     struct NullDiscovery;
     impl WorkspaceDiscovery for NullDiscovery {
         fn discover(
@@ -91,7 +91,7 @@ fn integration_workspace_discovery_trait_usable() {
     }
 
     let discovery = NullDiscovery;
-    let vfs = filescope_core::vfs::MemoryFs::new();
+    let vfs = soll_core::vfs::MemoryFs::new();
     let result = discovery.discover(Path::new("/test"), &vfs);
     assert!(result.is_ok());
 }

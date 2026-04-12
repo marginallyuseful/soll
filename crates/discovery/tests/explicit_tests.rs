@@ -1,4 +1,4 @@
-use filescope_discovery::{DiscoveryOptions, ExplicitSources, SourceDiscovery};
+use soll_discovery::{DiscoveryOptions, ExplicitSources, SourceDiscovery};
 use std::path::{Path, PathBuf};
 
 #[test]

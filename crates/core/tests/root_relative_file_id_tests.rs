@@ -4,9 +4,9 @@
 //! are consistent with the underlying `RootRelativePath` string, ensuring
 //! the interner key and the display path always agree.
 
-use filescope_core::ids::FileId;
-use filescope_core::interner::Interner;
-use filescope_core::path::RootRelativePath;
+use soll_core::ids::FileId;
+use soll_core::interner::Interner;
+use soll_core::path::RootRelativePath;
 
 #[test]
 fn from_root_relative_interns_path_string() {

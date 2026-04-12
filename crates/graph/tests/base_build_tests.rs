@@ -2,11 +2,11 @@
 
 use std::path::Path;
 
-use filescope_core::{DiagnosticBag, FileId, Interner, MemoryFs};
-use filescope_facts::collection::{collect_facts, CollectFactsContext};
-use filescope_facts::custom::registry::FactCollectorRegistry;
-use filescope_facts::types::FactsMap;
-use filescope_graph::base_build::BaseGraphBuilder;
+use soll_core::{DiagnosticBag, FileId, Interner, MemoryFs};
+use soll_facts::collection::{collect_facts, CollectFactsContext};
+use soll_facts::custom::registry::FactCollectorRegistry;
+use soll_facts::types::FactsMap;
+use soll_graph::base_build::BaseGraphBuilder;
 
 #[test]
 fn base_build_empty_facts_returns_empty_graph() {

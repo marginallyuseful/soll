@@ -5,13 +5,13 @@
 
 use std::path::Path;
 
-use filescope_core::{MemoryFs, WorkspaceTopology};
-use filescope_graph::affected::AffectedSet;
-use filescope_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
-use filescope_graph::reducer::cache::ReducerCache;
+use soll_core::{MemoryFs, WorkspaceTopology};
+use soll_graph::affected::AffectedSet;
+use soll_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
+use soll_graph::reducer::cache::ReducerCache;
 
 /// Builds a small Kotlin project on a MemoryFs using conventional layout.
-fn build_kotlin_project() -> filescope_graph::facts_pipeline::GraphBuildResult {
+fn build_kotlin_project() -> soll_graph::facts_pipeline::GraphBuildResult {
     let mut fs = MemoryFs::new();
 
     // Conventional Kotlin source root: src/main/kotlin/

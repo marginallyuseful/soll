@@ -12,16 +12,16 @@
 //! - [`to_cached`] — resolves all `InternId`s to strings for serialisation.
 //! - [`from_cached`] — interns all strings back into a (possibly fresh) interner.
 
-use filescope_core::annotations::{Annotation, Annotations};
-use filescope_core::category::{DataLanguage, FileCategory, Language};
-use filescope_core::interner::{InternId, Interner};
-use filescope_core::path::RootRelativePath;
-use filescope_core::{ConcurrentInterner, FileId, ModuleSpecifier, Span, SymbolId};
-use filescope_parser::types::{
+use soll_core::annotations::{Annotation, Annotations};
+use soll_core::category::{DataLanguage, FileCategory, Language};
+use soll_core::interner::{InternId, Interner};
+use soll_core::path::RootRelativePath;
+use soll_core::{ConcurrentInterner, FileId, ModuleSpecifier, Span, SymbolId};
+use soll_parser::types::{
     DynamicImportRecord, ExportKind, ExportRecord, ExportedName, ImportRecord, ImportedName,
     ParsedFile,
 };
-use filescope_store::types::{
+use soll_store::types::{
     CachedAnnotation, CachedDataLanguage, CachedDynamicImportRecord, CachedExportKind,
     CachedExportRecord, CachedExportedName, CachedFileCategory, CachedFileFact, CachedImportRecord,
     CachedImportedName, CachedLanguage, CachedSpan,

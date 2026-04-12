@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "FileScope Task Plan",
+  "title": "Soll Task Plan",
   "description": "A plan containing SMART tasks for AI agent implementation via TDD.",
   "type": "object",
   "required": ["tasks", "phases"],

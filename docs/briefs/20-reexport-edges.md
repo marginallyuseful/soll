@@ -2,7 +2,7 @@
 
 ## Problem Statement
 
-`filescope inspect <file>` does not show import edges for re-export statements:
+`soll inspect <file>` does not show import edges for re-export statements:
 
 ```ts
 // libs/jwt/src/index.ts

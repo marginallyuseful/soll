@@ -1,4 +1,4 @@
-use filescope_discovery::{DiscoveryError, DiscoveryMode, DiscoveryOptions, SourceSnapshot};
+use soll_discovery::{DiscoveryError, DiscoveryMode, DiscoveryOptions, SourceSnapshot};
 use std::path::PathBuf;
 
 #[test]

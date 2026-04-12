@@ -1,11 +1,11 @@
-# Brief: `filescope affected` (complete) + `filescope inspect` (new)
+# Brief: `soll affected` (complete) + `soll inspect` (new)
 
 ## Context
 
 `crates/cli` currently implements only a partial `affected` command: discovery and lockfile
 diffing work, but the import graph is never built and no affected-set computation happens.
 The output is a raw JSON blob that does not follow the contract defined in `tech-strategy.md`.
-`filescope inspect` does not exist.
+`soll inspect` does not exist.
 
 All other CLI commands (`graph`, `diagnostics`, `cache`) are deferred —
 see the `[TODO]` markers in `docs/tech-strategy.md`.
@@ -46,11 +46,11 @@ commands use it. Errors follow the structured diagnostic format from `tech-strat
 ## 2 — Shared `WorkspaceTopology` helper
 
 `WorkspaceTopology` construction is currently duplicated inside the napi layer. It must be
-extracted into `filescope_core` (or a new `filescope_workspace` crate if the logic grows)
+extracted into `soll_core` (or a new `soll_workspace` crate if the logic grows)
 so both CLI and napi share exactly one implementation.
 
 ```rust
-// filescope_core::workspace (or filescope_workspace)
+// soll_core::workspace (or soll_workspace)
 pub fn discover_topology(root: &Path, vfs: &dyn Vfs) -> Result<WorkspaceTopology, WorkspaceError>;
 ```
 
@@ -100,7 +100,7 @@ Internally this runs:
 
 ---
 
-## 4 — `filescope affected` (complete)
+## 4 — `soll affected` (complete)
 
 ### Current state
 
@@ -113,7 +113,7 @@ Internally this runs:
 ### Target behaviour
 
 ```
-filescope affected [--base <ref>] [--files <file>...] [--changed <file>...]
+soll affected [--base <ref>] [--files <file>...] [--changed <file>...]
                    [--lockfile-*] [--explain [--explain-depth <n>]] [--strict]
 ```
 
@@ -220,12 +220,12 @@ in shortest-path order, the first path recorded for each node is always the shor
 
 ---
 
-## 5 — `filescope inspect <file>`
+## 5 — `soll inspect <file>`
 
 ### Target behaviour
 
 ```
-filescope inspect <file> [--strict]
+soll inspect <file> [--strict]
 ```
 
 Accepts a single git-root-relative file path. Calls `build_graph`, looks up the file

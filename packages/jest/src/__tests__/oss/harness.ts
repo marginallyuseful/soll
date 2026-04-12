@@ -6,7 +6,7 @@
  *
  * Repos are cloned once to a local cache directory (packages/jest/tests/.oss-cache/)
  * and reused across test runs.  Tests that need a network clone are skipped
- * automatically when the FILESCOPE_OSS environment variable is not set, so
+ * automatically when the SOLL_OSS environment variable is not set, so
  * the standard unit-test run stays fast and offline.
  */
 
@@ -92,13 +92,13 @@ export class CloneManager {
  *
  * OSS scenario tests call this in beforeAll and skip the entire suite
  * when the binary is absent, so developers who haven't run
- * `pnpm --filter @file-scopr/native build` get a clear skip message
+ * `pnpm --filter @soll/native build` get a clear skip message
  * rather than a cryptic error.
  */
 export function buildNativeAvailable(): boolean {
   try {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
-    require("@file-scopr/native");
+    require("@soll/native");
     return true;
   } catch {
     return false;
@@ -107,10 +107,10 @@ export function buildNativeAvailable(): boolean {
 
 /**
  * Returns true if the OSS test environment is enabled.
- * Tests that clone repos are skipped unless FILESCOPE_OSS=1 is set.
+ * Tests that clone repos are skipped unless SOLL_OSS=1 is set.
  */
 export function ossEnabled(): boolean {
-  return process.env["FILESCOPE_OSS"] === "1";
+  return process.env["SOLL_OSS"] === "1";
 }
 
 /**

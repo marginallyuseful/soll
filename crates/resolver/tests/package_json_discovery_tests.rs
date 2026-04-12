@@ -1,6 +1,6 @@
-use filescope_core::vfs::MemoryFs;
-use filescope_core::WorkspaceDiscovery;
-use filescope_resolver::package_json_discovery::PackageJsonWorkspaceDiscovery;
+use soll_core::vfs::MemoryFs;
+use soll_core::WorkspaceDiscovery;
+use soll_resolver::package_json_discovery::PackageJsonWorkspaceDiscovery;
 use std::path::{Path, PathBuf};
 
 /// Helper to create a workspace with a root package.json containing

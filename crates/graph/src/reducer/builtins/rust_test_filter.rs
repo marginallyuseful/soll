@@ -9,9 +9,9 @@
 //! precise `cargo nextest run -E '<filter>'` commands that scope test execution
 //! to only the modules affected by a change.
 //!
-//! [`RustTestDetector`]: filescope_facts::custom::rust_test::RustTestDetector
+//! [`RustTestDetector`]: soll_facts::custom::rust_test::RustTestDetector
 
-use filescope_core::FileId;
+use soll_core::FileId;
 
 use crate::reducer::traits::EnrichmentReducer;
 use crate::reducer::types::ReducerContext;
@@ -19,7 +19,7 @@ use crate::reducer::types::ReducerContext;
 /// Annotation key for the nextest filter expression.
 ///
 /// The value is a `String` containing a nextest filter expression fragment,
-/// e.g. `"package(filescope-parser) & test(/^rust::/)"`. Consumers combine
+/// e.g. `"package(soll-parser) & test(/^rust::/)"`. Consumers combine
 /// multiple fragments with `|` to build a complete `-E` expression.
 pub const NEXTEST_FILTER_KEY: &str = "rust.nextest_filter";
 

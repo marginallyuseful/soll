@@ -7,8 +7,8 @@
 use std::path::Path;
 
 use criterion::{criterion_group, criterion_main, Criterion, Throughput};
-use filescope_core::{DiagnosticBag, FileId, InternId, Interner};
-use filescope_parser::parse_typescript;
+use soll_core::{DiagnosticBag, FileId, InternId, Interner};
+use soll_parser::parse_typescript;
 
 /// Recursively collect all `.ts` / `.tsx` / `.d.ts` files under `dir`.
 /// Returns `(source_text, is_tsx, is_dts)` tuples with contents pre-read.

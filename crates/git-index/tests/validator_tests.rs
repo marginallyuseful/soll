@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 
-use filescope_git_index::{CacheValidator, GitIndex, IndexEntry, IndexStat};
+use soll_git_index::{CacheValidator, GitIndex, IndexEntry, IndexStat};
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 

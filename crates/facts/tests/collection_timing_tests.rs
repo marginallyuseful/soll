@@ -5,10 +5,10 @@
 
 use std::path::Path;
 
-use filescope_core::vfs::MemoryFs;
-use filescope_core::{DiagnosticBag, Interner};
-use filescope_facts::collection::{collect_facts, CollectFactsContext};
-use filescope_facts::custom::registry::FactCollectorRegistry;
+use soll_core::vfs::MemoryFs;
+use soll_core::{DiagnosticBag, Interner};
+use soll_facts::collection::{collect_facts, CollectFactsContext};
+use soll_facts::custom::registry::FactCollectorRegistry;
 
 fn make_ts_file(imports: &[&str]) -> String {
     imports

@@ -1,4 +1,4 @@
-//! `filescope-facts` — file-level fact extraction and caching for FileScope.
+//! `soll-facts` — file-level fact extraction and caching for Soll.
 //!
 //! # Why this crate exists
 //!
@@ -57,7 +57,7 @@ pub mod cache_convert;
 /// Config-driven fact collector composition.
 ///
 /// Builds a [`FactCollectorRegistry`](custom::registry::FactCollectorRegistry)
-/// from a [`FilescopeConfig`](filescope_core::config::FilescopeConfig).
+/// from a [`SollConfig`](soll_core::config::SollConfig).
 pub mod compose;
 
 pub mod custom;

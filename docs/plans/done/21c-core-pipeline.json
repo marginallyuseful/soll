@@ -249,7 +249,7 @@
         "crates/core/src/config.rs",
         "crates/graph/src/reducer/pipeline.rs"
       ],
-      "interface_contract": "New ErrorCode variant: ProvisionAvailable. In pipeline specifier resolution phase: when a relative extensionless specifier is unresolved and extension_probing provision is disabled, emit info diagnostic. When star re-export creates file-level edge and star_exports is disabled, emit info diagnostic. When a file has only re-exports (looks like barrel) and barrels is disabled, emit info diagnostic. Each diagnostic includes the provision name and suggested filescope.toml change. Config is threaded through ReducerContext (or passed to Pipeline).",
+      "interface_contract": "New ErrorCode variant: ProvisionAvailable. In pipeline specifier resolution phase: when a relative extensionless specifier is unresolved and extension_probing provision is disabled, emit info diagnostic. When star re-export creates file-level edge and star_exports is disabled, emit info diagnostic. When a file has only re-exports (looks like barrel) and barrels is disabled, emit info diagnostic. Each diagnostic includes the provision name and suggested soll.toml change. Config is threaded through ReducerContext (or passed to Pipeline).",
       "test_file": "crates/graph/tests/provision_diagnostics_tests.rs",
       "test_filter": "test(provision_diagnostics::)",
       "verify_command": "cargo xtask verify --filter 'test(provision_diagnostics::)'",

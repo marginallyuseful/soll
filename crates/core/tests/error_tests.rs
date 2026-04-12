@@ -1,4 +1,4 @@
-use filescope_core::error::{Diagnostic, DiagnosticBag, ErrorCode, Span};
+use soll_core::error::{Diagnostic, DiagnosticBag, ErrorCode, Span};
 
 #[test]
 fn error_span_fields() {

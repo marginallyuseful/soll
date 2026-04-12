@@ -23,7 +23,7 @@
       "title": "Implement affected package computation module",
       "status": "done",
       "depends_on": [],
-      "objective": "Create crates/xtask/src/affected.rs with functions to run filescope affected, parse its JSON output, and map affected file paths to Cargo package names.",
+      "objective": "Create crates/xtask/src/affected.rs with functions to run soll affected, parse its JSON output, and map affected file paths to Cargo package names.",
       "context_files": [
         "crates/xtask/src/main.rs",
         "crates/xtask/src/task_model.rs",
@@ -42,7 +42,7 @@
       "smart": {
         "specific": "Creates affected.rs module with parse_affected_files, map_files_to_packages, compute_affected_packages, and read_package_name functions. Adds toml dependency and mod affected to main.rs.",
         "measurable": "cargo xtask verify --filter affected::tests exits 0 with 10 passing tests.",
-        "actionable": "Yes — filescope CLI JSON output format is documented in crates/cli/src/main.rs, path mapping uses Cargo.toml parsing via toml crate.",
+        "actionable": "Yes — soll CLI JSON output format is documented in crates/cli/src/main.rs, path mapping uses Cargo.toml parsing via toml crate.",
         "relevant": "Consumed by VERIFY-002 and VERIFY-003 to scope nextest to affected crates.",
         "timebound": "Yes — single module, 10 unit tests."
       },

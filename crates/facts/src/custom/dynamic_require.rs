@@ -4,8 +4,8 @@
 //! specifier as an additional dependency edge (`DynamicImportRecord`). This
 //! replaces the tree-sitter `DynamicRequire` built-in template.
 
-use filescope_core::{category::Language, DiagnosticBag, Interner, ModuleSpecifier, Span};
 use oxc_ast::ast::{Argument, Expression, Statement};
+use soll_core::{category::Language, DiagnosticBag, Interner, ModuleSpecifier, Span};
 
 use crate::custom::traits::{
     AstContext, AstRequirement, CollectorContext, CollectorOutput, FactCollector, ImportAction,
@@ -14,7 +14,7 @@ use crate::custom::traits::{
 /// Detects `require('./path')` calls and produces dynamic dependency edges.
 ///
 /// Any `require(specifier)` call with a string-literal specifier is
-/// recorded as a [`DynamicImportRecord`](filescope_parser::types::DynamicImportRecord)
+/// recorded as a [`DynamicImportRecord`](soll_parser::types::DynamicImportRecord)
 /// so the import graph treats the required module as a real dependency.
 ///
 /// The collector walks the entire AST recursively because `require` calls

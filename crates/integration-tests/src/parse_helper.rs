@@ -3,8 +3,8 @@
 //! Used by the parser-pattern integration tests to parse individual files
 //! and inspect their import/export records without building a full graph.
 
-use filescope_core::{DiagnosticBag, FileId, Interner};
-use filescope_parser::{parse_typescript, ParsedFile};
+use soll_core::{DiagnosticBag, FileId, Interner};
+use soll_parser::{parse_typescript, ParsedFile};
 
 use crate::harness::RepoFixture;
 

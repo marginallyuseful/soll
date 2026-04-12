@@ -1,4 +1,4 @@
-# @file-scopr/tsc-oracle
+# @soll/tsc-oracle
 
 Ground-truth import graph builder using the TypeScript compiler API.
 
@@ -6,13 +6,13 @@ Ground-truth import graph builder using the TypeScript compiler API.
 
 `tsc-oracle` builds the authoritative import graph for a TypeScript/TSX repository
 by running `ts.resolveModuleName` from the TypeScript compiler API against every
-source file. This ground truth is compared against filescope's computed graph to
+source file. This ground truth is compared against soll's computed graph to
 detect missing or extra edges.
 
 ## Architecture
 
 This package sits in the tool layer — it is invoked by `cargo xtask check-repo` as
-a subprocess and communicates via JSON stdout. It is not part of the filescope
+a subprocess and communicates via JSON stdout. It is not part of the soll
 runtime; it is only used for development-time oracle comparisons.
 
 ## Usage

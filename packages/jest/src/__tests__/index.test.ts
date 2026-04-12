@@ -9,16 +9,16 @@ const mockGetAffectedFiles = jest.fn((): {
 const mockGetFiles = jest.fn((): string[] => []);
 const mockGraph = { fileCount: 0, edgeCount: 0, diagnostics: [] as unknown[] };
 
-jest.mock("@file-scopr/native", () => ({
-  FileScope: jest.fn().mockImplementation(() => ({
+jest.mock("@soll/native", () => ({
+  Soll: jest.fn().mockImplementation(() => ({
     graph: mockGraph,
     getAffectedFiles: mockGetAffectedFiles,
     getFiles: mockGetFiles,
   })),
 }));
 
-import { getAffectedTests, FileScoprConfig } from "-/packages/jest/src/index.ts";
-import native from "@file-scopr/native";
+import { getAffectedTests, SollConfig } from "-/packages/jest/src/index.ts";
+import native from "@soll/native";
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -38,7 +38,7 @@ describe("jest_scaffold — package exports and types", () => {
   });
 
   test("jest_scaffold getAffectedTests returns AffectedTestResult shape", () => {
-    const config: FileScoprConfig = {
+    const config: SollConfig = {
       root: "/tmp",
       include: ["a.ts", "b.ts"],
       changedFiles: ["a.ts"],
@@ -51,7 +51,7 @@ describe("jest_scaffold — package exports and types", () => {
   });
 
   test("jest_scaffold returns empty affectedTestFiles when no files affected", () => {
-    const config: FileScoprConfig = {
+    const config: SollConfig = {
       root: "/tmp",
       include: [],
       changedFiles: [],
@@ -62,7 +62,7 @@ describe("jest_scaffold — package exports and types", () => {
   });
 
   test("jest_scaffold returns empty affectedTestFiles with empty tests list", () => {
-    const config: FileScoprConfig = {
+    const config: SollConfig = {
       root: "/tmp",
       include: [],
       changedFiles: [],
@@ -74,22 +74,22 @@ describe("jest_scaffold — package exports and types", () => {
 });
 
 describe("index_wiring — native addon integration", () => {
-  test("index_wiring constructs FileScope with root and include", () => {
-    const config: FileScoprConfig = {
+  test("index_wiring constructs Soll with root and include", () => {
+    const config: SollConfig = {
       root: "/repo",
       include: ["/repo/src/a.ts", "/repo/src/b.ts"],
       changedFiles: [],
       tests: [],
     };
     getAffectedTests(config);
-    expect(native.FileScope).toHaveBeenCalledWith({
+    expect(native.Soll).toHaveBeenCalledWith({
       root: "/repo",
       include: ["/repo/src/a.ts", "/repo/src/b.ts"],
     });
   });
 
   test("index_wiring passes changedFiles to getAffectedFiles", () => {
-    const config: FileScoprConfig = {
+    const config: SollConfig = {
       root: "/repo",
       include: [],
       changedFiles: ["/repo/src/a.ts"],
@@ -99,7 +99,7 @@ describe("index_wiring — native addon integration", () => {
     expect(mockGetAffectedFiles).toHaveBeenCalledWith(["/repo/src/a.ts"]);
   });
 
-  test("index_wiring intersects affected files with tests list", () => {
+  test("index_wiring intersects affected files with tests list (soll)", () => {
     mockGetAffectedFiles.mockReturnValue({
       affectedFiles: [
         { path: "src/a.test.ts" },
@@ -108,7 +108,7 @@ describe("index_wiring — native addon integration", () => {
       ],
       diagnostics: [],
     });
-    const config: FileScoprConfig = {
+    const config: SollConfig = {
       root: "/repo",
       include: [],
       changedFiles: ["/repo/src/a.ts"],
@@ -123,14 +123,14 @@ describe("index_wiring — native addon integration", () => {
 });
 
 describe("auto_discovery — omitted include uses empty array", () => {
-  test("auto_discovery passes empty include to FileScope when include is omitted", () => {
-    const config: FileScoprConfig = {
+  test("auto_discovery passes empty include to Soll when include is omitted", () => {
+    const config: SollConfig = {
       root: "/repo",
       changedFiles: [],
       tests: [],
     };
     getAffectedTests(config);
-    expect(native.FileScope).toHaveBeenCalledWith({
+    expect(native.Soll).toHaveBeenCalledWith({
       root: "/repo",
       include: [],
     });

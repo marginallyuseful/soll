@@ -8,8 +8,8 @@
 //! Performance-critical paths use `memchr` for bulk scanning and lookup tables
 //! for character classification, following OXC's design principles.
 
-use filescope_core::Span;
 use memchr::{memchr, memchr2};
+use soll_core::Span;
 
 /// The kind of token produced by the lexer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

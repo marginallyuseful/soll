@@ -1,6 +1,6 @@
 //! Affected package and file-level test filter computation.
 //!
-//! Shells out to `filescope affected --base HEAD` to determine which files
+//! Shells out to `soll affected --base HEAD` to determine which files
 //! are affected by uncommitted changes, then either:
 //! - Maps affected files to Cargo package names (crate-level filtering), or
 //! - Derives per-file nextest filter expressions (file-level filtering).
@@ -19,7 +19,7 @@ pub(crate) enum AffectedTargets {
     FilterExpression(String),
 }
 
-/// Runs `filescope affected --base HEAD` and returns either a nextest filter
+/// Runs `soll affected --base HEAD` and returns either a nextest filter
 /// expression (file-level) or a list of affected package names (crate-level
 /// fallback).
 ///
@@ -34,8 +34,8 @@ pub(crate) fn compute_affected_targets() -> Result<AffectedTargets, String> {
         return Ok(AffectedTargets::Packages(vec![]));
     }
 
-    // Build the filescope command with explicit --changed files.
-    let mut cmd_args = vec!["run", "--release", "--bin", "filescope", "--", "affected"];
+    // Build the soll command with explicit --changed files.
+    let mut cmd_args = vec!["run", "--release", "--bin", "soll", "--", "affected"];
     cmd_args.push("--changed");
     let changed_refs: Vec<&str> = changed_files.iter().map(|s| s.as_str()).collect();
     cmd_args.extend(changed_refs.iter());
@@ -45,17 +45,17 @@ pub(crate) fn compute_affected_targets() -> Result<AffectedTargets, String> {
         .current_dir(&workspace_root)
         .stderr(std::process::Stdio::inherit())
         .output()
-        .map_err(|e| format!("failed to run filescope: {e}"))?;
+        .map_err(|e| format!("failed to run soll: {e}"))?;
 
     if !output.status.success() {
         return Err(format!(
-            "filescope affected exited with code {}",
+            "soll affected exited with code {}",
             output.status.code().unwrap_or(-1)
         ));
     }
 
     let json =
-        String::from_utf8(output.stdout).map_err(|e| format!("filescope output not UTF-8: {e}"))?;
+        String::from_utf8(output.stdout).map_err(|e| format!("soll output not UTF-8: {e}"))?;
 
     let files = parse_affected_files(&json)?;
 
@@ -200,7 +200,7 @@ fn git_dirty_files(workspace_root: &Path) -> Result<Vec<String>, String> {
     Ok(files)
 }
 
-/// Parses the `data.files` array from filescope's JSON output envelope.
+/// Parses the `data.files` array from soll's JSON output envelope.
 fn parse_affected_files(json: &str) -> Result<Vec<String>, String> {
     #[derive(serde::Deserialize)]
     struct Envelope {
@@ -212,11 +212,11 @@ fn parse_affected_files(json: &str) -> Result<Vec<String>, String> {
     }
 
     let envelope: Envelope =
-        serde_json::from_str(json).map_err(|e| format!("failed to parse filescope JSON: {e}"))?;
+        serde_json::from_str(json).map_err(|e| format!("failed to parse soll JSON: {e}"))?;
 
     let data = envelope
         .data
-        .ok_or_else(|| "filescope output missing 'data' field".to_string())?;
+        .ok_or_else(|| "soll output missing 'data' field".to_string())?;
 
     Ok(data.files)
 }
@@ -307,13 +307,13 @@ mod tests {
         std::fs::create_dir_all(&crate_dir).unwrap();
         std::fs::write(
             crate_dir.join("Cargo.toml"),
-            "[package]\nname = \"filescope-parser\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+            "[package]\nname = \"soll-parser\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
         )
         .unwrap();
 
         let files = vec!["crates/parser/src/rust.rs".to_string()];
         let packages = map_files_to_packages(&files, workspace.path());
-        assert_eq!(packages, vec!["filescope-parser"]);
+        assert_eq!(packages, vec!["soll-parser"]);
     }
 
     #[test]
@@ -323,7 +323,7 @@ mod tests {
         std::fs::create_dir_all(&crate_dir).unwrap();
         std::fs::write(
             crate_dir.join("Cargo.toml"),
-            "[package]\nname = \"filescope-core\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+            "[package]\nname = \"soll-core\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
         )
         .unwrap();
 
@@ -332,7 +332,7 @@ mod tests {
             "crates/core/src/types.rs".to_string(),
         ];
         let packages = map_files_to_packages(&files, workspace.path());
-        assert_eq!(packages, vec!["filescope-core"]);
+        assert_eq!(packages, vec!["soll-core"]);
     }
 
     #[test]
@@ -347,8 +347,8 @@ mod tests {
     fn map_files_to_packages_handles_multiple_crates() {
         let workspace = tempfile::tempdir().unwrap();
         for (dir, name) in [
-            ("crates/core", "filescope-core"),
-            ("crates/parser", "filescope-parser"),
+            ("crates/core", "soll-core"),
+            ("crates/parser", "soll-parser"),
         ] {
             let crate_dir = workspace.path().join(dir);
             std::fs::create_dir_all(&crate_dir).unwrap();
@@ -364,7 +364,7 @@ mod tests {
             "crates/parser/src/rust.rs".to_string(),
         ];
         let packages = map_files_to_packages(&files, workspace.path());
-        assert_eq!(packages, vec!["filescope-core", "filescope-parser"]);
+        assert_eq!(packages, vec!["soll-core", "soll-parser"]);
     }
 
     #[test]
@@ -379,8 +379,8 @@ mod tests {
     fn map_files_to_packages_returns_sorted() {
         let workspace = tempfile::tempdir().unwrap();
         for (dir, name) in [
-            ("crates/parser", "filescope-parser"),
-            ("crates/core", "filescope-core"),
+            ("crates/parser", "soll-parser"),
+            ("crates/core", "soll-core"),
         ] {
             let crate_dir = workspace.path().join(dir);
             std::fs::create_dir_all(&crate_dir).unwrap();
@@ -396,7 +396,7 @@ mod tests {
             "crates/core/src/lib.rs".to_string(),
         ];
         let packages = map_files_to_packages(&files, workspace.path());
-        assert_eq!(packages, vec!["filescope-core", "filescope-parser"]);
+        assert_eq!(packages, vec!["soll-core", "soll-parser"]);
     }
 
     // --- derive_module_path tests ---
@@ -457,7 +457,7 @@ mod tests {
         std::fs::create_dir_all(&src_dir).unwrap();
         std::fs::write(
             crate_dir.join("Cargo.toml"),
-            "[package]\nname = \"filescope-parser\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+            "[package]\nname = \"soll-parser\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
         )
         .unwrap();
         // Create a file with tests
@@ -469,7 +469,7 @@ mod tests {
 
         let files = vec!["crates/parser/src/rust.rs".to_string()];
         let filter = build_nextest_filter(&files, workspace.path());
-        assert_eq!(filter, "package(filescope-parser) & test(/^rust::/)");
+        assert_eq!(filter, "package(soll-parser) & test(/^rust::/)");
     }
 
     #[test]
@@ -480,14 +480,14 @@ mod tests {
         std::fs::create_dir_all(&src_dir).unwrap();
         std::fs::write(
             crate_dir.join("Cargo.toml"),
-            "[package]\nname = \"filescope-core\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+            "[package]\nname = \"soll-core\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
         )
         .unwrap();
         std::fs::write(src_dir.join("lib.rs"), "#[cfg(test)]\nmod tests {}\n").unwrap();
 
         let files = vec!["crates/core/src/lib.rs".to_string()];
         let filter = build_nextest_filter(&files, workspace.path());
-        assert_eq!(filter, "package(filescope-core)");
+        assert_eq!(filter, "package(soll-core)");
     }
 
     #[test]
@@ -498,7 +498,7 @@ mod tests {
         std::fs::create_dir_all(&src_dir).unwrap();
         std::fs::write(
             crate_dir.join("Cargo.toml"),
-            "[package]\nname = \"filescope-core\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+            "[package]\nname = \"soll-core\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
         )
         .unwrap();
         // File without tests
@@ -513,8 +513,8 @@ mod tests {
     fn nextest_filter_multiple_files_joined_with_or() {
         let workspace = tempfile::tempdir().unwrap();
         for (dir, name) in [
-            ("crates/core", "filescope-core"),
-            ("crates/parser", "filescope-parser"),
+            ("crates/core", "soll-core"),
+            ("crates/parser", "soll-parser"),
         ] {
             let crate_dir = workspace.path().join(dir);
             let src_dir = crate_dir.join("src");
@@ -536,8 +536,8 @@ mod tests {
             "crates/parser/src/foo.rs".to_string(),
         ];
         let filter = build_nextest_filter(&files, workspace.path());
-        assert!(filter.contains("package(filescope-core) & test(/^foo::/)"));
-        assert!(filter.contains("package(filescope-parser) & test(/^foo::/)"));
+        assert!(filter.contains("package(soll-core) & test(/^foo::/)"));
+        assert!(filter.contains("package(soll-parser) & test(/^foo::/)"));
         assert!(filter.contains(" | "));
     }
 
@@ -549,7 +549,7 @@ mod tests {
         std::fs::create_dir_all(&src_dir).unwrap();
         std::fs::write(
             crate_dir.join("Cargo.toml"),
-            "[package]\nname = \"filescope-core\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+            "[package]\nname = \"soll-core\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
         )
         .unwrap();
         std::fs::write(src_dir.join("lib.rs"), "#[cfg(test)]\nmod tests {}\n").unwrap();
@@ -565,6 +565,6 @@ mod tests {
         ];
         let filter = build_nextest_filter(&files, workspace.path());
         // lib.rs triggers full package — no module-level filter for foo.rs
-        assert_eq!(filter, "package(filescope-core)");
+        assert_eq!(filter, "package(soll-core)");
     }
 }

@@ -2,7 +2,7 @@
 //!
 //! Parses `composer.json` at the workspace root to produce a single-package
 //! [`WorkspaceTopology`] for PHP Composer projects. Implements the
-//! [`WorkspaceDiscovery`] trait from `filescope-core`.
+//! [`WorkspaceDiscovery`] trait from `soll-core`.
 //!
 //! # Why single-package only
 //!
@@ -14,12 +14,12 @@
 
 use std::path::{Path, PathBuf};
 
-use filescope_core::{
+use serde::Deserialize;
+use soll_core::{
     error::DiagnosticBag,
     vfs::Vfs,
     workspace::{WorkspaceDiscovery, WorkspacePackage, WorkspaceTopology},
 };
-use serde::Deserialize;
 
 /// Composer workspace discovery implementation.
 ///

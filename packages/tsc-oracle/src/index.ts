@@ -2,7 +2,7 @@
  * tsc-oracle — Ground-truth import graph builder using the TypeScript compiler API.
  *
  * Builds an import graph from a repo's .ts/.tsx files and computes the affected
- * set for a changed file. Used by `cargo xtask check-repo` to compare filescope's
+ * set for a changed file. Used by `cargo xtask check-repo` to compare soll's
  * import graph against the TypeScript compiler's ground truth.
  */
 
@@ -633,7 +633,7 @@ export function buildGraph(
       // that map to `.ts` source files. `ts.resolveModuleName` only performs
       // this substitution when it can confirm ESM mode from the package.json
       // `type` field; it silently fails for CJS-defaulting contexts. Mirror
-      // filescope's `JS_REMAP` table and probe the TS counterparts directly.
+      // soll's `JS_REMAP` table and probe the TS counterparts directly.
       if (targetRel === null && spec.startsWith(".")) {
         targetRel = resolveJsExtension(spec, absPath, root, fileSet, rel);
       }

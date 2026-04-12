@@ -1,13 +1,13 @@
-# FileScope — Tech Strategy
+# Soll — Tech Strategy
 
 ## Architecture overview
 
 ```mermaid
 graph TD
     subgraph Adapters ["Adapters (npm packages)"]
-        vitest["@filescope/vitest"]
-        jest["@filescope/jest"]
-        other["@filescope/..."]
+        vitest["@soll/vitest"]
+        jest["@soll/jest"]
+        other["@soll/..."]
     end
 
     vitest & jest & other -->|napi-rs in-process| napi
@@ -51,7 +51,7 @@ The system splits into two layers:
 
 ### Supported languages
 
-FileScope supports multiple source languages. Rust is a first-class target alongside TypeScript — the project dogfoods on its own Cargo workspace. The parser and resolver are language-aware; the graph engine, store, CLI, and napi layers are language-agnostic.
+Soll supports multiple source languages. Rust is a first-class target alongside TypeScript — the project dogfoods on its own Cargo workspace. The parser and resolver are language-aware; the graph engine, store, CLI, and napi layers are language-agnostic.
 
 | Language | Parser grammar | Resolver | Workspace discovery |
 |----------|---------------|----------|-------------------|
@@ -64,7 +64,7 @@ FileScope supports multiple source languages. Rust is a first-class target along
 
 ### Discovery (source files & change detection)
 
-Automatic file discovery is the default entry point for all FileScope operations. Users should not need to pass file lists — FileScope finds its own inputs from git.
+Automatic file discovery is the default entry point for all Soll operations. Users should not need to pass file lists — Soll finds its own inputs from git.
 
 **Design:** Discovery is a separate component from fact collection (parsing). It answers "which files exist?" and "which files changed?", producing a `SourceSnapshot` that feeds into the parsing pipeline. This separation enables swappable backends without touching the analysis pipeline.
 
@@ -107,7 +107,7 @@ Uses tree-sitter with per-language grammars. The parser is language-aware: it se
 
 **Tree-sitter grammar maintenance (TypeScript):**
 
-The upstream `tree-sitter/tree-sitter-typescript` grammar may lag behind TypeScript's syntax evolution. FileScope uses an **optimistic patching** strategy with a **git submodule** to stay current:
+The upstream `tree-sitter/tree-sitter-typescript` grammar may lag behind TypeScript's syntax evolution. Soll uses an **optimistic patching** strategy with a **git submodule** to stay current:
 
 **Submodule location:** `vendor/tree-sitter-typescript/` (tracks `marionebl/tree-sitter-typescript:master`).
 
@@ -127,7 +127,7 @@ tree-sitter-typescript = { path = "../../vendor/tree-sitter-typescript" }
 
 1. Edit grammar files in `vendor/tree-sitter-typescript/` (e.g. `typescript/grammar.js`).
 2. Regenerate the parser: `cd vendor/tree-sitter-typescript && tree-sitter generate`.
-3. Build and test file-scopr: `cargo run -p xtask -- verify`.
+3. Build and test soll: `cargo run -p xtask -- verify`.
 4. Changes in the submodule show up as a dirty submodule in `git status`.
 
 **Upstream PR workflow:**
@@ -135,7 +135,7 @@ tree-sitter-typescript = { path = "../../vendor/tree-sitter-typescript" }
 1. `cd vendor/tree-sitter-typescript && git checkout -b fix/my-syntax-fix`.
 2. Make changes, commit, push to the fork.
 3. File a PR against `tree-sitter/tree-sitter-typescript`.
-4. Back in file-scopr root: `git add vendor/tree-sitter-typescript && git commit` to pin the new submodule commit.
+4. Back in soll root: `git add vendor/tree-sitter-typescript && git commit` to pin the new submodule commit.
 
 **CI setup:**
 
@@ -226,10 +226,10 @@ TypeScript workspace topology is discovered by parsing root and nested `package.
 
 ### Architecture
 Each adapter is a separate npm package:
-- `@filescope/vitest` — vitest plugin
-- `@filescope/jest` — jest transformer/runner
-- `@filescope/eslint` — eslint plugin
-- `@filescope/nextjs` — Next.js adapter (entry point discovery for `app/`, `pages/`)
+- `@soll/vitest` — vitest plugin
+- `@soll/jest` — jest transformer/runner
+- `@soll/eslint` — eslint plugin
+- `@soll/nextjs` — Next.js adapter (entry point discovery for `app/`, `pages/`)
 - Others as needed
 
 Adapters communicate with the Rust core via **napi-rs** (Node-API bindings). This gives:
@@ -273,20 +273,20 @@ explainAffected(graph: Graph, changedFiles?: string[], targetFile: string): Expl
   - Linux: arm64, x64 (musl and glibc)
   - Windows: x64
 - **Standalone installer** (not npm postinstall). Similar model to `rustup` or `proto`:
-  - Shell script for macOS/Linux: `curl -fsSL https://filescope.dev/install.sh | sh`
+  - Shell script for macOS/Linux: `curl -fsSL https://soll.dev/install.sh | sh`
   - PowerShell script or MSI for Windows.
-  - Installs to a well-known location (e.g., `~/.filescope/bin/`), adds to PATH.
-  - Version management built in: `filescope self-update`.
+  - Installs to a well-known location (e.g., `~/.soll/bin/`), adds to PATH.
+  - Version management built in: `soll self-update`.
 
 ### napi-rs bindings
-- Published as an npm package (`@filescope/core` or `@filescope/binding`).
+- Published as an npm package (`@soll/core` or `@soll/binding`).
 - Contains platform-specific native modules (one per OS/arch combo).
 - Uses the `optionalDependencies` pattern (like `@esbuild/*`, `@swc/*`) so npm/pnpm/yarn only downloads the binary for the current platform.
 - The napi package bundles the same Rust core — the standalone installer and the npm binding produce functionally identical behavior.
 
 ### Adapter packages
 - Published to npm as standard packages.
-- Depend on `@filescope/core` (the napi binding) as a peer or direct dependency.
+- Depend on `@soll/core` (the napi binding) as a peer or direct dependency.
 - No native code in adapters — pure TypeScript/JavaScript.
 
 ---
@@ -301,7 +301,7 @@ crates/
   resolver/                 # Per-language module resolution (TypeScript + Rust)
   graph/                    # DAG construction, affected-set, hashing
   store/                    # KV store trait + backend (SQLite or redb)
-  cli/                      # filescope binary, JSON output contract
+  cli/                      # soll binary, JSON output contract
   core/                     # shared types, error types, string interner
   napi/                     # napi-rs Node.js bindings
   xtask/                    # cargo xtask verify, cargo xtask task
@@ -418,23 +418,23 @@ The CLI is not a debug afterthought — it is a primary interface for testing, s
 ### Design goals
 - **Machine-readable by default:** All commands output structured JSON. Human-friendly output is opt-in via `--format=pretty`.
 - **Agent-friendly:** JSON output is stable and predictable. Agents (LLMs, CI scripts) can parse it without fragile text scraping. Every command supports `--format=json` (default) and `--format=pretty`.
-- **Fast feedback for development:** `filescope affected` must return results in milliseconds for incremental cases. The CLI is the primary way to test core logic during development — no Node.js or adapter setup required.
-- **Composable:** Output is designed for piping. `filescope affected --base=main --format=json | jq '.testFiles[]'` works naturally.
+- **Fast feedback for development:** `soll affected` must return results in milliseconds for incremental cases. The CLI is the primary way to test core logic during development — no Node.js or adapter setup required.
+- **Composable:** Output is designed for piping. `soll affected --base=main --format=json | jq '.testFiles[]'` works naturally.
 
 ### Commands
 ```
-filescope graph [--root <dir>]               Build/update the import graph (discovers files automatically)
-filescope affected --base <ref> [--head <ref>] Compute affected set (discovers files & changes automatically)
-filescope affected --files <file,...>          Override: explicit source file list (skip discovery)
-filescope affected --changed <file,...>        Override: explicit changed file list (skip change detection)
-filescope affected --base <ref> --explain     Include fallback rationale in affected output
-filescope inspect <file>                     Show imports, exports, and dependents for a single file
-filescope diagnostics                        List all fallbacks, ambiguities, and parse errors
-filescope cache status                       Show cache stats (hit rate, stale entries, size)
-filescope cache clear                        Clear the graph cache
+soll graph [--root <dir>]               Build/update the import graph (discovers files automatically)
+soll affected --base <ref> [--head <ref>] Compute affected set (discovers files & changes automatically)
+soll affected --files <file,...>          Override: explicit source file list (skip discovery)
+soll affected --changed <file,...>        Override: explicit changed file list (skip change detection)
+soll affected --base <ref> --explain     Include fallback rationale in affected output
+soll inspect <file>                     Show imports, exports, and dependents for a single file
+soll diagnostics                        List all fallbacks, ambiguities, and parse errors
+soll cache status                       Show cache stats (hit rate, stale entries, size)
+soll cache clear                        Clear the graph cache
 ```
 
-**Discovery defaults:** When `--files` is not provided, FileScope discovers source files via git (tracked files in CI, tracked + dirty + untracked locally). When `--changed` is not provided, FileScope computes changes via `git diff` against `--base`. Explicit flags override automatic discovery for custom workflows.
+**Discovery defaults:** When `--files` is not provided, Soll discovers source files via git (tracked files in CI, tracked + dirty + untracked locally). When `--changed` is not provided, Soll computes changes via `git diff` against `--base`. Explicit flags override automatic discovery for custom workflows.
 
 ### JSON output contract
 All commands return a top-level object with:
@@ -465,19 +465,19 @@ This makes the CLI the canonical integration point for any consumer that doesn't
 
 ### Go instead of Rust (leveraging tsgo)
 
-**Context:** Microsoft is rewriting the TypeScript compiler and typechecker in Go (`tsgo`). Since FileScope targets TypeScript as its primary language, Go could potentially allow reuse of tsgo's module resolution and parsing infrastructure.
+**Context:** Microsoft is rewriting the TypeScript compiler and typechecker in Go (`tsgo`). Since Soll targets TypeScript as its primary language, Go could potentially allow reuse of tsgo's module resolution and parsing infrastructure.
 
 **Decision:** Rust remains the better choice.
 
 **Rationale:**
 
-1. **FileScope doesn't need the typechecker.** The core design is static-first: tree-sitter handles AST parsing, and module resolution is implemented from scratch. tsgo's typechecker solves a problem FileScope explicitly scopes out of the fast path.
-2. **Module resolution reuse is impractical.** tsgo's resolver is tightly coupled to its internal VFS and program model — it is not designed as a standalone reusable library. FileScope would re-implement resolution semantics regardless of language choice.
+1. **Soll doesn't need the typechecker.** The core design is static-first: tree-sitter handles AST parsing, and module resolution is implemented from scratch. tsgo's typechecker solves a problem Soll explicitly scopes out of the fast path.
+2. **Module resolution reuse is impractical.** tsgo's resolver is tightly coupled to its internal VFS and program model — it is not designed as a standalone reusable library. Soll would re-implement resolution semantics regardless of language choice.
 3. **Node.js interop is stronger in Rust.** napi-rs provides zero-copy, in-process Node.js bindings with type-safe generated APIs. Go's CGO-based Node bindings carry the goroutine scheduler and GC overhead, making them heavier and less ergonomic. Since npm adapter packages are a primary distribution channel, this matters.
 4. **tree-sitter has first-class Rust bindings.** Using tree-sitter from Go is possible but less natural and less well-supported.
 5. **Zero-copy discipline favors Rust.** The performance strategy (mmap, arena allocation, string interning, borrowed traversal) aligns with Rust's ownership model. Go's GC and value semantics work against these patterns.
 
-**Where Go could help:** If FileScope later adds an optional `tsc`/`tsserver` semantic enrichment layer, embedding tsgo as a library would be trivial from Go. This remains a possible future consideration for a precision-mode sidecar, but does not justify switching the core engine.
+**Where Go could help:** If Soll later adds an optional `tsc`/`tsserver` semantic enrichment layer, embedding tsgo as a library would be trivial from Go. This remains a possible future consideration for a precision-mode sidecar, but does not justify switching the core engine.
 
 ---
 
@@ -496,7 +496,7 @@ This makes the CLI the canonical integration point for any consumer that doesn't
 - napi-rs Node binding
 - Vitest, Jest, and ESLint adapters
 - Standalone installer
-- CLI: `filescope graph`, `filescope affected` (with `--explain`), `filescope inspect`, `filescope diagnostics`, `filescope cache`
+- CLI: `soll graph`, `soll affected` (with `--explain`), `soll inspect`, `soll diagnostics`, `soll cache`
 
 ### Out of scope for v1
 - CommonJS support (`require`, `module.exports`)
@@ -516,7 +516,7 @@ This makes the CLI the canonical integration point for any consumer that doesn't
 
 ### JSX in `.js` files
 
-FileScope parses `.js` files with the plain JavaScript grammar — **JSX syntax in `.js` files is not supported**. Files like `.storybook/preview.js` that contain JSX (`<Story />`) will produce parse errors (`Expected '>' but found 'Identifier'`).
+Soll parses `.js` files with the plain JavaScript grammar — **JSX syntax in `.js` files is not supported**. Files like `.storybook/preview.js` that contain JSX (`<Story />`) will produce parse errors (`Expected '>' but found 'Identifier'`).
 
 **Workaround:** Rename `.js` files that use JSX to `.jsx`. This aligns with the standard convention that JSX requires an explicit `.jsx` or `.tsx` extension.
 

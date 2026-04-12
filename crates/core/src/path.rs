@@ -1,6 +1,6 @@
 //! Root-relative path type for stable, portable file addressing within a workspace.
 //!
-//! All paths in filescope are stored as root-relative strings with forward-slash separators.
+//! All paths in soll are stored as root-relative strings with forward-slash separators.
 //! This ensures that graph keys, cache keys, and serialized output are consistent across
 //! operating systems and reproducible across working-directory changes.
 
@@ -55,7 +55,7 @@ impl RootRelativePath {
     ///
     /// # Example
     /// ```
-    /// # use filescope_core::path::RootRelativePath;
+    /// # use soll_core::path::RootRelativePath;
     /// # use std::path::Path;
     /// let rel = RootRelativePath::from_absolute(
     ///     Path::new("/ws/project/src/lib.rs"),
@@ -97,7 +97,7 @@ impl RootRelativePath {
 /// # Examples
 /// ```
 /// # use std::path::{Path, PathBuf};
-/// # use filescope_core::path::normalize_path;
+/// # use soll_core::path::normalize_path;
 /// assert_eq!(
 ///     normalize_path(Path::new("/a/b/../c/./d.ts")),
 ///     PathBuf::from("/a/c/d.ts"),

@@ -1,10 +1,10 @@
-# filescope-git-index
+# soll-git-index
 
 Zero-dependency, allocation-minimal parser for the Git index (`.git/index`) binary format.
 
 ## Why this crate exists
 
-FileScope needs fast, incremental invalidation of its parse cache. Git's index file already
+Soll needs fast, incremental invalidation of its parse cache. Git's index file already
 contains per-entry `mtime` and `size` fields — the same data `git status` uses to detect
 changes without hashing every file. Reading this data directly is orders of magnitude faster
 than `stat(2)`-ing every tracked file individually, and far faster than shelling out to `git`.
@@ -22,12 +22,12 @@ discovery/ ──► git-index  (reads .git/index directly)
 ```
 
 `git-index` depends only on `bstr` (byte-string utilities) and `rustc-hash`. It does **not**
-depend on any other filescope crate, making it easy to test and reuse in isolation.
+depend on any other soll crate, making it easy to test and reuse in isolation.
 
 ## How to use
 
 ```rust
-use filescope_git_index::GitIndex;
+use soll_git_index::GitIndex;
 
 let data = std::fs::read(".git/index").unwrap();
 if let Some(index) = GitIndex::parse(&data) {
@@ -43,9 +43,9 @@ owns all of its allocations, so you can drop the raw bytes afterwards.
 ## How to develop
 
 ```bash
-cargo test -p filescope-git-index
-cargo nextest run -p filescope-git-index
-cargo clippy -p filescope-git-index -- -D warnings
+cargo test -p soll-git-index
+cargo nextest run -p soll-git-index
+cargo clippy -p soll-git-index -- -D warnings
 ```
 
 The integration test `parse_real_repo_index` reads the repository's own `.git/index` and

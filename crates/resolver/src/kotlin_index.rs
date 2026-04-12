@@ -22,10 +22,10 @@
 
 use std::collections::HashMap;
 
-use filescope_core::ids::FileId;
-use filescope_core::workspace::WorkspaceTopology;
-use filescope_facts::types::FactsMap;
 use serde::{Deserialize, Serialize};
+use soll_core::ids::FileId;
+use soll_core::workspace::WorkspaceTopology;
+use soll_facts::types::FactsMap;
 
 /// A single top-level Kotlin declaration extracted from a source file.
 ///
@@ -176,7 +176,7 @@ impl KotlinDeclarationIndex {
 /// in the topology. The longest matching prefix wins (most specific module).
 /// Returns `None` for single-module projects or files outside any module.
 fn find_owning_module(
-    file_path: &filescope_core::path::RootRelativePath,
+    file_path: &soll_core::path::RootRelativePath,
     topology: &WorkspaceTopology,
 ) -> Option<String> {
     let path_str = file_path.as_str();

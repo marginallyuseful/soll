@@ -8,9 +8,9 @@
 
 use std::path::{Path, PathBuf};
 
-use filescope_core::{DiagnosticBag, Interner, MemoryFs};
-use filescope_facts::collection::{collect_facts, CollectFactsContext};
-use filescope_facts::custom::registry::FactCollectorRegistry;
+use soll_core::{DiagnosticBag, Interner, MemoryFs};
+use soll_facts::collection::{collect_facts, CollectFactsContext};
+use soll_facts::custom::registry::FactCollectorRegistry;
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -190,7 +190,7 @@ fn collect_facts_oversized_file_excluded_from_map_and_timing() {
         diagnostics
             .diagnostics()
             .iter()
-            .any(|d| d.code == filescope_core::ErrorCode::OversizedFile),
+            .any(|d| d.code == soll_core::ErrorCode::OversizedFile),
         "expected OversizedFile diagnostic"
     );
 }

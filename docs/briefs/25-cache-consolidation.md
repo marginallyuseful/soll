@@ -2,11 +2,11 @@
 
 ## Problem
 
-FileScope currently maintains two parallel cache systems:
+Soll currently maintains two parallel cache systems:
 
-1. **Legacy cache** (`.filescope/` per-worktree) -- stores facts, resolution cache, graph cache, extension index, topology, interner, and OID snapshots as separate flat files. Each worktree has its own copy. No sharing across worktrees.
+1. **Legacy cache** (`.soll/` per-worktree) -- stores facts, resolution cache, graph cache, extension index, topology, interner, and OID snapshots as separate flat files. Each worktree has its own copy. No sharing across worktrees.
 
-2. **Git-aware cache** (`.git/filescope/` shared across worktrees) -- stores content-addressed file facts in `blobs.redb` and per-commit manifests. Currently only handles facts (parse results). Does not handle resolution, graph, topology, or extension index caches.
+2. **Git-aware cache** (`.git/soll/` shared across worktrees) -- stores content-addressed file facts in `blobs.redb` and per-commit manifests. Currently only handles facts (parse results). Does not handle resolution, graph, topology, or extension index caches.
 
 The dual-system adds maintenance burden, duplicates invalidation logic, and means four of the six cache types still cannot be shared across worktrees. The goal is to consolidate everything into the git-aware cache, remove the legacy system entirely, and delete the `FactsCache` trait, `FlatFileCache`, and `MemoryFactsCache`.
 
@@ -14,13 +14,13 @@ The dual-system adds maintenance burden, duplicates invalidation logic, and mean
 
 | Cache type | Legacy location | Invalidation key | Content-addressable? | Scope |
 |---|---|---|---|---|
-| **Facts** (parse results) | `.filescope/cache.bin` | content_hash per file | Yes (pure function of file content + collector set) | Per-file |
-| **Resolution** | `.filescope/cache.resolutions` | file_set_hash XOR config_hash | No -- depends on file set, topology, config | Per-(directory, specifier) pair |
-| **Graph** | `.filescope/cache.graph` | HEAD_rev + file_set_hash + config_hash | No -- depends on entire file set + all resolutions | Global |
-| **Extension index** | `.filescope/cache.ext-index` | file_set_hash | No -- pure function of which files exist | Global |
-| **Topology** | `.filescope/cache.topology` | file_set_hash + pkg.json content hashes | No -- depends on which package.json files exist and their content | Global |
-| **Interner** | `.filescope/cache.bin` (embedded) | N/A (reconstructed from facts) | N/A | Global |
-| **OID snapshot** | `.filescope/cache.oids` | N/A (written every flush) | N/A | Per-worktree |
+| **Facts** (parse results) | `.soll/cache.bin` | content_hash per file | Yes (pure function of file content + collector set) | Per-file |
+| **Resolution** | `.soll/cache.resolutions` | file_set_hash XOR config_hash | No -- depends on file set, topology, config | Per-(directory, specifier) pair |
+| **Graph** | `.soll/cache.graph` | HEAD_rev + file_set_hash + config_hash | No -- depends on entire file set + all resolutions | Global |
+| **Extension index** | `.soll/cache.ext-index` | file_set_hash | No -- pure function of which files exist | Global |
+| **Topology** | `.soll/cache.topology` | file_set_hash + pkg.json content hashes | No -- depends on which package.json files exist and their content | Global |
+| **Interner** | `.soll/cache.bin` (embedded) | N/A (reconstructed from facts) | N/A | Global |
+| **OID snapshot** | `.soll/cache.oids` | N/A (written every flush) | N/A | Per-worktree |
 
 ## Staleness analysis
 
@@ -79,7 +79,7 @@ The manifest evolves from a simple file-list to a richer snapshot:
 struct Manifest {
     schema_version: u32,
     collector_fingerprint: [u8; 8],
-    /// Hash of the FilescopeConfig at write time.
+    /// Hash of the SollConfig at write time.
     config_hash: u64,
     /// File entries: (path, content_hash).
     entries: Vec<(String, [u8; 8])>,
@@ -189,7 +189,7 @@ The persisted interner seeds `ConcurrentInterner::from_interner()` on warm start
 
 **Decision:** Keep the OID snapshot mechanism but move it to the git-aware cache's per-worktree directory. The git directory structure already supports this: for linked worktrees, `.git/worktrees/<name>/` is worktree-specific. We store the OID snapshot there.
 
-New location: `<git-dir>/filescope/oid-snapshot.bin` where `<git-dir>` is the worktree-specific git directory (`.git` for main worktree, `.git/worktrees/<name>` for linked worktrees).
+New location: `<git-dir>/soll/oid-snapshot.bin` where `<git-dir>` is the worktree-specific git directory (`.git` for main worktree, `.git/worktrees/<name>` for linked worktrees).
 
 ### Data model changes
 
@@ -202,7 +202,7 @@ pub const MANIFEST_SCHEMA_VERSION: u32 = 2;
 struct Manifest {
     schema_version: u32,
     collector_fingerprint: [u8; 8],
-    /// xxHash3-64 of the FilescopeConfig. Zero if no config.
+    /// xxHash3-64 of the SollConfig. Zero if no config.
     config_hash: u64,
     /// Sorted file entries: (root-relative path, content_hash).
     entries: Vec<(String, [u8; 8])>,
@@ -235,7 +235,7 @@ This is larger than the current ~1MB manifests but still very manageable. Manife
 
 #### OID snapshot location
 
-Moved from `.filescope/cache.oids` to `<worktree-git-dir>/filescope/oid-snapshot.bin`.
+Moved from `.soll/cache.oids` to `<worktree-git-dir>/soll/oid-snapshot.bin`.
 
 #### blobs.redb (unchanged)
 
@@ -294,13 +294,13 @@ The `FactsCache` trait is removed entirely. Its responsibilities are absorbed by
 
 2. **Phase 2: Read context-dependent caches from manifests.** Modify `graph_builder.rs` to prefer manifest-based caches when available, falling back to legacy. Move OID snapshot to git-dir.
 
-3. **Phase 3: Remove legacy system.** Delete `FactsCache` trait, `FlatFileCache`, `MemoryFactsCache`, and all `.filescope/` references. Update CLI, NAPI, and JNI entry points.
+3. **Phase 3: Remove legacy system.** Delete `FactsCache` trait, `FlatFileCache`, `MemoryFactsCache`, and all `.soll/` references. Update CLI, NAPI, and JNI entry points.
 
 ### What we lose (acceptable trade-offs)
 
 1. ~~**Persisted interner optimization:**~~ Preserved — the interner string table is stored in the manifest and seeds `ConcurrentInterner` on warm starts, same as the FlatFileCache v2 behavior.
 
-2. **Dirty-tree caching of context-dependent data:** Currently, resolution/graph/topology caches are written on every build (even dirty). With the new system, context-dependent caches are only written with manifests (clean tree only). Dirty builds lose incremental resolution caching across runs. Impact: moderate for developers who frequently run filescope with uncommitted changes. Mitigation: facts are still cached (blob store), and facts collection is the most expensive phase. Resolution and topology are comparatively fast (100-200ms combined).
+2. **Dirty-tree caching of context-dependent data:** Currently, resolution/graph/topology caches are written on every build (even dirty). With the new system, context-dependent caches are only written with manifests (clean tree only). Dirty builds lose incremental resolution caching across runs. Impact: moderate for developers who frequently run soll with uncommitted changes. Mitigation: facts are still cached (blob store), and facts collection is the most expensive phase. Resolution and topology are comparatively fast (100-200ms combined).
 
 3. **Per-worktree resolution cache warmth:** Currently each worktree has its own resolution cache tuned to its file set. With shared manifests, a worktree might load an ancestor manifest's resolutions and need to invalidate some. Impact: minimal -- the invalidation logic is fast and the surviving entries still provide value.
 

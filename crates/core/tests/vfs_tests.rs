@@ -6,7 +6,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use filescope_core::vfs::{MemoryFs, OsFs, Vfs};
+use soll_core::vfs::{MemoryFs, OsFs, Vfs};
 
 // ============================================================
 // VFS-001: Vfs trait + OsFs

@@ -98,7 +98,7 @@ impl Vfs for OsFs {
 ///
 /// ```
 /// use std::path::Path;
-/// use filescope_core::vfs::{MemoryFs, Vfs};
+/// use soll_core::vfs::{MemoryFs, Vfs};
 ///
 /// let mut fs = MemoryFs::new();
 /// fs.add_file("src/index.ts", "export const x = 1;");

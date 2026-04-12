@@ -1,26 +1,26 @@
 [package]
-name = "filescope-cli"
+name = "soll-cli"
 version = "0.1.0"
 edition.workspace = true
 license.workspace = true
 
 [lib]
-name = "filescope_cli"
+name = "soll_cli"
 path = "src/lib.rs"
 
 [[bin]]
-name = "filescope"
+name = "soll"
 path = "src/main.rs"
 
 [dependencies]
-filescope-core = { path = "../core" }
-filescope-discovery = { path = "../discovery" }
-filescope-facts = { path = "../facts" }
-filescope-graph = { path = "../graph" }
-filescope-lockfile = { path = "../lockfile" }
-filescope-resolver = { path = "../resolver" }
-filescope-store = { path = "../store" }
-filescope-git-index = { path = "../git-index" }
+soll-core = { path = "../core" }
+soll-discovery = { path = "../discovery" }
+soll-facts = { path = "../facts" }
+soll-graph = { path = "../graph" }
+soll-lockfile = { path = "../lockfile" }
+soll-resolver = { path = "../resolver" }
+soll-store = { path = "../store" }
+soll-git-index = { path = "../git-index" }
 clap = { version = "4", features = ["derive"] }
 postcard = { version = "1", features = ["alloc"] }
 serde = { version = "1", features = ["derive"] }
@@ -29,9 +29,9 @@ rustc-hash = "2"
 xxhash-rust = { version = "0.8", features = ["xxh3"] }
 
 [dev-dependencies]
-filescope-core = { path = "../core" }
-filescope-facts = { path = "../facts" }
-filescope-graph = { path = "../graph" }
-filescope-lockfile = { path = "../lockfile" }
-filescope-store = { path = "../store" }
+soll-core = { path = "../core" }
+soll-facts = { path = "../facts" }
+soll-graph = { path = "../graph" }
+soll-lockfile = { path = "../lockfile" }
+soll-store = { path = "../store" }
 tempfile = "3"

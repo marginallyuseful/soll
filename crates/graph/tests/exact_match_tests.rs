@@ -3,22 +3,22 @@
 mod exact_match {
     use std::path::Path;
 
-    use filescope_core::workspace::WorkspaceTopology;
-    use filescope_core::{DiagnosticBag, Interner, MemoryFs};
-    use filescope_facts::types::FactsMap;
-    use filescope_graph::reducer::builtins::exact_match::ExactMatchReducer;
-    use filescope_graph::reducer::cache::ReducerCache;
-    use filescope_graph::reducer::traits::SpecifierReducer;
-    use filescope_graph::reducer::types::{ReducerContext, SpecifierResolution};
-    use filescope_graph::types::ImportGraph;
     use rustc_hash::FxHashSet;
+    use soll_core::workspace::WorkspaceTopology;
+    use soll_core::{DiagnosticBag, Interner, MemoryFs};
+    use soll_facts::types::FactsMap;
+    use soll_graph::reducer::builtins::exact_match::ExactMatchReducer;
+    use soll_graph::reducer::cache::ReducerCache;
+    use soll_graph::reducer::traits::SpecifierReducer;
+    use soll_graph::reducer::types::{ReducerContext, SpecifierResolution};
+    use soll_graph::types::ImportGraph;
 
     /// Creates a ReducerContext with a file_set for testing.
     fn make_ctx<'a>(
         graph: &'a mut ImportGraph,
         facts: &'a FactsMap,
         interner: &'a mut Interner,
-        vfs: &'a dyn filescope_core::Vfs,
+        vfs: &'a dyn soll_core::Vfs,
         root: &'a Path,
         diagnostics: &'a mut DiagnosticBag,
         topology: &'a WorkspaceTopology,

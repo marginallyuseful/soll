@@ -1,8 +1,8 @@
 //! Tests for the pnpm pnpm-lock.yaml parser (v6 and v9 formats).
 
-use filescope_lockfile::parser::LockfileParser;
-use filescope_lockfile::parsers::pnpm::PnpmLockfileParser;
-use filescope_lockfile::types::LockfileFormat;
+use soll_lockfile::parser::LockfileParser;
+use soll_lockfile::parsers::pnpm::PnpmLockfileParser;
+use soll_lockfile::types::LockfileFormat;
 
 static V9_FIXTURE: &str = include_str!("fixtures/pnpm-lock-v9.yaml");
 static V6_FIXTURE: &str = include_str!("fixtures/pnpm-lock-v6.yaml");

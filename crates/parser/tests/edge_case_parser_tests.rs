@@ -3,11 +3,11 @@
 //! Tests hashbang handling, decorator skipping, error recovery, and
 //! non-TS import specifiers (CSS, JSON, SVG).
 
-use filescope_core::{DiagnosticBag, FileId, Interner};
-use filescope_parser::ts_parser::parse_typescript;
-use filescope_parser::types::ExportKind;
+use soll_core::{DiagnosticBag, FileId, Interner};
+use soll_parser::ts_parser::parse_typescript;
+use soll_parser::types::ExportKind;
 
-fn parse(source: &str) -> (filescope_parser::ParsedFile, Interner) {
+fn parse(source: &str) -> (soll_parser::ParsedFile, Interner) {
     let mut interner = Interner::new();
     let mut diagnostics = DiagnosticBag::new();
     let file_id = FileId::new(interner.intern("test.ts"));

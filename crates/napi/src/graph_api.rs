@@ -1,30 +1,30 @@
 //! napi-exported class for graph construction and querying.
 //!
-//! Exposes a `FileScope` class that holds the built import graph and
+//! Exposes a `Soll` class that holds the built import graph and
 //! provides methods for querying affected files.
 //! Each instance is self-contained with no module-level state.
 //!
-//! The inner pure-Rust struct [`FileScopeInner`] is also accessible
+//! The inner pure-Rust struct [`SollInner`] is also accessible
 //! for unit testing without the napi runtime. The `#[napi]` wrapper
 //! is excluded from test builds (`#[cfg(not(test))]`).
 
 use std::path::PathBuf;
 
-use filescope_core::annotations::Annotations;
-use filescope_core::config::FilescopeConfig;
-use filescope_core::path::{normalize_path, RootRelativePath};
-#[cfg(not(test))]
-use filescope_core::vfs::OsFs;
-use filescope_core::vfs::Vfs;
-use filescope_core::workspace::WorkspaceTopology;
-use filescope_core::FileId;
-use filescope_discovery::{DiscoveryOptions, GitSourceDiscovery, SourceDiscovery, SourceSnapshot};
-use filescope_graph::facts_pipeline::{FactsPipelineBuilder, GraphBuildResult, PipelineInput};
-use filescope_graph::reducer::cache::ReducerCache;
-use filescope_graph::types::{FileEdge, FileNode};
-use filescope_resolver::composite_discovery::discover_topology_with_files;
-use filescope_resolver::extension_probing::{build_extension_index, ExtensionIndex};
 use rustc_hash::FxHashSet;
+use soll_core::annotations::Annotations;
+use soll_core::config::SollConfig;
+use soll_core::path::{normalize_path, RootRelativePath};
+#[cfg(not(test))]
+use soll_core::vfs::OsFs;
+use soll_core::vfs::Vfs;
+use soll_core::workspace::WorkspaceTopology;
+use soll_core::FileId;
+use soll_discovery::{DiscoveryOptions, GitSourceDiscovery, SourceDiscovery, SourceSnapshot};
+use soll_graph::facts_pipeline::{FactsPipelineBuilder, GraphBuildResult, PipelineInput};
+use soll_graph::reducer::cache::ReducerCache;
+use soll_graph::types::{FileEdge, FileNode};
+use soll_resolver::composite_discovery::discover_topology_with_files;
+use soll_resolver::extension_probing::{build_extension_index, ExtensionIndex};
 
 use crate::conversions::{
     diagnostics_to_js, JsAffectedFile, JsAffectedResult, JsAnnotation, JsGraphResult,
@@ -43,14 +43,14 @@ pub struct BuildGraphInput {
     /// Optional pipeline configuration.
     ///
     /// When `Some`, this config controls which reducers and collectors are
-    /// active. When `None`, [`FilescopeConfig::load_or_default`] is used
-    /// to auto-load from `filescope.toml` at the workspace root.
-    pub config: Option<FilescopeConfig>,
+    /// active. When `None`, [`SollConfig::load_or_default`] is used
+    /// to auto-load from `soll.toml` at the workspace root.
+    pub config: Option<SollConfig>,
 }
 
 /// Instance-based graph state holding the build result and workspace root.
 ///
-/// Created by [`FileScopeInner::build`], then queried via the
+/// Created by [`SollInner::build`], then queried via the
 /// `get_affected_*` methods. No module-level state is involved.
 ///
 /// The intermediate products (`config`, `topology`, `file_set`,
@@ -58,13 +58,13 @@ pub struct BuildGraphInput {
 /// method can reuse them without repeating discovery or topology work.
 /// The `cache` and `reducer_cache` fields persist across rebuilds to
 /// enable incremental parse avoidance.
-pub struct FileScopeInner {
+pub struct SollInner {
     /// The fully constructed import graph with parsed files and diagnostics.
     result: GraphBuildResult,
     /// Absolute path to the workspace root used for this build.
     root: PathBuf,
     /// The resolved pipeline configuration used for this build.
-    pub config: FilescopeConfig,
+    pub config: SollConfig,
     /// Workspace topology (package manifest graph) derived during this build.
     pub topology: WorkspaceTopology,
     /// Root-relative paths of all discovered source files, keyed by their
@@ -87,7 +87,7 @@ pub struct FileScopeInner {
     reducer_cache: ReducerCache,
 }
 
-impl FileScopeInner {
+impl SollInner {
     /// Builds the import graph and returns a new instance holding the result.
     ///
     /// When `input.files` is non-empty, those files are used directly.
@@ -118,7 +118,7 @@ impl FileScopeInner {
                 .discover(&root, &options)
                 .unwrap_or_else(|_| empty_snapshot())
         } else {
-            use filescope_discovery::ExplicitSources;
+            use soll_discovery::ExplicitSources;
             ExplicitSources::new(input.files.iter().map(PathBuf::from).collect())
                 .discover(&root, &DiscoveryOptions::default())
                 .unwrap_or_else(|_| empty_snapshot())
@@ -126,10 +126,10 @@ impl FileScopeInner {
 
         let files = &snapshot.all_files;
 
-        // Use provided config, or fall back to loading from filescope.toml / default.
+        // Use provided config, or fall back to loading from soll.toml / default.
         let config = input
             .config
-            .unwrap_or_else(|| FilescopeConfig::load_or_default(&root, vfs));
+            .unwrap_or_else(|| SollConfig::load_or_default(&root, vfs));
 
         // Build a normalized root-relative file set for O(1) extension-probe
         // lookups and topology entry-point probing. Built before topology
@@ -196,19 +196,18 @@ impl FileScopeInner {
     /// are converted to root-relative before looking up in the interner,
     /// because FileIds are interned with root-relative keys.
     pub fn get_affected_files(&self, changed_files: &[String]) -> JsAffectedResult {
-        let changed_ids: Vec<filescope_core::FileId> = changed_files
+        let changed_ids: Vec<soll_core::FileId> = changed_files
             .iter()
             .filter_map(|path| {
                 let lookup_key = to_root_relative(path, &self.root);
                 self.result
                     .interner
                     .lookup(lookup_key.as_str())
-                    .map(filescope_core::FileId::new)
+                    .map(soll_core::FileId::new)
             })
             .collect();
 
-        let affected =
-            filescope_graph::affected::AffectedSet::compute(&changed_ids, &self.result.graph);
+        let affected = soll_graph::affected::AffectedSet::compute(&changed_ids, &self.result.graph);
 
         let affected_files: Vec<JsAffectedFile> = affected
             .all_files()
@@ -393,12 +392,12 @@ impl FileScopeInner {
 /// Converts a changed-file path to a root-relative string for interner lookup.
 ///
 /// If the path is absolute, it is stripped of the root prefix and normalised
-/// to forward slashes via [`filescope_core::path::RootRelativePath::from_absolute`].
+/// to forward slashes via [`soll_core::path::RootRelativePath::from_absolute`].
 /// If the path is already relative, it is returned as-is (assumed root-relative).
 fn to_root_relative(path: &str, root: &std::path::Path) -> String {
     let p = std::path::Path::new(path);
     if p.is_absolute() {
-        filescope_core::path::RootRelativePath::from_absolute(p, root)
+        soll_core::path::RootRelativePath::from_absolute(p, root)
             .map(|r| r.as_str().to_owned())
             .unwrap_or_else(|| path.to_owned())
     } else {
@@ -408,36 +407,34 @@ fn to_root_relative(path: &str, root: &std::path::Path) -> String {
 
 // ── napi-exported class (excluded from test builds) ──────────────────────────
 
-/// JavaScript class wrapping the file-scopr import graph engine.
+/// JavaScript class wrapping the soll import graph engine.
 ///
-/// Construct with `new FileScope(options)` to build the graph, then
+/// Construct with `new Soll(options)` to build the graph, then
 /// call query methods to compute affected sets.
 #[cfg(not(test))]
 #[napi_derive::napi]
-pub struct FileScope {
-    inner: FileScopeInner,
+pub struct Soll {
+    inner: SollInner,
     /// Cached graph statistics returned from the constructor.
     graph_result: JsGraphResult,
 }
 
 #[cfg(not(test))]
 #[napi_derive::napi]
-impl FileScope {
+impl Soll {
     /// Builds the import graph from the provided options.
     ///
     /// When `include` is empty, files are discovered automatically via git.
     #[napi(constructor)]
     pub fn new(options: crate::conversions::JsGraphOptions) -> napi::Result<Self> {
-        let config = options
-            .config
-            .map(filescope_core::config::FilescopeConfig::from);
+        let config = options.config.map(soll_core::config::SollConfig::from);
         let input = BuildGraphInput {
             root: options.root,
             files: options.include,
             base_ref: None,
             config,
         };
-        let (inner, graph_result) = FileScopeInner::build(input, &OsFs);
+        let (inner, graph_result) = SollInner::build(input, &OsFs);
         Ok(Self {
             inner,
             graph_result,

@@ -1,15 +1,15 @@
 //! Tests for fact annotations, AstRequirement, and collector fingerprinting.
 
 mod fact_annotations {
-    use filescope_core::annotations::Annotations;
-    use filescope_core::category::FileCategory;
-    use filescope_core::path::RootRelativePath;
-    use filescope_core::{FileId, Interner};
-    use filescope_facts::custom::registry::FactCollectorRegistry;
-    use filescope_facts::custom::traits::AstRequirement;
-    use filescope_facts::types::{ContentHash, FileFact};
-    use filescope_parser::types::ParsedFile;
-    use filescope_store::types::CachedAnnotation;
+    use soll_core::annotations::Annotations;
+    use soll_core::category::FileCategory;
+    use soll_core::path::RootRelativePath;
+    use soll_core::{FileId, Interner};
+    use soll_facts::custom::registry::FactCollectorRegistry;
+    use soll_facts::custom::traits::AstRequirement;
+    use soll_facts::types::{ContentHash, FileFact};
+    use soll_parser::types::ParsedFile;
+    use soll_store::types::CachedAnnotation;
 
     #[test]
     fn file_fact_has_annotations_field() {
@@ -18,7 +18,7 @@ mod fact_annotations {
         let fact = FileFact {
             file_id,
             path: RootRelativePath::new("src/a.ts"),
-            category: FileCategory::Source(filescope_core::Language::TypeScript),
+            category: FileCategory::Source(soll_core::Language::TypeScript),
             content_hash: ContentHash::from_bytes(b"test"),
             parsed: ParsedFile {
                 file_id,
@@ -42,7 +42,7 @@ mod fact_annotations {
         let fact = FileFact {
             file_id,
             path: RootRelativePath::new("src/a.ts"),
-            category: FileCategory::Source(filescope_core::Language::TypeScript),
+            category: FileCategory::Source(soll_core::Language::TypeScript),
             content_hash: ContentHash::from_bytes(b"test"),
             parsed: ParsedFile {
                 file_id,
@@ -78,7 +78,7 @@ mod fact_annotations {
         let fact = FileFact {
             file_id,
             path: RootRelativePath::new("src/a.ts"),
-            category: FileCategory::Source(filescope_core::Language::TypeScript),
+            category: FileCategory::Source(soll_core::Language::TypeScript),
             content_hash: ContentHash::from_bytes(b"test"),
             parsed: ParsedFile {
                 file_id,
@@ -90,11 +90,11 @@ mod fact_annotations {
             annotations,
         };
 
-        let cached = filescope_facts::cache_convert::to_cached(&fact, &interner, &[0u8; 8]);
+        let cached = soll_facts::cache_convert::to_cached(&fact, &interner, &[0u8; 8]);
         assert_eq!(cached.annotations.len(), 2);
 
         let mut new_interner = Interner::new();
-        let restored = filescope_facts::cache_convert::from_cached(&cached, &mut new_interner);
+        let restored = soll_facts::cache_convert::from_cached(&cached, &mut new_interner);
         assert_eq!(restored.annotations.get::<bool>("key1"), Some(true));
         assert_eq!(restored.annotations.get::<u32>("key2"), Some(99));
     }
@@ -125,7 +125,7 @@ mod fact_annotations {
 
     #[test]
     fn collector_output_has_annotations_field() {
-        use filescope_facts::custom::traits::CollectorOutput;
+        use soll_facts::custom::traits::CollectorOutput;
         let output = CollectorOutput::default();
         assert!(output.annotations.is_empty());
         assert!(output.import_actions.is_empty());
@@ -133,7 +133,7 @@ mod fact_annotations {
 }
 
 mod collector_fingerprint {
-    use filescope_facts::custom::registry::FactCollectorRegistry;
+    use soll_facts::custom::registry::FactCollectorRegistry;
 
     #[test]
     fn empty_registry_fingerprint_is_deterministic() {
@@ -179,7 +179,7 @@ mod collector_fingerprint {
 
     #[test]
     fn cached_fact_stores_collector_fingerprint() {
-        use filescope_store::types::{CachedFileCategory, CachedFileFact};
+        use soll_store::types::{CachedFileCategory, CachedFileFact};
 
         let registry = FactCollectorRegistry::new().with_defaults();
         let fp = registry.fingerprint();

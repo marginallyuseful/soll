@@ -1,8 +1,8 @@
 //! Tests for the yarn berry (v2+) lockfile parser.
 
-use filescope_lockfile::parser::LockfileParser;
-use filescope_lockfile::parsers::yarn_berry::{is_berry, YarnBerryParser};
-use filescope_lockfile::types::LockfileFormat;
+use soll_lockfile::parser::LockfileParser;
+use soll_lockfile::parsers::yarn_berry::{is_berry, YarnBerryParser};
+use soll_lockfile::types::LockfileFormat;
 
 static FIXTURE: &str = include_str!("fixtures/yarn-berry.lock");
 static V1_FIXTURE: &str = include_str!("fixtures/yarn-v1.lock");

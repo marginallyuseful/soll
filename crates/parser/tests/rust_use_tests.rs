@@ -6,11 +6,11 @@
 
 use std::collections::HashMap;
 
-use filescope_core::{DiagnosticBag, FileId, Interner, Language, RootRelativePath};
-use filescope_parser::traits::LanguageParser;
-use filescope_parser::RustParser;
+use soll_core::{DiagnosticBag, FileId, Interner, Language, RootRelativePath};
+use soll_parser::traits::LanguageParser;
+use soll_parser::RustParser;
 
-fn parse_rust(source: &str) -> (filescope_parser::ParsedFile, Interner, DiagnosticBag) {
+fn parse_rust(source: &str) -> (soll_parser::ParsedFile, Interner, DiagnosticBag) {
     let parser = RustParser::new();
     let mut interner = Interner::new();
     let mut diagnostics = DiagnosticBag::new();

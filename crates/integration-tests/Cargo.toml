@@ -13,13 +13,13 @@ workspace = true
 name = "integration_tests"
 
 [dependencies]
-filescope-core = { path = "../core" }
-filescope-discovery = { path = "../discovery" }
-filescope-facts = { path = "../facts" }
-filescope-graph = { path = "../graph" }
-filescope-jni = { path = "../jni" }
-filescope-parser = { path = "../parser" }
-filescope-resolver = { path = "../resolver" }
+soll-core = { path = "../core" }
+soll-discovery = { path = "../discovery" }
+soll-facts = { path = "../facts" }
+soll-graph = { path = "../graph" }
+soll-jni = { path = "../jni" }
+soll-parser = { path = "../parser" }
+soll-resolver = { path = "../resolver" }
 fs2 = "0.4"
 oxc_allocator = "=0.123.0"
 oxc_parser = "=0.123.0"

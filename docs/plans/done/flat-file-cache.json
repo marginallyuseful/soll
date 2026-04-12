@@ -42,7 +42,7 @@
       "depends_on": [
         "FLAT-001"
       ],
-      "objective": "Replace SqliteFactsCache with RedbFactsCache in the CLI binary. Remove rusqlite dependency. Delete sqlite.rs. Change cache path from .filescope/cache.db to .filescope/cache.redb.",
+      "objective": "Replace SqliteFactsCache with RedbFactsCache in the CLI binary. Remove rusqlite dependency. Delete sqlite.rs. Change cache path from .soll/cache.db to .soll/cache.redb.",
       "context_files": [
         "crates/cli/src/main.rs",
         "crates/store/src/redb_cache.rs",
@@ -51,7 +51,7 @@
         "crates/store/Cargo.toml",
         "docs/brief-flat-file-cache.md"
       ],
-      "interface_contract": "// In crates/cli/src/main.rs, open_facts_cache changes from:\n//   use filescope_store::sqlite::SqliteFactsCache;\n//   SqliteFactsCache::open(&cache_path, &schema_version)\n// to:\n//   use filescope_store::redb_cache::RedbFactsCache;\n//   RedbFactsCache::open(&cache_path, &schema_version)\n//\n// Cache file path: .filescope/cache.db -> .filescope/cache.redb\n//\n// crates/store/Cargo.toml: remove rusqlite dependency\n// crates/store/src/lib.rs: remove pub mod sqlite\n// Delete crates/store/src/sqlite.rs\n// Delete crates/store/tests/sqlite_tests.rs",
+      "interface_contract": "// In crates/cli/src/main.rs, open_facts_cache changes from:\n//   use soll_store::sqlite::SqliteFactsCache;\n//   SqliteFactsCache::open(&cache_path, &schema_version)\n// to:\n//   use soll_store::redb_cache::RedbFactsCache;\n//   RedbFactsCache::open(&cache_path, &schema_version)\n//\n// Cache file path: .soll/cache.db -> .soll/cache.redb\n//\n// crates/store/Cargo.toml: remove rusqlite dependency\n// crates/store/src/lib.rs: remove pub mod sqlite\n// Delete crates/store/src/sqlite.rs\n// Delete crates/store/tests/sqlite_tests.rs",
       "test_file": "crates/store/tests/redb_tests.rs",
       "test_filter": "test(redb_cache) | test(store_trait) | test(cache_cli)",
       "verify_command": "cargo xtask verify",
@@ -61,7 +61,7 @@
         "crates/store/src/lib.rs"
       ],
       "smart": {
-        "specific": "Changes CLI to use RedbFactsCache at .filescope/cache.redb. Removes rusqlite from Cargo.toml, deletes sqlite.rs and sqlite_tests.rs.",
+        "specific": "Changes CLI to use RedbFactsCache at .soll/cache.redb. Removes rusqlite from Cargo.toml, deletes sqlite.rs and sqlite_tests.rs.",
         "measurable": "cargo xtask verify exits 0 (full pipeline). No compilation errors from removed sqlite module.",
         "actionable": "Yes — mechanical substitution of import paths and cache file path.",
         "relevant": "Final task. Completes R7 by removing SQLite entirely.",

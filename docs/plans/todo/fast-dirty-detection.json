@@ -23,7 +23,7 @@
         "specific": "Remove lines 334-348 of graph_builder.rs (the second subprocess call for --cached). Update the docstring of compute_working_tree_dirty_files to document that the single `git diff --name-only HEAD` covers both staged and unstaged changes.",
         "measurable": "cargo xtask verify --filter dirty_detection exits 0. All 5 tests in dirty_detection_tests.rs pass: unstaged, staged, mixed, clean, and same-file-staged-then-modified scenarios.",
         "actionable": "Yes — context_files contain the full function implementation and the brief explains why the second call is redundant.",
-        "relevant": "Saves ~50-100ms per filescope invocation by eliminating one git subprocess spawn. Part of R5 from perf-results/RECOMMENDATIONS.md.",
+        "relevant": "Saves ~50-100ms per soll invocation by eliminating one git subprocess spawn. Part of R5 from perf-results/RECOMMENDATIONS.md.",
         "timebound": "Yes — single function edit, completable in one agent session."
       },
       "started_at": "2026-04-04T04:57:34.005480Z"

@@ -4,7 +4,7 @@
 //! in the `category` module. They cover the `Language::Php` variant,
 //! the `is_php()` predicate, and `FileCategory::from_path` mapping.
 
-use filescope_core::category::{FileCategory, Language};
+use soll_core::category::{FileCategory, Language};
 use std::path::Path;
 
 // --- Language::is_php ---

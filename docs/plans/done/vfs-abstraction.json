@@ -230,7 +230,7 @@
         "relevant": "Final integration task — ensures the entire codebase compiles and passes with the VFS abstraction threaded through.",
         "timebound": "Mechanical updates to existing test files — completable in one session."
       },
-      "notes": "This is the largest task by file count but each change is mechanical: add `use filescope_core::vfs::OsFs;` and pass `&OsFs` to the updated function calls. The integration test suite.rs uses the real filesystem for OSS repo testing — it should use OsFs. Do NOT convert existing tempdir-based tests to MemoryFs in this task — that is optional future work.",
+      "notes": "This is the largest task by file count but each change is mechanical: add `use soll_core::vfs::OsFs;` and pass `&OsFs` to the updated function calls. The integration test suite.rs uses the real filesystem for OSS repo testing — it should use OsFs. Do NOT convert existing tempdir-based tests to MemoryFs in this task — that is optional future work.",
       "started_at": "2026-03-30T12:14:37.726832Z",
       "completed_at": "2026-03-30T12:14:38.065777Z"
     }

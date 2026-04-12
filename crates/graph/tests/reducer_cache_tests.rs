@@ -1,6 +1,6 @@
 //! Tests for `ReducerCache` — type-erased typed storage for reducers.
 
-use filescope_graph::reducer::cache::ReducerCache;
+use soll_graph::reducer::cache::ReducerCache;
 
 #[test]
 fn reducer_cache_new_is_empty() {

@@ -1,9 +1,9 @@
-use filescope_core::annotations::Annotations;
-use filescope_core::path::RootRelativePath;
-use filescope_core::{FileId, Interner};
-use filescope_graph::affected::AffectedSet;
-use filescope_graph::types::{EdgeKind, FileEdge, FileNode, ImportGraph};
 use proptest::prelude::*;
+use soll_core::annotations::Annotations;
+use soll_core::path::RootRelativePath;
+use soll_core::{FileId, Interner};
+use soll_graph::affected::AffectedSet;
+use soll_graph::types::{EdgeKind, FileEdge, FileNode, ImportGraph};
 
 /// Build a random graph from a list of edges over `num_nodes` nodes.
 fn build_graph(num_nodes: usize, edges: &[(usize, usize)]) -> (ImportGraph, Interner, Vec<FileId>) {

@@ -1,12 +1,12 @@
-# FileScope Cloud — Design Brief
+# Soll Cloud — Design Brief
 
 ## Product concept & positioning
 
-FileScope Cloud is a hosted signal store for **change-impact intelligence**. It collects structured facts about what changed (static analysis, build output) and what matters at runtime (test coverage, route traffic, asset dependencies), then correlates them to drive workflow decisions: which tests to run, what to deploy, where the risk is.
+Soll Cloud is a hosted signal store for **change-impact intelligence**. It collects structured facts about what changed (static analysis, build output) and what matters at runtime (test coverage, route traffic, asset dependencies), then correlates them to drive workflow decisions: which tests to run, what to deploy, where the risk is.
 
 **Not in scope**: code search, symbol navigation, cross-repo code understanding. Those are Sourcegraph's domain.
 
-**Relationship to FileScope OSS**: The OSS engine is the local-first static analyzer — free, fast, self-contained. Cloud is the complement: it holds signals that only exist across runs, environments, and tools. OSS is the adoption wedge; Cloud is the monetization surface.
+**Relationship to Soll OSS**: The OSS engine is the local-first static analyzer — free, fast, self-contained. Cloud is the complement: it holds signals that only exist across runs, environments, and tools. OSS is the adoption wedge; Cloud is the monetization surface.
 
 **Consumer types**:
 - **Humans**: PR risk annotations, coverage gap reports, trend dashboards
@@ -19,7 +19,7 @@ The store holds **facts** and **signals**, keyed by repo + time.
 
 ### Facts (derived from static analysis and build output)
 
-- **Import graph snapshots**: FileScope's file-level and symbol-level graph, published per commit/branch. The core data asset.
+- **Import graph snapshots**: Soll's file-level and symbol-level graph, published per commit/branch. The core data asset.
 - **Route manifest**: file → route mappings, produced by framework integrations (Next.js, Express, etc.). Published at build time.
 - **Asset manifest**: file → output chunk/asset mappings, produced by bundler integrations (Vite, Webpack, etc.). Published at build time.
 
@@ -43,21 +43,21 @@ The store holds **facts** and **signals**, keyed by repo + time.
 
 ### Retention
 
-Facts are cheap to recompute (re-run FileScope). Signals are the expensive part (require actual test runs). Signal retention window is the main knob for tiered pricing.
+Facts are cheap to recompute (re-run Soll). Signals are the expensive part (require actual test runs). Signal retention window is the main knob for tiered pricing.
 
 ## System architecture
 
 Four layers: **ingestion**, **store**, **query**, **emit**.
 
 ```
-[Reporters/Plugins] → [FileScope Cloud: store + intersection] → [Query API for CI/CLI/agents]
+[Reporters/Plugins] → [Soll Cloud: store + intersection] → [Query API for CI/CLI/agents]
                                                                 ↘ [Metrics/Events → Datadog, Grafana, etc.]
 ```
 
 ### Ingestion — how data gets in
 
 - **CI reporters**: lightweight clients that run post-build/post-test and push facts or signals to the Cloud API. These are the framework/bundler integrations (route manifest reporter, asset manifest reporter) and test plugins (Playwright/Cypress reporter).
-- **FileScope CLI/napi hook**: after building the local graph, optionally push the graph snapshot to Cloud. A flag like `--publish` or an env var `FILESCOPE_CLOUD=1` triggers it.
+- **Soll CLI/napi hook**: after building the local graph, optionally push the graph snapshot to Cloud. A flag like `--publish` or an env var `SOLL_CLOUD=1` triggers it.
 - All ingestion is **async, fire-and-forget** from the CI perspective — publishing to Cloud never blocks the build or test run.
 
 ### Store — how data is held
@@ -71,11 +71,11 @@ Four layers: **ingestion**, **store**, **query**, **emit**.
 - **REST API**: `POST /v1/affected-tests` — takes repo, changed files or commit range, returns test list. This is the hot path for CI and local dev.
 - **REST API**: `GET /v1/coverage-surface` — returns coverage gaps, drift markers, confidence scores. For PR annotations and observability emitters.
 - **GitHub/GitLab integration**: PR check that annotates with affected test count, coverage surface, risk score. Webhook-driven.
-- **Local CLI query**: `filescope affected --cloud` augments the local static result with Cloud signal data. Same interface, richer answer.
+- **Local CLI query**: `soll affected --cloud` augments the local static result with Cloud signal data. Same interface, richer answer.
 
 ### Emit — observability platform integration
 
-FileScope Cloud does **not** build its own dashboard or alerting UI. Instead, it emits structured data into the customer's existing observability stack.
+Soll Cloud does **not** build its own dashboard or alerting UI. Instead, it emits structured data into the customer's existing observability stack.
 
 **Metrics** (time-series, suitable for dashboards and monitors):
 - Affected test count per PR/commit
@@ -98,7 +98,7 @@ FileScope Cloud does **not** build its own dashboard or alerting UI. Instead, it
 - Grafana/Prometheus: metrics via OpenTelemetry or Prometheus exposition format
 - Generic webhook: for custom integrations
 
-Teams use their existing observability platform to build dashboards, set monitors/alerts, and correlate FileScope signals with other operational data. This avoids building a bespoke UI and meets teams where they already look.
+Teams use their existing observability platform to build dashboards, set monitors/alerts, and correlate Soll signals with other operational data. This avoids building a bespoke UI and meets teams where they already look.
 
 ### Auth model
 
@@ -114,7 +114,7 @@ The value of the store scales with the number of data sources feeding it.
 
 | Integration | Produces | How |
 |---|---|---|
-| FileScope CLI/napi | Import graph snapshot | `--publish` flag or `FILESCOPE_CLOUD=1` |
+| Soll CLI/napi | Import graph snapshot | `--publish` flag or `SOLL_CLOUD=1` |
 | Next.js plugin | Route manifest (file → route) | Reads `.next/routes-manifest.json` post-build |
 | Express/Fastify plugin | Route manifest | Static analysis of route registration patterns |
 | Vite plugin | Asset manifest (file → chunk) | Reads Vite's `manifest.json` post-build |
@@ -133,14 +133,14 @@ The value of the store scales with the number of data sources feeding it.
 | Consumer | Query | When |
 |---|---|---|
 | CI test selector | `POST /v1/affected-tests` | Before E2E test step in pipeline |
-| Local dev CLI | `filescope affected --cloud` | Developer running tests locally |
+| Local dev CLI | `soll affected --cloud` | Developer running tests locally |
 | GitHub PR check | Coverage surface + risk | On PR open/update (webhook) |
 | AI agent | Affected tests + risk score | During autonomous code review or planning |
 | Merge queue gate | Coverage threshold check | Before merge |
 
 ### SDK strategy
 
-A single `@filescope/cloud` npm package with:
+A single `@soll/cloud` npm package with:
 - `publish(type, data)` — used by all reporters/plugins to push facts and signals
 - `query(type, params)` — used by all consumers to pull derived data
 - Thin wrappers per tool (Playwright reporter, Vite plugin, etc.) that call the SDK
@@ -149,7 +149,7 @@ The individual tool integrations stay lightweight — they extract data in the t
 
 ## Monetization model
 
-**Free tier**: FileScope OSS. Local static analysis, no cloud dependency. This is the adoption funnel — teams get value from scoped unit/integration tests immediately, for free.
+**Free tier**: Soll OSS. Local static analysis, no cloud dependency. This is the adoption funnel — teams get value from scoped unit/integration tests immediately, for free.
 
 **Team tier** (per-repo/month): The signal store + test selection API.
 - Ingestion: unlimited fact and signal publishing
@@ -195,7 +195,7 @@ The individual tool integrations stay lightweight — they extract data in the t
 ### Phase 4 — Platform
 
 - **Add**: Agent API, merge queue gates, webhook-based integrations for third-party consumers
-- **Sell**: FileScope Cloud as infrastructure that other tools and agents build on
+- **Sell**: Soll Cloud as infrastructure that other tools and agents build on
 - **Validate**: Are third-party integrations emerging, or is this still a point solution?
 
 ### Key risk

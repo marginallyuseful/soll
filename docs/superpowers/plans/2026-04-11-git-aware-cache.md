@@ -2,11 +2,11 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Replace the flat-file cache with a content-addressed blob store (redb) + per-commit manifests, enabling cache sharing across worktrees and CI via `.git/filescope/`.
+**Goal:** Replace the flat-file cache with a content-addressed blob store (redb) + per-commit manifests, enabling cache sharing across worktrees and CI via `.git/soll/`.
 
 **Architecture:** Blobs stored in `blobs.redb` keyed by `[u8; 8]` content hash. Per-commit manifests (postcard + zstd) map `(path, content_hash)` pairs. Manifest resolution walks commit ancestry in-process via `git-odb`. Packs bundle a manifest + referenced blobs for CI transfer.
 
-**Tech Stack:** redb (embedded KV), postcard (serialization), zstd (compression), filescope-git-odb (commit/tree reading)
+**Tech Stack:** redb (embedded KV), postcard (serialization), zstd (compression), soll-git-odb (commit/tree reading)
 
 **Design brief:** `docs/briefs/24-git-aware-cache.md`
 
@@ -27,7 +27,7 @@
 - `crates/store/tests/gc_tests.rs` — GC tests
 
 **Modified files:**
-- `crates/store/Cargo.toml` — add redb, zstd, filescope-git-odb dependencies
+- `crates/store/Cargo.toml` — add redb, zstd, soll-git-odb dependencies
 - `crates/store/src/lib.rs` — add new modules, update re-exports
 - `crates/store/src/traits.rs` — new `BlobCache` trait (replaces `FactsCache`)
 - `crates/store/src/types.rs` — add `Manifest`, `ResolvedManifest`, remove flat-file types
@@ -37,7 +37,7 @@
 - `crates/facts/src/cache_convert.rs` — add `from_cached_with_path()` variant
 - `crates/cli/src/graph_builder.rs` — new cache location, manifest resolution, flush logic
 - `crates/cli/src/main.rs` — wire `GitCache`, add `cache` subcommand group
-- `crates/cli/Cargo.toml` — add filescope-git-odb dependency
+- `crates/cli/Cargo.toml` — add soll-git-odb dependency
 
 **Deleted files (Task 14):**
 - `crates/store/src/flat_file.rs`
@@ -61,7 +61,7 @@
 Create `crates/store/tests/manifest_tests.rs`:
 
 ```rust
-use filescope_store::types::Manifest;
+use soll_store::types::Manifest;
 
 #[test]
 fn manifest_postcard_round_trip() {
@@ -99,7 +99,7 @@ fn manifest_zstd_round_trip() {
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `cargo nextest run -p filescope-store manifest_`
+Run: `cargo nextest run -p soll-store manifest_`
 Expected: FAIL — `Manifest` type doesn't exist yet, `zstd` crate not available.
 
 - [ ] **Step 3: Add dependencies to Cargo.toml**
@@ -186,7 +186,7 @@ No new modules yet — just ensure `types.rs` additions compile. The new modules
 
 - [ ] **Step 6: Run tests to verify they pass**
 
-Run: `cargo nextest run -p filescope-store manifest_`
+Run: `cargo nextest run -p soll-store manifest_`
 Expected: PASS — both round-trip tests green.
 
 - [ ] **Step 7: Commit**
@@ -211,9 +211,9 @@ git commit -m "feat(store): add redb/zstd deps and Manifest, ResolvedManifest, P
 Create `crates/store/tests/blob_store_tests.rs`:
 
 ```rust
-use filescope_store::blob_store::RedbBlobStore;
-use filescope_store::traits::BlobCache;
-use filescope_store::types::{
+use soll_store::blob_store::RedbBlobStore;
+use soll_store::traits::BlobCache;
+use soll_store::types::{
     CachedFileCategory, CachedFileFact, CachedLanguage,
 };
 use tempfile::TempDir;
@@ -286,7 +286,7 @@ fn flush_without_puts_is_noop() {
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `cargo nextest run -p filescope-store blob_store`
+Run: `cargo nextest run -p soll-store blob_store`
 Expected: FAIL — `BlobCache` trait and `RedbBlobStore` don't exist.
 
 - [ ] **Step 3: Define the BlobCache trait**
@@ -294,7 +294,7 @@ Expected: FAIL — `BlobCache` trait and `RedbBlobStore` don't exist.
 Replace the contents of `crates/store/src/traits.rs` (keep the old `FactsCache` trait for now — it's still used by the pipeline; we'll remove it in Task 12):
 
 ```rust
-//! Cache abstraction traits for the FileScope persistent cache layer.
+//! Cache abstraction traits for the Soll persistent cache layer.
 //!
 //! [`FactsCache`] is the legacy trait used by the current flat-file cache.
 //! [`BlobCache`] is the new content-addressed trait for the git-aware cache.
@@ -457,7 +457,7 @@ pub mod blob_store;
 
 - [ ] **Step 6: Run tests to verify they pass**
 
-Run: `cargo nextest run -p filescope-store blob_store`
+Run: `cargo nextest run -p soll-store blob_store`
 Expected: PASS — all 5 blob store tests green.
 
 - [ ] **Step 7: Commit**
@@ -481,8 +481,8 @@ git commit -m "feat(store): add BlobCache trait and RedbBlobStore implementation
 Append to `crates/store/tests/manifest_tests.rs`:
 
 ```rust
-use filescope_store::manifest::{read_manifest, write_manifest, list_manifests};
-use filescope_store::types::Manifest;
+use soll_store::manifest::{read_manifest, write_manifest, list_manifests};
+use soll_store::types::Manifest;
 use tempfile::TempDir;
 
 #[test]
@@ -559,7 +559,7 @@ fn manifest_schema_version_mismatch_rejected() {
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `cargo nextest run -p filescope-store manifest_`
+Run: `cargo nextest run -p soll-store manifest_`
 Expected: FAIL — `manifest` module doesn't exist.
 
 - [ ] **Step 3: Implement the manifest module**
@@ -699,7 +699,7 @@ pub mod manifest;
 
 - [ ] **Step 5: Run tests to verify they pass**
 
-Run: `cargo nextest run -p filescope-store manifest_`
+Run: `cargo nextest run -p soll-store manifest_`
 Expected: PASS — all manifest tests green (serialization + filesystem).
 
 - [ ] **Step 6: Commit**
@@ -817,7 +817,7 @@ fn run(dir: &std::path::Path, cmd: &str) -> String {
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `cargo nextest run -p filescope-git-odb walk_ancestors git_common_dir collect_tree_oids`
+Run: `cargo nextest run -p soll-git-odb walk_ancestors git_common_dir collect_tree_oids`
 Expected: FAIL — methods don't exist.
 
 - [ ] **Step 3: Implement walk_ancestors, git_common_dir, and collect_tree_oids**
@@ -933,7 +933,7 @@ Add to `crates/git-odb/src/odb.rs` inside `impl GitOdb`:
 
 - [ ] **Step 4: Run tests to verify they pass**
 
-Run: `cargo nextest run -p filescope-git-odb walk_ancestors git_common_dir collect_tree_oids`
+Run: `cargo nextest run -p soll-git-odb walk_ancestors git_common_dir collect_tree_oids`
 Expected: PASS.
 
 - [ ] **Step 5: Commit**
@@ -950,7 +950,7 @@ git commit -m "feat(git-odb): add walk_ancestors, git_common_dir, collect_tree_o
 **Files:**
 - Create: `crates/store/src/git_cache.rs`
 - Modify: `crates/store/src/lib.rs`
-- Modify: `crates/store/Cargo.toml` (add filescope-git-odb dependency)
+- Modify: `crates/store/Cargo.toml` (add soll-git-odb dependency)
 - Test: `crates/store/tests/git_cache_tests.rs`
 
 - [ ] **Step 1: Write the failing tests**
@@ -958,9 +958,9 @@ git commit -m "feat(git-odb): add walk_ancestors, git_common_dir, collect_tree_o
 Create `crates/store/tests/git_cache_tests.rs`:
 
 ```rust
-use filescope_store::git_cache::GitCache;
-use filescope_store::traits::BlobCache;
-use filescope_store::types::{
+use soll_store::git_cache::GitCache;
+use soll_store::traits::BlobCache;
+use soll_store::types::{
     CachedFileCategory, CachedFileFact, CachedLanguage, CACHE_SCHEMA_VERSION,
 };
 use tempfile::TempDir;
@@ -1000,7 +1000,7 @@ fn open_creates_directory_structure() {
     run(root, "git commit --allow-empty -m init");
 
     let cache = GitCache::open(root).unwrap();
-    let common_dir = root.join(".git").join("filescope");
+    let common_dir = root.join(".git").join("soll");
     assert!(common_dir.join("manifests").is_dir());
     drop(cache);
 }
@@ -1103,18 +1103,18 @@ fn is_tree_clean_on_dirty_repo() {
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `cargo nextest run -p filescope-store git_cache`
+Run: `cargo nextest run -p soll-store git_cache`
 Expected: FAIL — `git_cache` module doesn't exist.
 
-- [ ] **Step 3: Add filescope-git-odb and filescope-git-index dependencies**
+- [ ] **Step 3: Add soll-git-odb and soll-git-index dependencies**
 
 Add to `crates/store/Cargo.toml`:
 
 ```toml
 [dependencies]
 # ... existing deps ...
-filescope-git-odb = { path = "../git-odb" }
-filescope-git-index = { path = "../git-index" }
+soll-git-odb = { path = "../git-odb" }
+soll-git-index = { path = "../git-index" }
 ```
 
 - [ ] **Step 4: Implement GitCache**
@@ -1128,13 +1128,13 @@ Create `crates/store/src/git_cache.rs`:
 //! filesystem manifests and git object reading to provide commit-keyed
 //! caching with automatic worktree sharing.
 //!
-//! The cache lives in `<git-common-dir>/filescope/` so all worktrees
+//! The cache lives in `<git-common-dir>/soll/` so all worktrees
 //! for the same repo share the same blob store and manifests.
 
 use std::path::{Path, PathBuf};
 
-use filescope_git_index::GitIndex;
-use filescope_git_odb::GitOdb;
+use soll_git_index::GitIndex;
+use soll_git_odb::GitOdb;
 
 use crate::blob_store::RedbBlobStore;
 use crate::manifest::{read_manifest, write_manifest};
@@ -1143,7 +1143,7 @@ use crate::types::{CachedFileFact, Manifest, ResolvedManifest, CACHE_SCHEMA_VERS
 
 /// Git-aware cache combining blob store, manifests, and git object reading.
 ///
-/// All data lives in `<git-common-dir>/filescope/`, which is automatically
+/// All data lives in `<git-common-dir>/soll/`, which is automatically
 /// shared across worktrees. The blob store provides content-addressed fact
 /// lookup; manifests map commits to their file→hash entries.
 pub struct GitCache {
@@ -1163,12 +1163,12 @@ impl GitCache {
     /// Open or create a git-aware cache for the repo at `root`.
     ///
     /// Locates the git common directory (shared across worktrees), creates
-    /// the `filescope/` directory structure, and opens the blob store.
+    /// the `soll/` directory structure, and opens the blob store.
     /// Returns `None` if `root` is not inside a git repository.
     pub fn open(root: &Path) -> Option<Self> {
         let odb = GitOdb::open(root)?;
         let common_dir = odb.git_common_dir();
-        let cache_dir = common_dir.join("filescope");
+        let cache_dir = common_dir.join("soll");
         let manifests_dir = cache_dir.join("manifests");
         let packs_dir = cache_dir.join("packs");
 
@@ -1370,7 +1370,7 @@ pub mod git_cache;
 
 - [ ] **Step 6: Run tests to verify they pass**
 
-Run: `cargo nextest run -p filescope-store git_cache`
+Run: `cargo nextest run -p soll-store git_cache`
 Expected: PASS — all GitCache tests green.
 
 - [ ] **Step 7: Commit**
@@ -1394,11 +1394,11 @@ git commit -m "feat(store): add GitCache orchestrator with manifest resolution a
 Create `crates/store/tests/pack_tests.rs`:
 
 ```rust
-use filescope_store::pack::{export_pack, import_pack};
-use filescope_store::blob_store::RedbBlobStore;
-use filescope_store::manifest::{read_manifest, write_manifest};
-use filescope_store::traits::BlobCache;
-use filescope_store::types::{
+use soll_store::pack::{export_pack, import_pack};
+use soll_store::blob_store::RedbBlobStore;
+use soll_store::manifest::{read_manifest, write_manifest};
+use soll_store::traits::BlobCache;
+use soll_store::types::{
     CachedFileCategory, CachedFileFact, CachedLanguage, Manifest,
 };
 use tempfile::TempDir;
@@ -1527,7 +1527,7 @@ fn thin_pack_excludes_base_blobs() {
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `cargo nextest run -p filescope-store pack_`
+Run: `cargo nextest run -p soll-store pack_`
 Expected: FAIL — `pack` module doesn't exist.
 
 - [ ] **Step 3: Implement the pack module**
@@ -1710,7 +1710,7 @@ pub mod pack;
 
 - [ ] **Step 5: Run tests to verify they pass**
 
-Run: `cargo nextest run -p filescope-store pack_`
+Run: `cargo nextest run -p soll-store pack_`
 Expected: PASS.
 
 - [ ] **Step 6: Commit**
@@ -1734,11 +1734,11 @@ git commit -m "feat(store): add pack format for CI cache transfer (export/import
 Create `crates/store/tests/gc_tests.rs`:
 
 ```rust
-use filescope_store::blob_store::RedbBlobStore;
-use filescope_store::gc::{prune_stale_manifests, reachability_gc, CacheInfo, collect_cache_info};
-use filescope_store::manifest::write_manifest;
-use filescope_store::traits::BlobCache;
-use filescope_store::types::{
+use soll_store::blob_store::RedbBlobStore;
+use soll_store::gc::{prune_stale_manifests, reachability_gc, CacheInfo, collect_cache_info};
+use soll_store::manifest::write_manifest;
+use soll_store::traits::BlobCache;
+use soll_store::types::{
     CachedFileCategory, CachedFileFact, CachedLanguage, Manifest,
 };
 use tempfile::TempDir;
@@ -1839,7 +1839,7 @@ fn collect_cache_info_reports_counts() {
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `cargo nextest run -p filescope-store gc_`
+Run: `cargo nextest run -p soll-store gc_`
 Expected: FAIL — `gc` module doesn't exist.
 
 - [ ] **Step 3: Implement the gc module**
@@ -2034,7 +2034,7 @@ pub mod gc;
 
 - [ ] **Step 6: Run tests to verify they pass**
 
-Run: `cargo nextest run -p filescope-store gc_`
+Run: `cargo nextest run -p soll-store gc_`
 Expected: PASS.
 
 - [ ] **Step 7: Commit**
@@ -2113,7 +2113,7 @@ pub fn from_cached_with_path(
 
 - [ ] **Step 2: Verify existing tests still pass**
 
-Run: `cargo nextest run -p filescope-facts`
+Run: `cargo nextest run -p soll-facts`
 Expected: PASS — no regressions.
 
 - [ ] **Step 3: Commit**
@@ -2129,7 +2129,7 @@ git commit -m "feat(facts): add from_cached_with_path for content-addressed blob
 
 **Files:**
 - Modify: `crates/facts/src/collection.rs`
-- Modify: `crates/facts/Cargo.toml` (add filescope-store dependency for BlobCache)
+- Modify: `crates/facts/Cargo.toml` (add soll-store dependency for BlobCache)
 
 This is the largest consumer-side change. The `CollectFactsContext` gains a `ResolvedManifest` and uses the new `BlobCache` trait instead of the legacy `FactsCache`.
 
@@ -2147,8 +2147,8 @@ Add a new field to `CollectFactsContext`:
 Add imports at the top of `collection.rs`:
 
 ```rust
-use filescope_store::traits::BlobCache;
-use filescope_store::types::ResolvedManifest;
+use soll_store::traits::BlobCache;
+use soll_store::types::ResolvedManifest;
 use rustc_hash::FxHashSet;
 ```
 
@@ -2266,7 +2266,7 @@ In the merge phase, write misses to the blob cache:
 
 - [ ] **Step 3: Verify tests still pass**
 
-Run: `cargo nextest run -p filescope-facts`
+Run: `cargo nextest run -p soll-facts`
 Expected: PASS — new fields default to `None`, legacy path unchanged.
 
 - [ ] **Step 4: Commit**
@@ -2328,23 +2328,23 @@ git commit -m "feat(graph): thread blob_cache and resolved_manifest through pipe
 - Modify: `crates/cli/src/main.rs`
 - Modify: `crates/cli/Cargo.toml`
 
-- [ ] **Step 1: Add filescope-git-odb dependency to CLI**
+- [ ] **Step 1: Add soll-git-odb dependency to CLI**
 
 Add to `crates/cli/Cargo.toml` dependencies:
 
 ```toml
-filescope-git-odb = { path = "../git-odb" }
+soll-git-odb = { path = "../git-odb" }
 ```
 
-(filescope-store should already be a dependency.)
+(soll-store should already be a dependency.)
 
 - [ ] **Step 2: Update GraphBuildOptions to carry GitCache**
 
 In `crates/cli/src/graph_builder.rs`, add:
 
 ```rust
-use filescope_store::git_cache::GitCache;
-use filescope_store::types::{CACHE_SCHEMA_VERSION, ResolvedManifest};
+use soll_store::git_cache::GitCache;
+use soll_store::types::{CACHE_SCHEMA_VERSION, ResolvedManifest};
 use std::sync::Arc;
 ```
 
@@ -2393,7 +2393,7 @@ In `build_graph_with_mode`:
             gc.write_manifest(&entries, &fp).ok();
         }
         // Opportunistic age-based pruning.
-        let _ = filescope_store::gc::prune_stale_manifests(
+        let _ = soll_store::gc::prune_stale_manifests(
             gc.manifests_dir(),
             gc.packs_dir(),
             std::time::Duration::from_secs(30 * 24 * 3600),
@@ -2475,10 +2475,10 @@ fn run_cache_export(root: &Path, output: &Path, base: Option<&str>) -> Result<()
     let head = odb.resolve_ref("HEAD").ok_or("failed to resolve HEAD")?;
     let base_oid = base
         .map(|b| {
-            filescope_git_odb::hex_to_bytes(b).ok_or_else(|| format!("invalid base SHA: {b}"))
+            soll_git_odb::hex_to_bytes(b).ok_or_else(|| format!("invalid base SHA: {b}"))
         })
         .transpose()?;
-    filescope_store::pack::export_pack(
+    soll_store::pack::export_pack(
         gc.blob_store(),
         gc.manifests_dir(),
         &head,
@@ -2489,13 +2489,13 @@ fn run_cache_export(root: &Path, output: &Path, base: Option<&str>) -> Result<()
 
 fn run_cache_import(root: &Path, pack_path: &Path) -> Result<(), String> {
     let gc = GitCache::open(root).ok_or("not a git repository")?;
-    filescope_store::pack::import_pack(gc.blob_store(), gc.manifests_dir(), pack_path)
+    soll_store::pack::import_pack(gc.blob_store(), gc.manifests_dir(), pack_path)
 }
 
 fn run_cache_gc(root: &Path, dry_run: bool) -> Result<(), String> {
     let gc = GitCache::open(root).ok_or("not a git repository")?;
     if dry_run {
-        let info = filescope_store::gc::collect_cache_info(
+        let info = soll_store::gc::collect_cache_info(
             gc.blob_store(),
             gc.manifests_dir(),
             gc.packs_dir(),
@@ -2503,7 +2503,7 @@ fn run_cache_gc(root: &Path, dry_run: bool) -> Result<(), String> {
         println!("Would remove {} unreferenced blobs", info.unreferenced_blobs);
     } else {
         let removed =
-            filescope_store::gc::reachability_gc(gc.blob_store(), gc.manifests_dir())?;
+            soll_store::gc::reachability_gc(gc.blob_store(), gc.manifests_dir())?;
         println!("Removed {removed} unreferenced blobs");
     }
     Ok(())
@@ -2511,7 +2511,7 @@ fn run_cache_gc(root: &Path, dry_run: bool) -> Result<(), String> {
 
 fn run_cache_info(root: &Path) -> Result<(), String> {
     let gc = GitCache::open(root).ok_or("not a git repository")?;
-    let info = filescope_store::gc::collect_cache_info(
+    let info = soll_store::gc::collect_cache_info(
         gc.blob_store(),
         gc.manifests_dir(),
         gc.packs_dir(),

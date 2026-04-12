@@ -1,6 +1,6 @@
 /// Minimal read-only git object database.
 ///
-/// This crate provides everything FileScope needs to read git data without
+/// This crate provides everything Soll needs to read git data without
 /// depending on the git CLI or the gix crate:
 ///
 /// - **Loose object reader** — zlib-decompressed files under `.git/objects/`
@@ -17,7 +17,7 @@
 /// # Example
 ///
 /// ```no_run
-/// use filescope_git_odb::GitOdb;
+/// use soll_git_odb::GitOdb;
 /// use std::path::Path;
 ///
 /// let odb = GitOdb::open(Path::new("/path/to/repo")).unwrap();

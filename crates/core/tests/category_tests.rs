@@ -4,7 +4,7 @@
 //! based on path extensions. They serve as the specification for the
 //! `category` module implementation.
 
-use filescope_core::category::{DataLanguage, FileCategory, Language};
+use soll_core::category::{DataLanguage, FileCategory, Language};
 use std::path::Path;
 
 // --- Language::is_typescript_family ---

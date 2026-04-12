@@ -10,9 +10,9 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use filescope_core::error::{Diagnostic, ErrorCode};
-use filescope_core::path::normalize_path;
-use filescope_core::vfs::Vfs;
+use soll_core::error::{Diagnostic, ErrorCode};
+use soll_core::path::normalize_path;
+use soll_core::vfs::Vfs;
 
 /// Parsed path alias configuration from a `tsconfig.json` file.
 ///

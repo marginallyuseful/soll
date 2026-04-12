@@ -1,7 +1,7 @@
 //! Git-aware cache orchestrator that combines blob store, manifests, and git ODB.
 //!
 //! [`GitCache`] is the top-level caching entry point for git-based workflows. It
-//! lives inside `.git/filescope/` (shared across worktrees via the git common dir)
+//! lives inside `.git/soll/` (shared across worktrees via the git common dir)
 //! and provides:
 //!
 //! - **Blob storage** via [`RedbBlobStore`] for content-addressed file facts
@@ -11,7 +11,7 @@
 //! # Directory layout
 //!
 //! ```text
-//! .git/filescope/
+//! .git/soll/
 //!   manifests/     # per-commit manifest files
 //!   packs/         # pack files for CI transfer
 //!   blobs.redb     # content-addressed fact store
@@ -19,8 +19,8 @@
 
 use std::path::{Path, PathBuf};
 
-use filescope_git_index::GitIndex;
-use filescope_git_odb::GitOdb;
+use soll_git_index::GitIndex;
+use soll_git_odb::GitOdb;
 
 use crate::blob_store::RedbBlobStore;
 use crate::manifest::{read_manifest, write_manifest};
@@ -35,7 +35,7 @@ use crate::types::{
 /// manifests. Using a struct avoids a long positional argument list on
 /// [`GitCache::write_manifest`].
 pub struct ManifestWriteData {
-    /// xxHash3-64 hash of the `FilescopeConfig` at write time.
+    /// xxHash3-64 hash of the `SollConfig` at write time.
     pub config_hash: u64,
     /// Resolution cache entries from this build.
     pub resolutions: Option<Vec<ResolutionCacheEntry>>,
@@ -57,7 +57,7 @@ pub struct ManifestWriteData {
 /// 2. **Manifests** — per-commit indexes mapping file paths to content hashes
 /// 3. **Blob store** — content-addressed storage for parsed file facts
 ///
-/// The cache directory is placed inside `.git/filescope/` in the git common
+/// The cache directory is placed inside `.git/soll/` in the git common
 /// directory, so it is automatically shared across worktrees.
 pub struct GitCache {
     /// Content-addressed fact store backed by redb.
@@ -77,7 +77,7 @@ pub struct GitCache {
 impl GitCache {
     /// Open (or create) a git cache for the repository at `root`.
     ///
-    /// Locates the git common directory, creates the `.git/filescope/{manifests,packs}`
+    /// Locates the git common directory, creates the `.git/soll/{manifests,packs}`
     /// directory tree if it does not already exist, and opens the redb blob store.
     ///
     /// Returns `None` if `root` is not inside a git repository or if any of the
@@ -86,14 +86,14 @@ impl GitCache {
         let odb = GitOdb::open(root)?;
         let common_dir = odb.git_common_dir();
 
-        let filescope_dir = common_dir.join("filescope");
-        let manifests_dir = filescope_dir.join("manifests");
-        let packs_dir = filescope_dir.join("packs");
+        let soll_dir = common_dir.join("soll");
+        let manifests_dir = soll_dir.join("manifests");
+        let packs_dir = soll_dir.join("packs");
 
         std::fs::create_dir_all(&manifests_dir).ok()?;
         std::fs::create_dir_all(&packs_dir).ok()?;
 
-        let blob_store = RedbBlobStore::open(filescope_dir.join("blobs.redb"))?;
+        let blob_store = RedbBlobStore::open(soll_dir.join("blobs.redb"))?;
 
         // Resolve the per-worktree git directory for index file access.
         let git_dir = resolve_git_dir(root)?;
@@ -287,14 +287,14 @@ impl GitCache {
 
     /// Path to the per-commit manifests directory.
     ///
-    /// Lives at `<git-common-dir>/filescope/manifests/`.
+    /// Lives at `<git-common-dir>/soll/manifests/`.
     pub fn manifests_dir(&self) -> &Path {
         &self.manifests_dir
     }
 
     /// Path to the pack files directory.
     ///
-    /// Lives at `<git-common-dir>/filescope/packs/`.
+    /// Lives at `<git-common-dir>/soll/packs/`.
     pub fn packs_dir(&self) -> &Path {
         &self.packs_dir
     }
@@ -302,15 +302,15 @@ impl GitCache {
     /// Store an OID snapshot in the worktree-specific git directory.
     ///
     /// The snapshot captures the git index state of a specific worktree so the
-    /// next run can build a [`CacheValidator`](filescope_git_index::CacheValidator)
+    /// next run can build a [`CacheValidator`](soll_git_index::CacheValidator)
     /// without re-reading the HEAD tree.
     ///
-    /// Written atomically (temp + rename) to `<git-dir>/filescope/oid-snapshot.bin`.
-    /// The parent `filescope/` directory is created if it does not exist.
+    /// Written atomically (temp + rename) to `<git-dir>/soll/oid-snapshot.bin`.
+    /// The parent `soll/` directory is created if it does not exist.
     ///
     /// Binary format: `[4-byte count LE] [per entry: 2-byte path_len LE, path bytes, 20-byte OID]`
     pub fn store_oid_snapshot(&self, entries: &[(&str, &[u8; 20])]) {
-        let dir = self.git_dir.join("filescope");
+        let dir = self.git_dir.join("soll");
         if std::fs::create_dir_all(&dir).is_err() {
             return;
         }
@@ -331,7 +331,7 @@ impl GitCache {
     /// file is malformed. The snapshot maps workspace-relative paths to their
     /// 20-byte git object IDs as recorded at the last flush.
     pub fn load_oid_snapshot(&self) -> Option<std::collections::HashMap<String, [u8; 20]>> {
-        let path = self.git_dir.join("filescope").join("oid-snapshot.bin");
+        let path = self.git_dir.join("soll").join("oid-snapshot.bin");
         let data = std::fs::read(&path).ok()?;
         decode_oid_snapshot(&data)
     }

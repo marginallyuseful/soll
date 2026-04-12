@@ -7,12 +7,12 @@
 ///
 /// Graph-level integration tests for REL-003 live in
 /// `crates/graph/tests/relative_import_graph_tests.rs`.
-use filescope_core::vfs::MemoryFs;
-use filescope_core::workspace::{WorkspacePackage, WorkspaceTopology};
-use filescope_core::Interner;
-use filescope_resolver::extension_probing::probe_extensions;
-use filescope_resolver::types::{Resolve, ResolvedModule};
-use filescope_resolver::typescript::TypeScriptResolver;
+use soll_core::vfs::MemoryFs;
+use soll_core::workspace::{WorkspacePackage, WorkspaceTopology};
+use soll_core::Interner;
+use soll_resolver::extension_probing::probe_extensions;
+use soll_resolver::types::{Resolve, ResolvedModule};
+use soll_resolver::typescript::TypeScriptResolver;
 use std::path::PathBuf;
 
 // ============================================================

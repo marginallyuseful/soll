@@ -1,8 +1,8 @@
-# Feature Brief: OSS Integration Testing for @filescope/jest
+# Feature Brief: OSS Integration Testing for @soll/jest
 
 ## Context
 
-`@filescope/jest` has solid unit tests covering its pure-logic modules
+`@soll/jest` has solid unit tests covering its pure-logic modules
 (`file-granularity.ts`, `symbol-granularity.ts`) but no end-to-end integration
 tests that exercise the full stack against real TypeScript codebases.  The
 existing Rust-layer OSS suite (`crates/integration-tests/`) validates that the

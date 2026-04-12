@@ -4,13 +4,13 @@
 //! files when propagating through barrel nodes — only consumers that import
 //! a changed symbol are affected, not all consumers of the barrel.
 
-use filescope_core::annotations::Annotations;
-use filescope_core::path::RootRelativePath;
-use filescope_core::symbol_flow::SymbolFlow;
-use filescope_core::{FileId, Interner, SymbolId};
-use filescope_graph::affected::AffectedSet;
-use filescope_graph::reducer::builtins::barrel_classifier::{BarrelInfo, BARREL_KEY};
-use filescope_graph::types::{EdgeKind, FileEdge, FileNode, ImportGraph};
+use soll_core::annotations::Annotations;
+use soll_core::path::RootRelativePath;
+use soll_core::symbol_flow::SymbolFlow;
+use soll_core::{FileId, Interner, SymbolId};
+use soll_graph::affected::AffectedSet;
+use soll_graph::reducer::builtins::barrel_classifier::{BarrelInfo, BARREL_KEY};
+use soll_graph::types::{EdgeKind, FileEdge, FileNode, ImportGraph};
 
 /// Helper: intern a path and create a FileNode with configurable barrel status.
 fn add_node(

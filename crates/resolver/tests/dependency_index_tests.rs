@@ -1,6 +1,6 @@
 //! Tests for the DependencyIndex trait and LockfileDependencyIndex implementation.
 
-use filescope_resolver::dependency_index::{
+use soll_resolver::dependency_index::{
     DependencyIndex, ExternalDependency, LockfileDependencyIndex, EXTERNAL_DEP_KEY,
 };
 

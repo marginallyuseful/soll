@@ -4,7 +4,7 @@
 //! two orthogonal signals:
 //!
 //! 1. **OID diffing** — the 20-byte object ID recorded in the current index is
-//!    compared against the snapshot stored in the filescope cache.  A mismatch
+//!    compared against the snapshot stored in the soll cache.  A mismatch
 //!    means the file was staged or committed since the last cache write.
 //!
 //! 2. **Filesystem stat validation** — even when OIDs agree, the working-tree
@@ -25,7 +25,7 @@ use crate::parse::{GitIndex, IndexStat};
 
 // ── Public API ────────────────────────────────────────────────────────────────
 
-/// Validates filescope parse-cache entries against the current Git index.
+/// Validates soll parse-cache entries against the current Git index.
 ///
 /// # Construction
 ///
@@ -55,7 +55,7 @@ impl CacheValidator {
     /// Build a validator by diffing current index OIDs against stored OIDs.
     ///
     /// `current_index` is the freshly parsed `.git/index`.  `stored_oids` is
-    /// the OID snapshot previously persisted by the filescope cache layer,
+    /// the OID snapshot previously persisted by the soll cache layer,
     /// mapping workspace-relative path strings to 20-byte object identifiers.
     ///
     /// Any path whose current OID differs from the stored OID is added to the

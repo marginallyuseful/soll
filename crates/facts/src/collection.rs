@@ -20,7 +20,7 @@
 //! [`Interner`] for the parser (which requires `&mut Interner`), then remaps
 //! all [`InternId`] values into a shared [`ConcurrentInterner`] while still
 //! inside the rayon task. After `par_iter` completes, the `ConcurrentInterner`
-//! is converted to a sequential `Interner` via [`into_interner`](filescope_core::ConcurrentInterner::into_interner).
+//! is converted to a sequential `Interner` via [`into_interner`](soll_core::ConcurrentInterner::into_interner).
 //! Cache hits call [`crate::cache_convert::from_cached_concurrent`] inside the
 //! rayon task, so all interning — parsed and cached alike — happens in parallel.
 //! The merge phase only collects pre-remapped facts; no per-fact interning is
@@ -29,19 +29,19 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use filescope_core::ids::{FileId, ModuleSpecifier, SymbolId};
-use filescope_core::interner::InternId;
-use filescope_core::path::RootRelativePath;
-use filescope_core::{ConcurrentInterner, DiagnosticBag, Interner, Vfs};
-use filescope_git_index::CacheValidator;
-use filescope_parser::types::{
+use rayon::prelude::*;
+use rustc_hash::{FxHashMap, FxHashSet};
+use soll_core::ids::{FileId, ModuleSpecifier, SymbolId};
+use soll_core::interner::InternId;
+use soll_core::path::RootRelativePath;
+use soll_core::{ConcurrentInterner, DiagnosticBag, Interner, Vfs};
+use soll_git_index::CacheValidator;
+use soll_parser::types::{
     DynamicImportRecord, ExportKind, ExportRecord, ExportedName, ImportRecord, ImportedName,
     ParsedFile,
 };
-use filescope_store::traits::BlobCache;
-use filescope_store::types::{CachedFileFact, ResolvedManifest};
-use rayon::prelude::*;
-use rustc_hash::{FxHashMap, FxHashSet};
+use soll_store::traits::BlobCache;
+use soll_store::types::{CachedFileFact, ResolvedManifest};
 
 use crate::cache_convert::{from_cached_concurrent, to_cached};
 use crate::custom::registry::FactCollectorRegistry;
@@ -165,7 +165,7 @@ pub struct ParseTimingProfile {
 ///
 /// - Non-TypeScript-family files (JSON, TOML, …) are skipped silently.
 /// - Files outside `root` are skipped silently.
-/// - Files that cannot be read push an [`filescope_core::ErrorCode::IoError`]
+/// - Files that cannot be read push an [`soll_core::ErrorCode::IoError`]
 ///   diagnostic to `diagnostics` and are then skipped.
 ///
 /// When `cache` is provided, a three-tier lookup strategy avoids redundant
@@ -505,8 +505,8 @@ pub fn collect_facts(
     if let Some(bc) = ctx.blob_cache {
         let flush_start = Instant::now();
         if let Err(e) = bc.flush() {
-            diagnostics.push(filescope_core::Diagnostic::new(
-                filescope_core::ErrorCode::IoError,
+            diagnostics.push(soll_core::Diagnostic::new(
+                soll_core::ErrorCode::IoError,
                 format!("blob cache flush failed: {e}"),
             ));
         }

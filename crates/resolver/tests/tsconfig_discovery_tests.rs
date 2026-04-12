@@ -2,8 +2,8 @@
 
 use std::path::Path;
 
-use filescope_core::vfs::MemoryFs;
-use filescope_resolver::tsconfig::TsconfigStore;
+use soll_core::vfs::MemoryFs;
+use soll_resolver::tsconfig::TsconfigStore;
 
 #[test]
 fn tsconfig_discovery_finds_in_same_directory() {

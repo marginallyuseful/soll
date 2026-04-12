@@ -3,15 +3,15 @@
 //! Verifies that changing specific files produces the expected transitive
 //! affected sets based on the known import structure of the project.
 
-use filescope_core::vfs::OsFs;
-use filescope_core::workspace::WorkspaceDiscovery;
-use filescope_discovery::MavenWorkspaceDiscovery;
-use filescope_graph::affected::AffectedSet;
-use filescope_graph::facts_pipeline::{FactsPipelineBuilder, GraphBuildResult, PipelineInput};
-use filescope_graph::reducer::cache::ReducerCache;
 use integration_tests::harness::RepoFixture;
 use integration_tests::repos;
 use integration_tests::suite::collect_kt_files;
+use soll_core::vfs::OsFs;
+use soll_core::workspace::WorkspaceDiscovery;
+use soll_discovery::MavenWorkspaceDiscovery;
+use soll_graph::affected::AffectedSet;
+use soll_graph::facts_pipeline::{FactsPipelineBuilder, GraphBuildResult, PipelineInput};
+use soll_graph::reducer::cache::ReducerCache;
 
 mod kotlin_affected_smoke {
     use super::*;
@@ -28,7 +28,7 @@ mod kotlin_affected_smoke {
             let vfs = OsFs;
             let topology = MavenWorkspaceDiscovery
                 .discover(&fixture.root, &vfs)
-                .unwrap_or_else(|_| filescope_core::workspace::WorkspaceTopology::empty());
+                .unwrap_or_else(|_| soll_core::workspace::WorkspaceTopology::empty());
 
             let input = PipelineInput {
                 files: &files,
@@ -217,7 +217,7 @@ mod kotlin_affected_smoke {
             .collect();
 
         let (inner, result) =
-            filescope_jni::FileScopeJni::build(&fixture.root.to_string_lossy(), &files_str, &vfs);
+            soll_jni::SollJni::build(&fixture.root.to_string_lossy(), &files_str, &vfs);
         assert!(result.file_count > 0);
 
         // Collect test file paths (root-relative)

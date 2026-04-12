@@ -2,8 +2,8 @@
 
 use std::path::Path;
 
-use filescope_core::vfs::MemoryFs;
-use filescope_resolver::tsconfig::parse_tsconfig_paths;
+use soll_core::vfs::MemoryFs;
+use soll_resolver::tsconfig::parse_tsconfig_paths;
 
 #[test]
 fn tsconfig_parse_basic_paths_and_base_url() {

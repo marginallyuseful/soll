@@ -1,8 +1,8 @@
 /**
- * TypeScript types for the @file-scopr/native napi-rs addon.
+ * TypeScript types for the @soll/native napi-rs addon.
  *
  * These mirror the Rust types defined in crates/napi/src/conversions.rs
- * and the FileScope class in crates/napi/src/graph_api.rs.
+ * and the Soll class in crates/napi/src/graph_api.rs.
  */
 
 /** Options for building the import graph from a set of source files. */
@@ -60,19 +60,19 @@ export interface AffectedResult {
 /**
  * Import graph engine for computing affected file sets.
  *
- * Construct with `new FileScope(options)` to parse files and build
+ * Construct with `new Soll(options)` to parse files and build
  * the import graph, then call query methods to compute affected sets.
  *
  * Each instance is self-contained — no module-level state is shared.
  *
  * @example
  * ```ts
- * const scope = new FileScope({ root: '/repo', include: files });
+ * const scope = new Soll({ root: '/repo', include: files });
  * console.log(scope.graph.edgeCount);
  * const affected = scope.getAffectedFiles(['src/utils.ts']);
  * ```
  */
-export class FileScope {
+export class Soll {
   /** Builds the import graph from the provided options. */
   constructor(options: GraphOptions);
 

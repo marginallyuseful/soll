@@ -2,7 +2,7 @@
 //!
 //! Parses `pom.xml` files to discover Maven workspace modules and builds a
 //! [`WorkspaceTopology`]. Implements the [`WorkspaceDiscovery`] trait from
-//! `filescope-core`.
+//! `soll-core`.
 //!
 //! # Why pure XML parsing
 //!
@@ -13,13 +13,13 @@
 
 use std::path::{Path, PathBuf};
 
-use filescope_core::{
+use quick_xml::events::Event;
+use quick_xml::Reader;
+use soll_core::{
     error::DiagnosticBag,
     vfs::Vfs,
     workspace::{WorkspaceDiscovery, WorkspacePackage, WorkspaceTopology},
 };
-use quick_xml::events::Event;
-use quick_xml::Reader;
 
 /// Maven workspace discovery implementation.
 ///

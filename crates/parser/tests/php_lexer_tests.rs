@@ -8,10 +8,10 @@
 //! `PhpParser::parse()` which must not panic on any input and must return an
 //! empty `ParsedFile` (extraction is added in PHP-003).
 
-use filescope_core::path::RootRelativePath;
-use filescope_core::{category::Language, DiagnosticBag, FileId, InternId, Interner};
-use filescope_parser::php::PhpParser;
-use filescope_parser::traits::LanguageParser;
+use soll_core::path::RootRelativePath;
+use soll_core::{category::Language, DiagnosticBag, FileId, InternId, Interner};
+use soll_parser::php::PhpParser;
+use soll_parser::traits::LanguageParser;
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -23,7 +23,7 @@ fn php_path() -> RootRelativePath {
     RootRelativePath::new("src/index.php".to_string())
 }
 
-fn parse(src: &str) -> filescope_parser::types::ParsedFile {
+fn parse(src: &str) -> soll_parser::types::ParsedFile {
     let mut interner = Interner::new();
     let mut diags = DiagnosticBag::new();
     let parser = PhpParser::new();

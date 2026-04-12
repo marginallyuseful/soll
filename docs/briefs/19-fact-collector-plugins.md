@@ -16,7 +16,7 @@ The existing system has ~50 tests across 3 test files (`query_runner_tests.rs`, 
 
 ### Architecture
 ```
-filescope.toml  ──→  load_extractors()  ──→  Vec<ExtractorConfig>
+soll.toml  ──→  load_extractors()  ──→  Vec<ExtractorConfig>
                                                     │
 BuiltinTemplate::all()  ────────────────────────────┘
                                                     │
@@ -37,7 +37,7 @@ BuiltinTemplate::all()  ──────────────────�
 | `ReactLazy` | `React.lazy(() => import('./path'))` | S-expression matching `import()` inside any call |
 
 ### User-defined extractors
-Users declare `[[extractors]]` in `filescope.toml` with a name, `.scm` query file path, and target language. These are loaded at startup and compiled into `QueryRunner` instances alongside the built-ins.
+Users declare `[[extractors]]` in `soll.toml` with a name, `.scm` query file path, and target language. These are loaded at startup and compiled into `QueryRunner` instances alongside the built-ins.
 
 ## Design: oxc-based replacement
 
@@ -218,11 +218,11 @@ impl FactCollectorRegistry {
 
 | Consumer | Collectors needed |
 |----------|-------------------|
-| `@filescope/jest` adapter | TestCase + JestMock |
-| `@filescope/vitest` adapter | TestCase |
+| `@soll/jest` adapter | TestCase + JestMock |
+| `@soll/vitest` adapter | TestCase |
 | Bundler / tree-shake analysis | ReactLazy |
 | CI lint scoping | (none — core import/export edges suffice) |
-| CLI `filescope affected` (default) | All 4 defaults |
+| CLI `soll affected` (default) | All 4 defaults |
 
 The CLI registers all defaults. Adapters (napi callers) compose the set they need:
 
@@ -244,13 +244,13 @@ let registry = FactCollectorRegistry::new().with_defaults();
 
 ```bash
 # Default: no collectors, core only (fastest)
-filescope affected --base main
+soll affected --base main
 
 # Opt in to specific collectors
-filescope affected --base main --collectors test-case,jest-mock
+soll affected --base main --collectors test-case,jest-mock
 
 # All built-in collectors
-filescope affected --base main --collectors all
+soll affected --base main --collectors all
 ```
 
 Known collector names: `test-case`, `jest-mock`, `dynamic-require`, `react-lazy`, `all`. Unknown names produce a hard error listing valid options.
@@ -259,7 +259,7 @@ The registry is passed into `FactsPipelineBuilder` and threaded through to `pars
 
 ### Config integration
 
-The tree-sitter-based `ExtractorConfig` / `load_extractors` / `filescope.toml` `[[extractors]]` system is removed. User-authored `.scm` query files are no longer supported since oxc has no query language.
+The tree-sitter-based `ExtractorConfig` / `load_extractors` / `soll.toml` `[[extractors]]` system is removed. User-authored `.scm` query files are no longer supported since oxc has no query language.
 
 Future user extensibility (custom pattern DSL, WASM plugins) is a separate concern and will use the `FactCollector` trait as its integration point.
 
@@ -269,7 +269,7 @@ Future user extensibility (custom pattern DSL, WASM plugins) is a separate conce
 |------------------------|-----------|
 | `QueryRunner` (tree-sitter parser + query) | `FactCollector` trait + oxc `Visit` |
 | `BuiltinTemplate` enum (S-expression strings) | `TestCaseCollector`, `JestMockCollector`, `DynamicRequireCollector`, `ReactLazyCollector` structs |
-| `ExtractorConfig` + `filescope.toml` loading | Removed (hardcoded collector list) |
+| `ExtractorConfig` + `soll.toml` loading | Removed (hardcoded collector list) |
 | `QueryCapture { capture_name, text, span }` | `CollectorOutput { dynamic_imports, test_cases }` |
 | `.scm` query files on disk | Rust code in collector impls |
 | `extract_test_cases` hardcoded in `parse_typescript` | `TestCaseCollector` plugin |
@@ -320,5 +320,5 @@ Future user extensibility (custom pattern DSL, WASM plugins) is a separate conce
 ## Out of scope
 
 - User-defined collectors via config (WASM/dylib plugins, custom pattern DSL — future, uses `FactCollector` trait as integration point)
-- `filescope.toml` `[[extractors]]` support (removed; future plugin system will use the trait)
+- `soll.toml` `[[extractors]]` support (removed; future plugin system will use the trait)
 - ContentHash or ImportExport as plugins (these are core — always required, not optional)

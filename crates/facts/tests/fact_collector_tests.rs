@@ -3,16 +3,14 @@
 //! These tests serve as the spec for brief 19 (fact-collector-plugins).
 //! Each module maps to a task in the `fact-collectors` plan.
 
-use filescope_core::{
-    DiagnosticBag, FileId, InternId, Interner, ModuleSpecifier, RootRelativePath,
-};
-use filescope_facts::custom::traits::{
-    AstContext, CollectorContext, CollectorOutput, FactCollector, ImportAction,
-};
-use filescope_parser::types::ImportRecord;
 use oxc_allocator::Allocator;
 use oxc_parser::Parser;
 use oxc_span::SourceType;
+use soll_core::{DiagnosticBag, FileId, InternId, Interner, ModuleSpecifier, RootRelativePath};
+use soll_facts::custom::traits::{
+    AstContext, CollectorContext, CollectorOutput, FactCollector, ImportAction,
+};
+use soll_parser::types::ImportRecord;
 
 /// Helper: parse source code and return the Program in an allocator.
 /// The caller must keep the allocator alive for the lifetime of the Program.
@@ -68,11 +66,11 @@ mod fact_collector_trait {
         fn name(&self) -> &str {
             "Noop"
         }
-        fn languages(&self) -> &[filescope_core::category::Language] {
-            &[filescope_core::category::Language::TypeScript]
+        fn languages(&self) -> &[soll_core::category::Language] {
+            &[soll_core::category::Language::TypeScript]
         }
-        fn ast_requirement(&self) -> filescope_facts::custom::traits::AstRequirement {
-            filescope_facts::custom::traits::AstRequirement::None
+        fn ast_requirement(&self) -> soll_facts::custom::traits::AstRequirement {
+            soll_facts::custom::traits::AstRequirement::None
         }
         fn collect(
             &self,
@@ -113,7 +111,7 @@ mod fact_collector_trait {
 
 mod collector_registry {
     use super::*;
-    use filescope_facts::custom::registry::FactCollectorRegistry;
+    use soll_facts::custom::registry::FactCollectorRegistry;
 
     #[test]
     fn new_registry_is_empty() {
@@ -131,11 +129,11 @@ mod collector_registry {
             fn name(&self) -> &str {
                 self.0
             }
-            fn languages(&self) -> &[filescope_core::category::Language] {
+            fn languages(&self) -> &[soll_core::category::Language] {
                 &[]
             }
-            fn ast_requirement(&self) -> filescope_facts::custom::traits::AstRequirement {
-                filescope_facts::custom::traits::AstRequirement::None
+            fn ast_requirement(&self) -> soll_facts::custom::traits::AstRequirement {
+                soll_facts::custom::traits::AstRequirement::None
             }
             fn collect(
                 &self,
@@ -175,7 +173,7 @@ mod collector_registry {
 
 mod jest_mock_collector {
     use super::*;
-    use filescope_facts::custom::jest_mock::JestMockCollector;
+    use soll_facts::custom::jest_mock::JestMockCollector;
 
     #[test]
     fn detects_jest_mock_call() {
@@ -266,7 +264,7 @@ jest.spyOn(obj, 'method');
 
 mod dynamic_require_collector {
     use super::*;
-    use filescope_facts::custom::dynamic_require::DynamicRequireCollector;
+    use soll_facts::custom::dynamic_require::DynamicRequireCollector;
 
     #[test]
     fn detects_require_call() {
@@ -343,7 +341,7 @@ const b = require('./b');
 
 mod react_lazy_collector {
     use super::*;
-    use filescope_facts::custom::react_lazy::ReactLazyCollector;
+    use soll_facts::custom::react_lazy::ReactLazyCollector;
 
     #[test]
     fn detects_dynamic_import_expression() {
@@ -409,13 +407,13 @@ mod react_lazy_collector {
 
 mod pipeline_integration {
     use super::*;
-    use filescope_facts::custom::registry::FactCollectorRegistry;
+    use soll_facts::custom::registry::FactCollectorRegistry;
 
     #[test]
     fn extract_file_fact_runs_collectors() {
         // Verify that extract_file_fact with a registry runs collectors and
         // merges their output into the ParsedFile.
-        use filescope_core::vfs::MemoryFs;
+        use soll_core::vfs::MemoryFs;
         use std::path::Path;
 
         let root = Path::new("/project");
@@ -435,7 +433,7 @@ describe('suite', () => {
         let file_id = FileId::new(interner.intern(file_path.to_str().unwrap()));
 
         let registry = FactCollectorRegistry::new().with_defaults();
-        let fact = filescope_facts::extract::extract_file_fact(
+        let fact = soll_facts::extract::extract_file_fact(
             &file_path,
             root,
             file_id,
@@ -478,7 +476,7 @@ describe('suite', () => {
 
     #[test]
     fn collect_facts_threads_registry() {
-        use filescope_core::vfs::MemoryFs;
+        use soll_core::vfs::MemoryFs;
         use std::path::Path;
 
         let root = Path::new("/project");
@@ -493,7 +491,7 @@ test('hello', () => {});
         let mut diagnostics = DiagnosticBag::new();
         let registry = FactCollectorRegistry::new().with_defaults();
 
-        let ctx = filescope_facts::collection::CollectFactsContext {
+        let ctx = soll_facts::collection::CollectFactsContext {
             root,
             vfs: &vfs,
             registry: &registry,
@@ -502,7 +500,7 @@ test('hello', () => {});
             blob_cache: None,
             resolved_manifest: None,
         };
-        let (facts, _profile, _sub_timing) = filescope_facts::collection::collect_facts(
+        let (facts, _profile, _sub_timing) = soll_facts::collection::collect_facts(
             &[file_path.clone()],
             &mut interner,
             &mut diagnostics,

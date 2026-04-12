@@ -1,10 +1,10 @@
-# FileScope
+# Soll
 
 Static import graph analyzer for TypeScript/TSX, Rust, Kotlin, and PHP projects. Scopes developer workflows — tests, lint, builds — to only the files affected by a change.
 
 ## What it does
 
-FileScope builds a file-level import graph and computes the minimal affected set for any diff. Instead of running all tests when code changes, it determines exactly which tasks need to re-run.
+Soll builds a file-level import graph and computes the minimal affected set for any diff. Instead of running all tests when code changes, it determines exactly which tasks need to re-run.
 
 - **Precise scoping** — file-level and best-effort symbol-level import analysis
 - **No false negatives** — ambiguous cases conservatively expand to file-level
@@ -22,11 +22,11 @@ FileScope builds a file-level import graph and computes the minimal affected set
 ## CLI
 
 ```sh
-filescope affected --base main           # Files affected since main
-filescope affected --files src/foo.ts    # Files affected by specific changes
-filescope inspect src/baz.ts             # Show imports/exports for a file
-filescope diagnose                       # Auto-detect provisions, show diagnostics
-filescope config                         # Show active configuration
+soll affected --base main           # Files affected since main
+soll affected --files src/foo.ts    # Files affected by specific changes
+soll inspect src/baz.ts             # Show imports/exports for a file
+soll diagnose                       # Auto-detect provisions, show diagnostics
+soll config                         # Show active configuration
 ```
 
 Output is machine-readable JSON by default.
@@ -35,7 +35,7 @@ Output is machine-readable JSON by default.
 
 Integration with developer tools happens through dedicated npm adapter packages:
 
-- `@file-scopr/jest` — scoped test runs for Jest
+- `@soll/jest` — scoped test runs for Jest
 
 Each adapter reads the tool's native config for test/file discovery and translates the affected set into tool-specific invocations.
 

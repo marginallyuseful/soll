@@ -1,4 +1,4 @@
-//! Dogfooding integration test — runs FileScope on its own Cargo workspace.
+//! Dogfooding integration test — runs Soll on its own Cargo workspace.
 //!
 //! Validates the Rust pipeline end-to-end against the real project sources.
 //! The test finds the repository root by walking up from `CARGO_MANIFEST_DIR`,
@@ -12,7 +12,7 @@
 //! 3. **Intra-crate mod resolution** — `crates/parser/src/lib.rs` declares
 //!    `pub mod traits;` which must resolve to `crates/parser/src/traits.rs`.
 //! 4. **Cross-crate edge** — `crates/parser/src/rust.rs` contains
-//!    `use filescope_core::...;` which must resolve to a file inside `crates/core/`.
+//!    `use soll_core::...;` which must resolve to a file inside `crates/core/`.
 //! 5. **External crate classification** — `serde` imports from
 //!    `crates/core/src/config.rs` must be classified as external (not a graph node).
 //! 6. **Diagnostic quality** — zero parse errors; bounded `UnresolvedImport`
@@ -36,12 +36,12 @@
 
 use std::path::{Path, PathBuf};
 
-use filescope_core::path::RootRelativePath;
-use filescope_core::vfs::OsFs;
-use filescope_core::{ErrorCode, FileId, WorkspaceTopology};
-use filescope_discovery::CargoWorkspaceDiscovery;
-use filescope_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
-use filescope_graph::reducer::cache::ReducerCache;
+use soll_core::path::RootRelativePath;
+use soll_core::vfs::OsFs;
+use soll_core::{ErrorCode, FileId, WorkspaceTopology};
+use soll_discovery::CargoWorkspaceDiscovery;
+use soll_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
+use soll_graph::reducer::cache::ReducerCache;
 
 // ── helpers ──────────────────────────────────────────────────────────────────
 
@@ -102,7 +102,7 @@ fn collect_rs_files_inner(dir: &Path, out: &mut Vec<PathBuf>) {
 /// crash on topology errors — the graph build will still run and the assertions
 /// will catch missing edges.
 fn discover_cargo_topology(root: &Path) -> WorkspaceTopology {
-    use filescope_core::WorkspaceDiscovery;
+    use soll_core::WorkspaceDiscovery;
     let discovery = CargoWorkspaceDiscovery;
     match discovery.discover(root, &OsFs) {
         Ok(topology) => topology,
@@ -323,9 +323,9 @@ fn rust_dogfood_intra_crate_use_resolution() {
 
 /// Validates cross-crate resolution.
 ///
-/// `crates/parser/src/rust.rs` contains `use filescope_core::category::Language;`
+/// `crates/parser/src/rust.rs` contains `use soll_core::category::Language;`
 /// which is classified as `ExternCrate`.  The resolver resolves the first segment
-/// `filescope_core` to a workspace crate and returns the crate entry point
+/// `soll_core` to a workspace crate and returns the crate entry point
 /// (`crates/core/src/lib.rs`).  The edge must point to a file inside `crates/core/`.
 #[test]
 fn rust_dogfood_cross_crate_resolution() {
@@ -362,7 +362,7 @@ fn rust_dogfood_cross_crate_resolution() {
             )
         });
 
-    // The cross-crate import `use filescope_core::...` should resolve to a file
+    // The cross-crate import `use soll_core::...` should resolve to a file
     // whose root-relative path starts with `crates/core/`.
     let cross_crate_edge_exists = result.graph.imports(rust_id).any(|e| {
         result
@@ -375,7 +375,7 @@ fn rust_dogfood_cross_crate_resolution() {
     assert!(
         cross_crate_edge_exists,
         "expected at least one cross-crate edge from crates/parser/src/rust.rs to a file \
-         under crates/core/ (via `use filescope_core::...`), but none found"
+         under crates/core/ (via `use soll_core::...`), but none found"
     );
     eprintln!(
         "[rust_dogfood_cross_crate_resolution] PASS — cross-crate edge from rust.rs to \
@@ -480,7 +480,7 @@ fn rust_dogfood_diagnostic_quality() {
     // No parse errors expected — the project must compile.
     assert!(
         parse_errors.is_empty(),
-        "expected zero parse errors on FileScope's own source, got {}: {:?}",
+        "expected zero parse errors on Soll's own source, got {}: {:?}",
         parse_errors.len(),
         parse_errors.iter().map(|d| &d.message).collect::<Vec<_>>()
     );

@@ -11,8 +11,8 @@
 //! # Examples
 //!
 //! ```
-//! use filescope_core::category::{FileCategory, Language};
-//! use filescope_core::selector::FactSelector;
+//! use soll_core::category::{FileCategory, Language};
+//! use soll_core::selector::FactSelector;
 //!
 //! // Accept only TypeScript source files.
 //! let sel = FactSelector::new().with_languages(vec![Language::TypeScript]);
@@ -71,8 +71,8 @@ impl FactSelector {
     /// # Example
     ///
     /// ```
-    /// use filescope_core::category::{FileCategory, Language};
-    /// use filescope_core::selector::FactSelector;
+    /// use soll_core::category::{FileCategory, Language};
+    /// use soll_core::selector::FactSelector;
     ///
     /// let sel = FactSelector::new()
     ///     .with_categories(vec![FileCategory::Source(Language::Rust)]);
@@ -98,8 +98,8 @@ impl FactSelector {
     /// # Example
     ///
     /// ```
-    /// use filescope_core::category::{FileCategory, Language};
-    /// use filescope_core::selector::FactSelector;
+    /// use soll_core::category::{FileCategory, Language};
+    /// use soll_core::selector::FactSelector;
     ///
     /// let sel = FactSelector::new()
     ///     .with_languages(vec![Language::TypeScript, Language::TypeScriptReact]);

@@ -8,7 +8,7 @@
 
 use std::path::Path;
 
-use filescope_core::path::normalize_path;
+use soll_core::path::normalize_path;
 
 /// Returns `true` for specifiers starting with `./` or `../`, or equal to `.` or `..`.
 ///
@@ -35,7 +35,7 @@ pub fn is_relative_specifier(specifier: &str) -> bool {
 ///
 /// ```
 /// # use std::path::Path;
-/// # use filescope_graph::reducer::builtins::resolve_utils::resolve_relative_base;
+/// # use soll_graph::reducer::builtins::resolve_utils::resolve_relative_base;
 /// assert_eq!(
 ///     resolve_relative_base("./foo", Path::new("src/bar.ts")),
 ///     Some("src/foo".to_string()),

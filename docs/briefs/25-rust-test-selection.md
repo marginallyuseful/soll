@@ -8,10 +8,10 @@ this means compiling and executing tests for crates that are completely unaffect
 current change. On a typical TDD cycle where only one or two files are modified, this wastes
 significant time running unrelated tests.
 
-FileScope recently gained comprehensive Rust language support (parsing, resolution, workspace
+Soll recently gained comprehensive Rust language support (parsing, resolution, workspace
 discovery, graph construction). The same affected-set computation that powers TypeScript test
 selection can now determine which Rust crates are affected by a change. This brief designs
-the integration between FileScope's Rust import graph and `cargo xtask verify` to run only
+the integration between Soll's Rust import graph and `cargo xtask verify` to run only
 the tests that matter.
 
 ### Concrete scenario
@@ -30,10 +30,10 @@ the tests that matter.
 ### In scope
 
 - Add `--affected` flag to `cargo xtask verify` that enables test selection
-- Shell out to `filescope affected` CLI to compute affected files
+- Shell out to `soll affected` CLI to compute affected files
 - Map affected files to Cargo package names
 - Replace full `cargo nextest run` with package-scoped `cargo nextest run -p pkg1 -p pkg2 ...`
-- Graceful fallback to full suite when filescope fails or produces no output
+- Graceful fallback to full suite when soll fails or produces no output
 
 ### Out of scope
 
@@ -59,7 +59,7 @@ The pipeline:
 git working tree changes
         │
         ▼
-filescope affected --base HEAD
+soll affected --base HEAD
         │ affected root-relative file paths
         ▼
 map paths to crate directories
@@ -78,7 +78,7 @@ Add an `--affected` flag to `VerifyArgs`. When set:
 1. After clippy passes (ensuring the workspace compiles), compute affected packages
 2. If affected packages are found, replace the full nextest step with a scoped one
 3. If zero affected packages, skip the nextest step entirely (nothing to test)
-4. If filescope fails, fall back to the full nextest step
+4. If soll fails, fall back to the full nextest step
 
 ```rust
 #[derive(Args)]
@@ -93,8 +93,8 @@ pub struct VerifyArgs {
     pub post_plan: bool,
 
     /// Run only tests in crates affected by uncommitted changes.
-    /// Uses `filescope affected` to compute the affected set.
-    /// Falls back to full suite if filescope is unavailable or fails.
+    /// Uses `soll affected` to compute the affected set.
+    /// Falls back to full suite if soll is unavailable or fails.
     #[arg(long, conflicts_with = "filter")]
     pub affected: bool,
 }
@@ -106,7 +106,7 @@ pub struct VerifyArgs {
 
 A new function `compute_affected_packages()` that:
 
-1. Runs `cargo run --release --bin filescope -- affected --base HEAD` as a subprocess
+1. Runs `cargo run --release --bin soll -- affected --base HEAD` as a subprocess
 2. Parses the JSON output to extract the `data.files` array
 3. Maps each root-relative path to a crate directory (first two path segments for `crates/X/`)
 4. Reads each crate's `Cargo.toml` to get the `[package] name`
@@ -115,9 +115,9 @@ A new function `compute_affected_packages()` that:
 ```rust
 /// Computes the set of Cargo package names affected by uncommitted changes.
 ///
-/// Shells out to `filescope affected --base HEAD` and maps the returned
+/// Shells out to `soll affected --base HEAD` and maps the returned
 /// file paths to their owning crate's package name. Returns `Err` if
-/// filescope is not available or produces invalid output.
+/// soll is not available or produces invalid output.
 fn compute_affected_packages() -> Result<Vec<String>, String>
 ```
 
@@ -159,7 +159,7 @@ If `compute_affected_packages()` returns `Err`, log a warning and fall back to t
 full nextest step. This ensures `--affected` never makes verify less reliable:
 
 ```
---- warning: filescope affected failed: <error>, falling back to full suite ---
+--- warning: soll affected failed: <error>, falling back to full suite ---
 --- cargo nextest run ---
 ```
 
@@ -171,7 +171,7 @@ full nextest step. This ensures `--affected` never makes verify less reliable:
 | `--affected --mutants` | Scoped nextest + mutants step |
 | `--affected --post-plan` | Scoped nextest + integration tests |
 | `--affected --filter` | Error: conflicting constraints |
-| `--affected` + filescope fails | Warning + full nextest fallback |
+| `--affected` + soll fails | Warning + full nextest fallback |
 
 ---
 
@@ -188,10 +188,10 @@ unaffected crates saves meaningful compile and execution time.
 
 ### 2. Subprocess vs library dependency
 
-**Chosen:** Shell out to the `filescope` binary rather than linking filescope crates
+**Chosen:** Shell out to the `soll` binary rather than linking soll crates
 into xtask.
 
-**Why:** Keeps xtask's dependency tree minimal. The filescope binary is already
+**Why:** Keeps xtask's dependency tree minimal. The soll binary is already
 compiled as part of the workspace. After `cargo clippy` passes (step 2 of verify),
 the binary is guaranteed to be built. Subprocess overhead (~100ms) is negligible
 compared to test execution time.
@@ -205,9 +205,9 @@ a `--base` flag.
 and want fast feedback. Uncommitted changes is the right default. For branch-level
 changes, `--filter` or full verify already exist.
 
-### 4. `--release` for filescope binary
+### 4. `--release` for soll binary
 
-**Chosen:** Run filescope with `--release` to get the optimized binary.
+**Chosen:** Run soll with `--release` to get the optimized binary.
 
 **Why:** The release binary is much faster for graph construction on large
 workspaces. Since clippy already compiled the workspace, the incremental cost
@@ -226,7 +226,7 @@ This is acceptable for the TDD use case but means `--affected` should not replac
 
 ### Gap 2: New files not yet in git
 
-Files that are untracked by git won't appear in the git diff. FileScope's discovery
+Files that are untracked by git won't appear in the git diff. Soll's discovery
 uses `GitAll` mode for local development, which includes untracked files in the
 graph, but the `--base HEAD` change detection only covers tracked files. Newly
 created test files might not trigger their crate to run.
@@ -237,9 +237,9 @@ for post-plan verification.
 ### Gap 3: Build script and proc macro changes
 
 Changes to `build.rs` or proc macro crates affect compilation but may not show up
-as import graph edges. FileScope excludes `build.rs` from the graph.
+as import graph edges. Soll excludes `build.rs` from the graph.
 
-**Mitigation:** Conservative fallback — if filescope returns an empty affected set
+**Mitigation:** Conservative fallback — if soll returns an empty affected set
 but there are uncommitted changes, consider running the full suite. Implementation
 deferred; the current scope accepts this gap.
 
@@ -248,18 +248,18 @@ deferred; the current scope accepts this gap.
 ## Verification strategy
 
 ```bash
-# Unit tests: affected package computation with mock filescope output
+# Unit tests: affected package computation with mock soll output
 cargo xtask verify --filter verify::tests
 
 # Unit tests: step construction with affected packages
 cargo xtask verify --filter verify_steps
 
-# Manual: run against the filescope workspace itself
+# Manual: run against the soll workspace itself
 cargo xtask verify --affected
 # Should output: "cargo nextest run -p <affected-packages>"
 # and only run tests for affected crates
 
-# Regression: filescope unavailable
+# Regression: soll unavailable
 PATH=/empty cargo xtask verify --affected
 # Should warn and fall back to full suite
 ```

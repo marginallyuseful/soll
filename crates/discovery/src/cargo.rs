@@ -2,7 +2,7 @@
 //!
 //! Parses `Cargo.toml` at the workspace root to produce a [`WorkspaceTopology`]
 //! for Rust Cargo projects. Implements the [`WorkspaceDiscovery`] trait from
-//! `filescope-core`.
+//! `soll-core`.
 //!
 //! Also exposes [`build_cargo_crate_map`] which extracts per-crate dependency
 //! information (prod deps, dev deps, non-standard lib paths) for use by the
@@ -34,7 +34,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use cargo_toml::{Dependency, DepsSet, Manifest};
-use filescope_core::{
+use soll_core::{
     error::DiagnosticBag,
     vfs::Vfs,
     workspace::{WorkspaceDiscovery, WorkspacePackage, WorkspaceTopology},
@@ -49,7 +49,7 @@ use filescope_core::{
 /// boundaries.
 ///
 /// All map keys use Cargo's code-name convention: hyphens are normalised to
-/// underscores (e.g. `filescope-core` → `filescope_core`).
+/// underscores (e.g. `soll-core` → `soll_core`).
 #[derive(Debug, Default)]
 pub struct CrateMetadata {
     /// Path dependencies from `[dependencies]`, keyed by the local (code) name.
@@ -172,7 +172,7 @@ pub fn build_cargo_crate_map(root: &Path, vfs: &dyn Vfs) -> CargoCrateMap {
 /// Normalises a crate name by replacing hyphens with underscores.
 ///
 /// Cargo converts hyphens to underscores in `use` and `extern crate`
-/// statements (e.g. `filescope-core` → `filescope_core`). This normalisation
+/// statements (e.g. `soll-core` → `soll_core`). This normalisation
 /// ensures map keys match the identifiers used in source code.
 fn normalise_name(name: &str) -> String {
     name.replace('-', "_")
@@ -304,7 +304,7 @@ fn collect_path_deps(deps: &DepsSet, crate_dir: &Path) -> HashMap<String, PathBu
         let local_name = normalise_name(dep_name);
 
         // Resolve relative to the crate directory and normalise the path.
-        let resolved = filescope_core::path::normalize_path(&crate_dir.join(path_str));
+        let resolved = soll_core::path::normalize_path(&crate_dir.join(path_str));
         map.insert(local_name, resolved);
     }
 

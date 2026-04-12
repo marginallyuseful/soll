@@ -1,5 +1,5 @@
-use filescope_core::{Annotations, FileId, InternId, Interner, ModuleSpecifier, Span, SymbolId};
-use filescope_parser::types::*;
+use soll_core::{Annotations, FileId, InternId, Interner, ModuleSpecifier, Span, SymbolId};
+use soll_parser::types::*;
 
 #[test]
 fn parser_types_import_record_construction() {

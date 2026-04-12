@@ -1,6 +1,6 @@
 import { JestHook } from "jest-watcher";
 
-// Mock the native addon (includes git helpers and FileScope)
+// Mock the native addon (includes git helpers and Soll)
 const mockGetAffectedFiles = jest.fn(() => ({
   affectedFiles: [] as { path: string }[],
   diagnostics: [],
@@ -12,8 +12,8 @@ const mockRebuild = jest.fn(() => ({
   diagnostics: [],
 }));
 
-jest.mock("@file-scopr/native", () => ({
-  FileScope: jest.fn().mockImplementation(() => ({
+jest.mock("@soll/native", () => ({
+  Soll: jest.fn().mockImplementation(() => ({
     graph: { fileCount: 0, edgeCount: 0, diagnostics: [] },
     getAffectedFiles: mockGetAffectedFiles,
     getFiles: jest.fn(() => []),
@@ -23,14 +23,14 @@ jest.mock("@file-scopr/native", () => ({
   getGitRoot: jest.fn((cwd: string) => cwd),
 }));
 
-import { getChangedFiles } from "@file-scopr/native";
-import FileScoprWatchPlugin from "-/packages/jest/src/watch-plugin.ts";
+import { getChangedFiles } from "@soll/native";
+import SollWatchPlugin from "-/packages/jest/src/watch-plugin.ts";
 
 const mockedGetChangedFiles = getChangedFiles as jest.MockedFunction<
   typeof getChangedFiles
 >;
 
-describe("watch-plugin — FileScoprWatchPlugin", () => {
+describe("watch-plugin — SollWatchPlugin", () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockGetAffectedFiles.mockReturnValue({
@@ -45,7 +45,7 @@ describe("watch-plugin — FileScoprWatchPlugin", () => {
   });
 
   test("watch-plugin getUsageInfo returns key and prompt", () => {
-    const plugin = new FileScoprWatchPlugin({
+    const plugin = new SollWatchPlugin({
       config: { rootDir: "/project" } as any,
       stdin: process.stdin,
       stdout: process.stdout,
@@ -67,7 +67,7 @@ describe("watch-plugin — FileScoprWatchPlugin", () => {
       diagnostics: [],
     });
 
-    const plugin = new FileScoprWatchPlugin({
+    const plugin = new SollWatchPlugin({
       config: { rootDir: "/project" } as any,
       stdin: process.stdin,
       stdout: process.stdout,
@@ -91,7 +91,7 @@ describe("watch-plugin — FileScoprWatchPlugin", () => {
       diagnostics: [],
     });
 
-    const plugin = new FileScoprWatchPlugin({
+    const plugin = new SollWatchPlugin({
       config: { rootDir: "/project" } as any,
       stdin: process.stdin,
       stdout: process.stdout,
@@ -115,7 +115,7 @@ describe("watch-plugin — FileScoprWatchPlugin", () => {
       diagnostics: [],
     });
 
-    const plugin = new FileScoprWatchPlugin({
+    const plugin = new SollWatchPlugin({
       config: { rootDir: "/project" } as any,
       stdin: process.stdin,
       stdout: process.stdout,
@@ -141,7 +141,7 @@ describe("watch-plugin — FileScoprWatchPlugin", () => {
       diagnostics: [],
     });
 
-    const plugin = new FileScoprWatchPlugin({
+    const plugin = new SollWatchPlugin({
       config: { rootDir: "/project" } as any,
       stdin: process.stdin,
       stdout: process.stdout,
@@ -159,7 +159,7 @@ describe("watch-plugin — FileScoprWatchPlugin", () => {
   });
 
   test("watch-plugin shouldRunTestSuite returns true when no file change has occurred yet", async () => {
-    const plugin = new FileScoprWatchPlugin({
+    const plugin = new SollWatchPlugin({
       config: { rootDir: "/project" } as any,
       stdin: process.stdin,
       stdout: process.stdout,
@@ -182,7 +182,7 @@ describe("watch-plugin — FileScoprWatchPlugin", () => {
     try {
       mockedGetChangedFiles.mockReturnValue(["/project/src/a.ts"]);
 
-      const plugin = new FileScoprWatchPlugin({
+      const plugin = new SollWatchPlugin({
         config: { rootDir: "/project" } as any,
         stdin: process.stdin,
         stdout: process.stdout,
@@ -206,7 +206,7 @@ describe("watch-plugin — FileScoprWatchPlugin", () => {
     const changedFiles = ["/project/src/a.ts", "/project/src/b.ts"];
     mockedGetChangedFiles.mockReturnValue(changedFiles);
 
-    const plugin = new FileScoprWatchPlugin({
+    const plugin = new SollWatchPlugin({
       config: { rootDir: "/project" } as any,
       stdin: process.stdin,
       stdout: process.stdout,
@@ -235,7 +235,7 @@ describe("watch-plugin — FileScoprWatchPlugin", () => {
 
     mockedGetChangedFiles.mockReturnValue(["/project/src/a.ts"]);
 
-    const plugin = new FileScoprWatchPlugin({
+    const plugin = new SollWatchPlugin({
       config: { rootDir: "/project" } as any,
       stdin: process.stdin,
       stdout: process.stdout,
@@ -253,7 +253,7 @@ describe("watch-plugin — FileScoprWatchPlugin", () => {
   test("watch-plugin calls rebuild on every file change event", async () => {
     mockedGetChangedFiles.mockReturnValue(["/project/src/a.ts"]);
 
-    const plugin = new FileScoprWatchPlugin({
+    const plugin = new SollWatchPlugin({
       config: { rootDir: "/project" } as any,
       stdin: process.stdin,
       stdout: process.stdout,

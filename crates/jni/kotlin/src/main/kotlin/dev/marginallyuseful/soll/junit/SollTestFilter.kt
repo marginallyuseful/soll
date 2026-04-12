@@ -1,6 +1,6 @@
-package dev.filescope.junit
+package dev.marginallyuseful.soll.junit
 
-import dev.filescope.FileScope
+import dev.marginallyuseful.soll.Soll
 import org.junit.platform.engine.FilterResult
 import org.junit.platform.engine.TestDescriptor
 import org.junit.platform.launcher.PostDiscoveryFilter
@@ -8,33 +8,33 @@ import org.junit.platform.launcher.PostDiscoveryFilter
 /**
  * JUnit 5 PostDiscoveryFilter that excludes tests not affected by current changes.
  *
- * Uses FileScope's import graph analysis to determine which test files are
+ * Uses Soll's import graph analysis to determine which test files are
  * transitively affected by changed source files, then marks unaffected tests
  * as excluded with a descriptive reason.
  *
  * ## Configuration
  *
  * The filter reads configuration from system properties:
- * - `filescope.root` — project root directory (required)
- * - `filescope.baseRef` — git ref for change detection (default: `"main"`)
+ * - `soll.root` — project root directory (required)
+ * - `soll.baseRef` — git ref for change detection (default: `"main"`)
  *
  * ## Registration
  *
  * Register via JUnit's `ServiceLoader` mechanism by adding to
  * `META-INF/services/org.junit.platform.launcher.PostDiscoveryFilter`:
  * ```
- * dev.filescope.junit.FileScopeTestFilter
+ * dev.marginallyuseful.soll.junit.SollTestFilter
  * ```
  *
  * Or configure in `build.gradle.kts`:
  * ```kotlin
  * tasks.test {
- *     jvmArgs("-Dfilescope.root=${projectDir}")
+ *     jvmArgs("-Dsoll.root=${projectDir}")
  *     // The filter is auto-discovered via ServiceLoader
  * }
  * ```
  */
-class FileScopeTestFilter : PostDiscoveryFilter {
+class SollTestFilter : PostDiscoveryFilter {
 
     private val affectedTests: Set<String> by lazy {
         loadAffectedTests()
@@ -67,33 +67,33 @@ class FileScopeTestFilter : PostDiscoveryFilter {
         return if (filePath in affectedTests) {
             FilterResult.includedIf(true, "Affected by current changes")
         } else {
-            FilterResult.excluded("Not affected by current changes — skipped by FileScope")
+            FilterResult.excluded("Not affected by current changes — skipped by Soll")
         }
     }
 
     private fun loadAffectedTests(): Set<String> {
-        val root = System.getProperty("filescope.root") ?: return emptySet()
+        val root = System.getProperty("soll.root") ?: return emptySet()
 
         return try {
-            FileScope.loadNativeLibrary()
+            Soll.loadNativeLibrary()
 
             // Build the graph (discovers files automatically).
-            FileScope.buildGraph(root, "[]")
+            Soll.buildGraph(root, "[]")
 
             // Get changed files (the JNI layer handles git diff internally).
             // For now, pass empty changed files — the actual integration
             // will use git-based change detection on the Rust side.
             val changedFilesJson = "[]"
             val testFilesJson = "[]"
-            val resultJson = FileScope.getAffectedTests(changedFilesJson, testFilesJson)
+            val resultJson = Soll.getAffectedTests(changedFilesJson, testFilesJson)
 
             parseAffectedTests(resultJson)
         } catch (e: UnsatisfiedLinkError) {
-            System.err.println("[FileScope] Native library not found: ${e.message}")
-            System.err.println("[FileScope] All tests will run (no filtering)")
+            System.err.println("[Soll] Native library not found: ${e.message}")
+            System.err.println("[Soll] All tests will run (no filtering)")
             emptySet()
         } catch (e: Exception) {
-            System.err.println("[FileScope] Error computing affected tests: ${e.message}")
+            System.err.println("[Soll] Error computing affected tests: ${e.message}")
             emptySet()
         }
     }

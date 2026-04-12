@@ -1,14 +1,14 @@
 //! SpecifierReducer that resolves imports by probing TypeScript extensions.
 //!
 //! Handles extensionless specifiers, .js→.ts remapping, and index file fallback.
-//! Delegates to [`filescope_resolver::extension_probing`] for the actual
+//! Delegates to [`soll_resolver::extension_probing`] for the actual
 //! filesystem probing.
 
 use std::path::Path;
 
-use filescope_core::path::{normalize_path, RootRelativePath};
-use filescope_core::FileId;
-use filescope_resolver::extension_probing::{
+use soll_core::path::{normalize_path, RootRelativePath};
+use soll_core::FileId;
+use soll_resolver::extension_probing::{
     probe_extensions, probe_extensions_with_index, probe_extensions_with_index_parts,
     probe_extensions_with_set, probe_extensions_with_set_parts,
 };

@@ -97,19 +97,19 @@ The `ignore` crate walk (`WalkBuilder::build_parallel()`) stats every file and d
 
 **Target**: 787ms → ~80ms
 
-**Approach**: Persist the full `SourceSnapshot` (minus `changed_files` and `git_index`) to `.filescope/cache.discovery`.
+**Approach**: Persist the full `SourceSnapshot` (minus `changed_files` and `git_index`) to `.soll/cache.discovery`.
 
 **Invalidation key**: `stat(.git/index)` — specifically `(mtime_sec, mtime_nsec, size)`. The git index file is updated on every `git add`, `git commit`, `git checkout`, `git merge`, `git rebase`, etc. If its stat hasn't changed, the tracked file set is identical.
 
 **Untracked files**: More nuanced. Options:
-- **Simple**: also cache untracked files. Invalidate the whole thing if `.git/index` changed. This misses newly created untracked files if no git operation happened. Acceptable for the common case (developer edits existing files, runs filescope).
+- **Simple**: also cache untracked files. Invalidate the whole thing if `.git/index` changed. This misses newly created untracked files if no git operation happened. Acceptable for the common case (developer edits existing files, runs soll).
 - **Better**: check a small set of directory mtimes (workspace root, top-level dirs) to detect new files. If any dir mtime is newer than the cache, re-walk.
 - **Best**: stat the `.git/index` for tracked set, and use a fast `readdir` scan (not full walk) to detect new untracked files by checking if the number of entries in key directories changed.
 
 **Load path**:
 1. `stat(.git/index)` → 1 syscall
 2. Compare against stored stat in cache
-3. If match → read cached file list from `.filescope/cache.discovery` → done (~5ms)
+3. If match → read cached file list from `.soll/cache.discovery` → done (~5ms)
 4. If mismatch → full discovery as today
 
 **Estimated savings**: ~700ms on the warm path (787ms → ~80ms for cache overhead).
@@ -213,16 +213,16 @@ The benchmark script is at `scripts/bench-cache-perf.ts` but the one that actual
 
 ```bash
 # Build both binaries
-cd .claude/worktrees/res-graph-cache && cargo build --release -p filescope-cli
-cd .claude/worktrees/cache-perf && cargo build --release -p filescope-cli
+cd .claude/worktrees/res-graph-cache && cargo build --release -p soll-cli
+cd .claude/worktrees/cache-perf && cargo build --release -p soll-cli
 
 # Run single benchmark
-(cd /path/to/repo && /path/to/filescope affected) | python3 -c "import sys,json; ..."
+(cd /path/to/repo && /path/to/soll affected) | python3 -c "import sys,json; ..."
 
 # Lockfile change scenario
-filescope affected --lockfile-old /path/old/pnpm-lock.yaml --lockfile-new /path/new/pnpm-lock.yaml
+soll affected --lockfile-old /path/old/pnpm-lock.yaml --lockfile-new /path/new/pnpm-lock.yaml
 # NOTE: filenames must be exactly "pnpm-lock.yaml" — parser dispatches by filename
 
 # Clear cache between runs
-rm -f /path/to/repo/.filescope/cache.*
+rm -f /path/to/repo/.soll/cache.*
 ```

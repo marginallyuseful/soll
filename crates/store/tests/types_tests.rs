@@ -1,5 +1,5 @@
 mod resolution_cache {
-    use filescope_store::types::CachedCacheScope;
+    use soll_store::types::CachedCacheScope;
 
     #[test]
     fn cached_cache_scope_topology_dependent_round_trip() {
@@ -13,7 +13,7 @@ mod resolution_cache {
 }
 
 mod store_types {
-    use filescope_store::{
+    use soll_store::{
         CachedDynamicImportRecord, CachedExportKind, CachedExportRecord, CachedExportedName,
         CachedFileCategory, CachedFileFact, CachedImportRecord, CachedImportedName, CachedLanguage,
         CachedSpan,

@@ -1,10 +1,10 @@
 //! Config-driven pipeline composition.
 //!
-//! [`compose_pipeline`] builds a [`Pipeline`] from a [`FilescopeConfig`],
+//! [`compose_pipeline`] builds a [`Pipeline`] from a [`SollConfig`],
 //! conditionally including reducers based on the config's feature flags.
 //! This replaces the hardcoded pipeline construction in `FactsPipelineBuilder::build()`.
 
-use filescope_core::config::FilescopeConfig;
+use soll_core::config::SollConfig;
 
 use crate::reducer::builtins::barrel_classifier::BarrelClassifierReducer;
 use crate::reducer::builtins::exact_match::ExactMatchReducer;
@@ -19,7 +19,7 @@ use crate::reducer::builtins::tsconfig_paths::TsconfigPathsReducer;
 use crate::reducer::builtins::workspace::WorkspaceReducer;
 use crate::reducer::pipeline::Pipeline;
 
-/// Builds a reducer [`Pipeline`] from a [`FilescopeConfig`].
+/// Builds a reducer [`Pipeline`] from a [`SollConfig`].
 ///
 /// Pipeline ordering for specifier reducers:
 /// 1. **Always**: [`KotlinReducer`] — Kotlin package-qualified imports
@@ -42,7 +42,7 @@ use crate::reducer::pipeline::Pipeline;
 ///
 /// When a flag is `false`, the corresponding reducer is omitted entirely,
 /// saving both setup and per-specifier dispatch costs.
-pub fn compose_pipeline(config: &FilescopeConfig) -> Pipeline {
+pub fn compose_pipeline(config: &SollConfig) -> Pipeline {
     // ExactMatchReducer is always present — it handles the core ideal case.
     // KotlinReducer is always present — it handles .kt file imports and skips non-Kotlin.
     // PhpReducer is always present — it handles .php file imports and skips non-PHP.

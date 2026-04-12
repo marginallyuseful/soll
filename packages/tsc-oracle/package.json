@@ -1,7 +1,7 @@
 {
-  "name": "@file-scopr/tsc-oracle",
+  "name": "@soll/tsc-oracle",
   "version": "0.1.0",
-  "description": "TypeScript compiler oracle for filescope — builds ground-truth import graphs using the TypeScript compiler API",
+  "description": "TypeScript compiler oracle for soll — builds ground-truth import graphs using the TypeScript compiler API",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "bin": {

@@ -114,7 +114,7 @@
         "crates/resolver/src/composite_discovery.rs",
         "docs/briefs/09-npm-workspace-discovery.md"
       ],
-      "interface_contract": "suite.rs::discover_workspace uses CompositeWorkspaceDiscovery instead of PnpmWorkspaceDiscovery. shadcn_ui test in oss_repos.rs sets min_packages: 1 (was 0). Import changes: use filescope_resolver::composite_discovery::CompositeWorkspaceDiscovery replaces use filescope_resolver::pnpm_discovery::PnpmWorkspaceDiscovery.",
+      "interface_contract": "suite.rs::discover_workspace uses CompositeWorkspaceDiscovery instead of PnpmWorkspaceDiscovery. shadcn_ui test in oss_repos.rs sets min_packages: 1 (was 0). Import changes: use soll_resolver::composite_discovery::CompositeWorkspaceDiscovery replaces use soll_resolver::pnpm_discovery::PnpmWorkspaceDiscovery.",
       "test_file": "crates/integration-tests/tests/oss_repos.rs",
       "test_filter": "shadcn_ui",
       "verify_command": "cargo nextest run -p integration-tests --run-ignored=all -E 'test(shadcn_ui)'",

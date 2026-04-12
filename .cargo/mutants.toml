@@ -29,11 +29,11 @@ exclude_re = [
   "replace get_affected_test_cases ->",
 
   # ── check_repo.rs: functions needing integration infrastructure ─────────────
-  # extract_filescope_edges and extract_filescope_affected require a full
+  # extract_soll_edges and extract_soll_affected require a full
   # RepoBuildOutput (real graph + interner) which is only available via the
   # OSS integration-test harness, not unit tests.
-  "replace extract_filescope_edges ->",
-  "replace extract_filescope_affected ->",
+  "replace extract_soll_edges ->",
+  "replace extract_soll_affected ->",
   # workspace_root reads CARGO_MANIFEST_DIR, a compile-time constant that
   # cannot be overridden in unit tests.
   "replace workspace_root ->",

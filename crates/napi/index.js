@@ -1,5 +1,5 @@
 /**
- * Platform-aware loader for the filescope-napi native addon.
+ * Platform-aware loader for the soll-napi native addon.
  *
  * Resolution order:
  *   1. Prebuilt .node file co-located with this package (placed by build.mjs)
@@ -18,11 +18,11 @@ const { platform, arch } = process;
 function platformFilename() {
   const key = `${platform}-${arch}`;
   const map = {
-    "darwin-arm64": "filescope-napi.darwin-arm64.node",
-    "darwin-x64": "filescope-napi.darwin-x64.node",
-    "linux-x64": "filescope-napi.linux-x64-gnu.node",
-    "linux-arm64": "filescope-napi.linux-arm64-gnu.node",
-    "win32-x64": "filescope-napi.win32-x64-msvc.node",
+    "darwin-arm64": "soll-napi.darwin-arm64.node",
+    "darwin-x64": "soll-napi.darwin-x64.node",
+    "linux-x64": "soll-napi.linux-x64-gnu.node",
+    "linux-arm64": "soll-napi.linux-arm64-gnu.node",
+    "win32-x64": "soll-napi.win32-x64-msvc.node",
   };
   return map[key] || null;
 }
@@ -36,17 +36,17 @@ const candidates = [
   // 1. Prebuilt alongside this file (placed by `node build.mjs`)
   filename ? join(__dirname, filename) : null,
   // 2. Generic prebuilt name
-  join(__dirname, "filescope-napi.node"),
+  join(__dirname, "soll-napi.node"),
   // 3. Raw cargo debug output (macOS dylib)
-  join(workspaceRoot, "target", "debug", "libfilescope_napi.dylib"),
+  join(workspaceRoot, "target", "debug", "libsoll_napi.dylib"),
   // 4. Raw cargo debug output (Linux .so)
-  join(workspaceRoot, "target", "debug", "libfilescope_napi.so"),
+  join(workspaceRoot, "target", "debug", "libsoll_napi.so"),
   // 5. Raw cargo debug output (Windows .dll)
-  join(workspaceRoot, "target", "debug", "filescope_napi.dll"),
+  join(workspaceRoot, "target", "debug", "soll_napi.dll"),
   // 6. Release builds
-  join(workspaceRoot, "target", "release", "libfilescope_napi.dylib"),
-  join(workspaceRoot, "target", "release", "libfilescope_napi.so"),
-  join(workspaceRoot, "target", "release", "filescope_napi.dll"),
+  join(workspaceRoot, "target", "release", "libsoll_napi.dylib"),
+  join(workspaceRoot, "target", "release", "libsoll_napi.so"),
+  join(workspaceRoot, "target", "release", "soll_napi.dll"),
 ].filter(Boolean);
 
 let nativeBinding = null;
@@ -66,9 +66,9 @@ if (!nativeBinding) {
   const tried = candidates.map((c) => `  - ${c}`).join("\n");
   const errDetail = errors.length ? `\nErrors:\n${errors.join("\n")}` : "";
   throw new Error(
-    `@file-scopr/native: could not load the native binary.\n` +
+    `@soll/native: could not load the native binary.\n` +
       `Tried:\n${tried}\n\n` +
-      `Build it first:\n  pnpm --filter @file-scopr/native build\n` +
+      `Build it first:\n  pnpm --filter @soll/native build\n` +
       `(run from the workspace root)${errDetail}`
   );
 }

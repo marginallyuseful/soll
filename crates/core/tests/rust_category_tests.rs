@@ -4,7 +4,7 @@
 //! and `FileCategory` classification of `.rs` files, including the
 //! `is_rust()` predicate.
 
-use filescope_core::category::{FileCategory, Language};
+use soll_core::category::{FileCategory, Language};
 use std::path::Path;
 
 // --- Language::is_rust ---

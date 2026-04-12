@@ -5,7 +5,7 @@
 
 ## Overview
 
-Consolidate all cache features from the legacy `.filescope/` per-worktree system into the git-aware `.git/filescope/` shared cache, then remove the legacy system entirely.
+Consolidate all cache features from the legacy `.soll/` per-worktree system into the git-aware `.git/soll/` shared cache, then remove the legacy system entirely.
 
 The plan follows type-first decomposition: types -> traits -> impl -> integration -> cleanup.
 
@@ -70,15 +70,15 @@ The plan follows type-first decomposition: types -> traits -> impl -> integratio
 
 ### Task 3: Move OID snapshot storage to the git-aware cache
 
-**Objective:** Add OID snapshot read/write methods to `GitCache`, storing the snapshot in the worktree-specific git directory instead of `.filescope/`.
+**Objective:** Add OID snapshot read/write methods to `GitCache`, storing the snapshot in the worktree-specific git directory instead of `.soll/`.
 
 **Crate:** `crates/store`
 
 **Deliverables:**
 1. Add `GitCache::store_oid_snapshot(&self, entries: &[(&str, &[u8; 20])])` method
 2. Add `GitCache::load_oid_snapshot(&self) -> Option<HashMap<String, [u8; 20]>>` method
-3. Store at `<worktree-git-dir>/filescope/oid-snapshot.bin`
-4. Create the `filescope/` subdirectory in the worktree git-dir if it does not exist
+3. Store at `<worktree-git-dir>/soll/oid-snapshot.bin`
+4. Create the `soll/` subdirectory in the worktree git-dir if it does not exist
 5. Use the same binary format as `FlatFileCache::encode_oid_snapshot` / `decode_oid_snapshot`
 6. Atomic write (temp + rename)
 
@@ -88,7 +88,7 @@ The plan follows type-first decomposition: types -> traits -> impl -> integratio
 - Round-trip: store snapshot, load snapshot, verify entries match
 - Load returns `None` when no snapshot file exists
 - Store overwrites previous snapshot
-- Works for both main worktree (`.git/filescope/`) and linked worktree (`.git/worktrees/<name>/filescope/`)
+- Works for both main worktree (`.git/soll/`) and linked worktree (`.git/worktrees/<name>/soll/`)
 
 **Files to modify:**
 - `crates/store/src/git_cache.rs` -- add methods, expose `git_dir` for snapshot path
@@ -283,9 +283,9 @@ The plan follows type-first decomposition: types -> traits -> impl -> integratio
 6. Remove `cache: Option<Arc<dyn FactsCache>>` from `GraphBuildOptions`
 7. Remove all legacy cache paths from `graph_builder.rs` (the git-aware paths from Tasks 4-8 are now the only paths)
 8. Remove `with_cache` and `with_base_interner` from `FactsPipelineBuilder` (facts are served exclusively via `BlobCache` + `ResolvedManifest`)
-9. Update `crates/napi/src/graph_api.rs` to remove `.filescope/cache.bin` opening
-10. Update `crates/jni/src/lib.rs` to remove `.filescope/cache.bin` opening
-11. Update `crates/cli/src/main.rs` to remove `.filescope/cache.bin` opening
+9. Update `crates/napi/src/graph_api.rs` to remove `.soll/cache.bin` opening
+10. Update `crates/jni/src/lib.rs` to remove `.soll/cache.bin` opening
+11. Update `crates/cli/src/main.rs` to remove `.soll/cache.bin` opening
 12. Remove `take_interner` from the cache flow (interner is always built fresh from facts)
 
 **Invalidation safety:** This task only removes code. By this point, all cache functionality is served by the git-aware system (Tasks 1-8). The legacy paths are dead code.
@@ -293,7 +293,7 @@ The plan follows type-first decomposition: types -> traits -> impl -> integratio
 **Tests:**
 - `cargo xtask verify` passes (no compilation errors from removed types)
 - All existing tests pass (or are updated to use the new API)
-- Grep for `.filescope` in Rust source -- zero hits
+- Grep for `.soll` in Rust source -- zero hits
 - Grep for `FlatFileCache` -- zero hits
 - Grep for `MemoryFactsCache` -- zero hits
 - Grep for `FactsCache` (the trait) -- zero hits
@@ -383,21 +383,21 @@ The plan follows type-first decomposition: types -> traits -> impl -> integratio
 
 ## Phase 4: Post-Migration Cleanup
 
-### Task 13: Remove `.filescope/` directory references and add deprecation
+### Task 13: Remove `.soll/` directory references and add deprecation
 
-**Objective:** Remove all remaining references to the `.filescope/` directory. Add a one-time migration that deletes `.filescope/` if it exists (best-effort cleanup).
+**Objective:** Remove all remaining references to the `.soll/` directory. Add a one-time migration that deletes `.soll/` if it exists (best-effort cleanup).
 
 **Crate:** `crates/cli`
 
 **Deliverables:**
-1. Grep for all remaining `.filescope` references in the codebase and remove them
-2. Add a one-time cleanup in the CLI entry point: if `.filescope/` exists at the workspace root, delete it (best-effort, ignore errors)
-3. Remove `.filescope` from `.gitignore` if present
-4. Update any documentation referencing `.filescope/`
+1. Grep for all remaining `.soll` references in the codebase and remove them
+2. Add a one-time cleanup in the CLI entry point: if `.soll/` exists at the workspace root, delete it (best-effort, ignore errors)
+3. Remove `.soll` from `.gitignore` if present
+4. Update any documentation referencing `.soll/`
 
 **Tests:**
-- `.filescope/` directory is deleted on first run after migration
-- Missing `.filescope/` directory does not cause errors
+- `.soll/` directory is deleted on first run after migration
+- Missing `.soll/` directory does not cause errors
 
 **Files to modify:**
 - `crates/cli/src/main.rs` -- add cleanup
@@ -438,7 +438,7 @@ Task 4 (write caches to manifest) ---> Task 5 (read topology/ext-index)
         Task 12 (clean up tests)
           |
           v
-        Task 13 (remove .filescope/ references)
+        Task 13 (remove .soll/ references)
 ```
 
 **Parallelizable groups:**
@@ -450,7 +450,7 @@ Task 4 (write caches to manifest) ---> Task 5 (read topology/ext-index)
 
 **Risk: Manifest size bloat.** The manifest grows from ~1MB compressed to ~3-5MB compressed. Mitigation: this is still small; manifest reads are not in any hot loop.
 
-**Risk: Loss of dirty-tree resolution caching.** Developers running filescope with uncommitted changes will not get resolution cache warmth between runs. Mitigation: facts caching (the most expensive phase) still works via blob store. Resolution/topology are 100-200ms -- acceptable for interactive use.
+**Risk: Loss of dirty-tree resolution caching.** Developers running soll with uncommitted changes will not get resolution cache warmth between runs. Mitigation: facts caching (the most expensive phase) still works via blob store. Resolution/topology are 100-200ms -- acceptable for interactive use.
 
 **Risk: Backward incompatibility.** Bumping the manifest schema version means all existing manifests are invalidated. Mitigation: the first build after upgrading does a cold start (no manifest hit), then writes a v2 manifest. Subsequent builds are warm.
 

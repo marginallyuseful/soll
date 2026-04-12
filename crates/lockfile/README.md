@@ -1,10 +1,10 @@
-# filescope-lockfile
+# soll-lockfile
 
-Lockfile parsing, composite hashing, and dependency diff for FileScope.
+Lockfile parsing, composite hashing, and dependency diff for Soll.
 
 ## Why this crate exists
 
-FileScope's affected-set calculation is source-file-centric. Without this crate, a `pnpm install` or lockfile update produces zero changed source files, even though every file importing an updated package should be considered affected. This crate closes that false-negative gap by detecting which external packages changed between two lockfile snapshots and feeding them into the affected-set BFS.
+Soll's affected-set calculation is source-file-centric. Without this crate, a `pnpm install` or lockfile update produces zero changed source files, even though every file importing an updated package should be considered affected. This crate closes that false-negative gap by detecting which external packages changed between two lockfile snapshots and feeding them into the affected-set BFS.
 
 ## Architecture position
 
@@ -23,14 +23,14 @@ lockfile crate
     └── types     — PackageSnapshot, ParsedLockfile, PackageCompositeHash, LockfileFormat
 ```
 
-Downstream: the diff output feeds into `filescope-graph::affected::AffectedSet::compute_with_deps`.
+Downstream: the diff output feeds into `soll-graph::affected::AffectedSet::compute_with_deps`.
 
 ## How to use
 
 ```rust
-use filescope_lockfile::parser::parser_for_path;
-use filescope_lockfile::composite::compute_composite_hashes;
-use filescope_lockfile::diff::diff_lockfiles;
+use soll_lockfile::parser::parser_for_path;
+use soll_lockfile::composite::compute_composite_hashes;
+use soll_lockfile::diff::diff_lockfiles;
 use std::path::Path;
 
 // Parse two lockfile snapshots.
@@ -53,7 +53,7 @@ let affected = AffectedSet::compute_with_deps(&changed_files, &changed, &graph);
 
 ```bash
 # Run all lockfile tests:
-cargo nextest run -p filescope-lockfile
+cargo nextest run -p soll-lockfile
 
 # Run a specific parser test:
 cargo xtask verify --filter lockfile_parse_pnpm

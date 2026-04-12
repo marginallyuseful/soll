@@ -5,7 +5,7 @@
 //! calls or by calling [`with_defaults`](FactCollectorRegistry::with_defaults)
 //! to register the eight built-in collectors at once.
 
-use filescope_core::{category::Language, RootRelativePath};
+use soll_core::{category::Language, RootRelativePath};
 
 use crate::custom::{
     dynamic_require::DynamicRequireCollector,

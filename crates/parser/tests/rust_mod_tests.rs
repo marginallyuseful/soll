@@ -10,9 +10,9 @@
 
 use std::collections::HashMap;
 
-use filescope_core::{DiagnosticBag, FileId, Interner, RootRelativePath};
-use filescope_parser::traits::LanguageParser;
-use filescope_parser::{ParsedFile, RustParser};
+use soll_core::{DiagnosticBag, FileId, Interner, RootRelativePath};
+use soll_parser::traits::LanguageParser;
+use soll_parser::{ParsedFile, RustParser};
 
 fn parse_rust(source: &str) -> (ParsedFile, Interner, DiagnosticBag) {
     let parser = RustParser::new();
@@ -227,7 +227,7 @@ mod rust_mod {
         assert_eq!(imp.specifier.resolve(&interner), "foo::Bar");
 
         let exp = &parsed.exports[0];
-        use filescope_parser::types::ExportKind;
+        use soll_parser::types::ExportKind;
         match &exp.kind {
             ExportKind::ReExportNamed { source } => {
                 assert_eq!(source.resolve(&interner), "foo::Bar");
@@ -260,7 +260,7 @@ mod rust_mod {
         assert_eq!(imp.namespace.unwrap().resolve(&interner), "*");
 
         let exp = &parsed.exports[0];
-        use filescope_parser::types::ExportKind;
+        use soll_parser::types::ExportKind;
         match &exp.kind {
             ExportKind::ReExportWildcard { source } => {
                 assert_eq!(source.resolve(&interner), "foo");
@@ -282,7 +282,7 @@ mod rust_mod {
         assert_eq!(imp.specifier.resolve(&interner), "foo::Bar");
 
         let exp = &parsed.exports[0];
-        use filescope_parser::types::ExportKind;
+        use soll_parser::types::ExportKind;
         match &exp.kind {
             ExportKind::ReExportNamed { source } => {
                 assert_eq!(source.resolve(&interner), "foo::Bar");
@@ -300,7 +300,7 @@ mod rust_mod {
         assert_eq!(parsed.exports.len(), 1);
 
         let exp = &parsed.exports[0];
-        use filescope_parser::types::ExportKind;
+        use soll_parser::types::ExportKind;
         match &exp.kind {
             ExportKind::ReExportWildcard { source } => {
                 // "crate::" prefix is stripped, leaving empty specifier
@@ -334,7 +334,7 @@ mod rust_mod {
         assert!(import_specs.contains(&"foo::Bar"));
         assert!(import_specs.contains(&"foo::Baz"));
 
-        use filescope_parser::types::ExportKind;
+        use soll_parser::types::ExportKind;
         let export_sources: Vec<&str> = parsed
             .exports
             .iter()
@@ -390,7 +390,7 @@ mod rust_mod {
         assert_eq!(kinds["bar"], "ModDeclaration");
 
         let exp = &parsed.exports[0];
-        use filescope_parser::types::ExportKind;
+        use soll_parser::types::ExportKind;
         assert!(
             matches!(exp.kind, ExportKind::Named),
             "pub mod export must be Named kind"

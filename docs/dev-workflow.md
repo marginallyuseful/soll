@@ -1,4 +1,4 @@
-# FileScope — Developer Workflow
+# Soll — Developer Workflow
 
 How a human developer approaches feature work in this repo, leveraging the AI agent (Claude Code) with superpowers skills.
 
@@ -186,13 +186,13 @@ The agent uses the **subagent-driven-development** superpowers skill. The orches
    - `cargo xtask verify --filter <test_filter>` — confirm RED
    - Implement deliverables
    - `cargo xtask verify --filter <test_filter>` — confirm GREEN
-   - Blast radius analysis: `cargo run --bin filescope -- affected --changed <files>`
+   - Blast radius analysis: `cargo run --bin soll -- affected --changed <files>`
    - Scoped verification: `cargo fmt --check` + `cargo clippy -- -D warnings` (full) + `cargo nextest run -p <affected-crates>` (scoped)
    - Check for TODO/FIXME/HACK/XXX in created/modified files
    - Commit (report includes blast radius: affected file count, crate list)
 3. Orchestrator passes affected set to **spec reviewer subagent** — checks implementation against task objective, interface contract, deliverables, and blast radius scope
 4. If issues: implementer fixes, re-review
-5. Orchestrator passes affected set to **code quality reviewer subagent** — checks Rust conventions (docblocks, borrowing over cloning, error handling) plus coupling analysis via `filescope inspect`
+5. Orchestrator passes affected set to **code quality reviewer subagent** — checks Rust conventions (docblocks, borrowing over cloning, error handling) plus coupling analysis via `soll inspect`
 6. If issues: implementer fixes, re-review
 7. Orchestrator notes affected set for cross-task awareness
 8. Orchestrator runs `cargo xtask task done --plan <name> <TASK-ID>`

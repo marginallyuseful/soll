@@ -6,9 +6,9 @@
 //! 3. Returns Unresolved diagnostic when convention doesn't hold
 //! 4. Handles multiple source roots
 
-use filescope_core::{Interner, MemoryFs};
-use filescope_resolver::kotlin::KotlinResolver;
-use filescope_resolver::Resolve;
+use soll_core::{Interner, MemoryFs};
+use soll_resolver::kotlin::KotlinResolver;
+use soll_resolver::Resolve;
 use std::path::{Path, PathBuf};
 
 mod kotlin_resolver {
@@ -63,7 +63,7 @@ mod kotlin_resolver {
 
         assert!(result.is_ok());
         match result.unwrap() {
-            filescope_resolver::ResolvedModule::Source { path, .. } => {
+            soll_resolver::ResolvedModule::Source { path, .. } => {
                 assert_eq!(
                     path,
                     PathBuf::from("src/main/kotlin/com/example/service/UserService.kt")
@@ -88,7 +88,7 @@ mod kotlin_resolver {
 
         assert!(result.is_ok());
         match result.unwrap() {
-            filescope_resolver::ResolvedModule::Source { path, .. } => {
+            soll_resolver::ResolvedModule::Source { path, .. } => {
                 assert_eq!(
                     path,
                     PathBuf::from("src/test/kotlin/com/example/service/UserServiceTest.kt")
@@ -115,7 +115,7 @@ mod kotlin_resolver {
 
         assert!(result.is_ok());
         match result.unwrap() {
-            filescope_resolver::ResolvedModule::External { package_name } => {
+            soll_resolver::ResolvedModule::External { package_name } => {
                 assert_eq!(package_name, "org.springframework.web.bind.annotation");
             }
             other => panic!("Expected External, got {:?}", other),
@@ -137,7 +137,7 @@ mod kotlin_resolver {
 
         assert!(result.is_ok());
         match result.unwrap() {
-            filescope_resolver::ResolvedModule::External { .. } => {}
+            soll_resolver::ResolvedModule::External { .. } => {}
             other => panic!("Expected External, got {:?}", other),
         }
     }
@@ -203,7 +203,7 @@ mod kotlin_resolver {
         // Should resolve as external (no package prefix matches)
         assert!(result.is_ok());
         match result.unwrap() {
-            filescope_resolver::ResolvedModule::External { .. } => {}
+            soll_resolver::ResolvedModule::External { .. } => {}
             other => panic!("Expected External, got {:?}", other),
         }
     }

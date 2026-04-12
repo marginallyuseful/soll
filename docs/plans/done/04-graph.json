@@ -60,7 +60,7 @@
         "crates/graph/tests/scaffold_tests.rs"
       ],
       "smart": {
-        "specific": "Produces graph Cargo.toml with filescope-core/parser/resolver deps, lib.rs with module declarations, and stub files.",
+        "specific": "Produces graph Cargo.toml with soll-core/parser/resolver deps, lib.rs with module declarations, and stub files.",
         "measurable": "cargo xtask verify --filter graph_scaffold exits 0.",
         "actionable": "Yes — scaffold task with specified module structure.",
         "relevant": "All graph implementation tasks (GRAPH-003 through GRAPH-008) build on this scaffold.",
@@ -162,7 +162,7 @@
         "specific": "Produces affected.rs with AffectedSet::compute using reverse-index BFS, plus test file filtering.",
         "measurable": "cargo xtask verify --filter affected_set exits 0.",
         "actionable": "Yes — BFS on imported_by reverse index; ImportGraph provides the API. Well-known graph traversal.",
-        "relevant": "Affected-set is the core value proposition of file-scopr. Consumed by GRAPH-006, NAPI-004. Test cases G1-G7.",
+        "relevant": "Affected-set is the core value proposition of soll. Consumed by GRAPH-006, NAPI-004. Test cases G1-G7.",
         "timebound": "Yes — BFS traversal + set collection, completable in one agent session."
       },
       "started_at": "2026-03-27T06:43:28.496383Z",

@@ -9,8 +9,8 @@
 
 use std::collections::HashMap;
 
-use filescope_core::{DiagnosticBag, FileId, Interner, Language, RootRelativePath};
-use filescope_facts::custom::traits::{
+use soll_core::{DiagnosticBag, FileId, Interner, Language, RootRelativePath};
+use soll_facts::custom::traits::{
     AstContext, AstRequirement, CollectorContext, FactCollector, ImportAction,
 };
 
@@ -35,7 +35,7 @@ fn parse_rust(source: &str) -> tree_sitter::Tree {
 
 mod rust_macro_use {
     use super::*;
-    use filescope_facts::custom::rust_macro_use::RustMacroUseCollector;
+    use soll_facts::custom::rust_macro_use::RustMacroUseCollector;
 
     fn make_collector() -> RustMacroUseCollector {
         RustMacroUseCollector::new()
@@ -49,7 +49,7 @@ mod rust_macro_use {
         source: &str,
     ) -> (
         HashMap<String, ImportAction>,
-        filescope_core::annotations::Annotations,
+        soll_core::annotations::Annotations,
         DiagnosticBag,
     ) {
         let mut interner = Interner::new();
@@ -256,7 +256,7 @@ mod rust_macro_use {
 
 mod rust_visibility {
     use super::*;
-    use filescope_facts::custom::rust_visibility::{
+    use soll_facts::custom::rust_visibility::{
         RustVisibilityCollector, RUST_NESTED_VISIBILITY_KEY,
     };
 
@@ -264,7 +264,7 @@ mod rust_visibility {
         RustVisibilityCollector::new()
     }
 
-    fn collect(source: &str) -> (filescope_core::annotations::Annotations, DiagnosticBag) {
+    fn collect(source: &str) -> (soll_core::annotations::Annotations, DiagnosticBag) {
         let mut interner = Interner::new();
         let mut diagnostics = DiagnosticBag::new();
         let path = RootRelativePath::new("src/lib.rs".to_string());

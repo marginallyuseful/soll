@@ -8,7 +8,7 @@ use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use filescope_watchman::client::WatchmanClient;
+use soll_watchman::client::WatchmanClient;
 
 /// Spawns a mock Watchman server that handles watch-project + query.
 ///

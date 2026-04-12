@@ -1,6 +1,6 @@
 //! `RustCfgCollector` — propagates `#[cfg(test)]` from block `mod` bodies to imports.
 //!
-//! The Rust parser in `filescope-parser` already annotates individual items with
+//! The Rust parser in `soll-parser` already annotates individual items with
 //! `rust.cfg` when those items carry a direct `#[cfg(...)]` attribute (e.g.
 //! `#[cfg(test)] use foo::Bar;`). However, Rust code commonly groups
 //! test-only declarations inside an inline `mod` block:
@@ -20,7 +20,7 @@
 
 use std::collections::HashMap;
 
-use filescope_core::{category::Language, DiagnosticBag, Interner};
+use soll_core::{category::Language, DiagnosticBag, Interner};
 
 use crate::custom::traits::{
     AstContext, AstRequirement, CollectorContext, CollectorOutput, FactCollector,
@@ -30,7 +30,7 @@ use crate::custom::traits::{
 ///
 /// The value is a `HashMap<String, String>` mapping each module specifier string
 /// to its `#[cfg(...)]` condition string. This key is shared with the Rust parser
-/// in `filescope-parser` — this collector only adds entries not already present
+/// in `soll-parser` — this collector only adds entries not already present
 /// (i.e. it handles the block-level inheritance case).
 pub const RUST_CFG_KEY: &str = "rust.cfg";
 
@@ -191,7 +191,7 @@ fn is_cfg_test(text: &str) -> bool {
 /// and inserts their leaf specifiers into `cfg_map` with value `"test"`.
 ///
 /// Only the final identifier segments of each use path are stored as keys —
-/// consistent with how `filescope-parser` builds `rust.cfg` for directly-annotated
+/// consistent with how `soll-parser` builds `rust.cfg` for directly-annotated
 /// declarations.
 fn collect_use_specifiers_in_block(
     block: &tree_sitter::Node<'_>,
@@ -211,7 +211,7 @@ fn collect_use_specifiers_in_block(
 /// Recursively extracts leaf specifier strings from a `use_tree` node and
 /// inserts them into `cfg_map` with value `"test"`.
 ///
-/// Mirrors the flattening logic used in `filescope-parser`'s `extract_use_tree`
+/// Mirrors the flattening logic used in `soll-parser`'s `extract_use_tree`
 /// so the keys produced here are consistent with the keys produced there.
 fn collect_use_tree_specifiers(
     node: &tree_sitter::Node<'_>,

@@ -1,5 +1,5 @@
-use filescope_core::vfs::MemoryFs;
-use filescope_resolver::extension_probing::{
+use soll_core::vfs::MemoryFs;
+use soll_resolver::extension_probing::{
     probe_extensions, INDEX_FILES, JS_REMAP, TYPESCRIPT_EXTENSIONS,
 };
 use std::path::Path;

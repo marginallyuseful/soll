@@ -4,7 +4,7 @@
 
 use std::os::unix::net::UnixListener;
 
-use filescope_watchman::socket::discover_socket;
+use soll_watchman::socket::discover_socket;
 
 #[test]
 fn discover_socket_returns_none_when_no_watchman() {

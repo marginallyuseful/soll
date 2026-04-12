@@ -5,12 +5,12 @@
 //! 2. Existing TS collectors still work with AstContext::TypeScript
 //! 3. Collectors correctly skip non-matching language variants
 
-use filescope_core::{DiagnosticBag, FileId, Interner, Language, RootRelativePath};
-use filescope_facts::custom::traits::{AstContext, CollectorContext, FactCollector};
-use filescope_parser::parse_typescript;
 use oxc_allocator::Allocator;
 use oxc_parser::Parser;
 use oxc_span::SourceType;
+use soll_core::{DiagnosticBag, FileId, Interner, Language, RootRelativePath};
+use soll_facts::custom::traits::{AstContext, CollectorContext, FactCollector};
+use soll_parser::parse_typescript;
 
 mod ast_context {
     use super::*;
@@ -32,7 +32,7 @@ mod ast_context {
 
     #[test]
     fn jest_mock_collector_works_with_ast_context() {
-        use filescope_facts::custom::jest_mock::JestMockCollector;
+        use soll_facts::custom::jest_mock::JestMockCollector;
 
         let collector = JestMockCollector::new();
         assert!(collector.languages().contains(&Language::TypeScript));
@@ -41,7 +41,7 @@ mod ast_context {
 
     #[test]
     fn dynamic_require_collector_works_with_ast_context() {
-        use filescope_facts::custom::dynamic_require::DynamicRequireCollector;
+        use soll_facts::custom::dynamic_require::DynamicRequireCollector;
 
         let collector = DynamicRequireCollector::new();
         assert!(collector.languages().contains(&Language::JavaScript));
@@ -50,7 +50,7 @@ mod ast_context {
 
     #[test]
     fn react_lazy_collector_works_with_ast_context() {
-        use filescope_facts::custom::react_lazy::ReactLazyCollector;
+        use soll_facts::custom::react_lazy::ReactLazyCollector;
 
         let collector = ReactLazyCollector::new();
         assert!(collector.languages().contains(&Language::TypeScript));
@@ -61,7 +61,7 @@ mod ast_context {
 
     #[test]
     fn collector_with_typescript_ast_context_produces_output() {
-        use filescope_facts::custom::jest_mock::JestMockCollector;
+        use soll_facts::custom::jest_mock::JestMockCollector;
 
         let source = "jest.mock('./foo');";
         let allocator = Allocator::default();

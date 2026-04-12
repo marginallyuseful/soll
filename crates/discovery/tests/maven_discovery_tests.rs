@@ -6,7 +6,7 @@
 //! 3. Extracts inter-module dependencies
 //! 4. Returns empty topology when no pom.xml exists
 
-use filescope_core::{MemoryFs, WorkspaceDiscovery};
+use soll_core::{MemoryFs, WorkspaceDiscovery};
 use std::path::Path;
 
 mod maven_discovery {
@@ -24,7 +24,7 @@ mod maven_discovery {
 
     #[test]
     fn returns_empty_topology_when_no_pom_xml() {
-        let discovery = filescope_discovery::MavenWorkspaceDiscovery;
+        let discovery = soll_discovery::MavenWorkspaceDiscovery;
         let vfs = MemoryFs::new();
         let result = discovery.discover(Path::new("/project"), &vfs);
         match result {
@@ -46,7 +46,7 @@ mod maven_discovery {
 
         let vfs = create_vfs_with_files(&[("/project/pom.xml", pom)]);
 
-        let discovery = filescope_discovery::MavenWorkspaceDiscovery;
+        let discovery = soll_discovery::MavenWorkspaceDiscovery;
         let result = discovery.discover(Path::new("/project"), &vfs).unwrap();
         assert_eq!(result.len(), 1);
         assert!(result.find_by_name("com.example:my-app").is_some());
@@ -97,7 +97,7 @@ mod maven_discovery {
             ("/project/service-b/pom.xml", service_b_pom),
         ]);
 
-        let discovery = filescope_discovery::MavenWorkspaceDiscovery;
+        let discovery = soll_discovery::MavenWorkspaceDiscovery;
         let result = discovery.discover(Path::new("/project"), &vfs).unwrap();
         assert_eq!(result.len(), 2);
         assert!(result.find_by_name("com.example:service-a").is_some());
@@ -131,7 +131,7 @@ mod maven_discovery {
             ("/project/child/pom.xml", child_pom),
         ]);
 
-        let discovery = filescope_discovery::MavenWorkspaceDiscovery;
+        let discovery = soll_discovery::MavenWorkspaceDiscovery;
         let result = discovery.discover(Path::new("/project"), &vfs).unwrap();
         // Child should inherit groupId from parent
         assert!(result.find_by_name("com.example:child").is_some());
@@ -149,7 +149,7 @@ mod maven_discovery {
 
         let vfs = create_vfs_with_files(&[("/project/pom.xml", pom)]);
 
-        let discovery = filescope_discovery::MavenWorkspaceDiscovery;
+        let discovery = soll_discovery::MavenWorkspaceDiscovery;
         let result = discovery.discover(Path::new("/project"), &vfs).unwrap();
         let pkg = result.find_by_name("com.example:my-app").unwrap();
         // Package path should be the module root relative to project root

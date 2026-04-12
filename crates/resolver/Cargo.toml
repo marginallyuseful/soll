@@ -1,5 +1,5 @@
 [package]
-name = "filescope-resolver"
+name = "soll-resolver"
 version = "0.1.0"
 edition.workspace = true
 license.workspace = true
@@ -8,11 +8,11 @@ license.workspace = true
 workspace = true
 
 [dependencies]
-filescope-core = { path = "../core" }
-filescope-discovery = { path = "../discovery" }
-filescope-facts = { path = "../facts" }
-filescope-lockfile = { path = "../lockfile" }
-filescope-parser = { path = "../parser" }
+soll-core = { path = "../core" }
+soll-discovery = { path = "../discovery" }
+soll-facts = { path = "../facts" }
+soll-lockfile = { path = "../lockfile" }
+soll-parser = { path = "../parser" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_yaml = "0.9"

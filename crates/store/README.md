@@ -1,22 +1,22 @@
-# filescope-store
+# soll-store
 
-Serialization-stable cache layer for FileScope's import graph analysis.
+Serialization-stable cache layer for Soll's import graph analysis.
 
 ## Why this crate exists
 
-FileScope avoids re-parsing files that have not changed since the last run.
-`filescope-store` owns everything required to make that guarantee durable:
+Soll avoids re-parsing files that have not changed since the last run.
+`soll-store` owns everything required to make that guarantee durable:
 
 - The **on-disk types** (`CachedFileFact`, `Manifest`, `Pack`) that represent
   parsed facts in a format that survives process restarts.
 - The **blob store** that retrieves and persists facts by content hash.
 - The **manifest layer** that indexes which facts belong to each git commit.
 - The **orchestrator** (`GitCache`) that ties those layers together and places
-  them inside `.git/filescope/` so they are shared across worktrees.
+  them inside `.git/soll/` so they are shared across worktrees.
 - The **pack format** for seeding the cache from CI artifacts.
 - The **GC routines** that keep the cache from growing without bound.
 
-The crate intentionally has **no dependency on `filescope-core`** so that the
+The crate intentionally has **no dependency on `soll-core`** so that the
 cache schema can evolve independently of the in-memory graph representation.
 
 ## Where it sits in the architecture
@@ -29,7 +29,7 @@ discovery / git index
    (parser crate)
         │  CachedFileFact
         ▼
-  filescope-store ◄──── .git/filescope/
+  soll-store ◄──── .git/soll/
    GitCache              ├── blobs.redb        (RedbBlobStore)
         │                ├── manifests/         (per-commit Manifest files)
         │                └── packs/             (CI transfer packs)
@@ -39,7 +39,7 @@ discovery / git index
    (graph crate)
 ```
 
-`filescope-store` sits between the facts-extraction step and the import graph
+`soll-store` sits between the facts-extraction step and the import graph
 builder. The parser produces `CachedFileFact` values; the store caches them by
 content hash and indexes them per git commit so subsequent runs can skip files
 that have not changed.
@@ -64,7 +64,7 @@ A `Manifest` is a sorted list of `(path, content_hash)` pairs for every source
 file at a specific git commit. Manifests are serialized with
 [postcard](https://docs.rs/postcard) and compressed with zstd at level 3.
 
-When FileScope starts, `GitCache::resolve_manifest` walks first-parent
+When Soll starts, `GitCache::resolve_manifest` walks first-parent
 ancestors looking for a usable manifest. It returns a `ResolvedManifest` that
 tells the pipeline exactly which files need verification (ancestor hit) and
 which can be trusted without re-reading (exact hit at HEAD).
@@ -83,7 +83,7 @@ without shelling out to `git`. This powers:
 ## Directory layout
 
 ```
-.git/filescope/
+.git/soll/
   blobs.redb        # content-addressed fact store (RedbBlobStore)
   manifests/        # per-commit manifests: <40-hex>.manifest
   packs/            # CI transfer packs: <40-hex>.pack
@@ -187,7 +187,7 @@ Two complementary strategies keep the cache size in check:
 
 ```rust
 use std::path::Path;
-use filescope_store::{
+use soll_store::{
     git_cache::GitCache,
     types::{CachedFileFact, CACHE_SCHEMA_VERSION},
 };
@@ -219,7 +219,7 @@ fn example(root: &Path, collector_fingerprint: &[u8; 8]) {
 
 ```bash
 # Run all store tests.
-cargo nextest run -p filescope-store
+cargo nextest run -p soll-store
 
 # Run with a specific filter.
 cargo xtask verify --filter store

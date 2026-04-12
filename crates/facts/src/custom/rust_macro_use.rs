@@ -8,7 +8,7 @@
 
 use std::collections::HashMap;
 
-use filescope_core::{category::Language, DiagnosticBag, Interner, ModuleSpecifier, Span};
+use soll_core::{category::Language, DiagnosticBag, Interner, ModuleSpecifier, Span};
 
 use crate::custom::traits::{
     AstContext, AstRequirement, CollectorContext, CollectorOutput, FactCollector, ImportAction,

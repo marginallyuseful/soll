@@ -17,9 +17,9 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use filescope_core::ids::FileId;
-use filescope_facts::custom::php_exports::PhpDeclaration;
-use filescope_facts::types::FactsMap;
+use soll_core::ids::FileId;
+use soll_facts::custom::php_exports::PhpDeclaration;
+use soll_facts::types::FactsMap;
 
 /// An indexed entry pairing a [`FileId`] with its workspace-relative path.
 ///

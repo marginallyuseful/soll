@@ -105,7 +105,7 @@
         "crates/parser/Cargo.toml",
         "crates/core/README.md"
       ],
-      "interface_contract": "// crates/facts/Cargo.toml\n[package]\nname = \"filescope-facts\"\n\n[dependencies]\nfilescope-core = { path = \"../core\" }\nfilescope-parser = { path = \"../parser\" }\nxxhash-rust = { version = \"0.8\", features = [\"xxh3\"] }\n\n// crates/facts/src/lib.rs\npub mod types;\npub mod extract;\npub mod collection;\npub mod custom;",
+      "interface_contract": "// crates/facts/Cargo.toml\n[package]\nname = \"soll-facts\"\n\n[dependencies]\nsoll-core = { path = \"../core\" }\nsoll-parser = { path = \"../parser\" }\nxxhash-rust = { version = \"0.8\", features = [\"xxh3\"] }\n\n// crates/facts/src/lib.rs\npub mod types;\npub mod extract;\npub mod collection;\npub mod custom;",
       "test_file": "crates/facts/tests/scaffold_test.rs",
       "test_filter": "test(scaffold)",
       "verify_command": "cargo xtask verify --filter scaffold",
@@ -323,17 +323,17 @@
     },
     {
       "id": "FACT-008",
-      "title": "Implement extractor loading from filescope.toml",
+      "title": "Implement extractor loading from soll.toml",
       "status": "done",
       "depends_on": [
         "FACT-007"
       ],
-      "objective": "Load custom tree-sitter extractors from a [extractors] section in filescope.toml. Merges user-defined .scm queries with built-in templates. Enables project-specific fact extraction without code changes.",
+      "objective": "Load custom tree-sitter extractors from a [extractors] section in soll.toml. Merges user-defined .scm queries with built-in templates. Enables project-specific fact extraction without code changes.",
       "context_files": [
         "crates/facts/src/custom/query_runner.rs",
         "crates/facts/src/custom/templates.rs"
       ],
-      "interface_contract": "/// Configuration for a custom extractor.\n#[derive(Debug, Clone)]\npub struct ExtractorConfig {\n    pub name: String,\n    pub query_file: std::path::PathBuf,\n    pub language: Language,\n}\n\n/// Load extractor configs from filescope.toml. Returns built-in templates\n/// merged with any user-defined extractors.\npub fn load_extractors(\n    config_path: &std::path::Path,\n    vfs: &dyn Vfs,\n) -> Result<Vec<ExtractorConfig>, String>;\n\n/// Build QueryRunners from a list of ExtractorConfigs.\npub fn build_runners(\n    configs: &[ExtractorConfig],\n    vfs: &dyn Vfs,\n) -> Result<Vec<(String, QueryRunner)>, String>;",
+      "interface_contract": "/// Configuration for a custom extractor.\n#[derive(Debug, Clone)]\npub struct ExtractorConfig {\n    pub name: String,\n    pub query_file: std::path::PathBuf,\n    pub language: Language,\n}\n\n/// Load extractor configs from soll.toml. Returns built-in templates\n/// merged with any user-defined extractors.\npub fn load_extractors(\n    config_path: &std::path::Path,\n    vfs: &dyn Vfs,\n) -> Result<Vec<ExtractorConfig>, String>;\n\n/// Build QueryRunners from a list of ExtractorConfigs.\npub fn build_runners(\n    configs: &[ExtractorConfig],\n    vfs: &dyn Vfs,\n) -> Result<Vec<(String, QueryRunner)>, String>;",
       "test_file": "crates/facts/tests/config_tests.rs",
       "test_filter": "test(extractor_config)",
       "verify_command": "cargo xtask verify --filter extractor_config",

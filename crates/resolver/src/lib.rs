@@ -1,4 +1,4 @@
-//! Module resolution for filescope.
+//! Module resolution for soll.
 //!
 //! Provides the [`Resolve`](types::Resolve) trait and supporting types that
 //! map raw import specifiers to concrete file paths or external package

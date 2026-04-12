@@ -1,10 +1,10 @@
 //! Tests for ExternalNode, ExternalEdge, and the ImportGraph reverse indices.
 
-use filescope_core::annotations::Annotations;
-use filescope_core::ids::FileId;
-use filescope_core::interner::{Interner, InternerExt};
-use filescope_core::path::RootRelativePath;
-use filescope_graph::types::{EdgeKind, ExternalNode, FileEdge, FileNode, ImportGraph};
+use soll_core::annotations::Annotations;
+use soll_core::ids::FileId;
+use soll_core::interner::{Interner, InternerExt};
+use soll_core::path::RootRelativePath;
+use soll_graph::types::{EdgeKind, ExternalNode, FileEdge, FileNode, ImportGraph};
 use std::path::PathBuf;
 
 fn make_file_id(interner: &mut Interner, path: &str) -> FileId {

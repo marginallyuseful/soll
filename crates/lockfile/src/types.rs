@@ -83,7 +83,7 @@ pub struct ParsedLockfile {
 /// # Example
 ///
 /// ```
-/// use filescope_lockfile::types::PackageCompositeHash;
+/// use soll_lockfile::types::PackageCompositeHash;
 ///
 /// let h1 = PackageCompositeHash::from_bytes(b"hello");
 /// let h2 = PackageCompositeHash::from_bytes(b"hello");

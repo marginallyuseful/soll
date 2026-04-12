@@ -94,7 +94,7 @@
         "specific": "Produces sqlite.rs with SqliteFactsCache: WAL mode, memory preload, schema migration, buffered writes.",
         "measurable": "cargo xtask verify --filter store_sqlite exits 0. Tests: round-trip, hash mismatch, schema mismatch clear, stored_revision persistence.",
         "actionable": "Yes — SQLite schema, preload strategy, and trait methods are fully specified.",
-        "relevant": "STORE-007 (CLI) instantiates SqliteFactsCache at .filescope/cache.db.",
+        "relevant": "STORE-007 (CLI) instantiates SqliteFactsCache at .soll/cache.db.",
         "timebound": "Yes — single backend implementation, completable in one agent session."
       },
       "started_at": "2026-04-03T15:10:27.696694Z",
@@ -116,7 +116,7 @@
         "crates/core/src/interner.rs",
         "crates/core/src/category.rs"
       ],
-      "interface_contract": "// In crates/facts/src/cache_convert.rs\nuse filescope_core::Interner;\nuse crate::types::FileFact;\nuse filescope_store::types::CachedFileFact;\n\n/// Convert a FileFact to its portable cached form by resolving all InternIds.\npub fn to_cached(fact: &FileFact, interner: &Interner) -> CachedFileFact;\n\n/// Reconstruct a FileFact from a cached form by interning all strings.\npub fn from_cached(cached: &CachedFileFact, interner: &mut Interner) -> FileFact;",
+      "interface_contract": "// In crates/facts/src/cache_convert.rs\nuse soll_core::Interner;\nuse crate::types::FileFact;\nuse soll_store::types::CachedFileFact;\n\n/// Convert a FileFact to its portable cached form by resolving all InternIds.\npub fn to_cached(fact: &FileFact, interner: &Interner) -> CachedFileFact;\n\n/// Reconstruct a FileFact from a cached form by interning all strings.\npub fn from_cached(cached: &CachedFileFact, interner: &mut Interner) -> FileFact;",
       "test_file": "crates/facts/tests/cache_convert_tests.rs",
       "test_filter": "test(cache_convert)",
       "verify_command": "cargo xtask verify --filter cache_convert",
@@ -125,7 +125,7 @@
         "crates/facts/tests/cache_convert_tests.rs"
       ],
       "smart": {
-        "specific": "Produces cache_convert.rs with to_cached and from_cached functions. Adds filescope-store dep to facts crate.",
+        "specific": "Produces cache_convert.rs with to_cached and from_cached functions. Adds soll-store dep to facts crate.",
         "measurable": "cargo xtask verify --filter cache_convert exits 0. Tests verify round-trip conversion preserves all fields.",
         "actionable": "Yes — conversion follows existing remap_fact pattern but in reverse (InternId → String and back).",
         "relevant": "STORE-005 (cache-aware collect_facts) calls these functions on every cache hit/miss.",
@@ -213,14 +213,14 @@
         "STORE-003",
         "STORE-006"
       ],
-      "objective": "Add --no-cache flag to affected and inspect subcommands. When enabled (default), open SqliteFactsCache at {root}/.filescope/cache.db. Create .filescope/ directory if needed. Pass cache through to build_graph.",
+      "objective": "Add --no-cache flag to affected and inspect subcommands. When enabled (default), open SqliteFactsCache at {root}/.soll/cache.db. Create .soll/ directory if needed. Pass cache through to build_graph.",
       "context_files": [
         "crates/cli/src/main.rs",
         "crates/cli/src/graph_builder.rs",
         "crates/store/src/sqlite.rs",
         "crates/store/src/types.rs"
       ],
-      "interface_contract": "// AffectedArgs gains:\n#[arg(long)]\nno_cache: bool,\n\n// InspectArgs gains:\n#[arg(long)]\nno_cache: bool,\n\n// In run_affected / run_inspect:\n// When !no_cache: SqliteFactsCache::open(root.join(\".filescope/cache.db\"), &schema_version)\n// schema_version = format!(\"{CACHE_SCHEMA_VERSION}:{sorted_collector_names}\")\n// Wrap in Arc, pass to build_graph_with_mode",
+      "interface_contract": "// AffectedArgs gains:\n#[arg(long)]\nno_cache: bool,\n\n// InspectArgs gains:\n#[arg(long)]\nno_cache: bool,\n\n// In run_affected / run_inspect:\n// When !no_cache: SqliteFactsCache::open(root.join(\".soll/cache.db\"), &schema_version)\n// schema_version = format!(\"{CACHE_SCHEMA_VERSION}:{sorted_collector_names}\")\n// Wrap in Arc, pass to build_graph_with_mode",
       "test_file": "crates/cli/tests/cache_cli_tests.rs",
       "test_filter": "test(cache_cli)",
       "verify_command": "cargo xtask verify --filter cache_cli",

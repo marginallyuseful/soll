@@ -2,7 +2,7 @@
  * Custom Jest TestSequencer that filters test suites to only affected files.
  *
  * When configured as `testSequencer` in Jest config (or via the preset),
- * this sequencer uses the file-scopr import graph to determine which tests
+ * this sequencer uses the soll import graph to determine which tests
  * are affected by the current set of changed files and skips the rest.
  *
  * File discovery is handled automatically by the native addon via git,
@@ -11,7 +11,7 @@
 
 import type { Test } from "@jest/test-result";
 import Sequencer from "@jest/test-sequencer";
-import { getGitRoot, getChangedFiles } from "@file-scopr/native";
+import { getGitRoot, getChangedFiles } from "@soll/native";
 import { getAffectedTests } from "-/packages/jest/src/index.ts";
 
 /**
@@ -26,7 +26,7 @@ interface SequencerOptions {
 }
 
 /** Jest TestSequencer that scopes test runs to files affected by git changes. */
-class FileScoprSequencer extends Sequencer {
+class SollSequencer extends Sequencer {
   /** Global config from Jest 30+, undefined on Jest 29. */
   private readonly globalConfig: SequencerOptions["globalConfig"];
 
@@ -86,4 +86,4 @@ class FileScoprSequencer extends Sequencer {
   }
 }
 
-export default FileScoprSequencer;
+export default SollSequencer;

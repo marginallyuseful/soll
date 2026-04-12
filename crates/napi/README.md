@@ -1,10 +1,10 @@
-# @file-scopr/native
+# @soll/native
 
-Node.js bindings for the file-scopr graph engine, built with [napi-rs](https://napi.rs/).
+Node.js bindings for the soll graph engine, built with [napi-rs](https://napi.rs/).
 
 ## Why this crate exists
 
-This is the bridge between the Rust core (import graph construction, affected-set computation) and the npm adapter packages (`@file-scopr/jest`, etc.). It compiles to a platform-specific `.node` binary that Node.js can `require()` directly.
+This is the bridge between the Rust core (import graph construction, affected-set computation) and the npm adapter packages (`@soll/jest`, etc.). It compiles to a platform-specific `.node` binary that Node.js can `require()` directly.
 
 ## Architecture
 
@@ -18,7 +18,7 @@ crates/napi/
   build.mjs          # Node.js build script (cargo build + copy binary)
   index.js           # platform-aware binary loader
   index.d.ts         # TypeScript type definitions for all exports
-  package.json       # published as @file-scopr/native in the pnpm workspace
+  package.json       # published as @soll/native in the pnpm workspace
 ```
 
 The crate is both a Rust library (`lib` crate type for unit testing) and a C dynamic library (`cdylib` for napi-rs). The `#[napi]` attribute is conditionally compiled out during `cargo test` so tests run without a Node.js runtime.
@@ -38,19 +38,19 @@ Call `buildGraph()` once, then call any `getAffected*()` function. The graph is 
 
 ```bash
 # From workspace root:
-pnpm --filter @file-scopr/native build           # debug build
-pnpm --filter @file-scopr/native build:release    # release build
+pnpm --filter @soll/native build           # debug build
+pnpm --filter @soll/native build:release    # release build
 
 # Or directly:
 cd crates/napi && node build.mjs [--release]
 ```
 
-The build script compiles the Rust crate and copies the resulting binary into `crates/napi/` with a platform-specific name (e.g. `filescope-napi.darwin-arm64.node`). The `index.js` loader picks it up automatically.
+The build script compiles the Rust crate and copies the resulting binary into `crates/napi/` with a platform-specific name (e.g. `soll-napi.darwin-arm64.node`). The `index.js` loader picks it up automatically.
 
 ## Consuming from TypeScript
 
 ```ts
-import { buildGraph, getAffectedTests } from "@file-scopr/native";
+import { buildGraph, getAffectedTests } from "@soll/native";
 
 const graph = buildGraph({ root: "/path/to/repo", include: files });
 const affected = getAffectedTests(changedFiles);
@@ -62,9 +62,9 @@ All types are exported from `index.d.ts`: `GraphOptions`, `GraphResult`, `Affect
 
 ```bash
 # Run Rust unit tests (no Node.js required):
-cargo test -p filescope-napi
+cargo test -p soll-napi
 
 # Build and run smoke test via jest package:
-pnpm --filter @file-scopr/native build
-pnpm --filter @file-scopr/jest test
+pnpm --filter @soll/native build
+pnpm --filter @soll/jest test
 ```

@@ -1,5 +1,5 @@
-use filescope_core::concurrent_interner::ConcurrentInterner;
-use filescope_core::interner::{InternId, Interner, InternerExt};
+use soll_core::concurrent_interner::ConcurrentInterner;
+use soll_core::interner::{InternId, Interner, InternerExt};
 use std::path::Path;
 
 #[test]

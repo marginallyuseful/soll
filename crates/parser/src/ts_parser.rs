@@ -7,7 +7,7 @@
 //! The entry point is [`parse_typescript`], which has the same signature as the
 //! OXC-backed version so callers can swap between them without changes.
 
-use filescope_core::{DiagnosticBag, FileId, Interner, ModuleSpecifier, Span, SymbolId};
+use soll_core::{DiagnosticBag, FileId, Interner, ModuleSpecifier, Span, SymbolId};
 
 use crate::token::{Lexer, TokenKind};
 use crate::types::{
@@ -110,7 +110,7 @@ pub fn parse_typescript(
         imports,
         exports,
         dynamic_imports: Vec::new(),
-        annotations: filescope_core::annotations::Annotations::new(),
+        annotations: soll_core::annotations::Annotations::new(),
     }
 }
 

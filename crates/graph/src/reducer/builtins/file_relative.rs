@@ -11,7 +11,7 @@ use std::path::Path;
 use super::resolve_utils::{is_relative_specifier, resolve_relative_base};
 use crate::reducer::traits::SpecifierReducer;
 use crate::reducer::types::{CacheScope, ReducerContext, SpecifierResolution};
-use filescope_core::FileId;
+use soll_core::FileId;
 
 /// Resolves file-relative, fully-specified specifiers via path joining and file-set lookup.
 ///

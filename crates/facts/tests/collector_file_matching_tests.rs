@@ -5,8 +5,8 @@
 //! enhancement that allows the extraction pipeline to skip the expensive oxc
 //! re-parse for files no collector cares about.
 
-use filescope_core::{category::Language, DiagnosticBag, Interner, RootRelativePath};
-use filescope_facts::custom::{
+use soll_core::{category::Language, DiagnosticBag, Interner, RootRelativePath};
+use soll_facts::custom::{
     jest_mock::JestMockCollector,
     registry::FactCollectorRegistry,
     traits::{AstRequirement, CollectorContext, CollectorOutput, FactCollector, FileFilter},

@@ -14,7 +14,7 @@
         "docs/tech-strategy.md",
         "Cargo.toml"
       ],
-      "interface_contract": "// crates/napi/Cargo.toml\n// [dependencies]\n// napi = { version = \"2\", features = [\"napi4\"] }\n// napi-derive = \"2\"\n// filescope-core = { path = \"../core\" }\n// filescope-parser = { path = \"../parser\" }\n// filescope-resolver = { path = \"../resolver\" }\n// filescope-graph = { path = \"../graph\" }\n//\n// [build-dependencies]\n// napi-build = \"2\"\n//\n// [lib]\n// crate-type = [\"cdylib\"]\n\n// crates/napi/build.rs\n// extern crate napi_build;\n// fn main() { napi_build::setup(); }\n\n// crates/napi/src/lib.rs\n// #[macro_use] extern crate napi_derive;\n// pub mod conversions;\n// pub mod graph_api;",
+      "interface_contract": "// crates/napi/Cargo.toml\n// [dependencies]\n// napi = { version = \"2\", features = [\"napi4\"] }\n// napi-derive = \"2\"\n// soll-core = { path = \"../core\" }\n// soll-parser = { path = \"../parser\" }\n// soll-resolver = { path = \"../resolver\" }\n// soll-graph = { path = \"../graph\" }\n//\n// [build-dependencies]\n// napi-build = \"2\"\n//\n// [lib]\n// crate-type = [\"cdylib\"]\n\n// crates/napi/build.rs\n// extern crate napi_build;\n// fn main() { napi_build::setup(); }\n\n// crates/napi/src/lib.rs\n// #[macro_use] extern crate napi_derive;\n// pub mod conversions;\n// pub mod graph_api;",
       "test_file": "crates/napi/tests/scaffold_tests.rs",
       "test_filter": "test(napi_scaffold)",
       "verify_command": "cargo xtask verify --filter napi_scaffold",
@@ -137,16 +137,16 @@
     },
     {
       "id": "NAPI-005",
-      "title": "Create @file-scopr/jest package scaffold",
+      "title": "Create @soll/jest package scaffold",
       "status": "done",
       "depends_on": [
         "NAPI-004"
       ],
-      "objective": "Create the @file-scopr/jest TypeScript package with package.json, tsconfig, and the entry point src/index.ts that exports the getAffectedTests function. This package is the Jest integration that developers use.",
+      "objective": "Create the @soll/jest TypeScript package with package.json, tsconfig, and the entry point src/index.ts that exports the getAffectedTests function. This package is the Jest integration that developers use.",
       "context_files": [
         "docs/briefs/03-full-loop-jest.md"
       ],
-      "interface_contract": "// packages/jest/package.json\n// { \"name\": \"@file-scopr/jest\", \"main\": \"dist/index.js\", \"types\": \"dist/index.d.ts\",\n//   \"dependencies\": { \"@file-scopr/native\": \"workspace:*\" } }\n\n// packages/jest/src/index.ts\nexport interface FileScoprConfig {\n  root: string;\n  include: string[];\n  changedFiles: string[];\n  testPattern?: string;\n  granularity?: 'file' | 'symbol';\n}\n\nexport interface AffectedTestResult {\n  testPathPattern: string;\n  testNamePattern?: string;\n  affectedTestFiles: string[];\n  affectedTestCases?: Array<{ file: string; name: string; kind: string; symbols: string[] }>;\n  skipped: number;\n}\n\nexport function getAffectedTests(config: FileScoprConfig): AffectedTestResult;",
+      "interface_contract": "// packages/jest/package.json\n// { \"name\": \"@soll/jest\", \"main\": \"dist/index.js\", \"types\": \"dist/index.d.ts\",\n//   \"dependencies\": { \"@soll/native\": \"workspace:*\" } }\n\n// packages/jest/src/index.ts\nexport interface FileScoprConfig {\n  root: string;\n  include: string[];\n  changedFiles: string[];\n  testPattern?: string;\n  granularity?: 'file' | 'symbol';\n}\n\nexport interface AffectedTestResult {\n  testPathPattern: string;\n  testNamePattern?: string;\n  affectedTestFiles: string[];\n  affectedTestCases?: Array<{ file: string; name: string; kind: string; symbols: string[] }>;\n  skipped: number;\n}\n\nexport function getAffectedTests(config: FileScoprConfig): AffectedTestResult;",
       "test_file": "packages/jest/src/__tests__/index.test.ts",
       "test_filter": "test(jest_scaffold)",
       "verify_command": "cd packages/jest && npx jest --testNamePattern jest_scaffold",
@@ -157,7 +157,7 @@
         "packages/jest/src/__tests__/index.test.ts"
       ],
       "smart": {
-        "specific": "Produces @file-scopr/jest package with package.json, tsconfig, and src/index.ts with type definitions and function stub.",
+        "specific": "Produces @soll/jest package with package.json, tsconfig, and src/index.ts with type definitions and function stub.",
         "measurable": "cd packages/jest && npx jest --testNamePattern jest_scaffold exits 0.",
         "actionable": "Yes — standard TypeScript package scaffold; types defined in interface_contract.",
         "relevant": "Jest adapter package is the end-user integration point. NAPI-006 and NAPI-007 implement the actual logic.",

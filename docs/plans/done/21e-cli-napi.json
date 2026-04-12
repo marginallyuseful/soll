@@ -6,14 +6,14 @@
       "title": "Add --provision, --collector, --core-only CLI flags",
       "status": "done",
       "depends_on": [],
-      "objective": "Add CLI flags that override filescope.toml for provision and collector selection, including a --core-only convenience flag that disables all provisions and collectors.",
+      "objective": "Add CLI flags that override soll.toml for provision and collector selection, including a --core-only convenience flag that disables all provisions and collectors.",
       "context_files": [
         "docs/briefs/21-core-legacy-split.md",
         "crates/cli/src/main.rs",
         "crates/cli/src/graph_builder.rs",
         "crates/core/src/config.rs"
       ],
-      "interface_contract": "CLI gains: --provision <name> (repeatable, enables a provision), --collector <name> (repeatable, enables a collector), --core-only (disables all provisions and collectors). Merge logic: start with FilescopeConfig::load(root), apply --provision flags (set named provisions to true), apply --collector flags (set named collectors to true), if --core-only then override to FilescopeConfig::core_only(). Unknown provision/collector names produce a hard error listing valid options. Merged config passed to graph_builder.",
+      "interface_contract": "CLI gains: --provision <name> (repeatable, enables a provision), --collector <name> (repeatable, enables a collector), --core-only (disables all provisions and collectors). Merge logic: start with SollConfig::load(root), apply --provision flags (set named provisions to true), apply --collector flags (set named collectors to true), if --core-only then override to SollConfig::core_only(). Unknown provision/collector names produce a hard error listing valid options. Merged config passed to graph_builder.",
       "test_file": "crates/cli/tests/cli_config_tests.rs",
       "test_filter": "test(cli_config::)",
       "verify_command": "cargo xtask verify --filter 'test(cli_config::)'",
@@ -23,10 +23,10 @@
         "crates/cli/tests/cli_config_tests.rs"
       ],
       "smart": {
-        "specific": "Adds clap args for --provision, --collector, --core-only; implements merge logic with FilescopeConfig",
+        "specific": "Adds clap args for --provision, --collector, --core-only; implements merge logic with SollConfig",
         "measurable": "cargo xtask verify --filter 'test(cli_config::)' exits 0",
         "actionable": "Yes — clap arg definitions, config merge logic, graph_builder integration",
-        "relevant": "CLI-002 adds filescope config command; end-to-end config flow through CLI",
+        "relevant": "CLI-002 adds soll config command; end-to-end config flow through CLI",
         "timebound": "Yes — single session"
       },
       "started_at": "2026-04-06T13:26:22.858452Z",
@@ -34,19 +34,19 @@
     },
     {
       "id": "CLI-002",
-      "title": "Implement filescope config command",
+      "title": "Implement soll config command",
       "status": "done",
       "depends_on": [
         "CLI-001"
       ],
-      "objective": "Add a 'filescope config' subcommand that shows the active configuration — loaded from filescope.toml merged with any CLI overrides — in JSON format.",
+      "objective": "Add a 'soll config' subcommand that shows the active configuration — loaded from soll.toml merged with any CLI overrides — in JSON format.",
       "context_files": [
         "docs/briefs/21-core-legacy-split.md",
         "crates/cli/src/main.rs",
         "crates/cli/src/output.rs",
         "crates/core/src/config.rs"
       ],
-      "interface_contract": "New subcommand: filescope config. Output JSON: { \"ok\": true, \"data\": { \"config_file\": \"filescope.toml\" | null, \"provisions\": { \"file_relative\": bool, ... }, \"collectors\": { \"jest_mock\": bool, ... } } }. Shows which provisions and collectors are active after merging file + CLI flags.",
+      "interface_contract": "New subcommand: soll config. Output JSON: { \"ok\": true, \"data\": { \"config_file\": \"soll.toml\" | null, \"provisions\": { \"file_relative\": bool, ... }, \"collectors\": { \"jest_mock\": bool, ... } } }. Shows which provisions and collectors are active after merging file + CLI flags.",
       "test_file": "crates/cli/tests/cli_config_tests.rs",
       "test_filter": "test(cli_config_command::)",
       "verify_command": "cargo xtask verify --filter 'test(cli_config_command::)'",
@@ -67,10 +67,10 @@
     },
     {
       "id": "CLI-003",
-      "title": "Thread FilescopeConfig through NAPI bindings",
+      "title": "Thread SollConfig through NAPI bindings",
       "status": "done",
       "depends_on": [],
-      "objective": "Expose FilescopeConfig through the NAPI bindings so that Node.js adapters can load and pass configuration to the Rust core.",
+      "objective": "Expose SollConfig through the NAPI bindings so that Node.js adapters can load and pass configuration to the Rust core.",
       "context_files": [
         "docs/briefs/21-core-legacy-split.md",
         "crates/napi/src/lib.rs",
@@ -78,7 +78,7 @@
         "crates/napi/src/conversions.rs",
         "crates/core/src/config.rs"
       ],
-      "interface_contract": "NAPI buildGraph() options gain optional config field. If provided, used as FilescopeConfig. If absent, auto-loaded from filescope.toml at root. NAPI conversion: JS object { provisions: { fileRelative: bool, ... }, collectors: { jestMock: bool, ... } } → FilescopeConfig. build_graph_inner() receives and uses config for pipeline and collector composition.",
+      "interface_contract": "NAPI buildGraph() options gain optional config field. If provided, used as SollConfig. If absent, auto-loaded from soll.toml at root. NAPI conversion: JS object { provisions: { fileRelative: bool, ... }, collectors: { jestMock: bool, ... } } → SollConfig. build_graph_inner() receives and uses config for pipeline and collector composition.",
       "test_file": "crates/napi/tests/napi_config_tests.rs",
       "test_filter": "test(napi_config::)",
       "verify_command": "cargo xtask verify --filter 'test(napi_config::)'",
@@ -92,7 +92,7 @@
         "specific": "Adds config option to NAPI buildGraph, JS→Rust conversion, auto-load fallback",
         "measurable": "cargo xtask verify --filter 'test(napi_config::)' exits 0",
         "actionable": "Yes — napi binding pattern established in graph_api.rs; config types from core",
-        "relevant": "Enables @filescope/jest and other adapters to control provisions and collectors",
+        "relevant": "Enables @soll/jest and other adapters to control provisions and collectors",
         "timebound": "Yes — single session"
       },
       "started_at": "2026-04-06T13:26:23.311543Z",
@@ -112,7 +112,7 @@
         "crates/core/src/config.rs",
         "packages/jest/src/__tests__/oss/swr.test.ts"
       ],
-      "interface_contract": "Benchmark script (deno or shell) that: 1. Runs filescope affected --base HEAD~1 --core-only on OSS repos, captures timing. 2. Runs filescope affected --base HEAD~1 with full provisions, captures timing. 3. Reports wall-clock comparison. Located at scripts/bench-core-vs-full.ts or similar.",
+      "interface_contract": "Benchmark script (deno or shell) that: 1. Runs soll affected --base HEAD~1 --core-only on OSS repos, captures timing. 2. Runs soll affected --base HEAD~1 with full provisions, captures timing. 3. Reports wall-clock comparison. Located at scripts/bench-core-vs-full.ts or similar.",
       "test_file": "scripts/bench-core-vs-full.ts",
       "test_filter": "",
       "verify_command": "deno run --allow-all scripts/bench-core-vs-full.ts",
@@ -160,13 +160,13 @@
     },
     {
       "id": "CLI-006",
-      "title": "Implement filescope diagnose command",
+      "title": "Implement soll diagnose command",
       "status": "done",
       "depends_on": [
         "CLI-001",
         "CLI-005"
       ],
-      "objective": "Create the 'filescope diagnose' command that runs the full pipeline with all provisions and collectors enabled, reads reducer attribution and collector output, and recommends the minimal filescope.toml. No bespoke detection heuristics — the existing reducers and collectors are the detection logic.",
+      "objective": "Create the 'soll diagnose' command that runs the full pipeline with all provisions and collectors enabled, reads reducer attribution and collector output, and recommends the minimal soll.toml. No bespoke detection heuristics — the existing reducers and collectors are the detection logic.",
       "context_files": [
         "docs/briefs/21-core-legacy-split.md",
         "crates/cli/src/main.rs",
@@ -176,7 +176,7 @@
         "crates/graph/src/reducer/pipeline.rs",
         "crates/facts/src/custom/registry.rs"
       ],
-      "interface_contract": "New subcommand: filescope diagnose [--write]. Implementation: 1. Compose pipeline with ALL provisions enabled (FilescopeConfig with all true). 2. Compose registry with ALL collectors enabled. 3. Run pipeline via execute_with_attribution(). 4. Read PipelineAttribution.specifier_wins — any reducer with count > 0 means its provision is needed. 5. Read collector outputs — any collector with non-empty dynamic_imports or annotations means it is needed. 6. Read graph node annotations — if any node has 'barrel' annotation, barrels provision is needed. 7. Check graph for ReExportWildcard edges → star-exports, namespace import edges → star-imports. 8. Generate TOML output with provision/collector recommendations and evidence comments. 9. --write: write to filescope.toml at git root. Without --write: print to stdout.",
+      "interface_contract": "New subcommand: soll diagnose [--write]. Implementation: 1. Compose pipeline with ALL provisions enabled (SollConfig with all true). 2. Compose registry with ALL collectors enabled. 3. Run pipeline via execute_with_attribution(). 4. Read PipelineAttribution.specifier_wins — any reducer with count > 0 means its provision is needed. 5. Read collector outputs — any collector with non-empty dynamic_imports or annotations means it is needed. 6. Read graph node annotations — if any node has 'barrel' annotation, barrels provision is needed. 7. Check graph for ReExportWildcard edges → star-exports, namespace import edges → star-imports. 8. Generate TOML output with provision/collector recommendations and evidence comments. 9. --write: write to soll.toml at git root. Without --write: print to stdout.",
       "test_file": "crates/cli/tests/diagnose_tests.rs",
       "test_filter": "test(diagnose::)",
       "verify_command": "cargo xtask verify --filter 'test(diagnose::)'",
@@ -189,7 +189,7 @@
         "specific": "Creates diagnose.rs — runs full pipeline with attribution, reads reducer/collector output, generates TOML config recommendation",
         "measurable": "cargo xtask verify --filter 'test(diagnose::)' exits 0",
         "actionable": "Yes — PipelineAttribution from CLI-005 provides reducer wins; collector outputs already available; TOML generation is string formatting",
-        "relevant": "Primary onboarding path — users run diagnose once to get their filescope.toml",
+        "relevant": "Primary onboarding path — users run diagnose once to get their soll.toml",
         "timebound": "Yes — single session"
       },
       "started_at": "2026-04-06T13:42:31.307985Z",

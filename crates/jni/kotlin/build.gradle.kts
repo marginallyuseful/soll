@@ -3,7 +3,7 @@ plugins {
     `maven-publish`
 }
 
-group = "dev.filescope"
+group = "dev.marginallyuseful.soll"
 version = "0.1.0"
 
 repositories {
@@ -22,7 +22,7 @@ kotlin {
 publishing {
     publications {
         create<MavenPublication>("maven") {
-            artifactId = "filescope-junit"
+            artifactId = "soll-junit"
             from(components["java"])
         }
     }

@@ -1,8 +1,8 @@
-use filescope_core::annotations::Annotations;
-use filescope_core::path::RootRelativePath;
-use filescope_core::{FileId, Interner};
-use filescope_graph::affected::AffectedSet;
-use filescope_graph::types::{EdgeKind, FileEdge, FileNode, ImportGraph};
+use soll_core::annotations::Annotations;
+use soll_core::path::RootRelativePath;
+use soll_core::{FileId, Interner};
+use soll_graph::affected::AffectedSet;
+use soll_graph::types::{EdgeKind, FileEdge, FileNode, ImportGraph};
 
 /// Helper: intern a path and create a FileNode.
 fn add_node(graph: &mut ImportGraph, interner: &mut Interner, path: &str) -> FileId {

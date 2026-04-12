@@ -1,5 +1,5 @@
-use filescope_core::ids::{FileId, ModuleSpecifier, SymbolId};
-use filescope_core::interner::{InternId, Interner};
+use soll_core::ids::{FileId, ModuleSpecifier, SymbolId};
+use soll_core::interner::{InternId, Interner};
 
 #[test]
 fn ids_file_id_new_and_resolve() {

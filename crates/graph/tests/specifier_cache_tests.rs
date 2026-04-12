@@ -6,11 +6,11 @@
 
 use std::path::Path;
 
-use filescope_core::vfs::MemoryFs;
-use filescope_core::workspace::WorkspaceTopology;
-use filescope_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
-use filescope_graph::reducer::cache::ReducerCache;
-use filescope_graph::types::ImportGraph;
+use soll_core::vfs::MemoryFs;
+use soll_core::workspace::WorkspaceTopology;
+use soll_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
+use soll_graph::reducer::cache::ReducerCache;
+use soll_graph::types::ImportGraph;
 
 /// Helper to build a graph from a set of in-memory files.
 fn build_graph(files: Vec<(&str, &str)>) -> ImportGraph {

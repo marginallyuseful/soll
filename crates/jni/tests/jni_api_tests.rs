@@ -1,11 +1,11 @@
 //! Tests for the JNI binding surface's inner Rust logic.
 //!
-//! Tests the pure-Rust API (`FileScopeJni`) that underlies the JNI exports,
+//! Tests the pure-Rust API (`SollJni`) that underlies the JNI exports,
 //! without requiring a JVM. This mirrors the pattern in `crates/napi/` where
-//! `FileScopeInner` is tested independently of the napi runtime.
+//! `SollInner` is tested independently of the napi runtime.
 
-use filescope_core::vfs::MemoryFs;
-use filescope_jni::FileScopeJni;
+use soll_core::vfs::MemoryFs;
+use soll_jni::SollJni;
 
 mod jni_api {
     use super::*;
@@ -50,21 +50,21 @@ mod jni_api {
     #[test]
     fn build_returns_file_count() {
         let (fs, files) = build_ts_project();
-        let (_inner, result) = FileScopeJni::build("project", &files, &fs);
+        let (_inner, result) = SollJni::build("project", &files, &fs);
         assert_eq!(result.file_count, 3);
     }
 
     #[test]
     fn build_returns_edge_count() {
         let (fs, files) = build_ts_project();
-        let (_inner, result) = FileScopeJni::build("project", &files, &fs);
+        let (_inner, result) = SollJni::build("project", &files, &fs);
         assert!(result.edge_count >= 1, "app.ts imports utils.ts");
     }
 
     #[test]
     fn build_graph_inner_returns_valid_json() {
         let (fs, files) = build_ts_project();
-        let json = filescope_jni::build_graph_inner("project", &files, &fs);
+        let json = soll_jni::build_graph_inner("project", &files, &fs);
         let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
         assert!(parsed.get("fileCount").is_some());
         assert!(parsed.get("edgeCount").is_some());
@@ -75,7 +75,7 @@ mod jni_api {
     #[test]
     fn affected_files_includes_dependents() {
         let (fs, files) = build_ts_project();
-        let (inner, _result) = FileScopeJni::build("project", &files, &fs);
+        let (inner, _result) = SollJni::build("project", &files, &fs);
         let affected = inner.get_affected_files(&["src/utils.ts".to_string()]);
         let paths: Vec<&str> = affected
             .affected_files
@@ -89,7 +89,7 @@ mod jni_api {
     #[test]
     fn affected_files_excludes_unrelated() {
         let (fs, files) = build_ts_project();
-        let (inner, _result) = FileScopeJni::build("project", &files, &fs);
+        let (inner, _result) = SollJni::build("project", &files, &fs);
         let affected = inner.get_affected_files(&["src/utils.ts".to_string()]);
         let paths: Vec<&str> = affected
             .affected_files
@@ -105,7 +105,7 @@ mod jni_api {
     #[test]
     fn affected_files_json_wrapper() {
         let (fs, files) = build_ts_project();
-        let json = filescope_jni::get_affected_files_inner(
+        let json = soll_jni::get_affected_files_inner(
             "project",
             &files,
             &["src/utils.ts".to_string()],
@@ -120,7 +120,7 @@ mod jni_api {
     #[test]
     fn affected_tests_filters_test_files() {
         let (fs, files) = build_ts_project();
-        let (inner, _result) = FileScopeJni::build("project", &files, &fs);
+        let (inner, _result) = SollJni::build("project", &files, &fs);
         let test_files = vec!["src/app.ts".to_string()];
         let result = inner.get_affected_tests(&["src/utils.ts".to_string()], &test_files);
         assert!(
@@ -132,7 +132,7 @@ mod jni_api {
     #[test]
     fn affected_tests_excludes_non_test_affected_files() {
         let (fs, files) = build_ts_project();
-        let (inner, _result) = FileScopeJni::build("project", &files, &fs);
+        let (inner, _result) = SollJni::build("project", &files, &fs);
         let test_files = vec!["src/standalone.ts".to_string()];
         let result = inner.get_affected_tests(&["src/utils.ts".to_string()], &test_files);
         assert!(
@@ -146,7 +146,7 @@ mod jni_api {
     #[test]
     fn build_supports_kotlin() {
         let (fs, files) = build_kt_project();
-        let (_inner, result) = FileScopeJni::build("project", &files, &fs);
+        let (_inner, result) = SollJni::build("project", &files, &fs);
         assert_eq!(result.file_count, 2);
     }
 }

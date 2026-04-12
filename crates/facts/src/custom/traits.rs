@@ -6,11 +6,11 @@
 
 use std::collections::HashMap;
 
-use filescope_core::annotations::Annotations;
-use filescope_core::{
+use soll_core::annotations::Annotations;
+use soll_core::{
     category::Language, DiagnosticBag, FileId, Interner, ModuleSpecifier, RootRelativePath, Span,
 };
-use filescope_parser::types::ImportRecord;
+use soll_parser::types::ImportRecord;
 
 /// Language-specific AST payload passed to a fact collector.
 ///
