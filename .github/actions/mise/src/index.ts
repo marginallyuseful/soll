@@ -42,16 +42,15 @@ async function run(): Promise<void> {
     if (restored) {
       core.info(`Cache restored: ${restored}`);
       core.saveState("cacheHit", "true");
-      addToPath();
-      return;
+    } else {
+      core.info("Cache miss — installing tools from scratch");
     }
-    core.info("Cache miss — installing tools from scratch");
   }
 
-  // 2. Install mise binary
+  // 2. Install mise binary (may already exist from cache)
   await installMise();
 
-  // 3. Run mise install
+  // 3. Always run mise install — even on cache hit, to ensure tools are present
   const args = ["install"];
   if (installArgs) {
     args.push(...installArgs.split(/\s+/));

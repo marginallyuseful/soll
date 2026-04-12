@@ -71043,10 +71043,9 @@ async function run() {
     if (restored) {
       core.info(`Cache restored: ${restored}`);
       core.saveState("cacheHit", "true");
-      addToPath();
-      return;
+    } else {
+      core.info("Cache miss \u2014 installing tools from scratch");
     }
-    core.info("Cache miss \u2014 installing tools from scratch");
   }
   await installMise();
   const args = ["install"];
