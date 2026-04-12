@@ -11,7 +11,7 @@
  */
 
 import type { JestHookSubscriber, UsageData } from "jest-watcher";
-import { Soll, getGitRoot, getChangedFiles } from "@soll/native";
+import { Soll, getGitRoot, getChangedFiles } from "@marginallyuseful/soll-native";
 import * as path from "path";
 
 /** Options passed to watch plugins by Jest. */

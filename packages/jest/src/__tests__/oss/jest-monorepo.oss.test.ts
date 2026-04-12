@@ -19,7 +19,7 @@
  * │      ... 50+ more                                               │
  * │                                                                 │
  * │  To run:                                                        │
- * │    pnpm --filter @soll/native build                (once)                 │
+ * │    pnpm --filter @marginallyuseful/soll-native build                (once)                 │
  * │    pnpm --filter @soll/jest test:oss                            │
  * └─────────────────────────────────────────────────────────────────┘
  */
@@ -42,7 +42,7 @@ import { JEST_MONOREPO } from "-/packages/jest/src/__tests__/oss/pinned-repos.ts
 // ── Suite-level skip guards ──────────────────────────────────────────────────
 
 const SKIP_REASON_ENV = "Set SOLL_OSS=1 to run OSS integration tests";
-const SKIP_REASON_NATIVE = "Native binary not built — run: pnpm --filter @soll/native build";
+const SKIP_REASON_NATIVE = "Native binary not built — run: pnpm --filter @marginallyuseful/soll-native build";
 
 // ── Shared repo state ────────────────────────────────────────────────────────
 

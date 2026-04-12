@@ -92,13 +92,13 @@ export class CloneManager {
  *
  * OSS scenario tests call this in beforeAll and skip the entire suite
  * when the binary is absent, so developers who haven't run
- * `pnpm --filter @soll/native build` get a clear skip message
+ * `pnpm --filter @marginallyuseful/soll-native build` get a clear skip message
  * rather than a cryptic error.
  */
 export function buildNativeAvailable(): boolean {
   try {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
-    require("@soll/native");
+    require("@marginallyuseful/soll-native");
     return true;
   } catch {
     return false;

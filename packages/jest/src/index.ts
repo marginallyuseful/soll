@@ -1,4 +1,4 @@
-import { Soll } from "@soll/native";
+import { Soll } from "@marginallyuseful/soll-native";
 import * as path from "path";
 
 /**

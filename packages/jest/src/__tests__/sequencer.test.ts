@@ -1,7 +1,7 @@
 import type { Test } from "@jest/test-result";
 
 // Mock native addon for git helpers and index module before importing sequencer
-jest.mock("@soll/native", () => ({
+jest.mock("@marginallyuseful/soll-native", () => ({
   Soll: jest.fn(),
   getChangedFiles: jest.fn(),
   getGitRoot: jest.fn((cwd: string) => cwd),
@@ -11,7 +11,7 @@ jest.mock("-/packages/jest/src/index.ts", () => ({
   getAffectedTests: jest.fn(),
 }));
 
-import { getChangedFiles } from "@soll/native";
+import { getChangedFiles } from "@marginallyuseful/soll-native";
 import { getAffectedTests } from "-/packages/jest/src/index.ts";
 import SollSequencer from "-/packages/jest/src/sequencer.ts";
 

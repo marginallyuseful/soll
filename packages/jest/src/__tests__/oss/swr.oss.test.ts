@@ -11,12 +11,12 @@
  * │    - Why this matters                                           │
  * │                                                                 │
  * │  To run:                                                        │
- * │    pnpm --filter @soll/native build                (once)                 │
+ * │    pnpm --filter @marginallyuseful/soll-native build                (once)                 │
  * │    pnpm --filter @soll/jest test:oss                            │
  * └─────────────────────────────────────────────────────────────────┘
  *
  * Prerequisites:
- *   - Native binary built:  pnpm --filter @soll/native build
+ *   - Native binary built:  pnpm --filter @marginallyuseful/soll-native build
  *   - SOLL_OSS=1 env var set (done by test:oss script)
  */
 
@@ -30,7 +30,7 @@ import { SWR } from "-/packages/jest/src/__tests__/oss/pinned-repos.ts";
 // ── Suite-level skip guards ──────────────────────────────────────────────────
 
 const SKIP_REASON_ENV = "Set SOLL_OSS=1 to run OSS integration tests";
-const SKIP_REASON_NATIVE = "Native binary not built — run: pnpm --filter @soll/native build";
+const SKIP_REASON_NATIVE = "Native binary not built — run: pnpm --filter @marginallyuseful/soll-native build";
 
 // ── Shared repo state ────────────────────────────────────────────────────────
 

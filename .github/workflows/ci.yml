@@ -210,6 +210,35 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
+  publish-jest:
+    if: github.ref == 'refs/heads/main'
+    needs: [scope, publish-npm]
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          registry-url: https://registry.npmjs.org
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+      - name: Determine version and publish
+        run: |
+          LATEST=$(git tag --sort=-v:refname | grep -E '^[0-9]+$' | head -1)
+          NEXT=$((${LATEST:-0} + 1))
+          VERSION="0.${NEXT}.0"
+          cd packages/jest
+          npm pkg set version="$VERSION"
+          npm pkg set "dependencies.@marginallyuseful/soll-native=$VERSION"
+          npm run build
+          npm publish --access public --tag latest
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
   publish-cli:
     if: github.ref == 'refs/heads/main'
     needs: [scope, build-cli]

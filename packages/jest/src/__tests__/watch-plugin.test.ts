@@ -12,7 +12,7 @@ const mockRebuild = jest.fn(() => ({
   diagnostics: [],
 }));
 
-jest.mock("@soll/native", () => ({
+jest.mock("@marginallyuseful/soll-native", () => ({
   Soll: jest.fn().mockImplementation(() => ({
     graph: { fileCount: 0, edgeCount: 0, diagnostics: [] },
     getAffectedFiles: mockGetAffectedFiles,
@@ -23,7 +23,7 @@ jest.mock("@soll/native", () => ({
   getGitRoot: jest.fn((cwd: string) => cwd),
 }));
 
-import { getChangedFiles } from "@soll/native";
+import { getChangedFiles } from "@marginallyuseful/soll-native";
 import SollWatchPlugin from "-/packages/jest/src/watch-plugin.ts";
 
 const mockedGetChangedFiles = getChangedFiles as jest.MockedFunction<

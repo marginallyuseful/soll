@@ -1,13 +1,13 @@
-import native from "@soll/native";
+import native from "@marginallyuseful/soll-native";
 /**
- * Smoke test for the @soll/native binary.
+ * Smoke test for the @marginallyuseful/soll-native binary.
  *
  * Verifies that when the napi-rs binary is built, it exports the correct
  * API shape.  Skips gracefully if the binary has not been compiled yet —
- * build it with `pnpm --filter @soll/native build` from the workspace root.
+ * build it with `pnpm --filter @marginallyuseful/soll-native build` from the workspace root.
  */
 
-describe("@soll/native API shape", () => {
+describe("@marginallyuseful/soll-native API shape", () => {
   const skipIfAbsent = () => {
     if (!native) {
       return true;
@@ -18,7 +18,7 @@ describe("@soll/native API shape", () => {
   it("loads without throwing (skips if binary not built)", () => {
     if (skipIfAbsent()) {
       console.log(
-        "Skipping native smoke tests — binary not built. Run: pnpm --filter @soll/native build"
+        "Skipping native smoke tests — binary not built. Run: pnpm --filter @marginallyuseful/soll-native build"
       );
       return;
     }

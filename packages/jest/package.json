@@ -1,5 +1,5 @@
 {
-  "name": "@soll/jest",
+  "name": "@marginallyuseful/soll-jest",
   "version": "0.1.0",
   "description": "Jest integration for soll — scope test runs to affected files",
   "main": "dist/index.js",
@@ -15,7 +15,7 @@
     "jest-preset.js"
   ],
   "dependencies": {
-    "@soll/native": "workspace:*"
+    "@marginallyuseful/soll-native": "workspace:*"
   },
   "scripts": {
     "build": "node build.mjs",
