@@ -40,8 +40,6 @@ async function installMise(): Promise<void> {
     return;
   }
   core.info("Installing mise...");
-  const { mkdirSync } = await import("fs");
-  mkdirSync(MISE_INSTALL_DIR, { recursive: true });
   await exec.exec("bash", ["-c", "curl -fsSL https://mise.jdx.dev/install.sh | bash"]);
 }
 

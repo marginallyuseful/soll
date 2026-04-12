@@ -40,6 +40,8 @@ jobs:
             echo "ref=$(git rev-parse HEAD~1)" >> "$GITHUB_OUTPUT"
           fi
 
+      - run: mkdir -p ~/.local/bin
+
       - uses: useblacksmith/stickydisk@v1
         with:
           key: mise-scope
@@ -69,6 +71,9 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v6
+
+      - run: mkdir -p ~/.local/bin
+        if: runner.os == 'Linux'
 
       - uses: useblacksmith/stickydisk@v1
         if: runner.os == 'Linux'
@@ -120,6 +125,9 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
+      - run: mkdir -p ~/.local/bin
+        if: runner.os == 'Linux'
+
       - uses: useblacksmith/stickydisk@v1
         if: runner.os == 'Linux'
         with:
@@ -169,6 +177,8 @@ jobs:
           name: napi-linux-x64-gnu
           path: crates/napi
 
+      - run: mkdir -p ~/.local/bin
+
       - uses: useblacksmith/stickydisk@v1
         with:
           key: mise-check-packages
@@ -201,6 +211,8 @@ jobs:
         with:
           path: artifacts
           pattern: napi-*
+
+      - run: mkdir -p ~/.local/bin
 
       - uses: useblacksmith/stickydisk@v1
         with:
