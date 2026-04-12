@@ -9,7 +9,7 @@ const mockGetAffectedFiles = jest.fn((): {
 const mockGetFiles = jest.fn((): string[] => []);
 const mockGraph = { fileCount: 0, edgeCount: 0, diagnostics: [] as unknown[] };
 
-jest.mock("@marginallyuseful/soll-native", () => ({
+jest.mock("-/crates/napi/index.ts", () => ({
   Soll: jest.fn().mockImplementation(() => ({
     graph: mockGraph,
     getAffectedFiles: mockGetAffectedFiles,
@@ -18,7 +18,7 @@ jest.mock("@marginallyuseful/soll-native", () => ({
 }));
 
 import { getAffectedTests, SollConfig } from "-/packages/jest/src/index.ts";
-import native from "@marginallyuseful/soll-native";
+import native from "-/crates/napi/index.ts";
 
 beforeEach(() => {
   jest.clearAllMocks();

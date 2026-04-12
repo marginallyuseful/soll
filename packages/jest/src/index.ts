@@ -1,4 +1,4 @@
-import { Soll } from "@marginallyuseful/soll-native";
+import { Soll } from "-/crates/napi/index.ts";
 import * as path from "path";
 
 /**
