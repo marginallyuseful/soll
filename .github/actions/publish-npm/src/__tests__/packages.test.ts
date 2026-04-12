@@ -1,0 +1,83 @@
+import {
+  generatePlatformPackageJson,
+  generateRootPackageJson,
+  PLATFORM_TARGETS,
+  type PlatformTarget,
+} from "../packages";
+
+describe("generatePlatformPackageJson", () => {
+  const darwinArm64: PlatformTarget = {
+    name: "darwin-arm64",
+    os: "darwin",
+    cpu: "arm64",
+  };
+
+  const linuxX64Gnu: PlatformTarget = {
+    name: "linux-x64-gnu",
+    os: "linux",
+    cpu: "x64",
+    libc: "glibc",
+  };
+
+  it("generates correct darwin package", () => {
+    const pkg = generatePlatformPackageJson("@soll", "native", "1.1.0", darwinArm64);
+    expect(pkg.name).toBe("@soll/native-darwin-arm64");
+    expect(pkg.version).toBe("1.1.0");
+    expect(pkg.os).toEqual(["darwin"]);
+    expect(pkg.cpu).toEqual(["arm64"]);
+    expect(pkg).not.toHaveProperty("libc");
+    expect(pkg.main).toBe("native.darwin-arm64.node");
+    expect(pkg.files).toEqual(["native.darwin-arm64.node"]);
+  });
+
+  it("generates correct linux glibc package with libc field", () => {
+    const pkg = generatePlatformPackageJson("@soll", "native", "1.2.0", linuxX64Gnu);
+    expect(pkg.name).toBe("@soll/native-linux-x64-gnu");
+    expect(pkg.libc).toEqual(["glibc"]);
+  });
+
+  it("uses correct license", () => {
+    const pkg = generatePlatformPackageJson("@soll", "native", "1.1.0", darwinArm64);
+    expect(pkg.license).toBe("LicenseRef-Proprietary");
+  });
+});
+
+describe("generateRootPackageJson", () => {
+  it("lists all platform packages as optional dependencies", () => {
+    const pkg = generateRootPackageJson("@soll", "native", "1.3.0", PLATFORM_TARGETS);
+    expect(pkg.name).toBe("@soll/native");
+    expect(pkg.version).toBe("1.3.0");
+    expect(pkg.optionalDependencies).toEqual({
+      "@soll/native-darwin-arm64": "1.3.0",
+      "@soll/native-darwin-x64": "1.3.0",
+      "@soll/native-linux-x64-gnu": "1.3.0",
+      "@soll/native-linux-arm64-gnu": "1.3.0",
+      "@soll/native-linux-x64-musl": "1.3.0",
+      "@soll/native-linux-arm64-musl": "1.3.0",
+    });
+  });
+
+  it("includes index.js and index.d.ts in files", () => {
+    const pkg = generateRootPackageJson("@soll", "native", "1.1.0", PLATFORM_TARGETS);
+    expect(pkg.main).toBe("index.js");
+    expect(pkg.types).toBe("index.d.ts");
+    expect(pkg.files).toContain("index.js");
+    expect(pkg.files).toContain("index.d.ts");
+  });
+});
+
+describe("PLATFORM_TARGETS", () => {
+  it("has 6 targets", () => {
+    expect(PLATFORM_TARGETS).toHaveLength(6);
+  });
+
+  it("covers all expected platforms", () => {
+    const names = PLATFORM_TARGETS.map((t) => t.name);
+    expect(names).toContain("darwin-arm64");
+    expect(names).toContain("darwin-x64");
+    expect(names).toContain("linux-x64-gnu");
+    expect(names).toContain("linux-arm64-gnu");
+    expect(names).toContain("linux-x64-musl");
+    expect(names).toContain("linux-arm64-musl");
+  });
+});

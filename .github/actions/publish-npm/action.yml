@@ -1,0 +1,34 @@
+name: "Publish Soll npm Packages"
+description: "Publish or promote @soll/native platform packages on npm"
+
+inputs:
+  mode:
+    description: "'publish' to upload new packages, 'promote' to retag existing ones"
+    required: true
+  version:
+    description: "Version to publish or promote to (e.g., 0.0.0-dev.abc123 or 1.5.0)"
+    required: true
+  registry:
+    description: "npm registry URL"
+    required: false
+    default: "https://registry.npmjs.org"
+  tag:
+    description: "npm dist-tag to apply"
+    required: false
+    default: "latest"
+  from-version:
+    description: "Version to promote from (required for mode=promote)"
+    required: false
+  artifacts-dir:
+    description: "Directory containing downloaded NAPI artifacts (required for mode=publish)"
+    required: false
+  index-js-path:
+    description: "Path to index.js for the root package (required for mode=publish)"
+    required: false
+  index-dts-path:
+    description: "Path to index.d.ts for the root package (required for mode=publish)"
+    required: false
+
+runs:
+  using: "node20"
+  main: "dist/index.js"
