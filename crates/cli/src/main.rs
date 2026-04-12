@@ -424,25 +424,29 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
             Some(rel) => match interner.lookup(rel.as_str()) {
                 Some(id) => changed_ids.push(soll_core::FileId::new(id)),
                 None => {
+                    if args.debug {
+                        errors.push(CliError {
+                            code: "CHANGED_FILE_NOT_IN_GRAPH".to_string(),
+                            message: format!("changed file not in graph: {}", path.display()),
+                            file: Some(path.display().to_string()),
+                            line: None,
+                            column: None,
+                            help: None,
+                        });
+                    }
+                }
+            },
+            None => {
+                if args.debug {
                     errors.push(CliError {
                         code: "CHANGED_FILE_NOT_IN_GRAPH".to_string(),
-                        message: format!("changed file not in graph: {}", path.display()),
+                        message: format!("changed file not under workspace root: {}", path.display()),
                         file: Some(path.display().to_string()),
                         line: None,
                         column: None,
                         help: None,
                     });
                 }
-            },
-            None => {
-                errors.push(CliError {
-                    code: "CHANGED_FILE_NOT_IN_GRAPH".to_string(),
-                    message: format!("changed file not under workspace root: {}", path.display()),
-                    file: Some(path.display().to_string()),
-                    line: None,
-                    column: None,
-                    help: None,
-                });
             }
         }
     }
@@ -476,7 +480,16 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
 
     let changed_file_strings: Vec<String> = changed_file_paths
         .iter()
-        .map(|p| p.display().to_string())
+        .map(|p| {
+            let abs = if p.is_absolute() {
+                p.clone()
+            } else {
+                cwd.join(p)
+            };
+            soll_core::path::RootRelativePath::from_absolute(&abs, &graph_input.root)
+                .map(|rel| rel.as_str().to_owned())
+                .unwrap_or_else(|| p.display().to_string())
+        })
         .collect();
 
     let changed_package_strings: Vec<String> = changed_packages.iter().cloned().collect();
