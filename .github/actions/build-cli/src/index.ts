@@ -10,18 +10,8 @@ function artifactName(target: string): string {
     "x86_64-apple-darwin": "soll-darwin-x64",
     "x86_64-unknown-linux-gnu": "soll-linux-x64-gnu",
     "aarch64-unknown-linux-gnu": "soll-linux-arm64-gnu",
-    "x86_64-unknown-linux-musl": "soll-linux-x64-musl",
-    "aarch64-unknown-linux-musl": "soll-linux-arm64-musl",
   };
   return map[target] ?? `soll-${target}`;
-}
-
-/** Whether this target needs cargo-zigbuild for cross-compilation. */
-function needsZigbuild(target: string): boolean {
-  return (
-    target.includes("aarch64-unknown-linux") ||
-    target.includes("musl")
-  );
 }
 
 async function run(): Promise<void> {
@@ -34,11 +24,7 @@ async function run(): Promise<void> {
     // Add the target if not already installed
     await exec.exec("rustup", ["target", "add", target]);
 
-    const buildArgs = needsZigbuild(target)
-      ? ["zigbuild", "--release", "-p", "soll-cli", "--target", target]
-      : ["build", "--release", "-p", "soll-cli", "--target", target];
-
-    await exec.exec("cargo", buildArgs);
+    await exec.exec("cargo", ["build", "--release", "-p", "soll-cli", "--target", target]);
 
     // Locate the binary
     const ext = target.includes("windows") ? ".exe" : "";

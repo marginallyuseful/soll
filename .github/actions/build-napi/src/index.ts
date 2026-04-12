@@ -8,31 +8,13 @@ interface TargetInfo {
   platformName: string;
   /** File extension of the compiled library on this platform. */
   libExt: string;
-  /** Whether this target needs cargo-zigbuild. */
-  zigbuild: boolean;
 }
 
 const TARGET_MAP: Record<string, TargetInfo> = {
-  "aarch64-apple-darwin": {
-    platformName: "darwin-arm64",
-    libExt: ".dylib",
-    zigbuild: false,
-  },
-  "x86_64-apple-darwin": {
-    platformName: "darwin-x64",
-    libExt: ".dylib",
-    zigbuild: false,
-  },
-  "x86_64-unknown-linux-gnu": {
-    platformName: "linux-x64-gnu",
-    libExt: ".so",
-    zigbuild: false,
-  },
-  "aarch64-unknown-linux-gnu": {
-    platformName: "linux-arm64-gnu",
-    libExt: ".so",
-    zigbuild: true,
-  },
+  "aarch64-apple-darwin": { platformName: "darwin-arm64", libExt: ".dylib" },
+  "x86_64-apple-darwin": { platformName: "darwin-x64", libExt: ".dylib" },
+  "x86_64-unknown-linux-gnu": { platformName: "linux-x64-gnu", libExt: ".so" },
+  "aarch64-unknown-linux-gnu": { platformName: "linux-arm64-gnu", libExt: ".so" },
 };
 
 async function run(): Promise<void> {
@@ -52,11 +34,7 @@ async function run(): Promise<void> {
 
     await exec.exec("rustup", ["target", "add", target]);
 
-    const buildArgs = info.zigbuild
-      ? ["zigbuild", "--release", "-p", "soll-napi", "--target", target]
-      : ["build", "--release", "-p", "soll-napi", "--target", target];
-
-    await exec.exec("cargo", buildArgs);
+    await exec.exec("cargo", ["build", "--release", "-p", "soll-napi", "--target", target]);
 
     // Locate the compiled library — always prefixed with "lib" on unix
     const libName = `libsoll_napi${info.libExt}`;

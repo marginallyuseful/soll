@@ -103072,26 +103072,10 @@ var exec = __toESM(require_exec());
 var io = __toESM(require_io());
 var import_path = require("path");
 var TARGET_MAP = {
-  "aarch64-apple-darwin": {
-    platformName: "darwin-arm64",
-    libExt: ".dylib",
-    zigbuild: false
-  },
-  "x86_64-apple-darwin": {
-    platformName: "darwin-x64",
-    libExt: ".dylib",
-    zigbuild: false
-  },
-  "x86_64-unknown-linux-gnu": {
-    platformName: "linux-x64-gnu",
-    libExt: ".so",
-    zigbuild: false
-  },
-  "aarch64-unknown-linux-gnu": {
-    platformName: "linux-arm64-gnu",
-    libExt: ".so",
-    zigbuild: true
-  }
+  "aarch64-apple-darwin": { platformName: "darwin-arm64", libExt: ".dylib" },
+  "x86_64-apple-darwin": { platformName: "darwin-x64", libExt: ".dylib" },
+  "x86_64-unknown-linux-gnu": { platformName: "linux-x64-gnu", libExt: ".so" },
+  "aarch64-unknown-linux-gnu": { platformName: "linux-arm64-gnu", libExt: ".so" }
 };
 async function run() {
   try {
@@ -103106,8 +103090,7 @@ async function run() {
       `Building NAPI for ${target} \u2192 ${nodeFileName} (artifact: ${artifactNameStr})`
     );
     await exec.exec("rustup", ["target", "add", target]);
-    const buildArgs = info2.zigbuild ? ["zigbuild", "--release", "-p", "soll-napi", "--target", target] : ["build", "--release", "-p", "soll-napi", "--target", target];
-    await exec.exec("cargo", buildArgs);
+    await exec.exec("cargo", ["build", "--release", "-p", "soll-napi", "--target", target]);
     const libName = `libsoll_napi${info2.libExt}`;
     const srcLib = (0, import_path.join)("target", target, "release", libName);
     const stagingDir = (0, import_path.join)("staging", artifactNameStr);

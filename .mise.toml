@@ -1,6 +1,5 @@
 [tools]
 rust = "latest"
-zig = "0.13"
 "cargo:cargo-nextest" = "latest"
 "cargo:cargo-mutants" = "latest"
 "cargo:tdd-guard-rust" = "latest"

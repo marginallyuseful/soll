@@ -103076,14 +103076,9 @@ function artifactName(target) {
     "aarch64-apple-darwin": "soll-darwin-arm64",
     "x86_64-apple-darwin": "soll-darwin-x64",
     "x86_64-unknown-linux-gnu": "soll-linux-x64-gnu",
-    "aarch64-unknown-linux-gnu": "soll-linux-arm64-gnu",
-    "x86_64-unknown-linux-musl": "soll-linux-x64-musl",
-    "aarch64-unknown-linux-musl": "soll-linux-arm64-musl"
+    "aarch64-unknown-linux-gnu": "soll-linux-arm64-gnu"
   };
   return map[target] ?? `soll-${target}`;
-}
-function needsZigbuild(target) {
-  return target.includes("aarch64-unknown-linux") || target.includes("musl");
 }
 async function run() {
   try {
@@ -103091,8 +103086,7 @@ async function run() {
     const name = artifactName(target);
     core.info(`Building CLI for ${target} (artifact: ${name})`);
     await exec.exec("rustup", ["target", "add", target]);
-    const buildArgs = needsZigbuild(target) ? ["zigbuild", "--release", "-p", "soll-cli", "--target", target] : ["build", "--release", "-p", "soll-cli", "--target", target];
-    await exec.exec("cargo", buildArgs);
+    await exec.exec("cargo", ["build", "--release", "-p", "soll-cli", "--target", target]);
     const ext = target.includes("windows") ? ".exe" : "";
     const srcBin = (0, import_path.join)("target", target, "release", `soll${ext}`);
     const stagingDir = (0, import_path.join)("staging", name);
