@@ -1,0 +1,15 @@
+name: "Build Soll CLI"
+description: "Cross-compile the Soll CLI binary for a single target"
+
+inputs:
+  target:
+    description: "Rust target triple (e.g., aarch64-apple-darwin)"
+    required: true
+
+outputs:
+  artifact-name:
+    description: "Name of the uploaded artifact"
+
+runs:
+  using: "node20"
+  main: "dist/index.js"
