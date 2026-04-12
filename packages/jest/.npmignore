@@ -1,0 +1,9 @@
+src/
+dist/__tests__/
+**/*.test.*
+**/*.spec.*
+**/*.map
+tsconfig*.json
+build.mjs
+jest.config.*
+.eslintrc*
