@@ -81,38 +81,45 @@ export interface SollInstance {
 
 const { platform, arch } = process;
 
-/** Maps Node.js platform/arch to the expected .node filename. */
-function platformFilename(): string | null {
+/** Maps Node.js platform/arch to the platform-specific npm package suffix and .node filename. */
+function platformInfo(): { packageSuffix: string; nodeFile: string } | null {
   const key = `${platform}-${arch}`;
-  const map: Record<string, string> = {
-    "darwin-arm64": "soll-native.darwin-arm64.node",
-    "linux-x64": "soll-native.linux-x64-gnu.node",
-    "linux-arm64": "soll-native.linux-arm64-gnu.node",
-    "win32-x64": "soll-native.win32-x64-msvc.node",
+  const map: Record<string, { packageSuffix: string; nodeFile: string }> = {
+    "darwin-arm64": { packageSuffix: "darwin-arm64", nodeFile: "soll-native.darwin-arm64.node" },
+    "linux-x64": { packageSuffix: "linux-x64-gnu", nodeFile: "soll-native.linux-x64-gnu.node" },
+    "linux-arm64": { packageSuffix: "linux-arm64-gnu", nodeFile: "soll-native.linux-arm64-gnu.node" },
+    "win32-x64": { packageSuffix: "win32-x64-msvc", nodeFile: "soll-native.win32-x64-msvc.node" },
   };
   return map[key] ?? null;
 }
 
-/** Package root is one directory up from src/. */
-const packageRoot = resolve(__dirname, "..");
+/**
+ * Package root — handles both source layout (src/index.ts) and published layout (index.js at root).
+ * In development, __dirname is crates/napi/src/; in published package, __dirname is the root.
+ */
+const packageRoot = existsSync(join(__dirname, "package.json"))
+  ? __dirname
+  : resolve(__dirname, "..");
 
 /** Workspace root is 2 directories up from crates/napi/. */
 const workspaceRoot = resolve(packageRoot, "..", "..");
 
-const filename = platformFilename();
+const info = platformInfo();
 
 const candidates: string[] = [
-  // 1. Prebuilt alongside package root (placed by `node build.mjs`)
-  filename ? join(packageRoot, filename) : null,
-  // 2. Generic prebuilt name
+  // 1. Platform-specific npm optional dependency (published layout)
+  info ? join(packageRoot, "node_modules", "@marginallyuseful", `soll-native-${info.packageSuffix}`, info.nodeFile) : null,
+  // 2. Prebuilt alongside package root (placed by `node build.mjs` or CI artifact download)
+  info ? join(packageRoot, info.nodeFile) : null,
+  // 3. Generic prebuilt name
   join(packageRoot, "soll-native.node"),
-  // 3. Raw cargo debug output (macOS dylib)
+  // 4. Raw cargo debug output (macOS dylib)
   join(workspaceRoot, "target", "debug", "libsoll_napi.dylib"),
-  // 4. Raw cargo debug output (Linux .so)
+  // 5. Raw cargo debug output (Linux .so)
   join(workspaceRoot, "target", "debug", "libsoll_napi.so"),
-  // 5. Raw cargo debug output (Windows .dll)
+  // 6. Raw cargo debug output (Windows .dll)
   join(workspaceRoot, "target", "debug", "soll_napi.dll"),
-  // 6. Release builds
+  // 7. Release builds
   join(workspaceRoot, "target", "release", "libsoll_napi.dylib"),
   join(workspaceRoot, "target", "release", "libsoll_napi.so"),
   join(workspaceRoot, "target", "release", "soll_napi.dll"),
