@@ -2,8 +2,8 @@
 /**
  * Benchmark: core-only pipeline vs full pipeline.
  *
- * Compares wall-clock time of `filescope affected --base HEAD~1 --core-only`
- * against `filescope affected --base HEAD~1` (with default provisions)
+ * Compares wall-clock time of `soll affected --base HEAD~1 --core-only`
+ * against `soll affected --base HEAD~1` (with default provisions)
  * on one or more git repositories.
  *
  * Usage:
@@ -12,7 +12,7 @@
  * If no repo paths are given, runs on the current repository.
  *
  * Prerequisites:
- *   - `filescope` binary built: `cargo build --release -p filescope-cli`
+ *   - `soll` binary built: `cargo build --release -p soll-cli`
  */
 
 interface RunResult {
@@ -57,7 +57,7 @@ async function findBinary(): Promise<string> {
   const projectRoot = scriptDir.replace(/\/scripts\/$/, "");
 
   for (const profile of ["release", "debug"]) {
-    const path = `${projectRoot}/target/${profile}/filescope`;
+    const path = `${projectRoot}/target/${profile}/soll`;
     try {
       await Deno.stat(path);
       return path;
@@ -67,7 +67,7 @@ async function findBinary(): Promise<string> {
   }
 
   // Fall back to PATH.
-  return "filescope";
+  return "soll";
 }
 
 async function benchmark(

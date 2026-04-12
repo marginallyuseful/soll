@@ -407,7 +407,7 @@ fn to_root_relative(path: &str, root: &std::path::Path) -> String {
 
 // ── napi-exported class (excluded from test builds) ──────────────────────────
 
-/// JavaScript class wrapping the file-scopr import graph engine.
+/// JavaScript class wrapping the soll import graph engine.
 ///
 /// Construct with `new Soll(options)` to build the graph, then
 /// call query methods to compute affected sets.

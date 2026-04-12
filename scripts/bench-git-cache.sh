@@ -5,7 +5,7 @@
 set -euo pipefail
 
 REPO="${1:?Usage: bench-git-cache.sh <repo-path> [binary-path]}"
-BINARY="${2:-$(dirname "$0")/../target/release/filescope}"
+BINARY="${2:-$(dirname "$0")/../target/release/soll}"
 
 if [ ! -x "$BINARY" ]; then
   echo "Binary not found: $BINARY"
@@ -40,7 +40,7 @@ extract_timing() {
 
 # Clean any existing git-aware cache
 COMMON_DIR=$(git rev-parse --git-common-dir)
-rm -rf "$COMMON_DIR/filescope"
+rm -rf "$COMMON_DIR/soll"
 
 echo "--- Scenario 1: Cold start (no cache) ---"
 OUTPUT=$("$BINARY" affected --base HEAD~1 2>/dev/null || echo '{}')
@@ -85,11 +85,11 @@ fi
 echo ""
 
 # Report cache directory size
-CACHE_SIZE=$(du -sh "$COMMON_DIR/filescope" 2>/dev/null | cut -f1 || echo "N/A")
-MANIFEST_COUNT=$(ls "$COMMON_DIR/filescope/manifests/" 2>/dev/null | wc -l | tr -d ' ' || echo "0")
+CACHE_SIZE=$(du -sh "$COMMON_DIR/soll" 2>/dev/null | cut -f1 || echo "N/A")
+MANIFEST_COUNT=$(ls "$COMMON_DIR/soll/manifests/" 2>/dev/null | wc -l | tr -d ' ' || echo "0")
 echo "--- Cache Stats ---"
 echo "  Cache dir size: $CACHE_SIZE"
 echo "  Manifest count: $MANIFEST_COUNT"
-echo "  Blobs.redb: $(du -sh "$COMMON_DIR/filescope/blobs.redb" 2>/dev/null | cut -f1 || echo "N/A")"
+echo "  Blobs.redb: $(du -sh "$COMMON_DIR/soll/blobs.redb" 2>/dev/null | cut -f1 || echo "N/A")"
 echo ""
 echo "=== Done ==="
