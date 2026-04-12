@@ -1,15 +1,15 @@
-import { FileScope } from "@file-scopr/native";
+import { Soll } from "@soll/native";
 import * as path from "path";
 
 /**
- * @file-scopr/jest — Jest integration for file-scopr.
+ * @soll/jest — Jest integration for soll.
  *
  * Scopes Jest test runs to only the test files affected by a given set of
- * changed files, using the file-scopr import graph.
+ * changed files, using the soll import graph.
  */
 
-/** Configuration for the file-scopr Jest integration. */
-export interface FileScoprConfig {
+/** Configuration for the soll Jest integration. */
+export interface SollConfig {
   /** Git repository root directory (absolute path). */
   root: string;
   /**
@@ -50,12 +50,12 @@ export interface AffectedTestResult {
  * // → { affectedTestFiles: [...] }
  * ```
  */
-export function getAffectedTests(config: FileScoprConfig): AffectedTestResult {
+export function getAffectedTests(config: SollConfig): AffectedTestResult {
   const include = config.include ?? [];
   const tests = config.tests ?? [];
 
   // Build the import graph via the native addon.
-  const scope = new FileScope({ root: config.root, include });
+  const scope = new Soll({ root: config.root, include });
 
   // Compute the affected set from changed files.
   const result = scope.getAffectedFiles(config.changedFiles);

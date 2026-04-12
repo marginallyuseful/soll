@@ -1,7 +1,7 @@
 {
-  "name": "@file-scopr/jest",
+  "name": "@soll/jest",
   "version": "0.1.0",
-  "description": "Jest integration for file-scopr — scope test runs to affected files",
+  "description": "Jest integration for soll — scope test runs to affected files",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "exports": {
@@ -15,12 +15,12 @@
     "jest-preset.js"
   ],
   "dependencies": {
-    "@file-scopr/native": "workspace:*"
+    "@soll/native": "workspace:*"
   },
   "scripts": {
     "build": "node build.mjs",
     "test": "jest",
-    "test:oss": "FILESCOPE_OSS=1 jest --testPathPattern=\\.oss\\.test --testTimeout=180000 --runInBand",
+    "test:oss": "SOLL_OSS=1 jest --testPathPattern=\\.oss\\.test --testTimeout=180000 --runInBand",
     "typecheck": "tsc"
   },
   "peerDependencies": {

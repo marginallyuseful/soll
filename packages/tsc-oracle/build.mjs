@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Build script for @file-scopr/tsc-oracle.
+ * Build script for @soll/tsc-oracle.
  *
  * 1. Transpiles source .ts files to .js (strips types via TypeScript API)
  * 2. Rewrites `-/` root-relative import paths to file-relative .js paths

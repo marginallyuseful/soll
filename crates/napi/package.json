@@ -1,7 +1,7 @@
 {
-  "name": "@file-scopr/native",
+  "name": "@soll/native",
   "version": "0.1.0",
-  "description": "Compiled napi-rs binary for file-scopr — graph engine exposed to Node.js",
+  "description": "Compiled napi-rs binary for soll — graph engine exposed to Node.js",
   "main": "index.js",
   "types": "index.d.ts",
   "files": [

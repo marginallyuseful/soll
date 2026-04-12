@@ -1,8 +1,8 @@
 import type { Test } from "@jest/test-result";
 
 // Mock native addon for git helpers and index module before importing sequencer
-jest.mock("@file-scopr/native", () => ({
-  FileScope: jest.fn(),
+jest.mock("@soll/native", () => ({
+  Soll: jest.fn(),
   getChangedFiles: jest.fn(),
   getGitRoot: jest.fn((cwd: string) => cwd),
 }));
@@ -11,9 +11,9 @@ jest.mock("-/packages/jest/src/index.ts", () => ({
   getAffectedTests: jest.fn(),
 }));
 
-import { getChangedFiles } from "@file-scopr/native";
+import { getChangedFiles } from "@soll/native";
 import { getAffectedTests } from "-/packages/jest/src/index.ts";
-import FileScoprSequencer from "-/packages/jest/src/sequencer.ts";
+import SollSequencer from "-/packages/jest/src/sequencer.ts";
 
 const mockedGetChangedFiles = getChangedFiles as jest.MockedFunction<
   typeof getChangedFiles
@@ -34,7 +34,7 @@ function makeTest(testPath: string): Test {
   } as unknown as Test;
 }
 
-describe("sequencer — FileScoprSequencer", () => {
+describe("sequencer — SollSequencer", () => {
   beforeEach(() => {
     jest.clearAllMocks();
   });
@@ -45,7 +45,7 @@ describe("sequencer — FileScoprSequencer", () => {
       affectedTestFiles: ["/project/src/__tests__/a.test.ts"],
     });
 
-    const sequencer = new FileScoprSequencer();
+    const sequencer = new SollSequencer();
     const tests = [
       makeTest("/project/src/__tests__/a.test.ts"),
       makeTest("/project/src/__tests__/b.test.ts"),
@@ -62,7 +62,7 @@ describe("sequencer — FileScoprSequencer", () => {
       affectedTestFiles: ["/project/src/__tests__/a.test.ts"],
     });
 
-    const sequencer = new FileScoprSequencer();
+    const sequencer = new SollSequencer();
     const tests = [
       makeTest("/project/src/__tests__/a.test.ts"),
       makeTest("/project/src/__tests__/b.test.ts"),
@@ -86,7 +86,7 @@ describe("sequencer — FileScoprSequencer", () => {
       ],
     });
 
-    const sequencer = new FileScoprSequencer();
+    const sequencer = new SollSequencer();
     const tests = [
       makeTest("/project/src/__tests__/a.test.ts"),
       makeTest("/project/src/__tests__/b.test.ts"),
@@ -107,7 +107,7 @@ describe("sequencer — FileScoprSequencer", () => {
       .mockImplementation(() => undefined as never);
 
     try {
-      const sequencer = new FileScoprSequencer();
+      const sequencer = new SollSequencer();
       const tests = [
         makeTest("/project/src/__tests__/a.test.ts"),
         makeTest("/project/src/__tests__/b.test.ts"),
@@ -131,7 +131,7 @@ describe("sequencer — FileScoprSequencer", () => {
       .mockImplementation(() => undefined as never);
 
     try {
-      const sequencer = new FileScoprSequencer({
+      const sequencer = new SollSequencer({
         globalConfig: { passWithNoTests: false },
       } as never);
       const tests = [
@@ -157,7 +157,7 @@ describe("sequencer — FileScoprSequencer", () => {
       .mockImplementation(() => undefined as never);
 
     try {
-      const sequencer = new FileScoprSequencer({
+      const sequencer = new SollSequencer({
         globalConfig: { passWithNoTests: true },
       } as never);
       const tests = [
@@ -184,7 +184,7 @@ describe("sequencer — FileScoprSequencer", () => {
       .mockImplementation(() => undefined as never);
 
     try {
-      const sequencer = new FileScoprSequencer();
+      const sequencer = new SollSequencer();
       await sequencer.sort([makeTest("/project/src/__tests__/a.test.ts")]);
 
       expect(mockedGetAffectedTests).toHaveBeenCalledWith({
@@ -207,7 +207,7 @@ describe("sequencer — FileScoprSequencer", () => {
       .mockImplementation(() => undefined as never);
 
     try {
-      const sequencer = new FileScoprSequencer();
+      const sequencer = new SollSequencer();
       const test = makeTest("/custom/root/test.ts");
       (test.context.config as { rootDir: string }).rootDir = "/custom/root";
 
@@ -220,7 +220,7 @@ describe("sequencer — FileScoprSequencer", () => {
   });
 
   test("sequencer returns empty array for empty test list", async () => {
-    const sequencer = new FileScoprSequencer();
+    const sequencer = new SollSequencer();
     const result = await sequencer.sort([]);
     expect(result).toEqual([]);
   });
@@ -230,7 +230,7 @@ describe("sequencer — FileScoprSequencer", () => {
     process.argv = [...originalArgv, "--all"];
 
     try {
-      const sequencer = new FileScoprSequencer();
+      const sequencer = new SollSequencer();
       const tests = [
         makeTest("/project/src/__tests__/a.test.ts"),
         makeTest("/project/src/__tests__/b.test.ts"),
