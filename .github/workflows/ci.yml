@@ -221,6 +221,9 @@ jobs:
     if: github.ref == 'refs/heads/main' && needs.scope.outputs.publish-npm == 'true'
     needs: [scope, build-napi]
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@v4
 
@@ -242,8 +245,7 @@ jobs:
           artifacts-dir: artifacts
           index-js-path: crates/napi/index.js
           index-dts-path: crates/napi/index.d.ts
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          provenance: "true"
 
   publish-cli-dev:
     if: github.ref == 'refs/heads/main' && needs.scope.outputs.build-cli == 'true'
@@ -426,6 +428,9 @@ jobs:
     if: github.ref == 'refs/heads/main' && needs.scope.outputs.publish-npm == 'true'
     needs: [scope, request-release]
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@v4
 
@@ -440,8 +445,6 @@ jobs:
           from-version: 0.0.0-dev.${{ github.sha }}
           tag: latest
           registry: https://registry.npmjs.org
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
   promote-homebrew:
     if: github.ref == 'refs/heads/main' && needs.scope.outputs.update-homebrew == 'true'

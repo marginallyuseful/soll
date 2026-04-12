@@ -14,8 +14,13 @@ async function npmPublish(
   packageDir: string,
   registry: string,
   tag: string,
+  provenance: boolean,
 ): Promise<void> {
-  await exec.exec("npm", ["publish", "--registry", registry, "--tag", tag], {
+  const args = ["publish", "--registry", registry, "--tag", tag];
+  if (provenance) {
+    args.push("--provenance");
+  }
+  await exec.exec("npm", args, {
     cwd: packageDir,
   });
 }
@@ -41,6 +46,7 @@ async function run(): Promise<void> {
     const version = core.getInput("version", { required: true });
     const registry = core.getInput("registry") || "https://registry.npmjs.org";
     const tag = core.getInput("tag") || "latest";
+    const provenance = core.getInput("provenance") === "true";
     const scope = "@soll";
     const baseName = "native";
 
@@ -73,7 +79,7 @@ async function run(): Promise<void> {
       const nodeFile = `${baseName}.${target.name}.node`;
       copyFileSync(join(artifactsDir, `napi-${target.name}`, nodeFile), join(pkgDir, nodeFile));
 
-      await npmPublish(pkgDir, registry, tag);
+      await npmPublish(pkgDir, registry, tag, provenance);
       core.info(`Published ${pkgJson.name}@${version}`);
     }
 
@@ -85,7 +91,7 @@ async function run(): Promise<void> {
     copyFileSync(indexJsPath, join(rootDir, "index.js"));
     copyFileSync(indexDtsPath, join(rootDir, "index.d.ts"));
 
-    await npmPublish(rootDir, registry, tag);
+    await npmPublish(rootDir, registry, tag, provenance);
     core.info(`Published ${rootPkg.name}@${version}`);
   } catch (error) {
     core.setFailed(error instanceof Error ? error.message : String(error));

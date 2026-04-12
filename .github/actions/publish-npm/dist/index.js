@@ -19856,8 +19856,12 @@ function generateRootPackageJson(scope, baseName, version, targets) {
 }
 
 // publish-npm/src/index.ts
-async function npmPublish(packageDir, registry, tag) {
-  await exec.exec("npm", ["publish", "--registry", registry, "--tag", tag], {
+async function npmPublish(packageDir, registry, tag, provenance) {
+  const args = ["publish", "--registry", registry, "--tag", tag];
+  if (provenance) {
+    args.push("--provenance");
+  }
+  await exec.exec("npm", args, {
     cwd: packageDir
   });
 }
@@ -19877,6 +19881,7 @@ async function run() {
     const version = core.getInput("version", { required: true });
     const registry = core.getInput("registry") || "https://registry.npmjs.org";
     const tag = core.getInput("tag") || "latest";
+    const provenance = core.getInput("provenance") === "true";
     const scope = "@soll";
     const baseName = "native";
     if (mode === "promote") {
@@ -19901,7 +19906,7 @@ async function run() {
       (0, import_fs.writeFileSync)((0, import_path.join)(pkgDir, "package.json"), JSON.stringify(pkgJson, null, 2));
       const nodeFile = `${baseName}.${target.name}.node`;
       (0, import_fs.copyFileSync)((0, import_path.join)(artifactsDir, `napi-${target.name}`, nodeFile), (0, import_path.join)(pkgDir, nodeFile));
-      await npmPublish(pkgDir, registry, tag);
+      await npmPublish(pkgDir, registry, tag, provenance);
       core.info(`Published ${pkgJson.name}@${version}`);
     }
     const rootDir = (0, import_path.join)("npm-staging", baseName);
@@ -19910,7 +19915,7 @@ async function run() {
     (0, import_fs.writeFileSync)((0, import_path.join)(rootDir, "package.json"), JSON.stringify(rootPkg, null, 2));
     (0, import_fs.copyFileSync)(indexJsPath, (0, import_path.join)(rootDir, "index.js"));
     (0, import_fs.copyFileSync)(indexDtsPath, (0, import_path.join)(rootDir, "index.d.ts"));
-    await npmPublish(rootDir, registry, tag);
+    await npmPublish(rootDir, registry, tag, provenance);
     core.info(`Published ${rootPkg.name}@${version}`);
   } catch (error) {
     core.setFailed(error instanceof Error ? error.message : String(error));

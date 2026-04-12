@@ -28,6 +28,10 @@ inputs:
   index-dts-path:
     description: "Path to index.d.ts for the root package (required for mode=publish)"
     required: false
+  provenance:
+    description: "Enable npm provenance via OIDC (trusted publishing)"
+    required: false
+    default: "false"
 
 runs:
   using: "node20"
