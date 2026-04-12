@@ -63,10 +63,13 @@ jobs:
             runner: ubuntu-latest
           - target: aarch64-unknown-linux-gnu
             runner: ubuntu-latest
+            zigbuild: true
           - target: x86_64-unknown-linux-musl
             runner: ubuntu-latest
+            zigbuild: true
           - target: aarch64-unknown-linux-musl
             runner: ubuntu-latest
+            zigbuild: true
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v6
@@ -74,7 +77,18 @@ jobs:
       - uses: jdx/mise-action@v2
         with:
           cache: true
-          install_args: "cargo:cargo-zigbuild"
+
+      - name: Restore cargo-zigbuild
+        if: matrix.zigbuild
+        id: zigbuild-cache
+        uses: actions/cache@v5
+        with:
+          path: ~/.cargo/bin/cargo-zigbuild
+          key: cargo-zigbuild-${{ runner.os }}
+
+      - name: Install cargo-zigbuild
+        if: matrix.zigbuild && steps.zigbuild-cache.outputs.cache-hit != 'true'
+        run: cargo install cargo-zigbuild
 
       - run: rustup target add ${{ matrix.target }}
 
@@ -108,6 +122,7 @@ jobs:
             runner: ubuntu-latest
           - target: aarch64-unknown-linux-gnu
             runner: ubuntu-latest
+            zigbuild: true
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v6
@@ -115,7 +130,18 @@ jobs:
       - uses: jdx/mise-action@v2
         with:
           cache: true
-          install_args: "cargo:cargo-zigbuild"
+
+      - name: Restore cargo-zigbuild
+        if: matrix.zigbuild
+        id: zigbuild-cache
+        uses: actions/cache@v5
+        with:
+          path: ~/.cargo/bin/cargo-zigbuild
+          key: cargo-zigbuild-${{ runner.os }}
+
+      - name: Install cargo-zigbuild
+        if: matrix.zigbuild && steps.zigbuild-cache.outputs.cache-hit != 'true'
+        run: cargo install cargo-zigbuild
 
       - run: rustup target add ${{ matrix.target }}
 
