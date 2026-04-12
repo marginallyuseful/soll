@@ -210,32 +210,34 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
-  publish-jest:
-    if: github.ref == 'refs/heads/main'
-    needs: [scope, publish-npm]
-    runs-on: blacksmith-4vcpu-ubuntu-2404
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '24'
-          registry-url: https://registry.npmjs.org
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-
-      - name: Determine version and publish
+      - name: Publish workspace packages
         run: |
-          LATEST=$(git tag --sort=-v:refname | grep -E '^[0-9]+$' | head -1)
-          NEXT=$((${LATEST:-0} + 1))
-          VERSION="0.${NEXT}.0"
-          cd packages/jest
-          npm pkg set version="$VERSION"
-          npm pkg set "dependencies.@marginallyuseful/soll-native=$VERSION"
-          npm run build
-          npm publish --access public --tag latest
+          VERSION="${{ steps.version.outputs.npm }}"
+          for pkg in packages/*/package.json; do
+            dir=$(dirname "$pkg")
+            IS_PRIVATE=$(node -e "console.log(require('./$pkg').private || false)")
+            if [ "$IS_PRIVATE" = "true" ]; then
+              echo "Skipping private package: $dir"
+              continue
+            fi
+            echo "Publishing $dir@$VERSION"
+            cd "$dir"
+            npm pkg set version="$VERSION"
+            # Rewrite workspace:* dependencies to the published version
+            node -e "
+              const p = require('./package.json');
+              for (const dep of ['dependencies','peerDependencies','optionalDependencies']) {
+                if (!p[dep]) continue;
+                for (const [k,v] of Object.entries(p[dep])) {
+                  if (v === 'workspace:*') p[dep][k] = '$VERSION';
+                }
+              }
+              require('fs').writeFileSync('package.json', JSON.stringify(p, null, 2) + '\n');
+            "
+            npm run build
+            npm publish --access public --tag latest || true
+            cd -
+          done
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 

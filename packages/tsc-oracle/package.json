@@ -1,5 +1,6 @@
 {
-  "name": "@soll/tsc-oracle",
+  "name": "@marginallyuseful/tsc-oracle",
+  "private": true,
   "version": "0.1.0",
   "description": "TypeScript compiler oracle for soll — builds ground-truth import graphs using the TypeScript compiler API",
   "main": "dist/index.js",
