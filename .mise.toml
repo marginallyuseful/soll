@@ -1,5 +1,7 @@
 [tools]
 rust = "latest"
+node = "24"
+pnpm = "latest"
 "github:nextest-rs/nextest" = "cargo-nextest-0.9.132"
 "cargo:cargo-mutants" = "latest"
 "cargo:tdd-guard-rust" = "latest"

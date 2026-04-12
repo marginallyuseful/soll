@@ -184,10 +184,13 @@ jobs:
           path: artifacts
           pattern: napi-*
 
-      - uses: actions/setup-node@v6
+      - uses: jdx/mise-action@v2
         with:
-          node-version: '24'
-          registry-url: https://registry.npmjs.org
+          cache: true
+          install_args: "node pnpm"
+
+      - name: Configure npm registry
+        run: npm config set //registry.npmjs.org/:_authToken "$NODE_AUTH_TOKEN"
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
@@ -209,9 +212,6 @@ jobs:
           index-dts-path: crates/napi/index.d.ts
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-
-      - name: Install pnpm
-        run: npm install -g pnpm
 
       - name: Publish workspace packages
         run: |
