@@ -17,7 +17,7 @@ for (const name of actionNames) {
     entryPoints: [join(actionsDir, name, "src", "index.ts")],
     bundle: true,
     platform: "node",
-    target: "node20",
+    target: "node24",
     outfile: join(actionsDir, name, "dist", "index.js"),
     sourcemap: true,
     minify: false,
