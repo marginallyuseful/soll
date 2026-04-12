@@ -1,5 +1,5 @@
 {
-  "name": "@soll/native",
+  "name": "@marginallyuseful/soll-native",
   "version": "0.1.0",
   "description": "Compiled napi-rs binary for soll — graph engine exposed to Node.js",
   "main": "index.js",

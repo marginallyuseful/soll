@@ -1,6 +1,6 @@
 {
   "private": true,
-  "name": "@soll/actions",
+  "name": "@marginallyuseful/soll-actions",
   "scripts": {
     "build": "node build.mjs",
     "test": "jest"
