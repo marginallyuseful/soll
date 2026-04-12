@@ -38,6 +38,16 @@ describe("determineScope", () => {
     });
   });
 
+  it("rebuilds everything when any workflow file changes", () => {
+    const result = determineScope([], [".github/workflows/release.yml"]);
+    expect(result).toEqual({
+      buildCli: true,
+      buildNapi: true,
+      updateHomebrew: true,
+      publishNpm: true,
+    });
+  });
+
   it("rebuilds everything when Cargo.lock changes", () => {
     const result = determineScope([], ["Cargo.lock"]);
     expect(result).toEqual({

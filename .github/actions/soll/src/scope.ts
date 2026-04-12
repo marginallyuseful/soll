@@ -20,7 +20,7 @@ export function determineScope(
   const allFiles = [...new Set([...affectedFiles, ...changedFiles])];
 
   const forceAll = changedFiles.some(
-    (f) => f === ".github/workflows/ci.yml" || f === "Cargo.lock",
+    (f) => f.startsWith(".github/workflows/") || f === "Cargo.lock",
   );
 
   if (forceAll) {

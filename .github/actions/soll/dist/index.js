@@ -71022,7 +71022,7 @@ var cache = __toESM(require_cache4());
 function determineScope(affectedFiles, changedFiles) {
   const allFiles = [.../* @__PURE__ */ new Set([...affectedFiles, ...changedFiles])];
   const forceAll = changedFiles.some(
-    (f) => f === ".github/workflows/ci.yml" || f === "Cargo.lock"
+    (f) => f.startsWith(".github/workflows/") || f === "Cargo.lock"
   );
   if (forceAll) {
     return {
