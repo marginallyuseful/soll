@@ -103116,9 +103116,9 @@ async function run() {
       `Building NAPI for ${target} \u2192 ${nodeFileName} (artifact: ${artifactNameStr})`
     );
     await exec.exec("rustup", ["target", "add", target]);
-    const buildArgs = info2.zigbuild ? ["zigbuild", "--release", "-p", "filescope-napi", "--target", target] : ["build", "--release", "-p", "filescope-napi", "--target", target];
+    const buildArgs = info2.zigbuild ? ["zigbuild", "--release", "-p", "soll-napi", "--target", target] : ["build", "--release", "-p", "soll-napi", "--target", target];
     await exec.exec("cargo", buildArgs);
-    const libName = `libfilescope_napi${info2.libExt}`;
+    const libName = `libsoll_napi${info2.libExt}`;
     const srcLib = (0, import_path.join)("target", target, "release", libName);
     const stagingDir = (0, import_path.join)("staging", artifactNameStr);
     await io.mkdirP(stagingDir);

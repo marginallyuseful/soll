@@ -55,7 +55,7 @@ jobs:
           - target: aarch64-apple-darwin
             runner: macos-14
           - target: x86_64-apple-darwin
-            runner: macos-13
+            runner: macos-15
           - target: x86_64-unknown-linux-gnu
             runner: ubuntu-latest
           - target: aarch64-unknown-linux-gnu
@@ -74,7 +74,7 @@ jobs:
 
       - name: Install cargo-zigbuild
         if: contains(matrix.target, 'aarch64-unknown-linux') || contains(matrix.target, 'musl')
-        run: pip3 install ziglang && cargo install cargo-zigbuild
+        run: pip3 install --break-system-packages ziglang && cargo install cargo-zigbuild
 
       - name: Restore Rust cache
         uses: actions/cache@v4
@@ -101,7 +101,7 @@ jobs:
           - target: aarch64-apple-darwin
             runner: macos-14
           - target: x86_64-apple-darwin
-            runner: macos-13
+            runner: macos-15
           - target: x86_64-unknown-linux-gnu
             runner: ubuntu-latest
           - target: aarch64-unknown-linux-gnu
@@ -120,7 +120,7 @@ jobs:
 
       - name: Install cargo-zigbuild
         if: contains(matrix.target, 'aarch64-unknown-linux') || contains(matrix.target, 'musl')
-        run: pip3 install ziglang && cargo install cargo-zigbuild
+        run: pip3 install --break-system-packages ziglang && cargo install cargo-zigbuild
 
       - name: Restore Rust cache
         uses: actions/cache@v4

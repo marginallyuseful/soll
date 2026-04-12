@@ -103091,10 +103091,10 @@ async function run() {
     const name = artifactName(target);
     core.info(`Building CLI for ${target} (artifact: ${name})`);
     await exec.exec("rustup", ["target", "add", target]);
-    const buildArgs = needsZigbuild(target) ? ["zigbuild", "--release", "-p", "filescope-cli", "--target", target] : ["build", "--release", "-p", "filescope-cli", "--target", target];
+    const buildArgs = needsZigbuild(target) ? ["zigbuild", "--release", "-p", "soll-cli", "--target", target] : ["build", "--release", "-p", "soll-cli", "--target", target];
     await exec.exec("cargo", buildArgs);
     const ext = target.includes("windows") ? ".exe" : "";
-    const srcBin = (0, import_path.join)("target", target, "release", `filescope${ext}`);
+    const srcBin = (0, import_path.join)("target", target, "release", `soll${ext}`);
     const stagingDir = (0, import_path.join)("staging", name);
     await io.mkdirP(stagingDir);
     const destBin = (0, import_path.join)(stagingDir, `soll${ext}`);

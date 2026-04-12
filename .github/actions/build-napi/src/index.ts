@@ -63,13 +63,13 @@ async function run(): Promise<void> {
     await exec.exec("rustup", ["target", "add", target]);
 
     const buildArgs = info.zigbuild
-      ? ["zigbuild", "--release", "-p", "filescope-napi", "--target", target]
-      : ["build", "--release", "-p", "filescope-napi", "--target", target];
+      ? ["zigbuild", "--release", "-p", "soll-napi", "--target", target]
+      : ["build", "--release", "-p", "soll-napi", "--target", target];
 
     await exec.exec("cargo", buildArgs);
 
     // Locate the compiled library — always prefixed with "lib" on unix
-    const libName = `libfilescope_napi${info.libExt}`;
+    const libName = `libsoll_napi${info.libExt}`;
     const srcLib = join("target", target, "release", libName);
 
     // Copy and rename to .node file

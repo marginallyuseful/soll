@@ -35,16 +35,16 @@ async function run(): Promise<void> {
     await exec.exec("rustup", ["target", "add", target]);
 
     const buildArgs = needsZigbuild(target)
-      ? ["zigbuild", "--release", "-p", "filescope-cli", "--target", target]
-      : ["build", "--release", "-p", "filescope-cli", "--target", target];
+      ? ["zigbuild", "--release", "-p", "soll-cli", "--target", target]
+      : ["build", "--release", "-p", "soll-cli", "--target", target];
 
     await exec.exec("cargo", buildArgs);
 
     // Locate the binary
     const ext = target.includes("windows") ? ".exe" : "";
-    const srcBin = join("target", target, "release", `filescope${ext}`);
+    const srcBin = join("target", target, "release", `soll${ext}`);
 
-    // Rename to soll and stage for upload
+    // Stage for upload
     const stagingDir = join("staging", name);
     await io.mkdirP(stagingDir);
     const destBin = join(stagingDir, `soll${ext}`);
