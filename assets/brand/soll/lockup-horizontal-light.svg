@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 50" width="180" height="50">
+  <defs>
+    <linearGradient id="soll-lockup-grad-l" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#2DA0A0" stop-opacity="0.25"/>
+      <stop offset="100%" stop-color="#2DA0A0" stop-opacity="0.05"/>
+    </linearGradient>
+  </defs>
+  <polygon points="4,42 38,42 4,8" fill="url(#soll-lockup-grad-l)" stroke="#2DA0A0" stroke-width="3.5" stroke-linejoin="miter"/>
+  <text x="42" y="34" font-family="'DIN Alternate', 'DIN', 'Helvetica Neue', Arial, sans-serif" font-size="26" font-weight="700" letter-spacing="2.5" fill="#2DA0A0">SOLL</text>
+</svg>

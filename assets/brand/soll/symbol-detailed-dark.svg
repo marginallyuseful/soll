@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80" width="80" height="80">
+  <defs>
+    <linearGradient id="soll-grad-dark" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0E5555" stop-opacity="0.25"/>
+      <stop offset="100%" stop-color="#0E5555" stop-opacity="0.05"/>
+    </linearGradient>
+  </defs>
+  <polygon points="12,68 68,68 12,12" fill="url(#soll-grad-dark)" stroke="#0E5555" stroke-width="5.5" stroke-linejoin="miter"/>
+</svg>
