@@ -5,25 +5,19 @@ describe("generateFormula", () => {
     {
       platform: "macos",
       arch: "arm64",
-      url: "https://github.com/marginallyuseful/soll/releases/download/1/soll-darwin-arm64.tar.gz",
+      url: "https://github.com/marginallyuseful/homebrew-tap/releases/download/1/soll-macos-arm64",
       sha256: "aaaa",
-    },
-    {
-      platform: "macos",
-      arch: "x64",
-      url: "https://github.com/marginallyuseful/soll/releases/download/1/soll-darwin-x64.tar.gz",
-      sha256: "bbbb",
     },
     {
       platform: "linux",
       arch: "x64",
-      url: "https://github.com/marginallyuseful/soll/releases/download/1/soll-linux-x64-gnu.tar.gz",
+      url: "https://github.com/marginallyuseful/homebrew-tap/releases/download/1/soll-linux-x64",
       sha256: "cccc",
     },
     {
       platform: "linux",
       arch: "arm64",
-      url: "https://github.com/marginallyuseful/soll/releases/download/1/soll-linux-arm64-gnu.tar.gz",
+      url: "https://github.com/marginallyuseful/homebrew-tap/releases/download/1/soll-linux-arm64",
       sha256: "dddd",
     },
   ];
@@ -38,7 +32,6 @@ describe("generateFormula", () => {
   it("includes all platform URLs and checksums", () => {
     const formula = generateFormula("soll", "1", assets);
     expect(formula).toContain("aaaa");
-    expect(formula).toContain("bbbb");
     expect(formula).toContain("cccc");
     expect(formula).toContain("dddd");
   });

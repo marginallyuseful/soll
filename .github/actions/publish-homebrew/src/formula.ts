@@ -4,6 +4,8 @@ export interface FormulaAsset {
   arch: "arm64" | "x64";
   url: string;
   sha256: string;
+  /** Local file path to upload (used by publish action, not in formula). */
+  localPath?: string;
 }
 
 /**
@@ -22,9 +24,6 @@ export function generateFormula(
   const macosArm64 = assets.find(
     (a) => a.platform === "macos" && a.arch === "arm64",
   );
-  const macosX64 = assets.find(
-    (a) => a.platform === "macos" && a.arch === "x64",
-  );
   const linuxX64 = assets.find(
     (a) => a.platform === "linux" && a.arch === "x64",
   );
@@ -39,14 +38,8 @@ export function generateFormula(
   license :cannot_represent
 
   on_macos do
-    if Hardware::CPU.arm?
-      url "${macosArm64?.url}"
-      sha256 "${macosArm64?.sha256}"
-    end
-    if Hardware::CPU.intel?
-      url "${macosX64?.url}"
-      sha256 "${macosX64?.sha256}"
-    end
+    url "${macosArm64?.url}"
+    sha256 "${macosArm64?.sha256}"
   end
 
   on_linux do

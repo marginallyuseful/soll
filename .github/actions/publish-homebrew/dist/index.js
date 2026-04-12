@@ -19820,9 +19820,6 @@ function generateFormula(name, version, assets) {
   const macosArm64 = assets.find(
     (a) => a.platform === "macos" && a.arch === "arm64"
   );
-  const macosX64 = assets.find(
-    (a) => a.platform === "macos" && a.arch === "x64"
-  );
   const linuxX64 = assets.find(
     (a) => a.platform === "linux" && a.arch === "x64"
   );
@@ -19836,14 +19833,8 @@ function generateFormula(name, version, assets) {
   license :cannot_represent
 
   on_macos do
-    if Hardware::CPU.arm?
-      url "${macosArm64?.url}"
-      sha256 "${macosArm64?.sha256}"
-    end
-    if Hardware::CPU.intel?
-      url "${macosX64?.url}"
-      sha256 "${macosX64?.sha256}"
-    end
+    url "${macosArm64?.url}"
+    sha256 "${macosArm64?.sha256}"
   end
 
   on_linux do
@@ -19876,9 +19867,6 @@ async function run() {
     const tapRepo = core.getInput("tap-repo") || "marginallyuseful/homebrew-tap";
     const token = core.getInput("token", { required: true });
     const assets = JSON.parse(assetsJson);
-    const formula = generateFormula("soll", version, assets);
-    core.info("Generated formula:");
-    core.info(formula);
     const tapDir = "homebrew-tap";
     await exec.exec("git", [
       "clone",
@@ -19887,6 +19875,50 @@ async function run() {
       "--depth",
       "1"
     ]);
+    const ghEnv = { ...process.env, GH_TOKEN: token };
+    try {
+      await exec.exec("gh", [
+        "release",
+        "create",
+        version,
+        "--repo",
+        tapRepo,
+        "--title",
+        `soll ${version}`,
+        "--notes",
+        `soll CLI ${version}`
+      ], { env: ghEnv });
+    } catch {
+      core.info(`Release ${version} may already exist, continuing`);
+    }
+    const { copyFileSync } = await import("fs");
+    const publicAssets = [];
+    for (const asset of assets) {
+      if (!asset.localPath) continue;
+      const fileName = `soll-${asset.platform}-${asset.arch}`;
+      const stagedPath = (0, import_path.join)("homebrew-staging", fileName);
+      const { mkdirSync } = await import("fs");
+      mkdirSync("homebrew-staging", { recursive: true });
+      copyFileSync(asset.localPath, stagedPath);
+      await exec.exec("gh", [
+        "release",
+        "upload",
+        version,
+        stagedPath,
+        "--repo",
+        tapRepo,
+        "--clobber"
+      ], { env: ghEnv });
+      publicAssets.push({
+        platform: asset.platform,
+        arch: asset.arch,
+        url: `https://github.com/${tapRepo}/releases/download/${version}/${fileName}`,
+        sha256: asset.sha256
+      });
+    }
+    const formula = generateFormula("soll", version, publicAssets);
+    core.info("Generated formula:");
+    core.info(formula);
     await exec.exec("git", ["-C", tapDir, "config", "user.name", "Soll CI"]);
     await exec.exec("git", [
       "-C",
