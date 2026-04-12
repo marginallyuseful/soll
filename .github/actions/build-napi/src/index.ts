@@ -33,16 +33,6 @@ const TARGET_MAP: Record<string, TargetInfo> = {
     libExt: ".so",
     zigbuild: true,
   },
-  "x86_64-unknown-linux-musl": {
-    platformName: "linux-x64-musl",
-    libExt: ".so",
-    zigbuild: true,
-  },
-  "aarch64-unknown-linux-musl": {
-    platformName: "linux-arm64-musl",
-    libExt: ".so",
-    zigbuild: true,
-  },
 };
 
 async function run(): Promise<void> {

@@ -30,6 +30,14 @@ async function bootstrapSoll(): Promise<string> {
     INSTALL_ROOT,
     "--debug",
   ]);
+
+  try {
+    await cache.saveCache([BINARY_PATH], cacheKey);
+    core.info("Saved soll binary to cache");
+  } catch (e) {
+    core.warning(`Failed to save cache: ${e}`);
+  }
+
   return BINARY_PATH;
 }
 

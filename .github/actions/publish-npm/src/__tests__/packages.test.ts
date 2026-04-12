@@ -52,8 +52,6 @@ describe("generateRootPackageJson", () => {
       "@soll/native-darwin-x64": "1.3.0",
       "@soll/native-linux-x64-gnu": "1.3.0",
       "@soll/native-linux-arm64-gnu": "1.3.0",
-      "@soll/native-linux-x64-musl": "1.3.0",
-      "@soll/native-linux-arm64-musl": "1.3.0",
     });
   });
 
@@ -67,8 +65,8 @@ describe("generateRootPackageJson", () => {
 });
 
 describe("PLATFORM_TARGETS", () => {
-  it("has 6 targets", () => {
-    expect(PLATFORM_TARGETS).toHaveLength(6);
+  it("has 4 targets", () => {
+    expect(PLATFORM_TARGETS).toHaveLength(4);
   });
 
   it("covers all expected platforms", () => {
@@ -77,7 +75,5 @@ describe("PLATFORM_TARGETS", () => {
     expect(names).toContain("darwin-x64");
     expect(names).toContain("linux-x64-gnu");
     expect(names).toContain("linux-arm64-gnu");
-    expect(names).toContain("linux-x64-musl");
-    expect(names).toContain("linux-arm64-musl");
   });
 });

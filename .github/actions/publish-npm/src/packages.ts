@@ -16,8 +16,6 @@ export const PLATFORM_TARGETS: PlatformTarget[] = [
   { name: "darwin-x64", os: "darwin", cpu: "x64" },
   { name: "linux-x64-gnu", os: "linux", cpu: "x64", libc: "glibc" },
   { name: "linux-arm64-gnu", os: "linux", cpu: "arm64", libc: "glibc" },
-  { name: "linux-x64-musl", os: "linux", cpu: "x64", libc: "musl" },
-  { name: "linux-arm64-musl", os: "linux", cpu: "arm64", libc: "musl" },
 ];
 
 /**

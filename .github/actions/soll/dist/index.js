@@ -65174,7 +65174,7 @@ Other caches with similar key:`);
         }));
       });
     }
-    function saveCache(cacheId, archivePath, signedUploadURL, options) {
+    function saveCache2(cacheId, archivePath, signedUploadURL, options) {
       return __awaiter2(this, void 0, void 0, function* () {
         const uploadOptions = (0, options_1.getUploadOptions)(options);
         if (uploadOptions.useAzureSdk) {
@@ -65197,7 +65197,7 @@ Other caches with similar key:`);
         }
       });
     }
-    exports2.saveCache = saveCache;
+    exports2.saveCache = saveCache2;
   }
 });
 
@@ -70847,7 +70847,7 @@ var require_cache4 = __commonJS({
         return void 0;
       });
     }
-    function saveCache(paths, key, options, enableCrossOsArchive = false) {
+    function saveCache2(paths, key, options, enableCrossOsArchive = false) {
       return __awaiter2(this, void 0, void 0, function* () {
         const cacheServiceVersion = (0, config_1.getCacheServiceVersion)();
         core2.debug(`Cache service version: ${cacheServiceVersion}`);
@@ -70862,7 +70862,7 @@ var require_cache4 = __commonJS({
         }
       });
     }
-    exports2.saveCache = saveCache;
+    exports2.saveCache = saveCache2;
     function saveCacheV1(paths, key, options, enableCrossOsArchive = false) {
       var _a, _b, _c, _d, _e;
       return __awaiter2(this, void 0, void 0, function* () {
@@ -71079,6 +71079,12 @@ async function bootstrapSoll() {
     INSTALL_ROOT,
     "--debug"
   ]);
+  try {
+    await cache.saveCache([BINARY_PATH], cacheKey);
+    core.info("Saved soll binary to cache");
+  } catch (e) {
+    core.warning(`Failed to save cache: ${e}`);
+  }
   return BINARY_PATH;
 }
 async function getChangedFiles(baseRef) {
