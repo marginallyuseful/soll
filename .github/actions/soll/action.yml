@@ -1,0 +1,29 @@
+name: "Soll Scope Check"
+description: "Run soll affected to determine which artifacts need building"
+
+inputs:
+  base-ref:
+    description: "Git ref to diff against (e.g., origin/main, previous tag)"
+    required: true
+  force-all:
+    description: "Skip scope analysis and build everything"
+    required: false
+    default: "false"
+
+outputs:
+  build-cli:
+    description: "Whether CLI binaries need rebuilding"
+    value: ${{ steps.scope.outputs.build-cli }}
+  build-napi:
+    description: "Whether NAPI .node files need rebuilding"
+    value: ${{ steps.scope.outputs.build-napi }}
+  update-homebrew:
+    description: "Whether Homebrew formula needs updating"
+    value: ${{ steps.scope.outputs.update-homebrew }}
+  publish-npm:
+    description: "Whether npm packages need publishing"
+    value: ${{ steps.scope.outputs.publish-npm }}
+
+runs:
+  using: "node20"
+  main: "dist/index.js"
