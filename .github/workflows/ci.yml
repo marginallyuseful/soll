@@ -145,6 +145,8 @@ jobs:
   check-packages:
     needs: scope
     runs-on: blacksmith-4vcpu-ubuntu-2404
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v6
 
