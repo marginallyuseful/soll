@@ -70,21 +70,61 @@ Runs sequentially: `cargo fmt --check` → `cargo clippy -- -D warnings` → `ca
 
 Mutation testing runs every 5th plan (not every post-plan). A watermark timestamp in `docs/plans/.mutants-watermark` records the last successful run. When `cargo xtask task done` archives a plan, the confirmation output lists untested plans (archived after the watermark) and signals whether `--mutants` is due.
 
-## Blast radius analysis
+## Code navigation with soll
 
-Dog-food `soll` on this repo's own import graph to scope verification and understand change impact.
+Use `soll` as the primary tool for navigating this codebase. Prefer `soll inspect` and `soll affected` over grepping for imports or manually tracing dependencies.
+
+### Finding related files (`soll inspect`)
+
+Before reading or modifying a file, run `soll inspect` to understand its position in the graph:
 
 ```bash
-# Affected files (transitive dependents of changed files)
-cargo run --bin soll -- affected --changed <files...>
-
-# Single file edges (forward imports + reverse importedBy)
 cargo run --bin soll -- inspect <file>
 ```
 
-The `affected` command returns JSON: `data.files` (affected paths), `data.changedFiles`, `data.nodeCount`, `data.edgeCount`. Derive affected crates from paths (e.g., `crates/resolver/src/foo.rs` → `soll-resolver` crate).
+Returns JSON with `data.imports` (files this file depends on) and `data.importedBy` (files that depend on this file). Use this instead of:
+- Grepping for `use`/`import` statements to find dependencies
+- Searching for a symbol name to find consumers
+- Manually guessing which files are related
 
-Used by implementer subagents for scoped verification and by reviewers for scope/coupling checks. See the subagent-driven-development skill for details.
+**When to use:**
+- Starting work on a file — inspect it first to see its neighborhood
+- Looking for where a type/function is used — check `importedBy`
+- Understanding what a module depends on — check `imports`
+- Deciding what to read for context — read the direct imports, not random files
+
+### Understanding change impact (`soll affected`)
+
+Before committing or to scope verification, compute the affected set:
+
+```bash
+cargo run --bin soll -- affected --changed <files...>
+```
+
+Returns JSON: `data.files` (transitively affected paths), `data.changedFiles`, `data.nodeCount`, `data.edgeCount`. Use this instead of:
+- Guessing which crates might be affected
+- Running full verification when only a subset is needed
+- Manually tracing dependency chains
+
+**When to use:**
+- After modifying files — know the blast radius before verifying
+- Scoping test runs — derive affected crates from paths (e.g., `crates/resolver/src/foo.rs` → `soll-resolver`) and run `cargo nextest run -p <affected-crates>`
+- Assessing risk — a large affected set means a high-risk change; a small one means it's isolated
+- Cross-task awareness — track which files were affected by prior tasks to inform subsequent ones
+
+### Navigation patterns
+
+| Goal | Command | What to look at |
+|------|---------|-----------------|
+| "What does this file depend on?" | `soll inspect <file>` | `data.imports[].path` |
+| "What breaks if I change this?" | `soll affected --changed <file>` | `data.files[].path` |
+| "Who uses this module?" | `soll inspect <file>` | `data.importedBy[].path` |
+| "Is this change isolated?" | `soll affected --changed <files>` | `data.files` length and crate spread |
+| "What's the entry point for this crate?" | `soll inspect crates/<name>/src/lib.rs` | `data.imports` for the module tree |
+
+### Tip for subagents
+
+Implementer and reviewer subagents should use `soll affected` for scoped verification and `soll inspect` for coupling checks. See the subagent-driven-development skill for details.
 
 ## TDD Guard
 
