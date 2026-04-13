@@ -68,3 +68,4 @@ export function getAffectedTests(config: SollConfig): AffectedTestResult {
   const affectedTestFiles = tests.filter((t: string) => affectedPaths.has(t));
   return { affectedTestFiles };
 }
+// scope test
