@@ -2025,6 +2025,8 @@ version = "0.1.0"
 dependencies = [
  "criterion",
  "memchr",
+ "serde",
+ "serde_yaml",
  "soll-core",
  "tree-sitter",
  "tree-sitter-kotlin-ng",

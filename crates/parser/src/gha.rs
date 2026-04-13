@@ -1,0 +1,470 @@
+//! GitHub Actions file parser for the soll import-graph pipeline.
+//!
+//! `GitHubActionsParser` handles two distinct file types under `.github/`:
+//!
+//! - **Composite action files** (`.github/actions/<name>/action.yml`): Parsed
+//!   for `runs.steps[].uses` entries that reference local actions (`./…`). Each
+//!   local reference becomes an [`ImportRecord`] pointing to the action's
+//!   `action.yml` file. File-level exports and virtual nodes are not produced.
+//!
+//! - **Workflow files** (`.github/workflows/<name>.yml`): Each job in the
+//!   `jobs:` map becomes a [`VirtualNode`] with path `<workflow>#<job-key>`.
+//!   Imports are produced for:
+//!   - Local step `uses:` references (→ composite action files)
+//!   - `needs:` declarations (→ sibling virtual nodes)
+//!   - Job-level `uses:` (reusable workflow calls, `./…` only)
+//!
+//! The `content_hash_input` on each virtual node is a deterministic byte
+//! sequence computed from workflow-level shared keys (`on`, `env`,
+//! `permissions`, `concurrency`, `defaults`) plus the job's own YAML subtree.
+//! This enables structural diffing: if only an unrelated job changes, the
+//! hash for the unchanged job is stable, so the graph crate can skip
+//! re-running it.
+
+use serde_yaml::Value;
+use soll_core::category::Language;
+use soll_core::gha::{GhaJobInfo, GHA_JOB_KEY};
+use soll_core::path::RootRelativePath;
+use soll_core::{Annotations, DiagnosticBag, FileId, Interner, ModuleSpecifier, Span};
+
+use crate::traits::LanguageParser;
+use crate::types::{ImportRecord, ParsedFile, VirtualNode};
+
+/// Shared workflow-level keys that affect every job's hash.
+///
+/// When any of these keys change in a workflow file, all job hashes are
+/// invalidated. This is intentional: changes to `env`, `permissions`, or
+/// `concurrency` at the workflow level may affect every job's behaviour.
+const SHARED_KEYS: &[&str] = &["on", "env", "permissions", "concurrency", "defaults"];
+
+/// The languages handled by `GitHubActionsParser`.
+///
+/// Stored as a static slice so `languages()` can return a `&[Language]`
+/// without any allocation.
+static GHA_LANGUAGES: &[Language] = &[Language::GitHubActions];
+
+/// Parser for GitHub Actions workflow and composite action files.
+///
+/// Implements [`LanguageParser`] for `.yml`/`.yaml` files under `.github/`.
+/// The parser dispatches on the file path:
+/// - Workflow files (`.github/workflows/`) → produce virtual job nodes.
+/// - Composite action files (`.github/actions/`) → produce file-level imports.
+///
+/// Both parsers are stateless; creating multiple instances is cheap and safe.
+#[derive(Debug)]
+pub struct GitHubActionsParser;
+
+impl GitHubActionsParser {
+    /// Creates a new `GitHubActionsParser`.
+    ///
+    /// The parser is stateless; no resources are allocated at construction time.
+    pub fn new() -> Self {
+        Self
+    }
+}
+
+impl Default for GitHubActionsParser {
+    /// Creates a default `GitHubActionsParser`.
+    ///
+    /// Equivalent to [`GitHubActionsParser::new`].
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl LanguageParser for GitHubActionsParser {
+    fn languages(&self) -> &[Language] {
+        GHA_LANGUAGES
+    }
+
+    /// Parses a GitHub Actions YAML file and returns a [`ParsedFile`].
+    ///
+    /// Dispatches on `path`:
+    /// - Paths containing `.github/workflows/` → [`parse_workflow`]
+    /// - All other paths (composite actions) → [`parse_composite_action`]
+    ///
+    /// On YAML parse failure the function returns an empty `ParsedFile` and
+    /// records no diagnostics — invalid YAML is treated as a file with no
+    /// imports rather than a hard error, so the pipeline degrades gracefully.
+    fn parse(
+        &self,
+        source: &str,
+        path: &RootRelativePath,
+        file_id: FileId,
+        interner: &mut Interner,
+        _diagnostics: &mut DiagnosticBag,
+    ) -> ParsedFile {
+        let path_str = path.as_str();
+
+        let doc: Value = match serde_yaml::from_str(source) {
+            Ok(v) => v,
+            Err(_) => {
+                return ParsedFile {
+                    file_id,
+                    imports: vec![],
+                    exports: vec![],
+                    dynamic_imports: vec![],
+                    annotations: Annotations::new(),
+                    virtual_nodes: vec![],
+                };
+            }
+        };
+
+        if is_workflow_path(path_str) {
+            parse_workflow(doc, path_str, file_id, interner)
+        } else {
+            parse_composite_action(doc, file_id, interner)
+        }
+    }
+}
+
+/// Returns `true` when the path is a workflow file under `.github/workflows/`.
+///
+/// Used to dispatch between workflow parsing (virtual nodes per job) and
+/// composite action parsing (file-level imports).
+fn is_workflow_path(path: &str) -> bool {
+    path.contains(".github/workflows/")
+}
+
+/// Parses a composite action file and returns file-level imports.
+///
+/// Walks `runs.steps[].uses` entries. Only local references (starting with
+/// `./`) are converted to imports; external action references (e.g.
+/// `actions/checkout@v4`) are ignored because they live outside the repo.
+///
+/// The specifier for a local reference `./path/to/action` is normalised to
+/// `path/to/action/action.yml` (leading `./` stripped, `/action.yml` appended).
+fn parse_composite_action(doc: Value, file_id: FileId, interner: &mut Interner) -> ParsedFile {
+    let imports = extract_step_uses_imports(&doc, interner);
+
+    ParsedFile {
+        file_id,
+        imports,
+        exports: vec![],
+        dynamic_imports: vec![],
+        annotations: Annotations::new(),
+        virtual_nodes: vec![],
+    }
+}
+
+/// Parses a workflow file and produces one [`VirtualNode`] per job.
+///
+/// Each virtual node gets:
+/// - A `path` of `<workflow-path>#<job-key>`.
+/// - Imports from step `uses:` (local), `needs:` (sibling virtual nodes), and
+///   job-level `uses:` (reusable workflow calls, `./…` only).
+/// - A `gha.job` annotation carrying [`GhaJobInfo`].
+/// - A `content_hash_input` for structural diffing.
+fn parse_workflow(
+    doc: Value,
+    workflow_path: &str,
+    file_id: FileId,
+    interner: &mut Interner,
+) -> ParsedFile {
+    let jobs_map = match doc.get("jobs").and_then(|j| j.as_mapping()) {
+        Some(m) => m,
+        None => {
+            return ParsedFile {
+                file_id,
+                imports: vec![],
+                exports: vec![],
+                dynamic_imports: vec![],
+                annotations: Annotations::new(),
+                virtual_nodes: vec![],
+            };
+        }
+    };
+
+    // Compute shared-key bytes once and reuse for every job's hash.
+    let shared_bytes = canonicalize_shared_keys(&doc);
+
+    let mut virtual_nodes: Vec<VirtualNode> = Vec::new();
+
+    for (key_val, job_val) in jobs_map {
+        let job_key = match key_val.as_str() {
+            Some(k) => k,
+            None => continue,
+        };
+
+        let virtual_path = format!("{workflow_path}#{job_key}");
+
+        let mut imports: Vec<ImportRecord> = Vec::new();
+
+        // 1. Job-level `uses:` → reusable workflow call (local `./` only).
+        if let Some(uses_str) = job_val.get("uses").and_then(|u| u.as_str()) {
+            if let Some(specifier) = resolve_local_reusable_workflow(uses_str) {
+                let id = interner.intern(&specifier);
+                imports.push(ImportRecord {
+                    specifier: ModuleSpecifier::new(id),
+                    names: vec![],
+                    default: None,
+                    namespace: None,
+                    is_type_only: false,
+                    is_side_effect: true,
+                    span: Span { start: 0, end: 0 },
+                });
+            }
+        }
+
+        // 2. Step `uses:` → local composite action imports.
+        let step_imports = extract_step_uses_imports(job_val, interner);
+        imports.extend(step_imports);
+
+        // 3. `needs:` → sibling virtual node imports.
+        let needs_imports = extract_needs_imports(job_val, workflow_path, interner);
+        imports.extend(needs_imports);
+
+        // 4. Annotation.
+        let mut annotations = Annotations::new();
+        annotations.set_json(
+            GHA_JOB_KEY,
+            &GhaJobInfo {
+                job_key: job_key.to_owned(),
+                workflow: workflow_path.to_owned(),
+            },
+        );
+
+        // 5. Content hash input: shared keys + job subtree.
+        let job_bytes = canonicalize_yaml_value(job_val);
+        let mut content_hash_input = shared_bytes.clone();
+        content_hash_input.extend_from_slice(&job_bytes);
+
+        virtual_nodes.push(VirtualNode {
+            path: virtual_path,
+            imports,
+            exports: vec![],
+            dynamic_imports: vec![],
+            annotations,
+            content_hash_input,
+        });
+    }
+
+    ParsedFile {
+        file_id,
+        imports: vec![],
+        exports: vec![],
+        dynamic_imports: vec![],
+        annotations: Annotations::new(),
+        virtual_nodes,
+    }
+}
+
+/// Extracts step-level `uses:` imports from either a job node or an action's
+/// `runs` subtree.
+///
+/// Walks `steps[].uses` (or `runs.steps[].uses` for composite actions). Only
+/// entries starting with `./` are imported; external references are skipped.
+fn extract_step_uses_imports(node: &Value, interner: &mut Interner) -> Vec<ImportRecord> {
+    // For composite actions, steps live under `runs.steps`.
+    // For workflow jobs, steps live directly under `steps`.
+    // Try both paths and use whichever is present.
+    let steps_val = node
+        .get("steps")
+        .or_else(|| node.get("runs").and_then(|r| r.get("steps")));
+
+    let steps = match steps_val.and_then(|s| s.as_sequence()) {
+        Some(s) => s,
+        None => return vec![],
+    };
+
+    let mut imports = Vec::new();
+    for step in steps {
+        if let Some(uses_str) = step.get("uses").and_then(|u| u.as_str()) {
+            if let Some(specifier) = resolve_local_action(uses_str) {
+                let id = interner.intern(&specifier);
+                imports.push(ImportRecord {
+                    specifier: ModuleSpecifier::new(id),
+                    names: vec![],
+                    default: None,
+                    namespace: None,
+                    is_type_only: false,
+                    is_side_effect: true,
+                    span: Span { start: 0, end: 0 },
+                });
+            }
+        }
+    }
+    imports
+}
+
+/// Converts a local step `uses:` reference to a canonical `action.yml` path.
+///
+/// Input: `"./.github/actions/mise"` → Output: `".github/actions/mise/action.yml"`.
+///
+/// Returns `None` for external references (those not starting with `./`).
+fn resolve_local_action(uses: &str) -> Option<String> {
+    if !uses.starts_with("./") {
+        return None;
+    }
+    // Strip leading `./` to get `".github/actions/mise"`.
+    let without_dot_slash = &uses[2..];
+    Some(format!("{}/action.yml", without_dot_slash))
+}
+
+/// Converts a local job-level `uses:` reference to a reusable workflow path.
+///
+/// Input: `"./.github/workflows/deploy.yml"` → Output: `".github/workflows/deploy.yml"`.
+///
+/// Returns `None` for external references (those not starting with `./`).
+fn resolve_local_reusable_workflow(uses: &str) -> Option<String> {
+    if !uses.starts_with("./") {
+        return None;
+    }
+    // Strip leading `./` to get the relative path.
+    Some(uses[2..].to_owned())
+}
+
+/// Extracts `needs:` entries and maps them to sibling virtual node specifiers.
+///
+/// `needs:` can be a string (`needs: scope`) or a sequence (`needs: [scope, build]`).
+/// Each entry is mapped to `<workflow-path>#<need-key>`.
+fn extract_needs_imports(
+    job_val: &Value,
+    workflow_path: &str,
+    interner: &mut Interner,
+) -> Vec<ImportRecord> {
+    let needs_val = match job_val.get("needs") {
+        Some(v) => v,
+        None => return vec![],
+    };
+
+    let mut imports = Vec::new();
+
+    let needs_keys: Vec<&str> = if let Some(s) = needs_val.as_str() {
+        vec![s]
+    } else if let Some(seq) = needs_val.as_sequence() {
+        seq.iter().filter_map(|v| v.as_str()).collect()
+    } else {
+        vec![]
+    };
+
+    for need_key in needs_keys {
+        let specifier_str = format!("{workflow_path}#{need_key}");
+        let id = interner.intern(&specifier_str);
+        imports.push(ImportRecord {
+            specifier: ModuleSpecifier::new(id),
+            names: vec![],
+            default: None,
+            namespace: None,
+            is_type_only: false,
+            is_side_effect: true,
+            span: Span { start: 0, end: 0 },
+        });
+    }
+
+    imports
+}
+
+/// Produces deterministic canonical bytes for the workflow-level shared keys.
+///
+/// Only the keys in [`SHARED_KEYS`] are included. The output is the
+/// canonicalized YAML for a mapping containing just those keys, sorted by key
+/// name. This is combined with each job's canonical bytes to form the
+/// `content_hash_input` for structural diffing.
+///
+/// This function is `pub(crate)` so Task 5's structural diff module can reuse it.
+pub(crate) fn canonicalize_shared_keys(doc: &Value) -> Vec<u8> {
+    let mut pairs: Vec<(&str, &Value)> = SHARED_KEYS
+        .iter()
+        .filter_map(|&k| doc.get(k).map(|v| (k, v)))
+        .collect();
+    // Sort by key for determinism (SHARED_KEYS ordering is already sorted
+    // alphabetically, but explicit sort makes the contract clear).
+    pairs.sort_by_key(|(k, _)| *k);
+
+    let mut out = Vec::new();
+    for (k, v) in pairs {
+        // Key bytes + null separator.
+        out.extend_from_slice(k.as_bytes());
+        out.push(0u8);
+        out.extend_from_slice(&canonicalize_yaml_value(v));
+        out.push(0u8);
+    }
+    out
+}
+
+/// Produces deterministic canonical bytes for an arbitrary YAML value.
+///
+/// - **Mappings** are serialized with keys sorted lexicographically, then
+///   recursed. This ensures that `{b: 1, a: 2}` and `{a: 2, b: 1}` produce
+///   the same bytes.
+/// - **Sequences** preserve insertion order and recurse into each element.
+/// - **Scalars** use the YAML debug representation.
+///
+/// This function is `pub(crate)` so Task 5's structural diff module can reuse it.
+pub(crate) fn canonicalize_yaml_value(value: &Value) -> Vec<u8> {
+    let mut out = Vec::new();
+    canonicalize_into(value, &mut out);
+    out
+}
+
+/// Recursive helper for [`canonicalize_yaml_value`].
+///
+/// Writes canonical bytes for `value` into `out` using a simple
+/// length-prefixed scheme:
+/// - `M<n>` followed by `n` sorted key-value pairs for mappings.
+/// - `S<n>` followed by `n` elements for sequences.
+/// - `V<len>:<text>` for scalars.
+/// - `N` for null.
+fn canonicalize_into(value: &Value, out: &mut Vec<u8>) {
+    match value {
+        Value::Null => {
+            out.push(b'N');
+        }
+        Value::Bool(b) => {
+            out.push(b'V');
+            out.extend_from_slice(if *b { b"true" } else { b"false" });
+            out.push(0u8);
+        }
+        Value::Number(n) => {
+            out.push(b'V');
+            out.extend_from_slice(n.to_string().as_bytes());
+            out.push(0u8);
+        }
+        Value::String(s) => {
+            out.push(b'V');
+            out.extend_from_slice(s.as_bytes());
+            out.push(0u8);
+        }
+        Value::Sequence(seq) => {
+            out.push(b'S');
+            // Length prefix as varint (simple u64 LE for clarity).
+            out.extend_from_slice(&(seq.len() as u64).to_le_bytes());
+            for elem in seq {
+                canonicalize_into(elem, out);
+            }
+        }
+        Value::Mapping(map) => {
+            out.push(b'M');
+            out.extend_from_slice(&(map.len() as u64).to_le_bytes());
+            // Sort keys for determinism.
+            let mut pairs: Vec<(&Value, &Value)> = map.iter().collect();
+            pairs.sort_by(|(a, _), (b, _)| {
+                let a_str = value_to_sort_key(a);
+                let b_str = value_to_sort_key(b);
+                a_str.cmp(&b_str)
+            });
+            for (k, v) in pairs {
+                canonicalize_into(k, out);
+                canonicalize_into(v, out);
+            }
+        }
+        Value::Tagged(tagged) => {
+            // Treat tagged values the same as their inner value for hashing.
+            canonicalize_into(&tagged.value, out);
+        }
+    }
+}
+
+/// Converts a YAML value to a string suitable for sort-key comparison.
+///
+/// Used when sorting mapping keys in [`canonicalize_into`]. Non-string keys
+/// (uncommon in YAML) fall back to an empty string so they sort consistently.
+fn value_to_sort_key(value: &Value) -> String {
+    match value {
+        Value::String(s) => s.clone(),
+        Value::Number(n) => n.to_string(),
+        Value::Bool(b) => b.to_string(),
+        _ => String::new(),
+    }
+}

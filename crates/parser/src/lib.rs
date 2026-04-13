@@ -5,6 +5,7 @@
 //! hand-written byte-level lexer for PHP files. The parsed output feeds into
 //! the graph crate for DAG construction.
 
+pub mod gha;
 pub mod kotlin;
 pub mod php;
 pub mod rust;
@@ -13,6 +14,7 @@ pub mod traits;
 pub mod ts_parser;
 pub mod types;
 
+pub use gha::GitHubActionsParser;
 pub use kotlin::KotlinParser;
 pub use php::PhpParser;
 pub use rust::RustParser;
