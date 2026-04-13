@@ -11,7 +11,7 @@ jest.mock("-/packages/jest/src/index.ts", () => ({
   getAffectedTests: jest.fn(),
 }));
 
-import { getChangedFiles } from "-/crates/napi/src/index.ts";
+import { getChangedFiles, getGitRoot } from "-/crates/napi/src/index.ts";
 import { getAffectedTests } from "-/packages/jest/src/index.ts";
 import SollSequencer from "-/packages/jest/src/sequencer.ts";
 import type { TestSequencerOptions } from "@jest/test-sequencer";
@@ -26,6 +26,9 @@ function sequencerOptions(overrides?: Partial<TestSequencerOptions["globalConfig
 
 const mockedGetChangedFiles = getChangedFiles as jest.MockedFunction<
   typeof getChangedFiles
+>;
+const mockedGetGitRoot = getGitRoot as jest.MockedFunction<
+  typeof getGitRoot
 >;
 const mockedGetAffectedTests = getAffectedTests as jest.MockedFunction<
   typeof getAffectedTests
@@ -205,6 +208,34 @@ describe("sequencer — SollSequencer", () => {
     const sequencer = new SollSequencer(sequencerOptions());
     const result = await sequencer.sort([]);
     expect(result).toEqual([]);
+  });
+
+  test("sequencer passes gitRoot (not rootDir) to getChangedFiles in monorepo", async () => {
+    // Regression: rootDir is a subdirectory (e.g. apps/automerge), not the git root.
+    // getChangedFiles must receive the git root, not rootDir.
+    mockedGetGitRoot.mockReturnValue("/repo");
+    mockedGetChangedFiles.mockReturnValue(["/repo/apps/automerge/src/a.ts"]);
+    mockedGetAffectedTests.mockReturnValue({
+      affectedTestFiles: ["/repo/apps/automerge/src/__tests__/a.test.ts"],
+    });
+
+    const mockExit = jest
+      .spyOn(process, "exit")
+      .mockImplementation(() => undefined as never);
+
+    try {
+      const sequencer = new SollSequencer(sequencerOptions());
+      const test = makeTest("/repo/apps/automerge/src/__tests__/a.test.ts");
+      (test.context.config as { rootDir: string }).rootDir = "/repo/apps/automerge";
+
+      await sequencer.sort([test]);
+
+      expect(mockedGetGitRoot).toHaveBeenCalledWith("/repo/apps/automerge");
+      expect(mockedGetChangedFiles).toHaveBeenCalledWith("/repo");
+    } finally {
+      mockedGetGitRoot.mockImplementation((cwd: string) => cwd);
+      mockExit.mockRestore();
+    }
   });
 
   test("sequencer returns all tests when --all flag is present", async () => {
