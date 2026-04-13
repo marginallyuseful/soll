@@ -295,7 +295,8 @@ impl FactsPipelineBuilder {
 
         // Phase 2: Build base graph (nodes only, no edges) — measure wall-clock time.
         let base_graph_start = Instant::now();
-        let mut graph = BaseGraphBuilder::build(&facts, input.files, input.root, &mut self.interner);
+        let mut graph =
+            BaseGraphBuilder::build(&facts, input.files, input.root, &mut self.interner);
         let base_graph_ms = base_graph_start.elapsed().as_millis() as u64;
 
         // Phase 3: Run the reducer pipeline — returns per-reducer timing.
@@ -404,7 +405,8 @@ impl FactsPipelineBuilder {
         let facts_ms = facts_start.elapsed().as_millis() as u64;
 
         let base_graph_start = Instant::now();
-        let mut graph = BaseGraphBuilder::build(&facts, input.files, input.root, &mut self.interner);
+        let mut graph =
+            BaseGraphBuilder::build(&facts, input.files, input.root, &mut self.interner);
         let base_graph_ms = base_graph_start.elapsed().as_millis() as u64;
 
         let pre_resolved_map = self

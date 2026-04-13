@@ -106,45 +106,57 @@ const workspaceRoot = resolve(packageRoot, "..", "..");
 
 const info = platformInfo();
 
-const candidates: string[] = [
-  // 1. Platform-specific npm optional dependency (published layout)
-  info ? join(packageRoot, "node_modules", "@marginallyuseful", `soll-native-${info.packageSuffix}`, info.nodeFile) : null,
-  // 2. Prebuilt alongside package root (placed by `node build.mjs` or CI artifact download)
-  info ? join(packageRoot, info.nodeFile) : null,
-  // 3. Generic prebuilt name
-  join(packageRoot, "soll-native.node"),
-  // 4. Raw cargo debug output (macOS dylib)
-  join(workspaceRoot, "target", "debug", "libsoll_napi.dylib"),
-  // 5. Raw cargo debug output (Linux .so)
-  join(workspaceRoot, "target", "debug", "libsoll_napi.so"),
-  // 6. Raw cargo debug output (Windows .dll)
-  join(workspaceRoot, "target", "debug", "soll_napi.dll"),
-  // 7. Release builds
-  join(workspaceRoot, "target", "release", "libsoll_napi.dylib"),
-  join(workspaceRoot, "target", "release", "libsoll_napi.so"),
-  join(workspaceRoot, "target", "release", "soll_napi.dll"),
-].filter((c): c is string => c !== null);
-
 let nativeBinding: NativeBindings | null = null;
 const errors: string[] = [];
 
-for (const candidate of candidates) {
-  if (!existsSync(candidate)) continue;
+// 1. Try platform-specific npm optional dependency via Node's module resolution.
+//    This handles hoisting correctly — npm may place the package at any ancestor node_modules/.
+if (info) {
+  const platformPkg = `@marginallyuseful/soll-native-${info.packageSuffix}`;
   try {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
-    nativeBinding = require(candidate) as NativeBindings;
-    break;
+    nativeBinding = require(platformPkg) as NativeBindings;
   } catch (err) {
-    errors.push(`  ${candidate}: ${(err as Error).message}`);
+    errors.push(`  ${platformPkg}: ${(err as Error).message}`);
+  }
+}
+
+// 2. Fallback: file-based candidates for development and local builds.
+if (!nativeBinding) {
+  const candidates: string[] = [
+    // Prebuilt alongside package root (placed by `node build.mjs` or CI artifact download)
+    info ? join(packageRoot, info.nodeFile) : null,
+    // Generic prebuilt name
+    join(packageRoot, "soll-native.node"),
+    // Raw cargo debug output (macOS dylib)
+    join(workspaceRoot, "target", "debug", "libsoll_napi.dylib"),
+    // Raw cargo debug output (Linux .so)
+    join(workspaceRoot, "target", "debug", "libsoll_napi.so"),
+    // Raw cargo debug output (Windows .dll)
+    join(workspaceRoot, "target", "debug", "soll_napi.dll"),
+    // Release builds
+    join(workspaceRoot, "target", "release", "libsoll_napi.dylib"),
+    join(workspaceRoot, "target", "release", "libsoll_napi.so"),
+    join(workspaceRoot, "target", "release", "soll_napi.dll"),
+  ].filter((c): c is string => c !== null);
+
+  for (const candidate of candidates) {
+    if (!existsSync(candidate)) continue;
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      nativeBinding = require(candidate) as NativeBindings;
+      break;
+    } catch (err) {
+      errors.push(`  ${candidate}: ${(err as Error).message}`);
+    }
   }
 }
 
 if (!nativeBinding) {
-  const tried = candidates.map((c) => `  - ${c}`).join("\n");
   const errDetail = errors.length ? `\nErrors:\n${errors.join("\n")}` : "";
   throw new Error(
     `@marginallyuseful/soll-native: could not load the native binary.\n` +
-      `Tried:\n${tried}\n\n` +
+      `No platform-specific package found and no local build available.\n\n` +
       `Build it first:\n  pnpm --filter @marginallyuseful/soll-native build\n` +
       `(run from the workspace root)${errDetail}`
   );
