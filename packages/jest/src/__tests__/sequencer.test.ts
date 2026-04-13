@@ -4,7 +4,7 @@ import type { Test, TestContext } from "@jest/test-result";
 jest.mock("-/crates/napi/src/index.ts", () => ({
   Soll: jest.fn(),
   getChangedFiles: jest.fn(),
-  getGitRoot: jest.fn((cwd: string) => cwd),
+  getGitRoot: jest.fn((cwd?: string) => cwd ?? ""),
 }));
 
 jest.mock("-/packages/jest/src/index.ts", () => ({
@@ -233,7 +233,7 @@ describe("sequencer — SollSequencer", () => {
       expect(mockedGetGitRoot).toHaveBeenCalledWith("/repo/apps/automerge");
       expect(mockedGetChangedFiles).toHaveBeenCalledWith("/repo");
     } finally {
-      mockedGetGitRoot.mockImplementation((cwd: string) => cwd);
+      mockedGetGitRoot.mockImplementation((cwd?: string) => cwd ?? "");
       mockExit.mockRestore();
     }
   });
