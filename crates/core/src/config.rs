@@ -35,6 +35,9 @@ pub struct SollConfig {
     /// Static analysis settings.
     #[serde(default)]
     pub analysis: AnalysisConfig,
+    /// Cache behavior settings.
+    #[serde(default)]
+    pub cache: CacheConfig,
 }
 
 /// Known provision names that map to config fields.
@@ -73,6 +76,7 @@ impl SollConfig {
                 barrels: false,
                 rust_test_filters: false,
             },
+            cache: CacheConfig::default(),
         }
     }
 
@@ -92,6 +96,7 @@ impl SollConfig {
                 barrels: true,
                 rust_test_filters: true,
             },
+            cache: CacheConfig::default(),
         }
     }
 
@@ -236,6 +241,36 @@ impl Default for AnalysisConfig {
         Self {
             barrels: true,
             rust_test_filters: false,
+        }
+    }
+}
+
+/// Configuration for graph cache behavior.
+///
+/// Controls how the graph cache is invalidated. By default the cache includes
+/// a hash of the soll binary's source code so that upgrading soll (or adding
+/// new language support) automatically rebuilds the graph. Repos that ARE soll
+/// (where every commit changes the source) should set `source-versioned = false`
+/// to avoid permanent cache misses.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct CacheConfig {
+    /// When `true`, the graph cache invalidation key includes a hash of soll's
+    /// own source code and dependency versions. This ensures that upgrading soll
+    /// (e.g., adding GHA language support) triggers a full graph rebuild.
+    ///
+    /// Set to `false` for repos that ARE the soll codebase, where every commit
+    /// changes the source hash and would cause permanent cache misses.
+    ///
+    /// Default: `true`.
+    #[serde(default = "default_true")]
+    pub source_versioned: bool,
+}
+
+impl Default for CacheConfig {
+    fn default() -> Self {
+        Self {
+            source_versioned: true,
         }
     }
 }

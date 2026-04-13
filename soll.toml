@@ -9,3 +9,10 @@ package-manager = false
 [analysis]
 barrels = false
 rust-test-filters = true
+
+[cache]
+# Disable source-versioned cache key for the soll repo itself.
+# Every commit changes soll's source code, which would permanently
+# invalidate the graph cache. Other repos using soll as a binary
+# tool should leave this at the default (true).
+source-versioned = false
