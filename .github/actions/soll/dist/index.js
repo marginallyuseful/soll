@@ -71177,16 +71177,26 @@ function dedup(entries) {
 var CACHE_KEY_PREFIX = "soll-binary-";
 var INSTALL_ROOT = `${process.env.HOME ?? "/home/runner"}/.local`;
 var BINARY_PATH = `${INSTALL_ROOT}/bin/soll`;
-function lockfileHash() {
+async function sourceHash() {
+  let treeHash = "";
   try {
-    const content = fs.readFileSync("Cargo.lock");
-    return crypto2.createHash("sha256").update(content).digest("hex").slice(0, 16);
+    await exec.exec("git", ["rev-parse", "HEAD:crates"], {
+      listeners: { stdout: (data) => treeHash += data.toString().trim() },
+      silent: true
+    });
   } catch {
-    return "no-lockfile";
+    treeHash = "no-tree";
+  }
+  try {
+    const lockContent = fs.readFileSync("Cargo.lock");
+    const lockHash = crypto2.createHash("sha256").update(lockContent).digest("hex").slice(0, 8);
+    return `${lockHash}-${treeHash.slice(0, 8)}`;
+  } catch {
+    return `no-lockfile-${treeHash.slice(0, 8)}`;
   }
 }
 async function bootstrapSoll() {
-  const hash = lockfileHash();
+  const hash = await sourceHash();
   const cacheKey = `${CACHE_KEY_PREFIX}${hash}-${process.env.GITHUB_SHA}`;
   const restoreKeys = [`${CACHE_KEY_PREFIX}${hash}-`];
   const hit = await cache.restoreCache([BINARY_PATH], cacheKey, restoreKeys);

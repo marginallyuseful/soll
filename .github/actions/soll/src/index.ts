@@ -10,19 +10,31 @@ const INSTALL_ROOT =
   `${process.env.HOME ?? "/home/runner"}/.local`;
 const BINARY_PATH = `${INSTALL_ROOT}/bin/soll`;
 
-/** Hash Cargo.lock to detect dependency/source changes that require a fresh build. */
-function lockfileHash(): string {
+/** Hash of Cargo.lock + crates/ tree to detect when the soll binary needs rebuilding. */
+async function sourceHash(): Promise<string> {
+  // git tree hash of crates/ captures all source changes without reading every file.
+  let treeHash = "";
   try {
-    const content = fs.readFileSync("Cargo.lock");
-    return crypto.createHash("sha256").update(content).digest("hex").slice(0, 16);
+    await exec.exec("git", ["rev-parse", "HEAD:crates"], {
+      listeners: { stdout: (data) => (treeHash += data.toString().trim()) },
+      silent: true,
+    });
   } catch {
-    return "no-lockfile";
+    treeHash = "no-tree";
+  }
+
+  try {
+    const lockContent = fs.readFileSync("Cargo.lock");
+    const lockHash = crypto.createHash("sha256").update(lockContent).digest("hex").slice(0, 8);
+    return `${lockHash}-${treeHash.slice(0, 8)}`;
+  } catch {
+    return `no-lockfile-${treeHash.slice(0, 8)}`;
   }
 }
 
 /** Restore cached soll binary, falling back to cargo install. */
 async function bootstrapSoll(): Promise<string> {
-  const hash = lockfileHash();
+  const hash = await sourceHash();
   const cacheKey = `${CACHE_KEY_PREFIX}${hash}-${process.env.GITHUB_SHA}`;
   const restoreKeys = [`${CACHE_KEY_PREFIX}${hash}-`];
   const hit = await cache.restoreCache([BINARY_PATH], cacheKey, restoreKeys);
