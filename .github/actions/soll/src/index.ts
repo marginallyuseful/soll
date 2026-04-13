@@ -1,6 +1,8 @@
 import * as core from "@actions/core";
 import * as exec from "@actions/exec";
 import * as cache from "@actions/cache";
+import * as crypto from "crypto";
+import * as fs from "fs";
 import { determineScope, type AffectedFileEntry } from "./scope";
 
 const CACHE_KEY_PREFIX = "soll-binary-";
@@ -8,10 +10,21 @@ const INSTALL_ROOT =
   `${process.env.HOME ?? "/home/runner"}/.local`;
 const BINARY_PATH = `${INSTALL_ROOT}/bin/soll`;
 
+/** Hash Cargo.lock to detect dependency/source changes that require a fresh build. */
+function lockfileHash(): string {
+  try {
+    const content = fs.readFileSync("Cargo.lock");
+    return crypto.createHash("sha256").update(content).digest("hex").slice(0, 16);
+  } catch {
+    return "no-lockfile";
+  }
+}
+
 /** Restore cached soll binary, falling back to cargo install. */
 async function bootstrapSoll(): Promise<string> {
-  const cacheKey = `${CACHE_KEY_PREFIX}${process.env.GITHUB_SHA}`;
-  const restoreKeys = [CACHE_KEY_PREFIX];
+  const hash = lockfileHash();
+  const cacheKey = `${CACHE_KEY_PREFIX}${hash}-${process.env.GITHUB_SHA}`;
+  const restoreKeys = [`${CACHE_KEY_PREFIX}${hash}-`];
   const hit = await cache.restoreCache([BINARY_PATH], cacheKey, restoreKeys);
 
   if (hit) {
