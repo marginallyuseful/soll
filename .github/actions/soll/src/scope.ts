@@ -15,19 +15,6 @@ export interface ScopeOutputs {
 }
 
 /**
- * CI job dependency graph — maps each job to its direct `needs`.
- * Must mirror the `needs:` declarations in ci.yml.
- * `scope` is omitted because it always runs and has no scope output.
- */
-const NEEDS_GRAPH: Record<string, string[]> = {
-  "build-cli": [],
-  "build-napi": [],
-  "check-packages": ["build-napi"],
-  "publish-npm": ["build-napi", "check-packages"],
-  "publish-homebrew": ["build-cli"],
-};
-
-/**
  * Path-prefix rules that map affected file paths to directly-triggered CI jobs.
  * Evaluated against both affected files (transitive dependents) and changed files.
  */
@@ -43,12 +30,15 @@ const PATH_JOB_RULES: ReadonlyArray<[prefix: string, job: string]> = [
  * depends on its artifact. Without this, GitHub Actions would skip
  * check-packages when its `needs` job was skipped.
  */
-export function expandNeeds(jobs: Set<string>): Set<string> {
+export function expandNeeds(
+  jobs: Set<string>,
+  needsGraph: Readonly<Record<string, readonly string[]>>,
+): Set<string> {
   const result = new Set(jobs);
   const queue = [...jobs];
   while (queue.length > 0) {
     const job = queue.pop()!;
-    for (const dep of NEEDS_GRAPH[job] ?? []) {
+    for (const dep of needsGraph[job] ?? []) {
       if (!result.has(dep)) {
         result.add(dep);
         queue.push(dep);
@@ -69,6 +59,7 @@ export function expandNeeds(jobs: Set<string>): Set<string> {
 export function determineScope(
   affectedFiles: readonly AffectedFileEntry[],
   changedFiles: readonly AffectedFileEntry[],
+  needsGraph: Readonly<Record<string, readonly string[]>>,
 ): ScopeOutputs {
   // Cargo.lock changes affect all Rust builds
   if (changedFiles.some((f) => f.path === "Cargo.lock")) {
@@ -94,7 +85,7 @@ export function determineScope(
   }
 
   // Phase 2: Backwards needs tracing — if a job must run, its dependencies must too
-  const allJobs = expandNeeds(directJobs);
+  const allJobs = expandNeeds(directJobs, needsGraph);
 
   // Phase 3: Map to scope outputs
   const buildCli = allJobs.has("build-cli");

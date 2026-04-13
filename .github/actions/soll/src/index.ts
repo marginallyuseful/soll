@@ -3,6 +3,8 @@ import * as exec from "@actions/exec";
 import * as cache from "@actions/cache";
 import * as crypto from "crypto";
 import * as fs from "fs";
+import * as path from "path";
+import { parse as parseYaml } from "yaml";
 import { determineScope, type AffectedFileEntry } from "./scope";
 
 const CACHE_KEY_PREFIX = "soll-binary-";
@@ -52,6 +54,46 @@ async function bootstrapSoll(): Promise<string> {
   }
 
   return BINARY_PATH;
+}
+
+/**
+ * Parse the `needs` graph from all workflow YAML files in `.github/workflows/`.
+ * Returns a map from job key to its direct dependency job keys.
+ */
+function parseNeedsGraph(): Record<string, string[]> {
+  const graph: Record<string, string[]> = {};
+  const workflowDir = ".github/workflows";
+
+  let files: string[];
+  try {
+    files = fs.readdirSync(workflowDir).filter((f) => f.endsWith(".yml") || f.endsWith(".yaml"));
+  } catch {
+    core.warning("Could not read .github/workflows/ — needs graph will be empty");
+    return graph;
+  }
+
+  for (const file of files) {
+    try {
+      const content = fs.readFileSync(path.join(workflowDir, file), "utf-8");
+      const workflow = parseYaml(content);
+      if (!workflow?.jobs) continue;
+
+      for (const [jobKey, job] of Object.entries(workflow.jobs)) {
+        const needs = (job as Record<string, unknown>).needs;
+        if (needs == null) {
+          graph[jobKey] ??= [];
+        } else if (typeof needs === "string") {
+          graph[jobKey] = [needs];
+        } else if (Array.isArray(needs)) {
+          graph[jobKey] = needs as string[];
+        }
+      }
+    } catch (e) {
+      core.debug(`Failed to parse workflow ${file}: ${e}`);
+    }
+  }
+
+  return graph;
 }
 
 /** Run soll affected --base and return the affected + changed file lists, or null on failure. */
@@ -110,7 +152,10 @@ async function run(): Promise<void> {
     const { affectedFiles, changedFiles } = result;
     core.info(`Affected files: ${affectedFiles.length}, Changed files: ${changedFiles.length}`);
 
-    const scope = determineScope(affectedFiles, changedFiles);
+    const needsGraph = parseNeedsGraph();
+    core.debug(`Needs graph: ${JSON.stringify(needsGraph)}`);
+
+    const scope = determineScope(affectedFiles, changedFiles, needsGraph);
     core.setOutput("build-cli", scope.buildCli);
     core.setOutput("build-napi", scope.buildNapi);
     core.setOutput("update-homebrew", scope.updateHomebrew);

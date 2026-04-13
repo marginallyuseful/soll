@@ -1,4 +1,14 @@
-import { determineScope, expandNeeds, type AffectedFileEntry, type ScopeOutputs } from "../scope";
+import { determineScope, expandNeeds, type AffectedFileEntry } from "../scope";
+
+/** Needs graph matching ci.yml — tests use this to stay in sync with the real workflow. */
+const NEEDS_GRAPH: Record<string, string[]> = {
+  "scope": [],
+  "build-cli": ["scope"],
+  "build-napi": ["scope"],
+  "check-packages": ["scope", "build-napi"],
+  "publish-npm": ["scope", "build-napi", "check-packages"],
+  "publish-homebrew": ["scope", "build-cli"],
+};
 
 function file(path: string, annotations: Record<string, unknown> = {}): AffectedFileEntry {
   return { path, annotations };
@@ -11,52 +21,63 @@ function job(workflow: string, jobKey: string): AffectedFileEntry {
   };
 }
 
+function scope(
+  affected: AffectedFileEntry[],
+  changed: AffectedFileEntry[],
+) {
+  return determineScope(affected, changed, NEEDS_GRAPH);
+}
+
 describe("expandNeeds", () => {
   it("returns input unchanged when jobs have no dependencies", () => {
-    const result = expandNeeds(new Set(["build-cli"]));
-    expect(result).toEqual(new Set(["build-cli"]));
+    const result = expandNeeds(new Set(["build-cli"]), NEEDS_GRAPH);
+    expect(result).toContain("build-cli");
+    expect(result).toContain("scope");
   });
 
   it("adds build-napi when check-packages is triggered", () => {
-    const result = expandNeeds(new Set(["check-packages"]));
+    const result = expandNeeds(new Set(["check-packages"]), NEEDS_GRAPH);
     expect(result).toContain("check-packages");
     expect(result).toContain("build-napi");
+    expect(result).toContain("scope");
   });
 
   it("adds transitive dependencies for publish-npm", () => {
-    const result = expandNeeds(new Set(["publish-npm"]));
+    const result = expandNeeds(new Set(["publish-npm"]), NEEDS_GRAPH);
     expect(result).toContain("publish-npm");
     expect(result).toContain("check-packages");
     expect(result).toContain("build-napi");
+    expect(result).toContain("scope");
   });
 
   it("adds build-cli when publish-homebrew is triggered", () => {
-    const result = expandNeeds(new Set(["publish-homebrew"]));
+    const result = expandNeeds(new Set(["publish-homebrew"]), NEEDS_GRAPH);
     expect(result).toContain("publish-homebrew");
     expect(result).toContain("build-cli");
+    expect(result).toContain("scope");
   });
 
   it("handles unknown jobs gracefully", () => {
-    const result = expandNeeds(new Set(["unknown-job"]));
+    const result = expandNeeds(new Set(["unknown-job"]), NEEDS_GRAPH);
     expect(result).toEqual(new Set(["unknown-job"]));
   });
 });
 
 describe("determineScope", () => {
   it("marks CLI rebuild when cli crate is affected", () => {
-    const result = determineScope([file("crates/cli/src/main.rs")], [file("crates/cli/src/main.rs")]);
+    const result = scope([file("crates/cli/src/main.rs")], [file("crates/cli/src/main.rs")]);
     expect(result.buildCli).toBe(true);
     expect(result.buildNapi).toBe(false);
   });
 
   it("marks NAPI rebuild when napi crate is affected", () => {
-    const result = determineScope([file("crates/napi/src/lib.rs")], [file("crates/napi/src/lib.rs")]);
+    const result = scope([file("crates/napi/src/lib.rs")], [file("crates/napi/src/lib.rs")]);
     expect(result.buildNapi).toBe(true);
     expect(result.buildCli).toBe(false);
   });
 
   it("marks both when shared crate is affected", () => {
-    const result = determineScope(
+    const result = scope(
       [file("crates/core/src/lib.rs"), file("crates/cli/src/main.rs"), file("crates/napi/src/lib.rs")],
       [file("crates/core/src/lib.rs")],
     );
@@ -65,12 +86,12 @@ describe("determineScope", () => {
   });
 
   it("rebuilds everything when Cargo.lock changes", () => {
-    const result = determineScope([], [file("Cargo.lock")]);
+    const result = scope([], [file("Cargo.lock")]);
     expect(result).toEqual({ buildCli: true, buildNapi: true, updateHomebrew: true, publishNpm: true });
   });
 
   it("marks build-cli when build-cli job is affected via annotation", () => {
-    const result = determineScope(
+    const result = scope(
       [job(".github/workflows/ci.yml", "build-cli")],
       [file(".github/actions/build-cli/action.yml")],
     );
@@ -79,7 +100,7 @@ describe("determineScope", () => {
   });
 
   it("marks build-napi when build-napi job is affected via annotation", () => {
-    const result = determineScope(
+    const result = scope(
       [job(".github/workflows/ci.yml", "build-napi")],
       [file(".github/actions/build-napi/action.yml")],
     );
@@ -88,7 +109,7 @@ describe("determineScope", () => {
   });
 
   it("does NOT force-all when workflow file changes", () => {
-    const result = determineScope(
+    const result = scope(
       [job(".github/workflows/ci.yml", "build-napi")],
       [file(".github/workflows/ci.yml")],
     );
@@ -97,30 +118,30 @@ describe("determineScope", () => {
   });
 
   it("triggers Homebrew update when CLI needs rebuild", () => {
-    const result = determineScope([file("crates/cli/src/main.rs")], [file("crates/cli/src/main.rs")]);
+    const result = scope([file("crates/cli/src/main.rs")], [file("crates/cli/src/main.rs")]);
     expect(result.buildCli).toBe(true);
     expect(result.updateHomebrew).toBe(true);
   });
 
   it("triggers npm publish when NAPI needs rebuild", () => {
-    const result = determineScope([file("crates/napi/src/lib.rs")], [file("crates/napi/src/lib.rs")]);
+    const result = scope([file("crates/napi/src/lib.rs")], [file("crates/napi/src/lib.rs")]);
     expect(result.buildNapi).toBe(true);
     expect(result.publishNpm).toBe(true);
   });
 
   it("returns all false when only docs change", () => {
-    const result = determineScope([], [file("docs/README.md")]);
+    const result = scope([], [file("docs/README.md")]);
     expect(result).toEqual({ buildCli: false, buildNapi: false, updateHomebrew: false, publishNpm: false });
   });
 
   it("handles check-packages job annotation triggering npm publish", () => {
-    const result = determineScope([job(".github/workflows/ci.yml", "check-packages")], []);
+    const result = scope([job(".github/workflows/ci.yml", "check-packages")], []);
     expect(result.publishNpm).toBe(true);
   });
 
   // Needs-backwards tracing
   it("triggers build-napi when packages/ change (check-packages needs build-napi)", () => {
-    const result = determineScope(
+    const result = scope(
       [file("packages/jest/src/index.ts")],
       [file("packages/jest/src/index.ts")],
     );
@@ -130,7 +151,7 @@ describe("determineScope", () => {
   });
 
   it("triggers build-napi when check-packages annotation fires", () => {
-    const result = determineScope(
+    const result = scope(
       [job(".github/workflows/ci.yml", "check-packages")],
       [file(".github/workflows/ci.yml")],
     );
@@ -138,7 +159,7 @@ describe("determineScope", () => {
   });
 
   it("triggers build-cli when publish-homebrew annotation fires", () => {
-    const result = determineScope(
+    const result = scope(
       [job(".github/workflows/ci.yml", "publish-homebrew")],
       [file(".github/workflows/ci.yml")],
     );
@@ -147,11 +168,22 @@ describe("determineScope", () => {
   });
 
   it("triggers full chain when publish-npm annotation fires", () => {
-    const result = determineScope(
+    const result = scope(
       [job(".github/workflows/ci.yml", "publish-npm")],
       [file(".github/workflows/ci.yml")],
     );
     expect(result.buildNapi).toBe(true);
     expect(result.publishNpm).toBe(true);
+  });
+
+  it("works with empty needs graph (no backwards expansion)", () => {
+    const result = determineScope(
+      [file("packages/jest/src/index.ts")],
+      [file("packages/jest/src/index.ts")],
+      {},
+    );
+    // check-packages triggered but no needs expansion, so build-napi stays false
+    expect(result.buildNapi).toBe(false);
+    expect(result.buildCli).toBe(false);
   });
 });
