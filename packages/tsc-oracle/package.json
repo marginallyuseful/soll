@@ -17,14 +17,17 @@
     "typescript": "^5.0.0"
   },
   "devDependencies": {
+    "@swc/core": "*",
+    "@swc/jest": "^0.2.39",
+    "@types/jest": "^30.0.0",
     "@types/node": "^20.0.0",
-    "@types/jest": "^29.0.0",
-    "jest": "^29.0.0",
-    "ts-jest": "^29.0.0",
+    "jest": "^30.0.0",
     "typescript": "^5.0.0"
   },
   "jest": {
-    "preset": "ts-jest",
+    "transform": {
+      "^.+\\.tsx?$": "@swc/jest"
+    },
     "testEnvironment": "node",
     "testMatch": [
       "**/__tests__/**/*.test.ts"

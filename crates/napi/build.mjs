@@ -25,8 +25,8 @@ const cargoFlags = isRelease ? "--release" : "";
 // Workspace root is 2 directories up from crates/napi/.
 const workspaceRoot = resolve(__dirname, "..", "..");
 
-console.log(`==> Building soll-native (${profile})...`);
-execSync(`cargo build ${cargoFlags} -p soll-native`, {
+console.log(`==> Building soll-napi (${profile})...`);
+execSync(`cargo build ${cargoFlags} -p soll-napi`, {
   cwd: workspaceRoot,
   stdio: "inherit",
 });
