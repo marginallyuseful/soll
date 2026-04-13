@@ -165,16 +165,27 @@ impl FileCategory {
             _ => FileCategory::Unknown,
         }
     }
+
+    /// Classifies a file using a root-relative path for GHA detection.
+    ///
+    /// Same as [`from_path`](Self::from_path) but uses the root-relative
+    /// path string for GitHub Actions pattern matching, avoiding false
+    /// positives from absolute path prefixes. Call this when the
+    /// root-relative path is available (e.g., in `extract_file_fact`).
+    pub fn from_root_relative(rel_path: &str, path: &Path) -> Self {
+        if is_gha_rel_path(rel_path) {
+            return FileCategory::Source(Language::GitHubActions);
+        }
+        Self::from_path(path)
+    }
 }
 
 /// Returns `true` if the path matches a GitHub Actions file pattern.
 ///
-/// Recognises two canonical locations:
-/// - `.github/workflows/<file>.yml` or `.yaml` (direct children only)
-/// - `.github/actions/<name>/action.yml` or `action.yaml`
-///
-/// The path must be anchored at the repository root — paths prefixed with
-/// other directory components are not classified as GHA files.
+/// Delegates to [`is_gha_rel_path`] after converting the path to a string.
+/// Only matches root-relative paths (starting with `.github/`), not
+/// absolute paths. Use [`FileCategory::from_root_relative`] for absolute
+/// path contexts where the root-relative string is available.
 fn is_gha_path(path: &Path) -> bool {
     let s = path.to_string_lossy();
     let normalized: std::borrow::Cow<'_, str> = if s.contains('\\') {
@@ -182,24 +193,40 @@ fn is_gha_path(path: &Path) -> bool {
     } else {
         s
     };
-    let parts: Vec<&str> = normalized.split('/').collect();
+    is_gha_rel_path(&normalized)
+}
+
+/// Returns `true` if a root-relative path string matches a GHA file pattern.
+///
+/// Recognises two canonical locations:
+/// - `.github/workflows/<file>.yml` or `.yaml` (direct children only)
+/// - `.github/actions/<name>/action.yml` or `action.yaml`
+///
+/// The path must be root-relative (starting with `.github/`). Absolute
+/// paths will not match.
+fn is_gha_rel_path(rel: &str) -> bool {
+    let Some(suffix) = rel.strip_prefix(".github/") else {
+        return false;
+    };
 
     // .github/workflows/<file>.yml or .yaml
-    if parts.len() == 3
-        && parts[0] == ".github"
-        && parts[1] == "workflows"
-        && (parts[2].ends_with(".yml") || parts[2].ends_with(".yaml"))
-    {
-        return true;
+    if let Some(rest) = suffix.strip_prefix("workflows/") {
+        if !rest.contains('/')
+            && (rest.ends_with(".yml") || rest.ends_with(".yaml"))
+            && rest.len() > 4
+        {
+            return true;
+        }
     }
 
     // .github/actions/<name>/action.yml or action.yaml
-    if parts.len() == 4
-        && parts[0] == ".github"
-        && parts[1] == "actions"
-        && (parts[3] == "action.yml" || parts[3] == "action.yaml")
-    {
-        return true;
+    if let Some(rest) = suffix.strip_prefix("actions/") {
+        if let Some(slash_pos) = rest.find('/') {
+            let after_name = &rest[slash_pos + 1..];
+            if (after_name == "action.yml" || after_name == "action.yaml") && slash_pos > 0 {
+                return true;
+            }
+        }
     }
 
     false
