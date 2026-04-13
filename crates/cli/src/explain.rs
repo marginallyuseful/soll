@@ -39,24 +39,12 @@ pub enum AffectedReason {
     Package { via: Vec<String> },
 }
 
-/// A single entry in the explained affected set.
-///
-/// Emitted by [`explain_affected`] for every file that belongs to the affected
-/// set. The `#[serde(flatten)]` on `reason` merges the reason fields directly
-/// into the JSON object alongside `path`.
-#[derive(Debug, Serialize)]
-pub struct AffectedFileEntry {
-    /// Git-root-relative path to the affected file.
-    pub path: String,
-    /// Why this file is in the affected set (changed, imports, or package).
-    #[serde(flatten)]
-    pub reason: AffectedReason,
-}
-
 /// Runs an explain-aware BFS over the reverse import graph.
 ///
-/// Returns one [`AffectedFileEntry`] per affected file, recording the full
-/// shortest import chain from the changed seed to each dependent file.
+/// Returns one `(FileId, AffectedReason)` pair per affected file, recording
+/// the full shortest import chain from the changed seed to each dependent file.
+/// The caller assembles the final `AffectedFileEntry` by combining the reason
+/// with the graph node's path and annotations.
 ///
 /// # Parameters
 ///
@@ -88,8 +76,8 @@ pub fn explain_affected(
     interner: &Interner,
     root: &Path,
     depth: Option<usize>,
-) -> Vec<AffectedFileEntry> {
-    // Maps each discovered FileId → the BFS path from the seed to its predecessor.
+) -> Vec<(FileId, AffectedReason)> {
+    // Maps each discovered FileId -> the BFS path from the seed to its predecessor.
     // The path vec does NOT include the file itself; for seeds it is empty.
     let mut chains: HashMap<FileId, Vec<FileId>> = HashMap::new();
 
@@ -154,11 +142,9 @@ pub fn explain_affected(
     }
 
     // Build the output entries.
-    let mut entries: Vec<AffectedFileEntry> = Vec::with_capacity(chains.len());
+    let mut entries: Vec<(FileId, AffectedReason)> = Vec::with_capacity(chains.len());
 
     for (file_id, chain) in &chains {
-        let path = resolve_path(*file_id, graph, interner, root);
-
         let reason = if package_triggered.contains_key(file_id) && chain.is_empty() {
             // Directly triggered by a package change.
             let pkgs = package_triggered[file_id].clone();
@@ -177,7 +163,7 @@ pub fn explain_affected(
             AffectedReason::Imports { via: truncated }
         };
 
-        entries.push(AffectedFileEntry { path, reason });
+        entries.push((*file_id, reason));
     }
 
     // Package-triggered files that are also transitively affected by source
@@ -189,11 +175,16 @@ pub fn explain_affected(
 
 /// Resolves a [`FileId`] to a git-root-relative path string.
 ///
-/// Returns the node's `path` field directly when the node is present — this is
+/// Returns the node's `path` field directly when the node is present -- this is
 /// already a `RootRelativePath` so no stripping is required. Falls back to
 /// reconstructing a root-relative path from the raw interned string when the
 /// node is absent from the graph.
-fn resolve_path(file_id: FileId, graph: &ImportGraph, interner: &Interner, root: &Path) -> String {
+pub fn resolve_path(
+    file_id: FileId,
+    graph: &ImportGraph,
+    interner: &Interner,
+    root: &Path,
+) -> String {
     if let Some(node) = graph.node(file_id) {
         return node.path.as_str().to_owned();
     }

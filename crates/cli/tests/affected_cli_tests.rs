@@ -181,12 +181,27 @@ fn affected_cli_changed_package_propagates_to_importing_files() {
 /// envelope shape with all required keys.
 #[test]
 fn affected_cli_affected_data_serialises_to_expected_shape() {
-    // Import the AffectedData type from the cli crate.
-    use soll_cli::affected::{AffectedData, AffectedFiles};
+    use soll_cli::affected::{AffectedData, AffectedFileEntry};
+    use std::collections::HashMap;
 
     let data = AffectedData {
-        files: AffectedFiles::Simple(vec!["src/a.ts".to_string(), "src/b.ts".to_string()]),
-        changed_files: vec!["src/a.ts".to_string()],
+        files: vec![
+            AffectedFileEntry {
+                path: "src/a.ts".to_string(),
+                annotations: HashMap::new(),
+                reason: None,
+            },
+            AffectedFileEntry {
+                path: "src/b.ts".to_string(),
+                annotations: HashMap::new(),
+                reason: None,
+            },
+        ],
+        changed_files: vec![AffectedFileEntry {
+            path: "src/a.ts".to_string(),
+            annotations: HashMap::new(),
+            reason: None,
+        }],
         changed_packages: vec![],
         node_count: 3,
         edge_count: 2,
@@ -215,8 +230,17 @@ fn affected_cli_affected_data_serialises_to_expected_shape() {
 
     // Spot-check values.
     assert_eq!(json["files"].as_array().unwrap().len(), 2);
+    assert_eq!(json["files"][0]["path"], "src/a.ts");
+    assert!(
+        json["files"][0].get("annotations").is_some(),
+        "annotations key must be present"
+    );
     assert_eq!(json["nodeCount"].as_u64().unwrap(), 3);
     assert_eq!(json["edgeCount"].as_u64().unwrap(), 2);
+
+    // changedFiles should also be annotated entries.
+    assert_eq!(json["changedFiles"].as_array().unwrap().len(), 1);
+    assert_eq!(json["changedFiles"][0]["path"], "src/a.ts");
 }
 
 // ---------------------------------------------------------------------------
@@ -227,11 +251,11 @@ fn affected_cli_affected_data_serialises_to_expected_shape() {
 /// `ok`, `data`, `errors`, and `timing` fields.
 #[test]
 fn affected_cli_cli_response_envelope_has_required_keys() {
-    use soll_cli::affected::{AffectedData, AffectedFiles};
+    use soll_cli::affected::AffectedData;
     use soll_cli::output::{CliResponse, Timing};
 
     let data = AffectedData {
-        files: AffectedFiles::Simple(vec![]),
+        files: vec![],
         changed_files: vec![],
         changed_packages: vec![],
         node_count: 0,

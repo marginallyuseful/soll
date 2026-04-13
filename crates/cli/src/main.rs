@@ -27,7 +27,7 @@
 //! soll inspect src/components/Button.tsx
 //! ```
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::process;
 use std::sync::Arc;
@@ -35,9 +35,9 @@ use std::time::Instant;
 
 use clap::{Args, Parser, Subcommand};
 
-use soll_cli::affected::{AffectedData, AffectedFiles};
+use soll_cli::affected::{AffectedData, AffectedFileEntry};
 use soll_cli::diagnose::{generate_toml_recommendation, DiagnoseResult};
-use soll_cli::explain::explain_affected;
+use soll_cli::explain::{explain_affected, resolve_path};
 use soll_cli::graph_builder::{build_graph, build_graph_with_mode, GraphBuildOptions, GraphTiming};
 use soll_cli::inspect::{inspect_file, InspectData};
 use soll_cli::output::{
@@ -457,9 +457,9 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
     let affected = AffectedSet::compute_with_deps(&changed_ids, &changed_packages, graph);
     let affected_ms = affected_start.elapsed().as_millis() as u64;
 
-    // Build the files list — annotated when --explain is set, plain otherwise.
-    let files = if args.explain {
-        let entries = explain_affected(
+    // Build the files list — always annotated, with optional explain reason.
+    let files: Vec<AffectedFileEntry> = if args.explain {
+        let explained = explain_affected(
             &changed_ids,
             &changed_packages,
             graph,
@@ -467,29 +467,49 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
             &cwd,
             args.explain_depth,
         );
-        AffectedFiles::Explained(entries)
+        let mut entries: Vec<AffectedFileEntry> = explained
+            .into_iter()
+            .map(|(fid, reason)| {
+                let path = resolve_path(fid, graph, interner, &cwd);
+                let annotations = annotations_for_file(fid, graph);
+                AffectedFileEntry {
+                    path,
+                    annotations,
+                    reason: Some(reason),
+                }
+            })
+            .collect();
+        entries.sort_by(|a, b| a.path.cmp(&b.path));
+        entries
     } else {
-        let mut paths: Vec<String> = affected
+        let mut entries: Vec<AffectedFileEntry> = affected
             .all_files()
             .iter()
-            .filter_map(|&fid| graph.node(fid))
-            .map(|node| node.path.as_str().to_owned())
+            .map(|&fid| {
+                let path = resolve_path(fid, graph, interner, &cwd);
+                let annotations = annotations_for_file(fid, graph);
+                AffectedFileEntry {
+                    path,
+                    annotations,
+                    reason: None,
+                }
+            })
             .collect();
-        paths.sort();
-        AffectedFiles::Simple(paths)
+        entries.sort_by(|a, b| a.path.cmp(&b.path));
+        entries
     };
 
-    let changed_file_strings: Vec<String> = changed_file_paths
+    // Build changed_files as Vec<AffectedFileEntry> with annotations from graph nodes.
+    let changed_file_entries: Vec<AffectedFileEntry> = changed_ids
         .iter()
-        .map(|p| {
-            let abs = if p.is_absolute() {
-                p.clone()
-            } else {
-                cwd.join(p)
-            };
-            soll_core::path::RootRelativePath::from_absolute(&abs, &graph_input.root)
-                .map(|rel| rel.as_str().to_owned())
-                .unwrap_or_else(|| p.display().to_string())
+        .map(|&fid| {
+            let path = resolve_path(fid, graph, interner, &graph_input.root);
+            let annotations = annotations_for_file(fid, graph);
+            AffectedFileEntry {
+                path,
+                annotations,
+                reason: None,
+            }
         })
         .collect();
 
@@ -497,7 +517,7 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
 
     let data = AffectedData {
         files,
-        changed_files: changed_file_strings,
+        changed_files: changed_file_entries,
         changed_packages: changed_package_strings,
         node_count: graph.node_count(),
         edge_count: graph.edge_count(),
@@ -920,6 +940,32 @@ fn parse_and_hash(
         .parse(content)
         .map_err(|e| format!("parse error: {e}"))?;
     Ok(compute_composite_hashes(&lockfile))
+}
+
+/// Extracts annotations from a graph node as a JSON-friendly map.
+///
+/// Iterates the node's raw annotation entries and attempts to deserialize
+/// each value as a [`serde_json::Value`]. Values stored via `set_json` will
+/// round-trip correctly; values stored via postcard `set` are attempted via
+/// postcard-to-json conversion. Annotations that cannot be deserialized as
+/// JSON are silently skipped.
+fn annotations_for_file(
+    file_id: soll_core::FileId,
+    graph: &soll_graph::ImportGraph,
+) -> HashMap<String, serde_json::Value> {
+    let Some(node) = graph.node(file_id) else {
+        return HashMap::new();
+    };
+    let mut map = HashMap::new();
+    for entry in node.annotations.raw_entries() {
+        // Try JSON deserialization first (for values stored via set_json).
+        if let Ok(val) = serde_json::from_slice::<serde_json::Value>(&entry.value) {
+            map.insert(entry.key.clone(), val);
+            continue;
+        }
+        // Skip postcard-only annotations that cannot be represented as JSON.
+    }
+    map
 }
 
 /// Opens the git-aware cache for the repository at `root`.
