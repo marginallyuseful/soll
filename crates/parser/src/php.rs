@@ -129,6 +129,7 @@ impl LanguageParser for PhpParser {
             exports: Vec::new(),
             dynamic_imports: Vec::new(),
             annotations,
+            virtual_nodes: vec![],
         }
     }
 }
