@@ -119,3 +119,4 @@ All CLI commands output structured JSON by default. The CLI's JSON output is the
 - **Non-TS file symbol tracking:** File-level only. Symbol-level tracking is limited to TypeScript/TSX files. Non-TS imports (CSS, JSON, images, etc.) are graph nodes but not symbol-resolved.
 - **Binary distribution:** Standalone installer (not npm postinstall).
 - **Minimum supported syntax:** ESM-only for v1. CommonJS (`require()`, `module.exports`) is out of scope.
+<!-- scope test v2 -->
