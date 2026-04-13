@@ -10,7 +10,7 @@ describe("sollTealTheme", () => {
   });
 
   it("has token rules for all syntax roles", () => {
-    const scopes = sollTealTheme.tokenColors.map((t) =>
+    const scopes = (sollTealTheme.tokenColors ?? []).map((t) =>
       Array.isArray(t.scope) ? t.scope : [t.scope]
     ).flat();
     expect(scopes).toContain("keyword");
