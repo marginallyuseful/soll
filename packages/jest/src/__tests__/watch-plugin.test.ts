@@ -20,7 +20,7 @@ jest.mock("-/crates/napi/src/index.ts", () => ({
     rebuild: mockRebuild,
   })),
   getChangedFiles: jest.fn(),
-  getGitRoot: jest.fn((cwd: string) => cwd),
+  getGitRoot: jest.fn(() => "/repo"),
 }));
 
 import { getChangedFiles } from "-/crates/napi/src/index.ts";
@@ -46,7 +46,7 @@ describe("watch-plugin — SollWatchPlugin", () => {
 
   test("watch-plugin getUsageInfo returns key and prompt", () => {
     const plugin = new SollWatchPlugin({
-      config: { rootDir: "/project" } as any,
+      config: {} as any,
       stdin: process.stdin,
       stdout: process.stdout,
     });
@@ -61,14 +61,14 @@ describe("watch-plugin — SollWatchPlugin", () => {
   });
 
   test("watch-plugin shouldRunTestSuite returns true for affected test after file change", async () => {
-    mockedGetChangedFiles.mockReturnValue(["/project/src/a.ts"]);
+    mockedGetChangedFiles.mockReturnValue(["/repo/src/a.ts"]);
     mockGetAffectedFiles.mockReturnValue({
       affectedFiles: [{ path: "src/__tests__/a.test.ts" }],
       diagnostics: [],
     });
 
     const plugin = new SollWatchPlugin({
-      config: { rootDir: "/project" } as any,
+      config: {} as any,
       stdin: process.stdin,
       stdout: process.stdout,
     });
@@ -80,19 +80,19 @@ describe("watch-plugin — SollWatchPlugin", () => {
     emitter.onFileChange({ projects: [] as any });
 
     const shouldRun = await emitter
-      .shouldRunTestSuite({ testPath: "/project/src/__tests__/a.test.ts", config: {} as any });
+      .shouldRunTestSuite({ testPath: "/repo/src/__tests__/a.test.ts", config: {} as any });
     expect(shouldRun).toBe(true);
   });
 
   test("watch-plugin shouldRunTestSuite returns false for unaffected test after file change", async () => {
-    mockedGetChangedFiles.mockReturnValue(["/project/src/a.ts"]);
+    mockedGetChangedFiles.mockReturnValue(["/repo/src/a.ts"]);
     mockGetAffectedFiles.mockReturnValue({
       affectedFiles: [{ path: "src/__tests__/a.test.ts" }],
       diagnostics: [],
     });
 
     const plugin = new SollWatchPlugin({
-      config: { rootDir: "/project" } as any,
+      config: {} as any,
       stdin: process.stdin,
       stdout: process.stdout,
     });
@@ -104,19 +104,19 @@ describe("watch-plugin — SollWatchPlugin", () => {
     emitter.onFileChange({ projects: [] as any });
 
     const shouldRun = await emitter
-      .shouldRunTestSuite({ testPath: "/project/src/__tests__/b.test.ts", config: {} as any });
+      .shouldRunTestSuite({ testPath: "/repo/src/__tests__/b.test.ts", config: {} as any });
     expect(shouldRun).toBe(false);
   });
 
   test("watch-plugin computes affected set once per file change, not per shouldRunTestSuite", async () => {
-    mockedGetChangedFiles.mockReturnValue(["/project/src/a.ts"]);
+    mockedGetChangedFiles.mockReturnValue(["/repo/src/a.ts"]);
     mockGetAffectedFiles.mockReturnValue({
       affectedFiles: [{ path: "src/__tests__/a.test.ts" }],
       diagnostics: [],
     });
 
     const plugin = new SollWatchPlugin({
-      config: { rootDir: "/project" } as any,
+      config: {} as any,
       stdin: process.stdin,
       stdout: process.stdout,
     });
@@ -127,22 +127,22 @@ describe("watch-plugin — SollWatchPlugin", () => {
     const emitter = hook.getEmitter();
     emitter.onFileChange({ projects: [] as any });
 
-    await emitter.shouldRunTestSuite({ testPath: "/project/test1.ts", config: {} as any });
-    await emitter.shouldRunTestSuite({ testPath: "/project/test2.ts", config: {} as any });
-    await emitter.shouldRunTestSuite({ testPath: "/project/test3.ts", config: {} as any });
+    await emitter.shouldRunTestSuite({ testPath: "/repo/test1.ts", config: {} as any });
+    await emitter.shouldRunTestSuite({ testPath: "/repo/test2.ts", config: {} as any });
+    await emitter.shouldRunTestSuite({ testPath: "/repo/test3.ts", config: {} as any });
 
     expect(mockGetAffectedFiles).toHaveBeenCalledTimes(1);
   });
 
   test("watch-plugin recomputes affected set on each file change", async () => {
-    mockedGetChangedFiles.mockReturnValue(["/project/src/a.ts"]);
+    mockedGetChangedFiles.mockReturnValue(["/repo/src/a.ts"]);
     mockGetAffectedFiles.mockReturnValue({
       affectedFiles: [{ path: "src/__tests__/a.test.ts" }],
       diagnostics: [],
     });
 
     const plugin = new SollWatchPlugin({
-      config: { rootDir: "/project" } as any,
+      config: {} as any,
       stdin: process.stdin,
       stdout: process.stdout,
     });
@@ -160,7 +160,7 @@ describe("watch-plugin — SollWatchPlugin", () => {
 
   test("watch-plugin shouldRunTestSuite returns true when no file change has occurred yet", async () => {
     const plugin = new SollWatchPlugin({
-      config: { rootDir: "/project" } as any,
+      config: {} as any,
       stdin: process.stdin,
       stdout: process.stdout,
     });
@@ -170,7 +170,7 @@ describe("watch-plugin — SollWatchPlugin", () => {
 
     const shouldRun = await hook
       .getEmitter()
-      .shouldRunTestSuite({ testPath: "/project/src/__tests__/b.test.ts", config: {} as any });
+      .shouldRunTestSuite({ testPath: "/repo/src/__tests__/b.test.ts", config: {} as any });
     expect(shouldRun).toBe(true);
     expect(mockGetAffectedFiles).not.toHaveBeenCalled();
   });
@@ -180,10 +180,10 @@ describe("watch-plugin — SollWatchPlugin", () => {
     process.argv = [...originalArgv, "--watchAll"];
 
     try {
-      mockedGetChangedFiles.mockReturnValue(["/project/src/a.ts"]);
+      mockedGetChangedFiles.mockReturnValue(["/repo/src/a.ts"]);
 
       const plugin = new SollWatchPlugin({
-        config: { rootDir: "/project" } as any,
+        config: {} as any,
         stdin: process.stdin,
         stdout: process.stdout,
       });
@@ -195,7 +195,7 @@ describe("watch-plugin — SollWatchPlugin", () => {
       emitter.onFileChange({ projects: [] as any });
 
       const shouldRun = await emitter
-        .shouldRunTestSuite({ testPath: "/project/src/__tests__/b.test.ts", config: {} as any });
+        .shouldRunTestSuite({ testPath: "/repo/src/__tests__/b.test.ts", config: {} as any });
       expect(shouldRun).toBe(true);
     } finally {
       process.argv = originalArgv;
@@ -203,11 +203,11 @@ describe("watch-plugin — SollWatchPlugin", () => {
   });
 
   test("watch-plugin calls rebuild with changed files on file change", async () => {
-    const changedFiles = ["/project/src/a.ts", "/project/src/b.ts"];
+    const changedFiles = ["/repo/src/a.ts", "/repo/src/b.ts"];
     mockedGetChangedFiles.mockReturnValue(changedFiles);
 
     const plugin = new SollWatchPlugin({
-      config: { rootDir: "/project" } as any,
+      config: {} as any,
       stdin: process.stdin,
       stdout: process.stdout,
     });
@@ -233,10 +233,10 @@ describe("watch-plugin — SollWatchPlugin", () => {
       return { affectedFiles: [], diagnostics: [] };
     });
 
-    mockedGetChangedFiles.mockReturnValue(["/project/src/a.ts"]);
+    mockedGetChangedFiles.mockReturnValue(["/repo/src/a.ts"]);
 
     const plugin = new SollWatchPlugin({
-      config: { rootDir: "/project" } as any,
+      config: {} as any,
       stdin: process.stdin,
       stdout: process.stdout,
     });
@@ -251,10 +251,10 @@ describe("watch-plugin — SollWatchPlugin", () => {
   });
 
   test("watch-plugin calls rebuild on every file change event", async () => {
-    mockedGetChangedFiles.mockReturnValue(["/project/src/a.ts"]);
+    mockedGetChangedFiles.mockReturnValue(["/repo/src/a.ts"]);
 
     const plugin = new SollWatchPlugin({
-      config: { rootDir: "/project" } as any,
+      config: {} as any,
       stdin: process.stdin,
       stdout: process.stdout,
     });

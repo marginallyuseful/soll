@@ -501,8 +501,13 @@ impl Soll {
 /// a git repository.
 #[cfg(not(test))]
 #[napi_derive::napi]
-pub fn get_git_root(dir: String) -> napi::Result<String> {
-    let root = GitSourceDiscovery::find_git_root(std::path::Path::new(&dir))
+pub fn get_git_root(dir: Option<String>) -> napi::Result<String> {
+    let start = match dir {
+        Some(d) => std::path::PathBuf::from(d),
+        None => std::env::current_dir()
+            .map_err(|e| napi::Error::from_reason(format!("failed to get cwd: {e}")))?,
+    };
+    let root = GitSourceDiscovery::find_git_root(&start)
         .map_err(|e| napi::Error::from_reason(e.to_string()))?;
     Ok(root.to_string_lossy().to_string())
 }

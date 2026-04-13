@@ -16,33 +16,28 @@ import * as path from "path";
 
 /** Options passed to watch plugins by Jest. */
 interface WatchPluginOptions {
-  config: { rootDir: string };
+  config: Record<string, unknown>;
   stdin: NodeJS.ReadStream;
   stdout: NodeJS.WriteStream;
 }
 
 /** Jest watch plugin that scopes test runs to files affected by git changes. */
 class SollWatchPlugin {
-  private readonly gitRoot: string;
+  private readonly gitRoot: string | null;
 
   /** Absolute paths of tests to run, computed eagerly on each file change. Null means run all. */
   private testsToRun: Set<string> | null = null;
 
-  /** Whether git initialization failed — disables filtering for this session. */
-  private readonly isDisabled: boolean;
+  private readonly scope: SollInstance | null;
 
-  private readonly scope: SollInstance;
-
-  constructor(options: WatchPluginOptions) {
+  constructor(_options: WatchPluginOptions) {
     try {
-      this.gitRoot = getGitRoot(options.config.rootDir);
-      this.isDisabled = false;
+      this.gitRoot = getGitRoot();
+      this.scope = new Soll({ root: this.gitRoot, include: [] });
     } catch {
-      this.gitRoot = options.config.rootDir;
-      this.isDisabled = true;
+      this.gitRoot = null;
+      this.scope = null;
     }
-
-    this.scope = new Soll({ root: this.gitRoot, include: [] });
   }
 
   /**
@@ -53,12 +48,13 @@ class SollWatchPlugin {
   apply(hooks: JestHookSubscriber): void {
     hooks.onFileChange(() => {
       try {
+        if (!this.gitRoot || !this.scope) return;
         const changedFiles = getChangedFiles(this.gitRoot);
         this.scope.rebuild(changedFiles);
         const result = this.scope.getAffectedFiles(changedFiles);
         this.testsToRun = new Set(
           result.affectedFiles.map((f: { path: string }) =>
-            path.resolve(this.gitRoot, f.path)
+            path.resolve(this.gitRoot!, f.path)
           )
         );
       } catch {
@@ -67,7 +63,7 @@ class SollWatchPlugin {
     });
 
     hooks.shouldRunTestSuite(async (testSuiteInfo) => {
-      if (process.argv.includes("--watchAll") || this.isDisabled || this.testsToRun === null) {
+      if (process.argv.includes("--watchAll") || !this.scope || this.testsToRun === null) {
         return true;
       }
 

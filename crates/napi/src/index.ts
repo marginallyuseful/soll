@@ -67,7 +67,7 @@ export interface AffectedResult {
 /** Shape of the native addon exports loaded from the .node binary. */
 interface NativeBindings {
   Soll: new (options: GraphOptions) => SollInstance;
-  getGitRoot: (dir: string) => string;
+  getGitRoot: (dir?: string) => string;
   getChangedFiles: (root: string, baseBranch?: string) => string[];
 }
 
@@ -182,9 +182,10 @@ export const Soll = nativeBinding.Soll;
 /**
  * Returns the git repository root for a directory.
  *
- * Walks up from `dir` to find the `.git` directory, then returns the
- * canonicalized working directory path. Throws if `dir` is not inside
- * a git repository.
+ * Walks up from `dir` (or the current working directory when omitted)
+ * to find the `.git` directory, then returns the canonicalized working
+ * directory path. Throws if the starting directory is not inside a git
+ * repository.
  */
 export const getGitRoot = nativeBinding.getGitRoot;
 
