@@ -6,6 +6,7 @@
 //! the graph crate for DAG construction.
 
 pub mod gha;
+pub mod gha_diff;
 pub mod kotlin;
 pub mod php;
 pub mod rust;
