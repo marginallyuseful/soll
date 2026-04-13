@@ -168,6 +168,10 @@ impl From<JsSollConfig> for soll_core::config::SollConfig {
         } else {
             defaults.analysis
         };
-        Self { resolve, analysis }
+        Self {
+            resolve,
+            analysis,
+            cache: defaults.cache,
+        }
     }
 }

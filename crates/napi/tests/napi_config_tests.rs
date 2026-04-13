@@ -60,6 +60,7 @@ mod napi_config {
                 barrels: false,
                 rust_test_filters: false,
             },
+            cache: soll_core::config::CacheConfig::default(),
         };
 
         let input = BuildGraphInput {

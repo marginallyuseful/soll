@@ -749,10 +749,11 @@ fn resolve_resolution_cache(
 /// Computes the invalidation key for the graph cache.
 ///
 /// The key is an xxHash3-64 digest of the HEAD revision (or a zero byte as
-/// fallback), the order-independent file set hash, and the config hash. Using
-/// `order_independent_hash` avoids the O(n log n) sort and Vec allocation of
-/// the previous approach while still invalidating the cache on any change to
-/// HEAD, the set of files, or config flags.
+/// fallback), the order-independent file set hash, the config hash, and
+/// optionally the soll source hash. Using `order_independent_hash` avoids
+/// the O(n log n) sort and Vec allocation of the previous approach while
+/// still invalidating the cache on any change to HEAD, the set of files,
+/// config flags, or soll binary version.
 fn graph_invalidation_key(
     file_set: &FxHashSet<String>,
     config: &SollConfig,
@@ -765,7 +766,21 @@ fn graph_invalidation_key(
     input.push(0);
     input.extend_from_slice(&order_independent_hash(file_set));
     input.extend_from_slice(&config.content_hash().to_le_bytes());
+    // Include soll's own source hash so that upgrading soll (e.g., adding
+    // new language support) invalidates the graph cache. Opt out via
+    // `[cache] source-versioned = false` in soll.toml.
+    if config.cache.source_versioned {
+        input.extend_from_slice(soll_source_hash().as_bytes());
+    }
     xxh3_64(&input).to_le_bytes()
+}
+
+/// Returns the compile-time source hash of the soll binary.
+///
+/// Computed by `build.rs` from all Rust source files under `crates/` plus
+/// `Cargo.lock`. Changes when soll's code or dependencies change.
+fn soll_source_hash() -> &'static str {
+    env!("SOLL_SOURCE_HASH")
 }
 
 /// Converts pipeline resolution entries to the persistent cache format.
