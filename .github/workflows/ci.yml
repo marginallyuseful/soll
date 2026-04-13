@@ -266,10 +266,11 @@ jobs:
         if: github.ref == 'refs/heads/main'
         run: |
           VERSION="${{ steps.config.outputs.version }}"
-          FILTER="--filter './packages/*'"
-          pnpm -r $FILTER exec npm pkg set version="$VERSION"
-          pnpm -r $FILTER run build
-          pnpm -r $FILTER publish --access public --tag latest --no-git-checks || true
+          # Align soll-native local version so workspace:* resolves to the published version
+          npm --prefix crates/napi pkg set "version=$VERSION"
+          pnpm -r --filter './packages/*' exec npm pkg set "version=$VERSION"
+          pnpm -r --filter './packages/*' run build
+          pnpm -r --filter './packages/*' publish --access public --tag latest --no-git-checks
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
