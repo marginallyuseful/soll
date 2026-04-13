@@ -452,6 +452,26 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
         }
     }
 
+    // Expand workflow file changes to per-job virtual nodes.
+    //
+    // Workflow files (`.github/workflows/*.yml|.yaml`) have no graph node
+    // themselves — only virtual nodes like `ci.yml#build`. When a workflow
+    // file appears in the changed set, we use structural diffing to determine
+    // which specific jobs changed and replace the workflow's FileId with
+    // the corresponding virtual node FileIds.
+    let changed_ids = expand_workflow_changes(
+        WorkflowExpansionCtx {
+            changed_file_paths: &changed_file_paths,
+            original_changed_ids: changed_ids,
+            cwd: &cwd,
+            root: &graph_input.root,
+            base_ref: args.base.as_deref(),
+            interner,
+        },
+        &mut errors,
+        args.debug,
+    );
+
     // Compute the affected set from changed files and changed packages — time it.
     let affected_start = Instant::now();
     let affected = AffectedSet::compute_with_deps(&changed_ids, &changed_packages, graph);
@@ -940,6 +960,167 @@ fn parse_and_hash(
         .parse(content)
         .map_err(|e| format!("parse error: {e}"))?;
     Ok(compute_composite_hashes(&lockfile))
+}
+
+/// Returns `true` when a root-relative path points to a GitHub Actions workflow file.
+///
+/// Checks for `.github/workflows/*.yml` or `.github/workflows/*.yaml` patterns.
+/// Composite action files under `.github/actions/` are not workflow files.
+fn is_workflow_file(rel_path: &str) -> bool {
+    if !rel_path.contains(".github/workflows/") {
+        return false;
+    }
+    rel_path.ends_with(".yml") || rel_path.ends_with(".yaml")
+}
+
+/// Reads the old (base-ref) version of a file from git.
+///
+/// Uses `git show <base>:<path>` to retrieve the file content at the given
+/// base ref. Returns `None` if git fails (e.g., the file is new and has no
+/// base version).
+fn git_show_base(base: &str, rel_path: &str) -> Option<String> {
+    let output = process::Command::new("git")
+        .args(["show", &format!("{base}:{rel_path}")])
+        .output()
+        .ok()?;
+
+    if !output.status.success() {
+        return None;
+    }
+
+    String::from_utf8(output.stdout).ok()
+}
+
+/// Context for expanding workflow file changes to per-job virtual node FileIds.
+///
+/// Groups the parameters needed by [`expand_workflow_changes`] to stay within
+/// clippy's argument-count limit while keeping the call site readable.
+struct WorkflowExpansionCtx<'a> {
+    /// Changed file paths (from `--changed` or git discovery).
+    changed_file_paths: &'a [PathBuf],
+    /// Original FileIds resolved from `changed_file_paths` before expansion.
+    original_changed_ids: Vec<soll_core::FileId>,
+    /// Current working directory (for resolving relative paths).
+    cwd: &'a std::path::Path,
+    /// Workspace root (for computing root-relative paths).
+    root: &'a std::path::Path,
+    /// Base ref for structural diffing (e.g., `"main"`). `None` triggers fallback.
+    base_ref: Option<&'a str>,
+    /// String interner for looking up virtual node FileIds.
+    interner: &'a soll_core::Interner,
+}
+
+/// Expands workflow file changes to per-job virtual node FileIds.
+///
+/// When a changed file is a GitHub Actions workflow file (`.github/workflows/*.yml`),
+/// the workflow file itself has no graph node — only virtual nodes for each job
+/// (e.g., `ci.yml#build`). This function:
+///
+/// 1. Detects workflow files in the changed set.
+/// 2. Uses structural diffing (`diff_workflow_jobs`) against the base ref to
+///    determine which specific jobs changed.
+/// 3. Replaces the workflow file's FileId with the changed jobs' virtual node FileIds.
+/// 4. If no base ref is available, falls back to treating all jobs as changed.
+///
+/// Non-workflow files pass through unchanged.
+fn expand_workflow_changes(
+    ctx: WorkflowExpansionCtx<'_>,
+    errors: &mut Vec<CliError>,
+    debug: bool,
+) -> Vec<soll_core::FileId> {
+    let mut expanded_ids: Vec<soll_core::FileId> = Vec::new();
+    // Track which original FileIds came from workflow files so we can skip them.
+    let mut workflow_original_ids: HashSet<soll_core::FileId> = HashSet::new();
+
+    for path in ctx.changed_file_paths {
+        let abs = if path.is_absolute() {
+            path.clone()
+        } else {
+            ctx.cwd.join(path)
+        };
+
+        let rel = match soll_core::path::RootRelativePath::from_absolute(&abs, ctx.root) {
+            Some(r) => r,
+            None => continue,
+        };
+
+        let rel_str = rel.as_str();
+        if !is_workflow_file(rel_str) {
+            continue;
+        }
+
+        // Record the original FileId for this workflow file (if any) so we can
+        // remove it from the output — the workflow file has no graph node.
+        if let Some(id) = ctx.interner.lookup(rel_str) {
+            workflow_original_ids.insert(soll_core::FileId::new(id));
+        }
+
+        // Read the new (current) content from disk.
+        let new_content = match std::fs::read_to_string(&abs) {
+            Ok(c) => c,
+            Err(_) => {
+                if debug {
+                    errors.push(CliError {
+                        code: "WORKFLOW_READ_FAILED".to_string(),
+                        message: format!("failed to read workflow file: {}", path.display()),
+                        file: Some(path.display().to_string()),
+                        line: None,
+                        column: None,
+                        help: None,
+                    });
+                }
+                continue;
+            }
+        };
+
+        // Determine changed job keys via structural diff or fallback.
+        let changed_job_keys: HashSet<String> = match ctx.base_ref {
+            Some(base) => match git_show_base(base, rel_str) {
+                Some(old_content) => {
+                    soll_parser::gha_diff::diff_workflow_jobs(&old_content, &new_content)
+                }
+                None => {
+                    // File is new (no base version) → all jobs are changed.
+                    soll_parser::gha_diff::all_workflow_job_keys(&new_content)
+                }
+            },
+            None => {
+                // No base ref → treat all jobs as changed.
+                soll_parser::gha_diff::all_workflow_job_keys(&new_content)
+            }
+        };
+
+        // Convert changed job keys to virtual node FileIds.
+        for job_key in &changed_job_keys {
+            let virtual_path = format!("{rel_str}#{job_key}");
+            match ctx.interner.lookup(&virtual_path) {
+                Some(id) => expanded_ids.push(soll_core::FileId::new(id)),
+                None => {
+                    if debug {
+                        errors.push(CliError {
+                            code: "VIRTUAL_NODE_NOT_IN_GRAPH".to_string(),
+                            message: format!(
+                                "workflow job virtual node not in graph: {virtual_path}"
+                            ),
+                            file: Some(virtual_path),
+                            line: None,
+                            column: None,
+                            help: None,
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    // Build final list: original IDs minus workflow file IDs, plus expanded virtual node IDs.
+    let mut result: Vec<soll_core::FileId> = ctx
+        .original_changed_ids
+        .into_iter()
+        .filter(|id| !workflow_original_ids.contains(id))
+        .collect();
+    result.extend(expanded_ids);
+    result
 }
 
 /// Extracts annotations from a graph node as a JSON-friendly map.

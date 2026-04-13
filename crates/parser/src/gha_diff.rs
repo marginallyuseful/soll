@@ -13,6 +13,29 @@ use std::collections::{HashMap, HashSet};
 
 use crate::gha::{canonicalize_shared_keys, canonicalize_yaml_value};
 
+/// Returns the set of all job keys defined in a workflow YAML string.
+///
+/// Parses the YAML and extracts keys from the `jobs:` mapping. Returns an
+/// empty set when the input is not valid YAML or has no `jobs` mapping.
+///
+/// Used by the CLI pipeline as a fallback when no base ref is available for
+/// structural diffing: all jobs are treated as changed.
+pub fn all_workflow_job_keys(source: &str) -> HashSet<String> {
+    let yaml: serde_yaml::Value = match serde_yaml::from_str(source) {
+        Ok(v) => v,
+        Err(_) => return HashSet::new(),
+    };
+
+    let jobs = match yaml.get("jobs").and_then(|j| j.as_mapping()) {
+        Some(j) => j,
+        None => return HashSet::new(),
+    };
+
+    jobs.keys()
+        .filter_map(|k| k.as_str().map(|s| s.to_string()))
+        .collect()
+}
+
 /// Computes the set of job keys whose content changed between two workflow
 /// YAML strings.
 ///

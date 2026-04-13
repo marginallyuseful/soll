@@ -18,6 +18,7 @@ soll-discovery = { path = "../discovery" }
 soll-facts = { path = "../facts" }
 soll-graph = { path = "../graph" }
 soll-lockfile = { path = "../lockfile" }
+soll-parser = { path = "../parser" }
 soll-resolver = { path = "../resolver" }
 soll-store = { path = "../store" }
 soll-git-index = { path = "../git-index" }
@@ -33,5 +34,6 @@ soll-core = { path = "../core" }
 soll-facts = { path = "../facts" }
 soll-graph = { path = "../graph" }
 soll-lockfile = { path = "../lockfile" }
+soll-parser = { path = "../parser" }
 soll-store = { path = "../store" }
 tempfile = "3"
