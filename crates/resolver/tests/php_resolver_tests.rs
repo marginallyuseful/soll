@@ -48,6 +48,7 @@ fn make_php_fact(
             exports: vec![],
             dynamic_imports: vec![],
             annotations: Annotations::new(),
+            virtual_nodes: vec![],
         },
         annotations,
     }
