@@ -41,11 +41,11 @@ async function bootstrapSoll(): Promise<string> {
   return BINARY_PATH;
 }
 
-/** Run soll affected --base and return the affected + changed file lists. */
+/** Run soll affected --base and return the affected + changed file lists, or null on failure. */
 async function runSollAffected(
   sollPath: string,
   baseRef: string,
-): Promise<{ affectedFiles: AffectedFileEntry[]; changedFiles: AffectedFileEntry[] }> {
+): Promise<{ affectedFiles: AffectedFileEntry[]; changedFiles: AffectedFileEntry[] } | null> {
   let output = "";
   try {
     await exec.exec(sollPath, ["affected", "--base", baseRef], {
@@ -53,7 +53,7 @@ async function runSollAffected(
     });
   } catch {
     core.warning("soll affected failed — treating all files as affected");
-    return { affectedFiles: [], changedFiles: [] };
+    return null;
   }
 
   try {
@@ -64,7 +64,7 @@ async function runSollAffected(
     };
   } catch {
     core.warning("Failed to parse soll output — treating all as affected");
-    return { affectedFiles: [], changedFiles: [] };
+    return null;
   }
 }
 
@@ -83,7 +83,18 @@ async function run(): Promise<void> {
     }
 
     const sollPath = await bootstrapSoll();
-    const { affectedFiles, changedFiles } = await runSollAffected(sollPath, baseRef);
+    const result = await runSollAffected(sollPath, baseRef);
+
+    if (result === null) {
+      core.info("Falling back to building everything");
+      core.setOutput("build-cli", true);
+      core.setOutput("build-napi", true);
+      core.setOutput("update-homebrew", true);
+      core.setOutput("publish-npm", true);
+      return;
+    }
+
+    const { affectedFiles, changedFiles } = result;
     core.info(`Affected files: ${affectedFiles.length}, Changed files: ${changedFiles.length}`);
 
     const scope = determineScope(affectedFiles, changedFiles);
