@@ -342,6 +342,7 @@ fn convert_language_to_cached(lang: Language) -> CachedLanguage {
         Language::Rust => CachedLanguage::Rust,
         Language::Kotlin => CachedLanguage::Kotlin,
         Language::Php => CachedLanguage::Php,
+        Language::GitHubActions => CachedLanguage::GitHubActions,
     }
 }
 
@@ -354,6 +355,7 @@ fn convert_language_from_cached(lang: CachedLanguage) -> Language {
         CachedLanguage::Rust => Language::Rust,
         CachedLanguage::Kotlin => Language::Kotlin,
         CachedLanguage::Php => Language::Php,
+        CachedLanguage::GitHubActions => Language::GitHubActions,
     }
 }
 

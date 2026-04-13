@@ -30,6 +30,9 @@ pub enum Language {
     Kotlin,
     /// PHP — `.php` files.
     Php,
+    /// GitHub Actions — `.yml` and `.yaml` files under `.github/workflows/`
+    /// and `.github/actions/*/action.yml`.
+    GitHubActions,
 }
 
 impl Language {
@@ -73,6 +76,14 @@ impl Language {
     /// without matching on the full `Language` enum in every call site.
     pub fn is_php(&self) -> bool {
         matches!(self, Language::Php)
+    }
+
+    /// Returns `true` when this language is GitHub Actions.
+    ///
+    /// Use this predicate to gate GHA-specific parser and resolver logic
+    /// without matching on the full `Language` enum in every call site.
+    pub fn is_gha(&self) -> bool {
+        matches!(self, Language::GitHubActions)
     }
 }
 
@@ -128,6 +139,12 @@ impl FileCategory {
     /// );
     /// ```
     pub fn from_path(path: &Path) -> Self {
+        // Check GHA patterns before extension dispatch so that workflow and
+        // composite-action YAML files are promoted to Source rather than Data.
+        if is_gha_path(path) {
+            return FileCategory::Source(Language::GitHubActions);
+        }
+
         let ext = match path.extension().and_then(|e| e.to_str()) {
             Some(e) => e,
             None => return FileCategory::Unknown,
@@ -148,4 +165,42 @@ impl FileCategory {
             _ => FileCategory::Unknown,
         }
     }
+}
+
+/// Returns `true` if the path matches a GitHub Actions file pattern.
+///
+/// Recognises two canonical locations:
+/// - `.github/workflows/<file>.yml` or `.yaml` (direct children only)
+/// - `.github/actions/<name>/action.yml` or `action.yaml`
+///
+/// The path must be anchored at the repository root — paths prefixed with
+/// other directory components are not classified as GHA files.
+fn is_gha_path(path: &Path) -> bool {
+    let s = path.to_string_lossy();
+    let normalized: std::borrow::Cow<'_, str> = if s.contains('\\') {
+        s.replace('\\', "/").into()
+    } else {
+        s
+    };
+    let parts: Vec<&str> = normalized.split('/').collect();
+
+    // .github/workflows/<file>.yml or .yaml
+    if parts.len() == 3
+        && parts[0] == ".github"
+        && parts[1] == "workflows"
+        && (parts[2].ends_with(".yml") || parts[2].ends_with(".yaml"))
+    {
+        return true;
+    }
+
+    // .github/actions/<name>/action.yml or action.yaml
+    if parts.len() == 4
+        && parts[0] == ".github"
+        && parts[1] == "actions"
+        && (parts[3] == "action.yml" || parts[3] == "action.yaml")
+    {
+        return true;
+    }
+
+    false
 }

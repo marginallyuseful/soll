@@ -286,23 +286,21 @@ fn main() {
 
     let cli = Cli::parse();
     match cli.command {
-        Command::Affected(args) => {
-            match run_affected(args) {
-                Ok(exit_code) => process::exit(exit_code),
-                Err(e) => {
-                    let response: CliResponse<AffectedData> = CliResponse::err(vec![CliError {
-                        code: "HARD_FAILURE".to_string(),
-                        message: e,
-                        file: None,
-                        line: None,
-                        column: None,
-                        help: None,
-                    }]);
-                    response.print();
-                    process::exit(1);
-                }
+        Command::Affected(args) => match run_affected(args) {
+            Ok(exit_code) => process::exit(exit_code),
+            Err(e) => {
+                let response: CliResponse<AffectedData> = CliResponse::err(vec![CliError {
+                    code: "HARD_FAILURE".to_string(),
+                    message: e,
+                    file: None,
+                    line: None,
+                    column: None,
+                    help: None,
+                }]);
+                response.print();
+                process::exit(1);
             }
-        }
+        },
         Command::Inspect(args) => {
             if let Err(exit_code) = run_inspect(args) {
                 process::exit(exit_code);
@@ -440,7 +438,10 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
                 if args.debug {
                     errors.push(CliError {
                         code: "CHANGED_FILE_NOT_IN_GRAPH".to_string(),
-                        message: format!("changed file not under workspace root: {}", path.display()),
+                        message: format!(
+                            "changed file not under workspace root: {}",
+                            path.display()
+                        ),
                         file: Some(path.display().to_string()),
                         line: None,
                         column: None,

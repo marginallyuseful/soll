@@ -214,6 +214,8 @@ pub enum CachedLanguage {
     Kotlin,
     /// `.php` files.
     Php,
+    /// `.yml` and `.yaml` files under `.github/workflows/` and `.github/actions/*/`.
+    GitHubActions,
 }
 
 /// Structured data formats that Soll can inspect for dependency edges.
