@@ -17,10 +17,14 @@ import { getAffectedTests } from "-/packages/jest/src/index.ts";
 /** Jest TestSequencer that scopes test runs to files affected by git changes. */
 class SollSequencer extends Sequencer {
   private readonly passWithNoTests: boolean;
+  private readonly isWatchMode: boolean;
 
   constructor(options: TestSequencerOptions) {
     super(options);
     this.passWithNoTests = options.globalConfig?.passWithNoTests ?? false;
+    this.isWatchMode =
+      options.globalConfig?.watch === true ||
+      options.globalConfig?.watchAll === true;
   }
 
   /**
@@ -59,9 +63,11 @@ class SollSequencer extends Sequencer {
       if (
         tests.length > 0 &&
         filtered.length === 0 &&
-        !this.passWithNoTests
+        !this.passWithNoTests &&
+        !this.isWatchMode
       ) {
-        // early exit if we filtered to 0 tests and passWithNoTests is not enabled
+        // Early exit if we filtered to 0 tests, passWithNoTests is not enabled,
+        // and we're not in watch mode (where Jest must stay alive for re-runs).
         process.exit(0);
       }
 
