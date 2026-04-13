@@ -1,4 +1,4 @@
-import type { Test } from "@jest/test-result";
+import type { Test, TestContext } from "@jest/test-result";
 
 // Mock native addon for git helpers and index module before importing sequencer
 jest.mock("-/crates/napi/src/index.ts", () => ({
@@ -14,6 +14,15 @@ jest.mock("-/packages/jest/src/index.ts", () => ({
 import { getChangedFiles } from "-/crates/napi/src/index.ts";
 import { getAffectedTests } from "-/packages/jest/src/index.ts";
 import SollSequencer from "-/packages/jest/src/sequencer.ts";
+import type { TestSequencerOptions } from "@jest/test-sequencer";
+
+/** Default sequencer options with passWithNoTests disabled. */
+function sequencerOptions(overrides?: Partial<TestSequencerOptions["globalConfig"]>): TestSequencerOptions {
+  return {
+    contexts: [] as unknown as ReadonlyArray<TestContext>,
+    globalConfig: { passWithNoTests: false, ...overrides } as TestSequencerOptions["globalConfig"],
+  };
+}
 
 const mockedGetChangedFiles = getChangedFiles as jest.MockedFunction<
   typeof getChangedFiles
@@ -45,7 +54,7 @@ describe("sequencer — SollSequencer", () => {
       affectedTestFiles: ["/project/src/__tests__/a.test.ts"],
     });
 
-    const sequencer = new SollSequencer();
+    const sequencer = new SollSequencer(sequencerOptions());
     const tests = [
       makeTest("/project/src/__tests__/a.test.ts"),
       makeTest("/project/src/__tests__/b.test.ts"),
@@ -62,7 +71,7 @@ describe("sequencer — SollSequencer", () => {
       affectedTestFiles: ["/project/src/__tests__/a.test.ts"],
     });
 
-    const sequencer = new SollSequencer();
+    const sequencer = new SollSequencer(sequencerOptions());
     const tests = [
       makeTest("/project/src/__tests__/a.test.ts"),
       makeTest("/project/src/__tests__/b.test.ts"),
@@ -86,7 +95,7 @@ describe("sequencer — SollSequencer", () => {
       ],
     });
 
-    const sequencer = new SollSequencer();
+    const sequencer = new SollSequencer(sequencerOptions());
     const tests = [
       makeTest("/project/src/__tests__/a.test.ts"),
       makeTest("/project/src/__tests__/b.test.ts"),
@@ -107,7 +116,7 @@ describe("sequencer — SollSequencer", () => {
       .mockImplementation(() => undefined as never);
 
     try {
-      const sequencer = new SollSequencer();
+      const sequencer = new SollSequencer(sequencerOptions());
       const tests = [
         makeTest("/project/src/__tests__/a.test.ts"),
         makeTest("/project/src/__tests__/b.test.ts"),
@@ -131,9 +140,7 @@ describe("sequencer — SollSequencer", () => {
       .mockImplementation(() => undefined as never);
 
     try {
-      const sequencer = new SollSequencer({
-        globalConfig: { passWithNoTests: false },
-      } as never);
+      const sequencer = new SollSequencer(sequencerOptions({ passWithNoTests: false }));
       const tests = [
         makeTest("/project/src/__tests__/a.test.ts"),
         makeTest("/project/src/__tests__/b.test.ts"),
@@ -157,9 +164,7 @@ describe("sequencer — SollSequencer", () => {
       .mockImplementation(() => undefined as never);
 
     try {
-      const sequencer = new SollSequencer({
-        globalConfig: { passWithNoTests: true },
-      } as never);
+      const sequencer = new SollSequencer(sequencerOptions({ passWithNoTests: true }));
       const tests = [
         makeTest("/project/src/__tests__/a.test.ts"),
         makeTest("/project/src/__tests__/b.test.ts"),
@@ -184,7 +189,7 @@ describe("sequencer — SollSequencer", () => {
       .mockImplementation(() => undefined as never);
 
     try {
-      const sequencer = new SollSequencer();
+      const sequencer = new SollSequencer(sequencerOptions());
       const test = makeTest("/custom/root/test.ts");
       (test.context.config as { rootDir: string }).rootDir = "/custom/root";
 
@@ -197,7 +202,7 @@ describe("sequencer — SollSequencer", () => {
   });
 
   test("sequencer returns empty array for empty test list", async () => {
-    const sequencer = new SollSequencer();
+    const sequencer = new SollSequencer(sequencerOptions());
     const result = await sequencer.sort([]);
     expect(result).toEqual([]);
   });
@@ -207,7 +212,7 @@ describe("sequencer — SollSequencer", () => {
     process.argv = [...originalArgv, "--all"];
 
     try {
-      const sequencer = new SollSequencer();
+      const sequencer = new SollSequencer(sequencerOptions());
       const tests = [
         makeTest("/project/src/__tests__/a.test.ts"),
         makeTest("/project/src/__tests__/b.test.ts"),

@@ -10,30 +10,17 @@
  */
 
 import type { Test } from "@jest/test-result";
-import Sequencer from "@jest/test-sequencer";
+import Sequencer, { type TestSequencerOptions } from "@jest/test-sequencer";
 import { getGitRoot, getChangedFiles } from "-/crates/napi/src/index.ts";
 import { getAffectedTests } from "-/packages/jest/src/index.ts";
 
-/**
- * Constructor options provided by Jest 30+.
- * Jest 29 passes no arguments; Jest 30+ passes `{ contexts, globalConfig }`.
- */
-interface SequencerOptions {
-  globalConfig?: {
-    passWithNoTests?: boolean;
-  };
-  [key: string]: unknown;
-}
-
 /** Jest TestSequencer that scopes test runs to files affected by git changes. */
 class SollSequencer extends Sequencer {
-  /** Global config from Jest 30+, undefined on Jest 29. */
-  private readonly globalConfig: SequencerOptions["globalConfig"];
+  private readonly passWithNoTests: boolean;
 
-  constructor(options?: SequencerOptions) {
-    super();
-    // Jest 29 passes no arguments; Jest 30+ passes `{ contexts, globalConfig }`.
-    this.globalConfig = options?.globalConfig;
+  constructor(options: TestSequencerOptions) {
+    super(options);
+    this.passWithNoTests = options.globalConfig?.passWithNoTests ?? false;
   }
 
   /**
@@ -72,7 +59,7 @@ class SollSequencer extends Sequencer {
       if (
         tests.length > 0 &&
         filtered.length === 0 &&
-        this.globalConfig?.passWithNoTests !== true
+        !this.passWithNoTests
       ) {
         // early exit if we filtered to 0 tests and passWithNoTests is not enabled
         process.exit(0);

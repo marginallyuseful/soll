@@ -20,7 +20,7 @@
   "scripts": {
     "build": "node build.mjs",
     "test": "jest",
-    "test:oss": "SOLL_OSS=1 jest --testPathPattern=\\.oss\\.test --testTimeout=180000 --runInBand",
+    "test:oss": "SOLL_OSS=1 jest --testPathPatterns=\\.oss\\.test --testTimeout=180000 --runInBand",
     "typecheck": "tsc"
   },
   "peerDependencies": {
