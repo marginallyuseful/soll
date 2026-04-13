@@ -35,7 +35,7 @@ use std::time::Instant;
 
 use clap::{Args, Parser, Subcommand};
 
-use soll_cli::affected::{AffectedData, AffectedFileEntry};
+use soll_cli::affected::{AffectedData, AffectedFileEntry, VirtualNodeEntry};
 use soll_cli::diagnose::{generate_toml_recommendation, DiagnoseResult};
 use soll_cli::explain::{explain_affected, resolve_path};
 use soll_cli::graph_builder::{build_graph, build_graph_with_mode, GraphBuildOptions, GraphTiming};
@@ -535,12 +535,34 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
 
     let changed_package_strings: Vec<String> = changed_packages.iter().cloned().collect();
 
+    // Collect annotations from all virtual nodes in the graph so consumers
+    // can derive cross-node relationships even when virtual nodes aren't affected.
+    let virtual_nodes: Vec<VirtualNodeEntry> = graph
+        .nodes()
+        .filter_map(|node| {
+            let path = node.path.as_str();
+            // Virtual nodes use the `<file>#<key>` naming convention.
+            if !path.contains('#') {
+                return None;
+            }
+            let annotations = annotations_for_file(node.file_id, graph);
+            if annotations.is_empty() {
+                return None;
+            }
+            Some(VirtualNodeEntry {
+                path: path.to_owned(),
+                annotations,
+            })
+        })
+        .collect();
+
     let data = AffectedData {
         files,
         changed_files: changed_file_entries,
         changed_packages: changed_package_strings,
         node_count: graph.node_count(),
         edge_count: graph.edge_count(),
+        virtual_nodes,
     };
 
     let has_errors = !errors.is_empty();

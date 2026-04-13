@@ -58,7 +58,11 @@ async function bootstrapSoll(): Promise<string> {
 async function runSollAffected(
   sollPath: string,
   baseRef: string,
-): Promise<{ affectedFiles: AffectedFileEntry[]; changedFiles: AffectedFileEntry[] } | null> {
+): Promise<{
+  affectedFiles: AffectedFileEntry[];
+  changedFiles: AffectedFileEntry[];
+  virtualNodes: AffectedFileEntry[];
+} | null> {
   let output = "";
   try {
     await exec.exec(sollPath, ["affected", "--base", baseRef], {
@@ -74,6 +78,7 @@ async function runSollAffected(
     return {
       affectedFiles: result.data?.files ?? [],
       changedFiles: result.data?.changedFiles ?? [],
+      virtualNodes: result.data?.virtualNodes ?? [],
     };
   } catch {
     core.warning("Failed to parse soll output — treating all as affected");
@@ -107,10 +112,10 @@ async function run(): Promise<void> {
       return;
     }
 
-    const { affectedFiles, changedFiles } = result;
+    const { affectedFiles, changedFiles, virtualNodes } = result;
     core.info(`Affected files: ${affectedFiles.length}, Changed files: ${changedFiles.length}`);
 
-    const needsGraph = deriveNeedsGraph([...affectedFiles, ...changedFiles]);
+    const needsGraph = deriveNeedsGraph([...affectedFiles, ...changedFiles, ...virtualNodes]);
     core.debug(`Needs graph: ${JSON.stringify(needsGraph)}`);
 
     const scope = determineScope(affectedFiles, changedFiles, needsGraph);

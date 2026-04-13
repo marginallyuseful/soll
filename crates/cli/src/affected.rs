@@ -55,4 +55,23 @@ pub struct AffectedData {
     pub node_count: usize,
     /// Total number of directed edges in the import graph.
     pub edge_count: usize,
+    /// Annotations from all virtual nodes in the graph (e.g. CI job nodes).
+    ///
+    /// Always included regardless of affected status, so consumers can derive
+    /// cross-node relationships (like workflow job dependencies) even when no
+    /// virtual nodes are in the affected set.
+    pub virtual_nodes: Vec<VirtualNodeEntry>,
+}
+
+/// A virtual node's path and annotations, independent of affected status.
+///
+/// Lightweight entry for the `virtualNodes` section — carries the node path
+/// and its annotations but no reason/explain data.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VirtualNodeEntry {
+    /// The virtual node path (e.g., `.github/workflows/ci.yml#build-cli`).
+    pub path: String,
+    /// Key-value annotations from the graph node.
+    pub annotations: HashMap<String, serde_json::Value>,
 }

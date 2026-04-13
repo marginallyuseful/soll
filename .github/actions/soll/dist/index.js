@@ -71227,7 +71227,8 @@ async function runSollAffected(sollPath, baseRef) {
     const result = JSON.parse(output);
     return {
       affectedFiles: result.data?.files ?? [],
-      changedFiles: result.data?.changedFiles ?? []
+      changedFiles: result.data?.changedFiles ?? [],
+      virtualNodes: result.data?.virtualNodes ?? []
     };
   } catch {
     core.warning("Failed to parse soll output \u2014 treating all as affected");
@@ -71256,9 +71257,9 @@ async function run() {
       core.setOutput("publish-npm", true);
       return;
     }
-    const { affectedFiles, changedFiles } = result;
+    const { affectedFiles, changedFiles, virtualNodes } = result;
     core.info(`Affected files: ${affectedFiles.length}, Changed files: ${changedFiles.length}`);
-    const needsGraph = deriveNeedsGraph([...affectedFiles, ...changedFiles]);
+    const needsGraph = deriveNeedsGraph([...affectedFiles, ...changedFiles, ...virtualNodes]);
     core.debug(`Needs graph: ${JSON.stringify(needsGraph)}`);
     const scope = determineScope(affectedFiles, changedFiles, needsGraph);
     core.setOutput("build-cli", scope.buildCli);
