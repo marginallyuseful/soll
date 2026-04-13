@@ -71109,29 +71109,57 @@ var crypto2 = __toESM(require("crypto"));
 var fs = __toESM(require("fs"));
 
 // soll/src/scope.ts
+var NEEDS_GRAPH = {
+  "build-cli": [],
+  "build-napi": [],
+  "check-packages": ["build-napi"],
+  "publish-npm": ["build-napi", "check-packages"],
+  "publish-homebrew": ["build-cli"]
+};
+var PATH_JOB_RULES = [
+  ["crates/cli/", "build-cli"],
+  ["crates/napi/", "build-napi"],
+  ["packages/", "check-packages"]
+];
+function expandNeeds(jobs) {
+  const result = new Set(jobs);
+  const queue = [...jobs];
+  while (queue.length > 0) {
+    const job = queue.pop();
+    for (const dep of NEEDS_GRAPH[job] ?? []) {
+      if (!result.has(dep)) {
+        result.add(dep);
+        queue.push(dep);
+      }
+    }
+  }
+  return result;
+}
 function determineScope(affectedFiles, changedFiles) {
-  const forceAll = changedFiles.some((f) => f.path === "Cargo.lock");
-  if (forceAll) {
-    return {
-      buildCli: true,
-      buildNapi: true,
-      updateHomebrew: true,
-      publishNpm: true
-    };
+  if (changedFiles.some((f) => f.path === "Cargo.lock")) {
+    return { buildCli: true, buildNapi: true, updateHomebrew: true, publishNpm: true };
   }
   const allFiles = dedup([...affectedFiles, ...changedFiles]);
-  const affectedJobs = new Set(
-    allFiles.filter((f) => f.annotations?.["gha.job"] != null).map((f) => f.annotations["gha.job"].jobKey)
-  );
-  const cliAffected = affectedFiles.some((f) => f.path.startsWith("crates/cli/"));
-  const napiAffected = affectedFiles.some((f) => f.path.startsWith("crates/napi/"));
-  const buildCli = cliAffected || affectedJobs.has("build-cli");
-  const buildNapi = napiAffected || affectedJobs.has("build-napi");
+  const directJobs = /* @__PURE__ */ new Set();
+  for (const f of allFiles) {
+    if (f.annotations?.["gha.job"] != null) {
+      directJobs.add(f.annotations["gha.job"].jobKey);
+    }
+    for (const [prefix, job] of PATH_JOB_RULES) {
+      if (f.path.startsWith(prefix)) {
+        directJobs.add(job);
+      }
+    }
+  }
+  const allJobs = expandNeeds(directJobs);
+  const buildCli = allJobs.has("build-cli");
+  const buildNapi = allJobs.has("build-napi");
   return {
     buildCli,
     buildNapi,
-    updateHomebrew: buildCli || affectedJobs.has("publish-homebrew") || affectedJobs.has("update-homebrew"),
-    publishNpm: buildNapi || affectedJobs.has("publish-npm") || affectedJobs.has("check-packages")
+    // Forward propagation: publish when the corresponding artifact is rebuilt
+    updateHomebrew: buildCli || allJobs.has("publish-homebrew") || allJobs.has("update-homebrew"),
+    publishNpm: buildNapi || allJobs.has("publish-npm") || allJobs.has("check-packages")
   };
 }
 function dedup(entries) {
