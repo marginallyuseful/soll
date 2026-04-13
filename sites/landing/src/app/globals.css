@@ -1,1 +1,32 @@
 @import "tailwindcss";
+@config "../../tailwind.config.ts";
+
+@layer base {
+  body {
+    @apply font-body text-body text-neutral-950 bg-white antialiased;
+  }
+
+  h1 {
+    @apply font-display text-h1 uppercase tracking-h1;
+  }
+
+  h2 {
+    @apply font-display text-h2 uppercase tracking-h2;
+  }
+
+  h3 {
+    @apply font-display text-h3 uppercase tracking-h3;
+  }
+
+  h4 {
+    @apply font-display text-h4 tracking-h4;
+  }
+
+  a {
+    @apply text-teal-primary hover:underline hover:underline-offset-2;
+  }
+
+  code {
+    @apply font-mono text-code text-teal-primary bg-teal-surface px-1.5 py-0.5 rounded-sharp;
+  }
+}
