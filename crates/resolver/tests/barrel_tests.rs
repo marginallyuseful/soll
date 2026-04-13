@@ -16,6 +16,7 @@ fn make_parsed_file(file_id: FileId, exports: Vec<ExportRecord>) -> ParsedFile {
         exports,
         dynamic_imports: vec![],
         annotations: Annotations::new(),
+        virtual_nodes: vec![],
     }
 }
 

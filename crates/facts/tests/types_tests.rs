@@ -34,6 +34,7 @@ fn empty_parsed_file(id: FileId) -> ParsedFile {
         exports: vec![],
         dynamic_imports: vec![],
         annotations: Annotations::new(),
+        virtual_nodes: vec![],
     }
 }
 

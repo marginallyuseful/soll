@@ -44,6 +44,7 @@ mod kotlin_declaration_index {
                 exports: vec![],
                 dynamic_imports: vec![],
                 annotations: Annotations::new(),
+                virtual_nodes: vec![],
             },
             annotations,
         }
@@ -289,6 +290,7 @@ mod kotlin_declaration_index {
                 exports: vec![],
                 dynamic_imports: vec![],
                 annotations: Annotations::new(),
+                virtual_nodes: vec![],
             },
             annotations,
         });

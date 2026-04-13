@@ -1,7 +1,7 @@
 import * as core from "@actions/core";
 import * as exec from "@actions/exec";
 import * as cache from "@actions/cache";
-import { determineScope } from "./scope";
+import { determineScope, type AffectedFileEntry } from "./scope";
 
 const CACHE_KEY_PREFIX = "soll-binary-";
 const INSTALL_ROOT =
@@ -45,7 +45,7 @@ async function bootstrapSoll(): Promise<string> {
 async function runSollAffected(
   sollPath: string,
   baseRef: string,
-): Promise<{ affectedFiles: string[]; changedFiles: string[] }> {
+): Promise<{ affectedFiles: AffectedFileEntry[]; changedFiles: AffectedFileEntry[] }> {
   let output = "";
   try {
     await exec.exec(sollPath, ["affected", "--base", baseRef], {

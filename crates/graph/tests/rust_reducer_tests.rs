@@ -45,6 +45,7 @@ fn empty_parsed_file(file_id: FileId) -> ParsedFile {
         exports: vec![],
         dynamic_imports: vec![],
         annotations: Annotations::new(),
+        virtual_nodes: vec![],
     }
 }
 
@@ -78,6 +79,7 @@ fn insert_rust_fact(
             exports: vec![],
             dynamic_imports: vec![],
             annotations: parsed_annotations,
+            virtual_nodes: vec![],
         },
         annotations: Annotations::new(),
     };

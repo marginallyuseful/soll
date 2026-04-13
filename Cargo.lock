@@ -1873,6 +1873,7 @@ dependencies = [
  "soll-git-index",
  "soll-graph",
  "soll-lockfile",
+ "soll-parser",
  "soll-resolver",
  "soll-store",
  "tempfile",
@@ -2023,8 +2024,11 @@ dependencies = [
 name = "soll-parser"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "criterion",
  "memchr",
+ "serde",
+ "serde_yaml",
  "soll-core",
  "tree-sitter",
  "tree-sitter-kotlin-ng",

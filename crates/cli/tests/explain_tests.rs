@@ -12,7 +12,7 @@ use soll_core::interner::{Interner, InternerExt};
 use soll_core::path::RootRelativePath;
 use soll_graph::types::{EdgeKind, ExternalNode, FileEdge, FileNode, ImportGraph};
 
-use soll_cli::explain::{explain_affected, AffectedFileEntry, AffectedReason};
+use soll_cli::explain::{explain_affected, AffectedReason};
 use soll_core::annotations::Annotations;
 
 /// Helper: intern an absolute path and add a file node to the graph.
@@ -32,7 +32,7 @@ fn add_file(graph: &mut ImportGraph, interner: &mut Interner, abs_path: &str) ->
     id
 }
 
-/// Helper: add a resolved file→file import edge.
+/// Helper: add a resolved file->file import edge.
 fn add_edge(graph: &mut ImportGraph, from: FileId, to: FileId) {
     graph.add_edge(FileEdge {
         from,
@@ -43,12 +43,12 @@ fn add_edge(graph: &mut ImportGraph, from: FileId, to: FileId) {
     });
 }
 
-/// Helper: find AffectedFileEntry by path suffix.
+/// Helper: find an entry by FileId in the explain results.
 fn find_entry<'a>(
-    entries: &'a [AffectedFileEntry],
-    path_suffix: &str,
-) -> Option<&'a AffectedFileEntry> {
-    entries.iter().find(|e| e.path.ends_with(path_suffix))
+    entries: &'a [(FileId, AffectedReason)],
+    target: FileId,
+) -> Option<&'a (FileId, AffectedReason)> {
+    entries.iter().find(|(fid, _)| *fid == target)
 }
 
 #[test]
@@ -65,12 +65,11 @@ fn affected_explain_directly_changed_file_has_changed_reason() {
     let entries = explain_affected(&changed, &changed_pkgs, &graph, &interner, root, None);
 
     assert_eq!(entries.len(), 1, "only one file should be affected");
-    let entry = find_entry(&entries, "src/a.ts").expect("a.ts entry not found");
-    assert_eq!(entry.path, "src/a.ts");
+    let (_, reason) = find_entry(&entries, a_id).expect("a.ts entry not found");
     assert!(
-        matches!(entry.reason, AffectedReason::Changed),
+        matches!(reason, AffectedReason::Changed),
         "directly changed file should have Changed reason, got: {:?}",
-        entry.reason
+        reason
     );
 }
 
@@ -93,12 +92,12 @@ fn affected_explain_one_hop_dependent_has_imports_reason_with_via() {
     assert_eq!(entries.len(), 2, "both a.ts and b.ts should be affected");
 
     // Check a.ts is Changed.
-    let a_entry = find_entry(&entries, "src/a.ts").expect("a.ts entry not found");
-    assert!(matches!(a_entry.reason, AffectedReason::Changed));
+    let (_, a_reason) = find_entry(&entries, a_id).expect("a.ts entry not found");
+    assert!(matches!(a_reason, AffectedReason::Changed));
 
     // Check b.ts is Imports with via = ["src/a.ts"].
-    let b_entry = find_entry(&entries, "src/b.ts").expect("b.ts entry not found");
-    match &b_entry.reason {
+    let (_, b_reason) = find_entry(&entries, b_id).expect("b.ts entry not found");
+    match b_reason {
         AffectedReason::Imports { via } => {
             assert_eq!(via.len(), 1, "one-hop should have via length 1");
             assert_eq!(via[0], "src/a.ts", "via should be src/a.ts, got: {:?}", via);
@@ -132,8 +131,8 @@ fn affected_explain_two_hop_dependent_has_full_via_chain() {
     );
 
     // c.ts should have via = ["src/a.ts", "src/b.ts"] (full chain from seed to predecessor).
-    let c_entry = find_entry(&entries, "src/c.ts").expect("c.ts entry not found");
-    match &c_entry.reason {
+    let (_, c_reason) = find_entry(&entries, c_id).expect("c.ts entry not found");
+    match c_reason {
         AffectedReason::Imports { via } => {
             assert_eq!(
                 via.len(),
@@ -176,10 +175,10 @@ fn affected_explain_package_triggered_file_has_package_reason() {
     let entries = explain_affected(&changed_files, &changed_pkgs, &graph, &interner, root, None);
 
     // app.ts imports lodash which is in the changed packages.
-    let app_entry = find_entry(&entries, "src/app.ts");
+    let app_entry = find_entry(&entries, app_id);
     assert!(app_entry.is_some(), "app.ts should be in the affected set");
-    let app_entry = app_entry.unwrap();
-    match &app_entry.reason {
+    let (_, reason) = app_entry.unwrap();
+    match reason {
         AffectedReason::Package { via } => {
             assert_eq!(via.len(), 1, "package reason via should have 1 entry");
             assert_eq!(via[0], "lodash", "via should contain the package name");
@@ -206,8 +205,8 @@ fn affected_explain_depth_truncates_via_chain() {
     // depth = 1 should truncate via to just the last 1 entry.
     let entries = explain_affected(&changed, &changed_pkgs, &graph, &interner, root, Some(1));
 
-    let c_entry = find_entry(&entries, "src/c.ts").expect("c.ts entry not found");
-    match &c_entry.reason {
+    let (_, c_reason) = find_entry(&entries, c_id).expect("c.ts entry not found");
+    match c_reason {
         AffectedReason::Imports { via } => {
             assert_eq!(
                 via.len(),
@@ -245,8 +244,8 @@ fn affected_explain_depth_zero_gives_empty_via() {
     // depth = 0 should give empty via for all non-Changed entries.
     let entries = explain_affected(&changed, &changed_pkgs, &graph, &interner, root, Some(0));
 
-    let b_entry = find_entry(&entries, "src/b.ts").expect("b.ts entry not found");
-    match &b_entry.reason {
+    let (_, b_reason) = find_entry(&entries, b_id).expect("b.ts entry not found");
+    match b_reason {
         AffectedReason::Imports { via } => {
             assert!(
                 via.is_empty(),

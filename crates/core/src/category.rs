@@ -30,6 +30,9 @@ pub enum Language {
     Kotlin,
     /// PHP — `.php` files.
     Php,
+    /// GitHub Actions — `.yml` and `.yaml` files under `.github/workflows/`
+    /// and `.github/actions/*/action.yml`.
+    GitHubActions,
 }
 
 impl Language {
@@ -73,6 +76,14 @@ impl Language {
     /// without matching on the full `Language` enum in every call site.
     pub fn is_php(&self) -> bool {
         matches!(self, Language::Php)
+    }
+
+    /// Returns `true` when this language is GitHub Actions.
+    ///
+    /// Use this predicate to gate GHA-specific parser and resolver logic
+    /// without matching on the full `Language` enum in every call site.
+    pub fn is_gha(&self) -> bool {
+        matches!(self, Language::GitHubActions)
     }
 }
 
@@ -128,6 +139,12 @@ impl FileCategory {
     /// );
     /// ```
     pub fn from_path(path: &Path) -> Self {
+        // Check GHA patterns before extension dispatch so that workflow and
+        // composite-action YAML files are promoted to Source rather than Data.
+        if is_gha_path(path) {
+            return FileCategory::Source(Language::GitHubActions);
+        }
+
         let ext = match path.extension().and_then(|e| e.to_str()) {
             Some(e) => e,
             None => return FileCategory::Unknown,
@@ -148,4 +165,69 @@ impl FileCategory {
             _ => FileCategory::Unknown,
         }
     }
+
+    /// Classifies a file using a root-relative path for GHA detection.
+    ///
+    /// Same as [`from_path`](Self::from_path) but uses the root-relative
+    /// path string for GitHub Actions pattern matching, avoiding false
+    /// positives from absolute path prefixes. Call this when the
+    /// root-relative path is available (e.g., in `extract_file_fact`).
+    pub fn from_root_relative(rel_path: &str, path: &Path) -> Self {
+        if is_gha_rel_path(rel_path) {
+            return FileCategory::Source(Language::GitHubActions);
+        }
+        Self::from_path(path)
+    }
+}
+
+/// Returns `true` if the path matches a GitHub Actions file pattern.
+///
+/// Delegates to [`is_gha_rel_path`] after converting the path to a string.
+/// Only matches root-relative paths (starting with `.github/`), not
+/// absolute paths. Use [`FileCategory::from_root_relative`] for absolute
+/// path contexts where the root-relative string is available.
+fn is_gha_path(path: &Path) -> bool {
+    let s = path.to_string_lossy();
+    let normalized: std::borrow::Cow<'_, str> = if s.contains('\\') {
+        s.replace('\\', "/").into()
+    } else {
+        s
+    };
+    is_gha_rel_path(&normalized)
+}
+
+/// Returns `true` if a root-relative path string matches a GHA file pattern.
+///
+/// Recognises two canonical locations:
+/// - `.github/workflows/<file>.yml` or `.yaml` (direct children only)
+/// - `.github/actions/<name>/action.yml` or `action.yaml`
+///
+/// The path must be root-relative (starting with `.github/`). Absolute
+/// paths will not match.
+fn is_gha_rel_path(rel: &str) -> bool {
+    let Some(suffix) = rel.strip_prefix(".github/") else {
+        return false;
+    };
+
+    // .github/workflows/<file>.yml or .yaml
+    if let Some(rest) = suffix.strip_prefix("workflows/") {
+        if !rest.contains('/')
+            && (rest.ends_with(".yml") || rest.ends_with(".yaml"))
+            && rest.len() > 4
+        {
+            return true;
+        }
+    }
+
+    // .github/actions/<name>/action.yml or action.yaml
+    if let Some(rest) = suffix.strip_prefix("actions/") {
+        if let Some(slash_pos) = rest.find('/') {
+            let after_name = &rest[slash_pos + 1..];
+            if (after_name == "action.yml" || after_name == "action.yaml") && slash_pos > 0 {
+                return true;
+            }
+        }
+    }
+
+    false
 }
