@@ -1201,3 +1201,4 @@ fn git_show_head(path: &std::path::Path) -> Result<String, String> {
 
     String::from_utf8(output.stdout).map_err(|e| format!("git output is not UTF-8: {e}"))
 }
+// v3
