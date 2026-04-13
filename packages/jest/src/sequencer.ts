@@ -42,7 +42,7 @@ class SollSequencer extends Sequencer {
     try {
       const rootDir = firstTest.context.config.rootDir;
       const gitRoot = getGitRoot(rootDir);
-      const changedFiles = getChangedFiles(rootDir);
+      const changedFiles = getChangedFiles(gitRoot);
 
       // The sequencer receives the full test list from Jest — use it as the tests list.
       const testPaths = tests.map((t) => t.path);
