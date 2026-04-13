@@ -1,3 +1,11 @@
+/** A single file entry in the soll affected output. */
+export interface AffectedFileEntry {
+  path: string;
+  annotations: Record<string, unknown>;
+  reason?: string;
+  via?: string[];
+}
+
 /** Outputs from scope analysis — which artifact groups need work. */
 export interface ScopeOutputs {
   buildCli: boolean;
@@ -9,19 +17,16 @@ export interface ScopeOutputs {
 /**
  * Determine which artifact groups need rebuilding based on affected and changed files.
  *
- * Uses two layers:
- * 1. Soll `affected` output (transitive Rust source deps) — `affectedFiles`
- * 2. Path-prefix rules for CI infrastructure — applied to the union of `affectedFiles` + `changedFiles`
+ * Uses three layers:
+ * 1. Force-all for Cargo.lock changes (lockfile affects all Rust builds)
+ * 2. Annotation-based CI job detection (gha.job annotations from soll graph)
+ * 3. Path-prefix rules for source-to-job mapping (crates/cli/ → buildCli)
  */
 export function determineScope(
-  affectedFiles: readonly string[],
-  changedFiles: readonly string[],
+  affectedFiles: readonly AffectedFileEntry[],
+  changedFiles: readonly AffectedFileEntry[],
 ): ScopeOutputs {
-  const allFiles = [...new Set([...affectedFiles, ...changedFiles])];
-
-  const forceAll = changedFiles.some(
-    (f) => f.startsWith(".github/workflows/") || f === "Cargo.lock",
-  );
+  const forceAll = changedFiles.some((f) => f.path === "Cargo.lock");
 
   if (forceAll) {
     return {
@@ -32,31 +37,35 @@ export function determineScope(
     };
   }
 
-  const cliAffected = affectedFiles.some((f) => f.startsWith("crates/cli/"));
-  const napiAffected = affectedFiles.some((f) => f.startsWith("crates/napi/"));
+  const allFiles = dedup([...affectedFiles, ...changedFiles]);
 
-  const cliInfraChanged = allFiles.some(
-    (f) =>
-      f.startsWith(".github/actions/build-cli/") ||
-      f.startsWith(".github/actions/soll/"),
-  );
-  const napiInfraChanged = allFiles.some((f) =>
-    f.startsWith(".github/actions/build-napi/"),
-  );
-  const homebrewInfraChanged = allFiles.some((f) =>
-    f.startsWith(".github/actions/publish-homebrew/"),
-  );
-  const npmInfraChanged = allFiles.some((f) =>
-    f.startsWith(".github/actions/publish-npm/"),
+  // CI job detection via gha.job annotations
+  const affectedJobs = new Set(
+    allFiles
+      .filter((f) => f.annotations?.["gha.job"] != null)
+      .map((f) => (f.annotations["gha.job"] as { jobKey: string }).jobKey),
   );
 
-  const buildCli = cliAffected || cliInfraChanged;
-  const buildNapi = napiAffected || napiInfraChanged;
+  // Source-to-job mapping via path prefixes
+  const cliAffected = affectedFiles.some((f) => f.path.startsWith("crates/cli/"));
+  const napiAffected = affectedFiles.some((f) => f.path.startsWith("crates/napi/"));
+
+  const buildCli = cliAffected || affectedJobs.has("build-cli");
+  const buildNapi = napiAffected || affectedJobs.has("build-napi");
 
   return {
     buildCli,
     buildNapi,
-    updateHomebrew: buildCli || homebrewInfraChanged,
-    publishNpm: buildNapi || npmInfraChanged,
+    updateHomebrew: buildCli || affectedJobs.has("publish-homebrew") || affectedJobs.has("update-homebrew"),
+    publishNpm: buildNapi || affectedJobs.has("publish-npm") || affectedJobs.has("check-packages"),
   };
+}
+
+function dedup(entries: AffectedFileEntry[]): AffectedFileEntry[] {
+  const seen = new Set<string>();
+  return entries.filter((e) => {
+    if (seen.has(e.path)) return false;
+    seen.add(e.path);
+    return true;
+  });
 }

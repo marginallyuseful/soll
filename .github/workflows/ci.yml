@@ -59,6 +59,7 @@ jobs:
   # ─── Build matrix ─────────────────────────────────────────────────
   build-cli:
     needs: scope
+    if: needs.scope.outputs.build-cli == 'true'
     strategy:
       matrix:
         include:
@@ -112,6 +113,7 @@ jobs:
 
   build-napi:
     needs: scope
+    if: needs.scope.outputs.build-napi == 'true'
     strategy:
       matrix:
         include:
@@ -166,6 +168,7 @@ jobs:
   # ─── Check workspace packages ─────────────────────────────────────
   check-packages:
     needs: [scope, build-napi]
+    if: needs.scope.outputs.build-napi == 'true'
     runs-on: blacksmith-4vcpu-ubuntu-2404
     permissions:
       contents: read
@@ -198,6 +201,7 @@ jobs:
   # ─── Publish npm ──────────────────────────────────────────────────
   publish-npm:
     needs: [scope, build-napi, check-packages]
+    if: needs.scope.outputs.publish-npm == 'true'
     runs-on: blacksmith-4vcpu-ubuntu-2404
     permissions:
       contents: read
@@ -274,7 +278,7 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
   publish-homebrew:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && needs.scope.outputs.update-homebrew == 'true'
     needs: [scope, build-cli]
     runs-on: blacksmith-4vcpu-ubuntu-2404
     steps:
