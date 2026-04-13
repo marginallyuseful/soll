@@ -11,6 +11,8 @@ pub mod exact_match;
 pub mod extension_probe;
 /// File-relative specifier resolution via path joining and file-set lookup.
 pub mod file_relative;
+/// GitHub Actions virtual node and action file resolution.
+pub mod gha;
 /// Kotlin package-qualified import resolution.
 pub mod kotlin;
 /// Lockfile-based package specifier resolution.

@@ -10,6 +10,7 @@ use crate::reducer::builtins::barrel_classifier::BarrelClassifierReducer;
 use crate::reducer::builtins::exact_match::ExactMatchReducer;
 use crate::reducer::builtins::extension_probe::ExtensionProbeReducer;
 use crate::reducer::builtins::file_relative::FileRelativeReducer;
+use crate::reducer::builtins::gha::GhaReducer;
 use crate::reducer::builtins::kotlin::KotlinReducer;
 use crate::reducer::builtins::package_manager::PackageManagerReducer;
 use crate::reducer::builtins::php::PhpReducer;
@@ -25,12 +26,13 @@ use crate::reducer::pipeline::Pipeline;
 /// 1. **Always**: [`KotlinReducer`] — Kotlin package-qualified imports
 /// 2. **Always**: [`PhpReducer`] — PHP namespace-qualified imports
 /// 3. **Always**: [`RustReducer`] — Rust module-path imports
-/// 4. **Always**: [`ExactMatchReducer`] — root-relative, fully-specified lookups
-/// 5. If `resolve.file_relative`: [`FileRelativeReducer`] — file-relative, fully-specified
-/// 6. If `resolve.file_relative`: [`ExtensionProbeReducer`] — file-relative with extension probing
-/// 7. If `resolve.package_manager`: [`PackageManagerReducer`] — lockfile-validated bare specifiers
-/// 8. If `resolve.workspaces`: [`WorkspaceReducer`] — workspace package specifiers
-/// 9. If `resolve.tsconfig_paths`: [`TsconfigPathsReducer`] — tsconfig paths alias resolution
+/// 4. **Always**: [`GhaReducer`] — GitHub Actions virtual node + action file resolution
+/// 5. **Always**: [`ExactMatchReducer`] — root-relative, fully-specified lookups
+/// 6. If `resolve.file_relative`: [`FileRelativeReducer`] — file-relative, fully-specified
+/// 7. If `resolve.file_relative`: [`ExtensionProbeReducer`] — file-relative with extension probing
+/// 8. If `resolve.package_manager`: [`PackageManagerReducer`] — lockfile-validated bare specifiers
+/// 9. If `resolve.workspaces`: [`WorkspaceReducer`] — workspace package specifiers
+/// 10. If `resolve.tsconfig_paths`: [`TsconfigPathsReducer`] — tsconfig paths alias resolution
 ///
 /// Enrichment reducers:
 /// - If `analysis.barrels`: [`BarrelClassifierReducer`]
@@ -47,10 +49,12 @@ pub fn compose_pipeline(config: &SollConfig) -> Pipeline {
     // KotlinReducer is always present — it handles .kt file imports and skips non-Kotlin.
     // PhpReducer is always present — it handles .php file imports and skips non-PHP.
     // RustReducer is always present — it handles .rs file imports and skips non-Rust.
+    // GhaReducer is always present — it handles .github/ virtual node + action paths.
     let mut p = Pipeline::new()
         .add_specifier_reducer(KotlinReducer::new())
         .add_specifier_reducer(PhpReducer::new())
         .add_specifier_reducer(RustReducer::new())
+        .add_specifier_reducer(GhaReducer)
         .add_specifier_reducer(ExactMatchReducer);
     if config.resolve.file_relative {
         p = p.add_specifier_reducer(FileRelativeReducer);

@@ -206,10 +206,19 @@ impl Pipeline {
         pre_resolved: Option<&FxHashMap<String, (SpecifierResolution, String)>>,
     ) -> PipelineTiming {
         // Phase 1: Resolve specifiers and create edges.
+        //
+        // Build the import work list in two passes to avoid conflicting borrows:
+        // (a) file-level imports from regular source files, and
+        // (b) virtual-node imports from workflow files (GHA).
+        // Separating the passes avoids borrowing `ctx.interner` (mutably, for
+        // intern calls) while also iterating `ctx.facts` (immutably).
         let work_build_start = Instant::now();
-        let import_work: Vec<_> = ctx
+
+        // Pass (a): file-level imports from facts without virtual nodes.
+        let mut import_work: Vec<_> = ctx
             .facts
             .iter()
+            .filter(|(_fid, fact)| fact.parsed.virtual_nodes.is_empty())
             .flat_map(|(_fid, fact)| {
                 let from_file_id = fact.file_id;
                 let from_path = std::path::PathBuf::from(fact.path.as_str());
@@ -228,6 +237,43 @@ impl Pipeline {
                     .collect::<Vec<_>>()
             })
             .collect();
+
+        // Pass (b): virtual-node imports from facts with virtual nodes (e.g. GHA workflow files).
+        // Each virtual node has its own imports that must be emitted with the virtual node's
+        // FileId as the source, not the parent workflow file's FileId.
+        //
+        // We collect (vnode_path_string, imports) first to separate the borrow of
+        // `ctx.facts` from the mutable borrow of `ctx.interner` needed for intern().
+        let virtual_node_import_data: Vec<(String, Vec<_>)> = ctx
+            .facts
+            .iter()
+            .filter(|(_fid, fact)| !fact.parsed.virtual_nodes.is_empty())
+            .flat_map(|(_fid, fact)| {
+                fact.parsed.virtual_nodes.iter().map(|vnode| {
+                    let import_tuples: Vec<_> = vnode
+                        .imports
+                        .iter()
+                        .map(|imp| {
+                            (
+                                imp.specifier,
+                                imp.is_type_only,
+                                imp.names.iter().map(|n| n.local).collect::<Vec<_>>(),
+                            )
+                        })
+                        .collect();
+                    (vnode.path.clone(), import_tuples)
+                })
+            })
+            .collect();
+
+        // Now intern the virtual node paths (mutable borrow of ctx.interner, no ctx.facts borrow).
+        for (vnode_path_str, imports) in virtual_node_import_data {
+            let vnode_id = FileId::new(ctx.interner.intern(&vnode_path_str));
+            let vnode_path = std::path::PathBuf::from(&vnode_path_str);
+            for (specifier, is_type_only, names) in imports {
+                import_work.push((vnode_id, vnode_path.clone(), specifier, is_type_only, names));
+            }
+        }
 
         let reexport_work: Vec<_> = ctx
             .facts
