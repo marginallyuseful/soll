@@ -210,17 +210,19 @@ fn parse_workflow(
         let step_imports = extract_step_uses_imports(job_val, interner);
         imports.extend(step_imports);
 
-        // 3. `needs:` → sibling virtual node imports.
-        let needs_imports = extract_needs_imports(job_val, workflow_path, interner);
+        // 3. `needs:` → sibling virtual node imports + raw keys for annotation.
+        let needs_keys = extract_needs_keys(job_val);
+        let needs_imports = needs_keys_to_imports(&needs_keys, workflow_path, interner);
         imports.extend(needs_imports);
 
-        // 4. Annotation.
+        // 4. Annotation (includes raw needs keys so consumers can trace dependencies).
         let mut annotations = Annotations::new();
         annotations.set_json(
             GHA_JOB_KEY,
             &GhaJobInfo {
                 job_key: job_key.to_owned(),
                 workflow: workflow_path.to_owned(),
+                needs: needs_keys,
             },
         );
 
@@ -314,45 +316,51 @@ fn resolve_local_reusable_workflow(uses: &str) -> Option<String> {
     Some(uses[2..].to_owned())
 }
 
-/// Extracts `needs:` entries and maps them to sibling virtual node specifiers.
+/// Extracts raw `needs:` job keys from a workflow job YAML node.
 ///
 /// `needs:` can be a string (`needs: scope`) or a sequence (`needs: [scope, build]`).
-/// Each entry is mapped to `<workflow-path>#<need-key>`.
-fn extract_needs_imports(
-    job_val: &Value,
-    workflow_path: &str,
-    interner: &mut Interner,
-) -> Vec<ImportRecord> {
+/// Returns an empty `Vec` when the key is absent.
+fn extract_needs_keys(job_val: &Value) -> Vec<String> {
     let needs_val = match job_val.get("needs") {
         Some(v) => v,
         None => return vec![],
     };
 
-    let mut imports = Vec::new();
-
-    let needs_keys: Vec<&str> = if let Some(s) = needs_val.as_str() {
-        vec![s]
+    if let Some(s) = needs_val.as_str() {
+        vec![s.to_owned()]
     } else if let Some(seq) = needs_val.as_sequence() {
-        seq.iter().filter_map(|v| v.as_str()).collect()
+        seq.iter()
+            .filter_map(|v| v.as_str().map(|s| s.to_owned()))
+            .collect()
     } else {
         vec![]
-    };
-
-    for need_key in needs_keys {
-        let specifier_str = format!("{workflow_path}#{need_key}");
-        let id = interner.intern(&specifier_str);
-        imports.push(ImportRecord {
-            specifier: ModuleSpecifier::new(id),
-            names: vec![],
-            default: None,
-            namespace: None,
-            is_type_only: false,
-            is_side_effect: true,
-            span: Span { start: 0, end: 0 },
-        });
     }
+}
 
-    imports
+/// Converts `needs:` job keys to import records pointing at sibling virtual nodes.
+///
+/// Each key is mapped to `<workflow-path>#<need-key>`.
+fn needs_keys_to_imports(
+    needs_keys: &[String],
+    workflow_path: &str,
+    interner: &mut Interner,
+) -> Vec<ImportRecord> {
+    needs_keys
+        .iter()
+        .map(|need_key| {
+            let specifier_str = format!("{workflow_path}#{need_key}");
+            let id = interner.intern(&specifier_str);
+            ImportRecord {
+                specifier: ModuleSpecifier::new(id),
+                names: vec![],
+                default: None,
+                namespace: None,
+                is_type_only: false,
+                is_side_effect: true,
+                span: Span { start: 0, end: 0 },
+            }
+        })
+        .collect()
 }
 
 /// Produces deterministic canonical bytes for the workflow-level shared keys.
@@ -468,3 +476,4 @@ fn value_to_sort_key(value: &Value) -> String {
         _ => String::new(),
     }
 }
+

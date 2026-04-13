@@ -115,10 +115,12 @@ fn gha_job_info_roundtrip_json() {
     let info = GhaJobInfo {
         job_key: "build-cli".to_string(),
         workflow: ".github/workflows/ci.yml".to_string(),
+        needs: vec!["scope".to_string()],
     };
     let json = serde_json::to_value(&info).unwrap();
     assert_eq!(json["jobKey"], "build-cli");
     assert_eq!(json["workflow"], ".github/workflows/ci.yml");
+    assert_eq!(json["needs"], serde_json::json!(["scope"]));
 
     let roundtrip: GhaJobInfo = serde_json::from_value(json).unwrap();
     assert_eq!(roundtrip.job_key, "build-cli");

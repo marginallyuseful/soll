@@ -18,7 +18,9 @@ pub const GHA_JOB_KEY: &str = "gha.job";
 ///
 /// Stored as a JSON-serialized annotation on virtual `FileNode`s that represent
 /// individual jobs within a workflow file. The scope action reads `job_key` to
-/// map affected graph nodes to CI job flags.
+/// map affected graph nodes to CI job flags, and `needs` to trace job
+/// dependencies backwards (ensuring upstream jobs run when a downstream job
+/// is triggered).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GhaJobInfo {
@@ -26,4 +28,7 @@ pub struct GhaJobInfo {
     pub job_key: String,
     /// The workflow file path relative to repo root (e.g., `".github/workflows/ci.yml"`).
     pub workflow: String,
+    /// Direct `needs:` dependencies from the workflow YAML (e.g., `["scope", "build-napi"]`).
+    /// Empty when the job has no dependencies.
+    pub needs: Vec<String>,
 }

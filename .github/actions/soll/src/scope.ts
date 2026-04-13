@@ -25,6 +25,29 @@ const PATH_JOB_RULES: ReadonlyArray<[prefix: string, job: string]> = [
 ];
 
 /**
+ * Derive the job `needs` graph from `gha.job` annotations on affected files.
+ *
+ * Each virtual job node in soll's output carries a `gha.job` annotation with
+ * `jobKey` and `needs` fields. This function walks all entries and reconstructs
+ * the dependency graph so `expandNeeds` can trace backwards.
+ */
+export function deriveNeedsGraph(
+  entries: readonly AffectedFileEntry[],
+): Record<string, string[]> {
+  const graph: Record<string, string[]> = {};
+
+  for (const entry of entries) {
+    const info = entry.annotations?.["gha.job"] as
+      | { jobKey: string; needs?: string[] }
+      | undefined;
+    if (info == null) continue;
+    graph[info.jobKey] = info.needs ?? [];
+  }
+
+  return graph;
+}
+
+/**
  * Expand a set of jobs by adding all their transitive `needs` dependencies.
  * If check-packages must run, build-napi is added because check-packages
  * depends on its artifact. Without this, GitHub Actions would skip

@@ -1,4 +1,4 @@
-import { determineScope, expandNeeds, type AffectedFileEntry } from "../scope";
+import { determineScope, deriveNeedsGraph, expandNeeds, type AffectedFileEntry } from "../scope";
 
 /** Needs graph matching ci.yml — tests use this to stay in sync with the real workflow. */
 const NEEDS_GRAPH: Record<string, string[]> = {
@@ -14,10 +14,10 @@ function file(path: string, annotations: Record<string, unknown> = {}): Affected
   return { path, annotations };
 }
 
-function job(workflow: string, jobKey: string): AffectedFileEntry {
+function job(workflow: string, jobKey: string, needs: string[] = []): AffectedFileEntry {
   return {
     path: `${workflow}#${jobKey}`,
-    annotations: { "gha.job": { jobKey, workflow } },
+    annotations: { "gha.job": { jobKey, workflow, needs } },
   };
 }
 
@@ -27,6 +27,35 @@ function scope(
 ) {
   return determineScope(affected, changed, NEEDS_GRAPH);
 }
+
+describe("deriveNeedsGraph", () => {
+  it("extracts needs from gha.job annotations", () => {
+    const entries = [
+      job("ci.yml", "build-cli", []),
+      job("ci.yml", "check-packages", ["scope", "build-napi"]),
+      file("crates/cli/src/main.rs"),
+    ];
+    const graph = deriveNeedsGraph(entries);
+    expect(graph).toEqual({
+      "build-cli": [],
+      "check-packages": ["scope", "build-napi"],
+    });
+  });
+
+  it("returns empty graph when no gha.job annotations present", () => {
+    const entries = [file("crates/cli/src/main.rs")];
+    expect(deriveNeedsGraph(entries)).toEqual({});
+  });
+
+  it("handles missing needs field as empty array", () => {
+    const entry: AffectedFileEntry = {
+      path: "ci.yml#build",
+      annotations: { "gha.job": { jobKey: "build", workflow: "ci.yml" } },
+    };
+    const graph = deriveNeedsGraph([entry]);
+    expect(graph).toEqual({ "build": [] });
+  });
+});
 
 describe("expandNeeds", () => {
   it("returns input unchanged when jobs have no dependencies", () => {
@@ -135,7 +164,7 @@ describe("determineScope", () => {
   });
 
   it("handles check-packages job annotation triggering npm publish", () => {
-    const result = scope([job(".github/workflows/ci.yml", "check-packages")], []);
+    const result = scope([job(".github/workflows/ci.yml", "check-packages", ["scope", "build-napi"])], []);
     expect(result.publishNpm).toBe(true);
   });
 
@@ -152,7 +181,7 @@ describe("determineScope", () => {
 
   it("triggers build-napi when check-packages annotation fires", () => {
     const result = scope(
-      [job(".github/workflows/ci.yml", "check-packages")],
+      [job(".github/workflows/ci.yml", "check-packages", ["scope", "build-napi"])],
       [file(".github/workflows/ci.yml")],
     );
     expect(result.buildNapi).toBe(true);
@@ -160,7 +189,7 @@ describe("determineScope", () => {
 
   it("triggers build-cli when publish-homebrew annotation fires", () => {
     const result = scope(
-      [job(".github/workflows/ci.yml", "publish-homebrew")],
+      [job(".github/workflows/ci.yml", "publish-homebrew", ["scope", "build-cli"])],
       [file(".github/workflows/ci.yml")],
     );
     expect(result.buildCli).toBe(true);
@@ -169,7 +198,7 @@ describe("determineScope", () => {
 
   it("triggers full chain when publish-npm annotation fires", () => {
     const result = scope(
-      [job(".github/workflows/ci.yml", "publish-npm")],
+      [job(".github/workflows/ci.yml", "publish-npm", ["scope", "build-napi", "check-packages"])],
       [file(".github/workflows/ci.yml")],
     );
     expect(result.buildNapi).toBe(true);
