@@ -66,27 +66,32 @@ pub fn extract_file_fact(
     diagnostics: &mut DiagnosticBag,
     registry: &FactCollectorRegistry,
 ) -> Option<FileFact> {
-    // Step 1: classify the file. Only TypeScript-family and Kotlin source files
-    // are parsed; anything else (Data, Config, Unknown) is skipped silently.
-    let category = FileCategory::from_path(path);
+    // Step 1: compute the root-relative path. GHA path classification depends on
+    // the root-relative form (e.g. `.github/workflows/ci.yml`), so we derive it
+    // before calling `FileCategory::from_path`. Paths outside the project root
+    // are rejected here without a diagnostic — callers may legitimately pass any
+    // path from a directory walk.
+    let rel_path = RootRelativePath::from_absolute(path, root)?;
+    let rel_path_as_std = std::path::Path::new(rel_path.as_str());
+
+    // Step 2: classify the file using the root-relative path so that GHA path
+    // patterns (which are anchored at the repo root) are recognised correctly.
+    // Only supported source languages are analysed; anything else is skipped silently.
+    let category = FileCategory::from_path(rel_path_as_std);
     let language = match category {
         FileCategory::Source(lang)
             if lang.is_typescript_family()
                 || lang.is_kotlin()
                 || lang.is_php()
-                || lang.is_rust() =>
+                || lang.is_rust()
+                || lang.is_gha() =>
         {
             lang
         }
         // Non-source or non-supported-language files have no import graph;
-        // skip without a diagnostic because callers may legitimately pass
-        // any path from a directory walk.
+        // skip without a diagnostic.
         _ => return None,
     };
-
-    // Step 2: compute the root-relative path before performing I/O so we can
-    // bail cheaply if the path escapes the project root.
-    let rel_path = RootRelativePath::from_absolute(path, root)?;
 
     // Step 3: check file size before reading. Oversized files (bundled output
     // like dist/index.js) are excluded entirely — no read, no hash, no parse.
@@ -314,6 +319,29 @@ pub fn extract_file_fact(
             content_hash,
             parsed,
             annotations,
+        });
+    }
+
+    // Step 5e (GitHub Actions): GHA files use serde_yaml via GitHubActionsParser.
+    // No oxc-based collectors for GHA; the parser produces virtual nodes for
+    // workflow files and file-level imports for composite action files.
+    if matches!(language, Language::GitHubActions) {
+        let gha_parser = soll_parser::GitHubActionsParser;
+        let parsed = soll_parser::traits::LanguageParser::parse(
+            &gha_parser,
+            &content,
+            &rel_path,
+            file_id,
+            interner,
+            diagnostics,
+        );
+        return Some(FileFact {
+            file_id,
+            path: rel_path,
+            category,
+            content_hash,
+            parsed,
+            annotations: Annotations::new(),
         });
     }
 
