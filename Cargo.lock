@@ -1868,6 +1868,7 @@ dependencies = [
  "rustc-hash",
  "serde",
  "serde_json",
+ "soll-cli-inspect",
  "soll-core",
  "soll-discovery",
  "soll-facts",
@@ -1879,6 +1880,19 @@ dependencies = [
  "soll-store",
  "tempfile",
  "xxhash-rust",
+]
+
+[[package]]
+name = "soll-cli-inspect"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "soll-core",
+ "soll-facts",
+ "soll-graph",
+ "soll-parser",
+ "soll-store",
 ]
 
 [[package]]

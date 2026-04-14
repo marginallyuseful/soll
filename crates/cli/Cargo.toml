@@ -13,6 +13,7 @@ name = "soll"
 path = "src/main.rs"
 
 [dependencies]
+soll-cli-inspect = { path = "../cli_inspect" }
 soll-core = { path = "../core" }
 soll-discovery = { path = "../discovery" }
 soll-facts = { path = "../facts" }
@@ -30,6 +31,7 @@ rustc-hash = "2"
 xxhash-rust = { version = "0.8", features = ["xxh3"] }
 
 [dev-dependencies]
+soll-cli-inspect = { path = "../cli_inspect" }
 soll-core = { path = "../core" }
 soll-facts = { path = "../facts" }
 soll-graph = { path = "../graph" }

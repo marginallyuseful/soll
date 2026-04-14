@@ -39,10 +39,12 @@ use soll_cli::affected::{AffectedData, AffectedFileEntry, VirtualNodeEntry};
 use soll_cli::diagnose::{generate_toml_recommendation, DiagnoseResult};
 use soll_cli::explain::{explain_affected, resolve_path};
 use soll_cli::graph_builder::{build_graph, build_graph_with_mode, GraphBuildOptions, GraphTiming};
-use soll_cli::inspect::{inspect_file, InspectData};
 use soll_cli::output::{
     AnalysisData, CliError, CliResponse, ConfigData, FactsCacheTiming, FileTimingEntry,
     ParseProfile, ReducerGroupTiming, ReducerTiming, ResolveData, Timing,
+};
+use soll_cli_inspect::output::{
+    DisplayFilter, InspectData, InspectOptions, OutputFormat, StructuralFilter,
 };
 use soll_core::config::{SollConfig, KNOWN_COLLECTORS};
 use soll_core::vfs::OsFs;
@@ -272,6 +274,30 @@ struct InspectArgs {
     /// Include untracked files even when --base is provided.
     #[arg(long)]
     include_untracked: bool,
+
+    /// Output format: json (default) or svg.
+    #[arg(long, default_value = "json")]
+    format: String,
+
+    /// File path for SVG output. Defaults to stdout.
+    #[arg(long)]
+    output: Option<PathBuf>,
+
+    /// Hide annotation keys from output (comma-separated, repeatable).
+    #[arg(long)]
+    hide: Vec<String>,
+
+    /// Show only these annotation keys (comma-separated, repeatable).
+    #[arg(long)]
+    show: Vec<String>,
+
+    /// Exclude edges matching predicate from traversal (repeatable, field=value).
+    #[arg(long)]
+    exclude: Vec<String>,
+
+    /// Include only edges matching predicate in traversal (repeatable, field=value).
+    #[arg(long)]
+    include: Vec<String>,
 }
 
 fn main() {
@@ -585,15 +611,118 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
 /// Runs the `inspect` sub-command.
 ///
 /// Builds the full import graph via [`build_graph`] with auto-discovery,
-/// looks up the target file via [`inspect_file`], and prints a
-/// [`CliResponse<InspectData>`] JSON envelope containing forward and reverse
-/// edges. Returns `Err(1)` on `FILE_NOT_FOUND` or when `--strict` is set and
-/// errors are non-empty.
+/// delegates to [`soll_cli_inspect::inspect()`] for transitive traversal,
+/// and prints a [`CliResponse<InspectData>`] JSON envelope. Returns
+/// `Err(1)` on `FILE_NOT_FOUND`, validation errors, or when `--strict`
+/// is set and errors are non-empty.
 fn run_inspect(args: InspectArgs) -> Result<(), i32> {
     let cwd = std::env::current_dir().map_err(|e| {
         eprintln!("error: cannot determine cwd: {e}");
         1i32
     })?;
+
+    // Validate mutual exclusivity of --hide/--show and --exclude/--include.
+    if !args.hide.is_empty() && !args.show.is_empty() {
+        let response: CliResponse<InspectData> = CliResponse::err(vec![CliError {
+            code: "INVALID_ARGS".to_string(),
+            message: "--hide and --show are mutually exclusive".to_string(),
+            file: None,
+            line: None,
+            column: None,
+            help: None,
+        }]);
+        response.print();
+        return Err(1);
+    }
+    if !args.exclude.is_empty() && !args.include.is_empty() {
+        let response: CliResponse<InspectData> = CliResponse::err(vec![CliError {
+            code: "INVALID_ARGS".to_string(),
+            message: "--exclude and --include are mutually exclusive".to_string(),
+            file: None,
+            line: None,
+            column: None,
+            help: None,
+        }]);
+        response.print();
+        return Err(1);
+    }
+
+    // Parse the output format.
+    let format = match args.format.as_str() {
+        "json" => OutputFormat::Json,
+        "svg" => OutputFormat::Svg,
+        other => {
+            let response: CliResponse<InspectData> = CliResponse::err(vec![CliError {
+                code: "INVALID_ARGS".to_string(),
+                message: format!("unknown format '{other}': expected 'json' or 'svg'"),
+                file: None,
+                line: None,
+                column: None,
+                help: None,
+            }]);
+            response.print();
+            return Err(1);
+        }
+    };
+
+    // Parse display filter from --hide/--show flags.
+    let display_filter = if !args.hide.is_empty() {
+        DisplayFilter::Hide(args.hide)
+    } else if !args.show.is_empty() {
+        DisplayFilter::Show(args.show)
+    } else {
+        DisplayFilter::All
+    };
+
+    // Parse structural filter from --exclude/--include flags.
+    let structural_filter = if !args.exclude.is_empty() {
+        let predicates: Vec<_> = args
+            .exclude
+            .iter()
+            .map(|s| soll_cli_inspect::filter::parse_predicate(s))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| {
+                let response: CliResponse<InspectData> = CliResponse::err(vec![CliError {
+                    code: "INVALID_ARGS".to_string(),
+                    message: e,
+                    file: None,
+                    line: None,
+                    column: None,
+                    help: None,
+                }]);
+                response.print();
+                1i32
+            })?;
+        StructuralFilter::Exclude(predicates)
+    } else if !args.include.is_empty() {
+        let predicates: Vec<_> = args
+            .include
+            .iter()
+            .map(|s| soll_cli_inspect::filter::parse_predicate(s))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| {
+                let response: CliResponse<InspectData> = CliResponse::err(vec![CliError {
+                    code: "INVALID_ARGS".to_string(),
+                    message: e,
+                    file: None,
+                    line: None,
+                    column: None,
+                    help: None,
+                }]);
+                response.print();
+                1i32
+            })?;
+        StructuralFilter::Include(predicates)
+    } else {
+        StructuralFilter::All
+    };
+
+    let options = InspectOptions {
+        format,
+        output_path: args.output,
+        display_filter,
+        structural_filter,
+    };
 
     // Build a fact collector registry from the --collectors flag.
     let registry = build_registry_from_flag(args.collectors.as_deref());
@@ -647,7 +776,23 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
 
     let flush_handle_inspect = graph_input.flush_handle;
     let file_str = args.file.to_string_lossy();
-    let (data, mut errors) = inspect_file(&file_str, &cwd, &graph_input.result);
+
+    // Delegate to the new soll_cli_inspect::inspect() API.
+    let (data, inspect_errors) =
+        soll_cli_inspect::inspect(&file_str, &cwd, &graph_input.result, &options);
+
+    // Convert InspectError to CliError at the boundary.
+    let mut errors: Vec<CliError> = inspect_errors
+        .into_iter()
+        .map(|ie| CliError {
+            code: ie.code,
+            message: ie.message,
+            file: ie.file,
+            line: ie.line,
+            column: ie.column,
+            help: ie.help,
+        })
+        .collect();
 
     // Include build diagnostics (parse-skipped warnings, etc.) in the output.
     for d in graph_input.result.diagnostics.diagnostics() {
@@ -669,11 +814,32 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
     // Inspect has no affected-set computation, so affected_ms is 0.
     let timing = timing_to_output(&graph_input.timing, 0);
 
-    if ok {
-        CliResponse::ok(data, errors, timing).print();
-    } else {
-        CliResponse::<InspectData>::err(errors).print();
-        return Err(1);
+    match options.format {
+        OutputFormat::Svg => {
+            if let Some(ref inspect_data) = data {
+                let svg_output = soll_cli_inspect::svg::render_svg(inspect_data);
+                if let Some(ref path) = options.output_path {
+                    std::fs::write(path, &svg_output).map_err(|e| {
+                        eprintln!("error: cannot write SVG to {}: {e}", path.display());
+                        1i32
+                    })?;
+                } else {
+                    print!("{svg_output}");
+                }
+            } else {
+                // File not found — still print JSON error envelope.
+                CliResponse::<InspectData>::err(errors).print();
+                return Err(1);
+            }
+        }
+        OutputFormat::Json => {
+            if ok {
+                CliResponse::ok(data, errors, timing).print();
+            } else {
+                CliResponse::<InspectData>::err(errors).print();
+                return Err(1);
+            }
+        }
     }
 
     // Wait for the background cache flush to finish before the process exits.
