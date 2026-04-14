@@ -2100,6 +2100,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "soll-vitest-config"
+version = "0.1.0"
+dependencies = [
+ "oxc_allocator",
+ "oxc_ast",
+ "oxc_parser",
+ "oxc_span",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "soll-watchman"
 version = "0.1.0"
 dependencies = [
