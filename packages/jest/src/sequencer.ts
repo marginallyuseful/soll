@@ -18,13 +18,14 @@ import { getAffectedTests } from "-/packages/jest/src/index.ts";
 class SollSequencer extends Sequencer {
   private readonly passWithNoTests: boolean;
   private readonly isWatchMode: boolean;
+  private readonly isWatchAll: boolean;
 
   constructor(options: TestSequencerOptions) {
     super(options);
     this.passWithNoTests = options.globalConfig?.passWithNoTests ?? false;
+    this.isWatchAll = options.globalConfig?.watchAll === true;
     this.isWatchMode =
-      options.globalConfig?.watch === true ||
-      options.globalConfig?.watchAll === true;
+      options.globalConfig?.watch === true || this.isWatchAll;
   }
 
   /**
@@ -38,8 +39,8 @@ class SollSequencer extends Sequencer {
       return [];
     }
 
-    // `jest --all` means "run everything" — skip filtering.
-    if (process.argv.includes("--all")) {
+    // `jest --all` or watchAll (user pressed "a" in watch mode) means "run everything".
+    if (process.argv.includes("--all") || this.isWatchAll) {
       return tests;
     }
 

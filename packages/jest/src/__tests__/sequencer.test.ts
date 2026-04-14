@@ -265,31 +265,19 @@ describe("sequencer — SollSequencer", () => {
     }
   });
 
-  test("sequencer returns empty array (no process.exit) in watchAll mode when no tests affected", async () => {
-    mockedGetChangedFiles.mockReturnValue([]);
-    mockedGetAffectedTests.mockReturnValue({
-      affectedTestFiles: [],
-    });
+  test("sequencer returns all tests in watchAll mode (skips filtering)", async () => {
+    const sequencer = new SollSequencer(
+      sequencerOptions({ watchAll: true })
+    );
+    const tests = [
+      makeTest("/project/src/__tests__/a.test.ts"),
+      makeTest("/project/src/__tests__/b.test.ts"),
+    ];
 
-    const mockExit = jest
-      .spyOn(process, "exit")
-      .mockImplementation(() => undefined as never);
-
-    try {
-      const sequencer = new SollSequencer(
-        sequencerOptions({ passWithNoTests: false, watchAll: true })
-      );
-      const tests = [
-        makeTest("/project/src/__tests__/a.test.ts"),
-        makeTest("/project/src/__tests__/b.test.ts"),
-      ];
-
-      const result = await sequencer.sort(tests);
-      expect(result).toHaveLength(0);
-      expect(mockExit).not.toHaveBeenCalled();
-    } finally {
-      mockExit.mockRestore();
-    }
+    const result = await sequencer.sort(tests);
+    expect(result).toHaveLength(2);
+    expect(mockedGetAffectedTests).not.toHaveBeenCalled();
+    expect(mockedGetChangedFiles).not.toHaveBeenCalled();
   });
 
   test("sequencer returns all tests when --all flag is present", async () => {
