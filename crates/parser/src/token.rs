@@ -158,6 +158,8 @@ pub struct Lexer<'a> {
     brace_depth: u32,
     /// Saved position for single-token lookahead via [`peek`].
     peek_pos: Option<usize>,
+    /// Saved brace depth after reading the peeked token.
+    peek_depth: Option<u32>,
     /// Cached peek token.
     peek_token: Option<Token>,
     /// The kind of the most recently emitted token (for regex disambiguation).
@@ -172,6 +174,7 @@ impl<'a> Lexer<'a> {
             pos: 0,
             brace_depth: 0,
             peek_pos: None,
+            peek_depth: None,
             peek_token: None,
             prev_kind: None,
         }
@@ -183,6 +186,8 @@ impl<'a> Lexer<'a> {
         if let Some(tok) = self.peek_token.take() {
             self.pos = self.peek_pos.unwrap();
             self.peek_pos = None;
+            self.brace_depth = self.peek_depth.unwrap();
+            self.peek_depth = None;
             self.prev_kind = Some(tok.kind);
             return tok;
         }
@@ -201,6 +206,7 @@ impl<'a> Lexer<'a> {
         let tok = self.read_token();
         self.peek_token = Some(tok);
         self.peek_pos = Some(self.pos);
+        self.peek_depth = Some(self.brace_depth);
         self.pos = saved_pos;
         self.brace_depth = saved_depth;
         tok
@@ -221,6 +227,7 @@ impl<'a> Lexer<'a> {
     pub fn skip_to_next_top_level_import_export(&mut self) -> Token {
         self.peek_token = None;
         self.peek_pos = None;
+        self.peek_depth = None;
 
         let src = self.source;
         let len = src.len();

@@ -298,3 +298,36 @@ fn named_reexport_with_alias() {
     assert_eq!(reexports[0].names[0].local.resolve(&interner), "foo");
     assert_eq!(reexports[0].names[0].exported.resolve(&interner), "myFoo");
 }
+
+#[test]
+fn multiple_named_reexports_in_barrel() {
+    let source = "export { x } from './a';\nexport { y } from './b';\n";
+    let (parsed, interner, _) = parse(source);
+
+    assert_eq!(
+        parsed.exports.len(),
+        2,
+        "should extract 2 re-exports; got {}",
+        parsed.exports.len()
+    );
+
+    let specs: Vec<String> = parsed
+        .exports
+        .iter()
+        .filter_map(|e| match &e.kind {
+            ExportKind::ReExportNamed { source } => Some(source.resolve(&interner).to_string()),
+            _ => None,
+        })
+        .collect();
+
+    assert!(
+        specs.contains(&"./a".to_string()),
+        "must have ./a; got {:?}",
+        specs
+    );
+    assert!(
+        specs.contains(&"./b".to_string()),
+        "must have ./b; got {:?}",
+        specs
+    );
+}

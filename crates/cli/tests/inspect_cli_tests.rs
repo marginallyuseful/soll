@@ -371,3 +371,151 @@ fn inspect_cli_cli_response_err_envelope_for_file_not_found() {
     assert!(json["data"].is_null());
     assert_eq!(json["errors"][0]["code"], "FILE_NOT_FOUND");
 }
+
+#[test]
+fn inspect_cli_reexport_target_has_barrel_in_imported_by() {
+    let mut fs = MemoryFs::new();
+    fs.add_file("/p/src/a.ts", "export const x = 1;");
+    fs.add_file("/p/src/index.ts", "export { x } from './a';");
+
+    let result = build(&fs, &["/p/src/a.ts", "/p/src/index.ts"]);
+
+    // Inspect the TARGET file (a.ts) — not the barrel.
+    let (data, errors) = inspect_file("src/a.ts", Path::new("/p"), &result);
+    assert!(errors.is_empty());
+    let data = data.expect("data must be present");
+
+    let barrel_edge = data
+        .imported_by
+        .iter()
+        .find(|e| e.path.ends_with("src/index.ts"));
+
+    assert!(
+        barrel_edge.is_some(),
+        "barrel file (index.ts) must appear in imported_by for the re-exported file; got {:?}",
+        data.imported_by
+    );
+}
+
+#[test]
+fn inspect_cli_import_then_reexport_target_has_barrel_in_imported_by() {
+    let mut fs = MemoryFs::new();
+    fs.add_file("/p/src/a.ts", "export const x = 1;");
+    // Pattern: import then re-export (no `from` clause on the export)
+    fs.add_file("/p/src/index.ts", "import { x } from './a';\nexport { x };");
+
+    let result = build(&fs, &["/p/src/a.ts", "/p/src/index.ts"]);
+
+    let (data, errors) = inspect_file("src/a.ts", Path::new("/p"), &result);
+    assert!(errors.is_empty());
+    let data = data.expect("data must be present");
+
+    let barrel_edge = data
+        .imported_by
+        .iter()
+        .find(|e| e.path.ends_with("src/index.ts"));
+
+    assert!(
+        barrel_edge.is_some(),
+        "index.ts (import+re-export) must appear in imported_by; got {:?}",
+        data.imported_by
+    );
+}
+
+#[test]
+fn inspect_cli_reexport_multiline_creates_forward_edge() {
+    let mut fs = MemoryFs::new();
+    fs.add_file("/p/src/a.ts", "export const x = 1;\nexport const y = 2;");
+    fs.add_file("/p/src/index.ts", "export {\n  x,\n  y,\n} from './a';");
+
+    let result = build(&fs, &["/p/src/a.ts", "/p/src/index.ts"]);
+
+    let (data, _) = inspect_file("src/index.ts", Path::new("/p"), &result);
+    let data = data.expect("data must be present");
+
+    let edge = data.imports.iter().find(|e| e.path.ends_with("src/a.ts"));
+    assert!(
+        edge.is_some(),
+        "multiline re-export must create forward edge; got {:?}",
+        data.imports
+    );
+}
+
+#[test]
+fn inspect_cli_reexport_multiple_with_multiline_creates_all_edges() {
+    let mut fs = MemoryFs::new();
+    fs.add_file(
+        "/p/src/s3-pointer.ts",
+        "export const S3Pointer = 1;\nexport const S3PointerSchema = 2;\nexport const isS3Pointer = 3;\nexport const resolveS3Pointer = 4;",
+    );
+    fs.add_file(
+        "/p/src/subscribe-to-github-events.ts",
+        "export const subscribeToGithubEvents = 1;\nexport type GitHubEventBridgeEvent = {};\nexport type GitHubEventHandler = {};\nexport type SQSRecordMetadata = {};\nexport type SubscribeToGithubEventsOptions = {};",
+    );
+    // Exact content from the real index.ts
+    fs.add_file(
+        "/p/src/index.ts",
+        "export { S3Pointer, S3PointerSchema, isS3Pointer, resolveS3Pointer } from './s3-pointer';\nexport {\n  subscribeToGithubEvents,\n  GitHubEventBridgeEvent,\n  GitHubEventHandler,\n  SQSRecordMetadata,\n  SubscribeToGithubEventsOptions,\n} from './subscribe-to-github-events';\nexport type { Logger } from '@aws-lambda-powertools/logger';\n",
+    );
+
+    let result = build(
+        &fs,
+        &[
+            "/p/src/s3-pointer.ts",
+            "/p/src/subscribe-to-github-events.ts",
+            "/p/src/index.ts",
+        ],
+    );
+
+    let (data, _) = inspect_file("src/index.ts", Path::new("/p"), &result);
+    let data = data.expect("data must be present");
+
+    let edge_s3 = data
+        .imports
+        .iter()
+        .find(|e| e.path.ends_with("s3-pointer.ts"));
+    assert!(
+        edge_s3.is_some(),
+        "edge to s3-pointer.ts must exist; got {:?}",
+        data.imports
+    );
+
+    let edge_sub = data
+        .imports
+        .iter()
+        .find(|e| e.path.ends_with("subscribe-to-github-events.ts"));
+    assert!(
+        edge_sub.is_some(),
+        "edge to subscribe-to-github-events.ts must exist; got {:?}",
+        data.imports
+    );
+}
+
+#[test]
+fn inspect_cli_two_single_line_reexports() {
+    let mut fs = MemoryFs::new();
+    fs.add_file("/p/src/a.ts", "export const x = 1;");
+    fs.add_file("/p/src/b.ts", "export const y = 1;");
+    fs.add_file(
+        "/p/src/index.ts",
+        "export { x } from './a';\nexport { y } from './b';\n",
+    );
+
+    let result = build(&fs, &["/p/src/a.ts", "/p/src/b.ts", "/p/src/index.ts"]);
+
+    let (data, _) = inspect_file("src/index.ts", Path::new("/p"), &result);
+    let data = data.expect("data must be present");
+
+    let edge_a = data.imports.iter().find(|e| e.path.ends_with("a.ts"));
+    let edge_b = data.imports.iter().find(|e| e.path.ends_with("b.ts"));
+    assert!(
+        edge_a.is_some(),
+        "edge to a.ts must exist; got {:?}",
+        data.imports
+    );
+    assert!(
+        edge_b.is_some(),
+        "edge to b.ts must exist; got {:?}",
+        data.imports
+    );
+}
