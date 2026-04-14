@@ -13,6 +13,9 @@ pub mod extension_probe;
 pub mod file_relative;
 /// GitHub Actions virtual node and action file resolution.
 pub mod gha;
+/// Jest configuration graph reduction — wires config files, presets, and test
+/// files into the import graph.
+pub mod jest_config;
 /// Kotlin package-qualified import resolution.
 pub mod kotlin;
 /// Lockfile-based package specifier resolution.

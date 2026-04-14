@@ -1970,6 +1970,7 @@ dependencies = [
  "soll-discovery",
  "soll-facts",
  "soll-git-index",
+ "soll-jest-config",
  "soll-parser",
  "soll-resolver",
  "soll-store",

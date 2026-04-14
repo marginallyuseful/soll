@@ -11,6 +11,7 @@ use crate::reducer::builtins::exact_match::ExactMatchReducer;
 use crate::reducer::builtins::extension_probe::ExtensionProbeReducer;
 use crate::reducer::builtins::file_relative::FileRelativeReducer;
 use crate::reducer::builtins::gha::GhaReducer;
+use crate::reducer::builtins::jest_config::JestConfigReducer;
 use crate::reducer::builtins::kotlin::KotlinReducer;
 use crate::reducer::builtins::package_manager::PackageManagerReducer;
 use crate::reducer::builtins::php::PhpReducer;
@@ -33,6 +34,10 @@ use crate::reducer::pipeline::Pipeline;
 /// 8. If `resolve.package_manager`: [`PackageManagerReducer`] — lockfile-validated bare specifiers
 /// 9. If `resolve.workspaces`: [`WorkspaceReducer`] — workspace package specifiers
 /// 10. If `resolve.tsconfig_paths`: [`TsconfigPathsReducer`] — tsconfig paths alias resolution
+///
+/// Graph reducers (always-on, run after specifier resolution):
+/// - [`JestConfigReducer`] — wires Jest config files, presets, and test files
+///   into the graph. No-op when no `"jest_config"` annotations exist.
 ///
 /// Enrichment reducers:
 /// - If `analysis.barrels`: [`BarrelClassifierReducer`]
@@ -69,6 +74,8 @@ pub fn compose_pipeline(config: &SollConfig) -> Pipeline {
     if config.resolve.tsconfig_paths {
         p = p.add_specifier_reducer(TsconfigPathsReducer::new());
     }
+    // Graph reducers — always-on, run after specifier resolution.
+    p = p.add_graph_reducer(JestConfigReducer::new());
     if config.analysis.barrels {
         p = p.add_enrichment_reducer(BarrelClassifierReducer::new());
     }
