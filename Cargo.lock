@@ -1882,6 +1882,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "soll-cli-inspect"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "soll-core",
+ "soll-graph",
+]
+
+[[package]]
 name = "soll-core"
 version = "0.1.0"
 dependencies = [
