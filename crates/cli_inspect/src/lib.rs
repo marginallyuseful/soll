@@ -17,6 +17,7 @@ use crate::output::{InspectData, InspectEdge, InspectNode, InspectOptions};
 pub mod annotate;
 pub mod filter;
 pub mod output;
+pub mod svg;
 pub mod traverse;
 
 /// Structured error entry for the inspect pipeline.
