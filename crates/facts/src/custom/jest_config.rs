@@ -144,7 +144,10 @@ impl FactCollector for JestConfigCollector {
         diagnostics: &mut DiagnosticBag,
     ) -> CollectorOutput {
         let config = match &ctx.ast {
-            AstContext::TypeScript { program, .. } => parse_js(program),
+            AstContext::TypeScript { program, .. } => match parse_js(program) {
+                Some(c) => c,
+                None => return CollectorOutput::default(),
+            },
             AstContext::Json { value } => parse_json(value),
             _ => return CollectorOutput::default(),
         };

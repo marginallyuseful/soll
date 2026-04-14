@@ -10,13 +10,13 @@ use soll_jest_config::{parse_js, ConfigFileRef, ConfigOption, JestConfig, SkipRe
 /// Parse a JS/TS source string into a `JestConfig` via `parse_js`.
 ///
 /// Uses oxc_parser to produce the AST, then feeds it to `parse_js`.
-/// The `ts` flag controls whether the source is parsed as TypeScript.
+/// Expects a config export pattern to be present in the source; panics otherwise.
 fn parse_config(source: &str) -> JestConfig {
     let allocator = oxc_allocator::Allocator::default();
     let source_type = oxc_span::SourceType::ts();
     let ret = oxc_parser::Parser::new(&allocator, source, source_type).parse();
     assert!(ret.errors.is_empty(), "oxc parse errors: {:?}", ret.errors);
-    parse_js(&ret.program)
+    parse_js(&ret.program).expect("expected a config export pattern in the source")
 }
 
 fn refs_for(cfg: &JestConfig, option: ConfigOption) -> Vec<&ConfigFileRef> {
@@ -100,20 +100,18 @@ fn cjs_via_variable() {
     assert_eq!(refs[0].specifier, "ts-jest");
 }
 
-// ── No matching pattern → empty config ──────────────────────────────────────
+// ── No matching pattern → None ──────────────────────────────────────────────
 
 #[test]
-fn no_export_returns_empty_config_with_defaults() {
-    let cfg = parse_config(r#"const x = 42;"#);
-    assert!(cfg.file_refs.is_empty());
-    assert!(cfg.skipped.is_empty());
-    // testMatch defaults still applied
-    assert_eq!(
-        cfg.test_match,
-        vec![
-            "**/__tests__/**/*.[jt]s?(x)".to_string(),
-            "**/?(*.)+(spec|test).[jt]s?(x)".to_string(),
-        ]
+fn no_export_returns_none() {
+    let allocator = oxc_allocator::Allocator::default();
+    let source_type = oxc_span::SourceType::ts();
+    let ret = oxc_parser::Parser::new(&allocator, "const x = 42;", source_type).parse();
+    assert!(ret.errors.is_empty());
+    let result = parse_js(&ret.program);
+    assert!(
+        result.is_none(),
+        "files without a config export pattern should return None"
     );
 }
 
@@ -647,16 +645,15 @@ fn spread_in_array_produces_skip_and_static_elements_extracted() {
 // ═══════════════════════════════════════════════════════════════════════════════
 
 #[test]
-fn named_export_not_default_returns_empty_config() {
-    let cfg = parse_config(r#"export const config = { globalSetup: "./setup.ts" };"#);
-    assert!(cfg.file_refs.is_empty());
-    assert!(cfg.skipped.is_empty());
-    // testMatch defaults still applied
-    assert_eq!(
-        cfg.test_match,
-        vec![
-            "**/__tests__/**/*.[jt]s?(x)".to_string(),
-            "**/?(*.)+(spec|test).[jt]s?(x)".to_string(),
-        ]
+fn named_export_not_default_returns_none() {
+    let allocator = oxc_allocator::Allocator::default();
+    let source_type = oxc_span::SourceType::ts();
+    let source = r#"export const config = { globalSetup: "./setup.ts" };"#;
+    let ret = oxc_parser::Parser::new(&allocator, source, source_type).parse();
+    assert!(ret.errors.is_empty());
+    let result = parse_js(&ret.program);
+    assert!(
+        result.is_none(),
+        "named export (not default) should return None — only module.exports and export default are recognized"
     );
 }

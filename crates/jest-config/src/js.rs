@@ -27,19 +27,20 @@ use crate::types::{
 /// 5. `const config = { ... }; export default config;` — ESM via variable
 /// 6. `const config = { ... }; module.exports = config;` — CJS via variable
 ///
-/// If none match, returns an empty `JestConfig` with default `testMatch`.
-pub fn parse_js<'a>(program: &'a oxc_ast::ast::Program<'a>) -> JestConfig {
-    let config_expr = find_config_expression(program);
+/// Returns `None` when no recognisable config export pattern is found in the
+/// AST. This prevents non-config files (regular source files) from producing
+/// spurious `JestConfig` annotations when the collector runs on all TypeScript
+/// files. When a config export IS found but the object has no keys, returns
+/// `Some(empty_config)` with default `testMatch`.
+pub fn parse_js<'a>(program: &'a oxc_ast::ast::Program<'a>) -> Option<JestConfig> {
+    let config_expr = find_config_expression(program)?;
 
-    let obj = match config_expr {
-        Some(expr) => match unwrap_to_object(expr) {
-            Some(obj) => obj,
-            None => return empty_config(),
-        },
-        None => return empty_config(),
+    let obj = match unwrap_to_object(config_expr) {
+        Some(obj) => obj,
+        None => return Some(empty_config()),
     };
 
-    extract_from_object(obj)
+    Some(extract_from_object(obj))
 }
 
 // ── config object detection ──────────────────────────────────────────────────

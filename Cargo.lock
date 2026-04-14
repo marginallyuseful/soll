@@ -809,6 +809,7 @@ dependencies = [
  "soll-discovery",
  "soll-facts",
  "soll-graph",
+ "soll-jest-config",
  "soll-jni",
  "soll-parser",
  "soll-resolver",
