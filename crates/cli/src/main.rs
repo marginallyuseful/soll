@@ -650,18 +650,7 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
     // Parse the output format.
     let format = match args.format.as_str() {
         "json" => OutputFormat::Json,
-        "svg" => {
-            let response: CliResponse<InspectData> = CliResponse::err(vec![CliError {
-                code: "NOT_IMPLEMENTED".to_string(),
-                message: "SVG output not yet implemented".to_string(),
-                file: None,
-                line: None,
-                column: None,
-                help: None,
-            }]);
-            response.print();
-            return Err(1);
-        }
+        "svg" => OutputFormat::Svg,
         other => {
             let response: CliResponse<InspectData> = CliResponse::err(vec![CliError {
                 code: "INVALID_ARGS".to_string(),
@@ -825,11 +814,32 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
     // Inspect has no affected-set computation, so affected_ms is 0.
     let timing = timing_to_output(&graph_input.timing, 0);
 
-    if ok {
-        CliResponse::ok(data, errors, timing).print();
-    } else {
-        CliResponse::<InspectData>::err(errors).print();
-        return Err(1);
+    match options.format {
+        OutputFormat::Svg => {
+            if let Some(ref inspect_data) = data {
+                let svg_output = soll_cli_inspect::svg::render_svg(inspect_data);
+                if let Some(ref path) = options.output_path {
+                    std::fs::write(path, &svg_output).map_err(|e| {
+                        eprintln!("error: cannot write SVG to {}: {e}", path.display());
+                        1i32
+                    })?;
+                } else {
+                    print!("{svg_output}");
+                }
+            } else {
+                // File not found — still print JSON error envelope.
+                CliResponse::<InspectData>::err(errors).print();
+                return Err(1);
+            }
+        }
+        OutputFormat::Json => {
+            if ok {
+                CliResponse::ok(data, errors, timing).print();
+            } else {
+                CliResponse::<InspectData>::err(errors).print();
+                return Err(1);
+            }
+        }
     }
 
     // Wait for the background cache flush to finish before the process exits.
