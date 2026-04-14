@@ -9,6 +9,7 @@
 //! # Entry points
 //!
 //! - [`parse_json`] — parse a pre-decoded `serde_json::Value` (JSON configs).
+//! - [`parse_js`] — parse an oxc `Program` AST (JS/TS configs).
 //!
 //! # Output
 //!
@@ -18,8 +19,10 @@
 //! - [`JestConfig::test_path_ignore_patterns`] — ignore globs.
 //! - [`JestConfig::skipped`] — keys that could not be statically extracted.
 
+pub mod js;
 pub mod json;
 pub mod types;
 
+pub use js::parse_js;
 pub use json::parse_json;
 pub use types::{ConfigFileRef, ConfigOption, JestConfig, SkipReason, SkippedConfigKey};
