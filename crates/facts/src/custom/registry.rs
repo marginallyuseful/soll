@@ -3,7 +3,7 @@
 //! The registry is the composition point for the fact collector pipeline.
 //! Callers build a registry by chaining [`add`](FactCollectorRegistry::add)
 //! calls or by calling [`with_defaults`](FactCollectorRegistry::with_defaults)
-//! to register the nine built-in collectors at once.
+//! to register the ten built-in collectors at once.
 
 use soll_core::{category::Language, RootRelativePath};
 
@@ -18,6 +18,7 @@ use crate::custom::{
     rust_test::RustTestDetector,
     rust_visibility::RustVisibilityCollector,
     traits::{AstRequirement, FactCollector},
+    vitest_mock::VitestMockCollector,
 };
 
 /// Owns an ordered list of [`FactCollector`] instances and provides iteration.
@@ -25,7 +26,7 @@ use crate::custom::{
 /// Callers compose the set they need at pipeline construction time.
 /// Different entry points slot in different collectors:
 ///
-/// - The CLI default uses `with_defaults()` (all 8 built-in collectors).
+/// - The CLI default uses `with_defaults()` (all 10 built-in collectors).
 /// - The Jest adapter uses `TestCaseCollector` + `JestMockCollector`.
 /// - A bundler analysis might use only `ReactLazyCollector`.
 /// - A CI lint scope needs no collectors (core import/export edges suffice).
@@ -69,18 +70,20 @@ impl FactCollectorRegistry {
     /// Adds the following collectors in order:
     /// 1. [`JestMockCollector`] — detects `jest.mock()` calls
     /// 2. [`JestConfigCollector`] — extracts Jest configuration from `jest.config.*` files
-    /// 3. [`DynamicRequireCollector`] — detects `require()` calls
-    /// 4. [`ReactLazyCollector`] — detects `import()` expressions
-    /// 5. [`PhpExportCollector`] — extracts PHP top-level declarations
-    /// 6. [`RustCfgCollector`] — propagates `#[cfg(test)]` to block-level imports
-    /// 7. [`RustTestDetector`] — detects `#[cfg(test)] mod` blocks and `#[test]` functions
-    /// 8. [`RustMacroUseCollector`] — detects `#[macro_use]` on mod and extern crate items
-    /// 9. [`RustVisibilityCollector`] — extracts visibility modifiers from nested module bodies
+    /// 3. [`VitestMockCollector`] — detects `vi.mock()` and related Vitest calls
+    /// 4. [`DynamicRequireCollector`] — detects `require()` calls
+    /// 5. [`ReactLazyCollector`] — detects `import()` expressions
+    /// 6. [`PhpExportCollector`] — extracts PHP top-level declarations
+    /// 7. [`RustCfgCollector`] — propagates `#[cfg(test)]` to block-level imports
+    /// 8. [`RustTestDetector`] — detects `#[cfg(test)] mod` blocks and `#[test]` functions
+    /// 9. [`RustMacroUseCollector`] — detects `#[macro_use]` on mod and extern crate items
+    /// 10. [`RustVisibilityCollector`] — extracts visibility modifiers from nested module bodies
     ///
     /// This is the recommended setup for the CLI and full-featured adapters.
     pub fn with_defaults(self) -> Self {
         self.add(JestMockCollector::new())
             .add(JestConfigCollector::new())
+            .add(VitestMockCollector::new())
             .add(DynamicRequireCollector::new())
             .add(ReactLazyCollector::new())
             .add(PhpExportCollector::new())

@@ -19,6 +19,9 @@ pub mod registry;
 /// `JestMockCollector` — detects `jest.mock('./path')` call patterns.
 pub mod jest_mock;
 
+/// `VitestMockCollector` — detects `vi.mock('./path')` and related Vitest call patterns.
+pub mod vitest_mock;
+
 /// `JestConfigCollector` — extracts Jest configuration from `jest.config.*` files.
 pub mod jest_config;
 
