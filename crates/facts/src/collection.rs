@@ -537,10 +537,6 @@ const PRESET_PROBE_EXTENSIONS: &[&str] = &["ts", "js", "mjs", "cjs", "tsx", "jsx
 /// Maximum number of discovery iterations to prevent runaway depth in transitive chains.
 ///
 /// Each iteration may discover new preset files that themselves reference further presets.
-/// Without a cap a cyclic or deeply-nested chain would loop forever. Five iterations
-/// cover the vast majority of real-world preset chains (1–2 levels deep in practice).
-const MAX_DISCOVERY_DEPTH: usize = 5;
-
 /// Discovers and extracts preset config files referenced by jest_config annotations.
 ///
 /// After the first extraction pass (`collect_facts`), some entries in `facts` may
@@ -561,8 +557,9 @@ const MAX_DISCOVERY_DEPTH: usize = 5;
 /// 3. If the resolved file exists in the VFS but does **not** yet have a
 ///    `"jest_config"` annotation in `facts`, it calls [`extract_file_fact`] on it
 ///    and inserts the result into `facts`.
-/// 4. Repeats steps 1–3 (depth-limited to [`MAX_DISCOVERY_DEPTH`] iterations)
-///    until no new preset files are discovered in a pass.
+/// 4. Repeats steps 1–3 until no new preset files are discovered in a pass.
+///    A seen-set prevents re-visiting the same (config, specifier) pair, so
+///    cyclic preset chains terminate without a depth limit.
 ///
 /// Bare package specifiers (e.g. `"ts-jest"`, `"@my-org/jest-preset"`) are
 /// intentionally skipped — they require topology access available only in the
@@ -587,7 +584,11 @@ pub fn discover_preset_configs(
     registry: &FactCollectorRegistry,
     diagnostics: &mut DiagnosticBag,
 ) {
-    for _iteration in 0..MAX_DISCOVERY_DEPTH {
+    // Tracks (config_path, specifier) pairs already processed to detect cycles
+    // and avoid redundant work across iterations.
+    let mut seen: std::collections::HashSet<(String, String)> = std::collections::HashSet::new();
+
+    loop {
         // Collect (config_file_root_relative_path, preset_specifier) pairs from the
         // current facts map. We snapshot the candidate list before mutating `facts`
         // to avoid borrowing issues during insertion.
@@ -608,7 +609,6 @@ pub fn discover_preset_configs(
                 if preset_specifiers.is_empty() {
                     None
                 } else {
-                    // Emit one (config_path, specifier) pair per relative preset ref.
                     Some(
                         preset_specifiers
                             .into_iter()
@@ -617,6 +617,7 @@ pub fn discover_preset_configs(
                 }
             })
             .flatten()
+            .filter(|pair| !seen.contains(pair))
             .collect();
 
         if candidates.is_empty() {
@@ -625,6 +626,8 @@ pub fn discover_preset_configs(
 
         let mut discovered_any = false;
         for (config_path_str, specifier) in candidates {
+            seen.insert((config_path_str.clone(), specifier.clone()));
+
             // Resolve the specifier relative to the config file's parent directory.
             // `config_path_str` is root-relative (e.g. `packages/app/jest.config.ts`).
             // We join it with `root` to get the absolute parent dir, apply the
