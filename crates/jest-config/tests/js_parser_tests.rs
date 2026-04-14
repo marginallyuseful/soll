@@ -586,3 +586,77 @@ fn unknown_keys_silently_ignored() {
     assert!(cfg.file_refs.is_empty());
     assert!(cfg.skipped.is_empty());
 }
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Bug 1: Plain template literal extraction
+// ═══════════════════════════════════════════════════════════════════════════════
+
+#[test]
+fn plain_template_literal_extracted_as_static_string() {
+    let cfg = parse_config("module.exports = { preset: `ts-jest` };");
+    let refs = refs_for(&cfg, ConfigOption::Preset);
+    assert_eq!(refs.len(), 1);
+    assert_eq!(refs[0].specifier, "ts-jest");
+    assert!(cfg.skipped.is_empty());
+}
+
+#[test]
+fn interpolated_template_literal_skipped_as_template_literal() {
+    let cfg = parse_config("module.exports = { preset: `${dir}/ts-jest` };");
+    assert!(cfg.file_refs.is_empty());
+    assert!(cfg
+        .skipped
+        .iter()
+        .any(|s| s.option == "preset" && s.reason == SkipReason::TemplateLiteral));
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Bug 2: Non-array value for array-typed keys
+// ═══════════════════════════════════════════════════════════════════════════════
+
+#[test]
+fn non_array_value_for_array_key_produces_skip() {
+    let cfg = parse_config(r#"module.exports = { setupFiles: someVariable };"#);
+    assert!(cfg.file_refs.is_empty());
+    assert!(cfg
+        .skipped
+        .iter()
+        .any(|s| s.option == "setupFiles" && s.reason == SkipReason::ComputedValue));
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Test gap 3: Spread element inside array value
+// ═══════════════════════════════════════════════════════════════════════════════
+
+#[test]
+fn spread_in_array_produces_skip_and_static_elements_extracted() {
+    let cfg = parse_config(r#"module.exports = { setupFiles: [...baseFiles, "./extra.ts"] };"#);
+    // The spread should produce a SkippedConfigKey with SpreadElement reason
+    assert!(cfg
+        .skipped
+        .iter()
+        .any(|s| s.option == "setupFiles" && s.reason == SkipReason::SpreadElement));
+    // The static string element should still be extracted
+    let refs = refs_for(&cfg, ConfigOption::SetupFiles);
+    assert_eq!(refs.len(), 1);
+    assert_eq!(refs[0].specifier, "./extra.ts");
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Test gap 4: Unrecognized export pattern (named export)
+// ═══════════════════════════════════════════════════════════════════════════════
+
+#[test]
+fn named_export_not_default_returns_empty_config() {
+    let cfg = parse_config(r#"export const config = { globalSetup: "./setup.ts" };"#);
+    assert!(cfg.file_refs.is_empty());
+    assert!(cfg.skipped.is_empty());
+    // testMatch defaults still applied
+    assert_eq!(
+        cfg.test_match,
+        vec![
+            "**/__tests__/**/*.[jt]s?(x)".to_string(),
+            "**/?(*.)+(spec|test).[jt]s?(x)".to_string(),
+        ]
+    );
+}

@@ -319,12 +319,17 @@ fn extract_from_object(obj: &oxc_ast::ast::ObjectExpression<'_>) -> JestConfig {
 ///
 /// Handles:
 /// - String literals (`"foo"`)
+/// - Plain template literals with no interpolations (`` `foo` ``)
 /// - `require.resolve("foo")` calls
 ///
-/// Returns `None` for anything dynamic.
+/// Returns `None` for anything dynamic (template literals with expressions,
+/// computed values, etc.).
 fn try_extract_static_string(expr: &Expression<'_>) -> Option<String> {
     match expr {
         Expression::StringLiteral(lit) => Some(lit.value.to_string()),
+        Expression::TemplateLiteral(t) if t.expressions.is_empty() && t.quasis.len() == 1 => {
+            Some(t.quasis[0].value.raw.to_string())
+        }
         Expression::CallExpression(call) => {
             if is_require_resolve(&call.callee) {
                 if let Some(Argument::StringLiteral(lit)) = call.arguments.first() {
@@ -413,6 +418,11 @@ fn extract_string_array_valued(
                 }
             }
         }
+    } else {
+        skipped.push(SkippedConfigKey {
+            option: key.to_string(),
+            reason: classify_skip_reason(expr),
+        });
     }
 }
 
@@ -511,10 +521,13 @@ fn extract_plain_string_array(expr: &Expression<'_>) -> Vec<String> {
 /// Classify the skip reason for a non-static expression.
 ///
 /// Examines the expression variant to produce the most specific
-/// [`SkipReason`] possible.
+/// [`SkipReason`] possible. All template literals — with or without
+/// interpolations — are classified as `TemplateLiteral`, since plain
+/// template literals are handled by `try_extract_static_string` before
+/// this function is reached.
 fn classify_skip_reason(expr: &Expression<'_>) -> SkipReason {
     match expr {
-        Expression::TemplateLiteral(t) if !t.expressions.is_empty() => SkipReason::TemplateLiteral,
+        Expression::TemplateLiteral(_) => SkipReason::TemplateLiteral,
         _ => SkipReason::ComputedValue,
     }
 }
