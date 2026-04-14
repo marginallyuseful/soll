@@ -53,6 +53,7 @@ mod kotlin_oss {
             index_sizes: None,
             blob_cache: None,
             resolved_manifest: None,
+            source_hash: None,
         };
         let (result, _timing) = FactsPipelineBuilder::new().build(&input, &mut ReducerCache::new());
         (result, topology)

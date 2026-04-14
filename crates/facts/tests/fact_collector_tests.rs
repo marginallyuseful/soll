@@ -500,6 +500,7 @@ test('hello', () => {});
             index_sizes: None,
             blob_cache: None,
             resolved_manifest: None,
+            source_hash: None,
         };
         let (facts, _profile, _sub_timing) = soll_facts::collection::collect_facts(
             &[file_path.clone()],

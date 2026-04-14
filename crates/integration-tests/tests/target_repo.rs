@@ -45,6 +45,7 @@ fn build_target(fixture: &RepoFixture) -> soll_graph::GraphBuildResult {
         index_sizes: None,
         blob_cache: None,
         resolved_manifest: None,
+        source_hash: None,
     };
     let (result, _timing) = FactsPipelineBuilder::new().build(&input, &mut ReducerCache::new());
     result
@@ -172,6 +173,7 @@ fn target_repo_performance_under_10s() {
         index_sizes: None,
         blob_cache: None,
         resolved_manifest: None,
+        source_hash: None,
     };
     let start = std::time::Instant::now();
     let (result, _timing) = FactsPipelineBuilder::new().build(&input, &mut ReducerCache::new());

@@ -331,3 +331,47 @@ fn multiple_named_reexports_in_barrel() {
         specs
     );
 }
+
+#[test]
+fn multiline_reexport_barrel_file() {
+    // Exact pattern from a real barrel file: single-line re-export followed by
+    // a multi-line re-export with trailing comma, then a type-only re-export.
+    let source = r#"export { S3Pointer, S3PointerSchema, isS3Pointer, resolveS3Pointer } from './s3-pointer';
+export {
+  subscribeToGithubEvents,
+  GitHubEventBridgeEvent,
+  GitHubEventHandler,
+  SQSRecordMetadata,
+  SubscribeToGithubEventsOptions,
+} from './subscribe-to-github-events';
+export type { Logger } from '@aws-lambda-powertools/logger';
+"#;
+    let (parsed, interner, _) = parse(source);
+
+    let reexport_specs: Vec<String> = parsed
+        .exports
+        .iter()
+        .filter_map(|e| match &e.kind {
+            ExportKind::ReExportNamed { source } => Some(source.resolve(&interner).to_string()),
+            _ => None,
+        })
+        .collect();
+
+    assert_eq!(
+        reexport_specs.len(),
+        3,
+        "should extract 3 re-exports; got {reexport_specs:?}",
+    );
+    assert!(
+        reexport_specs.contains(&"./s3-pointer".to_string()),
+        "must have ./s3-pointer; got {reexport_specs:?}",
+    );
+    assert!(
+        reexport_specs.contains(&"./subscribe-to-github-events".to_string()),
+        "must have ./subscribe-to-github-events; got {reexport_specs:?}",
+    );
+    assert!(
+        reexport_specs.contains(&"@aws-lambda-powertools/logger".to_string()),
+        "must have @aws-lambda-powertools/logger; got {reexport_specs:?}",
+    );
+}

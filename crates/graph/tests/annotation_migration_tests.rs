@@ -204,6 +204,7 @@ mod pipeline_symbolflow {
             index_sizes: None,
             blob_cache: None,
             resolved_manifest: None,
+            source_hash: None,
         };
         let (result, _timing) = FactsPipelineBuilder::new()
             .with_config(SollConfig::default())
@@ -258,6 +259,7 @@ mod pipeline_symbolflow {
             index_sizes: None,
             blob_cache: None,
             resolved_manifest: None,
+            source_hash: None,
         };
         let (result, _timing) = FactsPipelineBuilder::new()
             .with_config(SollConfig::default())
@@ -308,6 +310,7 @@ mod pipeline_symbolflow {
             index_sizes: None,
             blob_cache: None,
             resolved_manifest: None,
+            source_hash: None,
         };
         let (result, _timing) = FactsPipelineBuilder::new()
             .with_config(SollConfig::default())
@@ -358,6 +361,7 @@ mod pipeline_symbolflow {
             index_sizes: None,
             blob_cache: None,
             resolved_manifest: None,
+            source_hash: None,
         };
         let (result, _timing) = FactsPipelineBuilder::new()
             .with_config(SollConfig::default())

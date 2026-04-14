@@ -82,6 +82,12 @@ pub struct CollectFactsContext<'a> {
     /// set of files changed since the manifest's commit. Used together with
     /// `blob_cache` to avoid parsing unchanged files.
     pub resolved_manifest: Option<&'a ResolvedManifest>,
+    /// Compile-time source hash of the soll binary (`SOLL_SOURCE_HASH`).
+    ///
+    /// When present, mixed into the cache fingerprint so that parser or
+    /// collector code changes invalidate cached facts even when file
+    /// content is unchanged.
+    pub source_hash: Option<&'a str>,
 }
 
 /// Payload produced by the parallel extraction phase for a single file.
@@ -203,7 +209,7 @@ pub fn collect_facts(
     base_interner: Option<Interner>,
 ) -> (FactsMap, ParseTimingProfile, CollectFactsTiming) {
     let root_prefix = format!("{}/", ctx.root.display());
-    let collector_fp = ctx.registry.fingerprint();
+    let collector_fp = effective_fingerprint(&ctx.registry.fingerprint(), ctx.source_hash);
 
     // Build lookup structures from the resolved manifest (if available).
     //
@@ -525,6 +531,25 @@ pub fn collect_facts(
         cache_write_us: total_write_us,
     };
     (map, profile, sub_timing)
+}
+
+/// Computes the effective cache fingerprint by mixing the collector fingerprint
+/// with an optional source hash.
+///
+/// When `source_hash` is `Some`, the source hash bytes are appended to the
+/// collector fingerprint and re-hashed, producing a fingerprint that changes
+/// whenever either the collector set or the soll binary changes. When `None`,
+/// the collector fingerprint is returned as-is.
+pub fn effective_fingerprint(collector_fp: &[u8; 8], source_hash: Option<&str>) -> [u8; 8] {
+    match source_hash {
+        Some(hash) => {
+            let mut input = Vec::with_capacity(8 + hash.len());
+            input.extend_from_slice(collector_fp);
+            input.extend_from_slice(hash.as_bytes());
+            xxhash_rust::xxh3::xxh3_64(&input).to_le_bytes()
+        }
+        None => *collector_fp,
+    }
 }
 
 /// The candidate file extensions tried when a preset specifier has no extension.

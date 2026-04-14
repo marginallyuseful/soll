@@ -28,6 +28,7 @@ fn build(fs: &MemoryFs, files: &[&str]) -> soll_graph::facts_pipeline::GraphBuil
         index_sizes: None,
         blob_cache: None,
         resolved_manifest: None,
+        source_hash: None,
     };
     let (result, _timing) = FactsPipelineBuilder::new().build(&input, &mut ReducerCache::new());
     result

@@ -32,6 +32,7 @@ fn build_gha_graph(
         index_sizes: None,
         blob_cache: None,
         resolved_manifest: None,
+        source_hash: None,
     };
     let (result, _timing) = soll_graph::facts_pipeline::FactsPipelineBuilder::new()
         .build(&input, &mut soll_graph::reducer::cache::ReducerCache::new());
