@@ -3,12 +3,13 @@
 //! The registry is the composition point for the fact collector pipeline.
 //! Callers build a registry by chaining [`add`](FactCollectorRegistry::add)
 //! calls or by calling [`with_defaults`](FactCollectorRegistry::with_defaults)
-//! to register the eight built-in collectors at once.
+//! to register the nine built-in collectors at once.
 
 use soll_core::{category::Language, RootRelativePath};
 
 use crate::custom::{
     dynamic_require::DynamicRequireCollector,
+    jest_config::JestConfigCollector,
     jest_mock::JestMockCollector,
     php_exports::PhpExportCollector,
     react_lazy::ReactLazyCollector,
@@ -67,17 +68,19 @@ impl FactCollectorRegistry {
     ///
     /// Adds the following collectors in order:
     /// 1. [`JestMockCollector`] — detects `jest.mock()` calls
-    /// 2. [`DynamicRequireCollector`] — detects `require()` calls
-    /// 3. [`ReactLazyCollector`] — detects `import()` expressions
-    /// 4. [`PhpExportCollector`] — extracts PHP top-level declarations
-    /// 5. [`RustCfgCollector`] — propagates `#[cfg(test)]` to block-level imports
-    /// 6. [`RustTestDetector`] — detects `#[cfg(test)] mod` blocks and `#[test]` functions
-    /// 7. [`RustMacroUseCollector`] — detects `#[macro_use]` on mod and extern crate items
-    /// 8. [`RustVisibilityCollector`] — extracts visibility modifiers from nested module bodies
+    /// 2. [`JestConfigCollector`] — extracts Jest configuration from `jest.config.*` files
+    /// 3. [`DynamicRequireCollector`] — detects `require()` calls
+    /// 4. [`ReactLazyCollector`] — detects `import()` expressions
+    /// 5. [`PhpExportCollector`] — extracts PHP top-level declarations
+    /// 6. [`RustCfgCollector`] — propagates `#[cfg(test)]` to block-level imports
+    /// 7. [`RustTestDetector`] — detects `#[cfg(test)] mod` blocks and `#[test]` functions
+    /// 8. [`RustMacroUseCollector`] — detects `#[macro_use]` on mod and extern crate items
+    /// 9. [`RustVisibilityCollector`] — extracts visibility modifiers from nested module bodies
     ///
     /// This is the recommended setup for the CLI and full-featured adapters.
     pub fn with_defaults(self) -> Self {
         self.add(JestMockCollector::new())
+            .add(JestConfigCollector::new())
             .add(DynamicRequireCollector::new())
             .add(ReactLazyCollector::new())
             .add(PhpExportCollector::new())

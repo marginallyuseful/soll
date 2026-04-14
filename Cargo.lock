@@ -1931,6 +1931,7 @@ dependencies = [
  "serde_json",
  "soll-core",
  "soll-git-index",
+ "soll-jest-config",
  "soll-parser",
  "soll-store",
  "tree-sitter",

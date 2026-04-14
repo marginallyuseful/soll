@@ -10,6 +10,7 @@ workspace = true
 [dependencies]
 soll-core = { path = "../core" }
 soll-git-index = { path = "../git-index" }
+soll-jest-config = { path = "../jest-config" }
 soll-parser = { path = "../parser" }
 oxc_allocator = "=0.123.0"
 oxc_ast = "=0.123.0"

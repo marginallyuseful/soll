@@ -19,6 +19,9 @@ pub mod registry;
 /// `JestMockCollector` — detects `jest.mock('./path')` call patterns.
 pub mod jest_mock;
 
+/// `JestConfigCollector` — extracts Jest configuration from `jest.config.*` files.
+pub mod jest_config;
+
 /// `DynamicRequireCollector` — detects `require('./path')` call patterns.
 pub mod dynamic_require;
 
