@@ -13,7 +13,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use soll_core::config::SollConfig;
 use soll_core::{DiagnosticBag, FileId, Interner, Vfs, WorkspaceTopology};
-use soll_facts::collection::{collect_facts, CollectFactsContext};
+use soll_facts::collection::{collect_facts, discover_preset_configs, CollectFactsContext};
 pub use soll_facts::collection::{CollectFactsTiming, ParseTimingProfile};
 use soll_facts::custom::registry::FactCollectorRegistry;
 use soll_git_index::CacheValidator;
@@ -284,13 +284,26 @@ impl FactsPipelineBuilder {
             blob_cache: input.blob_cache,
             resolved_manifest: input.resolved_manifest,
         };
-        let (facts, parse_timing, collect_timing) = collect_facts(
+        let (mut facts, parse_timing, collect_timing) = collect_facts(
             input.files,
             &mut self.interner,
             &mut self.diagnostics,
             &collect_ctx,
             self.base_interner.take(),
         );
+
+        // Phase 1b: Discover and extract preset config files referenced by jest_config
+        // annotations. Preset files that were absent from `input.files` are added to
+        // the facts map here so the reducer can build edges for them in Phase 3.
+        discover_preset_configs(
+            &mut facts,
+            &mut self.interner,
+            input.vfs,
+            input.root,
+            &self.registry,
+            &mut self.diagnostics,
+        );
+
         let facts_ms = facts_start.elapsed().as_millis() as u64;
 
         // Phase 2: Build base graph (nodes only, no edges) — measure wall-clock time.
@@ -395,13 +408,25 @@ impl FactsPipelineBuilder {
             blob_cache: input.blob_cache,
             resolved_manifest: input.resolved_manifest,
         };
-        let (facts, parse_timing, collect_timing) = collect_facts(
+        let (mut facts, parse_timing, collect_timing) = collect_facts(
             input.files,
             &mut self.interner,
             &mut self.diagnostics,
             &collect_ctx,
             self.base_interner.take(),
         );
+
+        // Phase 1b: Discover and extract preset config files referenced by jest_config
+        // annotations (same as in `build`).
+        discover_preset_configs(
+            &mut facts,
+            &mut self.interner,
+            input.vfs,
+            input.root,
+            &self.registry,
+            &mut self.diagnostics,
+        );
+
         let facts_ms = facts_start.elapsed().as_millis() as u64;
 
         let base_graph_start = Instant::now();

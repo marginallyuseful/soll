@@ -809,6 +809,7 @@ dependencies = [
  "soll-discovery",
  "soll-facts",
  "soll-graph",
+ "soll-jest-config",
  "soll-jni",
  "soll-parser",
  "soll-resolver",
@@ -1931,6 +1932,7 @@ dependencies = [
  "serde_json",
  "soll-core",
  "soll-git-index",
+ "soll-jest-config",
  "soll-parser",
  "soll-store",
  "tree-sitter",
@@ -1969,11 +1971,24 @@ dependencies = [
  "soll-discovery",
  "soll-facts",
  "soll-git-index",
+ "soll-jest-config",
  "soll-parser",
  "soll-resolver",
  "soll-store",
  "toml 0.8.23",
  "xxhash-rust",
+]
+
+[[package]]
+name = "soll-jest-config"
+version = "0.1.0"
+dependencies = [
+ "oxc_allocator",
+ "oxc_ast",
+ "oxc_parser",
+ "oxc_span",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

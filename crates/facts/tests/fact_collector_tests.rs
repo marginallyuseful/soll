@@ -153,12 +153,13 @@ mod collector_registry {
     }
 
     #[test]
-    fn with_defaults_registers_eight_collectors() {
+    fn with_defaults_registers_nine_collectors() {
         let registry = FactCollectorRegistry::new().with_defaults();
-        assert_eq!(registry.collectors().len(), 8);
+        assert_eq!(registry.collectors().len(), 9);
 
         let names: Vec<&str> = registry.collectors().iter().map(|c| c.name()).collect();
         assert!(names.contains(&"JestMock"));
+        assert!(names.contains(&"JestConfig"));
         assert!(names.contains(&"DynamicRequire"));
         assert!(names.contains(&"ReactLazy"));
         assert!(names.contains(&"PhpExport"));

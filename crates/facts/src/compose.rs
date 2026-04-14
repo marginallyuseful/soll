@@ -13,9 +13,9 @@ use crate::custom::registry::FactCollectorRegistry;
 
 /// Builds a [`FactCollectorRegistry`] from a [`SollConfig`].
 ///
-/// Currently registers all six default collectors (JestMock, DynamicRequire,
-/// ReactLazy, PhpExport, RustCfg, RustTest)
-/// regardless of config values. Future config fields (e.g. a
+/// Currently registers all nine default collectors (JestMock, JestConfig,
+/// DynamicRequire, ReactLazy, PhpExport, RustCfg, RustTest, RustMacroUse,
+/// RustVisibility) regardless of config values. Future config fields (e.g. a
 /// `[collectors]` section) will gate individual collectors.
 ///
 /// This is the single composition point for fact collectors — callers should

@@ -15,8 +15,8 @@ use oxc_parser::Parser;
 use oxc_span::SourceType;
 use soll_core::annotations::Annotations;
 use soll_core::{
-    category::Language, Diagnostic, DiagnosticBag, ErrorCode, FileCategory, FileId, Interner,
-    RootRelativePath, Vfs,
+    category::{DataLanguage, Language},
+    Diagnostic, DiagnosticBag, ErrorCode, FileCategory, FileId, Interner, RootRelativePath, Vfs,
 };
 
 use std::collections::HashMap;
@@ -39,9 +39,17 @@ pub(crate) const MAX_PARSE_SIZE: usize = 100 * 1024;
 /// Extracts a [`FileFact`] from a single file.
 ///
 /// Returns `None` when the file should not be analyzed — either because it is
-/// not a TypeScript-family source file, the path is outside the project root,
-/// or the VFS cannot read it (in the last case an [`ErrorCode::IoError`]
-/// diagnostic is also pushed).
+/// not a supported source file or data file with a matching collector, the path
+/// is outside the project root, or the VFS cannot read it (in the last case an
+/// [`ErrorCode::IoError`] diagnostic is also pushed).
+///
+/// JSON data files (`FileCategory::Data(DataLanguage::Json)`) are processed
+/// when at least one registered collector's [`data_file_filter`] matches the
+/// path. The file is read, parsed as `serde_json::Value`, and passed to
+/// matching collectors as `AstContext::Json`. If the JSON is malformed, a
+/// diagnostic is pushed and `None` is returned.
+///
+/// [`data_file_filter`]: crate::custom::traits::FactCollector::data_file_filter
 ///
 /// # Arguments
 ///
@@ -77,7 +85,29 @@ pub fn extract_file_fact(
     // Step 2: classify the file using the root-relative path so that GHA path
     // patterns (which are anchored at the repo root) are recognised correctly.
     // Only supported source languages are analysed; anything else is skipped silently.
+    // Exception: JSON data files are processed when a registered collector's
+    // data_file_filter matches — see step 3a below.
     let category = FileCategory::from_path(rel_path_as_std);
+
+    // Step 2a: handle JSON data files before the source-language dispatch.
+    // If any collector has a data_file_filter matching this path we process the
+    // file; otherwise we fall through to return None alongside other unsupported
+    // file types, preserving backwards compatibility.
+    if matches!(category, FileCategory::Data(DataLanguage::Json))
+        && registry.needs_data_file_parse(&rel_path)
+    {
+        return extract_json_data_file(
+            path,
+            &rel_path,
+            category,
+            file_id,
+            vfs,
+            diagnostics,
+            registry,
+            interner,
+        );
+    }
+
     let language = match category {
         FileCategory::Source(lang)
             if lang.is_typescript_family()
@@ -437,6 +467,145 @@ pub fn extract_file_fact(
     Some(FileFact {
         file_id,
         path: rel_path,
+        category,
+        content_hash,
+        parsed,
+        annotations,
+    })
+}
+
+/// Extracts a [`FileFact`] from a JSON data file by running matching collectors.
+///
+/// Called from [`extract_file_fact`] when the file is classified as
+/// `FileCategory::Data(DataLanguage::Json)` and at least one registered
+/// collector's [`data_file_filter`] matches `rel_path`.
+///
+/// Steps:
+/// 1. Check file size; oversized files are rejected with a diagnostic.
+/// 2. Read the file content via VFS.
+/// 3. Parse the content as `serde_json::Value`. A parse failure produces a
+///    diagnostic and returns `None`.
+/// 4. Build a `CollectorContext` with `AstContext::Json { value: &parsed }`.
+/// 5. Run each collector whose `data_file_filter` matches `rel_path`.
+/// 6. Return a `FileFact` with empty `ParsedFile` (no imports/exports) and the
+///    merged collector annotations.
+///
+/// Data files cannot modify the import graph (no `import_actions` are applied).
+/// Only `annotations` from collector output are collected.
+///
+/// [`data_file_filter`]: crate::custom::traits::FactCollector::data_file_filter
+// The 8 parameters mirror the calling convention of `extract_file_fact`; a
+// context struct would require an intermediate allocation for what is already
+// an internal helper called in exactly one place.
+#[allow(clippy::too_many_arguments)]
+fn extract_json_data_file(
+    path: &Path,
+    rel_path: &RootRelativePath,
+    category: FileCategory,
+    file_id: FileId,
+    vfs: &dyn Vfs,
+    diagnostics: &mut DiagnosticBag,
+    registry: &FactCollectorRegistry,
+    interner: &mut Interner,
+) -> Option<FileFact> {
+    // Guard: reject oversized files before reading.
+    match vfs.file_size(path) {
+        Ok(size) if size > MAX_PARSE_SIZE as u64 => {
+            let rel_str = rel_path.as_str();
+            diagnostics.push(
+                Diagnostic::new(
+                    ErrorCode::OversizedFile,
+                    format!(
+                        "skipped {} ({} bytes exceeds {} byte threshold)",
+                        rel_str, size, MAX_PARSE_SIZE,
+                    ),
+                )
+                .with_file(rel_str.to_owned()),
+            );
+            return None;
+        }
+        Ok(_) => {}
+        Err(err) => {
+            diagnostics.push(
+                Diagnostic::new(
+                    ErrorCode::IoError,
+                    format!("cannot stat {}: {}", path.display(), err),
+                )
+                .with_file(path.to_string_lossy().into_owned()),
+            );
+            return None;
+        }
+    }
+
+    // Read the file content.
+    let content = match vfs.read_to_string(path) {
+        Ok(s) => s,
+        Err(err) => {
+            diagnostics.push(
+                Diagnostic::new(
+                    ErrorCode::IoError,
+                    format!("cannot read {}: {}", path.display(), err),
+                )
+                .with_file(path.to_string_lossy().into_owned()),
+            );
+            return None;
+        }
+    };
+
+    // Hash the content for cache invalidation.
+    let content_hash = ContentHash::from_bytes(content.as_bytes());
+
+    // Parse the JSON. A malformed file is a non-fatal error — push a
+    // diagnostic and return None rather than panicking.
+    let json_value: serde_json::Value = match serde_json::from_str(&content) {
+        Ok(v) => v,
+        Err(err) => {
+            diagnostics.push(
+                Diagnostic::new(
+                    ErrorCode::IoError,
+                    format!("cannot parse JSON {}: {}", path.display(), err),
+                )
+                .with_file(rel_path.as_str().to_owned()),
+            );
+            return None;
+        }
+    };
+
+    // Build an empty ParsedFile — data files have no imports or exports.
+    let parsed = soll_parser::types::ParsedFile {
+        file_id,
+        imports: Vec::new(),
+        exports: Vec::new(),
+        dynamic_imports: Vec::new(),
+        annotations: Annotations::new(),
+        virtual_nodes: Vec::new(),
+    };
+
+    // Run each collector whose data_file_filter matches this path.
+    let ctx = CollectorContext {
+        ast: AstContext::Json { value: &json_value },
+        source: &content,
+        path: rel_path,
+        file_id,
+        imports: &[],
+    };
+
+    let mut annotations = Annotations::new();
+    for collector in registry.collectors() {
+        if collector
+            .data_file_filter()
+            .is_none_or(|f| !f.matches(rel_path))
+        {
+            continue;
+        }
+        let output = collector.collect(&ctx, interner, diagnostics);
+        // Data files have no import graph — discard import_actions.
+        annotations.merge(output.annotations);
+    }
+
+    Some(FileFact {
+        file_id,
+        path: rel_path.clone(),
         category,
         content_hash,
         parsed,

@@ -3,12 +3,13 @@
 //! The registry is the composition point for the fact collector pipeline.
 //! Callers build a registry by chaining [`add`](FactCollectorRegistry::add)
 //! calls or by calling [`with_defaults`](FactCollectorRegistry::with_defaults)
-//! to register the eight built-in collectors at once.
+//! to register the nine built-in collectors at once.
 
 use soll_core::{category::Language, RootRelativePath};
 
 use crate::custom::{
     dynamic_require::DynamicRequireCollector,
+    jest_config::JestConfigCollector,
     jest_mock::JestMockCollector,
     php_exports::PhpExportCollector,
     react_lazy::ReactLazyCollector,
@@ -67,17 +68,19 @@ impl FactCollectorRegistry {
     ///
     /// Adds the following collectors in order:
     /// 1. [`JestMockCollector`] — detects `jest.mock()` calls
-    /// 2. [`DynamicRequireCollector`] — detects `require()` calls
-    /// 3. [`ReactLazyCollector`] — detects `import()` expressions
-    /// 4. [`PhpExportCollector`] — extracts PHP top-level declarations
-    /// 5. [`RustCfgCollector`] — propagates `#[cfg(test)]` to block-level imports
-    /// 6. [`RustTestDetector`] — detects `#[cfg(test)] mod` blocks and `#[test]` functions
-    /// 7. [`RustMacroUseCollector`] — detects `#[macro_use]` on mod and extern crate items
-    /// 8. [`RustVisibilityCollector`] — extracts visibility modifiers from nested module bodies
+    /// 2. [`JestConfigCollector`] — extracts Jest configuration from `jest.config.*` files
+    /// 3. [`DynamicRequireCollector`] — detects `require()` calls
+    /// 4. [`ReactLazyCollector`] — detects `import()` expressions
+    /// 5. [`PhpExportCollector`] — extracts PHP top-level declarations
+    /// 6. [`RustCfgCollector`] — propagates `#[cfg(test)]` to block-level imports
+    /// 7. [`RustTestDetector`] — detects `#[cfg(test)] mod` blocks and `#[test]` functions
+    /// 8. [`RustMacroUseCollector`] — detects `#[macro_use]` on mod and extern crate items
+    /// 9. [`RustVisibilityCollector`] — extracts visibility modifiers from nested module bodies
     ///
     /// This is the recommended setup for the CLI and full-featured adapters.
     pub fn with_defaults(self) -> Self {
         self.add(JestMockCollector::new())
+            .add(JestConfigCollector::new())
             .add(DynamicRequireCollector::new())
             .add(ReactLazyCollector::new())
             .add(PhpExportCollector::new())
@@ -137,6 +140,25 @@ impl FactCollectorRegistry {
                 && c.ast_requirement() == AstRequirement::FullAst
                 && c.file_filter().is_none_or(|f| f.matches(path))
         })
+    }
+
+    /// Returns `true` when at least one registered collector wants to process
+    /// the data file at `path` as a pre-parsed JSON value.
+    ///
+    /// A collector "needs data file parse" for a path when its
+    /// [`data_file_filter`] is `Some` and the filter matches `path`.
+    ///
+    /// This gates the read + `serde_json::from_str` step in
+    /// `extract_file_fact` for `FileCategory::Data(DataLanguage::Json)` files.
+    /// Files for which no collector has a matching `data_file_filter` are
+    /// not read or parsed — preserving the previous behaviour where JSON files
+    /// returned `None` from `extract_file_fact`.
+    ///
+    /// [`data_file_filter`]: crate::custom::traits::FactCollector::data_file_filter
+    pub fn needs_data_file_parse(&self, path: &RootRelativePath) -> bool {
+        self.collectors
+            .iter()
+            .any(|c| c.data_file_filter().is_some_and(|f| f.matches(path)))
     }
 
     /// Computes an 8-byte fingerprint of the active collector set.

@@ -52,6 +52,22 @@ pub enum AstContext<'a> {
         /// Immutable reference to the tree-sitter parse tree.
         tree: &'a tree_sitter::Tree,
     },
+    /// A pre-parsed JSON data file.
+    ///
+    /// Use this variant when the file is a JSON data file (e.g. `package.json`,
+    /// `jest.config.json`) that has been parsed with `serde_json`. Collectors
+    /// that want to inspect structured configuration data register a
+    /// [`FactCollector::data_file_filter`] and match on this variant.
+    ///
+    /// Source-language collectors (`TypeScript`, `Kotlin`, `Rust`) should
+    /// return `CollectorOutput::default()` for this variant — they will not
+    /// be called for data files in practice, but the exhaustive match guards
+    /// against future refactoring mistakes.
+    Json {
+        /// Fully-parsed JSON document. Borrowed from the pipeline's temporary
+        /// allocation so no cloning is required.
+        value: &'a serde_json::Value,
+    },
 }
 
 /// What level of AST access a collector requires.
@@ -228,6 +244,32 @@ pub trait FactCollector: std::fmt::Debug + Send + Sync {
     /// [`languages`]: FactCollector::languages
     /// [`collect`]: FactCollector::collect
     fn file_filter(&self) -> Option<&FileFilter> {
+        None
+    }
+
+    /// Optional filter that opts this collector into JSON data file processing.
+    ///
+    /// This is a **separate mechanism** from [`file_filter`] and [`languages`].
+    /// It targets structured data files (`.json`) rather than source files.
+    /// When this method returns `Some(filter)`, the pipeline will:
+    ///
+    /// 1. Check [`FactCollectorRegistry::needs_data_file_parse`] for the path.
+    /// 2. Read and parse the file as `serde_json::Value`.
+    /// 3. Call [`collect`] with `AstContext::Json { value }`.
+    ///
+    /// Collectors that provide a `data_file_filter` do not need to declare
+    /// any [`languages`] — the two mechanisms are orthogonal. A single
+    /// collector may provide both (e.g. to extract data from both source
+    /// files and their accompanying config files).
+    ///
+    /// The default implementation returns `None`, meaning the collector is
+    /// never called for data files — this preserves backwards compatibility
+    /// for all existing source-language collectors.
+    ///
+    /// [`file_filter`]: FactCollector::file_filter
+    /// [`languages`]: FactCollector::languages
+    /// [`collect`]: FactCollector::collect
+    fn data_file_filter(&self) -> Option<&FileFilter> {
         None
     }
 

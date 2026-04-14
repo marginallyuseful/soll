@@ -527,6 +527,190 @@ pub fn collect_facts(
     (map, profile, sub_timing)
 }
 
+/// The candidate file extensions tried when a preset specifier has no extension.
+///
+/// Jest preset specifiers are often written without an extension (e.g. `"./my-preset"`).
+/// We probe these extensions in order — TypeScript variants first because most modern
+/// presets are written in TS — and return the first file that the VFS can stat.
+const PRESET_PROBE_EXTENSIONS: &[&str] = &["ts", "js", "mjs", "cjs", "tsx", "jsx"];
+
+/// Maximum number of discovery iterations to prevent runaway depth in transitive chains.
+///
+/// Each iteration may discover new preset files that themselves reference further presets.
+/// Discovers and extracts preset config files referenced by jest_config annotations.
+///
+/// After the first extraction pass (`collect_facts`), some entries in `facts` may
+/// carry a `"jest_config"` annotation with a `Preset` file reference pointing to a
+/// relative path (e.g. `"./my-preset"`). If that file was not included in the
+/// initial file set it will be absent from `facts`.
+///
+/// This function fills that gap by:
+///
+/// 1. Scanning `facts` for files whose `"jest_config"` annotation contains a
+///    [`soll_jest_config::ConfigFileRef`] with
+///    [`soll_jest_config::ConfigOption::Preset`] and a specifier that starts with
+///    `./` or `../`.
+/// 2. Resolving each such specifier relative to the config file's parent directory
+///    and normalising the result to a root-relative path.  When the specifier has
+///    no file extension, the function probes the extensions listed in
+///    [`PRESET_PROBE_EXTENSIONS`] in order.
+/// 3. If the resolved file exists in the VFS but does **not** yet have a
+///    `"jest_config"` annotation in `facts`, it calls [`extract_file_fact`] on it
+///    and inserts the result into `facts`.
+/// 4. Repeats steps 1–3 until no new preset files are discovered in a pass.
+///    A seen-set prevents re-visiting the same (config, specifier) pair, so
+///    cyclic preset chains terminate without a depth limit.
+///
+/// Bare package specifiers (e.g. `"ts-jest"`, `"@my-org/jest-preset"`) are
+/// intentionally skipped — they require topology access available only in the
+/// reducer, not during fact extraction.
+///
+/// # Arguments
+///
+/// - `facts` — the facts map produced by `collect_facts`; modified in-place.
+/// - `interner` — the interner from the same `collect_facts` call; used to intern
+///   new file paths and create `FileId` values.
+/// - `vfs` — virtual filesystem used to probe for preset files.
+/// - `root` — workspace root for computing root-relative paths.
+/// - `registry` — fact collector registry; the same one used during `collect_facts`
+///   so that `JestConfigCollector` also runs on the newly discovered preset files.
+/// - `diagnostics` — accumulator for non-fatal errors; a missing or unreadable
+///   preset file pushes a diagnostic here.
+pub fn discover_preset_configs(
+    facts: &mut FactsMap,
+    interner: &mut Interner,
+    vfs: &dyn Vfs,
+    root: &Path,
+    registry: &FactCollectorRegistry,
+    diagnostics: &mut DiagnosticBag,
+) {
+    // Tracks (config_path, specifier) pairs already processed to detect cycles
+    // and avoid redundant work across iterations.
+    let mut seen: std::collections::HashSet<(String, String)> = std::collections::HashSet::new();
+
+    loop {
+        // Collect (config_file_root_relative_path, preset_specifier) pairs from the
+        // current facts map. We snapshot the candidate list before mutating `facts`
+        // to avoid borrowing issues during insertion.
+        let candidates: Vec<(String, String)> = facts
+            .iter()
+            .filter_map(|(_fid, fact)| {
+                let config: soll_jest_config::JestConfig = fact.annotations.get("jest_config")?;
+                let path_str = fact.path.as_str().to_owned();
+                let preset_specifiers: Vec<String> = config
+                    .file_refs
+                    .into_iter()
+                    .filter(|r| {
+                        matches!(r.option, soll_jest_config::ConfigOption::Preset)
+                            && (r.specifier.starts_with("./") || r.specifier.starts_with("../"))
+                    })
+                    .map(|r| r.specifier)
+                    .collect();
+                if preset_specifiers.is_empty() {
+                    None
+                } else {
+                    Some(
+                        preset_specifiers
+                            .into_iter()
+                            .map(move |s| (path_str.clone(), s)),
+                    )
+                }
+            })
+            .flatten()
+            .filter(|pair| !seen.contains(pair))
+            .collect();
+
+        if candidates.is_empty() {
+            break;
+        }
+
+        let mut discovered_any = false;
+        for (config_path_str, specifier) in candidates {
+            seen.insert((config_path_str.clone(), specifier.clone()));
+
+            // Resolve the specifier relative to the config file's parent directory.
+            // `config_path_str` is root-relative (e.g. `packages/app/jest.config.ts`).
+            // We join it with `root` to get the absolute parent dir, apply the
+            // specifier, then normalise dots and make the result root-relative again.
+            let config_abs = root.join(&config_path_str);
+            let config_parent = match config_abs.parent() {
+                Some(p) => p,
+                None => continue,
+            };
+            let joined = config_parent.join(&specifier);
+            let normalised = soll_core::path::normalize_path(&joined);
+
+            // Probe for the concrete file on disk, trying the specifier as-is first
+            // (may already have an extension) and then appending each candidate
+            // extension in order.
+            let resolved_abs = probe_preset_path(&normalised, vfs);
+
+            let abs_path = match resolved_abs {
+                Some(p) => p,
+                None => continue, // File not found — skip silently.
+            };
+
+            // Convert the absolute path to a root-relative path. Skip if outside root.
+            let rel_path = match RootRelativePath::from_absolute(&abs_path, root) {
+                Some(r) => r,
+                None => continue,
+            };
+
+            // Intern the path and build the FileId so we can check the facts map.
+            let file_id = FileId::from_root_relative(&rel_path, interner);
+
+            // Skip if the file is already in facts — no redundant work.
+            if facts.get(file_id).is_some() {
+                continue;
+            }
+
+            // Extract facts for the preset file and insert into the map.
+            if let Some(fact) = extract_file_fact(
+                &abs_path,
+                root,
+                file_id,
+                interner,
+                vfs,
+                diagnostics,
+                registry,
+            ) {
+                facts.insert(fact);
+                discovered_any = true;
+            }
+        }
+
+        if !discovered_any {
+            break;
+        }
+    }
+}
+
+/// Probes for a preset file on the VFS, trying the path as-is then with each
+/// extension in [`PRESET_PROBE_EXTENSIONS`].
+///
+/// Returns the first `PathBuf` whose size can be successfully queried via `vfs`,
+/// or `None` if no candidate exists. This avoids touching the real filesystem
+/// and works correctly with `MemoryFs` in tests.
+fn probe_preset_path(base: &Path, vfs: &dyn Vfs) -> Option<PathBuf> {
+    // Try the path verbatim first — the specifier may already carry an extension.
+    if vfs.file_size(base).is_ok() {
+        return Some(base.to_path_buf());
+    }
+    // Try appending each candidate extension in order.
+    for ext in PRESET_PROBE_EXTENSIONS {
+        let mut candidate = base.to_path_buf();
+        let stem = base.file_name()?;
+        let mut name = stem.to_os_string();
+        name.push(".");
+        name.push(ext);
+        candidate.set_file_name(name);
+        if vfs.file_size(&candidate).is_ok() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
 /// Computes the [`ParseTimingProfile`] from raw per-file timings.
 ///
 /// Extracts p50/p95 percentiles and collects entries above p95 as outliers,
