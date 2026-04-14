@@ -139,6 +139,25 @@ impl FactCollectorRegistry {
         })
     }
 
+    /// Returns `true` when at least one registered collector wants to process
+    /// the data file at `path` as a pre-parsed JSON value.
+    ///
+    /// A collector "needs data file parse" for a path when its
+    /// [`data_file_filter`] is `Some` and the filter matches `path`.
+    ///
+    /// This gates the read + `serde_json::from_str` step in
+    /// `extract_file_fact` for `FileCategory::Data(DataLanguage::Json)` files.
+    /// Files for which no collector has a matching `data_file_filter` are
+    /// not read or parsed — preserving the previous behaviour where JSON files
+    /// returned `None` from `extract_file_fact`.
+    ///
+    /// [`data_file_filter`]: crate::custom::traits::FactCollector::data_file_filter
+    pub fn needs_data_file_parse(&self, path: &RootRelativePath) -> bool {
+        self.collectors
+            .iter()
+            .any(|c| c.data_file_filter().is_some_and(|f| f.matches(path)))
+    }
+
     /// Computes an 8-byte fingerprint of the active collector set.
     ///
     /// The fingerprint is an xxHash3-64 digest of sorted collector names
