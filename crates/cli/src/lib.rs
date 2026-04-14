@@ -10,5 +10,4 @@ pub mod diagnose;
 pub mod explain;
 pub mod file_set_hash;
 pub mod graph_builder;
-pub mod inspect;
 pub mod output;

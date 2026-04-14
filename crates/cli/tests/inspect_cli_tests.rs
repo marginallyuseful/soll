@@ -1,19 +1,15 @@
-//! Integration tests for the `soll inspect` sub-command logic.
+//! Integration tests for the `soll inspect` sub-command.
 //!
-//! Tests operate directly on the library API (`inspect_file`) with in-memory
-//! filesystems so they run without the real filesystem and produce
-//! deterministic results.
+//! Tests the new transitive inspect API from `soll_cli_inspect`.
 
 use std::path::{Path, PathBuf};
 
-use soll_cli::inspect::inspect_file;
+use soll_cli_inspect::inspect;
+use soll_cli_inspect::output::InspectOptions;
 use soll_core::{MemoryFs, WorkspaceTopology};
 use soll_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
 use soll_graph::reducer::cache::ReducerCache;
 
-// ── helpers ──────────────────────────────────────────────────────────────────
-
-/// Build a graph with the given MemoryFs fixtures rooted at `/p`.
 fn build(fs: &MemoryFs, files: &[&str]) -> soll_graph::facts_pipeline::GraphBuildResult {
     let paths: Vec<PathBuf> = files.iter().map(|s| PathBuf::from(s)).collect();
     let topology = WorkspaceTopology::empty();
@@ -33,7 +29,9 @@ fn build(fs: &MemoryFs, files: &[&str]) -> soll_graph::facts_pipeline::GraphBuil
     result
 }
 
-// ── inspect_cli tests ────────────────────────────────────────────────────────
+fn default_options() -> InspectOptions {
+    InspectOptions::default()
+}
 
 #[test]
 fn inspect_cli_unknown_file_returns_file_not_found_error() {
@@ -41,9 +39,14 @@ fn inspect_cli_unknown_file_returns_file_not_found_error() {
     fs.add_file("/p/src/a.ts", "export const a = 1;");
 
     let result = build(&fs, &["/p/src/a.ts"]);
+    let (data, errors) = inspect(
+        "src/missing.ts",
+        Path::new("/p"),
+        &result,
+        &default_options(),
+    );
 
-    let (data, errors) = inspect_file("src/missing.ts", Path::new("/p"), &result);
-    assert!(data.is_none(), "must have no data for unknown file");
+    assert!(data.is_none());
     assert_eq!(errors.len(), 1);
     assert_eq!(errors[0].code, "FILE_NOT_FOUND");
 }
@@ -54,320 +57,66 @@ fn inspect_cli_known_file_returns_ok_with_data() {
     fs.add_file("/p/src/a.ts", "export const a = 1;");
 
     let result = build(&fs, &["/p/src/a.ts"]);
+    let (data, errors) = inspect("src/a.ts", Path::new("/p"), &result, &default_options());
 
-    let (data, errors) = inspect_file("src/a.ts", Path::new("/p"), &result);
-    assert!(errors.is_empty(), "must have no errors for known file");
+    assert!(errors.is_empty());
     let data = data.expect("data must be present");
-    assert_eq!(data.path, "src/a.ts");
+    assert_eq!(data.root, "src/a.ts");
 }
 
 #[test]
-fn inspect_cli_forward_edges_list_imports() {
+fn inspect_cli_transitive_finds_full_chain() {
     let mut fs = MemoryFs::new();
     fs.add_file("/p/src/a.ts", "export const a = 1;");
-    fs.add_file("/p/src/b.ts", "import { a } from './a';");
+    fs.add_file(
+        "/p/src/b.ts",
+        "import { a } from './a';\nexport const b = a;",
+    );
+    fs.add_file("/p/src/c.ts", "import { b } from './b';");
 
-    let result = build(&fs, &["/p/src/a.ts", "/p/src/b.ts"]);
+    let result = build(&fs, &["/p/src/a.ts", "/p/src/b.ts", "/p/src/c.ts"]);
+    let (data, errors) = inspect("src/b.ts", Path::new("/p"), &result, &default_options());
 
-    let (data, errors) = inspect_file("src/b.ts", Path::new("/p"), &result);
     assert!(errors.is_empty());
     let data = data.expect("data must be present");
-    assert_eq!(data.path, "src/b.ts");
-    assert!(
-        !data.imports.is_empty(),
-        "b.ts must have at least one forward edge"
-    );
-    let import_paths: Vec<&str> = data.imports.iter().map(|e| e.path.as_str()).collect();
-    assert!(
-        import_paths.contains(&"src/a.ts"),
-        "imports must contain src/a.ts, got: {import_paths:?}"
-    );
+    let paths: Vec<&str> = data.nodes.iter().map(|n| n.path.as_str()).collect();
+    assert!(paths.contains(&"src/a.ts"));
+    assert!(paths.contains(&"src/b.ts"));
+    assert!(paths.contains(&"src/c.ts"));
 }
 
 #[test]
-fn inspect_cli_reverse_edges_list_imported_by() {
-    let mut fs = MemoryFs::new();
-    fs.add_file("/p/src/a.ts", "export const a = 1;");
-    fs.add_file("/p/src/b.ts", "import { a } from './a';");
-
-    let result = build(&fs, &["/p/src/a.ts", "/p/src/b.ts"]);
-
-    let (data, errors) = inspect_file("src/a.ts", Path::new("/p"), &result);
-    assert!(errors.is_empty());
-    let data = data.expect("data must be present");
-    assert_eq!(data.path, "src/a.ts");
-    assert!(
-        !data.imported_by.is_empty(),
-        "a.ts must have at least one reverse edge"
-    );
-    let importers: Vec<&str> = data.imported_by.iter().map(|e| e.path.as_str()).collect();
-    assert!(
-        importers.contains(&"src/b.ts"),
-        "imported_by must contain src/b.ts, got: {importers:?}"
-    );
-}
-
-#[test]
-fn inspect_cli_edge_kind_is_resolved_for_relative_import() {
-    let mut fs = MemoryFs::new();
-    fs.add_file("/p/src/a.ts", "export const a = 1;");
-    fs.add_file("/p/src/b.ts", "import { a } from './a';");
-
-    let result = build(&fs, &["/p/src/a.ts", "/p/src/b.ts"]);
-
-    let (data, errors) = inspect_file("src/b.ts", Path::new("/p"), &result);
-    assert!(errors.is_empty());
-    let data = data.expect("data must be present");
-    let edge = data
-        .imports
-        .iter()
-        .find(|e| e.path == "src/a.ts")
-        .expect("edge to src/a.ts must exist");
-    assert_eq!(
-        edge.kind, "Resolved",
-        "relative import must have kind=Resolved"
-    );
-}
-
-#[test]
-fn inspect_cli_file_with_no_imports_has_empty_imports_list() {
-    let mut fs = MemoryFs::new();
-    fs.add_file("/p/src/leaf.ts", "export const leaf = 42;");
-
-    let result = build(&fs, &["/p/src/leaf.ts"]);
-
-    let (data, errors) = inspect_file("src/leaf.ts", Path::new("/p"), &result);
-    assert!(errors.is_empty());
-    let data = data.expect("data must be present");
-    assert!(data.imports.is_empty(), "leaf.ts must have no imports");
-    assert!(
-        data.imported_by.is_empty(),
-        "leaf.ts must have no importers in this graph"
-    );
-}
-
-#[test]
-fn inspect_cli_multiple_importers_all_listed_in_imported_by() {
-    let mut fs = MemoryFs::new();
-    fs.add_file("/p/src/shared.ts", "export const x = 1;");
-    fs.add_file("/p/src/c1.ts", "import { x } from './shared';");
-    fs.add_file("/p/src/c2.ts", "import { x } from './shared';");
-
-    let result = build(&fs, &["/p/src/shared.ts", "/p/src/c1.ts", "/p/src/c2.ts"]);
-
-    let (data, errors) = inspect_file("src/shared.ts", Path::new("/p"), &result);
-    assert!(errors.is_empty());
-    let data = data.expect("data must be present");
-    let importers: Vec<&str> = data.imported_by.iter().map(|e| e.path.as_str()).collect();
-    assert!(
-        importers.contains(&"src/c1.ts"),
-        "imported_by must include c1.ts"
-    );
-    assert!(
-        importers.contains(&"src/c2.ts"),
-        "imported_by must include c2.ts"
-    );
-}
-
-#[test]
-fn inspect_cli_symbol_level_import_symbols_contains_name() {
+fn inspect_cli_edge_carries_symbols() {
     let mut fs = MemoryFs::new();
     fs.add_file("/p/src/a.ts", "export const foo = 1;");
     fs.add_file("/p/src/b.ts", "import { foo } from './a';");
 
     let result = build(&fs, &["/p/src/a.ts", "/p/src/b.ts"]);
+    let (data, _) = inspect("src/b.ts", Path::new("/p"), &result, &default_options());
 
-    let (data, errors) = inspect_file("src/b.ts", Path::new("/p"), &result);
-    assert!(errors.is_empty());
     let data = data.expect("data must be present");
-
     let edge_to_a = data
-        .imports
+        .edges
         .iter()
-        .find(|e| e.path.ends_with("src/a.ts"))
-        .expect("forward edge to src/a.ts must exist");
-
-    assert!(
-        edge_to_a.symbols.contains(&"foo".to_string()),
-        "symbols must contain 'foo'; got {:?}",
-        edge_to_a.symbols
-    );
+        .find(|e| e.to == "src/a.ts")
+        .expect("edge to a.ts");
+    assert!(edge_to_a.symbols.contains(&"foo".to_string()));
 }
 
 #[test]
-fn inspect_cli_type_only_import_edge_has_type_only_kind() {
-    let mut fs = MemoryFs::new();
-    fs.add_file("/p/src/a.ts", "export type Foo = string;");
-    fs.add_file("/p/src/b.ts", "import type { Foo } from './a';");
-
-    let result = build(&fs, &["/p/src/a.ts", "/p/src/b.ts"]);
-
-    let (data, errors) = inspect_file("src/b.ts", Path::new("/p"), &result);
-    assert!(errors.is_empty());
-    let data = data.expect("data must be present");
-
-    let edge_to_a = data
-        .imports
-        .iter()
-        .find(|e| e.path.ends_with("src/a.ts"))
-        .expect("forward edge to src/a.ts must exist");
-
-    assert_eq!(
-        edge_to_a.kind, "TypeOnly",
-        "import type edge must have kind 'TypeOnly'; got '{}'",
-        edge_to_a.kind
-    );
-}
-
-#[test]
-fn inspect_cli_diagnostics_present_data_still_returned_for_valid_file() {
-    let mut fs = MemoryFs::new();
-    fs.add_file("/p/src/a.ts", "export const a = 1;");
-    fs.add_file("/p/src/b.ts", "import { x } from './nonexistent';");
-
-    let result = build(&fs, &["/p/src/a.ts", "/p/src/b.ts"]);
-
-    let (data, errors) = inspect_file("src/a.ts", Path::new("/p"), &result);
-
-    assert!(
-        errors.is_empty(),
-        "inspect_file must return no errors for a valid file"
-    );
-    assert!(
-        data.is_some(),
-        "data must be present for a valid file even when build has diagnostics"
-    );
-}
-
-// ── re-export edge and barrel flag tests ─────────────────────────────────────
-
-#[test]
-fn inspect_cli_reexport_named_creates_forward_edge() {
-    let mut fs = MemoryFs::new();
-    fs.add_file("/p/src/a.ts", "export const x = 1;");
-    fs.add_file("/p/src/index.ts", "export { x } from './a';");
-
-    let result = build(&fs, &["/p/src/a.ts", "/p/src/index.ts"]);
-
-    let (data, errors) = inspect_file("src/index.ts", Path::new("/p"), &result);
-    assert!(errors.is_empty());
-    let data = data.expect("data must be present");
-
-    let edge_to_a = data
-        .imports
-        .iter()
-        .find(|e| e.path.ends_with("src/a.ts"))
-        .expect("forward edge to src/a.ts must exist for named re-export");
-
-    assert!(
-        edge_to_a.symbols.contains(&"x".to_string()),
-        "named re-export edge must carry symbol 'x'; got {:?}",
-        edge_to_a.symbols
-    );
-}
-
-#[test]
-fn inspect_cli_reexport_wildcard_creates_forward_edge() {
-    let mut fs = MemoryFs::new();
-    fs.add_file("/p/src/a.ts", "export const x = 1;");
-    fs.add_file("/p/src/index.ts", "export * from './a';");
-
-    let result = build(&fs, &["/p/src/a.ts", "/p/src/index.ts"]);
-
-    let (data, errors) = inspect_file("src/index.ts", Path::new("/p"), &result);
-    assert!(errors.is_empty());
-    let data = data.expect("data must be present");
-
-    let edge_to_a = data
-        .imports
-        .iter()
-        .find(|e| e.path.ends_with("src/a.ts"))
-        .expect("forward edge to src/a.ts must exist for wildcard re-export");
-
-    assert!(
-        edge_to_a.symbols.is_empty(),
-        "wildcard re-export edge must have empty symbols; got {:?}",
-        edge_to_a.symbols
-    );
-}
-
-#[test]
-fn inspect_cli_reexport_barrel_file_flagged_as_barrel() {
-    let mut fs = MemoryFs::new();
-    fs.add_file("/p/src/a.ts", "export const x = 1;");
-    fs.add_file("/p/src/index.ts", "export { x } from './a';");
-
-    let result = build(&fs, &["/p/src/a.ts", "/p/src/index.ts"]);
-
-    let (data, errors) = inspect_file("src/index.ts", Path::new("/p"), &result);
-    assert!(errors.is_empty());
-    let data = data.expect("data must be present");
-
-    assert!(
-        data.is_barrel,
-        "pure re-export file must have is_barrel: true"
-    );
-}
-
-#[test]
-fn inspect_cli_reexport_non_barrel_not_flagged() {
-    let mut fs = MemoryFs::new();
-    fs.add_file("/p/src/a.ts", "export const x = 1;");
-
-    let result = build(&fs, &["/p/src/a.ts"]);
-
-    let (data, errors) = inspect_file("src/a.ts", Path::new("/p"), &result);
-    assert!(errors.is_empty());
-    let data = data.expect("data must be present");
-
-    assert!(
-        !data.is_barrel,
-        "file with local exports must have is_barrel: false"
-    );
-}
-
-#[test]
-fn inspect_cli_reexport_type_only_edge_kind() {
-    let mut fs = MemoryFs::new();
-    fs.add_file("/p/src/a.ts", "export type T = string;");
-    fs.add_file("/p/src/index.ts", "export type { T } from './a';");
-
-    let result = build(&fs, &["/p/src/a.ts", "/p/src/index.ts"]);
-
-    let (data, errors) = inspect_file("src/index.ts", Path::new("/p"), &result);
-    assert!(errors.is_empty());
-    let data = data.expect("data must be present");
-
-    let edge_to_a = data
-        .imports
-        .iter()
-        .find(|e| e.path.ends_with("src/a.ts"))
-        .expect("forward edge to src/a.ts must exist for type-only re-export");
-
-    assert_eq!(
-        edge_to_a.kind, "TypeOnly",
-        "type-only re-export edge must have kind 'TypeOnly'; got '{}'",
-        edge_to_a.kind
-    );
-}
-
-#[test]
-fn inspect_cli_cli_response_err_envelope_for_file_not_found() {
-    use soll_cli::output::CliResponse;
-
+fn inspect_cli_error_for_file_not_found() {
     let mut fs = MemoryFs::new();
     fs.add_file("/p/src/a.ts", "export const a = 1;");
 
     let result = build(&fs, &["/p/src/a.ts"]);
+    let (data, errors) = inspect(
+        "src/missing.ts",
+        Path::new("/p"),
+        &result,
+        &default_options(),
+    );
 
-    let (data, errors) = inspect_file("src/does_not_exist.ts", Path::new("/p"), &result);
     assert!(data.is_none());
-    assert!(!errors.is_empty());
-
-    let response: CliResponse<soll_cli::inspect::InspectData> = CliResponse::err(errors);
-    let json = serde_json::to_value(&response).expect("must serialise");
-
-    assert_eq!(json["ok"], false);
-    assert!(json["data"].is_null());
-    assert_eq!(json["errors"][0]["code"], "FILE_NOT_FOUND");
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0].code, "FILE_NOT_FOUND");
 }

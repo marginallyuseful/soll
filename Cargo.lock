@@ -1868,6 +1868,7 @@ dependencies = [
  "rustc-hash",
  "serde",
  "serde_json",
+ "soll-cli-inspect",
  "soll-core",
  "soll-discovery",
  "soll-facts",
