@@ -197,6 +197,8 @@ ast_requirement(): FullAst
 
 **`collect()` behavior:**
 
+Always registered, runs on all TS/JS files regardless of whether a Vitest config exists. The collector's cost is near-zero (AST walk with early exit if no `vi` identifier found). The reducer gates on config presence — mock annotations are ignored when no `"vitest_config"` annotation exists anywhere in the project. This avoids a two-pass pipeline change while achieving the same net effect: no graph edges created in non-Vitest projects.
+
 Walks the AST looking for `vi.*` call expressions with string literal first arguments:
 
 | Call | Action |
@@ -220,13 +222,17 @@ Lives in `crates/facts/src/custom/vitest_in_source.rs`. Implements `FactCollecto
 name():            "VitestInSource"
 languages():       [TypeScript, JavaScript]
 file_filter():     None (runs on all TS/JS files)
-ast_requirement(): None (text search only)
+ast_requirement(): FullAst
 ```
+
+Same activation model as `VitestMockCollector` — always runs, reducer gates on config presence.
 
 **`collect()` behavior:**
 
-1. Check if the file content contains the string `import.meta.vitest`. If found, store annotation `"vitest_in_source": true`.
-2. Check if the file content matches `@vitest-environment <name>` (regex: `@vitest-environment\s+(\S+)`). If found, store annotation `"vitest_environment": "<name>"`.
+1. **In-source test detection (AST).** Walk the AST looking for `MemberExpression` nodes where the object is a `MetaProperty` (`import.meta`) and the property is `vitest`. If found, store annotation `"vitest_in_source": true`.
+
+2. **Per-file environment directive (comment parsing).** Parse leading comments (line comments `//` and block comments `/** */`) before the first code statement. Look for `@vitest-environment <name>` within those comments. This matches Vitest's internal behavior: the directive is parsed from the file's leading docblock/comments only, not from arbitrary positions in the source. If found, store annotation `"vitest_environment": "<name>"`.
+
 3. The reducer correlates these annotations with config globs and environment mapping respectively.
 
 ### `VitestConfigReducer` — Graph reducer
@@ -260,9 +266,9 @@ c. **Resolve environment.** Apply built-in mapping:
    - `"edge-runtime"` → external edge to `@edge-runtime/vm`
    - Anything else → external edge to `vitest-environment-${name}`
 
-d. **Compile test matchers.** Convert `include` patterns to glob matchers. Convert `exclude` patterns to glob matchers.
+d. **Compile test matchers.** Compile `include` and `exclude` patterns into a `globset::GlobSet` (from the `globset` crate). `GlobSet` builds an Aho-Corasick automaton that matches multiple patterns simultaneously in a single pass, rather than checking each pattern individually. This is used for both Vitest and Jest (backported) test file matching.
 
-e. **Compile in-source matchers.** Convert `includeSource` patterns to glob matchers.
+e. **Compile in-source matchers.** Compile `includeSource` patterns into a `GlobSet`.
 
 **Step 5: Assign test files to configs.** For each file node in the graph:
 1. Find closest config (ancestor walk, same algorithm as Jest).
@@ -315,11 +321,12 @@ pub struct AliasEntry {
 
 #### Test file vs non-test file resolution
 
-The resolver needs a flag indicating whether the current file is a test file:
-- **Test files** (matched by config's `include` globs): apply `test.alias` first, fall back to `resolve.alias`
-- **Non-test files**: apply `resolve.alias` only
+The reducer sets a `"vitest_aliases"` annotation on each file after closest-config assignment. This annotation contains the applicable `AliasMap` for that file:
+- **Test files** (matched by config's `include` globs): annotation contains merged aliases — `test.alias` entries first, then `resolve.alias` entries as fallback.
+- **Non-test files** within a config's scope: annotation contains `resolve.alias` entries only.
+- **Files outside any config's scope**: no annotation (resolver skips alias step).
 
-This context is passed on the resolver's per-file resolution context, set by the reducer.
+The resolver reads the `"vitest_aliases"` annotation from the file's facts. This keeps the resolver decoupled from Vitest — it only knows about `AliasMap`, not about Vitest configs or test-file classification.
 
 #### Scoping aliases to configs
 
@@ -333,12 +340,14 @@ Vitest supports regex patterns in `find` (e.g., `{ find: /^@components\/(.*)/, r
 
 #### Zero-config detection
 
+All Vitest collectors are always registered. The fact collection pipeline is single-pass with no inter-collector communication, so collectors cannot gate on each other's output. Instead, all collectors run unconditionally, and the reducer gates on config presence — annotations from `VitestMockCollector` and `VitestInSourceCollector` are ignored when no `"vitest_config"` annotation exists anywhere. The cost of running collectors in non-Vitest projects is near-zero (early-exit AST walks).
+
 | Component | Gate | Cost when unused |
 |-----------|------|------------------|
-| `VitestConfigCollector` | file filter: `vitest.config.*`, `vitest.workspace.*` | Zero |
-| `VitestMockCollector` | AST walk for `vi.*` calls | Near-zero |
-| `VitestInSourceCollector` | text search for `import.meta.vitest` | Near-zero |
-| `VitestConfigReducer` | checks for `"vitest_config"` annotations | Zero |
+| `VitestConfigCollector` | file filter: `vitest.config.*`, `vitest.workspace.*` | Zero — never enters `collect()` |
+| `VitestMockCollector` | AST walk for `vi.*` calls | Near-zero — early exit if no `vi` identifier |
+| `VitestInSourceCollector` | AST walk for `import.meta.vitest` + comment parse | Near-zero — early exit if no `import.meta` |
+| `VitestConfigReducer` | checks for `"vitest_config"` annotations | Zero — returns immediately if none found |
 
 #### Coexistence with Jest
 
@@ -398,7 +407,7 @@ Propagation when setup.ts changes:
 | `vitest.config.*` parsing (JS/TS) | Yes | oxc, same approach as Jest |
 | `vitest.workspace.*` parsing | Yes | Glob + inline project resolution |
 | `include` / `exclude` (test discovery) | Yes | Replaces Jest's `testMatch` / `testPathIgnorePatterns` |
-| `includeSource` (in-source testing) | Yes | Text search + glob correlation |
+| `includeSource` (in-source testing) | Yes | AST detection + glob correlation |
 | `setupFiles` / `globalSetup` | Yes | Config → dep edges |
 | `environment` (config + per-file) | Yes | Built-in mapping + `@vitest-environment` comments |
 | `vi.mock` / `vi.unmock` / `vi.importActual` etc. | Yes | Separate `VitestMockCollector` |
@@ -415,6 +424,7 @@ Propagation when setup.ts changes:
 | Fixtures (`test.extend()`) | No | Code-level pattern, not config edge |
 | Snapshot file tracking | No | Not modeled for Jest either |
 | `import.meta.glob` | No | Significant parsing effort, niche |
+| `globset` migration for Jest | Yes | Backport `globset::GlobSet` to Jest reducer, replacing custom `glob_match_bytes` |
 
 ## Assumptions
 
@@ -424,3 +434,5 @@ Propagation when setup.ts changes:
 - **No `vite.config.*` support.** Only standalone `vitest.config.*` files are recognized.
 - **Alias precedence.** Vitest aliases take precedence over tsconfig `paths`, matching Vitest's actual resolution behavior.
 - **Workspace glob expansion.** Workspace project globs are expanded against the discovered file tree. Directories containing a `vitest.config.*` file are treated as project roots.
+- **Glob matching via `globset`.** Both Vitest and Jest reducers use `globset::GlobSet` for test file pattern matching. The Jest reducer's custom `glob_match_bytes` implementation is replaced as part of this work. Performance should be validated on a large repo.
+- **Collector activation model.** All Vitest collectors run unconditionally (single-pass pipeline constraint). The reducer gates on config presence — annotations are ignored when no Vitest config exists. This avoids a two-pass architecture change while achieving zero net cost in non-Vitest projects.
