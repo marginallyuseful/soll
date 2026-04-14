@@ -1888,7 +1888,10 @@ dependencies = [
  "serde",
  "serde_json",
  "soll-core",
+ "soll-facts",
  "soll-graph",
+ "soll-parser",
+ "soll-store",
 ]
 
 [[package]]

@@ -19,3 +19,8 @@ serde_json = "1"
 
 [dev-dependencies]
 serde_json = "1"
+soll-core = { path = "../core" }
+soll-graph = { path = "../graph" }
+soll-facts = { path = "../facts" }
+soll-store = { path = "../store" }
+soll-parser = { path = "../parser" }
