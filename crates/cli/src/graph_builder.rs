@@ -348,6 +348,11 @@ pub fn build_graph_with_mode(
             .as_ref()
             .map(|gc| gc.as_ref() as &dyn BlobCache),
         resolved_manifest: resolved_manifest.as_ref(),
+        source_hash: if opts.config.cache.source_versioned {
+            Some(soll_source_hash())
+        } else {
+            None
+        },
     };
     // Extract manifest interner strings for seeding (Task 7b). The interner
     // is never stale, so both exact and ancestor hits are safe to use.
@@ -543,6 +548,7 @@ pub fn build_graph_for_diagnose(
         index_sizes: index_sizes.as_ref(),
         blob_cache: git_cache.as_ref().map(|gc| gc.as_ref() as &dyn BlobCache),
         resolved_manifest: None,
+        source_hash: None,
     };
 
     let builder = FactsPipelineBuilder::new()

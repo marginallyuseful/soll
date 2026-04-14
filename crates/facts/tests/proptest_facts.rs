@@ -172,6 +172,7 @@ proptest! {
             index_sizes: None,
             blob_cache: None,
             resolved_manifest: None,
+            source_hash: None,
         };
         let (map1, _profile1, _sub1) = collect_facts(&paths, &mut int1, &mut d1, &ctx1, None);
 
@@ -185,6 +186,7 @@ proptest! {
             index_sizes: None,
             blob_cache: None,
             resolved_manifest: None,
+            source_hash: None,
         };
         let (map2, _profile2, _sub2) = collect_facts(&paths, &mut int2, &mut d2, &ctx2, None);
 

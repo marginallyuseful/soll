@@ -32,6 +32,7 @@ fn make_ctx<'a>(vfs: &'a MemoryFs, registry: &'a FactCollectorRegistry) -> Colle
         index_sizes: None,
         blob_cache: None,
         resolved_manifest: None,
+        source_hash: None,
     }
 }
 

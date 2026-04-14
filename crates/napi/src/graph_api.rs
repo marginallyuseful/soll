@@ -161,6 +161,7 @@ impl SollInner {
             index_sizes: None,
             blob_cache: None,
             resolved_manifest: None,
+            source_hash: None,
         };
 
         let builder = FactsPipelineBuilder::new().with_config(config.clone());
@@ -309,6 +310,7 @@ impl SollInner {
             index_sizes: None,
             blob_cache: None,
             resolved_manifest: None,
+            source_hash: None,
         };
         let (result, _timing) = builder.build(&input, &mut self.reducer_cache);
 

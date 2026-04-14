@@ -36,6 +36,7 @@ fn build_graph(files: Vec<(&str, &str)>) -> ImportGraph {
         index_sizes: None,
         blob_cache: None,
         resolved_manifest: None,
+        source_hash: None,
     };
     let (result, _timing) = FactsPipelineBuilder::new().build(&input, &mut ReducerCache::new());
     result.graph

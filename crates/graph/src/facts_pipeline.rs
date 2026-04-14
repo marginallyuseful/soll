@@ -170,6 +170,11 @@ pub struct PipelineInput<'a> {
     /// which cache tier is appropriate for each file. Pass `None` when no
     /// manifest is available (disables manifest-driven tier selection).
     pub resolved_manifest: Option<&'a ResolvedManifest>,
+    /// Compile-time source hash of the soll binary.
+    ///
+    /// Threaded through to the facts cache so that parser changes invalidate
+    /// cached parse results even when file content is unchanged.
+    pub source_hash: Option<&'a str>,
 }
 
 impl FactsPipelineBuilder {
@@ -283,6 +288,7 @@ impl FactsPipelineBuilder {
             index_sizes: input.index_sizes,
             blob_cache: input.blob_cache,
             resolved_manifest: input.resolved_manifest,
+            source_hash: input.source_hash,
         };
         let (mut facts, parse_timing, collect_timing) = collect_facts(
             input.files,
@@ -407,6 +413,7 @@ impl FactsPipelineBuilder {
             index_sizes: input.index_sizes,
             blob_cache: input.blob_cache,
             resolved_manifest: input.resolved_manifest,
+            source_hash: input.source_hash,
         };
         let (mut facts, parse_timing, collect_timing) = collect_facts(
             input.files,

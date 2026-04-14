@@ -51,6 +51,7 @@ fn build_kotlin_project() -> soll_graph::facts_pipeline::GraphBuildResult {
         index_sizes: None,
         blob_cache: None,
         resolved_manifest: None,
+        source_hash: None,
     };
     let (result, _timing) = FactsPipelineBuilder::new().build(&input, &mut ReducerCache::new());
 
@@ -196,6 +197,7 @@ mod kotlin_integration {
             index_sizes: None,
             blob_cache: None,
             resolved_manifest: None,
+            source_hash: None,
         };
         let (result, _timing) = FactsPipelineBuilder::new().build(&input, &mut ReducerCache::new());
 

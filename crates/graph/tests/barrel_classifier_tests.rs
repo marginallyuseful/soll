@@ -34,6 +34,7 @@ fn run_barrel_classifier(fs: &MemoryFs, files: &[&str]) -> soll_graph::types::Im
         index_sizes: None,
         blob_cache: None,
         resolved_manifest: None,
+        source_hash: None,
     };
     let (facts, _profile, _timing) = collect_facts(&paths, &mut interner, &mut diag, &ctx, None);
     let mut graph = BaseGraphBuilder::build(&facts, &[], root, &mut interner);

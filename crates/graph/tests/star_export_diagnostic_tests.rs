@@ -30,6 +30,7 @@ fn run_barrel_classifier(files: &[(&str, &str)]) -> DiagnosticBag {
         index_sizes: None,
         blob_cache: None,
         resolved_manifest: None,
+        source_hash: None,
     };
     let (facts, _profile, _timing) = collect_facts(&paths, &mut interner, &mut diag, &ctx, None);
     let mut graph = BaseGraphBuilder::build(&facts, &[], Path::new("/p"), &mut interner);

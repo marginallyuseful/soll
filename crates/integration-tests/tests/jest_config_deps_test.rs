@@ -51,6 +51,7 @@ fn build_graph(
         index_sizes: None,
         blob_cache: None,
         resolved_manifest: None,
+        source_hash: None,
     };
     let (result, _timing) = FactsPipelineBuilder::new()
         .with_registry(registry)

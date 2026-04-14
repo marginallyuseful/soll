@@ -46,6 +46,7 @@ fn collect_facts_returns_sub_phase_timing() {
         index_sizes: None,
         blob_cache: None,
         resolved_manifest: None,
+        source_hash: None,
     };
     let (facts, profile, sub_timing) =
         collect_facts(&paths, &mut interner, &mut diagnostics, &ctx, None);
@@ -86,6 +87,7 @@ fn single_file_timing() {
         index_sizes: None,
         blob_cache: None,
         resolved_manifest: None,
+        source_hash: None,
     };
     let (_facts, _profile, sub_timing) =
         collect_facts(&[path], &mut interner, &mut diagnostics, &ctx, None);

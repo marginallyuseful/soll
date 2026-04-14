@@ -150,6 +150,7 @@ fn pipeline_without_extension_index_resolves_imports() {
         index_sizes: None,
         blob_cache: None,
         resolved_manifest: None,
+        source_hash: None,
     };
     let (result, _) = FactsPipelineBuilder::new().build(&input, &mut ReducerCache::new());
 
@@ -189,6 +190,7 @@ fn pipeline_with_extension_index_resolves_imports() {
         index_sizes: None,
         blob_cache: None,
         resolved_manifest: None,
+        source_hash: None,
     };
     let (result, _) = FactsPipelineBuilder::new().build(&input, &mut ReducerCache::new());
 
@@ -228,6 +230,7 @@ fn pipeline_with_extension_index_resolves_js_remap() {
         index_sizes: None,
         blob_cache: None,
         resolved_manifest: None,
+        source_hash: None,
     };
     let (result, _) = FactsPipelineBuilder::new().build(&input, &mut ReducerCache::new());
 
@@ -267,6 +270,7 @@ fn pipeline_with_extension_index_resolves_directory_index() {
         index_sizes: None,
         blob_cache: None,
         resolved_manifest: None,
+        source_hash: None,
     };
     let (result, _) = FactsPipelineBuilder::new().build(&input, &mut ReducerCache::new());
 
@@ -323,6 +327,7 @@ fn pipeline_resolves_bare_dotdot_to_parent_index() {
         index_sizes: None,
         blob_cache: None,
         resolved_manifest: None,
+        source_hash: None,
     };
     let (result, _) = FactsPipelineBuilder::new().build(&input, &mut ReducerCache::new());
 

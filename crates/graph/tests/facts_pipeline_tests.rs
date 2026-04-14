@@ -21,6 +21,7 @@ fn facts_pipeline_empty_files_produces_empty_graph() {
         index_sizes: None,
         blob_cache: None,
         resolved_manifest: None,
+        source_hash: None,
     };
     let (result, _timing) = FactsPipelineBuilder::new().build(&input, &mut ReducerCache::new());
     assert_eq!(result.graph.node_count(), 0);
@@ -45,6 +46,7 @@ fn facts_pipeline_single_file_creates_one_node() {
         index_sizes: None,
         blob_cache: None,
         resolved_manifest: None,
+        source_hash: None,
     };
     let (result, _timing) = FactsPipelineBuilder::new().build(&input, &mut ReducerCache::new());
     assert_eq!(result.graph.node_count(), 1);
@@ -69,6 +71,7 @@ fn facts_pipeline_resolves_relative_imports() {
         index_sizes: None,
         blob_cache: None,
         resolved_manifest: None,
+        source_hash: None,
     };
     let (result, _timing) = FactsPipelineBuilder::new().build(&input, &mut ReducerCache::new());
     assert_eq!(result.graph.node_count(), 2);
@@ -95,6 +98,7 @@ fn facts_pipeline_handles_external_packages_without_panic() {
         index_sizes: None,
         blob_cache: None,
         resolved_manifest: None,
+        source_hash: None,
     };
     let (result, _timing) = FactsPipelineBuilder::new().build(&input, &mut ReducerCache::new());
     assert_eq!(result.graph.node_count(), 1);
@@ -129,6 +133,7 @@ fn facts_pipeline_build_returns_timing() {
         index_sizes: None,
         blob_cache: None,
         resolved_manifest: None,
+        source_hash: None,
     };
     let (_result, timing) = FactsPipelineBuilder::new().build(&input, &mut ReducerCache::new());
 

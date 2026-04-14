@@ -7,10 +7,13 @@
 //! All tests use `MemoryFs` to avoid disk I/O.
 
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use soll_core::{DiagnosticBag, Interner, MemoryFs};
-use soll_facts::collection::{collect_facts, CollectFactsContext};
+use soll_facts::collection::{collect_facts, effective_fingerprint, CollectFactsContext};
 use soll_facts::custom::registry::FactCollectorRegistry;
+use soll_store::traits::BlobCache;
+use soll_store::types::{CachedFileCategory, CachedFileFact, CachedLanguage};
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -47,6 +50,7 @@ fn collect_facts_empty_list_returns_empty_map() {
         index_sizes: None,
         blob_cache: None,
         resolved_manifest: None,
+        source_hash: None,
     };
     let (map, _profile, _sub_timing) =
         collect_facts(&[], &mut interner, &mut diagnostics, &ctx, None);
@@ -80,6 +84,7 @@ fn collect_facts_two_ts_files_returns_map_with_len_two() {
         index_sizes: None,
         blob_cache: None,
         resolved_manifest: None,
+        source_hash: None,
     };
     let (map, _profile, _sub_timing) =
         collect_facts(&files, &mut interner, &mut diagnostics, &ctx, None);
@@ -108,6 +113,7 @@ fn collect_facts_skips_json_files_without_diagnostic() {
         index_sizes: None,
         blob_cache: None,
         resolved_manifest: None,
+        source_hash: None,
     };
     let (map, _profile, _sub_timing) =
         collect_facts(&files, &mut interner, &mut diagnostics, &ctx, None);
@@ -142,6 +148,7 @@ fn collect_facts_nonexistent_file_adds_diagnostic_and_returns_other_facts() {
         index_sizes: None,
         blob_cache: None,
         resolved_manifest: None,
+        source_hash: None,
     };
     let (map, _profile, _sub_timing) =
         collect_facts(&files, &mut interner, &mut diagnostics, &ctx, None);
@@ -176,6 +183,7 @@ fn collect_facts_oversized_file_excluded_from_map_and_timing() {
         index_sizes: None,
         blob_cache: None,
         resolved_manifest: None,
+        source_hash: None,
     };
     let (map, profile, _sub_timing) =
         collect_facts(&files, &mut interner, &mut diagnostics, &ctx, None);
@@ -226,6 +234,7 @@ fn chunked_dispatch_produces_same_results() {
         index_sizes: None,
         blob_cache: None,
         resolved_manifest: None,
+        source_hash: None,
     };
 
     let files: Vec<_> = ["src/a", "src/b", "src/c"]
@@ -262,6 +271,7 @@ fn oversized_file_skipped_via_index_sizes() {
         index_sizes: Some(&index_sizes),
         blob_cache: None,
         resolved_manifest: None,
+        source_hash: None,
     };
 
     let (map, _profile, _timing) = collect_facts(
@@ -300,6 +310,7 @@ fn normal_file_not_skipped_via_index_sizes() {
         index_sizes: Some(&index_sizes),
         blob_cache: None,
         resolved_manifest: None,
+        source_hash: None,
     };
 
     let (map, _profile, _timing) = collect_facts(
@@ -341,6 +352,7 @@ fn collect_facts_concurrent_interner_multi_file() {
         index_sizes: None,
         blob_cache: None,
         resolved_manifest: None,
+        source_hash: None,
     };
 
     let (map, profile, _timing) = collect_facts(
@@ -370,4 +382,143 @@ fn collect_facts_concurrent_interner_multi_file() {
     assert!(interner.lookup("src/a.ts").is_some());
     assert!(interner.lookup("src/b.ts").is_some());
     assert!(interner.lookup("src/c.ts").is_some());
+}
+
+// ---------------------------------------------------------------------------
+// Source hash cache invalidation
+// ---------------------------------------------------------------------------
+
+/// In-memory blob cache for testing cache invalidation behavior.
+struct MockBlobCache {
+    blobs: Mutex<Vec<CachedFileFact>>,
+}
+
+impl MockBlobCache {
+    fn new() -> Self {
+        Self {
+            blobs: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn insert(&self, fact: CachedFileFact) {
+        self.blobs.lock().unwrap().push(fact);
+    }
+}
+
+impl BlobCache for MockBlobCache {
+    fn get(&self, content_hash: &[u8; 8]) -> Option<CachedFileFact> {
+        self.blobs
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|f| &f.content_hash == content_hash)
+            .cloned()
+    }
+
+    fn put(&self, fact: &CachedFileFact) {
+        self.blobs.lock().unwrap().push(fact.clone());
+    }
+
+    fn flush(&self) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+#[test]
+fn source_hash_change_invalidates_blob_cache() {
+    // A blob cached with a collector-only fingerprint must NOT be served when
+    // the source hash changes (e.g., soll was rebuilt with a parser fix).
+    //
+    // This is the regression test for the bug where parser fixes had no effect
+    // because the facts cache only checked the collector fingerprint, not the
+    // soll source hash.
+    let fs = make_fs(&[("/project/src/index.ts", "export { x } from './a';")]);
+    let root = Path::new("/project");
+    let registry = FactCollectorRegistry::new();
+    let old_fp = registry.fingerprint();
+
+    // Simulate a cached blob written by the OLD binary (no source hash).
+    let blob_cache = MockBlobCache::new();
+    let content_hash = xxhash_rust::xxh3::xxh3_64(b"export { x } from './a';").to_le_bytes();
+    blob_cache.insert(CachedFileFact {
+        path: "src/index.ts".to_owned(),
+        content_hash,
+        category: CachedFileCategory::Source(CachedLanguage::TypeScript),
+        imports: vec![], // intentionally wrong — stale parse result
+        exports: vec![], // intentionally wrong — stale parse result
+        dynamic_imports: vec![],
+        annotations: vec![],
+        collector_fingerprint: old_fp, // matches current collector-only fingerprint
+    });
+
+    // Create a manifest that makes the blob eligible for tier-2 lookup.
+    let manifest = soll_store::types::ResolvedManifest {
+        commit: [0u8; 20],
+        entries: vec![("src/index.ts".to_owned(), content_hash)],
+        collector_fingerprint: old_fp,
+        config_hash: 0,
+        changed_since: None,
+        resolutions: None,
+        graph_bytes: None,
+        extension_index: None,
+        topology_bytes: None,
+        interner_strings: None,
+    };
+
+    // Run collect_facts with a NEW source hash (simulating soll rebuild).
+    let mut interner = Interner::new();
+    let mut diagnostics = DiagnosticBag::new();
+    let ctx = CollectFactsContext {
+        root,
+        vfs: &fs,
+        registry: &registry,
+        cache_validator: None,
+        index_sizes: None,
+        blob_cache: Some(&blob_cache),
+        resolved_manifest: Some(&manifest),
+        source_hash: Some("new_binary_hash_abc123"),
+    };
+
+    let (map, _, timing) = collect_facts(
+        &[root.join("src/index.ts")],
+        &mut interner,
+        &mut diagnostics,
+        &ctx,
+        None,
+    );
+
+    // The stale cached blob had empty imports/exports. If the cache was
+    // properly invalidated, collect_facts will have re-parsed the file and
+    // the fact should have a non-empty export list.
+    assert_eq!(map.len(), 1);
+    let fact = map.iter().next().unwrap().1;
+    assert!(
+        !fact.parsed.exports.is_empty(),
+        "expected re-parse (non-empty exports), but got empty — stale cache was served. \
+         tier1_hits={}, tier2_hits={}, misses={}",
+        timing.cache_tier1_hits,
+        timing.cache_tier2_hits,
+        timing.cache_misses,
+    );
+}
+
+#[test]
+fn effective_fingerprint_differs_for_different_source_hashes() {
+    let base = [1u8, 2, 3, 4, 5, 6, 7, 8];
+    let fp_a = effective_fingerprint(&base, Some("hash_a"));
+    let fp_b = effective_fingerprint(&base, Some("hash_b"));
+    let fp_none = effective_fingerprint(&base, None);
+
+    assert_ne!(
+        fp_a, fp_b,
+        "different source hashes must produce different fingerprints"
+    );
+    assert_ne!(
+        fp_a, fp_none,
+        "source hash must change the fingerprint vs None"
+    );
+    assert_eq!(
+        fp_none, base,
+        "None source hash must return collector fp unchanged"
+    );
 }

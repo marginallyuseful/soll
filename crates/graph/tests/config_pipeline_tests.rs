@@ -32,6 +32,7 @@ mod config_pipeline_wiring {
             index_sizes: None,
             blob_cache: None,
             resolved_manifest: None,
+            source_hash: None,
         };
         let (result, _timing) = FactsPipelineBuilder::new()
             .with_config(config)
@@ -86,6 +87,7 @@ mod config_pipeline_wiring {
             index_sizes: None,
             blob_cache: None,
             resolved_manifest: None,
+            source_hash: None,
         };
         let (result, _timing) = FactsPipelineBuilder::new()
             .with_config(SollConfig::default())
@@ -123,6 +125,7 @@ mod config_pipeline_wiring {
             index_sizes: None,
             blob_cache: None,
             resolved_manifest: None,
+            source_hash: None,
         };
         let (result, _timing) = FactsPipelineBuilder::new()
             .with_config(cfg)

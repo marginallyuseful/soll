@@ -37,6 +37,7 @@ mod pipeline_attribution {
             index_sizes: None,
             blob_cache: None,
             resolved_manifest: None,
+            source_hash: None,
         };
         let (facts, _profile, _sub_timing) =
             collect_facts(&paths, &mut interner, &mut diag, &ctx, None);
