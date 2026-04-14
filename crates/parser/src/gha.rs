@@ -476,4 +476,3 @@ fn value_to_sort_key(value: &Value) -> String {
         _ => String::new(),
     }
 }
-
