@@ -18,6 +18,7 @@ use crate::custom::{
     rust_test::RustTestDetector,
     rust_visibility::RustVisibilityCollector,
     traits::{AstRequirement, FactCollector},
+    vitest_in_source::VitestInSourceCollector,
     vitest_mock::VitestMockCollector,
 };
 
@@ -71,19 +72,21 @@ impl FactCollectorRegistry {
     /// 1. [`JestMockCollector`] — detects `jest.mock()` calls
     /// 2. [`JestConfigCollector`] — extracts Jest configuration from `jest.config.*` files
     /// 3. [`VitestMockCollector`] — detects `vi.mock()` and related Vitest calls
-    /// 4. [`DynamicRequireCollector`] — detects `require()` calls
-    /// 5. [`ReactLazyCollector`] — detects `import()` expressions
-    /// 6. [`PhpExportCollector`] — extracts PHP top-level declarations
-    /// 7. [`RustCfgCollector`] — propagates `#[cfg(test)]` to block-level imports
-    /// 8. [`RustTestDetector`] — detects `#[cfg(test)] mod` blocks and `#[test]` functions
-    /// 9. [`RustMacroUseCollector`] — detects `#[macro_use]` on mod and extern crate items
-    /// 10. [`RustVisibilityCollector`] — extracts visibility modifiers from nested module bodies
+    /// 4. [`VitestInSourceCollector`] — detects `import.meta.vitest` and `@vitest-environment`
+    /// 5. [`DynamicRequireCollector`] — detects `require()` calls
+    /// 6. [`ReactLazyCollector`] — detects `import()` expressions
+    /// 7. [`PhpExportCollector`] — extracts PHP top-level declarations
+    /// 8. [`RustCfgCollector`] — propagates `#[cfg(test)]` to block-level imports
+    /// 9. [`RustTestDetector`] — detects `#[cfg(test)] mod` blocks and `#[test]` functions
+    /// 10. [`RustMacroUseCollector`] — detects `#[macro_use]` on mod and extern crate items
+    /// 11. [`RustVisibilityCollector`] — extracts visibility modifiers from nested module bodies
     ///
     /// This is the recommended setup for the CLI and full-featured adapters.
     pub fn with_defaults(self) -> Self {
         self.add(JestMockCollector::new())
             .add(JestConfigCollector::new())
             .add(VitestMockCollector::new())
+            .add(VitestInSourceCollector::new())
             .add(DynamicRequireCollector::new())
             .add(ReactLazyCollector::new())
             .add(PhpExportCollector::new())

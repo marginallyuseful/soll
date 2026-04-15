@@ -22,6 +22,10 @@ pub mod jest_mock;
 /// `VitestMockCollector` — detects `vi.mock('./path')` and related Vitest call patterns.
 pub mod vitest_mock;
 
+/// `VitestInSourceCollector` — detects `import.meta.vitest` usage and `@vitest-environment`
+/// directives in TypeScript and JavaScript files.
+pub mod vitest_in_source;
+
 /// `JestConfigCollector` — extracts Jest configuration from `jest.config.*` files.
 pub mod jest_config;
 
