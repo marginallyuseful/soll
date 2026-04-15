@@ -2049,6 +2049,7 @@ dependencies = [
  "serde",
  "soll-core",
  "soll-discovery",
+ "soll-facts",
  "soll-graph",
  "soll-parser",
  "soll-resolver",
