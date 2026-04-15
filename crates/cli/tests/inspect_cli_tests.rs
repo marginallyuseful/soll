@@ -234,13 +234,9 @@ fn inspect_cli_reexport_multiple_with_multiline_creates_all_edges() {
         data.edges
     );
 
-    let edge_sub = data
-        .edges
-        .iter()
-        .find(|e| {
-            e.from.ends_with("src/index.ts")
-                && e.to.ends_with("subscribe-to-github-events.ts")
-        });
+    let edge_sub = data.edges.iter().find(|e| {
+        e.from.ends_with("src/index.ts") && e.to.ends_with("subscribe-to-github-events.ts")
+    });
     assert!(
         edge_sub.is_some(),
         "edge to subscribe-to-github-events.ts must exist; got {:?}",

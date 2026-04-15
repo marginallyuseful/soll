@@ -43,11 +43,13 @@ pub(crate) const MAX_PARSE_SIZE: usize = 100 * 1024;
 /// is outside the project root, or the VFS cannot read it (in the last case an
 /// [`ErrorCode::IoError`] diagnostic is also pushed).
 ///
-/// JSON data files (`FileCategory::Data(DataLanguage::Json)`) are processed
-/// when at least one registered collector's [`data_file_filter`] matches the
-/// path. The file is read, parsed as `serde_json::Value`, and passed to
-/// matching collectors as `AstContext::Json`. If the JSON is malformed, a
-/// diagnostic is pushed and `None` is returned.
+/// JSON and TOML data files (`FileCategory::Data(DataLanguage::Json)` and
+/// `FileCategory::Data(DataLanguage::Toml)`) are processed when at least one
+/// registered collector's [`data_file_filter`] matches the path. The file is
+/// read and parsed into a `serde_json::Value` (TOML is first deserialised then
+/// round-tripped through serde_json), and passed to matching collectors as
+/// `AstContext::Json`. If the file is malformed, a diagnostic is pushed and
+/// `None` is returned.
 ///
 /// [`data_file_filter`]: crate::custom::traits::FactCollector::data_file_filter
 ///
@@ -89,14 +91,16 @@ pub fn extract_file_fact(
     // data_file_filter matches — see step 3a below.
     let category = FileCategory::from_path(rel_path_as_std);
 
-    // Step 2a: handle JSON data files before the source-language dispatch.
-    // If any collector has a data_file_filter matching this path we process the
-    // file; otherwise we fall through to return None alongside other unsupported
-    // file types, preserving backwards compatibility.
-    if matches!(category, FileCategory::Data(DataLanguage::Json))
-        && registry.needs_data_file_parse(&rel_path)
+    // Step 2a: handle JSON and TOML data files before the source-language
+    // dispatch. If any collector has a data_file_filter matching this path we
+    // process the file; otherwise we fall through to return None alongside
+    // other unsupported file types, preserving backwards compatibility.
+    if matches!(
+        category,
+        FileCategory::Data(DataLanguage::Json) | FileCategory::Data(DataLanguage::Toml)
+    ) && registry.needs_data_file_parse(&rel_path)
     {
-        return extract_json_data_file(
+        return extract_data_file(
             path,
             &rel_path,
             category,
@@ -474,17 +478,21 @@ pub fn extract_file_fact(
     })
 }
 
-/// Extracts a [`FileFact`] from a JSON data file by running matching collectors.
+/// Extracts a [`FileFact`] from a JSON or TOML data file by running matching collectors.
 ///
 /// Called from [`extract_file_fact`] when the file is classified as
-/// `FileCategory::Data(DataLanguage::Json)` and at least one registered
+/// `FileCategory::Data(DataLanguage::Json)` or
+/// `FileCategory::Data(DataLanguage::Toml)` and at least one registered
 /// collector's [`data_file_filter`] matches `rel_path`.
 ///
 /// Steps:
 /// 1. Check file size; oversized files are rejected with a diagnostic.
 /// 2. Read the file content via VFS.
-/// 3. Parse the content as `serde_json::Value`. A parse failure produces a
-///    diagnostic and returns `None`.
+/// 3. Parse the content as `serde_json::Value` — JSON files are parsed
+///    directly; TOML files are first deserialised into `toml::Value` and then
+///    converted via serde so collectors always receive a uniform JSON
+///    representation.  A parse failure produces a diagnostic and returns
+///    `None`.
 /// 4. Build a `CollectorContext` with `AstContext::Json { value: &parsed }`.
 /// 5. Run each collector whose `data_file_filter` matches `rel_path`.
 /// 6. Return a `FileFact` with empty `ParsedFile` (no imports/exports) and the
@@ -498,7 +506,7 @@ pub fn extract_file_fact(
 // context struct would require an intermediate allocation for what is already
 // an internal helper called in exactly one place.
 #[allow(clippy::too_many_arguments)]
-fn extract_json_data_file(
+fn extract_data_file(
     path: &Path,
     rel_path: &RootRelativePath,
     category: FileCategory,
@@ -555,19 +563,50 @@ fn extract_json_data_file(
     // Hash the content for cache invalidation.
     let content_hash = ContentHash::from_bytes(content.as_bytes());
 
-    // Parse the JSON. A malformed file is a non-fatal error — push a
-    // diagnostic and return None rather than panicking.
-    let json_value: serde_json::Value = match serde_json::from_str(&content) {
-        Ok(v) => v,
-        Err(err) => {
-            diagnostics.push(
-                Diagnostic::new(
-                    ErrorCode::IoError,
-                    format!("cannot parse JSON {}: {}", path.display(), err),
-                )
-                .with_file(rel_path.as_str().to_owned()),
-            );
-            return None;
+    // Parse file content into a serde_json::Value. JSON files are parsed
+    // directly; TOML files are first deserialised into toml::Value and then
+    // round-tripped through serde_json so collectors always receive a uniform
+    // JSON representation.
+    let is_toml = matches!(category, FileCategory::Data(DataLanguage::Toml));
+    let json_value: serde_json::Value = if is_toml {
+        match content.parse::<toml::Value>() {
+            Ok(toml_val) => match serde_json::to_value(toml_val) {
+                Ok(v) => v,
+                Err(err) => {
+                    diagnostics.push(
+                        Diagnostic::new(
+                            ErrorCode::IoError,
+                            format!("cannot convert TOML to JSON {}: {}", path.display(), err),
+                        )
+                        .with_file(rel_path.as_str().to_owned()),
+                    );
+                    return None;
+                }
+            },
+            Err(err) => {
+                diagnostics.push(
+                    Diagnostic::new(
+                        ErrorCode::IoError,
+                        format!("cannot parse TOML {}: {}", path.display(), err),
+                    )
+                    .with_file(rel_path.as_str().to_owned()),
+                );
+                return None;
+            }
+        }
+    } else {
+        match serde_json::from_str(&content) {
+            Ok(v) => v,
+            Err(err) => {
+                diagnostics.push(
+                    Diagnostic::new(
+                        ErrorCode::IoError,
+                        format!("cannot parse JSON {}: {}", path.display(), err),
+                    )
+                    .with_file(rel_path.as_str().to_owned()),
+                );
+                return None;
+            }
         }
     };
 

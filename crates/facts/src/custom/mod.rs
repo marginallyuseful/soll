@@ -57,3 +57,6 @@ pub mod rust_macro_use;
 
 /// `RustVisibilityCollector` — extracts visibility modifiers from items inside inline mod bodies.
 pub mod rust_visibility;
+
+/// `BunConfigCollector` — extracts Bun test configuration from `bunfig.toml` files.
+pub mod bun_config;
