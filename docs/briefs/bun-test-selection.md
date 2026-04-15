@@ -31,6 +31,8 @@ Test files get an edge to their nearest `bunfig.toml`. The config file gets edge
 ```
 test.spec.ts ──→ bunfig.toml ──→ preload.ts ──→ dependencies
                       │
+                      ├──→ .env.test
+                      ├──→ .env
                       ▼
                    "bun" pkg
 ```
@@ -124,8 +126,9 @@ Four-step reduction:
 
 1. **Find config nodes** — scan for `"bun_config"` annotations, add bunfig.toml → `"bun"` package edge
 2. **Resolve preload scripts** — for each preload entry, resolve to file node or external package edge
-3. **Assign test files** — match files against hardcoded bun patterns, scoped by root and pathIgnorePatterns, create test → bunfig.toml edges
-4. **Apply mock actions** — read `"import_actions"`, remove mocked import edges
+3. **Resolve env files** — scan for `.env`, `.env.test`, `.env.test.local` in the config directory. If present, create bunfig.toml → env file edges. Bun test sets `NODE_ENV=test` and auto-loads these files; a change to any of them could affect all tests.
+4. **Assign test files** — match files against hardcoded bun patterns, scoped by root and pathIgnorePatterns, create test → bunfig.toml edges
+5. **Apply mock actions** — read `"import_actions"`, remove mocked import edges
 
 ### JS adapter (packages/bun/)
 
