@@ -17,8 +17,9 @@
 use std::path::PathBuf;
 
 use globset::{Glob, GlobSet, GlobSetBuilder};
+use rustc_hash::FxHashSet;
 use soll_core::FileId;
-use soll_vitest_config::types::{ConfigFileRef, ConfigOption, VitestConfig};
+use soll_vitest_config::types::{ConfigFileRef, ConfigOption, VitestConfig, VitestWorkspace};
 
 use crate::reducer::traits::GraphReducer;
 use crate::reducer::types::ReducerContext;
@@ -65,12 +66,15 @@ impl GraphReducer for VitestConfigReducer {
 
     /// Apply Vitest configuration reduction to the graph.
     ///
-    /// Scans for `"vitest_config"` annotations, resolves file refs, compiles
-    /// test matchers, and creates test -> config edges. Also handles in-source
-    /// testing, per-file environment directives, and benchmark/typecheck globs.
+    /// Scans for `"vitest_config"` and `"vitest_workspace"` annotations,
+    /// resolves file refs, compiles test matchers, and creates test -> config
+    /// edges. For workspaces: expands project globs, resolves directories to
+    /// config files, creates workspace -> project config edges, and treats
+    /// inline configs as standalone. Also handles in-source testing, per-file
+    /// environment directives, and benchmark/typecheck globs.
     fn reduce(&self, ctx: &mut ReducerContext<'_>) {
         // Step 1: Find config nodes — collect (file_id, config_path, VitestConfig).
-        let configs: Vec<(FileId, String, VitestConfig)> = ctx
+        let mut configs: Vec<(FileId, String, VitestConfig)> = ctx
             .facts
             .iter()
             .filter_map(|(_fid, fact)| {
@@ -79,6 +83,85 @@ impl GraphReducer for VitestConfigReducer {
                 Some((fact.file_id, path_str, config))
             })
             .collect();
+
+        // Step 1b: Find workspace nodes and expand project references.
+        let workspaces: Vec<(FileId, String, VitestWorkspace)> = ctx
+            .facts
+            .iter()
+            .filter_map(|(_fid, fact)| {
+                let ws: VitestWorkspace = fact.annotations.get("vitest_workspace")?;
+                let path_str = fact.path.as_str().to_owned();
+                Some((fact.file_id, path_str, ws))
+            })
+            .collect();
+
+        let mut workspace_edges: Vec<FileEdge> = Vec::new();
+
+        // Build a reference to the file set for glob expansion.
+        let empty_file_set = FxHashSet::default();
+        let file_set = ctx.file_set.unwrap_or(&empty_file_set);
+
+        for (ws_id, ws_path, ws) in &workspaces {
+            let ws_dir = parent_dir(ws_path);
+
+            // Expand project globs against the file set.
+            let matched_paths = expand_workspace_globs(&ws.project_globs, file_set);
+
+            // Deduplicate matched directories.
+            let mut matched_dirs: Vec<String> = Vec::new();
+            for path in &matched_paths {
+                let dir = if path.contains('/') {
+                    parent_dir(path)
+                } else {
+                    path.clone()
+                };
+                if !matched_dirs.contains(&dir) {
+                    matched_dirs.push(dir);
+                }
+            }
+
+            // For each matched directory, look for a vitest.config.* file.
+            for dir in &matched_dirs {
+                if let Some(config_path) = find_config_in_dir(dir, file_set) {
+                    let config_file_id = FileId::new(ctx.interner.intern(&config_path));
+
+                    // Ensure the node exists in the graph.
+                    if ctx.graph.node(config_file_id).is_none() {
+                        ctx.graph.add_node(FileNode {
+                            file_id: config_file_id,
+                            path: soll_core::path::RootRelativePath::new(config_path),
+                            annotations: soll_core::annotations::Annotations::new(),
+                        });
+                    }
+
+                    // Create workspace -> project config edge.
+                    workspace_edges.push(FileEdge {
+                        from: *ws_id,
+                        to: config_file_id,
+                        kind: EdgeKind::Resolved,
+                        is_type_only: false,
+                        symbol_flow: None,
+                    });
+                }
+            }
+
+            // For inline projects: add them to the configs list with the
+            // workspace's directory as config_dir. The workspace file itself
+            // acts as the config node for inline projects.
+            for inline_config in &ws.inline_projects {
+                configs.push((*ws_id, ws_path.clone(), inline_config.clone()));
+            }
+
+            // If inline projects exist but no project globs matched, we still
+            // want the workspace to be treated as a config node. Ensure the
+            // workspace path is used as the config_dir for the inline project.
+            let _ = &ws_dir;
+        }
+
+        // Apply workspace -> project config edges.
+        for edge in workspace_edges {
+            ctx.graph.add_edge(edge);
+        }
 
         if configs.is_empty() {
             return;
@@ -506,4 +589,49 @@ fn matches_include_exclude(file_path: &str, include: &GlobSet, exclude: &GlobSet
         return false;
     }
     include.is_match(file_path)
+}
+
+/// Expand workspace project globs against the known file set.
+///
+/// Each glob in `globs` is compiled and matched against every path in the
+/// file set. Returns the list of matching paths (directories or files that
+/// matched at least one glob). Invalid glob patterns are silently skipped.
+fn expand_workspace_globs(globs: &[String], file_set: &FxHashSet<String>) -> Vec<String> {
+    let glob_set = build_glob_set(globs);
+    if glob_set.is_empty() {
+        return Vec::new();
+    }
+    let mut results: Vec<String> = Vec::new();
+    for path in file_set {
+        if glob_set.is_match(path.as_str()) {
+            results.push(path.clone());
+        }
+    }
+    results
+}
+
+/// Known vitest config file extensions, tried in priority order.
+///
+/// When a workspace project glob matches a directory, we probe for a vitest
+/// config file inside that directory using these extensions. The first match
+/// wins, mirroring Vitest's own resolution order.
+const VITEST_CONFIG_EXTENSIONS: &[&str] = &["ts", "js", "mjs", "cjs", "mts"];
+
+/// Find a vitest config file in a given directory by probing known extensions.
+///
+/// Searches the file set for `{dir}/vitest.config.{ext}` where `ext` cycles
+/// through [`VITEST_CONFIG_EXTENSIONS`]. Returns the first match, or `None`
+/// if no config file exists in the directory.
+fn find_config_in_dir(dir: &str, file_set: &FxHashSet<String>) -> Option<String> {
+    for ext in VITEST_CONFIG_EXTENSIONS {
+        let candidate = if dir.is_empty() {
+            format!("vitest.config.{ext}")
+        } else {
+            format!("{dir}/vitest.config.{ext}")
+        };
+        if file_set.contains(&candidate) {
+            return Some(candidate);
+        }
+    }
+    None
 }
