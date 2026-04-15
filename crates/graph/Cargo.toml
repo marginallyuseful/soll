@@ -16,6 +16,8 @@ soll-facts = { path = "../facts" }
 soll-resolver = { path = "../resolver" }
 soll-store = { path = "../store" }
 soll-jest-config = { path = "../jest-config" }
+soll-vitest-config = { path = "../vitest-config" }
+globset = "0.4"
 rustc-hash = "2"
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"
@@ -24,4 +26,5 @@ xxhash-rust = { version = "0.8", features = ["xxh64"] }
 [dev-dependencies]
 soll-store = { path = "../store" }
 soll-jest-config = { path = "../jest-config" }
+soll-vitest-config = { path = "../vitest-config" }
 proptest = "1"

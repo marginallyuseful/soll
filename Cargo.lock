@@ -805,6 +805,7 @@ dependencies = [
  "oxc_allocator",
  "oxc_parser",
  "oxc_span",
+ "rustc-hash",
  "soll-core",
  "soll-discovery",
  "soll-facts",
@@ -813,6 +814,7 @@ dependencies = [
  "soll-jni",
  "soll-parser",
  "soll-resolver",
+ "soll-vitest-config",
 ]
 
 [[package]]
@@ -1949,6 +1951,7 @@ dependencies = [
  "soll-jest-config",
  "soll-parser",
  "soll-store",
+ "soll-vitest-config",
  "tree-sitter",
  "tree-sitter-json",
  "tree-sitter-kotlin-ng",
@@ -1978,6 +1981,7 @@ dependencies = [
 name = "soll-graph"
 version = "0.1.0"
 dependencies = [
+ "globset",
  "proptest",
  "rustc-hash",
  "serde",
@@ -1989,6 +1993,7 @@ dependencies = [
  "soll-parser",
  "soll-resolver",
  "soll-store",
+ "soll-vitest-config",
  "toml 0.8.23",
  "xxhash-rust",
 ]
@@ -2072,6 +2077,7 @@ dependencies = [
  "ignore",
  "postcard",
  "rayon",
+ "regex",
  "rustc-hash",
  "serde",
  "serde_json",
@@ -2097,6 +2103,18 @@ dependencies = [
  "soll-git-odb",
  "tempfile",
  "zstd",
+]
+
+[[package]]
+name = "soll-vitest-config"
+version = "0.1.0"
+dependencies = [
+ "oxc_allocator",
+ "oxc_ast",
+ "oxc_parser",
+ "oxc_span",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

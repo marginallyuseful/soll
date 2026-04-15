@@ -5,6 +5,7 @@
 //! markers. Language-specific resolvers (TypeScript, Rust) implement
 //! this trait.
 
+pub mod alias;
 pub mod barrel;
 pub mod composite_discovery;
 pub mod dependency_index;
