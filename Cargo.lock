@@ -1949,6 +1949,7 @@ dependencies = [
  "soll-jest-config",
  "soll-parser",
  "soll-store",
+ "soll-vitest-config",
  "tree-sitter",
  "tree-sitter-json",
  "tree-sitter-kotlin-ng",

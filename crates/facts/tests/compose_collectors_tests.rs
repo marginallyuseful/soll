@@ -5,13 +5,13 @@ mod compose_collectors {
     use soll_facts::compose::compose_collectors;
 
     #[test]
-    fn default_config_registers_ten_collectors() {
+    fn default_config_registers_twelve_collectors() {
         let cfg = SollConfig::default();
         let registry = compose_collectors(&cfg);
         assert_eq!(
             registry.collectors().len(),
-            10,
-            "default config should register 10 collectors"
+            12,
+            "default config should register 12 collectors"
         );
     }
 

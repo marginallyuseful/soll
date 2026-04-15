@@ -11,6 +11,7 @@ workspace = true
 soll-core = { path = "../core" }
 soll-git-index = { path = "../git-index" }
 soll-jest-config = { path = "../jest-config" }
+soll-vitest-config = { path = "../vitest-config" }
 soll-parser = { path = "../parser" }
 oxc_allocator = "=0.123.0"
 oxc_ast = "=0.123.0"

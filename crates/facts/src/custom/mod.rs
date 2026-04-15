@@ -29,6 +29,10 @@ pub mod vitest_in_source;
 /// `JestConfigCollector` — extracts Jest configuration from `jest.config.*` files.
 pub mod jest_config;
 
+/// `VitestConfigCollector` — extracts Vitest configuration from `vitest.config.*` and
+/// `vitest.workspace.*` files.
+pub mod vitest_config;
+
 /// `DynamicRequireCollector` — detects `require('./path')` call patterns.
 pub mod dynamic_require;
 
