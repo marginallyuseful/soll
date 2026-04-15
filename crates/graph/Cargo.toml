@@ -21,7 +21,8 @@ globset = "0.4"
 rustc-hash = "2"
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"
-xxhash-rust = { version = "0.8", features = ["xxh64"] }
+xxhash-rust = { version = "0.8", features = ["xxh64", "xxh3"] }
+postcard = { version = "1", features = ["alloc"] }
 
 [dev-dependencies]
 soll-store = { path = "../store" }

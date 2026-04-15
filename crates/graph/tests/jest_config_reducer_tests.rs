@@ -612,3 +612,73 @@ fn reducer_name() {
     let reducer = JestConfigReducer::new();
     assert_eq!(reducer.name(), "JestConfig");
 }
+
+// ─── Test: Many configs → correct closest-config assignment ──────────────────
+
+#[test]
+fn many_configs_closest_assignment() {
+    // Simulates a monorepo with 100 jest configs to verify O(1) lookup correctness.
+    let mut interner = Interner::new();
+    let mut facts = FactsMap::new();
+    let mut graph = ImportGraph::new();
+
+    // Create 100 package-level configs.
+    let mut config_ids = Vec::new();
+    for i in 0..100 {
+        let config_path = format!("packages/pkg-{i}/jest.config.ts");
+        let config = JestConfig {
+            file_refs: vec![],
+            test_match: vec!["**/*.test.ts".to_owned()],
+            test_path_ignore_patterns: vec![],
+            skipped: vec![],
+        };
+        let fact = make_jest_config_fact(&config_path, &mut interner, &config);
+        let cid = fact.file_id;
+        config_ids.push((i, cid));
+        graph.add_node(FileNode {
+            file_id: cid,
+            path: RootRelativePath::new(config_path),
+            annotations: Annotations::new(),
+        });
+        facts.insert(fact);
+    }
+
+    // Create test files in package 42 and package 99.
+    let test42_fact = make_source_fact("packages/pkg-42/src/Foo.test.ts", &mut interner);
+    let test42_id = test42_fact.file_id;
+    graph.add_node(FileNode {
+        file_id: test42_id,
+        path: RootRelativePath::new("packages/pkg-42/src/Foo.test.ts".to_owned()),
+        annotations: Annotations::new(),
+    });
+    facts.insert(test42_fact);
+
+    let test99_fact = make_source_fact("packages/pkg-99/src/Bar.test.ts", &mut interner);
+    let test99_id = test99_fact.file_id;
+    graph.add_node(FileNode {
+        file_id: test99_id,
+        path: RootRelativePath::new("packages/pkg-99/src/Bar.test.ts".to_owned()),
+        annotations: Annotations::new(),
+    });
+    facts.insert(test99_fact);
+
+    let fs = MemoryFs::new();
+    let topology = WorkspaceTopology::empty();
+    run_reducer(&facts, &mut graph, &mut interner, &fs, &topology);
+
+    // Test in pkg-42 should link to pkg-42's config.
+    let cfg42_id = config_ids.iter().find(|(i, _)| *i == 42).unwrap().1;
+    let imports42: Vec<_> = graph.imports(test42_id).collect();
+    assert!(
+        imports42.iter().any(|e| e.to == cfg42_id),
+        "test in pkg-42 should link to pkg-42/jest.config.ts"
+    );
+
+    // Test in pkg-99 should link to pkg-99's config.
+    let cfg99_id = config_ids.iter().find(|(i, _)| *i == 99).unwrap().1;
+    let imports99: Vec<_> = graph.imports(test99_id).collect();
+    assert!(
+        imports99.iter().any(|e| e.to == cfg99_id),
+        "test in pkg-99 should link to pkg-99/jest.config.ts"
+    );
+}

@@ -9,6 +9,7 @@
 //! is excluded from test builds (`#[cfg(not(test))]`).
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use rustc_hash::FxHashSet;
 use soll_core::annotations::Annotations;
@@ -19,12 +20,15 @@ use soll_core::vfs::OsFs;
 use soll_core::vfs::Vfs;
 use soll_core::workspace::WorkspaceTopology;
 use soll_core::FileId;
-use soll_discovery::{DiscoveryOptions, GitSourceDiscovery, SourceDiscovery, SourceSnapshot};
+#[cfg(not(test))]
+use soll_discovery::GitSourceDiscovery;
+use soll_discovery::SourceSnapshot;
 use soll_graph::facts_pipeline::{FactsPipelineBuilder, GraphBuildResult, PipelineInput};
 use soll_graph::reducer::cache::ReducerCache;
 use soll_graph::types::{FileEdge, FileNode};
-use soll_resolver::composite_discovery::discover_topology_with_files;
 use soll_resolver::extension_probing::{build_extension_index, ExtensionIndex};
+use soll_store::git_cache::GitCache;
+use soll_store::traits::BlobCache;
 
 use crate::conversions::{
     diagnostics_to_js, JsAffectedFile, JsAffectedResult, JsAnnotation, JsGraphResult,
@@ -85,10 +89,20 @@ pub struct SollInner {
     /// resolved topology lookups). Creating a fresh `ReducerCache` on each
     /// rebuild would defeat the purpose.
     reducer_cache: ReducerCache,
+    /// Git-aware cache for blob lookups and manifest support.
+    ///
+    /// Opened once during build, reused across rebuilds to provide
+    /// content-addressed parse avoidance via the [`BlobCache`] trait.
+    git_cache: Option<Arc<GitCache>>,
 }
 
 impl SollInner {
     /// Builds the import graph and returns a new instance holding the result.
+    ///
+    /// Delegates to [`CachedGraphBuilder`] for full multi-tier caching support
+    /// (manifest resolution, blob cache, graph cache, topology cache, resolution
+    /// cache, extension index cache, and interner seeding). On warm builds where
+    /// a CLI-written manifest exists, build time drops dramatically.
     ///
     /// When `input.files` is non-empty, those files are used directly.
     /// When empty, files are discovered automatically via git.
@@ -100,77 +114,47 @@ impl SollInner {
     pub fn build(input: BuildGraphInput, vfs: &dyn Vfs) -> (Self, JsGraphResult) {
         let root = PathBuf::from(&input.root);
 
-        let empty_snapshot = || SourceSnapshot {
-            all_files: vec![],
-            all_files_relative: vec![],
-            changed_files: None,
-            listing_ms: 0,
-            diff_ms: 0,
-            git_index: None,
-        };
-
-        let snapshot: SourceSnapshot = if input.files.is_empty() {
-            let options = DiscoveryOptions {
-                base_ref: input.base_ref.clone(),
-                ..Default::default()
-            };
-            GitSourceDiscovery::new()
-                .discover(&root, &options)
-                .unwrap_or_else(|_| empty_snapshot())
-        } else {
-            use soll_discovery::ExplicitSources;
-            ExplicitSources::new(input.files.iter().map(PathBuf::from).collect())
-                .discover(&root, &DiscoveryOptions::default())
-                .unwrap_or_else(|_| empty_snapshot())
-        };
-
-        let files = &snapshot.all_files;
-
         // Use provided config, or fall back to loading from soll.toml / default.
         let config = input
             .config
             .unwrap_or_else(|| SollConfig::load_or_default(&root, vfs));
 
-        // Build a normalized root-relative file set for O(1) extension-probe
-        // lookups and topology entry-point probing. Built before topology
-        // discovery so it can be passed to entry-point probing, eliminating
-        // up to 6 VFS is_file() calls per package.
-        let mut file_set: FxHashSet<String> =
-            FxHashSet::with_capacity_and_hasher(files.len(), Default::default());
-        for p in files {
-            if let Some(rel) = RootRelativePath::from_absolute(&normalize_path(p), &root) {
-                file_set.insert(rel.as_str().to_owned());
-            }
+        let git_cache = GitCache::open(&root).map(Arc::new);
+
+        let mut builder =
+            soll_graph::cached_builder::CachedGraphBuilder::new(&root, config.clone())
+                .with_manifest_write(true)
+                .with_oid_snapshot(true)
+                .with_source_hash(env!("SOLL_SOURCE_HASH").to_owned());
+
+        if let Some(ref gc) = git_cache {
+            builder = builder.with_git_cache(Arc::clone(gc));
         }
 
-        let topology = discover_topology_with_files(&root, vfs, Some(files), Some(&file_set));
+        if !input.files.is_empty() {
+            builder = builder.with_files(input.files.iter().map(PathBuf::from).collect());
+        }
 
-        // Build the extension index for single-lookup resolution.
-        let extension_index = build_extension_index(&file_set);
+        if let Some(base) = input.base_ref {
+            builder = builder.with_base_ref(base);
+        }
 
         let mut reducer_cache = ReducerCache::new();
 
-        let input = PipelineInput {
-            files,
-            root: &root,
-            topology: &topology,
-            vfs,
-            file_set: Some(&file_set),
-            extension_index: Some(&extension_index),
-            cache_validator: None,
-            index_sizes: None,
-            blob_cache: None,
-            resolved_manifest: None,
-            source_hash: None,
-        };
+        let cached_result = builder.build(vfs, &mut reducer_cache).unwrap_or_else(|e| {
+            eprintln!("soll: graph build failed: {e}");
+            soll_graph::cached_builder::CachedBuildResult::empty(&root)
+        });
 
-        let builder = FactsPipelineBuilder::new().with_config(config.clone());
+        // Wait for background cache flush so the manifest is persisted before
+        // returning control to the JS caller.
+        if let Some(handle) = cached_result.flush_handle {
+            let _ = handle.join();
+        }
 
-        let (result, _timing) = builder.build(&input, &mut reducer_cache);
-
-        let file_count = result.graph.node_count() as u32;
-        let edge_count = result.graph.edge_count() as u32;
-        let diagnostics = diagnostics_to_js(&result.diagnostics);
+        let file_count = cached_result.result.graph.node_count() as u32;
+        let edge_count = cached_result.result.graph.edge_count() as u32;
+        let diagnostics = diagnostics_to_js(&cached_result.result.diagnostics);
 
         let js_result = JsGraphResult {
             file_count,
@@ -179,14 +163,15 @@ impl SollInner {
         };
 
         let inner = Self {
-            result,
+            result: cached_result.result,
             root,
             config,
-            topology,
-            file_set,
-            extension_index,
-            snapshot,
+            topology: cached_result.topology,
+            file_set: cached_result.file_set,
+            extension_index: cached_result.extension_index,
+            snapshot: cached_result.snapshot,
             reducer_cache,
+            git_cache,
         };
         (inner, js_result)
     }
@@ -308,7 +293,10 @@ impl SollInner {
             extension_index: Some(&self.extension_index),
             cache_validator: None,
             index_sizes: None,
-            blob_cache: None,
+            blob_cache: self
+                .git_cache
+                .as_ref()
+                .map(|gc| gc.as_ref() as &dyn BlobCache),
             resolved_manifest: None,
             source_hash: None,
         };

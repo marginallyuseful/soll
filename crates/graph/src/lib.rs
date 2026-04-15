@@ -7,9 +7,11 @@
 
 pub mod affected;
 pub mod base_build;
+pub mod cached_builder;
 pub mod compose;
 pub mod cycles;
 pub mod facts_pipeline;
+pub mod file_set_hash;
 pub mod graph_cache;
 pub mod reducer;
 pub mod types;

@@ -1,5 +1,5 @@
 use rustc_hash::FxHashSet;
-use soll_cli::file_set_hash::order_independent_hash;
+use soll_graph::file_set_hash::order_independent_hash;
 
 #[test]
 fn same_files_different_insertion_order_same_hash() {
