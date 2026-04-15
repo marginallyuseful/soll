@@ -6,7 +6,11 @@
 //! [`WorkspaceReducer`] so that Vitest aliases take precedence over the
 //! workspace reducer's fallback-to-External classification.
 //!
-//! On the first build, alias maps are derived directly from the facts map.
+//! Aliases are scoped per-config: in a monorepo with multiple `vitest.config.*`
+//! files, each file resolves aliases from its closest config (by directory
+//! hierarchy). This mirrors the closest-config assignment in
+//! [`VitestConfigReducer`](super::vitest_config::VitestConfigReducer).
+//!
 //! The compiled alias data is cached in the [`ReducerCache`] so subsequent
 //! specifier resolutions skip the facts-map scan.
 //!
@@ -14,7 +18,6 @@
 
 use std::path::Path;
 
-use rustc_hash::FxHashMap;
 use soll_core::path::RootRelativePath;
 use soll_core::FileId;
 use soll_resolver::alias::{AliasEntry as ResolverAliasEntry, AliasMap};
@@ -23,26 +26,72 @@ use soll_vitest_config::types::VitestConfig;
 use crate::reducer::traits::SpecifierReducer;
 use crate::reducer::types::{CacheScope, ReducerContext, SpecifierResolution};
 
+/// Per-config alias data: directory prefix and merged alias map.
+///
+/// `test.alias` entries come first so they take priority over `resolve.alias`
+/// when both define the same pattern, because [`AliasMap::resolve`] returns
+/// the first match.
+#[derive(Debug, Clone)]
+struct ConfigAliases {
+    /// Parent directory of the vitest config file (root-relative, no trailing slash).
+    /// Empty string means the project root.
+    config_dir: String,
+    /// Merged alias map: test.alias entries first, then resolve.alias entries.
+    alias_map: AliasMap,
+}
+
 /// Pre-compiled alias data extracted from vitest config facts.
 ///
 /// Cached in [`ReducerCache`] so the facts-map scan and alias compilation
 /// happen once per pipeline build, not once per specifier.
 #[derive(Debug, Clone)]
 struct VitestAliasCache {
-    /// Merged alias map combining all vitest configs' resolve.alias and
-    /// test.alias entries. In a monorepo with multiple configs, all alias
-    /// entries are merged (closest-config scoping is handled by the
-    /// GraphReducer's annotation step for incremental builds).
-    alias_map: AliasMap,
+    /// Per-config alias maps, sorted by config_dir length descending so that
+    /// closest-config lookup can stop at the first match when walking up.
+    configs: Vec<ConfigAliases>,
+}
+
+impl VitestAliasCache {
+    /// Returns `true` if no configs define any aliases.
+    fn is_empty(&self) -> bool {
+        self.configs.is_empty()
+    }
+
+    /// Finds the alias map for the closest vitest config to `file_path`.
+    ///
+    /// Walks up the directory hierarchy of `file_path` and returns the first
+    /// config whose `config_dir` is a prefix of (or equal to) the file's
+    /// parent directory. Falls back to root-level config if none match.
+    fn find_aliases_for(&self, file_path: &str) -> Option<&AliasMap> {
+        if self.configs.len() == 1 {
+            // Single config — skip directory walking.
+            return Some(&self.configs[0].alias_map);
+        }
+
+        let mut dir = parent_dir(file_path);
+        loop {
+            if let Some(cfg) = self.configs.iter().find(|c| c.config_dir == dir) {
+                return Some(&cfg.alias_map);
+            }
+            match dir.rfind('/') {
+                Some(pos) => dir = &dir[..pos],
+                None => {
+                    if dir.is_empty() {
+                        return None;
+                    }
+                    dir = "";
+                }
+            }
+        }
+    }
 }
 
 /// Resolves import specifiers through Vitest alias configuration.
 ///
 /// Reads vitest config facts directly from the facts map (available in phase 1)
-/// to extract alias entries. Rewrites matching specifiers and resolves them to
-/// known files via extension probing. Specifiers that don't match any alias or
-/// whose rewritten form doesn't correspond to a known file are skipped so
-/// downstream reducers (WorkspaceReducer, TsconfigPaths) can attempt resolution.
+/// to extract alias entries. For each specifier, finds the closest vitest config
+/// to the importing file and applies that config's aliases. Rewrites matching
+/// specifiers and resolves them to known files via extension probing.
 ///
 /// Positioned before [`WorkspaceReducer`](super::workspace::WorkspaceReducer)
 /// in the pipeline so that `@app/utils` is resolved via aliases before the
@@ -63,17 +112,17 @@ impl SpecifierReducer for VitestAliasReducer {
         CacheScope::TopologyDependent
     }
 
-    /// Attempts to resolve `specifier` through the Vitest alias map.
+    /// Attempts to resolve `specifier` through the Vitest alias map for `from_file`.
     ///
     /// Lazily builds the alias cache from the facts map on first call.
+    /// Finds the closest vitest config to `from_file` and applies its aliases.
     /// If the alias rewrites the specifier to a path that corresponds to a
-    /// known graph node or file (via extension probing), returns
-    /// [`SpecifierResolution::Resolved`]. Otherwise returns
-    /// [`SpecifierResolution::Skip`] so downstream reducers can try.
+    /// known file (via extension probing), returns [`SpecifierResolution::Resolved`].
+    /// Otherwise returns [`SpecifierResolution::Skip`].
     fn resolve_specifier(
         &self,
         specifier: &str,
-        _from_file: &Path,
+        from_file: &Path,
         ctx: &mut ReducerContext<'_>,
     ) -> SpecifierResolution {
         // Skip relative specifiers — aliases only apply to bare specifiers.
@@ -88,13 +137,31 @@ impl SpecifierReducer for VitestAliasReducer {
             .cloned()
             .unwrap_or_else(|| build_alias_cache(ctx));
 
-        if cache.alias_map.is_empty() {
+        if cache.is_empty() {
             ctx.reducer_cache.insert(cache);
             return SpecifierResolution::Skip;
         }
 
+        // Convert from_file to a root-relative path for closest-config lookup.
+        let from_rel = if from_file.is_absolute() {
+            RootRelativePath::from_absolute(from_file, ctx.root)
+                .map(|r| r.as_str().to_owned())
+                .unwrap_or_default()
+        } else {
+            from_file.to_str().unwrap_or("").to_owned()
+        };
+
+        // Find the closest config's alias map for this file.
+        let alias_map = match cache.find_aliases_for(&from_rel) {
+            Some(map) => map.clone(),
+            None => {
+                ctx.reducer_cache.insert(cache);
+                return SpecifierResolution::Skip;
+            }
+        };
+
         // Attempt alias resolution.
-        let rewritten = match cache.alias_map.resolve(specifier) {
+        let rewritten = match alias_map.resolve(specifier) {
             Some(rewritten) => rewritten,
             None => {
                 ctx.reducer_cache.insert(cache);
@@ -102,7 +169,7 @@ impl SpecifierReducer for VitestAliasReducer {
             }
         };
 
-        // Persist the cache before attempting resolution (which borrows ctx mutably).
+        // Persist the cache before attempting resolution.
         ctx.reducer_cache.insert(cache);
 
         // Try to resolve the rewritten specifier to a known file.
@@ -145,50 +212,55 @@ impl SpecifierReducer for VitestAliasReducer {
     }
 }
 
+/// Returns the parent directory of a root-relative path.
+///
+/// For `"packages/ui/src/Button.ts"` returns `"packages/ui/src"`.
+/// For `"vitest.config.ts"` returns `""` (empty = root).
+fn parent_dir(path: &str) -> &str {
+    match path.rfind('/') {
+        Some(pos) => &path[..pos],
+        None => "",
+    }
+}
+
 /// Build the alias cache by scanning the facts map for vitest_config annotations.
 ///
-/// Extracts all resolve.alias and test.alias entries from every vitest config
-/// in the project and merges them into a single [`AliasMap`]. Test aliases
-/// come first (higher priority) followed by resolve aliases.
+/// Extracts alias entries from each vitest config and builds per-config
+/// [`AliasMap`]s. Test aliases come first (higher priority) followed by
+/// resolve aliases. Configs without any aliases are excluded.
 fn build_alias_cache(ctx: &ReducerContext<'_>) -> VitestAliasCache {
-    let mut all_entries: Vec<ResolverAliasEntry> = Vec::new();
-    // Track seen find patterns to avoid duplicates when multiple configs
-    // define the same alias.
-    let mut seen: FxHashMap<String, bool> = FxHashMap::default();
+    let mut configs: Vec<ConfigAliases> = Vec::new();
 
-    // First pass: collect test.alias entries (higher priority).
     for (_fid, fact) in ctx.facts.iter() {
         if let Some(config) = fact.annotations.get::<VitestConfig>("vitest_config") {
-            for entry in &config.test_aliases {
-                if !seen.contains_key(&entry.find) {
-                    seen.insert(entry.find.clone(), true);
-                    all_entries.push(ResolverAliasEntry {
-                        find: entry.find.clone(),
-                        replacement: entry.replacement.clone(),
-                    });
-                }
+            if config.test_aliases.is_empty() && config.resolve_aliases.is_empty() {
+                continue;
             }
+
+            let config_dir = parent_dir(fact.path.as_str()).to_owned();
+
+            // Build merged alias map: test.alias first, then resolve.alias.
+            let mut entries =
+                Vec::with_capacity(config.test_aliases.len() + config.resolve_aliases.len());
+            for e in &config.test_aliases {
+                entries.push(ResolverAliasEntry {
+                    find: e.find.clone(),
+                    replacement: e.replacement.clone(),
+                });
+            }
+            for e in &config.resolve_aliases {
+                entries.push(ResolverAliasEntry {
+                    find: e.find.clone(),
+                    replacement: e.replacement.clone(),
+                });
+            }
+
+            configs.push(ConfigAliases {
+                config_dir,
+                alias_map: AliasMap { entries },
+            });
         }
     }
 
-    // Second pass: collect resolve.alias entries (lower priority).
-    for (_fid, fact) in ctx.facts.iter() {
-        if let Some(config) = fact.annotations.get::<VitestConfig>("vitest_config") {
-            for entry in &config.resolve_aliases {
-                if !seen.contains_key(&entry.find) {
-                    seen.insert(entry.find.clone(), true);
-                    all_entries.push(ResolverAliasEntry {
-                        find: entry.find.clone(),
-                        replacement: entry.replacement.clone(),
-                    });
-                }
-            }
-        }
-    }
-
-    VitestAliasCache {
-        alias_map: AliasMap {
-            entries: all_entries,
-        },
-    }
+    VitestAliasCache { configs }
 }
