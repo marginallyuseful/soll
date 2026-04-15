@@ -1991,6 +1991,7 @@ dependencies = [
  "soll-parser",
  "soll-resolver",
  "soll-store",
+ "soll-vitest-config",
  "toml 0.8.23",
  "xxhash-rust",
 ]

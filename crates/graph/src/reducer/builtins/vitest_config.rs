@@ -1,0 +1,509 @@
+//! GraphReducer that wires Vitest configuration files into the import graph.
+//!
+//! Reads `"vitest_config"` annotations from the facts map (placed there by
+//! `VitestConfigCollector`), resolves file references (setup files, global setup,
+//! environment packages, reporters, etc.), creates test -> config edges so that
+//! a config change invalidates all associated tests, and adds external package
+//! edges for bare-specifier dependencies (e.g. `jsdom`, `happy-dom`).
+//!
+//! # Pipeline position
+//!
+//! Registered as an always-on [`GraphReducer`] in [`compose_pipeline`] between
+//! specifier resolution and enrichment. It runs after all specifier reducers
+//! have resolved import edges and before enrichment reducers attach metadata.
+//!
+//! [`compose_pipeline`]: crate::compose::compose_pipeline
+
+use std::path::PathBuf;
+
+use globset::{Glob, GlobSet, GlobSetBuilder};
+use soll_core::FileId;
+use soll_vitest_config::types::{ConfigFileRef, ConfigOption, VitestConfig};
+
+use crate::reducer::traits::GraphReducer;
+use crate::reducer::types::ReducerContext;
+use crate::types::{EdgeKind, FileEdge, FileNode};
+
+/// GraphReducer that wires Vitest configuration into the import graph.
+///
+/// When the facts map contains files with a `"vitest_config"` annotation (placed
+/// by `VitestConfigCollector`), this reducer:
+///
+/// 1. Adds an external edge from each config file to the `"vitest"` package.
+/// 2. Resolves file refs (setupFiles, globalSetup, reporters, etc.) to graph
+///    edges or external package edges.
+/// 3. Maps environment specifiers to their package names.
+/// 4. Compiles `include` / `exclude` and assigns test files to their closest
+///    config via test -> config edges.
+/// 5. Handles in-source testing via `vitest_in_source` annotations + `includeSource` globs.
+/// 6. Handles per-file environment directives via `vitest_environment` annotations.
+/// 7. Handles benchmark and typecheck globs with the same pattern.
+///
+/// When no `"vitest_config"` annotations exist, the reducer is a no-op.
+#[derive(Debug)]
+pub struct VitestConfigReducer;
+
+impl VitestConfigReducer {
+    /// Creates a new `VitestConfigReducer`.
+    pub fn new() -> Self {
+        Self
+    }
+}
+
+impl Default for VitestConfigReducer {
+    /// Returns a new `VitestConfigReducer`.
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl GraphReducer for VitestConfigReducer {
+    /// Returns the human-readable name of this reducer.
+    fn name(&self) -> &str {
+        "VitestConfig"
+    }
+
+    /// Apply Vitest configuration reduction to the graph.
+    ///
+    /// Scans for `"vitest_config"` annotations, resolves file refs, compiles
+    /// test matchers, and creates test -> config edges. Also handles in-source
+    /// testing, per-file environment directives, and benchmark/typecheck globs.
+    fn reduce(&self, ctx: &mut ReducerContext<'_>) {
+        // Step 1: Find config nodes — collect (file_id, config_path, VitestConfig).
+        let configs: Vec<(FileId, String, VitestConfig)> = ctx
+            .facts
+            .iter()
+            .filter_map(|(_fid, fact)| {
+                let config: VitestConfig = fact.annotations.get("vitest_config")?;
+                let path_str = fact.path.as_str().to_owned();
+                Some((fact.file_id, path_str, config))
+            })
+            .collect();
+
+        if configs.is_empty() {
+            return;
+        }
+
+        // Step 2: Process each config node — resolve file refs and environment edges.
+        let mut edges_to_add: Vec<FileEdge> = Vec::new();
+        let mut external_edges: Vec<(FileId, String)> = Vec::new();
+
+        for (config_id, config_path, config) in &configs {
+            let config_dir = parent_dir(config_path);
+
+            // 2a: Add vitest package edge.
+            external_edges.push((*config_id, "vitest".to_owned()));
+
+            // 2b: Resolve file refs.
+            for file_ref in &config.file_refs {
+                resolve_file_ref(
+                    *config_id,
+                    &config_dir,
+                    file_ref,
+                    ctx,
+                    &mut edges_to_add,
+                    &mut external_edges,
+                );
+            }
+        }
+
+        // Apply collected edges.
+        for edge in edges_to_add {
+            ctx.graph.add_edge(edge);
+        }
+        for (file_id, pkg_name) in &external_edges {
+            ctx.graph.add_file_to_external_edge(*file_id, pkg_name);
+        }
+
+        // Step 3: Compile test matchers and assign tests to configs.
+        let compiled_configs: Vec<CompiledConfig> = configs
+            .iter()
+            .map(|(config_id, config_path, config)| CompiledConfig {
+                config_id: *config_id,
+                config_dir: parent_dir(config_path),
+                include: build_glob_set(&config.include),
+                exclude: build_glob_set(&config.exclude),
+                include_source: build_glob_set(&config.include_source),
+                has_include_source: !config.include_source.is_empty(),
+                benchmark_include: build_glob_set(&config.benchmark_include),
+                benchmark_exclude: build_glob_set(&config.benchmark_exclude),
+                has_benchmark: !config.benchmark_include.is_empty(),
+                typecheck_include: build_glob_set(&config.typecheck_include),
+                typecheck_exclude: build_glob_set(&config.typecheck_exclude),
+                has_typecheck: !config.typecheck_include.is_empty(),
+            })
+            .collect();
+
+        // Collect all file nodes and their paths (avoid borrowing graph while mutating).
+        let all_nodes: Vec<(FileId, String)> = ctx
+            .graph
+            .nodes()
+            .map(|n| (n.file_id, n.path.as_str().to_owned()))
+            .collect();
+
+        // Collect facts annotations needed for in-source and per-file environment.
+        // We read from facts rather than graph nodes because annotations are on facts.
+        let in_source_flags: Vec<(FileId, String, bool)> = ctx
+            .facts
+            .iter()
+            .filter_map(|(_fid, fact)| {
+                let has_in_source: bool = fact.annotations.get("vitest_in_source").unwrap_or(false);
+                if has_in_source {
+                    Some((fact.file_id, fact.path.as_str().to_owned(), true))
+                } else {
+                    None
+                }
+            })
+            .collect();
+
+        let per_file_envs: Vec<(FileId, String)> = ctx
+            .facts
+            .iter()
+            .filter_map(|(_fid, fact)| {
+                let env: String = fact.annotations.get("vitest_environment")?;
+                Some((fact.file_id, env))
+            })
+            .collect();
+
+        let single_config = compiled_configs.len() == 1;
+
+        let mut test_edges: Vec<FileEdge> = Vec::new();
+        let mut env_external_edges: Vec<(FileId, String)> = Vec::new();
+
+        // Step 4: Assign test files to closest config via include/exclude patterns.
+        for (file_id, file_path) in &all_nodes {
+            // Skip config files themselves.
+            if compiled_configs.iter().any(|c| c.config_id == *file_id) {
+                continue;
+            }
+
+            let config = if single_config {
+                Some(&compiled_configs[0])
+            } else {
+                find_closest_config(file_path, &compiled_configs)
+            };
+
+            if let Some(cfg) = config {
+                // Check test include/exclude.
+                if matches_include_exclude(file_path, &cfg.include, &cfg.exclude) {
+                    test_edges.push(FileEdge {
+                        from: *file_id,
+                        to: cfg.config_id,
+                        kind: EdgeKind::Resolved,
+                        is_type_only: false,
+                        symbol_flow: None,
+                    });
+                }
+
+                // Check benchmark include/exclude.
+                if cfg.has_benchmark
+                    && matches_include_exclude(
+                        file_path,
+                        &cfg.benchmark_include,
+                        &cfg.benchmark_exclude,
+                    )
+                {
+                    // Only add if not already linked by test matching above.
+                    let already_linked = test_edges
+                        .iter()
+                        .any(|e| e.from == *file_id && e.to == cfg.config_id);
+                    if !already_linked {
+                        test_edges.push(FileEdge {
+                            from: *file_id,
+                            to: cfg.config_id,
+                            kind: EdgeKind::Resolved,
+                            is_type_only: false,
+                            symbol_flow: None,
+                        });
+                    }
+                }
+
+                // Check typecheck include/exclude.
+                if cfg.has_typecheck
+                    && matches_include_exclude(
+                        file_path,
+                        &cfg.typecheck_include,
+                        &cfg.typecheck_exclude,
+                    )
+                {
+                    let already_linked = test_edges
+                        .iter()
+                        .any(|e| e.from == *file_id && e.to == cfg.config_id);
+                    if !already_linked {
+                        test_edges.push(FileEdge {
+                            from: *file_id,
+                            to: cfg.config_id,
+                            kind: EdgeKind::Resolved,
+                            is_type_only: false,
+                            symbol_flow: None,
+                        });
+                    }
+                }
+            }
+        }
+
+        // Step 5: In-source testing — files with vitest_in_source annotation
+        // that match a config's includeSource globs get a test -> config edge.
+        for (file_id, file_path, _) in &in_source_flags {
+            // Skip config files.
+            if compiled_configs.iter().any(|c| c.config_id == *file_id) {
+                continue;
+            }
+
+            let config = if single_config {
+                Some(&compiled_configs[0])
+            } else {
+                find_closest_config(file_path, &compiled_configs)
+            };
+
+            if let Some(cfg) = config {
+                if cfg.has_include_source && cfg.include_source.is_match(file_path) {
+                    // Only add if not already linked.
+                    let already_linked = test_edges
+                        .iter()
+                        .any(|e| e.from == *file_id && e.to == cfg.config_id);
+                    if !already_linked {
+                        test_edges.push(FileEdge {
+                            from: *file_id,
+                            to: cfg.config_id,
+                            kind: EdgeKind::Resolved,
+                            is_type_only: false,
+                            symbol_flow: None,
+                        });
+                    }
+                }
+            }
+        }
+
+        // Step 6: Per-file environment directives.
+        // Files with vitest_environment annotations get an external edge to the
+        // mapped environment package.
+        for (file_id, env_name) in &per_file_envs {
+            if let Some(pkg) = map_environment(env_name) {
+                env_external_edges.push((*file_id, pkg));
+            }
+        }
+
+        // Apply test edges.
+        for edge in test_edges {
+            ctx.graph.add_edge(edge);
+        }
+
+        // Apply per-file environment external edges.
+        for (file_id, pkg_name) in &env_external_edges {
+            ctx.graph.add_file_to_external_edge(*file_id, pkg_name);
+        }
+    }
+}
+
+/// Compiled config info for test matching.
+///
+/// Holds pre-built `GlobSet`s for include/exclude patterns so that glob compilation
+/// happens once per config rather than once per file. Also tracks benchmark and
+/// typecheck glob sets for their respective file matching.
+struct CompiledConfig {
+    /// FileId of the vitest config file.
+    config_id: FileId,
+    /// Parent directory of the config file (root-relative, no trailing slash).
+    config_dir: String,
+    /// Pre-compiled glob set built from `include` patterns.
+    include: GlobSet,
+    /// Pre-compiled glob set built from `exclude` patterns.
+    exclude: GlobSet,
+    /// Pre-compiled glob set built from `includeSource` patterns.
+    include_source: GlobSet,
+    /// Whether the config has any includeSource patterns.
+    has_include_source: bool,
+    /// Pre-compiled glob set built from `benchmark.include` patterns.
+    benchmark_include: GlobSet,
+    /// Pre-compiled glob set built from `benchmark.exclude` patterns.
+    benchmark_exclude: GlobSet,
+    /// Whether the config has any benchmark include patterns.
+    has_benchmark: bool,
+    /// Pre-compiled glob set built from `typecheck.include` patterns.
+    typecheck_include: GlobSet,
+    /// Pre-compiled glob set built from `typecheck.exclude` patterns.
+    typecheck_exclude: GlobSet,
+    /// Whether the config has any typecheck include patterns.
+    has_typecheck: bool,
+}
+
+/// Resolve a single file reference from a Vitest config.
+///
+/// Relative specifiers (starting with `./` or `../`) are resolved relative to
+/// the config directory. Environment specifiers are mapped to their external
+/// package names. All other bare specifiers are added as external package edges.
+fn resolve_file_ref(
+    config_id: FileId,
+    config_dir: &str,
+    file_ref: &ConfigFileRef,
+    ctx: &mut ReducerContext<'_>,
+    edges: &mut Vec<FileEdge>,
+    external_edges: &mut Vec<(FileId, String)>,
+) {
+    let specifier = &file_ref.specifier;
+
+    // Handle environment specifiers with special mapping.
+    if file_ref.option == ConfigOption::Environment {
+        if let Some(pkg) = map_environment(specifier) {
+            external_edges.push((config_id, pkg));
+        }
+        return;
+    }
+
+    if is_relative(specifier) {
+        // Resolve relative to config directory.
+        let resolved = resolve_relative_path(config_dir, specifier);
+        let resolved_id = FileId::new(ctx.interner.intern(&resolved));
+
+        // Check if node exists; if not, create one.
+        if ctx.graph.node(resolved_id).is_none() {
+            ctx.graph.add_node(FileNode {
+                file_id: resolved_id,
+                path: soll_core::path::RootRelativePath::new(resolved),
+                annotations: soll_core::annotations::Annotations::new(),
+            });
+        }
+
+        edges.push(FileEdge {
+            from: config_id,
+            to: resolved_id,
+            kind: EdgeKind::Resolved,
+            is_type_only: false,
+            symbol_flow: None,
+        });
+    } else {
+        // Bare specifier -> external edge.
+        external_edges.push((config_id, specifier.to_owned()));
+    }
+}
+
+/// Maps a Vitest environment name to its external package name.
+///
+/// Vitest ships with a built-in Node.js environment, so `"node"` produces no
+/// external dependency. The three well-known environments (`jsdom`, `happy-dom`,
+/// `edge-runtime`) map directly to their npm package names (with `edge-runtime`
+/// mapping to `@edge-runtime/vm`). Any other name is assumed to be a custom
+/// environment and maps to `vitest-environment-{name}`.
+///
+/// Returns `None` when the environment is `"node"` (built-in, no package needed).
+fn map_environment(env: &str) -> Option<String> {
+    match env {
+        "node" => None,
+        "jsdom" => Some("jsdom".to_owned()),
+        "happy-dom" => Some("happy-dom".to_owned()),
+        "edge-runtime" => Some("@edge-runtime/vm".to_owned()),
+        other => Some(format!("vitest-environment-{other}")),
+    }
+}
+
+/// Returns the parent directory of a root-relative path.
+///
+/// For `"packages/ui/vitest.config.ts"` returns `"packages/ui"`.
+/// For `"vitest.config.ts"` returns `""` (empty = root).
+fn parent_dir(path: &str) -> String {
+    match path.rfind('/') {
+        Some(pos) => path[..pos].to_owned(),
+        None => String::new(),
+    }
+}
+
+/// Returns `true` if the specifier starts with `./` or `../`.
+fn is_relative(specifier: &str) -> bool {
+    specifier.starts_with("./") || specifier.starts_with("../")
+}
+
+/// Resolve a relative specifier against a config directory.
+///
+/// For config dir `"packages/ui"` and specifier `"./setup.ts"`, returns
+/// `"packages/ui/setup.ts"`. Handles `../` by walking up path segments.
+fn resolve_relative_path(config_dir: &str, specifier: &str) -> String {
+    let base = if config_dir.is_empty() {
+        PathBuf::new()
+    } else {
+        PathBuf::from(config_dir)
+    };
+    let joined = base.join(specifier);
+
+    // Normalize by walking components.
+    let mut segments: Vec<&str> = Vec::new();
+    for component in joined.components() {
+        match component {
+            std::path::Component::Normal(s) => {
+                if let Some(s) = s.to_str() {
+                    segments.push(s);
+                }
+            }
+            std::path::Component::ParentDir => {
+                segments.pop();
+            }
+            std::path::Component::CurDir => {}
+            _ => {}
+        }
+    }
+
+    segments.join("/")
+}
+
+/// Find the closest config to a file by walking up directory segments.
+///
+/// For a file at `"packages/ui/src/Button.test.ts"`, checks:
+/// 1. `"packages/ui/src"` -> any config with that dir?
+/// 2. `"packages/ui"` -> any config?
+/// 3. `"packages"` -> any config?
+/// 4. `""` (root) -> any config?
+fn find_closest_config<'a>(
+    file_path: &str,
+    configs: &'a [CompiledConfig],
+) -> Option<&'a CompiledConfig> {
+    let mut dir = parent_dir(file_path);
+    loop {
+        if let Some(cfg) = configs.iter().find(|c| c.config_dir == dir) {
+            return Some(cfg);
+        }
+        match dir.rfind('/') {
+            Some(pos) => dir = dir[..pos].to_owned(),
+            None => {
+                if dir.is_empty() {
+                    return None;
+                }
+                dir = String::new();
+            }
+        }
+    }
+}
+
+/// Build a `GlobSet` from a slice of glob pattern strings.
+///
+/// Compiles each pattern into a `globset::Glob` and combines them into a
+/// single `GlobSet` for efficient multi-pattern matching. Patterns that fail
+/// to compile are silently skipped (invalid patterns should not crash the
+/// reducer — they simply never match).
+fn build_glob_set(patterns: &[String]) -> GlobSet {
+    let mut builder = GlobSetBuilder::new();
+    for pattern in patterns {
+        if let Ok(glob) = Glob::new(pattern) {
+            builder.add(glob);
+        }
+    }
+    builder.build().unwrap_or_else(|_| {
+        GlobSetBuilder::new()
+            .build()
+            .expect("empty GlobSet should always build")
+    })
+}
+
+/// Check whether a file path matches an include `GlobSet` and is not excluded.
+///
+/// A file matches if:
+/// 1. The `include` `GlobSet` matches the file path.
+/// 2. The `exclude` `GlobSet` does NOT match the file path.
+///
+/// Vitest uses glob patterns for both include and exclude, so we use `GlobSet`
+/// matching for both (unlike Jest which uses substring matching for ignore).
+fn matches_include_exclude(file_path: &str, include: &GlobSet, exclude: &GlobSet) -> bool {
+    if exclude.is_match(file_path) {
+        return false;
+    }
+    include.is_match(file_path)
+}

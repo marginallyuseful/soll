@@ -30,5 +30,8 @@ pub mod rust;
 pub mod rust_test_filter;
 /// Tsconfig paths alias resolution for bare specifiers.
 pub mod tsconfig_paths;
+/// Vitest configuration graph reduction — wires config files, setup files, and
+/// test files into the import graph.
+pub mod vitest_config;
 /// Workspace package specifier resolution.
 pub mod workspace;
