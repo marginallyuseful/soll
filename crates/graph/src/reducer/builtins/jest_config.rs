@@ -123,6 +123,17 @@ impl GraphReducer for JestConfigReducer {
             })
             .collect();
 
+        // Pre-build directory → config index for O(1) lookups.
+        let config_dir_index: rustc_hash::FxHashMap<&str, usize> = compiled_configs
+            .iter()
+            .enumerate()
+            .map(|(i, c)| (c.config_dir.as_str(), i))
+            .collect();
+
+        // Pre-build config ID set for O(1) skip check.
+        let config_ids: rustc_hash::FxHashSet<soll_core::FileId> =
+            compiled_configs.iter().map(|c| c.config_id).collect();
+
         // Collect all file nodes and their paths (avoid borrowing graph while mutating).
         let all_nodes: Vec<(FileId, String)> = ctx
             .graph
@@ -136,7 +147,7 @@ impl GraphReducer for JestConfigReducer {
 
         for (file_id, file_path) in &all_nodes {
             // Skip config files themselves.
-            if compiled_configs.iter().any(|c| c.config_id == *file_id) {
+            if config_ids.contains(file_id) {
                 continue;
             }
 
@@ -144,7 +155,7 @@ impl GraphReducer for JestConfigReducer {
             let config = if single_config {
                 Some(&compiled_configs[0])
             } else {
-                find_closest_config(file_path, &compiled_configs)
+                find_closest_config(file_path, &compiled_configs, &config_dir_index)
             };
 
             if let Some(cfg) = config {
@@ -299,29 +310,23 @@ fn resolve_relative_path(config_dir: &str, specifier: &str) -> String {
 
 /// Find the closest config to a file by walking up directory segments.
 ///
-/// For a file at `"packages/ui/src/Button.test.ts"`, checks:
-/// 1. `"packages/ui/src"` → any config with that dir?
-/// 2. `"packages/ui"` → any config?
-/// 3. `"packages"` → any config?
-/// 4. `""` (root) → any config?
+/// Uses a pre-built `config_dir_index` for O(1) directory lookups instead
+/// of scanning all configs per directory level.
 fn find_closest_config<'a>(
     file_path: &str,
     configs: &'a [CompiledConfig],
+    config_dir_index: &rustc_hash::FxHashMap<&str, usize>,
 ) -> Option<&'a CompiledConfig> {
-    let mut dir = parent_dir(file_path);
+    let mut end = file_path.rfind('/').unwrap_or(0);
     loop {
-        if let Some(cfg) = configs.iter().find(|c| c.config_dir == dir) {
-            return Some(cfg);
+        let dir = if end == 0 { "" } else { &file_path[..end] };
+        if let Some(&idx) = config_dir_index.get(dir) {
+            return Some(&configs[idx]);
         }
-        match dir.rfind('/') {
-            Some(pos) => dir = dir[..pos].to_owned(),
-            None => {
-                if dir.is_empty() {
-                    return None;
-                }
-                dir = String::new();
-            }
+        if dir.is_empty() {
+            return None;
         }
+        end = dir.rfind('/').unwrap_or(0);
     }
 }
 
