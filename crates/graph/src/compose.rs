@@ -7,6 +7,7 @@
 use soll_core::config::SollConfig;
 
 use crate::reducer::builtins::barrel_classifier::BarrelClassifierReducer;
+use crate::reducer::builtins::bun_config::BunConfigReducer;
 use crate::reducer::builtins::exact_match::ExactMatchReducer;
 use crate::reducer::builtins::extension_probe::ExtensionProbeReducer;
 use crate::reducer::builtins::file_relative::FileRelativeReducer;
@@ -44,6 +45,8 @@ use crate::reducer::pipeline::Pipeline;
 /// - [`VitestConfigReducer`] — wires Vitest config files, setup files,
 ///   workspace projects, and test file matching into the graph. No-op when no
 ///   `"vitest_config"` annotations exist.
+/// - [`BunConfigReducer`] — wires Bun bunfig.toml, preload scripts, env files,
+///   and test files into the graph. No-op when no `"bun_config"` annotations exist.
 ///
 /// Enrichment reducers:
 /// - If `analysis.barrels`: [`BarrelClassifierReducer`]
@@ -91,6 +94,7 @@ pub fn compose_pipeline(config: &SollConfig) -> Pipeline {
     // projects, and test file matching into the graph. No-op when no
     // `"vitest_config"` annotations exist.
     p = p.add_graph_reducer(VitestConfigReducer::new());
+    p = p.add_graph_reducer(BunConfigReducer::new());
     if config.analysis.barrels {
         p = p.add_enrichment_reducer(BarrelClassifierReducer::new());
     }

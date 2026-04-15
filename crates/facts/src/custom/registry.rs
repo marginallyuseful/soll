@@ -3,11 +3,13 @@
 //! The registry is the composition point for the fact collector pipeline.
 //! Callers build a registry by chaining [`add`](FactCollectorRegistry::add)
 //! calls or by calling [`with_defaults`](FactCollectorRegistry::with_defaults)
-//! to register the ten built-in collectors at once.
+//! to register the fourteen built-in collectors at once.
 
 use soll_core::{category::Language, RootRelativePath};
 
 use crate::custom::{
+    bun_config::BunConfigCollector,
+    bun_mock::BunMockCollector,
     dynamic_require::DynamicRequireCollector,
     jest_config::JestConfigCollector,
     jest_mock::JestMockCollector,
@@ -28,7 +30,7 @@ use crate::custom::{
 /// Callers compose the set they need at pipeline construction time.
 /// Different entry points slot in different collectors:
 ///
-/// - The CLI default uses `with_defaults()` (all 10 built-in collectors).
+/// - The CLI default uses `with_defaults()` (all 14 built-in collectors).
 /// - The Jest adapter uses `TestCaseCollector` + `JestMockCollector`.
 /// - A bundler analysis might use only `ReactLazyCollector`.
 /// - A CI lint scope needs no collectors (core import/export edges suffice).
@@ -45,7 +47,7 @@ impl FactCollectorRegistry {
     /// Creates an empty registry with no collectors registered.
     ///
     /// Use [`add`](Self::add) to register individual collectors or
-    /// [`with_defaults`](Self::with_defaults) to register all four built-in
+    /// [`with_defaults`](Self::with_defaults) to register all fourteen built-in
     /// collectors at once.
     pub fn new() -> Self {
         Self::default()
@@ -75,13 +77,15 @@ impl FactCollectorRegistry {
     /// 3. [`VitestConfigCollector`] — extracts Vitest configuration from `vitest.config.*` and `vitest.workspace.*` files
     /// 4. [`VitestMockCollector`] — detects `vi.mock()` and related Vitest calls
     /// 5. [`VitestInSourceCollector`] — detects `import.meta.vitest` and `@vitest-environment`
-    /// 6. [`DynamicRequireCollector`] — detects `require()` calls
-    /// 7. [`ReactLazyCollector`] — detects `import()` expressions
-    /// 8. [`PhpExportCollector`] — extracts PHP top-level declarations
-    /// 9. [`RustCfgCollector`] — propagates `#[cfg(test)]` to block-level imports
-    /// 10. [`RustTestDetector`] — detects `#[cfg(test)] mod` blocks and `#[test]` functions
-    /// 11. [`RustMacroUseCollector`] — detects `#[macro_use]` on mod and extern crate items
-    /// 12. [`RustVisibilityCollector`] — extracts visibility modifiers from nested module bodies
+    /// 6. [`BunConfigCollector`] — extracts Bun configuration from `bunfig.toml` files
+    /// 7. [`BunMockCollector`] — detects `mock.module()` calls in Bun test files
+    /// 8. [`DynamicRequireCollector`] — detects `require()` calls
+    /// 9. [`ReactLazyCollector`] — detects `import()` expressions
+    /// 10. [`PhpExportCollector`] — extracts PHP top-level declarations
+    /// 11. [`RustCfgCollector`] — propagates `#[cfg(test)]` to block-level imports
+    /// 12. [`RustTestDetector`] — detects `#[cfg(test)] mod` blocks and `#[test]` functions
+    /// 13. [`RustMacroUseCollector`] — detects `#[macro_use]` on mod and extern crate items
+    /// 14. [`RustVisibilityCollector`] — extracts visibility modifiers from nested module bodies
     ///
     /// This is the recommended setup for the CLI and full-featured adapters.
     pub fn with_defaults(self) -> Self {
@@ -90,6 +94,8 @@ impl FactCollectorRegistry {
             .add(VitestConfigCollector::new())
             .add(VitestMockCollector::new())
             .add(VitestInSourceCollector::new())
+            .add(BunConfigCollector::new())
+            .add(BunMockCollector::new())
             .add(DynamicRequireCollector::new())
             .add(ReactLazyCollector::new())
             .add(PhpExportCollector::new())

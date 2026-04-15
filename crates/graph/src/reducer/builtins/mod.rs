@@ -5,6 +5,9 @@
 
 /// Barrel file classification based on re-export analysis.
 pub mod barrel_classifier;
+/// Bun test configuration graph reduction — wires bunfig.toml, preload scripts,
+/// env files, and test files into the import graph.
+pub mod bun_config;
 /// Exact-match specifier resolution for root-relative, fully-specified imports.
 pub mod exact_match;
 /// TypeScript extension probing for specifier resolution.

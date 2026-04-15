@@ -333,6 +333,42 @@ impl SollInner {
             .collect()
     }
 
+    /// Returns all file paths identified as test entry points.
+    ///
+    /// A file is a test entry point if it has an import edge to a node
+    /// annotated with `"bun_config"` (placed by `BunConfigReducer`).
+    /// Used by the `@soll/bun` preload script to distinguish test files
+    /// from non-test dependencies that happen to match test patterns.
+    pub fn get_test_files(&self) -> Vec<String> {
+        // Find all config node IDs (nodes with "bun_config" annotation).
+        let config_ids: FxHashSet<FileId> = self
+            .result
+            .graph
+            .nodes()
+            .filter(|n| n.annotations.has("bun_config"))
+            .map(|n| n.file_id)
+            .collect();
+
+        if config_ids.is_empty() {
+            return Vec::new();
+        }
+
+        // A file is a test file if it has an edge TO a config node.
+        self.result
+            .graph
+            .nodes()
+            .filter(|n| {
+                !config_ids.contains(&n.file_id)
+                    && self
+                        .result
+                        .graph
+                        .imports(n.file_id)
+                        .any(|e| config_ids.contains(&e.to))
+            })
+            .map(|n| n.path.as_str().to_owned())
+            .collect()
+    }
+
     /// Adds a directed edge between two files, auto-creating nodes if needed.
     ///
     /// Both `from` and `to` may be absolute or root-relative paths. If a path
@@ -459,6 +495,12 @@ impl Soll {
     #[napi]
     pub fn get_files(&self) -> Vec<String> {
         self.inner.get_files()
+    }
+
+    /// Returns all file paths identified as test entry points (bun).
+    #[napi]
+    pub fn get_test_files(&self) -> Vec<String> {
+        self.inner.get_test_files()
     }
 
     /// Adds a directed edge between two files, auto-creating nodes if needed.

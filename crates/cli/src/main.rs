@@ -1081,17 +1081,16 @@ fn merge_config(
 /// - `dynamic-require` — registers [`DynamicRequireCollector`].
 /// - `react-lazy` — registers [`ReactLazyCollector`].
 ///
-/// Unknown names are silently ignored. When `flag` is `None` or `"none"`,
-/// returns an empty registry so no collectors run.
-fn build_registry_from_flag(flag: Option<&str>) -> FactCollectorRegistry {
-    let Some(value) = flag else {
-        return FactCollectorRegistry::new();
-    };
+/// Unknown names are silently ignored. When `flag` is `None`, returns `None`
+/// so the caller uses the pipeline default (all built-in collectors). When
+/// `"none"`, returns an empty registry to disable all collectors.
+fn build_registry_from_flag(flag: Option<&str>) -> Option<FactCollectorRegistry> {
+    let value = flag?;
 
     let names: Vec<&str> = value.split(',').map(str::trim).collect();
 
     if names.contains(&"all") {
-        return FactCollectorRegistry::new().with_defaults();
+        return Some(FactCollectorRegistry::new().with_defaults());
     }
 
     let mut registry = FactCollectorRegistry::new();
@@ -1104,7 +1103,7 @@ fn build_registry_from_flag(flag: Option<&str>) -> FactCollectorRegistry {
             _ => registry,
         };
     }
-    registry
+    Some(registry)
 }
 
 /// Resolves the set of changed external packages from lockfile arguments.
