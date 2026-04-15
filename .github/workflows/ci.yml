@@ -4,6 +4,20 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+    inputs:
+      deploy-site:
+        description: "Deploy documentation site to production"
+        type: boolean
+        default: false
+      publish-npm:
+        description: "Publish npm packages"
+        type: boolean
+        default: false
+      publish-homebrew:
+        description: "Publish Homebrew formula"
+        type: boolean
+        default: false
 
 concurrency:
   group: publish-${{ github.ref }}
@@ -20,6 +34,7 @@ env:
 jobs:
   # ─── Scope check ──────────────────────────────────────────────────
   scope:
+    if: github.event_name != 'workflow_dispatch'
     runs-on: blacksmith-4vcpu-ubuntu-2404
     outputs:
       build-cli: ${{ steps.scope.outputs.build-cli }}
@@ -60,7 +75,11 @@ jobs:
   # ─── Build matrix ─────────────────────────────────────────────────
   build-cli:
     needs: scope
-    if: needs.scope.outputs.build-cli == 'true'
+    if: |
+      !cancelled() && (
+        needs.scope.outputs.build-cli == 'true' ||
+        inputs.publish-homebrew == true
+      )
     strategy:
       matrix:
         include:
@@ -114,7 +133,11 @@ jobs:
 
   build-napi:
     needs: scope
-    if: needs.scope.outputs.build-napi == 'true'
+    if: |
+      !cancelled() && (
+        needs.scope.outputs.build-napi == 'true' ||
+        inputs.publish-npm == true
+      )
     strategy:
       matrix:
         include:
@@ -169,7 +192,11 @@ jobs:
   # ─── Check workspace packages ─────────────────────────────────────
   check-packages:
     needs: [scope, build-napi]
-    if: needs.scope.outputs.build-napi == 'true'
+    if: |
+      !cancelled() && (
+        needs.scope.outputs.build-napi == 'true' ||
+        inputs.publish-npm == true
+      )
     runs-on: blacksmith-4vcpu-ubuntu-2404
     permissions:
       contents: read
@@ -202,7 +229,11 @@ jobs:
   # ─── Publish npm ──────────────────────────────────────────────────
   publish-npm:
     needs: [scope, build-napi, check-packages]
-    if: needs.scope.outputs.publish-npm == 'true'
+    if: |
+      !cancelled() && (
+        needs.scope.outputs.publish-npm == 'true' ||
+        inputs.publish-npm == true
+      )
     runs-on: blacksmith-4vcpu-ubuntu-2404
     permissions:
       contents: read
@@ -280,7 +311,11 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
   publish-homebrew:
-    if: github.ref == 'refs/heads/main' && needs.scope.outputs.update-homebrew == 'true'
+    if: |
+      !cancelled() && github.ref == 'refs/heads/main' && (
+        needs.scope.outputs.update-homebrew == 'true' ||
+        inputs.publish-homebrew == true
+      )
     needs: [scope, build-cli]
     runs-on: blacksmith-4vcpu-ubuntu-2404
     steps:
@@ -405,7 +440,11 @@ jobs:
 
   deploy-site-production:
     needs: scope
-    if: github.ref == 'refs/heads/main' && needs.scope.outputs.deploy-site == 'true'
+    if: |
+      !cancelled() && github.ref == 'refs/heads/main' && (
+        needs.scope.outputs.deploy-site == 'true' ||
+        inputs.deploy-site == true
+      )
     runs-on: blacksmith-4vcpu-ubuntu-2404
     permissions:
       contents: read
