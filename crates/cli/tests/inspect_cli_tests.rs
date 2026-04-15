@@ -131,19 +131,20 @@ fn inspect_cli_reexport_target_has_barrel_in_imported_by() {
     let result = build(&fs, &["/p/src/a.ts", "/p/src/index.ts"]);
 
     // Inspect the TARGET file (a.ts) — not the barrel.
-    let (data, errors) = inspect_file("src/a.ts", Path::new("/p"), &result);
+    let (data, errors) = inspect("src/a.ts", Path::new("/p"), &result, &default_options());
     assert!(errors.is_empty());
     let data = data.expect("data must be present");
 
+    // In the new edge model, "imported_by" for a.ts means edges where to == "src/a.ts"
     let barrel_edge = data
-        .imported_by
+        .edges
         .iter()
-        .find(|e| e.path.ends_with("src/index.ts"));
+        .find(|e| e.to.ends_with("src/a.ts") && e.from.ends_with("src/index.ts"));
 
     assert!(
         barrel_edge.is_some(),
-        "barrel file (index.ts) must appear in imported_by for the re-exported file; got {:?}",
-        data.imported_by
+        "barrel file (index.ts) must appear as importer of re-exported file; got {:?}",
+        data.edges
     );
 }
 
@@ -156,19 +157,19 @@ fn inspect_cli_import_then_reexport_target_has_barrel_in_imported_by() {
 
     let result = build(&fs, &["/p/src/a.ts", "/p/src/index.ts"]);
 
-    let (data, errors) = inspect_file("src/a.ts", Path::new("/p"), &result);
+    let (data, errors) = inspect("src/a.ts", Path::new("/p"), &result, &default_options());
     assert!(errors.is_empty());
     let data = data.expect("data must be present");
 
     let barrel_edge = data
-        .imported_by
+        .edges
         .iter()
-        .find(|e| e.path.ends_with("src/index.ts"));
+        .find(|e| e.to.ends_with("src/a.ts") && e.from.ends_with("src/index.ts"));
 
     assert!(
         barrel_edge.is_some(),
-        "index.ts (import+re-export) must appear in imported_by; got {:?}",
-        data.imported_by
+        "index.ts (import+re-export) must appear as importer; got {:?}",
+        data.edges
     );
 }
 
@@ -180,14 +181,17 @@ fn inspect_cli_reexport_multiline_creates_forward_edge() {
 
     let result = build(&fs, &["/p/src/a.ts", "/p/src/index.ts"]);
 
-    let (data, _) = inspect_file("src/index.ts", Path::new("/p"), &result);
+    let (data, _) = inspect("src/index.ts", Path::new("/p"), &result, &default_options());
     let data = data.expect("data must be present");
 
-    let edge = data.imports.iter().find(|e| e.path.ends_with("src/a.ts"));
+    let edge = data
+        .edges
+        .iter()
+        .find(|e| e.from.ends_with("src/index.ts") && e.to.ends_with("src/a.ts"));
     assert!(
         edge.is_some(),
         "multiline re-export must create forward edge; got {:?}",
-        data.imports
+        data.edges
     );
 }
 
@@ -217,27 +221,30 @@ fn inspect_cli_reexport_multiple_with_multiline_creates_all_edges() {
         ],
     );
 
-    let (data, _) = inspect_file("src/index.ts", Path::new("/p"), &result);
+    let (data, _) = inspect("src/index.ts", Path::new("/p"), &result, &default_options());
     let data = data.expect("data must be present");
 
     let edge_s3 = data
-        .imports
+        .edges
         .iter()
-        .find(|e| e.path.ends_with("s3-pointer.ts"));
+        .find(|e| e.from.ends_with("src/index.ts") && e.to.ends_with("s3-pointer.ts"));
     assert!(
         edge_s3.is_some(),
         "edge to s3-pointer.ts must exist; got {:?}",
-        data.imports
+        data.edges
     );
 
     let edge_sub = data
-        .imports
+        .edges
         .iter()
-        .find(|e| e.path.ends_with("subscribe-to-github-events.ts"));
+        .find(|e| {
+            e.from.ends_with("src/index.ts")
+                && e.to.ends_with("subscribe-to-github-events.ts")
+        });
     assert!(
         edge_sub.is_some(),
         "edge to subscribe-to-github-events.ts must exist; got {:?}",
-        data.imports
+        data.edges
     );
 }
 
@@ -253,19 +260,25 @@ fn inspect_cli_two_single_line_reexports() {
 
     let result = build(&fs, &["/p/src/a.ts", "/p/src/b.ts", "/p/src/index.ts"]);
 
-    let (data, _) = inspect_file("src/index.ts", Path::new("/p"), &result);
+    let (data, _) = inspect("src/index.ts", Path::new("/p"), &result, &default_options());
     let data = data.expect("data must be present");
 
-    let edge_a = data.imports.iter().find(|e| e.path.ends_with("a.ts"));
-    let edge_b = data.imports.iter().find(|e| e.path.ends_with("b.ts"));
+    let edge_a = data
+        .edges
+        .iter()
+        .find(|e| e.from.ends_with("src/index.ts") && e.to.ends_with("a.ts"));
+    let edge_b = data
+        .edges
+        .iter()
+        .find(|e| e.from.ends_with("src/index.ts") && e.to.ends_with("b.ts"));
     assert!(
         edge_a.is_some(),
         "edge to a.ts must exist; got {:?}",
-        data.imports
+        data.edges
     );
     assert!(
         edge_b.is_some(),
         "edge to b.ts must exist; got {:?}",
-        data.imports
+        data.edges
     );
 }
