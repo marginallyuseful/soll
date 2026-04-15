@@ -1,0 +1,16 @@
+---
+title: TypeScript / JavaScript
+description: Soll support for TypeScript and JavaScript projects
+---
+
+Soll provides full support for TypeScript and JavaScript projects. It parses ES module imports and exports, resolves module paths using TypeScript-compatible resolution (extensions, index files, package.json exports, tsconfig paths), and integrates with three test runners.
+
+## Test Runners
+
+- **[Jest](/docs/typescript/jest/adoption)** — via `@soll/jest` preset with custom sequencer and watch plugin
+- **[Vitest](/docs/typescript/vitest/adoption)** — native config parsing, workspace support, alias resolution
+- **[Bun](/docs/typescript/bun/adoption)** — via `@marginallyuseful/soll-bun` preload integration
+
+## Package Managers
+
+Soll auto-detects your package manager and uses it for workspace discovery and dependency change detection. See [Package Managers](/docs/typescript/package-managers) for details on what's supported.

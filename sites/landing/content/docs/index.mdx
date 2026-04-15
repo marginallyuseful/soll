@@ -1,6 +1,26 @@
 ---
 title: soll
-description: Static import graph analyzer
+description: Static import graph analyzer for scoped developer workflows
 ---
 
-Placeholder content.
+Soll builds a file-level import graph for your project and uses it to scope developer workflows — tests, lint, builds — to only the files affected by a change.
+
+## Supported Ecosystems
+
+- **[TypeScript / JavaScript](/docs/typescript)** — Jest, Vitest, Bun test runners with npm, pnpm, Yarn, and Bun package managers
+- **[Kotlin / JVM](/docs/kotlin)** — JUnit 5 test filtering with Maven and Gradle build tools
+- **[Rust](/docs/rust)** — Cargo workspace and test selection
+- **[PHP](/docs/php)** — Composer workspace discovery and import graph analysis
+- **[GitHub Actions](/docs/github-actions)** — Workflow dependency analysis for scoped CI
+
+## How It Works
+
+1. Soll parses your source files and builds a static import graph
+2. When files change, soll computes the transitive affected set — every file that directly or indirectly depends on the changed files
+3. Your test runner receives only the affected test files, skipping everything else
+
+The result: faster CI, faster local feedback loops, and deterministic scoping decisions you can inspect and understand.
+
+## Getting Started
+
+Pick your ecosystem and follow the adoption guide to go from zero to scoped test runs.

@@ -1,0 +1,14 @@
+---
+title: PHP
+description: Soll support for PHP projects
+---
+
+Soll provides import graph analysis for PHP projects. It parses namespace declarations and `use` statements (plain, function, const, grouped, and aliased forms) and discovers Composer workspaces.
+
+## Build Tool
+
+Soll auto-detects Composer by reading `composer.json` for package topology.
+
+## Test Runner
+
+Test runner integration for PHP is not yet available. Soll can still build the import graph and compute affected files — test runner integration is planned for a future release.
