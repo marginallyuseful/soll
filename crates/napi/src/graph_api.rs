@@ -20,7 +20,6 @@ use soll_core::vfs::Vfs;
 use soll_core::workspace::WorkspaceTopology;
 use soll_core::FileId;
 use soll_discovery::{DiscoveryOptions, GitSourceDiscovery, SourceDiscovery, SourceSnapshot};
-use soll_facts::custom::registry::FactCollectorRegistry;
 use soll_graph::facts_pipeline::{FactsPipelineBuilder, GraphBuildResult, PipelineInput};
 use soll_graph::reducer::cache::ReducerCache;
 use soll_graph::types::{FileEdge, FileNode};
@@ -165,10 +164,7 @@ impl SollInner {
             source_hash: None,
         };
 
-        let registry = FactCollectorRegistry::new().with_defaults();
-        let builder = FactsPipelineBuilder::new()
-            .with_registry(registry)
-            .with_config(config.clone());
+        let builder = FactsPipelineBuilder::new().with_config(config.clone());
 
         let (result, _timing) = builder.build(&input, &mut reducer_cache);
 

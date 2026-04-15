@@ -89,9 +89,9 @@ pub struct BuildTiming {
 /// architecture: `collect_facts` → `BaseGraphBuilder` → `Pipeline` with
 /// all 4 built-in reducers.
 ///
-/// By default the builder uses an empty [`FactCollectorRegistry`] (no
-/// collectors). Use [`with_registry`](Self::with_registry) to register
-/// collectors before calling [`build`](Self::build).
+/// By default the builder registers all built-in fact collectors via
+/// [`FactCollectorRegistry::with_defaults`]. Use [`with_registry`](Self::with_registry)
+/// to override with a custom or empty registry.
 pub struct FactsPipelineBuilder {
     /// String interner for paths, specifiers, and symbols.
     interner: Interner,
@@ -99,8 +99,8 @@ pub struct FactsPipelineBuilder {
     diagnostics: DiagnosticBag,
     /// Fact collectors to run on each source file after the core parse.
     ///
-    /// Defaults to an empty registry (no collectors). Callers can register
-    /// built-in or custom collectors via [`with_registry`](Self::with_registry).
+    /// Defaults to [`FactCollectorRegistry::with_defaults`] so all built-in
+    /// collectors run. Callers can override via [`with_registry`](Self::with_registry).
     registry: FactCollectorRegistry,
     /// Pipeline configuration that controls which reducers are active.
     ///
@@ -183,7 +183,7 @@ impl FactsPipelineBuilder {
         Self {
             interner: Interner::new(),
             diagnostics: DiagnosticBag::new(),
-            registry: FactCollectorRegistry::new(),
+            registry: FactCollectorRegistry::new().with_defaults(),
             config: SollConfig::default(),
             pre_resolved: None,
             base_interner: None,

@@ -133,9 +133,10 @@ pub struct GraphTiming {
 pub struct GraphBuildOptions<'a> {
     /// Filesystem abstraction; pass `&OsFs` in production, `&MemoryFs` in tests.
     pub vfs: &'a dyn Vfs,
-    /// Fact collector registry to use during extraction. Pass an empty registry
-    /// to skip all collectors (core import/export only).
-    pub registry: FactCollectorRegistry,
+    /// Optional fact collector registry override. When `None`, the pipeline
+    /// default is used (all built-in collectors via `with_defaults()`). Pass
+    /// `Some(registry)` to override with a custom or empty registry.
+    pub registry: Option<FactCollectorRegistry>,
     /// Git-aware cache for blob lookups and manifest resolution.
     ///
     /// When present, the pipeline uses the git-aware blob store for
@@ -210,7 +211,11 @@ pub fn build_graph_with_mode(
 
     // Resolve the best available manifest from the git-aware cache early so it
     // can inform topology, extension index, resolution, and graph decisions.
-    let collector_fp = opts.registry.fingerprint();
+    let collector_fp = opts
+        .registry
+        .as_ref()
+        .map(|r| r.fingerprint())
+        .unwrap_or_else(|| FactCollectorRegistry::new().with_defaults().fingerprint());
     let resolved_manifest = opts
         .git_cache
         .as_ref()
@@ -600,15 +605,16 @@ fn discover_sources(
 /// and per-reducer breakdowns from the full facts pipeline.
 fn run_pipeline(
     input: &PipelineInput<'_>,
-    registry: FactCollectorRegistry,
+    registry: Option<FactCollectorRegistry>,
     config: SollConfig,
     reducer_cache: &mut ReducerCache,
     pre_resolved: Option<Vec<ResolutionCacheEntry>>,
     manifest_interner: Option<soll_core::interner::Interner>,
 ) -> (GraphBuildResult, BuildTiming) {
-    let mut builder = FactsPipelineBuilder::new()
-        .with_registry(registry)
-        .with_config(config);
+    let mut builder = FactsPipelineBuilder::new().with_config(config);
+    if let Some(registry) = registry {
+        builder = builder.with_registry(registry);
+    }
     // Seed the interner from the manifest's string table when available.
     if let Some(interner) = manifest_interner {
         builder = builder.with_base_interner(interner);
