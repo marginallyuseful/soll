@@ -67,14 +67,122 @@ pub fn parse_js<'a>(program: &'a oxc_ast::ast::Program<'a>) -> Option<VitestConf
 ///
 /// 1. `export default defineWorkspace([...])` — ESM with defineWorkspace wrapper
 /// 2. `export default [...]` — ESM direct array
+/// 3. `module.exports = defineWorkspace([...])` — CJS with defineWorkspace wrapper
+/// 4. `module.exports = [...]` — CJS direct array
+/// 5. Variable binding: `const ws = [...]; export default ws;`
+///
+/// Workspace files export an array whose elements are either string globs
+/// (project directory patterns) or inline config objects. String literals become
+/// [`VitestWorkspace::project_globs`], object expressions are parsed into
+/// [`VitestWorkspace::inline_projects`] via [`extract_from_object`], and anything
+/// else is recorded in [`VitestWorkspace::skipped`].
 ///
 /// Returns `None` when no recognisable workspace export pattern is found in the
 /// AST. This prevents non-workspace files from producing spurious `VitestWorkspace`
 /// annotations.
+pub fn parse_workspace_js(program: &oxc_ast::ast::Program<'_>) -> Option<VitestWorkspace> {
+    let config_expr = find_config_expression(program)?;
+
+    // Unwrap defineWorkspace() call if present.
+    let unwrapped = unwrap_define_workspace(config_expr).unwrap_or(config_expr);
+
+    let arr = match unwrap_to_array(unwrapped) {
+        Some(arr) => arr,
+        None => {
+            return Some(VitestWorkspace {
+                project_globs: vec![],
+                inline_projects: vec![],
+                skipped: vec![],
+            })
+        }
+    };
+
+    Some(extract_workspace_from_array(arr))
+}
+
+/// Unwrap a `defineWorkspace(arr)` call expression to its first argument.
 ///
-/// Full implementation is provided by VCONF-003.
-pub fn parse_workspace_js(_program: &oxc_ast::ast::Program<'_>) -> Option<VitestWorkspace> {
+/// Vitest workspace files commonly use `defineWorkspace([...])` as a type-safe
+/// wrapper. If the expression is a `CallExpression` whose callee is the identifier
+/// `defineWorkspace` and there is at least one argument, returns a reference to
+/// that first argument expression. Returns `None` otherwise.
+fn unwrap_define_workspace<'a, 'b>(expr: &'b Expression<'a>) -> Option<&'b Expression<'a>> {
+    if let Expression::CallExpression(call) = expr {
+        if let Expression::Identifier(id) = &call.callee {
+            if id.name.as_str() == "defineWorkspace" {
+                if let Some(arg) = call.arguments.first() {
+                    return arg.as_expression();
+                }
+            }
+        }
+    }
     None
+}
+
+/// Unwrap an expression to its inner `ArrayExpression`.
+///
+/// Handles direct `ArrayExpression`, `TSSatisfiesExpression`, and
+/// `TSAsExpression` wrappers by recursively peeling type assertion layers.
+fn unwrap_to_array<'a, 'b>(
+    expr: &'b Expression<'a>,
+) -> Option<&'b oxc_ast::ast::ArrayExpression<'a>> {
+    match expr {
+        Expression::ArrayExpression(arr) => Some(arr),
+        Expression::TSSatisfiesExpression(ts) => unwrap_to_array(&ts.expression),
+        Expression::TSAsExpression(ts) => unwrap_to_array(&ts.expression),
+        _ => None,
+    }
+}
+
+/// Extract workspace entries from a top-level array expression.
+///
+/// Iterates the array elements and classifies each one:
+/// - **StringLiteral / plain template literal:** added to [`VitestWorkspace::project_globs`].
+/// - **ObjectExpression:** parsed as an inline project config via [`extract_from_object`]
+///   and added to [`VitestWorkspace::inline_projects`].
+/// - **SpreadElement:** recorded in [`VitestWorkspace::skipped`] as [`SkipReason::SpreadElement`].
+/// - **Anything else:** recorded in [`VitestWorkspace::skipped`] with the appropriate
+///   [`SkipReason`] (template literal vs computed value).
+fn extract_workspace_from_array(arr: &oxc_ast::ast::ArrayExpression<'_>) -> VitestWorkspace {
+    let mut project_globs: Vec<String> = Vec::new();
+    let mut inline_projects: Vec<VitestConfig> = Vec::new();
+    let mut skipped: Vec<SkippedConfigKey> = Vec::new();
+
+    for elem in &arr.elements {
+        match elem {
+            ArrayExpressionElement::SpreadElement(_) => {
+                skipped.push(SkippedConfigKey {
+                    option: "workspace_entry".to_string(),
+                    reason: SkipReason::SpreadElement,
+                });
+            }
+            _ => {
+                if let Some(expr) = elem.as_expression() {
+                    // Try as a string literal (glob pattern)
+                    if let Some(s) = try_extract_static_string(expr) {
+                        project_globs.push(s);
+                        continue;
+                    }
+                    // Try as an object expression (inline config)
+                    if let Some(obj) = unwrap_to_object(expr) {
+                        inline_projects.push(extract_from_object(obj));
+                        continue;
+                    }
+                    // Non-extractable: record skip with appropriate reason
+                    skipped.push(SkippedConfigKey {
+                        option: "workspace_entry".to_string(),
+                        reason: classify_skip_reason(expr),
+                    });
+                }
+            }
+        }
+    }
+
+    VitestWorkspace {
+        project_globs,
+        inline_projects,
+        skipped,
+    }
 }
 
 // ── config object detection ──────────────────────────────────────────────────
