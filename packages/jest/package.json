@@ -29,6 +29,7 @@
   },
   "devDependencies": {
     "@jest/test-result": "^30.0.0",
+    "@marginallyuseful/soll-build-tools": "workspace:*",
     "@swc/core": "*",
     "@swc/jest": "^0.2.39",
     "@types/jest": "^30.0.0",

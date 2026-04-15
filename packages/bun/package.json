@@ -12,11 +12,15 @@
     "dist"
   ],
   "scripts": {
-    "build": "bun build ./src/index.ts ./src/preload.ts --outdir dist --target bun",
+    "build": "node build.mjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@marginallyuseful/soll-native": "workspace:*"
+  },
+  "devDependencies": {
+    "@marginallyuseful/soll-build-tools": "workspace:*",
+    "typescript": "^5.0.0"
   },
   "peerDependencies": {
     "bun-types": ">=1.0.0"

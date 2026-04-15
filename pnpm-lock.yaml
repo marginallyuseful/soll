@@ -70,6 +70,8 @@ importers:
         specifier: ^5.0.0
         version: 5.9.3
 
+  packages/build-tools: {}
+
   packages/bun:
     dependencies:
       '@marginallyuseful/soll-native':
@@ -78,6 +80,13 @@ importers:
       bun-types:
         specifier: '>=1.0.0'
         version: 1.3.12
+    devDependencies:
+      '@marginallyuseful/soll-build-tools':
+        specifier: workspace:*
+        version: link:../build-tools
+      typescript:
+        specifier: ^5.0.0
+        version: 5.9.3
 
   packages/jest:
     dependencies:
@@ -91,6 +100,9 @@ importers:
       '@jest/test-result':
         specifier: ^30.0.0
         version: 30.3.0
+      '@marginallyuseful/soll-build-tools':
+        specifier: workspace:*
+        version: link:../build-tools
       '@swc/core':
         specifier: '*'
         version: 1.15.24
@@ -119,6 +131,9 @@ importers:
         specifier: ^5.0.0
         version: 5.9.3
     devDependencies:
+      '@marginallyuseful/soll-build-tools':
+        specifier: workspace:*
+        version: link:../build-tools
       '@swc/core':
         specifier: '*'
         version: 1.15.24

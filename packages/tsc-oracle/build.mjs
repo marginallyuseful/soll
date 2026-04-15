@@ -3,14 +3,15 @@
  * Build script for @soll/tsc-oracle.
  *
  * 1. Transpiles source .ts files to .js (strips types via TypeScript API)
- * 2. Rewrites `-/` root-relative import paths to file-relative .js paths
+ * 2. Rewrites `-/` root-relative import paths via shared build-tools
  * 3. Emits .d.ts declarations via tsc --emitDeclarationOnly
  */
 
 import { execSync } from "node:child_process";
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
-import { resolve, relative, dirname, basename, join } from "node:path";
+import { resolve, basename, join } from "node:path";
 import ts from "typescript";
+import { getWorkspacePackages, rewriteImportPaths } from "@marginallyuseful/soll-build-tools";
 
 const __dirname = new URL(".", import.meta.url).pathname;
 const repoRoot = resolve(__dirname, "..", "..");
@@ -22,28 +23,7 @@ const SOURCE_FILES = [
   "src/index.ts",
 ];
 
-/**
- * Rewrites `-/<root-relative-path>.ts` import specifiers to file-relative
- * `.js` paths, computed from the importing file's location.
- */
-function rewriteImportPaths(source, sourceFileRootRel) {
-  const sourceDir = dirname(resolve(repoRoot, sourceFileRootRel));
-
-  return source.replace(
-    /(from\s+|require\.resolve\s*\(\s*|require\s*\(\s*)(["'])-\/(.*?\.ts)\2/g,
-    (_match, prefix, quote, rootRelPath) => {
-      const targetAbs = resolve(repoRoot, rootRelPath);
-      let rel = relative(sourceDir, targetAbs);
-      // Ensure ./ prefix for same-directory imports
-      if (!rel.startsWith(".")) {
-        rel = "./" + rel;
-      }
-      // Replace .ts extension with .js
-      rel = rel.replace(/\.ts$/, ".js");
-      return `${prefix}${quote}${rel}${quote}`;
-    }
-  );
-}
+const workspacePackages = getWorkspacePackages(repoRoot);
 
 // Ensure dist directory exists
 if (!existsSync(distDir)) {
@@ -57,7 +37,7 @@ for (const file of SOURCE_FILES) {
 
   // Rewrite -/ paths before transpilation
   const rootRelPath = "packages/tsc-oracle/" + file;
-  const rewritten = rewriteImportPaths(source, rootRelPath);
+  const rewritten = rewriteImportPaths(source, rootRelPath, repoRoot, workspacePackages);
 
   // Strip types using TypeScript's transpileModule
   const result = ts.transpileModule(rewritten, {
