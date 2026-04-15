@@ -17,7 +17,7 @@
 use std::path::PathBuf;
 
 use globset::{Glob, GlobSet, GlobSetBuilder};
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use soll_core::FileId;
 use soll_resolver::alias::{AliasEntry as ResolverAliasEntry, AliasMap};
 use soll_vitest_config::types::{ConfigFileRef, ConfigOption, VitestConfig, VitestWorkspace};
@@ -259,6 +259,16 @@ impl GraphReducer for VitestConfigReducer {
             })
             .collect();
 
+        // Pre-build directory → config index for O(1) lookups.
+        let config_dir_index: FxHashMap<&str, usize> = compiled_configs
+            .iter()
+            .enumerate()
+            .map(|(i, c)| (c.config_dir.as_str(), i))
+            .collect();
+
+        // Pre-build config ID set for O(1) skip check.
+        let config_ids: FxHashSet<FileId> = compiled_configs.iter().map(|c| c.config_id).collect();
+
         let single_config = compiled_configs.len() == 1;
 
         let mut test_edges: Vec<FileEdge> = Vec::new();
@@ -267,14 +277,14 @@ impl GraphReducer for VitestConfigReducer {
         // Step 4: Assign test files to closest config via include/exclude patterns.
         for (file_id, file_path) in &all_nodes {
             // Skip config files themselves.
-            if compiled_configs.iter().any(|c| c.config_id == *file_id) {
+            if config_ids.contains(file_id) {
                 continue;
             }
 
             let config = if single_config {
                 Some(&compiled_configs[0])
             } else {
-                find_closest_config(file_path, &compiled_configs)
+                find_closest_config(file_path, &compiled_configs, &config_dir_index)
             };
 
             if let Some(cfg) = config {
@@ -340,14 +350,14 @@ impl GraphReducer for VitestConfigReducer {
         // that match a config's includeSource globs get a test -> config edge.
         for (file_id, file_path, _) in &in_source_flags {
             // Skip config files.
-            if compiled_configs.iter().any(|c| c.config_id == *file_id) {
+            if config_ids.contains(file_id) {
                 continue;
             }
 
             let config = if single_config {
                 Some(&compiled_configs[0])
             } else {
-                find_closest_config(file_path, &compiled_configs)
+                find_closest_config(file_path, &compiled_configs, &config_dir_index)
             };
 
             if let Some(cfg) = config {
@@ -398,18 +408,20 @@ impl GraphReducer for VitestConfigReducer {
 
             for (file_id, file_path) in &all_nodes {
                 // Skip config files themselves.
-                if compiled_configs.iter().any(|c| c.config_id == *file_id) {
+                if config_ids.contains(file_id) {
                     continue;
                 }
 
                 let cfg_idx = if single_config {
                     Some(0)
                 } else {
-                    find_closest_config(file_path, &compiled_configs).and_then(|cfg| {
-                        compiled_configs
-                            .iter()
-                            .position(|c| c.config_id == cfg.config_id)
-                    })
+                    find_closest_config(file_path, &compiled_configs, &config_dir_index).and_then(
+                        |cfg| {
+                            compiled_configs
+                                .iter()
+                                .position(|c| c.config_id == cfg.config_id)
+                        },
+                    )
                 };
 
                 if let Some(idx) = cfg_idx {
@@ -605,29 +617,23 @@ fn resolve_relative_path(config_dir: &str, specifier: &str) -> String {
 
 /// Find the closest config to a file by walking up directory segments.
 ///
-/// For a file at `"packages/ui/src/Button.test.ts"`, checks:
-/// 1. `"packages/ui/src"` -> any config with that dir?
-/// 2. `"packages/ui"` -> any config?
-/// 3. `"packages"` -> any config?
-/// 4. `""` (root) -> any config?
+/// Uses a pre-built `config_dir_index` for O(1) directory lookups instead
+/// of scanning all configs per directory level.
 fn find_closest_config<'a>(
     file_path: &str,
     configs: &'a [CompiledConfig],
+    config_dir_index: &FxHashMap<&str, usize>,
 ) -> Option<&'a CompiledConfig> {
-    let mut dir = parent_dir(file_path);
+    let mut end = file_path.rfind('/').unwrap_or(0);
     loop {
-        if let Some(cfg) = configs.iter().find(|c| c.config_dir == dir) {
-            return Some(cfg);
+        let dir = if end == 0 { "" } else { &file_path[..end] };
+        if let Some(&idx) = config_dir_index.get(dir) {
+            return Some(&configs[idx]);
         }
-        match dir.rfind('/') {
-            Some(pos) => dir = dir[..pos].to_owned(),
-            None => {
-                if dir.is_empty() {
-                    return None;
-                }
-                dir = String::new();
-            }
+        if dir.is_empty() {
+            return None;
         }
+        end = dir.rfind('/').unwrap_or(0);
     }
 }
 
