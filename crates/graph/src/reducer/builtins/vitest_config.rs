@@ -385,6 +385,10 @@ impl GraphReducer for VitestConfigReducer {
         // the appropriate AliasMap annotation. Test files get the merged
         // test_alias_map (test.alias first, resolve.alias second); non-test
         // files get the resolve_alias_map only.
+        //
+        // These annotations are read by VitestAliasReducer during specifier
+        // resolution. The reducer also reads vitest_config facts directly for
+        // the first-build case (before graph annotations exist).
         let any_aliases = compiled_configs.iter().any(|c| c.has_aliases);
         if any_aliases {
             let test_file_ids: FxHashSet<FileId> = test_edges.iter().map(|e| e.from).collect();

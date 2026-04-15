@@ -34,8 +34,8 @@ use crate::reducer::pipeline::Pipeline;
 /// 6. If `resolve.file_relative`: [`FileRelativeReducer`] — file-relative, fully-specified
 /// 7. If `resolve.file_relative`: [`ExtensionProbeReducer`] — file-relative with extension probing
 /// 8. If `resolve.package_manager`: [`PackageManagerReducer`] — lockfile-validated bare specifiers
-/// 9. If `resolve.workspaces`: [`WorkspaceReducer`] — workspace package specifiers
-/// 10. **Always**: [`VitestAliasReducer`] — Vitest alias specifier resolution (no-op when no annotations)
+/// 9. **Always**: [`VitestAliasReducer`] — Vitest alias resolution from facts (before workspace/external classification)
+/// 10. If `resolve.workspaces`: [`WorkspaceReducer`] — workspace package specifiers
 /// 11. If `resolve.tsconfig_paths`: [`TsconfigPathsReducer`] — tsconfig paths alias resolution
 ///
 /// Graph reducers (always-on, run after specifier resolution):
@@ -74,13 +74,14 @@ pub fn compose_pipeline(config: &SollConfig) -> Pipeline {
     if config.resolve.package_manager {
         p = p.add_specifier_reducer(PackageManagerReducer::new());
     }
+    // VitestAliasReducer is always present — it reads vitest_config facts
+    // directly and is a no-op when none exist. Positioned before
+    // WorkspaceReducer so Vitest aliases resolve before bare specifiers are
+    // classified as external packages.
+    p = p.add_specifier_reducer(VitestAliasReducer);
     if config.resolve.workspaces {
         p = p.add_specifier_reducer(WorkspaceReducer::new());
     }
-    // VitestAliasReducer is always present — it reads vitest_aliases
-    // annotations from graph nodes and is a no-op when none exist.
-    // Positioned before TsconfigPathsReducer so Vitest aliases take precedence.
-    p = p.add_specifier_reducer(VitestAliasReducer);
     if config.resolve.tsconfig_paths {
         p = p.add_specifier_reducer(TsconfigPathsReducer::new());
     }

@@ -1,37 +1,51 @@
 //! SpecifierReducer that resolves import specifiers via Vitest alias configuration.
 //!
-//! Reads `"vitest_aliases"` annotations from graph nodes (written by
-//! [`VitestConfigReducer`]) and rewrites matching specifiers using
-//! [`AliasMap`] resolution. This reducer runs before [`TsconfigPathsReducer`]
-//! so that Vitest-level aliases take precedence over tsconfig paths.
+//! Reads `"vitest_config"` annotations from the **facts map** (populated by
+//! `VitestConfigCollector` before the pipeline runs) and rewrites matching
+//! specifiers using [`AliasMap`] resolution. This reducer runs before
+//! [`WorkspaceReducer`] so that Vitest aliases take precedence over the
+//! workspace reducer's fallback-to-External classification.
 //!
-//! [`VitestConfigReducer`]: super::vitest_config::VitestConfigReducer
-//! [`TsconfigPathsReducer`]: super::tsconfig_paths::TsconfigPathsReducer
+//! On the first build, alias maps are derived directly from the facts map.
+//! The compiled alias data is cached in the [`ReducerCache`] so subsequent
+//! specifier resolutions skip the facts-map scan.
+//!
+//! [`WorkspaceReducer`]: super::workspace::WorkspaceReducer
 
 use std::path::Path;
 
+use rustc_hash::FxHashMap;
 use soll_core::FileId;
-use soll_resolver::alias::AliasMap;
+use soll_resolver::alias::{AliasEntry as ResolverAliasEntry, AliasMap};
+use soll_vitest_config::types::VitestConfig;
 
 use crate::reducer::traits::SpecifierReducer;
 use crate::reducer::types::{CacheScope, ReducerContext, SpecifierResolution};
 
+/// Pre-compiled alias data extracted from vitest config facts.
+///
+/// Cached in [`ReducerCache`] so the facts-map scan and alias compilation
+/// happen once per pipeline build, not once per specifier.
+#[derive(Debug, Clone)]
+struct VitestAliasCache {
+    /// Merged alias map combining all vitest configs' resolve.alias and
+    /// test.alias entries. In a monorepo with multiple configs, all alias
+    /// entries are merged (closest-config scoping is handled by the
+    /// GraphReducer's annotation step for incremental builds).
+    alias_map: AliasMap,
+}
+
 /// Resolves import specifiers through Vitest alias configuration.
 ///
-/// When a graph node carries a `"vitest_aliases"` annotation (placed by
-/// [`VitestConfigReducer`](super::vitest_config::VitestConfigReducer) during
-/// graph reduction), this reducer deserializes the annotation as an [`AliasMap`]
-/// and attempts to rewrite the specifier. If the rewritten specifier matches
-/// a known file in the graph, the specifier is resolved; otherwise it is skipped
-/// so downstream reducers (e.g. tsconfig paths) can attempt resolution.
+/// Reads vitest config facts directly from the facts map (available in phase 1)
+/// to extract alias entries. Rewrites matching specifiers and resolves them to
+/// known files via extension probing. Specifiers that don't match any alias or
+/// whose rewritten form doesn't correspond to a known file are skipped so
+/// downstream reducers (WorkspaceReducer, TsconfigPaths) can attempt resolution.
 ///
-/// The annotation contains the merged alias set appropriate for the file:
-/// - **Test files**: `test.alias` entries first, then `resolve.alias` entries.
-/// - **Non-test files**: `resolve.alias` entries only.
-/// - **Files outside any Vitest config scope**: no annotation (reducer skips).
-///
-/// This ordering ensures that `test.alias` overrides `resolve.alias` when both
-/// define the same prefix, because [`AliasMap::resolve`] returns the first match.
+/// Positioned before [`WorkspaceReducer`](super::workspace::WorkspaceReducer)
+/// in the pipeline so that `@app/utils` is resolved via aliases before the
+/// workspace reducer would classify it as an external package.
 #[derive(Debug)]
 pub struct VitestAliasReducer;
 
@@ -48,48 +62,58 @@ impl SpecifierReducer for VitestAliasReducer {
         CacheScope::TopologyDependent
     }
 
-    /// Attempts to resolve `specifier` through the Vitest alias map for `from_file`.
+    /// Attempts to resolve `specifier` through the Vitest alias map.
     ///
-    /// Looks up the graph node for `from_file`, reads the `"vitest_aliases"`
-    /// annotation, and calls [`AliasMap::resolve`]. If the alias rewrites the
-    /// specifier to a path that corresponds to a known graph node, returns
+    /// Lazily builds the alias cache from the facts map on first call.
+    /// If the alias rewrites the specifier to a path that corresponds to a
+    /// known graph node or file (via extension probing), returns
     /// [`SpecifierResolution::Resolved`]. Otherwise returns
     /// [`SpecifierResolution::Skip`] so downstream reducers can try.
     fn resolve_specifier(
         &self,
         specifier: &str,
-        from_file: &Path,
+        _from_file: &Path,
         ctx: &mut ReducerContext<'_>,
     ) -> SpecifierResolution {
-        // Derive the FileId for the importing file.
-        let from_str = from_file.to_str().unwrap_or("");
-        let from_id = FileId::new(ctx.interner.intern(from_str));
-
-        // Look up the graph node for this file and read the vitest_aliases annotation.
-        let alias_map: AliasMap = match ctx.graph.node(from_id) {
-            Some(node) => match node.annotations.get("vitest_aliases") {
-                Some(map) => map,
-                None => return SpecifierResolution::Skip,
-            },
-            None => return SpecifierResolution::Skip,
-        };
-
-        // Attempt alias resolution.
-        let rewritten = match alias_map.resolve(specifier) {
-            Some(rewritten) => rewritten,
-            None => return SpecifierResolution::Skip,
-        };
-
-        // Try to resolve the rewritten specifier to a known graph node.
-        let rewritten_id = FileId::new(ctx.interner.intern(&rewritten));
-        if ctx.graph.node(rewritten_id).is_some() {
-            return SpecifierResolution::Resolved {
-                file_id: rewritten_id,
-            };
+        // Skip relative specifiers — aliases only apply to bare specifiers.
+        if specifier.starts_with("./") || specifier.starts_with("../") || specifier == "." {
+            return SpecifierResolution::Skip;
         }
 
-        // The rewritten specifier did not match a known node directly.
-        // Try extension probing if available.
+        // Lazily build or retrieve the alias cache from the ReducerCache.
+        let cache = ctx
+            .reducer_cache
+            .get::<VitestAliasCache>()
+            .cloned()
+            .unwrap_or_else(|| build_alias_cache(ctx));
+
+        if cache.alias_map.is_empty() {
+            ctx.reducer_cache.insert(cache);
+            return SpecifierResolution::Skip;
+        }
+
+        // Attempt alias resolution.
+        let rewritten = match cache.alias_map.resolve(specifier) {
+            Some(rewritten) => rewritten,
+            None => {
+                ctx.reducer_cache.insert(cache);
+                return SpecifierResolution::Skip;
+            }
+        };
+
+        // Persist the cache before attempting resolution (which borrows ctx mutably).
+        ctx.reducer_cache.insert(cache);
+
+        // Try to resolve the rewritten specifier to a known file.
+        // First: direct lookup by exact path.
+        if let Some(id) = ctx.interner.lookup(&rewritten) {
+            let file_id = FileId(id);
+            if ctx.graph.node(file_id).is_some() {
+                return SpecifierResolution::Resolved { file_id };
+            }
+        }
+
+        // Extension probing via the pre-built index (O(1) per probe).
         if let Some(idx) = ctx.extension_index {
             if let Some(probed) =
                 soll_resolver::extension_probing::probe_extensions_with_index(&rewritten, idx)
@@ -106,7 +130,55 @@ impl SpecifierReducer for VitestAliasReducer {
             }
         }
 
-        // No direct resolution found — skip so other reducers can try.
+        // No resolution found — skip so other reducers can try.
         SpecifierResolution::Skip
+    }
+}
+
+/// Build the alias cache by scanning the facts map for vitest_config annotations.
+///
+/// Extracts all resolve.alias and test.alias entries from every vitest config
+/// in the project and merges them into a single [`AliasMap`]. Test aliases
+/// come first (higher priority) followed by resolve aliases.
+fn build_alias_cache(ctx: &ReducerContext<'_>) -> VitestAliasCache {
+    let mut all_entries: Vec<ResolverAliasEntry> = Vec::new();
+    // Track seen find patterns to avoid duplicates when multiple configs
+    // define the same alias.
+    let mut seen: FxHashMap<String, bool> = FxHashMap::default();
+
+    // First pass: collect test.alias entries (higher priority).
+    for (_fid, fact) in ctx.facts.iter() {
+        if let Some(config) = fact.annotations.get::<VitestConfig>("vitest_config") {
+            for entry in &config.test_aliases {
+                if !seen.contains_key(&entry.find) {
+                    seen.insert(entry.find.clone(), true);
+                    all_entries.push(ResolverAliasEntry {
+                        find: entry.find.clone(),
+                        replacement: entry.replacement.clone(),
+                    });
+                }
+            }
+        }
+    }
+
+    // Second pass: collect resolve.alias entries (lower priority).
+    for (_fid, fact) in ctx.facts.iter() {
+        if let Some(config) = fact.annotations.get::<VitestConfig>("vitest_config") {
+            for entry in &config.resolve_aliases {
+                if !seen.contains_key(&entry.find) {
+                    seen.insert(entry.find.clone(), true);
+                    all_entries.push(ResolverAliasEntry {
+                        find: entry.find.clone(),
+                        replacement: entry.replacement.clone(),
+                    });
+                }
+            }
+        }
+    }
+
+    VitestAliasCache {
+        alias_map: AliasMap {
+            entries: all_entries,
+        },
     }
 }

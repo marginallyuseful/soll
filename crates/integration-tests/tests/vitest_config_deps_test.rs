@@ -582,18 +582,13 @@ test('DOM test', () => {
 
 // ─── Scenario 9: Alias resolution ─────────────────────────────────────────
 
-/// Verifies that `resolve.alias` entries in the Vitest config are extracted and
-/// written as `vitest_aliases` annotations on graph nodes after the full pipeline.
+/// Verifies that `resolve.alias` entries in the Vitest config cause unresolved
+/// alias-based imports to be resolved during graph reduction.
 ///
-/// The config defines `resolve.alias: { '@app': 'src' }`. After the pipeline
-/// completes, test files governed by the config should carry a `vitest_aliases`
-/// annotation containing the alias map, and non-test source files in scope
-/// should also carry the resolve-only alias map.
-///
-/// This tests the VitestConfigReducer's alias annotation step (step 7). Full
-/// end-to-end alias-based specifier resolution requires the VitestAliasReducer
-/// to run after the VitestConfigReducer writes annotations, which is verified
-/// separately in crates/graph/tests/vitest_alias_reducer_tests.rs.
+/// The config defines `resolve.alias: { '@app': 'src' }`. The test file imports
+/// `@app/utils` which specifier resolution can't resolve (no SpecifierReducer
+/// handles it). VitestConfigReducer resolves the alias during graph reduction,
+/// replacing the unresolved edge with a resolved edge to `src/utils.ts`.
 #[test]
 fn alias_resolution() {
     let root = Path::new("/project");
@@ -636,34 +631,25 @@ test('greets correctly', () => {
         "/project/test/greet.test.ts".into(),
     ];
 
-    let (graph, interner) = build_graph(root, &fs, &files);
+    // File set is needed for alias resolution's extension probing.
+    let file_set: rustc_hash::FxHashSet<String> =
+        ["vitest.config.ts", "src/utils.ts", "test/greet.test.ts"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
 
-    // After the pipeline, test files should have vitest_aliases annotations.
+    let (graph, interner) = build_graph_with_file_set(root, &fs, &files, &file_set);
+
+    // The alias @app/utils should resolve to src/utils.ts.
     let test_id = file_id(&interner, "test/greet.test.ts");
-    let test_node = graph.node(test_id).expect("test node must exist");
-    let test_aliases: Option<soll_resolver::alias::AliasMap> =
-        test_node.annotations.get("vitest_aliases");
-    assert!(
-        test_aliases.is_some(),
-        "test file should have vitest_aliases annotation after pipeline"
-    );
-
-    let alias_map = test_aliases.unwrap();
-    assert_eq!(
-        alias_map.entries.len(),
-        1,
-        "alias map should have one entry for @app"
-    );
-    assert_eq!(alias_map.entries[0].find, "@app");
-    assert_eq!(alias_map.entries[0].replacement, "src");
-
-    // Non-test source files in scope should also have resolve-only aliases.
     let utils_id = file_id(&interner, "src/utils.ts");
-    let utils_node = graph.node(utils_id).expect("utils node must exist");
-    let utils_aliases: Option<soll_resolver::alias::AliasMap> =
-        utils_node.annotations.get("vitest_aliases");
+
+    let test_imports: Vec<_> = graph.imports(test_id).collect();
+    let has_utils_edge = test_imports
+        .iter()
+        .any(|e| e.to == utils_id && e.kind == soll_graph::types::EdgeKind::Resolved);
     assert!(
-        utils_aliases.is_some(),
-        "source file in config scope should have vitest_aliases annotation"
+        has_utils_edge,
+        "alias @app/utils should be resolved to src/utils.ts by VitestConfigReducer"
     );
 }

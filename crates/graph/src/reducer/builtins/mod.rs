@@ -31,7 +31,7 @@ pub mod rust_test_filter;
 /// Tsconfig paths alias resolution for bare specifiers.
 pub mod tsconfig_paths;
 /// Vitest alias specifier resolution — rewrites import specifiers using
-/// per-file `vitest_aliases` annotations before tsconfig paths.
+/// alias entries from vitest config facts, before workspace/external classification.
 pub mod vitest_alias;
 /// Vitest configuration graph reduction — wires config files, setup files, and
 /// test files into the import graph.
