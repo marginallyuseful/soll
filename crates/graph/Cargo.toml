@@ -16,6 +16,7 @@ soll-facts = { path = "../facts" }
 soll-resolver = { path = "../resolver" }
 soll-store = { path = "../store" }
 soll-jest-config = { path = "../jest-config" }
+globset = "0.4"
 rustc-hash = "2"
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"

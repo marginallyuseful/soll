@@ -1978,6 +1978,7 @@ dependencies = [
 name = "soll-graph"
 version = "0.1.0"
 dependencies = [
+ "globset",
  "proptest",
  "rustc-hash",
  "serde",
@@ -2072,6 +2073,7 @@ dependencies = [
  "ignore",
  "postcard",
  "rayon",
+ "regex",
  "rustc-hash",
  "serde",
  "serde_json",

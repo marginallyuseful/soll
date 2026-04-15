@@ -16,6 +16,7 @@
 
 use std::path::PathBuf;
 
+use globset::{Glob, GlobSet, GlobSetBuilder};
 use soll_core::FileId;
 use soll_jest_config::types::{ConfigFileRef, ConfigOption, JestConfig};
 
@@ -111,13 +112,13 @@ impl GraphReducer for JestConfigReducer {
         }
 
         // Step 3: Compile test matchers and assign tests to configs.
-        // Build compiled config info: (config_id, config_dir, test_match_patterns, ignore_patterns).
+        // Build compiled config info with pre-built GlobSets for efficient matching.
         let compiled_configs: Vec<CompiledConfig> = configs
             .iter()
             .map(|(config_id, config_path, config)| CompiledConfig {
                 config_id: *config_id,
                 config_dir: parent_dir(config_path),
-                test_match: config.test_match.clone(),
+                test_match: build_glob_set(&config.test_match),
                 test_path_ignore_patterns: config.test_path_ignore_patterns.clone(),
             })
             .collect();
@@ -167,14 +168,17 @@ impl GraphReducer for JestConfigReducer {
 }
 
 /// Compiled config info for test matching.
+///
+/// Holds a pre-built `GlobSet` for `testMatch` patterns so that glob compilation
+/// happens once per config rather than once per file.
 struct CompiledConfig {
     /// FileId of the jest config file.
     config_id: FileId,
     /// Parent directory of the config file (root-relative, no trailing slash).
     config_dir: String,
-    /// Glob patterns that identify test files.
-    test_match: Vec<String>,
-    /// Patterns to exclude from test matching.
+    /// Pre-compiled glob set built from `testMatch` patterns.
+    test_match: GlobSet,
+    /// Patterns to exclude from test matching (substring match).
     test_path_ignore_patterns: Vec<String>,
 }
 
@@ -321,17 +325,38 @@ fn find_closest_config<'a>(
     }
 }
 
-/// Check whether a file path matches the testMatch patterns and is not excluded.
+/// Build a `GlobSet` from a slice of glob pattern strings.
+///
+/// Compiles each pattern into a `globset::Glob` and combines them into a
+/// single `GlobSet` for efficient multi-pattern matching. Patterns that fail
+/// to compile are silently skipped (invalid patterns should not crash the
+/// reducer — they simply never match).
+fn build_glob_set(patterns: &[String]) -> GlobSet {
+    let mut builder = GlobSetBuilder::new();
+    for pattern in patterns {
+        if let Ok(glob) = Glob::new(pattern) {
+            builder.add(glob);
+        }
+    }
+    // build() only fails if no patterns were added — return an empty set.
+    builder.build().unwrap_or_else(|_| {
+        GlobSetBuilder::new()
+            .build()
+            .expect("empty GlobSet should always build")
+    })
+}
+
+/// Check whether a file path matches a pre-compiled `GlobSet` and is not excluded.
 ///
 /// A file matches if:
-/// 1. Any `testMatch` glob pattern matches the file path.
-/// 2. No `testPathIgnorePatterns` substring is found in the file path.
+/// 1. The `test_match` `GlobSet` matches the file path.
+/// 2. No `test_path_ignore_patterns` substring is found in the file path.
 ///
 /// Jest's `testPathIgnorePatterns` uses regex, but for MVP we use substring
 /// matching which covers the common `"node_modules"` pattern.
 fn matches_test_patterns(
     file_path: &str,
-    test_match: &[String],
+    test_match: &GlobSet,
     test_path_ignore_patterns: &[String],
 ) -> bool {
     // Check ignore patterns first (substring match for MVP).
@@ -341,64 +366,6 @@ fn matches_test_patterns(
         }
     }
 
-    // Check testMatch globs.
-    test_match.iter().any(|pat| glob_match(pat, file_path))
-}
-
-/// Matches `path` against a glob `pattern` using `*`, `**`, and `?` semantics.
-///
-/// Lightweight recursive matcher for root-relative paths (forward-slash
-/// separated). Supports the three standard glob meta-characters needed for
-/// Jest's `testMatch` patterns.
-fn glob_match(pattern: &str, path: &str) -> bool {
-    glob_match_bytes(pattern.as_bytes(), path.as_bytes())
-}
-
-/// Recursive byte-level glob matcher.
-///
-/// Operates on byte slices to avoid UTF-8 indexing overhead. All
-/// meta-characters (`*`, `**`, `?`, `/`) are ASCII so splitting on them
-/// is safe even in UTF-8 strings.
-fn glob_match_bytes(pat: &[u8], path: &[u8]) -> bool {
-    // Handle `**` — the recursive wildcard.
-    if pat.starts_with(b"**") {
-        let rest_pat = if pat.get(2) == Some(&b'/') {
-            &pat[3..]
-        } else {
-            &pat[2..]
-        };
-        let mut remaining = path;
-        loop {
-            if glob_match_bytes(rest_pat, remaining) {
-                return true;
-            }
-            match remaining.iter().position(|&b| b == b'/') {
-                Some(pos) => remaining = &remaining[pos + 1..],
-                None => return false,
-            }
-        }
-    }
-
-    match (pat.first(), path.first()) {
-        (None, None) => true,
-        (None, _) => false,
-        (Some(_), None) => false,
-        (Some(b'*'), _) => {
-            let rest_pat = &pat[1..];
-            let mut remaining = path;
-            loop {
-                if glob_match_bytes(rest_pat, remaining) {
-                    return true;
-                }
-                match remaining.first() {
-                    Some(&b'/') | None => return false,
-                    _ => remaining = &remaining[1..],
-                }
-            }
-        }
-        (Some(b'?'), Some(c)) if *c != b'/' => glob_match_bytes(&pat[1..], &path[1..]),
-        (Some(b'?'), _) => false,
-        (Some(p), Some(c)) if p == c => glob_match_bytes(&pat[1..], &path[1..]),
-        _ => false,
-    }
+    // Check testMatch via pre-compiled GlobSet.
+    test_match.is_match(file_path)
 }
