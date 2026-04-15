@@ -77,6 +77,15 @@ export interface SollInstance {
   rebuild(changedFiles: string[]): GraphResult;
   getAffectedFiles(changedFiles: string[]): AffectedResult;
   getFiles(): string[];
+  /**
+   * Returns all file paths identified as test entry points.
+   *
+   * A file is a test entry point if it has an import edge to a node
+   * annotated with `"bun_config"` (placed by `BunConfigReducer`).
+   * Used by the `@soll/bun` preload script to distinguish test files
+   * from non-test dependencies that happen to match test patterns.
+   */
+  getTestFiles(): string[];
 }
 
 const { platform, arch } = process;
