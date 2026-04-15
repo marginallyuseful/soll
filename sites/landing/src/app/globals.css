@@ -1,9 +1,57 @@
 @import "tailwindcss";
+@import "fumadocs-ui/css/neutral.css";
+@import "fumadocs-ui/css/preset.css";
 @config "../../tailwind.config.ts";
+
+/*
+ * Soll theme — overrides Fumadocs CSS custom properties.
+ * Colors use full hsl() values matching the fumadocs convention.
+ */
+
+@theme {
+  /* Ocean Teal — light mode overrides */
+  --color-fd-background: hsl(0, 0%, 100%);
+  --color-fd-foreground: hsl(0, 0%, 7%);
+  --color-fd-muted: hsl(0, 0%, 96%);
+  --color-fd-muted-foreground: hsl(0, 0%, 40%);
+  --color-fd-popover: hsl(0, 0%, 100%);
+  --color-fd-popover-foreground: hsl(0, 0%, 7%);
+  --color-fd-card: hsl(0, 0%, 100%);
+  --color-fd-card-foreground: hsl(0, 0%, 7%);
+  --color-fd-border: hsl(0, 0%, 90%);
+  --color-fd-primary: hsl(180, 65%, 29%);
+  --color-fd-primary-foreground: hsl(180, 36%, 93%);
+  --color-fd-secondary: hsl(180, 20%, 95%);
+  --color-fd-secondary-foreground: hsl(180, 65%, 29%);
+  --color-fd-accent: hsl(180, 36%, 93%);
+  --color-fd-accent-foreground: hsl(180, 65%, 29%);
+  --color-fd-ring: hsl(180, 65%, 29%);
+  --radius: 1px;
+}
+
+.dark {
+  /* Ocean Teal — dark mode */
+  --color-fd-background: hsl(0, 0%, 4%);
+  --color-fd-foreground: hsl(0, 0%, 96%);
+  --color-fd-muted: hsl(0, 0%, 10%);
+  --color-fd-muted-foreground: hsl(0, 0%, 60%);
+  --color-fd-popover: hsl(0, 0%, 7%);
+  --color-fd-popover-foreground: hsl(0, 0%, 96%);
+  --color-fd-card: hsl(0, 0%, 7%);
+  --color-fd-card-foreground: hsl(0, 0%, 96%);
+  --color-fd-border: hsl(0, 0%, 20%);
+  --color-fd-primary: hsl(180, 56%, 40%);
+  --color-fd-primary-foreground: hsl(0, 0%, 4%);
+  --color-fd-secondary: hsl(180, 20%, 12%);
+  --color-fd-secondary-foreground: hsl(180, 56%, 40%);
+  --color-fd-accent: hsl(180, 32%, 8%);
+  --color-fd-accent-foreground: hsl(180, 56%, 40%);
+  --color-fd-ring: hsl(180, 56%, 40%);
+}
 
 @layer base {
   body {
-    @apply font-body text-body text-neutral-950 bg-white antialiased;
+    @apply font-body text-body antialiased;
   }
 
   h1 {
