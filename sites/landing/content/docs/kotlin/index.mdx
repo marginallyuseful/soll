@@ -1,0 +1,14 @@
+---
+title: Kotlin / JVM
+description: Soll support for Kotlin and JVM projects
+---
+
+Soll provides full support for Kotlin projects on the JVM. It parses Kotlin import and package declarations, discovers workspace structure via Maven or Gradle, and integrates with JUnit 5 for test selection via JNI.
+
+## Test Runner
+
+- **[JUnit 5](/docs/kotlin/junit/adoption)** — `SollTestFilter` (PostDiscoveryFilter) filters tests via JNI bindings
+
+## Build Tools
+
+Soll auto-detects your build tool. See [Build Tools](/docs/kotlin/build-tools) for details on Maven and Gradle support.

@@ -109,6 +109,7 @@ async function run(): Promise<void> {
       core.setOutput("build-napi", true);
       core.setOutput("update-homebrew", true);
       core.setOutput("publish-npm", true);
+      core.setOutput("deploy-site", true);
       return;
     }
 
@@ -121,6 +122,7 @@ async function run(): Promise<void> {
       core.setOutput("build-napi", true);
       core.setOutput("update-homebrew", true);
       core.setOutput("publish-npm", true);
+      core.setOutput("deploy-site", true);
       return;
     }
 
@@ -135,9 +137,10 @@ async function run(): Promise<void> {
     core.setOutput("build-napi", scope.buildNapi);
     core.setOutput("update-homebrew", scope.updateHomebrew);
     core.setOutput("publish-npm", scope.publishNpm);
+    core.setOutput("deploy-site", scope.deploySite);
 
     core.info(
-      `Scope: cli=${scope.buildCli} napi=${scope.buildNapi} homebrew=${scope.updateHomebrew} npm=${scope.publishNpm}`,
+      `Scope: cli=${scope.buildCli} napi=${scope.buildNapi} homebrew=${scope.updateHomebrew} npm=${scope.publishNpm} site=${scope.deploySite}`,
     );
   } catch (error) {
     core.setFailed(error instanceof Error ? error.message : String(error));

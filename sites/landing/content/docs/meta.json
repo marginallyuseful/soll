@@ -1,0 +1,13 @@
+{
+  "pages": [
+    "index",
+    "---",
+    "typescript",
+    "kotlin",
+    "rust",
+    "php",
+    "github-actions",
+    "---",
+    "cli"
+  ]
+}

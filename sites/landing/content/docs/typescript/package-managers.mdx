@@ -1,0 +1,38 @@
+---
+title: Package Managers
+description: How soll detects and uses npm, pnpm, Yarn, and Bun
+---
+
+Soll automatically detects your package manager. No configuration is needed — soll reads your lockfile and workspace config to understand your project's dependency structure.
+
+## What soll uses package managers for
+
+1. **Workspace discovery** — finds all packages in a monorepo and maps cross-package imports
+2. **Lockfile diffing** — detects when a dependency version changes between commits and marks files that import that dependency as affected
+
+## Supported Package Managers
+
+### npm
+
+- **Workspace discovery:** reads the `workspaces` field in root `package.json`
+- **Lockfile:** parses `package-lock.json` (v1, v2, and v3 formats)
+
+### pnpm
+
+- **Workspace discovery:** reads `pnpm-workspace.yaml` with glob expansion
+- **Lockfile:** parses `pnpm-lock.yaml` (v6 and v9 formats)
+
+### Yarn Classic (v1)
+
+- **Workspace discovery:** reads the `workspaces` field in root `package.json`
+- **Lockfile:** parses `yarn.lock` v1 format
+
+### Yarn Berry (v2+)
+
+- **Workspace discovery:** reads the `workspaces` field in root `package.json`
+- **Lockfile:** parses `yarn.lock` v2+ YAML format
+
+### Bun
+
+- **Workspace discovery:** reads the `workspaces` field in root `package.json`
+- **Lockfile:** parses `bun.lock` (JSONC format)

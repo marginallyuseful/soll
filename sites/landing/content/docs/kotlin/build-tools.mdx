@@ -1,0 +1,16 @@
+---
+title: Build Tools
+description: How soll detects and uses Maven and Gradle
+---
+
+Soll automatically detects your JVM build tool. No configuration is needed.
+
+## Maven
+
+- **Workspace discovery:** reads `pom.xml` module lists (pure XML parsing, no JVM required)
+- Discovers multi-module projects and maps cross-module imports
+
+## Gradle
+
+- **Workspace discovery:** uses the Gradle Tooling API via JNI to discover project structure
+- Resolves composite builds and multi-project configurations

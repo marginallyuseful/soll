@@ -1,0 +1,14 @@
+---
+title: Rust
+description: Soll support for Rust projects
+---
+
+Soll provides support for Rust projects. It parses `use` declarations, `mod` items, and `extern crate` statements, discovers Cargo workspaces, and detects `#[cfg(test)]` modules and `#[test]` functions.
+
+## Build Tool
+
+Soll auto-detects Cargo workspaces by reading `Cargo.toml` files, including glob members, path dependencies, and non-standard source paths.
+
+## Test Runner
+
+- **[Cargo Test](/docs/rust/cargo-test/adoption)** — detects test modules and functions, scopes `cargo test` to affected crates

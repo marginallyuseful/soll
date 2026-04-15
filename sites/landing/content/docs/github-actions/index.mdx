@@ -1,0 +1,10 @@
+---
+title: GitHub Actions
+description: How soll analyzes workflow dependencies for scoped CI
+---
+
+Soll treats GitHub Actions workflows as a language. It parses YAML workflow files to understand `uses:` references (which jobs use which actions) and `needs:` dependencies (which jobs depend on each other). This lets soll scope CI rebuilds — when you change a single action, only the jobs that reference it need to run.
+
+## How It Works
+
+Soll creates virtual nodes in the import graph for each workflow job. These nodes carry `gha.job` annotations with the job key and its `needs` list. The scope-check action then traces these dependencies to determine which artifact groups need rebuilding.
