@@ -41,7 +41,7 @@ use soll_graph::reducer::types::{CacheScope, SpecifierResolution};
 use soll_resolver::composite_discovery::discover_topology_with_files;
 use soll_resolver::extension_probing::build_extension_index;
 
-use crate::file_set_hash::order_independent_hash;
+use soll_graph::file_set_hash::order_independent_hash;
 use soll_store::git_cache::{GitCache, ManifestWriteData};
 use soll_store::traits::BlobCache;
 use soll_store::types::{
