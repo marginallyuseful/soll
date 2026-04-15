@@ -26,6 +26,7 @@ jobs:
       build-napi: ${{ steps.scope.outputs.build-napi }}
       update-homebrew: ${{ steps.scope.outputs.update-homebrew }}
       publish-npm: ${{ steps.scope.outputs.publish-npm }}
+      deploy-site: ${{ steps.scope.outputs.deploy-site }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -333,3 +334,120 @@ jobs:
         with:
           path: ~/.local/bin/soll
           key: soll-binary-${{ github.sha }}
+
+  # ─── Deploy site ───────────────────────────────────────────────────
+  deploy-site-preview:
+    needs: scope
+    if: github.event_name == 'pull_request' && needs.scope.outputs.deploy-site == 'true'
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    permissions:
+      contents: read
+      checks: write
+    steps:
+      - uses: actions/checkout@v6
+
+      - run: mkdir -p ~/.local/bin
+
+      - uses: useblacksmith/stickydisk@v1
+        with:
+          key: mise-deploy-site
+          path: ~/.local/share/mise
+
+      - uses: ./.github/actions/mise
+        with:
+          install_args: "node pnpm"
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Install Vercel CLI
+        run: pnpm add -g vercel
+
+      - name: Pull Vercel project
+        run: vercel pull --yes --token=${{ secrets.VERCEL_TOKEN }}
+        env:
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+        working-directory: sites/landing
+
+      - name: Build preview
+        run: vercel build --token=${{ secrets.VERCEL_TOKEN }}
+        env:
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+        working-directory: sites/landing
+
+      - name: Deploy preview
+        id: deploy
+        run: |
+          URL=$(vercel deploy --prebuilt --token=${{ secrets.VERCEL_TOKEN }})
+          echo "url=$URL" >> "$GITHUB_OUTPUT"
+        env:
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+        working-directory: sites/landing
+
+      - uses: actions/create-github-app-token@v3
+        id: app-token
+        with:
+          client-id: ${{ secrets.SOLL_CI_APP_ID }}
+          private-key: ${{ secrets.SOLL_CI_APP_KEY }}
+
+      - name: Create check run
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          gh api repos/${{ github.repository }}/check-runs \
+            --method POST \
+            --field name="Soll Preview — Site" \
+            --field head_sha="${{ github.event.pull_request.head.sha }}" \
+            --field status="completed" \
+            --field conclusion="success" \
+            --field "details_url=${{ steps.deploy.outputs.url }}" \
+            --field "output[title]=Preview deployment" \
+            --field "output[summary]=Site preview deployed to ${{ steps.deploy.outputs.url }}"
+
+  deploy-site-production:
+    needs: scope
+    if: github.ref == 'refs/heads/main' && needs.scope.outputs.deploy-site == 'true'
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+
+      - run: mkdir -p ~/.local/bin
+
+      - uses: useblacksmith/stickydisk@v1
+        with:
+          key: mise-deploy-site
+          path: ~/.local/share/mise
+
+      - uses: ./.github/actions/mise
+        with:
+          install_args: "node pnpm"
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Install Vercel CLI
+        run: pnpm add -g vercel
+
+      - name: Pull Vercel project
+        run: vercel pull --yes --environment=production --token=${{ secrets.VERCEL_TOKEN }}
+        env:
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+        working-directory: sites/landing
+
+      - name: Build production
+        run: vercel build --prod --token=${{ secrets.VERCEL_TOKEN }}
+        env:
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+        working-directory: sites/landing
+
+      - name: Deploy production
+        run: vercel deploy --prebuilt --prod --token=${{ secrets.VERCEL_TOKEN }}
+        env:
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+        working-directory: sites/landing
