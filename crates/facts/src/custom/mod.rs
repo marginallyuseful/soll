@@ -60,3 +60,6 @@ pub mod rust_visibility;
 
 /// `BunConfigCollector` — extracts Bun test configuration from `bunfig.toml` files.
 pub mod bun_config;
+
+/// `BunMockCollector` — detects `mock.module()` calls from Bun's test runner.
+pub mod bun_mock;
