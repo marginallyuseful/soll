@@ -124,7 +124,8 @@ impl SollInner {
         let mut builder =
             soll_graph::cached_builder::CachedGraphBuilder::new(&root, config.clone())
                 .with_manifest_write(true)
-                .with_oid_snapshot(true);
+                .with_oid_snapshot(true)
+                .with_source_hash(env!("SOLL_SOURCE_HASH").to_owned());
 
         if let Some(ref gc) = git_cache {
             builder = builder.with_git_cache(Arc::clone(gc));
