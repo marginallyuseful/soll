@@ -166,6 +166,16 @@ impl FactCollector for VitestConfigCollector {
         _interner: &mut Interner,
         diagnostics: &mut DiagnosticBag,
     ) -> CollectorOutput {
+        // Guard: only process files matching our file_filter or data_file_filter.
+        // The pipeline calls all collectors for any file that needs deep parsing,
+        // so we must reject non-vitest-config files (e.g. jest.config.ts) here
+        // to avoid producing spurious vitest_config annotations.
+        let matches_source = self.file_filter.matches(ctx.path);
+        let matches_data = self.data_file_filter.matches(ctx.path);
+        if !matches_source && !matches_data {
+            return CollectorOutput::default();
+        }
+
         match &ctx.ast {
             AstContext::TypeScript { program, .. } => {
                 if is_workspace_path(ctx.path) {

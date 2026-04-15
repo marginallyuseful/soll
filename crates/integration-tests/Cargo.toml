@@ -18,10 +18,12 @@ soll-discovery = { path = "../discovery" }
 soll-facts = { path = "../facts" }
 soll-graph = { path = "../graph" }
 soll-jest-config = { path = "../jest-config" }
+soll-vitest-config = { path = "../vitest-config" }
 soll-jni = { path = "../jni" }
 soll-parser = { path = "../parser" }
 soll-resolver = { path = "../resolver" }
 fs2 = "0.4"
+rustc-hash = "2"
 oxc_allocator = "=0.123.0"
 oxc_parser = "=0.123.0"
 oxc_span = "=0.123.0"

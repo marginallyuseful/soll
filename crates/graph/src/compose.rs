@@ -19,6 +19,7 @@ use crate::reducer::builtins::rust::RustReducer;
 use crate::reducer::builtins::rust_test_filter::RustTestFilterEnricher;
 use crate::reducer::builtins::tsconfig_paths::TsconfigPathsReducer;
 use crate::reducer::builtins::vitest_alias::VitestAliasReducer;
+use crate::reducer::builtins::vitest_config::VitestConfigReducer;
 use crate::reducer::builtins::workspace::WorkspaceReducer;
 use crate::reducer::pipeline::Pipeline;
 
@@ -40,6 +41,9 @@ use crate::reducer::pipeline::Pipeline;
 /// Graph reducers (always-on, run after specifier resolution):
 /// - [`JestConfigReducer`] — wires Jest config files, presets, and test files
 ///   into the graph. No-op when no `"jest_config"` annotations exist.
+/// - [`VitestConfigReducer`] — wires Vitest config files, setup files,
+///   workspace projects, and test file matching into the graph. No-op when no
+///   `"vitest_config"` annotations exist.
 ///
 /// Enrichment reducers:
 /// - If `analysis.barrels`: [`BarrelClassifierReducer`]
@@ -82,6 +86,10 @@ pub fn compose_pipeline(config: &SollConfig) -> Pipeline {
     }
     // Graph reducers — always-on, run after specifier resolution.
     p = p.add_graph_reducer(JestConfigReducer::new());
+    // VitestConfigReducer wires Vitest config files, setup files, workspace
+    // projects, and test file matching into the graph. No-op when no
+    // `"vitest_config"` annotations exist.
+    p = p.add_graph_reducer(VitestConfigReducer::new());
     if config.analysis.barrels {
         p = p.add_enrichment_reducer(BarrelClassifierReducer::new());
     }

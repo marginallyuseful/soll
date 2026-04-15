@@ -805,6 +805,7 @@ dependencies = [
  "oxc_allocator",
  "oxc_parser",
  "oxc_span",
+ "rustc-hash",
  "soll-core",
  "soll-discovery",
  "soll-facts",
@@ -813,6 +814,7 @@ dependencies = [
  "soll-jni",
  "soll-parser",
  "soll-resolver",
+ "soll-vitest-config",
 ]
 
 [[package]]
