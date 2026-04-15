@@ -166,6 +166,10 @@ packages/bun/
 - `test.include` patterns (bun PR #26714 not merged)
 - `package.json` embedded test config (bun doesn't support this)
 
+## Pre-existing infrastructure to verify
+
+- **bun.lock parsing** (`crates/lockfile/src/parsers/bun.rs`) — already wired into the lockfile diffing pipeline. Package version changes in `bun.lock` propagate through external package edges. Integration tests should verify that a lockfile-detected update to a preload dependency (e.g., `@happy-dom/global-registrator`) correctly marks all test files as affected via the `bunfig.toml → preload → package` edge chain.
+
 ## Assumptions
 
 - Bun's hardcoded test patterns won't change without a major version bump
