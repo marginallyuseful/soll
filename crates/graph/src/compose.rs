@@ -18,6 +18,7 @@ use crate::reducer::builtins::php::PhpReducer;
 use crate::reducer::builtins::rust::RustReducer;
 use crate::reducer::builtins::rust_test_filter::RustTestFilterEnricher;
 use crate::reducer::builtins::tsconfig_paths::TsconfigPathsReducer;
+use crate::reducer::builtins::vitest_alias::VitestAliasReducer;
 use crate::reducer::builtins::workspace::WorkspaceReducer;
 use crate::reducer::pipeline::Pipeline;
 
@@ -33,7 +34,8 @@ use crate::reducer::pipeline::Pipeline;
 /// 7. If `resolve.file_relative`: [`ExtensionProbeReducer`] — file-relative with extension probing
 /// 8. If `resolve.package_manager`: [`PackageManagerReducer`] — lockfile-validated bare specifiers
 /// 9. If `resolve.workspaces`: [`WorkspaceReducer`] — workspace package specifiers
-/// 10. If `resolve.tsconfig_paths`: [`TsconfigPathsReducer`] — tsconfig paths alias resolution
+/// 10. **Always**: [`VitestAliasReducer`] — Vitest alias specifier resolution (no-op when no annotations)
+/// 11. If `resolve.tsconfig_paths`: [`TsconfigPathsReducer`] — tsconfig paths alias resolution
 ///
 /// Graph reducers (always-on, run after specifier resolution):
 /// - [`JestConfigReducer`] — wires Jest config files, presets, and test files
@@ -71,6 +73,10 @@ pub fn compose_pipeline(config: &SollConfig) -> Pipeline {
     if config.resolve.workspaces {
         p = p.add_specifier_reducer(WorkspaceReducer::new());
     }
+    // VitestAliasReducer is always present — it reads vitest_aliases
+    // annotations from graph nodes and is a no-op when none exist.
+    // Positioned before TsconfigPathsReducer so Vitest aliases take precedence.
+    p = p.add_specifier_reducer(VitestAliasReducer);
     if config.resolve.tsconfig_paths {
         p = p.add_specifier_reducer(TsconfigPathsReducer::new());
     }

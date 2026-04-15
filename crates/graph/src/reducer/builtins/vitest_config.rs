@@ -19,6 +19,7 @@ use std::path::PathBuf;
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use rustc_hash::FxHashSet;
 use soll_core::FileId;
+use soll_resolver::alias::{AliasEntry as ResolverAliasEntry, AliasMap};
 use soll_vitest_config::types::{ConfigFileRef, ConfigOption, VitestConfig, VitestWorkspace};
 
 use crate::reducer::traits::GraphReducer;
@@ -201,19 +202,29 @@ impl GraphReducer for VitestConfigReducer {
         // Step 3: Compile test matchers and assign tests to configs.
         let compiled_configs: Vec<CompiledConfig> = configs
             .iter()
-            .map(|(config_id, config_path, config)| CompiledConfig {
-                config_id: *config_id,
-                config_dir: parent_dir(config_path),
-                include: build_glob_set(&config.include),
-                exclude: build_glob_set(&config.exclude),
-                include_source: build_glob_set(&config.include_source),
-                has_include_source: !config.include_source.is_empty(),
-                benchmark_include: build_glob_set(&config.benchmark_include),
-                benchmark_exclude: build_glob_set(&config.benchmark_exclude),
-                has_benchmark: !config.benchmark_include.is_empty(),
-                typecheck_include: build_glob_set(&config.typecheck_include),
-                typecheck_exclude: build_glob_set(&config.typecheck_exclude),
-                has_typecheck: !config.typecheck_include.is_empty(),
+            .map(|(config_id, config_path, config)| {
+                let resolve_alias_map = build_alias_map(&config.resolve_aliases);
+                let test_alias_map =
+                    build_merged_alias_map(&config.test_aliases, &config.resolve_aliases);
+                let has_aliases =
+                    !config.resolve_aliases.is_empty() || !config.test_aliases.is_empty();
+                CompiledConfig {
+                    config_id: *config_id,
+                    config_dir: parent_dir(config_path),
+                    include: build_glob_set(&config.include),
+                    exclude: build_glob_set(&config.exclude),
+                    include_source: build_glob_set(&config.include_source),
+                    has_include_source: !config.include_source.is_empty(),
+                    benchmark_include: build_glob_set(&config.benchmark_include),
+                    benchmark_exclude: build_glob_set(&config.benchmark_exclude),
+                    has_benchmark: !config.benchmark_include.is_empty(),
+                    typecheck_include: build_glob_set(&config.typecheck_include),
+                    typecheck_exclude: build_glob_set(&config.typecheck_exclude),
+                    has_typecheck: !config.typecheck_include.is_empty(),
+                    resolve_alias_map,
+                    test_alias_map,
+                    has_aliases,
+                }
             })
             .collect();
 
@@ -367,6 +378,58 @@ impl GraphReducer for VitestConfigReducer {
             }
         }
 
+        // Step 7: Write vitest_aliases annotations on graph nodes.
+        //
+        // Collect test file IDs from the edges we're about to add, then for
+        // each file in the graph that has a closest config with aliases, write
+        // the appropriate AliasMap annotation. Test files get the merged
+        // test_alias_map (test.alias first, resolve.alias second); non-test
+        // files get the resolve_alias_map only.
+        let any_aliases = compiled_configs.iter().any(|c| c.has_aliases);
+        if any_aliases {
+            let test_file_ids: FxHashSet<FileId> = test_edges.iter().map(|e| e.from).collect();
+
+            // Collect (file_id, is_test, config_index) for alias annotation writing.
+            let mut alias_assignments: Vec<(FileId, bool, usize)> = Vec::new();
+
+            for (file_id, file_path) in &all_nodes {
+                // Skip config files themselves.
+                if compiled_configs.iter().any(|c| c.config_id == *file_id) {
+                    continue;
+                }
+
+                let cfg_idx = if single_config {
+                    Some(0)
+                } else {
+                    find_closest_config(file_path, &compiled_configs).and_then(|cfg| {
+                        compiled_configs
+                            .iter()
+                            .position(|c| c.config_id == cfg.config_id)
+                    })
+                };
+
+                if let Some(idx) = cfg_idx {
+                    if compiled_configs[idx].has_aliases {
+                        let is_test = test_file_ids.contains(file_id);
+                        alias_assignments.push((*file_id, is_test, idx));
+                    }
+                }
+            }
+
+            // Write annotations (separate loop to avoid borrowing conflicts).
+            for (file_id, is_test, cfg_idx) in alias_assignments {
+                let cfg = &compiled_configs[cfg_idx];
+                let alias_map = if is_test {
+                    &cfg.test_alias_map
+                } else {
+                    &cfg.resolve_alias_map
+                };
+                if let Some(node) = ctx.graph.node_mut(file_id) {
+                    node.annotations.set("vitest_aliases", alias_map);
+                }
+            }
+        }
+
         // Apply test edges.
         for edge in test_edges {
             ctx.graph.add_edge(edge);
@@ -409,6 +472,14 @@ struct CompiledConfig {
     typecheck_exclude: GlobSet,
     /// Whether the config has any typecheck include patterns.
     has_typecheck: bool,
+    /// Pre-built `AliasMap` for resolve.alias entries only (used for non-test files).
+    resolve_alias_map: AliasMap,
+    /// Pre-built `AliasMap` with test.alias entries first, then resolve.alias entries
+    /// (used for test files). test.alias entries have higher priority because
+    /// [`AliasMap::resolve`] returns the first match.
+    test_alias_map: AliasMap,
+    /// Whether this config has any alias entries (either resolve or test).
+    has_aliases: bool,
 }
 
 /// Resolve a single file reference from a Vitest config.
@@ -608,6 +679,51 @@ fn expand_workspace_globs(globs: &[String], file_set: &FxHashSet<String>) -> Vec
         }
     }
     results
+}
+
+/// Converts Vitest config alias entries to a resolver [`AliasMap`].
+///
+/// Takes a slice of [`soll_vitest_config::types::AliasEntry`] values and
+/// produces an [`AliasMap`] with the same entries in the same order. The
+/// conversion is necessary because the vitest-config crate defines its own
+/// `AliasEntry` type (focused on extraction) while the resolver crate defines
+/// a separate type (focused on resolution).
+fn build_alias_map(entries: &[soll_vitest_config::types::AliasEntry]) -> AliasMap {
+    AliasMap {
+        entries: entries
+            .iter()
+            .map(|e| ResolverAliasEntry {
+                find: e.find.clone(),
+                replacement: e.replacement.clone(),
+            })
+            .collect(),
+    }
+}
+
+/// Builds a merged [`AliasMap`] with test aliases first, then resolve aliases.
+///
+/// `test.alias` entries come first so they take priority over `resolve.alias`
+/// entries when both define the same pattern, because [`AliasMap::resolve`]
+/// returns the first match. This mirrors Vitest's runtime behaviour where
+/// test-specific aliases override general resolve aliases.
+fn build_merged_alias_map(
+    test_aliases: &[soll_vitest_config::types::AliasEntry],
+    resolve_aliases: &[soll_vitest_config::types::AliasEntry],
+) -> AliasMap {
+    let mut entries = Vec::with_capacity(test_aliases.len() + resolve_aliases.len());
+    for e in test_aliases {
+        entries.push(ResolverAliasEntry {
+            find: e.find.clone(),
+            replacement: e.replacement.clone(),
+        });
+    }
+    for e in resolve_aliases {
+        entries.push(ResolverAliasEntry {
+            find: e.find.clone(),
+            replacement: e.replacement.clone(),
+        });
+    }
+    AliasMap { entries }
 }
 
 /// Known vitest config file extensions, tried in priority order.
