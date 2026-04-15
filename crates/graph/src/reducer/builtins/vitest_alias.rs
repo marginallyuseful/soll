@@ -15,6 +15,7 @@
 use std::path::Path;
 
 use rustc_hash::FxHashMap;
+use soll_core::path::RootRelativePath;
 use soll_core::FileId;
 use soll_resolver::alias::{AliasEntry as ResolverAliasEntry, AliasMap};
 use soll_vitest_config::types::VitestConfig;
@@ -113,7 +114,9 @@ impl SpecifierReducer for VitestAliasReducer {
             }
         }
 
-        // Extension probing via the pre-built index (O(1) per probe).
+        // Extension probing: try index, file_set, then VFS (same cascade as
+        // TsconfigPathsReducer) so alias resolution works in all pipeline modes.
+        let abs_candidate = ctx.root.join(&rewritten);
         if let Some(idx) = ctx.extension_index {
             if let Some(probed) =
                 soll_resolver::extension_probing::probe_extensions_with_index(&rewritten, idx)
@@ -127,6 +130,13 @@ impl SpecifierReducer for VitestAliasReducer {
             {
                 let probed_id = FileId::new(ctx.interner.intern(&probed));
                 return SpecifierResolution::Resolved { file_id: probed_id };
+            }
+        } else if let Some(resolved_path) =
+            soll_resolver::extension_probing::probe_extensions(&abs_candidate, ctx.vfs)
+        {
+            if let Some(rel) = RootRelativePath::from_absolute(&resolved_path, ctx.root) {
+                let file_id = FileId::from_root_relative(&rel, ctx.interner);
+                return SpecifierResolution::Resolved { file_id };
             }
         }
 
