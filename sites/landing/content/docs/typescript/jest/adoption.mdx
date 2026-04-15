@@ -1,0 +1,122 @@
+---
+title: Jest Adoption Guide
+description: Install and configure soll for Jest test selection in under 5 minutes
+---
+
+import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
+
+## Prerequisites
+
+- Node.js 18 or later
+- Jest 27 or later
+- A git repository (soll uses git to detect changed files)
+
+## Install
+
+<Tabs items={['npm', 'pnpm', 'yarn', 'bun']}>
+  <Tab value="npm">
+```bash
+npm install --save-dev @soll/jest
+```
+  </Tab>
+  <Tab value="pnpm">
+```bash
+pnpm add -D @soll/jest
+```
+  </Tab>
+  <Tab value="yarn">
+```bash
+yarn add -D @soll/jest
+```
+  </Tab>
+  <Tab value="bun">
+```bash
+bun add -D @soll/jest
+```
+  </Tab>
+</Tabs>
+
+## Configure
+
+Add the soll preset to your Jest configuration. The preset wires in a custom test sequencer and a watch mode plugin — no other configuration is needed.
+
+<Tabs items={['jest.config.ts', 'jest.config.json', 'package.json']}>
+  <Tab value="jest.config.ts">
+```ts title="jest.config.ts"
+export default {
+  preset: "@soll/jest",
+  // ... your existing configuration
+};
+```
+  </Tab>
+  <Tab value="jest.config.json">
+```json title="jest.config.json"
+{
+  "preset": "@soll/jest"
+}
+```
+  </Tab>
+  <Tab value="package.json">
+```json title="package.json"
+{
+  "jest": {
+    "preset": "@soll/jest"
+  }
+}
+```
+  </Tab>
+</Tabs>
+
+If you already have a `testSequencer` or `watchPlugins` configured, the preset values will be overridden by your config. In that case, add the soll components explicitly:
+
+```ts title="jest.config.ts"
+export default {
+  testSequencer: "@soll/jest/sequencer",
+  watchPlugins: [
+    "@soll/jest/watch-plugin",
+    // ... your other watch plugins
+  ],
+};
+```
+
+## Verify
+
+**First run** — soll builds the full import graph and runs all tests:
+
+```bash
+npx jest
+```
+
+All tests should run as usual. Soll builds the graph in the background on this first invocation.
+
+**Second run** — modify a source file and run again:
+
+```bash
+# Touch a source file to create a change
+git diff --name-only HEAD  # note which files changed
+
+npx jest
+```
+
+Soll detects the changed files, computes the transitive affected set, and tells Jest to run only the test files that depend on your changes. You should see fewer tests run than the first time.
+
+**Run all tests** — to bypass soll filtering:
+
+```bash
+npx jest --all            # disables sequencer filtering
+npx jest --watchAll       # disables watch plugin filtering
+```
+
+## What's happening
+
+When you run Jest with the soll preset:
+
+1. **The sequencer** builds an import graph from your source files (discovered via git), diffs against your branch's merge base to find changed files, computes the transitive closure of affected files, and filters Jest's test list to only the affected tests.
+
+2. **The watch plugin** re-runs this analysis on each file change, so watch mode always runs the minimal set of affected tests.
+
+Soll uses a native Rust binary (via Node.js bindings) for graph construction and affected-set computation, so this analysis adds minimal overhead to your test runs.
+
+## Next steps
+
+Read the [Jest User Guide](/docs/typescript/jest/guide) for details on watch mode behavior, CI integration patterns, and troubleshooting.
