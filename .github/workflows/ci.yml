@@ -230,7 +230,8 @@ jobs:
   publish-npm:
     needs: [scope, build-napi, check-packages]
     if: |
-      !cancelled() && (
+      !cancelled() &&
+      needs.check-packages.result == 'success' && (
         needs.scope.outputs.publish-npm == 'true' ||
         inputs.publish-npm == true
       )

@@ -1,4 +1,5 @@
 {
+  "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "target": "ESNext",
     "module": "ESNext",
@@ -6,9 +7,14 @@
     "types": ["bun-types"],
     "outDir": "dist",
     "declaration": true,
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
     "strict": true,
     "esModuleInterop": true,
-    "skipLibCheck": true
+    "skipLibCheck": true,
+    "paths": {
+      "-/*": ["../../*"]
+    }
   },
   "include": ["src"]
 }
