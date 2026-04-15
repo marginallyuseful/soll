@@ -116,7 +116,13 @@ describe("determineScope", () => {
 
   it("rebuilds everything when Cargo.lock changes", () => {
     const result = scope([], [file("Cargo.lock")]);
-    expect(result).toEqual({ buildCli: true, buildNapi: true, updateHomebrew: true, publishNpm: true });
+    expect(result).toEqual({
+      buildCli: true,
+      buildNapi: true,
+      updateHomebrew: true,
+      publishNpm: true,
+      deploySite: false,
+    });
   });
 
   it("marks build-cli when build-cli job is affected via annotation", () => {
@@ -160,7 +166,13 @@ describe("determineScope", () => {
 
   it("returns all false when only docs change", () => {
     const result = scope([], [file("docs/README.md")]);
-    expect(result).toEqual({ buildCli: false, buildNapi: false, updateHomebrew: false, publishNpm: false });
+    expect(result).toEqual({
+      buildCli: false,
+      buildNapi: false,
+      updateHomebrew: false,
+      publishNpm: false,
+      deploySite: false,
+    });
   });
 
   it("handles check-packages job annotation triggering npm publish", () => {
@@ -214,5 +226,36 @@ describe("determineScope", () => {
     // check-packages triggered but no needs expansion, so build-napi stays false
     expect(result.buildNapi).toBe(false);
     expect(result.buildCli).toBe(false);
+  });
+
+  it("marks site deploy when sites/landing/ is affected", () => {
+    const result = scope(
+      [file("sites/landing/content/docs/index.mdx")],
+      [file("sites/landing/content/docs/index.mdx")],
+    );
+    expect(result.deploySite).toBe(true);
+    expect(result.buildCli).toBe(false);
+    expect(result.buildNapi).toBe(false);
+  });
+
+  it("marks site deploy when sites/landing/src changes", () => {
+    const result = scope(
+      [file("sites/landing/src/app/page.tsx")],
+      [file("sites/landing/src/app/page.tsx")],
+    );
+    expect(result.deploySite).toBe(true);
+  });
+
+  it("does not mark site deploy when only Rust crates change", () => {
+    const result = scope(
+      [file("crates/core/src/lib.rs"), file("crates/cli/src/main.rs")],
+      [file("crates/core/src/lib.rs")],
+    );
+    expect(result.deploySite).toBe(false);
+  });
+
+  it("does not mark site deploy on Cargo.lock change", () => {
+    const result = scope([], [file("Cargo.lock")]);
+    expect(result.deploySite).toBe(false);
   });
 });

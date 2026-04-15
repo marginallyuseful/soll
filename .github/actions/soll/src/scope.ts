@@ -12,6 +12,7 @@ export interface ScopeOutputs {
   buildNapi: boolean;
   updateHomebrew: boolean;
   publishNpm: boolean;
+  deploySite: boolean;
 }
 
 /**
@@ -22,6 +23,7 @@ const PATH_JOB_RULES: ReadonlyArray<[prefix: string, job: string]> = [
   ["crates/cli/", "build-cli"],
   ["crates/napi/", "build-napi"],
   ["packages/", "check-packages"],
+  ["sites/landing/", "deploy-site"],
 ];
 
 /**
@@ -86,7 +88,7 @@ export function determineScope(
 ): ScopeOutputs {
   // Cargo.lock changes affect all Rust builds
   if (changedFiles.some((f) => f.path === "Cargo.lock")) {
-    return { buildCli: true, buildNapi: true, updateHomebrew: true, publishNpm: true };
+    return { buildCli: true, buildNapi: true, updateHomebrew: true, publishNpm: true, deploySite: false };
   }
 
   const allFiles = dedup([...affectedFiles, ...changedFiles]);
@@ -120,6 +122,7 @@ export function determineScope(
     // Forward propagation: publish when the corresponding artifact is rebuilt
     updateHomebrew: buildCli || allJobs.has("publish-homebrew") || allJobs.has("update-homebrew"),
     publishNpm: buildNapi || allJobs.has("publish-npm") || allJobs.has("check-packages"),
+    deploySite: allJobs.has("deploy-site"),
   };
 }
 
