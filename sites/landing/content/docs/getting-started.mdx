@@ -1,0 +1,143 @@
+---
+title: Getting Started
+description: Install soll and set up your project in under 5 minutes
+---
+
+import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
+import { Callout } from 'fumadocs-ui/components/callout';
+
+## Install the CLI
+
+<Tabs items={['Homebrew', 'Direct download']}>
+  <Tab value="Homebrew">
+```bash
+brew tap marginallyuseful/tap
+brew install soll
+```
+  </Tab>
+  <Tab value="Direct download">
+Download prebuilt binaries from [GitHub Releases](https://github.com/marginallyuseful/soll/releases) for macOS (arm64, x64) and Linux (x64, arm64).
+  </Tab>
+</Tabs>
+
+Verify the installation:
+
+```bash
+soll --version
+```
+
+## Set up your project
+
+Run `soll diagnose` from your project root. It scans your codebase and recommends which resolution strategies to enable:
+
+```bash
+soll diagnose
+```
+
+This prints a recommended `soll.toml` to stdout. Review it, then write it to disk:
+
+```bash
+soll diagnose --write
+```
+
+Commit the generated `soll.toml` so your team shares the same configuration.
+
+### What diagnose detects
+
+| Provision | What it enables |
+|---|---|
+| `file-relative` | Resolve `./foo` style relative imports |
+| `tsconfig-paths` | Resolve path aliases from `tsconfig.json` |
+| `workspaces` | Cross-package resolution in monorepos |
+| `package-manager` | Resolve bare specifiers via `node_modules` |
+| `barrels` | Track barrel file (index.ts) re-exports for precise scoping |
+
+## Explore your import graph
+
+Pick any source file and inspect it:
+
+```bash
+soll inspect src/components/Button.tsx
+```
+
+Paths are relative to the git root. The output is JSON:
+
+```json
+{
+  "data": {
+    "path": "src/components/Button.tsx",
+    "imports": [
+      { "path": "src/utils/classnames.ts", "specifier": "../utils/classnames" }
+    ],
+    "importedBy": [
+      { "path": "src/pages/Home.tsx", "specifier": "./Button" }
+    ]
+  },
+  "errors": []
+}
+```
+
+- **imports** — files this file depends on
+- **importedBy** — files that depend on this file (what breaks if you change it)
+
+### Visualize as SVG
+
+```bash
+soll inspect src/components/Button.tsx --format svg --output graph.svg
+```
+
+## Compute the affected set
+
+The core use case: given a set of changes, what else is affected?
+
+```bash
+# From a git diff against main
+soll affected --base main
+
+# From explicit files
+soll affected --changed src/utils/classnames.ts
+
+# Including lockfile changes
+soll affected --base main --lockfile-diff pnpm-lock.yaml
+```
+
+### Understand why a file was included
+
+```bash
+soll affected --base main --explain
+```
+
+Each affected file gets a `reason` and `via` chain showing the import path that caused inclusion.
+
+## Troubleshooting
+
+If `soll inspect` shows unresolved imports in the `errors` array:
+
+- **Missing provision** — re-run `soll diagnose --write` to pick up new resolution strategies
+- **Path alias not found** — check your `tsconfig.json` `paths` entries and ensure `tsconfig-paths = true` in `soll.toml`
+- **Workspace package not resolved** — enable the `workspaces` provision
+
+For more diagnostic detail:
+
+```bash
+soll inspect src/problem-file.ts --debug
+```
+
+To bypass the cache and re-parse everything:
+
+```bash
+soll affected --base main --no-cache
+```
+
+## Next steps
+
+Pick your test runner and follow the adoption guide:
+
+- **[Jest](/docs/typescript/jest/adoption)** — `@soll/jest` preset
+- **[Vitest](/docs/typescript/vitest/adoption)** — CLI-based filtering
+- **[Bun](/docs/typescript/bun/adoption)** — `@soll/bun` preload script
+- **[Cargo Test](/docs/rust/cargo-test/adoption)** — scoped crate testing
+- **[JUnit 5](/docs/kotlin/junit/adoption)** — JNI-based test filtering
+- **[GitHub Actions](/docs/github-actions/adoption)** — scoped CI workflows
+
+Or explore the [CLI Reference](/docs/cli) for the full command documentation.

@@ -3,4 +3,101 @@ title: soll inspect
 description: Inspect a single file's imports and dependents
 ---
 
-*This reference is under construction.*
+Shows the forward (imports) and reverse (importedBy) edges for a single file. Use this to explore the import graph and troubleshoot resolution issues.
+
+## Basic usage
+
+```bash
+soll inspect src/components/Button.tsx
+```
+
+Paths are relative to the git root. Output is JSON:
+
+```json
+{
+  "data": {
+    "path": "src/components/Button.tsx",
+    "imports": [
+      { "path": "src/utils/classnames.ts", "specifier": "../utils/classnames" }
+    ],
+    "importedBy": [
+      { "path": "src/pages/Home.tsx", "specifier": "./Button" },
+      { "path": "src/pages/Settings.tsx", "specifier": "../../components/Button" }
+    ]
+  },
+  "errors": []
+}
+```
+
+- **imports** — files this file depends on (forward edges)
+- **importedBy** — files that depend on this file (reverse edges)
+- **errors** — unresolved imports, parse errors, or other diagnostics
+
+## SVG output
+
+Visualize the dependency neighborhood as a graph:
+
+```bash
+soll inspect src/components/Button.tsx --format svg --output graph.svg
+```
+
+Without `--output`, SVG is written to stdout.
+
+## Filtering edges
+
+### Hide annotation keys
+
+```bash
+soll inspect src/foo.ts --hide annotations
+```
+
+### Show only specific annotations
+
+```bash
+soll inspect src/foo.ts --show testCase,jestMock
+```
+
+### Exclude edges by predicate
+
+```bash
+soll inspect src/foo.ts --exclude kind=TypeOnly
+```
+
+### Include only matching edges
+
+```bash
+soll inspect src/foo.ts --include kind=Resolved
+```
+
+## Provisions and collectors
+
+Same as [`soll affected`](/docs/cli/affected) — provisions and collectors control which resolution strategies and fact extractors run:
+
+```bash
+soll inspect src/foo.ts --provision tsconfig-paths
+soll inspect src/foo.ts --collectors test-case
+soll inspect src/foo.ts --core-only
+```
+
+These are typically set in `soll.toml` rather than passed per-invocation.
+
+## Other flags
+
+| Flag | Description |
+|---|---|
+| `--strict` | Exit 1 if the `errors` array is non-empty |
+| `--debug` | Include informational diagnostics (barrel warnings, etc.) |
+| `--no-cache` | Disable the on-disk facts cache; re-parse everything |
+| `--include-untracked` | Include untracked files in discovery |
+
+## Troubleshooting with inspect
+
+When `soll affected` produces unexpected results, `inspect` is your first debugging tool:
+
+1. **File not in the graph?** — inspect it. If soll can't find it, check that it's git-tracked or use `--include-untracked`.
+
+2. **Missing import edge?** — inspect the importing file. Check `errors` for unresolved specifiers. Common fix: re-run `soll diagnose --write` to enable the right provisions.
+
+3. **Too many dependents?** — inspect the file. A large `importedBy` list often means the file is widely imported (possibly a barrel). Enable the `barrels` provision for more precise scoping.
+
+4. **Wrong resolution?** — inspect both files. Compare the `specifier` in the edge against what you expect. Path alias issues show up here.

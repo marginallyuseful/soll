@@ -1,6 +1,106 @@
 ---
 title: Cargo Test Adoption Guide
-description: Install and configure soll for Rust test selection
+description: Install and configure soll for scoped Rust test selection in under 5 minutes
 ---
 
-*This guide is under construction.*
+import { Callout } from 'fumadocs-ui/components/callout';
+
+<Callout type="info">
+**Prerequisite:** [Install the soll CLI](/docs/getting-started) and run `soll diagnose --write` in your project first.
+</Callout>
+
+## Prerequisites
+
+- Rust toolchain (cargo, rustc)
+- A git repository (soll uses git to detect changed files)
+- The `soll` CLI installed and `soll.toml` configured
+
+## How it works
+
+Soll parses `use` declarations, `mod` items, and `extern crate` statements using tree-sitter. It discovers your Cargo workspace by reading `Cargo.toml` files, including glob members, path dependencies, and non-standard source paths.
+
+When files change, `soll affected` computes the transitive affected set. You derive the affected crates from the file paths and scope your `cargo test` run to just those crates.
+
+## Configure
+
+Soll auto-detects Cargo workspaces. Run diagnose and verify:
+
+```bash
+soll diagnose --write
+```
+
+Check that soll sees your project structure:
+
+```bash
+# Inspect a source file
+soll inspect crates/my-crate/src/lib.rs
+
+# You should see mod declarations and use imports in the output
+```
+
+## Usage
+
+### Local development
+
+```bash
+# See which crates are affected by your changes
+soll affected --base main | jq -r '.data.files[].path' | \
+  grep '^crates/' | sed 's|crates/\([^/]*\)/.*|\1|' | sort -u
+
+# Run tests for affected crates only
+CRATES=$(soll affected --base main | jq -r '.data.files[].path' | \
+  grep '^crates/' | sed 's|crates/\([^/]*\)/.*|\1|' | sort -u)
+
+for crate in $CRATES; do
+  cargo test -p "$crate"
+done
+```
+
+### CI script
+
+```bash
+#!/bin/bash
+set -euo pipefail
+
+# Compute affected crates
+AFFECTED_CRATES=$(soll affected --base main | \
+  jq -r '.data.files[].path' | \
+  grep '^crates/' | \
+  sed 's|crates/\([^/]*\)/.*|\1|' | \
+  sort -u)
+
+if [ -z "$AFFECTED_CRATES" ]; then
+  echo "No affected crates — skipping tests"
+  exit 0
+fi
+
+# Run tests for each affected crate
+for crate in $AFFECTED_CRATES; do
+  echo "Testing $crate"
+  cargo test -p "$crate"
+done
+```
+
+### Understand what's affected
+
+```bash
+# Full affected set with import chain explanations
+soll affected --base main --explain
+
+# See what depends on a specific file
+soll inspect crates/core/src/lib.rs
+```
+
+## Verify
+
+**Check coverage** — modify a file in one crate and verify only that crate (and its dependents) show up:
+
+```bash
+soll affected --changed crates/core/src/types.rs
+```
+
+The result should include files in `crates/core/` and any crate that depends on it, but not unrelated crates.
+
+## Next steps
+
+Read the [Cargo Test User Guide](/docs/rust/cargo-test/guide) for `#[cfg(test)]` detection, workspace patterns, and CI optimization.

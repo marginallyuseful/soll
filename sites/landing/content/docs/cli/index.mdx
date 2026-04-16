@@ -18,9 +18,13 @@ brew install soll
 
 Download prebuilt binaries from [GitHub Releases](https://github.com/marginallyuseful/soll/releases) for macOS (arm64, x64) and Linux (x64, arm64).
 
+## First steps
+
+After installing, run `soll diagnose --write` to auto-detect your project and generate a `soll.toml`. See the [Getting Started guide](/docs/getting-started) for a complete walkthrough.
+
 ## Commands
 
 - **[`soll affected`](/docs/cli/affected)** — compute the set of files affected by a change
 - **[`soll inspect`](/docs/cli/inspect)** — inspect a single file's imports and dependents
-- **[`soll config`](/docs/cli/config)** — show active configuration
-- **`soll diagnose`** — auto-detect required provisions and show diagnostics
+- **[`soll config`](/docs/cli/config)** — show active configuration and soll.toml reference
+- **`soll diagnose`** — auto-detect required provisions and write `soll.toml`

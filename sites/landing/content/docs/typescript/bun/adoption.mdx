@@ -1,6 +1,96 @@
 ---
 title: Bun Adoption Guide
-description: Install and configure soll for Bun test selection
+description: Install and configure soll for Bun test selection in under 5 minutes
 ---
 
-*This guide is under construction.*
+import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
+import { Callout } from 'fumadocs-ui/components/callout';
+
+<Callout type="info">
+**Prerequisite:** [Install the soll CLI](/docs/getting-started) and run `soll diagnose --write` in your project first.
+</Callout>
+
+## Prerequisites
+
+- Bun 1.0 or later
+- A git repository (soll uses git to detect changed files)
+- The `soll` CLI installed and `soll.toml` configured
+
+## Install
+
+<Tabs items={['bun', 'npm', 'pnpm']}>
+  <Tab value="bun">
+```bash
+bun add -D @soll/bun
+```
+  </Tab>
+  <Tab value="npm">
+```bash
+npm install --save-dev @soll/bun
+```
+  </Tab>
+  <Tab value="pnpm">
+```bash
+pnpm add -D @soll/bun
+```
+  </Tab>
+</Tabs>
+
+## Configure
+
+Add the soll preload script to your `bunfig.toml`:
+
+```toml title="bunfig.toml"
+[test]
+preload = ["@soll/bun/preload"]
+```
+
+That's it. When you run `bun test`, soll intercepts test file loading and replaces non-affected test files with empty modules. Affected tests and all non-test dependencies pass through normally.
+
+## Verify
+
+**First run** — soll builds the full import graph and runs all tests:
+
+```bash
+bun test
+```
+
+All tests should run as usual. Soll builds the graph in the background on this first invocation.
+
+**Second run** — modify a source file and run again:
+
+```bash
+# Note which files changed
+git diff --name-only HEAD
+
+bun test
+```
+
+Soll detects the changed files, computes the transitive affected set, and skips tests that aren't affected. You should see fewer tests run than the first time.
+
+**Troubleshoot** — if tests aren't being filtered as expected, use the CLI to inspect:
+
+```bash
+# Check what soll thinks is affected
+soll affected --changed src/utils/helpers.ts
+
+# Inspect a specific file's dependencies
+soll inspect src/utils/helpers.ts
+```
+
+## What's happening
+
+The preload script:
+
+1. Discovers the git root and computes changed files via `git diff`
+2. Builds the import graph using the soll native addon
+3. Computes the transitive affected set from the changed files
+4. Hooks into Bun's plugin system to intercept test file loading
+5. Replaces non-affected test files with empty modules (`export {}`)
+6. Passes affected tests and all non-test dependencies through normally
+
+If anything goes wrong (git unavailable, native addon missing), the preload falls back silently and lets all tests run.
+
+## Next steps
+
+Read the [Bun User Guide](/docs/typescript/bun/guide) for watch mode, mock detection, and CI integration patterns.

@@ -3,4 +3,115 @@ title: GitHub Actions Adoption Guide
 description: Enable soll-powered CI scoping for GitHub Actions workflows
 ---
 
-*This guide is under construction.*
+import { Callout } from 'fumadocs-ui/components/callout';
+
+<Callout type="info">
+**Prerequisite:** [Install the soll CLI](/docs/getting-started) and run `soll diagnose --write` in your project first.
+</Callout>
+
+## Prerequisites
+
+- GitHub Actions workflows in `.github/workflows/`
+- A git repository
+- The `soll` CLI installed and `soll.toml` configured
+
+## How it works
+
+Soll treats GitHub Actions workflow files as a language. It parses YAML workflow files to understand:
+
+- **`uses:` references** — which jobs reference which actions
+- **`needs:` dependencies** — which jobs depend on each other
+
+These relationships become edges in the import graph. When you change a workflow file or an action it references, soll computes exactly which jobs are affected.
+
+## Configure
+
+Soll auto-detects `.github/workflows/*.yml` files. No extra configuration is needed beyond `soll.toml`.
+
+Verify that soll sees your workflows:
+
+```bash
+soll inspect .github/workflows/ci.yml
+```
+
+You should see edges in the `imports` array pointing to referenced actions and other workflow files.
+
+## Usage
+
+### See which workflows are affected
+
+```bash
+# From a git diff
+soll affected --base main | jq -r '.data.files[].path' | grep '.github/'
+
+# With explanations
+soll affected --base main --explain | \
+  jq '.data.files[] | select(.path | startswith(".github/"))'
+```
+
+### Scope CI to affected jobs
+
+Use `soll affected` in a setup step to compute which jobs need to run, then use GitHub Actions' conditional execution:
+
+```yaml title=".github/workflows/ci.yml"
+jobs:
+  scope:
+    runs-on: ubuntu-latest
+    outputs:
+      affected: ${{ steps.affected.outputs.files }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Install soll
+        run: |
+          brew tap marginallyuseful/tap
+          brew install soll
+      - name: Compute affected files
+        id: affected
+        run: |
+          FILES=$(soll affected --base origin/main | jq -c '.data.files[].path')
+          echo "files=$FILES" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: scope
+    if: contains(needs.scope.outputs.affected, 'src/')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm run build
+
+  test:
+    needs: scope
+    if: contains(needs.scope.outputs.affected, 'src/')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm test
+```
+
+### Understand the dependency chain
+
+```bash
+# See why a workflow was included in the affected set
+soll affected --base main --explain | \
+  jq '.data.files[] | select(.path == ".github/workflows/ci.yml")'
+```
+
+## Verify
+
+**Check that soll sees your workflows:**
+
+```bash
+soll inspect .github/workflows/ci.yml
+```
+
+**Check scoping accuracy** — modify a single action and verify only the jobs that reference it show up:
+
+```bash
+soll affected --changed .github/workflows/ci.yml
+```
+
+## Next steps
+
+Read the [GitHub Actions User Guide](/docs/github-actions/guide) for advanced patterns like matrix scoping and composite action dependencies.

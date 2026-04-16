@@ -3,4 +3,92 @@ title: soll config
 description: Configuration reference for soll.toml
 ---
 
-*This reference is under construction.*
+Shows the active configuration after merging `soll.toml` with any CLI overrides.
+
+## View active config
+
+```bash
+soll config
+```
+
+Shows the resolved configuration as it would be used by `soll affected` or `soll inspect`. CLI flags (`--provision`, `--collector`, `--core-only`) are merged on top of `soll.toml`.
+
+```bash
+# See config with additional provisions
+soll config --provision tsconfig-paths --provision workspaces
+```
+
+## soll.toml
+
+The configuration file lives at the root of your git repository. Generate it automatically:
+
+```bash
+soll diagnose --write
+```
+
+### Structure
+
+```toml title="soll.toml"
+[resolve]
+file-relative = true      # Resolve ./foo style relative imports
+tsconfig-paths = false     # Resolve tsconfig.json path aliases
+workspaces = true          # Cross-package resolution in monorepos
+package-manager = true     # Resolve bare specifiers via node_modules
+# Workspaces resolved 72 specifier(s)
+# PackageManager resolved 87 specifier(s)
+
+[analysis]
+barrels = true             # Track barrel file re-exports
+
+[cache]
+source-versioned = true    # Invalidate cache when soll binary changes
+```
+
+### `[resolve]` — provisions
+
+Each key enables a resolution strategy. `soll diagnose` recommends which to enable based on your project:
+
+| Key | Default | What it does |
+|---|---|---|
+| `file-relative` | `false` | Resolve `./foo` / `../bar` relative imports |
+| `tsconfig-paths` | `false` | Map `tsconfig.json` `paths` aliases to file paths |
+| `workspaces` | `false` | Resolve cross-package imports in monorepos |
+| `package-manager` | `false` | Walk `node_modules` for bare specifiers |
+
+### `[analysis]` — analysis features
+
+| Key | Default | What it does |
+|---|---|---|
+| `barrels` | `false` | Classify barrel files (index.ts re-exports) for precise affected-set scoping |
+| `rust-test-filters` | `false` | Detect `#[test]` and `#[cfg(test)]` for Rust test filtering |
+
+### `[cache]` — cache behavior
+
+| Key | Default | What it does |
+|---|---|---|
+| `source-versioned` | `true` | Include soll's binary hash in the cache key, so upgrading soll invalidates the cache. Set to `false` if soll is the project itself. |
+
+## CLI overrides
+
+Flags override `soll.toml` for a single invocation:
+
+```bash
+# Add a provision on top of soll.toml
+soll affected --base main --provision barrels
+
+# Add a collector
+soll affected --base main --collector jest-mock
+
+# Disable everything (pure core pipeline)
+soll affected --base main --core-only
+```
+
+## Regenerating config
+
+When your project changes (new tsconfig paths, new workspace packages, new package manager), re-run diagnose:
+
+```bash
+soll diagnose --write
+```
+
+This overwrites `soll.toml` with fresh recommendations. Review the diff before committing.

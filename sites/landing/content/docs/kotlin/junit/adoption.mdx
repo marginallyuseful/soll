@@ -1,6 +1,118 @@
 ---
 title: JUnit 5 Adoption Guide
-description: Install and configure soll for JUnit 5 test selection
+description: Install and configure soll for JUnit 5 test filtering
 ---
 
-*This guide is under construction.*
+import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
+import { Callout } from 'fumadocs-ui/components/callout';
+
+<Callout type="info">
+**Prerequisite:** [Install the soll CLI](/docs/getting-started) and run `soll diagnose --write` in your project first.
+</Callout>
+
+## Prerequisites
+
+- JDK 17 or later
+- JUnit 5
+- Maven or Gradle
+- A git repository (soll uses git to detect changed files)
+- The `soll` CLI installed and `soll.toml` configured
+
+## How it works
+
+Soll parses Kotlin `import` and `package` declarations using tree-sitter, discovers your project structure via Maven (`pom.xml`) or Gradle, and computes the transitive affected set when files change.
+
+The JNI bindings expose graph building and affected-set queries directly to JVM code, so test filtering happens in-process without shelling out to the CLI.
+
+## Configure
+
+Soll auto-detects Maven and Gradle projects. Run diagnose and verify:
+
+```bash
+soll diagnose --write
+```
+
+Check that soll can parse your Kotlin sources:
+
+```bash
+soll inspect src/main/kotlin/com/example/UserService.kt
+```
+
+You should see `import` edges to other Kotlin files in the `imports` array.
+
+## JNI integration
+
+The soll JNI bindings expose three methods on `dev.marginallyuseful.soll.Soll`:
+
+```java
+public class Soll {
+    public static native String buildGraph(String root, String filesJson);
+    public static native String getAffectedFiles(String changedFilesJson);
+    public static native String getAffectedTests(
+        String changedFilesJson, String testFilesJson
+    );
+}
+```
+
+Call `buildGraph` once at the start of your test run. Then call `getAffectedTests` with the list of changed files and your test file paths. The result is a JSON array of affected test file paths.
+
+## CLI-based usage
+
+For simpler setups, use the CLI to compute affected files and pass them to your build tool:
+
+### Gradle
+
+```bash
+#!/bin/bash
+set -euo pipefail
+
+AFFECTED=$(soll affected --base main | \
+  jq -r '.data.files[].path' | \
+  grep -E '\.kt$' | \
+  grep 'src/test/' | \
+  sed 's|.*/src/test/kotlin/||; s|/|.|g; s|\.kt$||')
+
+if [ -z "$AFFECTED" ]; then
+  echo "No affected tests — skipping"
+  exit 0
+fi
+
+# Build a --tests filter for Gradle
+FILTER=$(echo "$AFFECTED" | sed 's/^/--tests /' | tr '\n' ' ')
+./gradlew test $FILTER
+```
+
+### Maven
+
+```bash
+#!/bin/bash
+set -euo pipefail
+
+AFFECTED=$(soll affected --base main | \
+  jq -r '.data.files[].path' | \
+  grep -E '\.kt$' | \
+  grep 'src/test/' | \
+  sed 's|.*/src/test/kotlin/||; s|/|.|g; s|\.kt$||' | \
+  paste -sd, -)
+
+if [ -z "$AFFECTED" ]; then
+  echo "No affected tests — skipping"
+  exit 0
+fi
+
+mvn test -Dtest="$AFFECTED"
+```
+
+## Verify
+
+**Check coverage** — modify a source file and see what tests are affected:
+
+```bash
+soll affected --changed src/main/kotlin/com/example/UserService.kt
+```
+
+The result should include test files that import `UserService` (directly or transitively).
+
+## Next steps
+
+Read the [JUnit 5 User Guide](/docs/kotlin/junit/guide) for Spring route detection, annotation processing, and CI integration.

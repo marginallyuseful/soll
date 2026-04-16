@@ -3,4 +3,158 @@ title: soll affected
 description: Compute the set of files affected by a change
 ---
 
-*This reference is under construction.*
+import { Callout } from 'fumadocs-ui/components/callout';
+
+Computes the transitive set of source files affected by a change. This is soll's primary command — it answers "what do I need to re-run?"
+
+## Basic usage
+
+```bash
+# Diff against a branch
+soll affected --base main
+
+# Explicit changed files
+soll affected --changed src/utils/helpers.ts src/api/client.ts
+```
+
+Output is JSON:
+
+```json
+{
+  "data": {
+    "files": [
+      { "path": "src/utils/helpers.ts" },
+      { "path": "src/utils/__tests__/helpers.test.ts" },
+      { "path": "src/api/client.ts" },
+      { "path": "src/api/__tests__/client.test.ts" }
+    ],
+    "changedFiles": ["src/utils/helpers.ts", "src/api/client.ts"],
+    "nodeCount": 142,
+    "edgeCount": 387
+  },
+  "errors": []
+}
+```
+
+## Change detection
+
+### From git diff
+
+```bash
+soll affected --base main
+```
+
+Computes changed files via `git diff` against the given ref. This is the most common usage in CI.
+
+### From explicit files
+
+```bash
+soll affected --changed src/foo.ts src/bar.ts
+```
+
+Overrides automatic change detection. Useful for testing or when you already know which files changed.
+
+### From explicit file list with discovery override
+
+```bash
+soll affected --files src/a.ts src/b.ts src/c.ts --changed src/a.ts
+```
+
+When `--files` is provided, only those files are included in the graph (overrides git-based discovery). Combine with `--changed` to specify which of those files changed.
+
+### Including untracked files
+
+```bash
+soll affected --base main --include-untracked
+```
+
+By default with `--base`, only git-tracked files are discovered. Use `--include-untracked` to also scan for new files not yet committed.
+
+## Lockfile changes
+
+When dependency versions change, files importing those dependencies are affected too.
+
+```bash
+# Compare two lockfile versions
+soll affected --changed src/a.ts \
+  --lockfile-old pnpm-lock.yaml.bak \
+  --lockfile-new pnpm-lock.yaml
+
+# Diff a lockfile against its git HEAD version
+soll affected --base main --lockfile-diff pnpm-lock.yaml
+```
+
+## Explain mode
+
+```bash
+soll affected --base main --explain
+```
+
+Switches the output from plain paths to objects with `path`, `reason`, and `via` fields:
+
+```json
+{
+  "data": {
+    "files": [
+      {
+        "path": "src/api/client.test.ts",
+        "reason": "transitive",
+        "via": ["src/api/client.ts", "src/utils/helpers.ts"]
+      }
+    ]
+  }
+}
+```
+
+Truncate long chains with `--explain-depth`:
+
+```bash
+soll affected --base main --explain --explain-depth 2
+```
+
+## Provisions and collectors
+
+### Provisions
+
+Enable resolution strategies beyond core import/export matching:
+
+```bash
+soll affected --base main --provision tsconfig-paths --provision workspaces
+```
+
+Available provisions: `file-relative`, `tsconfig-paths`, `workspaces`, `package-manager`, `barrels`.
+
+These are typically set in `soll.toml` via `soll diagnose --write` rather than passed on every invocation.
+
+### Collectors
+
+Activate additional fact extraction:
+
+```bash
+soll affected --base main --collectors test-case,jest-mock
+```
+
+Available collectors: `test-case`, `jest-mock`, `dynamic-require`, `react-lazy`, `all`, `none`.
+
+### Core-only mode
+
+Strip all provisions and collectors for a minimal baseline:
+
+```bash
+soll affected --base main --core-only
+```
+
+## Other flags
+
+| Flag | Description |
+|---|---|
+| `--strict` | Exit 1 if the `errors` array is non-empty |
+| `--debug` | Include informational diagnostics (barrel warnings, etc.) |
+| `--no-cache` | Disable the on-disk facts cache; re-parse everything |
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | Success (errors may be present unless `--strict`) |
+| 1 | Hard failure, or `--strict` with non-empty errors |
