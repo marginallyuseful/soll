@@ -3,10 +3,401 @@ title: JUnit 5 User Guide
 description: Test filtering, Spring route detection, and CI integration for soll with JUnit 5
 ---
 
+import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
 import { Callout } from 'fumadocs-ui/components/callout';
 
 <Callout type="info">
 **Prerequisite:** [Install the soll CLI](/docs/getting-started) and run `soll diagnose --write` in your project first.
 </Callout>
 
-*This guide is under construction.*
+## How filtering works
+
+Soll parses Kotlin `import` and `package` declarations using tree-sitter, builds a dependency graph across all source files, then computes the transitive closure of affected files when a set of files changes.
+
+Two integration approaches are available:
+
+- **JNI (in-process):** The soll JNI bindings run graph queries inside the JVM. No subprocess is spawned. Faster, and usable from JUnit 5 extensions or Gradle test task configuration.
+- **CLI (shell-based):** Shell scripts call `soll affected`, filter the output to test class names, and pass them to Gradle `--tests` or Maven `-Dtest=`. Simpler to set up and easy to audit.
+
+Both approaches use the same graph engine. Choose JNI if you are embedding soll in a custom JUnit 5 extension or a Gradle plugin. Choose the CLI approach if you want a self-contained script with no JVM dependency on soll's native library.
+
+## Spring route detection
+
+Soll detects Spring Web annotation usages as graph edges. When a class annotated with `@RequestMapping`, `@GetMapping`, `@PostMapping`, `@PutMapping`, `@DeleteMapping`, or `@PatchMapping` changes, any test file that references those routes is included in the affected set.
+
+Detection is purely static — soll reads the annotation arguments at parse time. The following patterns are auto-detected:
+
+```kotlin
+@RestController
+@RequestMapping("/users")
+class UserController {
+
+    @GetMapping("/{id}")
+    fun getUser(@PathVariable id: Long): User { ... }
+
+    @PostMapping
+    fun createUser(@RequestBody body: CreateUserRequest): User { ... }
+}
+```
+
+When `UserController.kt` changes, any test that holds a reference to `UserController` (directly or transitively) is included. Tests that use `MockMvc` or `WebTestClient` with a hard-coded path string (`"/users/1"`) are not automatically linked — soll does not evaluate string values. To cover those, ensure the test file imports the controller class directly.
+
+## Gradle integration
+
+<Tabs items={['Script', 'Gradle task']}>
+<Tab value="Script">
+
+Save this as `scripts/test-affected.sh`:
+
+```bash
+#!/bin/bash
+set -euo pipefail
+
+AFFECTED=$(soll affected --base main | \
+  jq -r '.data.files[].path' | \
+  grep -E '\.kt$' | \
+  grep 'src/test/' | \
+  sed 's|.*/src/test/kotlin/||; s|/|.|g; s|\.kt$||')
+
+if [ -z "$AFFECTED" ]; then
+  echo "No affected tests."
+  exit 0
+fi
+
+FILTER=$(echo "$AFFECTED" | awk '{print "--tests " $0}' | tr '\n' ' ')
+./gradlew test $FILTER
+```
+
+Run it:
+
+```bash
+bash scripts/test-affected.sh
+```
+
+</Tab>
+<Tab value="Gradle task">
+
+Register a task in your root `build.gradle.kts`:
+
+```kotlin title="build.gradle.kts"
+tasks.register<Exec>("testAffected") {
+    description = "Run only the tests affected by changes since main."
+    group = "verification"
+
+    doFirst {
+        val raw = providers.exec {
+            commandLine(
+                "bash", "-c",
+                """soll affected --base main | \
+                   jq -r '.data.files[].path' | \
+                   grep -E '\.kt$' | \
+                   grep 'src/test/' | \
+                   sed 's|.*/src/test/kotlin/||; s|/|.|g; s|\.kt$||'"""
+            )
+        }.standardOutput.asText.get().trim()
+
+        if (raw.isEmpty()) {
+            println("No affected tests.")
+            // cancel execution by making the command a no-op
+            commandLine("true")
+            return@doFirst
+        }
+
+        val filters = raw.lines().flatMap { listOf("--tests", it) }
+        commandLine(listOf("./gradlew", "test") + filters)
+    }
+}
+```
+
+Run it:
+
+```bash
+./gradlew testAffected
+```
+
+</Tab>
+</Tabs>
+
+### Multi-module Gradle projects
+
+Soll discovers all modules from your Gradle build. Affected file paths contain the module directory, so you can scope test runs to only the affected modules:
+
+```bash
+#!/bin/bash
+set -euo pipefail
+
+# Collect affected Kotlin test files
+AFFECTED_PATHS=$(soll affected --base main | \
+  jq -r '.data.files[].path' | \
+  grep -E '\.kt$' | \
+  grep 'src/test/')
+
+if [ -z "$AFFECTED_PATHS" ]; then
+  echo "No affected tests."
+  exit 0
+fi
+
+# Derive Gradle module paths from file paths (e.g. user-service/src/test/... → :user-service)
+MODULES=$(echo "$AFFECTED_PATHS" | \
+  sed 's|/src/test/.*||' | \
+  sed 's|/|:|g; s|^|:|' | \
+  sort -u)
+
+# Build --tests filters
+TESTS=$(echo "$AFFECTED_PATHS" | \
+  sed 's|.*/src/test/kotlin/||; s|/|.|g; s|\.kt$||' | \
+  awk '{print "--tests " $0}' | tr '\n' ' ')
+
+for MODULE in $MODULES; do
+  ./gradlew "${MODULE}:test" $TESTS
+done
+```
+
+Cross-module imports create edges in the graph. When a class in `:core` changes, tests in `:user-service` that import that class are included automatically.
+
+## Maven integration
+
+<Tabs items={['Single module', 'Multi-module']}>
+<Tab value="Single module">
+
+```bash
+#!/bin/bash
+set -euo pipefail
+
+AFFECTED=$(soll affected --base main | \
+  jq -r '.data.files[].path' | \
+  grep -E '\.kt$' | \
+  grep 'src/test/' | \
+  sed 's|.*/src/test/kotlin/||; s|/|.|g; s|\.kt$||' | \
+  paste -sd, -)
+
+if [ -z "$AFFECTED" ]; then
+  echo "No affected tests."
+  exit 0
+fi
+
+mvn test -Dtest="$AFFECTED"
+```
+
+</Tab>
+<Tab value="Multi-module">
+
+```bash
+#!/bin/bash
+set -euo pipefail
+
+AFFECTED_PATHS=$(soll affected --base main | \
+  jq -r '.data.files[].path' | \
+  grep -E '\.kt$' | \
+  grep 'src/test/')
+
+if [ -z "$AFFECTED_PATHS" ]; then
+  echo "No affected tests."
+  exit 0
+fi
+
+# Group by Maven module directory
+declare -A MODULE_TESTS
+while IFS= read -r path; do
+  module=$(echo "$path" | sed 's|/src/test/.*||')
+  class=$(echo "$path" | sed 's|.*/src/test/kotlin/||; s|/|.|g; s|\.kt$||')
+  MODULE_TESTS[$module]+="$class,"
+done <<< "$AFFECTED_PATHS"
+
+for module in "${!MODULE_TESTS[@]}"; do
+  tests="${MODULE_TESTS[$module]%,}"   # strip trailing comma
+  mvn test -pl "$module" -Dtest="$tests"
+done
+```
+
+</Tab>
+</Tabs>
+
+## CI integration
+
+<Tabs items={['Gradle', 'Maven']}>
+<Tab value="Gradle">
+
+```yaml title=".github/workflows/test.yml"
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # required: soll needs full git history
+
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: temurin
+
+      - name: Compute affected tests
+        id: affected
+        run: |
+          AFFECTED=$(soll affected --base origin/main | \
+            jq -r '.data.files[].path' | \
+            grep -E '\.kt$' | \
+            grep 'src/test/' | \
+            sed 's|.*/src/test/kotlin/||; s|/|.|g; s|\.kt$||')
+          echo "classes=$AFFECTED" >> "$GITHUB_OUTPUT"
+
+      - name: Run affected tests
+        if: steps.affected.outputs.classes != ''
+        run: |
+          FILTER=$(echo "${{ steps.affected.outputs.classes }}" | \
+            awk '{print "--tests " $0}' | tr '\n' ' ')
+          ./gradlew test $FILTER
+
+      - name: No affected tests
+        if: steps.affected.outputs.classes == ''
+        run: echo "No affected tests. Skipping."
+```
+
+</Tab>
+<Tab value="Maven">
+
+```yaml title=".github/workflows/test.yml"
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # required: soll needs full git history
+
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: temurin
+
+      - name: Compute affected tests
+        id: affected
+        run: |
+          AFFECTED=$(soll affected --base origin/main | \
+            jq -r '.data.files[].path' | \
+            grep -E '\.kt$' | \
+            grep 'src/test/' | \
+            sed 's|.*/src/test/kotlin/||; s|/|.|g; s|\.kt$||' | \
+            paste -sd, -)
+          echo "classes=$AFFECTED" >> "$GITHUB_OUTPUT"
+
+      - name: Run affected tests
+        if: steps.affected.outputs.classes != ''
+        run: mvn test -Dtest="${{ steps.affected.outputs.classes }}"
+
+      - name: No affected tests
+        if: steps.affected.outputs.classes == ''
+        run: echo "No affected tests. Skipping."
+```
+
+</Tab>
+</Tabs>
+
+<Callout type="warn">
+`fetch-depth: 0` is required. By default `actions/checkout` fetches only a single commit, which means there is no merge base to diff against and soll will fall back to running all tests. Set `fetch-depth: 0` to fetch the full history.
+</Callout>
+
+## Multi-module projects
+
+Soll reads `pom.xml` module lists for Maven and uses the Gradle Tooling API (via JNI) for Gradle to discover the full module graph at startup. No manual configuration is needed.
+
+Cross-module imports create dependency edges. A change to `core/src/main/kotlin/com/example/core/Result.kt` will include test files in other modules that import `com.example.core.Result` — directly or transitively.
+
+To verify cross-module edges are resolved correctly:
+
+```bash
+soll inspect core/src/main/kotlin/com/example/core/Result.kt
+```
+
+Check `data.importedBy` — it should list files from other modules that depend on `Result`. If a module is missing, check that its source roots are covered by `soll.toml` (re-run `soll diagnose --write` if needed).
+
+## Annotation processing
+
+Soll detects annotation references statically by reading the source. If a class is annotated with `@Entity`, `@Component`, `@Service`, or similar, those annotations are tracked as edges to the annotation class itself.
+
+Generated code produced by annotation processors (Kapt, KSP) is not tracked. Generated sources are not present in the repository as plain `.kt` files, so soll has no way to parse them. Tests that depend solely on generated classes may not be included in the affected set when the annotation or annotated class changes.
+
+The conservative workaround: if you know a test depends on generated code, annotate the test class or a helper with an import of the source class that drives generation. That creates an explicit edge soll can follow.
+
+```kotlin
+// Ensure soll tracks this test when UserEntity changes
+import com.example.domain.UserEntity
+
+class UserRepositoryTest {
+    // tests that rely on UserEntity_ (generated metamodel)
+}
+```
+
+## Troubleshooting
+
+**All tests run on every change**
+
+Check what `soll affected` returns:
+
+```bash
+soll affected --base main
+```
+
+If the `files` array is large or contains every source file, git history may be too shallow. In CI ensure `fetch-depth: 0`. Locally confirm you are on a branch diverged from `main`. Also verify that Kotlin sources are listed as parsed:
+
+```bash
+soll diagnose
+```
+
+The output lists all discovered source roots. If a source root is missing, re-run `soll diagnose --write`.
+
+**A test is not included when it should be**
+
+Inspect the test file's import edges:
+
+```bash
+soll inspect src/test/kotlin/com/example/UserServiceTest.kt
+```
+
+Check `data.imports`. If an import is missing, verify the `package` declaration at the top of the source file matches the directory structure. Soll uses package declarations to resolve cross-file references — a mismatch causes edges to be dropped silently.
+
+**Missing import edges between files**
+
+Verify the source file:
+
+```bash
+soll inspect src/main/kotlin/com/example/UserService.kt
+```
+
+If `data.importedBy` is empty when you expect consumers, check that:
+
+1. The consuming file has an explicit `import com.example.UserService` statement (wildcard imports like `import com.example.*` are resolved where possible but may be incomplete).
+2. The `package` declaration in `UserService.kt` is `com.example`.
+
+**Spring routes not detected**
+
+Check that the controller uses fully-qualified or imported annotation names:
+
+```kotlin
+// Supported
+import org.springframework.web.bind.annotation.GetMapping
+
+// Not supported — soll cannot resolve unimported star-imported names in all cases
+import org.springframework.web.bind.annotation.*
+```
+
+If annotations are brought in via star import, add an explicit import for the annotation type soll should track, or re-run `soll diagnose --write` to check whether a Spring provision is available.
+
+**Generated code is not tracked**
+
+Expected behavior. Soll only tracks source files present in the repository. If a test fails after a change to an annotated class but was not included in the affected set, add an explicit import of the annotated class to the test file (see [Annotation processing](#annotation-processing) above).
+
+## Configuration reference
+
+These `soll.toml` keys are relevant to Kotlin/JVM projects:
+
+| Key | Description |
+|---|---|
+| `kotlin.spring-annotations = true` | Track Spring Web annotation usages as edges |
+| `kotlin.source-roots = [...]` | Explicit list of source root directories, used when auto-detection misses a non-standard layout |
+| `kotlin.test-source-roots = [...]` | Source roots that contain test files; used to distinguish production from test code in the affected-set output |
+| `jvm.build-tool = "gradle"` | Override build-tool detection (`"gradle"` or `"maven"`). Default: auto-detect |
+| `cache.source-versioned = true` | Invalidate the on-disk cache when the soll binary changes |
+
+Run `soll diagnose` at any time to check which provisions are active and whether the graph covers your source roots correctly.

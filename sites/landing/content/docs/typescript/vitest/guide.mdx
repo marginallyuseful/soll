@@ -9,4 +9,273 @@ import { Callout } from 'fumadocs-ui/components/callout';
 **Prerequisite:** [Install the soll CLI](/docs/getting-started) and run `soll diagnose --write` in your project first.
 </Callout>
 
-*This guide is under construction.*
+## How filtering works
+
+Soll does not integrate with Vitest's plugin system. Instead, you run `soll affected` as a separate step, extract test file paths from its JSON output, and pass them directly to `vitest run`.
+
+```bash
+soll affected --base main | jq -r '.data.files[].path' | grep -E '\.(test|spec)\.(ts|tsx|js|jsx)$' | xargs vitest run
+```
+
+Three things happen in that pipeline:
+
+1. `soll affected --base main` — computes the transitive affected set by diffing against `main` and walking the import graph
+2. `jq -r '.data.files[].path'` — extracts flat file paths from the JSON response
+3. `grep` + `xargs vitest run` — filters to test files and runs only those
+
+Because soll walks the full import graph, a change to `src/utils/helpers.ts` will include `src/utils/__tests__/helpers.test.ts` even if `helpers.ts` itself is not a test file.
+
+## Workspace support
+
+Soll detects `vitest.workspace.ts` (or `vitest.workspace.js`) and treats workspace project references as graph edges. A change to a shared package automatically marks tests in every consuming package as affected.
+
+To verify that your workspace is wired correctly:
+
+```bash
+soll inspect vitest.workspace.ts
+```
+
+The `imports` array should include paths to each workspace project's config file.
+
+### Scope to specific workspace projects
+
+When you want to run only the tests that belong to affected workspace projects, extract the project names from the affected file paths and use Vitest's `--project` flag:
+
+```bash
+# Get affected test files
+AFFECTED_FILES=$(soll affected --base main | jq -r '.data.files[].path')
+
+# Derive affected project names from package paths (adjust pattern to your layout)
+PROJECTS=$(echo "$AFFECTED_FILES" | grep -oP 'packages/\K[^/]+' | sort -u)
+
+if [ -z "$PROJECTS" ]; then
+  echo "No affected workspace projects — skipping"
+  exit 0
+fi
+
+# Run only those projects
+echo "$PROJECTS" | xargs -I{} vitest run --project {}
+```
+
+This avoids running every project when only one package changed.
+
+## Watch mode patterns
+
+Vitest's built-in watch mode (`vitest`) reruns tests whenever it detects a file change. It does not call soll internally — it uses its own module graph. The two tools serve different purposes:
+
+- **Vitest watch** — fast iteration during local development; reruns tests in the same process
+- **Soll affected** — static scoping for CI or pre-commit hooks; no runtime required
+
+A practical combination for local development is to keep `vitest` watch running in one terminal for fast feedback, and use a soll-powered script in another terminal (or as a pre-commit hook) to verify only the affected set before pushing.
+
+If you want a soll-aware watch loop without Vitest's built-in watcher, use a file-watching utility that calls the soll pipeline on each save:
+
+```bash
+# Example with watchexec
+watchexec --exts ts,tsx -- \
+  'soll affected --changed "$WATCHEXEC_COMMON_PATH" \
+    | jq -r ".data.files[].path" \
+    | grep -E "\.(test|spec)\.(ts|tsx)$" \
+    | xargs --no-run-if-empty vitest run --reporter=verbose'
+```
+
+Replace `watchexec` with any file-watching tool you prefer (`nodemon`, `chokidar-cli`, etc.).
+
+## CI integration
+
+### GitHub Actions workflow
+
+```yaml title=".github/workflows/test.yml"
+name: Test
+
+on:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0            # Required — soll needs full git history
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install soll
+        run: |
+          brew tap marginallyuseful/tap
+          brew install soll
+
+      - name: Run affected tests
+        run: |
+          TEST_FILES=$(soll affected --base origin/main \
+            | jq -r '.data.files[].path' \
+            | grep -E '\.(test|spec)\.(ts|tsx|js|jsx)$')
+
+          if [ -z "$TEST_FILES" ]; then
+            echo "No affected tests — skipping"
+            exit 0
+          fi
+
+          echo "$TEST_FILES" | xargs vitest run
+```
+
+The `fetch-depth: 0` checkout is required. Without full history, `git diff` cannot compute the merge base against `origin/main` and soll will produce an empty or incorrect affected set.
+
+### Handling "no affected tests"
+
+When the affected set contains no test files the script exits 0 with an informational message. GitHub Actions marks the step as passed. If you use branch protection rules that require the test job to pass, wrap the logic so the job always exits 0 rather than relying on Vitest's non-zero exit when given no files.
+
+## Config file detection
+
+Soll parses `vitest.config.ts` (and `.js`, `.mts`, `.mjs` variants) and extracts:
+
+- **`setupFiles`** / **`setupFilesAfterFramework`** — if a setup file changes, every test that Vitest would run with that setup is marked affected
+- **`environment` packages** — e.g. `jsdom`, `happy-dom`; if the resolved package changes, dependent tests are affected
+- **`resolve.alias` mappings** — alias targets are added as import edges
+
+To verify that your config file is being parsed:
+
+```bash
+soll inspect vitest.config.ts
+```
+
+Check the `imports` array. You should see edges to your setup files. If they are missing, the likely cause is that the file path in `setupFiles` uses a path alias that needs the `tsconfig-paths` provision enabled.
+
+If `vitest.config.ts` itself changes, soll will mark all tests that transitively depend on it as affected.
+
+## Monorepo usage
+
+In a monorepo with multiple packages and a Vitest workspace, filtering affected tests across packages follows the same pipeline — soll's workspace provision handles cross-package resolution automatically.
+
+### Full monorepo affected test run
+
+```bash
+#!/bin/bash
+set -euo pipefail
+
+AFFECTED=$(soll affected --base main)
+
+# All affected test files across all packages
+TEST_FILES=$(echo "$AFFECTED" | jq -r '.data.files[].path' \
+  | grep -E '\.(test|spec)\.(ts|tsx|js|jsx)$')
+
+if [ -z "$TEST_FILES" ]; then
+  echo "No affected tests"
+  exit 0
+fi
+
+echo "$TEST_FILES" | xargs vitest run
+```
+
+### Per-package runs with `--project`
+
+If your workspace project names match directory names under `packages/` or `apps/`, you can derive affected project names and run each project independently:
+
+```bash
+AFFECTED_DIRS=$(soll affected --base main \
+  | jq -r '.data.files[].path' \
+  | grep -oP '^(packages|apps)/\K[^/]+' \
+  | sort -u)
+
+for PROJECT in $AFFECTED_DIRS; do
+  echo "Running $PROJECT"
+  vitest run --project "$PROJECT"
+done
+```
+
+This is useful when projects have different environments (e.g., one uses `jsdom`, another uses `node`) and you want each to run in isolation.
+
+## Troubleshooting
+
+### All tests always run
+
+Run `soll affected --base main` and inspect the `data.files` array directly. If every file in the project appears, the most common causes are:
+
+- A barrel file (e.g. `src/index.ts`) is imported by almost everything and one of its re-exports changed. Enable `barrels = true` in `soll.toml` for more precise tracking.
+- A global setup file is affected. Check `soll inspect vitest.config.ts` — if the config file itself appears in `changedFiles`, all tests it influences will be affected.
+- The `workspaces` provision is not enabled and cross-package imports are unresolved, causing soll to fall back to conservative marking.
+
+Re-run `soll diagnose --write` to refresh your `soll.toml` with current project analysis.
+
+### Setup file change does not affect tests
+
+If you change a file listed in `setupFiles` and no tests appear in the affected set:
+
+```bash
+soll inspect vitest.config.ts
+```
+
+Check whether your setup file appears in the `imports` array. If it does not:
+
+- The path may use an alias that requires the `tsconfig-paths` provision
+- The `setupFiles` value may use a glob pattern that soll has not resolved yet
+
+Inspect the setup file directly to confirm it is in the graph:
+
+```bash
+soll inspect src/test/setup.ts
+```
+
+If `importedBy` is empty, soll cannot see the connection from the config to the setup file.
+
+### Config aliases not resolved
+
+If imports using `tsconfig.json` path aliases appear in `errors` when you run `soll inspect`, enable the `tsconfig-paths` provision:
+
+```toml title="soll.toml"
+[resolve]
+tsconfig-paths = true
+```
+
+Then re-inspect:
+
+```bash
+soll inspect src/components/Button.tsx
+```
+
+The `errors` array should be empty and the aliased imports should appear in `imports`.
+
+### Tracing why a file is affected
+
+Use `--explain` to see the chain of imports that caused a file to be included:
+
+```bash
+soll affected --base main --explain \
+  | jq '.data.files[] | select(.path | endswith(".test.ts"))'
+```
+
+Each entry includes `reason` (`direct` or `transitive`) and `via` (the import chain). This pinpoints which upstream change is responsible for a test appearing in the affected set.
+
+## Configuration reference
+
+These `soll.toml` keys are most relevant to Vitest projects:
+
+```toml title="soll.toml"
+[resolve]
+file-relative   = true   # Resolve ./foo relative imports (required for most projects)
+tsconfig-paths  = true   # Resolve path aliases from tsconfig.json
+workspaces      = true   # Cross-package resolution in monorepos
+package-manager = true   # Resolve bare specifiers via node_modules
+
+[analysis]
+barrels = true           # Track barrel file re-exports for precise scoping
+```
+
+| Key | When to enable |
+|---|---|
+| `tsconfig-paths` | Your project uses `paths` aliases in `tsconfig.json` (e.g. `@/components`) |
+| `workspaces` | You have a `vitest.workspace.ts` with multiple packages |
+| `package-manager` | Test helpers or fixtures are imported from `node_modules` |
+| `barrels` | You have `index.ts` re-export files and many tests are showing up unexpectedly |
+
+To regenerate after project changes:
+
+```bash
+soll diagnose --write
+```

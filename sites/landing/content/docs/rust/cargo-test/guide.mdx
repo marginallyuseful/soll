@@ -9,4 +9,227 @@ import { Callout } from 'fumadocs-ui/components/callout';
 **Prerequisite:** [Install the soll CLI](/docs/getting-started) and run `soll diagnose --write` in your project first.
 </Callout>
 
-*This guide is under construction.*
+## How filtering works
+
+Soll does not hook into cargo directly. It is a CLI tool: you call `soll affected`, parse the output, derive crate names from file paths, and pass those crate names to cargo.
+
+The pipeline looks like this:
+
+1. `soll affected` returns a JSON object whose `data.files` array contains every file transitively affected by the change.
+2. You extract crate names from those paths. For the conventional layout `crates/<name>/src/...`, the crate name is the second path segment.
+3. You run `cargo test -p <crate>` (or `cargo nextest run -p <crate>`) for each affected crate.
+
+```bash
+# Extract affected crate names from soll output
+CRATES=$(soll affected --base main | \
+  jq -r '.data.files[].path' | \
+  grep '^crates/' | \
+  sed 's|crates/\([^/]*\)/.*|\1|' | \
+  sort -u)
+
+for crate in $CRATES; do
+  cargo test -p "$crate"
+done
+```
+
+Nothing runs inside cargo's resolver or build system. Soll is purely a pre-step that tells you what to run.
+
+## `#[cfg(test)]` and `#[test]` detection
+
+Soll's `rust-test-filters` analysis option detects test modules (blocks annotated with `#[cfg(test)]`) and test functions (functions annotated with `#[test]`). When enabled, soll tracks which files contain tests so it can report which test files are affected, not just which source files.
+
+Enable it in `soll.toml`:
+
+```toml title="soll.toml"
+[analysis]
+rust-test-filters = true
+```
+
+With this option enabled:
+
+- Files that only contain test code are still included in the affected set when a dependency changes.
+- The `data.files` output will include test files even if the changed file itself has no tests.
+- Soll will not attempt to map individual `#[test]` function names to cargo's `--test` filter syntax — it operates at the file and crate level.
+
+<Callout type="info">
+`soll diagnose` will suggest enabling `rust-test-filters` if it detects test modules in your codebase. Run `soll diagnose --write` to apply the suggestion automatically.
+</Callout>
+
+## Workspace patterns
+
+Soll reads the `[workspace]` section of the root `Cargo.toml`. It follows `members` globs and resolves `path` dependencies to build the full crate graph.
+
+```toml title="Cargo.toml"
+[workspace]
+members = [
+  "crates/*",
+  "xtask",
+]
+```
+
+When a file in a shared crate changes, soll follows the dependency edges and includes every crate that depends on it — directly or transitively. This means a change to `crates/core/src/types.rs` will cause `crates/core`, `crates/resolver`, `crates/graph`, and any other crate that imports `core` to appear in the affected set.
+
+To list the affected crates for a specific changed file:
+
+```bash
+soll affected --changed crates/core/src/types.rs | \
+  jq -r '.data.files[].path' | \
+  grep '^crates/' | \
+  sed 's|crates/\([^/]*\)/.*|\1|' | \
+  sort -u
+```
+
+## CI integration
+
+### GitHub Actions with cargo test
+
+```yaml title=".github/workflows/test.yml"
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # required: soll needs full git history to find the merge base
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Run affected tests
+        run: |
+          CRATES=$(soll affected --base main | \
+            jq -r '.data.files[].path' | \
+            grep '^crates/' | \
+            sed 's|crates/\([^/]*\)/.*|\1|' | \
+            sort -u)
+
+          if [ -z "$CRATES" ]; then
+            echo "No affected crates — skipping tests"
+            exit 0
+          fi
+
+          for crate in $CRATES; do
+            echo "Testing $crate"
+            cargo test -p "$crate"
+          done
+```
+
+<Callout type="warn">
+`fetch-depth: 0` is required. The default checkout fetches only the tip commit. Without full history, soll cannot find the merge base and will conservatively report all files as affected.
+</Callout>
+
+### GitHub Actions with cargo nextest
+
+[cargo-nextest](https://nexte.st) supports `-p` for package filtering the same way cargo does. It also supports space-separated package lists via repeated `-p` flags or `--workspace` with `--exclude`.
+
+```yaml title=".github/workflows/test.yml"
+      - uses: taiki-e/install-action@nextest
+
+      - name: Run affected tests
+        run: |
+          CRATES=$(soll affected --base main | \
+            jq -r '.data.files[].path' | \
+            grep '^crates/' | \
+            sed 's|crates/\([^/]*\)/.*|\1|' | \
+            sort -u)
+
+          if [ -z "$CRATES" ]; then
+            echo "No affected crates — skipping tests"
+            exit 0
+          fi
+
+          # Build -p flags for nextest
+          PKGS=$(echo "$CRATES" | sed 's/^/-p /' | tr '\n' ' ')
+          cargo nextest run $PKGS
+```
+
+## Feature flags
+
+Soll sees `use` and `mod` relationships in source code. It does not evaluate `#[cfg(feature = "...")]` guards or the `[features]` section of `Cargo.toml`.
+
+If feature-gated code changes, soll will include all crates that depend on the crate containing that code, regardless of whether a downstream crate has the feature enabled. This is conservative by design: soll cannot know at static-analysis time which feature combinations your tests exercise.
+
+If you see more crates in the affected set than expected after a change behind a feature flag, this is the expected behavior. The set is a safe over-approximation.
+
+## Cross-crate dependencies
+
+`soll inspect` shows the edges for a specific file. Use it to understand how a change in a lib crate propagates to consumers.
+
+```bash
+soll inspect crates/core/src/lib.rs
+```
+
+The output includes:
+
+- `data.imports` — files this file depends on
+- `data.importedBy` — files that import this file
+
+For example, if `crates/resolver/src/lib.rs` imports `crates/core/src/types.rs`, changing `types.rs` will make both `core` and `resolver` appear in `soll affected` output.
+
+```bash
+# See everything that would be affected if you changed a shared type
+soll affected --changed crates/core/src/types.rs | jq '.data.files[].path'
+
+# Understand which files import a particular module
+soll inspect crates/core/src/types.rs | jq '.data.importedBy[].path'
+```
+
+Changing a type that is part of a public API in a lib crate is a high-blast-radius operation. Use `soll affected` before committing to verify the scope.
+
+## Troubleshooting
+
+**Wrong crate detected**
+
+If the derived crate name does not match your actual crate name (as declared in `[package] name` in `Cargo.toml`), the `cargo test -p` call will fail. This happens when the directory name differs from the crate name.
+
+Fix the path-to-crate derivation in your script to read the crate name from `Cargo.toml` instead:
+
+```bash
+# Read actual crate name from Cargo.toml rather than directory name
+path_to_crate_name() {
+  local path="$1"
+  local manifest
+  manifest=$(echo "$path" | sed 's|\(crates/[^/]*\)/.*|\1/Cargo.toml|')
+  cargo metadata --manifest-path "$manifest" --no-deps --format-version 1 | \
+    jq -r '.packages[0].name'
+}
+```
+
+**Missing edges**
+
+If soll is not including a file you expect to be affected, run `soll inspect` on the file to see what edges soll resolved:
+
+```bash
+soll inspect crates/my-crate/src/lib.rs
+```
+
+Check `data.imports` for the full list of resolved imports. If a `mod` declaration is missing, verify that the declared module file exists on disk and that the path matches soll's discovery. Re-run `soll diagnose` to check for configuration gaps.
+
+**Too many crates affected**
+
+In deeply connected workspaces, a change to a foundational crate like `core` can touch every other crate. Use `--explain` to trace the dependency paths:
+
+```bash
+soll affected --changed crates/core/src/types.rs --explain
+```
+
+The `--explain` output shows, for each affected file, which changed file triggered the inclusion and the chain of import edges that connects them. This helps identify whether the wide blast radius is correct or whether there is an unintended dependency you can break.
+
+**Diagnose configuration gaps**
+
+```bash
+soll diagnose
+```
+
+`soll diagnose` checks the current project configuration and reports missing provisions, unresolved paths, and recommended `soll.toml` settings. Run it whenever soll's output seems inconsistent with what you expect.
+
+## Configuration reference
+
+These `soll.toml` keys are relevant to Rust and cargo test usage:
+
+| Key | Section | Description |
+|---|---|---|
+| `rust-test-filters` | `[analysis]` | Detect `#[cfg(test)]` modules and `#[test]` functions |
+| `cache-dir` | `[cache]` | Override the directory where soll stores its on-disk graph cache |
+| `max-cache-age-days` | `[cache]` | Evict cache entries older than this many days (default: 30) |
+
+Run `soll diagnose` at any time to check which settings are active and whether any are misconfigured.

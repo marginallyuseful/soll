@@ -3,10 +3,156 @@ title: Jest User Guide
 description: Daily usage, watch mode, CI integration, and troubleshooting for soll with Jest
 ---
 
+import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
 import { Callout } from 'fumadocs-ui/components/callout';
 
 <Callout type="info">
 **Prerequisite:** [Install the soll CLI](/docs/getting-started) and run `soll diagnose --write` in your project first.
 </Callout>
 
-*This guide is under construction.*
+## How filtering works
+
+When you run `jest`, the soll sequencer runs `soll affected` under the hood. It:
+
+1. Reads your `soll.toml` to discover source files
+2. Diffs against the merge base of the current branch to find changed files
+3. Computes the transitive closure of affected files through the import graph
+4. Filters Jest's test list to only the test files in that affected set
+
+Tests outside the affected set are skipped entirely — they do not appear in Jest's output as skipped, they are simply not scheduled.
+
+**First run after a fresh clone always runs all tests.** There is no merge base to diff against yet, so soll falls back to running the full suite. After the first run the graph cache is warm and subsequent runs filter correctly.
+
+## Watch mode
+
+The watch plugin re-computes the affected set on each file save. Start watch mode the same way you normally would:
+
+```bash
+npx jest --watch
+```
+
+Each time you save a file, the plugin calls `soll affected` with the current set of unsaved changes, updates the test list, and triggers a re-run of only the newly affected tests.
+
+To bypass soll filtering in watch mode and run the full suite on every change, use `--watchAll`:
+
+```bash
+npx jest --watchAll
+```
+
+`--watchAll` disables the watch plugin and reverts to Jest's default behavior of running all tests on each change.
+
+## Running all tests
+
+Two flags bypass soll entirely:
+
+```bash
+npx jest --all        # bypass sequencer filtering, run every test file
+npx jest --watchAll   # bypass watch plugin, watch mode without filtering
+```
+
+Use `--all` when you want a clean full-suite run locally, for example before opening a pull request or after pulling a large rebase.
+
+## CI integration
+
+The sequencer handles everything — no extra shell scripting is needed. Add the soll preset to your existing Jest step and it will automatically scope test runs to files changed in the PR.
+
+```yaml title=".github/workflows/test.yml"
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # required: soll needs full git history to find the merge base
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - run: npm ci
+
+      - run: npx jest
+```
+
+<Callout type="warn">
+`fetch-depth: 0` is required. By default `actions/checkout` fetches only a single commit, which means there is no merge base to diff against and soll will run all tests on every push. Set `fetch-depth: 0` to fetch the full history.
+</Callout>
+
+The sequencer auto-detects the merge base from git using `git merge-base`. For pull requests this resolves to the commit where the branch diverged from the base branch, so only tests affected by the PR's changes run.
+
+## Mock detection
+
+Soll includes a `jest-mock` collector that detects `jest.mock()` calls and adds edges from the test file to the mocked module. If a mocked module changes, any test that mocks it will be included in the affected set.
+
+Enable it in `soll.toml`:
+
+```toml title="soll.toml"
+[typescript]
+collectors = ["jest-mock"]
+```
+
+Or run `soll diagnose` — if it detects `jest.mock()` usage in your test files it will suggest enabling this collector and write it for you with `soll diagnose --write`.
+
+Without this collector, a change to a module that is only referenced via `jest.mock()` (and not via a real `import`) would not trigger the affected tests. With it, those edges are tracked correctly.
+
+## Monorepo support
+
+In monorepos with multiple Jest projects, the sequencer filters per-project. Each project resolves its own import graph and affected set independently.
+
+Cross-package imports are handled via the `workspaces` provision in `soll.toml`. When a shared package changes, soll follows the import edges across package boundaries and includes test files in consuming packages.
+
+```toml title="soll.toml"
+[typescript]
+provisions = ["workspaces", "tsconfig-paths"]
+```
+
+The `workspaces` provision reads your root `package.json` workspaces field (or `pnpm-workspace.yaml`) to map package names to their on-disk locations.
+
+## Troubleshooting
+
+**All tests run every time**
+
+Check whether soll can find a merge base:
+
+```bash
+soll affected --base main
+```
+
+If this outputs all files, git history may be too shallow. In CI, ensure `fetch-depth: 0`. Locally, confirm you are on a branch with commits diverged from `main`.
+
+**Some tests are missing from the run**
+
+Inspect the test file's import edges:
+
+```bash
+soll inspect src/__tests__/MyComponent.test.ts
+```
+
+Check `data.imports` to see what soll resolved. If an import is missing, look at `errors` for unresolved specifiers. Re-run `soll diagnose --write` to update provisions.
+
+**Slow first run**
+
+Expected. Soll builds the full import graph and writes it to the on-disk cache on the first invocation. Subsequent runs are incremental.
+
+**Understanding why a test was included or excluded**
+
+```bash
+soll affected --base main --explain
+```
+
+The `--explain` flag prints a trace for each affected file showing which changed file triggered it and the path through the import graph that connects them.
+
+## Configuration reference
+
+These `soll.toml` keys are relevant to Jest usage:
+
+| Key | Description |
+|---|---|
+| `typescript.collectors = ["jest-mock"]` | Track `jest.mock()` calls as import edges |
+| `typescript.collectors = ["test-case"]` | Extract individual test case names for per-test scoping |
+| `typescript.provisions = ["barrels"]` | Resolve barrel re-exports precisely, reducing over-triggering |
+| `typescript.provisions = ["workspaces"]` | Resolve cross-package imports in monorepos |
+| `typescript.provisions = ["tsconfig-paths"]` | Resolve TypeScript path aliases from `tsconfig.json` |
+
+Run `soll diagnose` at any time to check which provisions and collectors are active and whether any are misconfigured.

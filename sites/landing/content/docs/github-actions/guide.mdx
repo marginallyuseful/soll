@@ -9,4 +9,287 @@ import { Callout } from 'fumadocs-ui/components/callout';
 **Prerequisite:** [Install the soll CLI](/docs/getting-started) and run `soll diagnose --write` in your project first.
 </Callout>
 
-*This guide is under construction.*
+## How workflow parsing works
+
+Soll parses every `.github/workflows/*.yml` file it finds and extracts two kinds of edges:
+
+- **`uses:` edges** — created when a step or job references an action. Local references (`uses: ./`) point to files on disk and are tracked as first-class graph edges. Remote references (`uses: actions/checkout@v4`) are recorded but not followed, because the action source lives outside the repository.
+- **`needs:` edges** — created between jobs within the same workflow file. These edges model job ordering and propagate changes through the workflow's dependency chain.
+
+When you change a workflow file, soll marks it as changed and follows all outgoing edges to find every file that transitively depends on it. The result is the affected set for that change.
+
+## Composite action dependencies
+
+Local composite actions in `.github/actions/` are tracked as nodes in the graph. When a step uses `uses: ./.github/actions/my-action`, soll creates an edge from that workflow to the action's `action.yml`.
+
+If you modify the action, every workflow that references it appears in the affected set:
+
+```bash
+# See what depends on a composite action
+soll inspect .github/actions/my-action/action.yml
+```
+
+The `data.importedBy` array lists every workflow file that has a `uses:` edge pointing to this action. The `data.imports` array lists what the action itself depends on (for example, if the action uses another local action).
+
+```bash
+# Confirm that a change to the action propagates correctly
+soll affected --changed .github/actions/my-action/action.yml
+```
+
+<Callout type="info">
+Only local actions (paths starting with `./`) create tracked edges. Remote actions like `uses: actions/setup-node@v4` are not followed into external repositories.
+</Callout>
+
+## Reusable workflows
+
+A workflow that calls another workflow with `uses: ./.github/workflows/reusable.yml` creates an edge in the same way as a composite action reference. If the reusable workflow changes, all its callers are included in the affected set.
+
+```bash
+# See all callers of a reusable workflow
+soll inspect .github/workflows/reusable.yml
+```
+
+Check `data.importedBy` to see the full caller list. This is useful when evaluating the blast radius before modifying a shared reusable workflow.
+
+## Working with `needs:` chains
+
+Soll tracks `needs:` to model job ordering within a workflow. You can use `soll inspect` to see the dependency graph for a specific workflow file:
+
+```bash
+soll inspect .github/workflows/ci.yml
+```
+
+The output's `data.imports` array includes edges for each `needs:` relationship between jobs. For example, if your workflow has:
+
+```yaml title=".github/workflows/ci.yml"
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps: [...]
+
+  test:
+    needs: lint
+    runs-on: ubuntu-latest
+    steps: [...]
+
+  deploy:
+    needs: [lint, test]
+    runs-on: ubuntu-latest
+    steps: [...]
+```
+
+Soll creates edges `deploy -> test`, `deploy -> lint`, and `test -> lint`. A change that affects `lint` will propagate through `needs:` edges to mark `test` and `deploy` as affected too.
+
+## Matrix job scoping
+
+Soll analyzes workflow structure statically. It does not evaluate matrix expressions or expand combinations at analysis time. A change that affects a workflow marks the entire workflow as affected — all matrix combinations are treated as part of the same node.
+
+For finer granularity, combine soll's graph-aware scoping with GitHub's built-in `paths` filter:
+
+```yaml title=".github/workflows/ci.yml"
+on:
+  push:
+    paths:
+      - 'src/**'
+      - '.github/workflows/ci.yml'
+      - '.github/actions/**'
+
+jobs:
+  scope:
+    runs-on: ubuntu-latest
+    outputs:
+      affected: ${{ steps.affected.outputs.files }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Compute affected files
+        id: affected
+        run: |
+          FILES=$(soll affected --base origin/main | jq -c '[.data.files[].path]')
+          echo "files=$FILES" >> "$GITHUB_OUTPUT"
+
+  test-matrix:
+    needs: scope
+    if: contains(needs.scope.outputs.affected, 'src/')
+    strategy:
+      matrix:
+        node: [18, 20, 22]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - run: npm test
+```
+
+The `paths` filter skips the entire workflow when no relevant files changed. Within runs that do execute, the `scope` job's `if:` condition skips individual jobs based on soll's import-graph-aware output.
+
+## Scoped CI patterns
+
+### Output-based scoping
+
+The `scope` job computes the affected set once. Downstream jobs read its output to decide whether to run.
+
+```yaml title=".github/workflows/ci.yml"
+jobs:
+  scope:
+    runs-on: ubuntu-latest
+    outputs:
+      affected: ${{ steps.soll.outputs.files }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Install soll
+        run: |
+          brew tap marginallyuseful/tap
+          brew install soll
+      - name: Compute affected files
+        id: soll
+        run: |
+          FILES=$(soll affected --base origin/main | jq -c '[.data.files[].path]')
+          echo "files=$FILES" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: scope
+    if: contains(needs.scope.outputs.affected, 'src/')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm run build
+
+  test:
+    needs: scope
+    if: contains(needs.scope.outputs.affected, 'src/') || contains(needs.scope.outputs.affected, 'tests/')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm test
+
+  lint:
+    needs: scope
+    if: contains(needs.scope.outputs.affected, 'src/')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm run lint
+```
+
+Each downstream job checks whether the affected set contains a path prefix relevant to its work. Jobs whose source directories were not affected are skipped entirely.
+
+### Path-based scoping
+
+Use GitHub's native `paths` filter for directory-level filtering when you don't need import-graph awareness. This requires no extra tooling:
+
+```yaml title=".github/workflows/docs.yml"
+on:
+  push:
+    paths:
+      - 'docs/**'
+      - '.github/workflows/docs.yml'
+
+jobs:
+  build-docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm run docs:build
+```
+
+### Hybrid scoping
+
+Combine both approaches: `paths` handles coarse directory-level filtering, soll handles import-graph-aware job scoping within a run. This avoids paying the cost of running the `scope` job at all when no relevant directories changed.
+
+```yaml title=".github/workflows/ci.yml"
+on:
+  push:
+    paths:
+      - 'src/**'
+      - 'packages/**'
+      - '.github/workflows/ci.yml'
+      - '.github/actions/**'
+
+jobs:
+  scope:
+    runs-on: ubuntu-latest
+    outputs:
+      affected: ${{ steps.soll.outputs.files }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Compute affected files
+        id: soll
+        run: |
+          FILES=$(soll affected --base origin/main | jq -c '[.data.files[].path]')
+          echo "files=$FILES" >> "$GITHUB_OUTPUT"
+
+  test-api:
+    needs: scope
+    if: contains(needs.scope.outputs.affected, 'packages/api/')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm test --workspace packages/api
+
+  test-web:
+    needs: scope
+    if: contains(needs.scope.outputs.affected, 'packages/web/')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm test --workspace packages/web
+```
+
+The `paths` trigger prevents the workflow from running at all for unrelated changes (documentation updates, configuration files outside CI). The `scope` job then applies fine-grained import-graph-aware filtering within runs that do execute.
+
+## Troubleshooting
+
+**Workflow not detected**
+
+Check that the file is in `.github/workflows/` and has a `.yml` or `.yaml` extension. Soll uses the directory path to determine which files to parse as workflow files. Files outside this directory are not treated as workflows.
+
+```bash
+soll inspect .github/workflows/ci.yml
+```
+
+If this returns an error, confirm the path is correct and that your `soll.toml` is at the repository root.
+
+**Action change not propagating**
+
+Verify that the action file itself is tracked and that the workflow has an edge to it:
+
+```bash
+soll inspect .github/actions/my-action/action.yml
+```
+
+If `data.importedBy` is empty, the workflow may be referencing the action with an absolute path or a format soll does not recognize. Local actions must use the `./` prefix (`uses: ./.github/actions/my-action`).
+
+**Too many jobs affected**
+
+When multiple workflows share the same composite action, a change to that action marks all of them as affected. Use `--explain` to trace which edge caused a given file to appear in the affected set:
+
+```bash
+soll affected --changed .github/actions/shared-setup/action.yml --explain | \
+  jq '.data.files[] | {path: .path, reason: .reason}'
+```
+
+The `reason` field shows the import edge chain from the changed file to the affected file, so you can see exactly why each workflow was included.
+
+**Remote actions are not tracked**
+
+`uses: actions/checkout@v4` and other remote actions are not followed as edges. Changes to external actions do not propagate through the graph. Only local `./` references create tracked edges.
+
+## Limitations
+
+Soll tracks structural relationships declared in YAML — `uses:` and `needs:` — not runtime behavior. The following are not analyzed:
+
+- **Environment variables and secrets** — `${{ secrets.TOKEN }}` and `${{ env.FOO }}` are not evaluated
+- **Dynamic expressions** — `${{ matrix.os }}`, `${{ github.event_name }}`, and other expressions are treated as opaque strings
+- **Matrix expansion** — matrix combinations are not expanded; the entire workflow is treated as a single node
+- **Remote actions** — actions hosted in external repositories are not fetched or parsed
+- **Conditional steps** — `if:` conditions on individual steps are not evaluated; all steps in a job are considered part of that job's node
+
+These limitations mean soll may report a workflow as affected even when the specific code path that changed does not affect the runtime behavior of that workflow. Use `--explain` to understand why a workflow appeared in the affected set and decide whether to act on it.

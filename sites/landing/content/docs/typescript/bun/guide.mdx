@@ -9,4 +9,227 @@ import { Callout } from 'fumadocs-ui/components/callout';
 **Prerequisite:** [Install the soll CLI](/docs/getting-started) and run `soll diagnose --write` in your project first.
 </Callout>
 
-*This guide is under construction.*
+## How filtering works
+
+When you run `bun test`, the `@soll/bun` preload script runs before any test file is loaded:
+
+1. Discovers the git root and identifies the merge base (default: `origin/main`)
+2. Computes changed files via `git diff <base>...HEAD`
+3. Builds the full import graph using the soll native addon
+4. Computes the transitive affected set from the changed files
+5. Registers a Bun plugin that intercepts test file loading
+6. Replaces non-affected test files with `export {}` — an empty module
+7. Passes affected test files and all non-test dependencies through normally
+
+This is transparent. You run `bun test` exactly as you always have. No extra flags, no wrapper script.
+
+If anything goes wrong — git is unavailable, the soll binary is missing, the native addon fails to load — the preload falls back silently and all tests run.
+
+## Watch mode
+
+`bun test --watch` works with the preload. On each file-change event, Bun re-runs the test suite and the preload re-executes from scratch, recomputing the affected set against the current working tree.
+
+```bash
+bun test --watch
+```
+
+One caveat: in watch mode, soll diffs against the merge base, not the last saved state. If you have uncommitted changes, soll sees them; if you revert a file without staging it, soll may still consider it changed depending on your git working tree status.
+
+## Running all tests
+
+To bypass filtering for a single run, set `SOLL_DISABLE=1`:
+
+```bash
+SOLL_DISABLE=1 bun test
+```
+
+To permanently disable filtering, remove the preload from `bunfig.toml`:
+
+```toml title="bunfig.toml"
+[test]
+# preload = ["@soll/bun/preload"]   # commented out — all tests run
+```
+
+## CI integration
+
+Since the preload handles everything, your CI workflow needs no changes beyond ensuring a full git history is available.
+
+```yaml title=".github/workflows/test.yml"
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0          # required — soll needs the full history to find the merge base
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - run: bun install
+
+      - run: bun test             # preload handles filtering automatically
+```
+
+`fetch-depth: 0` is required. A shallow clone means `git merge-base` cannot find a common ancestor, which causes the preload to fall back and run all tests.
+
+If the soll binary is missing from the runner, the preload falls back silently and all tests run. This is intentional: a missing binary is treated as a non-fatal error so CI does not break.
+
+## Mock detection
+
+Soll statically analyzes imports, including dynamic `import()` calls. Mock patterns that are resolvable at parse time are tracked automatically:
+
+- `import('./mocks/db')` — tracked as a static edge
+- `vi.mock('../services/api')` / `jest.mock(...)` — recognized by the Jest and Vitest collectors; Bun's built-in `mock.module()` is parsed the same way when the specifier is a string literal
+
+Patterns that cannot be resolved statically are not tracked:
+
+```ts
+// not tracked — soll cannot resolve a runtime-computed path
+const mod = await import(`./handlers/${name}`);
+
+// tracked — literal string
+const mod = await import('./handlers/users');
+```
+
+If a file uses computed specifiers extensively, add it to the `always-affected` list in `soll.toml` so it is never skipped:
+
+```toml title="soll.toml"
+[analysis]
+always-affected = ["src/test-utils/dynamic-loader.ts"]
+```
+
+## Monorepo support
+
+In a Bun workspace, the preload discovers the workspace root by walking up from `process.cwd()` until it finds a `package.json` with a `workspaces` field (or a `bunfig.toml` at the root). The import graph is built across all workspace packages.
+
+Cross-package imports resolve correctly when `workspaces = true` is set in `soll.toml`:
+
+```toml title="soll.toml"
+[resolve]
+workspaces = true
+```
+
+Run `soll diagnose --write` from the workspace root and this provision is enabled automatically if cross-package imports are detected.
+
+Each package can have its own `bunfig.toml` pointing to the preload, or you can configure it once at the workspace root. Either way, the preload always computes the affected set relative to the workspace root so that cross-package dependencies are respected.
+
+## Troubleshooting
+
+### All tests run every time
+
+The preload fell back silently. Check each of the following:
+
+```bash
+# Verify the preload is loading at all
+bun test 2>&1 | head -5
+```
+
+If you see no soll-related output, the preload may not be registered. Confirm `bunfig.toml` contains the entry:
+
+```toml title="bunfig.toml"
+[test]
+preload = ["@soll/bun/preload"]
+```
+
+Then verify the soll CLI works independently:
+
+```bash
+soll affected --base main
+```
+
+If this errors, fix the CLI issue first — the preload depends on it.
+
+### Tests fail with the preload enabled
+
+The preload should fall back silently on errors, not cause test failures. If tests fail only when the preload is active, the most likely cause is a test file that has a side-effectful top-level import that another test depends on being executed first.
+
+Check manually what soll considers affected:
+
+```bash
+soll affected --base main
+```
+
+If a file you expect to run is missing from the output, inspect its import chain:
+
+```bash
+soll inspect src/the-missing-file.test.ts
+```
+
+Look at `data.imports` to confirm the chain connects back to a changed file. If it does not, the dependency may be implicit (e.g., a shared global setup file). Add it to `always-affected` in `soll.toml`.
+
+### Slow first run
+
+Expected. On the first run after install (or after clearing the cache), soll parses every source file and builds the full import graph. Subsequent runs read from the content-addressed cache and are fast.
+
+To confirm the cache is being used:
+
+```bash
+soll affected --base main --debug
+```
+
+Look for `cache hit` entries in the output. If you see mostly `cache miss`, run `soll diagnose --write` to ensure the cache is configured correctly.
+
+To force a full rebuild:
+
+```bash
+soll affected --base main --no-cache
+```
+
+### Inspecting the graph directly
+
+```bash
+# What does this file import?
+soll inspect src/utils/helpers.ts
+
+# What would be affected if this file changed?
+soll affected --changed src/utils/helpers.ts
+
+# Why is a specific file in the affected set?
+soll affected --base main --explain | \
+  jq '.data.files[] | select(.path == "src/components/Button.test.ts")'
+```
+
+## Configuration reference
+
+### bunfig.toml
+
+```toml title="bunfig.toml"
+[test]
+preload = ["@soll/bun/preload"]
+```
+
+The preload entry is the only required change. All soll behavior is controlled via `soll.toml`.
+
+### soll.toml provisions for Bun projects
+
+| Key | Recommended | What it does |
+|---|---|---|
+| `resolve.file-relative` | yes | Resolve `./foo` style relative imports |
+| `resolve.tsconfig-paths` | if using path aliases | Map `tsconfig.json` `paths` to file paths |
+| `resolve.workspaces` | if using Bun workspaces | Cross-package resolution |
+| `resolve.package-manager` | rarely | Walk `node_modules` for bare specifiers |
+| `analysis.barrels` | yes | Precise scoping through barrel files |
+
+Run `soll diagnose --write` to auto-detect which provisions apply to your project.
+
+```toml title="soll.toml (example)"
+[resolve]
+file-relative = true
+tsconfig-paths = true
+workspaces = true
+
+[analysis]
+barrels = true
+
+[cache]
+source-versioned = true
+```
+
+### Environment variables
+
+| Variable | Effect |
+|---|---|
+| `SOLL_DISABLE=1` | Disables the preload; all tests run |
+| `SOLL_BASE=<ref>` | Overrides the git base ref (default: `origin/main`) |
