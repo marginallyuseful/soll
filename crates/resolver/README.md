@@ -1,0 +1,58 @@
+# soll-resolver
+
+Module resolution across TypeScript, Rust, Kotlin, and PHP.
+
+## Why this crate exists
+
+A raw import specifier (`"../utils/helpers"`, `"@scope/pkg"`, `"crate::foo"`) is just a string. The resolver maps it to a concrete file path or marks it as an external package. Each language has its own resolution algorithm — this crate implements them all behind a common `Resolve` trait.
+
+## Architecture position
+
+```
+soll-parser (raw import specifiers)
+    │
+    ▼
+soll-resolver
+    ├── typescript  — tsconfig paths, node_modules, extension probing
+    ├── rust        — Cargo.toml, workspace members, mod paths
+    ├── kotlin      — package/class mapping
+    └── php         — namespace resolution
+    │
+    ▼
+soll-graph (resolved edges)
+```
+
+## Resolution strategies
+
+| Strategy | What it does |
+|---|---|
+| **File-relative** | `./foo` / `../bar` — resolve relative to the importing file |
+| **Extension probing** | Try `.ts`, `.tsx`, `.js`, `.jsx`, `.mts`, `.cts` and `/index.*` |
+| **tsconfig paths** | Map path aliases from `tsconfig.json` `paths` field |
+| **Workspaces** | Cross-package resolution in monorepos (pnpm, npm, yarn, Cargo) |
+| **Package manager** | Walk `node_modules` for bare specifiers |
+| **Barrel detection** | Classify index files as barrels for precise affected-set scoping |
+
+These map to the provisions you configure in `soll.toml` — see the [getting started guide](../../docs/guides/getting-started.md).
+
+## How to use
+
+```rust
+use soll_resolver::{Resolve, ResolvedModule};
+
+// Language-specific resolvers implement the Resolve trait.
+let resolved = resolver.resolve(specifier, importing_file);
+match resolved {
+    ResolvedModule::File(path) => { /* internal dependency */ }
+    ResolvedModule::External(pkg) => { /* npm/crate dependency */ }
+    ResolvedModule::Unresolved => { /* diagnostic */ }
+}
+```
+
+## How to develop
+
+```bash
+cargo nextest run -p soll-resolver
+cargo xtask verify --filter resolver
+cargo xtask verify
+```

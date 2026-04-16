@@ -19,13 +19,26 @@ Soll builds a file-level import graph and computes the minimal affected set for 
 3. Builds a DAG of file dependencies with content hashes
 4. Given a diff, walks the graph to compute the transitive affected set
 
+## Getting started
+
+```bash
+brew tap marginallyuseful/tap
+brew install soll
+
+soll diagnose --write   # auto-detect your project and write soll.toml
+soll inspect src/foo.ts # explore the import graph
+soll affected --base main  # see what your branch changed
+```
+
+See the full [getting started guide](docs/guides/getting-started.md) for install options, configuration, and troubleshooting.
+
 ## CLI
 
 ```sh
 soll affected --base main           # Files affected since main
-soll affected --files src/foo.ts    # Files affected by specific changes
+soll affected --changed src/foo.ts  # Files affected by specific changes
 soll inspect src/baz.ts             # Show imports/exports for a file
-soll diagnose                       # Auto-detect provisions, show diagnostics
+soll diagnose                       # Auto-detect provisions, recommend config
 soll config                         # Show active configuration
 ```
 
@@ -33,11 +46,12 @@ Output is machine-readable JSON by default.
 
 ## Tool adapters
 
-Integration with developer tools happens through dedicated npm adapter packages:
+Integration with test runners happens through dedicated adapter packages:
 
-- `@soll/jest` — scoped test runs for Jest
+- [`@soll/jest`](packages/jest/README.md) — scoped test runs for Jest
+- [`@soll/bun`](packages/bun/README.md) — scoped test runs for Bun
 
-Each adapter reads the tool's native config for test/file discovery and translates the affected set into tool-specific invocations.
+Each adapter reads the tool's native config and translates the affected set into tool-specific filtering.
 
 ## Architecture
 

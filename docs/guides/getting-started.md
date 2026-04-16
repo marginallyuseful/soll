@@ -1,0 +1,164 @@
+# Getting Started
+
+Install soll and set up your project in under five minutes.
+
+## Install
+
+### Homebrew (macOS)
+
+```bash
+brew tap marginallyuseful/tap
+brew install soll
+```
+
+### Verify
+
+```bash
+soll --version
+```
+
+## Set up your project
+
+Run `diagnose` from your project root. Soll scans your repo and recommends which resolution strategies to enable:
+
+```bash
+soll diagnose
+```
+
+This prints a `soll.toml` to stdout. Review it, then write it:
+
+```bash
+soll diagnose --write
+```
+
+The generated `soll.toml` lives in your project root. Commit it so your team shares the same config.
+
+### What diagnose detects
+
+| Provision | What it enables |
+|---|---|
+| `file-relative` | Resolve `./foo` style relative imports |
+| `tsconfig-paths` | Resolve path aliases from `tsconfig.json` |
+| `workspaces` | Cross-package resolution in monorepos |
+| `package-manager` | Resolve bare specifiers via `node_modules` |
+| `barrels` | Track barrel file (index.ts) re-exports for precise scoping |
+
+## Explore your import graph
+
+### Inspect a single file
+
+Pick any source file and inspect it:
+
+```bash
+soll inspect src/components/Button.tsx
+```
+
+Paths are relative to the git root. The output is JSON:
+
+```json
+{
+  "data": {
+    "path": "src/components/Button.tsx",
+    "imports": [
+      { "path": "src/utils/classnames.ts", "specifier": "../utils/classnames" }
+    ],
+    "importedBy": [
+      { "path": "src/pages/Home.tsx", "specifier": "./Button" }
+    ]
+  },
+  "errors": []
+}
+```
+
+- **imports** — files this file depends on (what it pulls in)
+- **importedBy** — files that depend on this file (what breaks if you change it)
+
+### Visualize as SVG
+
+```bash
+soll inspect src/components/Button.tsx --format svg --output graph.svg
+```
+
+Opens a visual dependency graph centered on the inspected file.
+
+## Find affected files
+
+The core use case: given a set of changes, what else is affected?
+
+### From explicit files
+
+```bash
+soll affected --changed src/utils/classnames.ts
+```
+
+### From a git diff
+
+```bash
+soll affected --base main
+```
+
+This diffs your current branch against `main` and computes the transitive affected set.
+
+### Include lockfile changes
+
+When dependencies change, the affected set expands:
+
+```bash
+soll affected --base main --lockfile-diff pnpm-lock.yaml
+```
+
+### Understand why a file was included
+
+```bash
+soll affected --base main --explain
+```
+
+Each affected file gets a `reason` and `via` chain showing the import path that caused inclusion.
+
+## Review your config
+
+See the active configuration after merging `soll.toml` with any CLI overrides:
+
+```bash
+soll config
+```
+
+## Troubleshooting
+
+### Unresolved imports
+
+Run inspect on the file with unresolved imports:
+
+```bash
+soll inspect src/problem-file.ts
+```
+
+Check the `errors` array for diagnostics. Common fixes:
+
+- **Missing provision** — re-run `soll diagnose --write` to pick up new resolution strategies
+- **Path alias not found** — ensure your `tsconfig.json` `paths` entries are correct and `tsconfig-paths` is enabled
+- **Workspace package not resolved** — enable the `workspaces` provision
+
+### Debug mode
+
+For more detail on what soll is doing:
+
+```bash
+soll inspect src/problem-file.ts --debug
+```
+
+This includes barrel file warnings and other informational diagnostics.
+
+### Start fresh
+
+To bypass the cache and re-parse everything:
+
+```bash
+soll affected --base main --no-cache
+```
+
+## Next steps
+
+- **CI integration** — see the [CI/CD setup guide](ci-setup.md)
+- **Jest** — install `@soll/jest` for scoped test runs ([docs](../../packages/jest/README.md))
+- **Bun** — install `@soll/bun` for scoped Bun test runs ([docs](../../packages/bun/README.md))

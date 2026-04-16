@@ -2,6 +2,8 @@
 
 Node.js bindings for the soll graph engine, built with [napi-rs](https://napi.rs/).
 
+**Prerequisites:** [Install soll](../../docs/guides/getting-started.md) and run `soll diagnose --write` in your project first.
+
 ## Why this crate exists
 
 This is the bridge between the Rust core (import graph construction, affected-set computation) and the npm adapter packages (`@soll/jest`, etc.). It compiles to a platform-specific `.node` binary that Node.js can `require()` directly.

@@ -2,6 +2,8 @@
 
 The `soll` binary — Soll's command-line interface.
 
+**User guide:** see the [getting started guide](../../docs/guides/getting-started.md) for install and usage.
+
 ## Why this crate exists
 
 Provides the user-facing entry point for Soll's affected-set computation. The `soll affected` sub-command accepts changed source files and optional lockfile flags, then outputs the affected set as JSON.

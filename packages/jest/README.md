@@ -2,6 +2,8 @@
 
 Jest integration for soll — scope test runs to only the files affected by a set of changed files.
 
+**Prerequisites:** [Install soll](../../docs/guides/getting-started.md) and run `soll diagnose --write` in your project first.
+
 ## Quick start (preset)
 
 The easiest way to use `@soll/jest` is via the preset. Install it and add a single line to your Jest config:

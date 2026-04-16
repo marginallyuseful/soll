@@ -1,0 +1,43 @@
+# soll-jni
+
+JNI bindings for JVM consumers (Kotlin, Java).
+
+## Why this crate exists
+
+Soll's core is written in Rust. JVM-based build tools (Gradle, Maven) and test frameworks need access to the import graph without shelling out to the CLI. This crate exposes graph building and affected-set queries via JNI, using JSON for cross-language serialization.
+
+## Architecture position
+
+```
+JVM consumer (Kotlin/Java)
+    │
+    ▼  JNI call
+soll-jni
+    │
+    ├── SollJni (testable Rust struct)
+    │     ├── build()              → JniGraphResult
+    │     ├── get_affected_files() → JniAffectedResult
+    │     └── get_affected_tests() → JniAffectedTestsResult
+    │
+    └── soll-graph, soll-resolver, soll-discovery
+```
+
+## JNI API
+
+All functions live on `dev.marginallyuseful.soll.Soll` in Java:
+
+| Method | Input | Output |
+|---|---|---|
+| `buildGraph(root, filesJson)` | Project root, JSON file list | JSON with fileCount, edgeCount, diagnostics |
+| `getAffectedFiles(changedFilesJson)` | JSON array of changed paths | JSON array of affected files |
+| `getAffectedTests(changedFilesJson, testFilesJson)` | Changed files + test file list | JSON array of affected test files |
+
+Call `buildGraph` once. The graph is held in a global instance. Subsequent `getAffected*` calls query it.
+
+## How to develop
+
+```bash
+cargo nextest run -p soll-jni
+cargo xtask verify --filter jni
+cargo xtask verify
+```
