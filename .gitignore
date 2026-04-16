@@ -8,3 +8,4 @@ node_modules/
 packages/tsc-oracle/dist/
 mutants.out.old/
 docs/plans/.mutants-watermark
+.vercel
