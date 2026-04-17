@@ -2,6 +2,7 @@
  * Tests for tsc-oracle using small inline fixtures.
  */
 
+import { test, expect } from "bun:test";
 import * as fs from "fs";
 import * as path from "path";
 import ts from "typescript";

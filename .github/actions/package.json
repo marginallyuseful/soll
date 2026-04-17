@@ -3,7 +3,7 @@
   "name": "@marginallyuseful/soll-actions",
   "scripts": {
     "build": "bun run build.mjs",
-    "test": "jest"
+    "test": "bun test"
   },
   "dependencies": {
     "@actions/artifact": "^2.0.0",
@@ -15,11 +15,7 @@
     "@actions/io": "^1.1.0"
   },
   "devDependencies": {
-    "@swc/core": "*",
-    "@swc/jest": "^0.2.39",
-    "@types/jest": "^30.0.0",
     "@types/node": "^20.0.0",
-    "jest": "^30.0.0",
     "typescript": "^5.0.0"
   }
 }
