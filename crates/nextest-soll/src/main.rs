@@ -1,0 +1,227 @@
+//! `cargo nextest-soll` — soll-aware test runner for Rust projects.
+//!
+//! Wraps `cargo nextest run` with soll's import-graph-aware change detection.
+//! Builds the import graph, computes the affected set from changed files,
+//! reads `rust.nextest_filter` annotations from affected graph nodes, and
+//! execs `cargo nextest run -E "<filter>"` with the composed filter expression.
+//!
+//! Follows the soll adapter model: discover changes, build graph, map to
+//! runner-specific selection, feed to runner. Fails open — if any step fails,
+//! falls back to running the full test suite.
+//!
+//! # Usage
+//!
+//! ```text
+//! # Local — tests affected by uncommitted changes
+//! cargo nextest-soll
+//!
+//! # CI — tests affected since base ref
+//! cargo nextest-soll --base HEAD~1
+//!
+//! # Pass-through nextest args
+//! cargo nextest-soll --base HEAD~1 -- --no-fail-fast --retries 2
+//! ```
+
+use std::collections::HashSet;
+use std::path::PathBuf;
+
+use clap::Parser;
+
+use nextest_soll::{compose_nextest_filter, extract_package_name, FilterFragment};
+use soll_cli::graph_builder::{build_graph_with_mode, GraphBuildOptions};
+use soll_core::config::SollConfig;
+use soll_core::vfs::OsFs;
+use soll_core::FileId;
+use soll_graph::affected::AffectedSet;
+use soll_graph::reducer::builtins::rust_test_filter::NEXTEST_FILTER_KEY;
+use soll_graph::ImportGraph;
+
+/// Cargo subcommand that runs nextest scoped to soll-affected tests.
+///
+/// When invoked as `cargo nextest-soll`, cargo passes `"nextest-soll"` as the
+/// first positional argument. The `_subcommand` field absorbs this silently.
+/// All arguments after `--` are forwarded to `cargo nextest run`.
+#[derive(Parser)]
+#[command(name = "cargo-nextest-soll")]
+struct Args {
+    /// Absorbed subcommand name injected by cargo when invoked as `cargo nextest-soll`.
+    #[arg(hide = true, default_value = "nextest-soll")]
+    _subcommand: String,
+
+    /// Git ref to diff against (CI mode). Without this, uses uncommitted changes.
+    #[arg(long)]
+    base: Option<String>,
+
+    /// Explicit changed file list (overrides git detection).
+    #[arg(long)]
+    changed: Vec<String>,
+
+    /// Exclude package from test run (repeatable).
+    #[arg(long)]
+    exclude: Vec<String>,
+
+    /// Arguments to pass through to `cargo nextest run`.
+    #[arg(last = true)]
+    nextest_args: Vec<String>,
+}
+
+fn main() {
+    let args = Args::parse();
+
+    // Attempt the full soll pipeline. On any failure, fall back to running
+    // the full suite — never break the test run because soll failed.
+    let filter = match compute_filter(&args) {
+        Ok(f) => f,
+        Err(msg) => {
+            eprintln!("nextest-soll: falling back to full suite: {msg}");
+            None
+        }
+    };
+
+    exec_nextest(filter.as_deref(), &args.exclude, &args.nextest_args);
+}
+
+/// Runs the full soll pipeline: graph build, affected-set computation,
+/// and filter extraction from annotations.
+///
+/// Returns `Ok(Some(filter))` when affected files produce a nextest filter,
+/// `Ok(None)` when no filters are found (full suite should run), or
+/// `Err(msg)` on any pipeline failure (caller falls back to full suite).
+fn compute_filter(args: &Args) -> Result<Option<String>, String> {
+    let cwd = std::env::current_dir().map_err(|e| format!("cannot determine cwd: {e}"))?;
+
+    // Auto-enable rust_test_filters — users don't need to configure soll.toml.
+    let mut config = SollConfig::load_or_default(&cwd, &OsFs);
+    config.analysis.rust_test_filters = true;
+
+    // Determine discovery mode: skip untracked files when --base or --changed is provided.
+    let mode = if args.base.is_some() || !args.changed.is_empty() {
+        soll_discovery::types::DiscoveryMode::GitTracked
+    } else {
+        soll_discovery::types::DiscoveryMode::Auto
+    };
+
+    // Skip base_ref when --changed is explicitly provided.
+    let base_ref = if args.changed.is_empty() {
+        args.base.as_deref()
+    } else {
+        None
+    };
+
+    let graph_input = build_graph_with_mode(
+        &cwd,
+        None,
+        base_ref,
+        mode,
+        GraphBuildOptions {
+            vfs: &OsFs,
+            registry: None,
+            git_cache: None,
+            config,
+        },
+    )?;
+
+    let snapshot = &graph_input.snapshot;
+    let build_result = &graph_input.result;
+    let graph = &build_result.graph;
+    let interner = &build_result.interner;
+
+    // Determine changed files from --changed flag or discovery snapshot.
+    let changed_file_paths: Vec<PathBuf> = if !args.changed.is_empty() {
+        args.changed.iter().map(PathBuf::from).collect()
+    } else {
+        snapshot.changed_files.clone().unwrap_or_default()
+    };
+
+    // Resolve changed paths to FileIds via the interner.
+    let mut changed_ids: Vec<FileId> = Vec::new();
+    for path in &changed_file_paths {
+        let abs = if path.is_absolute() {
+            path.clone()
+        } else {
+            cwd.join(path)
+        };
+        if let Some(rel) = soll_core::path::RootRelativePath::from_absolute(&abs, &graph_input.root)
+        {
+            if let Some(id) = interner.lookup(rel.as_str()) {
+                changed_ids.push(FileId::new(id));
+            }
+        }
+    }
+
+    // Compute the affected set.
+    let affected = AffectedSet::compute(&changed_ids, graph);
+
+    // Extract nextest filter fragments from affected nodes.
+    let fragments = extract_filter_fragments(affected.all_files(), graph);
+
+    // Wait for any background cache flush before the process is replaced by exec.
+    graph_input.wait_for_flush();
+
+    // Compose the final filter, deduplicating and excluding as needed.
+    Ok(compose_nextest_filter(&fragments, &args.exclude))
+}
+
+/// Extracts nextest filter fragments from all affected graph nodes.
+///
+/// Reads the `rust.nextest_filter` annotation from each affected node. The
+/// annotation value is a JSON-serialized string containing a nextest filter
+/// expression fragment. Nodes without the annotation are silently skipped.
+fn extract_filter_fragments(
+    affected_files: &HashSet<FileId>,
+    graph: &ImportGraph,
+) -> Vec<FilterFragment> {
+    let mut fragments = Vec::new();
+    for &file_id in affected_files {
+        let Some(node) = graph.node(file_id) else {
+            continue;
+        };
+        let Some(filter): Option<String> = node.annotations.get(NEXTEST_FILTER_KEY) else {
+            continue;
+        };
+        if let Some(pkg) = extract_package_name(&filter) {
+            fragments.push(FilterFragment {
+                package: pkg,
+                filter,
+            });
+        }
+    }
+    fragments
+}
+
+/// Builds and execs the `cargo nextest run` command.
+///
+/// When a filter expression is present, passes `--no-tests=pass` (so that
+/// an empty test set doesn't fail) and `-E <filter>`. All exclude packages
+/// and extra nextest args are forwarded.
+///
+/// On Unix, uses `exec()` to replace the process. On other platforms, spawns
+/// the child and exits with its status code.
+fn exec_nextest(filter: Option<&str>, exclude: &[String], nextest_args: &[String]) {
+    let mut cmd = std::process::Command::new("cargo");
+    cmd.args(["nextest", "run"]);
+
+    if let Some(filter) = filter {
+        cmd.args(["--no-tests=pass", "-E", filter]);
+    }
+
+    for pkg in exclude {
+        cmd.args(["--exclude", pkg]);
+    }
+
+    cmd.args(nextest_args);
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        let err = cmd.exec();
+        eprintln!("Failed to exec cargo nextest: {err}");
+        std::process::exit(1);
+    }
+
+    #[cfg(not(unix))]
+    {
+        let status = cmd.status().expect("Failed to run cargo nextest");
+        std::process::exit(status.code().unwrap_or(1));
+    }
+}
