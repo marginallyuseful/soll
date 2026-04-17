@@ -191,7 +191,8 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v6
+      - uses: marginallyuseful/actions/soll-checkout@main
+        id: checkout
 
       - uses: actions/download-artifact@v8
         with:
