@@ -217,14 +217,14 @@ jobs:
 
       - uses: ./.github/actions/mise
         with:
-          install_args: "node pnpm bun"
+          install_args: "node bun"
 
-      - run: pnpm install --frozen-lockfile
+      - run: bun install --frozen-lockfile
       - name: Compile napi TypeScript loader
-        run: cd crates/napi && npx tsc
-      - run: pnpm -r --filter './packages/*' run build
-      - run: pnpm -r --filter './packages/*' run typecheck
-      - run: pnpm -r --filter './packages/*' run test
+        run: cd crates/napi && bunx tsc
+      - run: bun run --filter './packages/*' build
+      - run: bun run --filter './packages/*' typecheck
+      - run: bun run --filter './packages/*' test
 
   # ─── Publish npm ──────────────────────────────────────────────────
   publish-npm:
@@ -258,7 +258,7 @@ jobs:
 
       - uses: ./.github/actions/mise
         with:
-          install_args: "node pnpm"
+          install_args: "node bun"
 
       - name: Determine version and registry
         id: config
@@ -282,10 +282,10 @@ jobs:
             npm config set //registry.npmjs.org/:_authToken "${{ secrets.NPM_TOKEN }}"
           fi
 
-      - run: pnpm install --frozen-lockfile
+      - run: bun install --frozen-lockfile
 
       - name: Build napi TypeScript loader
-        run: cd crates/napi && npx tsc
+        run: cd crates/napi && bunx tsc
 
       - uses: ./.github/actions/publish-npm
         with:
@@ -303,11 +303,10 @@ jobs:
         if: github.ref == 'refs/heads/main'
         run: |
           VERSION="${{ steps.config.outputs.version }}"
-          # Align soll-native local version so workspace:* resolves to the published version
           npm --prefix crates/napi pkg set "version=$VERSION"
-          pnpm -r --filter './packages/*' exec npm pkg set "version=$VERSION"
-          pnpm -r --filter './packages/*' run build
-          pnpm -r --filter './packages/*' publish --access public --tag latest --no-git-checks
+          for dir in packages/*/; do
+            (cd "$dir" && npm pkg set "version=$VERSION" && bun run build && npm publish --access public --tag latest --no-git-checks)
+          done
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
@@ -391,12 +390,12 @@ jobs:
 
       - uses: ./.github/actions/mise
         with:
-          install_args: "node pnpm"
+          install_args: "node bun"
 
-      - run: pnpm install --frozen-lockfile
+      - run: bun install --frozen-lockfile
 
       - name: Pull Vercel project
-        run: pnpm vercel pull --yes --token=${{ secrets.VERCEL_TOKEN }}
+        run: bunx vercel pull --yes --token=${{ secrets.VERCEL_TOKEN }}
         env:
           VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
@@ -404,7 +403,7 @@ jobs:
       - name: Deploy preview
         id: deploy
         run: |
-          URL=$(pnpm vercel deploy --token=${{ secrets.VERCEL_TOKEN }})
+          URL=$(bunx vercel deploy --token=${{ secrets.VERCEL_TOKEN }})
           echo "url=$URL" >> "$GITHUB_OUTPUT"
         env:
           VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
@@ -452,18 +451,18 @@ jobs:
 
       - uses: ./.github/actions/mise
         with:
-          install_args: "node pnpm"
+          install_args: "node bun"
 
-      - run: pnpm install --frozen-lockfile
+      - run: bun install --frozen-lockfile
 
       - name: Pull Vercel project
-        run: pnpm vercel pull --yes --environment=production --token=${{ secrets.VERCEL_TOKEN }}
+        run: bunx vercel pull --yes --environment=production --token=${{ secrets.VERCEL_TOKEN }}
         env:
           VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
 
       - name: Deploy production
-        run: pnpm vercel deploy --prod --token=${{ secrets.VERCEL_TOKEN }}
+        run: bunx vercel deploy --prod --token=${{ secrets.VERCEL_TOKEN }}
         env:
           VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
