@@ -166,7 +166,7 @@ if (!nativeBinding) {
   throw new Error(
     `@marginallyuseful/soll-native: could not load the native binary.\n` +
       `No platform-specific package found and no local build available.\n\n` +
-      `Build it first:\n  pnpm --filter @marginallyuseful/soll-native build\n` +
+      `Build it first:\n  bun run --filter @marginallyuseful/soll-native build\n` +
       `(run from the workspace root)${errDetail}`
   );
 }

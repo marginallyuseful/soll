@@ -22,22 +22,22 @@ describe("@marginallyuseful/soll-native API shape", () => {
     }
     // Check whether this is a real native binding (constructor that returns an object with graph)
     // or a mock/stub from another test file.
-    if (typeof native.Soll !== "function") {
+    if (typeof native["Soll"] !== "function") {
       return true;
     }
     try {
-      const scope = new (native.Soll as new (opts: {
+      const scope = new (native["Soll"] as new (opts: {
         root: string;
         include: string[];
       }) => Record<string, unknown>)({ root: "/tmp", include: [] });
-      if (!scope || typeof scope.graph !== "object") {
+      if (!scope || typeof scope["graph"] !== "object") {
         return true;
       }
       // Verify this is a real native binding, not a mock from another test file.
       // Real native bindings have getAffectedFiles, getFiles, AND rebuild on the instance.
-      if (typeof scope.getAffectedFiles !== "function" ||
-          typeof scope.getFiles !== "function" ||
-          typeof scope.rebuild !== "function") {
+      if (typeof scope["getAffectedFiles"] !== "function" ||
+          typeof scope["getFiles"] !== "function" ||
+          typeof scope["rebuild"] !== "function") {
         return true;
       }
     } catch {
