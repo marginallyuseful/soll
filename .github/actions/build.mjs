@@ -1,4 +1,3 @@
-import { build } from "esbuild";
 import { readdirSync, statSync } from "fs";
 import { join } from "path";
 
@@ -13,14 +12,17 @@ const actionNames = readdirSync(actionsDir).filter((name) => {
 });
 
 for (const name of actionNames) {
-  await build({
-    entryPoints: [join(actionsDir, name, "src", "index.ts")],
-    bundle: true,
-    platform: "node",
-    target: "node24",
-    outfile: join(actionsDir, name, "dist", "index.js"),
-    sourcemap: true,
+  const result = await Bun.build({
+    entrypoints: [join(actionsDir, name, "src", "index.ts")],
+    target: "node",
+    outdir: join(actionsDir, name, "dist"),
+    sourcemap: "linked",
     minify: false,
   });
+
+  if (!result.success) {
+    console.error(`Failed to build ${name}:`, result.logs);
+    process.exit(1);
+  }
   console.log(`Built ${name}/dist/index.js`);
 }
