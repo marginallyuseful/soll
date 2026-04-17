@@ -87,7 +87,7 @@ jobs:
 
       - uses: useblacksmith/stickydisk@v1
         with:
-          key: mise-cli-x86_64-unknown-linux-gnu
+          key: mise-check-crates
           path: ~/.local/share/mise
 
       - uses: ./.github/actions/mise
@@ -103,44 +103,81 @@ jobs:
 
       - uses: useblacksmith/stickydisk@v1
         with:
-          key: cli-x86_64-unknown-linux-gnu
+          key: check-crates
           path: target
 
       - run: cargo fmt --check
       - run: cargo clippy -- -D warnings
 
-      - name: Detect affected crates and run tests
+      - name: Detect affected files and run tests
         run: |
           BASE_REF="${{ steps.checkout.outputs.base-ref }}"
+          FILTER=""
+          CRATE_ARGS=""
 
-          # Build soll (release cached in shared target dir)
+          # Build soll (cached in target dir) and compute affected set
           if cargo build --release --bin soll 2>/dev/null; then
             AFFECTED=$(./target/release/soll affected --base "$BASE_REF" 2>/dev/null || echo '')
             if [ -n "$AFFECTED" ]; then
-              CRATES=$(echo "$AFFECTED" | jq -r '
-                [.data.files[].path // empty]
-                | map(select(startswith("crates/")) | split("/")[1])
-                | unique[]
-              ' 2>/dev/null || true)
+              FILES=$(echo "$AFFECTED" | jq -r '[.data.files[].path // empty] | .[]' 2>/dev/null || true)
             fi
           fi
 
-          NEXTEST_ARGS=""
-          if [ -n "${CRATES:-}" ]; then
-            for dir in $CRATES; do
+          if [ -n "${FILES:-}" ]; then
+            # Build file-level nextest filter: for each .rs test file, derive
+            # package(pkg) & test(/^module::/) expressions
+            COMPONENTS=""
+            FULL_PKGS=""
+            while IFS= read -r file; do
+              [[ "$file" != *.rs ]] && continue
+              [[ "$file" != crates/* ]] && continue
+              dir=$(echo "$file" | cut -d/ -f2)
               [ "$dir" = "napi" ] || [ "$dir" = "jni" ] && continue
               TOML="crates/$dir/Cargo.toml"
               [ -f "$TOML" ] || continue
               PKG=$(grep -m1 '^name' "$TOML" | sed 's/.*"\(.*\)"/\1/')
-              [ -n "$PKG" ] && NEXTEST_ARGS="$NEXTEST_ARGS -p $PKG"
-            done
+              [ -z "$PKG" ] && continue
+
+              # Check if file contains tests
+              if grep -qE '^\s*#\[test\]|^\s*#\[cfg\(test\)\]' "$file" 2>/dev/null; then
+                # Derive module path from file
+                MOD=$(echo "$file" | sed -E 's|^crates/[^/]+/src/||; s|^.*/src/||; s|\.rs$||; s|/mod$||; s|/|::|g')
+                if [ "$MOD" = "lib" ] || [ "$MOD" = "main" ]; then
+                  # Root module — include entire package (unless already added)
+                  echo "$PKG" | grep -qFx "$FULL_PKGS" 2>/dev/null || {
+                    FULL_PKGS="${FULL_PKGS}${PKG}\n"
+                    COMPONENTS="${COMPONENTS:+$COMPONENTS | }package($PKG)"
+                  }
+                else
+                  echo "$PKG" | grep -qF "$FULL_PKGS" 2>/dev/null || \
+                    COMPONENTS="${COMPONENTS:+$COMPONENTS | }package($PKG) & test(/^${MOD}::/)"
+                fi
+              fi
+            done <<< "$FILES"
+
+            if [ -n "$COMPONENTS" ]; then
+              FILTER="$COMPONENTS"
+            else
+              # No test files affected — scope to affected crates
+              CRATE_DIRS=$(echo "$FILES" | grep '^crates/' | cut -d/ -f2 | sort -u)
+              for dir in $CRATE_DIRS; do
+                [ "$dir" = "napi" ] || [ "$dir" = "jni" ] && continue
+                TOML="crates/$dir/Cargo.toml"
+                [ -f "$TOML" ] || continue
+                PKG=$(grep -m1 '^name' "$TOML" | sed 's/.*"\(.*\)"/\1/')
+                [ -n "$PKG" ] && CRATE_ARGS="$CRATE_ARGS -p $PKG"
+              done
+            fi
           fi
 
-          if [ -n "$NEXTEST_ARGS" ]; then
-            echo "::notice::Scoped nextest to affected crates:$NEXTEST_ARGS"
-            cargo nextest run --no-tests=pass $NEXTEST_ARGS
+          if [ -n "$FILTER" ]; then
+            echo "::notice::File-level filter: $FILTER"
+            cargo nextest run --no-tests=pass -E "$FILTER"
+          elif [ -n "$CRATE_ARGS" ]; then
+            echo "::notice::Crate-level scope:$CRATE_ARGS"
+            cargo nextest run --no-tests=pass $CRATE_ARGS
           else
-            echo "::notice::Running full test suite (no soll scope available)"
+            echo "::notice::Running full test suite"
             cargo nextest run --workspace --exclude soll-napi --exclude soll-jni
           fi
 
