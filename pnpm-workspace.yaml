@@ -1,5 +1,0 @@
-packages:
-  - "packages/*"
-  - "sites/*"
-  - "crates/napi"
-  - ".github/actions"
