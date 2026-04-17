@@ -62,6 +62,36 @@ jobs:
         with:
           base-ref: ${{ steps.checkout.outputs.base-ref }}
 
+  # ─── Rust verification ────────────────────────────────────────────
+  verify-rust:
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    steps:
+      - uses: marginallyuseful/actions/soll-checkout@main
+        id: checkout
+
+      - run: mkdir -p ~/.local/bin
+
+      - uses: useblacksmith/stickydisk@v1
+        with:
+          key: mise-verify-rust
+          path: ~/.local/share/mise
+
+      - uses: ./.github/actions/mise
+        with:
+          install_args: "rust github:nextest-rs/nextest"
+
+      - uses: useblacksmith/stickydisk@v1
+        with:
+          key: cargo-registry
+          path: ~/.cargo/registry
+
+      - uses: useblacksmith/stickydisk@v1
+        with:
+          key: verify-rust
+          path: target
+
+      - run: cargo xtask verify
+
   # ─── Build matrix ─────────────────────────────────────────────────
   build-cli:
     needs: scope
