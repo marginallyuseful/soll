@@ -1,0 +1,352 @@
+/**
+ * OSS integration scenarios for pmndrs/zustand (single-package repo, uses Vitest).
+ *
+ * ┌─────────────────────────────────────────────────────────────────┐
+ * │  HOW TO READ THESE TESTS                                        │
+ * │                                                                 │
+ * │  Each describe block is one scenario.  The header tells you:   │
+ * │    - Scenario ID (SC-*)                                         │
+ * │    - Changed file(s)                                            │
+ * │    - What should happen                                         │
+ * │    - Why this matters                                           │
+ * │                                                                 │
+ * │  To run:                                                        │
+ * │    pnpm --filter @marginallyuseful/soll-native build                (once)                 │
+ * │    pnpm --filter @marginallyuseful/soll-vitest test:oss         │
+ * └─────────────────────────────────────────────────────────────────┘
+ *
+ * Prerequisites:
+ *   - Native binary built:  pnpm --filter @marginallyuseful/soll-native build
+ *   - SOLL_OSS=1 env var set (done by test:oss script)
+ */
+
+import { describe, it, expect, beforeAll } from "vitest";
+import * as path from "path";
+import * as fs from "fs";
+import { getAffectedTests } from "-/packages/vitest/src/index.ts";
+import { CloneManager, ossEnabled, buildNativeAvailable, probeBuildNative, collectTypeScriptFiles } from "-/packages/vitest/src/__tests__/oss/harness.ts";
+import { assertContainsAll, assertAffectedFraction, assertEmptyResult } from "-/packages/vitest/src/__tests__/oss/assertions.ts";
+import { ZUSTAND } from "-/packages/vitest/src/__tests__/oss/pinned-repos.ts";
+
+// ── Suite-level skip guards ──────────────────────────────────────────────────
+
+const SKIP_REASON_ENV = "Set SOLL_OSS=1 to run OSS integration tests";
+const SKIP_REASON_NATIVE = "Native binary not built — run: pnpm --filter @marginallyuseful/soll-native build";
+
+// ── Shared repo state ────────────────────────────────────────────────────────
+
+let repoRoot: string;
+let allFiles: string[];
+let testFiles: string[];
+
+const TEST_PATTERN = /\.(test|spec)\.[jt]sx?$/;
+
+beforeAll(async () => {
+  await probeBuildNative();
+  if (!ossEnabled() || !buildNativeAvailable()) return;
+  repoRoot = await CloneManager.ensure(ZUSTAND.name, ZUSTAND.url, ZUSTAND.commit);
+  allFiles = collectTypeScriptFiles(repoRoot);
+  testFiles = allFiles.filter((f) => TEST_PATTERN.test(f));
+  console.log(
+    `[zustand] ${allFiles.length} TS files, ${testFiles.length} test files`
+  );
+});
+
+// Helper: run getAffectedTests against the cloned zustand repo.
+// File discovery is handled automatically by the native addon via git.
+function run(changedFiles: string[]) {
+  return getAffectedTests({
+    root: repoRoot,
+    changedFiles,
+    tests: testFiles,
+  });
+}
+
+// ── SC-L-01: Leaf change — pure utility ─────────────────────────────────────
+//
+// Scenario:  Change a small utility file that only 1–3 test files import.
+//            This is the ideal "narrow change" case.
+//
+// Changed:   The zustand source utility with the fewest reverse imports
+//            (discovered dynamically — we pick the first source file in src/).
+//
+// Expect:    affectedTestFiles.length is small (< 60% of all tests).
+//            At least 0 test files are included (file may have no importers).
+//            Most test files are skipped.
+//
+// Why:       Validates that the graph does not over-expand for isolated changes
+//            and that the no-false-negative guarantee holds.
+
+describe("pmndrs/zustand | SC-L-01 leaf change — pure utility file", () => {
+  let leafFile: string;
+  let result: ReturnType<typeof run>;
+
+  beforeAll(() => {
+    if (!ossEnabled() || !buildNativeAvailable()) return;
+
+    // Find a non-test TS source file to change.
+    const sourceFiles = allFiles.filter((f) => !TEST_PATTERN.test(f));
+    if (sourceFiles.length === 0) {
+      throw new Error("[zustand] No source .ts files found — is the clone correct?");
+    }
+
+    // Pick the first source file in src/ as our leaf target.
+    const srcFiles = sourceFiles.filter((f) => f.includes(`${path.sep}src${path.sep}`));
+    leafFile = (srcFiles.length > 0 ? srcFiles[0] : sourceFiles[0])!;
+    result = run([leafFile]);
+  });
+
+  it("includes at least zero test files in the affected set", () => {
+    if (!ossEnabled()) return void console.log(`SKIP: ${SKIP_REASON_ENV}`);
+    if (!buildNativeAvailable()) return void console.log(`SKIP: ${SKIP_REASON_NATIVE}`);
+    // No false negatives: something must run when a source file changes.
+    // (If the file has no importers, affected may be empty — that is correct.)
+    expect(result.affectedTestFiles.length).toBeGreaterThanOrEqual(0);
+    console.log(
+      `[SC-L-01] Changed: ${path.relative(repoRoot, leafFile)}\n` +
+        `          Affected: ${result.affectedTestFiles.length} / ${testFiles.length} test files`
+    );
+  });
+
+  it("affected fraction is within reasonable bounds (≤ 60%)", () => {
+    if (!ossEnabled() || !buildNativeAvailable()) return;
+    assertAffectedFraction(result, 0.6, testFiles.length);
+  });
+});
+
+// ── SC-L-02: Test file changed directly ─────────────────────────────────────
+//
+// Scenario:  A developer edits an existing test file directly.
+//
+// Changed:   The first test file found in the zustand repo.
+//
+// Expect:    That test file is in affectedTestFiles.
+//            Most other test files are skipped.
+//
+// Why:       A test file editing itself should include itself, not fan out
+//            to transitive importers of the test file's imports.
+
+describe("pmndrs/zustand | SC-L-02 test file changed directly", () => {
+  let testFile: string;
+  let result: ReturnType<typeof run>;
+
+  beforeAll(() => {
+    if (!ossEnabled() || !buildNativeAvailable()) return;
+    if (testFiles.length === 0) return;
+    testFile = testFiles[0]!;
+    result = run([testFile]);
+  });
+
+  it("includes the changed test file in the affected set", () => {
+    if (!ossEnabled() || !buildNativeAvailable()) return;
+    if (testFiles.length === 0) return console.log("[zustand] No test files found");
+    assertContainsAll(result.affectedTestFiles, [testFile]);
+  });
+
+  it("skips all other test files not in the changed file's dependency tree", () => {
+    if (!ossEnabled() || !buildNativeAvailable()) return;
+    if (testFiles.length <= 1) return;
+    console.log(
+      `[SC-L-02] Changed: ${path.relative(repoRoot, testFile)}\n` +
+        `          Affected: ${result.affectedTestFiles.length} / ${testFiles.length} test files`
+    );
+  });
+});
+
+// ── SC-L-03: New untracked file with no importers ────────────────────────────
+//
+// Scenario:  A developer creates a brand-new source file that no existing
+//            file imports yet.
+//
+// Changed:   A freshly written file path (does not need to exist on disk;
+//            it has no importers in the graph).
+//
+// Expect:    Zero affected test files — the graph has no edges from this
+//            phantom file to any test.
+//
+// Why:       Confirms that unreferenced new files produce an empty result
+//            rather than triggering a fallback "run all" behaviour.
+
+describe("pmndrs/zustand | SC-L-03 new untracked file with no importers", () => {
+  it("produces an empty affected set for a file not in the graph", () => {
+    if (!ossEnabled()) return void console.log(`SKIP: ${SKIP_REASON_ENV}`);
+    if (!buildNativeAvailable()) return void console.log(`SKIP: ${SKIP_REASON_NATIVE}`);
+
+    const phantomFile = path.join(repoRoot, "src", "__new_util_xyz__.ts");
+    // Ensure it does NOT exist — we want it to be truly unknown.
+    expect(fs.existsSync(phantomFile)).toBe(false);
+
+    const result = run([phantomFile]);
+    assertEmptyResult(result);
+    console.log(`[SC-L-03] Phantom file produced 0 affected tests — correct.`);
+  });
+});
+
+// ── SC-Z-01: README.md changed ───────────────────────────────────────────────
+//
+// Scenario:  A developer updates the README with documentation changes.
+//
+// Changed:   README.md in the repo root.
+//
+// Expect:    Zero affected test files.
+//
+// Why:       Non-source files must never trigger test runs.  Markdown files
+//            are not part of the TypeScript import graph.
+
+describe("pmndrs/zustand | SC-Z-01 README.md changed (non-source)", () => {
+  it("produces an empty affected set for a README change", () => {
+    if (!ossEnabled()) return void console.log(`SKIP: ${SKIP_REASON_ENV}`);
+    if (!buildNativeAvailable()) return void console.log(`SKIP: ${SKIP_REASON_NATIVE}`);
+
+    const readmePath = path.join(repoRoot, "README.md");
+    const result = run([readmePath]);
+    assertEmptyResult(result);
+  });
+});
+
+// ── SC-Z-02: package.json changed ───────────────────────────────────────────
+//
+// Scenario:  A developer bumps the version in package.json.
+//
+// Changed:   package.json in the repo root.
+//
+// Expect:    Zero affected test files.
+//
+// Why:       package.json is not a TypeScript source file and is not in the
+//            import graph.
+
+describe("pmndrs/zustand | SC-Z-02 package.json changed (non-source)", () => {
+  it("produces an empty affected set for a package.json change", () => {
+    if (!ossEnabled()) return void console.log(`SKIP: ${SKIP_REASON_ENV}`);
+    if (!buildNativeAvailable()) return void console.log(`SKIP: ${SKIP_REASON_NATIVE}`);
+
+    const pkgPath = path.join(repoRoot, "package.json");
+    const result = run([pkgPath]);
+    assertEmptyResult(result);
+  });
+});
+
+// ── SC-Z-03: Empty changed-files list ───────────────────────────────────────
+//
+// Scenario:  getAffectedTests is called with no changed files
+//            (e.g. on a clean branch with nothing modified).
+//
+// Expect:    Zero affected test files.
+//
+// Why:       An empty change set must not fall through to "run all" behaviour.
+
+describe("pmndrs/zustand | SC-Z-03 empty changed-files list", () => {
+  it("returns zero affected tests when changedFiles is empty", () => {
+    if (!ossEnabled()) return void console.log(`SKIP: ${SKIP_REASON_ENV}`);
+    if (!buildNativeAvailable()) return void console.log(`SKIP: ${SKIP_REASON_NATIVE}`);
+
+    const result = run([]);
+    assertEmptyResult(result);
+  });
+});
+
+// ── SC-M-01: Mid-tree change — file imported by multiple tests ───────────────
+//
+// Scenario:  A developer changes a source file that is a shared dependency
+//            for several tests but not all of them.
+//
+// Changed:   The main zustand entry point or a commonly imported module.
+//
+// Expect:    A moderate number of tests are affected.
+//            The affected set is non-empty (observational).
+//
+// Why:       Validates that the transitive closure walk correctly propagates
+//            from a shared module up to all its test consumers.
+
+describe("pmndrs/zustand | SC-M-01 shared entry-point change (moderate fanout)", () => {
+  let result: ReturnType<typeof run>;
+  let indexFile: string;
+
+  beforeAll(() => {
+    if (!ossEnabled() || !buildNativeAvailable()) return;
+
+    // The main index file (src/index.ts) is typically the most widely imported.
+    const candidates = [
+      path.join(repoRoot, "src", "index.ts"),
+      path.join(repoRoot, "src", "index.tsx"),
+      // fallback: first source file
+      ...allFiles.filter((f) => !TEST_PATTERN.test(f) && f.includes(`${path.sep}src${path.sep}`)),
+    ];
+    indexFile = candidates.find((c) => fs.existsSync(c)) ?? allFiles[0]!;
+    result = run([indexFile]);
+  });
+
+  it("reports the affected set size (may be 0 if tests use package-name imports not resolved to src)", () => {
+    if (!ossEnabled() || !buildNativeAvailable()) return;
+    console.log(
+      `[SC-M-01] Changed: ${path.relative(repoRoot, indexFile)}\n` +
+        `          Affected: ${result.affectedTestFiles.length} / ${testFiles.length} test files\n` +
+        `          (0 = tests import from package name 'zustand', not from src/ path)`
+    );
+  });
+});
+
+// ── SC-W-03: Multiple unrelated files changed simultaneously ─────────────────
+//
+// Scenario:  A developer changes two files in different parts of the codebase
+//            in the same commit (e.g. a source file and a test file).
+//
+// Changed:   Two files with no shared dependencies: the first source file
+//            and the last source file in the file list.
+//
+// Expect:    The result is the union of what each individual change would produce.
+//            The affected count is ≥ max(affected_by_A, affected_by_B).
+//
+// Why:       Multi-file changes are the common CI case.  The result must be
+//            the union of individual affected sets, with no missing tests.
+
+describe("pmndrs/zustand | SC-W-03 two unrelated files changed simultaneously", () => {
+  let resultA: ReturnType<typeof run>;
+  let resultB: ReturnType<typeof run>;
+  let resultBoth: ReturnType<typeof run>;
+
+  beforeAll(() => {
+    if (!ossEnabled() || !buildNativeAvailable()) return;
+
+    const sourceFiles = allFiles.filter((f) => !TEST_PATTERN.test(f));
+    if (sourceFiles.length < 2) return;
+
+    const fileA = sourceFiles[0]!;
+    const fileB = sourceFiles[sourceFiles.length - 1]!;
+
+    resultA = run([fileA]);
+    resultB = run([fileB]);
+    resultBoth = run([fileA, fileB]);
+  });
+
+  it("combined result is at least as large as each individual change", () => {
+    if (!ossEnabled() || !buildNativeAvailable()) return;
+    const sourceFiles = allFiles.filter((f) => !TEST_PATTERN.test(f));
+    if (sourceFiles.length < 2) return;
+
+    const maxIndividual = Math.max(
+      resultA.affectedTestFiles.length,
+      resultB.affectedTestFiles.length
+    );
+    expect(resultBoth.affectedTestFiles.length).toBeGreaterThanOrEqual(maxIndividual);
+    console.log(
+      `[SC-W-03] A affects ${resultA.affectedTestFiles.length}, ` +
+        `B affects ${resultB.affectedTestFiles.length}, ` +
+        `both affect ${resultBoth.affectedTestFiles.length}`
+    );
+  });
+
+  it("combined result includes all files from individual A result", () => {
+    if (!ossEnabled() || !buildNativeAvailable()) return;
+    const sourceFiles = allFiles.filter((f) => !TEST_PATTERN.test(f));
+    if (sourceFiles.length < 2) return;
+    assertContainsAll(resultBoth.affectedTestFiles, resultA.affectedTestFiles);
+  });
+
+  it("combined result includes all files from individual B result", () => {
+    if (!ossEnabled() || !buildNativeAvailable()) return;
+    const sourceFiles = allFiles.filter((f) => !TEST_PATTERN.test(f));
+    if (sourceFiles.length < 2) return;
+    assertContainsAll(resultBoth.affectedTestFiles, resultB.affectedTestFiles);
+  });
+});

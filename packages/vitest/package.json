@@ -1,0 +1,32 @@
+{
+  "name": "@marginallyuseful/soll-vitest",
+  "version": "0.1.0",
+  "description": "Vitest integration for soll — scopes test runs to affected files",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": "./dist/index.js",
+    "./sequencer": "./dist/sequencer.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "vitest run",
+    "test:oss": "SOLL_OSS=1 vitest run --testTimeout 180000 --config vitest.oss.config.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@marginallyuseful/soll-native": "workspace:*"
+  },
+  "devDependencies": {
+    "@marginallyuseful/soll-build-tools": "workspace:*",
+    "typescript": "^5.0.0",
+    "vitest": "^3.0.0"
+  },
+  "peerDependencies": {
+    "vitest": "^3.0.0"
+  },
+  "license": "MIT"
+}
