@@ -121,10 +121,8 @@ pub fn derive_module_path(root_relative_path: &str) -> Option<String> {
     // Handle both "crates/foo/src/bar.rs" and "src/bar.rs" (top-level crate).
     let after_src = if let Some(idx) = root_relative_path.find("/src/") {
         &root_relative_path[idx + "/src/".len()..]
-    } else if let Some(rest) = root_relative_path.strip_prefix("src/") {
-        rest
     } else {
-        return None;
+        root_relative_path.strip_prefix("src/")?
     };
 
     let without_ext = after_src.strip_suffix(".rs")?;
