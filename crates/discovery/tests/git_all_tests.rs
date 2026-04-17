@@ -133,6 +133,10 @@ fn git_all_filters_applied() {
 
 #[test]
 fn auto_uses_git_all_outside_ci() {
+    if soll_discovery::ci::is_ci() {
+        // Auto mode delegates to GitTracked in CI, which excludes untracked files.
+        return;
+    }
     // In test env (not CI), Auto should delegate to GitAll and include untracked files.
     let dir = setup_repo(&[("a.ts", "")]);
     fs::write(dir.path().join("untracked.ts"), "").unwrap();
