@@ -197,7 +197,7 @@ fn parse_tsconfig_paths_inner(
                 })
                 .collect();
             // Sort by descending pattern length so longest match wins.
-            entries.sort_by(|a, b| b.0.len().cmp(&a.0.len()));
+            entries.sort_by_key(|e| std::cmp::Reverse(e.0.len()));
             entries
         });
 
