@@ -2,7 +2,7 @@ import { describe, test, expect, beforeEach, mock } from "bun:test";
 import * as path from "path";
 
 // Create mocks for the native addon's Soll constructor and its methods.
-const mockGetAffectedFiles = mock((): {
+const mockGetAffectedFiles = mock((_changedFiles?: string[]): {
   affectedFiles: { path: string }[];
   diagnostics: unknown[];
 } => ({
@@ -12,11 +12,18 @@ const mockGetAffectedFiles = mock((): {
 const mockGetFiles = mock((): string[] => []);
 const mockGraph = { fileCount: 0, edgeCount: 0, diagnostics: [] as unknown[] };
 
+type MockSollInstance = {
+  graph: typeof mockGraph;
+  getAffectedFiles: typeof mockGetAffectedFiles;
+  getFiles: typeof mockGetFiles;
+};
+type MockSollConstructor = (new (opts: { root: string; include: string[] }) => MockSollInstance) &
+  ReturnType<typeof mock>;
 const MockSoll = mock().mockImplementation(() => ({
   graph: mockGraph,
   getAffectedFiles: mockGetAffectedFiles,
   getFiles: mockGetFiles,
-}));
+})) as unknown as MockSollConstructor;
 
 // Mock the napi module so we can track calls and provide controlled return values.
 mock.module("-/crates/napi/src/index.ts", () => ({
