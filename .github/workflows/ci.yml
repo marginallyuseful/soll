@@ -64,6 +64,12 @@ jobs:
 
   # ─── Rust verification ────────────────────────────────────────────
   verify-rust:
+    needs: scope
+    if: |
+      !cancelled() && (
+        needs.scope.outputs.build-cli == 'true' ||
+        needs.scope.outputs.build-napi == 'true'
+      )
     runs-on: blacksmith-4vcpu-ubuntu-2404
     steps:
       - uses: marginallyuseful/actions/soll-checkout@main
