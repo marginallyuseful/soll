@@ -124,10 +124,9 @@ jobs:
           fi
 
           if [ -n "${FILES:-}" ]; then
-            # Build file-level nextest filter: for each .rs test file, derive
-            # package(pkg) & test(/^module::/) expressions
             COMPONENTS=""
-            FULL_PKGS=""
+            SEEN_PKGS=""
+
             while IFS= read -r file; do
               [[ "$file" != *.rs ]] && continue
               [[ "$file" != crates/* ]] && continue
@@ -138,19 +137,25 @@ jobs:
               PKG=$(grep -m1 '^name' "$TOML" | sed 's/.*"\(.*\)"/\1/')
               [ -z "$PKG" ] && continue
 
-              # Check if file contains tests
-              if grep -qE '^\s*#\[test\]|^\s*#\[cfg\(test\)\]' "$file" 2>/dev/null; then
-                # Derive module path from file
-                MOD=$(echo "$file" | sed -E 's|^crates/[^/]+/src/||; s|^.*/src/||; s|\.rs$||; s|/mod$||; s|/|::|g')
+              # Integration test files: crates/*/tests/*.rs → binary(stem)
+              if [[ "$file" == crates/*/tests/*.rs ]]; then
+                STEM=$(basename "$file" .rs)
+                COMPONENTS="${COMPONENTS:+$COMPONENTS | }package($PKG) & binary($STEM)"
+                continue
+              fi
+
+              # Source files with inline tests: crates/*/src/**/*.rs
+              if [[ "$file" == crates/*/src/* ]] && grep -qE '^\s*#\[test\]|^\s*#\[cfg\(test\)\]' "$file" 2>/dev/null; then
+                MOD=$(echo "$file" | sed -E 's|^crates/[^/]+/src/||; s|\.rs$||; s|/mod$||; s|/|::|g')
                 if [ "$MOD" = "lib" ] || [ "$MOD" = "main" ]; then
-                  # Root module — include entire package (unless already added)
-                  echo "$PKG" | grep -qFx "$FULL_PKGS" 2>/dev/null || {
-                    FULL_PKGS="${FULL_PKGS}${PKG}\n"
-                    COMPONENTS="${COMPONENTS:+$COMPONENTS | }package($PKG)"
-                  }
+                  # Root module — include entire package (skip if already added)
+                  case " $SEEN_PKGS " in
+                    *" $PKG "*) ;;
+                    *) SEEN_PKGS="$SEEN_PKGS $PKG"
+                       COMPONENTS="${COMPONENTS:+$COMPONENTS | }package($PKG)" ;;
+                  esac
                 else
-                  echo "$PKG" | grep -qF "$FULL_PKGS" 2>/dev/null || \
-                    COMPONENTS="${COMPONENTS:+$COMPONENTS | }package($PKG) & test(/^${MOD}::/)"
+                  COMPONENTS="${COMPONENTS:+$COMPONENTS | }package($PKG) & test(/^${MOD}::/)"
                 fi
               fi
             done <<< "$FILES"
@@ -158,7 +163,7 @@ jobs:
             if [ -n "$COMPONENTS" ]; then
               FILTER="$COMPONENTS"
             else
-              # No test files affected — scope to affected crates
+              # No test files in affected set — scope to affected crates
               CRATE_DIRS=$(echo "$FILES" | grep '^crates/' | cut -d/ -f2 | sort -u)
               for dir in $CRATE_DIRS; do
                 [ "$dir" = "napi" ] || [ "$dir" = "jni" ] && continue
