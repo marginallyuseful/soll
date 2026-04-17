@@ -106,7 +106,9 @@ jobs:
           key: cli-x86_64-unknown-linux-gnu
           path: target
 
-      - run: cargo xtask verify
+      - run: cargo fmt --check
+      - run: cargo clippy -- -D warnings
+      - run: cargo nextest run --workspace --exclude soll-napi --exclude soll-jni
 
   # ─── Build matrix ─────────────────────────────────────────────────
   build-cli:
