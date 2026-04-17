@@ -781,7 +781,7 @@ fn build_timing_profile(timings: &[(String, u128)]) -> ParseTimingProfile {
                 duration_us: *t as u64,
             })
             .collect();
-        v.sort_by(|a, b| b.duration_us.cmp(&a.duration_us));
+        v.sort_by_key(|e| std::cmp::Reverse(e.duration_us));
         v.truncate(10);
         v
     } else {
