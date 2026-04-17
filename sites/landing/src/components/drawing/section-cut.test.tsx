@@ -1,10 +1,10 @@
 // sites/landing/src/components/drawing/section-cut.test.tsx
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, mock, beforeEach } from "bun:test";
 import { render, screen } from "@testing-library/react";
 import { SectionCut } from "./section-cut";
 
 beforeEach(() => {
-  vi.stubGlobal("IntersectionObserver", vi.fn(() => ({ observe: vi.fn(), disconnect: vi.fn(), unobserve: vi.fn() })));
+  globalThis.IntersectionObserver = mock(() => ({ observe: mock(), disconnect: mock(), unobserve: mock() })) as any;
 });
 
 describe("SectionCut", () => {

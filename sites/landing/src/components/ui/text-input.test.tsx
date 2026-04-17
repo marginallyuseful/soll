@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, mock } from "bun:test";
 import { render, screen, fireEvent } from "@testing-library/react";
 import { TextInput } from "./text-input";
 
@@ -19,7 +19,7 @@ describe("TextInput", () => {
   });
 
   it("calls onChange", () => {
-    const onChange = vi.fn();
+    const onChange = mock();
     render(<TextInput label="Name" name="name" onChange={onChange} />);
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "test" } });
     expect(onChange).toHaveBeenCalled();
