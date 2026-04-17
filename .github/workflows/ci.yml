@@ -66,8 +66,8 @@ jobs:
         with:
           base-ref: ${{ steps.checkout.outputs.base-ref }}
 
-  # ─── Rust verification ────────────────────────────────────────────
-  verify-rust:
+  # ─── Crate checks (fmt + clippy + scoped nextest) ────────────────
+  check-crates:
     needs: scope
     if: |
       !cancelled() && (
@@ -108,7 +108,41 @@ jobs:
 
       - run: cargo fmt --check
       - run: cargo clippy -- -D warnings
-      - run: cargo nextest run --workspace --exclude soll-napi --exclude soll-jni
+
+      - name: Detect affected crates and run tests
+        run: |
+          BASE_REF="${{ steps.checkout.outputs.base-ref }}"
+
+          # Build soll (release cached in shared target dir)
+          if cargo build --release --bin soll 2>/dev/null; then
+            AFFECTED=$(./target/release/soll affected --base "$BASE_REF" 2>/dev/null || echo '')
+            if [ -n "$AFFECTED" ]; then
+              CRATES=$(echo "$AFFECTED" | jq -r '
+                [.data.files[].path // empty]
+                | map(select(startswith("crates/")) | split("/")[1])
+                | unique[]
+              ' 2>/dev/null || true)
+            fi
+          fi
+
+          NEXTEST_ARGS=""
+          if [ -n "${CRATES:-}" ]; then
+            for dir in $CRATES; do
+              [ "$dir" = "napi" ] || [ "$dir" = "jni" ] && continue
+              TOML="crates/$dir/Cargo.toml"
+              [ -f "$TOML" ] || continue
+              PKG=$(grep -m1 '^name' "$TOML" | sed 's/.*"\(.*\)"/\1/')
+              [ -n "$PKG" ] && NEXTEST_ARGS="$NEXTEST_ARGS -p $PKG"
+            done
+          fi
+
+          if [ -n "$NEXTEST_ARGS" ]; then
+            echo "::notice::Scoped nextest to affected crates:$NEXTEST_ARGS"
+            cargo nextest run --no-tests=pass $NEXTEST_ARGS
+          else
+            echo "::notice::Running full test suite (no soll scope available)"
+            cargo nextest run --workspace --exclude soll-napi --exclude soll-jni
+          fi
 
   # ─── Build matrix ─────────────────────────────────────────────────
   build-cli:
@@ -271,10 +305,10 @@ jobs:
 
   # ─── Publish npm ──────────────────────────────────────────────────
   publish-npm:
-    needs: [scope, verify-rust, build-napi, check-packages]
+    needs: [scope, check-crates, build-napi, check-packages]
     if: |
       !cancelled() &&
-      needs.verify-rust.result == 'success' &&
+      needs.check-crates.result == 'success' &&
       needs.check-packages.result == 'success' && (
         needs.scope.outputs.publish-npm == 'true' ||
         inputs.publish-npm == true
@@ -356,10 +390,10 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
   publish-homebrew:
-    needs: [scope, verify-rust, build-cli]
+    needs: [scope, check-crates, build-cli]
     if: |
       !cancelled() &&
-      needs.verify-rust.result == 'success' &&
+      needs.check-crates.result == 'success' &&
       github.ref == 'refs/heads/main' && (
         needs.scope.outputs.update-homebrew == 'true' ||
         inputs.publish-homebrew == true
