@@ -43,18 +43,8 @@ jobs:
       publish-npm: ${{ steps.scope.outputs.publish-npm }}
       deploy-site: ${{ steps.scope.outputs.deploy-site }}
     steps:
-      - uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-
-      - name: Determine base ref
-        id: base
-        run: |
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            echo "ref=${{ github.event.pull_request.base.sha }}" >> "$GITHUB_OUTPUT"
-          else
-            echo "ref=$(git rev-parse HEAD~1)" >> "$GITHUB_OUTPUT"
-          fi
+      - uses: marginallyuseful/actions/soll-checkout@main
+        id: checkout
 
       - run: mkdir -p ~/.local/bin
 
@@ -70,7 +60,7 @@ jobs:
       - uses: ./.github/actions/soll
         id: scope
         with:
-          base-ref: ${{ steps.base.outputs.ref }}
+          base-ref: ${{ steps.checkout.outputs.base-ref }}
 
   # ─── Build matrix ─────────────────────────────────────────────────
   build-cli:
