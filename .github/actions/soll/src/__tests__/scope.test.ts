@@ -1,3 +1,4 @@
+import { describe, it, expect } from "bun:test";
 import { determineScope, deriveNeedsGraph, expandNeeds, type AffectedFileEntry } from "../scope";
 
 /** Needs graph matching ci.yml — tests use this to stay in sync with the real workflow. */

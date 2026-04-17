@@ -1,3 +1,4 @@
+import { describe, it, expect } from "bun:test";
 import { generateFormula, type FormulaAsset } from "../formula";
 
 describe("generateFormula", () => {
@@ -46,7 +47,7 @@ describe("generateFormula", () => {
 
   it("installs binary to bin", () => {
     const formula = generateFormula("soll", "1", assets);
-    expect(formula).toContain('bin.install "soll"');
+    expect(formula).toContain('bin.install Dir.glob("*").first => "soll"');
   });
 
   it("has a test block", () => {
