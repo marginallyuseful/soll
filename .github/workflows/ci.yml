@@ -66,55 +66,14 @@ jobs:
         with:
           base-ref: ${{ steps.checkout.outputs.base-ref }}
 
-  # ─── Crate lint (fmt + clippy) ────────────────────────────────────
-  check-crates-lint:
+  # ─── Crate checks (fmt + clippy + scoped nextest) ────────────────
+  check-crates:
     needs: scope
     if: |
       !cancelled() && (
         needs.scope.outputs.build-cli == 'true' ||
         needs.scope.outputs.build-napi == 'true'
       )
-    runs-on: blacksmith-4vcpu-ubuntu-2404
-    steps:
-      - uses: actions/checkout@v6
-
-      - run: mkdir -p ~/.local/bin
-
-      - uses: useblacksmith/stickydisk@v1
-        with:
-          key: mise-cli-x86_64-unknown-linux-gnu
-          path: ~/.local/share/mise
-
-      - uses: ./.github/actions/mise
-        with:
-          install_args: rust
-
-      - run: rustup component add rustfmt clippy
-
-      - uses: useblacksmith/stickydisk@v1
-        with:
-          key: cargo-registry
-          path: ~/.cargo/registry
-
-      - uses: useblacksmith/stickydisk@v1
-        with:
-          key: cli-x86_64-unknown-linux-gnu
-          path: target
-
-      - run: cargo fmt --check
-      - run: cargo clippy -- -D warnings
-
-  # ─── Crate tests (sharded nextest) ──────────────────────────────
-  check-crates-test:
-    needs: scope
-    if: |
-      !cancelled() && (
-        needs.scope.outputs.build-cli == 'true' ||
-        needs.scope.outputs.build-napi == 'true'
-      )
-    strategy:
-      matrix:
-        shard: [1, 2, 3, 4]
     runs-on: blacksmith-4vcpu-ubuntu-2404
     steps:
       - uses: actions/checkout@v6
@@ -135,6 +94,8 @@ jobs:
         with:
           install_args: "rust github:nextest-rs/nextest"
 
+      - run: rustup component add rustfmt clippy
+
       - uses: useblacksmith/stickydisk@v1
         with:
           key: cargo-registry
@@ -144,6 +105,9 @@ jobs:
         with:
           key: cli-x86_64-unknown-linux-gnu
           path: target
+
+      - run: cargo fmt --check
+      - run: cargo clippy -- -D warnings
 
       - name: Detect affected crates and run tests
         run: |
@@ -172,13 +136,12 @@ jobs:
             done
           fi
 
-          PARTITION="--partition count:${{ matrix.shard }}/4"
           if [ -n "$NEXTEST_ARGS" ]; then
-            echo "::notice::Shard ${{ matrix.shard }}/4 — scoped:$NEXTEST_ARGS"
-            cargo nextest run --no-tests=pass $PARTITION $NEXTEST_ARGS
+            echo "::notice::Scoped nextest to affected crates:$NEXTEST_ARGS"
+            cargo nextest run --no-tests=pass $NEXTEST_ARGS
           else
-            echo "::notice::Shard ${{ matrix.shard }}/4 — full suite"
-            cargo nextest run --no-tests=pass $PARTITION --workspace --exclude soll-napi --exclude soll-jni
+            echo "::notice::Running full test suite (no soll scope available)"
+            cargo nextest run --workspace --exclude soll-napi --exclude soll-jni
           fi
 
   # ─── Build matrix ─────────────────────────────────────────────────
@@ -342,11 +305,10 @@ jobs:
 
   # ─── Publish npm ──────────────────────────────────────────────────
   publish-npm:
-    needs: [scope, check-crates-lint, check-crates-test, build-napi, check-packages]
+    needs: [scope, check-crates, build-napi, check-packages]
     if: |
       !cancelled() &&
-      needs.check-crates-lint.result == 'success' &&
-      needs.check-crates-test.result == 'success' &&
+      needs.check-crates.result == 'success' &&
       needs.check-packages.result == 'success' && (
         needs.scope.outputs.publish-npm == 'true' ||
         inputs.publish-npm == true
@@ -428,11 +390,10 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
   publish-homebrew:
-    needs: [scope, check-crates-lint, check-crates-test, build-cli]
+    needs: [scope, check-crates, build-cli]
     if: |
       !cancelled() &&
-      needs.check-crates-lint.result == 'success' &&
-      needs.check-crates-test.result == 'success' &&
+      needs.check-crates.result == 'success' &&
       github.ref == 'refs/heads/main' && (
         needs.scope.outputs.update-homebrew == 'true' ||
         inputs.publish-homebrew == true
