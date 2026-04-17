@@ -1,16 +1,19 @@
 {
   "private": true,
+  "workspaces": [
+    "packages/*",
+    "sites/*",
+    "crates/napi",
+    ".github/actions"
+  ],
   "scripts": {
-    "build": "pnpm -r build",
-    "test": "pnpm -r test",
-    "typecheck": "pnpm -r typecheck"
+    "build": "bun run --filter '*' build",
+    "test": "bun run --filter '*' test",
+    "typecheck": "bun run --filter '*' typecheck"
   },
   "devDependencies": {
-    "ts-node": "^10.0.0",
+    "bun-types": "latest",
     "typescript": "^5.0.0",
     "vercel": "^51.0.0"
-  },
-  "pnpm": {
-    "onlyBuiltDependencies": ["@swc/core", "esbuild", "sharp", "unrs-resolver"]
   }
 }
