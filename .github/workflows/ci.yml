@@ -177,7 +177,7 @@ jobs:
 
           if [ -n "$FILTER" ]; then
             echo "::notice::File-level filter: $FILTER"
-            cargo nextest run --no-tests=pass -E "$FILTER"
+            cargo nextest run --no-tests=pass --workspace --exclude soll-napi --exclude soll-jni -E "$FILTER"
           elif [ -n "$CRATE_ARGS" ]; then
             echo "::notice::Crate-level scope:$CRATE_ARGS"
             cargo nextest run --no-tests=pass $CRATE_ARGS
