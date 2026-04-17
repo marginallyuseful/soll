@@ -9,7 +9,7 @@
 import { execSync } from "node:child_process";
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { resolve, basename, join } from "node:path";
-import ts from "typescript";
+import { transformSync } from "oxc-transform";
 import { getWorkspacePackages, rewriteImportPaths } from "@marginallyuseful/soll-build-tools";
 
 const __dirname = new URL(".", import.meta.url).pathname;
@@ -34,22 +34,14 @@ for (const file of SOURCE_FILES) {
   const rootRelPath = "packages/bun/" + file;
   const rewritten = rewriteImportPaths(source, rootRelPath, repoRoot, workspacePackages);
 
-  const result = ts.transpileModule(rewritten, {
-    compilerOptions: {
-      target: ts.ScriptTarget.ESNext,
-      module: ts.ModuleKind.ESNext,
-      esModuleInterop: true,
-      sourceMap: true,
-      declaration: false,
-    },
-    fileName: absPath,
-  });
+  // Strip types using oxc-transform
+  const result = transformSync(absPath, rewritten, { sourcemap: true });
 
   const outName = basename(file).replace(/\.ts$/, ".js");
   const mapName = basename(file).replace(/\.ts$/, ".js.map");
-  writeFileSync(join(distDir, outName), result.outputText);
-  if (result.sourceMapText) {
-    writeFileSync(join(distDir, mapName), result.sourceMapText);
+  writeFileSync(join(distDir, outName), result.code);
+  if (result.map) {
+    writeFileSync(join(distDir, mapName), JSON.stringify(result.map));
   }
 }
 
