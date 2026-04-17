@@ -79,12 +79,14 @@ jobs:
 
       - uses: useblacksmith/stickydisk@v1
         with:
-          key: mise-verify-rust
+          key: mise-cli-x86_64-unknown-linux-gnu
           path: ~/.local/share/mise
 
       - uses: ./.github/actions/mise
         with:
           install_args: "rust github:nextest-rs/nextest"
+
+      - run: rustup component add rustfmt clippy
 
       - uses: useblacksmith/stickydisk@v1
         with:
@@ -93,7 +95,7 @@ jobs:
 
       - uses: useblacksmith/stickydisk@v1
         with:
-          key: verify-rust
+          key: cli-x86_64-unknown-linux-gnu
           path: target
 
       - run: cargo xtask verify
