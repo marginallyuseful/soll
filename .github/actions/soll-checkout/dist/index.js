@@ -23899,21 +23899,9 @@ async function getCompareDistances(token, base, head) {
   });
   return { ahead: data.ahead_by, behind: data.behind_by };
 }
-async function checkout(ref, token) {
-  const { owner, repo } = github.context.repo;
-  const repoUrl = `https://x-access-token:${token}@github.com/${owner}/${repo}.git`;
-  const workspace = process.env.GITHUB_WORKSPACE ?? process.cwd();
-  await exec.exec("git", ["init", workspace]);
-  await exec.exec("git", ["remote", "add", "origin", repoUrl], { cwd: workspace });
-  const fetchRef = ref ?? github.context.sha;
-  await exec.exec("git", ["fetch", "--depth=1", "origin", fetchRef], { cwd: workspace });
-  await exec.exec("git", ["checkout", "FETCH_HEAD"], { cwd: workspace });
-}
 async function run() {
   try {
-    const ref = core.getInput("ref") || void 0;
     const token = core.getInput("token", { required: true });
-    await checkout(ref, token);
     const isPr = github.context.eventName === "pull_request";
     if (isPr) {
       const baseSha = github.context.payload.pull_request?.base?.sha;

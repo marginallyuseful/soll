@@ -28,26 +28,9 @@ async function getCompareDistances(
   return { ahead: data.ahead_by, behind: data.behind_by };
 }
 
-/** Perform the checkout via actions/checkout CLI equivalent (direct git commands). */
-async function checkout(ref: string | undefined, token: string): Promise<void> {
-  const { owner, repo } = github.context.repo;
-  const repoUrl = `https://x-access-token:${token}@github.com/${owner}/${repo}.git`;
-  const workspace = process.env.GITHUB_WORKSPACE ?? process.cwd();
-
-  await exec.exec("git", ["init", workspace]);
-  await exec.exec("git", ["remote", "add", "origin", repoUrl], { cwd: workspace });
-
-  const fetchRef = ref ?? github.context.sha;
-  await exec.exec("git", ["fetch", "--depth=1", "origin", fetchRef], { cwd: workspace });
-  await exec.exec("git", ["checkout", "FETCH_HEAD"], { cwd: workspace });
-}
-
 async function run(): Promise<void> {
   try {
-    const ref = core.getInput("ref") || undefined;
     const token = core.getInput("token", { required: true });
-
-    await checkout(ref, token);
 
     const isPr = github.context.eventName === "pull_request";
 
