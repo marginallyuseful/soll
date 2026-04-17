@@ -1,20 +1,32 @@
+import { describe, test, expect, beforeEach, mock, spyOn } from "bun:test";
 import type { Test, TestContext } from "@jest/test-result";
+import type { TestSequencerOptions } from "@jest/test-sequencer";
 
 // Mock native addon for git helpers and index module before importing sequencer
-jest.mock("-/crates/napi/src/index.ts", () => ({
-  Soll: jest.fn(),
-  getChangedFiles: jest.fn(),
-  getGitRoot: jest.fn((cwd?: string) => cwd ?? ""),
+const mockGetChangedFiles = mock();
+const mockGetGitRoot = mock((cwd?: string) => cwd ?? "");
+const mockGetAffectedTests = mock();
+
+mock.module("-/crates/napi/src/index.ts", () => ({
+  default: { Soll: mock(), getChangedFiles: mockGetChangedFiles, getGitRoot: mockGetGitRoot },
+  Soll: mock(),
+  getChangedFiles: mockGetChangedFiles,
+  getGitRoot: mockGetGitRoot,
 }));
 
-jest.mock("-/packages/jest/src/index.ts", () => ({
-  getAffectedTests: jest.fn(),
+mock.module("-/packages/jest/src/index.ts", () => ({
+  getAffectedTests: mockGetAffectedTests,
 }));
 
-import { getChangedFiles, getGitRoot } from "-/crates/napi/src/index.ts";
-import { getAffectedTests } from "-/packages/jest/src/index.ts";
-import SollSequencer from "-/packages/jest/src/sequencer.ts";
-import type { TestSequencerOptions } from "@jest/test-sequencer";
+// Mock the @jest/test-sequencer base class so SollSequencer can extend it in bun
+mock.module("@jest/test-sequencer", () => {
+  class MockSequencer {
+    constructor(_options: TestSequencerOptions) {}
+  }
+  return { default: MockSequencer, TestSequencerOptions: {} };
+});
+
+const { default: SollSequencer } = await import("-/packages/jest/src/sequencer.ts");
 
 /** Default sequencer options with passWithNoTests disabled. */
 function sequencerOptions(overrides?: Partial<TestSequencerOptions["globalConfig"]>): TestSequencerOptions {
@@ -23,16 +35,6 @@ function sequencerOptions(overrides?: Partial<TestSequencerOptions["globalConfig
     globalConfig: { passWithNoTests: false, ...overrides } as TestSequencerOptions["globalConfig"],
   };
 }
-
-const mockedGetChangedFiles = getChangedFiles as jest.MockedFunction<
-  typeof getChangedFiles
->;
-const mockedGetGitRoot = getGitRoot as jest.MockedFunction<
-  typeof getGitRoot
->;
-const mockedGetAffectedTests = getAffectedTests as jest.MockedFunction<
-  typeof getAffectedTests
->;
 
 /** Creates a minimal Test object for testing. */
 function makeTest(testPath: string): Test {
@@ -48,12 +50,15 @@ function makeTest(testPath: string): Test {
 
 describe("sequencer — SollSequencer", () => {
   beforeEach(() => {
-    jest.clearAllMocks();
+    mockGetChangedFiles.mockClear();
+    mockGetGitRoot.mockClear();
+    mockGetAffectedTests.mockClear();
+    mockGetGitRoot.mockImplementation((cwd?: string) => cwd ?? "");
   });
 
   test("sequencer filters tests to only affected files", async () => {
-    mockedGetChangedFiles.mockReturnValue(["/project/src/a.ts"]);
-    mockedGetAffectedTests.mockReturnValue({
+    mockGetChangedFiles.mockReturnValue(["/project/src/a.ts"]);
+    mockGetAffectedTests.mockReturnValue({
       affectedTestFiles: ["/project/src/__tests__/a.test.ts"],
     });
 
@@ -69,8 +74,8 @@ describe("sequencer — SollSequencer", () => {
   });
 
   test("sequencer passes test paths to getAffectedTests", async () => {
-    mockedGetChangedFiles.mockReturnValue(["/project/src/a.ts"]);
-    mockedGetAffectedTests.mockReturnValue({
+    mockGetChangedFiles.mockReturnValue(["/project/src/a.ts"]);
+    mockGetAffectedTests.mockReturnValue({
       affectedTestFiles: ["/project/src/__tests__/a.test.ts"],
     });
 
@@ -82,7 +87,7 @@ describe("sequencer — SollSequencer", () => {
 
     await sequencer.sort(tests);
 
-    expect(mockedGetAffectedTests).toHaveBeenCalledWith({
+    expect(mockGetAffectedTests).toHaveBeenCalledWith({
       root: "/project",
       changedFiles: ["/project/src/a.ts"],
       tests: ["/project/src/__tests__/a.test.ts", "/project/src/__tests__/b.test.ts"],
@@ -90,8 +95,8 @@ describe("sequencer — SollSequencer", () => {
   });
 
   test("sequencer returns all tests when all are affected", async () => {
-    mockedGetChangedFiles.mockReturnValue(["/project/src/a.ts"]);
-    mockedGetAffectedTests.mockReturnValue({
+    mockGetChangedFiles.mockReturnValue(["/project/src/a.ts"]);
+    mockGetAffectedTests.mockReturnValue({
       affectedTestFiles: [
         "/project/src/__tests__/a.test.ts",
         "/project/src/__tests__/b.test.ts",
@@ -109,14 +114,12 @@ describe("sequencer — SollSequencer", () => {
   });
 
   test("sequencer exits with 0 when no tests are affected (no globalConfig)", async () => {
-    mockedGetChangedFiles.mockReturnValue([]);
-    mockedGetAffectedTests.mockReturnValue({
+    mockGetChangedFiles.mockReturnValue([]);
+    mockGetAffectedTests.mockReturnValue({
       affectedTestFiles: [],
     });
 
-    const mockExit = jest
-      .spyOn(process, "exit")
-      .mockImplementation(() => undefined as never);
+    const mockExit = spyOn(process, "exit").mockImplementation(() => undefined as never);
 
     try {
       const sequencer = new SollSequencer(sequencerOptions());
@@ -133,14 +136,12 @@ describe("sequencer — SollSequencer", () => {
   });
 
   test("sequencer exits with 0 when no tests affected and passWithNoTests is false (Jest 30+)", async () => {
-    mockedGetChangedFiles.mockReturnValue([]);
-    mockedGetAffectedTests.mockReturnValue({
+    mockGetChangedFiles.mockReturnValue([]);
+    mockGetAffectedTests.mockReturnValue({
       affectedTestFiles: [],
     });
 
-    const mockExit = jest
-      .spyOn(process, "exit")
-      .mockImplementation(() => undefined as never);
+    const mockExit = spyOn(process, "exit").mockImplementation(() => undefined as never);
 
     try {
       const sequencer = new SollSequencer(sequencerOptions({ passWithNoTests: false }));
@@ -157,14 +158,12 @@ describe("sequencer — SollSequencer", () => {
   });
 
   test("sequencer returns empty array when no tests affected and passWithNoTests is true (Jest 30+)", async () => {
-    mockedGetChangedFiles.mockReturnValue([]);
-    mockedGetAffectedTests.mockReturnValue({
+    mockGetChangedFiles.mockReturnValue([]);
+    mockGetAffectedTests.mockReturnValue({
       affectedTestFiles: [],
     });
 
-    const mockExit = jest
-      .spyOn(process, "exit")
-      .mockImplementation(() => undefined as never);
+    const mockExit = spyOn(process, "exit").mockImplementation(() => undefined as never);
 
     try {
       const sequencer = new SollSequencer(sequencerOptions({ passWithNoTests: true }));
@@ -182,23 +181,21 @@ describe("sequencer — SollSequencer", () => {
   });
 
   test("sequencer uses rootDir from first test context", async () => {
-    mockedGetChangedFiles.mockReturnValue([]);
-    mockedGetAffectedTests.mockReturnValue({
+    mockGetChangedFiles.mockReturnValue([]);
+    mockGetAffectedTests.mockReturnValue({
       affectedTestFiles: [],
     });
 
-    const mockExit = jest
-      .spyOn(process, "exit")
-      .mockImplementation(() => undefined as never);
+    const mockExit = spyOn(process, "exit").mockImplementation(() => undefined as never);
 
     try {
       const sequencer = new SollSequencer(sequencerOptions());
-      const test = makeTest("/custom/root/test.ts");
-      (test.context.config as { rootDir: string }).rootDir = "/custom/root";
+      const t = makeTest("/custom/root/test.ts");
+      (t.context.config as { rootDir: string }).rootDir = "/custom/root";
 
-      await sequencer.sort([test]);
+      await sequencer.sort([t]);
 
-      expect(mockedGetChangedFiles).toHaveBeenCalledWith("/custom/root");
+      expect(mockGetChangedFiles).toHaveBeenCalledWith("/custom/root");
     } finally {
       mockExit.mockRestore();
     }
@@ -213,40 +210,36 @@ describe("sequencer — SollSequencer", () => {
   test("sequencer passes gitRoot (not rootDir) to getChangedFiles in monorepo", async () => {
     // Regression: rootDir is a subdirectory (e.g. apps/automerge), not the git root.
     // getChangedFiles must receive the git root, not rootDir.
-    mockedGetGitRoot.mockReturnValue("/repo");
-    mockedGetChangedFiles.mockReturnValue(["/repo/apps/automerge/src/a.ts"]);
-    mockedGetAffectedTests.mockReturnValue({
+    mockGetGitRoot.mockReturnValue("/repo");
+    mockGetChangedFiles.mockReturnValue(["/repo/apps/automerge/src/a.ts"]);
+    mockGetAffectedTests.mockReturnValue({
       affectedTestFiles: ["/repo/apps/automerge/src/__tests__/a.test.ts"],
     });
 
-    const mockExit = jest
-      .spyOn(process, "exit")
-      .mockImplementation(() => undefined as never);
+    const mockExit = spyOn(process, "exit").mockImplementation(() => undefined as never);
 
     try {
       const sequencer = new SollSequencer(sequencerOptions());
-      const test = makeTest("/repo/apps/automerge/src/__tests__/a.test.ts");
-      (test.context.config as { rootDir: string }).rootDir = "/repo/apps/automerge";
+      const t = makeTest("/repo/apps/automerge/src/__tests__/a.test.ts");
+      (t.context.config as { rootDir: string }).rootDir = "/repo/apps/automerge";
 
-      await sequencer.sort([test]);
+      await sequencer.sort([t]);
 
-      expect(mockedGetGitRoot).toHaveBeenCalledWith("/repo/apps/automerge");
-      expect(mockedGetChangedFiles).toHaveBeenCalledWith("/repo");
+      expect(mockGetGitRoot).toHaveBeenCalledWith("/repo/apps/automerge");
+      expect(mockGetChangedFiles).toHaveBeenCalledWith("/repo");
     } finally {
-      mockedGetGitRoot.mockImplementation((cwd?: string) => cwd ?? "");
+      mockGetGitRoot.mockImplementation((cwd?: string) => cwd ?? "");
       mockExit.mockRestore();
     }
   });
 
   test("sequencer returns empty array (no process.exit) in watch mode when no tests affected", async () => {
-    mockedGetChangedFiles.mockReturnValue([]);
-    mockedGetAffectedTests.mockReturnValue({
+    mockGetChangedFiles.mockReturnValue([]);
+    mockGetAffectedTests.mockReturnValue({
       affectedTestFiles: [],
     });
 
-    const mockExit = jest
-      .spyOn(process, "exit")
-      .mockImplementation(() => undefined as never);
+    const mockExit = spyOn(process, "exit").mockImplementation(() => undefined as never);
 
     try {
       const sequencer = new SollSequencer(
@@ -276,8 +269,8 @@ describe("sequencer — SollSequencer", () => {
 
     const result = await sequencer.sort(tests);
     expect(result).toHaveLength(2);
-    expect(mockedGetAffectedTests).not.toHaveBeenCalled();
-    expect(mockedGetChangedFiles).not.toHaveBeenCalled();
+    expect(mockGetAffectedTests).not.toHaveBeenCalled();
+    expect(mockGetChangedFiles).not.toHaveBeenCalled();
   });
 
   test("sequencer returns all tests when --all flag is present", async () => {
@@ -293,7 +286,7 @@ describe("sequencer — SollSequencer", () => {
 
       const result = await sequencer.sort(tests);
       expect(result).toHaveLength(2);
-      expect(mockedGetAffectedTests).not.toHaveBeenCalled();
+      expect(mockGetAffectedTests).not.toHaveBeenCalled();
     } finally {
       process.argv = originalArgv;
     }

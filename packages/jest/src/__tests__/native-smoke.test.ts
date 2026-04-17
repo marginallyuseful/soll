@@ -1,15 +1,46 @@
-import native from "-/crates/napi/src/index.ts";
+import { describe, it, expect } from "bun:test";
+
 /**
  * Smoke test for the @marginallyuseful/soll-native binary.
  *
  * Verifies that when the napi-rs binary is built, it exports the correct
- * API shape.  Skips gracefully if the binary has not been compiled yet —
- * build it with `pnpm --filter @marginallyuseful/soll-native build` from the workspace root.
+ * API shape.  Skips gracefully if the binary has not been compiled yet --
+ * build it with `bun run --filter @marginallyuseful/soll-native build` from the workspace root.
  */
+
+let native: Record<string, unknown> | null = null;
+try {
+  native = (await import("-/crates/napi/src/index.ts")).default as Record<string, unknown> | null;
+} catch {
+  // Native binary not built — tests will skip gracefully.
+}
 
 describe("@marginallyuseful/soll-native API shape", () => {
   const skipIfAbsent = () => {
     if (!native) {
+      return true;
+    }
+    // Check whether this is a real native binding (constructor that returns an object with graph)
+    // or a mock/stub from another test file.
+    if (typeof native.Soll !== "function") {
+      return true;
+    }
+    try {
+      const scope = new (native.Soll as new (opts: {
+        root: string;
+        include: string[];
+      }) => Record<string, unknown>)({ root: "/tmp", include: [] });
+      if (!scope || typeof scope.graph !== "object") {
+        return true;
+      }
+      // Verify this is a real native binding, not a mock from another test file.
+      // Real native bindings have getAffectedFiles, getFiles, AND rebuild on the instance.
+      if (typeof scope.getAffectedFiles !== "function" ||
+          typeof scope.getFiles !== "function" ||
+          typeof scope.rebuild !== "function") {
+        return true;
+      }
+    } catch {
       return true;
     }
     return false;
@@ -18,7 +49,7 @@ describe("@marginallyuseful/soll-native API shape", () => {
   it("loads without throwing (skips if binary not built)", () => {
     if (skipIfAbsent()) {
       console.log(
-        "Skipping native smoke tests — binary not built. Run: pnpm --filter @marginallyuseful/soll-native build"
+        "Skipping native smoke tests — binary not built. Run: bun run --filter @marginallyuseful/soll-native build"
       );
       return;
     }

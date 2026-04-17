@@ -19,8 +19,8 @@
   },
   "scripts": {
     "build": "node build.mjs",
-    "test": "jest",
-    "test:oss": "SOLL_OSS=1 jest --testPathPatterns=\\.oss\\.test --testTimeout=180000 --runInBand",
+    "test": "bun test",
+    "test:oss": "SOLL_OSS=1 bun test --test-name-pattern oss --timeout 180000",
     "typecheck": "tsc"
   },
   "peerDependencies": {
@@ -30,25 +30,10 @@
   "devDependencies": {
     "@jest/test-result": "^30.0.0",
     "@marginallyuseful/soll-build-tools": "workspace:*",
-    "@swc/core": "*",
-    "@swc/jest": "^0.2.39",
-    "@types/jest": "^30.0.0",
     "@types/node": "^20.0.0",
     "jest": "^30.0.0",
     "jest-watcher": "^30.0.0",
     "oxc-transform": "^0.126.0",
     "typescript": "^5.0.0"
-  },
-  "jest": {
-    "transform": {
-      "^.+\\.tsx?$": "@swc/jest"
-    },
-    "testEnvironment": "node",
-    "testMatch": [
-      "**/__tests__/**/*.test.ts"
-    ],
-    "moduleNameMapper": {
-      "^-/(.*)$": "<rootDir>/../../$1"
-    }
   }
 }
