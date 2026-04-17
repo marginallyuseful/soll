@@ -2,7 +2,7 @@
   "private": true,
   "name": "@marginallyuseful/soll-actions",
   "scripts": {
-    "build": "node build.mjs",
+    "build": "bun run build.mjs",
     "test": "jest"
   },
   "dependencies": {
@@ -19,7 +19,6 @@
     "@swc/jest": "^0.2.39",
     "@types/jest": "^30.0.0",
     "@types/node": "^20.0.0",
-    "esbuild": "^0.25.0",
     "jest": "^30.0.0",
     "typescript": "^5.0.0"
   }
