@@ -1,0 +1,154 @@
+{
+  "$schema": "../tasks.schema.json",
+  "tasks": [
+    {
+      "id": "NXTS-001",
+      "title": "Fix enricher annotation serialization (set → set_json)",
+      "status": "done",
+      "depends_on": [],
+      "objective": "Change RustTestFilterEnricher to use set_json() instead of set() so that rust.nextest_filter and rust.module_path annotations are visible in CLI JSON output and readable by downstream NAPI/adapter consumers.",
+      "context_files": [
+        "docs/briefs/soll-test-subcommand.md",
+        "crates/graph/src/reducer/builtins/rust_test_filter.rs",
+        "crates/core/src/annotations.rs"
+      ],
+      "interface_contract": "In RustTestFilterEnricher::enrich(), line 92: node.annotations.set(MODULE_PATH_KEY, &module_path) → node.annotations.set_json(MODULE_PATH_KEY, &module_path). Line 101: node.annotations.set(NEXTEST_FILTER_KEY, &filter) → node.annotations.set_json(NEXTEST_FILTER_KEY, &filter). No signature changes — only the serialization format changes from postcard to JSON.",
+      "test_file": "crates/graph/tests/rust_test_filter_enricher_tests.rs",
+      "test_filter": "test(rust_test_filter_enricher)",
+      "verify_command": "cargo xtask verify --filter rust_test_filter_enricher",
+      "deliverables": [
+        "crates/graph/src/reducer/builtins/rust_test_filter.rs",
+        "crates/graph/tests/rust_test_filter_enricher_tests.rs"
+      ],
+      "smart": {
+        "specific": "Change 2 set() calls to set_json() in rust_test_filter.rs lines 92 and 101. Add integration test that builds a graph with the enricher and verifies annotations are deserializable as JSON strings.",
+        "measurable": "cargo xtask verify --filter rust_test_filter_enricher exits 0.",
+        "actionable": "Yes — exact line numbers and replacement provided, no design decisions needed.",
+        "relevant": "NXTS-003 (nextest-soll binary) reads these annotations to build filter expressions.",
+        "timebound": "Yes — two line changes plus one test file, completable in one session."
+      },
+      "started_at": "2026-04-17T15:20:40.891174Z",
+      "completed_at": "2026-04-17T15:23:52.275663Z"
+    },
+    {
+      "id": "NXTS-002",
+      "title": "Add integration test binary support to enricher",
+      "status": "done",
+      "depends_on": [
+        "NXTS-001"
+      ],
+      "objective": "Extend RustTestFilterEnricher to handle tests/*.rs integration test files by producing package(<pkg>) & binary(<stem>) filter expressions, so that the nextest adapter can filter integration tests at file granularity.",
+      "context_files": [
+        "docs/briefs/soll-test-subcommand.md",
+        "crates/graph/src/reducer/builtins/rust_test_filter.rs",
+        "crates/facts/src/custom/rust_test.rs"
+      ],
+      "interface_contract": "Add pub fn derive_integration_test_binary(root_relative_path: &str) -> Option<String> that returns Some(stem) for paths matching crates/*/tests/<stem>.rs, None otherwise. In enrich(), when derive_module_path() returns None, fall back to derive_integration_test_binary(). If it returns Some(binary), write nextest_filter as format!(\"package({pkg}) & binary({binary})\") and module_path as empty string.",
+      "test_file": "crates/graph/tests/rust_test_filter_enricher_tests.rs",
+      "test_filter": "test(rust_test_filter_enricher)",
+      "verify_command": "cargo xtask verify --filter rust_test_filter_enricher",
+      "deliverables": [
+        "crates/graph/src/reducer/builtins/rust_test_filter.rs",
+        "crates/graph/tests/rust_test_filter_enricher_tests.rs"
+      ],
+      "smart": {
+        "specific": "Add derive_integration_test_binary() function and modify enrich() to use it as fallback. Add unit tests for the new function and integration tests verifying binary() filter output.",
+        "measurable": "cargo xtask verify --filter rust_test_filter_enricher exits 0 with tests covering crates/foo/tests/bar_tests.rs → package(soll-foo) & binary(bar_tests).",
+        "actionable": "Yes — exact function signature and fallback logic specified. derive_module_path already returns None for tests/ paths.",
+        "relevant": "NXTS-003 reads these annotations. Without this, integration tests in tests/ directories are invisible to the nextest adapter.",
+        "timebound": "Yes — one new function, one enricher modification, tests, completable in one session."
+      },
+      "started_at": "2026-04-17T15:20:42.134988Z",
+      "completed_at": "2026-04-17T15:23:52.953379Z"
+    },
+    {
+      "id": "NXTS-003",
+      "title": "Create nextest-soll crate with cargo subcommand binary",
+      "status": "pending",
+      "depends_on": [
+        "NXTS-001",
+        "NXTS-002"
+      ],
+      "objective": "Create crates/nextest-soll/ with a cargo-nextest-soll binary that builds the soll import graph, computes the affected set, reads rust.nextest_filter annotations, and execs cargo nextest run with the composed filter expression. This is the Rust equivalent of @soll/jest — a thin adapter that owns the test invocation.",
+      "context_files": [
+        "docs/briefs/soll-test-subcommand.md",
+        "crates/cli/src/graph_builder.rs",
+        "crates/cli/src/affected.rs",
+        "crates/graph/src/affected.rs",
+        "crates/graph/src/reducer/builtins/rust_test_filter.rs",
+        "crates/discovery/src/git.rs",
+        "crates/core/src/config.rs",
+        "packages/jest/src/index.ts",
+        "packages/jest/src/sequencer.ts"
+      ],
+      "interface_contract": "Crate: crates/nextest-soll/Cargo.toml with [[bin]] name = \"cargo-nextest-soll\". Dependencies: soll-cli (for build_graph, GraphInput), soll-graph (for AffectedSet, ImportGraph), soll-core (for FileId, Interner, SollConfig, annotations), clap. Binary entry point: crates/nextest-soll/src/main.rs.\n\nCLI args (clap):\n  struct Args {\n    #[arg(long)] base: Option<String>,\n    #[arg(long)] changed: Vec<String>,\n    #[arg(long)] exclude: Vec<String>,\n    #[arg(last = true)] nextest_args: Vec<String>,\n  }\n\nCore function:\n  fn compute_nextest_filter(graph_input: &GraphInput, changed_ids: &[FileId], exclude: &[String]) -> Option<String>\n  — reads rust.nextest_filter annotations from affected nodes, joins with \" | \", deduplicates whole-package filters, excludes named packages. Returns None if no filters found.\n\nExecution: std::process::Command::new(\"cargo\").args([\"nextest\", \"run\"]).args(filter_args).args(nextest_args).exec() (unix exec replaces process).",
+      "test_file": "crates/nextest-soll/tests/filter_composition_tests.rs",
+      "test_filter": "test(filter_composition)",
+      "verify_command": "cargo xtask verify --filter filter_composition",
+      "deliverables": [
+        "crates/nextest-soll/Cargo.toml",
+        "crates/nextest-soll/src/main.rs",
+        "crates/nextest-soll/tests/filter_composition_tests.rs",
+        "crates/nextest-soll/README.md"
+      ],
+      "smart": {
+        "specific": "Produces a new crate with cargo-nextest-soll binary, Args struct, compute_nextest_filter function, and main that wires graph building → affected computation → filter composition → nextest exec.",
+        "measurable": "cargo xtask verify --filter filter_composition exits 0. cargo build --bin cargo-nextest-soll succeeds.",
+        "actionable": "Yes — full interface contract specified, context files cover all APIs to call, @soll/jest provides the adapter pattern reference.",
+        "relevant": "This is the deliverable — the user-facing binary that replaces the CI shell script.",
+        "timebound": "Yes — single crate, thin adapter layer over existing APIs, completable in one session."
+      }
+    },
+    {
+      "id": "NXTS-004",
+      "title": "Replace CI shell script with cargo nextest-soll",
+      "status": "pending",
+      "depends_on": [
+        "NXTS-003"
+      ],
+      "objective": "Replace the shell script in the check-crates CI job with a cargo nextest-soll invocation, completing the migration from ad-hoc shell scripting to a proper adapter binary.",
+      "context_files": [
+        "docs/briefs/soll-test-subcommand.md",
+        ".github/workflows/ci.yml"
+      ],
+      "interface_contract": "In .github/workflows/ci.yml, the check-crates job test step becomes:\n  - run: cargo fmt --check\n  - run: cargo clippy -- -D warnings\n  - run: cargo build --release --bin cargo-nextest-soll\n  - run: cargo nextest-soll --base \"${{ steps.checkout.outputs.base-ref }}\" --exclude soll-napi --exclude soll-jni\n\nRemove the entire 'Detect affected files and run tests' step.",
+      "test_file": "crates/nextest-soll/tests/filter_composition_tests.rs",
+      "test_filter": "test(filter_composition)",
+      "verify_command": "cargo xtask verify --filter filter_composition",
+      "deliverables": [
+        ".github/workflows/ci.yml"
+      ],
+      "smart": {
+        "specific": "Replace shell script block in check-crates job with 4 clean steps: fmt, clippy, build nextest-soll, run nextest-soll.",
+        "measurable": "CI check-crates job passes on the PR. cargo xtask verify --filter filter_composition exits 0.",
+        "actionable": "Yes — exact YAML replacement specified, no design decisions needed.",
+        "relevant": "This is the CI integration that motivated the entire feature.",
+        "timebound": "Yes — YAML editing only, completable in one session."
+      }
+    }
+  ],
+  "phases": [
+    {
+      "id": 1,
+      "name": "Fix enricher bugs",
+      "task_ids": [
+        "NXTS-001",
+        "NXTS-002"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "Build nextest adapter",
+      "task_ids": [
+        "NXTS-003"
+      ]
+    },
+    {
+      "id": 3,
+      "name": "CI integration",
+      "task_ids": [
+        "NXTS-004"
+      ]
+    }
+  ]
+}
