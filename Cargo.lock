@@ -1075,6 +1075,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "nextest-soll"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "soll-cli",
+ "soll-core",
+ "soll-discovery",
+ "soll-graph",
+]
+
+[[package]]
 name = "nonmax"
 version = "0.5.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1881,7 +1892,6 @@ dependencies = [
  "soll-resolver",
  "soll-store",
  "tempfile",
- "xxhash-rust",
 ]
 
 [[package]]

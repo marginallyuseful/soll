@@ -64,7 +64,7 @@
     {
       "id": "NXTS-003",
       "title": "Create nextest-soll crate with cargo subcommand binary",
-      "status": "pending",
+      "status": "in-progress",
       "depends_on": [
         "NXTS-001",
         "NXTS-002"
@@ -97,7 +97,8 @@
         "actionable": "Yes — full interface contract specified, context files cover all APIs to call, @soll/jest provides the adapter pattern reference.",
         "relevant": "This is the deliverable — the user-facing binary that replaces the CI shell script.",
         "timebound": "Yes — single crate, thin adapter layer over existing APIs, completable in one session."
-      }
+      },
+      "started_at": "2026-04-17T15:27:19.503104Z"
     },
     {
       "id": "NXTS-004",

@@ -1,0 +1,23 @@
+[package]
+name = "nextest-soll"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+name = "nextest_soll"
+path = "src/lib.rs"
+
+[[bin]]
+name = "cargo-nextest-soll"
+path = "src/main.rs"
+
+[dependencies]
+soll-cli = { path = "../cli" }
+soll-discovery = { path = "../discovery" }
+soll-graph = { path = "../graph" }
+soll-core = { path = "../core" }
+clap = { version = "4", features = ["derive"] }
