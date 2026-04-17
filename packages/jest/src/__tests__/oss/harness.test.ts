@@ -5,6 +5,7 @@
  * logic using only local filesystem checks.
  */
 
+import { describe, test, expect } from "bun:test";
 import * as path from "path";
 import { CloneManager, OSS_CACHE_DIR, buildNativeAvailable } from "-/packages/jest/src/__tests__/oss/harness.ts";
 import {

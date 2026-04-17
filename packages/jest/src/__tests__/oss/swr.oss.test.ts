@@ -20,6 +20,7 @@
  *   - SOLL_OSS=1 env var set (done by test:oss script)
  */
 
+import { describe, it, expect, beforeAll } from "bun:test";
 import * as path from "path";
 import * as fs from "fs";
 import { getAffectedTests } from "-/packages/jest/src/index.ts";

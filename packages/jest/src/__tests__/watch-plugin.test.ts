@@ -1,3 +1,4 @@
+import { describe, test, expect } from "bun:test";
 import { JestHook } from "jest-watcher";
 import SollWatchPlugin from "-/packages/jest/src/watch-plugin.ts";
 

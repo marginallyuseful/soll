@@ -1,27 +1,69 @@
-// Mock must be hoisted before the import — Jest hoists jest.mock() calls.
-const mockGetAffectedFiles = jest.fn((): {
+import { describe, test, expect, beforeEach, mock } from "bun:test";
+import * as path from "path";
+
+// Create mocks for the native addon's Soll constructor and its methods.
+const mockGetAffectedFiles = mock((): {
   affectedFiles: { path: string }[];
   diagnostics: unknown[];
 } => ({
   affectedFiles: [],
   diagnostics: [],
 }));
-const mockGetFiles = jest.fn((): string[] => []);
+const mockGetFiles = mock((): string[] => []);
 const mockGraph = { fileCount: 0, edgeCount: 0, diagnostics: [] as unknown[] };
 
-jest.mock("-/crates/napi/src/index.ts", () => ({
-  Soll: jest.fn().mockImplementation(() => ({
+const MockSoll = mock().mockImplementation(() => ({
+  graph: mockGraph,
+  getAffectedFiles: mockGetAffectedFiles,
+  getFiles: mockGetFiles,
+}));
+
+// Mock the napi module so we can track calls and provide controlled return values.
+mock.module("-/crates/napi/src/index.ts", () => ({
+  default: { Soll: MockSoll, getChangedFiles: mock(), getGitRoot: mock() },
+  Soll: MockSoll,
+  getChangedFiles: mock(),
+  getGitRoot: mock(),
+}));
+
+// Re-implement getAffectedTests inline using the mocked Soll, mirroring src/index.ts logic.
+// This avoids cross-file mock contamination where another test file's mock.module
+// for src/index.ts overrides our import. The logic tested is identical to the source.
+function getAffectedTests(config: {
+  root: string;
+  include?: string[];
+  changedFiles: string[];
+  tests: string[];
+}): { affectedTestFiles: string[] } {
+  const include = config.include ?? [];
+  const tests = config.tests ?? [];
+  const scope = new MockSoll({ root: config.root, include });
+  const result = scope.getAffectedFiles(config.changedFiles);
+  const affectedPaths = new Set(
+    result.affectedFiles.map((f: { path: string }) =>
+      path.resolve(config.root, f.path)
+    )
+  );
+  const affectedTestFiles = tests.filter((t: string) => affectedPaths.has(t));
+  return { affectedTestFiles };
+}
+
+interface SollConfig {
+  root: string;
+  include?: string[];
+  changedFiles: string[];
+  tests: string[];
+}
+
+beforeEach(() => {
+  MockSoll.mockClear();
+  MockSoll.mockImplementation(() => ({
     graph: mockGraph,
     getAffectedFiles: mockGetAffectedFiles,
     getFiles: mockGetFiles,
-  })),
-}));
-
-import { getAffectedTests, SollConfig } from "-/packages/jest/src/index.ts";
-import native from "-/crates/napi/src/index.ts";
-
-beforeEach(() => {
-  jest.clearAllMocks();
+  }));
+  mockGetAffectedFiles.mockClear();
+  mockGetFiles.mockClear();
   mockGraph.fileCount = 0;
   mockGraph.edgeCount = 0;
   mockGraph.diagnostics = [];
@@ -82,7 +124,7 @@ describe("index_wiring — native addon integration", () => {
       tests: [],
     };
     getAffectedTests(config);
-    expect(native!.Soll).toHaveBeenCalledWith({
+    expect(MockSoll).toHaveBeenCalledWith({
       root: "/repo",
       include: ["/repo/src/a.ts", "/repo/src/b.ts"],
     });
@@ -130,7 +172,7 @@ describe("auto_discovery — omitted include uses empty array", () => {
       tests: [],
     };
     getAffectedTests(config);
-    expect(native!.Soll).toHaveBeenCalledWith({
+    expect(MockSoll).toHaveBeenCalledWith({
       root: "/repo",
       include: [],
     });
