@@ -142,7 +142,7 @@ impl CrateMap {
 
         // Sort descending by prefix length so the longest (most specific) prefix
         // is tried first during `find_owning_crate`.
-        entries.sort_by(|a, b| b.0.len().cmp(&a.0.len()));
+        entries.sort_by_key(|e| std::cmp::Reverse(e.0.len()));
 
         Self { entries }
     }
