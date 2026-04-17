@@ -255,9 +255,10 @@ jobs:
 
   # ─── Publish npm ──────────────────────────────────────────────────
   publish-npm:
-    needs: [scope, build-napi, check-packages]
+    needs: [scope, verify-rust, build-napi, check-packages]
     if: |
       !cancelled() &&
+      needs.verify-rust.result == 'success' &&
       needs.check-packages.result == 'success' && (
         needs.scope.outputs.publish-npm == 'true' ||
         inputs.publish-npm == true
@@ -338,12 +339,14 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
   publish-homebrew:
+    needs: [scope, verify-rust, build-cli]
     if: |
-      !cancelled() && github.ref == 'refs/heads/main' && (
+      !cancelled() &&
+      needs.verify-rust.result == 'success' &&
+      github.ref == 'refs/heads/main' && (
         needs.scope.outputs.update-homebrew == 'true' ||
         inputs.publish-homebrew == true
       )
-    needs: [scope, build-cli]
     runs-on: blacksmith-4vcpu-ubuntu-2404
     steps:
       - uses: actions/checkout@v6
