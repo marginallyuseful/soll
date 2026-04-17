@@ -1,13 +1,13 @@
 // sites/landing/src/components/drawing/use-draw-animation.test.ts
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, mock, beforeEach } from "bun:test";
 import { renderHook, act } from "@testing-library/react";
 import { useDrawAnimation } from "./use-draw-animation";
 
 beforeEach(() => {
   // Mock IntersectionObserver
-  const observe = vi.fn();
-  const disconnect = vi.fn();
-  vi.stubGlobal("IntersectionObserver", vi.fn(() => ({ observe, disconnect, unobserve: vi.fn() })));
+  const observe = mock();
+  const disconnect = mock();
+  globalThis.IntersectionObserver = mock(() => ({ observe, disconnect, unobserve: mock() })) as any;
 });
 
 describe("useDrawAnimation", () => {

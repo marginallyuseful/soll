@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, mock } from "bun:test";
 import { render, screen, fireEvent } from "@testing-library/react";
 import { Button } from "./button";
 
@@ -41,10 +41,10 @@ describe("Button", () => {
   });
 
   it("handles click events", () => {
-    const onClick = vi.fn();
+    const onClick = mock();
     render(<Button onClick={onClick}>CLICK ME</Button>);
     fireEvent.click(screen.getByRole("button"));
-    expect(onClick).toHaveBeenCalledOnce();
+    expect(onClick).toHaveBeenCalledTimes(1);
   });
 
   it("supports disabled state", () => {

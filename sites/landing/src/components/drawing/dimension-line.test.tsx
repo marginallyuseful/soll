@@ -1,10 +1,10 @@
 // sites/landing/src/components/drawing/dimension-line.test.tsx
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, mock, beforeEach } from "bun:test";
 import { render, screen } from "@testing-library/react";
 import { DimensionLine } from "./dimension-line";
 
 beforeEach(() => {
-  vi.stubGlobal("IntersectionObserver", vi.fn(() => ({ observe: vi.fn(), disconnect: vi.fn(), unobserve: vi.fn() })));
+  globalThis.IntersectionObserver = mock(() => ({ observe: mock(), disconnect: mock(), unobserve: mock() })) as any;
 });
 
 describe("DimensionLine", () => {

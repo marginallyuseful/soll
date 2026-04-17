@@ -1,5 +1,5 @@
 // sites/landing/src/components/drawing/center-mark.test.tsx
-import { describe, it, expect } from "vitest";
+import { describe, it, expect } from "bun:test";
 import { render } from "@testing-library/react";
 import { CenterMark } from "./center-mark";
 

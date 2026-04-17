@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, mock } from "bun:test";
 import { render, screen, fireEvent } from "@testing-library/react";
 import { Checkbox } from "./checkbox";
 
@@ -14,7 +14,7 @@ describe("Checkbox", () => {
   });
 
   it("toggles on click", () => {
-    const onChange = vi.fn();
+    const onChange = mock();
     render(<Checkbox label="Test" name="test" onCheckedChange={onChange} />);
     fireEvent.click(screen.getByRole("checkbox"));
     expect(onChange).toHaveBeenCalledWith(true);
