@@ -1,0 +1,19 @@
+name: "Soll Checkout"
+description: "Shallow checkout with minimal fetch depth for soll. Outputs the base ref for soll affected --base."
+
+inputs:
+  ref:
+    description: "Branch, tag, or SHA to check out (passthrough to actions/checkout)"
+    required: false
+  token:
+    description: "Personal access token for checkout (passthrough to actions/checkout)"
+    required: false
+    default: ${{ github.token }}
+
+outputs:
+  base-ref:
+    description: "Resolved base SHA for soll affected --base"
+
+runs:
+  using: "node24"
+  main: "dist/index.js"
