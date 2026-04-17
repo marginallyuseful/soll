@@ -43,7 +43,7 @@ jobs:
       publish-npm: ${{ steps.scope.outputs.publish-npm }}
       deploy-site: ${{ steps.scope.outputs.deploy-site }}
     steps:
-      - uses: marginallyuseful/actions/soll-checkout@main
+      - uses: ./.github/actions/soll-checkout
         id: checkout
 
       - run: mkdir -p ~/.local/bin
@@ -72,7 +72,7 @@ jobs:
       )
     runs-on: blacksmith-4vcpu-ubuntu-2404
     steps:
-      - uses: marginallyuseful/actions/soll-checkout@main
+      - uses: ./.github/actions/soll-checkout
         id: checkout
 
       - run: mkdir -p ~/.local/bin
@@ -229,7 +229,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: marginallyuseful/actions/soll-checkout@main
+      - uses: ./.github/actions/soll-checkout
         id: checkout
 
       - uses: actions/download-artifact@v8
