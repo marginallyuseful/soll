@@ -43,6 +43,10 @@ jobs:
       publish-npm: ${{ steps.scope.outputs.publish-npm }}
       deploy-site: ${{ steps.scope.outputs.deploy-site }}
     steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 1
+
       - uses: ./.github/actions/soll-checkout
         id: checkout
 
@@ -72,6 +76,10 @@ jobs:
       )
     runs-on: blacksmith-4vcpu-ubuntu-2404
     steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 1
+
       - uses: ./.github/actions/soll-checkout
         id: checkout
 
@@ -229,6 +237,10 @@ jobs:
     permissions:
       contents: read
     steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 1
+
       - uses: ./.github/actions/soll-checkout
         id: checkout
 
