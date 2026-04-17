@@ -14,7 +14,7 @@ use tempfile::TempDir;
 fn make_repo() -> TempDir {
     let dir = TempDir::new().unwrap();
     Command::new("git")
-        .args(["init"])
+        .args(["init", "-b", "main"])
         .current_dir(dir.path())
         .output()
         .unwrap();
