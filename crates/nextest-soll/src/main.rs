@@ -27,7 +27,7 @@ use std::path::PathBuf;
 
 use clap::Parser;
 
-use nextest_soll::{compose_nextest_filter, extract_package_name, FilterFragment};
+use nextest_soll::{compose_nextest_filter, extract_package_name, FilterFragment, RunDecision};
 use soll_cli::graph_builder::{build_graph_with_mode, GraphBuildOptions};
 use soll_core::config::SollConfig;
 use soll_core::vfs::OsFs;
@@ -36,10 +36,10 @@ use soll_graph::affected::AffectedSet;
 use soll_graph::reducer::builtins::rust_test_filter::NEXTEST_FILTER_KEY;
 use soll_graph::ImportGraph;
 
-/// Result of the soll pipeline: filter expression and statistics.
+/// Result of the soll pipeline: run decision and statistics.
 struct FilterResult {
-    /// Composed nextest filter expression, or `None` to run the full suite.
-    filter: Option<String>,
+    /// Whether to run selectively or skip nextest entirely.
+    decision: RunDecision,
     /// Number of graph nodes with nextest_filter annotations (total test targets).
     total_test_targets: usize,
     /// Number of test targets included in the filter (affected).
@@ -83,19 +83,22 @@ fn main() {
     match compute_filter(&args) {
         Ok(result) => {
             let skipped = result.total_test_targets - result.affected_test_targets;
-            if result.filter.is_some() {
-                eprintln!(
-                    "nextest-soll: {affected} affected, {skipped} skipped (of {total} test targets)",
-                    affected = result.affected_test_targets,
-                    total = result.total_test_targets,
-                );
-            } else {
-                eprintln!(
-                    "nextest-soll: running full suite ({total} test targets)",
-                    total = result.total_test_targets
-                );
+            match &result.decision {
+                RunDecision::Selective(filter) => {
+                    eprintln!(
+                        "nextest-soll: {affected} affected, {skipped} skipped (of {total} test targets)",
+                        affected = result.affected_test_targets,
+                        total = result.total_test_targets,
+                    );
+                    exec_nextest(Some(filter), &args.exclude, &args.nextest_args);
+                }
+                RunDecision::Skip => {
+                    eprintln!(
+                        "nextest-soll: 0 affected, {total} skipped (of {total} test targets)",
+                        total = result.total_test_targets,
+                    );
+                }
             }
-            exec_nextest(result.filter.as_deref(), &args.exclude, &args.nextest_args);
         }
         Err(msg) => {
             eprintln!("nextest-soll: falling back to full suite: {msg}");
@@ -186,7 +189,7 @@ fn compute_filter(args: &Args) -> Result<FilterResult, String> {
 
     // Compose the final filter, deduplicating and excluding as needed.
     Ok(FilterResult {
-        filter: compose_nextest_filter(&fragments, &args.exclude),
+        decision: compose_nextest_filter(&fragments, &args.exclude),
         total_test_targets,
         affected_test_targets,
     })

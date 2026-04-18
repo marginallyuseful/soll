@@ -3,7 +3,7 @@
 //! Validates that [`compose_nextest_filter`] correctly joins fragments,
 //! deduplicates whole-package filters, and handles exclude lists.
 
-use nextest_soll::{compose_nextest_filter, FilterFragment};
+use nextest_soll::{compose_nextest_filter, FilterFragment, RunDecision};
 
 /// Helper to create a [`FilterFragment`] from package name and filter string.
 fn frag(package: &str, filter: &str) -> FilterFragment {
@@ -22,7 +22,7 @@ fn filter_composition_single_fragment() {
     let result = compose_nextest_filter(&fragments, &[]);
     assert_eq!(
         result,
-        Some("package(soll-parser) & test(/^rust::/)".to_owned())
+        RunDecision::Selective("package(soll-parser) & test(/^rust::/)".to_owned())
     );
 }
 
@@ -36,7 +36,7 @@ fn filter_composition_multiple_fragments_joined() {
     // Sorted alphabetically, joined with ` | `.
     assert_eq!(
         result,
-        Some(
+        RunDecision::Selective(
             "package(soll-graph) & test(/^reducer::/) | package(soll-parser) & test(/^rust::/)"
                 .to_owned()
         )
@@ -55,7 +55,10 @@ fn filter_composition_whole_package_dedup() {
     ];
     let result = compose_nextest_filter(&fragments, &[]);
     // Only the whole-package filter survives; the specific ones are dropped.
-    assert_eq!(result, Some("package(soll-parser)".to_owned()));
+    assert_eq!(
+        result,
+        RunDecision::Selective("package(soll-parser)".to_owned())
+    );
 }
 
 #[test]
@@ -68,25 +71,25 @@ fn filter_composition_exclude_filtering() {
     let result = compose_nextest_filter(&fragments, &exclude);
     assert_eq!(
         result,
-        Some("package(soll-parser) & test(/^rust::/)".to_owned())
+        RunDecision::Selective("package(soll-parser) & test(/^rust::/)".to_owned())
     );
 }
 
 #[test]
-fn filter_composition_empty_input() {
+fn filter_composition_empty_input_skips() {
     let result = compose_nextest_filter(&[], &[]);
-    assert_eq!(result, None);
+    assert_eq!(result, RunDecision::Skip);
 }
 
 #[test]
-fn filter_composition_all_fragments_excluded() {
+fn filter_composition_all_fragments_excluded_skips() {
     let fragments = vec![
         frag("soll-napi", "package(soll-napi)"),
         frag("soll-jni", "package(soll-jni) & test(/^jni::/)"),
     ];
     let exclude = vec!["soll-napi".to_owned(), "soll-jni".to_owned()];
     let result = compose_nextest_filter(&fragments, &exclude);
-    assert_eq!(result, None);
+    assert_eq!(result, RunDecision::Skip);
 }
 
 #[test]
@@ -102,7 +105,9 @@ fn filter_composition_mixed_packages_with_dedup() {
     let result = compose_nextest_filter(&fragments, &[]);
     assert_eq!(
         result,
-        Some("package(soll-graph) & test(/^reducer::/) | package(soll-parser)".to_owned())
+        RunDecision::Selective(
+            "package(soll-graph) & test(/^reducer::/) | package(soll-parser)".to_owned()
+        )
     );
 }
 
@@ -115,6 +120,6 @@ fn filter_composition_duplicate_fragments_deduped() {
     let result = compose_nextest_filter(&fragments, &[]);
     assert_eq!(
         result,
-        Some("package(soll-parser) & test(/^rust::/)".to_owned())
+        RunDecision::Selective("package(soll-parser) & test(/^rust::/)".to_owned())
     );
 }

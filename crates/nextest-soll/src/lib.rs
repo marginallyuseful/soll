@@ -6,6 +6,19 @@
 
 use std::collections::HashSet;
 
+/// The action nextest-soll should take based on filter composition results.
+///
+/// Distinguishes between "run selectively" and "skip entirely." This prevents
+/// callers from conflating "no affected targets" with "run the full suite" —
+/// the full-suite fallback is reserved for pipeline errors only.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RunDecision {
+    /// Run nextest with the composed filter expression.
+    Selective(String),
+    /// No affected test targets remain after filtering — skip nextest entirely.
+    Skip,
+}
+
 /// A single nextest filter fragment extracted from a graph node annotation.
 ///
 /// Carries the package name (for deduplication and exclusion) alongside the
@@ -27,9 +40,9 @@ pub struct FilterFragment {
 ///    drops all more-specific fragments like `package(X) & test(...)` or
 ///    `package(X) & binary(...)` for the same package.
 ///
-/// Returns `None` when no fragments remain after filtering (the caller should
-/// run the full test suite).
-pub fn compose_nextest_filter(fragments: &[FilterFragment], exclude: &[String]) -> Option<String> {
+/// Returns [`RunDecision::Skip`] when no fragments remain after filtering,
+/// meaning no test targets are affected and nextest should be skipped entirely.
+pub fn compose_nextest_filter(fragments: &[FilterFragment], exclude: &[String]) -> RunDecision {
     let exclude_set: HashSet<&str> = exclude.iter().map(String::as_str).collect();
 
     // Filter out excluded packages.
@@ -39,7 +52,7 @@ pub fn compose_nextest_filter(fragments: &[FilterFragment], exclude: &[String]) 
         .collect();
 
     if remaining.is_empty() {
-        return None;
+        return RunDecision::Skip;
     }
 
     // Detect whole-package fragments (bare `package(X)` without `& ...`).
@@ -64,7 +77,7 @@ pub fn compose_nextest_filter(fragments: &[FilterFragment], exclude: &[String]) 
         .collect();
 
     if deduped.is_empty() {
-        return None;
+        return RunDecision::Skip;
     }
 
     // Deduplicate identical filter strings and sort for determinism.
@@ -75,7 +88,7 @@ pub fn compose_nextest_filter(fragments: &[FilterFragment], exclude: &[String]) 
         .collect();
     unique.sort();
 
-    Some(unique.join(" | "))
+    RunDecision::Selective(unique.join(" | "))
 }
 
 /// Returns `true` if a filter is a bare whole-package filter like `"package(X)"`.
