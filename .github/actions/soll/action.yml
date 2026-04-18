@@ -11,6 +11,8 @@ inputs:
     default: "false"
 
 outputs:
+  check-crates:
+    description: "Whether Rust crate checks (fmt, clippy, nextest) need running"
   build-cli:
     description: "Whether CLI binaries need rebuilding"
   build-napi:

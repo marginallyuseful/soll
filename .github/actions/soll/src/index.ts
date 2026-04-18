@@ -105,6 +105,7 @@ async function run(): Promise<void> {
 
     if (forceAll) {
       core.info("force-all enabled — building everything");
+      core.setOutput("check-crates", true);
       core.setOutput("build-cli", true);
       core.setOutput("build-napi", true);
       core.setOutput("update-homebrew", true);
@@ -118,6 +119,7 @@ async function run(): Promise<void> {
 
     if (result === null) {
       core.info("Falling back to building everything");
+      core.setOutput("check-crates", true);
       core.setOutput("build-cli", true);
       core.setOutput("build-napi", true);
       core.setOutput("update-homebrew", true);
@@ -133,6 +135,7 @@ async function run(): Promise<void> {
     core.debug(`Needs graph: ${JSON.stringify(needsGraph)}`);
 
     const scope = determineScope(affectedFiles, changedFiles, needsGraph);
+    core.setOutput("check-crates", scope.checkCrates);
     core.setOutput("build-cli", scope.buildCli);
     core.setOutput("build-napi", scope.buildNapi);
     core.setOutput("update-homebrew", scope.updateHomebrew);
@@ -140,7 +143,7 @@ async function run(): Promise<void> {
     core.setOutput("deploy-site", scope.deploySite);
 
     core.info(
-      `Scope: cli=${scope.buildCli} napi=${scope.buildNapi} homebrew=${scope.updateHomebrew} npm=${scope.publishNpm} site=${scope.deploySite}`,
+      `Scope: crates=${scope.checkCrates} cli=${scope.buildCli} napi=${scope.buildNapi} homebrew=${scope.updateHomebrew} npm=${scope.publishNpm} site=${scope.deploySite}`,
     );
   } catch (error) {
     core.setFailed(error instanceof Error ? error.message : String(error));

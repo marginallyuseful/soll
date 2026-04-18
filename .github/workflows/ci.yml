@@ -37,6 +37,7 @@ jobs:
     if: github.event_name != 'workflow_dispatch'
     runs-on: blacksmith-4vcpu-ubuntu-2404
     outputs:
+      check-crates: ${{ steps.scope.outputs.check-crates }}
       build-cli: ${{ steps.scope.outputs.build-cli }}
       build-napi: ${{ steps.scope.outputs.build-napi }}
       update-homebrew: ${{ steps.scope.outputs.update-homebrew }}
@@ -71,8 +72,7 @@ jobs:
     needs: scope
     if: |
       !cancelled() && (
-        needs.scope.outputs.build-cli == 'true' ||
-        needs.scope.outputs.build-napi == 'true'
+        needs.scope.outputs.check-crates == 'true'
       )
     runs-on: blacksmith-4vcpu-ubuntu-2404
     steps:

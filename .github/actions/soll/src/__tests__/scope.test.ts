@@ -4,11 +4,12 @@ import { determineScope, deriveNeedsGraph, expandNeeds, type AffectedFileEntry }
 /** Needs graph matching ci.yml — tests use this to stay in sync with the real workflow. */
 const NEEDS_GRAPH: Record<string, string[]> = {
   "scope": [],
+  "check-crates": ["scope"],
   "build-cli": ["scope"],
   "build-napi": ["scope"],
   "check-packages": ["scope", "build-napi"],
-  "publish-npm": ["scope", "build-napi", "check-packages"],
-  "publish-homebrew": ["scope", "build-cli"],
+  "publish-npm": ["scope", "check-crates", "build-napi", "check-packages"],
+  "publish-homebrew": ["scope", "check-crates", "build-cli"],
 };
 
 function file(path: string, annotations: Record<string, unknown> = {}): AffectedFileEntry {
@@ -118,6 +119,7 @@ describe("determineScope", () => {
   it("rebuilds everything when Cargo.lock changes", () => {
     const result = scope([], [file("Cargo.lock")]);
     expect(result).toEqual({
+      checkCrates: true,
       buildCli: true,
       buildNapi: true,
       updateHomebrew: true,
@@ -165,9 +167,26 @@ describe("determineScope", () => {
     expect(result.publishNpm).toBe(true);
   });
 
+  it("marks check-crates when a leaf crate changes without affecting cli or napi", () => {
+    const result = scope(
+      [file("crates/nextest-soll/src/lib.rs")],
+      [file("crates/nextest-soll/src/lib.rs")],
+    );
+    expect(result.checkCrates).toBe(true);
+    expect(result.buildCli).toBe(false);
+    expect(result.buildNapi).toBe(false);
+  });
+
+  it("marks check-crates when cli crate is affected", () => {
+    const result = scope([file("crates/cli/src/main.rs")], [file("crates/cli/src/main.rs")]);
+    expect(result.checkCrates).toBe(true);
+    expect(result.buildCli).toBe(true);
+  });
+
   it("returns all false when only docs change", () => {
     const result = scope([], [file("docs/README.md")]);
     expect(result).toEqual({
+      checkCrates: false,
       buildCli: false,
       buildNapi: false,
       updateHomebrew: false,

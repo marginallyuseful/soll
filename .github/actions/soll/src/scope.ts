@@ -8,6 +8,7 @@ export interface AffectedFileEntry {
 
 /** Outputs from scope analysis — which artifact groups need work. */
 export interface ScopeOutputs {
+  checkCrates: boolean;
   buildCli: boolean;
   buildNapi: boolean;
   updateHomebrew: boolean;
@@ -20,6 +21,7 @@ export interface ScopeOutputs {
  * Evaluated against both affected files (transitive dependents) and changed files.
  */
 const PATH_JOB_RULES: ReadonlyArray<[prefix: string, job: string]> = [
+  ["crates/", "check-crates"],
   ["crates/cli/", "build-cli"],
   ["crates/napi/", "build-napi"],
   ["packages/", "check-packages"],
@@ -88,7 +90,7 @@ export function determineScope(
 ): ScopeOutputs {
   // Cargo.lock changes affect all Rust builds
   if (changedFiles.some((f) => f.path === "Cargo.lock")) {
-    return { buildCli: true, buildNapi: true, updateHomebrew: true, publishNpm: true, deploySite: false };
+    return { checkCrates: true, buildCli: true, buildNapi: true, updateHomebrew: true, publishNpm: true, deploySite: false };
   }
 
   const allFiles = dedup([...affectedFiles, ...changedFiles]);
@@ -113,10 +115,12 @@ export function determineScope(
   const allJobs = expandNeeds(directJobs, needsGraph);
 
   // Phase 3: Map to scope outputs
+  const checkCrates = allJobs.has("check-crates");
   const buildCli = allJobs.has("build-cli");
   const buildNapi = allJobs.has("build-napi");
 
   return {
+    checkCrates,
     buildCli,
     buildNapi,
     // Forward propagation: publish when the corresponding artifact is rebuilt
