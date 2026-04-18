@@ -98,24 +98,22 @@ impl Annotations {
 
     /// Deserializes the value stored under `key` as type `T`.
     ///
-    /// Tries JSON deserialization first, then falls back to postcard. This
-    /// order is critical: postcard can silently "succeed" on JSON bytes by
-    /// misinterpreting the leading `"` (0x22 = 34) as a varint length prefix,
-    /// producing a truncated string. JSON never accidentally succeeds on
-    /// postcard bytes because raw varint prefixes are not valid JSON tokens.
+    /// Tries postcard deserialization first. If that fails, falls back to
+    /// JSON deserialization. This dual strategy allows values stored via
+    /// [`set`] (postcard) and [`set_json`](Self::set_json) (JSON) to be
+    /// retrieved with the same method.
     ///
-    /// Returns `None` if the key is absent or if both JSON and postcard
+    /// Returns `None` if the key is absent or if both postcard and JSON
     /// deserialization fail (e.g. the stored bytes were written with a
     /// different type).
     pub fn get<T: DeserializeOwned>(&self, key: &str) -> Option<T> {
         let entry = self.entries.iter().find(|e| e.key == key)?;
-        // Try JSON first — prevents postcard from misinterpreting JSON string
-        // bytes (0x22 prefix) as a varint length, which truncates the value.
-        if let Ok(val) = serde_json::from_slice(&entry.value) {
+        // Try postcard first (the common case for most annotations).
+        if let Ok(val) = postcard::from_bytes(&entry.value) {
             return Some(val);
         }
-        // Fall back to postcard for values written via set().
-        postcard::from_bytes(&entry.value).ok()
+        // Fall back to JSON for values written via set_json (e.g. spring.route).
+        serde_json::from_slice(&entry.value).ok()
     }
 
     /// Returns `true` if an annotation with the given `key` exists.

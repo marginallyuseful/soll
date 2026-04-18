@@ -102,6 +102,22 @@ impl WorkspaceTopology {
     pub fn is_empty(&self) -> bool {
         self.packages.is_empty()
     }
+
+    /// Merges all packages from `other` into this topology.
+    ///
+    /// Packages with a name that already exists in `self` are skipped to avoid
+    /// duplicates. Used by composite discovery to combine topologies from
+    /// multiple strategies (e.g. JS packages + Cargo crates).
+    pub fn merge(&mut self, other: WorkspaceTopology) {
+        for pkg in other.packages {
+            if self.by_name.contains_key(&pkg.name) {
+                continue;
+            }
+            let idx = self.packages.len();
+            self.by_name.insert(pkg.name.clone(), idx);
+            self.packages.push(pkg);
+        }
+    }
 }
 
 /// Trait for discovering workspace packages from a root directory.

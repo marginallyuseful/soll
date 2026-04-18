@@ -1,6 +1,6 @@
 //! Tests that verify [`CargoWorkspaceDiscovery`] is wired into the composite
-//! discovery chain, so Cargo projects are found automatically when no JS or
-//! PHP workspace files are present.
+//! discovery chain. Cargo projects are discovered and merged with JS/PHP
+//! topologies, supporting mixed-language workspaces.
 //!
 //! All tests use [`MemoryFs`] — no real filesystem I/O occurs.
 
@@ -91,12 +91,12 @@ fn cargo_composite_workspace_members_are_discovered() {
     assert!(topology.find_by_name("beta").is_some(), "'beta' not found");
 }
 
-// ── JS strategies take priority over Cargo ────────────────────────────────────
+// ── Mixed workspaces merge all strategies ─────────────────────────────────────
 
-/// When pnpm-workspace.yaml is present alongside Cargo.toml, the pnpm strategy
-/// must win and Cargo packages must not appear in the topology.
+/// When pnpm-workspace.yaml is present alongside Cargo.toml, both pnpm packages
+/// and Cargo crates must appear in the merged topology.
 #[test]
-fn cargo_composite_pnpm_takes_priority_over_cargo() {
+fn cargo_composite_pnpm_and_cargo_are_merged() {
     let mut fs = MemoryFs::new();
     // JS workspace
     fs.add_file("project/pnpm-workspace.yaml", "packages:\n  - 'packages/*'");
@@ -104,7 +104,7 @@ fn cargo_composite_pnpm_takes_priority_over_cargo() {
         "project/packages/web/package.json",
         r#"{ "name": "@scope/web" }"#,
     );
-    // Cargo workspace (should NOT be discovered)
+    // Cargo project
     fs.add_file(
         "project/Cargo.toml",
         "[package]\nname = \"server\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
@@ -118,15 +118,15 @@ fn cargo_composite_pnpm_takes_priority_over_cargo() {
         "pnpm package must be found"
     );
     assert!(
-        topology.find_by_name("server").is_none(),
-        "Cargo package must NOT appear when pnpm workspace takes priority"
+        topology.find_by_name("server").is_some(),
+        "Cargo package must also appear in merged topology"
     );
 }
 
-/// When package.json with workspaces is present alongside Cargo.toml, the
-/// npm strategy must win and Cargo packages must not appear.
+/// When package.json with workspaces is present alongside Cargo.toml, both npm
+/// packages and Cargo crates must appear in the merged topology.
 #[test]
-fn cargo_composite_npm_takes_priority_over_cargo() {
+fn cargo_composite_npm_and_cargo_are_merged() {
     let mut fs = MemoryFs::new();
     // npm workspace
     fs.add_file(
@@ -137,7 +137,7 @@ fn cargo_composite_npm_takes_priority_over_cargo() {
         "project/packages/ui/package.json",
         r#"{ "name": "@scope/ui" }"#,
     );
-    // Cargo project (should NOT be discovered)
+    // Cargo project
     fs.add_file(
         "project/Cargo.toml",
         "[package]\nname = \"server\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
@@ -151,17 +151,17 @@ fn cargo_composite_npm_takes_priority_over_cargo() {
         "npm package must be found"
     );
     assert!(
-        topology.find_by_name("server").is_none(),
-        "Cargo package must NOT appear when npm workspace takes priority"
+        topology.find_by_name("server").is_some(),
+        "Cargo package must also appear in merged topology"
     );
 }
 
-// ── Composer takes priority over Cargo ────────────────────────────────────────
+// ── Composer and Cargo are merged ─────────────────────────────────────────────
 
-/// When composer.json is present alongside Cargo.toml, Composer must win and
-/// Cargo packages must not appear.
+/// When composer.json is present alongside Cargo.toml, both Composer packages
+/// and Cargo crates must appear in the merged topology.
 #[test]
-fn cargo_composite_composer_takes_priority_over_cargo() {
+fn cargo_composite_composer_and_cargo_are_merged() {
     let mut fs = MemoryFs::new();
     // Composer workspace
     fs.add_file(
@@ -172,7 +172,7 @@ fn cargo_composite_composer_takes_priority_over_cargo() {
         "project/packages/phplib/composer.json",
         r#"{"name":"my/phplib"}"#,
     );
-    // Cargo project (should NOT be discovered because Composer won first)
+    // Cargo project
     fs.add_file(
         "project/Cargo.toml",
         "[package]\nname = \"server\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
@@ -181,10 +181,9 @@ fn cargo_composite_composer_takes_priority_over_cargo() {
     let discovery = CompositeWorkspaceDiscovery::default();
     let topology = discovery.discover(Path::new("project"), &fs).unwrap();
 
-    // Composer topology found — Cargo package must not appear.
     assert!(
-        topology.find_by_name("server").is_none(),
-        "Cargo package must NOT appear when Composer workspace takes priority"
+        topology.find_by_name("server").is_some(),
+        "Cargo package must appear alongside Composer packages"
     );
 }
 

@@ -104,60 +104,56 @@ impl Default for CompositeWorkspaceDiscovery {
 }
 
 impl WorkspaceDiscovery for CompositeWorkspaceDiscovery {
-    /// Discovers workspace packages by trying strategies in priority order.
+    /// Discovers workspace packages by merging results from multiple strategies.
     ///
-    /// 1. If `pnpm-workspace.yaml` exists, delegates to [`PnpmWorkspaceDiscovery`].
-    /// 2. Otherwise, delegates to [`PackageJsonWorkspaceDiscovery`].
-    /// 3. If neither JS strategy finds packages, tries [`ComposerWorkspaceDiscovery`].
-    /// 4. If Composer finds no packages, tries [`CargoWorkspaceDiscovery`].
-    /// 5. If no strategy finds packages, returns an empty topology.
+    /// 1. Discovers JS packages via pnpm or package.json workspaces.
+    /// 2. Discovers Composer packages.
+    /// 3. Discovers Cargo crates.
+    /// 4. Merges all non-empty results into a single topology.
     ///
-    /// Priority: pnpm > package.json > Composer > Cargo > empty.
+    /// This supports mixed-language workspaces (e.g. JS + Rust) where multiple
+    /// package managers coexist. Packages with duplicate names are deduplicated
+    /// by keeping the first occurrence.
     fn discover(&self, root: &Path, vfs: &dyn Vfs) -> Result<WorkspaceTopology, DiagnosticBag> {
-        if vfs.is_file(&root.join("pnpm-workspace.yaml")) {
+        let mut topology = WorkspaceTopology::new(root.to_path_buf(), Vec::new());
+
+        // JS packages: pnpm takes priority over package.json workspaces.
+        let js_topology = if vfs.is_file(&root.join("pnpm-workspace.yaml")) {
             let discovery = match (&self.known_files, &self.file_set) {
                 (Some(files), Some(fs)) => {
-                    // Clone the Arc (cheap atomic increment) — not the underlying set.
                     PnpmWorkspaceDiscovery::with_known_files_and_set(files.clone(), Arc::clone(fs))
                 }
                 (Some(files), None) => PnpmWorkspaceDiscovery::with_known_files(files.clone()),
                 _ => PnpmWorkspaceDiscovery::new(),
             };
-            return discovery.discover(root, vfs);
-        }
-
-        let discovery = match (&self.known_files, &self.file_set) {
-            (Some(files), Some(fs)) => {
-                // Clone the Arc (cheap atomic increment) — not the underlying set.
-                PackageJsonWorkspaceDiscovery::with_known_files_and_set(
+            discovery.discover(root, vfs).ok()
+        } else {
+            let discovery = match (&self.known_files, &self.file_set) {
+                (Some(files), Some(fs)) => PackageJsonWorkspaceDiscovery::with_known_files_and_set(
                     files.clone(),
                     Arc::clone(fs),
-                )
-            }
-            (Some(files), None) => PackageJsonWorkspaceDiscovery::with_known_files(files.clone()),
-            _ => PackageJsonWorkspaceDiscovery::new(),
+                ),
+                (Some(files), None) => {
+                    PackageJsonWorkspaceDiscovery::with_known_files(files.clone())
+                }
+                _ => PackageJsonWorkspaceDiscovery::new(),
+            };
+            discovery.discover(root, vfs).ok()
         };
-        match discovery.discover(root, vfs) {
-            Ok(topology) if !topology.is_empty() => return Ok(topology),
-            _ => {}
+        if let Some(js) = js_topology {
+            topology.merge(js);
         }
 
-        // Try Composer as fallback before Cargo.
-        let composer_topology = ComposerWorkspaceDiscovery
-            .discover(root, vfs)
-            .unwrap_or_else(|_| WorkspaceTopology::new(root.to_path_buf(), Vec::new()));
-        if !composer_topology.is_empty() {
-            return Ok(composer_topology);
+        // Composer packages.
+        if let Ok(composer) = ComposerWorkspaceDiscovery.discover(root, vfs) {
+            topology.merge(composer);
         }
 
-        // Try Cargo as fallback before returning empty topology.
-        let cargo_topology = CargoWorkspaceDiscovery
-            .discover(root, vfs)
-            .unwrap_or_else(|_| WorkspaceTopology::new(root.to_path_buf(), Vec::new()));
-        if !cargo_topology.is_empty() {
-            return Ok(cargo_topology);
+        // Cargo crates.
+        if let Ok(cargo) = CargoWorkspaceDiscovery.discover(root, vfs) {
+            topology.merge(cargo);
         }
 
-        Ok(WorkspaceTopology::new(root.to_path_buf(), Vec::new()))
+        Ok(topology)
     }
 }
