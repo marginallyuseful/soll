@@ -7,7 +7,7 @@
 //! All tests use [`MemoryFs`] so no real filesystem access occurs.
 
 use soll_core::MemoryFs;
-use soll_discovery::cargo::{build_cargo_crate_map, CargoCrateMap};
+use soll_discovery::cargo::build_cargo_crate_map;
 use std::path::Path;
 
 mod cargo_deps {

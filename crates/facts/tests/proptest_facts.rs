@@ -137,7 +137,6 @@ proptest! {
     fn proptest_facts_collect_map_length_is_deterministic(
         names in prop::collection::vec(ts_identifier(), 1..8)
     ) {
-        use soll_core::interner::InternerExt;
         use soll_facts::collection::{collect_facts, CollectFactsContext};
         use std::path::PathBuf;
 

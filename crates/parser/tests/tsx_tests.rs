@@ -123,7 +123,7 @@ fn tsx_dynamic_import_in_jsx_file() {
             return <div />;
         };
     "#;
-    let (parsed, interner, diagnostics) = parse_tsx(source);
+    let (parsed, _interner, diagnostics) = parse_tsx(source);
     assert!(
         diagnostics.diagnostics().is_empty(),
         "should parse without errors: {:?}",

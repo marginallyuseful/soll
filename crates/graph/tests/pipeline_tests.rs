@@ -1,6 +1,5 @@
 //! Tests for the reducer Pipeline executor.
 
-use soll_core::annotations::Annotations;
 use soll_graph::base_build::BaseGraphBuilder;
 use soll_graph::reducer::builtins::barrel_classifier::{BarrelInfo, BARREL_KEY};
 use soll_graph::reducer::cache::ReducerCache;

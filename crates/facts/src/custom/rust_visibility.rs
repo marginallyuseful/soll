@@ -39,7 +39,7 @@ pub const RUST_NESTED_VISIBILITY_KEY: &str = "rust.nested_visibility";
 /// The core `RustParser` only walks top-level items, so visibility on items
 /// inside `mod foo { ... }` blocks is invisible to it. When you have:
 ///
-/// ```rust
+/// ```rust,ignore
 /// pub mod outer {
 ///     pub(crate) use inner::Foo;
 ///     pub(super) mod helper;

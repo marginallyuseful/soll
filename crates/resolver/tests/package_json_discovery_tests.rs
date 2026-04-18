@@ -1,7 +1,7 @@
 use soll_core::vfs::MemoryFs;
 use soll_core::WorkspaceDiscovery;
 use soll_resolver::package_json_discovery::PackageJsonWorkspaceDiscovery;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// Helper to create a workspace with a root package.json containing
 /// `"workspaces"` and zero or more sub-packages.
