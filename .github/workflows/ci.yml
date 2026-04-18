@@ -359,7 +359,7 @@ jobs:
           npm --prefix crates/napi pkg set "version=$VERSION"
           for dir in packages/*/; do
             if node -e "process.exit(require('./$dir/package.json').private ? 1 : 0)"; then
-              (cd "$dir" && npm pkg set "version=$VERSION" && bun run build && npm publish --access public --tag latest --no-git-checks)
+              (cd "$dir" && npm pkg set "version=$VERSION" && bun run build && bun publish --access public --tag latest --no-git-checks)
             fi
           done
         env:
