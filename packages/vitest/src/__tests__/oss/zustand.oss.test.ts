@@ -11,12 +11,12 @@
  * │    - Why this matters                                           │
  * │                                                                 │
  * │  To run:                                                        │
- * │    pnpm --filter @marginallyuseful/soll-native build                (once)                 │
- * │    pnpm --filter @marginallyuseful/soll-vitest test:oss         │
+ * │    bun run --filter @marginallyuseful/soll-native build                (once)                 │
+ * │    bun run --filter @marginallyuseful/soll-vitest test:oss         │
  * └─────────────────────────────────────────────────────────────────┘
  *
  * Prerequisites:
- *   - Native binary built:  pnpm --filter @marginallyuseful/soll-native build
+ *   - Native binary built:  bun run --filter @marginallyuseful/soll-native build
  *   - SOLL_OSS=1 env var set (done by test:oss script)
  */
 
@@ -31,7 +31,7 @@ import { ZUSTAND } from "-/packages/vitest/src/__tests__/oss/pinned-repos.ts";
 // ── Suite-level skip guards ──────────────────────────────────────────────────
 
 const SKIP_REASON_ENV = "Set SOLL_OSS=1 to run OSS integration tests";
-const SKIP_REASON_NATIVE = "Native binary not built — run: pnpm --filter @marginallyuseful/soll-native build";
+const SKIP_REASON_NATIVE = "Native binary not built — run: bun run --filter @marginallyuseful/soll-native build";
 
 // ── Shared repo state ────────────────────────────────────────────────────────
 

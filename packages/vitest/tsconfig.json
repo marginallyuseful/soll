@@ -6,6 +6,7 @@
     "moduleResolution": "bundler",
     "outDir": "dist",
     "noEmit": true,
+    "isolatedDeclarations": true,
     "allowImportingTsExtensions": true,
     "paths": {
       "-/*": ["../../*"]
