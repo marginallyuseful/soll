@@ -201,12 +201,15 @@ fn exec_nextest(filter: Option<&str>, exclude: &[String], nextest_args: &[String
     let mut cmd = std::process::Command::new("cargo");
     cmd.args(["nextest", "run"]);
 
-    if let Some(filter) = filter {
-        cmd.args(["--no-tests=pass", "-E", filter]);
+    if !exclude.is_empty() {
+        cmd.arg("--workspace");
+        for pkg in exclude {
+            cmd.args(["--exclude", pkg]);
+        }
     }
 
-    for pkg in exclude {
-        cmd.args(["--exclude", pkg]);
+    if let Some(filter) = filter {
+        cmd.args(["--no-tests=pass", "-E", filter]);
     }
 
     cmd.args(nextest_args);
