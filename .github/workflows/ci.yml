@@ -109,82 +109,15 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy -- -D warnings
 
-      - name: Detect affected files and run tests
+      - name: Build nextest-soll
+        run: cargo build --release --bin cargo-nextest-soll
+
+      - name: Run affected tests
         run: |
-          BASE_REF="${{ steps.checkout.outputs.base-ref }}"
-          FILTER=""
-          CRATE_ARGS=""
-
-          # Build soll (cached in target dir) and compute affected set
-          if cargo build --release --bin soll 2>/dev/null; then
-            AFFECTED=$(./target/release/soll affected --base "$BASE_REF" 2>/dev/null || echo '')
-            if [ -n "$AFFECTED" ]; then
-              FILES=$(echo "$AFFECTED" | jq -r '[.data.files[].path // empty] | .[]' 2>/dev/null || true)
-            fi
-          fi
-
-          if [ -n "${FILES:-}" ]; then
-            COMPONENTS=""
-            SEEN_PKGS=""
-
-            while IFS= read -r file; do
-              [[ "$file" != *.rs ]] && continue
-              [[ "$file" != crates/* ]] && continue
-              dir=$(echo "$file" | cut -d/ -f2)
-              [ "$dir" = "napi" ] || [ "$dir" = "jni" ] && continue
-              TOML="crates/$dir/Cargo.toml"
-              [ -f "$TOML" ] || continue
-              PKG=$(grep -m1 '^name' "$TOML" | sed 's/.*"\(.*\)"/\1/')
-              [ -z "$PKG" ] && continue
-
-              # Integration test files: crates/*/tests/*.rs → binary(stem)
-              if [[ "$file" == crates/*/tests/*.rs ]]; then
-                STEM=$(basename "$file" .rs)
-                COMPONENTS="${COMPONENTS:+$COMPONENTS | }package($PKG) & binary($STEM)"
-                continue
-              fi
-
-              # Source files with inline tests: crates/*/src/**/*.rs
-              if [[ "$file" == crates/*/src/* ]] && grep -qE '^\s*#\[test\]|^\s*#\[cfg\(test\)\]' "$file" 2>/dev/null; then
-                MOD=$(echo "$file" | sed -E 's|^crates/[^/]+/src/||; s|\.rs$||; s|/mod$||; s|/|::|g')
-                if [ "$MOD" = "lib" ] || [ "$MOD" = "main" ]; then
-                  # Root module — include entire package (skip if already added)
-                  case " $SEEN_PKGS " in
-                    *" $PKG "*) ;;
-                    *) SEEN_PKGS="$SEEN_PKGS $PKG"
-                       COMPONENTS="${COMPONENTS:+$COMPONENTS | }package($PKG)" ;;
-                  esac
-                else
-                  COMPONENTS="${COMPONENTS:+$COMPONENTS | }package($PKG) & test(/^${MOD}::/)"
-                fi
-              fi
-            done <<< "$FILES"
-
-            if [ -n "$COMPONENTS" ]; then
-              FILTER="$COMPONENTS"
-            else
-              # No test files in affected set — scope to affected crates
-              CRATE_DIRS=$(echo "$FILES" | grep '^crates/' | cut -d/ -f2 | sort -u)
-              for dir in $CRATE_DIRS; do
-                [ "$dir" = "napi" ] || [ "$dir" = "jni" ] && continue
-                TOML="crates/$dir/Cargo.toml"
-                [ -f "$TOML" ] || continue
-                PKG=$(grep -m1 '^name' "$TOML" | sed 's/.*"\(.*\)"/\1/')
-                [ -n "$PKG" ] && CRATE_ARGS="$CRATE_ARGS -p $PKG"
-              done
-            fi
-          fi
-
-          if [ -n "$FILTER" ]; then
-            echo "::notice::File-level filter: $FILTER"
-            cargo nextest run --no-tests=pass --workspace --exclude soll-napi --exclude soll-jni -E "$FILTER"
-          elif [ -n "$CRATE_ARGS" ]; then
-            echo "::notice::Crate-level scope:$CRATE_ARGS"
-            cargo nextest run --no-tests=pass $CRATE_ARGS
-          else
-            echo "::notice::Running full test suite"
-            cargo nextest run --workspace --exclude soll-napi --exclude soll-jni
-          fi
+          cargo nextest-soll \
+            --base "${{ steps.checkout.outputs.base-ref }}" \
+            --exclude soll-napi \
+            --exclude soll-jni
 
   # ─── Build matrix ─────────────────────────────────────────────────
   build-cli:
