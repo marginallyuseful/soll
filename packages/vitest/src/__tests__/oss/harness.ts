@@ -92,7 +92,7 @@ export class CloneManager {
  *
  * OSS scenario tests call this in beforeAll and skip the entire suite
  * when the binary is absent, so developers who haven't run
- * `pnpm --filter @marginallyuseful/soll-native build` get a clear skip message
+ * `bun run --filter @marginallyuseful/soll-native build` get a clear skip message
  * rather than a cryptic error.
  *
  * Uses a cached result from `probeBuildNative()` — call that once in

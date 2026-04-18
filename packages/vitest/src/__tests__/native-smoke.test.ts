@@ -6,7 +6,7 @@ import * as path from "path";
  *
  * Verifies that when the napi-rs binary is built, it exports the correct
  * API shape.  Skips gracefully if the binary has not been compiled yet —
- * build it with `pnpm --filter @marginallyuseful/soll-native build` from the workspace root.
+ * build it with `bun run --filter @marginallyuseful/soll-native build` from the workspace root.
  */
 
 // Dynamic import so the module-level throw doesn't crash the test file.
@@ -33,7 +33,7 @@ describe("@marginallyuseful/soll-native API shape", () => {
   it("loads without throwing (skips if binary not built)", () => {
     if (skipIfAbsent()) {
       console.log(
-        "Skipping native smoke tests — binary not built. Run: pnpm --filter @marginallyuseful/soll-native build"
+        "Skipping native smoke tests — binary not built. Run: bun run --filter @marginallyuseful/soll-native build"
       );
       return;
     }

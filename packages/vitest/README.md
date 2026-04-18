@@ -68,7 +68,7 @@ const result = getAffectedTests({
 ## Development
 
 ```bash
-pnpm install
-pnpm --filter @marginallyuseful/soll-vitest build
-pnpm --filter @marginallyuseful/soll-vitest typecheck
+bun install
+bun run --filter @marginallyuseful/soll-vitest build
+bun run --filter @marginallyuseful/soll-vitest typecheck
 ```
