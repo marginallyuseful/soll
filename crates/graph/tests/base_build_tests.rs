@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use soll_core::{DiagnosticBag, FileId, Interner, MemoryFs};
+use soll_core::{DiagnosticBag, Interner, MemoryFs};
 use soll_facts::collection::{collect_facts, CollectFactsContext};
 use soll_facts::custom::registry::FactCollectorRegistry;
 use soll_facts::types::FactsMap;

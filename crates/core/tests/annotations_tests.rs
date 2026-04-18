@@ -180,7 +180,7 @@ mod annotations {
 mod symbol_flow {
     use soll_core::annotations::Annotations;
     use soll_core::ids::SymbolId;
-    use soll_core::interner::{Interner, InternerExt};
+    use soll_core::interner::Interner;
     use soll_core::symbol_flow::{SymbolFlow, SYMBOL_FLOW_KEY};
 
     fn make_symbol(interner: &mut Interner, name: &str) -> SymbolId {

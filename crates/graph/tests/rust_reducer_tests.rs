@@ -35,20 +35,6 @@ use soll_graph::types::ImportGraph;
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
-/// Constructs an empty `ParsedFile` with no imports, exports, or dynamic imports.
-///
-/// `ParsedFile` has no `Default` impl, so test fixtures must build one manually.
-fn empty_parsed_file(file_id: FileId) -> ParsedFile {
-    ParsedFile {
-        file_id,
-        imports: vec![],
-        exports: vec![],
-        dynamic_imports: vec![],
-        annotations: Annotations::new(),
-        virtual_nodes: vec![],
-    }
-}
-
 /// Inserts a stub `FileFact` into `facts` for the given root-relative path,
 /// optionally attaching a `rust.kind` annotation map to `parsed.annotations`.
 ///

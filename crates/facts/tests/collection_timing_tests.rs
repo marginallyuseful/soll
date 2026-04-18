@@ -48,7 +48,7 @@ fn collect_facts_returns_sub_phase_timing() {
         resolved_manifest: None,
         source_hash: None,
     };
-    let (facts, profile, sub_timing) =
+    let (facts, _profile, sub_timing) =
         collect_facts(&paths, &mut interner, &mut diagnostics, &ctx, None);
 
     // We got facts for all files

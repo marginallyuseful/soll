@@ -2,14 +2,9 @@
 
 use std::path::Path;
 
-use rustc_hash::FxHashSet;
-
 use soll_core::config::SollConfig;
 use soll_core::{DiagnosticBag, Interner, MemoryFs, WorkspaceTopology};
 use soll_facts::types::FactsMap;
-
-use soll_resolver::dependency_index::LockfileDependencyIndex;
-use soll_resolver::lockfile::load_dependency_index;
 
 use soll_graph::reducer::builtins::package_manager::PackageManagerReducer;
 use soll_graph::reducer::cache::ReducerCache;

@@ -282,10 +282,10 @@ fn barrel_affected_renamed_reexport_propagates_to_consumers() {
         false,
     );
 
-    let sym_useSentry = sym(&mut interner, "useSentry");
+    let sym_use_sentry = sym(&mut interner, "useSentry");
 
-    add_edge_with_symbols(&mut graph, barrel, use_sentry, vec![sym_useSentry]);
-    add_edge_with_symbols(&mut graph, test_file, barrel, vec![sym_useSentry]);
+    add_edge_with_symbols(&mut graph, barrel, use_sentry, vec![sym_use_sentry]);
+    add_edge_with_symbols(&mut graph, test_file, barrel, vec![sym_use_sentry]);
 
     let affected = AffectedSet::compute(&[use_sentry], &graph);
 
@@ -311,10 +311,10 @@ fn barrel_affected_seed_barrel_propagates_unconditionally() {
         false,
     );
 
-    let sym_useSentry = sym(&mut interner, "useSentry");
+    let sym_use_sentry = sym(&mut interner, "useSentry");
 
-    add_edge_with_symbols(&mut graph, barrel, use_sentry, vec![sym_useSentry]);
-    add_edge_with_symbols(&mut graph, test_file, barrel, vec![sym_useSentry]);
+    add_edge_with_symbols(&mut graph, barrel, use_sentry, vec![sym_use_sentry]);
+    add_edge_with_symbols(&mut graph, test_file, barrel, vec![sym_use_sentry]);
 
     let affected = AffectedSet::compute(&[barrel], &graph);
 

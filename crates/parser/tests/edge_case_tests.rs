@@ -55,7 +55,7 @@ import { foo } from './valid';
 this is not valid typescript {{{
 import { bar } from './also-valid';
 "#;
-    let (parsed, _interner, diagnostics) = parse(source);
+    let (parsed, _interner, _diagnostics) = parse(source);
     // The oxc parser provides best-effort results: when a recoverable error is
     // encountered it continues parsing; when the error is unrecoverable it reports
     // the error and returns what it has so far. Either way, diagnostics must be
@@ -77,7 +77,7 @@ fn malformed_file_empty_string() {
 
 #[test]
 fn malformed_file_only_garbage() {
-    let (parsed, _, diagnostics) = parse("}{}{}{}{");
+    let (parsed, _, _diagnostics) = parse("}{}{}{}{");
     // Should return empty parsed file with diagnostics
     assert!(parsed.imports.is_empty());
 }
