@@ -186,7 +186,7 @@ if (!nativeBinding) {
  * const affected = scope.getAffectedFiles(['src/utils.ts']);
  * ```
  */
-export const Soll = nativeBinding.Soll;
+export const Soll: new (options: GraphOptions) => SollInstance = nativeBinding.Soll;
 
 /**
  * Returns the git repository root for a directory.
@@ -196,7 +196,7 @@ export const Soll = nativeBinding.Soll;
  * directory path. Throws if the starting directory is not inside a git
  * repository.
  */
-export const getGitRoot = nativeBinding.getGitRoot;
+export const getGitRoot: (dir?: string) => string = nativeBinding.getGitRoot;
 
 /**
  * Returns all files changed since the merge-base with the default branch.
@@ -206,6 +206,6 @@ export const getGitRoot = nativeBinding.getGitRoot;
  *
  * When `baseBranch` is omitted, auto-detects the default branch (main or master).
  */
-export const getChangedFiles = nativeBinding.getChangedFiles;
+export const getChangedFiles: (root: string, baseBranch?: string) => string[] = nativeBinding.getChangedFiles;
 
 export default nativeBinding;

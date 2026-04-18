@@ -3,10 +3,9 @@
  * Build script for @soll/bun.
  *
  * Rewrites `-/` root-relative imports to workspace package names,
- * then strips types via the TypeScript compiler API.
+ * then strips types and emits .d.ts declarations via oxc-transform (isolatedDeclarations).
  */
 
-import { execSync } from "node:child_process";
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { resolve, basename, join } from "node:path";
 import { transformSync } from "oxc-transform";
@@ -34,14 +33,21 @@ for (const file of SOURCE_FILES) {
   const rootRelPath = "packages/bun/" + file;
   const rewritten = rewriteImportPaths(source, rootRelPath, repoRoot, workspacePackages);
 
-  // Strip types using oxc-transform
-  const result = transformSync(absPath, rewritten, { sourcemap: true });
+  // Strip types and emit declarations using oxc-transform
+  const result = transformSync(absPath, rewritten, {
+    sourcemap: true,
+    typescript: { declaration: true },
+  });
 
   const outName = basename(file).replace(/\.ts$/, ".js");
   const mapName = basename(file).replace(/\.ts$/, ".js.map");
+  const dtsName = basename(file).replace(/\.ts$/, ".d.ts");
   writeFileSync(join(distDir, outName), result.code);
   if (result.map) {
     writeFileSync(join(distDir, mapName), JSON.stringify(result.map));
+  }
+  if (result.declaration) {
+    writeFileSync(join(distDir, dtsName), result.declaration);
   }
 }
 

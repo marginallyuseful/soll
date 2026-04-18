@@ -4,6 +4,7 @@
     "outDir": "dist",
     "rootDir": "src",
     "noEmit": true,
+    "isolatedDeclarations": true,
     "allowImportingTsExtensions": true,
     "types": ["bun-types"],
     "paths": {
