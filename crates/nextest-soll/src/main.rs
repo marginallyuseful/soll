@@ -90,7 +90,10 @@ fn main() {
                     total = result.total_test_targets,
                 );
             } else {
-                eprintln!("nextest-soll: running full suite ({total} test targets)", total = result.total_test_targets);
+                eprintln!(
+                    "nextest-soll: running full suite ({total} test targets)",
+                    total = result.total_test_targets
+                );
             }
             exec_nextest(result.filter.as_deref(), &args.exclude, &args.nextest_args);
         }
