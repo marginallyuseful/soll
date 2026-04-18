@@ -8,6 +8,7 @@
     "outDir": "dist",
     "declaration": true,
     "noEmit": true,
+    "isolatedDeclarations": true,
     "allowImportingTsExtensions": true,
     "strict": true,
     "esModuleInterop": true,

@@ -2,12 +2,10 @@
 /**
  * Build script for @soll/tsc-oracle.
  *
- * 1. Transpiles source .ts files to .js (strips types via TypeScript API)
- * 2. Rewrites `-/` root-relative import paths via shared build-tools
- * 3. Emits .d.ts declarations via tsc --emitDeclarationOnly
+ * 1. Rewrites `-/` root-relative import paths via shared build-tools
+ * 2. Strips types and emits .d.ts declarations via oxc-transform (isolatedDeclarations)
  */
 
-import { execSync } from "node:child_process";
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { resolve, basename, join } from "node:path";
 import { transformSync } from "oxc-transform";
@@ -39,19 +37,22 @@ for (const file of SOURCE_FILES) {
   const rootRelPath = "packages/tsc-oracle/" + file;
   const rewritten = rewriteImportPaths(source, rootRelPath, repoRoot, workspacePackages);
 
-  // Strip types using oxc-transform
-  const result = transformSync(absPath, rewritten, { sourcemap: true });
+  // Strip types and emit declarations using oxc-transform
+  const result = transformSync(absPath, rewritten, {
+    sourcemap: true,
+    typescript: { declaration: true },
+  });
 
   const outName = basename(file).replace(/\.ts$/, ".js");
   const mapName = basename(file).replace(/\.ts$/, ".js.map");
+  const dtsName = basename(file).replace(/\.ts$/, ".d.ts");
   writeFileSync(join(distDir, outName), result.code);
   if (result.map) {
     writeFileSync(join(distDir, mapName), JSON.stringify(result.map));
   }
+  if (result.declaration) {
+    writeFileSync(join(distDir, dtsName), result.declaration);
+  }
 }
-
-// Emit declarations via tsc
-console.log("==> Emitting declarations...");
-execSync("bunx tsc -p tsconfig.build.json", { cwd: __dirname, stdio: "inherit" });
 
 console.log("==> Build complete.");
