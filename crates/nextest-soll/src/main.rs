@@ -36,6 +36,16 @@ use soll_graph::affected::AffectedSet;
 use soll_graph::reducer::builtins::rust_test_filter::NEXTEST_FILTER_KEY;
 use soll_graph::ImportGraph;
 
+/// Result of the soll pipeline: filter expression and statistics.
+struct FilterResult {
+    /// Composed nextest filter expression, or `None` to run the full suite.
+    filter: Option<String>,
+    /// Number of graph nodes with nextest_filter annotations (total test targets).
+    total_test_targets: usize,
+    /// Number of test targets included in the filter (affected).
+    affected_test_targets: usize,
+}
+
 /// Cargo subcommand that runs nextest scoped to soll-affected tests.
 ///
 /// When invoked as `cargo nextest-soll`, cargo passes `"nextest-soll"` as the
@@ -70,24 +80,33 @@ fn main() {
 
     // Attempt the full soll pipeline. On any failure, fall back to running
     // the full suite — never break the test run because soll failed.
-    let filter = match compute_filter(&args) {
-        Ok(f) => f,
+    match compute_filter(&args) {
+        Ok(result) => {
+            let skipped = result.total_test_targets - result.affected_test_targets;
+            if result.filter.is_some() {
+                eprintln!(
+                    "nextest-soll: {affected} affected, {skipped} skipped (of {total} test targets)",
+                    affected = result.affected_test_targets,
+                    total = result.total_test_targets,
+                );
+            } else {
+                eprintln!("nextest-soll: running full suite ({total} test targets)", total = result.total_test_targets);
+            }
+            exec_nextest(result.filter.as_deref(), &args.exclude, &args.nextest_args);
+        }
         Err(msg) => {
             eprintln!("nextest-soll: falling back to full suite: {msg}");
-            None
+            exec_nextest(None, &args.exclude, &args.nextest_args);
         }
-    };
-
-    exec_nextest(filter.as_deref(), &args.exclude, &args.nextest_args);
+    }
 }
 
 /// Runs the full soll pipeline: graph build, affected-set computation,
 /// and filter extraction from annotations.
 ///
-/// Returns `Ok(Some(filter))` when affected files produce a nextest filter,
-/// `Ok(None)` when no filters are found (full suite should run), or
+/// Returns `Ok(FilterResult)` with the filter and statistics, or
 /// `Err(msg)` on any pipeline failure (caller falls back to full suite).
-fn compute_filter(args: &Args) -> Result<Option<String>, String> {
+fn compute_filter(args: &Args) -> Result<FilterResult, String> {
     let cwd = std::env::current_dir().map_err(|e| format!("cannot determine cwd: {e}"))?;
 
     // Auto-enable rust_test_filters — users don't need to configure soll.toml.
@@ -152,14 +171,33 @@ fn compute_filter(args: &Args) -> Result<Option<String>, String> {
     // Compute the affected set.
     let affected = AffectedSet::compute(&changed_ids, graph);
 
+    // Count total test targets in the graph (nodes with nextest_filter annotations).
+    let total_test_targets = count_test_targets(graph);
+
     // Extract nextest filter fragments from affected nodes.
     let fragments = extract_filter_fragments(affected.all_files(), graph);
+    let affected_test_targets = fragments.len();
 
     // Wait for any background cache flush before the process is replaced by exec.
     graph_input.wait_for_flush();
 
     // Compose the final filter, deduplicating and excluding as needed.
-    Ok(compose_nextest_filter(&fragments, &args.exclude))
+    Ok(FilterResult {
+        filter: compose_nextest_filter(&fragments, &args.exclude),
+        total_test_targets,
+        affected_test_targets,
+    })
+}
+
+/// Counts all graph nodes that have a `rust.nextest_filter` annotation.
+///
+/// This gives the total number of test targets in the project, used to
+/// report how many targets were skipped vs affected.
+fn count_test_targets(graph: &ImportGraph) -> usize {
+    graph
+        .nodes()
+        .filter(|node| node.annotations.get::<String>(NEXTEST_FILTER_KEY).is_some())
+        .count()
 }
 
 /// Extracts nextest filter fragments from all affected graph nodes.
