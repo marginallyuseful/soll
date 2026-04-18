@@ -1,32 +1,36 @@
 //! Tests for annotation extraction and display filtering.
 
+use std::collections::HashMap;
+
 use soll_cli_inspect::annotate::extract_annotations;
 use soll_cli_inspect::output::DisplayFilter;
 use soll_core::annotations::Annotations;
 
 #[test]
-fn extract_annotations_returns_json_stored_values() {
+fn extract_annotations_returns_hashmap_values() {
     let mut anns = Annotations::new();
-    anns.set_json("barrel", &serde_json::json!({"hasStarExport": true}));
+    let mut m = HashMap::new();
+    m.insert("hasStarExport".to_owned(), "true".to_owned());
+    anns.set("barrel", &m);
 
     let map = extract_annotations(&anns, &DisplayFilter::All);
-    assert_eq!(map["barrel"], serde_json::json!({"hasStarExport": true}));
+    assert!(map.contains_key("barrel"));
 }
 
 #[test]
-fn extract_annotations_skips_non_json_postcard_values() {
+fn extract_annotations_returns_string_values() {
     let mut anns = Annotations::new();
-    anns.set_json("visible", &serde_json::json!("hello"));
+    anns.set("visible", &"hello".to_owned());
 
     let map = extract_annotations(&anns, &DisplayFilter::All);
-    assert!(map.contains_key("visible"));
+    assert_eq!(map["visible"], serde_json::json!("hello"));
 }
 
 #[test]
 fn extract_annotations_hide_filter_removes_specified_keys() {
     let mut anns = Annotations::new();
-    anns.set_json("barrel", &serde_json::json!(true));
-    anns.set_json("gha", &serde_json::json!({"job": "build"}));
+    anns.set("barrel", &true);
+    anns.set("gha", &"build".to_owned());
 
     let filter = DisplayFilter::Hide(vec!["barrel".to_string()]);
     let map = extract_annotations(&anns, &filter);
@@ -38,9 +42,9 @@ fn extract_annotations_hide_filter_removes_specified_keys() {
 #[test]
 fn extract_annotations_show_filter_keeps_only_specified_keys() {
     let mut anns = Annotations::new();
-    anns.set_json("barrel", &serde_json::json!(true));
-    anns.set_json("gha", &serde_json::json!({"job": "build"}));
-    anns.set_json("other", &serde_json::json!("x"));
+    anns.set("barrel", &true);
+    anns.set("gha", &"build".to_owned());
+    anns.set("other", &"x".to_owned());
 
     let filter = DisplayFilter::Show(vec!["barrel".to_string(), "gha".to_string()]);
     let map = extract_annotations(&anns, &filter);

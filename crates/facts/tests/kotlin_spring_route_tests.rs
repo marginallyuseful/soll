@@ -5,6 +5,7 @@
 //! @PutMapping, @DeleteMapping, @PatchMapping.
 
 use soll_core::{DiagnosticBag, FileId, Interner, Language, RootRelativePath};
+use soll_facts::custom::kotlin_spring_route::SpringRoute;
 use soll_facts::custom::traits::{AstContext, AstRequirement, CollectorContext, FactCollector};
 
 mod kotlin_spring_route {
@@ -90,12 +91,12 @@ class UserController {
 }
 "#;
         let (annotations, _) = parse_and_collect(source);
-        let routes: Option<Vec<serde_json::Value>> = annotations.get("spring.route");
+        let routes: Option<Vec<SpringRoute>> = annotations.get("spring.route");
         assert!(routes.is_some(), "should have spring.route annotations");
         let routes = routes.unwrap();
         assert_eq!(routes.len(), 1);
-        assert_eq!(routes[0]["method"], "GET");
-        assert_eq!(routes[0]["path"], "/api/users");
+        assert_eq!(routes[0].method, "GET");
+        assert_eq!(routes[0].path, "/api/users");
     }
 
     #[test]
@@ -118,7 +119,7 @@ class UserController {
 }
 "#;
         let (annotations, _) = parse_and_collect(source);
-        let routes: Option<Vec<serde_json::Value>> = annotations.get("spring.route");
+        let routes: Option<Vec<SpringRoute>> = annotations.get("spring.route");
         let routes = routes.unwrap();
         assert_eq!(routes.len(), 3);
     }
@@ -141,11 +142,11 @@ class UserController {
 }
 "#;
         let (annotations, _) = parse_and_collect(source);
-        let routes: Option<Vec<serde_json::Value>> = annotations.get("spring.route");
+        let routes: Option<Vec<SpringRoute>> = annotations.get("spring.route");
         let routes = routes.unwrap();
         assert_eq!(routes.len(), 2);
 
-        let paths: Vec<&str> = routes.iter().map(|r| r["path"].as_str().unwrap()).collect();
+        let paths: Vec<&str> = routes.iter().map(|r| r.path.as_str()).collect();
         assert!(paths.contains(&"/api/users/{id}"));
         assert!(paths.contains(&"/api/users"));
     }
@@ -160,7 +161,7 @@ class UserService {
 }
 "#;
         let (annotations, _) = parse_and_collect(source);
-        let routes: Option<Vec<serde_json::Value>> = annotations.get("spring.route");
+        let routes: Option<Vec<SpringRoute>> = annotations.get("spring.route");
         assert!(
             routes.is_none() || routes.unwrap().is_empty(),
             "non-controller class should have no routes"
@@ -184,14 +185,11 @@ class ItemController {
 }
 "#;
         let (annotations, _) = parse_and_collect(source);
-        let routes: Option<Vec<serde_json::Value>> = annotations.get("spring.route");
+        let routes: Option<Vec<SpringRoute>> = annotations.get("spring.route");
         let routes = routes.unwrap();
         assert_eq!(routes.len(), 2);
 
-        let methods: Vec<&str> = routes
-            .iter()
-            .map(|r| r["method"].as_str().unwrap())
-            .collect();
+        let methods: Vec<&str> = routes.iter().map(|r| r.method.as_str()).collect();
         assert!(methods.contains(&"PUT"));
         assert!(methods.contains(&"PATCH"));
     }

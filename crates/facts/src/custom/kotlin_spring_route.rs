@@ -55,11 +55,11 @@ impl Default for KotlinSpringRouteCollector {
 /// `path` field is the composed URL path, merging any class-level
 /// `@RequestMapping` prefix with the method-level mapping path.
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
-struct SpringRoute {
+pub struct SpringRoute {
     /// HTTP verb in uppercase (e.g. `"GET"`, `"POST"`).
-    method: String,
+    pub method: String,
     /// Composed URL path (e.g. `"/api/users/{id}"`).
-    path: String,
+    pub path: String,
 }
 
 impl FactCollector for KotlinSpringRouteCollector {
@@ -108,9 +108,7 @@ impl FactCollector for KotlinSpringRouteCollector {
         }
 
         let mut output = CollectorOutput::default();
-        // Store routes as JSON so consumers can retrieve them as
-        // `Vec<serde_json::Value>` via `Annotations::get`.
-        output.annotations.set_json("spring.route", &routes);
+        output.annotations.set("spring.route", &routes);
         output
     }
 }

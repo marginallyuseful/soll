@@ -217,7 +217,7 @@ fn parse_workflow(
 
         // 4. Annotation (includes raw needs keys so consumers can trace dependencies).
         let mut annotations = Annotations::new();
-        annotations.set_json(
+        annotations.set(
             GHA_JOB_KEY,
             &GhaJobInfo {
                 job_key: job_key.to_owned(),

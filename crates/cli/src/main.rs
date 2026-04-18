@@ -1312,11 +1312,8 @@ fn expand_workflow_changes(
 
 /// Extracts annotations from a graph node as a JSON-friendly map.
 ///
-/// Iterates the node's raw annotation entries and attempts to deserialize
-/// each value as a [`serde_json::Value`]. Values stored via `set_json` will
-/// round-trip correctly; values stored via postcard `set` are attempted via
-/// postcard-to-json conversion. Annotations that cannot be deserialized as
-/// JSON are silently skipped.
+/// Delegates to [`soll_cli_inspect::annotate::extract_annotations`] which
+/// deserializes postcard-encoded values as common types and converts to JSON.
 fn annotations_for_file(
     file_id: soll_core::FileId,
     graph: &soll_graph::ImportGraph,
@@ -1324,16 +1321,10 @@ fn annotations_for_file(
     let Some(node) = graph.node(file_id) else {
         return HashMap::new();
     };
-    let mut map = HashMap::new();
-    for entry in node.annotations.raw_entries() {
-        // Try JSON deserialization first (for values stored via set_json).
-        if let Ok(val) = serde_json::from_slice::<serde_json::Value>(&entry.value) {
-            map.insert(entry.key.clone(), val);
-            continue;
-        }
-        // Skip postcard-only annotations that cannot be represented as JSON.
-    }
-    map
+    soll_cli_inspect::annotate::extract_annotations(
+        &node.annotations,
+        &soll_cli_inspect::output::DisplayFilter::All,
+    )
 }
 
 /// Opens the git-aware cache for the repository at `root`.

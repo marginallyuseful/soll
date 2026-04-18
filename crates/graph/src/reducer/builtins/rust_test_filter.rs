@@ -107,10 +107,10 @@ impl EnrichmentReducer for RustTestFilterEnricher {
 
         for (file_id, module_path, filter) in entries {
             if let Some(node) = ctx.graph.node_mut(file_id) {
-                node.annotations.set_json(MODULE_PATH_KEY, &module_path);
+                node.annotations.set(MODULE_PATH_KEY, &module_path);
 
                 if let Some(f) = &filter {
-                    node.annotations.set_json(NEXTEST_FILTER_KEY, f);
+                    node.annotations.set(NEXTEST_FILTER_KEY, f);
                 }
             }
         }

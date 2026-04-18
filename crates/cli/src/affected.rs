@@ -22,11 +22,11 @@ use crate::explain::AffectedReason;
 pub struct AffectedFileEntry {
     /// Git-root-relative path to the file (or virtual node path).
     pub path: String,
-    /// Key-value annotations from the graph node, serialized as JSON values.
+    /// Key-value annotations from the graph node, converted to JSON values.
     ///
-    /// Annotations stored via `set_json` appear as structured objects;
-    /// annotations stored via postcard `set` that cannot be deserialized
-    /// as `serde_json::Value` are omitted.
+    /// Postcard-encoded annotations are deserialized as common types
+    /// (HashMap, String, bool, Vec) and converted to JSON. Entries that
+    /// cannot be deserialized are omitted.
     pub annotations: HashMap<String, serde_json::Value>,
     /// Why this file is in the affected set (only present with `--explain`).
     #[serde(flatten, skip_serializing_if = "Option::is_none")]

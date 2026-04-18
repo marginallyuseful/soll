@@ -76,45 +76,12 @@ impl Annotations {
         }
     }
 
-    /// Serializes `value` as JSON bytes and stores it under `key`.
-    ///
-    /// Use this when the stored value must be readable as a
-    /// [`serde_json::Value`] via [`get`](Self::get), since postcard's binary
-    /// format is not compatible with `serde_json::Value`'s deserializer.
-    ///
-    /// If `key` already exists, its value is overwritten in place.
-    /// If `key` is new, it is appended to the end.
-    pub fn set_json<T: Serialize>(&mut self, key: &str, value: &T) {
-        let bytes = serde_json::to_vec(value).expect("JSON serialization must not fail");
-        if let Some(entry) = self.entries.iter_mut().find(|e| e.key == key) {
-            entry.value = bytes;
-        } else {
-            self.entries.push(Annotation {
-                key: key.to_owned(),
-                value: bytes,
-            });
-        }
-    }
-
     /// Deserializes the value stored under `key` as type `T`.
     ///
-    /// Tries JSON deserialization first, then falls back to postcard. This
-    /// order is critical: postcard can silently "succeed" on JSON bytes by
-    /// misinterpreting the leading `"` (0x22 = 34) as a varint length prefix,
-    /// producing a truncated string. JSON never accidentally succeeds on
-    /// postcard bytes because raw varint prefixes are not valid JSON tokens.
-    ///
-    /// Returns `None` if the key is absent or if both JSON and postcard
-    /// deserialization fail (e.g. the stored bytes were written with a
-    /// different type).
+    /// Values are always postcard-encoded (via [`set`]). Returns `None` if
+    /// the key is absent or deserialization fails.
     pub fn get<T: DeserializeOwned>(&self, key: &str) -> Option<T> {
         let entry = self.entries.iter().find(|e| e.key == key)?;
-        // Try JSON first — prevents postcard from misinterpreting JSON string
-        // bytes (0x22 prefix) as a varint length, which truncates the value.
-        if let Ok(val) = serde_json::from_slice(&entry.value) {
-            return Some(val);
-        }
-        // Fall back to postcard for values written via set().
         postcard::from_bytes(&entry.value).ok()
     }
 

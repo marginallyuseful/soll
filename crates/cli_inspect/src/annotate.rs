@@ -1,21 +1,21 @@
 //! Annotation extraction from graph nodes with display filtering.
 //!
-//! Converts the binary [`Annotations`] bag on a [`FileNode`](soll_graph::FileNode)
-//! into a `HashMap<String, serde_json::Value>` for JSON output, applying
-//! display filters to control which keys appear. Follows the same
-//! pattern as `annotations_for_file` in `soll-cli`.
+//! Converts the postcard-encoded [`Annotations`] bag on a
+//! [`FileNode`](soll_graph::FileNode) into a `HashMap<String, serde_json::Value>`
+//! for JSON output, applying display filters to control which keys appear.
 
 use std::collections::HashMap;
 
 use soll_core::annotations::Annotations;
+use soll_core::GhaJobInfo;
 
 use crate::output::DisplayFilter;
 
 /// Extracts annotations from a node's annotation bag as JSON values.
 ///
-/// Iterates all raw entries, attempts `serde_json::from_slice` on each,
-/// and includes entries that successfully deserialize. Applies the display
-/// filter to control which keys appear in the result.
+/// Postcard is not self-describing, so this tries a set of common types
+/// in order and converts the first successful deserialization to a
+/// [`serde_json::Value`]. Entries that fail all attempts are skipped.
 pub fn extract_annotations(
     annotations: &Annotations,
     filter: &DisplayFilter,
@@ -25,11 +25,37 @@ pub fn extract_annotations(
         if !should_include_key(&entry.key, filter) {
             continue;
         }
-        if let Ok(val) = serde_json::from_slice::<serde_json::Value>(&entry.value) {
+        if let Some(val) = postcard_to_json(&entry.value) {
             map.insert(entry.key.clone(), val);
         }
     }
     map
+}
+
+/// Attempts to deserialize postcard bytes into a JSON value by trying
+/// common annotation types in order.
+fn postcard_to_json(bytes: &[u8]) -> Option<serde_json::Value> {
+    // GhaJobInfo — used by gha.job on virtual CI job nodes.
+    if let Ok(v) = postcard::from_bytes::<GhaJobInfo>(bytes) {
+        return serde_json::to_value(v).ok();
+    }
+    // HashMap<String, String> — used by rust.kind, rust.visibility, etc.
+    if let Ok(v) = postcard::from_bytes::<HashMap<String, String>>(bytes) {
+        return serde_json::to_value(v).ok();
+    }
+    // String — used by nextest_filter, module_path, php.namespace, etc.
+    if let Ok(v) = postcard::from_bytes::<String>(bytes) {
+        return Some(serde_json::Value::String(v));
+    }
+    // bool
+    if let Ok(v) = postcard::from_bytes::<bool>(bytes) {
+        return Some(serde_json::Value::Bool(v));
+    }
+    // Vec<String>
+    if let Ok(v) = postcard::from_bytes::<Vec<String>>(bytes) {
+        return serde_json::to_value(v).ok();
+    }
+    None
 }
 
 /// Tests whether an annotation key should be included given the display filter.
@@ -38,5 +64,40 @@ fn should_include_key(key: &str, filter: &DisplayFilter) -> bool {
         DisplayFilter::All => true,
         DisplayFilter::Hide(keys) => !keys.iter().any(|k| k == key),
         DisplayFilter::Show(keys) => keys.iter().any(|k| k == key),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn postcard_to_json_handles_gha_job_info() {
+        let info = GhaJobInfo {
+            job_key: "build-cli".to_owned(),
+            workflow: ".github/workflows/ci.yml".to_owned(),
+            needs: vec!["scope".to_owned()],
+        };
+        let bytes = postcard::to_allocvec(&info).unwrap();
+        let val = postcard_to_json(&bytes).expect("GhaJobInfo must round-trip");
+        assert_eq!(val["jobKey"], "build-cli");
+        assert_eq!(val["workflow"], ".github/workflows/ci.yml");
+    }
+
+    #[test]
+    fn postcard_to_json_handles_string() {
+        let s = "package(soll-core) & binary(annotations_tests)".to_owned();
+        let bytes = postcard::to_allocvec(&s).unwrap();
+        let val = postcard_to_json(&bytes).expect("String must round-trip");
+        assert_eq!(val, serde_json::json!("package(soll-core) & binary(annotations_tests)"));
+    }
+
+    #[test]
+    fn postcard_to_json_handles_hashmap() {
+        let mut m = HashMap::new();
+        m.insert("annotations".to_owned(), "ModDeclaration".to_owned());
+        let bytes = postcard::to_allocvec(&m).unwrap();
+        let val = postcard_to_json(&bytes).expect("HashMap must round-trip");
+        assert_eq!(val["annotations"], "ModDeclaration");
     }
 }

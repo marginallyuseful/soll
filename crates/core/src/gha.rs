@@ -9,14 +9,14 @@ use serde::{Deserialize, Serialize};
 
 /// Annotation key for GitHub Actions job nodes.
 ///
-/// Used with [`Annotations::set_json`] to store [`GhaJobInfo`] on virtual
+/// Used with [`Annotations::set`] to store [`GhaJobInfo`] on virtual
 /// job nodes in the import graph. Consumers check `annotations.has(GHA_JOB_KEY)`
 /// to identify CI job nodes.
 pub const GHA_JOB_KEY: &str = "gha.job";
 
 /// Metadata for a virtual GitHub Actions job node.
 ///
-/// Stored as a JSON-serialized annotation on virtual `FileNode`s that represent
+/// Stored as a postcard-serialized annotation on virtual `FileNode`s that represent
 /// individual jobs within a workflow file. The scope action reads `job_key` to
 /// map affected graph nodes to CI job flags, and `needs` to trace job
 /// dependencies backwards (ensuring upstream jobs run when a downstream job
