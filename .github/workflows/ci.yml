@@ -109,8 +109,8 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy -- -D warnings
 
-      - name: Build nextest-soll
-        run: cargo build --release --bin cargo-nextest-soll
+      - name: Install nextest-soll
+        run: cargo install --path crates/nextest-soll --bin cargo-nextest-soll --root ~/.local --debug
 
       - name: Run affected tests
         run: |
