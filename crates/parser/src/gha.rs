@@ -117,7 +117,11 @@ impl LanguageParser for GitHubActionsParser {
         if is_workflow_path(path_str) {
             parse_workflow(doc, path_str, file_id, interner)
         } else {
-            parse_composite_action(doc, file_id, interner)
+            let action_dir = std::path::Path::new(path_str)
+                .parent()
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            parse_composite_action(doc, file_id, interner, &action_dir)
         }
     }
 }
@@ -130,16 +134,62 @@ fn is_workflow_path(path: &str) -> bool {
     path.contains(".github/workflows/")
 }
 
-/// Parses a composite action file and returns file-level imports.
+/// Parses a composite or JS action file and returns file-level imports.
 ///
-/// Walks `runs.steps[].uses` entries. Only local references (starting with
-/// `./`) are converted to imports; external action references (e.g.
-/// `actions/checkout@v4`) are ignored because they live outside the repo.
+/// For composite actions (`runs.using: composite`), walks `runs.steps[].uses`
+/// entries. Only local references (starting with `./`) are converted to
+/// imports; external action references (e.g. `actions/checkout@v4`) are
+/// ignored because they live outside the repo.
 ///
-/// The specifier for a local reference `./path/to/action` is normalised to
-/// `path/to/action/action.yml` (leading `./` stripped, `/action.yml` appended).
-fn parse_composite_action(doc: Value, file_id: FileId, interner: &mut Interner) -> ParsedFile {
-    let imports = extract_step_uses_imports(&doc, interner);
+/// For JS/Node actions (`runs.using` starts with `"node"`), creates a single
+/// import edge from the action file to the `runs.main` entry point. The import
+/// specifier is resolved relative to `action_dir`. For example, if `action_dir`
+/// is `.github/actions/soll` and `runs.main` is `dist/index.js`, the specifier
+/// is `.github/actions/soll/dist/index.js`.
+///
+/// `action_dir` is the directory of the action file (the parent of
+/// `action.yml`), used to resolve the `runs.main` path for JS actions.
+fn parse_composite_action(
+    doc: Value,
+    file_id: FileId,
+    interner: &mut Interner,
+    action_dir: &str,
+) -> ParsedFile {
+    let runs = doc.get("runs");
+    let using = runs
+        .and_then(|r| r.get("using"))
+        .and_then(|u| u.as_str())
+        .unwrap_or_default();
+
+    let imports = if using.starts_with("node") {
+        // JS action: create one import edge to the runs.main entry point.
+        let main = runs
+            .and_then(|r| r.get("main"))
+            .and_then(|m| m.as_str())
+            .unwrap_or_default();
+        if main.is_empty() {
+            vec![]
+        } else {
+            let specifier = if action_dir.is_empty() {
+                main.to_owned()
+            } else {
+                format!("{}/{}", action_dir, main)
+            };
+            let id = interner.intern(&specifier);
+            vec![ImportRecord {
+                specifier: ModuleSpecifier::new(id),
+                names: vec![],
+                default: None,
+                namespace: None,
+                is_type_only: false,
+                is_side_effect: true,
+                span: Span { start: 0, end: 0 },
+            }]
+        }
+    } else {
+        // Composite action (or unknown): extract step-level uses imports.
+        extract_step_uses_imports(&doc, interner)
+    };
 
     ParsedFile {
         file_id,

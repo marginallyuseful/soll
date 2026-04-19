@@ -85,9 +85,73 @@ fn composite_action_no_steps_produces_empty_imports() {
     let yaml = r#"
 name: "Simple"
 runs:
-  using: node24
-  main: dist/index.js
+  using: composite
+  steps: []
 "#;
     let (parsed, _, _) = parse_action(yaml);
     assert!(parsed.imports.is_empty());
+}
+
+#[test]
+fn js_action_produces_import_for_runs_main() {
+    // action at .github/actions/build-cli/action.yml with runs.using: node20
+    // should produce import to ".github/actions/build-cli/dist/index.js"
+    let yaml = r#"
+name: "Build CLI"
+runs:
+  using: node20
+  main: dist/index.js
+"#;
+    let (parsed, interner, _) = parse_action(yaml);
+    assert_eq!(
+        parsed.imports.len(),
+        1,
+        "JS action should produce one import"
+    );
+    assert_eq!(
+        parsed.imports[0].specifier.resolve(&interner),
+        ".github/actions/build-cli/dist/index.js",
+    );
+}
+
+#[test]
+fn js_action_with_node16_produces_import() {
+    // older node version still works
+    let yaml = r#"
+name: "My Action"
+runs:
+  using: node16
+  main: index.js
+"#;
+    let (parsed, interner, _) = parse_action(yaml);
+    assert_eq!(
+        parsed.imports.len(),
+        1,
+        "node16 action should produce one import"
+    );
+    assert_eq!(
+        parsed.imports[0].specifier.resolve(&interner),
+        ".github/actions/build-cli/index.js",
+    );
+}
+
+#[test]
+fn composite_action_does_not_produce_runs_main_import() {
+    // runs.using: composite should NOT produce a runs.main import
+    let yaml = r#"
+name: "Composite Action"
+runs:
+  using: composite
+  steps:
+    - uses: ./.github/actions/mise
+"#;
+    let (parsed, interner, _) = parse_action(yaml);
+    let specifiers: Vec<&str> = parsed
+        .imports
+        .iter()
+        .map(|i| i.specifier.resolve(&interner))
+        .collect();
+    // Should only have the step uses import, not any runs.main import
+    assert_eq!(parsed.imports.len(), 1);
+    assert!(specifiers.contains(&".github/actions/mise/action.yml"));
 }
