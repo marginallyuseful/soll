@@ -52,7 +52,7 @@ impl BaseGraphBuilder {
             graph.add_node(FileNode {
                 file_id: fact.file_id,
                 path: fact.path.clone(),
-                annotations: fact.parsed.annotations.clone(),
+                annotations: fact.annotations.clone(),
             });
         }
 
