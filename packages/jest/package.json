@@ -2,13 +2,27 @@
   "name": "@marginallyuseful/soll-jest",
   "version": "0.1.0",
   "description": "Jest integration for soll — scope test runs to affected files",
-  "main": "dist/index.js",
-  "types": "dist/index.d.ts",
+  "type": "module",
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
   "exports": {
-    ".": "./dist/index.js",
-    "./jest-preset": "./dist/jest-preset.js",
-    "./sequencer": "./dist/sequencer.js",
-    "./watch-plugin": "./dist/watch-plugin.js"
+    ".": {
+      "import": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
+      "require": { "types": "./dist/index.d.cts", "default": "./dist/index.cjs" }
+    },
+    "./jest-preset": {
+      "import": { "types": "./dist/jest-preset.d.ts", "default": "./dist/jest-preset.js" },
+      "require": { "types": "./dist/jest-preset.d.cts", "default": "./dist/jest-preset.cjs" }
+    },
+    "./sequencer": {
+      "import": { "types": "./dist/sequencer.d.ts", "default": "./dist/sequencer.js" },
+      "require": { "types": "./dist/sequencer.d.cts", "default": "./dist/sequencer.cjs" }
+    },
+    "./watch-plugin": {
+      "import": { "types": "./dist/watch-plugin.d.ts", "default": "./dist/watch-plugin.js" },
+      "require": { "types": "./dist/watch-plugin.d.cts", "default": "./dist/watch-plugin.cjs" }
+    }
   },
   "files": [
     "dist",

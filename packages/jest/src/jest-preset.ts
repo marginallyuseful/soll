@@ -6,7 +6,11 @@
  * so that only tests affected by git changes are run.
  */
 
-module.exports = {
-  testSequencer: require.resolve("./sequencer"),
-  watchPlugins: [require.resolve("./watch-plugin")],
+import { createRequire } from "node:module";
+
+const require = createRequire(import.meta.url);
+
+export default {
+  testSequencer: require.resolve("./sequencer.js"),
+  watchPlugins: [require.resolve("./watch-plugin.js")],
 };
