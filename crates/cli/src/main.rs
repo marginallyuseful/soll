@@ -80,6 +80,8 @@ enum Command {
     Affected(AffectedArgs),
     /// Inspect a single file: show its forward (imports) and reverse (importedBy) edges.
     Inspect(InspectArgs),
+    /// Check a plugin's status across all files in the graph.
+    Check(CheckArgs),
     /// Show the active configuration after merging soll.toml with CLI overrides.
     Config(ConfigArgs),
     /// Auto-detect required provisions and recommend a soll.toml.
@@ -92,6 +94,26 @@ struct DiagnoseArgs {
     /// Write the recommended config to soll.toml instead of printing to stdout.
     #[arg(long)]
     write: bool,
+}
+
+/// Arguments for the `check` sub-command.
+///
+/// Runs a named plugin's affected projection against the full graph (all nodes
+/// are treated as affected) and outputs the result as a JSON envelope. With
+/// `--strict`, exits non-zero when any generated file is stale.
+#[derive(Args, Debug)]
+struct CheckArgs {
+    /// Plugin to check (e.g., "generated").
+    #[arg(value_name = "PLUGIN")]
+    plugin: String,
+
+    /// Exit with non-zero code if any check fails.
+    #[arg(long)]
+    strict: bool,
+
+    /// Disable the on-disk facts cache.
+    #[arg(long)]
+    no_cache: bool,
 }
 
 /// Arguments for the `config` sub-command.
@@ -339,6 +361,11 @@ fn main() {
         },
         Command::Inspect(args) => {
             if let Err(exit_code) = run_inspect(args) {
+                process::exit(exit_code);
+            }
+        }
+        Command::Check(args) => {
+            if let Err(exit_code) = run_check(args) {
                 process::exit(exit_code);
             }
         }
@@ -652,6 +679,162 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
     } else {
         Ok(0)
     }
+}
+
+/// Runs the `check` sub-command.
+///
+/// Builds the full import graph with auto-discovery, creates an affected set
+/// containing **all** graph nodes, and runs the named plugin's affected
+/// projection. The result is printed as a JSON envelope with `ok`, `data`,
+/// and `errors` fields. With `--strict`, exits with code 1 when the plugin
+/// projection's `stale` array is non-empty.
+///
+/// Returns `Ok(())` on success, `Err(exit_code)` on failure.
+fn run_check(args: CheckArgs) -> Result<(), i32> {
+    let cwd = std::env::current_dir().map_err(|e| {
+        eprintln!("error: cannot determine cwd: {e}");
+        1i32
+    })?;
+
+    // Load config from soll.toml (or default if missing).
+    let config = SollConfig::load_or_default(&cwd, &OsFs);
+
+    // Build the plugin registry with defaults and config-driven overrides.
+    let plugin_registry = PluginRegistry::new()
+        .with_defaults()
+        .with_config(&config.plugins);
+
+    // Look up the requested plugin by name.
+    let plugin = plugin_registry.get(&args.plugin).ok_or_else(|| {
+        let response: CliResponse<serde_json::Value> = CliResponse::err(vec![CliError {
+            code: "UNKNOWN_PLUGIN".to_string(),
+            message: format!(
+                "unknown plugin '{}'. Available: {}",
+                args.plugin,
+                plugin_registry.enabled_names().join(", ")
+            ),
+            file: None,
+            line: None,
+            column: None,
+            help: None,
+        }]);
+        response.print();
+        1i32
+    })?;
+
+    // Build the full graph with auto-discovery (no files_override, no base_ref).
+    let git_cache = open_git_cache(&cwd);
+    let graph_input = build_graph(
+        &cwd,
+        None,
+        None,
+        GraphBuildOptions {
+            vfs: &OsFs,
+            plugin_registry: &plugin_registry,
+            registry_override: None,
+            git_cache,
+            config,
+        },
+    )
+    .map_err(|e| {
+        let response: CliResponse<serde_json::Value> = CliResponse::err(vec![CliError {
+            code: "GRAPH_BUILD_FAILED".to_string(),
+            message: e,
+            file: None,
+            line: None,
+            column: None,
+            help: None,
+        }]);
+        response.print();
+        1i32
+    })?;
+
+    let flush_handle = graph_input.flush_handle;
+    let graph = &graph_input.result.graph;
+    let interner = &graph_input.result.interner;
+    let timing = &graph_input.timing;
+
+    // Collect soft errors from the graph build diagnostics.
+    let errors: Vec<CliError> = graph_input
+        .result
+        .diagnostics
+        .diagnostics()
+        .iter()
+        .map(|d| CliError {
+            code: "DIAGNOSTIC".to_string(),
+            message: d.message.clone(),
+            file: d.file.clone(),
+            line: d.location.map(|l| l.line),
+            column: d.location.map(|l| l.column),
+            help: None,
+        })
+        .collect();
+
+    // Create an affected set containing ALL nodes in the graph. The check
+    // command examines every generated file, not just those reachable from
+    // a set of changed files.
+    let all_file_ids: Vec<soll_core::FileId> =
+        graph.nodes().map(|node| node.file_id).collect();
+    let affected = AffectedSet::compute(&all_file_ids, graph);
+
+    // Run the plugin's affected projection.
+    let facts = FactsMap::new();
+    let projection_ctx = soll_plugin::traits::ProjectionContext {
+        graph,
+        affected: Some(&affected),
+        facts: &facts,
+        interner,
+        inspected_file: None,
+        root: &graph_input.root,
+    };
+
+    let projection = plugin.affected_projection(&projection_ctx).ok_or_else(|| {
+        let response: CliResponse<serde_json::Value> = CliResponse::err(vec![CliError {
+            code: "NO_PROJECTION".to_string(),
+            message: format!(
+                "plugin '{}' does not support affected projections",
+                args.plugin
+            ),
+            file: None,
+            line: None,
+            column: None,
+            help: None,
+        }]);
+        response.print();
+        1i32
+    })?;
+
+    // Serialize the projection data to a JSON value for envelope construction.
+    let json_value = serde_json::to_value(&*projection).map_err(|e| {
+        eprintln!("error: failed to serialize projection: {e}");
+        1i32
+    })?;
+
+    // Check for stale entries when --strict is set.
+    let has_stale = json_value
+        .get("stale")
+        .and_then(|v| v.as_array())
+        .is_some_and(|arr| !arr.is_empty());
+
+    // Build and print the JSON envelope.
+    let envelope = serde_json::json!({
+        "ok": true,
+        "data": json_value,
+        "errors": errors.iter().map(|e| serde_json::to_value(e).unwrap()).collect::<Vec<_>>(),
+        "timing": serde_json::to_value(timing_to_output(timing, 0)).unwrap(),
+    });
+    println!("{}", serde_json::to_string(&envelope).unwrap());
+
+    // Wait for the background cache flush to finish before the process exits.
+    if let Some(handle) = flush_handle {
+        let _ = handle.join();
+    }
+
+    if args.strict && has_stale {
+        return Err(1);
+    }
+
+    Ok(())
 }
 
 /// Runs the `inspect` sub-command.
