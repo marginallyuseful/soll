@@ -307,7 +307,7 @@ jobs:
     needs: [scope, check-crates, build-napi, check-packages]
     if: |
       !cancelled() &&
-      needs.check-crates.result == 'success' &&
+      needs.check-crates.result != 'failure' &&
       needs.check-packages.result == 'success' && (
         contains(needs.scope.outputs.affected-files || '', '"crates/napi/') ||
         contains(needs.scope.outputs.affected-files || '', '"packages/') ||
