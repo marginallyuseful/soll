@@ -397,13 +397,14 @@ pub fn extract_file_fact(
             interner,
             diagnostics,
         );
+        let annotations = parsed.annotations.clone();
         return Some(FileFact {
             file_id,
             path: rel_path,
             category,
             content_hash,
             parsed,
-            annotations: Annotations::new(),
+            annotations,
         });
     }
 
