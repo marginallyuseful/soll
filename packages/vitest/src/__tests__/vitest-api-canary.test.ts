@@ -38,8 +38,8 @@ describe("Vitest API canary — real vitest/node imports", () => {
     const storedCtx = (instance as unknown as { ctx: { logger: Record<string, unknown> } }).ctx;
     expect(storedCtx).toBeDefined();
     expect(storedCtx.logger).toBeDefined();
-    expect(typeof storedCtx.logger.printNoTestFound).toBe("function");
-    expect(typeof storedCtx.logger.log).toBe("function");
+    expect(typeof storedCtx.logger["printNoTestFound"]).toBe("function");
+    expect(typeof storedCtx.logger["log"]).toBe("function");
   });
 
   test("logger.printNoTestFound is writable (can be patched)", () => {
@@ -58,7 +58,7 @@ describe("Vitest API canary — real vitest/node imports", () => {
 
     // Verify the property can be overwritten (our patch depends on this)
     const replacement = () => {};
-    storedLogger.printNoTestFound = replacement;
-    expect(storedLogger.printNoTestFound).toBe(replacement);
+    storedLogger["printNoTestFound"] = replacement;
+    expect(storedLogger["printNoTestFound"]).toBe(replacement);
   });
 });

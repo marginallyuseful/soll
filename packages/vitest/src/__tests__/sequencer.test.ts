@@ -287,7 +287,7 @@ describe("sequencer — Vitest API canary", () => {
 
     const ctx = (sequencer as unknown as { ctx: { logger: Record<string, unknown> } }).ctx;
     expect(ctx.logger).toBeDefined();
-    expect(typeof ctx.logger.printNoTestFound).toBe("function");
-    expect(typeof ctx.logger.log).toBe("function");
+    expect(typeof ctx.logger["printNoTestFound"]).toBe("function");
+    expect(typeof ctx.logger["log"]).toBe("function");
   });
 });
