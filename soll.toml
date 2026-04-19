@@ -10,6 +10,9 @@ package-manager = false
 barrels = false
 rust-test-filters = true
 
+[plugins.generated]
+files = [".github/actions/*/dist/*.js"]
+
 [cache]
 # Disable source-versioned cache key for the soll repo itself.
 # Every commit changes soll's source code, which would permanently
