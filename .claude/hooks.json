@@ -27,6 +27,11 @@
             "type": "command",
             "command": "cargo fmt",
             "timeout": 30
+          },
+          {
+            "type": "command",
+            "command": "bun run format",
+            "timeout": 30
           }
         ]
       }

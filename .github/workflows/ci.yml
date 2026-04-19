@@ -295,6 +295,7 @@ jobs:
           install_args: "node bun"
 
       - run: bun install --frozen-lockfile
+      - run: bun run format:check
       - name: Compile napi TypeScript loader
         run: cd crates/napi && bunx tsc
       - run: bun run --filter './packages/*' build
