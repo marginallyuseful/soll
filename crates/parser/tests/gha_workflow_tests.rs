@@ -1,6 +1,10 @@
-//! Tests for GitHubActionsParser — workflow file parsing into virtual job nodes.
+//! Tests for GitHubActionsParser -- workflow file parsing into annotations.
 
-use soll_core::gha::{GhaJobInfo, GHA_JOB_KEY};
+use std::collections::HashMap;
+
+use soll_core::gha::{
+    GhaJobInfo, GHA_ALL_JOBS_KEY, GHA_JOB_HASHES_KEY, GHA_JOB_USES_KEY, GHA_NEEDS_GRAPH_KEY,
+};
 use soll_core::{DiagnosticBag, FileId, Interner, RootRelativePath};
 use soll_parser::traits::LanguageParser;
 use soll_parser::GitHubActionsParser;
@@ -16,7 +20,7 @@ fn parse_workflow(source: &str) -> (soll_parser::ParsedFile, Interner, Diagnosti
 }
 
 #[test]
-fn workflow_produces_virtual_node_per_job() {
+fn workflow_produces_no_virtual_nodes() {
     let yaml = r#"
 name: CI
 on: push
@@ -32,69 +36,49 @@ jobs:
 "#;
     let (parsed, _, _) = parse_workflow(yaml);
     assert!(
-        parsed.imports.is_empty(),
-        "workflow file-level imports must be empty"
+        parsed.virtual_nodes.is_empty(),
+        "workflow must produce no virtual nodes"
     );
-    assert_eq!(parsed.virtual_nodes.len(), 2);
-
-    let paths: Vec<&str> = parsed
-        .virtual_nodes
-        .iter()
-        .map(|n| n.path.as_str())
-        .collect();
-    assert!(paths.contains(&".github/workflows/ci.yml#build"));
-    assert!(paths.contains(&".github/workflows/ci.yml#test"));
 }
 
 #[test]
-fn virtual_node_has_gha_job_annotation() {
-    let yaml = r#"
-on: push
-jobs:
-  deploy:
-    runs-on: ubuntu-latest
-    steps:
-      - run: echo deploy
-"#;
-    let (parsed, _, _) = parse_workflow(yaml);
-    assert_eq!(parsed.virtual_nodes.len(), 1);
-
-    let node = &parsed.virtual_nodes[0];
-    let info: GhaJobInfo = node
-        .annotations
-        .get(GHA_JOB_KEY)
-        .expect("gha.job annotation must exist");
-    assert_eq!(info.job_key, "deploy");
-    assert_eq!(info.workflow, ".github/workflows/ci.yml");
-}
-
-#[test]
-fn virtual_node_extracts_local_uses_imports() {
+fn workflow_has_all_jobs_annotation() {
     let yaml = r#"
 on: push
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
-      - uses: ./.github/actions/mise
-      - uses: ./.github/actions/build-cli
+      - run: cargo build
+  test:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - run: cargo test
 "#;
-    let (parsed, interner, _) = parse_workflow(yaml);
-    let node = &parsed.virtual_nodes[0];
-    assert_eq!(node.imports.len(), 2, "only local uses should be imports");
+    let (parsed, _, _) = parse_workflow(yaml);
+    let all_jobs: Vec<GhaJobInfo> = parsed
+        .annotations
+        .get(GHA_ALL_JOBS_KEY)
+        .expect("gha.all_jobs annotation must exist");
+    assert_eq!(all_jobs.len(), 2);
 
-    let specifiers: Vec<&str> = node
-        .imports
-        .iter()
-        .map(|i| i.specifier.resolve(&interner))
-        .collect();
-    assert!(specifiers.contains(&".github/actions/mise/action.yml"));
-    assert!(specifiers.contains(&".github/actions/build-cli/action.yml"));
+    let job_keys: Vec<&str> = all_jobs.iter().map(|j| j.job_key.as_str()).collect();
+    assert!(job_keys.contains(&"build"));
+    assert!(job_keys.contains(&"test"));
+
+    // Verify workflow path is set correctly.
+    for job in &all_jobs {
+        assert_eq!(job.workflow, ".github/workflows/ci.yml");
+    }
+
+    // Verify needs are populated on the test job.
+    let test_job = all_jobs.iter().find(|j| j.job_key == "test").unwrap();
+    assert_eq!(test_job.needs, vec!["build"]);
 }
 
 #[test]
-fn virtual_node_extracts_needs_as_imports() {
+fn workflow_has_needs_graph_annotation() {
     let yaml = r#"
 on: push
 jobs:
@@ -113,57 +97,24 @@ jobs:
     steps:
       - run: cargo test
 "#;
-    let (parsed, interner, _) = parse_workflow(yaml);
-    assert_eq!(parsed.virtual_nodes.len(), 3);
+    let (parsed, _, _) = parse_workflow(yaml);
+    let needs_graph: HashMap<String, Vec<String>> = parsed
+        .annotations
+        .get(GHA_NEEDS_GRAPH_KEY)
+        .expect("gha.needs_graph annotation must exist");
 
-    let build_node = parsed
-        .virtual_nodes
-        .iter()
-        .find(|n| n.path.ends_with("#build"))
-        .unwrap();
-    let build_specifiers: Vec<&str> = build_node
-        .imports
-        .iter()
-        .map(|i| i.specifier.resolve(&interner))
-        .collect();
-    assert!(build_specifiers.contains(&".github/workflows/ci.yml#scope"));
+    assert_eq!(needs_graph.len(), 3);
+    assert!(needs_graph.get("scope").unwrap().is_empty());
+    assert_eq!(needs_graph.get("build").unwrap(), &vec!["scope".to_owned()]);
 
-    let test_node = parsed
-        .virtual_nodes
-        .iter()
-        .find(|n| n.path.ends_with("#test"))
-        .unwrap();
-    assert_eq!(test_node.imports.len(), 2);
-    let test_specifiers: Vec<&str> = test_node
-        .imports
-        .iter()
-        .map(|i| i.specifier.resolve(&interner))
-        .collect();
-    assert!(test_specifiers.contains(&".github/workflows/ci.yml#scope"));
-    assert!(test_specifiers.contains(&".github/workflows/ci.yml#build"));
+    let test_needs = needs_graph.get("test").unwrap();
+    assert_eq!(test_needs.len(), 2);
+    assert!(test_needs.contains(&"scope".to_owned()));
+    assert!(test_needs.contains(&"build".to_owned()));
 }
 
 #[test]
-fn virtual_node_extracts_reusable_workflow_call() {
-    let yaml = r#"
-on: push
-jobs:
-  deploy:
-    uses: ./.github/workflows/deploy.yml
-"#;
-    let (parsed, interner, _) = parse_workflow(yaml);
-    let node = &parsed.virtual_nodes[0];
-
-    let specifiers: Vec<&str> = node
-        .imports
-        .iter()
-        .map(|i| i.specifier.resolve(&interner))
-        .collect();
-    assert!(specifiers.contains(&".github/workflows/deploy.yml"));
-}
-
-#[test]
-fn content_hash_input_is_populated() {
+fn workflow_has_job_hashes_annotation() {
     let yaml = r#"
 on: push
 env:
@@ -175,11 +126,145 @@ jobs:
       - run: cargo build
 "#;
     let (parsed, _, _) = parse_workflow(yaml);
-    let node = &parsed.virtual_nodes[0];
-    assert!(
-        !node.content_hash_input.is_empty(),
-        "content hash input must be populated"
+    let job_hashes: HashMap<String, Vec<u8>> = parsed
+        .annotations
+        .get(GHA_JOB_HASHES_KEY)
+        .expect("gha.job_hashes annotation must exist");
+
+    assert_eq!(job_hashes.len(), 1);
+    let hash = job_hashes.get("build").unwrap();
+    assert_eq!(hash.len(), 32, "BLAKE3 hash must be 32 bytes");
+}
+
+#[test]
+fn workflow_job_hashes_differ_for_different_jobs() {
+    let yaml = r#"
+on: push
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - run: cargo build
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - run: cargo test
+"#;
+    let (parsed, _, _) = parse_workflow(yaml);
+    let job_hashes: HashMap<String, Vec<u8>> = parsed
+        .annotations
+        .get(GHA_JOB_HASHES_KEY)
+        .expect("gha.job_hashes annotation must exist");
+
+    let build_hash = job_hashes.get("build").unwrap();
+    let test_hash = job_hashes.get("test").unwrap();
+    assert_ne!(
+        build_hash, test_hash,
+        "different jobs must have different hashes"
     );
+}
+
+#[test]
+fn workflow_has_job_uses_annotation() {
+    let yaml = r#"
+on: push
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/mise
+      - uses: ./.github/actions/build-cli
+"#;
+    let (parsed, _, _) = parse_workflow(yaml);
+    let job_uses: HashMap<String, Vec<String>> = parsed
+        .annotations
+        .get(GHA_JOB_USES_KEY)
+        .expect("gha.job_uses annotation must exist");
+
+    let build_uses = job_uses.get("build").unwrap();
+    // Only local uses are included; external (actions/checkout@v6) is excluded.
+    assert_eq!(build_uses.len(), 2);
+    assert!(build_uses.contains(&".github/actions/mise/action.yml".to_owned()));
+    assert!(build_uses.contains(&".github/actions/build-cli/action.yml".to_owned()));
+}
+
+#[test]
+fn workflow_file_level_imports_include_all_local_uses() {
+    let yaml = r#"
+on: push
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: ./.github/actions/mise
+      - uses: ./.github/actions/build-cli
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: ./.github/actions/mise
+      - uses: ./.github/actions/test-runner
+"#;
+    let (parsed, interner, _) = parse_workflow(yaml);
+
+    let specifiers: Vec<&str> = parsed
+        .imports
+        .iter()
+        .map(|i| i.specifier.resolve(&interner))
+        .collect();
+
+    // Deduplicated: mise appears in both jobs but only once in imports.
+    assert_eq!(specifiers.len(), 3);
+    assert!(specifiers.contains(&".github/actions/mise/action.yml"));
+    assert!(specifiers.contains(&".github/actions/build-cli/action.yml"));
+    assert!(specifiers.contains(&".github/actions/test-runner/action.yml"));
+}
+
+#[test]
+fn workflow_file_level_imports_include_reusable_workflows() {
+    let yaml = r#"
+on: push
+jobs:
+  deploy:
+    uses: ./.github/workflows/deploy.yml
+"#;
+    let (parsed, interner, _) = parse_workflow(yaml);
+
+    let specifiers: Vec<&str> = parsed
+        .imports
+        .iter()
+        .map(|i| i.specifier.resolve(&interner))
+        .collect();
+
+    assert_eq!(specifiers.len(), 1);
+    assert!(specifiers.contains(&".github/workflows/deploy.yml"));
+}
+
+#[test]
+fn workflow_job_uses_includes_reusable_workflows() {
+    let yaml = r#"
+on: push
+jobs:
+  deploy:
+    uses: ./.github/workflows/deploy.yml
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: ./.github/actions/mise
+"#;
+    let (parsed, _, _) = parse_workflow(yaml);
+    let job_uses: HashMap<String, Vec<String>> = parsed
+        .annotations
+        .get(GHA_JOB_USES_KEY)
+        .expect("gha.job_uses annotation must exist");
+
+    let deploy_uses = job_uses.get("deploy").unwrap();
+    assert_eq!(deploy_uses.len(), 1);
+    assert!(deploy_uses.contains(&".github/workflows/deploy.yml".to_owned()));
+
+    let build_uses = job_uses.get("build").unwrap();
+    assert_eq!(build_uses.len(), 1);
+    assert!(build_uses.contains(&".github/actions/mise/action.yml".to_owned()));
 }
 
 #[test]
@@ -188,4 +273,5 @@ fn invalid_yaml_produces_empty_result() {
     let (parsed, _, _) = parse_workflow(yaml);
     assert!(parsed.virtual_nodes.is_empty());
     assert!(parsed.imports.is_empty());
+    assert!(parsed.annotations.is_empty());
 }

@@ -5,30 +5,34 @@
 //! - **Composite action files** (`.github/actions/<name>/action.yml`): Parsed
 //!   for `runs.steps[].uses` entries that reference local actions (`./…`). Each
 //!   local reference becomes an [`ImportRecord`] pointing to the action's
-//!   `action.yml` file. File-level exports and virtual nodes are not produced.
+//!   `action.yml` file. File-level exports are not produced.
 //!
-//! - **Workflow files** (`.github/workflows/<name>.yml`): Each job in the
-//!   `jobs:` map becomes a [`VirtualNode`] with path `<workflow>#<job-key>`.
-//!   Imports are produced for:
-//!   - Local step `uses:` references (→ composite action files)
-//!   - `needs:` declarations (→ sibling virtual nodes)
-//!   - Job-level `uses:` (reusable workflow calls, `./…` only)
+//! - **Workflow files** (`.github/workflows/<name>.yml`): Parsed into a single
+//!   [`ParsedFile`] with four annotations that capture per-job metadata:
+//!   - `gha.all_jobs` — full metadata per job (`Vec<GhaJobInfo>`)
+//!   - `gha.job_hashes` — BLAKE3 content hash per job (`HashMap<String, Vec<u8>>`)
+//!   - `gha.needs_graph` — needs dependencies per job (`HashMap<String, Vec<String>>`)
+//!   - `gha.job_uses` — local action/workflow paths per job (`HashMap<String, Vec<String>>`)
+//!     All local `uses:` references across all jobs are collected as deduplicated
+//!     file-level imports on the `ParsedFile`.
 //!
-//! The `content_hash_input` on each virtual node is a deterministic byte
-//! sequence computed from workflow-level shared keys (`on`, `env`,
-//! `permissions`, `concurrency`, `defaults`) plus the job's own YAML subtree.
-//! This enables structural diffing: if only an unrelated job changes, the
-//! hash for the unchanged job is stable, so the graph crate can skip
-//! re-running it.
+//! Per-job content hashes are BLAKE3 digests computed from workflow-level shared
+//! keys (`on`, `env`, `permissions`, `concurrency`, `defaults`) plus the job's
+//! own YAML subtree. This enables structural diffing: if only an unrelated job
+//! changes, the hash for the unchanged job is stable.
+
+use std::collections::HashMap;
 
 use serde_yaml::Value;
 use soll_core::category::Language;
-use soll_core::gha::{GhaJobInfo, GHA_JOB_KEY};
+use soll_core::gha::{
+    GhaJobInfo, GHA_ALL_JOBS_KEY, GHA_JOB_HASHES_KEY, GHA_JOB_USES_KEY, GHA_NEEDS_GRAPH_KEY,
+};
 use soll_core::path::RootRelativePath;
 use soll_core::{Annotations, DiagnosticBag, FileId, Interner, ModuleSpecifier, Span};
 
 use crate::traits::LanguageParser;
-use crate::types::{ImportRecord, ParsedFile, VirtualNode};
+use crate::types::{ImportRecord, ParsedFile};
 
 /// Shared workflow-level keys that affect every job's hash.
 ///
@@ -47,7 +51,7 @@ static GHA_LANGUAGES: &[Language] = &[Language::GitHubActions];
 ///
 /// Implements [`LanguageParser`] for `.yml`/`.yaml` files under `.github/`.
 /// The parser dispatches on the file path:
-/// - Workflow files (`.github/workflows/`) → produce virtual job nodes.
+/// - Workflow files (`.github/workflows/`) → produce annotation-based job metadata.
 /// - Composite action files (`.github/actions/`) → produce file-level imports.
 ///
 /// Both parsers are stateless; creating multiple instances is cheap and safe.
@@ -120,8 +124,8 @@ impl LanguageParser for GitHubActionsParser {
 
 /// Returns `true` when the path is a workflow file under `.github/workflows/`.
 ///
-/// Used to dispatch between workflow parsing (virtual nodes per job) and
-/// composite action parsing (file-level imports).
+/// Used to dispatch between workflow parsing (annotation-based job metadata)
+/// and composite action parsing (file-level imports).
 fn is_workflow_path(path: &str) -> bool {
     path.contains(".github/workflows/")
 }
@@ -147,14 +151,17 @@ fn parse_composite_action(doc: Value, file_id: FileId, interner: &mut Interner) 
     }
 }
 
-/// Parses a workflow file and produces one [`VirtualNode`] per job.
+/// Parses a workflow file and produces a single [`ParsedFile`] with annotations.
 ///
-/// Each virtual node gets:
-/// - A `path` of `<workflow-path>#<job-key>`.
-/// - Imports from step `uses:` (local), `needs:` (sibling virtual nodes), and
-///   job-level `uses:` (reusable workflow calls, `./…` only).
-/// - A `gha.job` annotation carrying [`GhaJobInfo`].
-/// - A `content_hash_input` for structural diffing.
+/// Instead of creating virtual nodes per job, this function stores all job
+/// metadata as four annotations on the file:
+/// - `gha.all_jobs` — `Vec<GhaJobInfo>` with full metadata per job
+/// - `gha.job_hashes` — `HashMap<String, Vec<u8>>` with BLAKE3 hash per job
+/// - `gha.needs_graph` — `HashMap<String, Vec<String>>` with needs deps per job
+/// - `gha.job_uses` — `HashMap<String, Vec<String>>` with local action/workflow paths per job
+///
+/// All local `uses:` references from all jobs are collected as deduplicated
+/// file-level imports on the `ParsedFile`.
 fn parse_workflow(
     doc: Value,
     workflow_path: &str,
@@ -178,7 +185,14 @@ fn parse_workflow(
     // Compute shared-key bytes once and reuse for every job's hash.
     let shared_bytes = canonicalize_shared_keys(&doc);
 
-    let mut virtual_nodes: Vec<VirtualNode> = Vec::new();
+    let mut all_jobs: Vec<GhaJobInfo> = Vec::new();
+    let mut job_hashes: HashMap<String, Vec<u8>> = HashMap::new();
+    let mut needs_graph: HashMap<String, Vec<String>> = HashMap::new();
+    let mut job_uses: HashMap<String, Vec<String>> = HashMap::new();
+
+    // Collect all file-level imports, deduplicating by specifier string.
+    let mut seen_specifiers: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut file_imports: Vec<ImportRecord> = Vec::new();
 
     for (key_val, job_val) in jobs_map {
         let job_key = match key_val.as_str() {
@@ -186,68 +200,73 @@ fn parse_workflow(
             None => continue,
         };
 
-        let virtual_path = format!("{workflow_path}#{job_key}");
-
-        let mut imports: Vec<ImportRecord> = Vec::new();
+        let mut per_job_uses: Vec<String> = Vec::new();
 
         // 1. Job-level `uses:` → reusable workflow call (local `./` only).
         if let Some(uses_str) = job_val.get("uses").and_then(|u| u.as_str()) {
             if let Some(specifier) = resolve_local_reusable_workflow(uses_str) {
-                let id = interner.intern(&specifier);
-                imports.push(ImportRecord {
-                    specifier: ModuleSpecifier::new(id),
-                    names: vec![],
-                    default: None,
-                    namespace: None,
-                    is_type_only: false,
-                    is_side_effect: true,
-                    span: Span { start: 0, end: 0 },
-                });
+                per_job_uses.push(specifier.clone());
+                if seen_specifiers.insert(specifier.clone()) {
+                    let id = interner.intern(&specifier);
+                    file_imports.push(ImportRecord {
+                        specifier: ModuleSpecifier::new(id),
+                        names: vec![],
+                        default: None,
+                        namespace: None,
+                        is_type_only: false,
+                        is_side_effect: true,
+                        span: Span { start: 0, end: 0 },
+                    });
+                }
             }
         }
 
-        // 2. Step `uses:` → local composite action imports.
+        // 2. Step `uses:` → local composite action imports (deduplicated at file level).
         let step_imports = extract_step_uses_imports(job_val, interner);
-        imports.extend(step_imports);
+        for import in &step_imports {
+            let spec_str = import.specifier.resolve(interner).to_owned();
+            per_job_uses.push(spec_str.clone());
+            if seen_specifiers.insert(spec_str) {
+                file_imports.push(import.clone());
+            }
+        }
 
-        // 3. `needs:` → sibling virtual node imports + raw keys for annotation.
+        // 3. `needs:` → only stored in annotations, NOT converted to imports.
         let needs_keys = extract_needs_keys(job_val);
-        let needs_imports = needs_keys_to_imports(&needs_keys, workflow_path, interner);
-        imports.extend(needs_imports);
 
-        // 4. Annotation (includes raw needs keys so consumers can trace dependencies).
-        let mut annotations = Annotations::new();
-        annotations.set(
-            GHA_JOB_KEY,
-            &GhaJobInfo {
-                job_key: job_key.to_owned(),
-                workflow: workflow_path.to_owned(),
-                needs: needs_keys,
-            },
-        );
-
-        // 5. Content hash input: shared keys + job subtree.
-        let job_bytes = canonicalize_yaml_value(job_val);
-        let mut content_hash_input = shared_bytes.clone();
-        content_hash_input.extend_from_slice(&job_bytes);
-
-        virtual_nodes.push(VirtualNode {
-            path: virtual_path,
-            imports,
-            exports: vec![],
-            dynamic_imports: vec![],
-            annotations,
-            content_hash_input,
+        // 4. Collect annotation data for this job.
+        all_jobs.push(GhaJobInfo {
+            job_key: job_key.to_owned(),
+            workflow: workflow_path.to_owned(),
+            needs: needs_keys.clone(),
         });
+
+        needs_graph.insert(job_key.to_owned(), needs_keys);
+
+        // 5. Content hash: shared keys + job subtree, BLAKE3-hashed.
+        let job_bytes = canonicalize_yaml_value(job_val);
+        let mut hash_input = shared_bytes.clone();
+        hash_input.extend_from_slice(&job_bytes);
+        let hash = blake3::hash(&hash_input);
+        job_hashes.insert(job_key.to_owned(), hash.as_bytes().to_vec());
+
+        job_uses.insert(job_key.to_owned(), per_job_uses);
     }
+
+    // Store all four annotations on the ParsedFile.
+    let mut annotations = Annotations::new();
+    annotations.set(GHA_ALL_JOBS_KEY, &all_jobs);
+    annotations.set(GHA_JOB_HASHES_KEY, &job_hashes);
+    annotations.set(GHA_NEEDS_GRAPH_KEY, &needs_graph);
+    annotations.set(GHA_JOB_USES_KEY, &job_uses);
 
     ParsedFile {
         file_id,
-        imports: vec![],
+        imports: file_imports,
         exports: vec![],
         dynamic_imports: vec![],
-        annotations: Annotations::new(),
-        virtual_nodes,
+        annotations,
+        virtual_nodes: vec![],
     }
 }
 
@@ -335,32 +354,6 @@ fn extract_needs_keys(job_val: &Value) -> Vec<String> {
     } else {
         vec![]
     }
-}
-
-/// Converts `needs:` job keys to import records pointing at sibling virtual nodes.
-///
-/// Each key is mapped to `<workflow-path>#<need-key>`.
-fn needs_keys_to_imports(
-    needs_keys: &[String],
-    workflow_path: &str,
-    interner: &mut Interner,
-) -> Vec<ImportRecord> {
-    needs_keys
-        .iter()
-        .map(|need_key| {
-            let specifier_str = format!("{workflow_path}#{need_key}");
-            let id = interner.intern(&specifier_str);
-            ImportRecord {
-                specifier: ModuleSpecifier::new(id),
-                names: vec![],
-                default: None,
-                namespace: None,
-                is_type_only: false,
-                is_side_effect: true,
-                span: Span { start: 0, end: 0 },
-            }
-        })
-        .collect()
 }
 
 /// Produces deterministic canonical bytes for the workflow-level shared keys.
