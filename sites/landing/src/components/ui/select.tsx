@@ -68,9 +68,7 @@ export function Select({
           ].join(" ")}
         >
           <SelectPrimitive.Value placeholder={placeholder} />
-          <SelectPrimitive.Icon className="text-neutral-400 text-[12px]">
-            ▼
-          </SelectPrimitive.Icon>
+          <SelectPrimitive.Icon className="text-neutral-400 text-[12px]">▼</SelectPrimitive.Icon>
         </SelectPrimitive.Trigger>
 
         <SelectPrimitive.Portal>

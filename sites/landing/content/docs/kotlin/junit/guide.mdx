@@ -3,11 +3,12 @@ title: JUnit 5 User Guide
 description: Test filtering, Spring route detection, and CI integration for soll with JUnit 5
 ---
 
-import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
-import { Callout } from 'fumadocs-ui/components/callout';
+import { Tab, Tabs } from "fumadocs-ui/components/tabs";
+import { Callout } from "fumadocs-ui/components/callout";
 
 <Callout type="info">
-**Prerequisite:** [Install the soll CLI](/docs/getting-started) and run `soll diagnose --write` in your project first.
+  **Prerequisite:** [Install the soll CLI](/docs/getting-started) and run `soll diagnose --write` in
+  your project first.
 </Callout>
 
 ## How filtering works
@@ -225,11 +226,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0   # required: soll needs full git history
+          fetch-depth: 0 # required: soll needs full git history
 
       - uses: actions/setup-java@v4
         with:
-          java-version: '17'
+          java-version: "17"
           distribution: temurin
 
       - name: Compute affected tests
@@ -264,11 +265,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0   # required: soll needs full git history
+          fetch-depth: 0 # required: soll needs full git history
 
       - uses: actions/setup-java@v4
         with:
-          java-version: '17'
+          java-version: "17"
           distribution: temurin
 
       - name: Compute affected tests
@@ -295,7 +296,9 @@ jobs:
 </Tabs>
 
 <Callout type="warn">
-`fetch-depth: 0` is required. By default `actions/checkout` fetches only a single commit, which means there is no merge base to diff against and soll will fall back to running all tests. Set `fetch-depth: 0` to fetch the full history.
+  `fetch-depth: 0` is required. By default `actions/checkout` fetches only a single commit, which
+  means there is no merge base to diff against and soll will fall back to running all tests. Set
+  `fetch-depth: 0` to fetch the full history.
 </Callout>
 
 ## Multi-module projects
@@ -392,12 +395,12 @@ Expected behavior. Soll only tracks source files present in the repository. If a
 
 These `soll.toml` keys are relevant to Kotlin/JVM projects:
 
-| Key | Description |
-|---|---|
-| `kotlin.spring-annotations = true` | Track Spring Web annotation usages as edges |
-| `kotlin.source-roots = [...]` | Explicit list of source root directories, used when auto-detection misses a non-standard layout |
+| Key                                | Description                                                                                                    |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `kotlin.spring-annotations = true` | Track Spring Web annotation usages as edges                                                                    |
+| `kotlin.source-roots = [...]`      | Explicit list of source root directories, used when auto-detection misses a non-standard layout                |
 | `kotlin.test-source-roots = [...]` | Source roots that contain test files; used to distinguish production from test code in the affected-set output |
-| `jvm.build-tool = "gradle"` | Override build-tool detection (`"gradle"` or `"maven"`). Default: auto-detect |
-| `cache.source-versioned = true` | Invalidate the on-disk cache when the soll binary changes |
+| `jvm.build-tool = "gradle"`        | Override build-tool detection (`"gradle"` or `"maven"`). Default: auto-detect                                  |
+| `cache.source-versioned = true`    | Invalidate the on-disk cache when the soll binary changes                                                      |
 
 Run `soll diagnose` at any time to check which provisions are active and whether the graph covers your source roots correctly.

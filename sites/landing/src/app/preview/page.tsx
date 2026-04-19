@@ -47,10 +47,12 @@ export default function PreviewPage() {
     <div className="min-h-screen bg-white">
       {/* Design Tokens */}
       <section className="max-w-default mx-auto px-8 py-24">
-        <Heading level="h1" accent="GUIDE">STYLE GUIDE</Heading>
+        <Heading level="h1" accent="GUIDE">
+          STYLE GUIDE
+        </Heading>
         <p className="mt-6 text-body text-neutral-800 max-w-narrow">
-          Component preview for the soll style guide. All design tokens, core UI components,
-          and engineering drawing primitives on one page.
+          Component preview for the soll style guide. All design tokens, core UI components, and
+          engineering drawing primitives on one page.
         </p>
       </section>
 
@@ -58,10 +60,16 @@ export default function PreviewPage() {
 
       {/* Typography */}
       <section className="max-w-default mx-auto px-8 py-24">
-        <Heading level="h2" accent="TYPOGRAPHY">TYPOGRAPHY</Heading>
+        <Heading level="h2" accent="TYPOGRAPHY">
+          TYPOGRAPHY
+        </Heading>
         <div className="mt-12 space-y-8">
-          <Heading level="h1" accent="ANALYSIS">STATIC IMPORT ANALYSIS</Heading>
-          <Heading level="h2" accent="WORKS">HOW IT WORKS</Heading>
+          <Heading level="h1" accent="ANALYSIS">
+            STATIC IMPORT ANALYSIS
+          </Heading>
+          <Heading level="h2" accent="WORKS">
+            HOW IT WORKS
+          </Heading>
           <Heading level="h3">File Discovery</Heading>
           <Heading level="h4">Configuration Options</Heading>
           <p className="max-w-narrow text-body text-neutral-800">
@@ -79,13 +87,23 @@ export default function PreviewPage() {
 
       {/* Buttons */}
       <section className="max-w-default mx-auto px-8 py-24">
-        <Heading level="h2" accent="BUTTONS">BUTTONS</Heading>
+        <Heading level="h2" accent="BUTTONS">
+          BUTTONS
+        </Heading>
         <div className="mt-12 space-y-8">
           <div className="flex gap-4 items-center flex-wrap">
-            <Button variant="primary" size="sm">SMALL</Button>
-            <Button variant="primary" size="md">MEDIUM</Button>
-            <Button variant="primary" size="lg">LARGE</Button>
-            <Button variant="primary" disabled>DISABLED</Button>
+            <Button variant="primary" size="sm">
+              SMALL
+            </Button>
+            <Button variant="primary" size="md">
+              MEDIUM
+            </Button>
+            <Button variant="primary" size="lg">
+              LARGE
+            </Button>
+            <Button variant="primary" disabled>
+              DISABLED
+            </Button>
           </div>
           <div className="flex gap-4 items-center flex-wrap">
             <Button variant="secondary">SECONDARY</Button>
@@ -98,10 +116,16 @@ export default function PreviewPage() {
 
       {/* Forms */}
       <section className="max-w-default mx-auto px-8 py-24">
-        <Heading level="h2" accent="FORMS">FORMS</Heading>
+        <Heading level="h2" accent="FORMS">
+          FORMS
+        </Heading>
         <div className="mt-12 max-w-[480px] space-y-6">
           <TextInput label="Repository URL" name="repo" placeholder="https://github.com/org/repo" />
-          <TextInput label="Config Path" name="config" error="File not found. Check the path and try again." />
+          <TextInput
+            label="Config Path"
+            name="config"
+            error="File not found. Check the path and try again."
+          />
           <Select
             label="Language"
             name="language"
@@ -120,11 +144,14 @@ export default function PreviewPage() {
 
       {/* Code */}
       <section className="max-w-default mx-auto px-8 py-24">
-        <Heading level="h2" accent="CODE">CODE BLOCKS</Heading>
+        <Heading level="h2" accent="CODE">
+          CODE BLOCKS
+        </Heading>
         <div className="mt-12 max-w-wide">
           <CodeBlock code={sampleCode} language="typescript" filename="soll.config.ts" />
           <p className="mt-6 text-body text-neutral-800">
-            Run <InlineCode>soll affected --changed src/index.ts</InlineCode> to see the affected set.
+            Run <InlineCode>soll affected --changed src/index.ts</InlineCode> to see the affected
+            set.
           </p>
         </div>
       </section>
@@ -133,7 +160,9 @@ export default function PreviewPage() {
 
       {/* Drawing Primitives */}
       <section className="max-w-default mx-auto px-8 py-24">
-        <Heading level="h2" accent="DRAWING">DRAWING PRIMITIVES</Heading>
+        <Heading level="h2" accent="DRAWING">
+          DRAWING PRIMITIVES
+        </Heading>
         <div className="mt-12 grid grid-cols-2 gap-12">
           <div>
             <p className="text-small text-neutral-600 mb-4 font-mono">DimensionLine</p>
@@ -166,11 +195,14 @@ export default function PreviewPage() {
 
       {/* Blueprint Grid */}
       <section className="max-w-default mx-auto px-8 py-24">
-        <Heading level="h2" accent="BLUEPRINT">BLUEPRINT GRID</Heading>
+        <Heading level="h2" accent="BLUEPRINT">
+          BLUEPRINT GRID
+        </Heading>
         <BlueprintGrid className="mt-12 p-12 min-h-[200px]">
           <Heading level="h3">Full Intensity Mode</Heading>
           <p className="text-body text-neutral-800 mt-4">
-            Grid paper background with drawing primitives overlaid. For hero and decorative sections.
+            Grid paper background with drawing primitives overlaid. For hero and decorative
+            sections.
           </p>
           <div className="mt-8 flex gap-8 items-center">
             <DimensionLine label="320px" width={200} />

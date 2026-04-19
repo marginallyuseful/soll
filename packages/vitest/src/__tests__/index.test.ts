@@ -1,13 +1,15 @@
 import { describe, test, expect, vi, beforeEach } from "vitest";
 
 // Mock must be hoisted before the import — vitest hoists vi.mock() calls.
-const mockGetAffectedFiles = vi.fn((): {
-  affectedFiles: { path: string }[];
-  diagnostics: unknown[];
-} => ({
-  affectedFiles: [],
-  diagnostics: [],
-}));
+const mockGetAffectedFiles = vi.fn(
+  (): {
+    affectedFiles: { path: string }[];
+    diagnostics: unknown[];
+  } => ({
+    affectedFiles: [],
+    diagnostics: [],
+  }),
+);
 const mockGetFiles = vi.fn((): string[] => []);
 const mockGraph = { fileCount: 0, edgeCount: 0, diagnostics: [] as unknown[] };
 
@@ -104,11 +106,7 @@ describe("index_wiring — native addon integration", () => {
 
   test("index_wiring intersects affected files with tests list (soll)", () => {
     mockGetAffectedFiles.mockReturnValue({
-      affectedFiles: [
-        { path: "src/a.test.ts" },
-        { path: "src/b.test.ts" },
-        { path: "src/lib.ts" },
-      ],
+      affectedFiles: [{ path: "src/a.test.ts" }, { path: "src/b.test.ts" }, { path: "src/lib.ts" }],
       diagnostics: [],
     });
     const config: SollConfig = {
@@ -118,10 +116,7 @@ describe("index_wiring — native addon integration", () => {
       tests: ["/repo/src/a.test.ts", "/repo/src/b.test.ts", "/repo/src/c.test.ts"],
     };
     const result = getAffectedTests(config);
-    expect(result.affectedTestFiles).toEqual([
-      "/repo/src/a.test.ts",
-      "/repo/src/b.test.ts",
-    ]);
+    expect(result.affectedTestFiles).toEqual(["/repo/src/a.test.ts", "/repo/src/b.test.ts"]);
   });
 });
 

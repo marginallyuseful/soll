@@ -4,7 +4,11 @@ import { render, screen } from "@testing-library/react";
 import { Annotation } from "./annotation";
 
 beforeEach(() => {
-  globalThis.IntersectionObserver = mock(() => ({ observe: mock(), disconnect: mock(), unobserve: mock() })) as any;
+  globalThis.IntersectionObserver = mock(() => ({
+    observe: mock(),
+    disconnect: mock(),
+    unobserve: mock(),
+  })) as any;
 });
 
 describe("Annotation", () => {

@@ -32,7 +32,7 @@ describe("useDrawAnimation", () => {
 
   it("provides animated stroke style when visible", () => {
     const { result } = renderHook(() =>
-      useDrawAnimation({ pathLength: 500, duration: 1000, trigger: "mount" })
+      useDrawAnimation({ pathLength: 500, duration: 1000, trigger: "mount" }),
     );
     const style = result.current.strokeStyle;
     expect(style.strokeDashoffset).toBe(0);

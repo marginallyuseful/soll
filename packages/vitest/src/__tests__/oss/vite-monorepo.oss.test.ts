@@ -44,7 +44,8 @@ import { VITE_MONOREPO } from "-/packages/vitest/src/__tests__/oss/pinned-repos.
 // ── Suite-level skip guards ──────────────────────────────────────────────────
 
 const SKIP_REASON_ENV = "Set SOLL_OSS=1 to run OSS integration tests";
-const SKIP_REASON_NATIVE = "Native binary not built — run: bun run --filter @marginallyuseful/soll-native build";
+const SKIP_REASON_NATIVE =
+  "Native binary not built — run: bun run --filter @marginallyuseful/soll-native build";
 
 // ── Shared repo state ────────────────────────────────────────────────────────
 
@@ -57,16 +58,10 @@ const TEST_PATTERN = /\.(test|spec)\.[jt]sx?$/;
 beforeAll(async () => {
   await probeBuildNative();
   if (!ossEnabled() || !buildNativeAvailable()) return;
-  repoRoot = await CloneManager.ensure(
-    VITE_MONOREPO.name,
-    VITE_MONOREPO.url,
-    VITE_MONOREPO.commit
-  );
+  repoRoot = await CloneManager.ensure(VITE_MONOREPO.name, VITE_MONOREPO.url, VITE_MONOREPO.commit);
   allFiles = collectTypeScriptFiles(repoRoot);
   testFiles = allFiles.filter((f) => TEST_PATTERN.test(f));
-  console.log(
-    `[vite-monorepo] ${allFiles.length} TS files, ${testFiles.length} test files`
-  );
+  console.log(`[vite-monorepo] ${allFiles.length} TS files, ${testFiles.length} test files`);
 }, 300_000); // allow 5 min for initial clone
 
 // Helper: run getAffectedTests against the cloned vite monorepo.
@@ -138,7 +133,7 @@ describe("vitejs/vite | SC-X-01 change vite core (shared by many packages)", () 
         const rel = path.relative(repoRoot, f);
         const parts = rel.split(path.sep);
         return parts.length >= 2 ? parts[1] : "root";
-      })
+      }),
     );
 
     console.log(
@@ -146,7 +141,7 @@ describe("vitejs/vite | SC-X-01 change vite core (shared by many packages)", () 
         `          Affected packages: ${[...affectedPackages].join(", ")}\n` +
         `          Affected tests: ${result.affectedTestFiles.length} / ${testFiles.length}\n` +
         `          Note: cross-package consumers only appear when workspace\n` +
-        `          topology is loaded. Package-name imports may be unresolved.`
+        `          topology is loaded. Package-name imports may be unresolved.`,
     );
 
     expect(typeof affectedPackages.size).toBe("number");
@@ -210,13 +205,13 @@ describe("vitejs/vite | SC-X-02 change create-vite (leaf package)", () => {
     if (!ossEnabled() || !buildNativeAvailable() || !createViteFile) return;
 
     const outsidePackage = result.affectedTestFiles.filter(
-      (f) => !f.includes(`${path.sep}create-vite${path.sep}`)
+      (f) => !f.includes(`${path.sep}create-vite${path.sep}`),
     );
 
     console.log(
       `[SC-X-02] Changed: ${path.relative(repoRoot, createViteFile)}\n` +
         `          Affected: ${result.affectedTestFiles.length} test files\n` +
-        `          Outside create-vite: ${outsidePackage.length}`
+        `          Outside create-vite: ${outsidePackage.length}`,
     );
 
     expect(outsidePackage.length).toBe(0);
@@ -268,7 +263,7 @@ describe("vitejs/vite | SC-W-01 change widely-imported plugin types file", () =>
     expect(result.affectedTestFiles.length).toBeGreaterThanOrEqual(0);
     console.log(
       `[SC-W-01] Changed: ${path.relative(repoRoot, pluginFile)}\n` +
-        `          Affected: ${result.affectedTestFiles.length} / ${testFiles.length} test files`
+        `          Affected: ${result.affectedTestFiles.length} / ${testFiles.length} test files`,
     );
   });
 });

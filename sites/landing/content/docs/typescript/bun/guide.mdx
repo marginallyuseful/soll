@@ -3,10 +3,11 @@ title: Bun User Guide
 description: Daily usage, mock detection, watch mode, and CI integration for soll with Bun
 ---
 
-import { Callout } from 'fumadocs-ui/components/callout';
+import { Callout } from "fumadocs-ui/components/callout";
 
 <Callout type="info">
-**Prerequisite:** [Install the soll CLI](/docs/getting-started) and run `soll diagnose --write` in your project first.
+  **Prerequisite:** [Install the soll CLI](/docs/getting-started) and run `soll diagnose --write` in
+  your project first.
 </Callout>
 
 ## How filtering works
@@ -61,7 +62,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0          # required — soll needs the full history to find the merge base
+          fetch-depth: 0 # required — soll needs the full history to find the merge base
 
       - uses: oven-sh/setup-bun@v2
         with:
@@ -69,7 +70,7 @@ jobs:
 
       - run: bun install
 
-      - run: bun test             # preload handles filtering automatically
+      - run: bun test # preload handles filtering automatically
 ```
 
 `fetch-depth: 0` is required. A shallow clone means `git merge-base` cannot find a common ancestor, which causes the preload to fall back and run all tests.
@@ -90,7 +91,7 @@ Patterns that cannot be resolved statically are not tracked:
 const mod = await import(`./handlers/${name}`);
 
 // tracked — literal string
-const mod = await import('./handlers/users');
+const mod = await import("./handlers/users");
 ```
 
 If a file uses computed specifiers extensively, add it to the `always-affected` list in `soll.toml` so it is never skipped:
@@ -204,13 +205,13 @@ The preload entry is the only required change. All soll behavior is controlled v
 
 ### soll.toml provisions for Bun projects
 
-| Key | Recommended | What it does |
-|---|---|---|
-| `resolve.file-relative` | yes | Resolve `./foo` style relative imports |
-| `resolve.tsconfig-paths` | if using path aliases | Map `tsconfig.json` `paths` to file paths |
-| `resolve.workspaces` | if using Bun workspaces | Cross-package resolution |
-| `resolve.package-manager` | rarely | Walk `node_modules` for bare specifiers |
-| `analysis.barrels` | yes | Precise scoping through barrel files |
+| Key                       | Recommended             | What it does                              |
+| ------------------------- | ----------------------- | ----------------------------------------- |
+| `resolve.file-relative`   | yes                     | Resolve `./foo` style relative imports    |
+| `resolve.tsconfig-paths`  | if using path aliases   | Map `tsconfig.json` `paths` to file paths |
+| `resolve.workspaces`      | if using Bun workspaces | Cross-package resolution                  |
+| `resolve.package-manager` | rarely                  | Walk `node_modules` for bare specifiers   |
+| `analysis.barrels`        | yes                     | Precise scoping through barrel files      |
 
 Run `soll diagnose --write` to auto-detect which provisions apply to your project.
 
@@ -229,7 +230,7 @@ source-versioned = true
 
 ### Environment variables
 
-| Variable | Effect |
-|---|---|
-| `SOLL_DISABLE=1` | Disables the preload; all tests run |
+| Variable          | Effect                                              |
+| ----------------- | --------------------------------------------------- |
+| `SOLL_DISABLE=1`  | Disables the preload; all tests run                 |
 | `SOLL_BASE=<ref>` | Overrides the git base ref (default: `origin/main`) |

@@ -25,7 +25,7 @@ describe("generateFormula", () => {
 
   it("generates valid Ruby formula", () => {
     const formula = generateFormula("soll", "1", assets);
-    expect(formula).toContain('class Soll < Formula');
+    expect(formula).toContain("class Soll < Formula");
     expect(formula).toContain('desc "Static import graph analyzer"');
     expect(formula).toContain('version "1"');
   });

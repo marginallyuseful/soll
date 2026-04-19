@@ -36,7 +36,7 @@ describe("Footer", () => {
     expect(screen.getByRole("link", { name: "Documentation" })).toHaveAttribute("href", "/docs");
     expect(screen.getByRole("link", { name: "GitHub" })).toHaveAttribute(
       "href",
-      "https://github.com/marginallyuseful/soll"
+      "https://github.com/marginallyuseful/soll",
     );
   });
 

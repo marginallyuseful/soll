@@ -2,6 +2,10 @@
   "name": "@marginallyuseful/soll-jest",
   "version": "0.1.0",
   "description": "Jest integration for soll — scope test runs to affected files",
+  "files": [
+    "dist",
+    "jest-preset.js"
+  ],
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "exports": {
@@ -10,22 +14,14 @@
     "./sequencer": "./dist/sequencer.js",
     "./watch-plugin": "./dist/watch-plugin.js"
   },
-  "files": [
-    "dist",
-    "jest-preset.js"
-  ],
-  "dependencies": {
-    "@marginallyuseful/soll-native": "workspace:*"
-  },
   "scripts": {
     "build": "node build.mjs",
     "test": "bun test",
     "test:oss": "SOLL_OSS=1 bun test --test-name-pattern oss --timeout 180000",
     "typecheck": "tsc"
   },
-  "peerDependencies": {
-    "@jest/test-sequencer": "^30.0.0",
-    "jest": "^30.0.0"
+  "dependencies": {
+    "@marginallyuseful/soll-native": "workspace:*"
   },
   "devDependencies": {
     "@jest/test-result": "^30.0.0",
@@ -35,5 +31,9 @@
     "jest-watcher": "^30.0.0",
     "oxc-transform": "^0.126.0",
     "typescript": "^5.0.0"
+  },
+  "peerDependencies": {
+    "@jest/test-sequencer": "^30.0.0",
+    "jest": "^30.0.0"
   }
 }

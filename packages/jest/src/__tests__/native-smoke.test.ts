@@ -35,9 +35,11 @@ describe("@marginallyuseful/soll-native API shape", () => {
       }
       // Verify this is a real native binding, not a mock from another test file.
       // Real native bindings have getAffectedFiles, getFiles, AND rebuild on the instance.
-      if (typeof scope["getAffectedFiles"] !== "function" ||
-          typeof scope["getFiles"] !== "function" ||
-          typeof scope["rebuild"] !== "function") {
+      if (
+        typeof scope["getAffectedFiles"] !== "function" ||
+        typeof scope["getFiles"] !== "function" ||
+        typeof scope["rebuild"] !== "function"
+      ) {
         return true;
       }
     } catch {
@@ -49,7 +51,7 @@ describe("@marginallyuseful/soll-native API shape", () => {
   it("loads without throwing (skips if binary not built)", () => {
     if (skipIfAbsent()) {
       console.log(
-        "Skipping native smoke tests — binary not built. Run: bun run --filter @marginallyuseful/soll-native build"
+        "Skipping native smoke tests — binary not built. Run: bun run --filter @marginallyuseful/soll-native build",
       );
       return;
     }
@@ -63,10 +65,9 @@ describe("@marginallyuseful/soll-native API shape", () => {
 
   it("Soll constructor accepts options and exposes graph getter", () => {
     if (skipIfAbsent()) return;
-    const Soll = native!["Soll"] as new (opts: {
-      root: string;
-      include: string[];
-    }) => { graph: { fileCount: number; edgeCount: number; diagnostics: unknown[] } };
+    const Soll = native!["Soll"] as new (opts: { root: string; include: string[] }) => {
+      graph: { fileCount: number; edgeCount: number; diagnostics: unknown[] };
+    };
     const scope = new Soll({ root: __dirname, include: [] });
     const graph = scope.graph;
     expect(typeof graph.fileCount).toBe("number");
@@ -76,30 +77,25 @@ describe("@marginallyuseful/soll-native API shape", () => {
 
   it("Soll instance has getAffectedFiles method", () => {
     if (skipIfAbsent()) return;
-    const Soll = native!["Soll"] as new (opts: {
-      root: string;
-      include: string[];
-    }) => { getAffectedFiles: (files: string[]) => unknown };
+    const Soll = native!["Soll"] as new (opts: { root: string; include: string[] }) => {
+      getAffectedFiles: (files: string[]) => unknown;
+    };
     const scope = new Soll({ root: __dirname, include: [] });
     expect(typeof scope.getAffectedFiles).toBe("function");
   });
 
   it("Soll instance has getFiles method", () => {
     if (skipIfAbsent()) return;
-    const Soll = native!["Soll"] as new (opts: {
-      root: string;
-      include: string[];
-    }) => { getFiles: () => string[] };
+    const Soll = native!["Soll"] as new (opts: { root: string; include: string[] }) => {
+      getFiles: () => string[];
+    };
     const scope = new Soll({ root: __dirname, include: [] });
     expect(typeof scope.getFiles).toBe("function");
   });
 
   it("getAffectedFiles returns an AffectedResult shape", () => {
     if (skipIfAbsent()) return;
-    const Soll = native!["Soll"] as new (opts: {
-      root: string;
-      include: string[];
-    }) => {
+    const Soll = native!["Soll"] as new (opts: { root: string; include: string[] }) => {
       getAffectedFiles: (files: string[]) => {
         affectedFiles: unknown[];
         diagnostics: unknown[];
@@ -113,20 +109,16 @@ describe("@marginallyuseful/soll-native API shape", () => {
 
   it("Soll instance has rebuild method", () => {
     if (skipIfAbsent()) return;
-    const Soll = native!["Soll"] as new (opts: {
-      root: string;
-      include: string[];
-    }) => { rebuild: (files: string[]) => unknown };
+    const Soll = native!["Soll"] as new (opts: { root: string; include: string[] }) => {
+      rebuild: (files: string[]) => unknown;
+    };
     const scope = new Soll({ root: __dirname, include: [] });
     expect(typeof scope.rebuild).toBe("function");
   });
 
   it("rebuild([]) returns a GraphResult-shaped object", () => {
     if (skipIfAbsent()) return;
-    const Soll = native!["Soll"] as new (opts: {
-      root: string;
-      include: string[];
-    }) => {
+    const Soll = native!["Soll"] as new (opts: { root: string; include: string[] }) => {
       rebuild: (files: string[]) => {
         fileCount: number;
         edgeCount: number;

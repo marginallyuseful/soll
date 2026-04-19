@@ -24,14 +24,25 @@ import { describe, it, expect, beforeAll } from "vitest";
 import * as path from "path";
 import * as fs from "fs";
 import { getAffectedTests } from "-/packages/vitest/src/index.ts";
-import { CloneManager, ossEnabled, buildNativeAvailable, probeBuildNative, collectTypeScriptFiles } from "-/packages/vitest/src/__tests__/oss/harness.ts";
-import { assertContainsAll, assertAffectedFraction, assertEmptyResult } from "-/packages/vitest/src/__tests__/oss/assertions.ts";
+import {
+  CloneManager,
+  ossEnabled,
+  buildNativeAvailable,
+  probeBuildNative,
+  collectTypeScriptFiles,
+} from "-/packages/vitest/src/__tests__/oss/harness.ts";
+import {
+  assertContainsAll,
+  assertAffectedFraction,
+  assertEmptyResult,
+} from "-/packages/vitest/src/__tests__/oss/assertions.ts";
 import { ZUSTAND } from "-/packages/vitest/src/__tests__/oss/pinned-repos.ts";
 
 // ── Suite-level skip guards ──────────────────────────────────────────────────
 
 const SKIP_REASON_ENV = "Set SOLL_OSS=1 to run OSS integration tests";
-const SKIP_REASON_NATIVE = "Native binary not built — run: bun run --filter @marginallyuseful/soll-native build";
+const SKIP_REASON_NATIVE =
+  "Native binary not built — run: bun run --filter @marginallyuseful/soll-native build";
 
 // ── Shared repo state ────────────────────────────────────────────────────────
 
@@ -47,9 +58,7 @@ beforeAll(async () => {
   repoRoot = await CloneManager.ensure(ZUSTAND.name, ZUSTAND.url, ZUSTAND.commit);
   allFiles = collectTypeScriptFiles(repoRoot);
   testFiles = allFiles.filter((f) => TEST_PATTERN.test(f));
-  console.log(
-    `[zustand] ${allFiles.length} TS files, ${testFiles.length} test files`
-  );
+  console.log(`[zustand] ${allFiles.length} TS files, ${testFiles.length} test files`);
 });
 
 // Helper: run getAffectedTests against the cloned zustand repo.
@@ -104,7 +113,7 @@ describe("pmndrs/zustand | SC-L-01 leaf change — pure utility file", () => {
     expect(result.affectedTestFiles.length).toBeGreaterThanOrEqual(0);
     console.log(
       `[SC-L-01] Changed: ${path.relative(repoRoot, leafFile)}\n` +
-        `          Affected: ${result.affectedTestFiles.length} / ${testFiles.length} test files`
+        `          Affected: ${result.affectedTestFiles.length} / ${testFiles.length} test files`,
     );
   });
 
@@ -148,7 +157,7 @@ describe("pmndrs/zustand | SC-L-02 test file changed directly", () => {
     if (testFiles.length <= 1) return;
     console.log(
       `[SC-L-02] Changed: ${path.relative(repoRoot, testFile)}\n` +
-        `          Affected: ${result.affectedTestFiles.length} / ${testFiles.length} test files`
+        `          Affected: ${result.affectedTestFiles.length} / ${testFiles.length} test files`,
     );
   });
 });
@@ -281,7 +290,7 @@ describe("pmndrs/zustand | SC-M-01 shared entry-point change (moderate fanout)",
     console.log(
       `[SC-M-01] Changed: ${path.relative(repoRoot, indexFile)}\n` +
         `          Affected: ${result.affectedTestFiles.length} / ${testFiles.length} test files\n` +
-        `          (0 = tests import from package name 'zustand', not from src/ path)`
+        `          (0 = tests import from package name 'zustand', not from src/ path)`,
     );
   });
 });
@@ -326,13 +335,13 @@ describe("pmndrs/zustand | SC-W-03 two unrelated files changed simultaneously", 
 
     const maxIndividual = Math.max(
       resultA.affectedTestFiles.length,
-      resultB.affectedTestFiles.length
+      resultB.affectedTestFiles.length,
     );
     expect(resultBoth.affectedTestFiles.length).toBeGreaterThanOrEqual(maxIndividual);
     console.log(
       `[SC-W-03] A affects ${resultA.affectedTestFiles.length}, ` +
         `B affects ${resultB.affectedTestFiles.length}, ` +
-        `both affect ${resultBoth.affectedTestFiles.length}`
+        `both affect ${resultBoth.affectedTestFiles.length}`,
     );
   });
 

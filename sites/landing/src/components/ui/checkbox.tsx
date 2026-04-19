@@ -49,11 +49,20 @@ export function Checkbox({
       >
         <CheckboxPrimitive.Indicator>
           <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-            <path d="M2 6L5 9L10 3" stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+            <path
+              d="M2 6L5 9L10 3"
+              stroke="white"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
           </svg>
         </CheckboxPrimitive.Indicator>
       </CheckboxPrimitive.Root>
-      <label htmlFor={id} className="font-body text-body text-neutral-950 select-none cursor-pointer">
+      <label
+        htmlFor={id}
+        className="font-body text-body text-neutral-950 select-none cursor-pointer"
+      >
         {label}
       </label>
     </div>

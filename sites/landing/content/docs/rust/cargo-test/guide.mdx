@@ -3,10 +3,11 @@ title: Cargo Test User Guide
 description: Usage, cfg detection, and CI integration for soll with cargo test
 ---
 
-import { Callout } from 'fumadocs-ui/components/callout';
+import { Callout } from "fumadocs-ui/components/callout";
 
 <Callout type="info">
-**Prerequisite:** [Install the soll CLI](/docs/getting-started) and run `soll diagnose --write` in your project first.
+  **Prerequisite:** [Install the soll CLI](/docs/getting-started) and run `soll diagnose --write` in
+  your project first.
 </Callout>
 
 ## How filtering works
@@ -52,7 +53,8 @@ With this option enabled:
 - Soll will not attempt to map individual `#[test]` function names to cargo's `--test` filter syntax — it operates at the file and crate level.
 
 <Callout type="info">
-`soll diagnose` will suggest enabling `rust-test-filters` if it detects test modules in your codebase. Run `soll diagnose --write` to apply the suggestion automatically.
+  `soll diagnose` will suggest enabling `rust-test-filters` if it detects test modules in your
+  codebase. Run `soll diagnose --write` to apply the suggestion automatically.
 </Callout>
 
 ## Workspace patterns
@@ -90,7 +92,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0   # required: soll needs full git history to find the merge base
+          fetch-depth: 0 # required: soll needs full git history to find the merge base
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -114,7 +116,8 @@ jobs:
 ```
 
 <Callout type="warn">
-`fetch-depth: 0` is required. The default checkout fetches only the tip commit. Without full history, soll cannot find the merge base and will conservatively report all files as affected.
+  `fetch-depth: 0` is required. The default checkout fetches only the tip commit. Without full
+  history, soll cannot find the merge base and will conservatively report all files as affected.
 </Callout>
 
 ### GitHub Actions with cargo nextest
@@ -122,24 +125,24 @@ jobs:
 [cargo-nextest](https://nexte.st) supports `-p` for package filtering the same way cargo does. It also supports space-separated package lists via repeated `-p` flags or `--workspace` with `--exclude`.
 
 ```yaml title=".github/workflows/test.yml"
-      - uses: taiki-e/install-action@nextest
+- uses: taiki-e/install-action@nextest
 
-      - name: Run affected tests
-        run: |
-          CRATES=$(soll affected --base main | \
-            jq -r '.data.files[].path' | \
-            grep '^crates/' | \
-            sed 's|crates/\([^/]*\)/.*|\1|' | \
-            sort -u)
+- name: Run affected tests
+  run: |
+    CRATES=$(soll affected --base main | \
+      jq -r '.data.files[].path' | \
+      grep '^crates/' | \
+      sed 's|crates/\([^/]*\)/.*|\1|' | \
+      sort -u)
 
-          if [ -z "$CRATES" ]; then
-            echo "No affected crates — skipping tests"
-            exit 0
-          fi
+    if [ -z "$CRATES" ]; then
+      echo "No affected crates — skipping tests"
+      exit 0
+    fi
 
-          # Build -p flags for nextest
-          PKGS=$(echo "$CRATES" | sed 's/^/-p /' | tr '\n' ' ')
-          cargo nextest run $PKGS
+    # Build -p flags for nextest
+    PKGS=$(echo "$CRATES" | sed 's/^/-p /' | tr '\n' ' ')
+    cargo nextest run $PKGS
 ```
 
 ## Feature flags
@@ -226,10 +229,10 @@ soll diagnose
 
 These `soll.toml` keys are relevant to Rust and cargo test usage:
 
-| Key | Section | Description |
-|---|---|---|
-| `rust-test-filters` | `[analysis]` | Detect `#[cfg(test)]` modules and `#[test]` functions |
-| `cache-dir` | `[cache]` | Override the directory where soll stores its on-disk graph cache |
-| `max-cache-age-days` | `[cache]` | Evict cache entries older than this many days (default: 30) |
+| Key                  | Section      | Description                                                      |
+| -------------------- | ------------ | ---------------------------------------------------------------- |
+| `rust-test-filters`  | `[analysis]` | Detect `#[cfg(test)]` modules and `#[test]` functions            |
+| `cache-dir`          | `[cache]`    | Override the directory where soll stores its on-disk graph cache |
+| `max-cache-age-days` | `[cache]`    | Evict cache entries older than this many days (default: 30)      |
 
 Run `soll diagnose` at any time to check which settings are active and whether any are misconfigured.

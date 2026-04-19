@@ -26,8 +26,8 @@ export function getWorkspacePackages(repoRoot) {
     const base = pattern.replace("/*", "");
     const dirs = pattern.includes("*")
       ? readdirSync(resolve(repoRoot, base), { withFileTypes: true })
-          .filter(d => d.isDirectory())
-          .map(d => join(base, d.name))
+          .filter((d) => d.isDirectory())
+          .map((d) => join(base, d.name))
       : [base];
     for (const dir of dirs) {
       const pkgPath = resolve(repoRoot, dir, "package.json");
@@ -36,7 +36,9 @@ export function getWorkspacePackages(repoRoot) {
         if (pkg.name && !pkg.private) {
           map.set(dir + "/", pkg.name);
         }
-      } catch { /* no package.json */ }
+      } catch {
+        /* no package.json */
+      }
     }
   }
   return map;
@@ -75,6 +77,6 @@ export function rewriteImportPaths(source, sourceFileRootRel, repoRoot, workspac
       }
       rel = rel.replace(/\.ts$/, ".js");
       return `${prefix}${quote}${rel}${quote}`;
-    }
+    },
   );
 }

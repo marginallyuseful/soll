@@ -27,9 +27,7 @@ async function run(): Promise<void> {
     const nodeFileName = `soll-native.${info.platformName}.node`;
     const artifactNameStr = `napi-${info.platformName}`;
 
-    core.info(
-      `Building NAPI for ${target} → ${nodeFileName} (artifact: ${artifactNameStr})`,
-    );
+    core.info(`Building NAPI for ${target} → ${nodeFileName} (artifact: ${artifactNameStr})`);
 
     await exec.exec("rustup", ["target", "add", target]);
 

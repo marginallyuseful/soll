@@ -7,7 +7,11 @@
 
 import { describe, test, expect } from "bun:test";
 import * as path from "path";
-import { CloneManager, OSS_CACHE_DIR, buildNativeAvailable } from "-/packages/jest/src/__tests__/oss/harness.ts";
+import {
+  CloneManager,
+  OSS_CACHE_DIR,
+  buildNativeAvailable,
+} from "-/packages/jest/src/__tests__/oss/harness.ts";
 import {
   assertContainsAll,
   assertExcludesAll,
@@ -43,15 +47,13 @@ describe("oss_harness — buildNativeAvailable", () => {
 
 describe("oss_harness — assertContainsAll", () => {
   test("oss_harness assertContainsAll passes when all expected items present", () => {
-    expect(() =>
-      assertContainsAll(["a.ts", "b.ts", "c.ts"], ["a.ts", "b.ts"])
-    ).not.toThrow();
+    expect(() => assertContainsAll(["a.ts", "b.ts", "c.ts"], ["a.ts", "b.ts"])).not.toThrow();
   });
 
   test("oss_harness assertContainsAll throws when an expected item is missing", () => {
-    expect(() =>
-      assertContainsAll(["a.ts", "b.ts"], ["a.ts", "missing.ts"])
-    ).toThrow(/missing\.ts/);
+    expect(() => assertContainsAll(["a.ts", "b.ts"], ["a.ts", "missing.ts"])).toThrow(
+      /missing\.ts/,
+    );
   });
 
   test("oss_harness assertContainsAll passes with empty expected list", () => {
@@ -61,15 +63,11 @@ describe("oss_harness — assertContainsAll", () => {
 
 describe("oss_harness — assertExcludesAll", () => {
   test("oss_harness assertExcludesAll passes when excluded items are absent", () => {
-    expect(() =>
-      assertExcludesAll(["a.ts", "b.ts"], ["c.ts", "d.ts"])
-    ).not.toThrow();
+    expect(() => assertExcludesAll(["a.ts", "b.ts"], ["c.ts", "d.ts"])).not.toThrow();
   });
 
   test("oss_harness assertExcludesAll throws when an excluded item is present", () => {
-    expect(() =>
-      assertExcludesAll(["a.ts", "bad.ts"], ["good.ts", "bad.ts"])
-    ).toThrow(/bad\.ts/);
+    expect(() => assertExcludesAll(["a.ts", "bad.ts"], ["good.ts", "bad.ts"])).toThrow(/bad\.ts/);
   });
 });
 

@@ -4,7 +4,11 @@ import { render, screen } from "@testing-library/react";
 import { SectionCut } from "./section-cut";
 
 beforeEach(() => {
-  globalThis.IntersectionObserver = mock(() => ({ observe: mock(), disconnect: mock(), unobserve: mock() })) as any;
+  globalThis.IntersectionObserver = mock(() => ({
+    observe: mock(),
+    disconnect: mock(),
+    unobserve: mock(),
+  })) as any;
 });
 
 describe("SectionCut", () => {

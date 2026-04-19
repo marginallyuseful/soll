@@ -33,13 +33,28 @@ export function CrossHatch({
         stroke="#1A7A7A"
         strokeWidth="0.5"
         strokeOpacity={opacity}
-      />
+      />,
     );
   }
 
   return (
-    <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} className={className} aria-hidden="true">
-      <rect x="0" y="0" width={width} height={height} fill="none" stroke="#1A7A7A" strokeWidth="1" strokeOpacity={opacity} />
+    <svg
+      width={width}
+      height={height}
+      viewBox={`0 0 ${width} ${height}`}
+      className={className}
+      aria-hidden="true"
+    >
+      <rect
+        x="0"
+        y="0"
+        width={width}
+        height={height}
+        fill="none"
+        stroke="#1A7A7A"
+        strokeWidth="1"
+        strokeOpacity={opacity}
+      />
       {lines}
     </svg>
   );

@@ -25,7 +25,7 @@ export const OSS_CACHE_DIR: string = path.resolve(
   "..",
   "..",
   "tests",
-  ".oss-cache"
+  ".oss-cache",
 );
 
 /**
@@ -71,10 +71,9 @@ export class CloneManager {
     if (!CloneManager.isAvailable(name)) {
       fs.mkdirSync(OSS_CACHE_DIR, { recursive: true });
       console.log(`[OSS] Cloning ${url} → ${cloneRoot} (blobless)...`);
-      execSync(
-        `git clone --filter=blob:none --single-branch --depth=1 ${url} ${cloneRoot}`,
-        { stdio: "pipe" }
-      );
+      execSync(`git clone --filter=blob:none --single-branch --depth=1 ${url} ${cloneRoot}`, {
+        stdio: "pipe",
+      });
     }
 
     // Check out the pinned commit/branch.

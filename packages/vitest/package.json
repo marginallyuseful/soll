@@ -2,15 +2,16 @@
   "name": "@marginallyuseful/soll-vitest",
   "version": "0.1.0",
   "description": "Vitest integration for soll — scopes test runs to affected files",
+  "license": "MIT",
+  "files": [
+    "dist"
+  ],
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "exports": {
     ".": "./dist/index.js",
     "./sequencer": "./dist/sequencer.js"
   },
-  "files": [
-    "dist"
-  ],
   "scripts": {
     "build": "node build.mjs",
     "test": "vitest run",
@@ -28,6 +29,5 @@
   },
   "peerDependencies": {
     "vitest": "^3.0.0"
-  },
-  "license": "MIT"
+  }
 }

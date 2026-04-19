@@ -15,10 +15,7 @@ const __dirname = new URL(".", import.meta.url).pathname;
 const repoRoot = resolve(__dirname, "..", "..");
 const distDir = resolve(__dirname, "dist");
 
-const SOURCE_FILES = [
-  "src/index.ts",
-  "src/sequencer.ts",
-];
+const SOURCE_FILES = ["src/index.ts", "src/sequencer.ts"];
 
 const workspacePackages = getWorkspacePackages(repoRoot);
 

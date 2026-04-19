@@ -1,4 +1,13 @@
 {
   "title": "TypeScript / JavaScript",
-  "pages": ["index", "package-managers", "---Jest---", "jest", "---Vitest---", "vitest", "---Bun---", "bun"]
+  "pages": [
+    "index",
+    "package-managers",
+    "---Jest---",
+    "jest",
+    "---Vitest---",
+    "vitest",
+    "---Bun---",
+    "bun"
+  ]
 }

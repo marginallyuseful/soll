@@ -38,9 +38,7 @@ export function Footer({ columns, className }: FooterProps) {
           <div className="font-display text-[20px] font-bold tracking-display uppercase text-teal-light">
             ◺ SOLL
           </div>
-          <p className="font-body text-small text-neutral-600 mt-2">
-            Static import graph analyzer
-          </p>
+          <p className="font-body text-small text-neutral-600 mt-2">Static import graph analyzer</p>
         </div>
 
         {/* Nav columns */}
@@ -68,9 +66,7 @@ export function Footer({ columns, className }: FooterProps) {
 
       {/* Copyright */}
       <div className="px-12 pb-6 text-center">
-        <span className="font-body text-[12px] text-[#4A4A4A]">
-          © {year} marginallyuseful
-        </span>
+        <span className="font-body text-[12px] text-[#4A4A4A]">© {year} marginallyuseful</span>
       </div>
     </footer>
   );

@@ -60,9 +60,7 @@ export function getAffectedTests(config: SollConfig): AffectedTestResult {
   // Compute the affected set from changed files.
   const result = scope.getAffectedFiles(config.changedFiles);
   const affectedPaths = new Set(
-    result.affectedFiles.map((f: { path: string }) =>
-      path.resolve(config.root, f.path)
-    )
+    result.affectedFiles.map((f: { path: string }) => path.resolve(config.root, f.path)),
   );
 
   const affectedTestFiles = tests.filter((t: string) => affectedPaths.has(t));

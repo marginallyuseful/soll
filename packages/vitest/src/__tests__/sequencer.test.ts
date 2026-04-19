@@ -28,13 +28,9 @@ vi.mock("vitest/node", () => {
   return { BaseSequencer };
 });
 
-const { getChangedFiles, getGitRoot } = await import(
-  "-/crates/napi/src/index.ts"
-);
+const { getChangedFiles, getGitRoot } = await import("-/crates/napi/src/index.ts");
 const { getAffectedTests } = await import("-/packages/vitest/src/index.ts");
-const { default: SollSequencer } = await import(
-  "-/packages/vitest/src/sequencer.ts"
-);
+const { default: SollSequencer } = await import("-/packages/vitest/src/sequencer.ts");
 
 type MockFn = ReturnType<typeof vi.fn>;
 
@@ -49,7 +45,7 @@ function makeSpec(filePath: string) {
 
 /** Creates a sequencer instance with the given vitest context config. */
 function createSequencer(
-  configOverrides?: Record<string, unknown>
+  configOverrides?: Record<string, unknown>,
 ): InstanceType<typeof SollSequencer> {
   const ctx = {
     config: {
@@ -82,9 +78,7 @@ describe("sequencer — SollSequencer", () => {
 
     const result = await sequencer.sort(files as never);
     expect(result).toHaveLength(1);
-    expect((result[0] as { moduleId: string }).moduleId).toBe(
-      "/project/src/__tests__/a.test.ts"
-    );
+    expect((result[0] as { moduleId: string }).moduleId).toBe("/project/src/__tests__/a.test.ts");
   });
 
   test("sequencer passes test paths to getAffectedTests", async () => {
@@ -104,20 +98,14 @@ describe("sequencer — SollSequencer", () => {
     expect(mockedGetAffectedTests).toHaveBeenCalledWith({
       root: "/project",
       changedFiles: ["/project/src/a.ts"],
-      tests: [
-        "/project/src/__tests__/a.test.ts",
-        "/project/src/__tests__/b.test.ts",
-      ],
+      tests: ["/project/src/__tests__/a.test.ts", "/project/src/__tests__/b.test.ts"],
     });
   });
 
   test("sequencer returns all tests when all are affected", async () => {
     mockedGetChangedFiles.mockReturnValue(["/project/src/a.ts"]);
     mockedGetAffectedTests.mockReturnValue({
-      affectedTestFiles: [
-        "/project/src/__tests__/a.test.ts",
-        "/project/src/__tests__/b.test.ts",
-      ],
+      affectedTestFiles: ["/project/src/__tests__/a.test.ts", "/project/src/__tests__/b.test.ts"],
     });
 
     const sequencer = createSequencer();
@@ -136,9 +124,7 @@ describe("sequencer — SollSequencer", () => {
       affectedTestFiles: [],
     });
 
-    const mockExit = vi
-      .spyOn(process, "exit")
-      .mockImplementation(() => undefined as never);
+    const mockExit = vi.spyOn(process, "exit").mockImplementation(() => undefined as never);
 
     try {
       const sequencer = createSequencer({ watch: false });
@@ -160,9 +146,7 @@ describe("sequencer — SollSequencer", () => {
       affectedTestFiles: [],
     });
 
-    const mockExit = vi
-      .spyOn(process, "exit")
-      .mockImplementation(() => undefined as never);
+    const mockExit = vi.spyOn(process, "exit").mockImplementation(() => undefined as never);
 
     try {
       const sequencer = createSequencer({ watch: true });
@@ -186,9 +170,7 @@ describe("sequencer — SollSequencer", () => {
       affectedTestFiles: [],
     });
 
-    const mockExit = vi
-      .spyOn(process, "exit")
-      .mockImplementation(() => undefined as never);
+    const mockExit = vi.spyOn(process, "exit").mockImplementation(() => undefined as never);
 
     try {
       const sequencer = createSequencer({ root: "/monorepo/apps/web" });

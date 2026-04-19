@@ -3,7 +3,7 @@ title: soll affected
 description: Compute the set of files affected by a change
 ---
 
-import { Callout } from 'fumadocs-ui/components/callout';
+import { Callout } from "fumadocs-ui/components/callout";
 
 Computes the transitive set of source files affected by a change. This is soll's primary command — it answers "what do I need to re-run?"
 
@@ -146,15 +146,15 @@ soll affected --base main --core-only
 
 ## Other flags
 
-| Flag | Description |
-|---|---|
-| `--strict` | Exit 1 if the `errors` array is non-empty |
-| `--debug` | Include informational diagnostics (barrel warnings, etc.) |
-| `--no-cache` | Disable the on-disk facts cache; re-parse everything |
+| Flag         | Description                                               |
+| ------------ | --------------------------------------------------------- |
+| `--strict`   | Exit 1 if the `errors` array is non-empty                 |
+| `--debug`    | Include informational diagnostics (barrel warnings, etc.) |
+| `--no-cache` | Disable the on-disk facts cache; re-parse everything      |
 
 ## Exit codes
 
-| Code | Meaning |
-|---|---|
-| 0 | Success (errors may be present unless `--strict`) |
-| 1 | Hard failure, or `--strict` with non-empty errors |
+| Code | Meaning                                           |
+| ---- | ------------------------------------------------- |
+| 0    | Success (errors may be present unless `--strict`) |
+| 1    | Hard failure, or `--strict` with non-empty errors |

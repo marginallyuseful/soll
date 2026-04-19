@@ -2,12 +2,13 @@
   "name": "@marginallyuseful/soll-native",
   "version": "0.1.0",
   "description": "Compiled napi-rs binary for soll — graph engine exposed to Node.js",
-  "main": "dist/index.js",
-  "types": "dist/index.d.ts",
+  "license": "UNLICENSED",
   "files": [
     "dist",
     "*.node"
   ],
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
   "scripts": {
     "build": "node build.mjs && tsc",
     "build:release": "node build.mjs --release && tsc",
@@ -16,6 +17,5 @@
   "devDependencies": {
     "@types/node": "^20.0.0",
     "typescript": "^5.0.0"
-  },
-  "license": "UNLICENSED"
+  }
 }

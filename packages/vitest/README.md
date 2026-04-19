@@ -60,10 +60,10 @@ const result = getAffectedTests({
 
 ## Exports
 
-| Specifier | Description |
-|---|---|
-| `@soll/vitest` | Programmatic API (`getAffectedTests`) |
-| `@soll/vitest/sequencer` | Custom sequencer class |
+| Specifier                | Description                           |
+| ------------------------ | ------------------------------------- |
+| `@soll/vitest`           | Programmatic API (`getAffectedTests`) |
+| `@soll/vitest/sequencer` | Custom sequencer class                |
 
 ## Development
 

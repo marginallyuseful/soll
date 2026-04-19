@@ -49,11 +49,7 @@ export default class SollSequencer extends BaseSequencer {
       const affectedSet = new Set(affectedTestFiles);
       const filtered = files.filter((f) => affectedSet.has(f.moduleId));
 
-      if (
-        files.length > 0 &&
-        filtered.length === 0 &&
-        !this.ctx.config.watch
-      ) {
+      if (files.length > 0 && filtered.length === 0 && !this.ctx.config.watch) {
         // Early exit when we filtered to 0 tests and not in watch mode.
         process.exit(0);
       }

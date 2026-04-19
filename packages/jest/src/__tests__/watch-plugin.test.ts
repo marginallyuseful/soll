@@ -31,10 +31,14 @@ describe("watch-plugin — SollWatchPlugin", () => {
 
     const emitter = hook.getEmitter();
 
-    const result1 = await emitter
-      .shouldRunTestSuite({ testPath: "/repo/src/__tests__/a.test.ts", config: {} as any });
-    const result2 = await emitter
-      .shouldRunTestSuite({ testPath: "/repo/src/__tests__/b.test.ts", config: {} as any });
+    const result1 = await emitter.shouldRunTestSuite({
+      testPath: "/repo/src/__tests__/a.test.ts",
+      config: {} as any,
+    });
+    const result2 = await emitter.shouldRunTestSuite({
+      testPath: "/repo/src/__tests__/b.test.ts",
+      config: {} as any,
+    });
 
     expect(result1).toBe(true);
     expect(result2).toBe(true);
