@@ -253,7 +253,9 @@ describe("sequencer — printNoTestFound suppression", () => {
     const logFn = vi.fn();
     const sequencer = createSequencer({ watch: true }, { log: logFn });
 
-    const ctx = (sequencer as unknown as { ctx: { logger: { printNoTestFound: () => void; log: MockFn } } }).ctx;
+    const ctx = (
+      sequencer as unknown as { ctx: { logger: { printNoTestFound: () => void; log: MockFn } } }
+    ).ctx;
     ctx.logger.printNoTestFound();
 
     expect(logFn).toHaveBeenCalledOnce();

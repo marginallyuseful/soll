@@ -80,9 +80,7 @@ export default class SollSequencer extends BaseSequencer {
  * This is a monkey-patch of a Vitest internal. The API canary tests in
  * `sequencer.test.ts` will break if Vitest renames or removes the method.
  */
-function patchPrintNoTestFound(
-  ctx: ConstructorParameters<typeof BaseSequencer>[0],
-): void {
+function patchPrintNoTestFound(ctx: ConstructorParameters<typeof BaseSequencer>[0]): void {
   const logger = ctx.logger as { printNoTestFound?: unknown; log?: (msg: string) => void };
   logger.printNoTestFound = () => {
     logger.log?.("No affected tests for current changes — watching for file changes\n");
