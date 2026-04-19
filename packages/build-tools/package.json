@@ -8,5 +8,8 @@
   "exports": {
     ".": "./index.mjs"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "dependencies": {
+    "esbuild": "^0.25.0"
+  }
 }
