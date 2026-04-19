@@ -115,10 +115,7 @@ fn base_build_node_has_correct_file_id() {
 #[test]
 fn base_build_propagates_fact_annotations_to_graph_nodes() {
     let mut fs = MemoryFs::new();
-    fs.add_file(
-        "/project/bunfig.toml",
-        "[test]\npreload = []\n",
-    );
+    fs.add_file("/project/bunfig.toml", "[test]\npreload = []\n");
 
     let mut interner = Interner::new();
     let mut diag = DiagnosticBag::new();
