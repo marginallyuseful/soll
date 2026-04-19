@@ -44,9 +44,7 @@ describe("extractAffectedJobs", () => {
   });
 
   it("ignores non-array gha.affected_jobs values", () => {
-    const files = [
-      file(".github/workflows/ci.yml", { "gha.affected_jobs": "not-an-array" }),
-    ];
+    const files = [file(".github/workflows/ci.yml", { "gha.affected_jobs": "not-an-array" })];
     expect(extractAffectedJobs(files)).toEqual([]);
   });
 });

@@ -109,9 +109,7 @@ async function runSollAffected(
  * affected by the change. This function collects and deduplicates those job names
  * across all workflow files in the affected set.
  */
-export function extractAffectedJobs(
-  affectedFiles: readonly AffectedFileEntry[],
-): string[] {
+export function extractAffectedJobs(affectedFiles: readonly AffectedFileEntry[]): string[] {
   const jobs = new Set<string>();
   for (const f of affectedFiles) {
     const affected = f.annotations?.["gha.affected_jobs"];
