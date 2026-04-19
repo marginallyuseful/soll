@@ -60,14 +60,7 @@ for (const file of SOURCE_FILES) {
   }
 
   // CJS output via esbuild
-  let cjsCode = transformToCjs(result.code, stem + ".js");
-  // esbuild converts `import.meta` to an empty object `const import_meta = {}`
-  // in CJS output, which breaks `createRequire(import.meta.url)`. Patch it to
-  // provide a proper file URL derived from `__filename`.
-  cjsCode = cjsCode.replace(
-    "const import_meta = {};",
-    'const import_meta = { url: require("url").pathToFileURL(__filename).href };',
-  );
+  const cjsCode = transformToCjs(result.code, stem + ".js");
   writeFileSync(join(distDir, stem + ".cjs"), cjsCode);
 }
 

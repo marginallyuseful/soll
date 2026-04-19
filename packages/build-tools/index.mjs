@@ -97,5 +97,12 @@ export function transformToCjs(esmCode, filename) {
     platform: "node",
     sourcefile: filename,
   });
-  return result.code;
+  // esbuild's transformSync (unlike buildSync) lacks file context, so it
+  // converts `import.meta` to an empty object `const import_meta = {}`.
+  // Patch it to provide a proper file URL derived from `__filename` so that
+  // patterns like `createRequire(import.meta.url)` work in CJS output.
+  return result.code.replace(
+    "const import_meta = {};",
+    'const import_meta = { url: require("url").pathToFileURL(__filename).href };',
+  );
 }
