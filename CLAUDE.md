@@ -108,7 +108,7 @@ Returns JSON: `data.files` (transitively affected paths), `data.changedFiles`, `
 
 **When to use:**
 - After modifying files — know the blast radius before verifying
-- Scoping test runs — derive affected crates from paths (e.g., `crates/resolver/src/foo.rs` → `soll-resolver`) and run `cargo nextest run -p <affected-crates>`
+- Scoping test runs — use `cargo xtask verify --affected` to automatically scope nextest to affected crates/files
 - Assessing risk — a large affected set means a high-risk change; a small one means it's isolated
 - Cross-task awareness — track which files were affected by prior tasks to inform subsequent ones
 
@@ -124,7 +124,7 @@ Returns JSON: `data.files` (transitively affected paths), `data.changedFiles`, `
 
 ### Tip for subagents
 
-Implementer and reviewer subagents should use `soll affected` for scoped verification and `soll inspect` for coupling checks. See the subagent-driven-development skill for details.
+Implementer and reviewer subagents should use `cargo xtask verify --affected` for scoped verification and `soll inspect` for coupling checks. See the subagent-driven-development skill for details.
 
 ## TDD Guard
 
@@ -192,8 +192,7 @@ Use the **subagent-driven-development** superpowers skill with **using-git-workt
    - `cargo xtask verify --filter <test_filter>` — confirm RED (tests fail)
    - Implement the deliverables
    - `cargo xtask verify --filter <test_filter>` — confirm GREEN (tests pass)
-   - Blast radius: `cargo run --bin soll -- affected --changed <files>`
-   - Scoped verify: `cargo fmt --check` + `cargo clippy -- -D warnings` (full) + `cargo nextest run -p <affected-crates>` (scoped)
+   - Scoped verify: `cargo xtask verify --affected`
    - Check all created/modified files for `TODO`, `FIXME`, `HACK`, `XXX` — if any exist, the task is **not done**
    - Commit (report includes blast radius: affected file count, crate list)
 3. Dispatch **spec reviewer subagent** with affected set — checks implementation against task objective, interface contract, deliverables, and blast radius scope
@@ -217,7 +216,7 @@ When tests fail unexpectedly or a subagent is stuck, use the **systematic-debugg
 After post-plan verification passes, use the **finishing-a-development-branch** superpowers skill:
 
 1. Present options: merge locally, create PR, keep branch, discard
-2. After merge or PR merge: switch to main worktree, `git pull`, `cargo xtask verify` on main worktree
+2. After merge or PR merge: switch to main worktree, `git pull`, then verify with `soll affected --base <base-commit>` where base is the last commit before the branch's changes
 3. Clean up worktree
 4. Confirm to user: branch name, commit(s) landed, verify status
 
