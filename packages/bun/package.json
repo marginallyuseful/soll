@@ -2,11 +2,19 @@
   "name": "@marginallyuseful/soll-bun",
   "version": "0.1.0",
   "description": "Bun test integration for soll — scopes test runs to affected files",
-  "main": "dist/index.js",
-  "types": "dist/index.d.ts",
+  "type": "module",
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
   "exports": {
-    ".": "./dist/index.js",
-    "./preload": "./dist/preload.js"
+    ".": {
+      "import": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
+      "require": { "types": "./dist/index.d.cts", "default": "./dist/index.cjs" }
+    },
+    "./preload": {
+      "import": { "types": "./dist/preload.d.ts", "default": "./dist/preload.js" },
+      "require": { "types": "./dist/preload.d.cts", "default": "./dist/preload.cjs" }
+    }
   },
   "files": [
     "dist"
