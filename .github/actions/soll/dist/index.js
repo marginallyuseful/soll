@@ -64158,18 +64158,42 @@ async function runSollAffected(sollPath, baseRef) {
   }
 }
 function extractAffectedJobs(affectedFiles) {
-  const jobs = new Set;
+  const directJobs = new Set;
+  const needsGraphs = [];
   for (const f of affectedFiles) {
     const affected = f.annotations?.["gha.affected_jobs"];
     if (Array.isArray(affected)) {
       for (const job of affected) {
         if (typeof job === "string") {
-          jobs.add(job);
+          directJobs.add(job);
         }
       }
     }
+    const graph = f.annotations?.["gha.needs_graph"];
+    if (graph && typeof graph === "object" && !Array.isArray(graph)) {
+      needsGraphs.push(graph);
+    }
   }
-  return [...jobs].sort();
+  const needs = {};
+  for (const g of needsGraphs) {
+    for (const [job, deps] of Object.entries(g)) {
+      if (Array.isArray(deps)) {
+        needs[job] = deps.filter((d) => typeof d === "string");
+      }
+    }
+  }
+  const expanded = new Set(directJobs);
+  const stack = [...directJobs];
+  while (stack.length > 0) {
+    const job = stack.pop();
+    for (const dep of needs[job] ?? []) {
+      if (!expanded.has(dep)) {
+        expanded.add(dep);
+        stack.push(dep);
+      }
+    }
+  }
+  return [...expanded].sort();
 }
 function setGenericOutputs(affectedFiles, changedFiles, affectedJobs) {
   core.setOutput("affected-files", JSON.stringify(affectedFiles));
@@ -64210,5 +64234,5 @@ export {
   emitDiagnostics
 };
 
-//# debugId=A46BB09F07F942CB64756E2164756E21
+//# debugId=4A166FE8975B239264756E2164756E21
 //# sourceMappingURL=index.js.map

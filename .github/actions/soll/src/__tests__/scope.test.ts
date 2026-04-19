@@ -48,6 +48,50 @@ describe("extractAffectedJobs", () => {
     const files = [file(".github/workflows/ci.yml", { "gha.affected_jobs": "not-an-array" })];
     expect(extractAffectedJobs(files)).toEqual([]);
   });
+
+  it("expands affected jobs to include transitive needs", () => {
+    const files = [
+      file(".github/workflows/ci.yml", {
+        "gha.affected_jobs": ["publish-npm"],
+        "gha.needs_graph": {
+          "scope": [],
+          "check-crates": ["scope"],
+          "build-napi": ["scope"],
+          "check-packages": ["scope", "build-napi"],
+          "publish-npm": ["scope", "check-crates", "build-napi", "check-packages"],
+        },
+      }),
+    ];
+    expect(extractAffectedJobs(files)).toEqual([
+      "build-napi",
+      "check-crates",
+      "check-packages",
+      "publish-npm",
+      "scope",
+    ]);
+  });
+
+  it("expands needs transitively through multiple levels", () => {
+    const files = [
+      file(".github/workflows/ci.yml", {
+        "gha.affected_jobs": ["deploy"],
+        "gha.needs_graph": {
+          "lint": [],
+          "build": ["lint"],
+          "test": ["build"],
+          "deploy": ["test"],
+        },
+      }),
+    ];
+    expect(extractAffectedJobs(files)).toEqual(["build", "deploy", "lint", "test"]);
+  });
+
+  it("works without needs_graph annotation (no expansion)", () => {
+    const files = [
+      file(".github/workflows/ci.yml", { "gha.affected_jobs": ["build", "test"] }),
+    ];
+    expect(extractAffectedJobs(files)).toEqual(["build", "test"]);
+  });
 });
 
 describe("emitDiagnostics", () => {

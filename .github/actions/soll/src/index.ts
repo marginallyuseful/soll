@@ -121,25 +121,56 @@ async function runSollAffected(
 }
 
 /**
- * Extract affected CI job keys from `gha.affected_jobs` annotations on workflow files.
+ * Extract affected CI job keys from `gha.affected_jobs` annotations on workflow files,
+ * then expand to include their transitive `needs` dependencies from `gha.needs_graph`.
  *
- * The soll CLI annotates each affected workflow file with the set of jobs that are
- * affected by the change. This function collects and deduplicates those job names
- * across all workflow files in the affected set.
+ * Without expansion, an affected leaf job (e.g. `publish-npm`) would appear in
+ * `affected-jobs` but its prerequisite jobs (`build-napi`, `check-packages`, etc.)
+ * would remain skipped, preventing the leaf from running.
  */
 export function extractAffectedJobs(affectedFiles: readonly AffectedFileEntry[]): string[] {
-  const jobs = new Set<string>();
+  const directJobs = new Set<string>();
+  const needsGraphs: Record<string, string[]>[] = [];
+
   for (const f of affectedFiles) {
     const affected = f.annotations?.["gha.affected_jobs"];
     if (Array.isArray(affected)) {
       for (const job of affected) {
         if (typeof job === "string") {
-          jobs.add(job);
+          directJobs.add(job);
         }
       }
     }
+    const graph = f.annotations?.["gha.needs_graph"];
+    if (graph && typeof graph === "object" && !Array.isArray(graph)) {
+      needsGraphs.push(graph as Record<string, string[]>);
+    }
   }
-  return [...jobs].sort();
+
+  // Merge needs graphs from all workflow files into a single lookup.
+  const needs: Record<string, string[]> = {};
+  for (const g of needsGraphs) {
+    for (const [job, deps] of Object.entries(g)) {
+      if (Array.isArray(deps)) {
+        needs[job] = deps.filter((d): d is string => typeof d === "string");
+      }
+    }
+  }
+
+  // Expand: for each directly affected job, add its transitive needs.
+  const expanded = new Set<string>(directJobs);
+  const stack = [...directJobs];
+  while (stack.length > 0) {
+    const job = stack.pop()!;
+    for (const dep of needs[job] ?? []) {
+      if (!expanded.has(dep)) {
+        expanded.add(dep);
+        stack.push(dep);
+      }
+    }
+  }
+
+  return [...expanded].sort();
 }
 
 /** Set the three generic scope outputs. */
