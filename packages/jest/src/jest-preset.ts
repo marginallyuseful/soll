@@ -10,7 +10,9 @@ import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
 
-export default {
+const preset: { testSequencer: string; watchPlugins: string[] } = {
   testSequencer: require.resolve("./sequencer.js"),
   watchPlugins: [require.resolve("./watch-plugin.js")],
 };
+
+export default preset;

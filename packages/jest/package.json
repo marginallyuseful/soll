@@ -26,7 +26,7 @@
   },
   "files": [
     "dist",
-    "jest-preset.js"
+    "jest-preset.cjs"
   ],
   "dependencies": {
     "@marginallyuseful/soll-native": "workspace:*"
