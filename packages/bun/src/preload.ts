@@ -36,7 +36,10 @@ try {
   const testFiles = new Set(scope.getTestFiles().map((f: string) => path.resolve(gitRoot, f)));
 
   // Early exit when no tests are affected — matches jest/vitest sequencer behavior.
-  if (testFiles.size > 0 && ![...testFiles].some((t) => affectedPaths.has(t))) {
+  // Skip in watch mode: the process must stay alive for re-evaluation on file changes.
+  // The plugin-based filtering (export {}) handles the no-affected-tests case.
+  const isWatchMode = process.argv.includes("--watch");
+  if (!isWatchMode && testFiles.size > 0 && ![...testFiles].some((t) => affectedPaths.has(t))) {
     process.exit(0);
   }
 
