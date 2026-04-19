@@ -3,7 +3,7 @@
  *
  * Reads tool_input.file_path from stdin JSON and runs the appropriate
  * formatter (oxfmt for TS/JS/MDX, rustfmt for Rust).
- * Exits 0 always (advisory only — never blocks).
+ * Propagates formatter exit code so failures block the tool.
  */
 
 const input = await Bun.stdin.text();
@@ -19,9 +19,11 @@ const isTs = TS_EXTS.some((ext) => filePath.endsWith(ext));
 const isRust = filePath.endsWith(".rs");
 
 if (isTs) {
-  Bun.spawnSync(["npx", "oxfmt", filePath], { stderr: "ignore", stdout: "ignore" });
+  const result = Bun.spawnSync(["npx", "oxfmt", filePath]);
+  process.exit(result.exitCode);
 } else if (isRust) {
-  Bun.spawnSync(["rustfmt", filePath], { stderr: "ignore", stdout: "ignore" });
+  const result = Bun.spawnSync(["rustfmt", filePath]);
+  process.exit(result.exitCode);
 }
 
 process.exit(0);
