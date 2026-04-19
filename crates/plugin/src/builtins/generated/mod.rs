@@ -7,4 +7,5 @@
 
 pub mod comment_syntax;
 pub mod config;
+pub mod header;
 pub mod input_hash;
