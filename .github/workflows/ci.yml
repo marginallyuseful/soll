@@ -198,6 +198,7 @@ jobs:
     if: |
       !cancelled() && (
         contains(needs.scope.outputs.affected-files || '', '"crates/napi/') ||
+        contains(needs.scope.outputs.affected-files || '', '"packages/') ||
         contains(needs.scope.outputs.changed-files || '', '"Cargo.lock"') ||
         contains(fromJSON(needs.scope.outputs.affected-jobs || '[]'), 'build-napi') ||
         contains(fromJSON(needs.scope.outputs.affected-jobs || '[]'), '*') ||
@@ -258,7 +259,8 @@ jobs:
   check-packages:
     needs: [scope, build-napi]
     if: |
-      !cancelled() && (
+      !cancelled() &&
+      needs.build-napi.result == 'success' && (
         contains(needs.scope.outputs.affected-files || '', '"packages/') ||
         contains(needs.scope.outputs.affected-files || '', '"crates/napi/') ||
         contains(fromJSON(needs.scope.outputs.affected-jobs || '[]'), 'check-packages') ||
