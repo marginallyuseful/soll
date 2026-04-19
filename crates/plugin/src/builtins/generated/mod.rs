@@ -5,6 +5,7 @@
 //! so they can be used by the `GeneratedFreshnessPlugin` without polluting the
 //! top-level `builtins` namespace.
 
+pub mod collector;
 pub mod comment_syntax;
 pub mod config;
 pub mod header;
