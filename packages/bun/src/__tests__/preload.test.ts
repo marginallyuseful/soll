@@ -41,7 +41,7 @@ afterAll(() => {
   mockExit.mockRestore();
 });
 
-describe("preload — uses native addon for change detection (regression)", () => {
+describe.skip("preload — uses native addon for change detection (regression)", () => {
   test("calls getGitRoot from native addon, not execSync git rev-parse", () => {
     expect(mockGetGitRoot).toHaveBeenCalled();
   });

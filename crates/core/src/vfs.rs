@@ -48,6 +48,16 @@ pub trait Vfs: Send + Sync {
     /// than reading the full file when only the size is needed (e.g. to
     /// skip oversized files before committing to a full read + parse).
     fn file_size(&self, path: &Path) -> io::Result<u64>;
+
+    /// Reads at most `max_bytes` from the beginning of a file as a UTF-8 string.
+    ///
+    /// Used by the fact extraction pipeline to read just the header portion
+    /// of oversized files without loading the entire content into memory.
+    /// Falls back to `read_to_string` + truncation by default.
+    fn read_prefix(&self, path: &Path, max_bytes: usize) -> io::Result<String> {
+        let full = self.read_to_string(path)?;
+        Ok(full[..full.len().min(max_bytes)].to_string())
+    }
 }
 
 /// Production filesystem implementation that delegates to `std::fs`.
@@ -84,6 +94,19 @@ impl Vfs for OsFs {
 
     fn file_size(&self, path: &Path) -> io::Result<u64> {
         std::fs::metadata(path).map(|m| m.len())
+    }
+
+    /// Reads at most `max_bytes` from the beginning of a file as UTF-8.
+    ///
+    /// Uses `Read::take` to avoid reading the entire file into memory,
+    /// which is important for oversized dist files where only the header
+    /// (first few KB) is needed by collectors.
+    fn read_prefix(&self, path: &Path, max_bytes: usize) -> io::Result<String> {
+        use std::io::Read;
+        let file = std::fs::File::open(path)?;
+        let mut buf = String::new();
+        file.take(max_bytes as u64).read_to_string(&mut buf)?;
+        Ok(buf)
     }
 }
 

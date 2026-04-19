@@ -159,6 +159,34 @@ pub fn extract_file_fact(
                 Err(_) => return None,
             };
             let content_hash = ContentHash::from_bytes(content.as_bytes());
+
+            // Run collectors that opted into oversized file processing.
+            // Only pass the first 4KB to collectors — they only need the header
+            // region, not the entire multi-megabyte dist file.
+            let mut annotations = Annotations::new();
+            if registry.needs_oversized_file_collect(&rel_path) {
+                let budget = content.len().min(4096);
+                let prefix = &content[..budget];
+                let ctx = CollectorContext {
+                    ast: AstContext::None,
+                    source: prefix,
+                    path: &rel_path,
+                    file_id,
+                    imports: &[],
+                };
+                for collector in registry.collectors() {
+                    if collector
+                        .oversized_file_filter()
+                        .is_some_and(|f| f.matches(&rel_path))
+                    {
+                        let output = collector.collect(&ctx, interner, diagnostics);
+                        annotations.merge(output.annotations);
+                        // Note: import_actions are ignored for oversized files
+                        // (they have no parsed imports to modify).
+                    }
+                }
+            }
+
             return Some(FileFact {
                 file_id,
                 path: rel_path,
@@ -171,7 +199,7 @@ pub fn extract_file_fact(
                     dynamic_imports: vec![],
                     annotations: soll_core::annotations::Annotations::new(),
                 },
-                annotations: soll_core::annotations::Annotations::new(),
+                annotations,
             });
         }
         Ok(_) => {}
@@ -493,6 +521,29 @@ pub fn extract_file_fact(
                 ImportAction::Remove => {
                     parsed.imports.retain(|imp| imp.specifier != specifier);
                 }
+            }
+        }
+    }
+
+    // Step 9: run collectors whose data_file_filter matches this source file.
+    // This allows collectors that operate on raw text (e.g. header extraction)
+    // to process normal-sized source files without requiring a full AST.
+    // The collector receives AstContext::None and the raw source content.
+    if registry.needs_data_file_parse(&rel_path) {
+        let ctx = CollectorContext {
+            ast: AstContext::None,
+            source: &content,
+            path: &rel_path,
+            file_id,
+            imports: &[],
+        };
+        for collector in registry.collectors() {
+            if collector
+                .data_file_filter()
+                .is_some_and(|f| f.matches(&rel_path))
+            {
+                let output = collector.collect(&ctx, interner, diagnostics);
+                annotations.merge(output.annotations);
             }
         }
     }

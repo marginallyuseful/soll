@@ -185,6 +185,24 @@ impl FactCollectorRegistry {
             .any(|c| c.data_file_filter().is_some_and(|f| f.matches(path)))
     }
 
+    /// Returns `true` when at least one registered collector wants to process
+    /// the oversized file at `path`.
+    ///
+    /// A collector "wants oversized file processing" for a path when its
+    /// [`oversized_file_filter`] is `Some` and the filter matches `path`.
+    ///
+    /// This gates the collector invocation in `extract_file_fact` for files
+    /// that exceed `MAX_PARSE_SIZE`. Files for which no collector has a
+    /// matching `oversized_file_filter` are included as leaf nodes with a
+    /// content hash only — preserving the previous behaviour.
+    ///
+    /// [`oversized_file_filter`]: crate::custom::traits::FactCollector::oversized_file_filter
+    pub fn needs_oversized_file_collect(&self, path: &RootRelativePath) -> bool {
+        self.collectors
+            .iter()
+            .any(|c| c.oversized_file_filter().is_some_and(|f| f.matches(path)))
+    }
+
     /// Computes an 8-byte fingerprint of the active collector set.
     ///
     /// The fingerprint is an xxHash3-64 digest of sorted collector names

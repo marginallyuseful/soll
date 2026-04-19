@@ -817,6 +817,7 @@ dependencies = [
  "oxc_parser",
  "oxc_span",
  "rustc-hash",
+ "serde_json",
  "soll-core",
  "soll-discovery",
  "soll-facts",
@@ -827,6 +828,7 @@ dependencies = [
  "soll-plugin",
  "soll-resolver",
  "soll-vitest-config",
+ "tempfile",
 ]
 
 [[package]]
@@ -1906,6 +1908,7 @@ dependencies = [
  "soll-resolver",
  "soll-store",
  "tempfile",
+ "toml 0.8.23",
 ]
 
 [[package]]
@@ -2107,6 +2110,10 @@ dependencies = [
  "soll-core",
  "soll-facts",
  "soll-graph",
+ "soll-lockfile",
+ "soll-parser",
+ "toml 0.8.23",
+ "xxhash-rust",
 ]
 
 [[package]]

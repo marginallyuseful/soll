@@ -22,6 +22,13 @@ use soll_parser::types::ImportRecord;
 /// The lifetime `'a` ties all borrowed AST data to the caller's arena or
 /// allocation, ensuring it cannot be dropped while a collector is running.
 pub enum AstContext<'a> {
+    /// No AST available — the file exceeded the parse size threshold.
+    ///
+    /// Collectors that process oversized files (via
+    /// [`FactCollector::oversized_file_filter`]) receive this variant. They
+    /// should work from [`CollectorContext::source`] (raw text) only.
+    None,
+
     /// An oxc-parsed TypeScript or JavaScript program.
     ///
     /// Use this variant when the file has been parsed by oxc. `is_tsx` is
@@ -270,6 +277,28 @@ pub trait FactCollector: std::fmt::Debug + Send + Sync {
     /// [`languages`]: FactCollector::languages
     /// [`collect`]: FactCollector::collect
     fn data_file_filter(&self) -> Option<&FileFilter> {
+        None
+    }
+
+    /// Optional filter that opts this collector into processing oversized files.
+    ///
+    /// Files that exceed `MAX_PARSE_SIZE` are normally included as leaf nodes
+    /// without running any collectors. When this method returns `Some(filter)`
+    /// and the filter matches the file path, the collector's [`collect`] method
+    /// is called even for oversized files — but with raw source content only
+    /// (no AST). The [`AstContext`] will be [`AstContext::None`] and the
+    /// `source` field on [`CollectorContext`] will contain the raw text.
+    ///
+    /// This mechanism exists for collectors like `GeneratedFileCollector` that
+    /// only need the first few kilobytes of a file to extract a comment header,
+    /// regardless of total file size.
+    ///
+    /// The default implementation returns `None`, meaning the collector is
+    /// never called for oversized files — this preserves backwards compatibility
+    /// for all existing collectors.
+    ///
+    /// [`collect`]: FactCollector::collect
+    fn oversized_file_filter(&self) -> Option<&FileFilter> {
         None
     }
 

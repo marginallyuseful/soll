@@ -27,8 +27,8 @@
 //! soll inspect src/components/Button.tsx
 //! ```
 
-use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::{Path, PathBuf};
 use std::process;
 use std::sync::Arc;
 use std::time::Instant;
@@ -62,6 +62,15 @@ use soll_lockfile::composite::compute_composite_hashes;
 use soll_lockfile::diff::diff_lockfiles;
 use soll_lockfile::parser::parser_for_path;
 
+use soll_plugin::builtins::generated::collector::{
+    GeneratedHeaderAnnotation, GENERATED_HEADER_KEY,
+};
+use soll_plugin::builtins::generated::comment_syntax::CommentSyntax;
+use soll_plugin::builtins::generated::config::GeneratedConfig;
+use soll_plugin::builtins::generated::header::replace_or_prepend_header;
+use soll_plugin::builtins::generated::input_hash::compute_input_hash;
+use soll_plugin::builtins::generated::GeneratedPlugin;
+
 /// Soll — static import graph analyzer.
 ///
 /// Scopes developer workflows (tests, lint, builds) to only the files affected
@@ -80,6 +89,8 @@ enum Command {
     Affected(AffectedArgs),
     /// Inspect a single file: show its forward (imports) and reverse (importedBy) edges.
     Inspect(InspectArgs),
+    /// Check a plugin's status across all files in the graph.
+    Check(CheckArgs),
     /// Show the active configuration after merging soll.toml with CLI overrides.
     Config(ConfigArgs),
     /// Auto-detect required provisions and recommend a soll.toml.
@@ -94,9 +105,55 @@ struct DiagnoseArgs {
     write: bool,
 }
 
+/// Arguments for the `check` sub-command.
+///
+/// Runs a named plugin's affected projection against the full graph (all nodes
+/// are treated as affected) and outputs the result as a JSON envelope. With
+/// `--strict`, exits non-zero when any generated file is stale.
+#[derive(Args, Debug)]
+struct CheckArgs {
+    /// Plugin to check (e.g., "generated").
+    #[arg(value_name = "PLUGIN")]
+    plugin: String,
+
+    /// Exit with non-zero code if any check fails.
+    #[arg(long)]
+    strict: bool,
+
+    /// Disable the on-disk facts cache.
+    #[arg(long)]
+    no_cache: bool,
+}
+
 /// Arguments for the `config` sub-command.
+///
+/// Without a plugin argument, displays the active configuration as JSON.
+/// With a plugin name (e.g., `soll config generated`), operates on
+/// plugin-specific config. The `--write` flag enables mutation (stamping
+/// headers for the generated plugin). The `--file` flag restricts stamping
+/// to a single dist file.
 #[derive(Args, Debug)]
 struct ConfigArgs {
+    /// Plugin name for plugin-specific config operations (e.g., "generated").
+    #[arg(value_name = "PLUGIN")]
+    plugin: Option<String>,
+
+    /// Write changes (stamp headers for generated plugin).
+    #[arg(long)]
+    write: bool,
+
+    /// Specific file to stamp (requires --write and a plugin).
+    #[arg(long, requires = "write")]
+    file: Option<PathBuf>,
+
+    /// Source entrypoints for stamping (repeatable, requires --write).
+    ///
+    /// Specifies the `@soll-source` lines to embed in the header. When omitted,
+    /// entrypoints are read from the existing header (if any). This flag is
+    /// required when stamping a file for the first time (no existing header).
+    #[arg(long = "source", requires = "write")]
+    sources: Vec<String>,
+
     /// Enable a provision by name (repeatable).
     #[arg(long = "provision")]
     provisions: Vec<String>,
@@ -108,6 +165,10 @@ struct ConfigArgs {
     /// Disable all provisions and collectors (pure core pipeline).
     #[arg(long)]
     core_only: bool,
+
+    /// Disable the on-disk facts cache.
+    #[arg(long)]
+    no_cache: bool,
 }
 
 /// Arguments for the `affected` sub-command.
@@ -342,6 +403,11 @@ fn main() {
                 process::exit(exit_code);
             }
         }
+        Command::Check(args) => {
+            if let Err(exit_code) = run_check(args) {
+                process::exit(exit_code);
+            }
+        }
         Command::Config(args) => {
             if let Err(exit_code) = run_config(args) {
                 process::exit(exit_code);
@@ -404,9 +470,17 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
     )?;
 
     // Build the plugin registry with defaults and config-driven overrides.
-    let plugin_registry = PluginRegistry::new()
+    // Load generated plugin config from the raw TOML (if present) so the
+    // collector and reducer are wired into the pipeline.
+    let generated_config = load_generated_config(&cwd).ok();
+    let mut plugin_registry = PluginRegistry::new()
         .with_defaults()
         .with_config(&config.plugins);
+    if let Some(gc) = generated_config {
+        if !gc.files.is_empty() {
+            plugin_registry = plugin_registry.replace(GeneratedPlugin::new().with_config(gc));
+        }
+    }
 
     let git_cache = open_git_cache(&cwd);
     let graph_input = build_graph_with_mode(
@@ -654,6 +728,173 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
     }
 }
 
+/// Runs the `check` sub-command.
+///
+/// Builds the full import graph with auto-discovery, creates an affected set
+/// containing **all** graph nodes, and runs the named plugin's affected
+/// projection. The result is printed as a JSON envelope with `ok`, `data`,
+/// and `errors` fields. With `--strict`, exits with code 1 when the plugin
+/// projection's `stale` array is non-empty.
+///
+/// Returns `Ok(())` on success, `Err(exit_code)` on failure.
+fn run_check(args: CheckArgs) -> Result<(), i32> {
+    let cwd = std::env::current_dir().map_err(|e| {
+        eprintln!("error: cannot determine cwd: {e}");
+        1i32
+    })?;
+
+    // Load config from soll.toml (or default if missing).
+    let config = SollConfig::load_or_default(&cwd, &OsFs);
+
+    // Build the plugin registry with defaults and config-driven overrides.
+    // Load generated plugin config from the raw TOML (if present) so the
+    // collector and reducer are wired into the pipeline.
+    let generated_config = load_generated_config(&cwd).ok();
+    let mut plugin_registry = PluginRegistry::new()
+        .with_defaults()
+        .with_config(&config.plugins);
+    if let Some(gc) = generated_config {
+        if !gc.files.is_empty() {
+            plugin_registry = plugin_registry.replace(GeneratedPlugin::new().with_config(gc));
+        }
+    }
+
+    // Look up the requested plugin by name.
+    let plugin = plugin_registry.get(&args.plugin).ok_or_else(|| {
+        let response: CliResponse<serde_json::Value> = CliResponse::err(vec![CliError {
+            code: "UNKNOWN_PLUGIN".to_string(),
+            message: format!(
+                "unknown plugin '{}'. Available: {}",
+                args.plugin,
+                plugin_registry.enabled_names().join(", ")
+            ),
+            file: None,
+            line: None,
+            column: None,
+            help: None,
+        }]);
+        response.print();
+        1i32
+    })?;
+
+    // Build the full graph with auto-discovery (no files_override, no base_ref).
+    let git_cache = if args.no_cache {
+        None
+    } else {
+        open_git_cache(&cwd)
+    };
+    let graph_input = build_graph(
+        &cwd,
+        None,
+        None,
+        GraphBuildOptions {
+            vfs: &OsFs,
+            plugin_registry: &plugin_registry,
+            registry_override: None,
+            git_cache,
+            config,
+        },
+    )
+    .map_err(|e| {
+        let response: CliResponse<serde_json::Value> = CliResponse::err(vec![CliError {
+            code: "GRAPH_BUILD_FAILED".to_string(),
+            message: e,
+            file: None,
+            line: None,
+            column: None,
+            help: None,
+        }]);
+        response.print();
+        1i32
+    })?;
+
+    let flush_handle = graph_input.flush_handle;
+    let graph = &graph_input.result.graph;
+    let interner = &graph_input.result.interner;
+    let timing = &graph_input.timing;
+
+    // Collect soft errors from the graph build diagnostics.
+    let errors: Vec<CliError> = graph_input
+        .result
+        .diagnostics
+        .diagnostics()
+        .iter()
+        .map(|d| CliError {
+            code: "DIAGNOSTIC".to_string(),
+            message: d.message.clone(),
+            file: d.file.clone(),
+            line: d.location.map(|l| l.line),
+            column: d.location.map(|l| l.column),
+            help: None,
+        })
+        .collect();
+
+    // Create an affected set containing ALL nodes in the graph. The check
+    // command examines every generated file, not just those reachable from
+    // a set of changed files.
+    let all_file_ids: Vec<soll_core::FileId> = graph.nodes().map(|node| node.file_id).collect();
+    let affected = AffectedSet::compute(&all_file_ids, graph);
+
+    // Run the plugin's affected projection.
+    let facts = FactsMap::new();
+    let projection_ctx = soll_plugin::traits::ProjectionContext {
+        graph,
+        affected: Some(&affected),
+        facts: &facts,
+        interner,
+        inspected_file: None,
+        root: &graph_input.root,
+    };
+
+    let projection = plugin.affected_projection(&projection_ctx).ok_or_else(|| {
+        let response: CliResponse<serde_json::Value> = CliResponse::err(vec![CliError {
+            code: "NO_PROJECTION".to_string(),
+            message: format!(
+                "plugin '{}' does not support affected projections",
+                args.plugin
+            ),
+            file: None,
+            line: None,
+            column: None,
+            help: None,
+        }]);
+        response.print();
+        1i32
+    })?;
+
+    // Serialize the projection data to a JSON value for envelope construction.
+    let json_value = serde_json::to_value(&*projection).map_err(|e| {
+        eprintln!("error: failed to serialize projection: {e}");
+        1i32
+    })?;
+
+    // Check for stale entries when --strict is set.
+    let has_stale = json_value
+        .get("stale")
+        .and_then(|v| v.as_array())
+        .is_some_and(|arr| !arr.is_empty());
+
+    // Build and print the JSON envelope.
+    let envelope = serde_json::json!({
+        "ok": true,
+        "data": json_value,
+        "errors": errors.iter().map(|e| serde_json::to_value(e).unwrap()).collect::<Vec<_>>(),
+        "timing": serde_json::to_value(timing_to_output(timing, 0)).unwrap(),
+    });
+    println!("{}", serde_json::to_string(&envelope).unwrap());
+
+    // Wait for the background cache flush to finish before the process exits.
+    if let Some(handle) = flush_handle {
+        let _ = handle.join();
+    }
+
+    if args.strict && has_stale {
+        return Err(1);
+    }
+
+    Ok(())
+}
+
 /// Runs the `inspect` sub-command.
 ///
 /// Builds the full import graph via [`build_graph`] with auto-discovery,
@@ -795,9 +1036,15 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
     })?;
 
     // Build the plugin registry with defaults and config-driven overrides.
-    let plugin_registry = PluginRegistry::new()
+    let generated_config_inspect = load_generated_config(&cwd).ok();
+    let mut plugin_registry = PluginRegistry::new()
         .with_defaults()
         .with_config(&config.plugins);
+    if let Some(gc) = generated_config_inspect {
+        if !gc.files.is_empty() {
+            plugin_registry = plugin_registry.replace(GeneratedPlugin::new().with_config(gc));
+        }
+    }
 
     // Build the full graph using auto-discovery (no files_override, no base_ref).
     let git_cache = open_git_cache(&cwd);
@@ -993,16 +1240,46 @@ fn run_diagnose(args: DiagnoseArgs) -> Result<(), i32> {
 
 /// Runs the `config` sub-command.
 ///
-/// Loads `soll.toml` from the current directory, merges CLI flag
-/// overrides (`--provision`, `--collector`, `--core-only`), and prints
-/// the resulting configuration as a [`CliResponse<ConfigData>`] JSON envelope.
+/// Without a plugin argument, loads `soll.toml` from the current directory,
+/// merges CLI flag overrides (`--provision`, `--collector`, `--core-only`),
+/// and prints the resulting configuration as a [`CliResponse<ConfigData>`]
+/// JSON envelope.
+///
+/// With `plugin = Some("generated")`:
+/// - Without `--write`: lists configured generated sources and their status.
+/// - With `--write`: stamps `@soll-generated` headers in dist files with
+///   the computed input hash from the transitive import graph. Optionally
+///   restricted to a single file via `--file`.
 fn run_config(args: ConfigArgs) -> Result<(), i32> {
     let cwd = std::env::current_dir().map_err(|e| {
         eprintln!("error: cannot determine cwd: {e}");
         1i32
     })?;
 
-    let base_config = SollConfig::load_or_default(&cwd, &OsFs);
+    // Dispatch based on whether a plugin was specified.
+    match args.plugin.as_deref() {
+        None => run_config_display(&cwd, &args),
+        Some("generated") => run_config_generated(&cwd, &args),
+        Some(other) => {
+            let response: CliResponse<serde_json::Value> = CliResponse::err(vec![CliError {
+                code: "UNKNOWN_PLUGIN".to_string(),
+                message: format!(
+                    "unknown plugin '{other}'. Only 'generated' supports config operations."
+                ),
+                file: None,
+                line: None,
+                column: None,
+                help: None,
+            }]);
+            response.print();
+            Err(1)
+        }
+    }
+}
+
+/// Displays the active configuration as JSON (the original `config` behavior).
+fn run_config_display(cwd: &Path, args: &ConfigArgs) -> Result<(), i32> {
+    let base_config = SollConfig::load_or_default(cwd, &OsFs);
 
     // Check if soll.toml exists on disk.
     let config_file = {
@@ -1049,6 +1326,606 @@ fn run_config(args: ConfigArgs) -> Result<(), i32> {
     let response = CliResponse::ok(data, vec![], Timing::default());
     response.print();
     Ok(())
+}
+
+/// Loads `GeneratedConfig` from soll.toml by parsing the raw TOML and
+/// extracting the `[plugins.generated]` table.
+///
+/// Returns a default (empty sources) config when soll.toml does not exist
+/// or does not contain a `[plugins.generated]` section.
+fn load_generated_config(cwd: &Path) -> Result<GeneratedConfig, i32> {
+    let config_path = cwd.join("soll.toml");
+    let content = match std::fs::read_to_string(&config_path) {
+        Ok(c) => c,
+        Err(_) => return Ok(GeneratedConfig { files: vec![] }),
+    };
+
+    let table: toml::Value = toml::from_str(&content).map_err(|e| {
+        let response: CliResponse<serde_json::Value> = CliResponse::err(vec![CliError {
+            code: "INVALID_CONFIG".to_string(),
+            message: format!("failed to parse soll.toml: {e}"),
+            file: None,
+            line: None,
+            column: None,
+            help: None,
+        }]);
+        response.print();
+        1i32
+    })?;
+
+    let generated_table = table.get("plugins").and_then(|p| p.get("generated"));
+
+    match generated_table {
+        Some(val) => {
+            let config: GeneratedConfig =
+                val.clone().try_into().map_err(|e: toml::de::Error| {
+                    let response: CliResponse<serde_json::Value> =
+                        CliResponse::err(vec![CliError {
+                            code: "INVALID_CONFIG".to_string(),
+                            message: format!("invalid [plugins.generated] config: {e}"),
+                            file: None,
+                            line: None,
+                            column: None,
+                            help: None,
+                        }]);
+                    response.print();
+                    1i32
+                })?;
+            Ok(config)
+        }
+        None => Ok(GeneratedConfig { files: vec![] }),
+    }
+}
+
+/// Handles `soll config generated` with optional `--write` and `--file`.
+///
+/// Without `--write`: prints a JSON summary of configured generated sources
+/// and their current status (stale, fresh, or unstamped).
+///
+/// With `--write`: builds the import graph, computes input hashes for each
+/// configured dist file (or just the `--file` if specified), stamps the
+/// `@soll-generated` header, and writes the file back to disk.
+fn run_config_generated(cwd: &Path, args: &ConfigArgs) -> Result<(), i32> {
+    let generated_config = load_generated_config(cwd)?;
+
+    if generated_config.files.is_empty() {
+        let response: CliResponse<serde_json::Value> = CliResponse::err(vec![CliError {
+            code: "NO_FILES".to_string(),
+            message: "no generated files configured in [plugins.generated]".to_string(),
+            file: None,
+            line: None,
+            column: None,
+            help: None,
+        }]);
+        response.print();
+        return Err(1);
+    }
+
+    if !args.write {
+        // Read-only mode: show configured sources and their status.
+        return run_config_generated_status(cwd, &generated_config, args);
+    }
+
+    // Write mode: build graph, compute hashes, stamp files.
+    run_config_generated_write(cwd, &generated_config, args)
+}
+
+/// Shows the status of configured generated sources without writing anything.
+///
+/// Builds the import graph to compute current input hashes, then reads each
+/// dist file's embedded hash to report stale/fresh/unstamped status.
+fn run_config_generated_status(
+    cwd: &Path,
+    generated_config: &GeneratedConfig,
+    args: &ConfigArgs,
+) -> Result<(), i32> {
+    let base_config = SollConfig::load_or_default(cwd, &OsFs);
+    let config = merge_config(
+        base_config,
+        &args.provisions,
+        &args.collector,
+        args.core_only,
+    )
+    .map_err(|e| {
+        let response: CliResponse<serde_json::Value> = CliResponse::err(vec![CliError {
+            code: "INVALID_CONFIG".to_string(),
+            message: e,
+            file: None,
+            line: None,
+            column: None,
+            help: None,
+        }]);
+        response.print();
+        1i32
+    })?;
+
+    let mut plugin_registry = PluginRegistry::new()
+        .with_defaults()
+        .with_config(&config.plugins);
+    plugin_registry =
+        plugin_registry.replace(GeneratedPlugin::new().with_config(generated_config.clone()));
+
+    let git_cache = if args.no_cache {
+        None
+    } else {
+        open_git_cache(cwd)
+    };
+    let graph_input = build_graph(
+        cwd,
+        None,
+        None,
+        GraphBuildOptions {
+            vfs: &OsFs,
+            plugin_registry: &plugin_registry,
+            registry_override: None,
+            git_cache,
+            config,
+        },
+    )
+    .map_err(|e| {
+        let response: CliResponse<serde_json::Value> = CliResponse::err(vec![CliError {
+            code: "GRAPH_BUILD_FAILED".to_string(),
+            message: e,
+            file: None,
+            line: None,
+            column: None,
+            help: None,
+        }]);
+        response.print();
+        1i32
+    })?;
+
+    let graph = &graph_input.result.graph;
+    let interner = &graph_input.result.interner;
+    let content_hashes = &graph_input.result.content_hashes;
+
+    // Build content hash lookup keyed by root-relative path.
+    let hash_lookup: HashMap<&str, [u8; 8]> = content_hashes
+        .iter()
+        .map(|(path, hash)| (path.as_str(), *hash))
+        .collect();
+
+    // Load lockfile composite hashes for external dependency tracking.
+    let lockfile_hashes = load_lockfile_hashes_for_stamp(cwd);
+    let file_to_externals = build_file_to_externals_index(graph);
+    let config_hash = generated_config.content_hash();
+
+    // Find generated files by matching config patterns against graph nodes.
+    let generated_files: Vec<(&str, Option<GeneratedHeaderAnnotation>)> = graph
+        .nodes()
+        .filter(|node| generated_config.matches(node.path.as_str()))
+        .map(|node| {
+            let header: Option<GeneratedHeaderAnnotation> =
+                node.annotations.get(GENERATED_HEADER_KEY);
+            (node.path.as_str(), header)
+        })
+        .collect();
+
+    let mut files_status: Vec<serde_json::Value> = Vec::new();
+
+    for (dist_path_str, header) in &generated_files {
+        // Use header sources as extra entrypoints for BFS seeding.
+        let header_sources: Vec<String> = header
+            .as_ref()
+            .map(|h| h.sources.clone())
+            .unwrap_or_default();
+        let expected_hash = compute_expected_hash_for_dist(
+            dist_path_str,
+            graph,
+            interner,
+            &hash_lookup,
+            &file_to_externals,
+            &lockfile_hashes,
+            config_hash,
+            &header_sources,
+        );
+
+        // Read actual hash from the header annotation.
+        let actual_hash = header.as_ref().and_then(|h| h.hash.clone());
+        let entrypoints: Vec<String> = header
+            .as_ref()
+            .map(|h| h.sources.clone())
+            .unwrap_or_default();
+
+        let status = match (&expected_hash, &actual_hash) {
+            (Some(expected), Some(actual)) if expected == actual => "fresh",
+            (Some(_), Some(_)) => "stale",
+            (Some(_), None) => "unstamped",
+            (None, _) => "unknown",
+        };
+
+        files_status.push(serde_json::json!({
+            "dist": dist_path_str,
+            "entrypoints": entrypoints,
+            "status": status,
+            "expected_hash": expected_hash,
+            "actual_hash": actual_hash,
+        }));
+    }
+
+    let envelope = serde_json::json!({
+        "ok": true,
+        "data": {
+            "sources": files_status,
+        },
+        "errors": [],
+    });
+    println!("{}", serde_json::to_string(&envelope).unwrap());
+
+    if let Some(handle) = graph_input.flush_handle {
+        let _ = handle.join();
+    }
+
+    Ok(())
+}
+
+/// Stamps `@soll-generated` headers in configured dist files.
+///
+/// Builds the import graph, computes the expected input hash for each dist
+/// file's transitive import graph, then reads each dist file from disk,
+/// calls [`replace_or_prepend_header`] with the computed hash and entrypoint
+/// paths, and writes the result back.
+fn run_config_generated_write(
+    cwd: &Path,
+    generated_config: &GeneratedConfig,
+    args: &ConfigArgs,
+) -> Result<(), i32> {
+    let base_config = SollConfig::load_or_default(cwd, &OsFs);
+    let config = merge_config(
+        base_config,
+        &args.provisions,
+        &args.collector,
+        args.core_only,
+    )
+    .map_err(|e| {
+        let response: CliResponse<serde_json::Value> = CliResponse::err(vec![CliError {
+            code: "INVALID_CONFIG".to_string(),
+            message: e,
+            file: None,
+            line: None,
+            column: None,
+            help: None,
+        }]);
+        response.print();
+        1i32
+    })?;
+
+    let mut plugin_registry = PluginRegistry::new()
+        .with_defaults()
+        .with_config(&config.plugins);
+    plugin_registry =
+        plugin_registry.replace(GeneratedPlugin::new().with_config(generated_config.clone()));
+
+    let git_cache = if args.no_cache {
+        None
+    } else {
+        open_git_cache(cwd)
+    };
+    let graph_input = build_graph(
+        cwd,
+        None,
+        None,
+        GraphBuildOptions {
+            vfs: &OsFs,
+            plugin_registry: &plugin_registry,
+            registry_override: None,
+            git_cache,
+            config,
+        },
+    )
+    .map_err(|e| {
+        let response: CliResponse<serde_json::Value> = CliResponse::err(vec![CliError {
+            code: "GRAPH_BUILD_FAILED".to_string(),
+            message: e,
+            file: None,
+            line: None,
+            column: None,
+            help: None,
+        }]);
+        response.print();
+        1i32
+    })?;
+
+    let graph = &graph_input.result.graph;
+    let interner = &graph_input.result.interner;
+    let content_hashes = &graph_input.result.content_hashes;
+
+    // Build content hash lookup keyed by root-relative path.
+    let hash_lookup: HashMap<&str, [u8; 8]> = content_hashes
+        .iter()
+        .map(|(path, hash)| (path.as_str(), *hash))
+        .collect();
+
+    // Load lockfile composite hashes for external dependency tracking.
+    let lockfile_hashes = load_lockfile_hashes_for_stamp(cwd);
+    let file_to_externals = build_file_to_externals_index(graph);
+    let config_hash = generated_config.content_hash();
+
+    // Find generated files by matching config patterns against graph nodes.
+    // Optionally filter to a single file via --file.
+    let generated_files: Vec<(String, Option<GeneratedHeaderAnnotation>)> = graph
+        .nodes()
+        .filter(|node| generated_config.matches(node.path.as_str()))
+        .filter(|node| {
+            if let Some(ref file_filter) = args.file {
+                let filter_str = file_filter.to_string_lossy();
+                node.path.as_str() == filter_str.as_ref()
+                    || file_filter == Path::new(node.path.as_str())
+            } else {
+                true
+            }
+        })
+        .map(|node| {
+            let header: Option<GeneratedHeaderAnnotation> =
+                node.annotations.get(GENERATED_HEADER_KEY);
+            (node.path.as_str().to_owned(), header)
+        })
+        .collect();
+
+    if generated_files.is_empty() {
+        if let Some(ref file_filter) = args.file {
+            let response: CliResponse<serde_json::Value> = CliResponse::err(vec![CliError {
+                code: "FILE_NOT_CONFIGURED".to_string(),
+                message: format!(
+                    "file '{}' is not configured in [plugins.generated].files or not in graph",
+                    file_filter.display()
+                ),
+                file: None,
+                line: None,
+                column: None,
+                help: None,
+            }]);
+            response.print();
+            if let Some(handle) = graph_input.flush_handle {
+                let _ = handle.join();
+            }
+            return Err(1);
+        }
+    }
+
+    let mut stamped: Vec<String> = Vec::new();
+    let mut skipped: Vec<String> = Vec::new();
+    let mut errors: Vec<serde_json::Value> = Vec::new();
+
+    for (dist_path_str, header) in &generated_files {
+        // Build the source list for the header. Priority:
+        // 1. --source CLI args (if provided)
+        // 2. Existing header's @soll-source lines
+        // 3. Empty (no sources)
+        let source_list: Vec<String> = if !args.sources.is_empty() {
+            args.sources.clone()
+        } else {
+            header
+                .as_ref()
+                .map(|h| h.sources.clone())
+                .unwrap_or_default()
+        };
+
+        // Use source_list as extra entrypoints for BFS seeding, since the
+        // edge reducer may not have created edges (unstamped file case).
+        let expected_hash = compute_expected_hash_for_dist(
+            dist_path_str,
+            graph,
+            interner,
+            &hash_lookup,
+            &file_to_externals,
+            &lockfile_hashes,
+            config_hash,
+            &source_list,
+        );
+
+        let Some(hash) = expected_hash else {
+            skipped.push(dist_path_str.clone());
+            continue;
+        };
+
+        let dist_path = cwd.join(dist_path_str);
+
+        // Detect comment syntax from the file extension.
+        let syntax = match CommentSyntax::for_path(&dist_path) {
+            Some(s) => s,
+            None => {
+                errors.push(serde_json::json!({
+                    "dist": dist_path_str,
+                    "error": format!("unsupported file extension for comment syntax: {}", dist_path_str),
+                }));
+                continue;
+            }
+        };
+
+        // Read the dist file from disk.
+        let content = match std::fs::read_to_string(&dist_path) {
+            Ok(c) => c,
+            Err(e) => {
+                errors.push(serde_json::json!({
+                    "dist": dist_path_str,
+                    "error": format!("cannot read {}: {e}", dist_path_str),
+                }));
+                continue;
+            }
+        };
+
+        let source_refs: Vec<&str> = source_list.iter().map(String::as_str).collect();
+
+        // Stamp the file.
+        let stamped_content = replace_or_prepend_header(&content, &source_refs, &hash, &syntax);
+
+        // Write back.
+        if let Err(e) = std::fs::write(&dist_path, &stamped_content) {
+            errors.push(serde_json::json!({
+                "dist": dist_path_str,
+                "error": format!("cannot write {}: {e}", dist_path_str),
+            }));
+            continue;
+        }
+
+        stamped.push(dist_path_str.clone());
+    }
+
+    let envelope = serde_json::json!({
+        "ok": true,
+        "data": {
+            "stamped": stamped,
+            "skipped": skipped,
+            "errors": errors,
+        },
+    });
+    println!("{}", serde_json::to_string(&envelope).unwrap());
+
+    if let Some(handle) = graph_input.flush_handle {
+        let _ = handle.join();
+    }
+
+    Ok(())
+}
+
+/// Computes the expected input hash for a single generated dist file.
+///
+/// BFS-walks from the dist file's node via `graph.imports()` — the graph
+/// reducer has already added edges from the dist file to its entrypoints,
+/// so the walk reaches all transitive source files. When `extra_entrypoints`
+/// is non-empty, those paths are also seeded into the BFS to handle the
+/// stamp-before-header case where the edge reducer hasn't yet created edges.
+/// Collects content hashes and external dependency composite hashes, then
+/// returns the hash string. Returns `None` if the dist file is not in the graph.
+// The 8 parameters mirror the calling convention of the previous
+// `compute_expected_hash_for_source`; a context struct would require an
+// intermediate allocation for what is already an internal helper.
+#[allow(clippy::too_many_arguments)]
+fn compute_expected_hash_for_dist(
+    dist_path: &str,
+    graph: &soll_graph::ImportGraph,
+    interner: &soll_core::Interner,
+    hash_lookup: &HashMap<&str, [u8; 8]>,
+    file_to_externals: &HashMap<soll_core::FileId, Vec<String>>,
+    lockfile_hashes: &HashMap<String, soll_lockfile::types::PackageCompositeHash>,
+    config_hash: u64,
+    extra_entrypoints: &[String],
+) -> Option<String> {
+    // Look up the dist file in the graph.
+    let dist_intern_id = interner.lookup(dist_path)?;
+    let dist_file_id = soll_core::FileId::new(dist_intern_id);
+
+    // BFS-walk transitive imports from the dist file itself.
+    // The graph reducer added edges from dist → entrypoints, so entrypoints
+    // and their transitive deps are reachable.
+    let mut visited: HashSet<soll_core::FileId> = HashSet::new();
+    let mut queue: VecDeque<soll_core::FileId> = VecDeque::new();
+    visited.insert(dist_file_id);
+    queue.push_back(dist_file_id);
+
+    // Also seed any extra entrypoints into the BFS. This is used by the
+    // stamp command to include entrypoints from --source args or existing
+    // header sources, since the edge reducer may not have created edges yet.
+    for ep in extra_entrypoints {
+        if let Some(ep_intern_id) = interner.lookup(ep.as_str()) {
+            let ep_file_id = soll_core::FileId::new(ep_intern_id);
+            if graph.node(ep_file_id).is_some() && visited.insert(ep_file_id) {
+                queue.push_back(ep_file_id);
+            }
+        }
+    }
+
+    while let Some(current) = queue.pop_front() {
+        for edge in graph.imports(current) {
+            if visited.insert(edge.to) {
+                queue.push_back(edge.to);
+            }
+        }
+    }
+
+    // Collect content hashes from the hash lookup for all visited files,
+    // excluding the dist file itself (it's the output, not an input).
+    let source_files: Vec<(&str, [u8; 8])> = visited
+        .iter()
+        .filter(|&&fid| fid != dist_file_id)
+        .filter_map(|&fid| {
+            let node = graph.node(fid)?;
+            let path = node.path.as_str();
+            let content_hash = hash_lookup.get(path)?;
+            Some((path, *content_hash))
+        })
+        .collect();
+
+    // Collect external dep composite hashes for packages imported by any
+    // file in the transitive set.
+    let mut seen_packages: HashSet<&str> = HashSet::new();
+    let external_deps: Vec<(&str, [u8; 32])> = visited
+        .iter()
+        .filter(|&&fid| fid != dist_file_id)
+        .flat_map(|fid| {
+            file_to_externals
+                .get(fid)
+                .map(|v| v.as_slice())
+                .unwrap_or(&[])
+        })
+        .filter(|pkg_name| seen_packages.insert(pkg_name.as_str()))
+        .filter_map(|pkg_name| {
+            lockfile_hashes
+                .get(pkg_name.as_str())
+                .map(|h| (pkg_name.as_str(), h.0))
+        })
+        .collect();
+
+    Some(compute_input_hash(
+        &source_files,
+        &external_deps,
+        config_hash,
+    ))
+}
+
+/// Builds a mapping from `FileId` to the external packages it imports.
+///
+/// Inverts the `external_imported_by` index on the graph so the stamping
+/// logic can look up which packages a given source file depends on.
+fn build_file_to_externals_index(
+    graph: &soll_graph::ImportGraph,
+) -> HashMap<soll_core::FileId, Vec<String>> {
+    let mut map: HashMap<soll_core::FileId, Vec<String>> = HashMap::new();
+    for (pkg_name, file_ids) in graph.external_imported_by_iter() {
+        for &file_id in file_ids {
+            map.entry(file_id).or_default().push(pkg_name.to_string());
+        }
+    }
+    map
+}
+
+/// Probes the workspace root for known lockfile names and computes composite
+/// hashes for all packages found.
+///
+/// Returns an empty map if no lockfile is found or if parsing fails. This
+/// mirrors the lockfile probing in the `GeneratedFileReducer` so the stamp
+/// command computes the same hash.
+fn load_lockfile_hashes_for_stamp(
+    root: &Path,
+) -> HashMap<String, soll_lockfile::types::PackageCompositeHash> {
+    const LOCKFILE_NAMES: &[&str] = &[
+        "pnpm-lock.yaml",
+        "package-lock.json",
+        "yarn.lock",
+        "bun.lock",
+    ];
+
+    for &name in LOCKFILE_NAMES {
+        let lockfile_path = root.join(name);
+        if !lockfile_path.is_file() {
+            continue;
+        }
+        let content = match std::fs::read_to_string(&lockfile_path) {
+            Ok(c) => c,
+            Err(_) => continue,
+        };
+        let parser = match soll_lockfile::parser::parser_for_path(&lockfile_path) {
+            Some(p) => p,
+            None => continue,
+        };
+        let lockfile = match parser.parse(&content) {
+            Ok(lf) => lf,
+            Err(_) => continue,
+        };
+        return compute_composite_hashes(&lockfile);
+    }
+    HashMap::new()
 }
 
 /// Maps a [`GraphTiming`] and an `affected_ms` value to the output [`Timing`] struct.
