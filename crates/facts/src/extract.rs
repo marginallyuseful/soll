@@ -385,7 +385,7 @@ pub fn extract_file_fact(
     }
 
     // Step 5e (GitHub Actions): GHA files use serde_yaml via GitHubActionsParser.
-    // No oxc-based collectors for GHA; the parser produces virtual nodes for
+    // No oxc-based collectors for GHA; the parser produces annotations for
     // workflow files and file-level imports for composite action files.
     if matches!(language, Language::GitHubActions) {
         let gha_parser = soll_parser::GitHubActionsParser;
