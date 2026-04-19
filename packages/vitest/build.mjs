@@ -12,7 +12,11 @@
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { resolve, basename, join } from "node:path";
 import { transformSync } from "oxc-transform";
-import { getWorkspacePackages, rewriteImportPaths, transformToCjs } from "@marginallyuseful/soll-build-tools";
+import {
+  getWorkspacePackages,
+  rewriteImportPaths,
+  transformToCjs,
+} from "@marginallyuseful/soll-build-tools";
 
 const __dirname = new URL(".", import.meta.url).pathname;
 const repoRoot = resolve(__dirname, "..", "..");
