@@ -2,11 +2,19 @@
   "name": "@marginallyuseful/soll-vitest",
   "version": "0.1.0",
   "description": "Vitest integration for soll — scopes test runs to affected files",
-  "main": "dist/index.js",
-  "types": "dist/index.d.ts",
+  "type": "module",
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
   "exports": {
-    ".": "./dist/index.js",
-    "./sequencer": "./dist/sequencer.js"
+    ".": {
+      "import": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
+      "require": { "types": "./dist/index.d.cts", "default": "./dist/index.cjs" }
+    },
+    "./sequencer": {
+      "import": { "types": "./dist/sequencer.d.ts", "default": "./dist/sequencer.js" },
+      "require": { "types": "./dist/sequencer.d.cts", "default": "./dist/sequencer.cjs" }
+    }
   },
   "files": [
     "dist"
