@@ -31,7 +31,7 @@ fn empty_parsed_file(file_id: FileId) -> ParsedFile {
     }
 }
 
-use soll_graph::compose::compose_pipeline;
+use soll_graph::compose::{compose_pipeline, PluginReducers};
 use soll_graph::reducer::builtins::php::PhpReducer;
 use soll_graph::reducer::cache::ReducerCache;
 use soll_graph::reducer::traits::SpecifierReducer;
@@ -257,21 +257,31 @@ mod php_reducer {
 mod php_pipeline {
     use super::*;
 
+    /// Builds a [`PluginReducers`] with only the PHP early specifier reducer.
+    fn php_plugin_reducers() -> PluginReducers {
+        PluginReducers {
+            early_specifier_reducers: vec![Box::new(PhpReducer::new())],
+            late_specifier_reducers: vec![],
+            graph_reducers: vec![],
+            enrichment_reducers: vec![],
+        }
+    }
+
     #[test]
-    fn compose_pipeline_includes_php_reducer() {
+    fn compose_pipeline_includes_php_reducer_from_plugin() {
         let cfg = SollConfig::default();
-        let pipeline = compose_pipeline(&cfg);
+        let pipeline = compose_pipeline(&cfg, php_plugin_reducers());
         let debug = format!("{:?}", pipeline);
         assert!(
             debug.contains("Php"),
-            "compose_pipeline must always include PhpReducer; got: {debug}"
+            "compose_pipeline with Php plugin reducer must include PhpReducer; got: {debug}"
         );
     }
 
     #[test]
     fn php_reducer_appears_before_exact_match() {
         let cfg = SollConfig::default();
-        let pipeline = compose_pipeline(&cfg);
+        let pipeline = compose_pipeline(&cfg, php_plugin_reducers());
         let debug = format!("{:?}", pipeline);
         let php_pos = debug.find("Php").expect("PhpReducer must be in pipeline");
         let exact_pos = debug

@@ -33,6 +33,7 @@ use soll_discovery::{DiscoveryOptions, ExplicitSources, GitSourceDiscovery, Sour
 use soll_facts::custom::registry::FactCollectorRegistry;
 use soll_git_index::CacheValidator;
 
+use crate::compose::PluginReducers;
 use crate::facts_pipeline::{
     BuildTiming, FactsPipelineBuilder, GraphBuildResult, ParseTimingProfile, PipelineInput,
 };
@@ -90,6 +91,12 @@ pub struct CachedGraphBuilder {
     store_oid_snapshot: bool,
     /// Compile-time source hash of the soll binary for cache invalidation.
     source_hash: Option<String>,
+    /// Plugin-contributed reducers to include in the pipeline.
+    ///
+    /// When `None`, the pipeline runs with only core reducers. Callers with
+    /// a `PluginRegistry` should call `registry.build_reducers()` and pass
+    /// the result via [`with_plugin_reducers`](Self::with_plugin_reducers).
+    plugin_reducers: Option<PluginReducers>,
 }
 
 /// Result of a cached graph build.
@@ -221,6 +228,7 @@ impl CachedGraphBuilder {
             write_manifest: true,
             store_oid_snapshot: true,
             source_hash: None,
+            plugin_reducers: None,
         }
     }
 
@@ -292,6 +300,16 @@ impl CachedGraphBuilder {
     /// upgrading soll invalidates cached parse results.
     pub fn with_source_hash(mut self, hash: String) -> Self {
         self.source_hash = Some(hash);
+        self
+    }
+
+    /// Sets the plugin-contributed reducers to include in the pipeline.
+    ///
+    /// When provided, these reducers are passed through to
+    /// [`FactsPipelineBuilder::with_plugin_reducers`] during the build phase.
+    /// When not set, the pipeline runs with only core reducers.
+    pub fn with_plugin_reducers(mut self, reducers: PluginReducers) -> Self {
+        self.plugin_reducers = Some(reducers);
         self
     }
 
@@ -492,6 +510,7 @@ impl CachedGraphBuilder {
             reducer_cache,
             pre_resolved,
             manifest_interner,
+            self.plugin_reducers,
         );
         let pipeline_ms = pipeline_start.elapsed().as_millis() as u64;
 
@@ -667,6 +686,7 @@ fn run_pipeline(
     reducer_cache: &mut ReducerCache,
     pre_resolved: Option<Vec<ResolutionCacheEntry>>,
     manifest_interner: Option<soll_core::interner::Interner>,
+    plugin_reducers: Option<PluginReducers>,
 ) -> (GraphBuildResult, BuildTiming) {
     let mut builder = FactsPipelineBuilder::new().with_config(config);
     if let Some(registry) = registry {
@@ -678,6 +698,9 @@ fn run_pipeline(
     }
     if let Some(entries) = pre_resolved {
         builder = builder.with_pre_resolved(entries);
+    }
+    if let Some(reducers) = plugin_reducers {
+        builder = builder.with_plugin_reducers(reducers);
     }
     builder.build(input, reducer_cache)
 }

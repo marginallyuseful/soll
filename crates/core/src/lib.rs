@@ -13,6 +13,7 @@ pub mod gha;
 pub mod ids;
 pub mod interner;
 pub mod path;
+pub mod plugin_config;
 pub mod selector;
 pub mod symbol_flow;
 pub mod vfs;

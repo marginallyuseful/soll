@@ -17,6 +17,7 @@ soll-core = { path = "../core" }
 soll-discovery = { path = "../discovery" }
 soll-facts = { path = "../facts" }
 soll-graph = { path = "../graph" }
+soll-plugin = { path = "../plugin" }
 soll-jest-config = { path = "../jest-config" }
 soll-vitest-config = { path = "../vitest-config" }
 soll-jni = { path = "../jni" }

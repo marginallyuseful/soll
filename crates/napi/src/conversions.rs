@@ -172,6 +172,7 @@ impl From<JsSollConfig> for soll_core::config::SollConfig {
             resolve,
             analysis,
             cache: defaults.cache,
+            plugins: defaults.plugins,
         }
     }
 }

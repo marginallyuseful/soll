@@ -7,8 +7,20 @@ use std::path::Path;
 
 use soll_core::{MemoryFs, WorkspaceTopology};
 use soll_graph::affected::AffectedSet;
+use soll_graph::compose::PluginReducers;
 use soll_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
+use soll_graph::reducer::builtins::kotlin::KotlinReducer;
 use soll_graph::reducer::cache::ReducerCache;
+
+/// Builds a [`PluginReducers`] containing only the Kotlin specifier reducer.
+fn kotlin_plugin_reducers() -> PluginReducers {
+    PluginReducers {
+        early_specifier_reducers: vec![Box::new(KotlinReducer::new())],
+        late_specifier_reducers: vec![],
+        graph_reducers: vec![],
+        enrichment_reducers: vec![],
+    }
+}
 
 /// Builds a small Kotlin project on a MemoryFs using conventional layout.
 fn build_kotlin_project() -> soll_graph::facts_pipeline::GraphBuildResult {
@@ -53,7 +65,9 @@ fn build_kotlin_project() -> soll_graph::facts_pipeline::GraphBuildResult {
         resolved_manifest: None,
         source_hash: None,
     };
-    let (result, _timing) = FactsPipelineBuilder::new().build(&input, &mut ReducerCache::new());
+    let (result, _timing) = FactsPipelineBuilder::new()
+        .with_plugin_reducers(kotlin_plugin_reducers())
+        .build(&input, &mut ReducerCache::new());
 
     result
 }
@@ -199,7 +213,9 @@ mod kotlin_integration {
             resolved_manifest: None,
             source_hash: None,
         };
-        let (result, _timing) = FactsPipelineBuilder::new().build(&input, &mut ReducerCache::new());
+        let (result, _timing) = FactsPipelineBuilder::new()
+            .with_plugin_reducers(kotlin_plugin_reducers())
+            .build(&input, &mut ReducerCache::new());
 
         assert_eq!(
             result.graph.node_count(),

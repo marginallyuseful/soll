@@ -24,7 +24,7 @@ use soll_store::types::ResolutionCacheEntry;
 use soll_store::types::ResolvedManifest;
 
 use crate::base_build::BaseGraphBuilder;
-use crate::compose::compose_pipeline;
+use crate::compose::{compose_pipeline, PluginReducers};
 use crate::types::ImportGraph;
 
 /// The output of graph construction: the fully constructed graph plus
@@ -123,6 +123,13 @@ pub struct FactsPipelineBuilder {
     /// (read-only shard lock) instead of the slow insert path. This
     /// eliminates ~520ms of per-string interning overhead on warm starts.
     base_interner: Option<Interner>,
+    /// Plugin-contributed reducers to include in the pipeline.
+    ///
+    /// When `None`, [`compose_pipeline`] uses [`PluginReducers::empty()`] (no
+    /// plugin reducers). Callers that have a `PluginRegistry` should call
+    /// `registry.build_reducers()` and pass the result via
+    /// [`with_plugin_reducers`](Self::with_plugin_reducers).
+    plugin_reducers: Option<PluginReducers>,
 }
 
 /// Inputs to a single [`FactsPipelineBuilder::build`] invocation.
@@ -187,6 +194,7 @@ impl FactsPipelineBuilder {
             config: SollConfig::default(),
             pre_resolved: None,
             base_interner: None,
+            plugin_reducers: None,
         }
     }
 
@@ -229,6 +237,16 @@ impl FactsPipelineBuilder {
     /// an empty one, so cache-hit strings are found via the fast path.
     pub fn with_base_interner(mut self, interner: Interner) -> Self {
         self.base_interner = Some(interner);
+        self
+    }
+
+    /// Sets the plugin-contributed reducers to include in the pipeline.
+    ///
+    /// When a `PluginRegistry` is available, call `registry.build_reducers()`
+    /// and pass the result here. When not set, the pipeline runs with only
+    /// core reducers (no plugin specifier/graph/enrichment reducers).
+    pub fn with_plugin_reducers(mut self, reducers: PluginReducers) -> Self {
+        self.plugin_reducers = Some(reducers);
         self
     }
 
@@ -327,7 +345,11 @@ impl FactsPipelineBuilder {
             .as_deref()
             .map(|entries| Self::materialize_pre_resolved(entries, &mut self.interner));
 
-        let pipeline = compose_pipeline(&self.config);
+        let plugin_reducers = self
+            .plugin_reducers
+            .take()
+            .unwrap_or_else(PluginReducers::empty);
+        let pipeline = compose_pipeline(&self.config, plugin_reducers);
 
         let pipeline_timing = {
             let mut ctx = ReducerContext {
@@ -446,7 +468,11 @@ impl FactsPipelineBuilder {
             .as_deref()
             .map(|entries| Self::materialize_pre_resolved(entries, &mut self.interner));
 
-        let pipeline = compose_pipeline(&self.config);
+        let plugin_reducers = self
+            .plugin_reducers
+            .take()
+            .unwrap_or_else(PluginReducers::empty);
+        let pipeline = compose_pipeline(&self.config, plugin_reducers);
 
         let (pipeline_timing, attribution) = {
             let mut ctx = ReducerContext {

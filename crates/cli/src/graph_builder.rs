@@ -37,6 +37,7 @@ use soll_graph::facts_pipeline::{
 };
 use soll_graph::reducer::cache::ReducerCache;
 use soll_graph::reducer::pipeline::PipelineAttribution;
+use soll_plugin::registry::PluginRegistry;
 use soll_resolver::composite_discovery::discover_topology_with_files;
 use soll_resolver::extension_probing::build_extension_index;
 use soll_store::git_cache::GitCache;
@@ -126,10 +127,16 @@ pub struct GraphTiming {
 pub struct GraphBuildOptions<'a> {
     /// Filesystem abstraction; pass `&OsFs` in production, `&MemoryFs` in tests.
     pub vfs: &'a dyn Vfs,
-    /// Optional fact collector registry override. When `None`, the pipeline
-    /// default is used (all built-in collectors via `with_defaults()`). Pass
-    /// `Some(registry)` to override with a custom or empty registry.
-    pub registry: Option<FactCollectorRegistry>,
+    /// Plugin registry that provides fact collectors and reducers.
+    ///
+    /// The CLI builds a `PluginRegistry` (with defaults and config-driven
+    /// overrides), then passes it here. [`build_graph_with_mode`] derives
+    /// both a `FactCollectorRegistry` and `PluginReducers` from it.
+    pub plugin_registry: &'a PluginRegistry,
+    /// Optional fact collector registry override from the legacy `--collectors`
+    /// flag. When `Some`, this registry takes precedence over the one derived
+    /// from `plugin_registry`. When `None`, the plugin-derived registry is used.
+    pub registry_override: Option<FactCollectorRegistry>,
     /// Git-aware cache for blob lookups and manifest resolution.
     ///
     /// When present, the pipeline uses the git-aware blob store for
@@ -185,11 +192,22 @@ pub fn build_graph_with_mode(
     mode: DiscoveryMode,
     opts: GraphBuildOptions<'_>,
 ) -> Result<GraphInput, String> {
+    // Derive fact collector registry: use the legacy --collectors override if
+    // present, otherwise build from the plugin registry.
+    let fact_registry = opts
+        .registry_override
+        .unwrap_or_else(|| opts.plugin_registry.build_fact_registry());
+
+    // Derive plugin reducers from the plugin registry.
+    let plugin_reducers = opts.plugin_registry.build_reducers();
+
     let mut builder = CachedGraphBuilder::new(root, opts.config)
         .with_discovery_mode(mode)
         .with_manifest_write(true)
         .with_oid_snapshot(true)
-        .with_source_hash(soll_source_hash().to_owned());
+        .with_source_hash(soll_source_hash().to_owned())
+        .with_registry(fact_registry)
+        .with_plugin_reducers(plugin_reducers);
 
     if let Some(gc) = opts.git_cache {
         builder = builder.with_git_cache(gc);
@@ -199,9 +217,6 @@ pub fn build_graph_with_mode(
     }
     if let Some(base) = base_ref {
         builder = builder.with_base_ref(base.to_owned());
-    }
-    if let Some(registry) = opts.registry {
-        builder = builder.with_registry(registry);
     }
 
     let cached = builder.build(opts.vfs, &mut ReducerCache::new())?;
@@ -246,7 +261,7 @@ pub fn build_graph_with_mode(
 pub fn build_graph_for_diagnose(
     root: &Path,
     vfs: &dyn Vfs,
-    registry: FactCollectorRegistry,
+    plugin_registry: &PluginRegistry,
     config: SollConfig,
 ) -> Result<(GraphBuildResult, PipelineAttribution), String> {
     let snapshot = discover_sources(root, None, None, DiscoveryMode::Auto)?;
@@ -288,8 +303,13 @@ pub fn build_graph_for_diagnose(
         source_hash: None,
     };
 
+    // Derive fact registry and plugin reducers from the plugin registry.
+    let fact_registry = plugin_registry.build_fact_registry();
+    let plugin_reducers = plugin_registry.build_reducers();
+
     let builder = FactsPipelineBuilder::new()
-        .with_registry(registry)
+        .with_registry(fact_registry)
+        .with_plugin_reducers(plugin_reducers)
         .with_config(config);
 
     let (result, _timing, attribution) =

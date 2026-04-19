@@ -354,7 +354,7 @@ mod package_manager_reducer {
 
 mod compose_pipeline_package_manager {
     use soll_core::config::{ResolveConfig, SollConfig};
-    use soll_graph::compose::compose_pipeline;
+    use soll_graph::compose::{compose_pipeline, PluginReducers};
 
     #[test]
     fn includes_package_manager_reducer_when_enabled() {
@@ -367,7 +367,7 @@ mod compose_pipeline_package_manager {
             },
             ..Default::default()
         };
-        let pipeline = compose_pipeline(&config);
+        let pipeline = compose_pipeline(&config, PluginReducers::empty());
         let names: Vec<_> = pipeline.specifier_reducer_names().collect();
         assert!(
             names.contains(&"PackageManager"),
@@ -387,7 +387,7 @@ mod compose_pipeline_package_manager {
             },
             ..Default::default()
         };
-        let pipeline = compose_pipeline(&config);
+        let pipeline = compose_pipeline(&config, PluginReducers::empty());
         let names: Vec<_> = pipeline.specifier_reducer_names().collect();
         assert!(
             !names.contains(&"PackageManager"),

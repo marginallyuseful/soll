@@ -26,7 +26,7 @@ use soll_core::{
 use soll_facts::types::{ContentHash, FactsMap, FileFact};
 use soll_parser::types::ParsedFile;
 
-use soll_graph::compose::compose_pipeline;
+use soll_graph::compose::{compose_pipeline, PluginReducers};
 use soll_graph::reducer::builtins::rust::RustReducer;
 use soll_graph::reducer::cache::ReducerCache;
 use soll_graph::reducer::traits::SpecifierReducer;
@@ -701,21 +701,31 @@ mod rust_reducer {
 mod rust_pipeline {
     use super::*;
 
+    /// Builds a [`PluginReducers`] with only the Rust early specifier reducer.
+    fn rust_plugin_reducers() -> PluginReducers {
+        PluginReducers {
+            early_specifier_reducers: vec![Box::new(RustReducer::new())],
+            late_specifier_reducers: vec![],
+            graph_reducers: vec![],
+            enrichment_reducers: vec![],
+        }
+    }
+
     #[test]
-    fn compose_pipeline_includes_rust_reducer() {
+    fn compose_pipeline_includes_rust_reducer_from_plugin() {
         let cfg = SollConfig::default();
-        let pipeline = compose_pipeline(&cfg);
+        let pipeline = compose_pipeline(&cfg, rust_plugin_reducers());
         let debug = format!("{:?}", pipeline);
         assert!(
             debug.contains("Rust"),
-            "compose_pipeline must always include RustReducer; got: {debug}"
+            "compose_pipeline with Rust plugin reducer must include RustReducer; got: {debug}"
         );
     }
 
     #[test]
     fn rust_reducer_appears_before_exact_match() {
         let cfg = SollConfig::default();
-        let pipeline = compose_pipeline(&cfg);
+        let pipeline = compose_pipeline(&cfg, rust_plugin_reducers());
         let debug = format!("{:?}", pipeline);
         let rust_pos = debug.find("Rust").expect("RustReducer must be in pipeline");
         let exact_pos = debug

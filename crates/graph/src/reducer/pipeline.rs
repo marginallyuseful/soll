@@ -144,6 +144,39 @@ impl Pipeline {
         self
     }
 
+    /// Add a pre-boxed specifier reducer to the pipeline.
+    ///
+    /// Used by [`compose_pipeline`] when adding reducers from a [`PluginReducers`].
+    ///
+    /// [`compose_pipeline`]: crate::compose::compose_pipeline
+    /// [`PluginReducers`]: crate::compose::PluginReducers
+    pub fn add_specifier_reducer_boxed(mut self, reducer: Box<dyn SpecifierReducer>) -> Self {
+        self.specifier_reducers.push(reducer);
+        self
+    }
+
+    /// Add a pre-boxed graph reducer to the pipeline.
+    ///
+    /// Used by [`compose_pipeline`] when adding reducers from a [`PluginReducers`].
+    ///
+    /// [`compose_pipeline`]: crate::compose::compose_pipeline
+    /// [`PluginReducers`]: crate::compose::PluginReducers
+    pub fn add_graph_reducer_boxed(mut self, reducer: Box<dyn GraphReducer>) -> Self {
+        self.graph_reducers.push(reducer);
+        self
+    }
+
+    /// Add a pre-boxed enrichment reducer to the pipeline.
+    ///
+    /// Used by [`compose_pipeline`] when adding reducers from a [`PluginReducers`].
+    ///
+    /// [`compose_pipeline`]: crate::compose::compose_pipeline
+    /// [`PluginReducers`]: crate::compose::PluginReducers
+    pub fn add_enrichment_reducer_boxed(mut self, reducer: Box<dyn EnrichmentReducer>) -> Self {
+        self.enrichment_reducers.push(reducer);
+        self
+    }
+
     /// Returns an iterator over the names of all registered specifier reducers.
     ///
     /// Useful for tests and diagnostics that need to verify which reducers

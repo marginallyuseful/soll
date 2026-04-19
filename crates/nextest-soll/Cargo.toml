@@ -20,4 +20,5 @@ soll-cli = { path = "../cli" }
 soll-discovery = { path = "../discovery" }
 soll-graph = { path = "../graph" }
 soll-core = { path = "../core" }
+soll-plugin = { path = "../plugin" }
 clap = { version = "4", features = ["derive"] }

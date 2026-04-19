@@ -40,8 +40,9 @@ use soll_core::path::RootRelativePath;
 use soll_core::vfs::OsFs;
 use soll_core::{ErrorCode, FileId, WorkspaceTopology};
 use soll_discovery::CargoWorkspaceDiscovery;
-use soll_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
+use soll_graph::facts_pipeline::{FactsPipelineBuilder, GraphBuildResult, PipelineInput};
 use soll_graph::reducer::cache::ReducerCache;
+use soll_plugin::registry::PluginRegistry;
 
 // ── helpers ──────────────────────────────────────────────────────────────────
 
@@ -129,28 +130,27 @@ fn rel(root: &Path, absolute: &Path) -> String {
         .to_owned()
 }
 
-// ── tests ─────────────────────────────────────────────────────────────────────
-
-/// Validates node coverage: the graph must contain at least 90 % of the `.rs`
-/// files discovered on disk under `crates/`.
+/// Builds the import graph for all `.rs` files under `crates/` using the full
+/// plugin-aware pipeline.
 ///
-/// A small gap is allowed because the pipeline may filter out oversized files
-/// or proc-macro crates that consist solely of attribute macros.
-#[test]
-fn rust_dogfood_node_coverage() {
-    let root = repo_root();
+/// Returns the pipeline result along with the list of discovered `.rs` files
+/// for assertions that need both.
+fn build_dogfood_graph(root: &Path) -> (GraphBuildResult, Vec<PathBuf>) {
     let crates_dir = root.join("crates");
-
     let rs_files = collect_rs_files(&crates_dir);
     assert!(
         !rs_files.is_empty(),
         "expected .rs files under crates/, found none"
     );
 
-    let topology = discover_cargo_topology(&root);
+    let topology = discover_cargo_topology(root);
+    let plugin_registry = PluginRegistry::new().with_defaults();
+    let fact_registry = plugin_registry.build_fact_registry();
+    let plugin_reducers = plugin_registry.build_reducers();
+
     let input = PipelineInput {
         files: &rs_files,
-        root: &root,
+        root,
         topology: &topology,
         vfs: &OsFs,
         file_set: None,
@@ -161,7 +161,24 @@ fn rust_dogfood_node_coverage() {
         resolved_manifest: None,
         source_hash: None,
     };
-    let (result, _timing) = FactsPipelineBuilder::new().build(&input, &mut ReducerCache::new());
+    let (result, _timing) = FactsPipelineBuilder::new()
+        .with_registry(fact_registry)
+        .with_plugin_reducers(plugin_reducers)
+        .build(&input, &mut ReducerCache::new());
+    (result, rs_files)
+}
+
+// ── tests ─────────────────────────────────────────────────────────────────────
+
+/// Validates node coverage: the graph must contain at least 90 % of the `.rs`
+/// files discovered on disk under `crates/`.
+///
+/// A small gap is allowed because the pipeline may filter out oversized files
+/// or proc-macro crates that consist solely of attribute macros.
+#[test]
+fn rust_dogfood_node_coverage() {
+    let root = repo_root();
+    let (result, rs_files) = build_dogfood_graph(&root);
 
     let node_count = result.graph.node_count();
     let file_count = rs_files.len();
@@ -192,24 +209,7 @@ fn rust_dogfood_node_coverage() {
 #[test]
 fn rust_dogfood_mod_declaration_edge() {
     let root = repo_root();
-    let crates_dir = root.join("crates");
-    let rs_files = collect_rs_files(&crates_dir);
-
-    let topology = discover_cargo_topology(&root);
-    let input = PipelineInput {
-        files: &rs_files,
-        root: &root,
-        topology: &topology,
-        vfs: &OsFs,
-        file_set: None,
-        extension_index: None,
-        cache_validator: None,
-        index_sizes: None,
-        blob_cache: None,
-        resolved_manifest: None,
-        source_hash: None,
-    };
-    let (result, _timing) = FactsPipelineBuilder::new().build(&input, &mut ReducerCache::new());
+    let (result, _rs_files) = build_dogfood_graph(&root);
 
     let lib_rs = root.join("crates/core/src/lib.rs");
     let category_rs = root.join("crates/core/src/category.rs");
@@ -264,24 +264,7 @@ fn rust_dogfood_mod_declaration_edge() {
 #[test]
 fn rust_dogfood_intra_crate_use_resolution() {
     let root = repo_root();
-    let crates_dir = root.join("crates");
-    let rs_files = collect_rs_files(&crates_dir);
-
-    let topology = discover_cargo_topology(&root);
-    let input = PipelineInput {
-        files: &rs_files,
-        root: &root,
-        topology: &topology,
-        vfs: &OsFs,
-        file_set: None,
-        extension_index: None,
-        cache_validator: None,
-        index_sizes: None,
-        blob_cache: None,
-        resolved_manifest: None,
-        source_hash: None,
-    };
-    let (result, _timing) = FactsPipelineBuilder::new().build(&input, &mut ReducerCache::new());
+    let (result, _rs_files) = build_dogfood_graph(&root);
 
     // Use `crates/parser/src/lib.rs` → `pub mod traits;` → `crates/parser/src/traits.rs`
     // as the canonical intra-crate mod-declaration edge.
@@ -333,24 +316,7 @@ fn rust_dogfood_intra_crate_use_resolution() {
 #[test]
 fn rust_dogfood_cross_crate_resolution() {
     let root = repo_root();
-    let crates_dir = root.join("crates");
-    let rs_files = collect_rs_files(&crates_dir);
-
-    let topology = discover_cargo_topology(&root);
-    let input = PipelineInput {
-        files: &rs_files,
-        root: &root,
-        topology: &topology,
-        vfs: &OsFs,
-        file_set: None,
-        extension_index: None,
-        cache_validator: None,
-        index_sizes: None,
-        blob_cache: None,
-        resolved_manifest: None,
-        source_hash: None,
-    };
-    let (result, _timing) = FactsPipelineBuilder::new().build(&input, &mut ReducerCache::new());
+    let (result, _rs_files) = build_dogfood_graph(&root);
 
     let rust_rs = root.join("crates/parser/src/rust.rs");
     let rust_key = rel(&root, &rust_rs);
@@ -406,24 +372,7 @@ fn rust_dogfood_cross_crate_resolution() {
 #[test]
 fn rust_dogfood_external_crate_classification() {
     let root = repo_root();
-    let crates_dir = root.join("crates");
-    let rs_files = collect_rs_files(&crates_dir);
-
-    let topology = discover_cargo_topology(&root);
-    let input = PipelineInput {
-        files: &rs_files,
-        root: &root,
-        topology: &topology,
-        vfs: &OsFs,
-        file_set: None,
-        extension_index: None,
-        cache_validator: None,
-        index_sizes: None,
-        blob_cache: None,
-        resolved_manifest: None,
-        source_hash: None,
-    };
-    let (result, _timing) = FactsPipelineBuilder::new().build(&input, &mut ReducerCache::new());
+    let (result, _rs_files) = build_dogfood_graph(&root);
 
     // `crates/core/src/config.rs` imports serde, so `serde` must appear in the
     // external reverse-index with at least one file importer.
@@ -449,25 +398,8 @@ fn rust_dogfood_external_crate_classification() {
 #[test]
 fn rust_dogfood_diagnostic_quality() {
     let root = repo_root();
-    let crates_dir = root.join("crates");
-    let rs_files = collect_rs_files(&crates_dir);
+    let (result, rs_files) = build_dogfood_graph(&root);
     let file_count = rs_files.len();
-
-    let topology = discover_cargo_topology(&root);
-    let input = PipelineInput {
-        files: &rs_files,
-        root: &root,
-        topology: &topology,
-        vfs: &OsFs,
-        file_set: None,
-        extension_index: None,
-        cache_validator: None,
-        index_sizes: None,
-        blob_cache: None,
-        resolved_manifest: None,
-        source_hash: None,
-    };
-    let (result, _timing) = FactsPipelineBuilder::new().build(&input, &mut ReducerCache::new());
 
     let unresolved: Vec<_> = result
         .diagnostics
