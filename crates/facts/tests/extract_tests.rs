@@ -188,11 +188,11 @@ fn extract_js_file_returns_some_with_javascript_language() {
 }
 
 #[test]
-fn extract_oversized_file_returns_none_with_diagnostic() {
+fn extract_oversized_file_returns_fact_with_diagnostic() {
     let mut fs = MemoryFs::new();
     let root = Path::new("/project");
     let file_path = Path::new("/project/dist/bundle.js");
-    // Create content exceeding 50 KiB threshold.
+    // Create content exceeding the 100 KiB parse threshold.
     let content = "x".repeat(101 * 1024);
     fs.add_file("/project/dist/bundle.js", &content);
 
@@ -211,10 +211,77 @@ fn extract_oversized_file_returns_none_with_diagnostic() {
         &registry,
     );
 
-    assert!(fact.is_none(), "expected None for oversized file");
+    // Oversized files are now included with a content hash for change detection.
+    assert!(
+        fact.is_some(),
+        "expected Some for oversized file — must be included for change detection"
+    );
     assert_eq!(diagnostics.len(), 1);
     assert_eq!(diagnostics.diagnostics()[0].code, ErrorCode::OversizedFile);
-    assert!(diagnostics.diagnostics()[0].message.contains("exceeds"));
+    assert!(
+        diagnostics.diagnostics()[0].message.contains("included"),
+        "diagnostic message should say 'included' not 'skipped'"
+    );
+    assert!(diagnostics.diagnostics()[0]
+        .message
+        .contains("without parsing"));
+}
+
+#[test]
+fn extract_oversized_file_returns_fact_with_hash_only() {
+    let mut fs = MemoryFs::new();
+    let root = Path::new("/project");
+    let file_path = Path::new("/project/dist/index.js");
+    // Create a large bundle that exceeds the parse threshold.
+    let content = "var x = 1;\n".repeat(10 * 1024); // ~110 KiB
+    fs.add_file("/project/dist/index.js", &content);
+
+    let mut interner = Interner::new();
+    let mut diagnostics = DiagnosticBag::new();
+    let file_id = make_file_id("/project/dist/index.js", &mut interner);
+    let registry = FactCollectorRegistry::new();
+
+    let fact = extract_file_fact(
+        file_path,
+        root,
+        file_id,
+        &mut interner,
+        &fs,
+        &mut diagnostics,
+        &registry,
+    )
+    .expect("expected Some for oversized file");
+
+    // The fact must have a populated content hash for change detection.
+    assert_ne!(
+        fact.content_hash,
+        ContentHash::from_bytes(&[]),
+        "content hash must be populated from the file bytes"
+    );
+    // The hash must match what we'd compute directly.
+    assert_eq!(
+        fact.content_hash,
+        ContentHash::from_bytes(content.as_bytes()),
+        "content hash must match direct computation from file bytes"
+    );
+
+    // Imports and exports must be empty — the file is not parsed.
+    assert!(
+        fact.parsed.imports.is_empty(),
+        "oversized file fact must have no imports"
+    );
+    assert!(
+        fact.parsed.exports.is_empty(),
+        "oversized file fact must have no exports"
+    );
+    assert!(
+        fact.parsed.dynamic_imports.is_empty(),
+        "oversized file fact must have no dynamic imports"
+    );
+    assert!(
+        fact.parsed.virtual_nodes.is_empty(),
+        "oversized file fact must have no virtual nodes"
+    );
 }
 
 #[test]

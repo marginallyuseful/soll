@@ -287,28 +287,13 @@ pub fn collect_facts(
                 // Compute root-relative path for cache key lookups.
                 let rel_path = RootRelativePath::from_absolute(path, ctx.root);
 
-                // Pre-check file size using git index data to avoid a stat syscall.
-                //
-                // When `index_sizes` is available and the file's root-relative path
-                // is present in the map, we can skip the `vfs.file_size()` syscall
-                // inside `extract_file_fact` for files that are already known to be
-                // oversized. Files not in the map fall through to the normal stat path.
-                if let (Some(ref rp), Some(sizes)) = (&rel_path, ctx.index_sizes) {
-                    if let Some(&size) = sizes.get(rp.as_str()) {
-                        if size as usize > crate::extract::MAX_PARSE_SIZE {
-                            return (
-                                ExtractPayload::Empty,
-                                local_diagnostics,
-                                None,
-                                None,
-                                tier1_hits,
-                                tier2_hits,
-                                misses,
-                                cache_read_us,
-                            );
-                        }
-                    }
-                }
+                // Note: a previous pre-flight optimisation short-circuited here by
+                // returning `ExtractPayload::Empty` for files that the git index
+                // reported as oversized. That optimisation has been removed because
+                // oversized files are now included as leaf nodes with a content hash
+                // for change detection. The normal extraction path handles them by
+                // reading the file, computing the hash, and returning a minimal
+                // `FileFact` with empty imports — see `extract_file_fact`.
 
                 // --- Blob-cache tier 1: manifest-based path-only lookup ---
                 // When the blob cache is active and the file is NOT in the
