@@ -7,8 +7,8 @@
 
 pub mod bun;
 pub mod dynamic_imports;
-pub mod gha;
 pub mod generated;
+pub mod gha;
 pub mod jest;
 pub mod kotlin;
 pub mod php;

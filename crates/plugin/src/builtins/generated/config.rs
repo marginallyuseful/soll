@@ -87,8 +87,14 @@ sources = [
 "#;
         let config: GeneratedConfig = toml::from_str(toml_str).unwrap();
         assert_eq!(config.sources.len(), 1);
-        assert_eq!(config.sources[0].dist, ".github/actions/build-cli/dist/index.js");
-        assert_eq!(config.sources[0].entrypoints, vec![".github/actions/build-cli/src/index.ts"]);
+        assert_eq!(
+            config.sources[0].dist,
+            ".github/actions/build-cli/dist/index.js"
+        );
+        assert_eq!(
+            config.sources[0].entrypoints,
+            vec![".github/actions/build-cli/src/index.ts"]
+        );
     }
 
     #[test]

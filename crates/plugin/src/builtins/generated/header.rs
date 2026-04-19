@@ -295,8 +295,8 @@ fn find_prepend_offset(content: &str) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use super::super::comment_syntax::CommentSyntax;
+    use super::*;
 
     #[test]
     fn header_parse_complete_js_header() {

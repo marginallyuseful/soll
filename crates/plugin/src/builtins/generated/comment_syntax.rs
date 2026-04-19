@@ -70,13 +70,11 @@ impl CommentSyntax {
             }),
 
             // HTML / XML / Markdown block comments.
-            "html" | "htm" | "xml" | "svg" | "md" | "markdown" => {
-                Some(CommentSyntax::Block {
-                    open: "<!--".to_string(),
-                    line_prefix: "    ".to_string(),
-                    close: "-->".to_string(),
-                })
-            }
+            "html" | "htm" | "xml" | "svg" | "md" | "markdown" => Some(CommentSyntax::Block {
+                open: "<!--".to_string(),
+                line_prefix: "    ".to_string(),
+                close: "-->".to_string(),
+            }),
 
             _ => None,
         }
@@ -196,7 +194,9 @@ mod tests {
 
     #[test]
     fn systems_lang_extensions_return_line_double_slash() {
-        for ext in &["rs", "kt", "kts", "go", "c", "h", "cpp", "hpp", "cc", "java", "swift"] {
+        for ext in &[
+            "rs", "kt", "kts", "go", "c", "h", "cpp", "hpp", "cc", "java", "swift",
+        ] {
             assert_eq!(
                 CommentSyntax::for_extension(ext),
                 Some(CommentSyntax::Line("//".to_string())),
@@ -219,8 +219,19 @@ mod tests {
     #[test]
     fn scripting_and_config_extensions_return_hash() {
         for ext in &[
-            "py", "rb", "sh", "bash", "zsh", "yml", "yaml", "toml", "dockerfile", "makefile",
-            "r", "pl", "pm",
+            "py",
+            "rb",
+            "sh",
+            "bash",
+            "zsh",
+            "yml",
+            "yaml",
+            "toml",
+            "dockerfile",
+            "makefile",
+            "r",
+            "pl",
+            "pm",
         ] {
             assert_eq!(
                 CommentSyntax::for_extension(ext),

@@ -1906,6 +1906,7 @@ dependencies = [
  "soll-resolver",
  "soll-store",
  "tempfile",
+ "toml 0.8.23",
 ]
 
 [[package]]
@@ -2107,6 +2108,10 @@ dependencies = [
  "soll-core",
  "soll-facts",
  "soll-graph",
+ "soll-lockfile",
+ "soll-parser",
+ "toml 0.8.23",
+ "xxhash-rust",
 ]
 
 [[package]]

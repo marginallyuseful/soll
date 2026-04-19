@@ -62,10 +62,7 @@ pub fn compute_input_hash(
     // Pre-size the buffer to reduce reallocations.  Each source file entry is
     // `path_len + 1 (NUL) + 8 (hash)`, each dep entry is
     // `name_len + 1 + 32 (hash)`, plus 8 bytes for config_hash.
-    let estimated_cap = source_files
-        .iter()
-        .map(|(p, _)| p.len() + 9)
-        .sum::<usize>()
+    let estimated_cap = source_files.iter().map(|(p, _)| p.len() + 9).sum::<usize>()
         + external_deps
             .iter()
             .map(|(n, _)| n.len() + 33)

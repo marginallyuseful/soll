@@ -800,8 +800,7 @@ fn run_check(args: CheckArgs) -> Result<(), i32> {
     // Create an affected set containing ALL nodes in the graph. The check
     // command examines every generated file, not just those reachable from
     // a set of changed files.
-    let all_file_ids: Vec<soll_core::FileId> =
-        graph.nodes().map(|node| node.file_id).collect();
+    let all_file_ids: Vec<soll_core::FileId> = graph.nodes().map(|node| node.file_id).collect();
     let affected = AffectedSet::compute(&all_file_ids, graph);
 
     // Run the plugin's affected projection.
@@ -1316,24 +1315,24 @@ fn load_generated_config(cwd: &Path) -> Result<GeneratedConfig, i32> {
         1i32
     })?;
 
-    let generated_table = table
-        .get("plugins")
-        .and_then(|p| p.get("generated"));
+    let generated_table = table.get("plugins").and_then(|p| p.get("generated"));
 
     match generated_table {
         Some(val) => {
-            let config: GeneratedConfig = val.clone().try_into().map_err(|e: toml::de::Error| {
-                let response: CliResponse<serde_json::Value> = CliResponse::err(vec![CliError {
-                    code: "INVALID_CONFIG".to_string(),
-                    message: format!("invalid [plugins.generated] config: {e}"),
-                    file: None,
-                    line: None,
-                    column: None,
-                    help: None,
-                }]);
-                response.print();
-                1i32
-            })?;
+            let config: GeneratedConfig =
+                val.clone().try_into().map_err(|e: toml::de::Error| {
+                    let response: CliResponse<serde_json::Value> =
+                        CliResponse::err(vec![CliError {
+                            code: "INVALID_CONFIG".to_string(),
+                            message: format!("invalid [plugins.generated] config: {e}"),
+                            file: None,
+                            line: None,
+                            column: None,
+                            help: None,
+                        }]);
+                    response.print();
+                    1i32
+                })?;
             Ok(config)
         }
         None => Ok(GeneratedConfig { sources: vec![] }),
@@ -1755,10 +1754,18 @@ fn compute_expected_hash_for_source(
                 .unwrap_or(&[])
         })
         .filter(|pkg_name| seen_packages.insert(pkg_name.as_str()))
-        .filter_map(|pkg_name| lockfile_hashes.get(pkg_name.as_str()).map(|h| (pkg_name.as_str(), h.0)))
+        .filter_map(|pkg_name| {
+            lockfile_hashes
+                .get(pkg_name.as_str())
+                .map(|h| (pkg_name.as_str(), h.0))
+        })
         .collect();
 
-    Some(compute_input_hash(&source_files, &external_deps, config_hash))
+    Some(compute_input_hash(
+        &source_files,
+        &external_deps,
+        config_hash,
+    ))
 }
 
 /// Builds a mapping from `FileId` to the external packages it imports.
@@ -1771,9 +1778,7 @@ fn build_file_to_externals_index(
     let mut map: HashMap<soll_core::FileId, Vec<String>> = HashMap::new();
     for (pkg_name, file_ids) in graph.external_imported_by_iter() {
         for &file_id in file_ids {
-            map.entry(file_id)
-                .or_default()
-                .push(pkg_name.to_string());
+            map.entry(file_id).or_default().push(pkg_name.to_string());
         }
     }
     map
