@@ -19,6 +19,17 @@
           }
         ]
       }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cargo fmt",
+            "timeout": 30
+          }
+        ]
+      }
     ]
   }
 }

@@ -89,7 +89,10 @@ mod tests {
         let s = "package(soll-core) & binary(annotations_tests)".to_owned();
         let bytes = postcard::to_allocvec(&s).unwrap();
         let val = postcard_to_json(&bytes).expect("String must round-trip");
-        assert_eq!(val, serde_json::json!("package(soll-core) & binary(annotations_tests)"));
+        assert_eq!(
+            val,
+            serde_json::json!("package(soll-core) & binary(annotations_tests)")
+        );
     }
 
     #[test]
