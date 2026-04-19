@@ -1,7 +1,12 @@
 //! Tests for GitHub Actions file classification and annotation types.
 
+use soll_core::annotations::Annotations;
 use soll_core::category::{DataLanguage, FileCategory, Language};
-use soll_core::gha::{GhaJobInfo, GHA_JOB_KEY};
+use soll_core::gha::{
+    GhaJobInfo, GHA_AFFECTED_JOBS_KEY, GHA_ALL_JOBS_KEY, GHA_JOB_HASHES_KEY, GHA_JOB_KEY,
+    GHA_JOB_USES_KEY, GHA_NEEDS_GRAPH_KEY,
+};
+use std::collections::HashMap;
 use std::path::Path;
 
 // --- Path-based GHA classification ---
@@ -124,4 +129,69 @@ fn gha_job_info_roundtrip_json() {
 
     let roundtrip: GhaJobInfo = serde_json::from_value(json).unwrap();
     assert_eq!(roundtrip.job_key, "build-cli");
+}
+
+#[test]
+fn gha_job_hashes_annotation_roundtrips() {
+    let mut annotations = Annotations::new();
+    let hashes: HashMap<String, Vec<u8>> = HashMap::from([
+        ("build".to_owned(), vec![1, 2, 3]),
+        ("test".to_owned(), vec![4, 5, 6]),
+    ]);
+    annotations.set(GHA_JOB_HASHES_KEY, &hashes);
+    let got: HashMap<String, Vec<u8>> = annotations.get(GHA_JOB_HASHES_KEY).unwrap();
+    assert_eq!(got, hashes);
+}
+
+#[test]
+fn gha_needs_graph_annotation_roundtrips() {
+    let mut annotations = Annotations::new();
+    let graph: HashMap<String, Vec<String>> = HashMap::from([
+        ("build".to_owned(), vec!["scope".to_owned()]),
+        ("scope".to_owned(), vec![]),
+    ]);
+    annotations.set(GHA_NEEDS_GRAPH_KEY, &graph);
+    let got: HashMap<String, Vec<String>> = annotations.get(GHA_NEEDS_GRAPH_KEY).unwrap();
+    assert_eq!(got, graph);
+}
+
+#[test]
+fn gha_job_uses_annotation_roundtrips() {
+    let mut annotations = Annotations::new();
+    let uses: HashMap<String, Vec<String>> = HashMap::from([(
+        "build".to_owned(),
+        vec![".github/actions/mise/action.yml".to_owned()],
+    )]);
+    annotations.set(GHA_JOB_USES_KEY, &uses);
+    let got: HashMap<String, Vec<String>> = annotations.get(GHA_JOB_USES_KEY).unwrap();
+    assert_eq!(got, uses);
+}
+
+#[test]
+fn gha_all_jobs_annotation_roundtrips() {
+    let mut annotations = Annotations::new();
+    let jobs: Vec<GhaJobInfo> = vec![
+        GhaJobInfo {
+            job_key: "build".to_owned(),
+            workflow: ".github/workflows/ci.yml".to_owned(),
+            needs: vec!["scope".to_owned()],
+        },
+        GhaJobInfo {
+            job_key: "scope".to_owned(),
+            workflow: ".github/workflows/ci.yml".to_owned(),
+            needs: vec![],
+        },
+    ];
+    annotations.set(GHA_ALL_JOBS_KEY, &jobs);
+    let got: Vec<GhaJobInfo> = annotations.get(GHA_ALL_JOBS_KEY).unwrap();
+    assert_eq!(got, jobs);
+}
+
+#[test]
+fn gha_affected_jobs_annotation_roundtrips() {
+    let mut annotations = Annotations::new();
+    let jobs: Vec<String> = vec!["build".to_owned(), "scope".to_owned()];
+    annotations.set(GHA_AFFECTED_JOBS_KEY, &jobs);
+    let got: Vec<String> = annotations.get(GHA_AFFECTED_JOBS_KEY).unwrap();
+    assert_eq!(got, jobs);
 }

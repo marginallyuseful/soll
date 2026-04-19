@@ -23,7 +23,10 @@ pub use category::{DataLanguage, FileCategory, Language};
 pub use concurrent_interner::ConcurrentInterner;
 pub use config::SollConfig;
 pub use error::{Diagnostic, DiagnosticBag, ErrorCode, LineColumn, Span};
-pub use gha::{GhaJobInfo, GHA_JOB_KEY};
+pub use gha::{
+    GhaJobInfo, GHA_AFFECTED_JOBS_KEY, GHA_ALL_JOBS_KEY, GHA_JOB_HASHES_KEY, GHA_JOB_KEY,
+    GHA_JOB_USES_KEY, GHA_NEEDS_GRAPH_KEY,
+};
 pub use ids::{FileId, ModuleSpecifier, SymbolId};
 pub use interner::{InternId, Interner, InternerExt};
 pub use path::{normalize_path, RootRelativePath};
