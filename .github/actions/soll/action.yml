@@ -23,6 +23,8 @@ outputs:
     description: "Whether npm packages need publishing"
   deploy-site:
     description: "Whether the documentation site needs deploying"
+  affected-files:
+    description: "JSON array of affected file paths from soll affected"
 
 runs:
   using: "node24"

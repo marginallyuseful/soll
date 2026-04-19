@@ -111,6 +111,7 @@ async function run(): Promise<void> {
       core.setOutput("update-homebrew", true);
       core.setOutput("publish-npm", true);
       core.setOutput("deploy-site", true);
+      core.setOutput("affected-files", "[]");
       return;
     }
 
@@ -125,6 +126,7 @@ async function run(): Promise<void> {
       core.setOutput("update-homebrew", true);
       core.setOutput("publish-npm", true);
       core.setOutput("deploy-site", true);
+      core.setOutput("affected-files", "[]");
       return;
     }
 
@@ -141,6 +143,9 @@ async function run(): Promise<void> {
     core.setOutput("update-homebrew", scope.updateHomebrew);
     core.setOutput("publish-npm", scope.publishNpm);
     core.setOutput("deploy-site", scope.deploySite);
+
+    const affectedPaths = JSON.stringify(affectedFiles.map((f) => f.path));
+    core.setOutput("affected-files", affectedPaths);
 
     core.info(
       `Scope: crates=${scope.checkCrates} cli=${scope.buildCli} napi=${scope.buildNapi} homebrew=${scope.updateHomebrew} npm=${scope.publishNpm} site=${scope.deploySite}`,
