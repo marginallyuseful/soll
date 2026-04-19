@@ -3,11 +3,18 @@ import * as exec from "@actions/exec";
 import * as cache from "@actions/cache";
 import * as crypto from "crypto";
 import * as fs from "fs";
-import { collectAffectedJobs, deriveNeedsGraph, type AffectedFileEntry } from "./scope";
 
 const CACHE_KEY_PREFIX = "soll-binary-";
 const INSTALL_ROOT = `${process.env.HOME ?? "/home/runner"}/.local`;
 const BINARY_PATH = `${INSTALL_ROOT}/bin/soll`;
+
+/** A single file entry in the soll affected output. */
+export interface AffectedFileEntry {
+  path: string;
+  annotations: Record<string, unknown>;
+  reason?: string;
+  via?: string[];
+}
 
 /** Hash of Cargo.lock + crates/ tree to detect when the soll binary needs rebuilding. */
 async function sourceHash(): Promise<string> {
@@ -72,7 +79,6 @@ async function runSollAffected(
 ): Promise<{
   affectedFiles: AffectedFileEntry[];
   changedFiles: AffectedFileEntry[];
-  virtualNodes: AffectedFileEntry[];
 } | null> {
   let output = "";
   try {
@@ -89,12 +95,35 @@ async function runSollAffected(
     return {
       affectedFiles: result.data?.files ?? [],
       changedFiles: result.data?.changedFiles ?? [],
-      virtualNodes: result.data?.virtualNodes ?? [],
     };
   } catch {
     core.warning("Failed to parse soll output — treating all as affected");
     return null;
   }
+}
+
+/**
+ * Extract affected CI job keys from `gha.affected_jobs` annotations on workflow files.
+ *
+ * The soll CLI annotates each affected workflow file with the set of jobs that are
+ * affected by the change. This function collects and deduplicates those job names
+ * across all workflow files in the affected set.
+ */
+export function extractAffectedJobs(
+  affectedFiles: readonly AffectedFileEntry[],
+): string[] {
+  const jobs = new Set<string>();
+  for (const f of affectedFiles) {
+    const affected = f.annotations?.["gha.affected_jobs"];
+    if (Array.isArray(affected)) {
+      for (const job of affected) {
+        if (typeof job === "string") {
+          jobs.add(job);
+        }
+      }
+    }
+  }
+  return [...jobs].sort();
 }
 
 /** Set the three generic scope outputs. */
@@ -128,14 +157,10 @@ async function run(): Promise<void> {
       return;
     }
 
-    const { affectedFiles, changedFiles, virtualNodes } = result;
+    const { affectedFiles, changedFiles } = result;
     core.info(`Affected files: ${affectedFiles.length}, Changed files: ${changedFiles.length}`);
 
-    const allEntries = [...affectedFiles, ...changedFiles, ...virtualNodes];
-    const needsGraph = deriveNeedsGraph(allEntries);
-    core.debug(`Needs graph: ${JSON.stringify(needsGraph)}`);
-
-    const affectedJobs = collectAffectedJobs(allEntries, needsGraph);
+    const affectedJobs = extractAffectedJobs(affectedFiles);
     const affectedPaths = affectedFiles.map((f) => f.path);
     const changedPaths = changedFiles.map((f) => f.path);
 
