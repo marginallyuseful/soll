@@ -43,6 +43,7 @@ jobs:
       update-homebrew: ${{ steps.scope.outputs.update-homebrew }}
       publish-npm: ${{ steps.scope.outputs.publish-npm }}
       deploy-site: ${{ steps.scope.outputs.deploy-site }}
+      affected-files: ${{ steps.scope.outputs.affected-files }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -110,8 +111,18 @@ jobs:
       - run: cargo clippy -- -D warnings
 
       - name: Install nextest-soll
+        env:
+          AFFECTED_FILES: ${{ needs.scope.outputs.affected-files }}
         run: |
-          cargo build -p nextest-soll --bin cargo-nextest-soll
+          if echo "$AFFECTED_FILES" | jq -e 'map(select(startswith("crates/nextest-soll/"))) | length > 0' > /dev/null 2>&1; then
+            echo "nextest-soll affected, rebuilding"
+            cargo build -p nextest-soll --bin cargo-nextest-soll
+          elif [ -f target/debug/cargo-nextest-soll ]; then
+            echo "nextest-soll unchanged, using cached binary"
+          else
+            echo "no cached binary, building"
+            cargo build -p nextest-soll --bin cargo-nextest-soll
+          fi
           cp target/debug/cargo-nextest-soll ~/.local/bin/
 
       - name: Run affected tests
