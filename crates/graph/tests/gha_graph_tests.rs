@@ -1,17 +1,15 @@
-//! Tests for virtual node expansion in the import graph.
+//! Tests for GitHub Actions annotation propagation in the import graph.
 //!
-//! Verifies that GitHub Actions workflow files produce virtual nodes (not
-//! file-level nodes) in the graph, that `needs:` creates resolved edges
-//! between virtual nodes, and that `uses:` creates edges from virtual nodes
+//! Verifies that GitHub Actions workflow files produce file-level nodes (not
+//! virtual nodes) in the graph, that annotations from the parser are propagated
+//! onto graph nodes, and that `uses:` creates edges from the workflow file node
 //! to action file nodes.
 
-use std::collections::HashSet;
 use std::path::Path;
 
-use soll_core::gha::{GhaJobInfo, GHA_JOB_KEY};
+use soll_core::gha::{GhaJobInfo, GHA_ALL_JOBS_KEY, GHA_NEEDS_GRAPH_KEY};
 use soll_core::{MemoryFs, WorkspaceTopology};
 use soll_graph::types::EdgeKind;
-use soll_graph::AffectedSet;
 
 /// Convenience helper that builds a graph from in-memory files.
 fn build_gha_graph(
@@ -40,7 +38,7 @@ fn build_gha_graph(
 }
 
 #[test]
-fn gha_workflow_produces_virtual_nodes_not_file_node() {
+fn gha_workflow_produces_file_node_not_virtual_nodes() {
     let mut fs = MemoryFs::new();
     fs.add_file(
         "/p/.github/workflows/ci.yml",
@@ -61,149 +59,78 @@ jobs:
     let result = build_gha_graph(&fs, &["/p/.github/workflows/ci.yml"], "/p");
     let graph = &result.graph;
 
-    let build_node = graph
-        .nodes()
-        .find(|n| n.path.as_str() == ".github/workflows/ci.yml#build");
-    assert!(build_node.is_some(), "build virtual node must exist");
-
-    let test_node = graph
-        .nodes()
-        .find(|n| n.path.as_str() == ".github/workflows/ci.yml#test");
-    assert!(test_node.is_some(), "test virtual node must exist");
-
-    // Workflow file itself should NOT have a node.
+    // The workflow file itself IS a graph node.
     let file_node = graph
         .nodes()
         .find(|n| n.path.as_str() == ".github/workflows/ci.yml");
     assert!(
-        file_node.is_none(),
-        "workflow file should not have its own node"
-    );
-}
-
-#[test]
-fn gha_virtual_node_carries_gha_job_annotation() {
-    let mut fs = MemoryFs::new();
-    fs.add_file(
-        "/p/.github/workflows/ci.yml",
-        r#"
-on: push
-jobs:
-  deploy:
-    runs-on: ubuntu-latest
-    steps:
-      - run: echo deploy
-"#,
+        file_node.is_some(),
+        "workflow file must have its own graph node"
     );
 
-    let result = build_gha_graph(&fs, &["/p/.github/workflows/ci.yml"], "/p");
-    let node = result
-        .graph
+    // No virtual nodes (paths containing '#') should exist.
+    let hash_nodes: Vec<_> = graph
         .nodes()
-        .find(|n| n.path.as_str() == ".github/workflows/ci.yml#deploy")
-        .expect("deploy node must exist");
-
-    let info: GhaJobInfo = node
-        .annotations
-        .get(GHA_JOB_KEY)
-        .expect("gha.job annotation must exist");
-    assert_eq!(info.job_key, "deploy");
-}
-
-#[test]
-fn gha_needs_creates_resolved_edge_between_virtual_nodes() {
-    let mut fs = MemoryFs::new();
-    fs.add_file(
-        "/p/.github/workflows/ci.yml",
-        r#"
-on: push
-jobs:
-  scope:
-    runs-on: ubuntu-latest
-    steps:
-      - run: echo scope
-  build:
-    needs: scope
-    runs-on: ubuntu-latest
-    steps:
-      - run: cargo build
-"#,
-    );
-
-    let result = build_gha_graph(&fs, &["/p/.github/workflows/ci.yml"], "/p");
-    let graph = &result.graph;
-
-    let scope_node = graph
-        .nodes()
-        .find(|n| n.path.as_str() == ".github/workflows/ci.yml#scope")
-        .expect("scope node must exist");
-
-    let build_node = graph
-        .nodes()
-        .find(|n| n.path.as_str() == ".github/workflows/ci.yml#build")
-        .expect("build node must exist");
-
-    // build imports scope via needs — verify the edge exists and is Resolved.
-    let edges: Vec<_> = graph
-        .imports(build_node.file_id)
-        .filter(|e| e.to == scope_node.file_id)
+        .filter(|n| n.path.as_str().contains('#'))
         .collect();
-    assert_eq!(edges.len(), 1, "exactly one edge from build to scope");
-    assert_eq!(
-        edges[0].kind,
-        EdgeKind::Resolved,
-        "needs edge should be Resolved"
+    assert!(
+        hash_nodes.is_empty(),
+        "no virtual nodes (with '#') should exist, found: {:?}",
+        hash_nodes.iter().map(|n| n.path.as_str()).collect::<Vec<_>>()
     );
 }
 
 #[test]
-fn gha_affected_set_propagates_through_needs() {
+fn gha_workflow_node_carries_annotations() {
     let mut fs = MemoryFs::new();
     fs.add_file(
         "/p/.github/workflows/ci.yml",
         r#"
 on: push
 jobs:
-  scope:
-    runs-on: ubuntu-latest
-    steps:
-      - run: echo scope
   build:
-    needs: scope
     runs-on: ubuntu-latest
+    needs: lint
     steps:
       - run: cargo build
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - run: cargo clippy
 "#,
     );
 
     let result = build_gha_graph(&fs, &["/p/.github/workflows/ci.yml"], "/p");
     let graph = &result.graph;
 
-    let scope_node = graph
+    let file_node = graph
         .nodes()
-        .find(|n| n.path.as_str() == ".github/workflows/ci.yml#scope")
-        .expect("scope node must exist");
+        .find(|n| n.path.as_str() == ".github/workflows/ci.yml")
+        .expect("workflow file node must exist");
 
-    let build_node = graph
-        .nodes()
-        .find(|n| n.path.as_str() == ".github/workflows/ci.yml#build")
-        .expect("build node must exist");
+    // gha.all_jobs annotation must be present with both jobs.
+    let all_jobs: Vec<GhaJobInfo> = file_node
+        .annotations
+        .get(GHA_ALL_JOBS_KEY)
+        .expect("gha.all_jobs annotation must exist on workflow node");
+    let job_keys: Vec<&str> = all_jobs.iter().map(|j| j.job_key.as_str()).collect();
+    assert!(job_keys.contains(&"build"), "all_jobs must contain 'build'");
+    assert!(job_keys.contains(&"lint"), "all_jobs must contain 'lint'");
 
-    let changed_packages: HashSet<String> = HashSet::new();
-    let affected = AffectedSet::compute_with_deps(&[scope_node.file_id], &changed_packages, graph);
-
-    assert!(
-        affected.is_affected(scope_node.file_id),
-        "scope must be affected (changed)"
-    );
-    assert!(
-        affected.is_affected(build_node.file_id),
-        "build must be affected (needs scope)"
+    // gha.needs_graph annotation must be present.
+    let needs_graph: std::collections::HashMap<String, Vec<String>> = file_node
+        .annotations
+        .get(GHA_NEEDS_GRAPH_KEY)
+        .expect("gha.needs_graph annotation must exist on workflow node");
+    assert_eq!(
+        needs_graph.get("build").map(|v| v.as_slice()),
+        Some(["lint".to_string()].as_slice()),
+        "build must need lint in needs_graph"
     );
 }
 
 #[test]
-fn gha_uses_local_action_creates_edge_to_action_file() {
+fn gha_uses_local_action_creates_edge_from_workflow_file() {
     let mut fs = MemoryFs::new();
     fs.add_file(
         "/p/.github/workflows/ci.yml",
@@ -238,84 +165,30 @@ runs:
     );
     let graph = &result.graph;
 
-    let build_node = graph
+    // The workflow file node (not a virtual node) must exist.
+    let workflow_node = graph
         .nodes()
-        .find(|n| n.path.as_str() == ".github/workflows/ci.yml#build")
-        .expect("build virtual node must exist");
+        .find(|n| n.path.as_str() == ".github/workflows/ci.yml")
+        .expect("workflow file node must exist");
 
     let action_node = graph
         .nodes()
         .find(|n| n.path.as_str() == ".github/actions/mise/action.yml")
         .expect("action file node must exist");
 
-    // build step uses the composite action — verify edge exists and is Resolved.
+    // Edge from workflow file to composite action — verify edge exists and is Resolved.
     let edges: Vec<_> = graph
-        .imports(build_node.file_id)
+        .imports(workflow_node.file_id)
         .filter(|e| e.to == action_node.file_id)
         .collect();
-    assert_eq!(edges.len(), 1, "exactly one edge from build to action");
+    assert_eq!(
+        edges.len(),
+        1,
+        "exactly one edge from workflow file to action"
+    );
     assert_eq!(
         edges[0].kind,
         EdgeKind::Resolved,
         "uses edge should be Resolved"
-    );
-}
-
-#[test]
-fn gha_needs_list_creates_edges_to_all_dependencies() {
-    let mut fs = MemoryFs::new();
-    fs.add_file(
-        "/p/.github/workflows/ci.yml",
-        r#"
-on: push
-jobs:
-  lint:
-    runs-on: ubuntu-latest
-    steps:
-      - run: echo lint
-  test:
-    runs-on: ubuntu-latest
-    steps:
-      - run: echo test
-  deploy:
-    needs: [lint, test]
-    runs-on: ubuntu-latest
-    steps:
-      - run: echo deploy
-"#,
-    );
-
-    let result = build_gha_graph(&fs, &["/p/.github/workflows/ci.yml"], "/p");
-    let graph = &result.graph;
-
-    let lint_node = graph
-        .nodes()
-        .find(|n| n.path.as_str() == ".github/workflows/ci.yml#lint")
-        .expect("lint node must exist");
-
-    let test_node = graph
-        .nodes()
-        .find(|n| n.path.as_str() == ".github/workflows/ci.yml#test")
-        .expect("test node must exist");
-
-    let deploy_node = graph
-        .nodes()
-        .find(|n| n.path.as_str() == ".github/workflows/ci.yml#deploy")
-        .expect("deploy node must exist");
-
-    // deploy needs both lint and test.
-    let deploy_edges: Vec<_> = graph.imports(deploy_node.file_id).collect();
-    let targets: HashSet<_> = deploy_edges.iter().map(|e| e.to).collect();
-    assert!(
-        targets.contains(&lint_node.file_id),
-        "deploy must have edge to lint"
-    );
-    assert!(
-        targets.contains(&test_node.file_id),
-        "deploy must have edge to test"
-    );
-    assert!(
-        deploy_edges.iter().all(|e| e.kind == EdgeKind::Resolved),
-        "all needs edges should be Resolved"
     );
 }
