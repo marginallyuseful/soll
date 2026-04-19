@@ -1,11 +1,12 @@
 //! Enrichment reducer that annotates generated dist files with staleness info.
 //!
-//! After the import graph is fully built and all facts have been extracted, this
-//! reducer walks the transitive import graph from each configured dist file's
-//! entrypoints, computes the combined input hash (including external dependency
-//! composite hashes from the lockfile), and compares it against the embedded hash
-//! in the `@soll-generated` header. The result is a [`GeneratedAnnotation`]
-//! written to the dist file's graph node.
+//! After the import graph is fully built (including edges from dist files to
+//! their entrypoints added by [`GeneratedGraphReducer`]), this reducer walks
+//! the transitive import graph from each configured dist file, computes the
+//! combined input hash (including external dependency composite hashes from
+//! the lockfile), and compares it against the embedded hash in the
+//! `@soll-generated` header. The result is a [`GeneratedAnnotation`] written
+//! to the dist file's graph node.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
@@ -65,13 +66,14 @@ pub struct GeneratedAnnotation {
 ///
 /// For each entry in [`GeneratedConfig::sources`], the reducer:
 /// 1. Looks up the dist file's `generated_header` annotation (written by the
-///    collector) to find the embedded hash.
-/// 2. Resolves the entrypoint paths to `FileId`s.
-/// 3. BFS-walks the transitive import graph from those entrypoints.
-/// 4. Collects content hashes from facts and external dependency composite
+///    graph reducer) to find the embedded hash.
+/// 2. BFS-walks from `dist_file_id` via `graph.imports()` — the edges added
+///    by the graph reducer make entrypoints (and their transitive deps)
+///    reachable from the dist file.
+/// 3. Collects content hashes from facts and external dependency composite
 ///    hashes from the lockfile.
-/// 5. Calls [`compute_input_hash`] and compares with the embedded hash.
-/// 6. Writes a [`GeneratedAnnotation`] on the dist file's graph node.
+/// 4. Calls [`compute_input_hash`] and compares with the embedded hash.
+/// 5. Writes a [`GeneratedAnnotation`] on the dist file's graph node.
 #[derive(Debug)]
 pub struct GeneratedFileReducer {
     /// Plugin configuration holding the dist-to-entrypoints mappings.
@@ -81,8 +83,8 @@ pub struct GeneratedFileReducer {
 impl GeneratedFileReducer {
     /// Creates a new reducer from the given plugin configuration.
     ///
-    /// The config determines which dist files are checked and which
-    /// entrypoints seed the BFS walk for each dist file.
+    /// The config determines which dist files are checked. The BFS walk
+    /// starts from each dist file and follows edges added by the graph reducer.
     pub fn new(config: GeneratedConfig) -> Self {
         Self { config }
     }
@@ -94,7 +96,7 @@ impl EnrichmentReducer for GeneratedFileReducer {
         "GeneratedFile"
     }
 
-    /// Walks the import graph for each configured dist file and annotates
+    /// Walks the import graph from each configured dist file and annotates
     /// it with a [`GeneratedAnnotation`] indicating whether it is stale.
     fn enrich(&self, ctx: &mut ReducerContext<'_>) {
         if self.config.sources.is_empty() {
@@ -130,30 +132,19 @@ impl EnrichmentReducer for GeneratedFileReducer {
                 let dist_file_id = FileId::new(dist_intern_id);
 
                 // Read the generated_header annotation from the dist file's
-                // graph node (written by the collector).
+                // graph node (written by the graph reducer).
                 let header_annotation: Option<GeneratedHeaderAnnotation> = ctx
                     .graph
                     .node(dist_file_id)
                     .and_then(|node| node.annotations.get(GENERATED_HEADER_KEY));
 
-                // Resolve entrypoint paths to FileIds.
-                let entrypoint_ids: Vec<FileId> = source
-                    .entrypoints
-                    .iter()
-                    .filter_map(|ep| {
-                        let intern_id = ctx.interner.lookup(ep.as_str())?;
-                        Some(FileId::new(intern_id))
-                    })
-                    .collect();
-
-                // BFS-walk transitive imports from all entrypoints.
+                // BFS-walk transitive imports from the dist file itself.
+                // The graph reducer added edges from dist → entrypoints, so
+                // entrypoints and their transitive deps are reachable.
                 let mut visited: HashSet<FileId> = HashSet::new();
                 let mut queue: VecDeque<FileId> = VecDeque::new();
-                for &ep_id in &entrypoint_ids {
-                    if visited.insert(ep_id) {
-                        queue.push_back(ep_id);
-                    }
-                }
+                visited.insert(dist_file_id);
+                queue.push_back(dist_file_id);
                 while let Some(current) = queue.pop_front() {
                     for edge in ctx.graph.imports(current) {
                         if visited.insert(edge.to) {
@@ -162,9 +153,11 @@ impl EnrichmentReducer for GeneratedFileReducer {
                     }
                 }
 
-                // Collect content hashes from facts for all visited files.
+                // Collect content hashes from facts for all visited files,
+                // excluding the dist file itself (it's the output, not an input).
                 let source_files: Vec<(&str, [u8; 8])> = visited
                     .iter()
+                    .filter(|&&fid| fid != dist_file_id)
                     .filter_map(|&fid| {
                         let fact = ctx.facts.get(fid)?;
                         Some((fact.path.as_str(), fact.content_hash.0))
@@ -176,6 +169,7 @@ impl EnrichmentReducer for GeneratedFileReducer {
                 let mut seen_packages: HashSet<&str> = HashSet::new();
                 let external_deps: Vec<(&str, [u8; 32])> = visited
                     .iter()
+                    .filter(|&&fid| fid != dist_file_id)
                     .flat_map(|&fid| {
                         file_to_externals
                             .get(&fid)
@@ -318,6 +312,22 @@ mod tests {
         file_id
     }
 
+    /// Helper: adds an import edge from dist → entrypoint (simulating what
+    /// the GraphReducer does).
+    fn add_dist_to_entrypoint_edge(
+        graph: &mut ImportGraph,
+        dist_id: FileId,
+        entrypoint_id: FileId,
+    ) {
+        graph.add_edge(soll_graph::types::FileEdge {
+            from: dist_id,
+            to: entrypoint_id,
+            kind: soll_graph::types::EdgeKind::Resolved,
+            is_type_only: false,
+            symbol_flow: None,
+        });
+    }
+
     #[test]
     fn reducer_name() {
         let config = GeneratedConfig { sources: vec![] };
@@ -336,7 +346,7 @@ mod tests {
         let mut cache = ReducerCache::new();
 
         // Add a source file.
-        let _src_id = add_file(
+        let src_id = add_file(
             &mut graph,
             &mut facts,
             &mut interner,
@@ -349,7 +359,10 @@ mod tests {
             sources: vec!["src/index.ts".to_string()],
             hash: Some("0000000000000000".to_string()),
         };
-        let _dist_id = add_dist_file(&mut graph, &mut interner, "dist/index.js", &header);
+        let dist_id = add_dist_file(&mut graph, &mut interner, "dist/index.js", &header);
+
+        // Add edge from dist → entrypoint (simulating GraphReducer).
+        add_dist_to_entrypoint_edge(&mut graph, dist_id, src_id);
 
         let config = GeneratedConfig {
             sources: vec![GeneratedSource {
@@ -395,7 +408,7 @@ mod tests {
         let mut diagnostics = DiagnosticBag::new();
         let mut cache = ReducerCache::new();
 
-        let _src_id = add_file(
+        let src_id = add_file(
             &mut graph,
             &mut facts,
             &mut interner,
@@ -408,7 +421,10 @@ mod tests {
             sources: vec![],
             hash: None,
         };
-        let _dist_id = add_dist_file(&mut graph, &mut interner, "dist/index.js", &header);
+        let dist_id = add_dist_file(&mut graph, &mut interner, "dist/index.js", &header);
+
+        // Add edge from dist → entrypoint (simulating GraphReducer).
+        add_dist_to_entrypoint_edge(&mut graph, dist_id, src_id);
 
         let config = GeneratedConfig {
             sources: vec![GeneratedSource {
@@ -497,7 +513,10 @@ mod tests {
             sources: vec!["src/index.ts".to_string()],
             hash: Some(expected.clone()),
         };
-        let _dist_id = add_dist_file(&mut graph, &mut interner, "dist/index.js", &header);
+        let dist_id = add_dist_file(&mut graph, &mut interner, "dist/index.js", &header);
+
+        // Add edge from dist → entrypoint (simulating GraphReducer).
+        add_dist_to_entrypoint_edge(&mut graph, dist_id, src_id);
 
         let reducer = GeneratedFileReducer::new(config);
 
@@ -567,7 +586,10 @@ mod tests {
             sources: vec!["src/index.ts".to_string()],
             hash: Some(expected.clone()),
         };
-        let _dist_id = add_dist_file(&mut graph, &mut interner, "dist/index.js", &header);
+        let dist_id = add_dist_file(&mut graph, &mut interner, "dist/index.js", &header);
+
+        // Add edge from dist → entrypoint (simulating GraphReducer).
+        add_dist_to_entrypoint_edge(&mut graph, dist_id, src_id);
 
         let reducer = GeneratedFileReducer::new(config);
 

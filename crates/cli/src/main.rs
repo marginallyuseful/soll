@@ -1727,10 +1727,11 @@ fn run_config_generated_write(
 
 /// Computes the expected input hash for a single generated source entry.
 ///
-/// Resolves entrypoints to `FileId`s, BFS-walks their transitive imports,
-/// collects content hashes and external dependency composite hashes, and
-/// returns the hash string. Returns `None` if no entrypoints resolve to
-/// files in the graph (e.g. the source files are not discovered).
+/// BFS-walks from the dist file's node via `graph.imports()` — the graph
+/// reducer has already added edges from the dist file to its entrypoints,
+/// so the walk reaches all transitive source files. Collects content hashes
+/// and external dependency composite hashes, then returns the hash string.
+/// Returns `None` if the dist file is not in the graph.
 fn compute_expected_hash_for_source(
     source: &soll_plugin::builtins::generated::config::GeneratedSource,
     graph: &soll_graph::ImportGraph,
@@ -1740,28 +1741,17 @@ fn compute_expected_hash_for_source(
     lockfile_hashes: &HashMap<String, soll_lockfile::types::PackageCompositeHash>,
     config_hash: u64,
 ) -> Option<String> {
-    // Resolve entrypoint paths to FileIds.
-    let entrypoint_ids: Vec<soll_core::FileId> = source
-        .entrypoints
-        .iter()
-        .filter_map(|ep| {
-            let intern_id = interner.lookup(ep.as_str())?;
-            Some(soll_core::FileId::new(intern_id))
-        })
-        .collect();
+    // Look up the dist file in the graph.
+    let dist_intern_id = interner.lookup(&source.dist)?;
+    let dist_file_id = soll_core::FileId::new(dist_intern_id);
 
-    if entrypoint_ids.is_empty() {
-        return None;
-    }
-
-    // BFS-walk transitive imports from all entrypoints.
+    // BFS-walk transitive imports from the dist file itself.
+    // The graph reducer added edges from dist → entrypoints, so entrypoints
+    // and their transitive deps are reachable.
     let mut visited: HashSet<soll_core::FileId> = HashSet::new();
     let mut queue: VecDeque<soll_core::FileId> = VecDeque::new();
-    for &ep_id in &entrypoint_ids {
-        if visited.insert(ep_id) {
-            queue.push_back(ep_id);
-        }
-    }
+    visited.insert(dist_file_id);
+    queue.push_back(dist_file_id);
     while let Some(current) = queue.pop_front() {
         for edge in graph.imports(current) {
             if visited.insert(edge.to) {
@@ -1770,9 +1760,11 @@ fn compute_expected_hash_for_source(
         }
     }
 
-    // Collect content hashes from the hash lookup for all visited files.
+    // Collect content hashes from the hash lookup for all visited files,
+    // excluding the dist file itself (it's the output, not an input).
     let source_files: Vec<(&str, [u8; 8])> = visited
         .iter()
+        .filter(|&&fid| fid != dist_file_id)
         .filter_map(|&fid| {
             let node = graph.node(fid)?;
             let path = node.path.as_str();
@@ -1786,6 +1778,7 @@ fn compute_expected_hash_for_source(
     let mut seen_packages: HashSet<&str> = HashSet::new();
     let external_deps: Vec<(&str, [u8; 32])> = visited
         .iter()
+        .filter(|&&fid| fid != dist_file_id)
         .flat_map(|fid| {
             file_to_externals
                 .get(fid)

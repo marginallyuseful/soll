@@ -2,9 +2,10 @@
 //!
 //! This module groups components that implement detection and maintenance of
 //! `@soll-generated` headers in dist files. The sub-modules provide the
-//! individual collector and reducer components; this module exposes the
-//! top-level [`GeneratedPlugin`] struct that registers them with the pipeline
-//! and provides CLI projections.
+//! graph reducer (header extraction + edge creation) and enrichment reducer
+//! (staleness computation); this module exposes the top-level
+//! [`GeneratedPlugin`] struct that registers them with the pipeline and
+//! provides CLI projections.
 
 pub mod collector;
 pub mod comment_syntax;
@@ -21,7 +22,7 @@ use soll_graph::reducer::traits::{EnrichmentReducer, GraphReducer, SpecifierRedu
 
 use crate::traits::{Plugin, ProjectionContext, ReducerPhase};
 
-use self::collector::GeneratedFileCollector;
+use self::collector::GeneratedGraphReducer;
 use self::config::GeneratedConfig;
 use self::reducer::{GeneratedAnnotation, GeneratedFileReducer, GENERATED_KEY};
 
@@ -71,8 +72,8 @@ struct GeneratedProjectionData {
 
 /// Built-in plugin for generated-file freshness checking.
 ///
-/// Registers the collector and enrichment reducer that detect `@soll-generated`
-/// headers and determine whether each dist file is stale.
+/// Registers the graph reducer and enrichment reducer that detect
+/// `@soll-generated` headers and determine whether each dist file is stale.
 ///
 /// The collector and reducer require a [`GeneratedConfig`] to know which dist
 /// files to check and which entrypoints seed the BFS walk. When `config` is
@@ -126,16 +127,9 @@ impl Plugin for GeneratedPlugin {
         "generated"
     }
 
-    /// Returns the generated-file collector when config is present.
-    ///
-    /// The collector reads `@soll-generated` headers from configured dist files
-    /// during the fact extraction phase.  Without config the plugin contributes
-    /// no collectors (no-op).
+    /// Returns no fact collectors — header extraction moved to the graph reducer.
     fn fact_collectors(&self, _enabled: &HashSet<String>) -> Vec<Box<dyn FactCollector>> {
-        match &self.config {
-            Some(config) => vec![Box::new(GeneratedFileCollector::new(config.clone()))],
-            None => vec![],
-        }
+        vec![]
     }
 
     /// Returns no specifier reducers — this plugin has no import resolution logic.
@@ -146,9 +140,16 @@ impl Plugin for GeneratedPlugin {
         vec![]
     }
 
-    /// Returns no graph reducers — this plugin works at the enrichment phase.
+    /// Returns the generated-file graph reducer when config is present.
+    ///
+    /// The graph reducer reads `@soll-generated` headers from configured dist
+    /// files via VFS and adds import edges from dist files to their entrypoints.
+    /// Without config the plugin contributes no graph reducers (no-op).
     fn graph_reducers(&self, _enabled: &HashSet<String>) -> Vec<Box<dyn GraphReducer>> {
-        vec![]
+        match &self.config {
+            Some(config) => vec![Box::new(GeneratedGraphReducer::new(config.clone()))],
+            None => vec![],
+        }
     }
 
     /// Returns the generated-file enrichment reducer when config is present.
