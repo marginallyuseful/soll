@@ -115,15 +115,17 @@ Task tool (general-purpose):
 
     ## Scoped Verification
 
-    Use the blast radius to scope your verification run. This replaces the full
-    `cargo xtask verify` pipeline:
+    After blast radius analysis, run scoped verification:
 
-    1. `cargo fmt --check` (full workspace — fast, always run full)
-    2. `cargo clippy -- -D warnings` (full workspace)
-    3. `cargo nextest run -p <crate1> -p <crate2> ...` (scoped to affected crates only)
+    ```bash
+    cargo xtask verify --affected
+    ```
 
-    If the affected command fails or returns errors, fall back to `cargo xtask verify`
-    (full pipeline).
+    This runs fmt, clippy, and nextest scoped to only the affected crates via soll's
+    import graph. If `--affected` fails, fall back to `cargo xtask verify` (full pipeline).
+
+    **Never run `cargo nextest run` directly.** Always go through `cargo xtask verify`
+    or `cargo nextest-soll` so that test selection benefits from soll's import graph.
 
     ## Before Reporting Back: Self-Review
 

@@ -68,6 +68,8 @@ cargo xtask verify --mutants      # + mutation testing (resets mutation counter)
 
 Runs sequentially: `cargo fmt --check` → `cargo clippy -- -D warnings` → `cargo nextest run`.
 
+**Never run `cargo nextest run` directly.** Always use `cargo xtask verify` (with `--affected` or `--filter`) or `cargo nextest-soll` so that test selection benefits from soll's import graph. This applies to all agents, subagents, and manual invocations.
+
 Mutation testing runs every 5th plan (not every post-plan). A watermark timestamp in `docs/plans/.mutants-watermark` records the last successful run. When `cargo xtask task done` archives a plan, the confirmation output lists untested plans (archived after the watermark) and signals whether `--mutants` is due.
 
 ## Code navigation with soll
