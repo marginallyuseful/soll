@@ -34,12 +34,7 @@ const sizeStyles: Record<ButtonSize, string> = {
  * Sharp 1px border-radius, uppercase label, bold weight — consistent with
  * the soll brand's engineered, precise aesthetic.
  */
-export function Button({
-  variant = "primary",
-  size = "md",
-  className,
-  ...props
-}: ButtonProps) {
+export function Button({ variant = "primary", size = "md", className, ...props }: ButtonProps) {
   return (
     <button
       className={[baseStyles, variantStyles[variant], sizeStyles[size], className]

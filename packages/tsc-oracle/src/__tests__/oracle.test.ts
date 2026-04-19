@@ -29,7 +29,14 @@ function cleanupFixture(root: string) {
 // ---------------------------------------------------------------------------
 
 test("parseArgs parses --root, --changed, and --exclude-prefix", () => {
-  const result = parseArgs(["--root", "/tmp/repo", "--changed", "src/a.ts", "--exclude-prefix", "vendor/"]);
+  const result = parseArgs([
+    "--root",
+    "/tmp/repo",
+    "--changed",
+    "src/a.ts",
+    "--exclude-prefix",
+    "vendor/",
+  ]);
   expect(result.changed).toBe("src/a.ts");
   expect(result.excludePrefixes).toEqual(["vendor/"]);
   expect(path.isAbsolute(result.root)).toBe(true);
@@ -245,9 +252,7 @@ test("buildGraph resolves bare workspace package imports to source entry", () =>
     const files = collectTsFiles(root, []);
     const output = buildGraph(root, files, "packages/ui/src/index.ts");
 
-    expect(output.edges["packages/app/src/main.ts"]).toContain(
-      "packages/ui/src/index.ts"
-    );
+    expect(output.edges["packages/app/src/main.ts"]).toContain("packages/ui/src/index.ts");
     expect(output.affected).toContain("packages/app/src/main.ts");
   } finally {
     cleanupFixture(root);
@@ -269,9 +274,7 @@ test("buildGraph resolves wildcard exports subpath workspace imports", () => {
     const files = collectTsFiles(root, []);
     const output = buildGraph(root, files, "packages/lib/src/utils.ts");
 
-    expect(output.edges["packages/app/src/main.ts"]).toContain(
-      "packages/lib/src/utils.ts"
-    );
+    expect(output.edges["packages/app/src/main.ts"]).toContain("packages/lib/src/utils.ts");
     expect(output.affected).toContain("packages/app/src/main.ts");
   } finally {
     cleanupFixture(root);
@@ -309,9 +312,7 @@ test("buildGraph resolves workspace imports with exports['.'] pointing directly 
     const files = collectTsFiles(root, []);
     const output = buildGraph(root, files, "packages/schema/src/index.ts");
 
-    expect(output.edges["packages/consumer/src/a.ts"]).toContain(
-      "packages/schema/src/index.ts"
-    );
+    expect(output.edges["packages/consumer/src/a.ts"]).toContain("packages/schema/src/index.ts");
     expect(output.affected).toContain("packages/consumer/src/a.ts");
   } finally {
     cleanupFixture(root);

@@ -3,11 +3,12 @@ title: Jest Adoption Guide
 description: Install and configure soll for Jest test selection in under 5 minutes
 ---
 
-import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
-import { Callout } from 'fumadocs-ui/components/callout';
+import { Tab, Tabs } from "fumadocs-ui/components/tabs";
+import { Callout } from "fumadocs-ui/components/callout";
 
 <Callout type="info">
-**Prerequisite:** [Install the soll CLI](/docs/getting-started) and run `soll diagnose --write` in your project first.
+  **Prerequisite:** [Install the soll CLI](/docs/getting-started) and run `soll diagnose --write` in
+  your project first.
 </Callout>
 
 ## Prerequisites
@@ -19,27 +20,11 @@ import { Callout } from 'fumadocs-ui/components/callout';
 
 ## Install
 
-<Tabs items={['npm', 'pnpm', 'yarn', 'bun']}>
-  <Tab value="npm">
-```bash
-npm install --save-dev @soll/jest
-```
-  </Tab>
-  <Tab value="pnpm">
-```bash
-pnpm add -D @soll/jest
-```
-  </Tab>
-  <Tab value="yarn">
-```bash
-yarn add -D @soll/jest
-```
-  </Tab>
-  <Tab value="bun">
-```bash
-bun add -D @soll/jest
-```
-  </Tab>
+<Tabs items={["npm", "pnpm", "yarn", "bun"]}>
+  <Tab value="npm">```bash npm install --save-dev @soll/jest ```</Tab>
+  <Tab value="pnpm">```bash pnpm add -D @soll/jest ```</Tab>
+  <Tab value="yarn">```bash yarn add -D @soll/jest ```</Tab>
+  <Tab value="bun">```bash bun add -D @soll/jest ```</Tab>
 </Tabs>
 
 ## Configure

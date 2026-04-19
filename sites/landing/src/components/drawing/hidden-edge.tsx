@@ -16,8 +16,23 @@ export function HiddenEdge({
   className,
 }: HiddenEdgeProps) {
   return (
-    <svg width={width} height={20} viewBox={`0 0 ${width} 20`} className={className} aria-hidden="true">
-      <line x1="0" y1="10" x2={width} y2="10" stroke="#1A7A7A" strokeWidth="1" strokeDasharray={dashArray} strokeOpacity={opacity} />
+    <svg
+      width={width}
+      height={20}
+      viewBox={`0 0 ${width} 20`}
+      className={className}
+      aria-hidden="true"
+    >
+      <line
+        x1="0"
+        y1="10"
+        x2={width}
+        y2="10"
+        stroke="#1A7A7A"
+        strokeWidth="1"
+        strokeDasharray={dashArray}
+        strokeOpacity={opacity}
+      />
     </svg>
   );
 }

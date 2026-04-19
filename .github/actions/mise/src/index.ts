@@ -9,9 +9,7 @@ const HOME = process.env["HOME"] ?? "/root";
 const MISE_INSTALL_DIR = join(HOME, ".local/bin");
 
 /** Mise data directory — where tool installations and shims live. */
-const MISE_DATA_DIR =
-  process.env["MISE_DATA_DIR"] ??
-  join(HOME, ".local/share/mise");
+const MISE_DATA_DIR = process.env["MISE_DATA_DIR"] ?? join(HOME, ".local/share/mise");
 
 /** Mise shims directory — added to PATH so installed tools are callable. */
 const MISE_SHIMS_DIR = join(MISE_DATA_DIR, "shims");

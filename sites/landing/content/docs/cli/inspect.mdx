@@ -17,9 +17,7 @@ Paths are relative to the git root. Output is JSON:
 {
   "data": {
     "path": "src/components/Button.tsx",
-    "imports": [
-      { "path": "src/utils/classnames.ts", "specifier": "../utils/classnames" }
-    ],
+    "imports": [{ "path": "src/utils/classnames.ts", "specifier": "../utils/classnames" }],
     "importedBy": [
       { "path": "src/pages/Home.tsx", "specifier": "./Button" },
       { "path": "src/pages/Settings.tsx", "specifier": "../../components/Button" }
@@ -83,12 +81,12 @@ These are typically set in `soll.toml` rather than passed per-invocation.
 
 ## Other flags
 
-| Flag | Description |
-|---|---|
-| `--strict` | Exit 1 if the `errors` array is non-empty |
-| `--debug` | Include informational diagnostics (barrel warnings, etc.) |
-| `--no-cache` | Disable the on-disk facts cache; re-parse everything |
-| `--include-untracked` | Include untracked files in discovery |
+| Flag                  | Description                                               |
+| --------------------- | --------------------------------------------------------- |
+| `--strict`            | Exit 1 if the `errors` array is non-empty                 |
+| `--debug`             | Include informational diagnostics (barrel warnings, etc.) |
+| `--no-cache`          | Disable the on-disk facts cache; re-parse everything      |
+| `--include-untracked` | Include untracked files in discovery                      |
 
 ## Troubleshooting with inspect
 

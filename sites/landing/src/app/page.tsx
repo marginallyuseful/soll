@@ -49,9 +49,7 @@ const footerColumns = [
   },
   {
     title: "Community",
-    links: [
-      { label: "GitHub", href: "https://github.com/marginallyuseful/soll" },
-    ],
+    links: [{ label: "GitHub", href: "https://github.com/marginallyuseful/soll" }],
   },
 ];
 
@@ -98,9 +96,8 @@ export default function Home() {
             Static Import Graph Analyzer
           </p>
           <p className="mt-6 max-w-narrow text-neutral-800 text-body leading-relaxed">
-            Build a file-level import graph for your codebase. Detect what
-            changed. Run only the tests, lints, and builds that are actually
-            affected.
+            Build a file-level import graph for your codebase. Detect what changed. Run only the
+            tests, lints, and builds that are actually affected.
           </p>
           <p className="mt-2 font-display text-small uppercase tracking-h4 text-neutral-600">
             TypeScript &middot; Rust &middot; Kotlin &middot; PHP
@@ -109,10 +106,7 @@ export default function Home() {
             <a href="/docs/getting-started" className={primaryLink}>
               Get Started
             </a>
-            <a
-              href="https://github.com/marginallyuseful/soll"
-              className={secondaryLink}
-            >
+            <a href="https://github.com/marginallyuseful/soll" className={secondaryLink}>
               GitHub
             </a>
           </div>
@@ -131,8 +125,8 @@ export default function Home() {
           PRECISION SCOPING
         </Heading>
         <p className="mt-4 max-w-narrow text-neutral-600 text-body">
-          soll builds a complete dependency graph and uses it to determine the
-          exact set of files affected by any change.
+          soll builds a complete dependency graph and uses it to determine the exact set of files
+          affected by any change.
         </p>
         <div className="mt-12 grid grid-cols-1 md:grid-cols-3 gap-8 md:gap-12">
           {features.map((f) => (
@@ -143,9 +137,7 @@ export default function Home() {
                   {f.title}
                 </h3>
               </div>
-              <p className="text-neutral-600 text-body leading-relaxed">
-                {f.description}
-              </p>
+              <p className="text-neutral-600 text-body leading-relaxed">{f.description}</p>
             </div>
           ))}
         </div>
@@ -158,15 +150,11 @@ export default function Home() {
             FIND AFFECTED FILES
           </Heading>
           <p className="mt-4 max-w-narrow text-neutral-600 text-body">
-            One changed file out of 847 — soll finds the 3 files that are
-            actually affected. Everything else stays untouched.
+            One changed file out of 847 — soll finds the 3 files that are actually affected.
+            Everything else stays untouched.
           </p>
           <div className="mt-10 max-w-wide">
-            <CodeBlock
-              code={affectedExample}
-              language="bash"
-              filename="terminal"
-            />
+            <CodeBlock code={affectedExample} language="bash" filename="terminal" />
           </div>
         </div>
       </section>
@@ -180,11 +168,7 @@ export default function Home() {
           Install soll and start analyzing your import graph in seconds.
         </p>
         <div className="mt-10 max-w-wide">
-          <CodeBlock
-            code={installExample}
-            language="bash"
-            filename="terminal"
-          />
+          <CodeBlock code={installExample} language="bash" filename="terminal" />
         </div>
         <div className="mt-10">
           <a href="/docs/getting-started" className={primaryLink}>
@@ -202,36 +186,10 @@ export default function Home() {
 function DimensionLineDivider() {
   return (
     <div className="mx-auto max-w-default px-6 py-1">
-      <svg
-        width="100%"
-        height="10"
-        className="block"
-        aria-hidden="true"
-      >
-        <line
-          x1="0"
-          y1="1"
-          x2="0"
-          y2="9"
-          stroke="#1A7A7A"
-          strokeWidth="1"
-        />
-        <line
-          x1="0"
-          y1="5"
-          x2="100%"
-          y2="5"
-          stroke="#1A7A7A"
-          strokeWidth="1"
-        />
-        <line
-          x1="100%"
-          y1="1"
-          x2="100%"
-          y2="9"
-          stroke="#1A7A7A"
-          strokeWidth="1"
-        />
+      <svg width="100%" height="10" className="block" aria-hidden="true">
+        <line x1="0" y1="1" x2="0" y2="9" stroke="#1A7A7A" strokeWidth="1" />
+        <line x1="0" y1="5" x2="100%" y2="5" stroke="#1A7A7A" strokeWidth="1" />
+        <line x1="100%" y1="1" x2="100%" y2="9" stroke="#1A7A7A" strokeWidth="1" />
       </svg>
     </div>
   );

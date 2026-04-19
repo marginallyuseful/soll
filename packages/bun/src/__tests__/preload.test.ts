@@ -19,10 +19,7 @@ const mockGetAffectedFiles = mock(() => ({
   affectedFiles: [] as Array<{ path: string }>,
   diagnostics: [],
 }));
-const mockGetTestFiles = mock(() => [
-  "src/__tests__/a.test.ts",
-  "src/__tests__/b.test.ts",
-]);
+const mockGetTestFiles = mock(() => ["src/__tests__/a.test.ts", "src/__tests__/b.test.ts"]);
 
 mock.module("-/crates/napi/src/index.ts", () => ({
   Soll: class MockSoll {
@@ -35,9 +32,7 @@ mock.module("-/crates/napi/src/index.ts", () => ({
 }));
 
 // Spy on process.exit to prevent actual exit and capture the call.
-const mockExit = spyOn(process, "exit").mockImplementation(
-  () => undefined as never
-);
+const mockExit = spyOn(process, "exit").mockImplementation(() => undefined as never);
 
 // Importing the preload triggers its top-level side effects.
 await import("-/packages/bun/src/preload.ts");

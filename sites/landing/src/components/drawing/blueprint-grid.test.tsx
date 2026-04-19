@@ -4,7 +4,11 @@ import { render, screen } from "@testing-library/react";
 import { BlueprintGrid } from "./blueprint-grid";
 
 beforeEach(() => {
-  globalThis.IntersectionObserver = mock(() => ({ observe: mock(), disconnect: mock(), unobserve: mock() })) as any;
+  globalThis.IntersectionObserver = mock(() => ({
+    observe: mock(),
+    disconnect: mock(),
+    unobserve: mock(),
+  })) as any;
 });
 
 describe("BlueprintGrid", () => {
@@ -12,18 +16,26 @@ describe("BlueprintGrid", () => {
     render(
       <BlueprintGrid>
         <span>content</span>
-      </BlueprintGrid>
+      </BlueprintGrid>,
     );
     expect(screen.getByText("content")).toBeInTheDocument();
   });
 
   it("renders an SVG grid pattern", () => {
-    const { container } = render(<BlueprintGrid><span>test</span></BlueprintGrid>);
+    const { container } = render(
+      <BlueprintGrid>
+        <span>test</span>
+      </BlueprintGrid>,
+    );
     expect(container.querySelector("pattern")).toBeInTheDocument();
   });
 
   it("applies relative positioning for child overlays", () => {
-    const { container } = render(<BlueprintGrid><span>test</span></BlueprintGrid>);
+    const { container } = render(
+      <BlueprintGrid>
+        <span>test</span>
+      </BlueprintGrid>,
+    );
     const wrapper = container.firstChild as HTMLElement;
     expect(wrapper.className).toContain("relative");
   });

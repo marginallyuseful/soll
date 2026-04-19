@@ -1,9 +1,14 @@
 import { describe, it, expect } from "bun:test";
-import { collectAffectedJobs, deriveNeedsGraph, expandNeeds, type AffectedFileEntry } from "../scope";
+import {
+  collectAffectedJobs,
+  deriveNeedsGraph,
+  expandNeeds,
+  type AffectedFileEntry,
+} from "../scope";
 
 /** Needs graph matching ci.yml — tests use this to stay in sync with the real workflow. */
 const NEEDS_GRAPH: Record<string, string[]> = {
-  "scope": [],
+  scope: [],
   "check-crates": ["scope"],
   "build-cli": ["scope"],
   "build-napi": ["scope"],
@@ -48,7 +53,7 @@ describe("deriveNeedsGraph", () => {
       annotations: { "gha.job": { jobKey: "build", workflow: "ci.yml" } },
     };
     const graph = deriveNeedsGraph([entry]);
-    expect(graph).toEqual({ "build": [] });
+    expect(graph).toEqual({ build: [] });
   });
 });
 
@@ -89,10 +94,7 @@ describe("expandNeeds", () => {
 
 describe("collectAffectedJobs", () => {
   it("collects job keys from gha.job annotations", () => {
-    const entries = [
-      job("ci.yml", "build-cli"),
-      file("crates/cli/src/main.rs"),
-    ];
+    const entries = [job("ci.yml", "build-cli"), file("crates/cli/src/main.rs")];
     const jobs = collectAffectedJobs(entries, NEEDS_GRAPH);
     expect(jobs).toContain("build-cli");
     expect(jobs).toContain("scope"); // needs expansion
@@ -105,9 +107,7 @@ describe("collectAffectedJobs", () => {
   });
 
   it("expands needs for check-packages annotation", () => {
-    const entries = [
-      job("ci.yml", "check-packages", ["scope", "build-napi"]),
-    ];
+    const entries = [job("ci.yml", "check-packages", ["scope", "build-napi"])];
     const jobs = collectAffectedJobs(entries, NEEDS_GRAPH);
     expect(jobs).toContain("check-packages");
     expect(jobs).toContain("build-napi");
@@ -115,9 +115,7 @@ describe("collectAffectedJobs", () => {
   });
 
   it("expands full chain for publish-npm annotation", () => {
-    const entries = [
-      job("ci.yml", "publish-npm", ["scope", "build-napi", "check-packages"]),
-    ];
+    const entries = [job("ci.yml", "publish-npm", ["scope", "build-napi", "check-packages"])];
     const jobs = collectAffectedJobs(entries, NEEDS_GRAPH);
     expect(jobs).toContain("publish-npm");
     expect(jobs).toContain("build-napi");
@@ -126,10 +124,7 @@ describe("collectAffectedJobs", () => {
   });
 
   it("returns sorted deduplicated array", () => {
-    const entries = [
-      job("ci.yml", "build-cli"),
-      job("ci.yml", "build-napi"),
-    ];
+    const entries = [job("ci.yml", "build-cli"), job("ci.yml", "build-napi")];
     const jobs = collectAffectedJobs(entries, NEEDS_GRAPH);
     expect(jobs).toEqual([...jobs].sort());
     expect(new Set(jobs).size).toBe(jobs.length);

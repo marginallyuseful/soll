@@ -20,6 +20,7 @@ npm install --save-dev @soll/jest
 ```
 
 That's it. Jest will automatically:
+
 - Read `tsconfig.json` to discover source files
 - Compute changed files via `git merge-base` diff against the default branch
 - Filter test runs to only affected tests
@@ -45,11 +46,11 @@ packages/jest/
 
 ### Preset components
 
-| Component | What it does |
-|---|---|
-| **Sequencer** (`sequencer.ts`) | Extends `@jest/test-sequencer` to filter `sort()` results to affected test files |
-| **Watch plugin** (`watch-plugin.ts`) | Implements `shouldRunTestSuite` hook; caches affected set per run |
-| **Preset** (`jest-preset.ts`) | Wires sequencer + watch plugin into Jest config |
+| Component                            | What it does                                                                     |
+| ------------------------------------ | -------------------------------------------------------------------------------- |
+| **Sequencer** (`sequencer.ts`)       | Extends `@jest/test-sequencer` to filter `sort()` results to affected test files |
+| **Watch plugin** (`watch-plugin.ts`) | Implements `shouldRunTestSuite` hook; caches affected set per run                |
+| **Preset** (`jest-preset.ts`)        | Wires sequencer + watch plugin into Jest config                                  |
 
 ## Running all tests
 
@@ -79,12 +80,12 @@ const result = getAffectedTests({
 
 ## Exports
 
-| Specifier | Description |
-|---|---|
-| `@soll/jest` | Programmatic API (`getAffectedTests`) |
-| `@soll/jest/sequencer` | Custom TestSequencer class |
-| `@soll/jest/watch-plugin` | Watch mode plugin |
-| `@soll/jest/jest-preset` | Preset configuration object |
+| Specifier                 | Description                           |
+| ------------------------- | ------------------------------------- |
+| `@soll/jest`              | Programmatic API (`getAffectedTests`) |
+| `@soll/jest/sequencer`    | Custom TestSequencer class            |
+| `@soll/jest/watch-plugin` | Watch mode plugin                     |
+| `@soll/jest/jest-preset`  | Preset configuration object           |
 
 ## Development
 

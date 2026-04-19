@@ -9,10 +9,13 @@
   "scripts": {
     "build": "bun run --filter '*' build",
     "test": "bun run --filter '*' test",
-    "typecheck": "bun run --filter '*' typecheck"
+    "typecheck": "bun run --filter '*' typecheck",
+    "format": "oxfmt packages/ sites/ crates/napi/ .github/actions/ '!**/dist/**'",
+    "format:check": "oxfmt --check packages/ sites/ crates/napi/ .github/actions/ '!**/dist/**'"
   },
   "devDependencies": {
     "bun-types": "latest",
+    "oxfmt": "^0.45.0",
     "typescript": "^5.0.0",
     "vercel": "^51.0.0"
   }

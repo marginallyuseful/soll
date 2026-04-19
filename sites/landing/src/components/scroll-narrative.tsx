@@ -179,7 +179,7 @@ function edgeColor(edge: GraphEdge, p: number): string {
   }
   if (p < 0.75) {
     const t = clamp((p - 0.5) / 0.12, 0, 1);
-    return t > 0.5 ? "#DC2626" : (edge.affected ? "#2DA0A0" : "#333");
+    return t > 0.5 ? "#DC2626" : edge.affected ? "#2DA0A0" : "#333";
   }
   const t = clamp((p - 0.75) / 0.12, 0, 1);
   if (edge.affected) return t > 0.3 ? "#2DA0A0" : "#DC2626";
@@ -259,11 +259,7 @@ export function ScrollNarrative() {
   const precisionTests = Math.round(lerp(2341, 12, clamp((p - 0.77) / 0.08, 0, 1)));
 
   return (
-    <section
-      ref={containerRef}
-      className="relative"
-      style={{ height: "400vh" }}
-    >
+    <section ref={containerRef} className="relative" style={{ height: "400vh" }}>
       <div className="sticky top-0 h-screen flex flex-col bg-neutral-950 overflow-hidden">
         {/* Graph visualization */}
         <div
@@ -278,12 +274,7 @@ export function ScrollNarrative() {
           >
             {/* Subtle blueprint grid */}
             <defs>
-              <pattern
-                id="narrative-grid"
-                width="20"
-                height="20"
-                patternUnits="userSpaceOnUse"
-              >
+              <pattern id="narrative-grid" width="20" height="20" patternUnits="userSpaceOnUse">
                 <line
                   x1="20"
                   y1="0"
@@ -308,14 +299,7 @@ export function ScrollNarrative() {
 
             {/* Background texture dots */}
             {BG_DOTS.map((dot, i) => (
-              <circle
-                key={`bg-${i}`}
-                cx={dot.x}
-                cy={dot.y}
-                r={1.5}
-                fill="#333"
-                opacity={0.12}
-              />
+              <circle key={`bg-${i}`} cx={dot.x} cy={dot.y} r={1.5} fill="#333" opacity={0.12} />
             ))}
 
             {/* Edges */}
@@ -379,13 +363,7 @@ export function ScrollNarrative() {
                 strokeWidth="1"
                 opacity={0.25 * clamp(p / 0.05, 0, 1)}
               >
-                <animate
-                  attributeName="r"
-                  from="8"
-                  to="24"
-                  dur="2s"
-                  repeatCount="indefinite"
-                />
+                <animate attributeName="r" from="8" to="24" dur="2s" repeatCount="indefinite" />
                 <animate
                   attributeName="opacity"
                   from="0.35"
@@ -408,22 +386,8 @@ export function ScrollNarrative() {
                 const textX = ann.len > 0 ? x2 + 2 : x2 + ann.len + 2;
                 return (
                   <g key={`ann-${ann.nodeIndex}`} opacity={annotationFade}>
-                    <line
-                      x1={x1}
-                      y1={y1}
-                      x2={x2}
-                      y2={y2}
-                      stroke="#2DA0A0"
-                      strokeWidth="0.5"
-                    />
-                    <line
-                      x1={x2}
-                      y1={y2}
-                      x2={x3}
-                      y2={y2}
-                      stroke="#2DA0A0"
-                      strokeWidth="0.5"
-                    />
+                    <line x1={x1} y1={y1} x2={x2} y2={y2} stroke="#2DA0A0" strokeWidth="0.5" />
+                    <line x1={x2} y1={y2} x2={x3} y2={y2} stroke="#2DA0A0" strokeWidth="0.5" />
                     <text
                       x={textX}
                       y={y2 - 4}
@@ -449,9 +413,7 @@ export function ScrollNarrative() {
             <h2 className="font-display text-h2 md:text-h1 uppercase tracking-h2 md:tracking-h1 text-teal-light text-center">
               You Change One File
             </h2>
-            <p className="mt-2 font-mono text-small text-neutral-400">
-              src/resolver.ts
-            </p>
+            <p className="mt-2 font-mono text-small text-neutral-400">src/resolver.ts</p>
           </div>
 
           {/* Phase 2 — Change ripples through */}
@@ -476,8 +438,8 @@ export function ScrollNarrative() {
               Without Scoping
             </h2>
             <p className="mt-3 font-display text-h3 md:text-h2 uppercase tracking-h3 md:tracking-h2 text-neutral-400 text-center">
-              {chaosFiles.toLocaleString()} files &middot;{" "}
-              {chaosTests.toLocaleString()} tests &middot; 45 min
+              {chaosFiles.toLocaleString()} files &middot; {chaosTests.toLocaleString()} tests
+              &middot; 45 min
             </p>
           </div>
 
@@ -490,8 +452,7 @@ export function ScrollNarrative() {
               With Soll
             </h2>
             <p className="mt-3 font-display text-h3 md:text-h2 uppercase tracking-h3 md:tracking-h2 text-teal-light text-center">
-              {precisionFiles} files &middot; {precisionTests} tests &middot; 45
-              sec
+              {precisionFiles} files &middot; {precisionTests} tests &middot; 45 sec
             </p>
           </div>
         </div>

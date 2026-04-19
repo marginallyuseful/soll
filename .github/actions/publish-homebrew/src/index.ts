@@ -27,12 +27,21 @@ async function run(): Promise<void> {
 
     // Create release on tap repo (idempotent)
     try {
-      await exec.exec("gh", [
-        "release", "create", version,
-        "--repo", tapRepo,
-        "--title", `soll ${version}`,
-        "--notes", `soll CLI ${version}`,
-      ], { env: ghEnv });
+      await exec.exec(
+        "gh",
+        [
+          "release",
+          "create",
+          version,
+          "--repo",
+          tapRepo,
+          "--title",
+          `soll ${version}`,
+          "--notes",
+          `soll CLI ${version}`,
+        ],
+        { env: ghEnv },
+      );
     } catch {
       core.info(`Release ${version} may already exist, continuing`);
     }
@@ -48,12 +57,11 @@ async function run(): Promise<void> {
       mkdirSync("homebrew-staging", { recursive: true });
       copyFileSync(asset.localPath, stagedPath);
 
-      await exec.exec("gh", [
-        "release", "upload", version,
-        stagedPath,
-        "--repo", tapRepo,
-        "--clobber",
-      ], { env: ghEnv });
+      await exec.exec(
+        "gh",
+        ["release", "upload", version, stagedPath, "--repo", tapRepo, "--clobber"],
+        { env: ghEnv },
+      );
 
       publicAssets.push({
         platform: asset.platform,
@@ -69,25 +77,13 @@ async function run(): Promise<void> {
 
     // Configure git identity for CI commits
     await exec.exec("git", ["-C", tapDir, "config", "user.name", "Soll CI"]);
-    await exec.exec("git", [
-      "-C",
-      tapDir,
-      "config",
-      "user.email",
-      "noreply@github.com",
-    ]);
+    await exec.exec("git", ["-C", tapDir, "config", "user.email", "noreply@github.com"]);
 
     const formulaPath = join(tapDir, "Formula", "soll.rb");
     writeFileSync(formulaPath, formula);
 
     await exec.exec("git", ["-C", tapDir, "add", "Formula/soll.rb"]);
-    await exec.exec("git", [
-      "-C",
-      tapDir,
-      "commit",
-      "-m",
-      `soll ${version}`,
-    ]);
+    await exec.exec("git", ["-C", tapDir, "commit", "-m", `soll ${version}`]);
     await exec.exec("git", ["-C", tapDir, "push"]);
 
     core.info(`Updated ${tapRepo} to version ${version}`);

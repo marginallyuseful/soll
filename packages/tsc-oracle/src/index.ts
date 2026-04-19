@@ -274,7 +274,7 @@ function resolveJsExtension(
   containingFile: string,
   root: string,
   fileSet: Set<string>,
-  selfRel: string
+  selfRel: string,
 ): string | null {
   for (const [jsExt, tsExts] of JS_REMAP) {
     if (!spec.endsWith(jsExt)) continue;
@@ -319,7 +319,7 @@ function resolveWorkspaceSpecifier(
   workspaceMap: Map<string, WorkspacePackage>,
   root: string,
   fileSet: Set<string>,
-  selfRel: string
+  selfRel: string,
 ): string | null {
   const { pkgName, subpath } = splitSpecifier(spec);
   const pkg = workspaceMap.get(pkgName);
@@ -388,7 +388,7 @@ export function parseArgs(args: string[]): CliArgs {
 
   if (!root || !changed) {
     process.stderr.write(
-      "Usage: tsc-oracle --root <path> --changed <rel-path> [--exclude-prefix <prefix>]...\n"
+      "Usage: tsc-oracle --root <path> --changed <rel-path> [--exclude-prefix <prefix>]...\n",
     );
     process.exit(1);
   }
@@ -420,7 +420,7 @@ function collectRecursive(
   root: string,
   dir: string,
   excludePrefixes: string[],
-  out: string[]
+  out: string[],
 ): void {
   let entries: fs.Dirent[];
   try {
@@ -580,11 +580,7 @@ export interface OracleOutput {
  * @param relFiles   Repo-root-relative paths of all source files to include.
  * @param changedRel Repo-root-relative path of the changed file for affected-set BFS.
  */
-export function buildGraph(
-  root: string,
-  relFiles: string[],
-  changedRel: string
-): OracleOutput {
+export function buildGraph(root: string, relFiles: string[], changedRel: string): OracleOutput {
   const fileSet = new Set(relFiles);
   const workspaceMap = buildWorkspacePackageMap(root);
   const edges: Record<string, string[]> = {};
@@ -604,7 +600,13 @@ export function buildGraph(
     }
 
     const scriptKind = absPath.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
-    const sourceFile = ts.createSourceFile(absPath, source, ts.ScriptTarget.Latest, true, scriptKind);
+    const sourceFile = ts.createSourceFile(
+      absPath,
+      source,
+      ts.ScriptTarget.Latest,
+      true,
+      scriptKind,
+    );
     const specifiers = extractImports(sourceFile);
     const compilerOptions = findTsConfig(absPath, root);
 
@@ -664,7 +666,7 @@ export function buildGraph(
 function computeAffected(
   changedRel: string,
   reverseEdges: Record<string, string[]>,
-  fileSet: Set<string>
+  fileSet: Set<string>,
 ): Set<string> {
   const visited = new Set<string>();
 

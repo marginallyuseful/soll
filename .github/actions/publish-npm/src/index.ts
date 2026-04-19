@@ -2,11 +2,7 @@ import * as core from "@actions/core";
 import * as exec from "@actions/exec";
 import { writeFileSync, mkdirSync, copyFileSync } from "fs";
 import { join } from "path";
-import {
-  generatePlatformPackageJson,
-  generateRootPackageJson,
-  PLATFORM_TARGETS,
-} from "./packages";
+import { generatePlatformPackageJson, generateRootPackageJson, PLATFORM_TARGETS } from "./packages";
 
 type Mode = "publish" | "promote";
 
@@ -25,19 +21,8 @@ async function npmPublish(
   });
 }
 
-async function npmDistTagAdd(
-  packageSpec: string,
-  tag: string,
-  registry: string,
-): Promise<void> {
-  await exec.exec("npm", [
-    "dist-tag",
-    "add",
-    packageSpec,
-    tag,
-    "--registry",
-    registry,
-  ]);
+async function npmDistTagAdd(packageSpec: string, tag: string, registry: string): Promise<void> {
+  await exec.exec("npm", ["dist-tag", "add", packageSpec, tag, "--registry", registry]);
 }
 
 async function run(): Promise<void> {

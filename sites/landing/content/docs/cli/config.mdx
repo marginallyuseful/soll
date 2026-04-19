@@ -48,25 +48,25 @@ source-versioned = true    # Invalidate cache when soll binary changes
 
 Each key enables a resolution strategy. `soll diagnose` recommends which to enable based on your project:
 
-| Key | Default | What it does |
-|---|---|---|
-| `file-relative` | `false` | Resolve `./foo` / `../bar` relative imports |
-| `tsconfig-paths` | `false` | Map `tsconfig.json` `paths` aliases to file paths |
-| `workspaces` | `false` | Resolve cross-package imports in monorepos |
-| `package-manager` | `false` | Walk `node_modules` for bare specifiers |
+| Key               | Default | What it does                                      |
+| ----------------- | ------- | ------------------------------------------------- |
+| `file-relative`   | `false` | Resolve `./foo` / `../bar` relative imports       |
+| `tsconfig-paths`  | `false` | Map `tsconfig.json` `paths` aliases to file paths |
+| `workspaces`      | `false` | Resolve cross-package imports in monorepos        |
+| `package-manager` | `false` | Walk `node_modules` for bare specifiers           |
 
 ### `[analysis]` — analysis features
 
-| Key | Default | What it does |
-|---|---|---|
-| `barrels` | `false` | Classify barrel files (index.ts re-exports) for precise affected-set scoping |
-| `rust-test-filters` | `false` | Detect `#[test]` and `#[cfg(test)]` for Rust test filtering |
+| Key                 | Default | What it does                                                                 |
+| ------------------- | ------- | ---------------------------------------------------------------------------- |
+| `barrels`           | `false` | Classify barrel files (index.ts re-exports) for precise affected-set scoping |
+| `rust-test-filters` | `false` | Detect `#[test]` and `#[cfg(test)]` for Rust test filtering                  |
 
 ### `[cache]` — cache behavior
 
-| Key | Default | What it does |
-|---|---|---|
-| `source-versioned` | `true` | Include soll's binary hash in the cache key, so upgrading soll invalidates the cache. Set to `false` if soll is the project itself. |
+| Key                | Default | What it does                                                                                                                        |
+| ------------------ | ------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `source-versioned` | `true`  | Include soll's binary hash in the cache key, so upgrading soll invalidates the cache. Set to `false` if soll is the project itself. |
 
 ## CLI overrides
 

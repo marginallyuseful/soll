@@ -29,7 +29,9 @@ mock.module("@jest/test-sequencer", () => {
 const { default: SollSequencer } = await import("-/packages/jest/src/sequencer.ts");
 
 /** Default sequencer options with passWithNoTests disabled. */
-function sequencerOptions(overrides?: Partial<TestSequencerOptions["globalConfig"]>): TestSequencerOptions {
+function sequencerOptions(
+  overrides?: Partial<TestSequencerOptions["globalConfig"]>,
+): TestSequencerOptions {
   return {
     contexts: [] as unknown as ReadonlyArray<TestContext>,
     globalConfig: { passWithNoTests: false, ...overrides } as TestSequencerOptions["globalConfig"],
@@ -97,10 +99,7 @@ describe("sequencer — SollSequencer", () => {
   test("sequencer returns all tests when all are affected", async () => {
     mockGetChangedFiles.mockReturnValue(["/project/src/a.ts"]);
     mockGetAffectedTests.mockReturnValue({
-      affectedTestFiles: [
-        "/project/src/__tests__/a.test.ts",
-        "/project/src/__tests__/b.test.ts",
-      ],
+      affectedTestFiles: ["/project/src/__tests__/a.test.ts", "/project/src/__tests__/b.test.ts"],
     });
 
     const sequencer = new SollSequencer(sequencerOptions());
@@ -243,7 +242,7 @@ describe("sequencer — SollSequencer", () => {
 
     try {
       const sequencer = new SollSequencer(
-        sequencerOptions({ passWithNoTests: false, watch: true })
+        sequencerOptions({ passWithNoTests: false, watch: true }),
       );
       const tests = [
         makeTest("/project/src/__tests__/a.test.ts"),
@@ -259,9 +258,7 @@ describe("sequencer — SollSequencer", () => {
   });
 
   test("sequencer returns all tests in watchAll mode (skips filtering)", async () => {
-    const sequencer = new SollSequencer(
-      sequencerOptions({ watchAll: true })
-    );
+    const sequencer = new SollSequencer(sequencerOptions({ watchAll: true }));
     const tests = [
       makeTest("/project/src/__tests__/a.test.ts"),
       makeTest("/project/src/__tests__/b.test.ts"),

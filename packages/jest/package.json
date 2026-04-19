@@ -2,34 +2,55 @@
   "name": "@marginallyuseful/soll-jest",
   "version": "0.1.0",
   "description": "Jest integration for soll — scope test runs to affected files",
+  "files": [
+    "dist",
+    "jest-preset.cjs"
+  ],
   "type": "module",
   "main": "./dist/index.cjs",
   "module": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
-      "import": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
-      "require": { "types": "./dist/index.d.cts", "default": "./dist/index.cjs" }
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
     },
     "./jest-preset": {
-      "import": { "types": "./dist/jest-preset.d.ts", "default": "./dist/jest-preset.js" },
-      "require": { "types": "./dist/jest-preset.d.cts", "default": "./dist/jest-preset.cjs" }
+      "import": {
+        "types": "./dist/jest-preset.d.ts",
+        "default": "./dist/jest-preset.js"
+      },
+      "require": {
+        "types": "./dist/jest-preset.d.cts",
+        "default": "./dist/jest-preset.cjs"
+      }
     },
     "./sequencer": {
-      "import": { "types": "./dist/sequencer.d.ts", "default": "./dist/sequencer.js" },
-      "require": { "types": "./dist/sequencer.d.cts", "default": "./dist/sequencer.cjs" }
+      "import": {
+        "types": "./dist/sequencer.d.ts",
+        "default": "./dist/sequencer.js"
+      },
+      "require": {
+        "types": "./dist/sequencer.d.cts",
+        "default": "./dist/sequencer.cjs"
+      }
     },
     "./watch-plugin": {
-      "import": { "types": "./dist/watch-plugin.d.ts", "default": "./dist/watch-plugin.js" },
-      "require": { "types": "./dist/watch-plugin.d.cts", "default": "./dist/watch-plugin.cjs" }
+      "import": {
+        "types": "./dist/watch-plugin.d.ts",
+        "default": "./dist/watch-plugin.js"
+      },
+      "require": {
+        "types": "./dist/watch-plugin.d.cts",
+        "default": "./dist/watch-plugin.cjs"
+      }
     }
-  },
-  "files": [
-    "dist",
-    "jest-preset.cjs"
-  ],
-  "dependencies": {
-    "@marginallyuseful/soll-native": "workspace:*"
   },
   "scripts": {
     "build": "node build.mjs",
@@ -37,9 +58,8 @@
     "test:oss": "SOLL_OSS=1 bun test --test-name-pattern oss --timeout 180000",
     "typecheck": "tsc"
   },
-  "peerDependencies": {
-    "@jest/test-sequencer": "^30.0.0",
-    "jest": "^30.0.0"
+  "dependencies": {
+    "@marginallyuseful/soll-native": "workspace:*"
   },
   "devDependencies": {
     "@jest/test-result": "^30.0.0",
@@ -49,5 +69,9 @@
     "jest-watcher": "^30.0.0",
     "oxc-transform": "^0.126.0",
     "typescript": "^5.0.0"
+  },
+  "peerDependencies": {
+    "@jest/test-sequencer": "^30.0.0",
+    "jest": "^30.0.0"
   }
 }

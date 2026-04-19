@@ -13,15 +13,11 @@ export interface AffectedFileEntry {
  * `jobKey` and `needs` fields. This function walks all entries and reconstructs
  * the dependency graph so `expandNeeds` can trace backwards.
  */
-export function deriveNeedsGraph(
-  entries: readonly AffectedFileEntry[],
-): Record<string, string[]> {
+export function deriveNeedsGraph(entries: readonly AffectedFileEntry[]): Record<string, string[]> {
   const graph: Record<string, string[]> = {};
 
   for (const entry of entries) {
-    const info = entry.annotations?.["gha.job"] as
-      | { jobKey: string; needs?: string[] }
-      | undefined;
+    const info = entry.annotations?.["gha.job"] as { jobKey: string; needs?: string[] } | undefined;
     if (info == null) continue;
     graph[info.jobKey] = info.needs ?? [];
   }
@@ -68,9 +64,7 @@ export function collectAffectedJobs(
   const directJobs = new Set<string>();
 
   for (const f of allFiles) {
-    const info = f.annotations?.["gha.job"] as
-      | { jobKey: string }
-      | undefined;
+    const info = f.annotations?.["gha.job"] as { jobKey: string } | undefined;
     if (info != null) {
       directJobs.add(info.jobKey);
     }

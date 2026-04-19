@@ -22,7 +22,9 @@ describe("Heading", () => {
 
   it("wraps accented word in a span for SVG overlay", () => {
     const { container } = render(
-      <Heading level="h1" accent="ANALYSIS">STATIC IMPORT ANALYSIS</Heading>
+      <Heading level="h1" accent="ANALYSIS">
+        STATIC IMPORT ANALYSIS
+      </Heading>,
     );
     const accentSpan = container.querySelector("[data-accent]");
     expect(accentSpan).toBeInTheDocument();
@@ -30,14 +32,16 @@ describe("Heading", () => {
   });
 
   it("renders without accent when prop is omitted", () => {
-    const { container } = render(
-      <Heading level="h1">PLAIN HEADING</Heading>
-    );
+    const { container } = render(<Heading level="h1">PLAIN HEADING</Heading>);
     expect(container.querySelector("[data-accent]")).not.toBeInTheDocument();
   });
 
   it("passes className through", () => {
-    render(<Heading level="h1" className="custom-class">TEST</Heading>);
+    render(
+      <Heading level="h1" className="custom-class">
+        TEST
+      </Heading>,
+    );
     expect(screen.getByRole("heading", { level: 1 })).toHaveClass("custom-class");
   });
 });

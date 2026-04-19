@@ -3,10 +3,11 @@ title: GitHub Actions User Guide
 description: Understanding uses/needs edges and scoped CI rebuilds
 ---
 
-import { Callout } from 'fumadocs-ui/components/callout';
+import { Callout } from "fumadocs-ui/components/callout";
 
 <Callout type="info">
-**Prerequisite:** [Install the soll CLI](/docs/getting-started) and run `soll diagnose --write` in your project first.
+  **Prerequisite:** [Install the soll CLI](/docs/getting-started) and run `soll diagnose --write` in
+  your project first.
 </Callout>
 
 ## How workflow parsing works
@@ -37,7 +38,8 @@ soll affected --changed .github/actions/my-action/action.yml
 ```
 
 <Callout type="info">
-Only local actions (paths starting with `./`) create tracked edges. Remote actions like `uses: actions/setup-node@v4` are not followed into external repositories.
+  Only local actions (paths starting with `./`) create tracked edges. Remote actions like `uses:
+  actions/setup-node@v4` are not followed into external repositories.
 </Callout>
 
 ## Reusable workflows
@@ -90,9 +92,9 @@ For finer granularity, combine soll's graph-aware scoping with GitHub's built-in
 on:
   push:
     paths:
-      - 'src/**'
-      - '.github/workflows/ci.yml'
-      - '.github/actions/**'
+      - "src/**"
+      - ".github/workflows/ci.yml"
+      - ".github/actions/**"
 
 jobs:
   scope:
@@ -187,8 +189,8 @@ Use GitHub's native `paths` filter for directory-level filtering when you don't 
 on:
   push:
     paths:
-      - 'docs/**'
-      - '.github/workflows/docs.yml'
+      - "docs/**"
+      - ".github/workflows/docs.yml"
 
 jobs:
   build-docs:
@@ -206,10 +208,10 @@ Combine both approaches: `paths` handles coarse directory-level filtering, soll 
 on:
   push:
     paths:
-      - 'src/**'
-      - 'packages/**'
-      - '.github/workflows/ci.yml'
-      - '.github/actions/**'
+      - "src/**"
+      - "packages/**"
+      - ".github/workflows/ci.yml"
+      - ".github/actions/**"
 
 jobs:
   scope:

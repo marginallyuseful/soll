@@ -15,6 +15,7 @@ Scans `packages/*/` and `crates/napi/` for `package.json` files. Returns a `Map<
 ### `rewriteImportPaths(source, sourceFileRootRel, repoRoot, workspacePackages)`
 
 Rewrites `-/<root-relative-path>.ts` imports in source code:
+
 - If the target is inside a workspace package, rewrites to the bare package name
 - Otherwise, rewrites to a file-relative `.js` path
 

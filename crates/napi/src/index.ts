@@ -96,7 +96,10 @@ function platformInfo(): { packageSuffix: string; nodeFile: string } | null {
   const map: Record<string, { packageSuffix: string; nodeFile: string }> = {
     "darwin-arm64": { packageSuffix: "darwin-arm64", nodeFile: "soll-native.darwin-arm64.node" },
     "linux-x64": { packageSuffix: "linux-x64-gnu", nodeFile: "soll-native.linux-x64-gnu.node" },
-    "linux-arm64": { packageSuffix: "linux-arm64-gnu", nodeFile: "soll-native.linux-arm64-gnu.node" },
+    "linux-arm64": {
+      packageSuffix: "linux-arm64-gnu",
+      nodeFile: "soll-native.linux-arm64-gnu.node",
+    },
     "win32-x64": { packageSuffix: "win32-x64-msvc", nodeFile: "soll-native.win32-x64-msvc.node" },
   };
   return map[key] ?? null;
@@ -167,7 +170,7 @@ if (!nativeBinding) {
     `@marginallyuseful/soll-native: could not load the native binary.\n` +
       `No platform-specific package found and no local build available.\n\n` +
       `Build it first:\n  bun run --filter @marginallyuseful/soll-native build\n` +
-      `(run from the workspace root)${errDetail}`
+      `(run from the workspace root)${errDetail}`,
   );
 }
 
@@ -206,6 +209,7 @@ export const getGitRoot: (dir?: string) => string = nativeBinding.getGitRoot;
  *
  * When `baseBranch` is omitted, auto-detects the default branch (main or master).
  */
-export const getChangedFiles: (root: string, baseBranch?: string) => string[] = nativeBinding.getChangedFiles;
+export const getChangedFiles: (root: string, baseBranch?: string) => string[] =
+  nativeBinding.getChangedFiles;
 
 export default nativeBinding;

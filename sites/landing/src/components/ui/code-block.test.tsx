@@ -5,17 +5,17 @@ import { InlineCode } from "./inline-code";
 
 describe("CodeBlock", () => {
   it("renders code content", () => {
-    render(<CodeBlock code='const x = 1;' language="typescript" />);
+    render(<CodeBlock code="const x = 1;" language="typescript" />);
     expect(screen.getByRole("code")).toBeInTheDocument();
   });
 
   it("shows filename when provided", () => {
-    render(<CodeBlock code='const x = 1;' language="typescript" filename="index.ts" />);
+    render(<CodeBlock code="const x = 1;" language="typescript" filename="index.ts" />);
     expect(screen.getByText("index.ts")).toBeInTheDocument();
   });
 
   it("shows copy button", () => {
-    render(<CodeBlock code='const x = 1;' language="typescript" />);
+    render(<CodeBlock code="const x = 1;" language="typescript" />);
     expect(screen.getByRole("button", { name: /copy/i })).toBeInTheDocument();
   });
 });

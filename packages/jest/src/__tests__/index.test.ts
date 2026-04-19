@@ -2,13 +2,17 @@ import { describe, test, expect, beforeEach, mock } from "bun:test";
 import * as path from "path";
 
 // Create mocks for the native addon's Soll constructor and its methods.
-const mockGetAffectedFiles = mock((_changedFiles?: string[]): {
-  affectedFiles: { path: string }[];
-  diagnostics: unknown[];
-} => ({
-  affectedFiles: [],
-  diagnostics: [],
-}));
+const mockGetAffectedFiles = mock(
+  (
+    _changedFiles?: string[],
+  ): {
+    affectedFiles: { path: string }[];
+    diagnostics: unknown[];
+  } => ({
+    affectedFiles: [],
+    diagnostics: [],
+  }),
+);
 const mockGetFiles = mock((): string[] => []);
 const mockGraph = { fileCount: 0, edgeCount: 0, diagnostics: [] as unknown[] };
 
@@ -47,9 +51,7 @@ function getAffectedTests(config: {
   const scope = new MockSoll({ root: config.root, include });
   const result = scope.getAffectedFiles(config.changedFiles);
   const affectedPaths = new Set(
-    result.affectedFiles.map((f: { path: string }) =>
-      path.resolve(config.root, f.path)
-    )
+    result.affectedFiles.map((f: { path: string }) => path.resolve(config.root, f.path)),
   );
   const affectedTestFiles = tests.filter((t: string) => affectedPaths.has(t));
   return { affectedTestFiles };
@@ -150,11 +152,7 @@ describe("index_wiring — native addon integration", () => {
 
   test("index_wiring intersects affected files with tests list (soll)", () => {
     mockGetAffectedFiles.mockReturnValue({
-      affectedFiles: [
-        { path: "src/a.test.ts" },
-        { path: "src/b.test.ts" },
-        { path: "src/lib.ts" },
-      ],
+      affectedFiles: [{ path: "src/a.test.ts" }, { path: "src/b.test.ts" }, { path: "src/lib.ts" }],
       diagnostics: [],
     });
     const config: SollConfig = {
@@ -164,10 +162,7 @@ describe("index_wiring — native addon integration", () => {
       tests: ["/repo/src/a.test.ts", "/repo/src/b.test.ts", "/repo/src/c.test.ts"],
     };
     const result = getAffectedTests(config);
-    expect(result.affectedTestFiles).toEqual([
-      "/repo/src/a.test.ts",
-      "/repo/src/b.test.ts",
-    ]);
+    expect(result.affectedTestFiles).toEqual(["/repo/src/a.test.ts", "/repo/src/b.test.ts"]);
   });
 });
 

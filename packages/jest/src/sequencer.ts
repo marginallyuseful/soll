@@ -24,8 +24,7 @@ class SollSequencer extends Sequencer {
     super(options);
     this.passWithNoTests = options.globalConfig?.passWithNoTests ?? false;
     this.isWatchAll = options.globalConfig?.watchAll === true;
-    this.isWatchMode =
-      options.globalConfig?.watch === true || this.isWatchAll;
+    this.isWatchMode = options.globalConfig?.watch === true || this.isWatchAll;
   }
 
   /**
@@ -34,7 +33,7 @@ class SollSequencer extends Sequencer {
    */
   override async sort(tests: Array<Test>): Promise<Array<Test>> {
     const firstTest = tests[0];
-    
+
     if (!firstTest) {
       return [];
     }
@@ -61,12 +60,7 @@ class SollSequencer extends Sequencer {
       const affectedSet = new Set(affectedTestFiles);
       const filtered = tests.filter((t) => affectedSet.has(t.path));
 
-      if (
-        tests.length > 0 &&
-        filtered.length === 0 &&
-        !this.passWithNoTests &&
-        !this.isWatchMode
-      ) {
+      if (tests.length > 0 && filtered.length === 0 && !this.passWithNoTests && !this.isWatchMode) {
         // Early exit if we filtered to 0 tests, passWithNoTests is not enabled,
         // and we're not in watch mode (where Jest must stay alive for re-runs).
         process.exit(0);

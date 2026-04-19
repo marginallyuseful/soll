@@ -3,20 +3,17 @@ title: Getting Started
 description: Install soll and set up your project in under 5 minutes
 ---
 
-import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
-import { Callout } from 'fumadocs-ui/components/callout';
+import { Tab, Tabs } from "fumadocs-ui/components/tabs";
+import { Callout } from "fumadocs-ui/components/callout";
 
 ## Install the CLI
 
-<Tabs items={['Homebrew', 'Direct download']}>
-  <Tab value="Homebrew">
-```bash
-brew tap marginallyuseful/tap
-brew install soll
-```
-  </Tab>
+<Tabs items={["Homebrew", "Direct download"]}>
+  <Tab value="Homebrew">```bash brew tap marginallyuseful/tap brew install soll ```</Tab>
   <Tab value="Direct download">
-Download prebuilt binaries from [GitHub Releases](https://github.com/marginallyuseful/soll/releases) for macOS (arm64, x64) and Linux (x64, arm64).
+    Download prebuilt binaries from [GitHub
+    Releases](https://github.com/marginallyuseful/soll/releases) for macOS (arm64, x64) and Linux
+    (x64, arm64).
   </Tab>
 </Tabs>
 
@@ -44,13 +41,13 @@ Commit the generated `soll.toml` so your team shares the same configuration.
 
 ### What diagnose detects
 
-| Provision | What it enables |
-|---|---|
-| `file-relative` | Resolve `./foo` style relative imports |
-| `tsconfig-paths` | Resolve path aliases from `tsconfig.json` |
-| `workspaces` | Cross-package resolution in monorepos |
-| `package-manager` | Resolve bare specifiers via `node_modules` |
-| `barrels` | Track barrel file (index.ts) re-exports for precise scoping |
+| Provision         | What it enables                                             |
+| ----------------- | ----------------------------------------------------------- |
+| `file-relative`   | Resolve `./foo` style relative imports                      |
+| `tsconfig-paths`  | Resolve path aliases from `tsconfig.json`                   |
+| `workspaces`      | Cross-package resolution in monorepos                       |
+| `package-manager` | Resolve bare specifiers via `node_modules`                  |
+| `barrels`         | Track barrel file (index.ts) re-exports for precise scoping |
 
 ## Explore your import graph
 
@@ -66,12 +63,8 @@ Paths are relative to the git root. The output is JSON:
 {
   "data": {
     "path": "src/components/Button.tsx",
-    "imports": [
-      { "path": "src/utils/classnames.ts", "specifier": "../utils/classnames" }
-    ],
-    "importedBy": [
-      { "path": "src/pages/Home.tsx", "specifier": "./Button" }
-    ]
+    "imports": [{ "path": "src/utils/classnames.ts", "specifier": "../utils/classnames" }],
+    "importedBy": [{ "path": "src/pages/Home.tsx", "specifier": "./Button" }]
   },
   "errors": []
 }

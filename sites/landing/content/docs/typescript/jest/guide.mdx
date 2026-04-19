@@ -3,11 +3,12 @@ title: Jest User Guide
 description: Daily usage, watch mode, CI integration, and troubleshooting for soll with Jest
 ---
 
-import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
-import { Callout } from 'fumadocs-ui/components/callout';
+import { Tab, Tabs } from "fumadocs-ui/components/tabs";
+import { Callout } from "fumadocs-ui/components/callout";
 
 <Callout type="info">
-**Prerequisite:** [Install the soll CLI](/docs/getting-started) and run `soll diagnose --write` in your project first.
+  **Prerequisite:** [Install the soll CLI](/docs/getting-started) and run `soll diagnose --write` in
+  your project first.
 </Callout>
 
 ## How filtering works
@@ -63,7 +64,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0   # required: soll needs full git history to find the merge base
+          fetch-depth: 0 # required: soll needs full git history to find the merge base
 
       - uses: actions/setup-node@v4
         with:
@@ -76,7 +77,9 @@ jobs:
 ```
 
 <Callout type="warn">
-`fetch-depth: 0` is required. By default `actions/checkout` fetches only a single commit, which means there is no merge base to diff against and soll will run all tests on every push. Set `fetch-depth: 0` to fetch the full history.
+  `fetch-depth: 0` is required. By default `actions/checkout` fetches only a single commit, which
+  means there is no merge base to diff against and soll will run all tests on every push. Set
+  `fetch-depth: 0` to fetch the full history.
 </Callout>
 
 The sequencer auto-detects the merge base from git using `git merge-base`. For pull requests this resolves to the commit where the branch diverged from the base branch, so only tests affected by the PR's changes run.
@@ -147,12 +150,12 @@ The `--explain` flag prints a trace for each affected file showing which changed
 
 These `soll.toml` keys are relevant to Jest usage:
 
-| Key | Description |
-|---|---|
-| `typescript.collectors = ["jest-mock"]` | Track `jest.mock()` calls as import edges |
-| `typescript.collectors = ["test-case"]` | Extract individual test case names for per-test scoping |
-| `typescript.provisions = ["barrels"]` | Resolve barrel re-exports precisely, reducing over-triggering |
-| `typescript.provisions = ["workspaces"]` | Resolve cross-package imports in monorepos |
-| `typescript.provisions = ["tsconfig-paths"]` | Resolve TypeScript path aliases from `tsconfig.json` |
+| Key                                          | Description                                                   |
+| -------------------------------------------- | ------------------------------------------------------------- |
+| `typescript.collectors = ["jest-mock"]`      | Track `jest.mock()` calls as import edges                     |
+| `typescript.collectors = ["test-case"]`      | Extract individual test case names for per-test scoping       |
+| `typescript.provisions = ["barrels"]`        | Resolve barrel re-exports precisely, reducing over-triggering |
+| `typescript.provisions = ["workspaces"]`     | Resolve cross-package imports in monorepos                    |
+| `typescript.provisions = ["tsconfig-paths"]` | Resolve TypeScript path aliases from `tsconfig.json`          |
 
 Run `soll diagnose` at any time to check which provisions and collectors are active and whether any are misconfigured.

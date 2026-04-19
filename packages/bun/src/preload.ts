@@ -28,16 +28,12 @@ try {
   // Compute affected files from the set of changed files.
   const result = scope.getAffectedFiles(changedFiles);
   const affectedPaths = new Set(
-    result.affectedFiles.map((f: { path: string }) =>
-      path.resolve(gitRoot, f.path)
-    )
+    result.affectedFiles.map((f: { path: string }) => path.resolve(gitRoot, f.path)),
   );
 
   // Get the set of known test entry points from the graph.
   // Uses the getTestFiles() napi method added by BunConfigReducer wiring.
-  const testFiles = new Set(
-    scope.getTestFiles().map((f: string) => path.resolve(gitRoot, f))
-  );
+  const testFiles = new Set(scope.getTestFiles().map((f: string) => path.resolve(gitRoot, f)));
 
   // Early exit when no tests are affected — matches jest/vitest sequencer behavior.
   if (testFiles.size > 0 && ![...testFiles].some((t) => affectedPaths.has(t))) {
@@ -51,8 +47,7 @@ try {
     setup(build) {
       build.onLoad(
         {
-          filter:
-            /\.(test|spec|_test|_spec)\.(ts|tsx|js|jsx|mjs|cjs|mts|cts)$/,
+          filter: /\.(test|spec|_test|_spec)\.(ts|tsx|js|jsx|mjs|cjs|mts|cts)$/,
         },
         async (args) => {
           // Only skip files that are known test entry points AND not affected.
@@ -66,7 +61,7 @@ try {
             contents: transpiler.transformSync(contents),
             loader: "js" as const,
           };
-        }
+        },
       );
     },
   });

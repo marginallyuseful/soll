@@ -20,12 +20,29 @@
         ]
       }
     ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash .claude/scripts/check-lockfile.sh",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
     "Stop": [
       {
         "hooks": [
           {
             "type": "command",
             "command": "cargo fmt",
+            "timeout": 30
+          },
+          {
+            "type": "command",
+            "command": "bun run format",
             "timeout": 30
           }
         ]

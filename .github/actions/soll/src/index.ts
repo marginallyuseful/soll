@@ -6,8 +6,7 @@ import * as fs from "fs";
 import { collectAffectedJobs, deriveNeedsGraph, type AffectedFileEntry } from "./scope";
 
 const CACHE_KEY_PREFIX = "soll-binary-";
-const INSTALL_ROOT =
-  `${process.env.HOME ?? "/home/runner"}/.local`;
+const INSTALL_ROOT = `${process.env.HOME ?? "/home/runner"}/.local`;
 const BINARY_PATH = `${INSTALL_ROOT}/bin/soll`;
 
 /** Hash of Cargo.lock + crates/ tree to detect when the soll binary needs rebuilding. */

@@ -28,15 +28,10 @@ export function Heading({ level, accent, className, children }: HeadingProps) {
   const Tag = level;
   const style = levelStyles[level];
 
-  const content = accent && (level === "h1" || level === "h2")
-    ? wrapAccentedWord(children, accent)
-    : children;
+  const content =
+    accent && (level === "h1" || level === "h2") ? wrapAccentedWord(children, accent) : children;
 
-  return (
-    <Tag className={[style, className].filter(Boolean).join(" ")}>
-      {content}
-    </Tag>
-  );
+  return <Tag className={[style, className].filter(Boolean).join(" ")}>{content}</Tag>;
 }
 
 function wrapAccentedWord(children: ReactNode, accent: string): ReactNode {

@@ -44,19 +44,66 @@ export function DimensionLine({
       aria-hidden="true"
     >
       {/* Left tick */}
-      <line x1="0" y1={mid - tickHeight / 2} x2="0" y2={mid + tickHeight / 2} stroke="#1A7A7A" strokeWidth="1" style={strokeStyle} />
+      <line
+        x1="0"
+        y1={mid - tickHeight / 2}
+        x2="0"
+        y2={mid + tickHeight / 2}
+        stroke="#1A7A7A"
+        strokeWidth="1"
+        style={strokeStyle}
+      />
       {/* Left line */}
-      <line x1="0" y1={mid} x2={labelX - 30} y2={mid} stroke="#1A7A7A" strokeWidth="1" style={strokeStyle} />
+      <line
+        x1="0"
+        y1={mid}
+        x2={labelX - 30}
+        y2={mid}
+        stroke="#1A7A7A"
+        strokeWidth="1"
+        style={strokeStyle}
+      />
       {/* Left arrow */}
-      <polygon points={`${labelX - 34},${mid - 2} ${labelX - 30},${mid} ${labelX - 34},${mid + 2}`} fill="#1A7A7A" />
+      <polygon
+        points={`${labelX - 34},${mid - 2} ${labelX - 30},${mid} ${labelX - 34},${mid + 2}`}
+        fill="#1A7A7A"
+      />
       {/* Label */}
-      <text x={labelX} y={mid + 4} textAnchor="middle" fontFamily="JetBrains Mono, monospace" fontSize="10" fill="#1A7A7A">{label}</text>
+      <text
+        x={labelX}
+        y={mid + 4}
+        textAnchor="middle"
+        fontFamily="JetBrains Mono, monospace"
+        fontSize="10"
+        fill="#1A7A7A"
+      >
+        {label}
+      </text>
       {/* Right arrow */}
-      <polygon points={`${labelX + 34},${mid - 2} ${labelX + 30},${mid} ${labelX + 34},${mid + 2}`} fill="#1A7A7A" />
+      <polygon
+        points={`${labelX + 34},${mid - 2} ${labelX + 30},${mid} ${labelX + 34},${mid + 2}`}
+        fill="#1A7A7A"
+      />
       {/* Right line */}
-      <line x1={labelX + 30} y1={mid} x2={width} y2={mid} stroke="#1A7A7A" strokeWidth="1" style={strokeStyle} />
+      <line
+        x1={labelX + 30}
+        y1={mid}
+        x2={width}
+        y2={mid}
+        stroke="#1A7A7A"
+        strokeWidth="1"
+        style={strokeStyle}
+      />
       {/* Right tick */}
-      <line x1={width} y1={mid - tickHeight / 2} x2={width} y2={mid + tickHeight / 2} stroke="#1A7A7A" strokeWidth="1" style={strokeStyle} />
+      <line
+        x1={width}
+        y1={mid - tickHeight / 2}
+        x2={width}
+        y2={mid + tickHeight / 2}
+        stroke="#1A7A7A"
+        strokeWidth="1"
+        style={strokeStyle}
+      />
     </svg>
   );
 }

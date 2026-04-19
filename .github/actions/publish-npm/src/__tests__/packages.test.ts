@@ -21,7 +21,12 @@ describe("generatePlatformPackageJson", () => {
   };
 
   it("generates correct darwin package", () => {
-    const pkg = generatePlatformPackageJson("@marginallyuseful", "soll-native", "1.1.0", darwinArm64);
+    const pkg = generatePlatformPackageJson(
+      "@marginallyuseful",
+      "soll-native",
+      "1.1.0",
+      darwinArm64,
+    );
     expect(pkg.name).toBe("@marginallyuseful/soll-native-darwin-arm64");
     expect(pkg.version).toBe("1.1.0");
     expect(pkg.os).toEqual(["darwin"]);
@@ -32,20 +37,35 @@ describe("generatePlatformPackageJson", () => {
   });
 
   it("generates correct linux glibc package with libc field", () => {
-    const pkg = generatePlatformPackageJson("@marginallyuseful", "soll-native", "1.2.0", linuxX64Gnu);
+    const pkg = generatePlatformPackageJson(
+      "@marginallyuseful",
+      "soll-native",
+      "1.2.0",
+      linuxX64Gnu,
+    );
     expect(pkg.name).toBe("@marginallyuseful/soll-native-linux-x64-gnu");
     expect(pkg.libc).toEqual(["glibc"]);
   });
 
   it("uses correct license", () => {
-    const pkg = generatePlatformPackageJson("@marginallyuseful", "soll-native", "1.1.0", darwinArm64);
+    const pkg = generatePlatformPackageJson(
+      "@marginallyuseful",
+      "soll-native",
+      "1.1.0",
+      darwinArm64,
+    );
     expect(pkg.license).toBe("LicenseRef-Proprietary");
   });
 });
 
 describe("generateRootPackageJson", () => {
   it("lists all platform packages as optional dependencies", () => {
-    const pkg = generateRootPackageJson("@marginallyuseful", "soll-native", "1.3.0", PLATFORM_TARGETS);
+    const pkg = generateRootPackageJson(
+      "@marginallyuseful",
+      "soll-native",
+      "1.3.0",
+      PLATFORM_TARGETS,
+    );
     expect(pkg.name).toBe("@marginallyuseful/soll-native");
     expect(pkg.version).toBe("1.3.0");
     expect(pkg.optionalDependencies).toEqual({
@@ -56,7 +76,12 @@ describe("generateRootPackageJson", () => {
   });
 
   it("includes index.js and index.d.ts in files", () => {
-    const pkg = generateRootPackageJson("@marginallyuseful", "soll-native", "1.1.0", PLATFORM_TARGETS);
+    const pkg = generateRootPackageJson(
+      "@marginallyuseful",
+      "soll-native",
+      "1.1.0",
+      PLATFORM_TARGETS,
+    );
     expect(pkg.main).toBe("index.js");
     expect(pkg.types).toBe("index.d.ts");
     expect(pkg.files).toContain("index.js");

@@ -27,12 +27,12 @@ The crate is both a Rust library (`lib` crate type for unit testing) and a C dyn
 
 ## API
 
-| Function | Description |
-|----------|-------------|
-| `buildGraph(options)` | Parses files, builds import graph, stores in module state |
-| `getAffectedFiles(changedFiles)` | All transitively affected files (source + test) |
-| `getAffectedTests(changedFiles)` | Only affected test files |
-| `getAffectedTestCases(changedFiles)` | Affected test cases at symbol granularity |
+| Function                             | Description                                               |
+| ------------------------------------ | --------------------------------------------------------- |
+| `buildGraph(options)`                | Parses files, builds import graph, stores in module state |
+| `getAffectedFiles(changedFiles)`     | All transitively affected files (source + test)           |
+| `getAffectedTests(changedFiles)`     | Only affected test files                                  |
+| `getAffectedTestCases(changedFiles)` | Affected test cases at symbol granularity                 |
 
 Call `buildGraph()` once, then call any `getAffected*()` function. The graph is held in module-level state until the next `buildGraph()` call.
 

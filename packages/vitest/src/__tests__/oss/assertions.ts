@@ -17,7 +17,7 @@ export function assertContainsAll(actual: string[], expected: string[]): void {
   for (const e of expected) {
     if (!actual.includes(e)) {
       throw new Error(
-        `Expected affected set to contain:\n  ${e}\n\nActual affected set (${actual.length} files):\n${actual.map((f) => `  ${f}`).join("\n")}`
+        `Expected affected set to contain:\n  ${e}\n\nActual affected set (${actual.length} files):\n${actual.map((f) => `  ${f}`).join("\n")}`,
       );
     }
   }
@@ -33,7 +33,7 @@ export function assertExcludesAll(actual: string[], excluded: string[]): void {
   for (const e of excluded) {
     if (actual.includes(e)) {
       throw new Error(
-        `Expected affected set NOT to contain:\n  ${e}\n\nActual affected set (${actual.length} files):\n${actual.map((f) => `  ${f}`).join("\n")}`
+        `Expected affected set NOT to contain:\n  ${e}\n\nActual affected set (${actual.length} files):\n${actual.map((f) => `  ${f}`).join("\n")}`,
       );
     }
   }
@@ -50,14 +50,14 @@ export function assertExcludesAll(actual: string[], excluded: string[]): void {
 export function assertAffectedFraction(
   result: AffectedTestResult,
   maxFraction: number,
-  total: number
+  total: number,
 ): void {
   const affected = result.affectedTestFiles.length;
   const fraction = total > 0 ? affected / total : 0;
   if (fraction > maxFraction) {
     throw new Error(
       `Affected fraction ${fraction.toFixed(3)} exceeds maximum ${maxFraction.toFixed(3)} ` +
-        `(${affected} / ${total} test files affected)`
+        `(${affected} / ${total} test files affected)`,
     );
   }
 }
@@ -76,7 +76,7 @@ export function assertMinSkipped(result: AffectedTestResult, min: number, total:
   if (skipped < min) {
     throw new Error(
       `Expected at least ${min} test files to be skipped, but only ${skipped} were skipped.\n` +
-        `Affected test files: ${result.affectedTestFiles.length}`
+        `Affected test files: ${result.affectedTestFiles.length}`,
     );
   }
 }
@@ -89,7 +89,7 @@ export function assertEmptyResult(result: AffectedTestResult): void {
   if (result.affectedTestFiles.length > 0) {
     throw new Error(
       `Expected zero affected test files but got ${result.affectedTestFiles.length}:\n` +
-        result.affectedTestFiles.map((f) => `  ${f}`).join("\n")
+        result.affectedTestFiles.map((f) => `  ${f}`).join("\n"),
     );
   }
 }

@@ -16,10 +16,7 @@ const repoRoot = resolve(__dirname, "..", "..");
 const distDir = resolve(__dirname, "dist");
 
 /** Source files to transpile (excludes tests). */
-const SOURCE_FILES = [
-  "src/cli.ts",
-  "src/index.ts",
-];
+const SOURCE_FILES = ["src/cli.ts", "src/index.ts"];
 
 const workspacePackages = getWorkspacePackages(repoRoot);
 

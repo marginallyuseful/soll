@@ -3,10 +3,11 @@ title: Vitest User Guide
 description: Daily usage, workspace support, watch mode, and CI integration for soll with Vitest
 ---
 
-import { Callout } from 'fumadocs-ui/components/callout';
+import { Callout } from "fumadocs-ui/components/callout";
 
 <Callout type="info">
-**Prerequisite:** [Install the soll CLI](/docs/getting-started) and run `soll diagnose --write` in your project first.
+  **Prerequisite:** [Install the soll CLI](/docs/getting-started) and run `soll diagnose --write` in
+  your project first.
 </Callout>
 
 ## How filtering works
@@ -97,7 +98,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0            # Required — soll needs full git history
+          fetch-depth: 0 # Required — soll needs full git history
 
       - uses: actions/setup-node@v4
         with:
@@ -267,12 +268,12 @@ package-manager = true   # Resolve bare specifiers via node_modules
 barrels = true           # Track barrel file re-exports for precise scoping
 ```
 
-| Key | When to enable |
-|---|---|
-| `tsconfig-paths` | Your project uses `paths` aliases in `tsconfig.json` (e.g. `@/components`) |
-| `workspaces` | You have a `vitest.workspace.ts` with multiple packages |
-| `package-manager` | Test helpers or fixtures are imported from `node_modules` |
-| `barrels` | You have `index.ts` re-export files and many tests are showing up unexpectedly |
+| Key               | When to enable                                                                 |
+| ----------------- | ------------------------------------------------------------------------------ |
+| `tsconfig-paths`  | Your project uses `paths` aliases in `tsconfig.json` (e.g. `@/components`)     |
+| `workspaces`      | You have a `vitest.workspace.ts` with multiple packages                        |
+| `package-manager` | Test helpers or fixtures are imported from `node_modules`                      |
+| `barrels`         | You have `index.ts` re-export files and many tests are showing up unexpectedly |
 
 To regenerate after project changes:
 

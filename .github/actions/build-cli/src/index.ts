@@ -57,7 +57,11 @@ async function run(): Promise<void> {
     // Upload as artifact
     const artifact = await import("@actions/artifact");
     const artifactClient = new artifact.DefaultArtifactClient();
-    await artifactClient.uploadArtifact(name, [destBin, join(stagingDir, "sha256.txt")], stagingDir);
+    await artifactClient.uploadArtifact(
+      name,
+      [destBin, join(stagingDir, "sha256.txt")],
+      stagingDir,
+    );
 
     core.setOutput("artifact-name", name);
     core.info(`Uploaded artifact: ${name}`);

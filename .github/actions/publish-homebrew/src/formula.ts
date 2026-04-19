@@ -14,22 +14,12 @@ export interface FormulaAsset {
  * The formula uses platform-specific `url` and `sha256` blocks to install
  * the correct prebuilt binary for the user's OS and architecture.
  */
-export function generateFormula(
-  name: string,
-  version: string,
-  assets: FormulaAsset[],
-): string {
+export function generateFormula(name: string, version: string, assets: FormulaAsset[]): string {
   const className = name.charAt(0).toUpperCase() + name.slice(1);
 
-  const macosArm64 = assets.find(
-    (a) => a.platform === "macos" && a.arch === "arm64",
-  );
-  const linuxX64 = assets.find(
-    (a) => a.platform === "linux" && a.arch === "x64",
-  );
-  const linuxArm64 = assets.find(
-    (a) => a.platform === "linux" && a.arch === "arm64",
-  );
+  const macosArm64 = assets.find((a) => a.platform === "macos" && a.arch === "arm64");
+  const linuxX64 = assets.find((a) => a.platform === "linux" && a.arch === "x64");
+  const linuxArm64 = assets.find((a) => a.platform === "linux" && a.arch === "arm64");
 
   return `class ${className} < Formula
   desc "Static import graph analyzer"

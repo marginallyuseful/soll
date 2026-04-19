@@ -43,7 +43,8 @@ import { JEST_MONOREPO } from "-/packages/jest/src/__tests__/oss/pinned-repos.ts
 // ── Suite-level skip guards ──────────────────────────────────────────────────
 
 const SKIP_REASON_ENV = "Set SOLL_OSS=1 to run OSS integration tests";
-const SKIP_REASON_NATIVE = "Native binary not built — run: bun run --filter @marginallyuseful/soll-native build";
+const SKIP_REASON_NATIVE =
+  "Native binary not built — run: bun run --filter @marginallyuseful/soll-native build";
 
 // ── Shared repo state ────────────────────────────────────────────────────────
 
@@ -55,16 +56,10 @@ const TEST_PATTERN = /\.(test|spec)\.[jt]sx?$/;
 
 beforeAll(async () => {
   if (!ossEnabled() || !buildNativeAvailable()) return;
-  repoRoot = await CloneManager.ensure(
-    JEST_MONOREPO.name,
-    JEST_MONOREPO.url,
-    JEST_MONOREPO.commit
-  );
+  repoRoot = await CloneManager.ensure(JEST_MONOREPO.name, JEST_MONOREPO.url, JEST_MONOREPO.commit);
   allFiles = collectTypeScriptFiles(repoRoot);
   testFiles = allFiles.filter((f) => TEST_PATTERN.test(f));
-  console.log(
-    `[jest-monorepo] ${allFiles.length} TS files, ${testFiles.length} test files`
-  );
+  console.log(`[jest-monorepo] ${allFiles.length} TS files, ${testFiles.length} test files`);
 }, 300_000); // allow 5 min for initial clone
 
 // Helper: run getAffectedTests against the cloned jest monorepo.
@@ -142,7 +137,7 @@ describe("jestjs/jest | SC-X-01 change jest-util (shared by many packages)", () 
         const rel = path.relative(repoRoot, f);
         const parts = rel.split(path.sep);
         return parts.length >= 2 ? parts[1] : "root";
-      })
+      }),
     );
 
     console.log(
@@ -151,7 +146,7 @@ describe("jestjs/jest | SC-X-01 change jest-util (shared by many packages)", () 
         `          Affected tests: ${result.affectedTestFiles.length} / ${testFiles.length}\n` +
         `          Note: cross-package consumers (jest-circus, jest-core, etc.) only appear\n` +
         `          when workspace topology is loaded in buildGraph. Currently using empty\n` +
-        `          topology — package-name imports (import from 'jest-util') are unresolved.`
+        `          topology — package-name imports (import from 'jest-util') are unresolved.`,
     );
 
     // With relative-import resolution: jest-util's own tests should be included.
@@ -222,13 +217,13 @@ describe("jestjs/jest | SC-X-02 change jest-fake-timers (leaf package)", () => {
     if (!ossEnabled() || !buildNativeAvailable() || !fakeTimersFile) return;
 
     const outsidePackage = result.affectedTestFiles.filter(
-      (f) => !f.includes(`${path.sep}jest-fake-timers${path.sep}`)
+      (f) => !f.includes(`${path.sep}jest-fake-timers${path.sep}`),
     );
 
     console.log(
       `[SC-X-02] Changed: ${path.relative(repoRoot, fakeTimersFile)}\n` +
         `          Affected: ${result.affectedTestFiles.length} test files\n` +
-        `          Outside jest-fake-timers: ${outsidePackage.length}`
+        `          Outside jest-fake-timers: ${outsidePackage.length}`,
     );
 
     expect(outsidePackage.length).toBe(0);
@@ -286,7 +281,7 @@ describe("jestjs/jest | SC-W-01 change jest-circus index barrel", () => {
     expect(result.affectedTestFiles.length).toBeGreaterThan(0);
     console.log(
       `[SC-W-01] Changed: ${path.relative(repoRoot, circusIndex)}\n` +
-        `          Affected: ${result.affectedTestFiles.length} / ${testFiles.length} test files`
+        `          Affected: ${result.affectedTestFiles.length} / ${testFiles.length} test files`,
     );
   });
 });
@@ -336,7 +331,7 @@ describe("jestjs/jest | SC-W-02 change a widely-imported types/constants file", 
         `          Affected: ${result.affectedTestFiles.length} / ${testFiles.length} test files\n` +
         `          Fraction: ${(result.affectedTestFiles.length / testFiles.length).toFixed(3)}\n` +
         `          Note: with workspace topology loaded, this fraction should be ≥ 10%.\n` +
-        `          With empty topology, package-name imports are unresolved.`
+        `          With empty topology, package-name imports are unresolved.`,
     );
     // Structural invariant: affected ≤ total.
     expect(result.affectedTestFiles.length).toBeLessThanOrEqual(testFiles.length);
