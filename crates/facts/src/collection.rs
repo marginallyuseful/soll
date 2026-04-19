@@ -287,28 +287,13 @@ pub fn collect_facts(
                 // Compute root-relative path for cache key lookups.
                 let rel_path = RootRelativePath::from_absolute(path, ctx.root);
 
-                // Pre-check file size using git index data to avoid a stat syscall.
-                //
-                // When `index_sizes` is available and the file's root-relative path
-                // is present in the map, we can skip the `vfs.file_size()` syscall
-                // inside `extract_file_fact` for files that are already known to be
-                // oversized. Files not in the map fall through to the normal stat path.
-                if let (Some(ref rp), Some(sizes)) = (&rel_path, ctx.index_sizes) {
-                    if let Some(&size) = sizes.get(rp.as_str()) {
-                        if size as usize > crate::extract::MAX_PARSE_SIZE {
-                            return (
-                                ExtractPayload::Empty,
-                                local_diagnostics,
-                                None,
-                                None,
-                                tier1_hits,
-                                tier2_hits,
-                                misses,
-                                cache_read_us,
-                            );
-                        }
-                    }
-                }
+                // Note: a previous pre-flight optimisation short-circuited here by
+                // returning `ExtractPayload::Empty` for files that the git index
+                // reported as oversized. That optimisation has been removed because
+                // oversized files are now included as leaf nodes with a content hash
+                // for change detection. The normal extraction path handles them by
+                // reading the file, computing the hash, and returning a minimal
+                // `FileFact` with empty imports — see `extract_file_fact`.
 
                 // --- Blob-cache tier 1: manifest-based path-only lookup ---
                 // When the blob cache is active and the file is NOT in the
@@ -899,30 +884,8 @@ fn table_remap_dynamic_import(rec: &mut DynamicImportRecord, table: &[InternId])
     rec.specifier = table_remap_module_specifier(rec.specifier, table);
 }
 
-/// Remaps a [`VirtualNode`] in-place, translating all [`InternId`]-based fields
-/// via a pre-built remap table.
-///
-/// The virtual node's `path` field is a plain `String` and does not require
-/// remapping. Only its `imports`, `exports`, and `dynamic_imports` carry
-/// [`InternId`]-based types that reference the local interner.
-fn table_remap_virtual_node(vnode: &mut soll_parser::types::VirtualNode, table: &[InternId]) {
-    for rec in &mut vnode.imports {
-        table_remap_import_record(rec, table);
-    }
-    for rec in &mut vnode.exports {
-        table_remap_export_record(rec, table);
-    }
-    for rec in &mut vnode.dynamic_imports {
-        table_remap_dynamic_import(rec, table);
-    }
-}
-
 /// Remaps a [`ParsedFile`] in-place, translating all [`InternId`]-based fields
 /// via a pre-built remap table.
-///
-/// Includes remapping of `virtual_nodes`, which carry their own import/export
-/// records with local [`InternId`] references that must be translated into the
-/// shared interner's ID space.
 fn table_remap_parsed_file(parsed: &mut ParsedFile, table: &[InternId]) {
     parsed.file_id = table_remap_file_id(parsed.file_id, table);
     for rec in &mut parsed.imports {
@@ -933,9 +896,6 @@ fn table_remap_parsed_file(parsed: &mut ParsedFile, table: &[InternId]) {
     }
     for rec in &mut parsed.dynamic_imports {
         table_remap_dynamic_import(rec, table);
-    }
-    for vnode in &mut parsed.virtual_nodes {
-        table_remap_virtual_node(vnode, table);
     }
 }
 

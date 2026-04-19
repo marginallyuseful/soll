@@ -35,7 +35,7 @@ use std::time::Instant;
 
 use clap::{Args, Parser, Subcommand};
 
-use soll_cli::affected::{AffectedData, AffectedFileEntry, VirtualNodeEntry};
+use soll_cli::affected::{AffectedData, AffectedFileEntry};
 use soll_cli::diagnose::{generate_toml_recommendation, DiagnoseResult};
 use soll_cli::explain::{explain_affected, resolve_path};
 use soll_cli::graph_builder::{build_graph, build_graph_with_mode, GraphBuildOptions, GraphTiming};
@@ -478,26 +478,6 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
         }
     }
 
-    // Expand workflow file changes to per-job virtual nodes.
-    //
-    // Workflow files (`.github/workflows/*.yml|.yaml`) have no graph node
-    // themselves — only virtual nodes like `ci.yml#build`. When a workflow
-    // file appears in the changed set, we use structural diffing to determine
-    // which specific jobs changed and replace the workflow's FileId with
-    // the corresponding virtual node FileIds.
-    let changed_ids = expand_workflow_changes(
-        WorkflowExpansionCtx {
-            changed_file_paths: &changed_file_paths,
-            original_changed_ids: changed_ids,
-            cwd: &cwd,
-            root: &graph_input.root,
-            base_ref: args.base.as_deref(),
-            interner,
-        },
-        &mut errors,
-        args.debug,
-    );
-
     // Compute the affected set from changed files and changed packages — time it.
     let affected_start = Instant::now();
     let affected = AffectedSet::compute_with_deps(&changed_ids, &changed_packages, graph);
@@ -517,7 +497,20 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
             .into_iter()
             .map(|(fid, reason)| {
                 let path = resolve_path(fid, graph, interner, &cwd);
-                let annotations = annotations_for_file(fid, graph);
+                let mut annotations = annotations_for_file(fid, graph);
+                if let Some(affected_jobs) = compute_affected_jobs(
+                    fid,
+                    graph,
+                    &affected,
+                    &changed_ids,
+                    args.base.as_deref(),
+                    &graph_input.root,
+                ) {
+                    annotations.insert(
+                        "gha.affected_jobs".to_string(),
+                        serde_json::to_value(&affected_jobs).unwrap(),
+                    );
+                }
                 AffectedFileEntry {
                     path,
                     annotations,
@@ -533,7 +526,20 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
             .iter()
             .map(|&fid| {
                 let path = resolve_path(fid, graph, interner, &cwd);
-                let annotations = annotations_for_file(fid, graph);
+                let mut annotations = annotations_for_file(fid, graph);
+                if let Some(affected_jobs) = compute_affected_jobs(
+                    fid,
+                    graph,
+                    &affected,
+                    &changed_ids,
+                    args.base.as_deref(),
+                    &graph_input.root,
+                ) {
+                    annotations.insert(
+                        "gha.affected_jobs".to_string(),
+                        serde_json::to_value(&affected_jobs).unwrap(),
+                    );
+                }
                 AffectedFileEntry {
                     path,
                     annotations,
@@ -561,34 +567,12 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
 
     let changed_package_strings: Vec<String> = changed_packages.iter().cloned().collect();
 
-    // Collect annotations from all virtual nodes in the graph so consumers
-    // can derive cross-node relationships even when virtual nodes aren't affected.
-    let virtual_nodes: Vec<VirtualNodeEntry> = graph
-        .nodes()
-        .filter_map(|node| {
-            let path = node.path.as_str();
-            // Virtual nodes use the `<file>#<key>` naming convention.
-            if !path.contains('#') {
-                return None;
-            }
-            let annotations = annotations_for_file(node.file_id, graph);
-            if annotations.is_empty() {
-                return None;
-            }
-            Some(VirtualNodeEntry {
-                path: path.to_owned(),
-                annotations,
-            })
-        })
-        .collect();
-
     let data = AffectedData {
         files,
         changed_files: changed_file_entries,
         changed_packages: changed_package_strings,
         node_count: graph.node_count(),
         edge_count: graph.edge_count(),
-        virtual_nodes,
     };
 
     let has_errors = !errors.is_empty();
@@ -1149,17 +1133,6 @@ fn parse_and_hash(
     Ok(compute_composite_hashes(&lockfile))
 }
 
-/// Returns `true` when a root-relative path points to a GitHub Actions workflow file.
-///
-/// Checks for `.github/workflows/*.yml` or `.github/workflows/*.yaml` patterns.
-/// Composite action files under `.github/actions/` are not workflow files.
-fn is_workflow_file(rel_path: &str) -> bool {
-    if !rel_path.contains(".github/workflows/") {
-        return false;
-    }
-    rel_path.ends_with(".yml") || rel_path.ends_with(".yaml")
-}
-
 /// Reads the old (base-ref) version of a file from git.
 ///
 /// Uses `git show <base>:<path>` to retrieve the file content at the given
@@ -1178,135 +1151,103 @@ fn git_show_base(base: &str, rel_path: &str) -> Option<String> {
     String::from_utf8(output.stdout).ok()
 }
 
-/// Context for expanding workflow file changes to per-job virtual node FileIds.
+/// Computes affected job keys for a workflow file in the affected set.
 ///
-/// Groups the parameters needed by [`expand_workflow_changes`] to stay within
-/// clippy's argument-count limit while keeping the call site readable.
-struct WorkflowExpansionCtx<'a> {
-    /// Changed file paths (from `--changed` or git discovery).
-    changed_file_paths: &'a [PathBuf],
-    /// Original FileIds resolved from `changed_file_paths` before expansion.
-    original_changed_ids: Vec<soll_core::FileId>,
-    /// Current working directory (for resolving relative paths).
-    cwd: &'a std::path::Path,
-    /// Workspace root (for computing root-relative paths).
-    root: &'a std::path::Path,
-    /// Base ref for structural diffing (e.g., `"main"`). `None` triggers fallback.
-    base_ref: Option<&'a str>,
-    /// String interner for looking up virtual node FileIds.
-    interner: &'a soll_core::Interner,
-}
-
-/// Expands workflow file changes to per-job virtual node FileIds.
+/// Returns `None` if the file is not a workflow or has no job annotations.
+/// Returns `Some(sorted_job_keys)` with the fully expanded affected jobs,
+/// combining three sources:
 ///
-/// When a changed file is a GitHub Actions workflow file (`.github/workflows/*.yml`),
-/// the workflow file itself has no graph node — only virtual nodes for each job
-/// (e.g., `ci.yml#build`). This function:
-///
-/// 1. Detects workflow files in the changed set.
-/// 2. Uses structural diffing (`diff_workflow_jobs`) against the base ref to
-///    determine which specific jobs changed.
-/// 3. Replaces the workflow file's FileId with the changed jobs' virtual node FileIds.
-/// 4. If no base ref is available, falls back to treating all jobs as changed.
-///
-/// Non-workflow files pass through unchanged.
-fn expand_workflow_changes(
-    ctx: WorkflowExpansionCtx<'_>,
-    errors: &mut Vec<CliError>,
-    debug: bool,
-) -> Vec<soll_core::FileId> {
-    let mut expanded_ids: Vec<soll_core::FileId> = Vec::new();
-    // Track which original FileIds came from workflow files so we can skip them.
-    let mut workflow_original_ids: HashSet<soll_core::FileId> = HashSet::new();
+/// 1. **Structural diff** — if the workflow itself is directly changed, diffs
+///    `gha.job_hashes` between the base and current version to find modified jobs.
+/// 2. **Dependency change** — checks which of the workflow's imports are in the
+///    affected set and maps them to jobs via `gha.job_uses`.
+/// 3. **Needs expansion** — transitively expands through `gha.needs_graph` so
+///    that downstream jobs are included when their upstream dependencies change.
+fn compute_affected_jobs(
+    file_id: soll_core::FileId,
+    graph: &soll_graph::ImportGraph,
+    affected: &AffectedSet,
+    changed_ids: &[soll_core::FileId],
+    base_ref: Option<&str>,
+    root: &std::path::Path,
+) -> Option<Vec<String>> {
+    let node = graph.node(file_id)?;
 
-    for path in ctx.changed_file_paths {
-        let abs = if path.is_absolute() {
-            path.clone()
-        } else {
-            ctx.cwd.join(path)
-        };
+    // Only process files with gha.job_hashes (workflow files).
+    let job_hashes: HashMap<String, Vec<u8>> =
+        node.annotations.get(soll_core::gha::GHA_JOB_HASHES_KEY)?;
+    let needs_graph: HashMap<String, Vec<String>> = node
+        .annotations
+        .get(soll_core::gha::GHA_NEEDS_GRAPH_KEY)
+        .unwrap_or_default();
+    let job_uses: HashMap<String, Vec<String>> = node
+        .annotations
+        .get(soll_core::gha::GHA_JOB_USES_KEY)
+        .unwrap_or_default();
 
-        let rel = match soll_core::path::RootRelativePath::from_absolute(&abs, ctx.root) {
-            Some(r) => r,
-            None => continue,
-        };
+    let mut changed_jobs: HashSet<String> = HashSet::new();
 
-        let rel_str = rel.as_str();
-        if !is_workflow_file(rel_str) {
-            continue;
-        }
-
-        // Record the original FileId for this workflow file (if any) so we can
-        // remove it from the output — the workflow file has no graph node.
-        if let Some(id) = ctx.interner.lookup(rel_str) {
-            workflow_original_ids.insert(soll_core::FileId::new(id));
-        }
-
-        // Read the new (current) content from disk.
-        let new_content = match std::fs::read_to_string(&abs) {
-            Ok(c) => c,
-            Err(_) => {
-                if debug {
-                    errors.push(CliError {
-                        code: "WORKFLOW_READ_FAILED".to_string(),
-                        message: format!("failed to read workflow file: {}", path.display()),
-                        file: Some(path.display().to_string()),
-                        line: None,
-                        column: None,
-                        help: None,
-                    });
+    // 1. If workflow itself is directly changed, diff job hashes.
+    if changed_ids.contains(&file_id) {
+        let rel_path = node.path.as_str();
+        match base_ref.and_then(|base| git_show_base(base, rel_path)) {
+            Some(old_content) => {
+                let new_content = std::fs::read_to_string(root.join(rel_path)).ok();
+                if let Some(new) = new_content {
+                    let diff = soll_parser::gha_diff::diff_workflow_jobs(&old_content, &new);
+                    changed_jobs.extend(diff);
+                } else {
+                    // Can't read new content — all jobs affected.
+                    changed_jobs.extend(job_hashes.keys().cloned());
                 }
-                continue;
             }
-        };
-
-        // Determine changed job keys via structural diff or fallback.
-        let changed_job_keys: HashSet<String> = match ctx.base_ref {
-            Some(base) => match git_show_base(base, rel_str) {
-                Some(old_content) => {
-                    soll_parser::gha_diff::diff_workflow_jobs(&old_content, &new_content)
-                }
-                None => {
-                    // File is new (no base version) → all jobs are changed.
-                    soll_parser::gha_diff::all_workflow_job_keys(&new_content)
-                }
-            },
             None => {
-                // No base ref → treat all jobs as changed.
-                soll_parser::gha_diff::all_workflow_job_keys(&new_content)
+                // No base version — all jobs changed.
+                changed_jobs.extend(job_hashes.keys().cloned());
             }
-        };
+        }
+    }
 
-        // Convert changed job keys to virtual node FileIds.
-        for job_key in &changed_job_keys {
-            let virtual_path = format!("{rel_str}#{job_key}");
-            match ctx.interner.lookup(&virtual_path) {
-                Some(id) => expanded_ids.push(soll_core::FileId::new(id)),
-                None => {
-                    if debug {
-                        errors.push(CliError {
-                            code: "VIRTUAL_NODE_NOT_IN_GRAPH".to_string(),
-                            message: format!(
-                                "workflow job virtual node not in graph: {virtual_path}"
-                            ),
-                            file: Some(virtual_path),
-                            line: None,
-                            column: None,
-                            help: None,
-                        });
-                    }
+    // 2. Check which imports of the workflow are affected.
+    for edge in graph.imports(file_id) {
+        if affected.is_affected(edge.to) {
+            // Find which jobs use this import.
+            let import_path = graph.node(edge.to).map(|n| n.path.as_str()).unwrap_or("");
+            for (job_key, uses) in &job_uses {
+                if uses.iter().any(|u| u == import_path) {
+                    changed_jobs.insert(job_key.clone());
                 }
             }
         }
     }
 
-    // Build final list: original IDs minus workflow file IDs, plus expanded virtual node IDs.
-    let mut result: Vec<soll_core::FileId> = ctx
-        .original_changed_ids
-        .into_iter()
-        .filter(|id| !workflow_original_ids.contains(id))
-        .collect();
-    result.extend(expanded_ids);
+    // 3. Expand through needs graph (reverse: if job A needs B, and B changed, A is affected).
+    let expanded = expand_through_needs(&changed_jobs, &needs_graph);
+
+    let mut result: Vec<String> = expanded.into_iter().collect();
+    result.sort();
+    Some(result)
+}
+
+/// Expands a set of changed jobs through the needs graph.
+///
+/// If job A needs B, and B is in the changed set, then A is also affected.
+/// Iterates until no new jobs are added (fixed-point expansion).
+fn expand_through_needs(
+    changed: &HashSet<String>,
+    needs_graph: &HashMap<String, Vec<String>>,
+) -> HashSet<String> {
+    let mut result = changed.clone();
+    let mut changed_something = true;
+    while changed_something {
+        changed_something = false;
+        for (job, needs) in needs_graph {
+            if !result.contains(job) && needs.iter().any(|n| result.contains(n)) {
+                result.insert(job.clone());
+                changed_something = true;
+            }
+        }
+    }
     result
 }
 

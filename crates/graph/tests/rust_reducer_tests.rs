@@ -65,7 +65,6 @@ fn insert_rust_fact(
             exports: vec![],
             dynamic_imports: vec![],
             annotations: parsed_annotations,
-            virtual_nodes: vec![],
         },
         annotations: Annotations::new(),
     };

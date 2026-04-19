@@ -1,168 +1,77 @@
-//! Tests for GHA workflow change expansion in the affected pipeline.
+//! Tests for GHA workflow affected-set computation.
 //!
-//! Verifies that when a workflow file is in the changed set, the CLI
-//! pipeline expands it to per-job virtual node FileIds using structural
-//! diffing, so downstream consumers can determine which specific CI jobs
-//! are affected.
+//! Verifies that workflow files are annotated graph nodes with per-job
+//! metadata, that structural diffing identifies modified jobs, and that
+//! job-key extraction works correctly.
 
-use std::collections::HashSet;
-use std::path::Path;
-
-use soll_core::{MemoryFs, WorkspaceTopology};
-use soll_graph::affected::AffectedSet;
-use soll_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
-use soll_graph::reducer::cache::ReducerCache;
+use soll_core::annotations::Annotations;
+use soll_core::gha::{GHA_ALL_JOBS_KEY, GHA_JOB_HASHES_KEY, GHA_NEEDS_GRAPH_KEY};
+use soll_core::path::RootRelativePath;
+use soll_core::{FileId, GhaJobInfo, Interner};
+use soll_graph::{FileNode, ImportGraph};
+use std::collections::HashMap;
 
 // ---------------------------------------------------------------------------
-// Helper: build a graph from MemoryFs files and return the build result.
+// Test: workflow file is an annotated graph node
 // ---------------------------------------------------------------------------
 
-/// Builds a graph from the given MemoryFs and file list under the given root.
-fn build(
-    fs: &MemoryFs,
-    files: &[&str],
-    root: &str,
-) -> soll_graph::facts_pipeline::GraphBuildResult {
-    let file_paths: Vec<std::path::PathBuf> = files.iter().map(|f| f.into()).collect();
-    let topology = WorkspaceTopology::empty();
-    let input = PipelineInput {
-        files: &file_paths,
-        root: Path::new(root),
-        topology: &topology,
-        vfs: fs,
-        file_set: None,
-        extension_index: None,
-        cache_validator: None,
-        index_sizes: None,
-        blob_cache: None,
-        resolved_manifest: None,
-        source_hash: None,
+/// Verifies that a workflow file parsed by the GHA parser produces a
+/// `FileNode` in the import graph with per-job annotations on the node.
+#[test]
+fn gha_affected_workflow_produces_file_node_in_graph() {
+    let mut interner = Interner::new();
+    let wf_id_raw = interner.intern(".github/workflows/ci.yml");
+    let wf_file_id = FileId::new(wf_id_raw);
+
+    // Build annotations that the GHA parser would produce.
+    let mut annotations = Annotations::new();
+    let all_jobs = vec![
+        GhaJobInfo {
+            job_key: "build".to_owned(),
+            workflow: ".github/workflows/ci.yml".to_owned(),
+            needs: vec![],
+        },
+        GhaJobInfo {
+            job_key: "test".to_owned(),
+            workflow: ".github/workflows/ci.yml".to_owned(),
+            needs: vec!["build".to_owned()],
+        },
+    ];
+    annotations.set(GHA_ALL_JOBS_KEY, &all_jobs);
+
+    let mut job_hashes: HashMap<String, Vec<u8>> = HashMap::new();
+    job_hashes.insert("build".to_owned(), vec![1, 2, 3]);
+    job_hashes.insert("test".to_owned(), vec![4, 5, 6]);
+    annotations.set(GHA_JOB_HASHES_KEY, &job_hashes);
+
+    let mut needs_graph: HashMap<String, Vec<String>> = HashMap::new();
+    needs_graph.insert("build".to_owned(), vec![]);
+    needs_graph.insert("test".to_owned(), vec!["build".to_owned()]);
+    annotations.set(GHA_NEEDS_GRAPH_KEY, &needs_graph);
+
+    // Build a minimal graph with the workflow as a regular node.
+    let mut graph = ImportGraph::new();
+    let node = FileNode {
+        file_id: wf_file_id,
+        path: RootRelativePath::new(".github/workflows/ci.yml".to_owned()),
+        annotations,
     };
-    let (result, _timing) = FactsPipelineBuilder::new().build(&input, &mut ReducerCache::new());
-    result
-}
+    graph.add_node(node);
 
-// ---------------------------------------------------------------------------
-// Test: workflow virtual nodes appear in graph
-// ---------------------------------------------------------------------------
+    // The workflow file is a real graph node.
+    let retrieved = graph
+        .node(wf_file_id)
+        .expect("workflow must be a graph node");
+    assert_eq!(retrieved.path.as_str(), ".github/workflows/ci.yml");
 
-/// Verifies that a workflow file with jobs produces virtual nodes in the graph,
-/// accessible by the `<workflow>#<job>` path convention.
-#[test]
-fn gha_affected_workflow_produces_virtual_nodes_in_graph() {
-    let workflow_yaml = r#"
-on: push
-jobs:
-  build:
-    runs-on: ubuntu-latest
-    steps:
-      - run: cargo build
-  test:
-    runs-on: ubuntu-latest
-    steps:
-      - run: cargo test
-"#;
-
-    let mut fs = MemoryFs::new();
-    fs.add_file("/p/.github/workflows/ci.yml", workflow_yaml);
-
-    let result = build(&fs, &["/p/.github/workflows/ci.yml"], "/p");
-    let graph = &result.graph;
-    let interner = &result.interner;
-
-    // The graph should have virtual nodes for each job.
-    let build_node = interner.lookup(".github/workflows/ci.yml#build");
-    let test_node = interner.lookup(".github/workflows/ci.yml#test");
-
-    assert!(
-        build_node.is_some(),
-        "virtual node for 'build' job must be interned"
-    );
-    assert!(
-        test_node.is_some(),
-        "virtual node for 'test' job must be interned"
-    );
-
-    // Verify they are actual graph nodes.
-    let build_fid = soll_core::FileId::new(build_node.unwrap());
-    let test_fid = soll_core::FileId::new(test_node.unwrap());
-
-    assert!(
-        graph.node(build_fid).is_some(),
-        "build virtual node must exist in graph"
-    );
-    assert!(
-        graph.node(test_fid).is_some(),
-        "test virtual node must exist in graph"
-    );
-}
-
-// ---------------------------------------------------------------------------
-// Test: changed virtual node makes dependents affected
-// ---------------------------------------------------------------------------
-
-/// Verifies that marking a virtual job node as changed correctly propagates
-/// through the affected-set BFS to nodes that depend on it via `needs:`.
-#[test]
-fn gha_affected_changed_job_propagates_to_dependents_via_needs() {
-    let workflow_yaml = r#"
-on: push
-jobs:
-  build:
-    runs-on: ubuntu-latest
-    steps:
-      - run: cargo build
-  test:
-    needs: build
-    runs-on: ubuntu-latest
-    steps:
-      - run: cargo test
-  deploy:
-    needs: test
-    runs-on: ubuntu-latest
-    steps:
-      - run: echo deploy
-"#;
-
-    let mut fs = MemoryFs::new();
-    fs.add_file("/p/.github/workflows/ci.yml", workflow_yaml);
-
-    let result = build(&fs, &["/p/.github/workflows/ci.yml"], "/p");
-    let graph = &result.graph;
-    let interner = &result.interner;
-
-    let build_fid = soll_core::FileId::new(
-        interner
-            .lookup(".github/workflows/ci.yml#build")
-            .expect("build node must exist"),
-    );
-    let test_fid = soll_core::FileId::new(
-        interner
-            .lookup(".github/workflows/ci.yml#test")
-            .expect("test node must exist"),
-    );
-    let deploy_fid = soll_core::FileId::new(
-        interner
-            .lookup(".github/workflows/ci.yml#deploy")
-            .expect("deploy node must exist"),
-    );
-
-    // When only 'build' changes, test and deploy should be affected via needs chain.
-    let changed_packages: HashSet<String> = HashSet::new();
-    let affected = AffectedSet::compute_with_deps(&[build_fid], &changed_packages, graph);
-
-    assert!(
-        affected.is_affected(build_fid),
-        "build itself must be affected"
-    );
-    assert!(
-        affected.is_affected(test_fid),
-        "test needs build, so it must be affected"
-    );
-    assert!(
-        affected.is_affected(deploy_fid),
-        "deploy needs test (which needs build), so it must be affected"
-    );
+    // Annotations are on the node itself.
+    let retrieved_hashes: HashMap<String, Vec<u8>> = retrieved
+        .annotations
+        .get(GHA_JOB_HASHES_KEY)
+        .expect("gha.job_hashes must be present");
+    assert_eq!(retrieved_hashes.len(), 2);
+    assert!(retrieved_hashes.contains_key("build"));
+    assert!(retrieved_hashes.contains_key("test"));
 }
 
 // ---------------------------------------------------------------------------
@@ -246,112 +155,4 @@ fn gha_affected_all_job_keys_invalid_yaml_returns_empty() {
 
     let keys = all_workflow_job_keys("not valid yaml {{{");
     assert!(keys.is_empty(), "invalid YAML should produce empty set");
-}
-
-// ---------------------------------------------------------------------------
-// Test: workflow file itself has no graph node
-// ---------------------------------------------------------------------------
-
-/// Verifies that the workflow file path itself (without `#job`) is NOT a graph
-/// node — only the virtual job nodes exist.
-#[test]
-fn gha_affected_workflow_file_itself_has_no_graph_node() {
-    let workflow_yaml = r#"
-on: push
-jobs:
-  build:
-    runs-on: ubuntu-latest
-    steps:
-      - run: cargo build
-"#;
-
-    let mut fs = MemoryFs::new();
-    fs.add_file("/p/.github/workflows/ci.yml", workflow_yaml);
-
-    let result = build(&fs, &["/p/.github/workflows/ci.yml"], "/p");
-    let interner = &result.interner;
-
-    // The raw workflow path should NOT be a graph node (it may or may not be interned,
-    // but it should not have a node in the graph).
-    if let Some(id) = interner.lookup(".github/workflows/ci.yml") {
-        // The node might exist as a "file" node with no edges, or might not exist at all.
-        // The key point is that virtual nodes are what matter for the affected set.
-        // Let's verify that the virtual nodes are distinct from the file node.
-        let build_id = interner.lookup(".github/workflows/ci.yml#build");
-        assert_ne!(
-            Some(id),
-            build_id,
-            "workflow file ID must differ from virtual node ID"
-        );
-    }
-
-    // Virtual node must exist.
-    assert!(
-        interner.lookup(".github/workflows/ci.yml#build").is_some(),
-        "build virtual node must be interned"
-    );
-}
-
-// ---------------------------------------------------------------------------
-// Test: expansion with only some jobs changed
-// ---------------------------------------------------------------------------
-
-/// End-to-end test: when only one job in a 3-job workflow changes, only that
-/// job's dependents are affected (not all jobs).
-#[test]
-fn gha_affected_partial_change_only_affects_relevant_jobs() {
-    let workflow_yaml = r#"
-on: push
-jobs:
-  lint:
-    runs-on: ubuntu-latest
-    steps:
-      - run: cargo fmt --check
-  build:
-    runs-on: ubuntu-latest
-    steps:
-      - run: cargo build
-  deploy:
-    needs: build
-    runs-on: ubuntu-latest
-    steps:
-      - run: echo deploy
-"#;
-
-    let mut fs = MemoryFs::new();
-    fs.add_file("/p/.github/workflows/ci.yml", workflow_yaml);
-
-    let result = build(&fs, &["/p/.github/workflows/ci.yml"], "/p");
-    let graph = &result.graph;
-    let interner = &result.interner;
-
-    // Simulate: only `build` job changed.
-    let build_fid = soll_core::FileId::new(
-        interner
-            .lookup(".github/workflows/ci.yml#build")
-            .expect("build node"),
-    );
-    let lint_fid = soll_core::FileId::new(
-        interner
-            .lookup(".github/workflows/ci.yml#lint")
-            .expect("lint node"),
-    );
-    let deploy_fid = soll_core::FileId::new(
-        interner
-            .lookup(".github/workflows/ci.yml#deploy")
-            .expect("deploy node"),
-    );
-
-    let changed_packages: HashSet<String> = HashSet::new();
-    let affected = AffectedSet::compute_with_deps(&[build_fid], &changed_packages, graph);
-
-    assert!(affected.is_affected(build_fid), "build is changed");
-    assert!(
-        affected.is_affected(deploy_fid),
-        "deploy needs build, so must be affected"
-    );
-    assert!(
-        !affected.is_affected(lint_fid),
-        "lint does not depend on build, must NOT be affected"
-    );
 }

@@ -25,15 +25,17 @@ use crate::custom::registry::FactCollectorRegistry;
 use crate::custom::traits::{AstContext, CollectorContext, ImportAction};
 use crate::types::{ContentHash, FileFact};
 
-/// Maximum file size in bytes before a file is excluded from analysis.
+/// Maximum file size in bytes before a file is included without parsing.
 ///
-/// Files above this threshold are skipped entirely — no read, no hash, no
-/// parse. This avoids spending I/O and CPU on bundled output files (e.g.
-/// `dist/index.js`) that will never have meaningful import edges.
+/// Files above this threshold are included as leaf nodes with a content hash
+/// but are not parsed for imports or exports. This preserves change detection
+/// (the hash changes when the file is rebuilt) while avoiding the I/O and CPU
+/// cost of parsing bundled output files (e.g. `dist/index.js`) that will
+/// never have meaningful import edges.
 ///
 /// 100 KiB is chosen to include all hand-written source and test files
-/// (the largest observed test file is ~81 KiB) while still excluding
-/// bundled output files which are typically hundreds of KiB or more.
+/// (the largest observed test file is ~81 KiB) while still skipping the
+/// parse phase for bundled output which is typically hundreds of KiB or more.
 pub(crate) const MAX_PARSE_SIZE: usize = 100 * 1024;
 
 /// Extracts a [`FileFact`] from a single file.
@@ -42,6 +44,11 @@ pub(crate) const MAX_PARSE_SIZE: usize = 100 * 1024;
 /// not a supported source file or data file with a matching collector, the path
 /// is outside the project root, or the VFS cannot read it (in the last case an
 /// [`ErrorCode::IoError`] diagnostic is also pushed).
+///
+/// Files exceeding [`MAX_PARSE_SIZE`] are included as leaf nodes: they get a
+/// content hash for change detection but have empty `imports`, `exports`,
+/// `dynamic_imports`. An [`ErrorCode::OversizedFile`]
+/// diagnostic is pushed and `Some(FileFact)` is returned.
 ///
 /// JSON and TOML data files (`FileCategory::Data(DataLanguage::Json)` and
 /// `FileCategory::Data(DataLanguage::Toml)`) are processed when at least one
@@ -128,9 +135,9 @@ pub fn extract_file_fact(
     };
 
     // Step 3: check file size before reading. Oversized files (bundled output
-    // like dist/index.js) are excluded entirely — no read, no hash, no parse.
-    // This avoids wasting I/O and CPU on files that will never have meaningful
-    // import edges.
+    // like dist/index.js) are included as leaf nodes with a content hash but
+    // are not parsed for imports. This lets them participate in change detection
+    // (their hash changes when the file changes) without spending CPU on parsing.
     match vfs.file_size(path) {
         Ok(size) if size > MAX_PARSE_SIZE as u64 => {
             let rel_str = rel_path.as_str();
@@ -138,13 +145,34 @@ pub fn extract_file_fact(
                 Diagnostic::new(
                     ErrorCode::OversizedFile,
                     format!(
-                        "skipped {} ({} bytes exceeds {} byte threshold)",
+                        "included {} without parsing ({} bytes exceeds {} byte parse threshold)",
                         rel_str, size, MAX_PARSE_SIZE,
                     ),
                 )
                 .with_file(rel_str.to_owned()),
             );
-            return None;
+            // Read the file to compute a content hash for change detection.
+            // Even though we skip parsing, the hash allows BFS propagation to
+            // fire when this file's content changes (e.g. a rebuilt dist/index.js).
+            let content = match vfs.read_to_string(path) {
+                Ok(s) => s,
+                Err(_) => return None,
+            };
+            let content_hash = ContentHash::from_bytes(content.as_bytes());
+            return Some(FileFact {
+                file_id,
+                path: rel_path,
+                category,
+                content_hash,
+                parsed: soll_parser::types::ParsedFile {
+                    file_id,
+                    imports: vec![],
+                    exports: vec![],
+                    dynamic_imports: vec![],
+                    annotations: soll_core::annotations::Annotations::new(),
+                },
+                annotations: soll_core::annotations::Annotations::new(),
+            });
         }
         Ok(_) => {}
         Err(err) => {
@@ -357,7 +385,7 @@ pub fn extract_file_fact(
     }
 
     // Step 5e (GitHub Actions): GHA files use serde_yaml via GitHubActionsParser.
-    // No oxc-based collectors for GHA; the parser produces virtual nodes for
+    // No oxc-based collectors for GHA; the parser produces annotations for
     // workflow files and file-level imports for composite action files.
     if matches!(language, Language::GitHubActions) {
         let gha_parser = soll_parser::GitHubActionsParser;
@@ -617,7 +645,6 @@ fn extract_data_file(
         exports: Vec::new(),
         dynamic_imports: Vec::new(),
         annotations: Annotations::new(),
-        virtual_nodes: Vec::new(),
     };
 
     // Run each collector whose data_file_filter matches this path.

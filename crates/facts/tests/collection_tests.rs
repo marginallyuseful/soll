@@ -158,9 +158,9 @@ fn collect_facts_nonexistent_file_adds_diagnostic_and_returns_other_facts() {
 }
 
 #[test]
-fn collect_facts_oversized_file_excluded_from_map_and_timing() {
-    // Files exceeding MAX_PARSE_SIZE (50 KiB) should not appear in the
-    // FactsMap and should not be counted in the parse timing profile.
+fn collect_facts_oversized_file_included_with_hash_and_diagnostic() {
+    // Files exceeding MAX_PARSE_SIZE are included as leaf nodes with a content
+    // hash for change detection but without parsed imports or exports.
     let big_content = "x".repeat(101 * 1024);
     let mut fs = MemoryFs::new();
     fs.add_file("/project/src/small.ts", "export const x = 1;");
@@ -185,13 +185,15 @@ fn collect_facts_oversized_file_excluded_from_map_and_timing() {
         resolved_manifest: None,
         source_hash: None,
     };
-    let (map, profile, _sub_timing) =
+    let (map, _profile, _sub_timing) =
         collect_facts(&files, &mut interner, &mut diagnostics, &ctx, None);
 
-    assert_eq!(map.len(), 1, "only the small file should be in the map");
+    // Both files should appear in the map — the oversized file is included as
+    // a leaf node with a content hash for change detection.
     assert_eq!(
-        profile.file_count, 1,
-        "oversized file must not appear in timing profile"
+        map.len(),
+        2,
+        "both the small and oversized file should be in the map"
     );
     // The diagnostic for the oversized file should still be present.
     assert!(
@@ -249,12 +251,18 @@ fn chunked_dispatch_produces_same_results() {
 }
 
 #[test]
-fn oversized_file_skipped_via_index_sizes() {
+fn oversized_file_included_via_index_sizes() {
     // When index_sizes reports a file as larger than MAX_PARSE_SIZE, the file
-    // must be skipped without going through the stat syscall path.
+    // is no longer short-circuited. Instead it falls through to the normal
+    // extraction path, which reads the file, computes a content hash, and
+    // returns a minimal FileFact with empty imports for change detection.
     let mut fs = MemoryFs::new();
     let root = Path::new("/project");
-    fs.add_file("/project/src/big.ts", "export const x = 1;");
+    // Note: the actual file content is small (the index size entry is what
+    // matters for the classification). extract_file_fact will stat the real
+    // file via vfs.file_size() and use that to decide the code path.
+    let big_content = "x".repeat(101 * 1024);
+    fs.add_file("/project/src/big.ts", &big_content);
 
     let mut interner = Interner::new();
     let mut diagnostics = DiagnosticBag::new();
@@ -282,9 +290,18 @@ fn oversized_file_skipped_via_index_sizes() {
         None,
     );
 
+    // Oversized files are now included as leaf nodes with a content hash.
+    assert_eq!(
+        map.len(),
+        1,
+        "oversized file must be included as a leaf node for change detection"
+    );
     assert!(
-        map.is_empty(),
-        "oversized file should be skipped via index_sizes"
+        diagnostics
+            .diagnostics()
+            .iter()
+            .any(|d| d.code == soll_core::ErrorCode::OversizedFile),
+        "expected OversizedFile diagnostic for the included-without-parsing file"
     );
 }
 

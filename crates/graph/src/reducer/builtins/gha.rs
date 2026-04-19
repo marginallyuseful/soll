@@ -1,18 +1,17 @@
-//! SpecifierReducer for GitHub Actions virtual node and action file resolution.
+//! SpecifierReducer for GitHub Actions action file resolution.
 //!
-//! Resolves two kinds of specifiers produced by the GHA parser:
+//! Resolves root-relative `.github/` specifiers produced by the GHA parser:
 //!
-//! 1. **Virtual node paths** (e.g., `.github/workflows/ci.yml#build`): resolved
-//!    by checking whether a graph node with that exact path exists. These are
-//!    produced by `needs:` declarations and reusable workflow `uses:` references.
+//! - **Composite action paths** (e.g., `.github/actions/mise/action.yml`):
+//!   produced by step-level `uses:` references to local composite actions.
+//! - **Reusable workflow paths** (e.g., `.github/workflows/build.yml`):
+//!   produced by job-level `uses:` references to local reusable workflows.
+//! - **JS action entry points** (e.g., `.github/actions/soll/dist/index.js`):
+//!   produced by `runs.main` in JS action definitions.
 //!
-//! 2. **Root-relative action paths** (e.g., `.github/actions/mise/action.yml`):
-//!    resolved by checking the graph's node set. These are produced by step-level
-//!    `uses:` references to local composite actions.
-//!
-//! Both kinds of specifiers are root-relative paths without a `./` prefix. The
-//! reducer only activates for specifiers starting with `.github/` to avoid
-//! interfering with other language resolvers.
+//! These specifiers are root-relative paths without a `./` prefix. The reducer
+//! only activates for specifiers starting with `.github/` to avoid interfering
+//! with other language resolvers.
 
 use std::path::Path;
 
@@ -23,16 +22,9 @@ use crate::reducer::types::{CacheScope, ReducerContext, SpecifierResolution};
 
 /// Resolves GitHub Actions specifiers to graph nodes.
 ///
-/// Handles both virtual node paths (`workflow#job`) and local action file
-/// paths (`action.yml`). Only processes specifiers starting with `.github/`
+/// Handles root-relative `.github/` paths by checking whether a graph node
+/// with that path exists. Only processes specifiers starting with `.github/`
 /// to avoid false positives with other language resolvers.
-///
-/// Resolution is performed against the current graph's node set rather than
-/// the file set, because virtual nodes (from `needs:`) are not real files
-/// on disk — they only exist as nodes created by [`BaseGraphBuilder`]'s
-/// virtual node expansion.
-///
-/// [`BaseGraphBuilder`]: crate::base_build::BaseGraphBuilder
 #[derive(Debug)]
 pub struct GhaReducer;
 
@@ -42,7 +34,7 @@ impl SpecifierReducer for GhaReducer {
     }
 
     /// Returns [`CacheScope::FileLocal`] because resolution depends only on
-    /// the specifier string and the graph's node set — no external data.
+    /// the specifier string and the graph's node set.
     fn cache_scope(&self) -> CacheScope {
         CacheScope::FileLocal
     }
@@ -59,8 +51,8 @@ impl SpecifierReducer for GhaReducer {
         }
 
         // Intern the specifier and check if a node with that FileId exists.
-        // This covers both virtual node paths (workflow#job) and real file
-        // paths (action.yml) that were added to the graph by BaseGraphBuilder.
+        // This covers real file paths (action.yml, workflow.yml, dist/index.js)
+        // that were added to the graph by BaseGraphBuilder.
         let file_id = FileId::new(ctx.interner.intern(specifier));
         if ctx.graph.node(file_id).is_some() {
             return SpecifierResolution::Resolved { file_id };

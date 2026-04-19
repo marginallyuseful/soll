@@ -125,7 +125,6 @@ pub fn from_cached(cached: &CachedFileFact, interner: &mut Interner) -> crate::t
                 .map(|di| convert_dynamic_import_from_cached(di, interner))
                 .collect(),
             annotations: Annotations::new(),
-            virtual_nodes: vec![],
         },
         annotations,
     }
@@ -177,7 +176,6 @@ pub fn from_cached_with_path(
                 .map(|di| convert_dynamic_import_from_cached(di, interner))
                 .collect(),
             annotations: Annotations::new(),
-            virtual_nodes: vec![],
         },
         annotations,
     }
@@ -236,7 +234,6 @@ pub fn from_cached_with_interner(
                 .map(|di| convert_dynamic_import_from_cached_with_interner(di, interner))
                 .collect(),
             annotations: Annotations::new(),
-            virtual_nodes: vec![],
         },
         annotations,
     }
@@ -305,7 +302,6 @@ pub fn from_cached_concurrent(
                 .map(|di| convert_dynamic_import_from_cached_concurrent(di, interner))
                 .collect(),
             annotations: Annotations::new(),
-            virtual_nodes: vec![],
         },
         annotations,
     }

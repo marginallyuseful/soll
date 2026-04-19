@@ -111,7 +111,6 @@ impl LanguageParser for KotlinParser {
             exports: vec![],
             dynamic_imports: vec![],
             annotations,
-            virtual_nodes: vec![],
         }
     }
 }

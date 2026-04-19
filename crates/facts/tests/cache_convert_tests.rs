@@ -205,7 +205,6 @@ mod cache_convert {
                     },
                 }],
                 annotations: Annotations::new(),
-                virtual_nodes: vec![],
             },
             annotations: Annotations::new(),
         }
@@ -409,7 +408,6 @@ mod cache_convert {
                 exports: vec![],
                 dynamic_imports: vec![],
                 annotations: Annotations::new(),
-                virtual_nodes: vec![],
             },
             annotations: Annotations::new(),
         };
@@ -463,7 +461,6 @@ mod cache_convert {
                     exports: vec![],
                     dynamic_imports: vec![],
                     annotations: Annotations::new(),
-                    virtual_nodes: vec![],
                 },
                 annotations: Annotations::new(),
             };
@@ -514,7 +511,6 @@ mod cache_convert {
                     }],
                     dynamic_imports: vec![],
                     annotations: Annotations::new(),
-                    virtual_nodes: vec![],
                 },
                 annotations: Annotations::new(),
             };
@@ -600,7 +596,6 @@ mod cache_convert {
                     },
                 }],
                 annotations: Annotations::new(),
-                virtual_nodes: vec![],
             },
             annotations: Annotations::new(),
         };

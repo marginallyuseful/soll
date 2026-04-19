@@ -1,138 +1,50 @@
 import { describe, it, expect } from "bun:test";
-import {
-  collectAffectedJobs,
-  deriveNeedsGraph,
-  expandNeeds,
-  type AffectedFileEntry,
-} from "../scope";
-
-/** Needs graph matching ci.yml — tests use this to stay in sync with the real workflow. */
-const NEEDS_GRAPH: Record<string, string[]> = {
-  scope: [],
-  "check-crates": ["scope"],
-  "build-cli": ["scope"],
-  "build-napi": ["scope"],
-  "check-packages": ["scope", "build-napi"],
-  "publish-npm": ["scope", "check-crates", "build-napi", "check-packages"],
-  "publish-homebrew": ["scope", "check-crates", "build-cli"],
-};
+import { extractAffectedJobs, type AffectedFileEntry } from "../index";
 
 function file(path: string, annotations: Record<string, unknown> = {}): AffectedFileEntry {
   return { path, annotations };
 }
 
-function job(workflow: string, jobKey: string, needs: string[] = []): AffectedFileEntry {
-  return {
-    path: `${workflow}#${jobKey}`,
-    annotations: { "gha.job": { jobKey, workflow, needs } },
-  };
-}
-
-describe("deriveNeedsGraph", () => {
-  it("extracts needs from gha.job annotations", () => {
-    const entries = [
-      job("ci.yml", "build-cli", []),
-      job("ci.yml", "check-packages", ["scope", "build-napi"]),
+describe("extractAffectedJobs", () => {
+  it("extracts affected jobs from workflow file annotations", () => {
+    const files = [
+      file(".github/workflows/ci.yml", { "gha.affected_jobs": ["build-cli", "scope"] }),
       file("crates/cli/src/main.rs"),
     ];
-    const graph = deriveNeedsGraph(entries);
-    expect(graph).toEqual({
-      "build-cli": [],
-      "check-packages": ["scope", "build-napi"],
-    });
+    expect(extractAffectedJobs(files)).toEqual(["build-cli", "scope"]);
   });
 
-  it("returns empty graph when no gha.job annotations present", () => {
-    const entries = [file("crates/cli/src/main.rs")];
-    expect(deriveNeedsGraph(entries)).toEqual({});
+  it("returns empty array when no workflow files are affected", () => {
+    const files = [file("crates/cli/src/main.rs")];
+    expect(extractAffectedJobs(files)).toEqual([]);
   });
 
-  it("handles missing needs field as empty array", () => {
-    const entry: AffectedFileEntry = {
-      path: "ci.yml#build",
-      annotations: { "gha.job": { jobKey: "build", workflow: "ci.yml" } },
-    };
-    const graph = deriveNeedsGraph([entry]);
-    expect(graph).toEqual({ build: [] });
-  });
-});
-
-describe("expandNeeds", () => {
-  it("returns input unchanged when jobs have no dependencies", () => {
-    const result = expandNeeds(new Set(["build-cli"]), NEEDS_GRAPH);
-    expect(result).toContain("build-cli");
-    expect(result).toContain("scope");
+  it("unions jobs from multiple workflow files", () => {
+    const files = [
+      file(".github/workflows/ci.yml", { "gha.affected_jobs": ["build-cli", "scope"] }),
+      file(".github/workflows/release.yml", { "gha.affected_jobs": ["publish"] }),
+    ];
+    expect(extractAffectedJobs(files)).toEqual(["build-cli", "publish", "scope"]);
   });
 
-  it("adds build-napi when check-packages is triggered", () => {
-    const result = expandNeeds(new Set(["check-packages"]), NEEDS_GRAPH);
-    expect(result).toContain("check-packages");
-    expect(result).toContain("build-napi");
-    expect(result).toContain("scope");
-  });
-
-  it("adds transitive dependencies for publish-npm", () => {
-    const result = expandNeeds(new Set(["publish-npm"]), NEEDS_GRAPH);
-    expect(result).toContain("publish-npm");
-    expect(result).toContain("check-packages");
-    expect(result).toContain("build-napi");
-    expect(result).toContain("scope");
-  });
-
-  it("adds build-cli when publish-homebrew is triggered", () => {
-    const result = expandNeeds(new Set(["publish-homebrew"]), NEEDS_GRAPH);
-    expect(result).toContain("publish-homebrew");
-    expect(result).toContain("build-cli");
-    expect(result).toContain("scope");
-  });
-
-  it("handles unknown jobs gracefully", () => {
-    const result = expandNeeds(new Set(["unknown-job"]), NEEDS_GRAPH);
-    expect(result).toEqual(new Set(["unknown-job"]));
-  });
-});
-
-describe("collectAffectedJobs", () => {
-  it("collects job keys from gha.job annotations", () => {
-    const entries = [job("ci.yml", "build-cli"), file("crates/cli/src/main.rs")];
-    const jobs = collectAffectedJobs(entries, NEEDS_GRAPH);
-    expect(jobs).toContain("build-cli");
-    expect(jobs).toContain("scope"); // needs expansion
-  });
-
-  it("returns empty array when no annotations present", () => {
-    const entries = [file("crates/cli/src/main.rs"), file("crates/core/src/lib.rs")];
-    const jobs = collectAffectedJobs(entries, NEEDS_GRAPH);
-    expect(jobs).toEqual([]);
-  });
-
-  it("expands needs for check-packages annotation", () => {
-    const entries = [job("ci.yml", "check-packages", ["scope", "build-napi"])];
-    const jobs = collectAffectedJobs(entries, NEEDS_GRAPH);
-    expect(jobs).toContain("check-packages");
-    expect(jobs).toContain("build-napi");
-    expect(jobs).toContain("scope");
-  });
-
-  it("expands full chain for publish-npm annotation", () => {
-    const entries = [job("ci.yml", "publish-npm", ["scope", "build-napi", "check-packages"])];
-    const jobs = collectAffectedJobs(entries, NEEDS_GRAPH);
-    expect(jobs).toContain("publish-npm");
-    expect(jobs).toContain("build-napi");
-    expect(jobs).toContain("check-packages");
-    expect(jobs).toContain("scope");
-  });
-
-  it("returns sorted deduplicated array", () => {
-    const entries = [job("ci.yml", "build-cli"), job("ci.yml", "build-napi")];
-    const jobs = collectAffectedJobs(entries, NEEDS_GRAPH);
-    expect(jobs).toEqual([...jobs].sort());
+  it("deduplicates jobs across workflow files", () => {
+    const files = [
+      file(".github/workflows/ci.yml", { "gha.affected_jobs": ["scope", "build"] }),
+      file(".github/workflows/release.yml", { "gha.affected_jobs": ["scope", "publish"] }),
+    ];
+    const jobs = extractAffectedJobs(files);
     expect(new Set(jobs).size).toBe(jobs.length);
   });
 
-  it("works with empty needs graph", () => {
-    const entries = [job("ci.yml", "build-cli")];
-    const jobs = collectAffectedJobs(entries, {});
-    expect(jobs).toEqual(["build-cli"]);
+  it("returns sorted array", () => {
+    const files = [
+      file(".github/workflows/ci.yml", { "gha.affected_jobs": ["zebra", "alpha", "middle"] }),
+    ];
+    expect(extractAffectedJobs(files)).toEqual(["alpha", "middle", "zebra"]);
+  });
+
+  it("ignores non-array gha.affected_jobs values", () => {
+    const files = [file(".github/workflows/ci.yml", { "gha.affected_jobs": "not-an-array" })];
+    expect(extractAffectedJobs(files)).toEqual([]);
   });
 });

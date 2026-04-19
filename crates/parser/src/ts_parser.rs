@@ -111,7 +111,6 @@ pub fn parse_typescript(
         exports,
         dynamic_imports: Vec::new(),
         annotations: soll_core::annotations::Annotations::new(),
-        virtual_nodes: vec![],
     }
 }
 

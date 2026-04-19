@@ -152,7 +152,7 @@ fn php_imports_extracted_from_use_statements() {
 }
 
 #[test]
-fn oversized_php_file_returns_none_with_diagnostic() {
+fn oversized_php_file_returns_fact_with_hash_and_diagnostic() {
     let mut fs = MemoryFs::new();
     let root = Path::new("/project");
     let file_path = Path::new("/project/vendor/huge.php");
@@ -175,9 +175,24 @@ fn oversized_php_file_returns_none_with_diagnostic() {
         &registry,
     );
 
-    assert!(fact.is_none(), "expected None for oversized PHP file");
+    // Oversized PHP files are now included as leaf nodes with a content hash
+    // for change detection, not excluded entirely.
+    assert!(
+        fact.is_some(),
+        "expected Some for oversized PHP file — must be included for change detection"
+    );
+    assert!(
+        fact.unwrap().parsed.imports.is_empty(),
+        "oversized PHP file must have no imports (not parsed)"
+    );
     assert_eq!(diagnostics.len(), 1);
     assert_eq!(diagnostics.diagnostics()[0].code, ErrorCode::OversizedFile);
+    assert!(
+        diagnostics.diagnostics()[0]
+            .message
+            .contains("without parsing"),
+        "diagnostic should indicate the file was included without parsing"
+    );
 }
 
 #[test]
