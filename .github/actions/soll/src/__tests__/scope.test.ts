@@ -54,7 +54,7 @@ describe("extractAffectedJobs", () => {
       file(".github/workflows/ci.yml", {
         "gha.affected_jobs": ["publish-npm"],
         "gha.needs_graph": {
-          "scope": [],
+          scope: [],
           "check-crates": ["scope"],
           "build-napi": ["scope"],
           "check-packages": ["scope", "build-napi"],
@@ -76,10 +76,10 @@ describe("extractAffectedJobs", () => {
       file(".github/workflows/ci.yml", {
         "gha.affected_jobs": ["deploy"],
         "gha.needs_graph": {
-          "lint": [],
-          "build": ["lint"],
-          "test": ["build"],
-          "deploy": ["test"],
+          lint: [],
+          build: ["lint"],
+          test: ["build"],
+          deploy: ["test"],
         },
       }),
     ];
@@ -87,9 +87,7 @@ describe("extractAffectedJobs", () => {
   });
 
   it("works without needs_graph annotation (no expansion)", () => {
-    const files = [
-      file(".github/workflows/ci.yml", { "gha.affected_jobs": ["build", "test"] }),
-    ];
+    const files = [file(".github/workflows/ci.yml", { "gha.affected_jobs": ["build", "test"] })];
     expect(extractAffectedJobs(files)).toEqual(["build", "test"]);
   });
 });
@@ -106,9 +104,7 @@ describe("emitDiagnostics", () => {
   });
 
   it("emits DIAGNOSTIC entries as warnings with file annotation", () => {
-    emitDiagnostics([
-      { code: "DIAGNOSTIC", message: "file too large", file: "dist/bundle.js" },
-    ]);
+    emitDiagnostics([{ code: "DIAGNOSTIC", message: "file too large", file: "dist/bundle.js" }]);
     expect(warnSpy).toHaveBeenCalledWith("file too large", { file: "dist/bundle.js" });
   });
 
