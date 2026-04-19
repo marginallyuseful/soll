@@ -26,7 +26,7 @@ pub struct VerifyArgs {
     pub affected: bool,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Clone)]
 struct VerifyStep {
     label: String,
     args: Vec<String>,
@@ -146,6 +146,21 @@ fn build_verify_steps(
         _ => unreachable!(),
     }
 
+    // Workspace package checks: build, typecheck, test.
+    // Mirrors the CI check-packages job so local verify catches the same issues.
+    for action in ["build", "typecheck", "test"] {
+        steps.push(VerifyStep {
+            label: format!("bun run --filter './packages/*' {action}"),
+            args: vec![
+                "bun".into(),
+                "run".into(),
+                "--filter".into(),
+                "./packages/*".into(),
+                action.into(),
+            ],
+        });
+    }
+
     if mutants {
         steps.push(VerifyStep {
             label: "cargo mutants --test-tool=nextest".to_string(),
@@ -214,8 +229,38 @@ pub fn run(args: VerifyArgs) -> Result<(), String> {
         args.post_plan,
         &affected,
     )?;
-    for step in &steps {
+
+    // Partition into cargo (sequential) and bun (parallel) steps.
+    // Bun steps are independent of cargo steps so they run concurrently.
+    let (bun_steps, cargo_steps): (Vec<_>, Vec<_>) = steps
+        .iter()
+        .partition(|s| s.args.first().is_some_and(|a| a == "bun"));
+
+    // Spawn bun steps as a background chain.
+    let bun_handle = if !bun_steps.is_empty() {
+        Some(std::thread::spawn({
+            let bun_steps: Vec<VerifyStep> = bun_steps.into_iter().cloned().collect();
+            move || -> Result<(), String> {
+                for step in &bun_steps {
+                    run_step(&step.label, &step.args)?;
+                }
+                Ok(())
+            }
+        }))
+    } else {
+        None
+    };
+
+    // Run cargo steps sequentially on the main thread.
+    for step in &cargo_steps {
         run_step(&step.label, &step.args)?;
+    }
+
+    // Wait for bun steps to finish.
+    if let Some(handle) = bun_handle {
+        handle
+            .join()
+            .map_err(|_| "bun verification thread panicked".to_string())??;
     }
 
     // Stamp the mutants watermark after a successful mutants run.
@@ -261,9 +306,9 @@ mod tests {
     }
 
     #[test]
-    fn verify_steps_without_filter_has_three_steps() {
+    fn verify_steps_without_filter_has_six_steps() {
         let steps = build_verify_steps(None, false, false, &none()).unwrap();
-        assert_eq!(steps.len(), 3);
+        assert_eq!(steps.len(), 6);
     }
 
     #[test]
@@ -301,9 +346,9 @@ mod tests {
     #[test]
     fn verify_steps_with_mutants_appends_mutants_step() {
         let steps = build_verify_steps(None, true, false, &none()).unwrap();
-        assert_eq!(steps.len(), 4);
-        assert!(steps[3].label.contains("mutants"));
-        assert!(steps[3].args.contains(&"--test-tool=nextest".to_string()));
+        assert_eq!(steps.len(), 7);
+        assert!(steps[6].label.contains("mutants"));
+        assert!(steps[6].args.contains(&"--test-tool=nextest".to_string()));
     }
 
     #[test]
@@ -321,8 +366,8 @@ mod tests {
                 "each step should have a non-empty label"
             );
             assert!(
-                step.label.contains("cargo"),
-                "labels should describe cargo commands"
+                step.label.contains("cargo") || step.label.contains("bun"),
+                "labels should describe cargo or bun commands"
             );
         }
     }
@@ -330,7 +375,7 @@ mod tests {
     #[test]
     fn verify_steps_post_plan_appends_integration_only() {
         let steps = build_verify_steps(None, false, true, &none()).unwrap();
-        assert_eq!(steps.len(), 4, "post_plan should add integration step only");
+        assert_eq!(steps.len(), 7, "post_plan should add integration step only");
         let labels: Vec<&str> = steps.iter().map(|s| s.label.as_str()).collect();
         assert!(labels.iter().any(|l| l.contains("integration-tests")));
     }
@@ -432,13 +477,37 @@ mod tests {
         assert!(steps.iter().all(|s| !s.label.contains("integration-tests")));
     }
 
+    // --- workspace package steps ---
+
+    #[test]
+    fn verify_steps_include_package_build_typecheck_test() {
+        let steps = build_verify_steps(None, false, false, &none()).unwrap();
+        let bun_steps: Vec<&VerifyStep> =
+            steps.iter().filter(|s| s.label.contains("bun")).collect();
+        assert_eq!(bun_steps.len(), 3);
+        assert!(bun_steps[0].label.contains("build"));
+        assert!(bun_steps[1].label.contains("typecheck"));
+        assert!(bun_steps[2].label.contains("test"));
+    }
+
+    #[test]
+    fn verify_steps_package_steps_come_after_nextest() {
+        let steps = build_verify_steps(None, false, false, &none()).unwrap();
+        let nextest_idx = steps
+            .iter()
+            .position(|s| s.label.contains("nextest"))
+            .unwrap();
+        let first_bun_idx = steps.iter().position(|s| s.label.contains("bun")).unwrap();
+        assert!(first_bun_idx > nextest_idx);
+    }
+
     // --- affected package tests ---
 
     #[test]
     fn verify_steps_with_affected_packages_scopes_nextest() {
         let scope = pkgs(&["soll-core", "soll-parser"]);
         let steps = build_verify_steps(None, false, false, &scope).unwrap();
-        assert_eq!(steps.len(), 3);
+        assert_eq!(steps.len(), 6);
         let nextest = &steps[2];
         assert!(nextest.args.contains(&"-p".to_string()));
         assert!(nextest.args.contains(&"soll-core".to_string()));
@@ -449,14 +518,18 @@ mod tests {
     fn verify_steps_with_empty_affected_packages_skips_nextest() {
         let scope = pkgs(&[]);
         let steps = build_verify_steps(None, false, false, &scope).unwrap();
-        assert_eq!(steps.len(), 2, "should only have fmt and clippy");
+        assert_eq!(
+            steps.len(),
+            5,
+            "should have fmt, clippy, and 3 package steps (no nextest)"
+        );
         assert!(steps.iter().all(|s| !s.label.contains("nextest")));
     }
 
     #[test]
     fn verify_steps_with_affected_none_runs_full_nextest() {
         let steps = build_verify_steps(None, false, false, &none()).unwrap();
-        assert_eq!(steps.len(), 3);
+        assert_eq!(steps.len(), 6);
         let nextest = &steps[2];
         assert!(!nextest.args.contains(&"-p".to_string()));
     }
@@ -507,7 +580,7 @@ mod tests {
     fn verify_steps_with_filter_expression_uses_dash_e() {
         let scope = filter("package(soll-parser) & test(/^rust::/)");
         let steps = build_verify_steps(None, false, false, &scope).unwrap();
-        assert_eq!(steps.len(), 3);
+        assert_eq!(steps.len(), 6);
         let nextest = &steps[2];
         assert!(nextest.args.contains(&"-E".to_string()));
         assert!(nextest

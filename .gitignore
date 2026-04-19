@@ -5,7 +5,7 @@ packages/tests/.oss-cache/
 /.claude/.worktrees/
 node_modules/
 **/node_modules/
-packages/tsc-oracle/dist/
+packages/*/dist/
 mutants.out.old/
 docs/plans/.mutants-watermark
 .vercel
