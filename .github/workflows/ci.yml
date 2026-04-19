@@ -110,7 +110,9 @@ jobs:
       - run: cargo clippy -- -D warnings
 
       - name: Install nextest-soll
-        run: cargo install --path crates/nextest-soll --bin cargo-nextest-soll --root ~/.local --debug
+        run: |
+          cargo build -p nextest-soll --bin cargo-nextest-soll
+          cp target/debug/cargo-nextest-soll ~/.local/bin/
 
       - name: Run affected tests
         run: |
