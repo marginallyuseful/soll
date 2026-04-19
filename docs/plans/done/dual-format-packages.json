@@ -1,0 +1,199 @@
+{
+  "$schema": "../tasks.schema.json",
+  "tasks": [
+    {
+      "id": "BUILD-001",
+      "title": "Add CJS transform helper to build-tools",
+      "status": "done",
+      "depends_on": [],
+      "objective": "Add an esbuild-powered transformToCjs helper to @marginallyuseful/soll-build-tools so all package build scripts can produce CJS output from ESM source.",
+      "context_files": [
+        "packages/build-tools/package.json",
+        "packages/build-tools/index.mjs",
+        "docs/superpowers/plans/2026-04-19-dual-format-packages.md"
+      ],
+      "interface_contract": "export function transformToCjs(esmCode: string, filename: string): string — calls esbuild transformSync with format:'cjs', platform:'node'. Returns CJS source code.",
+      "test_file": "packages/build-tools/index.mjs",
+      "test_filter": "N/A — verified via node -e import",
+      "verify_command": "node -e \"import { transformToCjs } from '@marginallyuseful/soll-build-tools'; const r = transformToCjs('export const x = 1;', 'test.js'); if (!r.includes('exports')) { process.exit(1); } console.log('OK');\"",
+      "deliverables": [
+        "packages/build-tools/package.json",
+        "packages/build-tools/index.mjs"
+      ],
+      "smart": {
+        "specific": "Add esbuild dependency to build-tools/package.json and export transformToCjs function from build-tools/index.mjs.",
+        "measurable": "verify_command imports transformToCjs and confirms it produces CJS output containing 'exports'.",
+        "actionable": "Yes — context_files contain the full current source; the function is a thin wrapper around esbuild transformSync.",
+        "relevant": "BUILD-002, BUILD-003, BUILD-004 all import transformToCjs from build-tools.",
+        "timebound": "Yes — single function addition, completable in one session."
+      },
+      "notes": "Run bun install after modifying package.json to install esbuild.",
+      "started_at": "2026-04-19T04:00:14.452017Z",
+      "completed_at": "2026-04-19T04:04:46.897759Z"
+    },
+    {
+      "id": "BUILD-002",
+      "title": "Update soll-vitest to dual-format",
+      "status": "done",
+      "depends_on": [
+        "BUILD-001"
+      ],
+      "objective": "Add \"type\":\"module\", conditional exports map, and dual-format build (ESM .js + CJS .cjs + .d.cts) to @marginallyuseful/soll-vitest.",
+      "context_files": [
+        "packages/vitest/package.json",
+        "packages/vitest/build.mjs",
+        "packages/vitest/src/index.ts",
+        "packages/vitest/src/sequencer.ts",
+        "packages/build-tools/index.mjs",
+        "docs/superpowers/plans/2026-04-19-dual-format-packages.md"
+      ],
+      "interface_contract": "package.json exports: { \".\": { import: { types, default }, require: { types, default } }, \"./sequencer\": { import: { types, default }, require: { types, default } } }. Build produces: index.js, index.cjs, index.d.ts, index.d.cts, sequencer.js, sequencer.cjs, sequencer.d.ts, sequencer.d.cts.",
+      "test_file": "packages/vitest/build.mjs",
+      "test_filter": "N/A — verified via build output check",
+      "verify_command": "cd packages/vitest && node build.mjs && test -f dist/index.js && test -f dist/index.cjs && test -f dist/index.d.ts && test -f dist/index.d.cts && test -f dist/sequencer.js && test -f dist/sequencer.cjs && test -f dist/sequencer.d.ts && test -f dist/sequencer.d.cts && node -e \"const m = require('./dist/index.cjs'); if (typeof m.getAffectedTests !== 'function') process.exit(1);\" && echo OK",
+      "deliverables": [
+        "packages/vitest/package.json",
+        "packages/vitest/build.mjs"
+      ],
+      "smart": {
+        "specific": "Update package.json with type:module and conditional exports. Update build.mjs to produce .js, .cjs, .d.ts, .d.cts per source file.",
+        "measurable": "verify_command builds the package and checks all 8 output files exist, plus CJS require works.",
+        "actionable": "Yes — context_files include current package.json, build.mjs, and both source files.",
+        "relevant": "Fixes module format errors for vitest consumers using require().",
+        "timebound": "Yes — pattern is identical to current build with added CJS step."
+      },
+      "started_at": "2026-04-19T04:04:56.938027Z",
+      "completed_at": "2026-04-19T04:06:22.984744Z"
+    },
+    {
+      "id": "BUILD-003",
+      "title": "Update soll-bun to dual-format",
+      "status": "done",
+      "depends_on": [
+        "BUILD-001"
+      ],
+      "objective": "Add \"type\":\"module\", conditional exports map, and dual-format build (ESM .js + CJS .cjs + .d.cts) to @marginallyuseful/soll-bun.",
+      "context_files": [
+        "packages/bun/package.json",
+        "packages/bun/build.mjs",
+        "packages/bun/src/index.ts",
+        "packages/bun/src/preload.ts",
+        "packages/build-tools/index.mjs",
+        "docs/superpowers/plans/2026-04-19-dual-format-packages.md"
+      ],
+      "interface_contract": "package.json exports: { \".\": { import: { types, default }, require: { types, default } }, \"./preload\": { import: { types, default }, require: { types, default } } }. Build produces: index.js, index.cjs, index.d.ts, index.d.cts, preload.js, preload.cjs, preload.d.ts, preload.d.cts.",
+      "test_file": "packages/bun/build.mjs",
+      "test_filter": "N/A — verified via build output check",
+      "verify_command": "cd packages/bun && node build.mjs && test -f dist/index.js && test -f dist/index.cjs && test -f dist/index.d.ts && test -f dist/index.d.cts && test -f dist/preload.js && test -f dist/preload.cjs && test -f dist/preload.d.ts && test -f dist/preload.d.cts && node -e \"const m = require('./dist/index.cjs'); if (typeof m.getAffectedTests !== 'function') process.exit(1);\" && echo OK",
+      "deliverables": [
+        "packages/bun/package.json",
+        "packages/bun/build.mjs"
+      ],
+      "smart": {
+        "specific": "Update package.json with type:module and conditional exports. Update build.mjs to produce .js, .cjs, .d.ts, .d.cts per source file.",
+        "measurable": "verify_command builds the package and checks all 8 output files exist, plus CJS require works.",
+        "actionable": "Yes — context_files include current package.json, build.mjs, and both source files.",
+        "relevant": "Fixes module format errors for bun consumers using require().",
+        "timebound": "Yes — same pattern as BUILD-002."
+      },
+      "started_at": "2026-04-19T04:04:57.619987Z",
+      "completed_at": "2026-04-19T04:06:54.436188Z"
+    },
+    {
+      "id": "BUILD-004",
+      "title": "Update soll-jest to dual-format and convert jest-preset to ESM",
+      "status": "done",
+      "depends_on": [
+        "BUILD-001"
+      ],
+      "objective": "Add \"type\":\"module\", conditional exports map, and dual-format build to @marginallyuseful/soll-jest. Convert jest-preset.ts source from CJS to ESM using createRequire for require.resolve. Update root jest-preset.js shim to ESM re-export.",
+      "context_files": [
+        "packages/jest/package.json",
+        "packages/jest/build.mjs",
+        "packages/jest/jest-preset.js",
+        "packages/jest/src/index.ts",
+        "packages/jest/src/jest-preset.ts",
+        "packages/jest/src/sequencer.ts",
+        "packages/jest/src/watch-plugin.ts",
+        "packages/build-tools/index.mjs",
+        "docs/superpowers/plans/2026-04-19-dual-format-packages.md"
+      ],
+      "interface_contract": "package.json exports: { \".\": { import, require }, \"./jest-preset\": { import, require }, \"./sequencer\": { import, require }, \"./watch-plugin\": { import, require } }. jest-preset.ts: ESM with createRequire(import.meta.url) for require.resolve. Root jest-preset.js: export { default } from './dist/jest-preset.js'. Build produces 4 × (js, cjs, d.ts, d.cts) = 16 type/output files.",
+      "test_file": "packages/jest/build.mjs",
+      "test_filter": "N/A — verified via build output check",
+      "verify_command": "cd packages/jest && node build.mjs && test -f dist/index.js && test -f dist/index.cjs && test -f dist/jest-preset.js && test -f dist/jest-preset.cjs && test -f dist/sequencer.js && test -f dist/sequencer.cjs && test -f dist/watch-plugin.js && test -f dist/watch-plugin.cjs && node -e \"const m = require('./dist/index.cjs'); if (typeof m.getAffectedTests !== 'function') process.exit(1);\" && node -e \"const p = require('./dist/jest-preset.cjs'); const d = p.default || p; if (!d.testSequencer) process.exit(1);\" && echo OK",
+      "deliverables": [
+        "packages/jest/package.json",
+        "packages/jest/build.mjs",
+        "packages/jest/src/jest-preset.ts",
+        "packages/jest/jest-preset.js"
+      ],
+      "smart": {
+        "specific": "Update 4 files: package.json (type:module + exports), build.mjs (dual-format loop), src/jest-preset.ts (ESM with createRequire), jest-preset.js (ESM re-export).",
+        "measurable": "verify_command builds the package, checks output files exist, verifies CJS require of index and jest-preset both work.",
+        "actionable": "Yes — all 8 context_files give full picture of current state and target shape.",
+        "relevant": "Fixes module format errors for jest consumers. jest-preset ESM conversion requested by user.",
+        "timebound": "Yes — most complex package but still a single session task."
+      },
+      "notes": "jest-preset.ts uses createRequire(import.meta.url) to get require.resolve. esbuild CJS output converts import.meta.url to __filename automatically.",
+      "started_at": "2026-04-19T04:04:58.291416Z",
+      "completed_at": "2026-04-19T04:08:42.746236Z"
+    },
+    {
+      "id": "BUILD-005",
+      "title": "Full workspace build and dual-format verification",
+      "status": "done",
+      "depends_on": [
+        "BUILD-002",
+        "BUILD-003",
+        "BUILD-004"
+      ],
+      "objective": "Clean-build all packages and verify both ESM import and CJS require work for every entry point across all three published packages.",
+      "context_files": [
+        "packages/vitest/package.json",
+        "packages/bun/package.json",
+        "packages/jest/package.json"
+      ],
+      "interface_contract": "All three packages: ESM import resolves getAffectedTests as function. CJS require resolves getAffectedTests as function. jest-preset CJS require resolves testSequencer key.",
+      "test_file": "N/A",
+      "test_filter": "N/A — integration verification",
+      "verify_command": "rm -rf packages/vitest/dist packages/bun/dist packages/jest/dist && bun run build && node --input-type=module -e \"import { getAffectedTests } from './packages/vitest/dist/index.js'; console.log('vitest ESM:', typeof getAffectedTests);\" && node --input-type=module -e \"import { getAffectedTests } from './packages/bun/dist/index.js'; console.log('bun ESM:', typeof getAffectedTests);\" && node --input-type=module -e \"import { getAffectedTests } from './packages/jest/dist/index.js'; console.log('jest ESM:', typeof getAffectedTests);\" && node -e \"console.log('vitest CJS:', typeof require('./packages/vitest/dist/index.cjs').getAffectedTests);\" && node -e \"console.log('bun CJS:', typeof require('./packages/bun/dist/index.cjs').getAffectedTests);\" && node -e \"console.log('jest CJS:', typeof require('./packages/jest/dist/index.cjs').getAffectedTests);\" && echo ALL OK",
+      "deliverables": [],
+      "smart": {
+        "specific": "No new files — verification-only task that clean-builds all packages and tests both module formats.",
+        "measurable": "verify_command exits 0 after all 6 import/require checks pass.",
+        "actionable": "Yes — just run the verify_command.",
+        "relevant": "Final gate confirming the dual-format migration is complete and working.",
+        "timebound": "Yes — single command execution."
+      },
+      "notes": "ESM verification uses --input-type=module since repo root has no type:module. CJS verification uses plain require. Both test getAffectedTests as the canonical export.",
+      "started_at": "2026-04-19T04:09:32.941330Z",
+      "completed_at": "2026-04-19T04:10:24.360344Z"
+    }
+  ],
+  "phases": [
+    {
+      "id": 1,
+      "name": "Build infrastructure",
+      "task_ids": [
+        "BUILD-001"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "Package migration",
+      "task_ids": [
+        "BUILD-002",
+        "BUILD-003",
+        "BUILD-004"
+      ]
+    },
+    {
+      "id": 3,
+      "name": "Verification",
+      "task_ids": [
+        "BUILD-005"
+      ]
+    }
+  ]
+}
