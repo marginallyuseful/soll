@@ -16,22 +16,12 @@
  */
 
 import { plugin } from "bun";
-import { Soll } from "-/crates/napi/src/index.ts";
-import { execSync } from "child_process";
+import { Soll, getGitRoot, getChangedFiles } from "-/crates/napi/src/index.ts";
 import * as path from "path";
 
 try {
-  const gitRoot = execSync("git rev-parse --show-toplevel", {
-    encoding: "utf-8",
-  }).trim();
-
-  const changedFiles = execSync(
-    "git diff --name-only HEAD 2>/dev/null || git diff --name-only --cached",
-    { encoding: "utf-8", cwd: gitRoot }
-  )
-    .trim()
-    .split("\n")
-    .filter(Boolean);
+  const gitRoot = getGitRoot();
+  const changedFiles = getChangedFiles(gitRoot);
 
   const scope = new Soll({ root: gitRoot, include: [] });
 
@@ -48,6 +38,11 @@ try {
   const testFiles = new Set(
     scope.getTestFiles().map((f: string) => path.resolve(gitRoot, f))
   );
+
+  // Early exit when no tests are affected — matches jest/vitest sequencer behavior.
+  if (testFiles.size > 0 && ![...testFiles].some((t) => affectedPaths.has(t))) {
+    process.exit(0);
+  }
 
   const transpiler = new Bun.Transpiler({ loader: "tsx" });
 
