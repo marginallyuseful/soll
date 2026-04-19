@@ -30,7 +30,7 @@ use crate::reducer::pipeline::Pipeline;
 /// 1. **Always**: [`KotlinReducer`] — Kotlin package-qualified imports
 /// 2. **Always**: [`PhpReducer`] — PHP namespace-qualified imports
 /// 3. **Always**: [`RustReducer`] — Rust module-path imports
-/// 4. **Always**: [`GhaReducer`] — GitHub Actions virtual node + action file resolution
+/// 4. **Always**: [`GhaReducer`] — GitHub Actions `.github/` action file resolution
 /// 5. **Always**: [`ExactMatchReducer`] — root-relative, fully-specified lookups
 /// 6. If `resolve.file_relative`: [`FileRelativeReducer`] — file-relative, fully-specified
 /// 7. If `resolve.file_relative`: [`ExtensionProbeReducer`] — file-relative with extension probing
@@ -63,7 +63,7 @@ pub fn compose_pipeline(config: &SollConfig) -> Pipeline {
     // KotlinReducer is always present — it handles .kt file imports and skips non-Kotlin.
     // PhpReducer is always present — it handles .php file imports and skips non-PHP.
     // RustReducer is always present — it handles .rs file imports and skips non-Rust.
-    // GhaReducer is always present — it handles .github/ virtual node + action paths.
+    // GhaReducer is always present — it handles .github/ action file paths.
     let mut p = Pipeline::new()
         .add_specifier_reducer(KotlinReducer::new())
         .add_specifier_reducer(PhpReducer::new())
