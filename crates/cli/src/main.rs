@@ -66,6 +66,7 @@ use soll_plugin::builtins::generated::comment_syntax::CommentSyntax;
 use soll_plugin::builtins::generated::config::GeneratedConfig;
 use soll_plugin::builtins::generated::header::replace_or_prepend_header;
 use soll_plugin::builtins::generated::input_hash::compute_input_hash;
+use soll_plugin::builtins::generated::GeneratedPlugin;
 
 /// Soll — static import graph analyzer.
 ///
@@ -458,9 +459,17 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
     )?;
 
     // Build the plugin registry with defaults and config-driven overrides.
-    let plugin_registry = PluginRegistry::new()
+    // Load generated plugin config from the raw TOML (if present) so the
+    // collector and reducer are wired into the pipeline.
+    let generated_config = load_generated_config(&cwd).ok();
+    let mut plugin_registry = PluginRegistry::new()
         .with_defaults()
         .with_config(&config.plugins);
+    if let Some(gc) = generated_config {
+        if !gc.sources.is_empty() {
+            plugin_registry = plugin_registry.replace(GeneratedPlugin::new().with_config(gc));
+        }
+    }
 
     let git_cache = open_git_cache(&cwd);
     let graph_input = build_graph_with_mode(
@@ -727,9 +736,17 @@ fn run_check(args: CheckArgs) -> Result<(), i32> {
     let config = SollConfig::load_or_default(&cwd, &OsFs);
 
     // Build the plugin registry with defaults and config-driven overrides.
-    let plugin_registry = PluginRegistry::new()
+    // Load generated plugin config from the raw TOML (if present) so the
+    // collector and reducer are wired into the pipeline.
+    let generated_config = load_generated_config(&cwd).ok();
+    let mut plugin_registry = PluginRegistry::new()
         .with_defaults()
         .with_config(&config.plugins);
+    if let Some(gc) = generated_config {
+        if !gc.sources.is_empty() {
+            plugin_registry = plugin_registry.replace(GeneratedPlugin::new().with_config(gc));
+        }
+    }
 
     // Look up the requested plugin by name.
     let plugin = plugin_registry.get(&args.plugin).ok_or_else(|| {
@@ -750,7 +767,11 @@ fn run_check(args: CheckArgs) -> Result<(), i32> {
     })?;
 
     // Build the full graph with auto-discovery (no files_override, no base_ref).
-    let git_cache = open_git_cache(&cwd);
+    let git_cache = if args.no_cache {
+        None
+    } else {
+        open_git_cache(&cwd)
+    };
     let graph_input = build_graph(
         &cwd,
         None,
@@ -1004,9 +1025,15 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
     })?;
 
     // Build the plugin registry with defaults and config-driven overrides.
-    let plugin_registry = PluginRegistry::new()
+    let generated_config_inspect = load_generated_config(&cwd).ok();
+    let mut plugin_registry = PluginRegistry::new()
         .with_defaults()
         .with_config(&config.plugins);
+    if let Some(gc) = generated_config_inspect {
+        if !gc.sources.is_empty() {
+            plugin_registry = plugin_registry.replace(GeneratedPlugin::new().with_config(gc));
+        }
+    }
 
     // Build the full graph using auto-discovery (no files_override, no base_ref).
     let git_cache = open_git_cache(&cwd);
@@ -1401,11 +1428,17 @@ fn run_config_generated_status(
         1i32
     })?;
 
-    let plugin_registry = PluginRegistry::new()
+    let mut plugin_registry = PluginRegistry::new()
         .with_defaults()
         .with_config(&config.plugins);
+    plugin_registry =
+        plugin_registry.replace(GeneratedPlugin::new().with_config(generated_config.clone()));
 
-    let git_cache = open_git_cache(cwd);
+    let git_cache = if args.no_cache {
+        None
+    } else {
+        open_git_cache(cwd)
+    };
     let graph_input = build_graph(
         cwd,
         None,
@@ -1526,11 +1559,17 @@ fn run_config_generated_write(
         1i32
     })?;
 
-    let plugin_registry = PluginRegistry::new()
+    let mut plugin_registry = PluginRegistry::new()
         .with_defaults()
         .with_config(&config.plugins);
+    plugin_registry =
+        plugin_registry.replace(GeneratedPlugin::new().with_config(generated_config.clone()));
 
-    let git_cache = open_git_cache(cwd);
+    let git_cache = if args.no_cache {
+        None
+    } else {
+        open_git_cache(cwd)
+    };
     let graph_input = build_graph(
         cwd,
         None,

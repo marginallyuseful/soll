@@ -70,6 +70,26 @@ impl PluginRegistry {
         self
     }
 
+    /// Replaces an existing plugin by name with a new instance.
+    ///
+    /// If a plugin with the same [`name()`](Plugin::name) exists, it is replaced
+    /// in-place, preserving insertion order. If no matching plugin is found, the
+    /// new plugin is appended at the end. Returns `self` for chaining.
+    ///
+    /// This is the mechanism for providing runtime config to plugins that need
+    /// it (e.g. replacing the default no-op `GeneratedPlugin` with one that
+    /// holds a `GeneratedConfig`).
+    pub fn replace(mut self, plugin: impl Plugin + 'static) -> Self {
+        let new_name = plugin.name().to_string();
+        let boxed: Box<dyn Plugin> = Box::new(plugin);
+        if let Some(pos) = self.plugins.iter().position(|p| p.name() == new_name) {
+            self.plugins[pos] = boxed;
+        } else {
+            self.plugins.push(boxed);
+        }
+        self
+    }
+
     /// Applies user configuration from `soll.toml` to the registry.
     ///
     /// Walks the [`PluginConfig`] entries and records which plugins are disabled

@@ -21,7 +21,9 @@ use soll_graph::reducer::traits::{EnrichmentReducer, GraphReducer, SpecifierRedu
 
 use crate::traits::{Plugin, ProjectionContext, ReducerPhase};
 
-use self::reducer::{GeneratedAnnotation, GENERATED_KEY};
+use self::collector::GeneratedFileCollector;
+use self::config::GeneratedConfig;
+use self::reducer::{GeneratedAnnotation, GeneratedFileReducer, GENERATED_KEY};
 
 /// One entry in the stale list: the dist file's hash does not match the
 /// computed input hash, meaning the generated file is out of date.
@@ -70,9 +72,14 @@ struct GeneratedProjectionData {
 /// Built-in plugin for generated-file freshness checking.
 ///
 /// Registers the collector and enrichment reducer that detect `@soll-generated`
-/// headers and determine whether each dist file is stale. The collector and
-/// reducer require runtime config (`GeneratedConfig`), so they are wired in
-/// through config-aware plugin initialization rather than here.
+/// headers and determine whether each dist file is stale.
+///
+/// The collector and reducer require a [`GeneratedConfig`] to know which dist
+/// files to check and which entrypoints seed the BFS walk. When `config` is
+/// `None` (the default for [`default_plugins`]), the plugin acts as a no-op
+/// shell that only provides projection logic. Call [`with_config`](Self::with_config)
+/// to populate the config, which is typically loaded from `[plugins.generated]`
+/// in soll.toml by the CLI.
 ///
 /// Provides two projections:
 /// - `soll affected generated` — classification of generated files in the
@@ -80,7 +87,38 @@ struct GeneratedProjectionData {
 /// - `soll inspect generated` — classification of all generated files in the
 ///   graph.
 #[derive(Debug)]
-pub struct GeneratedPlugin;
+pub struct GeneratedPlugin {
+    /// Runtime configuration loaded from soll.toml.
+    ///
+    /// When `None`, the plugin contributes no collectors or reducers and the
+    /// projections will always return empty classification lists.
+    config: Option<GeneratedConfig>,
+}
+
+impl Default for GeneratedPlugin {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl GeneratedPlugin {
+    /// Creates a plugin with no config (no-op collector and reducer).
+    ///
+    /// Use [`with_config`](Self::with_config) to populate the config after
+    /// construction.
+    pub fn new() -> Self {
+        Self { config: None }
+    }
+
+    /// Attaches a [`GeneratedConfig`] to the plugin, enabling the collector
+    /// and reducer.
+    ///
+    /// Returns `self` for builder-style chaining.
+    pub fn with_config(mut self, config: GeneratedConfig) -> Self {
+        self.config = Some(config);
+        self
+    }
+}
 
 impl Plugin for GeneratedPlugin {
     /// Returns the plugin identifier used in config and CLI commands.
@@ -88,10 +126,16 @@ impl Plugin for GeneratedPlugin {
         "generated"
     }
 
-    /// Returns no fact collectors — the collector requires runtime config and
-    /// is wired in through config-aware plugin initialization.
+    /// Returns the generated-file collector when config is present.
+    ///
+    /// The collector reads `@soll-generated` headers from configured dist files
+    /// during the fact extraction phase.  Without config the plugin contributes
+    /// no collectors (no-op).
     fn fact_collectors(&self, _enabled: &HashSet<String>) -> Vec<Box<dyn FactCollector>> {
-        vec![]
+        match &self.config {
+            Some(config) => vec![Box::new(GeneratedFileCollector::new(config.clone()))],
+            None => vec![],
+        }
     }
 
     /// Returns no specifier reducers — this plugin has no import resolution logic.
@@ -107,10 +151,16 @@ impl Plugin for GeneratedPlugin {
         vec![]
     }
 
-    /// Returns no enrichment reducers — the reducer requires runtime config and
-    /// is wired in through config-aware plugin initialization.
+    /// Returns the generated-file enrichment reducer when config is present.
+    ///
+    /// The reducer computes input hashes for each configured dist file and
+    /// annotates the graph node with staleness information.  Without config the
+    /// plugin contributes no reducers (no-op).
     fn enrichment_reducers(&self, _enabled: &HashSet<String>) -> Vec<Box<dyn EnrichmentReducer>> {
-        vec![]
+        match &self.config {
+            Some(config) => vec![Box::new(GeneratedFileReducer::new(config.clone()))],
+            None => vec![],
+        }
     }
 
     /// Returns a classification of generated files in the affected set.
@@ -217,13 +267,13 @@ mod tests {
 
     #[test]
     fn generated_plugin_name() {
-        let plugin = GeneratedPlugin;
+        let plugin = GeneratedPlugin::new();
         assert_eq!(plugin.name(), "generated");
     }
 
     #[test]
     fn generated_plugin_component_counts() {
-        let plugin = GeneratedPlugin;
+        let plugin = GeneratedPlugin::new();
         let enabled = HashSet::new();
         assert_eq!(plugin.fact_collectors(&enabled).len(), 0);
         assert_eq!(plugin.specifier_reducers(&enabled).len(), 0);
@@ -265,7 +315,7 @@ mod tests {
             root: Path::new("/tmp"),
         };
 
-        let plugin = GeneratedPlugin;
+        let plugin = GeneratedPlugin::new();
         let projection = plugin.affected_projection(&ctx);
         assert!(projection.is_some());
 
@@ -291,7 +341,7 @@ mod tests {
             root: Path::new("/tmp"),
         };
 
-        let plugin = GeneratedPlugin;
+        let plugin = GeneratedPlugin::new();
         assert!(plugin.affected_projection(&ctx).is_none());
     }
 
@@ -329,7 +379,7 @@ mod tests {
             root: Path::new("/tmp"),
         };
 
-        let plugin = GeneratedPlugin;
+        let plugin = GeneratedPlugin::new();
         let projection = plugin.inspect_projection(&ctx);
         assert!(projection.is_some());
 

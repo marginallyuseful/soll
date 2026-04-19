@@ -16,6 +16,14 @@ pub struct PluginConfig {
 }
 
 /// Configuration for a single plugin.
+///
+/// Supports three shapes in TOML:
+///
+/// - `plugin = true` / `plugin = false` — simple enable/disable.
+/// - `[plugins.name]\nfeature = true` — enable with feature toggles.
+/// - `[plugins.name]\nsources = [...]` — arbitrary plugin-specific config
+///   (e.g. the generated-freshness plugin). The raw TOML value is preserved
+///   so each plugin can deserialize it with its own types.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum PluginEntry {
@@ -23,21 +31,31 @@ pub enum PluginEntry {
     Enabled(bool),
     /// Enable with feature overrides.
     Features(HashMap<String, bool>),
+    /// Arbitrary plugin config (opaque TOML table).
+    ///
+    /// Catches any table that does not fit the `Features` shape (e.g. tables
+    /// containing arrays or nested objects). The plugin itself is responsible
+    /// for deserializing the inner value via its own config types.
+    Opaque(toml::Value),
 }
 
 impl PluginEntry {
     /// Returns `true` if this entry enables the plugin.
+    ///
+    /// `Enabled(false)` is the only variant that disables a plugin.
+    /// Both `Features` and `Opaque` imply that the user supplied config,
+    /// so the plugin is considered enabled.
     pub fn is_enabled(&self) -> bool {
         match self {
             PluginEntry::Enabled(v) => *v,
-            PluginEntry::Features(_) => true,
+            PluginEntry::Features(_) | PluginEntry::Opaque(_) => true,
         }
     }
 
     /// Returns the feature overrides, if any.
     pub fn feature_overrides(&self) -> Option<&HashMap<String, bool>> {
         match self {
-            PluginEntry::Enabled(_) => None,
+            PluginEntry::Enabled(_) | PluginEntry::Opaque(_) => None,
             PluginEntry::Features(m) => Some(m),
         }
     }
