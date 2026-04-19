@@ -34,13 +34,34 @@ pub fn extract_annotations(
 
 /// Attempts to deserialize postcard bytes into a JSON value by trying
 /// common annotation types in order.
+///
+/// The type hierarchy is ordered from most specific to least specific to
+/// avoid ambiguous deserialization. Postcard is not self-describing, so
+/// the first successful match wins.
 fn postcard_to_json(bytes: &[u8]) -> Option<serde_json::Value> {
-    // GhaJobInfo — used by gha.job on virtual CI job nodes.
+    // GhaJobInfo (single) — used by gha.job on CI job nodes.
     if let Ok(v) = postcard::from_bytes::<GhaJobInfo>(bytes) {
         return serde_json::to_value(v).ok();
     }
+    // Vec<GhaJobInfo> — used by gha.all_jobs on workflow files.
+    if let Ok(v) = postcard::from_bytes::<Vec<GhaJobInfo>>(bytes) {
+        return serde_json::to_value(v).ok();
+    }
+    // HashMap<String, Vec<String>> — used by gha.needs_graph and gha.job_uses.
+    // Must come before HashMap<String, Vec<u8>> because Vec<u8> is strictly
+    // more permissive (accepts any bytes, not just valid UTF-8 strings).
+    if let Ok(v) = postcard::from_bytes::<HashMap<String, Vec<String>>>(bytes) {
+        return serde_json::to_value(v).ok();
+    }
     // HashMap<String, String> — used by rust.kind, rust.visibility, etc.
+    // Must come before HashMap<String, Vec<u8>> for the same reason.
     if let Ok(v) = postcard::from_bytes::<HashMap<String, String>>(bytes) {
+        return serde_json::to_value(v).ok();
+    }
+    // HashMap<String, Vec<u8>> — used by gha.job_hashes on workflow files.
+    // Placed after String-based maps because Vec<u8> accepts any byte sequence
+    // and would greedily match String-valued maps.
+    if let Ok(v) = postcard::from_bytes::<HashMap<String, Vec<u8>>>(bytes) {
         return serde_json::to_value(v).ok();
     }
     // String — used by nextest_filter, module_path, php.namespace, etc.
@@ -51,7 +72,7 @@ fn postcard_to_json(bytes: &[u8]) -> Option<serde_json::Value> {
     if let Ok(v) = postcard::from_bytes::<bool>(bytes) {
         return Some(serde_json::Value::Bool(v));
     }
-    // Vec<String>
+    // Vec<String> — used by gha.affected_jobs, etc.
     if let Ok(v) = postcard::from_bytes::<Vec<String>>(bytes) {
         return serde_json::to_value(v).ok();
     }
