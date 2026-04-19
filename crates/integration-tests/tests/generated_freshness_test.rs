@@ -147,9 +147,7 @@ fn setup_workspace() -> TempDir {
     std::fs::write(
         root.join("soll.toml"),
         r#"[plugins.generated]
-sources = [
-  { dist = "dist/index.js", entrypoints = ["src/index.ts"] },
-]
+files = ["dist/index.js"]
 "#,
     )
     .unwrap();
@@ -206,8 +204,12 @@ fn generated_freshness_full_round_trip() {
     );
 
     // ── Step 2: Stamp ────────────────────────────────────────────────────
-    // Run `soll config generated --write` to embed the header.
-    let (code, stdout, stderr) = soll(root, &["config", "generated", "--write"]);
+    // Run `soll config generated --write --source src/index.ts` to embed the header.
+    // The --source flag is needed for initial stamping (no existing header).
+    let (code, stdout, stderr) = soll(
+        root,
+        &["config", "generated", "--write", "--source", "src/index.ts"],
+    );
     assert_eq!(
         code, 0,
         "config generated --write should succeed.\nstdout: {stdout}\nstderr: {stderr}"

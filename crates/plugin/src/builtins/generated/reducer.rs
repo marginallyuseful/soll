@@ -1,8 +1,8 @@
 //! Enrichment reducer that annotates generated dist files with staleness info.
 //!
 //! After the import graph is fully built (including edges from dist files to
-//! their entrypoints added by [`GeneratedGraphReducer`]), this reducer walks
-//! the transitive import graph from each configured dist file, computes the
+//! their entrypoints added by [`GeneratedEdgeReducer`]), this reducer walks
+//! the transitive import graph from each generated dist file, computes the
 //! combined input hash (including external dependency composite hashes from
 //! the lockfile), and compares it against the embedded hash in the
 //! `@soll-generated` header. The result is a [`GeneratedAnnotation`] written
@@ -58,17 +58,19 @@ pub struct GeneratedAnnotation {
     /// The hash found in the `@soll-generated` header, or `None` if the
     /// file is unstamped.
     pub actual_hash: Option<String>,
-    /// Root-relative paths of the source entrypoints used to compute the hash.
+    /// Root-relative paths of the source entrypoints from the header's
+    /// `@soll-source` lines.
     pub sources: Vec<String>,
 }
 
-/// Enrichment reducer that computes whether each configured dist file is stale.
+/// Enrichment reducer that computes whether each generated dist file is stale.
 ///
-/// For each entry in [`GeneratedConfig::sources`], the reducer:
-/// 1. Looks up the dist file's `generated_header` annotation (written by the
-///    graph reducer) to find the embedded hash.
-/// 2. BFS-walks from `dist_file_id` via `graph.imports()` — the edges added
-///    by the graph reducer make entrypoints (and their transitive deps)
+/// For each graph node matching the configured file patterns, the reducer:
+/// 1. Reads the `generated_header` annotation (written by the fact collector,
+///    propagated to graph nodes via base_build) to find the embedded hash
+///    and source entrypoints.
+/// 2. BFS-walks from the dist file via `graph.imports()` — the edges added
+///    by the edge reducer make entrypoints (and their transitive deps)
 ///    reachable from the dist file.
 /// 3. Collects content hashes from facts and external dependency composite
 ///    hashes from the lockfile.
@@ -76,15 +78,16 @@ pub struct GeneratedAnnotation {
 /// 5. Writes a [`GeneratedAnnotation`] on the dist file's graph node.
 #[derive(Debug)]
 pub struct GeneratedFileReducer {
-    /// Plugin configuration holding the dist-to-entrypoints mappings.
+    /// Plugin configuration holding the file patterns.
     config: GeneratedConfig,
 }
 
 impl GeneratedFileReducer {
     /// Creates a new reducer from the given plugin configuration.
     ///
-    /// The config determines which dist files are checked. The BFS walk
-    /// starts from each dist file and follows edges added by the graph reducer.
+    /// The config determines which dist files are checked via pattern matching.
+    /// The BFS walk starts from each matching dist file and follows edges added
+    /// by the edge reducer.
     pub fn new(config: GeneratedConfig) -> Self {
         Self { config }
     }
@@ -96,10 +99,28 @@ impl EnrichmentReducer for GeneratedFileReducer {
         "GeneratedFile"
     }
 
-    /// Walks the import graph from each configured dist file and annotates
+    /// Walks the import graph from each generated dist file and annotates
     /// it with a [`GeneratedAnnotation`] indicating whether it is stale.
     fn enrich(&self, ctx: &mut ReducerContext<'_>) {
-        if self.config.sources.is_empty() {
+        if self.config.files.is_empty() {
+            return;
+        }
+
+        // Find generated file nodes by matching config patterns against graph nodes.
+        // Collect the file IDs and their header annotations up front to avoid
+        // borrow conflicts when writing annotations later.
+        let generated_nodes: Vec<(FileId, Option<GeneratedHeaderAnnotation>)> = ctx
+            .graph
+            .nodes()
+            .filter(|node| self.config.matches(node.path.as_str()))
+            .map(|node| {
+                let header: Option<GeneratedHeaderAnnotation> =
+                    node.annotations.get(GENERATED_HEADER_KEY);
+                (node.file_id, header)
+            })
+            .collect();
+
+        if generated_nodes.is_empty() {
             return;
         }
 
@@ -122,29 +143,16 @@ impl EnrichmentReducer for GeneratedFileReducer {
 
         // Collect per-dist-file data while borrowing ctx immutably, then
         // write annotations in a separate pass to avoid borrow conflicts.
-        let annotations: Vec<(FileId, GeneratedAnnotation)> = self
-            .config
-            .sources
+        let annotations: Vec<(FileId, GeneratedAnnotation)> = generated_nodes
             .iter()
-            .filter_map(|source| {
-                // Look up the dist file in the graph.
-                let dist_intern_id = ctx.interner.lookup(&source.dist)?;
-                let dist_file_id = FileId::new(dist_intern_id);
-
-                // Read the generated_header annotation from the dist file's
-                // graph node (written by the graph reducer).
-                let header_annotation: Option<GeneratedHeaderAnnotation> = ctx
-                    .graph
-                    .node(dist_file_id)
-                    .and_then(|node| node.annotations.get(GENERATED_HEADER_KEY));
-
+            .map(|(dist_file_id, header_annotation)| {
                 // BFS-walk transitive imports from the dist file itself.
-                // The graph reducer added edges from dist → entrypoints, so
+                // The edge reducer added edges from dist → entrypoints, so
                 // entrypoints and their transitive deps are reachable.
                 let mut visited: HashSet<FileId> = HashSet::new();
                 let mut queue: VecDeque<FileId> = VecDeque::new();
-                visited.insert(dist_file_id);
-                queue.push_back(dist_file_id);
+                visited.insert(*dist_file_id);
+                queue.push_back(*dist_file_id);
                 while let Some(current) = queue.pop_front() {
                     for edge in ctx.graph.imports(current) {
                         if visited.insert(edge.to) {
@@ -157,7 +165,7 @@ impl EnrichmentReducer for GeneratedFileReducer {
                 // excluding the dist file itself (it's the output, not an input).
                 let source_files: Vec<(&str, [u8; 8])> = visited
                     .iter()
-                    .filter(|&&fid| fid != dist_file_id)
+                    .filter(|&&fid| fid != *dist_file_id)
                     .filter_map(|&fid| {
                         let fact = ctx.facts.get(fid)?;
                         Some((fact.path.as_str(), fact.content_hash.0))
@@ -169,7 +177,7 @@ impl EnrichmentReducer for GeneratedFileReducer {
                 let mut seen_packages: HashSet<&str> = HashSet::new();
                 let external_deps: Vec<(&str, [u8; 32])> = visited
                     .iter()
-                    .filter(|&&fid| fid != dist_file_id)
+                    .filter(|&&fid| fid != *dist_file_id)
                     .flat_map(|&fid| {
                         file_to_externals
                             .get(&fid)
@@ -185,14 +193,20 @@ impl EnrichmentReducer for GeneratedFileReducer {
                 let actual_hash = header_annotation.as_ref().and_then(|h| h.hash.clone());
                 let stale = actual_hash.as_deref() != Some(expected_hash.as_str());
 
+                // Get entrypoints from the header annotation's sources field.
+                let sources = header_annotation
+                    .as_ref()
+                    .map(|h| h.sources.clone())
+                    .unwrap_or_default();
+
                 let annotation = GeneratedAnnotation {
                     stale,
                     expected_hash,
                     actual_hash,
-                    sources: source.entrypoints.clone(),
+                    sources,
                 };
 
-                Some((dist_file_id, annotation))
+                (*dist_file_id, annotation)
             })
             .collect();
 
@@ -249,7 +263,7 @@ mod tests {
     use soll_parser::types::ParsedFile;
 
     use super::super::collector::{GeneratedHeaderAnnotation, GENERATED_HEADER_KEY};
-    use super::super::config::{GeneratedConfig, GeneratedSource};
+    use super::super::config::GeneratedConfig;
 
     /// Helper: creates a minimal `ParsedFile` for testing.
     fn empty_parsed_file(file_id: FileId) -> ParsedFile {
@@ -330,7 +344,7 @@ mod tests {
 
     #[test]
     fn reducer_name() {
-        let config = GeneratedConfig { sources: vec![] };
+        let config = GeneratedConfig { files: vec![] };
         let reducer = GeneratedFileReducer::new(config);
         assert_eq!(reducer.name(), "GeneratedFile");
     }
@@ -365,10 +379,7 @@ mod tests {
         add_dist_to_entrypoint_edge(&mut graph, dist_id, src_id);
 
         let config = GeneratedConfig {
-            sources: vec![GeneratedSource {
-                dist: "dist/index.js".to_string(),
-                entrypoints: vec!["src/index.ts".to_string()],
-            }],
+            files: vec!["dist/index.js".to_string()],
         };
         let reducer = GeneratedFileReducer::new(config);
 
@@ -427,10 +438,7 @@ mod tests {
         add_dist_to_entrypoint_edge(&mut graph, dist_id, src_id);
 
         let config = GeneratedConfig {
-            sources: vec![GeneratedSource {
-                dist: "dist/index.js".to_string(),
-                entrypoints: vec!["src/index.ts".to_string()],
-            }],
+            files: vec!["dist/index.js".to_string()],
         };
         let reducer = GeneratedFileReducer::new(config);
 
@@ -496,10 +504,7 @@ mod tests {
 
         // Compute the expected hash including both files.
         let config = GeneratedConfig {
-            sources: vec![GeneratedSource {
-                dist: "dist/index.js".to_string(),
-                entrypoints: vec!["src/index.ts".to_string()],
-            }],
+            files: vec!["dist/index.js".to_string()],
         };
         let config_hash = config.content_hash();
         let expected = compute_input_hash(
@@ -573,15 +578,12 @@ mod tests {
 
         // Compute expected hash without external deps (no lockfile available).
         let config = GeneratedConfig {
-            sources: vec![GeneratedSource {
-                dist: "dist/index.js".to_string(),
-                entrypoints: vec!["src/index.ts".to_string()],
-            }],
+            files: vec!["dist/index.js".to_string()],
         };
         let config_hash = config.content_hash();
         let expected = compute_input_hash(&[("src/index.ts", [1u8; 8])], &[], config_hash);
 
-        // Add dist file with this hash.
+        // Add dist file with this hash and source entrypoints in the header.
         let header = GeneratedHeaderAnnotation {
             sources: vec!["src/index.ts".to_string()],
             hash: Some(expected.clone()),

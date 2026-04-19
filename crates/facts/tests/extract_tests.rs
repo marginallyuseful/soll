@@ -9,6 +9,9 @@ use std::path::Path;
 use soll_core::category::{FileCategory, Language};
 use soll_core::{DiagnosticBag, ErrorCode, FileId, Interner, MemoryFs};
 use soll_facts::custom::registry::FactCollectorRegistry;
+use soll_facts::custom::traits::{
+    AstRequirement, CollectorContext, CollectorOutput, FactCollector, FileFilter,
+};
 use soll_facts::extract::extract_file_fact;
 use soll_facts::types::ContentHash;
 
@@ -309,4 +312,124 @@ fn extract_file_just_under_threshold_returns_some() {
         "expected Some for file at exactly the threshold"
     );
     assert!(diagnostics.is_empty());
+}
+
+// ── oversized_file_filter mechanism ─────────────────────────────────────────
+
+/// A test collector that uses `oversized_file_filter` to opt into processing
+/// large files. Writes a fixed annotation to prove that `collect()` was called.
+#[derive(Debug)]
+struct OversizedTestCollector {
+    /// Glob filter that matches specific dist paths.
+    filter: FileFilter,
+}
+
+impl OversizedTestCollector {
+    fn new(patterns: Vec<String>) -> Self {
+        Self {
+            filter: FileFilter::Glob(patterns),
+        }
+    }
+}
+
+impl FactCollector for OversizedTestCollector {
+    fn name(&self) -> &str {
+        "OversizedTest"
+    }
+
+    fn languages(&self) -> &[Language] {
+        &[]
+    }
+
+    fn ast_requirement(&self) -> AstRequirement {
+        AstRequirement::None
+    }
+
+    fn oversized_file_filter(&self) -> Option<&FileFilter> {
+        Some(&self.filter)
+    }
+
+    fn collect(
+        &self,
+        _ctx: &CollectorContext<'_>,
+        _interner: &mut Interner,
+        _diagnostics: &mut DiagnosticBag,
+    ) -> CollectorOutput {
+        let mut output = CollectorOutput::default();
+        output.annotations.set("oversized_test", &"collected");
+        output
+    }
+}
+
+#[test]
+fn oversized_file_runs_collector_with_matching_filter() {
+    let mut fs = MemoryFs::new();
+    let root = Path::new("/project");
+    let file_path = Path::new("/project/dist/bundle.js");
+    // Create content exceeding the 100 KiB parse threshold.
+    let content = "x".repeat(101 * 1024);
+    fs.add_file("/project/dist/bundle.js", &content);
+
+    let mut interner = Interner::new();
+    let mut diagnostics = DiagnosticBag::new();
+    let file_id = make_file_id("/project/dist/bundle.js", &mut interner);
+
+    let registry = FactCollectorRegistry::new().add(OversizedTestCollector::new(vec![
+        "dist/bundle.js".to_string(),
+    ]));
+
+    let fact = extract_file_fact(
+        file_path,
+        root,
+        file_id,
+        &mut interner,
+        &fs,
+        &mut diagnostics,
+        &registry,
+    )
+    .expect("expected Some for oversized file with matching collector");
+
+    // The collector should have been called and written its annotation.
+    let value: Option<String> = fact.annotations.get("oversized_test");
+    assert_eq!(
+        value.as_deref(),
+        Some("collected"),
+        "collector with matching oversized_file_filter should have run"
+    );
+}
+
+#[test]
+fn oversized_file_does_not_run_collector_with_non_matching_filter() {
+    let mut fs = MemoryFs::new();
+    let root = Path::new("/project");
+    let file_path = Path::new("/project/dist/bundle.js");
+    let content = "x".repeat(101 * 1024);
+    fs.add_file("/project/dist/bundle.js", &content);
+
+    let mut interner = Interner::new();
+    let mut diagnostics = DiagnosticBag::new();
+    let file_id = make_file_id("/project/dist/bundle.js", &mut interner);
+
+    // Register a collector that matches a different path.
+    let registry = FactCollectorRegistry::new().add(OversizedTestCollector::new(vec![
+        "other/path.js".to_string(),
+    ]));
+
+    let fact = extract_file_fact(
+        file_path,
+        root,
+        file_id,
+        &mut interner,
+        &fs,
+        &mut diagnostics,
+        &registry,
+    )
+    .expect("expected Some for oversized file");
+
+    // The collector should NOT have been called.
+    let value: Option<String> = fact.annotations.get("oversized_test");
+    assert!(
+        value.is_none(),
+        "collector with non-matching oversized_file_filter should not run"
+    );
 }

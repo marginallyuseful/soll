@@ -2,10 +2,10 @@
 //!
 //! This module groups components that implement detection and maintenance of
 //! `@soll-generated` headers in dist files. The sub-modules provide the
-//! graph reducer (header extraction + edge creation) and enrichment reducer
-//! (staleness computation); this module exposes the top-level
-//! [`GeneratedPlugin`] struct that registers them with the pipeline and
-//! provides CLI projections.
+//! fact collector (header extraction), edge reducer (dist-to-entrypoint edges),
+//! and enrichment reducer (staleness computation); this module exposes the
+//! top-level [`GeneratedPlugin`] struct that registers them with the pipeline
+//! and provides CLI projections.
 
 pub mod collector;
 pub mod comment_syntax;
@@ -22,7 +22,7 @@ use soll_graph::reducer::traits::{EnrichmentReducer, GraphReducer, SpecifierRedu
 
 use crate::traits::{Plugin, ProjectionContext, ReducerPhase};
 
-use self::collector::GeneratedGraphReducer;
+use self::collector::{GeneratedEdgeReducer, GeneratedFileCollector};
 use self::config::GeneratedConfig;
 use self::reducer::{GeneratedAnnotation, GeneratedFileReducer, GENERATED_KEY};
 
@@ -75,12 +75,13 @@ struct GeneratedProjectionData {
 /// Registers the graph reducer and enrichment reducer that detect
 /// `@soll-generated` headers and determine whether each dist file is stale.
 ///
-/// The collector and reducer require a [`GeneratedConfig`] to know which dist
-/// files to check and which entrypoints seed the BFS walk. When `config` is
-/// `None` (the default for [`default_plugins`]), the plugin acts as a no-op
-/// shell that only provides projection logic. Call [`with_config`](Self::with_config)
-/// to populate the config, which is typically loaded from `[plugins.generated]`
-/// in soll.toml by the CLI.
+/// The collector and reducer require a [`GeneratedConfig`] to know which files
+/// are generated. Source entrypoints are read from `@soll-source` lines in the
+/// file headers, not from the config. When `config` is `None` (the default for
+/// [`default_plugins`]), the plugin acts as a no-op shell that only provides
+/// projection logic. Call [`with_config`](Self::with_config) to populate the
+/// config, which is typically loaded from `[plugins.generated]` in soll.toml
+/// by the CLI.
 ///
 /// Provides two projections:
 /// - `soll affected generated` — classification of generated files in the
@@ -127,9 +128,16 @@ impl Plugin for GeneratedPlugin {
         "generated"
     }
 
-    /// Returns no fact collectors — header extraction moved to the graph reducer.
+    /// Returns the generated-file fact collector when config is present.
+    ///
+    /// The collector extracts `@soll-generated` headers from configured dist
+    /// files and writes annotations. It opts into oversized file processing
+    /// so that large bundled dist files are still scanned for headers.
     fn fact_collectors(&self, _enabled: &HashSet<String>) -> Vec<Box<dyn FactCollector>> {
-        vec![]
+        match &self.config {
+            Some(config) => vec![Box::new(GeneratedFileCollector::new(config.clone()))],
+            None => vec![],
+        }
     }
 
     /// Returns no specifier reducers — this plugin has no import resolution logic.
@@ -140,14 +148,15 @@ impl Plugin for GeneratedPlugin {
         vec![]
     }
 
-    /// Returns the generated-file graph reducer when config is present.
+    /// Returns the generated-file edge reducer when config is present.
     ///
-    /// The graph reducer reads `@soll-generated` headers from configured dist
-    /// files via VFS and adds import edges from dist files to their entrypoints.
-    /// Without config the plugin contributes no graph reducers (no-op).
+    /// The edge reducer adds import edges from configured dist files to their
+    /// entrypoints, allowing the affected-set BFS to propagate source changes
+    /// to dist files automatically. Without config the plugin contributes no
+    /// graph reducers (no-op).
     fn graph_reducers(&self, _enabled: &HashSet<String>) -> Vec<Box<dyn GraphReducer>> {
         match &self.config {
-            Some(config) => vec![Box::new(GeneratedGraphReducer::new(config.clone()))],
+            Some(config) => vec![Box::new(GeneratedEdgeReducer::new(config.clone()))],
             None => vec![],
         }
     }

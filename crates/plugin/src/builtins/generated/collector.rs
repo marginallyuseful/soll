@@ -1,22 +1,25 @@
-//! `GeneratedGraphReducer` — reads `@soll-generated` headers from dist files
-//! and adds import edges from dist files to their configured entrypoints.
+//! `GeneratedFileCollector` — extracts `@soll-generated` headers from dist files
+//! and annotates them with the parsed header data.
 //!
-//! This graph reducer runs after specifier resolution has completed. For each
-//! configured dist file it:
-//! 1. Reads the first 4 KB of the file via VFS to extract the `@soll-generated`
-//!    header (bypassing the parse pipeline's file-size threshold).
-//! 2. Writes a [`GeneratedHeaderAnnotation`] to the dist file's graph node.
-//! 3. Adds import edges from the dist file to each configured entrypoint,
-//!    allowing the normal affected-set BFS to propagate source changes through
-//!    entrypoints to dist files automatically.
+//! This fact collector runs during fact extraction for files that match the
+//! configured file patterns. It uses [`oversized_file_filter`] to opt into
+//! processing files that exceed `MAX_PARSE_SIZE`, because dist files (bundled
+//! output) are typically large but the header occupies only the first few KB.
+//!
+//! The collector writes a [`GeneratedHeaderAnnotation`] to the file's
+//! `FileFact.annotations` bag. The enrichment reducer later reads this
+//! annotation to determine staleness.
+//!
+//! [`oversized_file_filter`]: soll_facts::custom::traits::FactCollector::oversized_file_filter
 
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
-use soll_core::FileId;
-use soll_graph::reducer::traits::GraphReducer;
-use soll_graph::reducer::types::ReducerContext;
-use soll_graph::types::{EdgeKind, FileEdge};
+use soll_core::category::Language;
+use soll_core::{DiagnosticBag, Interner};
+use soll_facts::custom::traits::{
+    AstRequirement, CollectorContext, CollectorOutput, FactCollector, FileFilter,
+};
 
 use super::comment_syntax::CommentSyntax;
 use super::config::GeneratedConfig;
@@ -24,13 +27,13 @@ use super::header::parse_header;
 
 /// Annotation key used to store the parsed generated-file header.
 ///
-/// Consumers (e.g. the enrichment reducer) look up this key on a graph node's
+/// Consumers (e.g. the enrichment reducer) look up this key on a file fact's
 /// annotations to retrieve the `GeneratedHeaderAnnotation` for a dist file.
 pub const GENERATED_HEADER_KEY: &str = "generated_header";
 
-/// Serialized form of the `@soll-generated` header stored as a graph node annotation.
+/// Serialized form of the `@soll-generated` header stored as a file fact annotation.
 ///
-/// Written by [`GeneratedGraphReducer`] during graph reduction and read by the
+/// Written by [`GeneratedFileCollector`] during fact extraction and read by the
 /// enrichment reducer when computing whether a dist file is stale. Two states
 /// are possible:
 ///
@@ -53,142 +56,216 @@ pub struct GeneratedHeaderAnnotation {
 /// Maximum number of bytes read from a dist file for header extraction.
 ///
 /// Only the first 4 KB is needed because headers are always at the top of the
-/// file. This keeps I/O minimal even for very large bundled dist files.
+/// file. This keeps scanning minimal even for very large bundled dist files.
 const HEADER_READ_LIMIT: usize = 4096;
 
-/// Reads `@soll-generated` headers and adds entrypoint edges for configured dist files.
+/// Extracts `@soll-generated` headers from configured dist files during fact extraction.
 ///
-/// Registered as a [`GraphReducer`] by `GeneratedPlugin`. Runs after specifier
-/// resolution is complete but before enrichment reducers.
+/// Registered as a [`FactCollector`] by `GeneratedPlugin`. This collector:
+/// 1. Matches dist files via [`oversized_file_filter`] (for large files) and
+///    [`data_file_filter`] (for small files under the parse threshold).
+/// 2. Reads the first 4 KB of `ctx.source` to extract the `@soll-generated` header.
+/// 3. Writes a [`GeneratedHeaderAnnotation`] to the file's annotations.
 ///
-/// For each configured dist file present in the graph, this reducer:
-/// 1. Reads the first 4 KB via VFS to extract the `@soll-generated` header.
-/// 2. Writes a [`GeneratedHeaderAnnotation`] to the dist file's graph node.
-/// 3. Adds import edges from the dist file to each configured entrypoint,
-///    so the enrichment reducer and affected-set BFS can reach source files
-///    by walking imports from the dist file.
+/// Because dist files are typically bundled output exceeding `MAX_PARSE_SIZE`,
+/// this collector opts into oversized file processing so the pipeline calls
+/// `collect()` even for large files. The collector works from raw source text
+/// only — it does not need an AST.
+///
+/// [`oversized_file_filter`]: FactCollector::oversized_file_filter
 #[derive(Debug)]
-pub struct GeneratedGraphReducer {
-    /// Plugin configuration holding the dist-to-entrypoints mappings.
+pub struct GeneratedFileCollector {
+    /// Plugin configuration holding the file patterns.
+    config: GeneratedConfig,
+    /// Pre-computed glob filter for matching dist file paths.
+    dist_filter: FileFilter,
+}
+
+impl GeneratedFileCollector {
+    /// Creates a new `GeneratedFileCollector` from the given plugin configuration.
+    ///
+    /// Builds a [`FileFilter::Glob`] from the configured file patterns so that
+    /// only files matching a configured pattern are processed. If
+    /// `config.files` is empty, the filter will match nothing.
+    pub fn new(config: GeneratedConfig) -> Self {
+        let dist_filter = FileFilter::Glob(config.files.clone());
+        Self {
+            config,
+            dist_filter,
+        }
+    }
+}
+
+impl FactCollector for GeneratedFileCollector {
+    /// Returns the human-readable collector name used in timing output and diagnostics.
+    fn name(&self) -> &str {
+        "GeneratedFile"
+    }
+
+    /// Returns an empty language list — this collector works on dist files
+    /// regardless of language classification.
+    ///
+    /// The collector is invoked via `oversized_file_filter` and `data_file_filter`
+    /// rather than the language-based dispatch path.
+    fn languages(&self) -> &[Language] {
+        &[]
+    }
+
+    /// No AST is required — the collector works from raw source text only.
+    fn ast_requirement(&self) -> AstRequirement {
+        AstRequirement::None
+    }
+
+    /// Returns the dist file glob filter for oversized file processing.
+    ///
+    /// This allows the collector to run on dist files that exceed `MAX_PARSE_SIZE`
+    /// (the common case for bundled output). The pipeline will call `collect()`
+    /// with `AstContext::None` and the full file content in `ctx.source`.
+    fn oversized_file_filter(&self) -> Option<&FileFilter> {
+        Some(&self.dist_filter)
+    }
+
+    /// Returns the same dist file glob filter for normal-sized data file processing.
+    ///
+    /// Dist files that happen to be under `MAX_PARSE_SIZE` still need header
+    /// extraction. Using `data_file_filter` ensures the pipeline calls `collect()`
+    /// for small dist files too.
+    fn data_file_filter(&self) -> Option<&FileFilter> {
+        Some(&self.dist_filter)
+    }
+
+    /// Extracts the `@soll-generated` header from the file's source content.
+    ///
+    /// Works for both oversized files (`AstContext::None`) and normal-sized files
+    /// (`AstContext::Json` or any other variant) by reading directly from
+    /// `ctx.source`. Only the first [`HEADER_READ_LIMIT`] bytes are scanned.
+    fn collect(
+        &self,
+        ctx: &CollectorContext<'_>,
+        _interner: &mut Interner,
+        _diagnostics: &mut DiagnosticBag,
+    ) -> CollectorOutput {
+        let mut output = CollectorOutput::default();
+
+        // Verify the path matches a configured file pattern.
+        let path_str = ctx.path.as_str();
+        if !self.config.matches(path_str) {
+            return output;
+        }
+
+        // Truncate to the header budget to avoid scanning large files.
+        let header_region = if ctx.source.len() > HEADER_READ_LIMIT {
+            &ctx.source[..HEADER_READ_LIMIT]
+        } else {
+            ctx.source
+        };
+
+        // Detect comment syntax from the file extension.
+        let annotation = match CommentSyntax::for_path(Path::new(path_str)) {
+            Some(syntax) => match parse_header(header_region, &syntax) {
+                Some(parsed) => GeneratedHeaderAnnotation {
+                    sources: parsed.sources,
+                    hash: parsed.hash,
+                },
+                None => GeneratedHeaderAnnotation {
+                    sources: Vec::new(),
+                    hash: None,
+                },
+            },
+            // Unknown extension — treat as unstamped.
+            None => GeneratedHeaderAnnotation {
+                sources: Vec::new(),
+                hash: None,
+            },
+        };
+
+        output.annotations.set(GENERATED_HEADER_KEY, &annotation);
+        output
+    }
+}
+
+/// GraphReducer that creates import edges from generated dist files to their
+/// source entrypoints as declared in `@soll-source` header lines. This makes
+/// the affected-set BFS propagate source changes to generated files automatically.
+///
+/// The reducer reads entrypoints from the [`GeneratedHeaderAnnotation`] on each
+/// graph node rather than from the config. For unstamped files (no header or no
+/// sources), no edges are created.
+///
+/// This reducer handles only the edge creation. Header extraction is done by
+/// [`GeneratedFileCollector`] during fact extraction.
+#[derive(Debug)]
+pub struct GeneratedEdgeReducer {
+    /// Plugin configuration holding the file patterns.
     config: GeneratedConfig,
 }
 
-impl GeneratedGraphReducer {
-    /// Creates a new `GeneratedGraphReducer` from the given plugin configuration.
+impl GeneratedEdgeReducer {
+    /// Creates a new `GeneratedEdgeReducer` from the given plugin configuration.
     ///
-    /// If `config.sources` is empty the reducer's `reduce()` method returns
+    /// If `config.files` is empty the reducer's `reduce()` method returns
     /// immediately without touching the graph.
     pub fn new(config: GeneratedConfig) -> Self {
         Self { config }
     }
 }
 
-impl GraphReducer for GeneratedGraphReducer {
+impl soll_graph::reducer::traits::GraphReducer for GeneratedEdgeReducer {
     /// Returns the human-readable reducer name used in timing output and diagnostics.
     fn name(&self) -> &str {
-        "GeneratedFile"
+        "GeneratedEdge"
     }
 
-    /// Reads headers from configured dist files and adds entrypoint edges.
+    /// Adds import edges from each generated dist file to its entrypoints.
     ///
-    /// For each source in the config:
-    /// 1. Look up the dist file node by interned path. Skip silently if not in graph.
-    /// 2. Read the first 4 KB of the dist file via VFS.
-    /// 3. Parse the `@soll-generated` header and write the annotation.
-    /// 4. Add import edges from dist file → each configured entrypoint.
-    fn reduce(&self, ctx: &mut ReducerContext<'_>) {
-        if self.config.sources.is_empty() {
+    /// Iterates all graph nodes looking for those matching the configured file
+    /// patterns. For each match, reads the [`GeneratedHeaderAnnotation`] to get
+    /// source entrypoints, and adds a resolved edge from dist to each entrypoint
+    /// node. Nodes without a header annotation or whose entrypoints are not in
+    /// the graph are silently skipped.
+    fn reduce(&self, ctx: &mut soll_graph::reducer::types::ReducerContext<'_>) {
+        if self.config.files.is_empty() {
             return;
         }
 
-        // Collect all annotation writes and edges to add, then apply them.
-        // This avoids borrow conflicts with ctx.
-        let mut annotations: Vec<(FileId, GeneratedHeaderAnnotation)> = Vec::new();
-        let mut edges: Vec<FileEdge> = Vec::new();
+        // Collect generated file nodes and their header annotations.
+        let generated_nodes: Vec<(soll_core::FileId, Vec<String>)> = ctx
+            .graph
+            .nodes()
+            .filter(|node| self.config.matches(node.path.as_str()))
+            .filter_map(|node| {
+                let header: GeneratedHeaderAnnotation =
+                    node.annotations.get(GENERATED_HEADER_KEY)?;
+                if header.sources.is_empty() {
+                    return None;
+                }
+                Some((node.file_id, header.sources))
+            })
+            .collect();
 
-        for source in &self.config.sources {
-            // Look up the dist file in the graph.
-            let Some(dist_intern_id) = ctx.interner.lookup(&source.dist) else {
-                continue;
-            };
-            let dist_file_id = FileId::new(dist_intern_id);
+        let mut edges: Vec<soll_graph::types::FileEdge> = Vec::new();
 
-            // Skip if the dist file is not in the graph (not discovered).
-            if ctx.graph.node(dist_file_id).is_none() {
-                continue;
-            }
+        for (dist_file_id, sources) in &generated_nodes {
+            for ep in sources {
+                let Some(ep_intern_id) = ctx.interner.lookup(ep.as_str()) else {
+                    continue;
+                };
+                let ep_file_id = soll_core::FileId::new(ep_intern_id);
 
-            // Read the first 4 KB of the dist file via VFS.
-            let dist_path = ctx.root.join(&source.dist);
-            let content = match ctx.vfs.read_to_string(&dist_path) {
-                Ok(c) => c,
-                Err(_) => {
-                    // File unreadable — treat as unstamped.
-                    annotations.push((
-                        dist_file_id,
-                        GeneratedHeaderAnnotation {
-                            sources: Vec::new(),
-                            hash: None,
-                        },
-                    ));
+                if ctx.graph.node(ep_file_id).is_none() {
                     continue;
                 }
-            };
 
-            // Truncate to the header budget to avoid scanning large files.
-            let header_region = if content.len() > HEADER_READ_LIMIT {
-                &content[..HEADER_READ_LIMIT]
-            } else {
-                content.as_str()
-            };
-
-            // Detect comment syntax from the file extension.
-            let annotation = match CommentSyntax::for_path(Path::new(&source.dist)) {
-                Some(syntax) => match parse_header(header_region, &syntax) {
-                    Some(parsed) => GeneratedHeaderAnnotation {
-                        sources: parsed.sources,
-                        hash: parsed.hash,
-                    },
-                    None => GeneratedHeaderAnnotation {
-                        sources: Vec::new(),
-                        hash: None,
-                    },
-                },
-                // Unknown extension — treat as unstamped.
-                None => GeneratedHeaderAnnotation {
-                    sources: Vec::new(),
-                    hash: None,
-                },
-            };
-
-            annotations.push((dist_file_id, annotation));
-
-            // Add import edges from dist file → each configured entrypoint.
-            for ep in &source.entrypoints {
-                if let Some(ep_intern_id) = ctx.interner.lookup(ep.as_str()) {
-                    let ep_file_id = FileId::new(ep_intern_id);
-                    // Only add edge if the entrypoint is in the graph.
-                    if ctx.graph.node(ep_file_id).is_some() {
-                        edges.push(FileEdge {
-                            from: dist_file_id,
-                            to: ep_file_id,
-                            kind: EdgeKind::Resolved,
-                            is_type_only: false,
-                            symbol_flow: None,
-                        });
-                    }
-                }
+                edges.push(soll_graph::types::FileEdge {
+                    from: *dist_file_id,
+                    to: ep_file_id,
+                    kind: soll_graph::types::EdgeKind::Resolved,
+                    is_type_only: false,
+                    symbol_flow: None,
+                });
             }
         }
 
-        // Apply annotations to graph nodes.
-        for (file_id, annotation) in annotations {
-            if let Some(node) = ctx.graph.node_mut(file_id) {
-                node.annotations.set(GENERATED_HEADER_KEY, &annotation);
-            }
-        }
-
-        // Apply edges.
         for edge in edges {
             ctx.graph.add_edge(edge);
         }
@@ -204,12 +281,13 @@ mod tests {
     use soll_core::path::RootRelativePath;
     use soll_core::vfs::MemoryFs;
     use soll_core::{DiagnosticBag, FileId, Interner, WorkspaceTopology};
+    use soll_facts::custom::traits::AstContext;
     use soll_facts::types::FactsMap;
     use soll_graph::reducer::cache::ReducerCache;
     use soll_graph::reducer::traits::GraphReducer;
     use soll_graph::types::{FileNode, ImportGraph};
 
-    use super::super::config::{GeneratedConfig, GeneratedSource};
+    use super::super::config::GeneratedConfig;
 
     /// Helper: adds a file node to the graph and interner.
     fn add_node(graph: &mut ImportGraph, interner: &mut Interner, path: &str) -> FileId {
@@ -224,42 +302,200 @@ mod tests {
         file_id
     }
 
+    /// Helper: adds a file node with a generated_header annotation.
+    fn add_node_with_header(
+        graph: &mut ImportGraph,
+        interner: &mut Interner,
+        path: &str,
+        header: &GeneratedHeaderAnnotation,
+    ) -> FileId {
+        let intern_id = interner.intern(path);
+        let file_id = FileId::new(intern_id);
+        let mut annotations = Annotations::new();
+        annotations.set(GENERATED_HEADER_KEY, header);
+        let node = FileNode {
+            file_id,
+            path: RootRelativePath::new(path),
+            annotations,
+        };
+        graph.add_node(node);
+        file_id
+    }
+
+    // ── FactCollector tests ─────────────────────────────────────────────────
+
     #[test]
-    fn reducer_name() {
-        let config = GeneratedConfig { sources: vec![] };
-        let reducer = GeneratedGraphReducer::new(config);
-        assert_eq!(reducer.name(), "GeneratedFile");
+    fn collector_name() {
+        let config = GeneratedConfig { files: vec![] };
+        let collector = GeneratedFileCollector::new(config);
+        assert_eq!(collector.name(), "GeneratedFile");
     }
 
     #[test]
-    fn reducer_extracts_header_and_adds_edges() {
+    fn collector_extracts_header_from_source() {
+        let config = GeneratedConfig {
+            files: vec!["dist/index.js".to_string()],
+        };
+        let collector = GeneratedFileCollector::new(config);
+
+        let source = "// @soll-generated\n// @soll-source src/index.ts\n// @soll-hash a1b2c3d4e5f6a7b8\n// @end-soll-generated\nconst x = 1;";
+        let path = RootRelativePath::new("dist/index.js");
+        let mut interner = Interner::new();
+        let file_id = FileId::new(interner.intern("dist/index.js"));
+        let mut diagnostics = DiagnosticBag::new();
+
+        let ctx = CollectorContext {
+            ast: AstContext::None,
+            source,
+            path: &path,
+            file_id,
+            imports: &[],
+        };
+
+        let output = collector.collect(&ctx, &mut interner, &mut diagnostics);
+
+        let header: GeneratedHeaderAnnotation =
+            output.annotations.get(GENERATED_HEADER_KEY).unwrap();
+        assert_eq!(header.sources, vec!["src/index.ts"]);
+        assert_eq!(header.hash.as_deref(), Some("a1b2c3d4e5f6a7b8"));
+    }
+
+    #[test]
+    fn collector_handles_file_without_header() {
+        let config = GeneratedConfig {
+            files: vec!["dist/index.js".to_string()],
+        };
+        let collector = GeneratedFileCollector::new(config);
+
+        let source = "const x = 1;\n";
+        let path = RootRelativePath::new("dist/index.js");
+        let mut interner = Interner::new();
+        let file_id = FileId::new(interner.intern("dist/index.js"));
+        let mut diagnostics = DiagnosticBag::new();
+
+        let ctx = CollectorContext {
+            ast: AstContext::None,
+            source,
+            path: &path,
+            file_id,
+            imports: &[],
+        };
+
+        let output = collector.collect(&ctx, &mut interner, &mut diagnostics);
+
+        let header: GeneratedHeaderAnnotation =
+            output.annotations.get(GENERATED_HEADER_KEY).unwrap();
+        assert!(header.sources.is_empty());
+        assert!(header.hash.is_none());
+    }
+
+    #[test]
+    fn collector_handles_large_file_header_extraction() {
+        let config = GeneratedConfig {
+            files: vec!["dist/bundle.js".to_string()],
+        };
+        let collector = GeneratedFileCollector::new(config);
+
+        // Create a file >100KB with a valid header at the top.
+        let header_text = "// @soll-generated\n// @soll-source src/index.ts\n// @soll-hash deadbeef12345678\n// @end-soll-generated\n";
+        let padding = "x".repeat(200_000); // >100KB
+        let content = format!("{header_text}{padding}");
+
+        let path = RootRelativePath::new("dist/bundle.js");
+        let mut interner = Interner::new();
+        let file_id = FileId::new(interner.intern("dist/bundle.js"));
+        let mut diagnostics = DiagnosticBag::new();
+
+        let ctx = CollectorContext {
+            ast: AstContext::None,
+            source: &content,
+            path: &path,
+            file_id,
+            imports: &[],
+        };
+
+        let output = collector.collect(&ctx, &mut interner, &mut diagnostics);
+
+        // Even though the content is >100KB, the header should be extracted.
+        let ann: GeneratedHeaderAnnotation = output.annotations.get(GENERATED_HEADER_KEY).unwrap();
+        assert_eq!(ann.sources, vec!["src/index.ts"]);
+        assert_eq!(ann.hash.as_deref(), Some("deadbeef12345678"));
+    }
+
+    #[test]
+    fn collector_skips_non_matching_path() {
+        let config = GeneratedConfig {
+            files: vec!["dist/index.js".to_string()],
+        };
+        let collector = GeneratedFileCollector::new(config);
+
+        let source = "// @soll-generated\n// @soll-source src/index.ts\n// @soll-hash a1b2c3d4e5f6a7b8\n// @end-soll-generated\n";
+        let path = RootRelativePath::new("other/file.js");
+        let mut interner = Interner::new();
+        let file_id = FileId::new(interner.intern("other/file.js"));
+        let mut diagnostics = DiagnosticBag::new();
+
+        let ctx = CollectorContext {
+            ast: AstContext::None,
+            source,
+            path: &path,
+            file_id,
+            imports: &[],
+        };
+
+        let output = collector.collect(&ctx, &mut interner, &mut diagnostics);
+
+        // No annotation should be set for a non-matching path.
+        let header: Option<GeneratedHeaderAnnotation> =
+            output.annotations.get(GENERATED_HEADER_KEY);
+        assert!(header.is_none());
+    }
+
+    #[test]
+    fn collector_oversized_file_filter_matches_configured_patterns() {
+        let config = GeneratedConfig {
+            files: vec!["dist/*.js".to_string()],
+        };
+        let collector = GeneratedFileCollector::new(config);
+
+        let filter = collector.oversized_file_filter().unwrap();
+        assert!(filter.matches(&RootRelativePath::new("dist/index.js")));
+        assert!(!filter.matches(&RootRelativePath::new("src/index.ts")));
+    }
+
+    // ── GraphReducer (edge) tests ───────────────────────────────────────────
+
+    #[test]
+    fn edge_reducer_name() {
+        let config = GeneratedConfig { files: vec![] };
+        let reducer = GeneratedEdgeReducer::new(config);
+        assert_eq!(reducer.name(), "GeneratedEdge");
+    }
+
+    #[test]
+    fn edge_reducer_adds_edges_from_header_sources() {
         let mut graph = ImportGraph::new();
         let mut interner = Interner::new();
-        let mut vfs = MemoryFs::new();
+        let vfs = MemoryFs::new();
         let facts = FactsMap::new();
         let topology = WorkspaceTopology::empty();
         let mut diagnostics = DiagnosticBag::new();
         let mut cache = ReducerCache::new();
 
-        // Add dist file and source entrypoint to the graph.
-        let dist_id = add_node(&mut graph, &mut interner, "dist/index.js");
+        // Add dist node with a header annotation containing source entrypoints.
+        let header = GeneratedHeaderAnnotation {
+            sources: vec!["src/index.ts".to_string()],
+            hash: Some("a1b2c3d4e5f6a7b8".to_string()),
+        };
+        let dist_id = add_node_with_header(&mut graph, &mut interner, "dist/index.js", &header);
         let src_id = add_node(&mut graph, &mut interner, "src/index.ts");
 
-        // Write a stamped dist file to the VFS.
-        vfs.add(
-            Path::new("/tmp/test-project/dist/index.js"),
-            "// @soll-generated\n// @soll-source src/index.ts\n// @soll-hash a1b2c3d4e5f6a7b8\n// @end-soll-generated\nconst x = 1;",
-        );
-
         let config = GeneratedConfig {
-            sources: vec![GeneratedSource {
-                dist: "dist/index.js".to_string(),
-                entrypoints: vec!["src/index.ts".to_string()],
-            }],
+            files: vec!["dist/index.js".to_string()],
         };
-        let reducer = GeneratedGraphReducer::new(config);
+        let reducer = GeneratedEdgeReducer::new(config);
 
-        let mut ctx = ReducerContext {
+        let mut ctx = soll_graph::reducer::types::ReducerContext {
             graph: &mut graph,
             facts: &facts,
             interner: &mut interner,
@@ -275,21 +511,15 @@ mod tests {
 
         reducer.reduce(&mut ctx);
 
-        // Verify the header annotation was written.
-        let node = ctx.graph.node(dist_id).unwrap();
-        let header: GeneratedHeaderAnnotation = node.annotations.get(GENERATED_HEADER_KEY).unwrap();
-        assert_eq!(header.sources, vec!["src/index.ts"]);
-        assert_eq!(header.hash.as_deref(), Some("a1b2c3d4e5f6a7b8"));
-
         // Verify the edge from dist → src was added.
         let edges: Vec<_> = ctx.graph.imports(dist_id).collect();
         assert_eq!(edges.len(), 1);
         assert_eq!(edges[0].to, src_id);
-        assert_eq!(edges[0].kind, EdgeKind::Resolved);
+        assert_eq!(edges[0].kind, soll_graph::types::EdgeKind::Resolved);
     }
 
     #[test]
-    fn reducer_skips_undiscovered_dist_file() {
+    fn edge_reducer_skips_file_without_header() {
         let mut graph = ImportGraph::new();
         let mut interner = Interner::new();
         let vfs = MemoryFs::new();
@@ -298,18 +528,16 @@ mod tests {
         let mut diagnostics = DiagnosticBag::new();
         let mut cache = ReducerCache::new();
 
-        // Add source entrypoint but NOT the dist file.
+        // Add dist file WITHOUT a header annotation.
+        let dist_id = add_node(&mut graph, &mut interner, "dist/index.js");
         let _src_id = add_node(&mut graph, &mut interner, "src/index.ts");
 
         let config = GeneratedConfig {
-            sources: vec![GeneratedSource {
-                dist: "dist/index.js".to_string(),
-                entrypoints: vec!["src/index.ts".to_string()],
-            }],
+            files: vec!["dist/index.js".to_string()],
         };
-        let reducer = GeneratedGraphReducer::new(config);
+        let reducer = GeneratedEdgeReducer::new(config);
 
-        let mut ctx = ReducerContext {
+        let mut ctx = soll_graph::reducer::types::ReducerContext {
             graph: &mut graph,
             facts: &facts,
             interner: &mut interner,
@@ -325,92 +553,35 @@ mod tests {
 
         // Should not panic — just skip silently.
         reducer.reduce(&mut ctx);
-    }
 
-    #[test]
-    fn reducer_handles_file_without_header() {
-        let mut graph = ImportGraph::new();
-        let mut interner = Interner::new();
-        let mut vfs = MemoryFs::new();
-        let facts = FactsMap::new();
-        let topology = WorkspaceTopology::empty();
-        let mut diagnostics = DiagnosticBag::new();
-        let mut cache = ReducerCache::new();
-
-        let dist_id = add_node(&mut graph, &mut interner, "dist/index.js");
-        let src_id = add_node(&mut graph, &mut interner, "src/index.ts");
-
-        // Write a dist file WITHOUT a header.
-        vfs.add(
-            Path::new("/tmp/test-project/dist/index.js"),
-            "const x = 1;\n",
-        );
-
-        let config = GeneratedConfig {
-            sources: vec![GeneratedSource {
-                dist: "dist/index.js".to_string(),
-                entrypoints: vec!["src/index.ts".to_string()],
-            }],
-        };
-        let reducer = GeneratedGraphReducer::new(config);
-
-        let mut ctx = ReducerContext {
-            graph: &mut graph,
-            facts: &facts,
-            interner: &mut interner,
-            vfs: &vfs,
-            root: Path::new("/tmp/test-project"),
-            diagnostics: &mut diagnostics,
-            topology: &topology,
-            file_set: None,
-            extension_index: None,
-            config: None,
-            reducer_cache: &mut cache,
-        };
-
-        reducer.reduce(&mut ctx);
-
-        // Verify unstamped annotation.
-        let node = ctx.graph.node(dist_id).unwrap();
-        let header: GeneratedHeaderAnnotation = node.annotations.get(GENERATED_HEADER_KEY).unwrap();
-        assert!(header.sources.is_empty());
-        assert!(header.hash.is_none());
-
-        // Verify the edge from dist → src was still added.
+        // No edges should be added.
         let edges: Vec<_> = ctx.graph.imports(dist_id).collect();
-        assert_eq!(edges.len(), 1);
-        assert_eq!(edges[0].to, src_id);
+        assert!(edges.is_empty());
     }
 
     #[test]
-    fn reducer_handles_large_file_header_extraction() {
+    fn edge_reducer_skips_undiscovered_entrypoint() {
         let mut graph = ImportGraph::new();
         let mut interner = Interner::new();
-        let mut vfs = MemoryFs::new();
+        let vfs = MemoryFs::new();
         let facts = FactsMap::new();
         let topology = WorkspaceTopology::empty();
         let mut diagnostics = DiagnosticBag::new();
         let mut cache = ReducerCache::new();
 
-        let dist_id = add_node(&mut graph, &mut interner, "dist/bundle.js");
-        let _src_id = add_node(&mut graph, &mut interner, "src/index.ts");
-
-        // Create a file >100KB with a valid header at the top.
-        let header = "// @soll-generated\n// @soll-source src/index.ts\n// @soll-hash deadbeef12345678\n// @end-soll-generated\n";
-        let padding = "x".repeat(200_000); // >100KB
-        let content = format!("{header}{padding}");
-
-        vfs.add(Path::new("/tmp/test-project/dist/bundle.js"), &content);
+        // Add dist node with header referencing a source not in the graph.
+        let header = GeneratedHeaderAnnotation {
+            sources: vec!["src/missing.ts".to_string()],
+            hash: Some("a1b2c3d4e5f6a7b8".to_string()),
+        };
+        let dist_id = add_node_with_header(&mut graph, &mut interner, "dist/index.js", &header);
 
         let config = GeneratedConfig {
-            sources: vec![GeneratedSource {
-                dist: "dist/bundle.js".to_string(),
-                entrypoints: vec!["src/index.ts".to_string()],
-            }],
+            files: vec!["dist/index.js".to_string()],
         };
-        let reducer = GeneratedGraphReducer::new(config);
+        let reducer = GeneratedEdgeReducer::new(config);
 
-        let mut ctx = ReducerContext {
+        let mut ctx = soll_graph::reducer::types::ReducerContext {
             graph: &mut graph,
             facts: &facts,
             interner: &mut interner,
@@ -424,12 +595,10 @@ mod tests {
             reducer_cache: &mut cache,
         };
 
+        // Should not panic — just skip silently.
         reducer.reduce(&mut ctx);
 
-        // Even though the file is >100KB, the header should be extracted.
-        let node = ctx.graph.node(dist_id).unwrap();
-        let ann: GeneratedHeaderAnnotation = node.annotations.get(GENERATED_HEADER_KEY).unwrap();
-        assert_eq!(ann.sources, vec!["src/index.ts"]);
-        assert_eq!(ann.hash.as_deref(), Some("deadbeef12345678"));
+        let edges: Vec<_> = ctx.graph.imports(dist_id).collect();
+        assert!(edges.is_empty());
     }
 }

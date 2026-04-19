@@ -62,6 +62,9 @@ use soll_lockfile::composite::compute_composite_hashes;
 use soll_lockfile::diff::diff_lockfiles;
 use soll_lockfile::parser::parser_for_path;
 
+use soll_plugin::builtins::generated::collector::{
+    GeneratedHeaderAnnotation, GENERATED_HEADER_KEY,
+};
 use soll_plugin::builtins::generated::comment_syntax::CommentSyntax;
 use soll_plugin::builtins::generated::config::GeneratedConfig;
 use soll_plugin::builtins::generated::header::replace_or_prepend_header;
@@ -142,6 +145,14 @@ struct ConfigArgs {
     /// Specific file to stamp (requires --write and a plugin).
     #[arg(long, requires = "write")]
     file: Option<PathBuf>,
+
+    /// Source entrypoints for stamping (repeatable, requires --write).
+    ///
+    /// Specifies the `@soll-source` lines to embed in the header. When omitted,
+    /// entrypoints are read from the existing header (if any). This flag is
+    /// required when stamping a file for the first time (no existing header).
+    #[arg(long = "source", requires = "write")]
+    sources: Vec<String>,
 
     /// Enable a provision by name (repeatable).
     #[arg(long = "provision")]
@@ -466,7 +477,7 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
         .with_defaults()
         .with_config(&config.plugins);
     if let Some(gc) = generated_config {
-        if !gc.sources.is_empty() {
+        if !gc.files.is_empty() {
             plugin_registry = plugin_registry.replace(GeneratedPlugin::new().with_config(gc));
         }
     }
@@ -743,7 +754,7 @@ fn run_check(args: CheckArgs) -> Result<(), i32> {
         .with_defaults()
         .with_config(&config.plugins);
     if let Some(gc) = generated_config {
-        if !gc.sources.is_empty() {
+        if !gc.files.is_empty() {
             plugin_registry = plugin_registry.replace(GeneratedPlugin::new().with_config(gc));
         }
     }
@@ -1030,7 +1041,7 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
         .with_defaults()
         .with_config(&config.plugins);
     if let Some(gc) = generated_config_inspect {
-        if !gc.sources.is_empty() {
+        if !gc.files.is_empty() {
             plugin_registry = plugin_registry.replace(GeneratedPlugin::new().with_config(gc));
         }
     }
@@ -1326,7 +1337,7 @@ fn load_generated_config(cwd: &Path) -> Result<GeneratedConfig, i32> {
     let config_path = cwd.join("soll.toml");
     let content = match std::fs::read_to_string(&config_path) {
         Ok(c) => c,
-        Err(_) => return Ok(GeneratedConfig { sources: vec![] }),
+        Err(_) => return Ok(GeneratedConfig { files: vec![] }),
     };
 
     let table: toml::Value = toml::from_str(&content).map_err(|e| {
@@ -1362,7 +1373,7 @@ fn load_generated_config(cwd: &Path) -> Result<GeneratedConfig, i32> {
                 })?;
             Ok(config)
         }
-        None => Ok(GeneratedConfig { sources: vec![] }),
+        None => Ok(GeneratedConfig { files: vec![] }),
     }
 }
 
@@ -1377,10 +1388,10 @@ fn load_generated_config(cwd: &Path) -> Result<GeneratedConfig, i32> {
 fn run_config_generated(cwd: &Path, args: &ConfigArgs) -> Result<(), i32> {
     let generated_config = load_generated_config(cwd)?;
 
-    if generated_config.sources.is_empty() {
+    if generated_config.files.is_empty() {
         let response: CliResponse<serde_json::Value> = CliResponse::err(vec![CliError {
-            code: "NO_SOURCES".to_string(),
-            message: "no generated sources configured in [plugins.generated]".to_string(),
+            code: "NO_FILES".to_string(),
+            message: "no generated files configured in [plugins.generated]".to_string(),
             file: None,
             line: None,
             column: None,
@@ -1479,22 +1490,42 @@ fn run_config_generated_status(
     let file_to_externals = build_file_to_externals_index(graph);
     let config_hash = generated_config.content_hash();
 
-    let mut sources_status: Vec<serde_json::Value> = Vec::new();
+    // Find generated files by matching config patterns against graph nodes.
+    let generated_files: Vec<(&str, Option<GeneratedHeaderAnnotation>)> = graph
+        .nodes()
+        .filter(|node| generated_config.matches(node.path.as_str()))
+        .map(|node| {
+            let header: Option<GeneratedHeaderAnnotation> =
+                node.annotations.get(GENERATED_HEADER_KEY);
+            (node.path.as_str(), header)
+        })
+        .collect();
 
-    for source in &generated_config.sources {
-        let expected_hash = compute_expected_hash_for_source(
-            source,
+    let mut files_status: Vec<serde_json::Value> = Vec::new();
+
+    for (dist_path_str, header) in &generated_files {
+        // Use header sources as extra entrypoints for BFS seeding.
+        let header_sources: Vec<String> = header
+            .as_ref()
+            .map(|h| h.sources.clone())
+            .unwrap_or_default();
+        let expected_hash = compute_expected_hash_for_dist(
+            dist_path_str,
             graph,
             interner,
             &hash_lookup,
             &file_to_externals,
             &lockfile_hashes,
             config_hash,
+            &header_sources,
         );
 
-        // Read the dist file's current embedded hash.
-        let dist_path = cwd.join(&source.dist);
-        let actual_hash = read_embedded_hash(&dist_path);
+        // Read actual hash from the header annotation.
+        let actual_hash = header.as_ref().and_then(|h| h.hash.clone());
+        let entrypoints: Vec<String> = header
+            .as_ref()
+            .map(|h| h.sources.clone())
+            .unwrap_or_default();
 
         let status = match (&expected_hash, &actual_hash) {
             (Some(expected), Some(actual)) if expected == actual => "fresh",
@@ -1503,9 +1534,9 @@ fn run_config_generated_status(
             (None, _) => "unknown",
         };
 
-        sources_status.push(serde_json::json!({
-            "dist": source.dist,
-            "entrypoints": source.entrypoints,
+        files_status.push(serde_json::json!({
+            "dist": dist_path_str,
+            "entrypoints": entrypoints,
             "status": status,
             "expected_hash": expected_hash,
             "actual_hash": actual_hash,
@@ -1515,7 +1546,7 @@ fn run_config_generated_status(
     let envelope = serde_json::json!({
         "ok": true,
         "data": {
-            "sources": sources_status,
+            "sources": files_status,
         },
         "errors": [],
     });
@@ -1610,25 +1641,33 @@ fn run_config_generated_write(
     let file_to_externals = build_file_to_externals_index(graph);
     let config_hash = generated_config.content_hash();
 
-    // Filter sources to stamp: either all configured or just the --file.
-    let sources_to_stamp: Vec<&soll_plugin::builtins::generated::config::GeneratedSource> =
-        if let Some(ref file_filter) = args.file {
-            let filter_str = file_filter.to_string_lossy();
-            generated_config
-                .sources
-                .iter()
-                .filter(|s| s.dist == filter_str.as_ref() || file_filter == Path::new(&s.dist))
-                .collect()
-        } else {
-            generated_config.sources.iter().collect()
-        };
+    // Find generated files by matching config patterns against graph nodes.
+    // Optionally filter to a single file via --file.
+    let generated_files: Vec<(String, Option<GeneratedHeaderAnnotation>)> = graph
+        .nodes()
+        .filter(|node| generated_config.matches(node.path.as_str()))
+        .filter(|node| {
+            if let Some(ref file_filter) = args.file {
+                let filter_str = file_filter.to_string_lossy();
+                node.path.as_str() == filter_str.as_ref()
+                    || file_filter == Path::new(node.path.as_str())
+            } else {
+                true
+            }
+        })
+        .map(|node| {
+            let header: Option<GeneratedHeaderAnnotation> =
+                node.annotations.get(GENERATED_HEADER_KEY);
+            (node.path.as_str().to_owned(), header)
+        })
+        .collect();
 
-    if sources_to_stamp.is_empty() {
+    if generated_files.is_empty() {
         if let Some(ref file_filter) = args.file {
             let response: CliResponse<serde_json::Value> = CliResponse::err(vec![CliError {
                 code: "FILE_NOT_CONFIGURED".to_string(),
                 message: format!(
-                    "file '{}' is not configured in [plugins.generated].sources",
+                    "file '{}' is not configured in [plugins.generated].files or not in graph",
                     file_filter.display()
                 ),
                 file: None,
@@ -1648,31 +1687,47 @@ fn run_config_generated_write(
     let mut skipped: Vec<String> = Vec::new();
     let mut errors: Vec<serde_json::Value> = Vec::new();
 
-    for source in &sources_to_stamp {
-        let expected_hash = compute_expected_hash_for_source(
-            source,
+    for (dist_path_str, header) in &generated_files {
+        // Build the source list for the header. Priority:
+        // 1. --source CLI args (if provided)
+        // 2. Existing header's @soll-source lines
+        // 3. Empty (no sources)
+        let source_list: Vec<String> = if !args.sources.is_empty() {
+            args.sources.clone()
+        } else {
+            header
+                .as_ref()
+                .map(|h| h.sources.clone())
+                .unwrap_or_default()
+        };
+
+        // Use source_list as extra entrypoints for BFS seeding, since the
+        // edge reducer may not have created edges (unstamped file case).
+        let expected_hash = compute_expected_hash_for_dist(
+            dist_path_str,
             graph,
             interner,
             &hash_lookup,
             &file_to_externals,
             &lockfile_hashes,
             config_hash,
+            &source_list,
         );
 
         let Some(hash) = expected_hash else {
-            skipped.push(source.dist.clone());
+            skipped.push(dist_path_str.clone());
             continue;
         };
 
-        let dist_path = cwd.join(&source.dist);
+        let dist_path = cwd.join(dist_path_str);
 
         // Detect comment syntax from the file extension.
         let syntax = match CommentSyntax::for_path(&dist_path) {
             Some(s) => s,
             None => {
                 errors.push(serde_json::json!({
-                    "dist": source.dist,
-                    "error": format!("unsupported file extension for comment syntax: {}", source.dist),
+                    "dist": dist_path_str,
+                    "error": format!("unsupported file extension for comment syntax: {}", dist_path_str),
                 }));
                 continue;
             }
@@ -1683,15 +1738,14 @@ fn run_config_generated_write(
             Ok(c) => c,
             Err(e) => {
                 errors.push(serde_json::json!({
-                    "dist": source.dist,
-                    "error": format!("cannot read {}: {e}", source.dist),
+                    "dist": dist_path_str,
+                    "error": format!("cannot read {}: {e}", dist_path_str),
                 }));
                 continue;
             }
         };
 
-        // Build the source list for the header.
-        let source_refs: Vec<&str> = source.entrypoints.iter().map(String::as_str).collect();
+        let source_refs: Vec<&str> = source_list.iter().map(String::as_str).collect();
 
         // Stamp the file.
         let stamped_content = replace_or_prepend_header(&content, &source_refs, &hash, &syntax);
@@ -1699,13 +1753,13 @@ fn run_config_generated_write(
         // Write back.
         if let Err(e) = std::fs::write(&dist_path, &stamped_content) {
             errors.push(serde_json::json!({
-                "dist": source.dist,
-                "error": format!("cannot write {}: {e}", source.dist),
+                "dist": dist_path_str,
+                "error": format!("cannot write {}: {e}", dist_path_str),
             }));
             continue;
         }
 
-        stamped.push(source.dist.clone());
+        stamped.push(dist_path_str.clone());
     }
 
     let envelope = serde_json::json!({
@@ -1725,24 +1779,31 @@ fn run_config_generated_write(
     Ok(())
 }
 
-/// Computes the expected input hash for a single generated source entry.
+/// Computes the expected input hash for a single generated dist file.
 ///
 /// BFS-walks from the dist file's node via `graph.imports()` — the graph
 /// reducer has already added edges from the dist file to its entrypoints,
-/// so the walk reaches all transitive source files. Collects content hashes
-/// and external dependency composite hashes, then returns the hash string.
-/// Returns `None` if the dist file is not in the graph.
-fn compute_expected_hash_for_source(
-    source: &soll_plugin::builtins::generated::config::GeneratedSource,
+/// so the walk reaches all transitive source files. When `extra_entrypoints`
+/// is non-empty, those paths are also seeded into the BFS to handle the
+/// stamp-before-header case where the edge reducer hasn't yet created edges.
+/// Collects content hashes and external dependency composite hashes, then
+/// returns the hash string. Returns `None` if the dist file is not in the graph.
+// The 8 parameters mirror the calling convention of the previous
+// `compute_expected_hash_for_source`; a context struct would require an
+// intermediate allocation for what is already an internal helper.
+#[allow(clippy::too_many_arguments)]
+fn compute_expected_hash_for_dist(
+    dist_path: &str,
     graph: &soll_graph::ImportGraph,
     interner: &soll_core::Interner,
     hash_lookup: &HashMap<&str, [u8; 8]>,
     file_to_externals: &HashMap<soll_core::FileId, Vec<String>>,
     lockfile_hashes: &HashMap<String, soll_lockfile::types::PackageCompositeHash>,
     config_hash: u64,
+    extra_entrypoints: &[String],
 ) -> Option<String> {
     // Look up the dist file in the graph.
-    let dist_intern_id = interner.lookup(&source.dist)?;
+    let dist_intern_id = interner.lookup(dist_path)?;
     let dist_file_id = soll_core::FileId::new(dist_intern_id);
 
     // BFS-walk transitive imports from the dist file itself.
@@ -1752,6 +1813,19 @@ fn compute_expected_hash_for_source(
     let mut queue: VecDeque<soll_core::FileId> = VecDeque::new();
     visited.insert(dist_file_id);
     queue.push_back(dist_file_id);
+
+    // Also seed any extra entrypoints into the BFS. This is used by the
+    // stamp command to include entrypoints from --source args or existing
+    // header sources, since the edge reducer may not have created edges yet.
+    for ep in extra_entrypoints {
+        if let Some(ep_intern_id) = interner.lookup(ep.as_str()) {
+            let ep_file_id = soll_core::FileId::new(ep_intern_id);
+            if graph.node(ep_file_id).is_some() && visited.insert(ep_file_id) {
+                queue.push_back(ep_file_id);
+            }
+        }
+    }
+
     while let Some(current) = queue.pop_front() {
         for edge in graph.imports(current) {
             if visited.insert(edge.to) {
@@ -1852,18 +1926,6 @@ fn load_lockfile_hashes_for_stamp(
         return compute_composite_hashes(&lockfile);
     }
     HashMap::new()
-}
-
-/// Reads the embedded `@soll-hash` value from a dist file, if present.
-///
-/// Detects the comment syntax from the file extension and parses the
-/// `@soll-generated` header. Returns `None` if the file does not exist,
-/// has no recognised extension, or does not contain a complete header.
-fn read_embedded_hash(path: &Path) -> Option<String> {
-    let syntax = CommentSyntax::for_path(path)?;
-    let content = std::fs::read_to_string(path).ok()?;
-    let parsed = soll_plugin::builtins::generated::header::parse_header(&content, &syntax)?;
-    parsed.hash
 }
 
 /// Maps a [`GraphTiming`] and an `affected_ms` value to the output [`Timing`] struct.
