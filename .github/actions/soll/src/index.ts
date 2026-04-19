@@ -72,6 +72,22 @@ async function bootstrapSoll(): Promise<string> {
   return BINARY_PATH;
 }
 
+/** A diagnostic entry from the soll JSON errors array. */
+interface SollDiagnostic {
+  code: string;
+  message: string;
+  file?: string;
+}
+
+/** Emit soll diagnostics as GitHub Actions warnings. */
+export function emitDiagnostics(errors: SollDiagnostic[]): void {
+  for (const diag of errors) {
+    if (diag.code === "DIAGNOSTIC") {
+      core.warning(diag.message, diag.file ? { file: diag.file } : undefined);
+    }
+  }
+}
+
 /** Run soll affected --base and return the affected + changed file lists, or null on failure. */
 async function runSollAffected(
   sollPath: string,
@@ -92,6 +108,8 @@ async function runSollAffected(
 
   try {
     const result = JSON.parse(output);
+    const errors: SollDiagnostic[] = result.errors ?? [];
+    emitDiagnostics(errors);
     return {
       affectedFiles: result.data?.files ?? [],
       changedFiles: result.data?.changedFiles ?? [],

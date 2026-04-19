@@ -1,5 +1,6 @@
-import { describe, it, expect } from "bun:test";
-import { extractAffectedJobs, type AffectedFileEntry } from "../index";
+import { describe, it, expect, mock, spyOn, beforeEach, afterEach } from "bun:test";
+import * as core from "@actions/core";
+import { extractAffectedJobs, emitDiagnostics, type AffectedFileEntry } from "../index";
 
 function file(path: string, annotations: Record<string, unknown> = {}): AffectedFileEntry {
   return { path, annotations };
@@ -46,5 +47,38 @@ describe("extractAffectedJobs", () => {
   it("ignores non-array gha.affected_jobs values", () => {
     const files = [file(".github/workflows/ci.yml", { "gha.affected_jobs": "not-an-array" })];
     expect(extractAffectedJobs(files)).toEqual([]);
+  });
+});
+
+describe("emitDiagnostics", () => {
+  let warnSpy: ReturnType<typeof spyOn>;
+
+  beforeEach(() => {
+    warnSpy = spyOn(core, "warning").mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    warnSpy.mockRestore();
+  });
+
+  it("emits DIAGNOSTIC entries as warnings with file annotation", () => {
+    emitDiagnostics([
+      { code: "DIAGNOSTIC", message: "file too large", file: "dist/bundle.js" },
+    ]);
+    expect(warnSpy).toHaveBeenCalledWith("file too large", { file: "dist/bundle.js" });
+  });
+
+  it("skips non-DIAGNOSTIC entries", () => {
+    emitDiagnostics([
+      { code: "HARD_FAILURE", message: "something broke" },
+      { code: "DIAGNOSTIC", message: "a warning" },
+    ]);
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+    expect(warnSpy).toHaveBeenCalledWith("a warning", undefined);
+  });
+
+  it("handles empty errors array", () => {
+    emitDiagnostics([]);
+    expect(warnSpy).not.toHaveBeenCalled();
   });
 });
