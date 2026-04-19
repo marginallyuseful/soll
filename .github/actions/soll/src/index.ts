@@ -98,6 +98,23 @@ async function runSollAffected(
   }
 }
 
+/**
+ * Filter virtual nodes to only those whose base file path appears in the affected set.
+ *
+ * Virtual node paths follow the pattern "file#fragment" (e.g. ".github/workflows/ci.yml#check-crates").
+ * A virtual node is included when either the full path or the base path (before `#`) is in `affectedPaths`.
+ */
+export function filterAffectedVirtualNodes(
+  virtualNodes: readonly AffectedFileEntry[],
+  affectedFiles: readonly AffectedFileEntry[],
+): AffectedFileEntry[] {
+  const affectedPathSet = new Set(affectedFiles.map((f) => f.path));
+  return virtualNodes.filter((v) => {
+    const basePath = v.path.split("#")[0];
+    return affectedPathSet.has(basePath) || affectedPathSet.has(v.path);
+  });
+}
+
 /** Set the three generic scope outputs. */
 function setGenericOutputs(
   affectedFiles: string[],
@@ -132,7 +149,9 @@ async function run(): Promise<void> {
     const { affectedFiles, changedFiles, virtualNodes } = result;
     core.info(`Affected files: ${affectedFiles.length}, Changed files: ${changedFiles.length}`);
 
-    const allEntries = [...affectedFiles, ...changedFiles, ...virtualNodes];
+    const affectedVirtual = filterAffectedVirtualNodes(virtualNodes, affectedFiles);
+
+    const allEntries = [...affectedFiles, ...changedFiles, ...affectedVirtual];
     const needsGraph = deriveNeedsGraph(allEntries);
     core.debug(`Needs graph: ${JSON.stringify(needsGraph)}`);
 

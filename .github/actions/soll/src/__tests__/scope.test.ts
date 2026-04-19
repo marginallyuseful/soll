@@ -1,5 +1,6 @@
 import { describe, it, expect } from "bun:test";
 import { collectAffectedJobs, deriveNeedsGraph, expandNeeds, type AffectedFileEntry } from "../scope";
+import { filterAffectedVirtualNodes } from "../index";
 
 /** Needs graph matching ci.yml — tests use this to stay in sync with the real workflow. */
 const NEEDS_GRAPH: Record<string, string[]> = {
@@ -84,6 +85,60 @@ describe("expandNeeds", () => {
   it("handles unknown jobs gracefully", () => {
     const result = expandNeeds(new Set(["unknown-job"]), NEEDS_GRAPH);
     expect(result).toEqual(new Set(["unknown-job"]));
+  });
+});
+
+describe("filterAffectedVirtualNodes", () => {
+  it("includes virtual nodes whose base file is in the affected set", () => {
+    const virtualNodes = [
+      job(".github/workflows/ci.yml", "check-crates", ["scope"]),
+      job(".github/workflows/ci.yml", "build-cli", ["scope"]),
+      job(".github/workflows/ci.yml", "build-napi", ["scope"]),
+    ];
+    const affectedFiles = [
+      file(".github/workflows/ci.yml"),
+      file("crates/cli/src/main.rs"),
+    ];
+    const result = filterAffectedVirtualNodes(virtualNodes, affectedFiles);
+    expect(result).toEqual(virtualNodes);
+  });
+
+  it("excludes virtual nodes when their base file is not affected", () => {
+    const virtualNodes = [
+      job(".github/workflows/ci.yml", "check-crates", ["scope"]),
+      job(".github/workflows/ci.yml", "build-cli", ["scope"]),
+      job(".github/workflows/ci.yml", "build-napi", ["scope"]),
+    ];
+    const affectedFiles = [
+      file("crates/cli/src/main.rs"),
+      file("crates/core/src/lib.rs"),
+    ];
+    const result = filterAffectedVirtualNodes(virtualNodes, affectedFiles);
+    expect(result).toEqual([]);
+  });
+
+  it("filters to only virtual nodes whose base workflow is affected", () => {
+    const virtualNodes = [
+      job(".github/workflows/ci.yml", "check-crates", ["scope"]),
+      job(".github/workflows/release.yml", "publish", []),
+    ];
+    const affectedFiles = [
+      file(".github/workflows/ci.yml"),
+    ];
+    const result = filterAffectedVirtualNodes(virtualNodes, affectedFiles);
+    expect(result.length).toBe(1);
+    expect(result[0].path).toBe(".github/workflows/ci.yml#check-crates");
+  });
+
+  it("returns empty array when no virtual nodes exist", () => {
+    const result = filterAffectedVirtualNodes([], [file("crates/cli/src/main.rs")]);
+    expect(result).toEqual([]);
+  });
+
+  it("returns empty array when no affected files exist", () => {
+    const virtualNodes = [job(".github/workflows/ci.yml", "build-cli")];
+    const result = filterAffectedVirtualNodes(virtualNodes, []);
+    expect(result).toEqual([]);
   });
 });
 
