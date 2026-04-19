@@ -111,3 +111,50 @@ fn base_build_node_has_correct_file_id() {
     // Verify the node's file_id matches what's in facts
     assert!(facts.get(node.file_id).is_some());
 }
+
+#[test]
+fn base_build_propagates_fact_annotations_to_graph_nodes() {
+    let mut fs = MemoryFs::new();
+    fs.add_file(
+        "/project/bunfig.toml",
+        "[test]\npreload = []\n",
+    );
+
+    let mut interner = Interner::new();
+    let mut diag = DiagnosticBag::new();
+    let registry = FactCollectorRegistry::new().with_defaults();
+    let ctx = CollectFactsContext {
+        root: Path::new("/project"),
+        vfs: &fs,
+        registry: &registry,
+        cache_validator: None,
+        index_sizes: None,
+        blob_cache: None,
+        resolved_manifest: None,
+        source_hash: None,
+    };
+    let (facts, _profile, _sub_timing) = collect_facts(
+        &["/project/bunfig.toml".into()],
+        &mut interner,
+        &mut diag,
+        &ctx,
+        None,
+    );
+
+    // Precondition: the fact has the "bun_config" annotation.
+    let fact = facts.iter().next().expect("should have one fact");
+    assert!(
+        fact.1.annotations.has("bun_config"),
+        "BunConfigCollector should set 'bun_config' annotation on the fact"
+    );
+
+    let graph = BaseGraphBuilder::build(&facts, &[], Path::new("/project"), &mut interner);
+    let node = graph.nodes().next().expect("should have one node");
+
+    // The graph node must carry the same annotation so consumers like
+    // get_test_files() can find config nodes without accessing the FactsMap.
+    assert!(
+        node.annotations.has("bun_config"),
+        "fact annotations must propagate to graph node annotations"
+    );
+}

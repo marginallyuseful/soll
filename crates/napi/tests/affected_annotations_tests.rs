@@ -49,11 +49,16 @@ fn affected_file_carries_empty_annotations_when_node_has_none() {
     assert_eq!(result.affected_files.len(), 1);
     let file = &result.affected_files[0];
     assert_eq!(file.path, "a.ts");
-    // No enrichment reducers ran that would attach annotations.
-    assert!(
-        file.annotations.is_empty(),
-        "plain file should have no annotations"
-    );
+    // No enrichment reducers (barrel, jest, bun, etc.) should attach annotations.
+    // Base-level fact annotations (e.g. "php.declarations" from collectors that
+    // always emit) may propagate through, but enrichment keys must be absent.
+    let enrichment_keys = ["barrel", "bun_config", "jest_config", "vitest_config"];
+    for key in enrichment_keys {
+        assert!(
+            !file.annotations.iter().any(|a| a.key == key),
+            "plain file should not carry enrichment annotation '{key}'"
+        );
+    }
 }
 
 #[test]
