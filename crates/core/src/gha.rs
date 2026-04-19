@@ -1,16 +1,16 @@
-//! GitHub Actions annotation types for virtual CI job nodes.
+//! GitHub Actions annotation types for CI job metadata.
 //!
 //! Provides the [`GhaJobInfo`] annotation type and its key constant
-//! [`GHA_JOB_KEY`]. These are used by the GHA parser to tag virtual
-//! job nodes so downstream consumers (CLI output, scope action) can
-//! distinguish CI jobs from regular source files.
+//! [`GHA_JOB_KEY`]. These are used by the GHA parser to annotate
+//! workflow file nodes so downstream consumers (CLI output, scope action)
+//! can extract per-job metadata from workflow graph nodes.
 
 use serde::{Deserialize, Serialize};
 
 /// Annotation key for GitHub Actions job nodes.
 ///
-/// Used with [`Annotations::set`] to store [`GhaJobInfo`] on virtual
-/// job nodes in the import graph. Consumers check `annotations.has(GHA_JOB_KEY)`
+/// Used with [`Annotations::set`] to store [`GhaJobInfo`] on workflow
+/// file nodes in the import graph. Consumers check `annotations.has(GHA_JOB_KEY)`
 /// to identify CI job nodes.
 pub const GHA_JOB_KEY: &str = "gha.job";
 
@@ -55,13 +55,12 @@ pub const GHA_ALL_JOBS_KEY: &str = "gha.all_jobs";
 /// scope action to drive workflow filtering.
 pub const GHA_AFFECTED_JOBS_KEY: &str = "gha.affected_jobs";
 
-/// Metadata for a virtual GitHub Actions job node.
+/// Metadata for a GitHub Actions job within a workflow file.
 ///
-/// Stored as a postcard-serialized annotation on virtual `FileNode`s that represent
-/// individual jobs within a workflow file. The scope action reads `job_key` to
-/// map affected graph nodes to CI job flags, and `needs` to trace job
-/// dependencies backwards (ensuring upstream jobs run when a downstream job
-/// is triggered).
+/// Stored as a postcard-serialized annotation on the workflow `FileNode`.
+/// The scope action reads `job_key` to map affected workflow nodes to CI
+/// job flags, and `needs` to trace job dependencies backwards (ensuring
+/// upstream jobs run when a downstream job is triggered).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GhaJobInfo {

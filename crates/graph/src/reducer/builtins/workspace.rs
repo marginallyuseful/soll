@@ -57,9 +57,9 @@ impl SpecifierReducer for WorkspaceReducer {
             return SpecifierResolution::Skip;
         }
 
-        // Skip GHA virtual node specifiers (e.g. `.github/workflows/ci.yml#scope`).
-        // These use `#` as a fragment separator to reference individual CI jobs within
-        // a workflow file. They are not package specifiers and would be misclassified
+        // Skip GHA fragment specifiers (e.g. `.github/workflows/ci.yml#scope`).
+        // These use `#` as a fragment separator to reference elements within a
+        // workflow file. They are not package specifiers and would be misclassified
         // as external packages if not skipped here.
         if specifier.contains('#') {
             return SpecifierResolution::Skip;

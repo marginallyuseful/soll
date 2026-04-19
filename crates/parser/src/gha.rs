@@ -224,7 +224,7 @@ fn parse_workflow(
                 exports: vec![],
                 dynamic_imports: vec![],
                 annotations: Annotations::new(),
-                    };
+            };
         }
     };
 

@@ -75,7 +75,10 @@ jobs:
     assert!(
         hash_nodes.is_empty(),
         "no fragment nodes (with '#') should exist, found: {:?}",
-        hash_nodes.iter().map(|n| n.path.as_str()).collect::<Vec<_>>()
+        hash_nodes
+            .iter()
+            .map(|n| n.path.as_str())
+            .collect::<Vec<_>>()
     );
 }
 
@@ -164,7 +167,7 @@ runs:
     );
     let graph = &result.graph;
 
-    // The workflow file node (not a virtual node) must exist.
+    // The workflow file node must exist.
     let workflow_node = graph
         .nodes()
         .find(|n| n.path.as_str() == ".github/workflows/ci.yml")

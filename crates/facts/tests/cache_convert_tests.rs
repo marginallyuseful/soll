@@ -461,7 +461,7 @@ mod cache_convert {
                     exports: vec![],
                     dynamic_imports: vec![],
                     annotations: Annotations::new(),
-                    },
+                },
                 annotations: Annotations::new(),
             };
             let cached = to_cached(&fact, &interner, &[0u8; 8]);
@@ -511,7 +511,7 @@ mod cache_convert {
                     }],
                     dynamic_imports: vec![],
                     annotations: Annotations::new(),
-                    },
+                },
                 annotations: Annotations::new(),
             };
 

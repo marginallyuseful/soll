@@ -153,4 +153,3 @@ fn parser_types_import_record_equality() {
     };
     assert_eq!(r1, r2);
 }
-

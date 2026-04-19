@@ -20,7 +20,7 @@ use crate::explain::AffectedReason;
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AffectedFileEntry {
-    /// Git-root-relative path to the file (or virtual node path).
+    /// Git-root-relative path to the file.
     pub path: String,
     /// Key-value annotations from the graph node, converted to JSON values.
     ///

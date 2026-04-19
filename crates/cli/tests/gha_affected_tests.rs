@@ -1,8 +1,8 @@
 //! Tests for GHA workflow affected-set computation.
 //!
-//! Verifies that workflow files are regular graph nodes (not virtual nodes),
-//! that structural diffing identifies modified jobs, and that job-key
-//! extraction works correctly.
+//! Verifies that workflow files are annotated graph nodes with per-job
+//! metadata, that structural diffing identifies modified jobs, and that
+//! job-key extraction works correctly.
 
 use soll_core::annotations::Annotations;
 use soll_core::gha::{GHA_ALL_JOBS_KEY, GHA_JOB_HASHES_KEY, GHA_NEEDS_GRAPH_KEY};
@@ -12,12 +12,11 @@ use soll_graph::{FileNode, ImportGraph};
 use std::collections::HashMap;
 
 // ---------------------------------------------------------------------------
-// Test: workflow file IS a graph node (not a virtual node)
+// Test: workflow file is an annotated graph node
 // ---------------------------------------------------------------------------
 
-/// Verifies that a workflow file parsed by the GHA parser produces a real
-/// `FileNode` in the import graph, with annotations on the node itself rather
-/// than virtual sub-nodes.
+/// Verifies that a workflow file parsed by the GHA parser produces a
+/// `FileNode` in the import graph with per-job annotations on the node.
 #[test]
 fn gha_affected_workflow_produces_file_node_in_graph() {
     let mut interner = Interner::new();
