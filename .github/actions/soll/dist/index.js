@@ -64080,13 +64080,6 @@ import * as crypto2 from "crypto";
 import * as fs from "fs";
 
 // soll/src/scope.ts
-var PATH_JOB_RULES = [
-  ["crates/", "check-crates"],
-  ["crates/cli/", "build-cli"],
-  ["crates/napi/", "build-napi"],
-  ["packages/", "check-packages"],
-  ["sites/landing/", "deploy-site"]
-];
 function deriveNeedsGraph(entries) {
   const graph = {};
   for (const entry of entries) {
@@ -64111,43 +64104,16 @@ function expandNeeds(jobs, needsGraph) {
   }
   return result;
 }
-function determineScope(affectedFiles, changedFiles, needsGraph) {
-  if (changedFiles.some((f) => f.path === "Cargo.lock")) {
-    return { checkCrates: true, buildCli: true, buildNapi: true, updateHomebrew: true, publishNpm: true, deploySite: false };
-  }
-  const allFiles = dedup([...affectedFiles, ...changedFiles]);
+function collectAffectedJobs(allFiles, needsGraph) {
   const directJobs = new Set;
   for (const f of allFiles) {
-    if (f.annotations?.["gha.job"] != null) {
-      directJobs.add(f.annotations["gha.job"].jobKey);
-    }
-    for (const [prefix, job] of PATH_JOB_RULES) {
-      if (f.path.startsWith(prefix)) {
-        directJobs.add(job);
-      }
+    const info = f.annotations?.["gha.job"];
+    if (info != null) {
+      directJobs.add(info.jobKey);
     }
   }
   const allJobs = expandNeeds(directJobs, needsGraph);
-  const checkCrates = allJobs.has("check-crates");
-  const buildCli = allJobs.has("build-cli");
-  const buildNapi = allJobs.has("build-napi");
-  return {
-    checkCrates,
-    buildCli,
-    buildNapi,
-    updateHomebrew: buildCli || allJobs.has("publish-homebrew") || allJobs.has("update-homebrew"),
-    publishNpm: buildNapi || allJobs.has("publish-npm") || allJobs.has("check-packages"),
-    deploySite: allJobs.has("deploy-site")
-  };
-}
-function dedup(entries) {
-  const seen = new Set;
-  return entries.filter((e) => {
-    if (seen.has(e.path))
-      return false;
-    seen.add(e.path);
-    return true;
-  });
+  return [...allJobs].sort();
 }
 
 // soll/src/index.ts
@@ -64222,53 +64188,43 @@ async function runSollAffected(sollPath, baseRef) {
     return null;
   }
 }
+function setGenericOutputs(affectedFiles, changedFiles, affectedJobs) {
+  core.setOutput("affected-files", JSON.stringify(affectedFiles));
+  core.setOutput("changed-files", JSON.stringify(changedFiles));
+  core.setOutput("affected-jobs", JSON.stringify(affectedJobs));
+}
 async function run() {
   try {
     const forceAll = core.getBooleanInput("force-all");
     const baseRef = core.getInput("base-ref", { required: true });
     if (forceAll) {
-      core.info("force-all enabled — building everything");
-      core.setOutput("check-crates", true);
-      core.setOutput("build-cli", true);
-      core.setOutput("build-napi", true);
-      core.setOutput("update-homebrew", true);
-      core.setOutput("publish-npm", true);
-      core.setOutput("deploy-site", true);
-      core.setOutput("affected-files", "[]");
+      core.info("force-all enabled — all jobs affected");
+      setGenericOutputs([], [], ["*"]);
       return;
     }
     const sollPath = await bootstrapSoll();
     const result = await runSollAffected(sollPath, baseRef);
     if (result === null) {
-      core.info("Falling back to building everything");
-      core.setOutput("check-crates", true);
-      core.setOutput("build-cli", true);
-      core.setOutput("build-napi", true);
-      core.setOutput("update-homebrew", true);
-      core.setOutput("publish-npm", true);
-      core.setOutput("deploy-site", true);
-      core.setOutput("affected-files", "[]");
+      core.info("Falling back — all jobs affected");
+      setGenericOutputs([], [], ["*"]);
       return;
     }
     const { affectedFiles, changedFiles, virtualNodes } = result;
     core.info(`Affected files: ${affectedFiles.length}, Changed files: ${changedFiles.length}`);
-    const needsGraph = deriveNeedsGraph([...affectedFiles, ...changedFiles, ...virtualNodes]);
+    const allEntries = [...affectedFiles, ...changedFiles, ...virtualNodes];
+    const needsGraph = deriveNeedsGraph(allEntries);
     core.debug(`Needs graph: ${JSON.stringify(needsGraph)}`);
-    const scope = determineScope(affectedFiles, changedFiles, needsGraph);
-    core.setOutput("check-crates", scope.checkCrates);
-    core.setOutput("build-cli", scope.buildCli);
-    core.setOutput("build-napi", scope.buildNapi);
-    core.setOutput("update-homebrew", scope.updateHomebrew);
-    core.setOutput("publish-npm", scope.publishNpm);
-    core.setOutput("deploy-site", scope.deploySite);
-    const affectedPaths = JSON.stringify(affectedFiles.map((f) => f.path));
-    core.setOutput("affected-files", affectedPaths);
-    core.info(`Scope: crates=${scope.checkCrates} cli=${scope.buildCli} napi=${scope.buildNapi} homebrew=${scope.updateHomebrew} npm=${scope.publishNpm} site=${scope.deploySite}`);
+    const affectedJobs = collectAffectedJobs(allEntries, needsGraph);
+    const affectedPaths = affectedFiles.map((f) => f.path);
+    const changedPaths = changedFiles.map((f) => f.path);
+    setGenericOutputs(affectedPaths, changedPaths, affectedJobs);
+    core.info(`Affected jobs: ${affectedJobs.join(", ") || "(none)"}`);
+    core.info(`Affected files: ${affectedPaths.length}, Changed files: ${changedPaths.length}`);
   } catch (error) {
     core.setFailed(error instanceof Error ? error.message : String(error));
   }
 }
 run();
 
-//# debugId=70F3221EAC45593264756E2164756E21
+//# debugId=197600102497F01A64756E2164756E21
 //# sourceMappingURL=index.js.map

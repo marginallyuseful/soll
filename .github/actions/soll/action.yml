@@ -1,30 +1,22 @@
 name: "Soll Scope Check"
-description: "Run soll affected to determine which artifacts need building"
+description: "Run soll affected to determine which files and jobs are affected by a change"
 
 inputs:
   base-ref:
     description: "Git ref to diff against (e.g., origin/main, previous tag)"
     required: true
   force-all:
-    description: "Skip scope analysis and build everything"
+    description: "Skip scope analysis and mark all jobs as affected"
     required: false
     default: "false"
 
 outputs:
-  check-crates:
-    description: "Whether Rust crate checks (fmt, clippy, nextest) need running"
-  build-cli:
-    description: "Whether CLI binaries need rebuilding"
-  build-napi:
-    description: "Whether NAPI .node files need rebuilding"
-  update-homebrew:
-    description: "Whether Homebrew formula needs updating"
-  publish-npm:
-    description: "Whether npm packages need publishing"
-  deploy-site:
-    description: "Whether the documentation site needs deploying"
   affected-files:
-    description: "JSON array of affected file paths from soll affected"
+    description: "JSON array of transitively affected file paths"
+  changed-files:
+    description: "JSON array of directly changed file paths"
+  affected-jobs:
+    description: "JSON array of affected CI job keys (from gha.job annotations + needs expansion). Contains '*' when all jobs should run."
 
 runs:
   using: "node24"

@@ -37,13 +37,9 @@ jobs:
     if: github.event_name != 'workflow_dispatch'
     runs-on: blacksmith-4vcpu-ubuntu-2404
     outputs:
-      check-crates: ${{ steps.scope.outputs.check-crates }}
-      build-cli: ${{ steps.scope.outputs.build-cli }}
-      build-napi: ${{ steps.scope.outputs.build-napi }}
-      update-homebrew: ${{ steps.scope.outputs.update-homebrew }}
-      publish-npm: ${{ steps.scope.outputs.publish-npm }}
-      deploy-site: ${{ steps.scope.outputs.deploy-site }}
       affected-files: ${{ steps.scope.outputs.affected-files }}
+      changed-files: ${{ steps.scope.outputs.changed-files }}
+      affected-jobs: ${{ steps.scope.outputs.affected-jobs }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -73,7 +69,10 @@ jobs:
     needs: scope
     if: |
       !cancelled() && (
-        needs.scope.outputs.check-crates == 'true'
+        contains(needs.scope.outputs.affected-files || '', '"crates/') ||
+        contains(needs.scope.outputs.changed-files || '', '"Cargo.lock"') ||
+        contains(fromJSON(needs.scope.outputs.affected-jobs || '[]'), 'check-crates') ||
+        contains(fromJSON(needs.scope.outputs.affected-jobs || '[]'), '*')
       )
     runs-on: blacksmith-4vcpu-ubuntu-2404
     steps:
@@ -137,7 +136,10 @@ jobs:
     needs: scope
     if: |
       !cancelled() && (
-        needs.scope.outputs.build-cli == 'true' ||
+        contains(needs.scope.outputs.affected-files || '', '"crates/cli/') ||
+        contains(needs.scope.outputs.changed-files || '', '"Cargo.lock"') ||
+        contains(fromJSON(needs.scope.outputs.affected-jobs || '[]'), 'build-cli') ||
+        contains(fromJSON(needs.scope.outputs.affected-jobs || '[]'), '*') ||
         inputs.publish-homebrew == true
       )
     strategy:
@@ -195,7 +197,10 @@ jobs:
     needs: scope
     if: |
       !cancelled() && (
-        needs.scope.outputs.build-napi == 'true' ||
+        contains(needs.scope.outputs.affected-files || '', '"crates/napi/') ||
+        contains(needs.scope.outputs.changed-files || '', '"Cargo.lock"') ||
+        contains(fromJSON(needs.scope.outputs.affected-jobs || '[]'), 'build-napi') ||
+        contains(fromJSON(needs.scope.outputs.affected-jobs || '[]'), '*') ||
         inputs.publish-npm == true
       )
     strategy:
@@ -254,7 +259,10 @@ jobs:
     needs: [scope, build-napi]
     if: |
       !cancelled() && (
-        needs.scope.outputs.build-napi == 'true' ||
+        contains(needs.scope.outputs.affected-files || '', '"packages/') ||
+        contains(needs.scope.outputs.affected-files || '', '"crates/napi/') ||
+        contains(fromJSON(needs.scope.outputs.affected-jobs || '[]'), 'check-packages') ||
+        contains(fromJSON(needs.scope.outputs.affected-jobs || '[]'), '*') ||
         inputs.publish-npm == true
       )
     runs-on: blacksmith-4vcpu-ubuntu-2404
@@ -298,7 +306,11 @@ jobs:
       !cancelled() &&
       needs.check-crates.result == 'success' &&
       needs.check-packages.result == 'success' && (
-        needs.scope.outputs.publish-npm == 'true' ||
+        contains(needs.scope.outputs.affected-files || '', '"crates/napi/') ||
+        contains(needs.scope.outputs.affected-files || '', '"packages/') ||
+        contains(needs.scope.outputs.changed-files || '', '"Cargo.lock"') ||
+        contains(fromJSON(needs.scope.outputs.affected-jobs || '[]'), 'publish-npm') ||
+        contains(fromJSON(needs.scope.outputs.affected-jobs || '[]'), '*') ||
         inputs.publish-npm == true
       )
     runs-on: blacksmith-4vcpu-ubuntu-2404
@@ -396,7 +408,10 @@ jobs:
       !cancelled() &&
       needs.check-crates.result == 'success' &&
       github.ref == 'refs/heads/main' && (
-        needs.scope.outputs.update-homebrew == 'true' ||
+        contains(needs.scope.outputs.affected-files || '', '"crates/cli/') ||
+        contains(needs.scope.outputs.changed-files || '', '"Cargo.lock"') ||
+        contains(fromJSON(needs.scope.outputs.affected-jobs || '[]'), 'publish-homebrew') ||
+        contains(fromJSON(needs.scope.outputs.affected-jobs || '[]'), '*') ||
         inputs.publish-homebrew == true
       )
     runs-on: blacksmith-4vcpu-ubuntu-2404
@@ -455,7 +470,12 @@ jobs:
   # ─── Deploy site ───────────────────────────────────────────────────
   deploy-site-preview:
     needs: scope
-    if: github.event_name == 'pull_request' && needs.scope.outputs.deploy-site == 'true'
+    if: |
+      github.event_name == 'pull_request' && (
+        contains(needs.scope.outputs.affected-files || '', '"sites/landing/') ||
+        contains(fromJSON(needs.scope.outputs.affected-jobs || '[]'), 'deploy-site') ||
+        contains(fromJSON(needs.scope.outputs.affected-jobs || '[]'), '*')
+      )
     runs-on: blacksmith-4vcpu-ubuntu-2404
     permissions:
       contents: read
@@ -515,7 +535,9 @@ jobs:
     needs: scope
     if: |
       !cancelled() && github.ref == 'refs/heads/main' && (
-        needs.scope.outputs.deploy-site == 'true' ||
+        contains(needs.scope.outputs.affected-files || '', '"sites/landing/') ||
+        contains(fromJSON(needs.scope.outputs.affected-jobs || '[]'), 'deploy-site') ||
+        contains(fromJSON(needs.scope.outputs.affected-jobs || '[]'), '*') ||
         inputs.deploy-site == true
       )
     runs-on: blacksmith-4vcpu-ubuntu-2404
