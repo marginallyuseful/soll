@@ -101,10 +101,18 @@ mod config_struct {
     }
 
     #[test]
-    fn unknown_top_level_key_is_error() {
+    fn unknown_top_level_key_silently_ignored() {
+        // After removing `deny_unknown_fields` from SollConfig (required for
+        // PluginConfig's `#[serde(flatten)]`), unknown top-level keys are
+        // silently ignored rather than rejected. This is a trade-off: we
+        // lose typo detection at the top level but gain the ability to use
+        // `[plugins]` with arbitrary plugin-name keys.
         let toml_str = "unknown-key = true\n";
         let result: Result<SollConfig, _> = toml::from_str(toml_str);
-        assert!(result.is_err(), "unknown top-level key should be rejected");
+        assert!(
+            result.is_ok(),
+            "unknown top-level key should be silently ignored"
+        );
     }
 
     #[test]
@@ -161,8 +169,24 @@ barrels = false
     }
 
     #[test]
-    fn from_toml_unknown_key_returns_error() {
+    fn from_toml_unknown_top_level_key_silently_ignored() {
+        // With `deny_unknown_fields` removed from SollConfig (required for
+        // PluginConfig's `#[serde(flatten)]`), top-level keys that don't
+        // match a PluginEntry variant are silently dropped by serde's
+        // flatten + untagged combination. This is a known serde behavior.
         let toml_str = "bogus = 42\n";
+        let result = SollConfig::from_toml(toml_str);
+        assert!(
+            result.is_ok(),
+            "non-matching top-level values are silently dropped"
+        );
+    }
+
+    #[test]
+    fn from_toml_unknown_resolve_key_returns_error() {
+        // Sub-section structs still have `deny_unknown_fields`, so unknown
+        // keys inside `[resolve]` are rejected.
+        let toml_str = "[resolve]\nbogus = true\n";
         let result = SollConfig::from_toml(toml_str);
         assert!(result.is_err());
         let err = result.unwrap_err();
@@ -210,7 +234,8 @@ barrels = false
     #[should_panic(expected = "soll.toml")]
     fn load_or_default_invalid_toml_panics() {
         let mut fs = MemoryFs::new();
-        fs.add_file("/project/soll.toml", "bogus-key = 42\n");
+        // Use an unknown key inside [resolve] which still has deny_unknown_fields.
+        fs.add_file("/project/soll.toml", "[resolve]\nbogus-key = true\n");
         let root = Path::new("/project");
         let _cfg = SollConfig::load_or_default(root, &fs);
     }

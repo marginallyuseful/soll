@@ -2,12 +2,12 @@
 
 mod compose_pipeline {
     use soll_core::config::SollConfig;
-    use soll_graph::compose::compose_pipeline;
+    use soll_graph::compose::{compose_pipeline, PluginReducers};
 
     #[test]
     fn default_config_includes_extension_probe() {
         let cfg = SollConfig::default();
-        let pipeline = compose_pipeline(&cfg);
+        let pipeline = compose_pipeline(&cfg, PluginReducers::empty());
         let debug = format!("{:?}", pipeline);
         assert!(
             debug.contains("ExtensionProbe"),
@@ -18,7 +18,7 @@ mod compose_pipeline {
     #[test]
     fn default_config_includes_workspace() {
         let cfg = SollConfig::default();
-        let pipeline = compose_pipeline(&cfg);
+        let pipeline = compose_pipeline(&cfg, PluginReducers::empty());
         let debug = format!("{:?}", pipeline);
         assert!(
             debug.contains("Workspace"),
@@ -29,7 +29,7 @@ mod compose_pipeline {
     #[test]
     fn default_config_includes_barrel_classifier() {
         let cfg = SollConfig::default();
-        let pipeline = compose_pipeline(&cfg);
+        let pipeline = compose_pipeline(&cfg, PluginReducers::empty());
         let debug = format!("{:?}", pipeline);
         assert!(
             debug.contains("BarrelClassifier"),
@@ -41,7 +41,7 @@ mod compose_pipeline {
     fn file_relative_false_excludes_extension_probe() {
         let mut cfg = SollConfig::default();
         cfg.resolve.file_relative = false;
-        let pipeline = compose_pipeline(&cfg);
+        let pipeline = compose_pipeline(&cfg, PluginReducers::empty());
         let debug = format!("{:?}", pipeline);
         assert!(
             !debug.contains("ExtensionProbe"),
@@ -53,7 +53,7 @@ mod compose_pipeline {
     fn workspaces_false_excludes_workspace() {
         let mut cfg = SollConfig::default();
         cfg.resolve.workspaces = false;
-        let pipeline = compose_pipeline(&cfg);
+        let pipeline = compose_pipeline(&cfg, PluginReducers::empty());
         let debug = format!("{:?}", pipeline);
         assert!(
             !debug.contains("Workspace"),
@@ -65,7 +65,7 @@ mod compose_pipeline {
     fn barrels_false_excludes_barrel_classifier() {
         let mut cfg = SollConfig::default();
         cfg.analysis.barrels = false;
-        let pipeline = compose_pipeline(&cfg);
+        let pipeline = compose_pipeline(&cfg, PluginReducers::empty());
         let debug = format!("{:?}", pipeline);
         assert!(
             !debug.contains("BarrelClassifier"),
@@ -79,7 +79,7 @@ mod compose_pipeline {
         cfg.resolve.file_relative = false;
         cfg.resolve.workspaces = false;
         cfg.analysis.barrels = false;
-        let pipeline = compose_pipeline(&cfg);
+        let pipeline = compose_pipeline(&cfg, PluginReducers::empty());
         let debug = format!("{:?}", pipeline);
         assert!(
             debug.contains("ExactMatch"),

@@ -35,6 +35,7 @@ use soll_core::FileId;
 use soll_graph::affected::AffectedSet;
 use soll_graph::reducer::builtins::rust_test_filter::NEXTEST_FILTER_KEY;
 use soll_graph::ImportGraph;
+use soll_plugin::registry::PluginRegistry;
 
 /// Result of the soll pipeline: run decision and statistics.
 struct FilterResult {
@@ -133,6 +134,11 @@ fn compute_filter(args: &Args) -> Result<FilterResult, String> {
         None
     };
 
+    // Build the plugin registry with defaults and config-driven overrides.
+    let plugin_registry = PluginRegistry::new()
+        .with_defaults()
+        .with_config(&config.plugins);
+
     let graph_input = build_graph_with_mode(
         &cwd,
         None,
@@ -140,7 +146,8 @@ fn compute_filter(args: &Args) -> Result<FilterResult, String> {
         mode,
         GraphBuildOptions {
             vfs: &OsFs,
-            registry: None,
+            plugin_registry: &plugin_registry,
+            registry_override: None,
             git_cache: None,
             config,
         },

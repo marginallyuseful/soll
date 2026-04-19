@@ -53,7 +53,10 @@ use soll_facts::custom::jest_mock::JestMockCollector;
 use soll_facts::custom::react_lazy::ReactLazyCollector;
 use soll_facts::custom::registry::FactCollectorRegistry;
 use soll_graph::affected::AffectedSet;
+use soll_plugin::registry::PluginRegistry;
 use soll_store::git_cache::GitCache;
+
+use soll_facts::types::FactsMap;
 
 use soll_lockfile::composite::compute_composite_hashes;
 use soll_lockfile::diff::diff_lockfiles;
@@ -110,6 +113,13 @@ struct ConfigArgs {
 /// Arguments for the `affected` sub-command.
 #[derive(Args, Debug)]
 struct AffectedArgs {
+    /// Plugin projection name (e.g., "gha").
+    ///
+    /// When provided, runs the plugin's affected projection instead of
+    /// the standard file-level affected output.
+    #[arg(value_name = "PLUGIN")]
+    plugin: Option<String>,
+
     /// Explicit source file list (overrides automatic git discovery).
     ///
     /// When provided, only these files are included in the graph.
@@ -361,8 +371,10 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
         Some(args.files.clone())
     };
 
-    // Build a fact collector registry from the --collectors flag.
-    let registry = build_registry_from_flag(args.collectors.as_deref());
+    // Build a fact collector registry override from the --collectors flag.
+    // When --collectors is explicitly passed, it overrides the plugin-derived
+    // fact registry for backwards compatibility.
+    let registry_override = build_registry_from_flag(args.collectors.as_deref());
 
     // Build the import graph using the shared build_graph helper.
     // Skip base_ref when --changed is explicitly provided: the caller already
@@ -390,6 +402,12 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
         &args.collector,
         args.core_only,
     )?;
+
+    // Build the plugin registry with defaults and config-driven overrides.
+    let plugin_registry = PluginRegistry::new()
+        .with_defaults()
+        .with_config(&config.plugins);
+
     let git_cache = open_git_cache(&cwd);
     let graph_input = build_graph_with_mode(
         &cwd,
@@ -398,7 +416,8 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
         mode,
         GraphBuildOptions {
             vfs: &OsFs,
-            registry,
+            plugin_registry: &plugin_registry,
+            registry_override,
             git_cache,
             config,
         },
@@ -482,6 +501,49 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
     let affected_start = Instant::now();
     let affected = AffectedSet::compute_with_deps(&changed_ids, &changed_packages, graph);
     let affected_ms = affected_start.elapsed().as_millis() as u64;
+
+    // Plugin projection dispatch: when a plugin name is provided, delegate to
+    // the plugin's affected projection instead of building the standard file list.
+    if let Some(plugin_name) = &args.plugin {
+        let plugin = plugin_registry.get(plugin_name).ok_or_else(|| {
+            format!(
+                "unknown plugin '{}'. Available: {}",
+                plugin_name,
+                plugin_registry.enabled_names().join(", ")
+            )
+        })?;
+        let facts = FactsMap::new();
+        let projection_ctx = soll_plugin::traits::ProjectionContext {
+            graph,
+            affected: Some(&affected),
+            facts: &facts,
+            interner,
+            inspected_file: None,
+            root: &graph_input.root,
+        };
+        match plugin.affected_projection(&projection_ctx) {
+            Some(data) => {
+                let json_value = serde_json::to_value(&*data).map_err(|e| e.to_string())?;
+                let envelope = serde_json::json!({
+                    "ok": true,
+                    "data": json_value,
+                    "errors": errors.iter().map(|e| serde_json::to_value(e).unwrap()).collect::<Vec<_>>(),
+                    "timing": serde_json::to_value(timing_to_output(&timing, affected_ms)).unwrap(),
+                });
+                println!("{}", serde_json::to_string(&envelope).unwrap());
+            }
+            None => {
+                return Err(format!(
+                    "plugin '{}' does not support affected projections",
+                    plugin_name
+                ));
+            }
+        }
+        if let Some(handle) = flush_handle {
+            let _ = handle.join();
+        }
+        return Ok(0);
+    }
 
     // Build the files list — always annotated, with optional explain reason.
     let files: Vec<AffectedFileEntry> = if args.explain {
@@ -708,8 +770,8 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
         structural_filter,
     };
 
-    // Build a fact collector registry from the --collectors flag.
-    let registry = build_registry_from_flag(args.collectors.as_deref());
+    // Build a fact collector registry override from the --collectors flag.
+    let registry_override = build_registry_from_flag(args.collectors.as_deref());
 
     // Load config from soll.toml (or default if missing), then merge CLI flags.
     let base_config = SollConfig::load_or_default(&cwd, &OsFs);
@@ -732,6 +794,11 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
         1i32
     })?;
 
+    // Build the plugin registry with defaults and config-driven overrides.
+    let plugin_registry = PluginRegistry::new()
+        .with_defaults()
+        .with_config(&config.plugins);
+
     // Build the full graph using auto-discovery (no files_override, no base_ref).
     let git_cache = open_git_cache(&cwd);
     let graph_input = build_graph(
@@ -740,7 +807,8 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
         None,
         GraphBuildOptions {
             vfs: &OsFs,
-            registry,
+            plugin_registry: &plugin_registry,
+            registry_override,
             git_cache,
             config,
         },
@@ -760,6 +828,48 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
 
     let flush_handle_inspect = graph_input.flush_handle;
     let file_str = args.file.to_string_lossy();
+
+    // Check if the "file" argument is actually a plugin name. If a registered
+    // plugin matches, run its inspect projection instead of file-level inspect.
+    if let Some(plugin) = plugin_registry.get(&file_str) {
+        let facts = FactsMap::new();
+        let projection_ctx = soll_plugin::traits::ProjectionContext {
+            graph: &graph_input.result.graph,
+            affected: None,
+            facts: &facts,
+            interner: &graph_input.result.interner,
+            inspected_file: None,
+            root: &graph_input.root,
+        };
+        match plugin.inspect_projection(&projection_ctx) {
+            Some(data) => {
+                let json_value = serde_json::to_value(&*data).map_err(|_| 1i32)?;
+                let envelope = serde_json::json!({
+                    "ok": true,
+                    "data": json_value,
+                    "errors": [],
+                    "timing": {},
+                });
+                println!("{}", serde_json::to_string(&envelope).unwrap());
+            }
+            None => {
+                let response: CliResponse<InspectData> = CliResponse::err(vec![CliError {
+                    code: "NO_PROJECTION".to_string(),
+                    message: format!("plugin '{}' does not support inspect projections", file_str),
+                    file: None,
+                    line: None,
+                    column: None,
+                    help: None,
+                }]);
+                response.print();
+                return Err(1);
+            }
+        }
+        if let Some(handle) = flush_handle_inspect {
+            let _ = handle.join();
+        }
+        return Ok(());
+    }
 
     // Delegate to the new soll_cli_inspect::inspect() API.
     let (data, inspect_errors) =
@@ -852,14 +962,14 @@ fn run_diagnose(args: DiagnoseArgs) -> Result<(), i32> {
     // Build with all provisions to detect what the project needs.
     let config = SollConfig::all_provisions();
 
-    // Use all collectors for full detection.
-    let registry = FactCollectorRegistry::new().with_defaults();
+    // Build the plugin registry with all defaults for full detection.
+    let plugin_registry = PluginRegistry::new().with_defaults();
 
     // Build using the graph_builder helper to get discovery + topology,
     // but use build_with_attribution via the facts pipeline directly.
     use soll_cli::graph_builder::build_graph_for_diagnose;
-    let (result, attribution) =
-        build_graph_for_diagnose(&cwd, &OsFs, registry, config).map_err(|e| {
+    let (result, attribution) = build_graph_for_diagnose(&cwd, &OsFs, &plugin_registry, config)
+        .map_err(|e| {
             eprintln!("error: {e}");
             1i32
         })?;

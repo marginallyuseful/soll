@@ -4,13 +4,14 @@
 mod diagnose {
     use soll_cli::diagnose::{generate_toml_recommendation, DiagnoseResult};
     use soll_core::config::SollConfig;
-    use std::collections::HashMap;
+    use std::collections::{HashMap, HashSet};
 
     #[test]
     fn empty_attribution_recommends_core_only() {
         let result = DiagnoseResult {
             reducer_wins: HashMap::new(),
             has_barrel_annotations: false,
+            detected_plugins: HashSet::new(),
         };
 
         let toml = generate_toml_recommendation(&result);
@@ -28,6 +29,7 @@ mod diagnose {
         let result = DiagnoseResult {
             reducer_wins,
             has_barrel_annotations: false,
+            detected_plugins: HashSet::new(),
         };
 
         let toml = generate_toml_recommendation(&result);
@@ -43,6 +45,7 @@ mod diagnose {
         let result = DiagnoseResult {
             reducer_wins,
             has_barrel_annotations: false,
+            detected_plugins: HashSet::new(),
         };
 
         let toml = generate_toml_recommendation(&result);
@@ -57,6 +60,7 @@ mod diagnose {
         let result = DiagnoseResult {
             reducer_wins,
             has_barrel_annotations: false,
+            detected_plugins: HashSet::new(),
         };
 
         let toml = generate_toml_recommendation(&result);
@@ -71,6 +75,7 @@ mod diagnose {
         let result = DiagnoseResult {
             reducer_wins,
             has_barrel_annotations: false,
+            detected_plugins: HashSet::new(),
         };
 
         let toml = generate_toml_recommendation(&result);
@@ -85,6 +90,7 @@ mod diagnose {
         let result = DiagnoseResult {
             reducer_wins,
             has_barrel_annotations: false,
+            detected_plugins: HashSet::new(),
         };
 
         let toml = generate_toml_recommendation(&result);
@@ -96,6 +102,7 @@ mod diagnose {
         let result = DiagnoseResult {
             reducer_wins: HashMap::new(),
             has_barrel_annotations: true,
+            detected_plugins: HashSet::new(),
         };
 
         let toml = generate_toml_recommendation(&result);
@@ -107,6 +114,7 @@ mod diagnose {
         let result = DiagnoseResult {
             reducer_wins: HashMap::new(),
             has_barrel_annotations: false,
+            detected_plugins: HashSet::new(),
         };
 
         let toml = generate_toml_recommendation(&result);
@@ -121,6 +129,7 @@ mod diagnose {
         let result = DiagnoseResult {
             reducer_wins,
             has_barrel_annotations: false,
+            detected_plugins: HashSet::new(),
         };
 
         let toml = generate_toml_recommendation(&result);
@@ -141,6 +150,7 @@ mod diagnose {
         let result = DiagnoseResult {
             reducer_wins,
             has_barrel_annotations: true,
+            detected_plugins: HashSet::new(),
         };
 
         let toml = generate_toml_recommendation(&result);
@@ -157,5 +167,90 @@ mod diagnose {
         assert!(config.resolve.file_relative);
         assert!(config.resolve.workspaces);
         assert!(config.analysis.barrels);
+    }
+
+    #[test]
+    fn rust_reducer_wins_detect_rust_plugin() {
+        let mut reducer_wins = HashMap::new();
+        reducer_wins.insert("Rust".to_string(), 15);
+
+        let mut detected_plugins = HashSet::new();
+        detected_plugins.insert("rust".to_string());
+
+        let result = DiagnoseResult {
+            reducer_wins,
+            has_barrel_annotations: false,
+            detected_plugins,
+        };
+
+        let toml = generate_toml_recommendation(&result);
+        assert!(toml.contains("[plugins]"));
+        assert!(toml.contains("rust = true"));
+        // Plugins not detected should be false
+        assert!(toml.contains("kotlin = false"));
+        assert!(toml.contains("jest = false"));
+    }
+
+    #[test]
+    fn vitest_alias_wins_detect_vitest_plugin() {
+        let mut reducer_wins = HashMap::new();
+        reducer_wins.insert("VitestAlias".to_string(), 8);
+
+        let mut detected_plugins = HashSet::new();
+        detected_plugins.insert("vitest".to_string());
+
+        let result = DiagnoseResult {
+            reducer_wins,
+            has_barrel_annotations: false,
+            detected_plugins,
+        };
+
+        let toml = generate_toml_recommendation(&result);
+        assert!(toml.contains("[plugins]"));
+        assert!(toml.contains("vitest = true"));
+        assert!(toml.contains("# VitestAlias resolved 8 specifier(s)"));
+    }
+
+    #[test]
+    fn no_plugins_detected_omits_plugins_section() {
+        let result = DiagnoseResult {
+            reducer_wins: HashMap::new(),
+            has_barrel_annotations: false,
+            detected_plugins: HashSet::new(),
+        };
+
+        let toml = generate_toml_recommendation(&result);
+        assert!(!toml.contains("[plugins]"));
+    }
+
+    #[test]
+    fn plugin_recommendation_produces_valid_toml() {
+        let mut reducer_wins = HashMap::new();
+        reducer_wins.insert("Rust".to_string(), 20);
+        reducer_wins.insert("FileRelative".to_string(), 10);
+
+        let mut detected_plugins = HashSet::new();
+        detected_plugins.insert("rust".to_string());
+
+        let result = DiagnoseResult {
+            reducer_wins,
+            has_barrel_annotations: false,
+            detected_plugins,
+        };
+
+        let toml = generate_toml_recommendation(&result);
+
+        // The generated TOML with a [plugins] section should still parse.
+        let parsed = SollConfig::from_toml(&toml);
+        assert!(
+            parsed.is_ok(),
+            "Generated TOML with [plugins] section should be valid: {:?}",
+            parsed
+        );
+
+        let config = parsed.unwrap();
+        assert!(config.resolve.file_relative);
+        assert!(config.plugins.plugins.contains_key("rust"));
+        assert!(config.plugins.plugins["rust"].is_enabled());
     }
 }

@@ -33,6 +33,7 @@ use soll_core::FileId;
 use soll_graph::affected::AffectedSet;
 use soll_graph::facts_pipeline::{FactsPipelineBuilder, GraphBuildResult, PipelineInput};
 use soll_graph::reducer::cache::ReducerCache;
+use soll_plugin::registry::PluginRegistry;
 use soll_resolver::composite_discovery::discover_topology_with_files;
 use soll_resolver::extension_probing::build_extension_index;
 use std::path::{Path, PathBuf};
@@ -123,8 +124,14 @@ impl SollJni {
 
         let extension_index = build_extension_index(&file_set);
 
+        let plugin_registry = PluginRegistry::new().with_defaults();
+        let fact_registry = plugin_registry.build_fact_registry();
+        let plugin_reducers = plugin_registry.build_reducers();
+
         let mut reducer_cache = ReducerCache::new();
-        let builder = FactsPipelineBuilder::new();
+        let builder = FactsPipelineBuilder::new()
+            .with_registry(fact_registry)
+            .with_plugin_reducers(plugin_reducers);
 
         let input = PipelineInput {
             files: &file_paths,

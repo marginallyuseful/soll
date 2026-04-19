@@ -1,0 +1,35 @@
+//! Built-in plugins that ship with soll.
+//!
+//! Each module wraps existing fact collectors and reducers behind the
+//! [`Plugin`](crate::traits::Plugin) trait. The plugins do not contain any
+//! analysis logic themselves -- they simply declare which collectors and
+//! reducers belong together and which features gate them.
+
+pub mod bun;
+pub mod dynamic_imports;
+pub mod gha;
+pub mod jest;
+pub mod kotlin;
+pub mod php;
+pub mod rust;
+pub mod vitest;
+
+use crate::traits::Plugin;
+
+/// Returns all built-in plugins in the standard registration order.
+///
+/// Language-specific plugins (kotlin, php, rust, gha) are registered first
+/// because their specifier reducers must run before framework-specific ones.
+/// This matches the previous `compose_pipeline()` ordering.
+pub fn default_plugins() -> Vec<Box<dyn Plugin>> {
+    vec![
+        Box::new(kotlin::KotlinPlugin),
+        Box::new(php::PhpPlugin),
+        Box::new(rust::RustPlugin),
+        Box::new(gha::GhaPlugin),
+        Box::new(jest::JestPlugin),
+        Box::new(vitest::VitestPlugin),
+        Box::new(bun::BunPlugin),
+        Box::new(dynamic_imports::DynamicImportsPlugin),
+    ]
+}

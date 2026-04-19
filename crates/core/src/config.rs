@@ -2,14 +2,18 @@
 //!
 //! [`SollConfig`] represents the contents of a `soll.toml` file.
 //! It controls which reducers and collectors are active in the pipeline.
-//! The struct uses serde with kebab-case field names and `deny_unknown_fields`
-//! so that typos in config files produce hard errors instead of silent misconfig.
+//! Sub-section structs use serde with kebab-case field names and
+//! `deny_unknown_fields` so that typos in config files produce hard errors
+//! instead of silent misconfig. The top-level `SollConfig` omits
+//! `deny_unknown_fields` because `PluginConfig` uses `#[serde(flatten)]`
+//! with arbitrary plugin-name keys.
 
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use xxhash_rust::xxh3::xxh3_64;
 
+use crate::plugin_config::PluginConfig;
 use crate::vfs::Vfs;
 
 /// Returns `true` — used as a serde default for boolean fields that default to enabled.
@@ -21,13 +25,16 @@ fn default_true() -> bool {
 ///
 /// Represents the full `soll.toml` file. All sections are optional and
 /// default to sensible values, so an empty TOML file is valid. Unknown keys
-/// at any level produce a hard deserialization error.
+/// in sub-sections (`[resolve]`, `[analysis]`, `[cache]`) produce a hard
+/// deserialization error. The top-level struct does not use `deny_unknown_fields`
+/// because the `[plugins]` section uses `#[serde(flatten)]` with arbitrary
+/// plugin-name keys, which is incompatible with serde's `deny_unknown_fields`.
 ///
 /// Use [`content_hash`](Self::content_hash) to produce a stable 64-bit digest
 /// for cache invalidation: when the config changes, the hash changes, and
 /// all cached graph data is invalidated.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+#[serde(rename_all = "kebab-case")]
 pub struct SollConfig {
     /// Import resolution settings.
     #[serde(default)]
@@ -38,6 +45,9 @@ pub struct SollConfig {
     /// Cache behavior settings.
     #[serde(default)]
     pub cache: CacheConfig,
+    /// Plugin configuration.
+    #[serde(default)]
+    pub plugins: PluginConfig,
 }
 
 /// Known provision names that map to config fields.
@@ -77,6 +87,7 @@ impl SollConfig {
                 rust_test_filters: false,
             },
             cache: CacheConfig::default(),
+            plugins: PluginConfig::default(),
         }
     }
 
@@ -97,6 +108,7 @@ impl SollConfig {
                 rust_test_filters: true,
             },
             cache: CacheConfig::default(),
+            plugins: PluginConfig::default(),
         }
     }
 
@@ -139,7 +151,8 @@ impl SollConfig {
     /// Parses a `SollConfig` from a TOML string.
     ///
     /// Returns `Err(String)` when the TOML is syntactically invalid or contains
-    /// unknown keys (enforced by `deny_unknown_fields` on every struct).
+    /// unknown keys in sub-sections (enforced by `deny_unknown_fields` on
+    /// `ResolveConfig`, `AnalysisConfig`, and `CacheConfig`).
     pub fn from_toml(s: &str) -> Result<Self, String> {
         toml::from_str(s).map_err(|e| e.to_string())
     }
@@ -272,5 +285,39 @@ impl Default for CacheConfig {
         Self {
             source_versioned: true,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn config_with_plugins_section_deserializes() {
+        let toml_str = r#"
+[resolve]
+file-relative = true
+
+[plugins]
+jest = true
+vitest = false
+
+[plugins.gha]
+"#;
+        let config = SollConfig::from_toml(toml_str).unwrap();
+        assert!(config.resolve.file_relative);
+        assert!(config.plugins.plugins.contains_key("jest"));
+        assert!(!config.plugins.plugins["vitest"].is_enabled());
+        assert!(config.plugins.plugins["gha"].is_enabled());
+    }
+
+    #[test]
+    fn config_without_plugins_section_uses_empty_default() {
+        let toml_str = r#"
+[resolve]
+file-relative = true
+"#;
+        let config = SollConfig::from_toml(toml_str).unwrap();
+        assert!(config.plugins.plugins.is_empty());
     }
 }

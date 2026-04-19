@@ -8,7 +8,19 @@ use std::path::Path;
 
 use soll_core::gha::{GhaJobInfo, GHA_ALL_JOBS_KEY, GHA_NEEDS_GRAPH_KEY};
 use soll_core::{MemoryFs, WorkspaceTopology};
+use soll_graph::compose::PluginReducers;
+use soll_graph::reducer::builtins::gha::GhaReducer;
 use soll_graph::types::EdgeKind;
+
+/// Builds a [`PluginReducers`] containing only the GHA specifier reducer.
+fn gha_plugin_reducers() -> PluginReducers {
+    PluginReducers {
+        early_specifier_reducers: vec![Box::new(GhaReducer)],
+        late_specifier_reducers: vec![],
+        graph_reducers: vec![],
+        enrichment_reducers: vec![],
+    }
+}
 
 /// Convenience helper that builds a graph from in-memory files.
 fn build_gha_graph(
@@ -32,6 +44,7 @@ fn build_gha_graph(
         source_hash: None,
     };
     let (result, _timing) = soll_graph::facts_pipeline::FactsPipelineBuilder::new()
+        .with_plugin_reducers(gha_plugin_reducers())
         .build(&input, &mut soll_graph::reducer::cache::ReducerCache::new());
     result
 }

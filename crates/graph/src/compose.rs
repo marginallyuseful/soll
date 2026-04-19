@@ -1,75 +1,90 @@
 //! Config-driven pipeline composition.
 //!
-//! [`compose_pipeline`] builds a [`Pipeline`] from a [`SollConfig`],
-//! conditionally including reducers based on the config's feature flags.
-//! This replaces the hardcoded pipeline construction in `FactsPipelineBuilder::build()`.
+//! [`compose_pipeline`] builds a [`Pipeline`] from a [`SollConfig`] and
+//! [`PluginReducers`], conditionally including core reducers based on config
+//! flags and appending plugin-contributed reducers from the plugin collection.
 
 use soll_core::config::SollConfig;
 
 use crate::reducer::builtins::barrel_classifier::BarrelClassifierReducer;
-use crate::reducer::builtins::bun_config::BunConfigReducer;
 use crate::reducer::builtins::exact_match::ExactMatchReducer;
 use crate::reducer::builtins::extension_probe::ExtensionProbeReducer;
 use crate::reducer::builtins::file_relative::FileRelativeReducer;
-use crate::reducer::builtins::gha::GhaReducer;
-use crate::reducer::builtins::jest_config::JestConfigReducer;
-use crate::reducer::builtins::kotlin::KotlinReducer;
 use crate::reducer::builtins::package_manager::PackageManagerReducer;
-use crate::reducer::builtins::php::PhpReducer;
-use crate::reducer::builtins::rust::RustReducer;
-use crate::reducer::builtins::rust_test_filter::RustTestFilterEnricher;
 use crate::reducer::builtins::tsconfig_paths::TsconfigPathsReducer;
-use crate::reducer::builtins::vitest_alias::VitestAliasReducer;
-use crate::reducer::builtins::vitest_config::VitestConfigReducer;
 use crate::reducer::builtins::workspace::WorkspaceReducer;
 use crate::reducer::pipeline::Pipeline;
+use crate::reducer::traits::{EnrichmentReducer, GraphReducer, SpecifierReducer};
 
-/// Builds a reducer [`Pipeline`] from a [`SollConfig`].
+/// Pre-extracted reducer collections from a plugin registry.
 ///
-/// Pipeline ordering for specifier reducers:
-/// 1. **Always**: [`KotlinReducer`] — Kotlin package-qualified imports
-/// 2. **Always**: [`PhpReducer`] — PHP namespace-qualified imports
-/// 3. **Always**: [`RustReducer`] — Rust module-path imports
-/// 4. **Always**: [`GhaReducer`] — GitHub Actions `.github/` action file resolution
-/// 5. **Always**: [`ExactMatchReducer`] — root-relative, fully-specified lookups
-/// 6. If `resolve.file_relative`: [`FileRelativeReducer`] — file-relative, fully-specified
-/// 7. If `resolve.file_relative`: [`ExtensionProbeReducer`] — file-relative with extension probing
-/// 8. If `resolve.package_manager`: [`PackageManagerReducer`] — lockfile-validated bare specifiers
-/// 9. **Always**: [`VitestAliasReducer`] — Vitest alias resolution from facts (before workspace/external classification)
-/// 10. If `resolve.workspaces`: [`WorkspaceReducer`] — workspace package specifiers
-/// 11. If `resolve.tsconfig_paths`: [`TsconfigPathsReducer`] — tsconfig paths alias resolution
+/// This struct decouples [`compose_pipeline`] from the `PluginRegistry` type,
+/// avoiding a circular dependency between `soll-graph` and `soll-plugin`.
+/// The plugin crate constructs a `PluginReducers` via
+/// `PluginRegistry::build_reducers()` and passes it to `compose_pipeline`.
 ///
-/// Graph reducers (always-on, run after specifier resolution):
-/// - [`JestConfigReducer`] — wires Jest config files, presets, and test files
-///   into the graph. No-op when no `"jest_config"` annotations exist.
-/// - [`VitestConfigReducer`] — wires Vitest config files, setup files,
-///   workspace projects, and test file matching into the graph. No-op when no
-///   `"vitest_config"` annotations exist.
-/// - [`BunConfigReducer`] — wires Bun bunfig.toml, preload scripts, env files,
-///   and test files into the graph. No-op when no `"bun_config"` annotations exist.
+/// Each field contains boxed trait objects in the order they should be added
+/// to the pipeline. The pipeline ordering is:
+/// 1. Early specifier reducers (language-specific: Kotlin, PHP, Rust, GHA)
+/// 2. Core: ExactMatchReducer (always)
+/// 3. Core: FileRelativeReducer + ExtensionProbeReducer (if file_relative)
+/// 4. Core: PackageManagerReducer (if package_manager)
+/// 5. Late specifier reducers (framework aliases: VitestAlias)
+/// 6. Core: WorkspaceReducer (if workspaces)
+/// 7. Core: TsconfigPathsReducer (if tsconfig_paths)
+/// 8. Graph reducers (Jest/Vitest/Bun config wiring)
+/// 9. Core: BarrelClassifierReducer (if barrels)
+/// 10. Enrichment reducers (RustTestFilter)
+pub struct PluginReducers {
+    /// Specifier reducers that run before core reducers (language-specific).
+    pub early_specifier_reducers: Vec<Box<dyn SpecifierReducer>>,
+    /// Specifier reducers that run after ExactMatch but before Workspace/TsconfigPaths.
+    pub late_specifier_reducers: Vec<Box<dyn SpecifierReducer>>,
+    /// Graph reducers from plugins (e.g. Jest/Vitest/Bun config wiring).
+    pub graph_reducers: Vec<Box<dyn GraphReducer>>,
+    /// Enrichment reducers from plugins (e.g. RustTestFilter).
+    pub enrichment_reducers: Vec<Box<dyn EnrichmentReducer>>,
+}
+
+impl PluginReducers {
+    /// Creates an empty `PluginReducers` with no reducers.
+    ///
+    /// Useful for tests or scenarios where no plugins are active.
+    pub fn empty() -> Self {
+        Self {
+            early_specifier_reducers: Vec::new(),
+            late_specifier_reducers: Vec::new(),
+            graph_reducers: Vec::new(),
+            enrichment_reducers: Vec::new(),
+        }
+    }
+}
+
+/// Builds a reducer [`Pipeline`] from a [`SollConfig`] and [`PluginReducers`].
 ///
-/// Enrichment reducers:
-/// - If `analysis.barrels`: [`BarrelClassifierReducer`]
-///
-/// The `PackageManagerReducer` is added before `WorkspaceReducer` so that
-/// lockfile-known packages are resolved as `External` before the workspace
-/// reducer attempts workspace-level resolution. The reducer lazily loads the
-/// lockfile from `ctx.root` / `ctx.vfs` on first use.
-///
-/// When a flag is `false`, the corresponding reducer is omitted entirely,
-/// saving both setup and per-specifier dispatch costs.
-pub fn compose_pipeline(config: &SollConfig) -> Pipeline {
-    // ExactMatchReducer is always present — it handles the core ideal case.
-    // KotlinReducer is always present — it handles .kt file imports and skips non-Kotlin.
-    // PhpReducer is always present — it handles .php file imports and skips non-PHP.
-    // RustReducer is always present — it handles .rs file imports and skips non-Rust.
-    // GhaReducer is always present — it handles .github/ action file paths.
-    let mut p = Pipeline::new()
-        .add_specifier_reducer(KotlinReducer::new())
-        .add_specifier_reducer(PhpReducer::new())
-        .add_specifier_reducer(RustReducer::new())
-        .add_specifier_reducer(GhaReducer)
-        .add_specifier_reducer(ExactMatchReducer);
+/// Pipeline ordering:
+/// 1. Plugin early specifier reducers (language-specific: Kotlin, PHP, Rust, GHA)
+/// 2. Core: ExactMatchReducer (always)
+/// 3. Core: FileRelativeReducer + ExtensionProbeReducer (if file_relative)
+/// 4. Core: PackageManagerReducer (if package_manager)
+/// 5. Plugin late specifier reducers (framework aliases: VitestAlias)
+/// 6. Core: WorkspaceReducer (if workspaces)
+/// 7. Core: TsconfigPathsReducer (if tsconfig_paths)
+/// 8. Plugin graph reducers (Jest/Vitest/Bun config wiring)
+/// 9. Core: BarrelClassifierReducer (if barrels)
+/// 10. Plugin enrichment reducers (RustTestFilter)
+pub fn compose_pipeline(config: &SollConfig, reducers: PluginReducers) -> Pipeline {
+    let mut p = Pipeline::new();
+
+    // 1. Plugin early specifier reducers (language-specific).
+    for reducer in reducers.early_specifier_reducers {
+        p = p.add_specifier_reducer_boxed(reducer);
+    }
+
+    // 2. Core: ExactMatchReducer (always present).
+    p = p.add_specifier_reducer(ExactMatchReducer);
+
+    // 3-4. Core: file-relative and package-manager reducers.
     if config.resolve.file_relative {
         p = p.add_specifier_reducer(FileRelativeReducer);
         p = p.add_specifier_reducer(ExtensionProbeReducer::new());
@@ -77,29 +92,74 @@ pub fn compose_pipeline(config: &SollConfig) -> Pipeline {
     if config.resolve.package_manager {
         p = p.add_specifier_reducer(PackageManagerReducer::new());
     }
-    // VitestAliasReducer is always present — it reads vitest_config facts
-    // directly and is a no-op when none exist. Positioned before
-    // WorkspaceReducer so Vitest aliases resolve before bare specifiers are
-    // classified as external packages.
-    p = p.add_specifier_reducer(VitestAliasReducer);
+
+    // 5. Plugin late specifier reducers (framework aliases).
+    for reducer in reducers.late_specifier_reducers {
+        p = p.add_specifier_reducer_boxed(reducer);
+    }
+
+    // 6-7. Core: workspace and tsconfig reducers.
     if config.resolve.workspaces {
         p = p.add_specifier_reducer(WorkspaceReducer::new());
     }
     if config.resolve.tsconfig_paths {
         p = p.add_specifier_reducer(TsconfigPathsReducer::new());
     }
-    // Graph reducers — always-on, run after specifier resolution.
-    p = p.add_graph_reducer(JestConfigReducer::new());
-    // VitestConfigReducer wires Vitest config files, setup files, workspace
-    // projects, and test file matching into the graph. No-op when no
-    // `"vitest_config"` annotations exist.
-    p = p.add_graph_reducer(VitestConfigReducer::new());
-    p = p.add_graph_reducer(BunConfigReducer::new());
+
+    // 8. Plugin graph reducers.
+    for reducer in reducers.graph_reducers {
+        p = p.add_graph_reducer_boxed(reducer);
+    }
+
+    // 9. Core: BarrelClassifierReducer (conditional).
     if config.analysis.barrels {
         p = p.add_enrichment_reducer(BarrelClassifierReducer::new());
     }
-    if config.analysis.rust_test_filters {
-        p = p.add_enrichment_reducer(RustTestFilterEnricher::new());
+
+    // 10. Plugin enrichment reducers.
+    for reducer in reducers.enrichment_reducers {
+        p = p.add_enrichment_reducer_boxed(reducer);
     }
+
     p
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use soll_core::config::SollConfig;
+
+    #[test]
+    fn compose_pipeline_with_empty_reducers_includes_core() {
+        let config = SollConfig::default();
+        let reducers = PluginReducers::empty();
+        let pipeline = compose_pipeline(&config, reducers);
+        let names: Vec<&str> = pipeline.specifier_reducer_names().collect();
+        assert!(names.contains(&"ExactMatch"));
+    }
+
+    #[test]
+    fn compose_pipeline_with_plugin_reducers_includes_core_and_plugin() {
+        let config = SollConfig::default();
+        let reducers = PluginReducers {
+            early_specifier_reducers: vec![
+                Box::new(crate::reducer::builtins::kotlin::KotlinReducer::new()),
+                Box::new(crate::reducer::builtins::php::PhpReducer::new()),
+                Box::new(crate::reducer::builtins::rust::RustReducer::new()),
+                Box::new(crate::reducer::builtins::gha::GhaReducer),
+            ],
+            late_specifier_reducers: vec![],
+            graph_reducers: vec![],
+            enrichment_reducers: vec![],
+        };
+        let pipeline = compose_pipeline(&config, reducers);
+        let names: Vec<&str> = pipeline.specifier_reducer_names().collect();
+        // Core reducers present
+        assert!(names.contains(&"ExactMatch"));
+        // Plugin reducers present
+        assert!(names.contains(&"Kotlin"));
+        assert!(names.contains(&"Rust"));
+        assert!(names.contains(&"Gha"));
+        assert!(names.contains(&"Php"));
+    }
 }

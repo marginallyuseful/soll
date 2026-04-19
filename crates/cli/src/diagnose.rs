@@ -3,15 +3,16 @@
 //! Runs the full pipeline with all provisions enabled via
 //! [`Pipeline::execute_with_attribution`], then inspects which reducers
 //! actually resolved specifiers. The result is a recommended
-//! `soll.toml` that enables only the provisions and collectors
+//! `soll.toml` that enables only the provisions, collectors, and plugins
 //! the project actually needs.
 //!
 //! No bespoke detection heuristics — the existing reducers *are* the
 //! detection logic. If `FileRelativeReducer` resolves imports, the
-//! project needs `file-relative`. If no reducer resolves workspace
-//! imports, the project does not need `workspaces`.
+//! project needs `file-relative`. If `Rust` reducer resolves specifiers,
+//! the project needs the `rust` plugin. Plugin-contributed reducers are
+//! mapped back to their owning plugin via [`reducer_to_plugin`].
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use soll_graph::reducer::builtins::barrel_classifier::{BarrelInfo, BARREL_KEY};
 use soll_graph::reducer::pipeline::PipelineAttribution;
@@ -25,26 +26,46 @@ pub struct DiagnoseResult {
     pub reducer_wins: HashMap<String, usize>,
     /// Whether any graph node has a barrel annotation.
     pub has_barrel_annotations: bool,
+    /// Plugin names detected as active based on reducer attribution.
+    ///
+    /// Populated by mapping reducer names back to their owning plugin via
+    /// [`reducer_to_plugin`]. Only plugins whose reducers actually resolved
+    /// specifiers appear here. Plugins that contribute only graph reducers
+    /// or fact collectors (without specifier reducers) are not detected by
+    /// attribution alone.
+    pub detected_plugins: HashSet<String>,
 }
 
 impl DiagnoseResult {
     /// Builds a [`DiagnoseResult`] from pipeline attribution and graph state.
+    ///
+    /// Maps reducer wins to both provisions (core config) and plugins
+    /// (plugin config) for a complete `soll.toml` recommendation.
     pub fn from_attribution(attribution: &PipelineAttribution, graph: &ImportGraph) -> Self {
         let reducer_wins = attribution.specifier_wins.clone();
         let has_barrel_annotations = graph
             .nodes()
             .any(|node| node.annotations.get::<BarrelInfo>(BARREL_KEY).is_some());
+        let mut detected_plugins = HashSet::new();
+        for (reducer_name, count) in &reducer_wins {
+            if *count > 0 {
+                if let Some(plugin) = reducer_to_plugin(reducer_name) {
+                    detected_plugins.insert(plugin.to_owned());
+                }
+            }
+        }
         Self {
             reducer_wins,
             has_barrel_annotations,
+            detected_plugins,
         }
     }
 }
 
 /// Maps a reducer name to the config provision it belongs to.
 ///
-/// Returns `None` for reducers that are always-on (ExactMatch) or
-/// unknown reducers.
+/// Returns `None` for reducers that are always-on (ExactMatch),
+/// plugin-contributed reducers, or unknown reducers.
 fn reducer_to_provision(reducer_name: &str) -> Option<&'static str> {
     match reducer_name {
         "FileRelative" | "ExtensionProbe" => Some("file-relative"),
@@ -54,6 +75,40 @@ fn reducer_to_provision(reducer_name: &str) -> Option<&'static str> {
         _ => None,
     }
 }
+
+/// Maps a reducer name to the plugin that owns it.
+///
+/// Returns `None` for core reducers (ExactMatch, FileRelative, etc.)
+/// or unknown reducer names. The mapping covers specifier reducers
+/// contributed by built-in plugins. Graph reducers (JestConfig,
+/// VitestConfig, BunConfig) are not tracked in specifier attribution
+/// and therefore not included here.
+fn reducer_to_plugin(reducer_name: &str) -> Option<&'static str> {
+    match reducer_name {
+        "Kotlin" => Some("kotlin"),
+        "Php" => Some("php"),
+        "Rust" => Some("rust"),
+        "Gha" => Some("gha"),
+        "VitestAlias" => Some("vitest"),
+        _ => None,
+    }
+}
+
+/// All built-in plugin names, in standard registration order.
+///
+/// Used by [`generate_toml_recommendation`] to emit a `[plugins]` section
+/// that covers all built-in plugins, marking detected ones as `true` and
+/// undetected ones as `false`.
+const ALL_BUILTIN_PLUGINS: &[&str] = &[
+    "kotlin",
+    "php",
+    "rust",
+    "gha",
+    "jest",
+    "vitest",
+    "bun",
+    "dynamic-imports",
+];
 
 /// Generates a `soll.toml` recommendation from diagnose results.
 ///
@@ -133,6 +188,34 @@ pub fn generate_toml_recommendation(result: &DiagnoseResult) -> String {
     }
 
     lines.push(String::new());
+
+    // [plugins] section — recommend which plugins to enable/disable
+    // based on which plugin-contributed reducers resolved specifiers.
+    // Only emitted when at least one plugin was detected, to keep the
+    // output minimal for projects that don't use any plugin features.
+    if !result.detected_plugins.is_empty() {
+        lines.push("[plugins]".to_string());
+        for &plugin_name in ALL_BUILTIN_PLUGINS {
+            let detected = result.detected_plugins.contains(plugin_name);
+            if detected {
+                // Collect evidence: which reducers from this plugin contributed.
+                let evidence: Vec<String> = result
+                    .reducer_wins
+                    .iter()
+                    .filter(|(name, count)| {
+                        **count > 0 && reducer_to_plugin(name) == Some(plugin_name)
+                    })
+                    .map(|(name, count)| format!("# {name} resolved {count} specifier(s)"))
+                    .collect();
+                for comment in &evidence {
+                    lines.push(comment.clone());
+                }
+            }
+            lines.push(format!("{plugin_name} = {detected}"));
+        }
+        lines.push(String::new());
+    }
+
     lines.join("\n")
 }
 

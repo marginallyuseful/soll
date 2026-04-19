@@ -61,6 +61,7 @@ mod napi_config {
                 rust_test_filters: false,
             },
             cache: soll_core::config::CacheConfig::default(),
+            plugins: soll_core::plugin_config::PluginConfig::default(),
         };
 
         let input = BuildGraphInput {

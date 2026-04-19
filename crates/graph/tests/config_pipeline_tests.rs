@@ -159,12 +159,12 @@ mod config_pipeline_wiring {
 /// Tests for the config-driven pipeline composition with the full reducer ordering.
 mod core_pipeline_composition {
     use soll_core::config::SollConfig;
-    use soll_graph::compose::compose_pipeline;
+    use soll_graph::compose::{compose_pipeline, PluginReducers};
 
     #[test]
     fn always_includes_exact_match() {
         let cfg = SollConfig::default();
-        let pipeline = compose_pipeline(&cfg);
+        let pipeline = compose_pipeline(&cfg, PluginReducers::empty());
         let debug = format!("{:?}", pipeline);
         assert!(
             debug.contains("ExactMatch"),
@@ -178,7 +178,7 @@ mod core_pipeline_composition {
         cfg.resolve.file_relative = false;
         cfg.resolve.workspaces = false;
         cfg.analysis.barrels = false;
-        let pipeline = compose_pipeline(&cfg);
+        let pipeline = compose_pipeline(&cfg, PluginReducers::empty());
         let debug = format!("{:?}", pipeline);
         assert!(
             debug.contains("ExactMatch"),
@@ -189,7 +189,7 @@ mod core_pipeline_composition {
     #[test]
     fn file_relative_includes_file_relative_reducer() {
         let cfg = SollConfig::default(); // file_relative defaults to true
-        let pipeline = compose_pipeline(&cfg);
+        let pipeline = compose_pipeline(&cfg, PluginReducers::empty());
         let debug = format!("{:?}", pipeline);
         assert!(
             debug.contains("FileRelative"),
@@ -201,7 +201,7 @@ mod core_pipeline_composition {
     fn file_relative_false_excludes_file_relative_reducer() {
         let mut cfg = SollConfig::default();
         cfg.resolve.file_relative = false;
-        let pipeline = compose_pipeline(&cfg);
+        let pipeline = compose_pipeline(&cfg, PluginReducers::empty());
         let debug = format!("{:?}", pipeline);
         assert!(
             !debug.contains("FileRelative"),
@@ -212,7 +212,7 @@ mod core_pipeline_composition {
     #[test]
     fn file_relative_includes_extension_probe() {
         let cfg = SollConfig::default();
-        let pipeline = compose_pipeline(&cfg);
+        let pipeline = compose_pipeline(&cfg, PluginReducers::empty());
         let debug = format!("{:?}", pipeline);
         assert!(
             debug.contains("ExtensionProbe"),
@@ -224,7 +224,7 @@ mod core_pipeline_composition {
     fn file_relative_false_excludes_extension_probe() {
         let mut cfg = SollConfig::default();
         cfg.resolve.file_relative = false;
-        let pipeline = compose_pipeline(&cfg);
+        let pipeline = compose_pipeline(&cfg, PluginReducers::empty());
         let debug = format!("{:?}", pipeline);
         assert!(
             !debug.contains("ExtensionProbe"),
@@ -235,7 +235,7 @@ mod core_pipeline_composition {
     #[test]
     fn ordering_exact_match_before_file_relative() {
         let cfg = SollConfig::default();
-        let pipeline = compose_pipeline(&cfg);
+        let pipeline = compose_pipeline(&cfg, PluginReducers::empty());
         let debug = format!("{:?}", pipeline);
         let exact_pos = debug.find("ExactMatch").expect("ExactMatch missing");
         let relative_pos = debug.find("FileRelative").expect("FileRelative missing");
@@ -248,7 +248,7 @@ mod core_pipeline_composition {
     #[test]
     fn ordering_file_relative_before_extension_probe() {
         let cfg = SollConfig::default();
-        let pipeline = compose_pipeline(&cfg);
+        let pipeline = compose_pipeline(&cfg, PluginReducers::empty());
         let debug = format!("{:?}", pipeline);
         let relative_pos = debug.find("FileRelative").expect("FileRelative missing");
         let probe_pos = debug

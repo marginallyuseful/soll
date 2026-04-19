@@ -20,18 +20,18 @@
 use std::path::{Path, PathBuf};
 
 use soll_core::{FileId, MemoryFs, WorkspaceTopology};
-use soll_facts::custom::registry::FactCollectorRegistry;
 use soll_graph::affected::AffectedSet;
 use soll_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
 use soll_graph::reducer::cache::ReducerCache;
 use soll_graph::types::ImportGraph;
+use soll_plugin::registry::PluginRegistry;
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
 /// Builds an import graph from fixture files using the full pipeline.
 ///
-/// Uses `FactCollectorRegistry::with_defaults()` so the `JestConfigCollector`
-/// is active (required for jest config annotation extraction). Returns the
+/// Uses `PluginRegistry::with_defaults()` to obtain both the fact collector
+/// registry and plugin reducers (including `JestConfigReducer`). Returns the
 /// graph and interner for subsequent assertions.
 fn build_graph(
     root: &Path,
@@ -39,7 +39,9 @@ fn build_graph(
     files: &[PathBuf],
 ) -> (ImportGraph, soll_core::Interner) {
     let topology = WorkspaceTopology::new(root.to_path_buf(), vec![]);
-    let registry = FactCollectorRegistry::new().with_defaults();
+    let plugin_registry = PluginRegistry::new().with_defaults();
+    let registry = plugin_registry.build_fact_registry();
+    let plugin_reducers = plugin_registry.build_reducers();
     let input = PipelineInput {
         files,
         root,
@@ -55,6 +57,7 @@ fn build_graph(
     };
     let (result, _timing) = FactsPipelineBuilder::new()
         .with_registry(registry)
+        .with_plugin_reducers(plugin_reducers)
         .build(&input, &mut ReducerCache::new());
     (result.graph, result.interner)
 }

@@ -69,6 +69,15 @@ impl FactCollectorRegistry {
         self
     }
 
+    /// Appends a boxed collector to the registry and returns `self` for chaining.
+    ///
+    /// This variant accepts a pre-boxed trait object, used by [`PluginRegistry`]
+    /// when assembling collectors from multiple plugins.
+    pub fn add_boxed(mut self, collector: Box<dyn FactCollector>) -> Self {
+        self.collectors.push(collector);
+        self
+    }
+
     /// Registers the built-in collectors and returns `self` for chaining.
     ///
     /// Adds the following collectors in order:

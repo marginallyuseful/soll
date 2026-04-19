@@ -11,6 +11,7 @@ crate-type = ["cdylib", "rlib"]
 soll-core = { path = "../core" }
 soll-discovery = { path = "../discovery" }
 soll-graph = { path = "../graph" }
+soll-plugin = { path = "../plugin" }
 soll-resolver = { path = "../resolver" }
 soll-store = { path = "../store" }
 jni = "0.21"
