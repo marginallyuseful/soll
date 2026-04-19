@@ -3,14 +3,17 @@
  * Build script for @soll/jest.
  *
  * 1. Rewrites `-/` root-relative import paths via shared build-tools
- * 2. Strips types and emits .d.ts declarations via oxc-transform (isolatedDeclarations)
+ * 2. Produces dual-format output:
+ *    - ESM (.js) + sourcemap (.js.map) via oxc-transform
+ *    - CJS (.cjs) via esbuild transform
+ *    - Declarations (.d.ts + .d.cts) via oxc-transform isolatedDeclarations
  */
 
 import { execSync } from "node:child_process";
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { resolve, basename, join } from "node:path";
 import { transformSync } from "oxc-transform";
-import { getWorkspacePackages, rewriteImportPaths } from "@marginallyuseful/soll-build-tools";
+import { getWorkspacePackages, rewriteImportPaths, transformToCjs } from "@marginallyuseful/soll-build-tools";
 
 const __dirname = new URL(".", import.meta.url).pathname;
 const repoRoot = resolve(__dirname, "..", "..");
@@ -40,22 +43,32 @@ for (const file of SOURCE_FILES) {
   const rootRelPath = "packages/jest/" + file;
   const rewritten = rewriteImportPaths(source, rootRelPath, repoRoot, workspacePackages);
 
-  // Strip types and emit declarations using oxc-transform
+  // ESM output + declarations via oxc-transform
   const result = transformSync(absPath, rewritten, {
     sourcemap: true,
     typescript: { declaration: true },
   });
 
-  const outName = basename(file).replace(/\.ts$/, ".js");
-  const mapName = basename(file).replace(/\.ts$/, ".js.map");
-  const dtsName = basename(file).replace(/\.ts$/, ".d.ts");
-  writeFileSync(join(distDir, outName), result.code);
+  const stem = basename(file).replace(/\.ts$/, "");
+  writeFileSync(join(distDir, stem + ".js"), result.code);
   if (result.map) {
-    writeFileSync(join(distDir, mapName), JSON.stringify(result.map));
+    writeFileSync(join(distDir, stem + ".js.map"), JSON.stringify(result.map));
   }
   if (result.declaration) {
-    writeFileSync(join(distDir, dtsName), result.declaration);
+    writeFileSync(join(distDir, stem + ".d.ts"), result.declaration);
+    writeFileSync(join(distDir, stem + ".d.cts"), result.declaration);
   }
+
+  // CJS output via esbuild
+  let cjsCode = transformToCjs(result.code, stem + ".js");
+  // esbuild converts `import.meta` to an empty object `const import_meta = {}`
+  // in CJS output, which breaks `createRequire(import.meta.url)`. Patch it to
+  // provide a proper file URL derived from `__filename`.
+  cjsCode = cjsCode.replace(
+    "const import_meta = {};",
+    'const import_meta = { url: require("url").pathToFileURL(__filename).href };',
+  );
+  writeFileSync(join(distDir, stem + ".cjs"), cjsCode);
 }
 
 // Ensure crates/napi/dist/index.d.ts exists (required by the -/ path alias at build time).
