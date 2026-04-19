@@ -32,5 +32,6 @@ pub fn default_plugins() -> Vec<Box<dyn Plugin>> {
         Box::new(vitest::VitestPlugin),
         Box::new(bun::BunPlugin),
         Box::new(dynamic_imports::DynamicImportsPlugin),
+        Box::new(generated::GeneratedPlugin),
     ]
 }
