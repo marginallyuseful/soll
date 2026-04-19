@@ -278,10 +278,6 @@ fn extract_oversized_file_returns_fact_with_hash_only() {
         fact.parsed.dynamic_imports.is_empty(),
         "oversized file fact must have no dynamic imports"
     );
-    assert!(
-        fact.parsed.virtual_nodes.is_empty(),
-        "oversized file fact must have no virtual nodes"
-    );
 }
 
 #[test]

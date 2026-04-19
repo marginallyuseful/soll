@@ -1,9 +1,8 @@
 //! Tests for GitHub Actions annotation propagation in the import graph.
 //!
-//! Verifies that GitHub Actions workflow files produce file-level nodes (not
-//! virtual nodes) in the graph, that annotations from the parser are propagated
-//! onto graph nodes, and that `uses:` creates edges from the workflow file node
-//! to action file nodes.
+//! Verifies that GitHub Actions workflow files produce file-level nodes in the
+//! graph, that annotations from the parser are propagated onto graph nodes, and
+//! that `uses:` creates edges from the workflow file node to action file nodes.
 
 use std::path::Path;
 
@@ -38,7 +37,7 @@ fn build_gha_graph(
 }
 
 #[test]
-fn gha_workflow_produces_file_node_not_virtual_nodes() {
+fn gha_workflow_produces_single_file_node() {
     let mut fs = MemoryFs::new();
     fs.add_file(
         "/p/.github/workflows/ci.yml",
@@ -68,14 +67,14 @@ jobs:
         "workflow file must have its own graph node"
     );
 
-    // No virtual nodes (paths containing '#') should exist.
+    // No fragment nodes (paths containing '#') should exist.
     let hash_nodes: Vec<_> = graph
         .nodes()
         .filter(|n| n.path.as_str().contains('#'))
         .collect();
     assert!(
         hash_nodes.is_empty(),
-        "no virtual nodes (with '#') should exist, found: {:?}",
+        "no fragment nodes (with '#') should exist, found: {:?}",
         hash_nodes.iter().map(|n| n.path.as_str()).collect::<Vec<_>>()
     );
 }

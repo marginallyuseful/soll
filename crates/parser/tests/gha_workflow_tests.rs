@@ -20,28 +20,6 @@ fn parse_workflow(source: &str) -> (soll_parser::ParsedFile, Interner, Diagnosti
 }
 
 #[test]
-fn workflow_produces_no_virtual_nodes() {
-    let yaml = r#"
-name: CI
-on: push
-jobs:
-  build:
-    runs-on: ubuntu-latest
-    steps:
-      - run: cargo build
-  test:
-    runs-on: ubuntu-latest
-    steps:
-      - run: cargo test
-"#;
-    let (parsed, _, _) = parse_workflow(yaml);
-    assert!(
-        parsed.virtual_nodes.is_empty(),
-        "workflow must produce no virtual nodes"
-    );
-}
-
-#[test]
 fn workflow_has_all_jobs_annotation() {
     let yaml = r#"
 on: push
@@ -271,7 +249,6 @@ jobs:
 fn invalid_yaml_produces_empty_result() {
     let yaml = "not: [valid: yaml: {";
     let (parsed, _, _) = parse_workflow(yaml);
-    assert!(parsed.virtual_nodes.is_empty());
     assert!(parsed.imports.is_empty());
     assert!(parsed.annotations.is_empty());
 }

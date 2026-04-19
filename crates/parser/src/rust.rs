@@ -421,7 +421,6 @@ impl LanguageParser for RustParser {
             exports,
             dynamic_imports: vec![],
             annotations,
-            virtual_nodes: vec![],
         }
     }
 }

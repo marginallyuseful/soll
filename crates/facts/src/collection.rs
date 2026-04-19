@@ -884,30 +884,8 @@ fn table_remap_dynamic_import(rec: &mut DynamicImportRecord, table: &[InternId])
     rec.specifier = table_remap_module_specifier(rec.specifier, table);
 }
 
-/// Remaps a [`VirtualNode`] in-place, translating all [`InternId`]-based fields
-/// via a pre-built remap table.
-///
-/// The virtual node's `path` field is a plain `String` and does not require
-/// remapping. Only its `imports`, `exports`, and `dynamic_imports` carry
-/// [`InternId`]-based types that reference the local interner.
-fn table_remap_virtual_node(vnode: &mut soll_parser::types::VirtualNode, table: &[InternId]) {
-    for rec in &mut vnode.imports {
-        table_remap_import_record(rec, table);
-    }
-    for rec in &mut vnode.exports {
-        table_remap_export_record(rec, table);
-    }
-    for rec in &mut vnode.dynamic_imports {
-        table_remap_dynamic_import(rec, table);
-    }
-}
-
 /// Remaps a [`ParsedFile`] in-place, translating all [`InternId`]-based fields
 /// via a pre-built remap table.
-///
-/// Includes remapping of `virtual_nodes`, which carry their own import/export
-/// records with local [`InternId`] references that must be translated into the
-/// shared interner's ID space.
 fn table_remap_parsed_file(parsed: &mut ParsedFile, table: &[InternId]) {
     parsed.file_id = table_remap_file_id(parsed.file_id, table);
     for rec in &mut parsed.imports {
@@ -918,9 +896,6 @@ fn table_remap_parsed_file(parsed: &mut ParsedFile, table: &[InternId]) {
     }
     for rec in &mut parsed.dynamic_imports {
         table_remap_dynamic_import(rec, table);
-    }
-    for vnode in &mut parsed.virtual_nodes {
-        table_remap_virtual_node(vnode, table);
     }
 }
 

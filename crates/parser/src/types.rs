@@ -75,29 +75,6 @@ pub struct DynamicImportRecord {
     pub span: Span,
 }
 
-/// A virtual sub-file node produced by parsers that split one source file
-/// into multiple graph nodes (e.g., GitHub Actions workflow jobs).
-///
-/// Each `VirtualNode` becomes its own `FileNode` in the import graph. The
-/// parent file does not get a node — only its virtual children do.
-#[derive(Debug, Clone)]
-pub struct VirtualNode {
-    /// Root-relative virtual path with fragment separator (e.g.,
-    /// `.github/workflows/ci.yml#build-cli`).
-    pub path: String,
-    /// Import records extracted from this virtual node's scope.
-    pub imports: Vec<ImportRecord>,
-    /// Export records (typically empty for CI job nodes).
-    pub exports: Vec<ExportRecord>,
-    /// Dynamic import records (typically empty for CI job nodes).
-    pub dynamic_imports: Vec<DynamicImportRecord>,
-    /// Node-level annotations (e.g., `gha.job` for CI job metadata).
-    pub annotations: Annotations,
-    /// Canonical bytes used for content-hash computation during structural diff.
-    /// Includes the job's YAML subtree plus workflow-level shared keys.
-    pub content_hash_input: Vec<u8>,
-}
-
 /// The complete parse result for a single source file.
 ///
 /// Produced by [`parse_typescript`](crate::typescript::parse_typescript) and
@@ -118,9 +95,4 @@ pub struct ParsedFile {
     /// Consumers read typed values via [`Annotations::get`]. Unknown keys are
     /// silently ignored, so parsers can add new keys without breaking consumers.
     pub annotations: Annotations,
-    /// Virtual sub-file nodes. Non-empty only for file types that produce
-    /// multiple graph nodes from a single source file (e.g., GHA workflow
-    /// jobs). When non-empty, the file itself does NOT get a graph node —
-    /// only the virtual nodes do.
-    pub virtual_nodes: Vec<VirtualNode>,
 }

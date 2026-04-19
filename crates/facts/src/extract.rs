@@ -47,7 +47,7 @@ pub(crate) const MAX_PARSE_SIZE: usize = 100 * 1024;
 ///
 /// Files exceeding [`MAX_PARSE_SIZE`] are included as leaf nodes: they get a
 /// content hash for change detection but have empty `imports`, `exports`,
-/// `dynamic_imports`, and `virtual_nodes`. An [`ErrorCode::OversizedFile`]
+/// `dynamic_imports`. An [`ErrorCode::OversizedFile`]
 /// diagnostic is pushed and `Some(FileFact)` is returned.
 ///
 /// JSON and TOML data files (`FileCategory::Data(DataLanguage::Json)` and
@@ -170,7 +170,6 @@ pub fn extract_file_fact(
                     exports: vec![],
                     dynamic_imports: vec![],
                     annotations: soll_core::annotations::Annotations::new(),
-                    virtual_nodes: vec![],
                 },
                 annotations: soll_core::annotations::Annotations::new(),
             });
@@ -646,7 +645,6 @@ fn extract_data_file(
         exports: Vec::new(),
         dynamic_imports: Vec::new(),
         annotations: Annotations::new(),
-        virtual_nodes: Vec::new(),
     };
 
     // Run each collector whose data_file_filter matches this path.

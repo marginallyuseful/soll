@@ -120,7 +120,6 @@ fn parser_types_parsed_file_construction() {
         exports: vec![],
         dynamic_imports: vec![],
         annotations: Annotations::new(),
-        virtual_nodes: vec![],
     };
 
     assert_eq!(parsed.file_id, file_id);
@@ -155,32 +154,3 @@ fn parser_types_import_record_equality() {
     assert_eq!(r1, r2);
 }
 
-#[test]
-fn parsed_file_virtual_nodes_empty_by_default() {
-    let mut interner = soll_core::Interner::new();
-    let path = soll_core::RootRelativePath::new("test.ts");
-    let file_id = soll_core::FileId::from_root_relative(&path, &mut interner);
-    let parsed = soll_parser::ParsedFile {
-        file_id,
-        imports: vec![],
-        exports: vec![],
-        dynamic_imports: vec![],
-        annotations: soll_core::Annotations::new(),
-        virtual_nodes: vec![],
-    };
-    assert!(parsed.virtual_nodes.is_empty());
-}
-
-#[test]
-fn virtual_node_construction() {
-    let node = soll_parser::VirtualNode {
-        path: ".github/workflows/ci.yml#build-cli".to_string(),
-        imports: vec![],
-        exports: vec![],
-        dynamic_imports: vec![],
-        annotations: soll_core::Annotations::new(),
-        content_hash_input: b"test-content".to_vec(),
-    };
-    assert_eq!(node.path, ".github/workflows/ci.yml#build-cli");
-    assert!(!node.content_hash_input.is_empty());
-}

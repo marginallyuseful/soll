@@ -47,10 +47,6 @@ runs:
     - uses: ./.github/actions/upload-artifact
 "#;
     let (parsed, interner, _) = parse_action(yaml);
-    assert!(
-        parsed.virtual_nodes.is_empty(),
-        "action files produce no virtual nodes"
-    );
     assert_eq!(parsed.imports.len(), 2);
 
     let specifiers: Vec<&str> = parsed

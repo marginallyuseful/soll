@@ -109,7 +109,6 @@ impl LanguageParser for GitHubActionsParser {
                     exports: vec![],
                     dynamic_imports: vec![],
                     annotations: Annotations::new(),
-                    virtual_nodes: vec![],
                 };
             }
         };
@@ -197,14 +196,12 @@ fn parse_composite_action(
         exports: vec![],
         dynamic_imports: vec![],
         annotations: Annotations::new(),
-        virtual_nodes: vec![],
     }
 }
 
 /// Parses a workflow file and produces a single [`ParsedFile`] with annotations.
 ///
-/// Instead of creating virtual nodes per job, this function stores all job
-/// metadata as four annotations on the file:
+/// Stores all job metadata as four annotations on the file:
 /// - `gha.all_jobs` — `Vec<GhaJobInfo>` with full metadata per job
 /// - `gha.job_hashes` — `HashMap<String, Vec<u8>>` with BLAKE3 hash per job
 /// - `gha.needs_graph` — `HashMap<String, Vec<String>>` with needs deps per job
@@ -227,8 +224,7 @@ fn parse_workflow(
                 exports: vec![],
                 dynamic_imports: vec![],
                 annotations: Annotations::new(),
-                virtual_nodes: vec![],
-            };
+                    };
         }
     };
 
@@ -316,7 +312,6 @@ fn parse_workflow(
         exports: vec![],
         dynamic_imports: vec![],
         annotations,
-        virtual_nodes: vec![],
     }
 }
 
