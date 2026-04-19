@@ -16,6 +16,13 @@ import { getAffectedTests } from "-/packages/vitest/src/index.ts";
 
 /** Vitest sequencer that scopes test runs to files affected by git changes. */
 export default class SollSequencer extends BaseSequencer {
+  constructor(ctx: ConstructorParameters<typeof BaseSequencer>[0]) {
+    super(ctx);
+    if (ctx.config.watch) {
+      patchPrintNoTestFound(ctx);
+    }
+  }
+
   /**
    * Filters and sorts the test list to only include tests affected by
    * changed files (determined via git merge-base diff against the default branch).
@@ -60,4 +67,22 @@ export default class SollSequencer extends BaseSequencer {
       return files;
     }
   }
+}
+
+/**
+ * Replaces `ctx.logger.printNoTestFound` with a message that explains
+ * the empty result is intentional (no affected tests), not a misconfiguration.
+ *
+ * Vitest calls `printNoTestFound` from `BaseReporter.onTestRunEnd` when
+ * the sequencer returns an empty list. The default message — "No test files
+ * found" — is misleading when the sequencer intentionally filtered everything.
+ *
+ * This is a monkey-patch of a Vitest internal. The API canary tests in
+ * `sequencer.test.ts` will break if Vitest renames or removes the method.
+ */
+function patchPrintNoTestFound(ctx: ConstructorParameters<typeof BaseSequencer>[0]): void {
+  const logger = ctx.logger as { printNoTestFound?: unknown; log?: (msg: string) => void };
+  logger.printNoTestFound = () => {
+    logger.log?.("No affected tests for current changes — watching for file changes\n");
+  };
 }

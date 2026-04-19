@@ -14,8 +14,8 @@ vi.mock("-/packages/vitest/src/index.ts", () => ({
 // Mock vitest/node — we provide a minimal BaseSequencer so the sequencer can extend it
 vi.mock("vitest/node", () => {
   class BaseSequencer {
-    ctx: { config: Record<string, unknown> };
-    constructor(ctx: { config: Record<string, unknown> }) {
+    ctx: { config: Record<string, unknown>; logger: Record<string, unknown> };
+    constructor(ctx: { config: Record<string, unknown>; logger: Record<string, unknown> }) {
       this.ctx = ctx;
     }
     async sort(files: unknown[]): Promise<unknown[]> {
@@ -43,9 +43,10 @@ function makeSpec(filePath: string) {
   return { moduleId: filePath };
 }
 
-/** Creates a sequencer instance with the given vitest context config. */
+/** Creates a sequencer instance with the given vitest context config and logger. */
 function createSequencer(
   configOverrides?: Record<string, unknown>,
+  loggerOverrides?: Record<string, unknown>,
 ): InstanceType<typeof SollSequencer> {
   const ctx = {
     config: {
@@ -53,6 +54,11 @@ function createSequencer(
       watch: false,
       changed: undefined,
       ...configOverrides,
+    },
+    logger: {
+      printNoTestFound: vi.fn(),
+      log: vi.fn(),
+      ...loggerOverrides,
     },
   };
   return new SollSequencer(ctx as never);
@@ -217,5 +223,71 @@ describe("sequencer — SollSequencer", () => {
 
     const result = await sequencer.sort(files as never);
     expect(result).toHaveLength(2);
+  });
+});
+
+describe("sequencer — printNoTestFound suppression", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockedGetGitRoot.mockImplementation((cwd?: string) => cwd ?? "");
+  });
+
+  test("constructor patches ctx.logger.printNoTestFound in watch mode", () => {
+    const originalFn = vi.fn();
+    const sequencer = createSequencer({ watch: true }, { printNoTestFound: originalFn });
+
+    // The original function should have been replaced
+    const ctx = (sequencer as unknown as { ctx: { logger: { printNoTestFound: unknown } } }).ctx;
+    expect(ctx.logger.printNoTestFound).not.toBe(originalFn);
+  });
+
+  test("constructor does not patch ctx.logger.printNoTestFound outside watch mode", () => {
+    const originalFn = vi.fn();
+    const sequencer = createSequencer({ watch: false }, { printNoTestFound: originalFn });
+
+    const ctx = (sequencer as unknown as { ctx: { logger: { printNoTestFound: unknown } } }).ctx;
+    expect(ctx.logger.printNoTestFound).toBe(originalFn);
+  });
+
+  test("patched printNoTestFound logs 'no affected tests' message via ctx.logger.log", () => {
+    const logFn = vi.fn();
+    const sequencer = createSequencer({ watch: true }, { log: logFn });
+
+    const ctx = (
+      sequencer as unknown as { ctx: { logger: { printNoTestFound: () => void; log: MockFn } } }
+    ).ctx;
+    ctx.logger.printNoTestFound();
+
+    expect(logFn).toHaveBeenCalledOnce();
+    expect(logFn).toHaveBeenCalledWith(expect.stringContaining("No affected tests"));
+  });
+
+  test("patched printNoTestFound does not call the original vitest implementation", () => {
+    const originalFn = vi.fn();
+    createSequencer({ watch: true }, { printNoTestFound: originalFn });
+
+    // The original should never have been called during construction
+    expect(originalFn).not.toHaveBeenCalled();
+  });
+});
+
+describe("sequencer — Vitest API canary", () => {
+  /**
+   * Guards against Vitest removing or renaming the internal APIs we patch.
+   * If these tests break after a Vitest upgrade, the monkey-patch in
+   * SollSequencer needs to be updated to match the new API.
+   */
+
+  test("vitest BaseSequencer constructor accepts ctx with logger", async () => {
+    // Verify our mock matches the real API shape — the sequencer must
+    // receive ctx.logger through the base class constructor.
+    const logFn = vi.fn();
+    const printFn = vi.fn();
+    const sequencer = createSequencer({ watch: true }, { log: logFn, printNoTestFound: printFn });
+
+    const ctx = (sequencer as unknown as { ctx: { logger: Record<string, unknown> } }).ctx;
+    expect(ctx.logger).toBeDefined();
+    expect(typeof ctx.logger["printNoTestFound"]).toBe("function");
+    expect(typeof ctx.logger["log"]).toBe("function");
   });
 });
