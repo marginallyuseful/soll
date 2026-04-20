@@ -570,9 +570,9 @@ impl SollInner {
             })
             .collect();
 
-        // Config hash from an empty GeneratedConfig (explicit stamping,
-        // no glob patterns needed).
-        let config_hash = GeneratedConfig { files: vec![] }.content_hash();
+        // Load the generated config from soll.toml so the config hash matches
+        // what the CLI computes in `soll check generated --strict`.
+        let config_hash = Self::load_generated_config(&self.root).content_hash();
 
         Some(compute_input_hash(
             &source_files,
@@ -614,6 +614,28 @@ impl SollInner {
             return compute_composite_hashes(&lockfile);
         }
         HashMap::new()
+    }
+
+    /// Loads `GeneratedConfig` from soll.toml at the given root.
+    ///
+    /// Parses the `[plugins.generated]` table from the raw TOML. Returns an
+    /// empty config (no files) when soll.toml does not exist or lacks the
+    /// section. Mirrors `load_generated_config` in the CLI.
+    fn load_generated_config(root: &std::path::Path) -> GeneratedConfig {
+        let config_path = root.join("soll.toml");
+        let content = match std::fs::read_to_string(&config_path) {
+            Ok(c) => c,
+            Err(_) => return GeneratedConfig { files: vec![] },
+        };
+        let table: toml::Value = match toml::from_str(&content) {
+            Ok(t) => t,
+            Err(_) => return GeneratedConfig { files: vec![] },
+        };
+        table
+            .get("plugins")
+            .and_then(|p| p.get("generated"))
+            .and_then(|v| v.clone().try_into::<GeneratedConfig>().ok())
+            .unwrap_or(GeneratedConfig { files: vec![] })
     }
 }
 
