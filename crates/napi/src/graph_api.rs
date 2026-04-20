@@ -8,6 +8,7 @@
 //! for unit testing without the napi runtime. The `#[napi]` wrapper
 //! is excluded from test builds (`#[cfg(not(test))]`).
 
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -26,8 +27,13 @@ use soll_discovery::SourceSnapshot;
 use soll_graph::facts_pipeline::{FactsPipelineBuilder, GraphBuildResult, PipelineInput};
 use soll_graph::reducer::cache::ReducerCache;
 use soll_graph::types::{FileEdge, FileNode};
+use soll_lockfile::composite::compute_composite_hashes;
+use soll_lockfile::parser::parser_for_path;
+use soll_lockfile::types::PackageCompositeHash;
 use soll_plugin::builtins::generated::comment_syntax::CommentSyntax;
+use soll_plugin::builtins::generated::config::GeneratedConfig;
 use soll_plugin::builtins::generated::header::{parse_header, replace_or_prepend_header};
+use soll_plugin::builtins::generated::input_hash::compute_input_hash;
 use soll_resolver::extension_probing::{build_extension_index, ExtensionIndex};
 use soll_store::git_cache::GitCache;
 use soll_store::traits::BlobCache;
@@ -468,6 +474,146 @@ impl SollInner {
         }
 
         file_id
+    }
+
+    /// Computes the full input hash for a generated dist file.
+    ///
+    /// BFS-walks from the dist file's node plus the given source entrypoints
+    /// through the graph's import edges, collecting content hashes and
+    /// external dependency composite hashes. The result is a 16-character
+    /// lowercase hex string compatible with the CLI's `soll config generated`
+    /// hash.
+    ///
+    /// Returns `None` if the dist file is not in the graph.
+    pub fn compute_generated_hash(&self, dist_path: &str, sources: &[String]) -> Option<String> {
+        let graph = &self.result.graph;
+        let interner = &self.result.interner;
+
+        // Look up the dist file in the graph.
+        let dist_intern_id = interner.lookup(dist_path)?;
+        let dist_file_id = FileId::new(dist_intern_id);
+
+        // BFS-walk transitive imports from the dist file + entrypoints.
+        let mut visited: HashSet<FileId> = HashSet::new();
+        let mut queue: VecDeque<FileId> = VecDeque::new();
+        visited.insert(dist_file_id);
+        queue.push_back(dist_file_id);
+
+        // Seed entrypoints into the BFS.
+        for ep in sources {
+            if let Some(ep_intern_id) = interner.lookup(ep.as_str()) {
+                let ep_file_id = FileId::new(ep_intern_id);
+                if graph.node(ep_file_id).is_some() && visited.insert(ep_file_id) {
+                    queue.push_back(ep_file_id);
+                }
+            }
+        }
+
+        while let Some(current) = queue.pop_front() {
+            for edge in graph.imports(current) {
+                if visited.insert(edge.to) {
+                    queue.push_back(edge.to);
+                }
+            }
+        }
+
+        // Build content hash lookup from the result.
+        let hash_lookup: HashMap<&str, [u8; 8]> = self
+            .result
+            .content_hashes
+            .iter()
+            .map(|(path, hash)| (path.as_str(), *hash))
+            .collect();
+
+        // Collect content hashes for all visited files except the dist file.
+        let source_files: Vec<(&str, [u8; 8])> = visited
+            .iter()
+            .filter(|&&fid| fid != dist_file_id)
+            .filter_map(|&fid| {
+                let node = graph.node(fid)?;
+                let path = node.path.as_str();
+                let content_hash = hash_lookup.get(path)?;
+                Some((path, *content_hash))
+            })
+            .collect();
+
+        // Build file-to-externals index.
+        let mut file_to_externals: HashMap<FileId, Vec<String>> = HashMap::new();
+        for (pkg_name, file_ids) in graph.external_imported_by_iter() {
+            for &file_id in file_ids {
+                file_to_externals
+                    .entry(file_id)
+                    .or_default()
+                    .push(pkg_name.to_string());
+            }
+        }
+
+        // Load lockfile hashes.
+        let lockfile_hashes = Self::load_lockfile_hashes(&self.root);
+
+        // Collect external dep composite hashes.
+        let mut seen_packages: HashSet<&str> = HashSet::new();
+        let external_deps: Vec<(&str, [u8; 32])> = visited
+            .iter()
+            .filter(|&&fid| fid != dist_file_id)
+            .flat_map(|fid| {
+                file_to_externals
+                    .get(fid)
+                    .map(|v| v.as_slice())
+                    .unwrap_or(&[])
+            })
+            .filter(|pkg_name| seen_packages.insert(pkg_name.as_str()))
+            .filter_map(|pkg_name| {
+                lockfile_hashes
+                    .get(pkg_name.as_str())
+                    .map(|h| (pkg_name.as_str(), h.0))
+            })
+            .collect();
+
+        // Config hash from an empty GeneratedConfig (explicit stamping,
+        // no glob patterns needed).
+        let config_hash = GeneratedConfig { files: vec![] }.content_hash();
+
+        Some(compute_input_hash(
+            &source_files,
+            &external_deps,
+            config_hash,
+        ))
+    }
+
+    /// Probes the workspace root for known lockfile names and computes
+    /// composite hashes for all packages found.
+    ///
+    /// Returns an empty map if no lockfile is found or parsing fails.
+    /// Mirrors `load_lockfile_hashes_for_stamp` in the CLI.
+    fn load_lockfile_hashes(root: &std::path::Path) -> HashMap<String, PackageCompositeHash> {
+        const LOCKFILE_NAMES: &[&str] = &[
+            "pnpm-lock.yaml",
+            "package-lock.json",
+            "yarn.lock",
+            "bun.lock",
+        ];
+
+        for &name in LOCKFILE_NAMES {
+            let lockfile_path = root.join(name);
+            if !lockfile_path.is_file() {
+                continue;
+            }
+            let content = match std::fs::read_to_string(&lockfile_path) {
+                Ok(c) => c,
+                Err(_) => continue,
+            };
+            let parser = match parser_for_path(&lockfile_path) {
+                Some(p) => p,
+                None => continue,
+            };
+            let lockfile = match parser.parse(&content) {
+                Ok(lf) => lf,
+                Err(_) => continue,
+            };
+            return compute_composite_hashes(&lockfile);
+        }
+        HashMap::new()
     }
 }
 
