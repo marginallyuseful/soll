@@ -46,12 +46,7 @@ for (const name of actionNames) {
       const sourceRel = relative(soll.root, entrypoint);
       const content = await output.text();
       const hash = soll.instance.computeGeneratedHash(distRel, [sourceRel]);
-      const stamped = soll.instance.stampGeneratedContent(
-        content,
-        [sourceRel],
-        hash,
-        "js",
-      );
+      const stamped = soll.instance.stampGeneratedContent(content, [sourceRel], hash, "js");
       await Bun.write(output.path, stamped);
       console.log(`Built and stamped ${distRel}`);
     } else {
