@@ -6,6 +6,9 @@
     "server": "bun run server.ts",
     "test": "bunx playwright test"
   },
+  "dependencies": {
+    "@marginallyuseful/soll-native": "file:../../crates/napi"
+  },
   "devDependencies": {
     "@playwright/test": "^1.52.0",
     "@types/bun": "latest"

@@ -1,0 +1,18 @@
+{
+  "hypothesis": "confirmed",
+  "napiLoads": true,
+  "affectedSetComputed": true,
+  "envPropagates": true,
+  "fileFallbackWorks": true,
+  "affectedFileCount": 1,
+  "diagnostics": [],
+  "evidence": "napi loaded in globalSetup; getAffectedFiles returned 1 affected files; SOLL_SELECTION_PATH env var propagated to worker fixture; home.spec.ts was skipped (1 skipped, 0 passed); file-based fallback also skipped tests (1 skipped)",
+  "selectionFileContents": {
+    "napiLoaded": true,
+    "affectedFileCount": 1,
+    "diagnosticCount": 0,
+    "affectedFiles": [
+      "other.spec.ts"
+    ]
+  }
+}
