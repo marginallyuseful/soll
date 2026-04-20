@@ -724,6 +724,61 @@ impl Soll {
         self.graph_result = result.clone();
         Ok(result)
     }
+
+    /// Parses the `@soll-generated` header from a dist file on disk.
+    ///
+    /// `dist_path` is root-relative. Returns `null` when no complete
+    /// header is found, the file doesn't exist, or the extension is
+    /// not recognised.
+    #[napi]
+    pub fn get_generated_header(
+        &self,
+        dist_path: String,
+    ) -> Option<crate::conversions::JsParsedHeader> {
+        self.inner
+            .get_generated_header(&dist_path)
+            .map(|h| crate::conversions::JsParsedHeader {
+                sources: h.sources,
+                hash: h.hash,
+            })
+    }
+
+    /// Computes the full input hash for a generated dist file.
+    ///
+    /// Uses the instance's graph to BFS-walk transitive imports from
+    /// the given source entrypoints. Returns a 16-char hex string.
+    /// Throws if the dist file is not in the graph.
+    #[napi]
+    pub fn compute_generated_hash(
+        &self,
+        dist_path: String,
+        sources: Vec<String>,
+    ) -> napi::Result<String> {
+        self.inner
+            .compute_generated_hash(&dist_path, &sources)
+            .ok_or_else(|| {
+                napi::Error::from_reason(format!("dist file '{}' not found in graph", dist_path))
+            })
+    }
+
+    /// Stamps content with a `@soll-generated` header.
+    ///
+    /// Pure string manipulation — no disk I/O. `extension` is the bare
+    /// file extension (e.g. `"js"`). Throws if the extension is not
+    /// recognised.
+    #[napi]
+    pub fn stamp_generated_content(
+        &self,
+        content: String,
+        sources: Vec<String>,
+        hash: String,
+        extension: String,
+    ) -> napi::Result<String> {
+        let source_refs: Vec<&str> = sources.iter().map(String::as_str).collect();
+        self.inner
+            .stamp_generated_content(&content, &source_refs, &hash, &extension)
+            .map_err(napi::Error::from_reason)
+    }
 }
 
 // ── Standalone napi-exported functions ────────────────────────────────────────
