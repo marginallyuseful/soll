@@ -139,16 +139,6 @@ Check the `errors` array for diagnostics. Common fixes:
 - **Path alias not found** — ensure your `tsconfig.json` `paths` entries are correct and `tsconfig-paths` is enabled
 - **Workspace package not resolved** — enable the `workspaces` provision
 
-### Debug mode
-
-For more detail on what soll is doing:
-
-```bash
-soll inspect src/problem-file.ts --debug
-```
-
-This includes barrel file warnings and other informational diagnostics.
-
 ### Start fresh
 
 To bypass the cache and re-parse everything:

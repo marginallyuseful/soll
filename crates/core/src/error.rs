@@ -54,8 +54,7 @@ pub enum ErrorCode {
 
 impl ErrorCode {
     /// Returns `true` for diagnostic codes that are informational warnings
-    /// rather than errors. Warnings are hidden from CLI output by default
-    /// and only shown with `--debug`.
+    /// rather than errors.
     pub fn is_warning(&self) -> bool {
         matches!(
             self,

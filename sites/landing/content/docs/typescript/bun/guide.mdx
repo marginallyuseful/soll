@@ -166,11 +166,7 @@ Expected. On the first run after install (or after clearing the cache), soll par
 
 To confirm the cache is being used:
 
-```bash
-soll affected --base main --debug
-```
-
-Look for `cache hit` entries in the output. If you see mostly `cache miss`, run `soll diagnose --write` to ensure the cache is configured correctly.
+Look at the `timing` field in the JSON output. If parse times are high, run `soll diagnose --write` to ensure the cache is configured correctly.
 
 To force a full rebuild:
 
