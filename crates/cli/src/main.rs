@@ -264,13 +264,6 @@ struct AffectedArgs {
     #[arg(long)]
     collectors: Option<String>,
 
-    /// Include debug-level diagnostics (barrel warnings, etc.) in the errors array.
-    ///
-    /// By default, informational warnings are hidden from the output.
-    /// Pass `--debug` to include them.
-    #[arg(long)]
-    debug: bool,
-
     /// Disable the on-disk facts cache. Every file will be parsed fresh.
     #[arg(long)]
     no_cache: bool,
@@ -321,10 +314,6 @@ struct InspectArgs {
     /// - Omitting the flag — no collectors run (core import/export only).
     #[arg(long)]
     collectors: Option<String>,
-
-    /// Include debug-level diagnostics (barrel warnings, etc.) in the errors array.
-    #[arg(long)]
-    debug: bool,
 
     /// Disable the on-disk facts cache. Every file will be parsed fresh.
     #[arg(long)]
@@ -516,7 +505,6 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
         .diagnostics
         .diagnostics()
         .iter()
-        .filter(|d| args.debug || !d.is_warning())
         .map(|d| CliError {
             code: "DIAGNOSTIC".to_string(),
             message: d.message.clone(),
@@ -541,32 +529,25 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
             Some(rel) => match interner.lookup(rel.as_str()) {
                 Some(id) => changed_ids.push(soll_core::FileId::new(id)),
                 None => {
-                    if args.debug {
-                        errors.push(CliError {
-                            code: "CHANGED_FILE_NOT_IN_GRAPH".to_string(),
-                            message: format!("changed file not in graph: {}", path.display()),
-                            file: Some(path.display().to_string()),
-                            line: None,
-                            column: None,
-                            help: None,
-                        });
-                    }
-                }
-            },
-            None => {
-                if args.debug {
                     errors.push(CliError {
                         code: "CHANGED_FILE_NOT_IN_GRAPH".to_string(),
-                        message: format!(
-                            "changed file not under workspace root: {}",
-                            path.display()
-                        ),
+                        message: format!("changed file not in graph: {}", path.display()),
                         file: Some(path.display().to_string()),
                         line: None,
                         column: None,
                         help: None,
                     });
                 }
+            },
+            None => {
+                errors.push(CliError {
+                    code: "CHANGED_FILE_NOT_IN_GRAPH".to_string(),
+                    message: format!("changed file not under workspace root: {}", path.display()),
+                    file: Some(path.display().to_string()),
+                    line: None,
+                    column: None,
+                    help: None,
+                });
             }
         }
     }
@@ -1088,13 +1069,28 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
             inspected_file: None,
             root: &graph_input.root,
         };
+        let build_errors: Vec<serde_json::Value> = graph_input
+            .result
+            .diagnostics
+            .diagnostics()
+            .iter()
+            .map(|d| {
+                serde_json::json!({
+                    "code": "DIAGNOSTIC",
+                    "message": d.message,
+                    "file": d.file,
+                    "line": d.location.map(|l| l.line),
+                    "column": d.location.map(|l| l.column),
+                })
+            })
+            .collect();
         match plugin.inspect_projection(&projection_ctx) {
             Some(data) => {
                 let json_value = serde_json::to_value(&*data).map_err(|_| 1i32)?;
                 let envelope = serde_json::json!({
                     "ok": true,
                     "data": json_value,
-                    "errors": [],
+                    "errors": build_errors,
                     "timing": {},
                 });
                 println!("{}", serde_json::to_string(&envelope).unwrap());
@@ -1137,16 +1133,14 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
 
     // Include build diagnostics (parse-skipped warnings, etc.) in the output.
     for d in graph_input.result.diagnostics.diagnostics() {
-        if args.debug || !d.is_warning() {
-            errors.push(CliError {
-                code: "DIAGNOSTIC".to_string(),
-                message: d.message.clone(),
-                file: d.file.clone(),
-                line: None,
-                column: None,
-                help: None,
-            });
-        }
+        errors.push(CliError {
+            code: "DIAGNOSTIC".to_string(),
+            message: d.message.clone(),
+            file: d.file.clone(),
+            line: None,
+            column: None,
+            help: None,
+        });
     }
 
     let has_errors = !errors.is_empty();

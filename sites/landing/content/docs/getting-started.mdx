@@ -110,12 +110,6 @@ If `soll inspect` shows unresolved imports in the `errors` array:
 - **Path alias not found** — check your `tsconfig.json` `paths` entries and ensure `tsconfig-paths = true` in `soll.toml`
 - **Workspace package not resolved** — enable the `workspaces` provision
 
-For more diagnostic detail:
-
-```bash
-soll inspect src/problem-file.ts --debug
-```
-
 To bypass the cache and re-parse everything:
 
 ```bash
