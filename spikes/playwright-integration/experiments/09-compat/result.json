@@ -1,0 +1,32 @@
+{
+  "hypothesis": "confirmed",
+  "browsers": {
+    "firefox": {
+      "recorded": 1,
+      "skipped": 1,
+      "works": true
+    },
+    "webkit": {
+      "recorded": 1,
+      "skipped": 1,
+      "works": true
+    }
+  },
+  "sharding": {
+    "shard1": {
+      "recorded": 1,
+      "skipped": 0
+    },
+    "shard2": {
+      "recorded": 1,
+      "skipped": 0
+    },
+    "unionCoversAll": true
+  },
+  "retries": {
+    "recorded": 2,
+    "skipped": 0,
+    "works": true
+  },
+  "evidence": "firefox: 1 recorded, 1 skipped; webkit: 1 recorded, 1 skipped; shard1: 1 recorded, 0 skipped; shard2: 1 recorded, 0 skipped; union: 2 recorded, 0 skipped; retries=1: 2 recorded, 0 skipped"
+}
