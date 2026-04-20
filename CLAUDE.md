@@ -198,12 +198,15 @@ Use the **subagent-driven-development** superpowers skill with **using-git-workt
    - Scoped verify: `cargo xtask verify --affected`
    - Check all created/modified files for `TODO`, `FIXME`, `HACK`, `XXX` — if any exist, the task is **not done**
    - Commit (report includes blast radius: affected file count, crate list)
-3. Dispatch **spec reviewer subagent** with affected set — checks implementation against task objective, interface contract, deliverables, and blast radius scope
-4. If issues: implementer fixes, re-review
-5. Dispatch **code quality reviewer subagent** with affected set — checks Rust conventions (docblocks, borrowing over cloning, error handling) plus coupling via `soll inspect`
-6. If issues: implementer fixes, re-review
-7. Note affected set for cross-task awareness
-8. `cargo xtask task done --plan <name> <TASK-ID>`
+3. **Orchestrator post-check** (runs in parent session, not subagent):
+   - `cargo xtask verify --affected` — catches formatting, lint, and test issues that subagents miss because hooks don't propagate to subagents
+   - If verify fails: send fixes back to implementer subagent, re-verify
+4. Dispatch **spec reviewer subagent** with affected set — checks implementation against task objective, interface contract, deliverables, and blast radius scope
+5. If issues: implementer fixes, re-review, re-run orchestrator post-check
+6. Dispatch **code quality reviewer subagent** with affected set — checks Rust conventions (docblocks, borrowing over cloning, error handling) plus coupling via `soll inspect`
+7. If issues: implementer fixes, re-review, re-run orchestrator post-check
+8. Note affected set for cross-task awareness
+9. `cargo xtask task done --plan <name> <TASK-ID>`
 
 ### Debugging
 
