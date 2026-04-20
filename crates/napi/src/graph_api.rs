@@ -26,6 +26,8 @@ use soll_discovery::SourceSnapshot;
 use soll_graph::facts_pipeline::{FactsPipelineBuilder, GraphBuildResult, PipelineInput};
 use soll_graph::reducer::cache::ReducerCache;
 use soll_graph::types::{FileEdge, FileNode};
+use soll_plugin::builtins::generated::comment_syntax::CommentSyntax;
+use soll_plugin::builtins::generated::header::replace_or_prepend_header;
 use soll_resolver::extension_probing::{build_extension_index, ExtensionIndex};
 use soll_store::git_cache::GitCache;
 use soll_store::traits::BlobCache;
@@ -355,6 +357,29 @@ impl SollInner {
             })
             .map(|n| n.path.as_str().to_owned())
             .collect()
+    }
+
+    /// Stamps content with a `@soll-generated` header.
+    ///
+    /// Pure string manipulation — detects comment syntax from the file
+    /// extension, then prepends or replaces the header block. No disk I/O
+    /// or graph access.
+    ///
+    /// `sources` are root-relative paths for `@soll-source` lines.
+    /// `hash` is the 16-char hex string for `@soll-hash`.
+    /// `extension` is the bare file extension (e.g. `"js"`, `"py"`).
+    ///
+    /// Returns `Err` if the extension is not recognised by [`CommentSyntax`].
+    pub fn stamp_generated_content(
+        &self,
+        content: &str,
+        sources: &[&str],
+        hash: &str,
+        extension: &str,
+    ) -> Result<String, String> {
+        let syntax = CommentSyntax::for_extension(extension)
+            .ok_or_else(|| format!("unsupported file extension: {extension}"))?;
+        Ok(replace_or_prepend_header(content, sources, hash, &syntax))
     }
 
     /// Adds a directed edge between two files, auto-creating nodes if needed.
