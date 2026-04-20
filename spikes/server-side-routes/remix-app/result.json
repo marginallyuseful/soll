@@ -1,0 +1,66 @@
+{
+  "framework": "remix",
+  "version": "2.17.4",
+  "sourcemapAnalysis": {
+    "clientSourcemapFiles": [
+      "build/client/assets/_index-DvWKyPq7.js.map",
+      "build/client/assets/root-Bk9Fpudo.js.map",
+      "build/client/assets/components-BeQGRsxk.js.map",
+      "build/client/assets/entry.client-CrSUEN2T.js.map",
+      "build/client/assets/orders-DW9_k-UT.js.map"
+    ],
+    "appFilesInClientSourcemaps": {
+      "_index-DvWKyPq7.js.map": ["app/routes/_index.tsx"],
+      "root-Bk9Fpudo.js.map": ["app/root.tsx"],
+      "orders-DW9_k-UT.js.map": ["app/routes/orders.tsx"]
+    },
+    "appFilesNOTInClientSourcemaps": [
+      "app/lib/db.server.ts",
+      "app/lib/connection.server.ts"
+    ],
+    "explanation": "Remix route modules (orders.tsx, _index.tsx) appear in client sourcemaps because they contain both loader (server) and default export (client component). However, the client chunk for orders.tsx only contains the component — the loader code and all .server.ts imports are tree-shaken out. Files with .server.ts suffix never appear in client sourcemaps."
+  },
+  "serverSourcemap": {
+    "file": "build/server/index.js.map",
+    "appFilesPresent": [
+      "app/root.tsx",
+      "app/routes/_index.tsx",
+      "app/lib/connection.server.ts",
+      "app/lib/db.server.ts",
+      "app/routes/orders.tsx"
+    ]
+  },
+  "clientBundleContent": {
+    "orders-DW9_k-UT.js": {
+      "containsLoaderCode": false,
+      "containsDbImport": false,
+      "containsComponentCode": true,
+      "explanation": "Only the React component (default export) is in the client bundle. The loader function and db.server import are completely absent."
+    }
+  },
+  "routeManifest": {
+    "source": "Remix flat-file convention: app/routes/<name>.tsx",
+    "routes": {
+      "/": "app/routes/_index.tsx",
+      "/orders": "app/routes/orders.tsx"
+    },
+    "rootLayout": "app/root.tsx"
+  },
+  "sollImportGraph": {
+    "app/routes/orders.tsx": {
+      "imports": ["app/lib/db.server.ts", "@remix-run/node", "@remix-run/react"],
+      "transitiveImports": ["app/lib/db.server.ts", "app/lib/connection.server.ts"],
+      "coversAllServerDeps": true
+    },
+    "app/lib/db.server.ts": {
+      "imports": ["app/lib/connection.server.ts"],
+      "importedBy": ["app/routes/orders.tsx"],
+      "coversAllServerDeps": true
+    }
+  },
+  "gaps": {
+    "rootLayout": "app/root.tsx is not imported by route modules — Remix composes it via framework convention. A route plugin must include root.tsx in the route's file set.",
+    "entryFiles": "app/entry.server.tsx and app/entry.client.tsx are framework entry points, not imported by routes.",
+    "middleware": "Remix does not have middleware (unlike Next.js), but resource routes exist as server-only endpoints."
+  }
+}

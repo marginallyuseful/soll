@@ -1,0 +1,446 @@
+{
+  "framework": "hono",
+  "timestamp": "2026-04-20T15:52:53.261Z",
+  "projects": [
+    {
+      "project": "hono-planetscale-boilerplate",
+      "repo": "https://github.com/OultimoCoder/cloudflare-planetscale-hono-boilerplate",
+      "totalGroundTruth": 38,
+      "found": 0,
+      "missed": [
+        {
+          "method": "POST",
+          "path": "/v1/users/",
+          "level": 3
+        },
+        {
+          "method": "GET",
+          "path": "/v1/users/",
+          "level": 3
+        },
+        {
+          "method": "GET",
+          "path": "/v1/users/:userId",
+          "level": 3
+        },
+        {
+          "method": "PATCH",
+          "path": "/v1/users/:userId",
+          "level": 3
+        },
+        {
+          "method": "DELETE",
+          "path": "/v1/users/:userId",
+          "level": 3
+        },
+        {
+          "method": "POST",
+          "path": "/v1/auth/register",
+          "level": 3
+        },
+        {
+          "method": "POST",
+          "path": "/v1/auth/login",
+          "level": 3
+        },
+        {
+          "method": "POST",
+          "path": "/v1/auth/refresh-tokens",
+          "level": 3
+        },
+        {
+          "method": "POST",
+          "path": "/v1/auth/forgot-password",
+          "level": 3
+        },
+        {
+          "method": "POST",
+          "path": "/v1/auth/reset-password",
+          "level": 3
+        },
+        {
+          "method": "POST",
+          "path": "/v1/auth/send-verification-email",
+          "level": 3
+        },
+        {
+          "method": "POST",
+          "path": "/v1/auth/verify-email",
+          "level": 3
+        },
+        {
+          "method": "GET",
+          "path": "/v1/auth/authorisations",
+          "level": 3
+        },
+        {
+          "method": "GET",
+          "path": "/v1/auth/github/redirect",
+          "level": 3
+        },
+        {
+          "method": "GET",
+          "path": "/v1/auth/google/redirect",
+          "level": 3
+        },
+        {
+          "method": "GET",
+          "path": "/v1/auth/spotify/redirect",
+          "level": 3
+        },
+        {
+          "method": "GET",
+          "path": "/v1/auth/discord/redirect",
+          "level": 3
+        },
+        {
+          "method": "GET",
+          "path": "/v1/auth/facebook/redirect",
+          "level": 3
+        },
+        {
+          "method": "GET",
+          "path": "/v1/auth/apple/redirect",
+          "level": 3
+        },
+        {
+          "method": "POST",
+          "path": "/v1/auth/github/callback",
+          "level": 3
+        },
+        {
+          "method": "POST",
+          "path": "/v1/auth/spotify/callback",
+          "level": 3
+        },
+        {
+          "method": "POST",
+          "path": "/v1/auth/discord/callback",
+          "level": 3
+        },
+        {
+          "method": "POST",
+          "path": "/v1/auth/google/callback",
+          "level": 3
+        },
+        {
+          "method": "POST",
+          "path": "/v1/auth/facebook/callback",
+          "level": 3
+        },
+        {
+          "method": "POST",
+          "path": "/v1/auth/apple/callback",
+          "level": 3
+        },
+        {
+          "method": "POST",
+          "path": "/v1/auth/github/:userId",
+          "level": 3
+        },
+        {
+          "method": "POST",
+          "path": "/v1/auth/spotify/:userId",
+          "level": 3
+        },
+        {
+          "method": "POST",
+          "path": "/v1/auth/discord/:userId",
+          "level": 3
+        },
+        {
+          "method": "POST",
+          "path": "/v1/auth/google/:userId",
+          "level": 3
+        },
+        {
+          "method": "POST",
+          "path": "/v1/auth/facebook/:userId",
+          "level": 3
+        },
+        {
+          "method": "POST",
+          "path": "/v1/auth/apple/:userId",
+          "level": 3
+        },
+        {
+          "method": "DELETE",
+          "path": "/v1/auth/github/:userId",
+          "level": 3
+        },
+        {
+          "method": "DELETE",
+          "path": "/v1/auth/spotify/:userId",
+          "level": 3
+        },
+        {
+          "method": "DELETE",
+          "path": "/v1/auth/discord/:userId",
+          "level": 3
+        },
+        {
+          "method": "DELETE",
+          "path": "/v1/auth/google/:userId",
+          "level": 3
+        },
+        {
+          "method": "DELETE",
+          "path": "/v1/auth/facebook/:userId",
+          "level": 3
+        },
+        {
+          "method": "DELETE",
+          "path": "/v1/auth/apple/:userId",
+          "level": 3
+        },
+        {
+          "method": "POST",
+          "path": "/v1/auth/validate",
+          "level": 3
+        }
+      ],
+      "falsePositives": [
+        {
+          "method": "POST",
+          "fullPath": "/"
+        },
+        {
+          "method": "GET",
+          "fullPath": "/"
+        },
+        {
+          "method": "GET",
+          "fullPath": "/:userId"
+        },
+        {
+          "method": "PATCH",
+          "fullPath": "/:userId"
+        },
+        {
+          "method": "DELETE",
+          "fullPath": "/:userId"
+        },
+        {
+          "method": "POST",
+          "fullPath": "/register"
+        },
+        {
+          "method": "POST",
+          "fullPath": "/login"
+        },
+        {
+          "method": "POST",
+          "fullPath": "/refresh-tokens"
+        },
+        {
+          "method": "POST",
+          "fullPath": "/forgot-password"
+        },
+        {
+          "method": "POST",
+          "fullPath": "/reset-password"
+        },
+        {
+          "method": "POST",
+          "fullPath": "/send-verification-email"
+        },
+        {
+          "method": "POST",
+          "fullPath": "/verify-email"
+        },
+        {
+          "method": "GET",
+          "fullPath": "/authorisations"
+        },
+        {
+          "method": "GET",
+          "fullPath": "/github/redirect"
+        },
+        {
+          "method": "GET",
+          "fullPath": "/google/redirect"
+        },
+        {
+          "method": "GET",
+          "fullPath": "/spotify/redirect"
+        },
+        {
+          "method": "GET",
+          "fullPath": "/discord/redirect"
+        },
+        {
+          "method": "GET",
+          "fullPath": "/facebook/redirect"
+        },
+        {
+          "method": "GET",
+          "fullPath": "/apple/redirect"
+        },
+        {
+          "method": "POST",
+          "fullPath": "/github/callback"
+        },
+        {
+          "method": "POST",
+          "fullPath": "/spotify/callback"
+        },
+        {
+          "method": "POST",
+          "fullPath": "/discord/callback"
+        },
+        {
+          "method": "POST",
+          "fullPath": "/google/callback"
+        },
+        {
+          "method": "POST",
+          "fullPath": "/facebook/callback"
+        },
+        {
+          "method": "POST",
+          "fullPath": "/apple/callback"
+        },
+        {
+          "method": "POST",
+          "fullPath": "/github/:userId"
+        },
+        {
+          "method": "POST",
+          "fullPath": "/spotify/:userId"
+        },
+        {
+          "method": "POST",
+          "fullPath": "/discord/:userId"
+        },
+        {
+          "method": "POST",
+          "fullPath": "/google/:userId"
+        },
+        {
+          "method": "POST",
+          "fullPath": "/facebook/:userId"
+        },
+        {
+          "method": "POST",
+          "fullPath": "/apple/:userId"
+        },
+        {
+          "method": "DELETE",
+          "fullPath": "/github/:userId"
+        },
+        {
+          "method": "DELETE",
+          "fullPath": "/spotify/:userId"
+        },
+        {
+          "method": "DELETE",
+          "fullPath": "/discord/:userId"
+        },
+        {
+          "method": "DELETE",
+          "fullPath": "/google/:userId"
+        },
+        {
+          "method": "DELETE",
+          "fullPath": "/facebook/:userId"
+        },
+        {
+          "method": "DELETE",
+          "fullPath": "/apple/:userId"
+        },
+        {
+          "method": "POST",
+          "fullPath": "/validate"
+        }
+      ],
+      "dynamicCandidates": 1,
+      "level1": {
+        "total": 0,
+        "found": 0,
+        "rate": 1
+      },
+      "level2": {
+        "total": 0,
+        "found": 0,
+        "rate": 1
+      },
+      "level3": {
+        "total": 38,
+        "found": 0,
+        "rate": 0
+      }
+    },
+    {
+      "project": "workers-hono-api",
+      "repo": "https://github.com/gregalexsmith/workers-hono-api",
+      "totalGroundTruth": 6,
+      "found": 6,
+      "missed": [],
+      "falsePositives": [
+        {
+          "method": "GET",
+          "fullPath": "/doc"
+        }
+      ],
+      "dynamicCandidates": 0,
+      "level1": {
+        "total": 2,
+        "found": 2,
+        "rate": 1
+      },
+      "level2": {
+        "total": 4,
+        "found": 4,
+        "rate": 1
+      },
+      "level3": {
+        "total": 0,
+        "found": 0,
+        "rate": 1
+      }
+    },
+    {
+      "project": "hono-todo-api",
+      "repo": "https://github.com/Marc-Kruiss/Hono-Clouflare-Worker-Todo-Api",
+      "totalGroundTruth": 7,
+      "found": 7,
+      "missed": [],
+      "falsePositives": [],
+      "dynamicCandidates": 0,
+      "level1": {
+        "total": 7,
+        "found": 7,
+        "rate": 1
+      },
+      "level2": {
+        "total": 0,
+        "found": 0,
+        "rate": 1
+      },
+      "level3": {
+        "total": 0,
+        "found": 0,
+        "rate": 1
+      }
+    }
+  ],
+  "summary": {
+    "level1": {
+      "total": 9,
+      "found": 9,
+      "rate": 1
+    },
+    "level2": {
+      "total": 4,
+      "found": 4,
+      "rate": 1
+    },
+    "level3": {
+      "total": 38,
+      "found": 0,
+      "rate": 0
+    },
+    "overallExtractionRate": 0.2549019607843137,
+    "falsePositiveRate": 0.75
+  }
+}

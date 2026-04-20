@@ -1,0 +1,59 @@
+{
+  "framework": "next.js-app-router",
+  "version": "15.5.15",
+  "sourcemapAnalysis": {
+    "clientSourcemapCount": 9,
+    "appFilesInClientSourcemaps": [],
+    "appFilesNOTInClientSourcemaps": [
+      "app/page.tsx",
+      "app/checkout/page.tsx",
+      "app/checkout/layout.tsx",
+      "app/api/orders/route.ts",
+      "lib/db.ts",
+      "lib/cart.ts",
+      "lib/auth.ts",
+      "lib/connection.ts"
+    ],
+    "explanation": "Next.js App Router Server Components are rendered on the server and send RSC payload (not JS) to the client. None of our app source files appear in any client sourcemap. Even lib/cart.ts (a shared utility) is absent because it's only imported by a Server Component."
+  },
+  "serverChunks": {
+    "checkoutPageChunk": {
+      "containsQuery": true,
+      "containsGetConnectionPool": false,
+      "containsGetCartTotal": false,
+      "note": "Server Component code is in .next/server/app/checkout/page.js — inlined query function, but not its transitive deps"
+    }
+  },
+  "routeManifest": {
+    "source": ".next/server/app-paths-manifest.json",
+    "routes": {
+      "/": "app/page.tsx",
+      "/checkout": "app/checkout/page.tsx",
+      "/checkout (layout)": "app/checkout/layout.tsx",
+      "/api/orders": "app/api/orders/route.ts"
+    }
+  },
+  "sollImportGraph": {
+    "checkout/page.tsx": {
+      "imports": ["lib/db.ts", "lib/cart.ts"],
+      "transitiveImports": ["lib/db.ts", "lib/cart.ts", "lib/connection.ts"],
+      "coversAllServerDeps": true
+    },
+    "checkout/layout.tsx": {
+      "imports": ["lib/auth.ts"],
+      "transitiveImports": ["lib/auth.ts"],
+      "coversAllServerDeps": true
+    },
+    "api/orders/route.ts": {
+      "imports": ["lib/db.ts"],
+      "transitiveImports": ["lib/db.ts", "lib/connection.ts"],
+      "coversAllServerDeps": true
+    }
+  },
+  "gaps": {
+    "middleware": "Next.js middleware.ts is NOT reachable from route modules. It lives at the root level and intercepts all requests.",
+    "rootLayout": "app/layout.tsx is a parent of all pages but is NOT imported by page.tsx — it's composed by the framework. A route plugin must include layout.tsx files in the route's file set.",
+    "notFoundPage": "app/_not-found/page.tsx is a catch-all that's not connected to specific routes.",
+    "parallelRoutes": "Not tested, but @parallel route segments have similar framework-composition that bypasses import graph."
+  }
+}

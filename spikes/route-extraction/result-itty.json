@@ -1,0 +1,112 @@
+{
+  "framework": "itty-router",
+  "timestamp": "2026-04-20T15:52:53.304Z",
+  "projects": [
+    {
+      "project": "cf-worker-template-router",
+      "repo": "https://github.com/cloudflare/worker-template-router",
+      "totalGroundTruth": 4,
+      "found": 4,
+      "missed": [],
+      "falsePositives": [],
+      "dynamicCandidates": 0,
+      "level1": {
+        "total": 4,
+        "found": 4,
+        "rate": 1
+      },
+      "level2": {
+        "total": 0,
+        "found": 0,
+        "rate": 1
+      },
+      "level3": {
+        "total": 0,
+        "found": 0,
+        "rate": 1
+      }
+    },
+    {
+      "project": "itty-autorouter-advanced",
+      "repo": "https://github.com/kwhitley/itty-router (examples/bun-autorouter-advanced.ts)",
+      "totalGroundTruth": 7,
+      "found": 6,
+      "missed": [
+        {
+          "method": "GET",
+          "path": "/child/:id",
+          "level": 2
+        }
+      ],
+      "falsePositives": [
+        {
+          "method": "GET",
+          "fullPath": "/:id"
+        },
+        {
+          "method": "ALL",
+          "fullPath": "/child/*"
+        }
+      ],
+      "dynamicCandidates": 0,
+      "level1": {
+        "total": 5,
+        "found": 5,
+        "rate": 1
+      },
+      "level2": {
+        "total": 2,
+        "found": 1,
+        "rate": 0.5
+      },
+      "level3": {
+        "total": 0,
+        "found": 0,
+        "rate": 1
+      }
+    },
+    {
+      "project": "itty-router-basic",
+      "repo": "https://github.com/kwhitley/itty-router (examples/bun-router.ts)",
+      "totalGroundTruth": 6,
+      "found": 6,
+      "missed": [],
+      "falsePositives": [],
+      "dynamicCandidates": 0,
+      "level1": {
+        "total": 6,
+        "found": 6,
+        "rate": 1
+      },
+      "level2": {
+        "total": 0,
+        "found": 0,
+        "rate": 1
+      },
+      "level3": {
+        "total": 0,
+        "found": 0,
+        "rate": 1
+      }
+    }
+  ],
+  "summary": {
+    "level1": {
+      "total": 15,
+      "found": 15,
+      "rate": 1
+    },
+    "level2": {
+      "total": 2,
+      "found": 1,
+      "rate": 0.5
+    },
+    "level3": {
+      "total": 0,
+      "found": 0,
+      "rate": 1
+    },
+    "overallExtractionRate": 0.9411764705882353,
+    "falsePositiveRate": 0.1111111111111111
+  }
+}
