@@ -13,7 +13,7 @@ Write `docs/briefs/playwright-test-selection.md` with the content below.
 | Decision | Choice |
 |---|---|
 | Runtime | Pure TypeScript package (`packages/playwright/`) |
-| Integration | Minimal-integration adapter; zero test code changes target. Exact mechanism (reporter-only, config wrapper, CLI wrapper) to be validated in spike |
+| Integration | globalSetup (napi) + auto-fixture (`test.extend`) + reporter. One `import { test }` change per test file. CLI file-filter available as zero-change fallback. (Spike 1: SPIKE-002 ruled out reporter-only, SPIKE-004/005/009 validated fixture path) |
 | Server coverage | Route plugin architecture: per-framework fact collectors + reducers in Rust |
 | Backend stacks | Filesystem-routed Node.js (Next.js, Remix, SvelteKit) + explicit-routed Node.js (Express, Fastify, Hono, itty-router, Cloudflare Workers) |
 | Route plugin config | Auto-detect when no `[routes]` in soll.toml; explicit plugin list when configured |
@@ -25,7 +25,7 @@ Write `docs/briefs/playwright-test-selection.md` with the content below.
 | Reporter model | Always-on hybrid (every run records + selects) |
 | Primary mapping | Bundler sourcemap manifest (chunk→source, complete when sourcemaps are present and correct) |
 | Secondary mapping | V8 coverage refinement (deferred to v2) |
-| Recording primitive | Response observation or request interception; cross-browser, low-overhead, body access for JS/CSS/maps. Exact mechanism to be validated in spike |
+| Recording primitive | `page.on('response')` URL-only observation. No response body access needed — sourcemaps resolved from filesystem post-test. Cross-browser, zero perturbation. (Spike 1: SPIKE-006/007/010) |
 | Pruning | Replace-on-run, prune-on-delete. Content-hash tracking for debugging/freshness only |
 | Sharding | Append-only store, union on read |
 | Changed files | Auto-detect from git |
@@ -36,7 +36,7 @@ Write `docs/briefs/playwright-test-selection.md` with the content below.
 | Route coverage | All HTTP-handled routes: document/page routes, API routes, server loaders/actions — not just API endpoints |
 | Cache | Separate .soll/playwright/ directory, machine-agnostic, origin-stripped paths |
 | Productive limitation | Sourcemaps must be enabled |
-| Integration test recording | Node.js `diagnostics_channel` (undici + http) for passive HTTP observation in Jest/Vitest/Bun; zero test code changes, one config line. Node 22+ minimum. Exact mechanism to be validated in spike |
+| Integration test recording | Dual `diagnostics_channel` subscription: `undici:request:create` for `fetch()` + `http.client.request.start` for legacy `http.request()`. One `setupFiles` entry, zero test code changes. Bun: `globalThis.fetch` wrapper via `--preload`. Node 22+ minimum. (Spike 5: EXP-01/02/03/04/05) |
 
 ---
 
@@ -71,16 +71,27 @@ This mapping is **complete when sourcemaps are present and correct**: if a sourc
 ### Setup (one-time)
 
 ```typescript
-// playwright.config.ts — add one reporter line
+// playwright.config.ts — add reporter + globalSetup
+import { defineConfig } from "@playwright/test";
+
 export default defineConfig({
   reporter: [
     ["html"],
     ["@soll/playwright/reporter"],
   ],
+  globalSetup: "@soll/playwright/setup",
 });
 ```
 
-No test file changes. No bundler plugins. No additional build steps.
+```typescript
+// Each test file — change import (one-time mechanical change, automatable via codemod)
+// Before:
+import { test, expect } from "@playwright/test";
+// After:
+import { test, expect } from "@soll/playwright";
+```
+
+No bundler plugins. No additional build steps. No CLI wrapper required.
 
 ### First run (cold start — full run, builds mapping)
 
@@ -324,7 +335,7 @@ function normalizeToGitRelative(resolved: string, gitRoot: string): string | nul
 
 ### page.route() interception
 
-The reporter injects a global fixture that intercepts all in-scope requests. This works in **all browsers** (Chromium, Firefox, WebKit) — no CDP required. The exact recording primitive (response observation via `page.on("response")` / `context.on("response")` vs request interception via `page.route()`) is to be validated in the recording primitive spike.
+The auto-fixture instruments pages with `page.on('response')` for URL-only observation. This works in **all browsers** (Chromium, Firefox, WebKit) — no CDP required, zero perturbation. (Spike 1: SPIKE-006/010)
 
 Out-of-scope (external) requests are not recorded — they are outside the repo boundary and cannot be mapped to source files. The code that initiates external calls is already tracked via the sourcemap manifest and import graph.
 
@@ -379,41 +390,30 @@ function isInScope(url: string, inScopeOrigins: Set<string>): boolean {
 }
 ```
 
-### Recording pseudocode
+### Recording mechanism (validated by Spike 1)
+
+`page.on('response')` URL-only observation. Pure observation, zero perturbation, works in all browsers (Chromium, Firefox, WebKit). Response body access is **not needed** during tests — sourcemap resolution happens post-test from build output on disk.
 
 ```typescript
-// Exact recording mechanism (route interception vs response observation)
-// to be determined by spike. Pseudocode shows the data flow:
-
 async function instrumentPage(page: Page, inScopeOrigins: Set<string>, collector: NetworkCollector): Promise<void> {
-  // For each request/response observed on the page:
-  //   1. Check if URL is in-scope
-  //   2. If in-scope: record URL (origin-stripped path), content type, body (for JS/CSS sourcemaps)
-  //   3. If out-of-scope: skip
-
-  // Recording must:
-  //   - work in all browsers (Chromium, Firefox, WebKit)
-  //   - provide response body access for JS/CSS (sourcemap extraction)
-  //   - add minimal overhead
-  //   - not perturb application behavior (caching, streaming, SSE)
+  page.on('response', (response) => {
+    const url = response.url();
+    if (isInScope(url, inScopeOrigins)) {
+      collector.record(url, response.request().resourceType());
+    }
+  });
 }
 ```
 
-### Recording primitive candidates
+**Data flow**: The auto-fixture records URLs per test, then attaches them as JSON via `testInfo.attach('_soll-recording', ...)`. The reporter reads `result.attachments` in `onTestEnd`. No cross-test contamination. (Spike 1: SPIKE-008)
 
-The exact recording mechanism is to be validated in the recording primitive spike. Candidates:
-
-| Approach | Cross-browser | Overhead | Sourcemap access | Behavioral impact |
-|---|---|---|---|---|
-| `page.route()` | All browsers | Low (passthrough) | Yes (response body) | May affect caching, streaming, SSE |
-| `page.on('response')` / `context.on('response')` | All browsers | None | Yes (response.body()) | Pure observation, no perturbation |
-| HAR recording | All browsers | Low | No (separate fetch needed) | None |
-| CDP Network events | Chromium only | None | No (separate fetch needed) | None |
-
-Key tradeoffs to resolve in spike:
-- `page.on('response')` is least invasive but may have edge cases around response body availability for streaming responses
-- `page.route()` gives body access reliably but can perturb caching and streaming behavior
-- Response observation may be sufficient for URL recording + selective body reads (JS/CSS only for sourcemap extraction)
+| Aspect | Choice | Evidence |
+|---|---|---|
+| Recording primitive | `page.on('response')` URL-only | SPIKE-006, SPIKE-010 |
+| Body access | Not needed during tests | SPIKE-007 (filesystem resolution) |
+| Cross-browser | Chromium, Firefox, WebKit | SPIKE-010 |
+| Behavioral impact | Zero perturbation | SPIKE-006 |
+| Streaming/SSE | URLs captured; WebSocket frames not captured (v1 limitation) | SPIKE-006 |
 
 ### Multi-context handling
 
@@ -435,26 +435,36 @@ When Playwright retries a test (on failure), network traffic from ALL attempts i
 
 Integration tests (Jest, Vitest, Bun) that `fetch()` against a running or mocked server have the same gap as Playwright tests: no static import edge from test file to handler code. Unlike Playwright, these tests run in Node.js — there are no browser chunks or sourcemaps involved. The entire mapping reduces to: recorded HTTP request → route manifest → handler file → soll import graph → transitive deps.
 
-### Recording primitive: `diagnostics_channel`
+### Recording primitive: `diagnostics_channel` (validated by Spike 5)
 
-Node.js 18+ ships `undici` as the backing for `globalThis.fetch`. Undici publishes every request to a diagnostics channel automatically — zero monkey-patching, zero dependencies:
+Dual `diagnostics_channel` subscription for complete HTTP coverage. **Minimum supported Node.js version: 22.**
+
+**Critical**: `fetch()` fires ONLY `undici:request:create`, NOT `http.*` channels. Legacy `http.request()` fires ONLY `http.*` channels, NOT undici channels. Both subscriptions are required. (Spike 5: EXP-01, EXP-02)
 
 ```typescript
 import { subscribe } from 'node:diagnostics_channel';
 
+// Covers fetch(), undici.request()
 subscribe('undici:request:create', ({ request }) => {
-  // request.origin, request.method, request.path
-  // Fires for EVERY fetch() call in the process — purely observational
+  // request.origin: "http://localhost:3000"
+  // request.method: "GET"
+  // request.path: "/api/orders"
+});
+
+// Covers http.request(), http.get(), axios, got, supertest, node-fetch v2
+// NOTE: use http.client.request.start, NOT .created (both fire; .start avoids double-counting)
+subscribe('http.client.request.start', ({ request }) => {
+  // request.method: "GET"
+  // request.path: "/api/orders"
+  // request.host: "localhost" (hostname only — port must be reconstructed)
 });
 ```
 
-For legacy `http.request` / `https.request` clients (axios, got, supertest, node-fetch v2), Node.js 22+ has `http` diagnostics channels. **Minimum supported Node.js version: 22.**
-
-| Layer | Mechanism | Coverage |
-|---|---|---|
-| `undici` diagnostics channel | Built-in, passive (Node 22+) | `fetch()`, `undici.request()` |
-| `http`/`https` diagnostics channel | Built-in, passive (Node 22+) | `http.request()`, `https.request()` |
-| Bun fetch wrapper | Preload-injected | `fetch()` in Bun |
+| Layer | Mechanism | Coverage | Evidence |
+|---|---|---|---|
+| `undici` diagnostics channel | Built-in, passive (Node 22+) | `fetch()`, `undici.request()` | Spike 5: EXP-01 |
+| `http`/`https` diagnostics channel | Built-in, passive (Node 22+) | `http.request()`, `https.request()` | Spike 5: EXP-02 |
+| Bun fetch wrapper | `globalThis.fetch` monkey-patch via `--preload` or `setupFiles` | `fetch()` in Bun (no `diagnostics_channel` support) | Spike 5: EXP-04 |
 
 ### Integration: one config line, zero test code changes
 
@@ -480,9 +490,13 @@ Or zero config via CLI flag:
 node --import @soll/recorder ./node_modules/.bin/vitest
 ```
 
-### Test ↔ request association
+### Test ↔ request association (validated by Spike 5)
 
 Each test file runs in its own worker (Vitest worker threads / Jest workers). The recorder subscribes to diagnostics channels within the worker process, so all requests are naturally scoped to the current test file. File-level granularity is sufficient since soll's affected-set computation works at the file level.
+
+**Worker isolation confirmed**: Spike 5 EXP-03 validated zero cross-contamination between Vitest worker threads — test-a recorded only its own requests, test-b recorded only its own requests, even with the same PID (thread pool).
+
+**Test file identification**: The recorder identifies the current test file via `__vitest_worker__.filepath` (Vitest 3.x internal API). This is a Vitest-specific mechanism. Jest identification needs validation (see Spike 6).
 
 ### Differences from Playwright recording
 
@@ -499,9 +513,9 @@ Each test file runs in its own worker (Vitest worker threads / Jest workers). Th
 
 The recorder writes to `.soll/recorder/mapping.json` using the same `MappingFile` schema as the Playwright adapter (minus sourcemap-derived `sourceFiles` — only `routeHandlerFiles` and `apiRequests` are populated). The selection engine is shared: route manifest + import graph transitive closure.
 
-### Bun compatibility
+### Bun compatibility (validated by Spike 5)
 
-Bun does not use undici and does not support `diagnostics_channel` for HTTP. Recording in Bun requires a `globalThis.fetch` wrapper injected via `--preload`. This is less clean than the Node.js path and needs validation in the spike.
+Bun does not use undici and does not support `diagnostics_channel` for HTTP. Recording in Bun uses a `globalThis.fetch` wrapper injected via `--preload` or `setupFiles`. Spike 5 EXP-04 confirmed: wrapper captured all 3 requests, response status/body/headers all preserved through the wrapper, zero perturbation. Trade-off: this is a monkey-patch that could conflict with other tools that replace `globalThis.fetch`.
 
 ## Layer 3: Hybrid Static + Dynamic Analysis
 
@@ -676,7 +690,9 @@ pub trait RouteReducer: Send + Sync {
 1. Scans the conventional directory (e.g., `app/` for Next.js)
 2. Each file with a `Handler` fact gets its URL pattern derived from its filesystem path
 3. No mount traversal needed — the filesystem IS the routing tree
-4. Static directory is known by convention (e.g., `public/` for Next.js)
+4. **Composed files**: Walk the framework's composition tree to include layouts, error boundaries, templates, and root files that are NOT imported by route modules but ARE part of the rendering tree (Spike 3: Finding 4 — layouts are composed by the framework at runtime, not via import edges)
+5. **Global files**: Flag middleware (`middleware.ts`), entry files (`instrumentation.ts`, `entry.server.tsx`), and config files as affecting all routes (Spike 3: these are NOT reachable from any route module)
+6. Static directory is known by convention (e.g., `public/` for Next.js)
 
 #### Plugin registration
 
@@ -709,14 +725,15 @@ entry = "src/server.ts"
 
 Entry points for explicit-routing plugins can be configured in `soll.toml` or auto-detected from `package.json` `scripts.start` / `scripts.dev`.
 
-### Route extraction depth
+### Route extraction depth (validated by Spike 4)
 
-Route extraction handles two levels of complexity:
+Route extraction handles two levels of complexity, with empirically validated extraction rates:
 
-1. **Simple direct routes** — `app.get('/orders', getOrders)` where the handler is a direct import or inline function. Statically extractable via tree-sitter.
-2. **Composed/mounted sub-routers** — `app.use('/api', apiRouter)` where sub-routers mount at prefixes. Resolved by following the router variable's import to the sub-router file and accumulating path prefixes through the mount chain.
+1. **Level 1: Simple direct routes** — `app.get('/orders', getOrders)` where the handler is a direct import or inline function. Statically extractable via tree-sitter. **Extraction rate: 100%** (25/25 across Express, Hono, itty-router — Spike 4)
+2. **Level 2: Composed/mounted sub-routers** — `app.use('/api', apiRouter)` where sub-routers mount at prefixes. Resolved by following the router variable's import to the sub-router file and accumulating path prefixes through the mount chain. **Extraction rate: 97.3%** (36/37 — Spike 4). The single miss was itty-router `AutoRouter({ base: '/child' })` requiring multi-line constructor option parsing.
+3. **Level 3: Dynamic route registration** — Routes generated in `forEach` loops, computed from config objects, or registered via middleware factories. **Not statically analyzable** (0/53 — Spike 4). These trigger a `ROUTE_DYNAMIC` diagnostic and the affected routes use conservative fallback.
 
-Dynamic route registration (routes generated in loops, computed from config objects, or registered via middleware factories) is **not** statically analyzable. These trigger a `ROUTE_DYNAMIC` diagnostic and the affected routes use conservative fallback.
+**Key insight from Spike 4**: For soll's use case (test selection), **file-level extraction** matters more than full path composition. At the file level, extraction is **100% across all 9 projects** — even Level 3 "failures" correctly identify which files contain route handlers. The `ROUTE_DYNAMIC` diagnostic fires but the handler file is still linked to the route.
 
 ### Crate structure
 
@@ -745,12 +762,12 @@ crates/
 
 Route plugins cover **all HTTP-handled routes**: document/page routes, API routes, server loaders/actions, and route-bound layouts.
 
-| Framework | Route directory | Document routes | API routes | Server data loading | Static directory |
-|---|---|---|---|---|---|
-| Next.js App Router | `app/` | `page.tsx` → URL from directory | `route.ts` → URL from directory | Server Components, `generateMetadata`, `generateStaticParams` | `public/` |
-| Next.js Pages | `pages/` | `pages/**/*.tsx` → URL from path | `pages/api/**/*.ts` → URL from path | `getServerSideProps`, `getStaticProps` | `public/` |
-| Remix | `app/routes/` | Route modules with `default` export | Route modules with `action` export | `loader`, `action` exports in route modules | `public/` |
-| SvelteKit | `src/routes/` | `+page.svelte` + `+page.server.ts` | `+server.ts` → URL from directory | `+page.server.ts` `load` function, `+layout.server.ts` | `static/` |
+| Framework | Route directory | Document routes | API routes | Server data loading | Composed files (Spike 3) | Global files (Spike 3) | Static directory |
+|---|---|---|---|---|---|---|---|
+| Next.js App Router | `app/` | `page.tsx` → URL from directory | `route.ts` → URL from directory | Server Components, `generateMetadata`, `generateStaticParams` | `layout.tsx`, `loading.tsx`, `error.tsx`, `template.tsx` at each segment level (walk up directory tree from page) | `middleware.ts`, `instrumentation.ts`, `next.config.ts` | `public/` |
+| Next.js Pages | `pages/` | `pages/**/*.tsx` → URL from path | `pages/api/**/*.ts` → URL from path | `getServerSideProps`, `getStaticProps` | `pages/_app.tsx`, `pages/_document.tsx` | `middleware.ts`, `next.config.ts` | `public/` |
+| Remix | `app/routes/` | Route modules with `default` export | Route modules with `action` export | `loader`, `action` exports in route modules | `app/root.tsx` (always ancestor of all routes) | `app/entry.server.tsx`, `app/entry.client.tsx` | `public/` |
+| SvelteKit | `src/routes/` | `+page.svelte` + `+page.server.ts` | `+server.ts` → URL from directory | `+page.server.ts` `load` function, `+layout.server.ts` | `+layout.svelte`, `+layout.server.ts` at each segment level | `hooks.server.ts`, `hooks.client.ts` | `static/` |
 
 #### Explicit-routed frameworks
 
@@ -770,6 +787,9 @@ pub struct RouteManifest {
     pub routes: Vec<RouteEntry>,
     /// Static directory mappings: URL prefix → local directory.
     pub static_dirs: Vec<StaticDirEntry>,
+    /// Files that affect all routes but aren't imported by any route module.
+    /// Includes middleware, entry files, framework config. (Spike 3: Finding 4)
+    pub global_files: Vec<FileId>,
     /// Diagnostics from route extraction.
     pub diagnostics: Vec<RouteDiagnostic>,
 }
@@ -779,6 +799,10 @@ pub struct RouteEntry {
     pub pattern: RoutePattern,
     /// Git-root-relative path to the handler file.
     pub handler_file: FileId,
+    /// Framework-composed files that affect this route but are NOT imported by
+    /// the handler file (e.g., layouts, error boundaries). (Spike 3: Finding 4)
+    /// soll's import graph is run on each of these files for transitive closure.
+    pub composed_files: Vec<FileId>,
     /// HTTP methods this route handles, or ALL.
     pub methods: MethodSet,
     /// Exact (filesystem routing) or Heuristic (explicit routing).
@@ -821,20 +845,19 @@ For each recorded in-scope asset request (images, fonts, SVGs, etc.):
 | Bundler-processed assets | Sourcemap (if emitted for asset types) or import graph | Webpack asset modules |
 | Static/public assets (served by convention) | Static asset manifest via URL→file mapping | `public/images/logo.png` served as `/images/logo.png` |
 
-### SSR / server-side data loading
+### SSR / server-side data loading (validated by Spike 3)
 
-Client sourcemaps alone are **insufficient** for server-only route logic. In frameworks like Next.js App Router and Remix:
+Client sourcemaps alone are **insufficient** for server-only route logic. Spike 3 empirically confirmed this:
 
-- **Server Components** may never appear in client bundles — the client receives rendered HTML, not the component source
-- **Remix loaders/actions** execute server-side; the client chunk only contains the component, not the data-loading code
-- **`server-only` imports** are explicitly excluded from client bundles
+- **Next.js App Router**: ZERO app source files appear in any of the 9 client sourcemap files. Not `page.tsx`, not `lib/db.ts`, not even shared utilities like `lib/cart.ts` — because their only consumer is a Server Component which delivers RSC payload (not JavaScript) to the browser.
+- **Remix**: Route module files (e.g., `orders.tsx`) appear in client sourcemaps, but ONLY the React component (default export) is bundled. The `loader` function and all `.server.ts` imports are completely tree-shaken from client bundles.
 
 Route plugins address this by mapping **document routes** (not just API routes) to their route module files. When a test navigates to `GET /checkout`, the route manifest maps it to `app/checkout/page.tsx`. Soll's import graph then computes the transitive closure from that file, covering:
 
-- Server Component code
-- Data-loading functions (loaders, actions, `generateMetadata`, etc.)
+- Server Component code (Spike 3: `soll inspect app/checkout/page.tsx` → `lib/db.ts` → `lib/connection.ts`)
+- Data-loading functions (Spike 3: Remix `loader` → `db.server.ts` → `connection.server.ts`)
 - Server-only utility imports (DB clients, auth checks)
-- Layout files in the route hierarchy
+- Layout files must be added via **composed files** (Spike 3: layouts are NOT in the import graph — they are composed by the framework)
 
 This is why route plugins must cover **all HTTP-handled routes** (document + API), not just API endpoints. Without document route coverage, changes to server-only code would be invisible to the selection engine.
 
@@ -909,25 +932,22 @@ On the very first run (no mapping file exists):
 - Sourcemaps are parsed, mapping is built from scratch
 - Second run onwards can skip unaffected tests
 
-### Fixture injection for page.route()
+### Fixture injection (validated by Spike 1)
 
-The reporter needs to instrument pages with route interception. This is done via a **Playwright fixture** that the reporter automatically registers. The fixture hooks into page creation:
+The integration uses three cooperating components:
 
-```typescript
-// The reporter registers this fixture automatically via Playwright's config
-// Users don't need to modify their test files
+1. **`globalSetup`** — Calls `@soll/native` napi to compute the affected set from git, writes selection to `.soll/playwright/selection.json`, sets `process.env.SOLL_SELECTION_PATH`. (Spike 1: SPIKE-005)
 
-// In practice, the reporter uses Playwright's `use` config to inject:
-// projects[].use._sollCollector = new NetworkCollector()
+2. **Auto-fixture** (`test.extend`) — Users import `{ test }` from `@soll/playwright` instead of `@playwright/test`. The fixture:
+   - Reads the selection file and calls `testInfo.skip('soll: not affected')` for unaffected tests
+   - Instruments each page with `page.on('response')` to record URLs
+   - Attaches recorded URLs as JSON via `testInfo.attach('_soll-recording', ...)` on test end
+   - Falls back to running all tests if selection file is missing (cold start / CI without cache)
+   (Spike 1: SPIKE-004, SPIKE-008, SPIKE-009)
 
-// The fixture then wraps every page with recording instrumentation.
-// Exact mechanism (page.route vs page.on("response")) determined by spike.
-// See "In-scope origin resolution" in Layer 2 for scope filtering.
-```
+3. **Reporter** — Reads `result.attachments` in `onTestEnd`, classifies URLs against manifests, updates the mapping store. (Spike 1: SPIKE-009)
 
-**Implementation detail**: Playwright reporters cannot directly inject fixtures. The recommended pattern is to ship both a reporter AND a fixture file. Users add the reporter; the reporter's `onBegin` modifies the project config to include the fixture. Alternatively, use Playwright's `globalSetup` to register route handlers.
-
-This is a design area that needs prototyping — the exact mechanism for injecting `page.route()` from a reporter depends on Playwright's extension API capabilities. The brief should note this as requiring a proof-of-concept spike.
+**Constraint**: Playwright reporters cannot skip tests or inject fixtures (Spike 1: SPIKE-002). The auto-fixture approach requires one import change per test file. This is a one-time mechanical change, automatable via codemod. A CLI file-filter approach (zero changes) is available as a fallback (Spike 1: SPIKE-003).
 
 ## Storage: Append-Only Mapping
 
@@ -1091,9 +1111,11 @@ The sourcemap manifest approach is **complete for bundled code when sourcemaps a
 
 | False negative source | Likelihood | Mitigation |
 |---|---|---|
-| Server-side code changes (API routes, handlers) | Low | Route plugin architecture maps HTTP requests → handler files → soll import graph transitive closure. Conservative fallback for unmapped routes. |
-| Server-side code with dynamic route registration | Medium | Routes registered in loops or from config objects cannot be statically extracted. `ROUTE_DYNAMIC` diagnostic emitted. Tests hitting those routes use conservative fallback. |
-| SSR / data-loading code (Server Components, loaders) | Low | Page file captured via sourcemap manifest; soll's transitive closure covers server-side imports from the same file. |
+| Server-side code changes (API routes, handlers) | Low | Route plugin architecture maps HTTP requests → handler files → soll import graph transitive closure. Conservative fallback for unmapped routes. Spike 3 confirmed soll resolves full transitive deps from route modules. |
+| Server-side code with dynamic route registration | Medium | Routes registered in loops or from config objects cannot be statically extracted. `ROUTE_DYNAMIC` diagnostic emitted. Tests hitting those routes use conservative fallback. Spike 4: 0/53 dynamic routes extracted (expected), but handler files still identified at file level (100%). |
+| SSR / data-loading code (Server Components, loaders) | Low | Route manifest maps document URL → route module → soll import graph transitive closure. Spike 3 confirmed: Next.js Server Components have ZERO presence in client sourcemaps; Remix loaders completely tree-shaken from client bundles. Route plugins are the only path to cover this code. |
+| Framework-composed files (layouts, root files) | Low | Route plugins add `composed_files` by walking the framework's composition tree. Spike 3 confirmed: layouts are NOT imported by route modules — they must be discovered via directory walking (Next.js) or convention (Remix root.tsx). |
+| Global files (middleware, entry points) | Low | Route manifest `global_files` list. Changes to these files trigger conservative selection for all tests that hit any route. Spike 3 confirmed: middleware.ts, instrumentation.ts, entry.server.tsx are unreachable from route modules. |
 | Static asset changes (images, fonts, SVGs) | Low | Static asset manifest maps asset URLs → files in public/static directories. `STATIC_UNMAPPED` diagnostic for unresolvable asset URLs. |
 | Inline scripts (embedded in HTML) | Low | Rare in modern apps. Inline scripts should be moved to external files. |
 | Dynamic script injection (`document.createElement('script')`) | Low | URL appears in network traffic if fetched. Only missed if constructed from data URL or blob. |
@@ -1161,7 +1183,7 @@ interface SollPlaywrightConfig {
 ### User-facing setup
 
 ```typescript
-// playwright.config.ts — single line addition
+// playwright.config.ts — add reporter + globalSetup
 import { defineConfig } from "@playwright/test";
 
 export default defineConfig({
@@ -1172,10 +1194,16 @@ export default defineConfig({
       alwaysRun: ["**/visual-*.spec.ts"],
     }],
   ],
+  globalSetup: "@soll/playwright/setup",
 });
 ```
 
-**No test file changes. No bundler plugins. No CLI commands.**
+```typescript
+// Each test file — one import change (automatable via codemod)
+import { test, expect } from "@soll/playwright";
+```
+
+**No bundler plugins. No CLI commands. No additional build steps.**
 
 ## API Surface
 
@@ -1272,213 +1300,189 @@ export { RequestClassifier } from "./request-classifier";
 | In-scope origin filtering | Frontend on :3000, backend API on :4000 (both localhost) → both recorded. External OAuth provider → not recorded. |
 | Multi-origin backend | Test hits `http://localhost:3000` (frontend) and `http://localhost:4000/api/orders` (backend) → both mapped correctly via in-scope origins. |
 
-### Spikes
+### Completed Spikes
 
-All spikes must complete before implementation begins. Each spike produces a written finding that updates this brief with resolved design decisions or identified constraints.
+All foundational spikes are complete. Findings have been incorporated into the brief above.
 
----
+| Spike | Status | Finding location | Key result |
+|---|---|---|---|
+| 1. Playwright Integration | **Done** | `spikes/playwright-integration/spike-1-findings.md` | globalSetup + auto-fixture + reporter. One import change per test file. Cross-browser, sharding, retries all validated. |
+| 2. Recording Primitive | **Done** | `spikes/playwright-integration/spike-2-findings.md` | Resolved by Spike 1: `page.on('response')` URL-only, no body access needed, filesystem sourcemap resolution. |
+| 3. Server-Side Route Coverage | **Done** | `spikes/server-side-routes/spike-3-findings.md` | Client sourcemaps miss ALL server code. Route manifest + soll import graph covers full transitive closure. Layouts need framework-specific directory walking. |
+| 4. Route Extraction Accuracy | **Done** | `spikes/route-extraction/spike-4-findings.md` | Level 1: 100%, Level 2: 97.3%, Level 3: 0% (expected). File-level extraction: 100%. tree-sitter on call expressions sufficient. |
+| 5. Diagnostics Channel Recording | **Done** | `spikes/diagnostics-channel/spike-5-findings.md` | Dual channel subscription confirmed. Per-worker isolation confirmed. Bun fetch wrapper works. Single setupFile, zero test changes. |
 
-#### Spike 1: Playwright Integration Mechanism
+### Follow-up Spikes
 
-**Risk:** The brief targets zero test-code changes and minimal config. Whether this is achievable depends on Playwright's extension APIs, which are primarily designed for observation (reporters) not mutation (skipping tests, injecting instrumentation).
-
-**Goal:** Prove how test selection and request recording can be attached to Playwright without requiring users to modify test files or import custom test fixtures.
-
-**Scope:**
-
-1. **Test selection** — Can a reporter or config wrapper reliably prevent unaffected tests from running?
-   - Try: `test.skip()` from reporter `onTestBegin` — does it work? Is it too late (test already scheduled/started)?
-   - Try: Filtering the test list in `onBegin` by mutating the suite
-   - Try: Config wrapper that generates `--grep` / `--project` / test file list before invoking Playwright
-   - Try: Custom `test.extend()` fixture that checks selection state
-   - Measure: overhead of each approach, compatibility with sharding, compatibility with retries
-
-2. **Request recording instrumentation** — Can a reporter inject recording hooks without test-file changes?
-   - Try: Reporter modifies project config in `onBegin` to include a fixture file that instruments pages
-   - Try: `globalSetup` / `globalTeardown` for setup/teardown of recording state
-   - Try: Automatic fixture registration via Playwright's `use` config
-   - Try: Custom test re-export (`import { test } from "@soll/playwright/test"`) as fallback
-
-3. **Recording attachment** — How does recorded data flow from the fixture back to the reporter?
-   - Try: Test attachments (`testInfo.attach()`)
-   - Try: Shared in-memory state via a global singleton
-   - Try: Temp file per test, collected in `onEnd`
-
-**Success criteria:**
-- At least one approach works for both selection and recording without modifying test files
-- The approach works across Chromium, Firefox, WebKit
-- The approach works with sharding (`--shard=1/N`)
-- The approach works with retries (`--retries=N`)
-- If zero-test-change integration is not possible, document the minimal required change and its UX impact
-
-**Deliverable:** Written finding with recommended integration approach, code samples, and any constraints discovered. Updates the "Integration" row in the key design decisions table.
-
-**Estimated effort:** 2-3 days
+Derived from open questions discovered during Spikes 1–5. These are narrower and lower-risk than the foundational spikes. They can run in parallel with early implementation tasks that don't depend on their outcomes.
 
 ---
 
-#### Spike 2: Recording Primitive Selection
+#### Spike 6: Jest Worker Identification
 
-**Risk:** `page.route()` provides response body access (needed for inline sourcemap extraction) but may perturb application behavior (caching, streaming, SSE). `page.on('response')` is purely observational but may have limitations around response body availability.
+**Origin:** Spike 5, Constraint #4 — "Jest uses `jest-worker` with a different global API. The production recorder needs Jest-specific test file identification."
 
-**Goal:** Determine whether response observation or request interception is the better recording primitive.
+**Risk:** Spike 5 validated Vitest worker identification via `__vitest_worker__.filepath`. Jest has a different worker model and may not expose the current test file path in the same way. If identification fails, the recorder can't associate HTTP requests with test files.
+
+**Goal:** Validate how to identify the current test file from within a Jest `setupFiles` context and confirm per-worker isolation.
 
 **Scope:**
 
-1. **`page.on('response')` / `context.on('response')`**
-   - Can `response.body()` reliably access JS/CSS response bodies for sourcemap extraction?
-   - Does it work for streaming responses, chunked transfer encoding, gzip/br compression?
-   - Does it work across all three browser engines?
-   - Can it observe all request types (document, script, stylesheet, image, fetch/XHR)?
+1. **Test file identification in Jest workers**
+   - Try: `expect.getState().testPath` (available in `setupFilesAfterFramework`, not `setupFiles`)
+   - Try: `jest.config.testPathPattern` or `globalThis.__filename` in worker scope
+   - Try: `process.env.JEST_WORKER_ID` + mapping from Jest's test scheduler
+   - Document which Jest lifecycle hook provides the test file path
 
-2. **`page.route()` with passthrough**
-   - Does `route.fetch()` + `route.fulfill()` change caching behavior?
-   - Does it break SSE / WebSocket upgrade / streaming responses?
-   - What is the per-request overhead vs pure observation?
-   - Does it affect `Set-Cookie` headers or CORS?
+2. **Per-worker isolation**
+   - Run 2 test files in parallel (`--maxWorkers=2`) with `diagnostics_channel` subscriptions
+   - Confirm no cross-worker request contamination (same as Spike 5 EXP-03 but for Jest)
 
-3. **Hybrid approach**
-   - Use `page.on('response')` for URL recording (all request types)
-   - Use selective `page.route()` only for JS/CSS where body access is needed for sourcemaps
-   - Measure complexity vs pure approaches
+3. **setupFiles vs setupFilesAfterFramework**
+   - `setupFiles` runs before the test framework is initialized — can it still subscribe to `diagnostics_channel`?
+   - `setupFilesAfterFramework` runs after — does `expect.getState().testPath` work here?
+   - Which is the correct hook for the recorder?
 
 **Success criteria:**
-- Chosen primitive can record URLs for all in-scope request types
-- Body access works for JS/CSS (sourcemap extraction)
-- No observable behavioral impact on application under test
-- Works in all three browser engines
+- At least one mechanism reliably identifies the current test file in a Jest worker
+- Per-worker isolation confirmed (no cross-contamination)
+- The recorder can be activated via a single `setupFiles` or `setupFilesAfterFramework` entry
 
-**Deliverable:** Written finding with benchmark data, edge case results, and recommended primitive. Updates the "Recording primitive" row in the key design decisions table.
+**Deliverable:** Written finding with recommended Jest integration approach and any constraints.
 
-**Estimated effort:** 1-2 days
+**Estimated effort:** 0.5–1 day
 
 ---
 
-#### Spike 3: Server-Side Route Coverage (Document Routes)
+#### Spike 7: CSS Sourcemap Resolution
 
-**Risk:** Client sourcemaps alone miss server-only code (Server Components, Remix loaders, server-only imports). Route plugins must map document navigations to route modules. The coverage model needs validation on real framework code.
+**Origin:** Spike 2, open question #2 — "CSS sourcemap resolution follows the same pattern as JS but needs validation with real CSS preprocessor output."
 
-**Goal:** Prove that route plugins can map document routes to route modules and that soll's import graph covers server-side transitive dependencies.
+**Risk:** CSS sourcemaps from preprocessors (Sass, Less, PostCSS, Tailwind, CSS Modules) may have different `sources[]` structure, `sourceRoot` conventions, or protocol prefixes compared to JS sourcemaps. The filesystem resolution approach validated for JS may not work unchanged.
+
+**Goal:** Validate that the sourcemap resolution algorithm works for CSS sourcemaps from common preprocessors.
 
 **Scope:**
 
-1. **Next.js App Router**
-   - Scaffold a Next.js app with Server Components, `generateMetadata`, server-only utilities
-   - Build the route manifest: `GET /checkout` → `app/checkout/page.tsx`
-   - Run `soll inspect app/checkout/page.tsx` — verify transitive deps include server-only imports
-   - Verify: changing a server-only utility (e.g., `lib/db.ts` imported only by the Server Component) is reachable via the route manifest + import graph
-   - Verify: the client sourcemap for `/checkout` does NOT contain `app/checkout/page.tsx` (confirming the gap that route plugins fill)
+1. **Scaffold a Vite project** with:
+   - Plain CSS (baseline)
+   - Sass/SCSS (`.scss` → `.css` via Vite)
+   - CSS Modules (`.module.css`)
+   - Tailwind CSS (PostCSS pipeline)
 
-2. **Remix**
-   - Scaffold a Remix app with loaders, actions, and shared server utilities
-   - Build the route manifest: `GET /orders` → `app/routes/orders.tsx`
-   - Verify: loader dependencies (DB calls, auth checks) are in soll's transitive closure from the route module
-   - Verify: the client chunk for the route does NOT include loader code
+2. **Build with CSS sourcemaps enabled** and analyze:
+   - Does each CSS output chunk have a `.map` file?
+   - What do `sources[]` arrays contain? Are paths relative? Absolute? Protocol-prefixed?
+   - Does `sourceRoot` vary across preprocessors?
+   - Can the same `normalizeToGitRelative` algorithm resolve CSS sources to original files?
 
-3. **Gap analysis**
-   - For each framework: which server-side constructs appear in client sourcemaps vs which don't?
-   - Document the precise gap that route plugins fill
-   - Identify any server-side constructs that are NOT reachable via route module → import graph (e.g., middleware applied at the framework level, not imported by route modules)
+3. **Vite dev mode**:
+   - How are CSS files served? Inline `<style>` tags or separate requests?
+   - Does `page.on('response')` capture CSS requests in dev mode?
 
 **Success criteria:**
-- Route manifest correctly maps document URLs to route module files for Next.js and Remix
-- soll's import graph from the route module covers server-only transitive deps
-- The gap between "what client sourcemaps see" and "what the server executes" is precisely documented
-- Any unreachable server-side constructs are identified and documented as known limitations
+- CSS sourcemaps from Sass, CSS Modules, and Tailwind all resolvable by the existing algorithm (or document required adaptations)
+- CSS requests captured by `page.on('response')` in both dev and production builds
 
-**Deliverable:** Written finding with coverage analysis per framework, example dependency chains, and identified gaps. May add entries to the "Out of Scope" or "Edge Cases" tables.
+**Deliverable:** Written finding documenting CSS sourcemap structure per preprocessor and any algorithm adjustments needed.
 
-**Estimated effort:** 2-3 days
+**Estimated effort:** 0.5–1 day
 
 ---
 
-#### Spike 4: Explicit Route Extraction Accuracy
+#### Spike 8: HMR URL Filtering
 
-**Risk:** Static extraction of Express/Hono/itty-router route patterns via tree-sitter may miss routes or produce false positives. The coverage of "level 1" (simple direct routes) and "level 2" (composed sub-routers) needs empirical validation.
+**Origin:** Spike 2, open question #3 — "Vite/webpack HMR URLs need filtering. The URL recording captures everything."
 
-**Goal:** Measure what percentage of routes are statically extractable from real-world Express, Hono, and itty-router codebases.
+**Risk:** In dev mode, bundlers inject HMR infrastructure URLs that should not be treated as application dependencies. If unfiltered, these pollute the mapping and could cause false selections.
+
+**Goal:** Document the complete set of HMR/dev-infrastructure URL patterns across Vite, webpack, and Turbopack, and validate that filtering them produces clean recordings.
 
 **Scope:**
 
-1. **Corpus selection** — identify 3-5 open-source projects per framework:
-   - Express: projects with moderate complexity (10-50 routes), sub-router usage, middleware
-   - Hono: projects including Cloudflare Workers deployments
-   - itty-router: projects including Cloudflare Workers, both `Router()` and `AutoRouter()` usage, nested router composition
-   - Mix of: simple flat route files, multi-file router composition, middleware chains
+1. **Vite** — Run a Vite React app in dev mode, record all URLs via `page.on('response')`:
+   - Document all non-application URLs (e.g., `/@vite/client`, `/@react-refresh`, `/@fs/...`)
+   - Propose filter patterns
 
-2. **Extraction prototype**
-   - Implement a minimal tree-sitter-based route extractor for Express `.get()/.post()/.use()/.route()`
-   - Implement a minimal tree-sitter-based route extractor for Hono `.get()/.post()/.use()/.route()/.basePath()`
-   - Implement a minimal tree-sitter-based route extractor for itty-router `.get()/.post()/.all()/.handle()`
-   - Run against each project in the corpus
+2. **webpack** (Next.js dev mode) — Same exercise:
+   - Document HMR URLs (`__webpack_hmr`, `*.hot-update.js`, `_next/static/webpack/...`)
+   - Propose filter patterns
 
-3. **Measurement**
-   - For each project, manually enumerate all routes (ground truth)
-   - Compare: how many routes did the extractor find? How many did it miss? How many false positives?
-   - Categorize misses: level 1 (simple), level 2 (composed), level 3 (dynamic — expected miss)
-   - Report: extraction rate for level 1, level 2, and overall
-
-4. **Sub-router mount chain validation**
-   - For projects using `app.use('/prefix', router)`, validate that the reducer correctly accumulates prefixes
-   - Test nested mounts: `app.use('/api', apiRouter)` where `apiRouter.use('/orders', ordersRouter)`
+3. **Validate filtering** — Apply proposed patterns and confirm only application URLs remain
 
 **Success criteria:**
-- Level 1 (simple direct routes): ≥95% extraction rate
-- Level 2 (composed sub-routers): ≥80% extraction rate
-- False positive rate: <5%
-- Dynamic routes (level 3) correctly trigger `ROUTE_DYNAMIC` diagnostic rather than silent miss
+- Complete list of HMR URL patterns for Vite and webpack
+- Default `hmrPatterns` config value that covers both bundlers
+- Filtered recordings contain only application URLs
 
-**Deliverable:** Written finding with per-project extraction rates, categorized misses, and recommendations for which patterns to support in v1 vs defer. May adjust the "Route extraction depth" section.
+**Deliverable:** Written finding with pattern lists and recommended default config.
 
-**Estimated effort:** 3-4 days
+**Estimated effort:** 0.5 day
 
 ---
 
-#### Spike 5: Node.js Diagnostics Channel Recording
+#### Spike 9: SvelteKit Server-Side Coverage
 
-**Risk:** `diagnostics_channel` for `undici` and `http` is the proposed recording primitive for integration tests (Jest/Vitest/Bun). The channel APIs are stable in Node 22+, but their completeness for all HTTP client patterns (streaming, WebSocket upgrade, SSE) and their behavior under test runner concurrency models need validation. Bun lacks `diagnostics_channel` entirely and needs a separate approach.
+**Origin:** Spike 3 only validated Next.js and Remix. SvelteKit has a distinct server-side model (`+page.server.ts`, `+layout.server.ts`, `hooks.server.ts`) that needs separate validation.
 
-**Goal:** Prove that passive HTTP observation via `diagnostics_channel` can record all in-scope requests from integration tests without test code changes, across Jest, Vitest, and Bun.
+**Risk:** SvelteKit's `+page.server.ts` `load` functions and `hooks.server.ts` may or may not appear in client sourcemaps. The composition rules for `+layout.svelte` / `+layout.server.ts` may differ from Next.js/Remix.
+
+**Goal:** Validate that the route plugin model works for SvelteKit's server-side constructs.
 
 **Scope:**
 
-1. **`undici` diagnostics channel (Node 22+)**
-   - Subscribe to `undici:request:create` — does it fire for all `fetch()` calls?
-   - Does it provide origin, method, and path reliably?
-   - Does it fire for streaming responses, SSE, WebSocket upgrade attempts?
-   - What is the event payload shape? Is it stable across Node 22/24?
+1. **Scaffold a SvelteKit app** with:
+   - `src/routes/+page.svelte` + `src/routes/+page.server.ts` (server load function)
+   - `src/routes/orders/+page.svelte` + `src/routes/orders/+page.server.ts` importing `$lib/db.ts`
+   - `src/routes/api/orders/+server.ts` (API route)
+   - `src/hooks.server.ts` (global server hook)
+   - `$lib/db.ts` → `$lib/connection.ts` (leaf dependency)
 
-2. **`http`/`https` diagnostics channel (Node 22+)**
-   - Subscribe to `http.client.request.start` — does it fire for `http.request()`, `https.request()`?
-   - Does it cover axios, got, supertest, node-fetch v2?
-   - What is the event payload shape?
+2. **Build with sourcemaps** and analyze:
+   - Which files appear in client sourcemaps?
+   - Does `+page.server.ts` appear? Does `hooks.server.ts`?
+   - Does soll's import graph from `+page.server.ts` cover transitive deps?
 
-3. **Test runner concurrency**
-   - Vitest: each test file runs in a worker thread — does subscribing in the worker capture only that worker's requests?
-   - Jest: each test file runs in a worker — same question
-   - Verify no cross-worker leakage of recorded requests
-
-4. **Bun compatibility**
-   - Confirm Bun does not support `diagnostics_channel` for HTTP
-   - Prototype a `globalThis.fetch` wrapper injected via `--preload`
-   - Verify the wrapper captures all `fetch()` calls without perturbing behavior
-   - Verify the wrapper works with Bun's test runner
-
-5. **setupFiles integration**
-   - Verify that a `setupFiles` entry in Vitest/Jest config is sufficient to activate recording
-   - Verify the recorder can identify the current test file from within `setupFiles` context
-   - Verify cleanup/flush happens reliably at worker teardown
+3. **Gap analysis**:
+   - How does SvelteKit's composition model map to the `composed_files` / `global_files` design?
+   - Are there SvelteKit-specific constructs not covered by the current route plugin model?
 
 **Success criteria:**
-- `diagnostics_channel` captures all `fetch()` and `http.request()` calls in Node 22+
-- Per-worker isolation: no cross-contamination of recorded requests between test files
-- Bun `--preload` wrapper captures all `fetch()` calls
-- A single `setupFiles` entry activates recording without any test code changes
-- Overhead is negligible (<5ms per test file)
+- SvelteKit server load functions confirmed absent from client sourcemaps
+- Route manifest + import graph covers server-side transitive deps
+- `hooks.server.ts` correctly classified as a global file
 
-**Deliverable:** Written finding with recommended recording approach per runtime (Node.js, Bun), event payload documentation, concurrency model validation, and any constraints discovered. Updates the "Integration test recording" row in the key design decisions table.
+**Deliverable:** Written finding, updates to framework conventions table if needed.
 
-**Estimated effort:** 2-3 days
+**Estimated effort:** 1 day
+
+---
+
+#### Spike 10: Dynamic Import Handling in Server Components
+
+**Origin:** Spike 3, Finding 4 gap — "If a Server Component uses `dynamic()` or `import()`, soll may or may not follow those edges."
+
+**Risk:** If soll doesn't follow dynamic `import()` edges, changing a dynamically-imported server-side module would not be detected by the affected set.
+
+**Goal:** Verify whether soll's import graph includes dynamic `import()` edges and Next.js `dynamic()` / React `lazy()` calls.
+
+**Scope:**
+
+1. **Test with soll inspect**:
+   - Create a file with `const Foo = dynamic(() => import('./Foo'))` and check if `./Foo` appears in imports
+   - Create a file with `const mod = await import('./bar')` and check
+   - Create a file with `React.lazy(() => import('./Baz'))` and check
+
+2. **If soll already follows dynamic imports**: document and close the spike.
+3. **If soll does NOT follow them**: document the gap and assess impact (how common are dynamic imports in server-side code vs client-side code splitting?)
+
+**Success criteria:**
+- Clear documentation of whether soll follows dynamic `import()` edges
+- If not followed: impact assessment and decision on whether to address in v1
+
+**Deliverable:** Written finding. May update the "Edge Cases" or "Out of Scope" tables.
+
+**Estimated effort:** 0.5 day
 
 ## Out of Scope (v1)
 
