@@ -4,7 +4,7 @@
     {
       "id": "CGH-001",
       "title": "Add @soll-command support to header parsing, annotation, and generation",
-      "status": "in-progress",
+      "status": "done",
       "depends_on": [],
       "objective": "Extend the @soll-generated header format with an optional @soll-command metadata line that records the shell command used to regenerate the file. Parse it in parse_header, store in ParsedHeader.command, propagate to GeneratedHeaderAnnotation.command, emit in generate_header, and surface in the CLI projection output.",
       "context_files": [
@@ -29,7 +29,8 @@
         "relevant": "CGH-002 and CGH-003 need command metadata to display actionable error messages",
         "timebound": "Yes — single session"
       },
-      "started_at": "2026-04-20T05:36:38.088423Z"
+      "started_at": "2026-04-20T05:36:38.088423Z",
+      "completed_at": "2026-04-20T05:46:39.494024Z"
     },
     {
       "id": "CGH-002",
@@ -61,7 +62,7 @@
     {
       "id": "CGH-003",
       "title": "Create check-generated.ts stop hook and register in hooks.json",
-      "status": "pending",
+      "status": "done",
       "depends_on": [],
       "objective": "Create a bun script .claude/scripts/check-generated.ts that runs soll check generated --strict, parses the JSON output, and prints actionable error messages including the @soll-command when stale files are found. Register it as a Stop hook in .claude/hooks.json.",
       "context_files": [
@@ -85,7 +86,9 @@
         "actionable": "Yes — follows pattern of existing hook scripts, JSON output format is known",
         "relevant": "Catches stale generated files at agent session exit",
         "timebound": "Yes — single session"
-      }
+      },
+      "started_at": "2026-04-20T05:38:48.348669Z",
+      "completed_at": "2026-04-20T05:42:26.314142Z"
     },
     {
       "id": "CGH-004",

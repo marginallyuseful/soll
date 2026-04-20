@@ -1747,8 +1747,13 @@ fn run_config_generated_write(
 
         let source_refs: Vec<&str> = source_list.iter().map(String::as_str).collect();
 
+        // Preserve the existing @soll-command from the header, if any.
+        let command_str: Option<String> = header.as_ref().and_then(|h| h.command.clone());
+        let command_ref = command_str.as_deref();
+
         // Stamp the file.
-        let stamped_content = replace_or_prepend_header(&content, &source_refs, &hash, &syntax);
+        let stamped_content =
+            replace_or_prepend_header(&content, &source_refs, &hash, command_ref, &syntax);
 
         // Write back.
         if let Err(e) = std::fs::write(&dist_path, &stamped_content) {

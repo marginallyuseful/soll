@@ -51,6 +51,11 @@ pub struct GeneratedHeaderAnnotation {
     /// The hex string from the `@soll-hash` line, or `None` when the line is
     /// absent (either the file is unstamped or the hash line was omitted).
     pub hash: Option<String>,
+
+    /// The shell command from the `@soll-command` line, or `None` when no
+    /// command was recorded.  Used to tell users exactly how to regenerate a
+    /// stale file.
+    pub command: Option<String>,
 }
 
 /// Maximum number of bytes read from a dist file for header extraction.
@@ -166,16 +171,19 @@ impl FactCollector for GeneratedFileCollector {
                 Some(parsed) => GeneratedHeaderAnnotation {
                     sources: parsed.sources,
                     hash: parsed.hash,
+                    command: parsed.command,
                 },
                 None => GeneratedHeaderAnnotation {
                     sources: Vec::new(),
                     hash: None,
+                    command: None,
                 },
             },
             // Unknown extension — treat as unstamped.
             None => GeneratedHeaderAnnotation {
                 sources: Vec::new(),
                 hash: None,
+                command: None,
             },
         };
 
@@ -486,6 +494,7 @@ mod tests {
         let header = GeneratedHeaderAnnotation {
             sources: vec!["src/index.ts".to_string()],
             hash: Some("a1b2c3d4e5f6a7b8".to_string()),
+            command: None,
         };
         let dist_id = add_node_with_header(&mut graph, &mut interner, "dist/index.js", &header);
         let src_id = add_node(&mut graph, &mut interner, "src/index.ts");
@@ -573,6 +582,7 @@ mod tests {
         let header = GeneratedHeaderAnnotation {
             sources: vec!["src/missing.ts".to_string()],
             hash: Some("a1b2c3d4e5f6a7b8".to_string()),
+            command: None,
         };
         let dist_id = add_node_with_header(&mut graph, &mut interner, "dist/index.js", &header);
 

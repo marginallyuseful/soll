@@ -61,6 +61,10 @@ pub struct GeneratedAnnotation {
     /// Root-relative paths of the source entrypoints from the header's
     /// `@soll-source` lines.
     pub sources: Vec<String>,
+    /// The shell command from the `@soll-command` header line, or `None`
+    /// when no command was recorded.  Surfaced in CLI output so users know
+    /// exactly how to regenerate a stale file.
+    pub command: Option<String>,
 }
 
 /// Enrichment reducer that computes whether each generated dist file is stale.
@@ -199,11 +203,16 @@ impl EnrichmentReducer for GeneratedFileReducer {
                     .map(|h| h.sources.clone())
                     .unwrap_or_default();
 
+                // Propagate the command from the header annotation so it can
+                // be surfaced in CLI output for stale files.
+                let command = header_annotation.as_ref().and_then(|h| h.command.clone());
+
                 let annotation = GeneratedAnnotation {
                     stale,
                     expected_hash,
                     actual_hash,
                     sources,
+                    command,
                 };
 
                 (*dist_file_id, annotation)
@@ -372,6 +381,7 @@ mod tests {
         let header = GeneratedHeaderAnnotation {
             sources: vec!["src/index.ts".to_string()],
             hash: Some("0000000000000000".to_string()),
+            command: None,
         };
         let dist_id = add_dist_file(&mut graph, &mut interner, "dist/index.js", &header);
 
@@ -431,6 +441,7 @@ mod tests {
         let header = GeneratedHeaderAnnotation {
             sources: vec![],
             hash: None,
+            command: None,
         };
         let dist_id = add_dist_file(&mut graph, &mut interner, "dist/index.js", &header);
 
@@ -517,6 +528,7 @@ mod tests {
         let header = GeneratedHeaderAnnotation {
             sources: vec!["src/index.ts".to_string()],
             hash: Some(expected.clone()),
+            command: None,
         };
         let dist_id = add_dist_file(&mut graph, &mut interner, "dist/index.js", &header);
 
@@ -587,6 +599,7 @@ mod tests {
         let header = GeneratedHeaderAnnotation {
             sources: vec!["src/index.ts".to_string()],
             hash: Some(expected.clone()),
+            command: None,
         };
         let dist_id = add_dist_file(&mut graph, &mut interner, "dist/index.js", &header);
 
