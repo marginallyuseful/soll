@@ -1,0 +1,138 @@
+{
+  "$schema": "../tasks.schema.json",
+  "tasks": [
+    {
+      "id": "CGH-001",
+      "title": "Add @soll-command support to header parsing, annotation, and generation",
+      "status": "done",
+      "depends_on": [],
+      "objective": "Extend the @soll-generated header format with an optional @soll-command metadata line that records the shell command used to regenerate the file. Parse it in parse_header, store in ParsedHeader.command, propagate to GeneratedHeaderAnnotation.command, emit in generate_header, and surface in the CLI projection output.",
+      "context_files": [
+        "crates/plugin/src/builtins/generated/header.rs",
+        "crates/plugin/src/builtins/generated/collector.rs",
+        "crates/plugin/src/builtins/generated/mod.rs",
+        "crates/plugin/src/builtins/generated/reducer.rs"
+      ],
+      "interface_contract": "ParsedHeader gains `pub command: Option<String>`. GeneratedHeaderAnnotation gains `pub command: Option<String>`. StaleEntry gains `pub command: Option<String>`. UnstampedEntry gains `pub command: Option<String>`. parse_header extracts `@soll-command <cmd>` lines. generate_header gains optional `command: Option<&str>` parameter and emits `@soll-command <cmd>` when present. replace_or_prepend_header gains matching `command: Option<&str>` parameter.",
+      "test_file": "crates/plugin/src/builtins/generated/header.rs",
+      "test_filter": "test(generated::header::) | test(generated::collector::) | test(generated::tests::)",
+      "verify_command": "cargo xtask verify --filter 'test(generated::header::) | test(generated::collector::) | test(generated::tests::)'",
+      "deliverables": [
+        "crates/plugin/src/builtins/generated/header.rs",
+        "crates/plugin/src/builtins/generated/collector.rs",
+        "crates/plugin/src/builtins/generated/mod.rs"
+      ],
+      "smart": {
+        "specific": "Adds command: Option<String> to ParsedHeader, GeneratedHeaderAnnotation, StaleEntry, UnstampedEntry. Updates parse_header to extract @soll-command. Updates generate_header and replace_or_prepend_header signatures.",
+        "measurable": "cargo xtask verify --filter 'test(generated::header::) | test(generated::collector::) | test(generated::tests::)' exits 0",
+        "actionable": "Yes — all types are in context_files, changes are additive",
+        "relevant": "CGH-002 and CGH-003 need command metadata to display actionable error messages",
+        "timebound": "Yes — single session"
+      },
+      "started_at": "2026-04-20T05:36:38.088423Z",
+      "completed_at": "2026-04-20T05:46:39.494024Z"
+    },
+    {
+      "id": "CGH-002",
+      "title": "Add soll check generated --strict step to post-plan verify pipeline",
+      "status": "done",
+      "depends_on": [],
+      "objective": "Add a cargo run --bin soll -- check generated --strict step to the verify pipeline when --post-plan is set, so generated file freshness is checked alongside the integration tests.",
+      "context_files": [
+        "crates/xtask/src/verify.rs",
+        "crates/cli/src/main.rs"
+      ],
+      "interface_contract": "build_verify_steps appends a VerifyStep with label 'soll check generated --strict' and args ['cargo', 'run', '--bin', 'soll', '--', 'check', 'generated', '--strict'] when post_plan is true. The step is inserted after the integration-tests step.",
+      "test_file": "crates/xtask/src/verify.rs",
+      "test_filter": "test(verify_steps_post_plan)",
+      "verify_command": "cargo xtask verify --filter 'test(verify_steps_post_plan)'",
+      "deliverables": [
+        "crates/xtask/src/verify.rs"
+      ],
+      "smart": {
+        "specific": "Adds one VerifyStep to build_verify_steps when post_plan=true, after integration-tests step",
+        "measurable": "cargo xtask verify --filter 'test(verify_steps_post_plan)' exits 0",
+        "actionable": "Yes — verify.rs is self-contained, pattern follows existing steps",
+        "relevant": "Ensures generated files are checked during post-plan verification",
+        "timebound": "Yes — single session"
+      },
+      "started_at": "2026-04-20T05:36:48.989406Z",
+      "completed_at": "2026-04-20T05:38:10.321869Z"
+    },
+    {
+      "id": "CGH-003",
+      "title": "Create check-generated.ts stop hook and register in hooks.json",
+      "status": "done",
+      "depends_on": [],
+      "objective": "Create a bun script .claude/scripts/check-generated.ts that runs soll check generated --strict, parses the JSON output, and prints actionable error messages including the @soll-command when stale files are found. Register it as a Stop hook in .claude/hooks.json.",
+      "context_files": [
+        ".claude/hooks.json",
+        ".claude/scripts/format-on-write.ts",
+        ".claude/scripts/check-lockfile.sh",
+        "crates/cli/src/main.rs",
+        "crates/plugin/src/builtins/generated/mod.rs"
+      ],
+      "interface_contract": "check-generated.ts: reads soll.toml to check for [plugins.generated], runs `cargo run --bin soll -- check generated --strict`, on exit code 1 parses stdout JSON, iterates data.stale and data.unstamped entries, prints file path + command hint from each entry's command field. hooks.json: adds a Stop hook entry with command `bun .claude/scripts/check-generated.ts` and timeout 120.",
+      "test_file": "",
+      "test_filter": "",
+      "verify_command": "test -f .claude/scripts/check-generated.ts && bun check .claude/scripts/check-generated.ts",
+      "deliverables": [
+        ".claude/scripts/check-generated.ts",
+        ".claude/hooks.json"
+      ],
+      "smart": {
+        "specific": "Creates check-generated.ts with soll invocation and JSON parsing, updates hooks.json Stop array",
+        "measurable": "bun check .claude/scripts/check-generated.ts exits 0 (type-checks)",
+        "actionable": "Yes — follows pattern of existing hook scripts, JSON output format is known",
+        "relevant": "Catches stale generated files at agent session exit",
+        "timebound": "Yes — single session"
+      },
+      "started_at": "2026-04-20T05:38:48.348669Z",
+      "completed_at": "2026-04-20T05:42:26.314142Z"
+    },
+    {
+      "id": "CGH-004",
+      "title": "Add soll check generated --strict step to check-crates CI job",
+      "status": "done",
+      "depends_on": [],
+      "objective": "Add a step to the check-crates job in .github/workflows/ci.yml that runs soll check generated --strict after the nextest step, using the soll binary already built by the job.",
+      "context_files": [
+        ".github/workflows/ci.yml"
+      ],
+      "interface_contract": "New step after 'Run affected tests' in check-crates job: name 'Check generated file freshness', run: 'cargo run --bin soll -- check generated --strict'. Conditional on the same if-clause as the parent job (inherits).",
+      "test_file": "",
+      "test_filter": "",
+      "verify_command": "python3 -c \"import yaml; y=yaml.safe_load(open('.github/workflows/ci.yml')); jobs=y['jobs']; cc=jobs['check-crates']; steps=[s for s in cc['steps'] if s.get('name','')=='Check generated file freshness']; assert len(steps)==1, f'expected 1 step, got {len(steps)}'\"",
+      "deliverables": [
+        ".github/workflows/ci.yml"
+      ],
+      "smart": {
+        "specific": "Adds one step to check-crates job in ci.yml after nextest",
+        "measurable": "YAML parsing confirms step exists",
+        "actionable": "Yes — ci.yml structure is known, step follows existing pattern",
+        "relevant": "CI safety net for stale generated files",
+        "timebound": "Yes — single session"
+      },
+      "started_at": "2026-04-20T05:37:54.577400Z",
+      "completed_at": "2026-04-20T05:37:57.364751Z"
+    }
+  ],
+  "phases": [
+    {
+      "id": 1,
+      "name": "Rust: header @soll-command + verify step",
+      "task_ids": [
+        "CGH-001",
+        "CGH-002"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "Hook script + CI integration",
+      "task_ids": [
+        "CGH-003",
+        "CGH-004"
+      ]
+    }
+  ]
+}

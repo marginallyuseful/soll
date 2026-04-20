@@ -37,6 +37,11 @@ pub struct ParsedHeader {
     /// absent (tolerated for forward-compatibility).
     pub hash: Option<String>,
 
+    /// The shell command from the `@soll-command` line, or `None` when the
+    /// line is absent.  Used to tell users exactly how to regenerate a stale
+    /// file.
+    pub command: Option<String>,
+
     /// Byte range within the original content string that spans the entire
     /// header block, from the first byte of the opening tag line up to (but
     /// not including) the newline that follows `@end-soll-generated`.
@@ -121,6 +126,7 @@ pub fn parse_header(content: &str, syntax: &CommentSyntax) -> Option<ParsedHeade
 
     let mut sources: Vec<String> = Vec::new();
     let mut hash: Option<String> = None;
+    let mut command: Option<String> = None;
     let mut found_close = false;
     let mut header_end_in_scan = cursor;
 
@@ -136,6 +142,8 @@ pub fn parse_header(content: &str, syntax: &CommentSyntax) -> Option<ParsedHeade
                 break;
             } else if let Some(path) = c.strip_prefix("@soll-source ") {
                 sources.push(path.trim_end().to_string());
+            } else if let Some(cmd) = c.strip_prefix("@soll-command ") {
+                command = Some(cmd.trim_end().to_string());
             } else if let Some(hex) = c.strip_prefix("@soll-hash ") {
                 hash = Some(hex.trim_end().to_string());
             }
@@ -153,6 +161,7 @@ pub fn parse_header(content: &str, syntax: &CommentSyntax) -> Option<ParsedHeade
     Some(ParsedHeader {
         sources,
         hash,
+        command,
         byte_range,
     })
 }
@@ -200,20 +209,31 @@ fn strip_comment_line<'a>(line: &'a str, syntax: &CommentSyntax) -> Option<&'a s
 /// // @soll-generated
 /// // @soll-source src/a.ts
 /// // @soll-source src/b.ts
+/// // @soll-command bun run build
 /// // @soll-hash a1b2c3d4e5f6a7b8
 /// // @end-soll-generated
 /// ```
 ///
+/// When `command` is `None`, the `@soll-command` line is omitted entirely.
+///
 /// The returned string does **not** end with a newline; callers insert one
 /// when joining the header with the rest of the file content.
-pub fn generate_header(sources: &[&str], hash: &str, syntax: &CommentSyntax) -> String {
+pub fn generate_header(
+    sources: &[&str],
+    hash: &str,
+    command: Option<&str>,
+    syntax: &CommentSyntax,
+) -> String {
     let mut sorted: Vec<&str> = sources.to_vec();
     sorted.sort_unstable();
 
-    let mut lines: Vec<String> = Vec::with_capacity(sorted.len() + 3);
+    let mut lines: Vec<String> = Vec::with_capacity(sorted.len() + 4);
     lines.push("@soll-generated".to_string());
     for src in &sorted {
         lines.push(format!("@soll-source {src}"));
+    }
+    if let Some(cmd) = command {
+        lines.push(format!("@soll-command {cmd}"));
     }
     lines.push(format!("@soll-hash {hash}"));
     lines.push("@end-soll-generated".to_string());
@@ -244,9 +264,10 @@ pub fn replace_or_prepend_header(
     content: &str,
     sources: &[&str],
     hash: &str,
+    command: Option<&str>,
     syntax: &CommentSyntax,
 ) -> String {
-    let new_header = generate_header(sources, hash, syntax);
+    let new_header = generate_header(sources, hash, command, syntax);
 
     if let Some(parsed) = parse_header(content, syntax) {
         // Replace the existing header in-place.
@@ -351,7 +372,7 @@ mod tests {
     #[test]
     fn header_generate_js() {
         let syntax = CommentSyntax::for_extension("js").unwrap();
-        let header = generate_header(&["src/a.ts", "src/b.ts"], "a1b2c3d4e5f6a7b8", &syntax);
+        let header = generate_header(&["src/a.ts", "src/b.ts"], "a1b2c3d4e5f6a7b8", None, &syntax);
         let expected = "// @soll-generated\n// @soll-source src/a.ts\n// @soll-source src/b.ts\n// @soll-hash a1b2c3d4e5f6a7b8\n// @end-soll-generated";
         assert_eq!(header, expected);
     }
@@ -359,15 +380,46 @@ mod tests {
     #[test]
     fn header_generate_sources_sorted() {
         let syntax = CommentSyntax::for_extension("js").unwrap();
-        let header = generate_header(&["z.ts", "a.ts"], "0000000000000000", &syntax);
+        let header = generate_header(&["z.ts", "a.ts"], "0000000000000000", None, &syntax);
         assert!(header.contains("@soll-source a.ts\n// @soll-source z.ts"));
+    }
+
+    #[test]
+    fn header_generate_with_command() {
+        let syntax = CommentSyntax::for_extension("js").unwrap();
+        let header = generate_header(
+            &["src/a.ts"],
+            "a1b2c3d4e5f6a7b8",
+            Some("bun run build"),
+            &syntax,
+        );
+        let expected = "// @soll-generated\n// @soll-source src/a.ts\n// @soll-command bun run build\n// @soll-hash a1b2c3d4e5f6a7b8\n// @end-soll-generated";
+        assert_eq!(header, expected);
+    }
+
+    #[test]
+    fn header_generate_without_command() {
+        let syntax = CommentSyntax::for_extension("js").unwrap();
+        let header = generate_header(&["src/a.ts"], "a1b2c3d4e5f6a7b8", None, &syntax);
+        assert!(!header.contains("@soll-command"));
+    }
+
+    #[test]
+    fn header_parse_with_command() {
+        let input = "// @soll-generated\n// @soll-source src/index.ts\n// @soll-command bun run build\n// @soll-hash a1b2c3d4e5f6a7b8\n// @end-soll-generated\nconst x = 1;";
+        let syntax = CommentSyntax::for_extension("js").unwrap();
+        let h = parse_header(input, &syntax).unwrap();
+        assert_eq!(h.sources, vec!["src/index.ts"]);
+        assert_eq!(h.hash.as_deref(), Some("a1b2c3d4e5f6a7b8"));
+        assert_eq!(h.command.as_deref(), Some("bun run build"));
     }
 
     #[test]
     fn header_replace_existing() {
         let original = "// @soll-generated\n// @soll-source old.ts\n// @soll-hash 0000000000000000\n// @end-soll-generated\nconst x = 1;";
         let syntax = CommentSyntax::for_extension("js").unwrap();
-        let result = replace_or_prepend_header(original, &["new.ts"], "aaaaaaaaaaaaaaaa", &syntax);
+        let result =
+            replace_or_prepend_header(original, &["new.ts"], "aaaaaaaaaaaaaaaa", None, &syntax);
         assert!(result.starts_with("// @soll-generated\n// @soll-source new.ts\n// @soll-hash aaaaaaaaaaaaaaaa\n// @end-soll-generated\n"));
         assert!(result.ends_with("const x = 1;"));
     }
@@ -376,7 +428,8 @@ mod tests {
     fn header_prepend_to_clean_file() {
         let original = "const x = 1;\n";
         let syntax = CommentSyntax::for_extension("js").unwrap();
-        let result = replace_or_prepend_header(original, &["src.ts"], "abcdef0123456789", &syntax);
+        let result =
+            replace_or_prepend_header(original, &["src.ts"], "abcdef0123456789", None, &syntax);
         assert!(result.starts_with("// @soll-generated\n"));
         assert!(result.ends_with("\nconst x = 1;\n"));
     }
@@ -385,7 +438,8 @@ mod tests {
     fn header_prepend_after_shebang() {
         let original = "#!/usr/bin/env node\nconst x = 1;\n";
         let syntax = CommentSyntax::for_extension("js").unwrap();
-        let result = replace_or_prepend_header(original, &["src.ts"], "abcdef0123456789", &syntax);
+        let result =
+            replace_or_prepend_header(original, &["src.ts"], "abcdef0123456789", None, &syntax);
         assert!(result.starts_with("#!/usr/bin/env node\n// @soll-generated\n"));
     }
 }

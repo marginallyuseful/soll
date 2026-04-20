@@ -190,6 +190,24 @@ fn build_verify_steps(
             args.push(expr);
         }
         steps.push(VerifyStep { label, args });
+
+        // Verify generated files are up-to-date after post-plan runs.
+        // Uses --release to match the affected module's soll invocation
+        // and benefit from the cached release binary.
+        steps.push(VerifyStep {
+            label: "soll check generated --strict".to_string(),
+            args: vec![
+                "cargo".into(),
+                "run".into(),
+                "--release".into(),
+                "--bin".into(),
+                "soll".into(),
+                "--".into(),
+                "check".into(),
+                "generated".into(),
+                "--strict".into(),
+            ],
+        });
     }
 
     Ok(steps)
@@ -373,11 +391,18 @@ mod tests {
     }
 
     #[test]
-    fn verify_steps_post_plan_appends_integration_only() {
+    fn verify_steps_post_plan_appends_integration_and_generated_check() {
         let steps = build_verify_steps(None, false, true, &none()).unwrap();
-        assert_eq!(steps.len(), 7, "post_plan should add integration step only");
+        assert_eq!(
+            steps.len(),
+            8,
+            "post_plan should add integration step and generated check"
+        );
         let labels: Vec<&str> = steps.iter().map(|s| s.label.as_str()).collect();
         assert!(labels.iter().any(|l| l.contains("integration-tests")));
+        assert!(labels
+            .iter()
+            .any(|l| l.contains("soll check generated --strict")));
     }
 
     #[test]
@@ -455,6 +480,38 @@ mod tests {
     }
 
     #[test]
+    fn verify_steps_post_plan_includes_generated_check() {
+        let steps = build_verify_steps(None, false, true, &none()).unwrap();
+        let integration_idx = steps
+            .iter()
+            .position(|s| s.label.contains("integration-tests"))
+            .expect("should have integration step");
+        let generated_idx = steps
+            .iter()
+            .position(|s| s.label.contains("soll check generated --strict"))
+            .expect("should have generated check step");
+        assert!(
+            generated_idx > integration_idx,
+            "generated check should come after integration-tests"
+        );
+        let generated_step = &steps[generated_idx];
+        assert_eq!(
+            generated_step.args,
+            vec![
+                "cargo",
+                "run",
+                "--release",
+                "--bin",
+                "soll",
+                "--",
+                "check",
+                "generated",
+                "--strict"
+            ]
+        );
+    }
+
+    #[test]
     fn verify_steps_post_plan_with_filter_also_filters_main_nextest() {
         let steps = build_verify_steps(Some("resolver::tests"), false, true, &none()).unwrap();
         let nextest_steps: Vec<&VerifyStep> = steps
@@ -475,6 +532,9 @@ mod tests {
     fn verify_steps_without_post_plan_has_no_integration_step() {
         let steps = build_verify_steps(None, false, false, &none()).unwrap();
         assert!(steps.iter().all(|s| !s.label.contains("integration-tests")));
+        assert!(steps
+            .iter()
+            .all(|s| !s.label.contains("soll check generated")));
     }
 
     // --- workspace package steps ---

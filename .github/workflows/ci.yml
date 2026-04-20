@@ -131,6 +131,44 @@ jobs:
             --exclude soll-napi \
             --exclude soll-jni
 
+  # ─── Generated file freshness ─────────────────────────────────────
+  check-generated:
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 1
+
+      - run: mkdir -p ~/.local/bin
+
+      - uses: useblacksmith/stickydisk@v1
+        with:
+          key: mise-scope
+          path: ~/.local/share/mise
+
+      - uses: ./.github/actions/mise
+        with:
+          install_args: "rust"
+
+      - uses: useblacksmith/stickydisk@v1
+        with:
+          key: cargo-registry
+          path: ~/.cargo/registry
+
+      - uses: useblacksmith/stickydisk@v1
+        with:
+          key: check-generated
+          path: target
+
+      - name: Build soll
+        run: |
+          cargo build --release --bin soll
+          cp target/release/soll ~/.local/bin/
+
+      - name: Check generated file freshness
+        run: soll check generated --strict
+
   # ─── Build matrix ─────────────────────────────────────────────────
   build-cli:
     needs: scope

@@ -141,16 +141,22 @@ pub fn extract_file_fact(
     match vfs.file_size(path) {
         Ok(size) if size > MAX_PARSE_SIZE as u64 => {
             let rel_str = rel_path.as_str();
-            diagnostics.push(
-                Diagnostic::new(
-                    ErrorCode::OversizedFile,
-                    format!(
-                        "included {} without parsing ({} bytes exceeds {} byte parse threshold)",
-                        rel_str, size, MAX_PARSE_SIZE,
-                    ),
-                )
-                .with_file(rel_str.to_owned()),
-            );
+            // Suppress the diagnostic for files that a collector explicitly
+            // opted into via oversized_file_filter (e.g. generated dist files).
+            // These are expected to be large and the warning is noise.
+            let collector_expects_oversized = registry.needs_oversized_file_collect(&rel_path);
+            if !collector_expects_oversized {
+                diagnostics.push(
+                    Diagnostic::new(
+                        ErrorCode::OversizedFile,
+                        format!(
+                            "included {} without parsing ({} bytes exceeds {} byte parse threshold)",
+                            rel_str, size, MAX_PARSE_SIZE,
+                        ),
+                    )
+                    .with_file(rel_str.to_owned()),
+                );
+            }
             // Read the file to compute a content hash for change detection.
             // Even though we skip parsing, the hash allows BFS propagation to
             // fire when this file's content changes (e.g. a rebuilt dist/index.js).
@@ -164,7 +170,7 @@ pub fn extract_file_fact(
             // Only pass the first 4KB to collectors — they only need the header
             // region, not the entire multi-megabyte dist file.
             let mut annotations = Annotations::new();
-            if registry.needs_oversized_file_collect(&rel_path) {
+            if collector_expects_oversized {
                 let budget = content.len().min(4096);
                 let prefix = &content[..budget];
                 let ctx = CollectorContext {

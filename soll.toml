@@ -16,3 +16,8 @@ rust-test-filters = true
 # invalidate the graph cache. Other repos using soll as a binary
 # tool should leave this at the default (true).
 source-versioned = false
+
+[plugins.generated]
+files = [
+  ".github/actions/*/dist/*.js",
+]

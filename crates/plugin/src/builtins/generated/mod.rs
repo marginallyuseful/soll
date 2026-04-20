@@ -36,6 +36,10 @@ struct StaleEntry {
     expected_hash: String,
     /// The hash embedded in the dist file's `@soll-generated` header.
     actual_hash: String,
+    /// The shell command from the `@soll-command` header line, or `None`
+    /// when no command was recorded.  Tells the user how to fix staleness.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    command: Option<String>,
 }
 
 /// One entry in the fresh list: the dist file's hash matches the computed
@@ -54,6 +58,11 @@ struct FreshEntry {
 struct UnstampedEntry {
     /// Root-relative path of the dist file.
     dist: String,
+    /// The shell command from the `@soll-command` header line, or `None`
+    /// when no command was recorded.  Tells the user how to fix the
+    /// unstamped state.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    command: Option<String>,
 }
 
 /// Output of `soll affected generated` and `soll inspect generated`.
@@ -242,11 +251,15 @@ fn classify_nodes<'a>(
                     dist,
                     expected_hash: ann.expected_hash,
                     actual_hash,
+                    command: ann.command,
                 });
             }
             _ => {
                 // stale=true, actual_hash=None → unstamped
-                unstamped.push(UnstampedEntry { dist });
+                unstamped.push(UnstampedEntry {
+                    dist,
+                    command: ann.command,
+                });
             }
         }
     }
@@ -305,6 +318,7 @@ mod tests {
                 expected_hash: "aaaaaaaaaaaaaaaa".to_string(),
                 actual_hash: Some("bbbbbbbbbbbbbbbb".to_string()),
                 sources: vec!["src/index.ts".to_string()],
+                command: None,
             },
         );
         graph.add_node(FileNode {
@@ -370,6 +384,7 @@ mod tests {
                 expected_hash: "aaaaaaaaaaaaaaaa".to_string(),
                 actual_hash: Some("aaaaaaaaaaaaaaaa".to_string()),
                 sources: vec!["src/index.ts".to_string()],
+                command: None,
             },
         );
         graph.add_node(FileNode {
