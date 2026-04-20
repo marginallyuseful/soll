@@ -17,12 +17,15 @@ soll-graph = { path = "../graph" }
 soll-parser = { path = "../parser" }
 soll-resolver = { path = "../resolver" }
 soll-store = { path = "../store" }
+soll-plugin = { path = "../plugin" }
+soll-lockfile = { path = "../lockfile" }
 napi = { version = "2", features = ["napi4"] }
 napi-derive = "2"
 rustc-hash = "2"
 
 [dev-dependencies]
 serde = { version = "1", features = ["derive"] }
+tempfile = "3"
 
 [build-dependencies]
 napi-build = "2"
