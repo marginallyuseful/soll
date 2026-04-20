@@ -1,3 +1,8 @@
+// @soll-generated
+// @soll-source .github/actions/build-napi/src/index.ts
+// @soll-command cd .github/actions && bun run build
+// @soll-hash 4ad3e969ad4ebe59
+// @end-soll-generated
 import { createRequire } from "node:module";
 var __create = Object.create;
 var __getProtoOf = Object.getPrototypeOf;

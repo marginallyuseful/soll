@@ -72,6 +72,17 @@ try {
       }
     }
 
+    // Collect unique commands and print a fix-it summary.
+    const commands = new Set<string>();
+    for (const entry of [...stale, ...unstamped]) {
+      if (entry.command) commands.add(entry.command);
+    }
+    if (commands.size > 0) {
+      console.error("To fix, run:");
+      for (const cmd of commands) {
+        console.error(`  ${cmd}`);
+      }
+    }
     console.error("");
   }
 } catch {
