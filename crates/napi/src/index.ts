@@ -64,6 +64,14 @@ export interface AffectedResult {
   diagnostics: Diagnostic[];
 }
 
+/** A parsed @soll-generated header from a dist file. */
+export interface ParsedHeader {
+  /** Root-relative source paths from @soll-source lines. */
+  sources: string[];
+  /** Hex hash from @soll-hash line, or null if absent. */
+  hash: string | null;
+}
+
 /** Shape of the native addon exports loaded from the .node binary. */
 interface NativeBindings {
   Soll: new (options: GraphOptions) => SollInstance;
@@ -86,6 +94,26 @@ export interface SollInstance {
    * from non-test dependencies that happen to match test patterns.
    */
   getTestFiles(): string[];
+  /**
+   * Parses the @soll-generated header from a dist file on disk.
+   * Returns null when no complete header is found.
+   */
+  getGeneratedHeader(distPath: string): ParsedHeader | null;
+  /**
+   * Computes the full input hash for a generated dist file using the graph.
+   * Returns a 16-char hex string. Throws if dist file is not in the graph.
+   */
+  computeGeneratedHash(distPath: string, sources: string[]): string;
+  /**
+   * Stamps content with a @soll-generated header. Pure string manipulation.
+   * Throws if the extension is not recognised.
+   */
+  stampGeneratedContent(
+    content: string,
+    sources: string[],
+    hash: string,
+    extension: string,
+  ): string;
 }
 
 const { platform, arch } = process;

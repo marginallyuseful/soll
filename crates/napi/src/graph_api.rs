@@ -8,6 +8,7 @@
 //! for unit testing without the napi runtime. The `#[napi]` wrapper
 //! is excluded from test builds (`#[cfg(not(test))]`).
 
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -26,6 +27,13 @@ use soll_discovery::SourceSnapshot;
 use soll_graph::facts_pipeline::{FactsPipelineBuilder, GraphBuildResult, PipelineInput};
 use soll_graph::reducer::cache::ReducerCache;
 use soll_graph::types::{FileEdge, FileNode};
+use soll_lockfile::composite::compute_composite_hashes;
+use soll_lockfile::parser::parser_for_path;
+use soll_lockfile::types::PackageCompositeHash;
+use soll_plugin::builtins::generated::comment_syntax::CommentSyntax;
+use soll_plugin::builtins::generated::config::GeneratedConfig;
+use soll_plugin::builtins::generated::header::{parse_header, replace_or_prepend_header};
+use soll_plugin::builtins::generated::input_hash::compute_input_hash;
 use soll_resolver::extension_probing::{build_extension_index, ExtensionIndex};
 use soll_store::git_cache::GitCache;
 use soll_store::traits::BlobCache;
@@ -94,6 +102,18 @@ pub struct SollInner {
     /// Opened once during build, reused across rebuilds to provide
     /// content-addressed parse avoidance via the [`BlobCache`] trait.
     git_cache: Option<Arc<GitCache>>,
+}
+
+/// Parsed header data returned by [`SollInner::get_generated_header`].
+///
+/// Contains the same information as [`JsParsedHeader`] but without napi
+/// decoration, so it can be used in unit tests without the napi runtime.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ParsedHeaderData {
+    /// Root-relative source paths from `@soll-source` lines.
+    pub sources: Vec<String>,
+    /// Hex hash from the `@soll-hash` line, or `None` if absent.
+    pub hash: Option<String>,
 }
 
 impl SollInner {
@@ -357,6 +377,50 @@ impl SollInner {
             .collect()
     }
 
+    /// Stamps content with a `@soll-generated` header.
+    ///
+    /// Pure string manipulation — detects comment syntax from the file
+    /// extension, then prepends or replaces the header block. No disk I/O
+    /// or graph access.
+    ///
+    /// `sources` are root-relative paths for `@soll-source` lines.
+    /// `hash` is the 16-char hex string for `@soll-hash`.
+    /// `extension` is the bare file extension (e.g. `"js"`, `"py"`).
+    ///
+    /// Returns `Err` if the extension is not recognised by [`CommentSyntax`].
+    pub fn stamp_generated_content(
+        &self,
+        content: &str,
+        sources: &[&str],
+        hash: &str,
+        extension: &str,
+    ) -> Result<String, String> {
+        let syntax = CommentSyntax::for_extension(extension)
+            .ok_or_else(|| format!("unsupported file extension: {extension}"))?;
+        Ok(replace_or_prepend_header(
+            content, sources, hash, None, &syntax,
+        ))
+    }
+
+    /// Parses the `@soll-generated` header from a dist file on disk.
+    ///
+    /// `dist_path` is root-relative (e.g. `"dist/index.js"`). The file is
+    /// read from disk at `self.root / dist_path`. Comment syntax is detected
+    /// from the file extension. Returns `None` when:
+    /// - the file does not exist
+    /// - the extension is not recognised
+    /// - the file has no complete `@soll-generated` header
+    pub fn get_generated_header(&self, dist_path: &str) -> Option<ParsedHeaderData> {
+        let abs_path = self.root.join(dist_path);
+        let syntax = CommentSyntax::for_path(&abs_path)?;
+        let content = std::fs::read_to_string(&abs_path).ok()?;
+        let parsed = parse_header(&content, &syntax)?;
+        Some(ParsedHeaderData {
+            sources: parsed.sources,
+            hash: parsed.hash,
+        })
+    }
+
     /// Adds a directed edge between two files, auto-creating nodes if needed.
     ///
     /// Both `from` and `to` may be absolute or root-relative paths. If a path
@@ -412,6 +476,168 @@ impl SollInner {
         }
 
         file_id
+    }
+
+    /// Computes the full input hash for a generated dist file.
+    ///
+    /// BFS-walks from the dist file's node plus the given source entrypoints
+    /// through the graph's import edges, collecting content hashes and
+    /// external dependency composite hashes. The result is a 16-character
+    /// lowercase hex string compatible with the CLI's `soll config generated`
+    /// hash.
+    ///
+    /// Returns `None` if the dist file is not in the graph.
+    pub fn compute_generated_hash(&self, dist_path: &str, sources: &[String]) -> Option<String> {
+        let graph = &self.result.graph;
+        let interner = &self.result.interner;
+
+        // Look up the dist file in the graph.
+        let dist_intern_id = interner.lookup(dist_path)?;
+        let dist_file_id = FileId::new(dist_intern_id);
+
+        // BFS-walk transitive imports from the dist file + entrypoints.
+        let mut visited: HashSet<FileId> = HashSet::new();
+        let mut queue: VecDeque<FileId> = VecDeque::new();
+        visited.insert(dist_file_id);
+        queue.push_back(dist_file_id);
+
+        // Seed entrypoints into the BFS.
+        for ep in sources {
+            if let Some(ep_intern_id) = interner.lookup(ep.as_str()) {
+                let ep_file_id = FileId::new(ep_intern_id);
+                if graph.node(ep_file_id).is_some() && visited.insert(ep_file_id) {
+                    queue.push_back(ep_file_id);
+                }
+            }
+        }
+
+        while let Some(current) = queue.pop_front() {
+            for edge in graph.imports(current) {
+                if visited.insert(edge.to) {
+                    queue.push_back(edge.to);
+                }
+            }
+        }
+
+        // Build content hash lookup from the result.
+        let hash_lookup: HashMap<&str, [u8; 8]> = self
+            .result
+            .content_hashes
+            .iter()
+            .map(|(path, hash)| (path.as_str(), *hash))
+            .collect();
+
+        // Collect content hashes for all visited files except the dist file.
+        let source_files: Vec<(&str, [u8; 8])> = visited
+            .iter()
+            .filter(|&&fid| fid != dist_file_id)
+            .filter_map(|&fid| {
+                let node = graph.node(fid)?;
+                let path = node.path.as_str();
+                let content_hash = hash_lookup.get(path)?;
+                Some((path, *content_hash))
+            })
+            .collect();
+
+        // Build file-to-externals index.
+        let mut file_to_externals: HashMap<FileId, Vec<String>> = HashMap::new();
+        for (pkg_name, file_ids) in graph.external_imported_by_iter() {
+            for &file_id in file_ids {
+                file_to_externals
+                    .entry(file_id)
+                    .or_default()
+                    .push(pkg_name.to_string());
+            }
+        }
+
+        // Load lockfile hashes.
+        let lockfile_hashes = Self::load_lockfile_hashes(&self.root);
+
+        // Collect external dep composite hashes.
+        let mut seen_packages: HashSet<&str> = HashSet::new();
+        let external_deps: Vec<(&str, [u8; 32])> = visited
+            .iter()
+            .filter(|&&fid| fid != dist_file_id)
+            .flat_map(|fid| {
+                file_to_externals
+                    .get(fid)
+                    .map(|v| v.as_slice())
+                    .unwrap_or(&[])
+            })
+            .filter(|pkg_name| seen_packages.insert(pkg_name.as_str()))
+            .filter_map(|pkg_name| {
+                lockfile_hashes
+                    .get(pkg_name.as_str())
+                    .map(|h| (pkg_name.as_str(), h.0))
+            })
+            .collect();
+
+        // Load the generated config from soll.toml so the config hash matches
+        // what the CLI computes in `soll check generated --strict`.
+        let config_hash = Self::load_generated_config(&self.root).content_hash();
+
+        Some(compute_input_hash(
+            &source_files,
+            &external_deps,
+            config_hash,
+        ))
+    }
+
+    /// Probes the workspace root for known lockfile names and computes
+    /// composite hashes for all packages found.
+    ///
+    /// Returns an empty map if no lockfile is found or parsing fails.
+    /// Mirrors `load_lockfile_hashes_for_stamp` in the CLI.
+    fn load_lockfile_hashes(root: &std::path::Path) -> HashMap<String, PackageCompositeHash> {
+        const LOCKFILE_NAMES: &[&str] = &[
+            "pnpm-lock.yaml",
+            "package-lock.json",
+            "yarn.lock",
+            "bun.lock",
+        ];
+
+        for &name in LOCKFILE_NAMES {
+            let lockfile_path = root.join(name);
+            if !lockfile_path.is_file() {
+                continue;
+            }
+            let content = match std::fs::read_to_string(&lockfile_path) {
+                Ok(c) => c,
+                Err(_) => continue,
+            };
+            let parser = match parser_for_path(&lockfile_path) {
+                Some(p) => p,
+                None => continue,
+            };
+            let lockfile = match parser.parse(&content) {
+                Ok(lf) => lf,
+                Err(_) => continue,
+            };
+            return compute_composite_hashes(&lockfile);
+        }
+        HashMap::new()
+    }
+
+    /// Loads `GeneratedConfig` from soll.toml at the given root.
+    ///
+    /// Parses the `[plugins.generated]` table from the raw TOML. Returns an
+    /// empty config (no files) when soll.toml does not exist or lacks the
+    /// section. Mirrors `load_generated_config` in the CLI.
+    fn load_generated_config(root: &std::path::Path) -> GeneratedConfig {
+        let config_path = root.join("soll.toml");
+        let content = match std::fs::read_to_string(&config_path) {
+            Ok(c) => c,
+            Err(_) => return GeneratedConfig { files: vec![] },
+        };
+        let table: toml::Value = match toml::from_str(&content) {
+            Ok(t) => t,
+            Err(_) => return GeneratedConfig { files: vec![] },
+        };
+        table
+            .get("plugins")
+            .and_then(|p| p.get("generated"))
+            .and_then(|v| v.clone().try_into::<GeneratedConfig>().ok())
+            .unwrap_or(GeneratedConfig { files: vec![] })
     }
 }
 
@@ -521,6 +747,61 @@ impl Soll {
         let result = self.inner.rebuild(paths, &OsFs);
         self.graph_result = result.clone();
         Ok(result)
+    }
+
+    /// Parses the `@soll-generated` header from a dist file on disk.
+    ///
+    /// `dist_path` is root-relative. Returns `null` when no complete
+    /// header is found, the file doesn't exist, or the extension is
+    /// not recognised.
+    #[napi]
+    pub fn get_generated_header(
+        &self,
+        dist_path: String,
+    ) -> Option<crate::conversions::JsParsedHeader> {
+        self.inner
+            .get_generated_header(&dist_path)
+            .map(|h| crate::conversions::JsParsedHeader {
+                sources: h.sources,
+                hash: h.hash,
+            })
+    }
+
+    /// Computes the full input hash for a generated dist file.
+    ///
+    /// Uses the instance's graph to BFS-walk transitive imports from
+    /// the given source entrypoints. Returns a 16-char hex string.
+    /// Throws if the dist file is not in the graph.
+    #[napi]
+    pub fn compute_generated_hash(
+        &self,
+        dist_path: String,
+        sources: Vec<String>,
+    ) -> napi::Result<String> {
+        self.inner
+            .compute_generated_hash(&dist_path, &sources)
+            .ok_or_else(|| {
+                napi::Error::from_reason(format!("dist file '{}' not found in graph", dist_path))
+            })
+    }
+
+    /// Stamps content with a `@soll-generated` header.
+    ///
+    /// Pure string manipulation — no disk I/O. `extension` is the bare
+    /// file extension (e.g. `"js"`). Throws if the extension is not
+    /// recognised.
+    #[napi]
+    pub fn stamp_generated_content(
+        &self,
+        content: String,
+        sources: Vec<String>,
+        hash: String,
+        extension: String,
+    ) -> napi::Result<String> {
+        let source_refs: Vec<&str> = sources.iter().map(String::as_str).collect();
+        self.inner
+            .stamp_generated_content(&content, &source_refs, &hash, &extension)
+            .map_err(napi::Error::from_reason)
     }
 }
 
