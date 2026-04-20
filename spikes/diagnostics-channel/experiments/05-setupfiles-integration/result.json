@@ -1,0 +1,21 @@
+{
+  "ordersTest": {
+    "testFile": "experiments/05-setupfiles-integration/orders.test.ts",
+    "recordingCount": 2,
+    "recordings": [
+      { "method": "GET", "path": "/api/orders" },
+      { "method": "POST", "path": "/api/orders" }
+    ]
+  },
+  "usersTest": {
+    "testFile": "experiments/05-setupfiles-integration/users.test.ts",
+    "recordingCount": 1,
+    "recordings": [
+      { "method": "GET", "path": "/api/users" }
+    ]
+  },
+  "testFileIdentified": true,
+  "recordingsIsolated": true,
+  "flushToFile": true,
+  "zeroTestCodeChanges": true
+}

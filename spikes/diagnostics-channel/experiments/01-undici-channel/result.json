@@ -1,0 +1,14 @@
+{
+  "totalCaptured": 4,
+  "expectedCount": 4,
+  "requests": [
+    { "origin": "http://localhost:51324", "method": "GET", "path": "/health", "originMatch": true },
+    { "origin": "http://localhost:51324", "method": "GET", "path": "/api/orders", "originMatch": true },
+    { "origin": "http://localhost:51324", "method": "POST", "path": "/api/orders", "originMatch": true },
+    { "origin": "http://localhost:51324", "method": "GET", "path": "/api/stream", "originMatch": true }
+  ],
+  "allOriginsMatch": true,
+  "methodsCorrect": true,
+  "pathsCorrect": true,
+  "streamingCaptured": true
+}

@@ -1,0 +1,7 @@
+{
+  "testA": { "workerId": "worker-58061-*", "paths": ["/api/orders", "/health"], "count": 2 },
+  "testB": { "workerId": "worker-58061-*", "paths": ["/api/users", "/api/products"], "count": 2 },
+  "allTestsPassed": true,
+  "noCrossContamination": true,
+  "vitestThreadPool": true
+}

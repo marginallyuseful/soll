@@ -1,0 +1,17 @@
+{
+  "runtime": "bun",
+  "runtimeVersion": "1.3.9",
+  "diagnosticsChannelFired": false,
+  "wrapperCaptured": 3,
+  "expectedCaptures": 3,
+  "requests": [
+    { "method": "GET", "url": "http://localhost:51417/api/orders" },
+    { "method": "POST", "url": "http://localhost:51417/api/orders" },
+    { "method": "GET", "url": "http://localhost:51417/api/check" }
+  ],
+  "r1StatusOk": true,
+  "r1BodyPreserved": true,
+  "r2MethodCorrect": true,
+  "r3CustomHeader": true,
+  "allResponsesOk": true
+}

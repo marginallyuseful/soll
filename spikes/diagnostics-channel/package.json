@@ -1,0 +1,11 @@
+{
+  "name": "spike-diagnostics-channel",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "server": "node --experimental-strip-types server.ts"
+  },
+  "devDependencies": {
+    "vitest": "^3.1.2"
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "testFile": "/Users/mario.nebl/Development/personal/soll/.claude/worktrees/sleepy-nibbling-stallman/spikes/diagnostics-channel/experiments/05-setupfiles-integration/users.test.ts",
+  "workerId": "58571",
+  "recordingCount": 1,
+  "recordings": [
+    {
+      "method": "GET",
+      "path": "/api/users",
+      "origin": "http://localhost:51444"
+    }
+  ]
+}

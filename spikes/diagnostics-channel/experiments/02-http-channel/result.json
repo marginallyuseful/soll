@@ -1,0 +1,15 @@
+{
+  "nodeVersion": "v24.12.0",
+  "availableChannels": ["http.client.request.created", "http.client.request.start", "undici:request:create"],
+  "totalRecorded": 5,
+  "records": [
+    { "method": "GET", "path": "/legacy-get", "host": "localhost", "channelName": "http.client.request.created" },
+    { "method": "GET", "path": "/legacy-get", "host": "localhost", "channelName": "http.client.request.start" },
+    { "method": "POST", "path": "/legacy-post", "host": "localhost", "channelName": "http.client.request.created" },
+    { "method": "POST", "path": "/legacy-post", "host": "localhost", "channelName": "http.client.request.start" },
+    { "method": "GET", "path": "/modern-fetch", "host": "http://localhost:51341", "channelName": "undici:request:create" }
+  ],
+  "httpGetCaptured": true,
+  "httpRequestCaptured": true,
+  "fetchCaptured": true
+}
