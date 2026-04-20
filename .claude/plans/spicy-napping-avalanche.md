@@ -36,6 +36,7 @@ Write `docs/briefs/playwright-test-selection.md` with the content below.
 | Route coverage | All HTTP-handled routes: document/page routes, API routes, server loaders/actions — not just API endpoints |
 | Cache | Separate .soll/playwright/ directory, machine-agnostic, origin-stripped paths |
 | Productive limitation | Sourcemaps must be enabled |
+| Integration test recording | Node.js `diagnostics_channel` (undici + http) for passive HTTP observation in Jest/Vitest/Bun; zero test code changes, one config line. Node 22+ minimum. Exact mechanism to be validated in spike |
 
 ---
 
@@ -429,6 +430,78 @@ Key tradeoffs to resolve in spike:
 ### Handling retries
 
 When Playwright retries a test (on failure), network traffic from ALL attempts is unioned. A retry may load different chunks (e.g., due to server-side caching differences), and the union captures the broadest possible mapping.
+
+## Layer 2b: Node.js Integration Test Recording (Jest / Vitest / Bun)
+
+Integration tests (Jest, Vitest, Bun) that `fetch()` against a running or mocked server have the same gap as Playwright tests: no static import edge from test file to handler code. Unlike Playwright, these tests run in Node.js — there are no browser chunks or sourcemaps involved. The entire mapping reduces to: recorded HTTP request → route manifest → handler file → soll import graph → transitive deps.
+
+### Recording primitive: `diagnostics_channel`
+
+Node.js 18+ ships `undici` as the backing for `globalThis.fetch`. Undici publishes every request to a diagnostics channel automatically — zero monkey-patching, zero dependencies:
+
+```typescript
+import { subscribe } from 'node:diagnostics_channel';
+
+subscribe('undici:request:create', ({ request }) => {
+  // request.origin, request.method, request.path
+  // Fires for EVERY fetch() call in the process — purely observational
+});
+```
+
+For legacy `http.request` / `https.request` clients (axios, got, supertest, node-fetch v2), Node.js 22+ has `http` diagnostics channels. **Minimum supported Node.js version: 22.**
+
+| Layer | Mechanism | Coverage |
+|---|---|---|
+| `undici` diagnostics channel | Built-in, passive (Node 22+) | `fetch()`, `undici.request()` |
+| `http`/`https` diagnostics channel | Built-in, passive (Node 22+) | `http.request()`, `https.request()` |
+| Bun fetch wrapper | Preload-injected | `fetch()` in Bun |
+
+### Integration: one config line, zero test code changes
+
+Same model as the Playwright reporter — a config addition, not a test code change:
+
+```typescript
+// vitest.config.ts
+export default defineConfig({
+  test: {
+    setupFiles: ['@soll/recorder'],
+  },
+});
+
+// jest.config.ts
+export default {
+  setupFiles: ['@soll/recorder'],
+};
+```
+
+Or zero config via CLI flag:
+
+```bash
+node --import @soll/recorder ./node_modules/.bin/vitest
+```
+
+### Test ↔ request association
+
+Each test file runs in its own worker (Vitest worker threads / Jest workers). The recorder subscribes to diagnostics channels within the worker process, so all requests are naturally scoped to the current test file. File-level granularity is sufficient since soll's affected-set computation works at the file level.
+
+### Differences from Playwright recording
+
+| Aspect | Playwright | Node.js integration tests |
+|---|---|---|
+| Recording primitive | `page.on('response')` / `page.route()` | `diagnostics_channel` (undici + http) |
+| Sourcemap relevance | High — browser loads bundled chunks | None — no browser, no chunks |
+| Primary mapping | Sourcemap manifest + route manifest | Route manifest only |
+| Static asset tracking | Yes (browser loads images/fonts/CSS) | Rarely relevant (no browser rendering) |
+| Scope identification | In-scope origins from Playwright config | In-scope origins from explicit config |
+| Test isolation | Per-page (Playwright manages) | Per-worker (test runner manages) |
+
+### Mapping and selection
+
+The recorder writes to `.soll/recorder/mapping.json` using the same `MappingFile` schema as the Playwright adapter (minus sourcemap-derived `sourceFiles` — only `routeHandlerFiles` and `apiRequests` are populated). The selection engine is shared: route manifest + import graph transitive closure.
+
+### Bun compatibility
+
+Bun does not use undici and does not support `diagnostics_channel` for HTTP. Recording in Bun requires a `globalThis.fetch` wrapper injected via `--preload`. This is less clean than the Node.js path and needs validation in the spike.
 
 ## Layer 3: Hybrid Static + Dynamic Analysis
 
@@ -1359,6 +1432,54 @@ All spikes must complete before implementation begins. Each spike produces a wri
 
 **Estimated effort:** 3-4 days
 
+---
+
+#### Spike 5: Node.js Diagnostics Channel Recording
+
+**Risk:** `diagnostics_channel` for `undici` and `http` is the proposed recording primitive for integration tests (Jest/Vitest/Bun). The channel APIs are stable in Node 22+, but their completeness for all HTTP client patterns (streaming, WebSocket upgrade, SSE) and their behavior under test runner concurrency models need validation. Bun lacks `diagnostics_channel` entirely and needs a separate approach.
+
+**Goal:** Prove that passive HTTP observation via `diagnostics_channel` can record all in-scope requests from integration tests without test code changes, across Jest, Vitest, and Bun.
+
+**Scope:**
+
+1. **`undici` diagnostics channel (Node 22+)**
+   - Subscribe to `undici:request:create` — does it fire for all `fetch()` calls?
+   - Does it provide origin, method, and path reliably?
+   - Does it fire for streaming responses, SSE, WebSocket upgrade attempts?
+   - What is the event payload shape? Is it stable across Node 22/24?
+
+2. **`http`/`https` diagnostics channel (Node 22+)**
+   - Subscribe to `http.client.request.start` — does it fire for `http.request()`, `https.request()`?
+   - Does it cover axios, got, supertest, node-fetch v2?
+   - What is the event payload shape?
+
+3. **Test runner concurrency**
+   - Vitest: each test file runs in a worker thread — does subscribing in the worker capture only that worker's requests?
+   - Jest: each test file runs in a worker — same question
+   - Verify no cross-worker leakage of recorded requests
+
+4. **Bun compatibility**
+   - Confirm Bun does not support `diagnostics_channel` for HTTP
+   - Prototype a `globalThis.fetch` wrapper injected via `--preload`
+   - Verify the wrapper captures all `fetch()` calls without perturbing behavior
+   - Verify the wrapper works with Bun's test runner
+
+5. **setupFiles integration**
+   - Verify that a `setupFiles` entry in Vitest/Jest config is sufficient to activate recording
+   - Verify the recorder can identify the current test file from within `setupFiles` context
+   - Verify cleanup/flush happens reliably at worker teardown
+
+**Success criteria:**
+- `diagnostics_channel` captures all `fetch()` and `http.request()` calls in Node 22+
+- Per-worker isolation: no cross-contamination of recorded requests between test files
+- Bun `--preload` wrapper captures all `fetch()` calls
+- A single `setupFiles` entry activates recording without any test code changes
+- Overhead is negligible (<5ms per test file)
+
+**Deliverable:** Written finding with recommended recording approach per runtime (Node.js, Bun), event payload documentation, concurrency model validation, and any constraints discovered. Updates the "Integration test recording" row in the key design decisions table.
+
+**Estimated effort:** 2-3 days
+
 ## Out of Scope (v1)
 
 | Feature | Rationale | Future |
@@ -1421,9 +1542,23 @@ All spikes must complete before implementation begins. Each spike produces a wri
 | Create | `packages/playwright/src/selector.ts` | Selection logic (frontend + backend + static) |
 | Create | `packages/playwright/src/path-utils.ts` | URL/path normalization |
 
+### TypeScript package (integration test recorder)
+
+| Action | Path | Description |
+|---|---|---|
+| Create | `packages/recorder/package.json` | Package manifest with deps |
+| Create | `packages/recorder/tsconfig.json` | TypeScript config |
+| Create | `packages/recorder/README.md` | Package documentation |
+| Create | `packages/recorder/src/index.ts` | Public API + setupFiles entry point |
+| Create | `packages/recorder/src/types.ts` | Shared type definitions |
+| Create | `packages/recorder/src/channel-recorder.ts` | `diagnostics_channel` subscription (undici + http) |
+| Create | `packages/recorder/src/bun-recorder.ts` | Bun `globalThis.fetch` wrapper |
+| Create | `packages/recorder/src/mapping-store.ts` | Mapping read/write (shared schema with Playwright adapter) |
+| Create | `packages/recorder/src/selector.ts` | Selection logic (route manifest + import graph) |
+
 ### Configuration & workspace
 
 | Action | Path | Description |
 |---|---|---|
 | Update | `Cargo.toml` | Add route crates to workspace members |
-| Update | `pnpm-workspace.yaml` | Add packages/playwright |
+| Update | `pnpm-workspace.yaml` | Add packages/playwright, packages/recorder |
