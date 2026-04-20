@@ -15,7 +15,7 @@ Write `docs/briefs/playwright-test-selection.md` with the content below.
 | Runtime | Pure TypeScript package (`packages/playwright/`) |
 | Integration | Minimal-integration adapter; zero test code changes target. Exact mechanism (reporter-only, config wrapper, CLI wrapper) to be validated in spike |
 | Server coverage | Route plugin architecture: per-framework fact collectors + reducers in Rust |
-| Backend stacks | Filesystem-routed Node.js (Next.js, Remix, SvelteKit) + explicit-routed Node.js (Express, Fastify, Hono, Cloudflare Workers) |
+| Backend stacks | Filesystem-routed Node.js (Next.js, Remix, SvelteKit) + explicit-routed Node.js (Express, Fastify, Hono, itty-router, Cloudflare Workers) |
 | Route plugin config | Auto-detect when no `[routes]` in soll.toml; explicit plugin list when configured |
 | Route extraction model | Fact collector (per-file, parallelizable) → reducer (entry-point traversal, prefix accumulation) |
 | Static assets | URL path → file in framework-conventional static directory (public/, static/) |
@@ -660,6 +660,8 @@ crates/
                          # reducer: entry-point traversal, prefix accumulation
   routes-hono/           # fact collector: tree-sitter extraction of .get/.post/.use/.route
                          # reducer: entry-point traversal, prefix accumulation
+  routes-itty-router/    # fact collector: tree-sitter extraction of .get/.post/.all/.handle
+                         # reducer: entry-point traversal, flat route accumulation
 ```
 
 **Dependencies:** `crates/routes/` depends on `core`. Each framework crate depends on `routes` and `parser` (for tree-sitter access in explicit-routing crates). The graph crate consumes route manifests but does not depend on any framework crate — the plugin registry is injected at runtime.
@@ -684,6 +686,7 @@ Route plugins cover **all HTTP-handled routes**: document/page routes, API route
 | Express | `express()` call | `.get()`, `.post()`, `.use()`, `.all()`, `.route()` | `express.static(dir)` |
 | Fastify | `fastify()` or `Fastify()` call | `.get()`, `.post()`, `.register()`, `.route()` | `@fastify/static` config |
 | Hono | `new Hono()` call | `.get()`, `.post()`, `.use()`, `.route()`, `.basePath()` | `serveStatic()` middleware |
+| itty-router | `Router()` or `AutoRouter()` call | `.get()`, `.post()`, `.all()`, `.handle()` | N/A (typically paired with Cloudflare Workers static assets or external CDN) |
 
 ### Route manifest output
 
@@ -1169,6 +1172,7 @@ export { RequestClassifier } from "./request-classifier";
 | `routes-sveltekit` | `+server.ts` conventions, dynamic parameters `[id]`, optional parameters `[[id]]`, static/ dir |
 | `routes-express` | `.get()/.post()/.use()/.all()/.route()` extraction, `express.Router()` detection, `express.static()` extraction, sub-router mount prefix accumulation, entry-point traversal |
 | `routes-hono` | `.get()/.post()/.use()/.route()/.basePath()` extraction, `new Hono()` detection, `serveStatic()` extraction, sub-app mounting, entry-point traversal |
+| `routes-itty-router` | `.get()/.post()/.all()/.handle()` extraction, `Router()`/`AutoRouter()` detection, nested router composition via `.all('*', childRouter.handle)`, entry-point traversal |
 
 ### Integration tests
 
@@ -1317,20 +1321,22 @@ All spikes must complete before implementation begins. Each spike produces a wri
 
 #### Spike 4: Explicit Route Extraction Accuracy
 
-**Risk:** Static extraction of Express/Hono route patterns via tree-sitter may miss routes or produce false positives. The coverage of "level 1" (simple direct routes) and "level 2" (composed sub-routers) needs empirical validation.
+**Risk:** Static extraction of Express/Hono/itty-router route patterns via tree-sitter may miss routes or produce false positives. The coverage of "level 1" (simple direct routes) and "level 2" (composed sub-routers) needs empirical validation.
 
-**Goal:** Measure what percentage of routes are statically extractable from real-world Express and Hono codebases.
+**Goal:** Measure what percentage of routes are statically extractable from real-world Express, Hono, and itty-router codebases.
 
 **Scope:**
 
 1. **Corpus selection** — identify 3-5 open-source projects per framework:
    - Express: projects with moderate complexity (10-50 routes), sub-router usage, middleware
    - Hono: projects including Cloudflare Workers deployments
+   - itty-router: projects including Cloudflare Workers, both `Router()` and `AutoRouter()` usage, nested router composition
    - Mix of: simple flat route files, multi-file router composition, middleware chains
 
 2. **Extraction prototype**
    - Implement a minimal tree-sitter-based route extractor for Express `.get()/.post()/.use()/.route()`
    - Implement a minimal tree-sitter-based route extractor for Hono `.get()/.post()/.use()/.route()/.basePath()`
+   - Implement a minimal tree-sitter-based route extractor for itty-router `.get()/.post()/.all()/.handle()`
    - Run against each project in the corpus
 
 3. **Measurement**
@@ -1394,6 +1400,9 @@ All spikes must complete before implementation begins. Each spike produces a wri
 | Create | `crates/routes-hono/Cargo.toml` | Hono route plugin (incl. Cloudflare Workers) |
 | Create | `crates/routes-hono/src/lib.rs` | Tree-sitter extraction + entry-point traversal |
 | Create | `crates/routes-hono/README.md` | Crate documentation |
+| Create | `crates/routes-itty-router/Cargo.toml` | itty-router route plugin (Cloudflare Workers) |
+| Create | `crates/routes-itty-router/src/lib.rs` | Tree-sitter extraction + entry-point traversal |
+| Create | `crates/routes-itty-router/README.md` | Crate documentation |
 
 ### TypeScript package (Playwright adapter)
 
