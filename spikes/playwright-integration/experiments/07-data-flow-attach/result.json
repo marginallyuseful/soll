@@ -1,0 +1,10 @@
+{
+  "hypothesis": "confirmed",
+  "testCount": 2,
+  "test1Urls": 4,
+  "test2Urls": 1,
+  "attachmentReadable": true,
+  "jsonParseable": true,
+  "noCrossContamination": true,
+  "evidence": "2 test(s) recorded, attachmentReadable=true, jsonParseable=true, test1Urls=4, test2Urls=1, noCrossContamination=true"
+}

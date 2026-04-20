@@ -1,0 +1,21 @@
+[
+  {
+    "title": "navigate home",
+    "urls": [
+      "http://localhost:3999/",
+      "http://localhost:3999/style.css",
+      "http://localhost:3999/app.js",
+      "http://localhost:3999/api/data"
+    ],
+    "attachmentFound": true,
+    "jsonParseable": true
+  },
+  {
+    "title": "navigate to nonexistent",
+    "urls": [
+      "http://localhost:3999/nothing"
+    ],
+    "attachmentFound": true,
+    "jsonParseable": true
+  }
+]
