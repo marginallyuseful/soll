@@ -64,6 +64,9 @@ jobs:
         with:
           base-ref: ${{ steps.checkout.outputs.base-ref }}
 
+      - name: Check generated file freshness
+        run: ~/.local/bin/soll check generated --strict
+
   # ─── Crate checks (fmt + clippy + scoped nextest) ────────────────
   check-crates:
     needs: scope
