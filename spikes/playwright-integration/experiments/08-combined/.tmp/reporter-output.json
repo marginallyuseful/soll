@@ -1,0 +1,31 @@
+{
+  "summary": {
+    "total": 2,
+    "skipped": 0,
+    "recorded": 2
+  },
+  "mappings": [
+    {
+      "testTitle": "home page loads correctly",
+      "testFile": "home.spec.ts",
+      "status": "passed",
+      "urls": [
+        "http://localhost:3999/",
+        "http://localhost:3999/style.css",
+        "http://localhost:3999/app.js",
+        "http://localhost:3999/api/data"
+      ]
+    },
+    {
+      "testTitle": "api endpoint works",
+      "testFile": "api.spec.ts",
+      "status": "passed",
+      "urls": [
+        "http://localhost:3999/",
+        "http://localhost:3999/style.css",
+        "http://localhost:3999/app.js",
+        "http://localhost:3999/api/data"
+      ]
+    }
+  ]
+}

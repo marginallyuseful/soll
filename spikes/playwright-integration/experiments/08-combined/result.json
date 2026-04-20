@@ -1,0 +1,25 @@
+{
+  "hypothesis": "confirmed",
+  "homeOnly": {
+    "recorded": 1,
+    "skipped": 1,
+    "urls": 4,
+    "expected": "1 recorded, 1 skipped"
+  },
+  "apiOnly": {
+    "recorded": 1,
+    "skipped": 1,
+    "expected": "1 recorded, 1 skipped"
+  },
+  "both": {
+    "recorded": 2,
+    "skipped": 0,
+    "expected": "2 recorded, 0 skipped"
+  },
+  "noFile": {
+    "recorded": 2,
+    "skipped": 0,
+    "expected": "2 recorded, 0 skipped"
+  },
+  "evidence": "homeOnly: 1 recorded, 1 skipped, 4 URLs captured; apiOnly: 1 recorded, 1 skipped; both: 2 recorded, 0 skipped; noFile: 2 recorded, 0 skipped (full-run fallback confirmed)"
+}
