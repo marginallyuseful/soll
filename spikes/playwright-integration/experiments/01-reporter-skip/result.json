@@ -1,0 +1,6 @@
+{
+  "hypothesis": "confirmed",
+  "apiTestRan": true,
+  "allTestsRan": true,
+  "evidence": "api.spec.ts tests ran with status(es) [passed] despite skip annotation being pushed in onBegin (annotationAttempted=true). onTestBegin fired for api tests: true. Other tests (3) also ran normally. H1 confirmed: annotation mutation in onBegin does not prevent execution. H2 confirmed: no skip/abort mechanism exists in onTestBegin — reporters are observation-only."
+}
