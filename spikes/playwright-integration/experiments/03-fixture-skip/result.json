@@ -1,0 +1,18 @@
+{
+  "hypothesis": "confirmed",
+  "inAffectedList": {
+    "passed": 2,
+    "skipped": 0,
+    "expected": "2 passed, 0 skipped"
+  },
+  "notInAffectedList": {
+    "passed": 0,
+    "skipped": 2,
+    "expected": "0 passed, 2 skipped"
+  },
+  "noAffectedFile": {
+    "passed": 2,
+    "skipped": 0,
+    "expected": "2 passed, 0 skipped"
+  }
+}
