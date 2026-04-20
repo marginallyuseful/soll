@@ -1,0 +1,13 @@
+{
+  "name": "spike-playwright-integration",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "server": "bun run server.ts",
+    "test": "bunx playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.52.0",
+    "@types/bun": "latest"
+  }
+}
