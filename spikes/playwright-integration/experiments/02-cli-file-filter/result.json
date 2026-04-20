@@ -1,0 +1,22 @@
+{
+  "hypothesis": "confirmed",
+  "twoFiles": {
+    "passed": 3,
+    "expected": 3,
+    "match": true
+  },
+  "oneFile": {
+    "passed": 1,
+    "expected": 1,
+    "match": true
+  },
+  "allFiles": {
+    "passed": 4,
+    "expected": 4,
+    "match": true
+  },
+  "withShard": {
+    "passed": 2,
+    "note": "Shard 1/2 of home+style ran 2 test(s) — sharding works with file filter"
+  }
+}
