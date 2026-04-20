@@ -67,6 +67,7 @@ cargo xtask verify --mutants      # + mutation testing (resets mutation counter)
 ```
 
 Runs sequentially: `cargo fmt --check` → `cargo clippy -- -D warnings` → `cargo nextest run`.
+Runs in parallel: `bun run format:check` → `bun run --filter './packages/*' build` → `typecheck` → `test`.
 
 **Never run `cargo nextest run` directly.** Always use `cargo xtask verify` (with `--affected` or `--filter`) or `cargo nextest-soll` so that test selection benefits from soll's import graph. This applies to all agents, subagents, and manual invocations.
 

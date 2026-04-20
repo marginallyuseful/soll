@@ -146,6 +146,13 @@ fn build_verify_steps(
         _ => unreachable!(),
     }
 
+    // JS/TS formatting check — catches oxfmt issues the same way cargo fmt
+    // catches Rust issues. Runs in the bun parallel group.
+    steps.push(VerifyStep {
+        label: "bun run format:check".to_string(),
+        args: vec!["bun".into(), "run".into(), "format:check".into()],
+    });
+
     // Workspace package checks: build, typecheck, test.
     // Mirrors the CI check-packages job so local verify catches the same issues.
     for action in ["build", "typecheck", "test"] {
@@ -324,9 +331,9 @@ mod tests {
     }
 
     #[test]
-    fn verify_steps_without_filter_has_six_steps() {
+    fn verify_steps_without_filter_has_seven_steps() {
         let steps = build_verify_steps(None, false, false, &none()).unwrap();
-        assert_eq!(steps.len(), 6);
+        assert_eq!(steps.len(), 7);
     }
 
     #[test]
@@ -364,9 +371,9 @@ mod tests {
     #[test]
     fn verify_steps_with_mutants_appends_mutants_step() {
         let steps = build_verify_steps(None, true, false, &none()).unwrap();
-        assert_eq!(steps.len(), 7);
-        assert!(steps[6].label.contains("mutants"));
-        assert!(steps[6].args.contains(&"--test-tool=nextest".to_string()));
+        assert_eq!(steps.len(), 8);
+        assert!(steps[7].label.contains("mutants"));
+        assert!(steps[7].args.contains(&"--test-tool=nextest".to_string()));
     }
 
     #[test]
@@ -395,7 +402,7 @@ mod tests {
         let steps = build_verify_steps(None, false, true, &none()).unwrap();
         assert_eq!(
             steps.len(),
-            8,
+            9,
             "post_plan should add integration step and generated check"
         );
         let labels: Vec<&str> = steps.iter().map(|s| s.label.as_str()).collect();
@@ -544,10 +551,11 @@ mod tests {
         let steps = build_verify_steps(None, false, false, &none()).unwrap();
         let bun_steps: Vec<&VerifyStep> =
             steps.iter().filter(|s| s.label.contains("bun")).collect();
-        assert_eq!(bun_steps.len(), 3);
-        assert!(bun_steps[0].label.contains("build"));
-        assert!(bun_steps[1].label.contains("typecheck"));
-        assert!(bun_steps[2].label.contains("test"));
+        assert_eq!(bun_steps.len(), 4);
+        assert!(bun_steps[0].label.contains("format:check"));
+        assert!(bun_steps[1].label.contains("build"));
+        assert!(bun_steps[2].label.contains("typecheck"));
+        assert!(bun_steps[3].label.contains("test"));
     }
 
     #[test]
@@ -567,7 +575,7 @@ mod tests {
     fn verify_steps_with_affected_packages_scopes_nextest() {
         let scope = pkgs(&["soll-core", "soll-parser"]);
         let steps = build_verify_steps(None, false, false, &scope).unwrap();
-        assert_eq!(steps.len(), 6);
+        assert_eq!(steps.len(), 7);
         let nextest = &steps[2];
         assert!(nextest.args.contains(&"-p".to_string()));
         assert!(nextest.args.contains(&"soll-core".to_string()));
@@ -580,8 +588,8 @@ mod tests {
         let steps = build_verify_steps(None, false, false, &scope).unwrap();
         assert_eq!(
             steps.len(),
-            5,
-            "should have fmt, clippy, and 3 package steps (no nextest)"
+            6,
+            "should have fmt, clippy, format:check, and 3 package steps (no nextest)"
         );
         assert!(steps.iter().all(|s| !s.label.contains("nextest")));
     }
@@ -589,7 +597,7 @@ mod tests {
     #[test]
     fn verify_steps_with_affected_none_runs_full_nextest() {
         let steps = build_verify_steps(None, false, false, &none()).unwrap();
-        assert_eq!(steps.len(), 6);
+        assert_eq!(steps.len(), 7);
         let nextest = &steps[2];
         assert!(!nextest.args.contains(&"-p".to_string()));
     }
@@ -640,7 +648,7 @@ mod tests {
     fn verify_steps_with_filter_expression_uses_dash_e() {
         let scope = filter("package(soll-parser) & test(/^rust::/)");
         let steps = build_verify_steps(None, false, false, &scope).unwrap();
-        assert_eq!(steps.len(), 6);
+        assert_eq!(steps.len(), 7);
         let nextest = &steps[2];
         assert!(nextest.args.contains(&"-E".to_string()));
         assert!(nextest
