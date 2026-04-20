@@ -261,6 +261,7 @@ impl Pipeline {
                             imp.specifier,
                             imp.is_type_only,
                             imp.names.iter().map(|n| n.local).collect::<Vec<_>>(),
+                            imp.span,
                         )
                     })
                     .collect::<Vec<_>>()
@@ -283,6 +284,7 @@ impl Pipeline {
                             *source,
                             exp.is_type_only,
                             exp.names.iter().map(|n| n.exported).collect::<Vec<_>>(),
+                            exp.span,
                         )),
                         ExportKind::ReExportWildcard { source } => Some((
                             from_file_id,
@@ -290,6 +292,7 @@ impl Pipeline {
                             *source,
                             exp.is_type_only,
                             vec![],
+                            exp.span,
                         )),
                         ExportKind::ReExportNamespace { source, namespace } => Some((
                             from_file_id,
@@ -297,6 +300,7 @@ impl Pipeline {
                             *source,
                             exp.is_type_only,
                             vec![*namespace],
+                            exp.span,
                         )),
                         ExportKind::Named | ExportKind::Default => None,
                     })
@@ -308,10 +312,19 @@ impl Pipeline {
 
         let resolved_work: Vec<_> = import_work
             .into_iter()
-            .map(|(from_id, from_path, spec_id, is_type_only, symbols)| {
-                let specifier_str = spec_id.resolve(ctx.interner).to_owned();
-                (from_id, from_path, specifier_str, is_type_only, symbols)
-            })
+            .map(
+                |(from_id, from_path, spec_id, is_type_only, symbols, span)| {
+                    let specifier_str = spec_id.resolve(ctx.interner).to_owned();
+                    (
+                        from_id,
+                        from_path,
+                        specifier_str,
+                        is_type_only,
+                        symbols,
+                        span,
+                    )
+                },
+            )
             .collect();
 
         let work_build_ns = work_build_start.elapsed().as_nanos();
@@ -331,7 +344,7 @@ impl Pipeline {
             FxHashMap::with_capacity_and_hasher(resolved_work.len(), Default::default());
 
         let resolve_loop_start = Instant::now();
-        for (from_file_id, from_path, specifier, is_type_only, symbols) in resolved_work {
+        for (from_file_id, from_path, specifier, is_type_only, symbols, span) in resolved_work {
             let from_str = from_path.to_str().unwrap_or("");
             let dir_end = from_str.rfind('/').unwrap_or(0);
             key_buf.clear();
@@ -401,20 +414,27 @@ impl Pipeline {
 
                     if let Some(config) = ctx.config {
                         if is_relative_specifier(&specifier) && !config.resolve.file_relative {
-                            ctx.diagnostics.push(
-                                Diagnostic::new(
-                                    ErrorCode::ProvisionAvailable,
-                                    format!(
-                                        "unresolved relative specifier '{}' — enable file-relative resolution to resolve this import",
-                                        specifier
-                                    ),
-                                )
-                                .with_file(from_path.to_string_lossy().into_owned())
-                                .with_help(
-                                    "set `resolve.file-relative = true` in soll.toml"
-                                        .to_string(),
+                            let mut diag = Diagnostic::new(
+                                ErrorCode::ProvisionAvailable,
+                                format!(
+                                    "unresolved relative specifier '{}' — enable file-relative resolution to resolve this import",
+                                    specifier
                                 ),
+                            )
+                            .with_file(from_path.to_string_lossy().into_owned())
+                            .with_span(span)
+                            .with_help(
+                                "set `resolve.file-relative = true` in soll.toml"
+                                    .to_string(),
                             );
+
+                            // Compute 1-based line/column from byte offset if the
+                            // source is still readable (OS page cache makes this cheap).
+                            if let Ok(source) = ctx.vfs.read_to_string(&ctx.root.join(&from_path)) {
+                                diag = diag.with_location(span.start_line_column(&source));
+                            }
+
+                            ctx.diagnostics.push(diag);
                         }
                     }
                 }

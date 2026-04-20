@@ -64130,7 +64130,14 @@ async function bootstrapSoll() {
 function emitDiagnostics(errors) {
   for (const diag of errors) {
     if (diag.code === "DIAGNOSTIC") {
-      core.warning(diag.message, diag.file ? { file: diag.file } : undefined);
+      const props = {};
+      if (diag.file)
+        props.file = diag.file;
+      if (diag.line)
+        props.startLine = diag.line;
+      if (diag.column)
+        props.startColumn = diag.column;
+      core.warning(diag.message, props);
     }
   }
 }
@@ -64234,5 +64241,5 @@ export {
   emitDiagnostics
 };
 
-//# debugId=4A166FE8975B239264756E2164756E21
+//# debugId=99109302AFB119B664756E2164756E21
 //# sourceMappingURL=index.js.map

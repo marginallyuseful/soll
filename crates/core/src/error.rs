@@ -21,6 +21,22 @@ pub struct LineColumn {
     pub column: u32,
 }
 
+impl Span {
+    /// Converts a byte offset within `source` to a 1-based line and column.
+    ///
+    /// Scans `source` up to `self.start` counting newlines. Returns `(1, 1)`
+    /// for offset 0 or empty source. Column counts bytes from the last newline,
+    /// matching the convention used by most editors and GitHub annotations.
+    pub fn start_line_column(&self, source: &str) -> LineColumn {
+        let offset = (self.start as usize).min(source.len());
+        let before = &source[..offset];
+        let line = before.bytes().filter(|&b| b == b'\n').count() as u32 + 1;
+        let last_newline = before.rfind('\n').map(|p| p + 1).unwrap_or(0);
+        let column = (offset - last_newline) as u32 + 1;
+        LineColumn { line, column }
+    }
+}
+
 /// Classifies the kind of error a [`Diagnostic`] represents.
 ///
 /// Each variant maps to a distinct failure mode so consumers can filter
