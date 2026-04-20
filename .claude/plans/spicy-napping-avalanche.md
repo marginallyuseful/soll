@@ -515,6 +515,21 @@ Each test file runs in its own worker (Vitest worker threads / Jest workers). Th
 
 The recorder writes to `.soll/recorder/mapping.json` using the same `MappingFile` schema as the Playwright adapter (minus sourcemap-derived `sourceFiles` — only `routeHandlerFiles` and `apiRequests` are populated). The selection engine is shared: route manifest + import graph transitive closure.
 
+**Selection mechanism for Jest/Vitest** differs from Playwright because these runners don't have a globalSetup→fixture→skip pipeline:
+
+1. **Primary approach: CLI file filter** — `@soll/recorder` exports a `select` command that computes the affected integration test set and outputs file paths. The test runner receives these as positional arguments:
+   ```bash
+   # Vitest
+   npx vitest $(npx soll-recorder select)
+   # Jest
+   npx jest $(npx soll-recorder select)
+   ```
+   This is the same pattern as Playwright's Path A (CLI file filter). New tests (not in mapping) are always included in the output.
+
+2. **Fallback: `describe.skip` from setupFile** — For users who can't modify their CI command, the recorder's setupFile can call `describe.skip()` at the suite level for unaffected tests. This is less clean than the CLI approach (tests still appear in output as "skipped") but requires zero CI changes.
+
+**New test handling**: Both approaches use the shared `selectTests` function which includes `!mappedTests.has(rel)` — any test file not in the mapping store is unconditionally selected. First run = full run (cold start), which builds the mapping for subsequent selection.
+
 ### Bun compatibility (validated by Spike 5)
 
 Bun does not use undici and does not support `diagnostics_channel` for HTTP. Recording in Bun uses a `globalThis.fetch` wrapper injected via `--preload` or `setupFiles`. Spike 5 EXP-04 confirmed: wrapper captured all 3 requests, response status/body/headers all preserved through the wrapper, zero perturbation. Trade-off: this is a monkey-patch that could conflict with other tools that replace `globalThis.fetch`.
