@@ -133,6 +133,15 @@ Implementer and reviewer subagents should use `cargo xtask verify --affected` fo
 
 `.claude/hooks.json` configures `tdd-guard` to enforce TDD on `Write|Edit|MultiEdit|TodoWrite` operations. `tdd-guard-rust` is available via mise for Rust test reporting.
 
+## Formatting
+
+Hooks in `.claude/hooks.json` auto-format files on Write/Edit, but **subagents don't inherit hooks**. All agents (including subagents) must format before committing:
+
+- **Rust:** `cargo fmt` (already part of `cargo xtask verify`)
+- **TS/JS/MDX:** `bunx oxfmt <file>` on each changed file, or `bun run format` for all
+
+Never commit unformatted code. If in doubt, run `bun run format:check` before committing.
+
 ## Coding conventions
 
 ### Rust crates (`crates/`)
