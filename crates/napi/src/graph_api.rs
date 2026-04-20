@@ -397,7 +397,9 @@ impl SollInner {
     ) -> Result<String, String> {
         let syntax = CommentSyntax::for_extension(extension)
             .ok_or_else(|| format!("unsupported file extension: {extension}"))?;
-        Ok(replace_or_prepend_header(content, sources, hash, &syntax))
+        Ok(replace_or_prepend_header(
+            content, sources, hash, None, &syntax,
+        ))
     }
 
     /// Parses the `@soll-generated` header from a dist file on disk.
