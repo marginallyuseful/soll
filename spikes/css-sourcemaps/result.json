@@ -1,0 +1,95 @@
+{
+  "production": {
+    "cssSourcemaps": false,
+    "jsSourcemapIncludesCss": false,
+    "findings": [
+      "Vite 6 production build does NOT generate CSS sourcemaps (.css.map files)",
+      "build.sourcemap: true only affects JS output",
+      "No inline sourcemaps in production CSS either",
+      "CSS source files do NOT appear in JS sourcemaps"
+    ]
+  },
+  "dev": {
+    "cssSourcemaps": true,
+    "sourcemapType": "inline-base64-in-js-module",
+    "cssDeliveryMechanism": "JS modules that inject <style> tags via HMR",
+    "sourcemaps": [
+      {
+        "url": "/src/plain.css",
+        "sources": [
+          "/Users/mario.nebl/Development/personal/soll/.claude/worktrees/sleepy-nibbling-stallman/spikes/css-sourcemaps/src/base.css",
+          "/Users/mario.nebl/Development/personal/soll/.claude/worktrees/sleepy-nibbling-stallman/spikes/css-sourcemaps/src/plain.css"
+        ],
+        "file": "/Users/mario.nebl/Development/personal/soll/.claude/worktrees/sleepy-nibbling-stallman/spikes/css-sourcemaps/src/plain.css"
+      },
+      {
+        "url": "/src/styles.scss",
+        "sourceRoot": "",
+        "sources": [
+          "/Users/mario.nebl/Development/personal/soll/.claude/worktrees/sleepy-nibbling-stallman/spikes/css-sourcemaps/src/styles.scss",
+          "/Users/mario.nebl/Development/personal/soll/.claude/worktrees/sleepy-nibbling-stallman/spikes/css-sourcemaps/src/_variables.scss"
+        ]
+      },
+      {
+        "url": "/src/component.module.css",
+        "sources": [
+          "/Users/mario.nebl/Development/personal/soll/.claude/worktrees/sleepy-nibbling-stallman/spikes/css-sourcemaps/src/component.module.css"
+        ],
+        "file": "/Users/mario.nebl/Development/personal/soll/.claude/worktrees/sleepy-nibbling-stallman/spikes/css-sourcemaps/src/component.module.css"
+      },
+      {
+        "url": "/src/tailwind.css",
+        "sources": [
+          "/Users/mario.nebl/Development/personal/soll/.claude/worktrees/sleepy-nibbling-stallman/spikes/css-sourcemaps/node_modules/tailwindcss/index.css"
+        ]
+      }
+    ],
+    "pathConvention": "absolute filesystem paths",
+    "sourceRootBehavior": {
+      "plainCss": "not set (undefined)",
+      "scss": "empty string",
+      "cssModules": "not set (undefined)",
+      "tailwind": "not set (undefined)"
+    },
+    "protocolPrefixes": "none detected",
+    "findings": [
+      "All CSS types (plain, SCSS, CSS Modules, Tailwind) have inline sourcemaps in dev mode",
+      "sources[] always uses absolute filesystem paths",
+      "No protocol prefixes (no vite://, file://, etc.)",
+      "sourceRoot is either undefined or empty string - irrelevant because paths are absolute",
+      "Resolution: path.relative(gitRoot, source) works for all CSS types - IDENTICAL to JS sourcemaps",
+      "SCSS partials (@use) appear in sources[] of the parent SCSS file sourcemap",
+      "CSS @import inlines content; imported file appears in parent sourcemap sources[]",
+      "Tailwind sourcemap points to node_modules/tailwindcss/index.css"
+    ]
+  },
+  "playwrightRecording": {
+    "mechanism": "page.on('response') captures CSS files as JS module HTTP responses",
+    "urlPattern": "/src/<file>.css or /src/<file>.scss",
+    "urlToSourceMapping": {
+      "directMapping": true,
+      "description": "URL path (stripped of origin) maps directly to source file path relative to project root",
+      "caveat": "In monorepos, need project-root-to-git-root offset to convert URL path to git-relative path"
+    },
+    "transitiveCSSDependencies": {
+      "capturedByUrl": false,
+      "capturedBySourcemap": true,
+      "description": "CSS @import and SCSS @use/@forward resolve at transform time. The imported files do NOT generate separate HTTP requests but DO appear in the parent files sourcemap sources[]"
+    },
+    "sourcemapAccess": {
+      "requiresResponseBody": true,
+      "description": "Sourcemaps are inline base64 within the CSS string embedded in the JS module response body",
+      "alternative": "Could resolve from filesystem post-test instead of parsing response body"
+    }
+  },
+  "hypothesis": {
+    "statement": "CSS sourcemaps use the same sources[]/sourceRoot conventions as JS sourcemaps, and the existing normalizeToGitRelative algorithm resolves them without modification",
+    "verdict": "CONFIRMED for dev mode, NOT APPLICABLE for production",
+    "evidence": [
+      "Dev mode: sources[] uses absolute filesystem paths, same as Vite JS sourcemaps",
+      "Dev mode: path.relative(gitRoot, absoluteSource) resolves all CSS sourcemap sources to git-relative paths",
+      "Dev mode: no sourceRoot or protocol prefix complications",
+      "Production: no CSS sourcemaps generated at all, so the question is moot for prod builds"
+    ]
+  }
+}

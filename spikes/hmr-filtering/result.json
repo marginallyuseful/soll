@@ -1,0 +1,128 @@
+{
+  "vite": {
+    "totalUrls": 12,
+    "infrastructure": [
+      {
+        "path": "/node_modules/.vite/deps/react_jsx-dev-runtime.js?v=bae61d14",
+        "status": 200,
+        "contentType": "text/javascript"
+      },
+      {
+        "path": "/@react-refresh",
+        "status": 200,
+        "contentType": "text/javascript"
+      },
+      {
+        "path": "/@vite/client",
+        "status": 200,
+        "contentType": "text/javascript"
+      },
+      {
+        "path": "/node_modules/.vite/deps/react.js?v=bae61d14",
+        "status": 200,
+        "contentType": "text/javascript"
+      },
+      {
+        "path": "/node_modules/.vite/deps/chunk-7MWNDFAY.js?v=b6fda58c",
+        "status": 200,
+        "contentType": "text/javascript"
+      },
+      {
+        "path": "/node_modules/vite/dist/client/env.mjs",
+        "status": 200,
+        "contentType": "text/javascript"
+      },
+      {
+        "path": "/node_modules/.vite/deps/react-dom_client.js?v=1e8b5c25",
+        "status": 200,
+        "contentType": "text/javascript"
+      },
+      {
+        "path": "/node_modules/.vite/deps/chunk-QA7QF6QY.js?v=b6fda58c",
+        "status": 200,
+        "contentType": "text/javascript"
+      }
+    ],
+    "application": [
+      {
+        "path": "/",
+        "status": 200,
+        "contentType": "text/html"
+      },
+      {
+        "path": "/src/main.tsx",
+        "status": 200,
+        "contentType": "text/javascript"
+      },
+      {
+        "path": "/src/App.tsx",
+        "status": 200,
+        "contentType": "text/javascript"
+      },
+      {
+        "path": "/src/app.css",
+        "status": 200,
+        "contentType": "text/css"
+      }
+    ],
+    "infrastructurePatterns": [
+      "/node_modules/.vite/deps/react_jsx-dev-runtime.js?v=bae61d14",
+      "/@react-refresh",
+      "/@vite/client",
+      "/node_modules/.vite/deps/react.js?v=bae61d14",
+      "/node_modules/.vite/deps/chunk-7MWNDFAY.js?v=b6fda58c",
+      "/node_modules/vite/dist/client/env.mjs",
+      "/node_modules/.vite/deps/react-dom_client.js?v=1e8b5c25",
+      "/node_modules/.vite/deps/chunk-QA7QF6QY.js?v=b6fda58c"
+    ]
+  },
+  "nextjs": {
+    "totalUrls": 5,
+    "infrastructure": [
+      {
+        "path": "/_next/static/css/app/layout.css?v=1776702807896",
+        "status": 200,
+        "contentType": "text/css; charset=UTF-8"
+      },
+      {
+        "path": "/_next/static/chunks/webpack.js?v=1776702807896",
+        "status": 200,
+        "contentType": "application/javascript; charset=UTF-8"
+      },
+      {
+        "path": "/_next/static/chunks/app-pages-internals.js",
+        "status": 200,
+        "contentType": "application/javascript; charset=UTF-8"
+      },
+      {
+        "path": "/_next/static/chunks/main-app.js?v=1776702807896",
+        "status": 200,
+        "contentType": "application/javascript; charset=UTF-8"
+      }
+    ],
+    "application": [
+      {
+        "path": "/",
+        "status": 200,
+        "contentType": "text/html; charset=utf-8"
+      }
+    ],
+    "infrastructurePatterns": [
+      "/_next/static/css/app/layout.css?v=1776702807896",
+      "/_next/static/chunks/webpack.js?v=1776702807896",
+      "/_next/static/chunks/app-pages-internals.js",
+      "/_next/static/chunks/main-app.js?v=1776702807896"
+    ]
+  },
+  "proposedHmrPatterns": [
+    "/@vite/**",
+    "/@react-refresh",
+    "/@id/**",
+    "/node_modules/.vite/**",
+    "/node_modules/**",
+    "/_next/**",
+    "/__nextjs/**",
+    "/**/*hot-update*",
+    "/favicon.ico"
+  ]
+}

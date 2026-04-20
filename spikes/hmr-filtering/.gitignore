@@ -1,0 +1,6 @@
+node_modules/
+.next/
+dist/
+bun.lock
+yarn.lock
+next-env.d.ts

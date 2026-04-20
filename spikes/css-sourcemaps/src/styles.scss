@@ -1,0 +1,13 @@
+@use 'variables' as vars;
+
+.scss-container {
+  background-color: lighten(vars.$accent-color, 30%);
+  padding: vars.$spacing-unit * 2;
+  border-radius: 4px;
+
+  .scss-title {
+    color: vars.$accent-color;
+    font-size: 20px;
+    font-weight: bold;
+  }
+}

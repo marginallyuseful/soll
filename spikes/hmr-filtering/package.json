@@ -1,0 +1,11 @@
+{
+  "name": "spike-hmr-filtering",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "record": "bun run record-urls.ts"
+  },
+  "devDependencies": {
+    "playwright": "^1.52.0"
+  }
+}

@@ -1,0 +1,13 @@
+@import './base.css';
+
+.plain-container {
+  background-color: #f0f0f0;
+  padding: 16px;
+  border-radius: 8px;
+}
+
+.plain-title {
+  color: var(--base-color);
+  font-size: 24px;
+  font-weight: bold;
+}

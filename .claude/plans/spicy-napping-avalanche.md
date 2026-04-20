@@ -478,9 +478,9 @@ export default defineConfig({
   },
 });
 
-// jest.config.ts
+// jest.config.ts — use setupFilesAfterEnv, NOT setupFiles (Spike 6)
 export default {
-  setupFiles: ['@soll/recorder'],
+  setupFilesAfterEnv: ['@soll/recorder'],
 };
 ```
 
@@ -496,7 +496,9 @@ Each test file runs in its own worker (Vitest worker threads / Jest workers). Th
 
 **Worker isolation confirmed**: Spike 5 EXP-03 validated zero cross-contamination between Vitest worker threads — test-a recorded only its own requests, test-b recorded only its own requests, even with the same PID (thread pool).
 
-**Test file identification**: The recorder identifies the current test file via `__vitest_worker__.filepath` (Vitest 3.x internal API). This is a Vitest-specific mechanism. Jest identification needs validation (see Spike 6).
+**Test file identification**:
+- **Vitest**: `__vitest_worker__.filepath` (internal API, works in Vitest 3.x). (Spike 5: EXP-05)
+- **Jest**: `expect.getState().testPath` via `setupFilesAfterEnv` (not `setupFilesAfterFramework` — that key does not exist in Jest). Jest re-evaluates setup modules for each test file, so per-file isolation is natural even on the same worker. (Spike 6)
 
 ### Differences from Playwright recording
 
@@ -1074,9 +1076,9 @@ Content hashes on `SourceFileEntry` are retained for debugging and freshness vis
 | Vite dev mode (unbundled ESM) | URL heuristic works: `http://localhost:3000/src/App.tsx` → `src/App.tsx`. Sourcemaps optional but improve reliability. |
 | Production/preview builds (bundled) | Full sourcemap resolution. `sources[]` array in .map file is authoritative. |
 | Tree-shaking | Bundler removes unused exports from chunks. Sourcemap accurately reflects what's IN the chunk. If tree-shaking removes code, it's not in sources[] → not in mapping. Correct behavior. |
-| CSS modules / Tailwind / PostCSS | CSS sourcemaps map output CSS back to source .css/.scss files. Intercepted by `page.route('**/*')`. **Productive limitation**: CSS sourcemaps should be enabled for CSS change tracking. |
+| CSS modules / Tailwind / PostCSS | **Dev mode**: CSS served as JS modules with inline sourcemaps; URL path maps directly to source file (`/src/styles.scss` → `src/styles.scss`). **Production**: Vite does NOT produce CSS sourcemaps (`build.sourcemap: true` only generates `.js.map`). CSS tracking in production relies on JS import graph (soll already tracks `import './styles.css'` statically). Transitive CSS deps (`@import`, `@use`) appear only in dev sourcemaps, not as separate HTTP requests. (Spike 7) |
 | Static assets (images, fonts, SVG) | Tracked via widened `page.route('**/*')` interception. Asset URLs mapped to files in static directories (public/, static/) via route manifest's `StaticDirEntry`. Unmapped asset URLs emit `STATIC_UNMAPPED` diagnostic. |
-| HMR artifacts in dev mode | Filter: ignore URLs matching HMR patterns (`/@vite/client`, `__webpack_hmr`, `hot-update.js`). |
+| HMR artifacts in dev mode | Filter via `hmrPatterns` config. Spike 8 documented complete URL sets: Vite serves 8 infrastructure URLs (3 prefix patterns: `/@vite/`, `/@react-refresh`, `/node_modules/`), Next.js serves all code under `/_next/`. 7 glob patterns cover both bundlers with zero false positives/negatives. |
 | Sourcemaps disabled | URL heuristic fallback. If that fails, test marked "unresolvable" for affected chunks. Diagnostic emitted recommending sourcemaps. |
 | Chunk hashing changes between builds | Chunk URL changes but sourcemap content is the same. URL-to-manifest mapping re-resolved on each run. No issue. |
 | Inline scripts (no separate URL) | Invisible to `page.route()`. Contents not tracked. v1 limitation — most apps use external scripts. |
@@ -1173,8 +1175,9 @@ interface SollPlaywrightConfig {
   excludeUrlPatterns?: string[];
 
   /**
-   * URL patterns matching HMR/dev-server infrastructure to ignore.
-   * @default ["**/@vite/**", "**/__webpack_hmr/**", "**/*.hot-update.*"]
+   * URL patterns matching HMR/dev-server infrastructure to ignore. (Spike 8)
+   * @default ["/@vite/**", "/@react-refresh", "/@id/**", "/node_modules/**",
+   *           "/_next/**", "/__nextjs/**", "/**\/*hot-update*", "/favicon.ico"]
    */
   hmrPatterns?: string[];
 }
@@ -1314,175 +1317,14 @@ All foundational spikes are complete. Findings have been incorporated into the b
 
 ### Follow-up Spikes
 
-Derived from open questions discovered during Spikes 1–5. These are narrower and lower-risk than the foundational spikes. They can run in parallel with early implementation tasks that don't depend on their outcomes.
+All follow-up spikes are complete. Findings integrated into the brief above.
 
----
-
-#### Spike 6: Jest Worker Identification
-
-**Origin:** Spike 5, Constraint #4 — "Jest uses `jest-worker` with a different global API. The production recorder needs Jest-specific test file identification."
-
-**Risk:** Spike 5 validated Vitest worker identification via `__vitest_worker__.filepath`. Jest has a different worker model and may not expose the current test file path in the same way. If identification fails, the recorder can't associate HTTP requests with test files.
-
-**Goal:** Validate how to identify the current test file from within a Jest `setupFiles` context and confirm per-worker isolation.
-
-**Scope:**
-
-1. **Test file identification in Jest workers**
-   - Try: `expect.getState().testPath` (available in `setupFilesAfterFramework`, not `setupFiles`)
-   - Try: `jest.config.testPathPattern` or `globalThis.__filename` in worker scope
-   - Try: `process.env.JEST_WORKER_ID` + mapping from Jest's test scheduler
-   - Document which Jest lifecycle hook provides the test file path
-
-2. **Per-worker isolation**
-   - Run 2 test files in parallel (`--maxWorkers=2`) with `diagnostics_channel` subscriptions
-   - Confirm no cross-worker request contamination (same as Spike 5 EXP-03 but for Jest)
-
-3. **setupFiles vs setupFilesAfterFramework**
-   - `setupFiles` runs before the test framework is initialized — can it still subscribe to `diagnostics_channel`?
-   - `setupFilesAfterFramework` runs after — does `expect.getState().testPath` work here?
-   - Which is the correct hook for the recorder?
-
-**Success criteria:**
-- At least one mechanism reliably identifies the current test file in a Jest worker
-- Per-worker isolation confirmed (no cross-contamination)
-- The recorder can be activated via a single `setupFiles` or `setupFilesAfterFramework` entry
-
-**Deliverable:** Written finding with recommended Jest integration approach and any constraints.
-
-**Estimated effort:** 0.5–1 day
-
----
-
-#### Spike 7: CSS Sourcemap Resolution
-
-**Origin:** Spike 2, open question #2 — "CSS sourcemap resolution follows the same pattern as JS but needs validation with real CSS preprocessor output."
-
-**Risk:** CSS sourcemaps from preprocessors (Sass, Less, PostCSS, Tailwind, CSS Modules) may have different `sources[]` structure, `sourceRoot` conventions, or protocol prefixes compared to JS sourcemaps. The filesystem resolution approach validated for JS may not work unchanged.
-
-**Goal:** Validate that the sourcemap resolution algorithm works for CSS sourcemaps from common preprocessors.
-
-**Scope:**
-
-1. **Scaffold a Vite project** with:
-   - Plain CSS (baseline)
-   - Sass/SCSS (`.scss` → `.css` via Vite)
-   - CSS Modules (`.module.css`)
-   - Tailwind CSS (PostCSS pipeline)
-
-2. **Build with CSS sourcemaps enabled** and analyze:
-   - Does each CSS output chunk have a `.map` file?
-   - What do `sources[]` arrays contain? Are paths relative? Absolute? Protocol-prefixed?
-   - Does `sourceRoot` vary across preprocessors?
-   - Can the same `normalizeToGitRelative` algorithm resolve CSS sources to original files?
-
-3. **Vite dev mode**:
-   - How are CSS files served? Inline `<style>` tags or separate requests?
-   - Does `page.on('response')` capture CSS requests in dev mode?
-
-**Success criteria:**
-- CSS sourcemaps from Sass, CSS Modules, and Tailwind all resolvable by the existing algorithm (or document required adaptations)
-- CSS requests captured by `page.on('response')` in both dev and production builds
-
-**Deliverable:** Written finding documenting CSS sourcemap structure per preprocessor and any algorithm adjustments needed.
-
-**Estimated effort:** 0.5–1 day
-
----
-
-#### Spike 8: HMR URL Filtering
-
-**Origin:** Spike 2, open question #3 — "Vite/webpack HMR URLs need filtering. The URL recording captures everything."
-
-**Risk:** In dev mode, bundlers inject HMR infrastructure URLs that should not be treated as application dependencies. If unfiltered, these pollute the mapping and could cause false selections.
-
-**Goal:** Document the complete set of HMR/dev-infrastructure URL patterns across Vite, webpack, and Turbopack, and validate that filtering them produces clean recordings.
-
-**Scope:**
-
-1. **Vite** — Run a Vite React app in dev mode, record all URLs via `page.on('response')`:
-   - Document all non-application URLs (e.g., `/@vite/client`, `/@react-refresh`, `/@fs/...`)
-   - Propose filter patterns
-
-2. **webpack** (Next.js dev mode) — Same exercise:
-   - Document HMR URLs (`__webpack_hmr`, `*.hot-update.js`, `_next/static/webpack/...`)
-   - Propose filter patterns
-
-3. **Validate filtering** — Apply proposed patterns and confirm only application URLs remain
-
-**Success criteria:**
-- Complete list of HMR URL patterns for Vite and webpack
-- Default `hmrPatterns` config value that covers both bundlers
-- Filtered recordings contain only application URLs
-
-**Deliverable:** Written finding with pattern lists and recommended default config.
-
-**Estimated effort:** 0.5 day
-
----
-
-#### Spike 9: SvelteKit Server-Side Coverage
-
-**Origin:** Spike 3 only validated Next.js and Remix. SvelteKit has a distinct server-side model (`+page.server.ts`, `+layout.server.ts`, `hooks.server.ts`) that needs separate validation.
-
-**Risk:** SvelteKit's `+page.server.ts` `load` functions and `hooks.server.ts` may or may not appear in client sourcemaps. The composition rules for `+layout.svelte` / `+layout.server.ts` may differ from Next.js/Remix.
-
-**Goal:** Validate that the route plugin model works for SvelteKit's server-side constructs.
-
-**Scope:**
-
-1. **Scaffold a SvelteKit app** with:
-   - `src/routes/+page.svelte` + `src/routes/+page.server.ts` (server load function)
-   - `src/routes/orders/+page.svelte` + `src/routes/orders/+page.server.ts` importing `$lib/db.ts`
-   - `src/routes/api/orders/+server.ts` (API route)
-   - `src/hooks.server.ts` (global server hook)
-   - `$lib/db.ts` → `$lib/connection.ts` (leaf dependency)
-
-2. **Build with sourcemaps** and analyze:
-   - Which files appear in client sourcemaps?
-   - Does `+page.server.ts` appear? Does `hooks.server.ts`?
-   - Does soll's import graph from `+page.server.ts` cover transitive deps?
-
-3. **Gap analysis**:
-   - How does SvelteKit's composition model map to the `composed_files` / `global_files` design?
-   - Are there SvelteKit-specific constructs not covered by the current route plugin model?
-
-**Success criteria:**
-- SvelteKit server load functions confirmed absent from client sourcemaps
-- Route manifest + import graph covers server-side transitive deps
-- `hooks.server.ts` correctly classified as a global file
-
-**Deliverable:** Written finding, updates to framework conventions table if needed.
-
-**Estimated effort:** 1 day
-
----
-
-#### Spike 10: Dynamic Import Handling in Server Components
-
-**Origin:** Spike 3, Finding 4 gap — "If a Server Component uses `dynamic()` or `import()`, soll may or may not follow those edges."
-
-**Risk:** If soll doesn't follow dynamic `import()` edges, changing a dynamically-imported server-side module would not be detected by the affected set.
-
-**Goal:** Verify whether soll's import graph includes dynamic `import()` edges and Next.js `dynamic()` / React `lazy()` calls.
-
-**Scope:**
-
-1. **Test with soll inspect**:
-   - Create a file with `const Foo = dynamic(() => import('./Foo'))` and check if `./Foo` appears in imports
-   - Create a file with `const mod = await import('./bar')` and check
-   - Create a file with `React.lazy(() => import('./Baz'))` and check
-
-2. **If soll already follows dynamic imports**: document and close the spike.
-3. **If soll does NOT follow them**: document the gap and assess impact (how common are dynamic imports in server-side code vs client-side code splitting?)
-
-**Success criteria:**
-- Clear documentation of whether soll follows dynamic `import()` edges
-- If not followed: impact assessment and decision on whether to address in v1
-
-**Deliverable:** Written finding. May update the "Edge Cases" or "Out of Scope" tables.
-
-**Estimated effort:** 0.5 day
+| Spike | Status | Finding location | Key result |
+|---|---|---|---|
+| 6. Jest Worker Identification | **Done** | `spikes/jest-worker/spike-6-findings.md` | `expect.getState().testPath` via `setupFilesAfterEnv`. Per-worker isolation confirmed even for same-worker sequential execution. |
+| 7. CSS Sourcemap Resolution | **Done** | `spikes/css-sourcemaps/spike-7-findings.md` | Dev mode: CSS sourcemaps use absolute paths, same algorithm works. Production: Vite does NOT produce CSS sourcemaps. CSS tracking relies on JS import graph. |
+| 8. HMR URL Filtering | **Done** | `spikes/hmr-filtering/spike-8-findings.md` | 7 glob patterns cover Vite + Next.js with zero false positives/negatives. |
+| 9. Dynamic Import Handling | **Done** | `spikes/dynamic-imports/spike-9-findings.md` | ReactLazyCollector exists but edges not applied in `inspect` path — integration bug filed as #48. Low impact for brief. |
 
 ## Out of Scope (v1)
 

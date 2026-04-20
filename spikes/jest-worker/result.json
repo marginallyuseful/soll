@@ -1,0 +1,105 @@
+{
+  "spike": "spike-6-jest-worker-identification",
+  "date": "2026-04-20",
+  "hypothesis": "Jest workers expose the current test file path via expect.getState().testPath, and diagnostics_channel subscriptions in a Jest worker are isolated to that worker.",
+  "verdict": "CONFIRMED",
+  "findings": {
+    "test_file_identification": {
+      "expect_getState_testPath": {
+        "available_in": "setupFilesAfterEnv",
+        "not_available_in": "setupFiles",
+        "value_example": "/abs/path/to/test-a.test.ts",
+        "reliable": true,
+        "notes": "Available at module evaluation time in setupFilesAfterEnv. Also available inside test functions via expect.getState().testPath. Returns absolute path."
+      },
+      "JEST_WORKER_ID": {
+        "available_in": ["setupFiles", "setupFilesAfterEnv", "test files"],
+        "value_example": "1",
+        "notes": "Identifies the worker, NOT the test file. Multiple test files may run on the same worker sequentially."
+      },
+      "__filename": {
+        "available_in": ["setupFiles", "setupFilesAfterEnv"],
+        "value": "points to the setup file itself, NOT the test file",
+        "useful": false
+      },
+      "globalThis_jest": {
+        "available_in_setupFiles": false,
+        "available_in_setupFilesAfterEnv": true,
+        "notes": "jest global (e.g. jest.fn()) is injected by the framework, so only available in setupFilesAfterEnv"
+      }
+    },
+    "diagnostics_channel_isolation": {
+      "setupFiles_can_subscribe": true,
+      "setupFilesAfterEnv_can_subscribe": true,
+      "cross_worker_contamination": false,
+      "same_worker_sequential_isolation": true,
+      "evidence": {
+        "test_a_recordings": ["/api/orders", "/health"],
+        "test_b_recordings": ["/api/users"],
+        "cross_contamination": "none — test-a never saw /api/users, test-b never saw /api/orders or /health"
+      },
+      "isolation_mechanism": "Jest re-evaluates setupFiles and setupFilesAfterEnv for each test file, creating fresh module state including fresh diagnostics_channel subscriptions"
+    },
+    "setupFiles_vs_setupFilesAfterEnv": {
+      "jest_config_key": {
+        "correct": "setupFilesAfterEnv",
+        "incorrect": "setupFilesAfterFramework",
+        "notes": "Jest uses 'setupFilesAfterEnv', not 'setupFilesAfterFramework'. The latter is silently ignored with a validation warning."
+      },
+      "setupFiles": {
+        "runs_when": "Before test framework injection",
+        "has_expect": false,
+        "has_beforeAll_afterAll": false,
+        "has_diagnostics_channel": true,
+        "can_identify_test_file": false,
+        "use_case": "Low-level Node.js setup (polyfills, diagnostics_channel subscription)"
+      },
+      "setupFilesAfterEnv": {
+        "runs_when": "After test framework injection, before each test file",
+        "has_expect": true,
+        "has_beforeAll_afterAll": true,
+        "has_diagnostics_channel": true,
+        "can_identify_test_file": true,
+        "test_path_via": "expect.getState().testPath",
+        "use_case": "Recommended for soll recorder — has both diagnostics_channel AND test file identification"
+      }
+    },
+    "recommended_approach": {
+      "hook": "setupFilesAfterEnv",
+      "reason": "Single hook provides diagnostics_channel subscription, test file identification via expect.getState().testPath, and afterAll for reliable flush. No need for setupFiles.",
+      "pattern": {
+        "subscribe": "Module scope — subscribe to undici:request:create at import time",
+        "identify": "Module scope — read expect.getState().testPath immediately",
+        "flush": "afterAll — write recordings to temp file keyed by test file path"
+      }
+    }
+  },
+  "configs_tested": [
+    {
+      "name": "both hooks",
+      "config": "jest.config.js",
+      "setupFiles": true,
+      "setupFilesAfterEnv": true,
+      "result": "11/11 passed"
+    },
+    {
+      "name": "setupFiles only",
+      "config": "jest.config.setup-only.js",
+      "setupFiles": true,
+      "setupFilesAfterEnv": false,
+      "result": "11/11 passed"
+    },
+    {
+      "name": "setupFilesAfterEnv only",
+      "config": "jest.config.after-only.js",
+      "setupFiles": false,
+      "setupFilesAfterEnv": true,
+      "result": "11/11 passed"
+    }
+  ],
+  "environment": {
+    "node": "v24.12.0",
+    "jest": "29.7.0",
+    "transform": "@swc/jest"
+  }
+}

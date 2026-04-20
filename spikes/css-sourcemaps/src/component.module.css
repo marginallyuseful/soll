@@ -1,0 +1,11 @@
+.wrapper {
+  border: 1px solid #ccc;
+  padding: 12px;
+  margin: 8px 0;
+}
+
+.heading {
+  color: #222;
+  font-size: 18px;
+  text-transform: uppercase;
+}
