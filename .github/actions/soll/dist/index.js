@@ -1,8 +1,3 @@
-// @soll-generated
-// @soll-source .github/actions/soll/src/index.ts
-// @soll-command cd .github/actions && bun run build
-// @soll-hash ac880c48973363ff
-// @end-soll-generated
 import { createRequire } from "node:module";
 var __create = Object.create;
 var __getProtoOf = Object.getPrototypeOf;
@@ -64135,7 +64130,14 @@ async function bootstrapSoll() {
 function emitDiagnostics(errors) {
   for (const diag of errors) {
     if (diag.code === "DIAGNOSTIC") {
-      core.warning(diag.message, diag.file ? { file: diag.file } : undefined);
+      const props = {};
+      if (diag.file)
+        props.file = diag.file;
+      if (diag.line)
+        props.startLine = diag.line;
+      if (diag.column)
+        props.startColumn = diag.column;
+      core.warning(diag.message, props);
     }
   }
 }
@@ -64239,5 +64241,5 @@ export {
   emitDiagnostics
 };
 
-//# debugId=4A166FE8975B239264756E2164756E21
+//# debugId=99109302AFB119B664756E2164756E21
 //# sourceMappingURL=index.js.map
