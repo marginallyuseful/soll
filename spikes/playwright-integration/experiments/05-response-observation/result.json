@@ -1,0 +1,21 @@
+{
+  "hypothesis": "confirmed",
+  "urlsRecorded": 4,
+  "urlsByType": {
+    "document": [
+      "http://localhost:3999/"
+    ],
+    "script": [
+      "http://localhost:3999/app.js"
+    ],
+    "stylesheet": [
+      "http://localhost:3999/style.css"
+    ],
+    "fetch": [
+      "http://localhost:3999/api/data"
+    ]
+  },
+  "appBehaviorPreserved": true,
+  "threeRunsConsistent": true,
+  "evidence": "Captured document, script, stylesheet, fetch responses. App behaviour preserved: true. 3/3 runs consistent: true"
+}
