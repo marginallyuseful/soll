@@ -124,6 +124,20 @@ pub struct JsAffectedResult {
     pub diagnostics: Vec<JsDiagnostic>,
 }
 
+/// A parsed `@soll-generated` header block, as returned to JavaScript.
+///
+/// Contains the source entrypoints and input hash extracted from the header
+/// comment at the top of a generated dist file. Used by `getGeneratedHeader`
+/// to expose header state to JS callers.
+#[cfg_attr(not(test), napi_derive::napi(object))]
+#[derive(Debug, Clone)]
+pub struct JsParsedHeader {
+    /// Root-relative source paths from `@soll-source` lines.
+    pub sources: Vec<String>,
+    /// Hex hash from the `@soll-hash` line, or `None` if absent.
+    pub hash: Option<String>,
+}
+
 /// Converts an internal [`Diagnostic`] into a JavaScript-friendly [`JsDiagnostic`].
 impl From<&soll_core::Diagnostic> for JsDiagnostic {
     fn from(diag: &soll_core::Diagnostic) -> Self {
