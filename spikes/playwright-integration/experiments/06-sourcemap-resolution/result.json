@@ -1,0 +1,18 @@
+{
+  "hypothesis": "confirmed",
+  "inlineSourcemapResolved": true,
+  "inlineSources": [
+    "src/app.ts"
+  ],
+  "externalSourcemapResolved": true,
+  "externalSources": [
+    "src/lib.ts",
+    "src/utils.ts"
+  ],
+  "noSourcemapUrls": [
+    "style.css",
+    "api/data"
+  ],
+  "pathResolutionWorks": true,
+  "evidence": "inline sourcemap decoded from app.js data: URI → sources: [\"src/app.ts\"]; external sourcemap read from lib.js.map → sources: [\"src/lib.ts\",\"src/utils.ts\"]; non-JS URLs (style.css, api/data) correctly returned type='none'; nested URL /assets/chunk.js → /Users/mario.nebl/Development/personal/soll/.claude/worktrees/zesty-prancing-flurry/spikes/playwright-integration/public/assets/chunk.js (path construction correct)"
+}
