@@ -131,6 +131,9 @@ jobs:
             --exclude soll-napi \
             --exclude soll-jni
 
+      - name: Check generated file freshness
+        run: cargo run --bin soll -- check generated --strict
+
   # ─── Build matrix ─────────────────────────────────────────────────
   build-cli:
     needs: scope
