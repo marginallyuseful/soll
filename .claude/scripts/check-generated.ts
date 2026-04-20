@@ -20,7 +20,17 @@ if (!toml.includes("[plugins.generated]")) {
 }
 
 const result = Bun.spawnSync(
-  ["cargo", "run", "--bin", "soll", "--", "check", "generated", "--strict"],
+  [
+    "cargo",
+    "run",
+    "--release",
+    "--bin",
+    "soll",
+    "--",
+    "check",
+    "generated",
+    "--strict",
+  ],
   { stdout: "pipe", stderr: "inherit" },
 );
 

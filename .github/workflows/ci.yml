@@ -132,7 +132,11 @@ jobs:
             --exclude soll-jni
 
       - name: Check generated file freshness
-        run: cargo run --bin soll -- check generated --strict
+        run: |
+          if [ ! -f target/debug/soll ]; then
+            cargo build --bin soll
+          fi
+          target/debug/soll check generated --strict
 
   # ─── Build matrix ─────────────────────────────────────────────────
   build-cli:

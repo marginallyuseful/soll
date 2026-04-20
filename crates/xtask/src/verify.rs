@@ -192,11 +192,14 @@ fn build_verify_steps(
         steps.push(VerifyStep { label, args });
 
         // Verify generated files are up-to-date after post-plan runs.
+        // Uses --release to match the affected module's soll invocation
+        // and benefit from the cached release binary.
         steps.push(VerifyStep {
             label: "soll check generated --strict".to_string(),
             args: vec![
                 "cargo".into(),
                 "run".into(),
+                "--release".into(),
                 "--bin".into(),
                 "soll".into(),
                 "--".into(),
@@ -497,6 +500,7 @@ mod tests {
             vec![
                 "cargo",
                 "run",
+                "--release",
                 "--bin",
                 "soll",
                 "--",
