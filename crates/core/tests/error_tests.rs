@@ -113,6 +113,42 @@ fn error_span_equality() {
 }
 
 #[test]
+fn span_start_line_column_first_byte() {
+    let span = Span { start: 0, end: 10 };
+    let loc = span.start_line_column("import './foo';\n");
+    assert_eq!(loc.line, 1);
+    assert_eq!(loc.column, 1);
+}
+
+#[test]
+fn span_start_line_column_second_line() {
+    // "first\nsecond" — offset 6 is the 's' in "second"
+    let span = Span { start: 6, end: 12 };
+    let loc = span.start_line_column("first\nsecond");
+    assert_eq!(loc.line, 2);
+    assert_eq!(loc.column, 1);
+}
+
+#[test]
+fn span_start_line_column_mid_line() {
+    // offset 7 is 'f' in "import './foo'" on line 2
+    let source = "// hdr\nimport './foo';\n";
+    let span = Span { start: 7, end: 20 };
+    let loc = span.start_line_column(source);
+    assert_eq!(loc.line, 2);
+    assert_eq!(loc.column, 1);
+}
+
+#[test]
+fn span_start_line_column_column_offset() {
+    // "ab\ncde" — offset 4 is 'd'
+    let span = Span { start: 4, end: 5 };
+    let loc = span.start_line_column("ab\ncde");
+    assert_eq!(loc.line, 2);
+    assert_eq!(loc.column, 2);
+}
+
+#[test]
 fn error_code_debug_and_clone() {
     let code = ErrorCode::ParseError;
     let cloned = code;

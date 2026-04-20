@@ -77,13 +77,19 @@ interface SollDiagnostic {
   code: string;
   message: string;
   file?: string;
+  line?: number;
+  column?: number;
 }
 
 /** Emit soll diagnostics as GitHub Actions warnings. */
 export function emitDiagnostics(errors: SollDiagnostic[]): void {
   for (const diag of errors) {
     if (diag.code === "DIAGNOSTIC") {
-      core.warning(diag.message, diag.file ? { file: diag.file } : undefined);
+      const props: core.AnnotationProperties = {};
+      if (diag.file) props.file = diag.file;
+      if (diag.line) props.startLine = diag.line;
+      if (diag.column) props.startColumn = diag.column;
+      core.warning(diag.message, props);
     }
   }
 }
