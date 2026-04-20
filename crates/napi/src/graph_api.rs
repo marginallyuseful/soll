@@ -27,7 +27,7 @@ use soll_graph::facts_pipeline::{FactsPipelineBuilder, GraphBuildResult, Pipelin
 use soll_graph::reducer::cache::ReducerCache;
 use soll_graph::types::{FileEdge, FileNode};
 use soll_plugin::builtins::generated::comment_syntax::CommentSyntax;
-use soll_plugin::builtins::generated::header::replace_or_prepend_header;
+use soll_plugin::builtins::generated::header::{parse_header, replace_or_prepend_header};
 use soll_resolver::extension_probing::{build_extension_index, ExtensionIndex};
 use soll_store::git_cache::GitCache;
 use soll_store::traits::BlobCache;
@@ -96,6 +96,18 @@ pub struct SollInner {
     /// Opened once during build, reused across rebuilds to provide
     /// content-addressed parse avoidance via the [`BlobCache`] trait.
     git_cache: Option<Arc<GitCache>>,
+}
+
+/// Parsed header data returned by [`SollInner::get_generated_header`].
+///
+/// Contains the same information as [`JsParsedHeader`] but without napi
+/// decoration, so it can be used in unit tests without the napi runtime.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ParsedHeaderData {
+    /// Root-relative source paths from `@soll-source` lines.
+    pub sources: Vec<String>,
+    /// Hex hash from the `@soll-hash` line, or `None` if absent.
+    pub hash: Option<String>,
 }
 
 impl SollInner {
@@ -380,6 +392,25 @@ impl SollInner {
         let syntax = CommentSyntax::for_extension(extension)
             .ok_or_else(|| format!("unsupported file extension: {extension}"))?;
         Ok(replace_or_prepend_header(content, sources, hash, &syntax))
+    }
+
+    /// Parses the `@soll-generated` header from a dist file on disk.
+    ///
+    /// `dist_path` is root-relative (e.g. `"dist/index.js"`). The file is
+    /// read from disk at `self.root / dist_path`. Comment syntax is detected
+    /// from the file extension. Returns `None` when:
+    /// - the file does not exist
+    /// - the extension is not recognised
+    /// - the file has no complete `@soll-generated` header
+    pub fn get_generated_header(&self, dist_path: &str) -> Option<ParsedHeaderData> {
+        let abs_path = self.root.join(dist_path);
+        let syntax = CommentSyntax::for_path(&abs_path)?;
+        let content = std::fs::read_to_string(&abs_path).ok()?;
+        let parsed = parse_header(&content, &syntax)?;
+        Some(ParsedHeaderData {
+            sources: parsed.sources,
+            hash: parsed.hash,
+        })
     }
 
     /// Adds a directed edge between two files, auto-creating nodes if needed.
