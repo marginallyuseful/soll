@@ -1,7 +1,8 @@
 name: Stickydisk experiment
 
 on:
-  workflow_dispatch:
+  push:
+    branches: [worktree-polymorphic-napping-rose]
 
 jobs:
   # Writes a marker file into the stickydisk
