@@ -5,7 +5,6 @@ on:
     branches: [worktree-polymorphic-napping-rose]
 
 jobs:
-  # Writes a marker file into the stickydisk, then lists contents
   writer:
     runs-on: blacksmith-4vcpu-ubuntu-2404
     steps:
@@ -14,51 +13,26 @@ jobs:
           key: stickydisk-experiment
           path: ~/.experiment
 
-      - name: List contents before write
+      - name: Before write
+        run: find ~/.experiment -maxdepth 3 -ls 2>/dev/null || echo "(empty)"
+
+      - name: Write regular files, symlinks, and hardlinks
         run: |
-          echo "::group::Contents of ~/.experiment before write"
-          find ~/.experiment -type f 2>/dev/null | head -50 || echo "(empty)"
-          echo "::endgroup::"
+          mkdir -p ~/.experiment/regular ~/.experiment/links
+          echo "regular-file" > ~/.experiment/regular/file.txt
+          dd if=/dev/urandom bs=1k count=100 > ~/.experiment/regular/blob.bin 2>/dev/null
+          # Symlink to file inside the mount
+          ln -s ../regular/file.txt ~/.experiment/links/internal-sym
+          # Symlink to file outside the mount
+          ln -s /etc/hostname ~/.experiment/links/external-sym
+          # Hardlink
+          ln ~/.experiment/regular/file.txt ~/.experiment/links/hardlink
+          echo "::notice::writer done"
 
-      - name: Write markers
-        run: |
-          mkdir -p ~/.experiment/bin ~/.experiment/data
-          echo "written-by=writer at $(date -u +%T)" > ~/.experiment/marker.txt
-          echo '#!/bin/sh' > ~/.experiment/bin/fake-binary
-          chmod +x ~/.experiment/bin/fake-binary
-          dd if=/dev/urandom bs=1024 count=10 > ~/.experiment/data/blob.bin 2>/dev/null
-          echo "::notice::writer wrote marker, fake-binary, and blob"
+      - name: After write
+        run: find ~/.experiment -maxdepth 3 -ls 2>/dev/null
 
-      - name: List contents after write
-        run: |
-          echo "::group::Contents of ~/.experiment after write"
-          find ~/.experiment -type f -exec ls -la {} \; 2>/dev/null | head -50
-          echo "::endgroup::"
-
-  # Starts at the same time as writer — can it see prior run's data?
-  concurrent-reader:
-    runs-on: blacksmith-4vcpu-ubuntu-2404
-    steps:
-      - uses: useblacksmith/stickydisk@v1
-        with:
-          key: stickydisk-experiment
-          path: ~/.experiment
-
-      - name: Check contents
-        run: |
-          echo "::group::Contents of ~/.experiment"
-          find ~/.experiment -type f -exec ls -la {} \; 2>/dev/null | head -50 || echo "(empty)"
-          echo "::endgroup::"
-          for f in marker.txt bin/fake-binary data/blob.bin; do
-            if [ -e ~/.experiment/$f ]; then
-              echo "::notice::concurrent-reader sees $f"
-            else
-              echo "::warning::concurrent-reader MISSING $f"
-            fi
-          done
-
-  # Waits for writer to finish — can it see the committed data?
-  sequential-reader:
+  reader:
     needs: writer
     runs-on: blacksmith-4vcpu-ubuntu-2404
     steps:
@@ -69,13 +43,10 @@ jobs:
 
       - name: Check contents
         run: |
-          echo "::group::Contents of ~/.experiment"
-          find ~/.experiment -type f -exec ls -la {} \; 2>/dev/null | head -50 || echo "(empty)"
-          echo "::endgroup::"
-          for f in marker.txt bin/fake-binary data/blob.bin; do
-            if [ -e ~/.experiment/$f ]; then
-              echo "::notice::sequential-reader sees $f"
-            else
-              echo "::warning::sequential-reader MISSING $f"
-            fi
-          done
+          echo "=== find ==="
+          find ~/.experiment -maxdepth 3 -ls 2>/dev/null || echo "(empty)"
+          echo "=== readlink ==="
+          for f in ~/.experiment/links/*; do
+            [ -L "$f" ] && echo "$f -> $(readlink "$f") (exists: $([ -e "$f" ] && echo yes || echo no))"
+            [ -f "$f" ] && ! [ -L "$f" ] && echo "$f (regular, exists)"
+          done 2>/dev/null || echo "(no links dir)"
