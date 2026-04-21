@@ -18789,6 +18789,7 @@ var HOME = process.env["HOME"] ?? "/root";
 var MISE_DATA_DIR = process.env["MISE_DATA_DIR"] ?? join(HOME, ".local/share/mise");
 var MISE_INSTALL_DIR = join(MISE_DATA_DIR, "bin");
 var MISE_SHIMS_DIR = join(MISE_DATA_DIR, "shims");
+var RUSTUP_HOME = join(MISE_DATA_DIR, "rustup");
 async function run() {
   const installArgs = core.getInput("install_args");
   await installMise();
@@ -18806,7 +18807,7 @@ async function installMise() {
   }
   core.info("Installing mise...");
   await exec.exec("bash", ["-c", "curl -fsSL https://mise.jdx.dev/install.sh | bash"], {
-    env: { ...process.env, MISE_INSTALL_PATH: join(MISE_INSTALL_DIR, "mise") }
+    env: { ...process.env, MISE_INSTALL_PATH: join(MISE_INSTALL_DIR, "mise"), RUSTUP_HOME }
   });
 }
 async function runMise(args) {
@@ -18816,15 +18817,17 @@ async function runMise(args) {
       ...process.env,
       MISE_YES: "1",
       MISE_LOG_LEVEL: process.env["MISE_LOG_LEVEL"] ?? "info",
-      MISE_TRUSTED_CONFIG_PATHS: process.env["GITHUB_WORKSPACE"] ?? ""
+      MISE_TRUSTED_CONFIG_PATHS: process.env["GITHUB_WORKSPACE"] ?? "",
+      RUSTUP_HOME
     }
   });
 }
 function addToPath() {
   core.addPath(MISE_INSTALL_DIR);
   core.addPath(MISE_SHIMS_DIR);
+  core.exportVariable("RUSTUP_HOME", RUSTUP_HOME);
 }
 run().catch((err) => core.setFailed(err instanceof Error ? err.message : String(err)));
 
-//# debugId=B0F3A2E7240AB96D64756E2164756E21
+//# debugId=53268619CECCA86D64756E2164756E21
 //# sourceMappingURL=index.js.map

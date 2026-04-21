@@ -17,6 +17,10 @@ const MISE_INSTALL_DIR = join(MISE_DATA_DIR, "bin");
 /** Mise shims directory — added to PATH so installed tools are callable. */
 const MISE_SHIMS_DIR = join(MISE_DATA_DIR, "shims");
 
+/** Place RUSTUP_HOME inside the mise data dir so rustup toolchains are
+ * covered by the same stickydisk cache as mise itself. */
+const RUSTUP_HOME = join(MISE_DATA_DIR, "rustup");
+
 async function run(): Promise<void> {
   const installArgs = core.getInput("install_args");
 
@@ -42,7 +46,7 @@ async function installMise(): Promise<void> {
   }
   core.info("Installing mise...");
   await exec.exec("bash", ["-c", "curl -fsSL https://mise.jdx.dev/install.sh | bash"], {
-    env: { ...process.env, MISE_INSTALL_PATH: join(MISE_INSTALL_DIR, "mise") },
+    env: { ...process.env, MISE_INSTALL_PATH: join(MISE_INSTALL_DIR, "mise"), RUSTUP_HOME },
   });
 }
 
@@ -55,14 +59,17 @@ async function runMise(args: string[]): Promise<void> {
       MISE_YES: "1",
       MISE_LOG_LEVEL: process.env["MISE_LOG_LEVEL"] ?? "info",
       MISE_TRUSTED_CONFIG_PATHS: process.env["GITHUB_WORKSPACE"] ?? "",
+      RUSTUP_HOME,
     },
   });
 }
 
-/** Add mise bin and shims directories to PATH. */
+/** Add mise bin and shims directories to PATH, and export RUSTUP_HOME so
+ * subsequent workflow steps find the cached toolchain. */
 function addToPath(): void {
   core.addPath(MISE_INSTALL_DIR);
   core.addPath(MISE_SHIMS_DIR);
+  core.exportVariable("RUSTUP_HOME", RUSTUP_HOME);
 }
 
 run().catch((err) => core.setFailed(err instanceof Error ? err.message : String(err)));
