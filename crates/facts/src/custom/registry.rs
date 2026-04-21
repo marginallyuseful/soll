@@ -13,6 +13,7 @@ use crate::custom::{
     dynamic_require::DynamicRequireCollector,
     jest_config::JestConfigCollector,
     jest_mock::JestMockCollector,
+    miniflare_worker_ref::MiniflareWorkerRefCollector,
     php_exports::PhpExportCollector,
     react_lazy::ReactLazyCollector,
     rust_cfg::RustCfgCollector,
@@ -23,6 +24,7 @@ use crate::custom::{
     vitest_config::VitestConfigCollector,
     vitest_in_source::VitestInSourceCollector,
     vitest_mock::VitestMockCollector,
+    wrangler_config::WranglerConfigCollector,
 };
 
 /// Owns an ordered list of [`FactCollector`] instances and provides iteration.
@@ -95,6 +97,8 @@ impl FactCollectorRegistry {
     /// 12. [`RustTestDetector`] — detects `#[cfg(test)] mod` blocks and `#[test]` functions
     /// 13. [`RustMacroUseCollector`] — detects `#[macro_use]` on mod and extern crate items
     /// 14. [`RustVisibilityCollector`] — extracts visibility modifiers from nested module bodies
+    /// 15. [`MiniflareWorkerRefCollector`] — detects `new Miniflare(...)` and extracts wrangler config paths
+    /// 16. [`WranglerConfigCollector`] — extracts Cloudflare Workers configuration from `wrangler.toml` and `wrangler.jsonc` files
     ///
     /// This is the recommended setup for the CLI and full-featured adapters.
     pub fn with_defaults(self) -> Self {
@@ -112,6 +116,8 @@ impl FactCollectorRegistry {
             .add(RustTestDetector::new())
             .add(RustMacroUseCollector::new())
             .add(RustVisibilityCollector::new())
+            .add(MiniflareWorkerRefCollector::new())
+            .add(WranglerConfigCollector::new())
     }
 
     /// Returns a slice of all registered collectors.

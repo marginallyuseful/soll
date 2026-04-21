@@ -63,3 +63,11 @@ pub mod bun_config;
 
 /// `BunMockCollector` — detects `mock.module()` calls from Bun's test runner.
 pub mod bun_mock;
+
+/// `MiniflareWorkerRefCollector` — detects `new Miniflare(...)` constructor calls
+/// and extracts wrangler config paths from build commands and comment directives.
+pub mod miniflare_worker_ref;
+
+/// `WranglerConfigCollector` — extracts Cloudflare Workers configuration from
+/// `wrangler.toml` and `wrangler.jsonc` files.
+pub mod wrangler_config;

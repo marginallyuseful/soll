@@ -95,6 +95,12 @@ impl Language {
 pub enum DataLanguage {
     /// JSON — `.json` files.
     Json,
+    /// JSONC — `.jsonc` files (JSON with comments and trailing commas).
+    ///
+    /// Requires comment stripping via [`soll_core::jsonc::strip_jsonc_comments`]
+    /// before parsing with `serde_json`. The pipeline handles this automatically
+    /// in `extract_data_file`.
+    Jsonc,
     /// YAML — `.yaml` and `.yml` files.
     Yaml,
     /// TOML — `.toml` files.
@@ -159,6 +165,7 @@ impl FileCategory {
             "kt" | "kts" => FileCategory::Source(Language::Kotlin),
             "php" => FileCategory::Source(Language::Php),
             "json" => FileCategory::Data(DataLanguage::Json),
+            "jsonc" => FileCategory::Data(DataLanguage::Jsonc),
             "yaml" | "yml" => FileCategory::Data(DataLanguage::Yaml),
             "toml" => FileCategory::Data(DataLanguage::Toml),
             "css" | "html" | "md" => FileCategory::Config,
