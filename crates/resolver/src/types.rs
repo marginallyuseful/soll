@@ -331,11 +331,11 @@ fn resolve_exports_types_only(field: &ExportsField, subpath: &str) -> Option<Str
 /// Resolves an [`ExportsField`] to a string value for the given `specifier`
 /// in the `imports` field context.
 ///
-/// Unlike [`resolve_exports_value`] (where a bare String only matches
-/// `subpath == "."`), imports specifiers are matched directly as map keys.
+/// Delegates to [`resolve_exports_value`] since the Map-level resolution logic
+/// (exact key lookup + wildcard patterns) is identical for imports and exports.
 /// In practice, `imports` fields are always Maps keyed by `#`-prefixed
-/// specifiers, so this delegates to [`resolve_exports_value`] for the Map
-/// case (which handles exact key lookup and wildcard patterns correctly).
+/// specifiers, so the `String`-variant `"."` guard in `resolve_exports_value`
+/// is never reached.
 fn resolve_imports_value(field: &ExportsField, specifier: &str) -> Option<String> {
     resolve_exports_value(field, specifier)
 }

@@ -364,6 +364,7 @@ mod compose_pipeline_package_manager {
                 tsconfig_paths: false,
                 workspaces: false,
                 package_manager: true,
+                package_imports: false,
             },
             ..Default::default()
         };
@@ -384,6 +385,7 @@ mod compose_pipeline_package_manager {
                 tsconfig_paths: false,
                 workspaces: false,
                 package_manager: false,
+                package_imports: false,
             },
             ..Default::default()
         };

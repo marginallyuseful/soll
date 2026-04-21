@@ -106,6 +106,7 @@ mod cli_config_command {
                 tsconfig_paths: config.resolve.tsconfig_paths,
                 workspaces: config.resolve.workspaces,
                 package_manager: config.resolve.package_manager,
+                package_imports: config.resolve.package_imports,
             },
             analysis: AnalysisData {
                 barrels: config.analysis.barrels,
@@ -120,6 +121,7 @@ mod cli_config_command {
         assert!(json["data"]["resolve"]["tsconfigPaths"].is_boolean());
         assert!(json["data"]["resolve"]["workspaces"].is_boolean());
         assert!(json["data"]["resolve"]["packageManager"].is_boolean());
+        assert!(json["data"]["resolve"]["packageImports"].is_boolean());
         assert!(json["data"]["analysis"]["barrels"].is_boolean());
         assert!(json["data"]["configFile"].is_null());
     }
@@ -133,6 +135,7 @@ mod cli_config_command {
                 tsconfig_paths: false,
                 workspaces: true,
                 package_manager: false,
+                package_imports: true,
             },
             analysis: AnalysisData { barrels: true },
         };
@@ -154,6 +157,7 @@ mod cli_config_command {
                 tsconfig_paths: config.resolve.tsconfig_paths,
                 workspaces: config.resolve.workspaces,
                 package_manager: config.resolve.package_manager,
+                package_imports: config.resolve.package_imports,
             },
             analysis: AnalysisData {
                 barrels: config.analysis.barrels,
@@ -165,6 +169,7 @@ mod cli_config_command {
         assert_eq!(json["resolve"]["tsconfigPaths"], false);
         assert_eq!(json["resolve"]["workspaces"], false);
         assert_eq!(json["resolve"]["packageManager"], false);
+        assert_eq!(json["resolve"]["packageImports"], false);
         assert_eq!(json["analysis"]["barrels"], false);
     }
 }

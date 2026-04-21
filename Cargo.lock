@@ -2080,9 +2080,13 @@ dependencies = [
  "soll-core",
  "soll-discovery",
  "soll-graph",
+ "soll-lockfile",
  "soll-parser",
+ "soll-plugin",
  "soll-resolver",
  "soll-store",
+ "tempfile",
+ "toml 0.8.23",
 ]
 
 [[package]]

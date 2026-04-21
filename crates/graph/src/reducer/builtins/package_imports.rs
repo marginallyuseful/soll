@@ -20,7 +20,6 @@ use soll_resolver::extension_probing::{
 };
 use soll_resolver::types::PackageJson;
 
-use super::resolve_utils::is_relative_specifier;
 use crate::reducer::traits::SpecifierReducer;
 use crate::reducer::types::{CacheScope, ReducerContext, SpecifierResolution};
 
@@ -105,10 +104,7 @@ impl SpecifierReducer for PackageImportsReducer {
     ) -> SpecifierResolution {
         // Only handle #-prefixed specifiers. Relative and bare specifiers are
         // for other reducers.
-        if !specifier.starts_with('#')
-            || specifier.starts_with("#/")
-            || is_relative_specifier(specifier)
-        {
+        if !specifier.starts_with('#') || specifier.starts_with("#/") {
             return SpecifierResolution::Skip;
         }
 

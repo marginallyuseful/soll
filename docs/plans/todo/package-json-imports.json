@@ -4,7 +4,7 @@
     {
       "id": "IMPORTS-001",
       "title": "Expand CONDITION_PRIORITY and add imports field to PackageJson",
-      "status": "in-progress",
+      "status": "done",
       "depends_on": [],
       "objective": "Expand CONDITION_PRIORITY from [types, import, default] to [types, import, module-sync, node, default, require] and add an `imports: Option<ExportsField>` field to PackageJson that is parsed from the \"imports\" key in from_path(). Add resolve_import() and resolve_import_types_only() methods.",
       "context_files": [
@@ -27,7 +27,8 @@
         "relevant": "IMPORTS-002 depends on the imports field and resolve methods. Condition priority expansion fixes nested condition resolution for both exports and imports.",
         "timebound": "Single agent session."
       },
-      "started_at": "2026-04-21T09:17:39.577011Z"
+      "started_at": "2026-04-21T09:17:39.577011Z",
+      "completed_at": "2026-04-21T09:27:05.154577Z"
     },
     {
       "id": "IMPORTS-002",

@@ -48,6 +48,8 @@ pub struct JsResolveConfig {
     pub workspaces: Option<bool>,
     /// Enable lockfile-based package resolution.
     pub package_manager: Option<bool>,
+    /// Enable `#`-prefixed subpath import resolution via `package.json` `imports`.
+    pub package_imports: Option<bool>,
 }
 
 /// JavaScript-facing analysis configuration.
@@ -170,6 +172,9 @@ impl From<JsSollConfig> for soll_core::config::SollConfig {
                 package_manager: r
                     .package_manager
                     .unwrap_or(defaults.resolve.package_manager),
+                package_imports: r
+                    .package_imports
+                    .unwrap_or(defaults.resolve.package_imports),
             }
         } else {
             defaults.resolve

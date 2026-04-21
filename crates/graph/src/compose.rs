@@ -10,6 +10,7 @@ use crate::reducer::builtins::barrel_classifier::BarrelClassifierReducer;
 use crate::reducer::builtins::exact_match::ExactMatchReducer;
 use crate::reducer::builtins::extension_probe::ExtensionProbeReducer;
 use crate::reducer::builtins::file_relative::FileRelativeReducer;
+use crate::reducer::builtins::package_imports::PackageImportsReducer;
 use crate::reducer::builtins::package_manager::PackageManagerReducer;
 use crate::reducer::builtins::tsconfig_paths::TsconfigPathsReducer;
 use crate::reducer::builtins::workspace::WorkspaceReducer;
@@ -30,11 +31,12 @@ use crate::reducer::traits::{EnrichmentReducer, GraphReducer, SpecifierReducer};
 /// 3. Core: FileRelativeReducer + ExtensionProbeReducer (if file_relative)
 /// 4. Core: PackageManagerReducer (if package_manager)
 /// 5. Late specifier reducers (framework aliases: VitestAlias)
-/// 6. Core: WorkspaceReducer (if workspaces)
-/// 7. Core: TsconfigPathsReducer (if tsconfig_paths)
-/// 8. Graph reducers (Jest/Vitest/Bun config wiring)
-/// 9. Core: BarrelClassifierReducer (if barrels)
-/// 10. Enrichment reducers (RustTestFilter)
+/// 6. Core: PackageImportsReducer (if package_imports)
+/// 7. Core: WorkspaceReducer (if workspaces)
+/// 8. Core: TsconfigPathsReducer (if tsconfig_paths)
+/// 9. Graph reducers (Jest/Vitest/Bun config wiring)
+/// 10. Core: BarrelClassifierReducer (if barrels)
+/// 11. Enrichment reducers (RustTestFilter)
 pub struct PluginReducers {
     /// Specifier reducers that run before core reducers (language-specific).
     pub early_specifier_reducers: Vec<Box<dyn SpecifierReducer>>,
@@ -68,11 +70,12 @@ impl PluginReducers {
 /// 3. Core: FileRelativeReducer + ExtensionProbeReducer (if file_relative)
 /// 4. Core: PackageManagerReducer (if package_manager)
 /// 5. Plugin late specifier reducers (framework aliases: VitestAlias)
-/// 6. Core: WorkspaceReducer (if workspaces)
-/// 7. Core: TsconfigPathsReducer (if tsconfig_paths)
-/// 8. Plugin graph reducers (Jest/Vitest/Bun config wiring)
-/// 9. Core: BarrelClassifierReducer (if barrels)
-/// 10. Plugin enrichment reducers (RustTestFilter)
+/// 6. Core: PackageImportsReducer (if package_imports)
+/// 7. Core: WorkspaceReducer (if workspaces)
+/// 8. Core: TsconfigPathsReducer (if tsconfig_paths)
+/// 9. Plugin graph reducers (Jest/Vitest/Bun config wiring)
+/// 10. Core: BarrelClassifierReducer (if barrels)
+/// 11. Plugin enrichment reducers (RustTestFilter)
 pub fn compose_pipeline(config: &SollConfig, reducers: PluginReducers) -> Pipeline {
     let mut p = Pipeline::new();
 
@@ -98,7 +101,12 @@ pub fn compose_pipeline(config: &SollConfig, reducers: PluginReducers) -> Pipeli
         p = p.add_specifier_reducer_boxed(reducer);
     }
 
-    // 6-7. Core: workspace and tsconfig reducers.
+    // 6. Core: PackageImportsReducer (if package_imports).
+    if config.resolve.package_imports {
+        p = p.add_specifier_reducer(PackageImportsReducer::new());
+    }
+
+    // 7-8. Core: workspace and tsconfig reducers.
     if config.resolve.workspaces {
         p = p.add_specifier_reducer(WorkspaceReducer::new());
     }
@@ -106,17 +114,17 @@ pub fn compose_pipeline(config: &SollConfig, reducers: PluginReducers) -> Pipeli
         p = p.add_specifier_reducer(TsconfigPathsReducer::new());
     }
 
-    // 8. Plugin graph reducers.
+    // 9. Plugin graph reducers.
     for reducer in reducers.graph_reducers {
         p = p.add_graph_reducer_boxed(reducer);
     }
 
-    // 9. Core: BarrelClassifierReducer (conditional).
+    // 10. Core: BarrelClassifierReducer (conditional).
     if config.analysis.barrels {
         p = p.add_enrichment_reducer(BarrelClassifierReducer::new());
     }
 
-    // 10. Plugin enrichment reducers.
+    // 11. Plugin enrichment reducers.
     for reducer in reducers.enrichment_reducers {
         p = p.add_enrichment_reducer_boxed(reducer);
     }
