@@ -519,3 +519,368 @@ fn reducer_name() {
     let reducer = MiniflareWorkerRefReducer::new();
     assert_eq!(reducer.name(), "MiniflareWorkerRef");
 }
+
+// ─── Test 9: Service binding creates edges to bound worker ─────────────────
+
+#[test]
+fn service_binding_creates_edges_to_bound_worker() {
+    use soll_facts::custom::wrangler_config::ServiceBinding;
+
+    let mut interner = Interner::new();
+    let mut facts = FactsMap::new();
+
+    // Test file referencing worker A's config
+    let refs = vec![MiniflareWorkerRef {
+        wrangler_config_path: Some("../wrangler.toml".to_owned()),
+        name: Some("worker-a".to_owned()),
+    }];
+    let test_fact =
+        make_miniflare_test_fact("packages/a/test/worker.test.ts", &mut interner, &refs);
+    let test_id = test_fact.file_id;
+    facts.insert(test_fact);
+
+    // Worker A config with service binding to worker B
+    let config_a = WranglerConfig {
+        main: Some("src/index.ts".to_owned()),
+        name: Some("worker-a".to_owned()),
+        services: vec![ServiceBinding {
+            binding: "B".to_owned(),
+            service: "worker-b".to_owned(),
+        }],
+    };
+    let config_a_fact =
+        make_wrangler_config_fact("packages/a/wrangler.toml", &mut interner, &config_a);
+    let config_a_id = config_a_fact.file_id;
+    facts.insert(config_a_fact);
+
+    // Worker B config (target of service binding)
+    let config_b = WranglerConfig {
+        main: Some("src/index.ts".to_owned()),
+        name: Some("worker-b".to_owned()),
+        services: vec![],
+    };
+    let config_b_fact =
+        make_wrangler_config_fact("packages/b/wrangler.toml", &mut interner, &config_b);
+    let config_b_id = config_b_fact.file_id;
+    facts.insert(config_b_fact);
+
+    let mut graph = ImportGraph::new();
+    add_node(&mut graph, "packages/a/test/worker.test.ts", &mut interner);
+    add_node(&mut graph, "packages/a/wrangler.toml", &mut interner);
+    let entry_a_id = add_node(&mut graph, "packages/a/src/index.ts", &mut interner);
+    add_node(&mut graph, "packages/b/wrangler.toml", &mut interner);
+    let entry_b_id = add_node(&mut graph, "packages/b/src/index.ts", &mut interner);
+
+    let fs = MemoryFs::new();
+    let topology = WorkspaceTopology::empty();
+    let diag = run_reducer(&facts, &mut graph, &mut interner, &fs, &topology);
+
+    // test -> config_a edge (direct)
+    let test_imports: Vec<_> = graph.imports(test_id).collect();
+    assert!(
+        test_imports.iter().any(|e| e.to == config_a_id),
+        "test should have edge to worker A config"
+    );
+
+    // config_a -> entry_a edge (direct)
+    let config_a_imports: Vec<_> = graph.imports(config_a_id).collect();
+    assert!(
+        config_a_imports.iter().any(|e| e.to == entry_a_id),
+        "config A should have edge to its entry point"
+    );
+
+    // test -> config_b edge (via service binding)
+    assert!(
+        test_imports.iter().any(|e| e.to == config_b_id),
+        "test should have edge to worker B config via service binding"
+    );
+
+    // config_b -> entry_b edge (via service binding)
+    let config_b_imports: Vec<_> = graph.imports(config_b_id).collect();
+    assert!(
+        config_b_imports.iter().any(|e| e.to == entry_b_id),
+        "config B should have edge to its entry point via service binding"
+    );
+
+    assert!(diag.is_empty(), "no diagnostics should be emitted");
+}
+
+// ─── Test 10: Transitive service binding A → B → C ─────────────────────────
+
+#[test]
+fn transitive_service_binding_a_b_c() {
+    use soll_facts::custom::wrangler_config::ServiceBinding;
+
+    let mut interner = Interner::new();
+    let mut facts = FactsMap::new();
+
+    // Test file referencing worker A's config
+    let refs = vec![MiniflareWorkerRef {
+        wrangler_config_path: Some("../wrangler.toml".to_owned()),
+        name: Some("worker-a".to_owned()),
+    }];
+    let test_fact =
+        make_miniflare_test_fact("packages/a/test/worker.test.ts", &mut interner, &refs);
+    let test_id = test_fact.file_id;
+    facts.insert(test_fact);
+
+    // Worker A -> B
+    let config_a = WranglerConfig {
+        main: Some("src/index.ts".to_owned()),
+        name: Some("worker-a".to_owned()),
+        services: vec![ServiceBinding {
+            binding: "B".to_owned(),
+            service: "worker-b".to_owned(),
+        }],
+    };
+    let config_a_fact =
+        make_wrangler_config_fact("packages/a/wrangler.toml", &mut interner, &config_a);
+    facts.insert(config_a_fact);
+
+    // Worker B -> C
+    let config_b = WranglerConfig {
+        main: Some("src/index.ts".to_owned()),
+        name: Some("worker-b".to_owned()),
+        services: vec![ServiceBinding {
+            binding: "C".to_owned(),
+            service: "worker-c".to_owned(),
+        }],
+    };
+    let config_b_fact =
+        make_wrangler_config_fact("packages/b/wrangler.toml", &mut interner, &config_b);
+    let config_b_id = config_b_fact.file_id;
+    facts.insert(config_b_fact);
+
+    // Worker C (leaf)
+    let config_c = WranglerConfig {
+        main: Some("src/index.ts".to_owned()),
+        name: Some("worker-c".to_owned()),
+        services: vec![],
+    };
+    let config_c_fact =
+        make_wrangler_config_fact("packages/c/wrangler.toml", &mut interner, &config_c);
+    let config_c_id = config_c_fact.file_id;
+    facts.insert(config_c_fact);
+
+    let mut graph = ImportGraph::new();
+    add_node(&mut graph, "packages/a/test/worker.test.ts", &mut interner);
+    add_node(&mut graph, "packages/a/wrangler.toml", &mut interner);
+    add_node(&mut graph, "packages/a/src/index.ts", &mut interner);
+    add_node(&mut graph, "packages/b/wrangler.toml", &mut interner);
+    let entry_b_id = add_node(&mut graph, "packages/b/src/index.ts", &mut interner);
+    add_node(&mut graph, "packages/c/wrangler.toml", &mut interner);
+    let entry_c_id = add_node(&mut graph, "packages/c/src/index.ts", &mut interner);
+
+    let fs = MemoryFs::new();
+    let topology = WorkspaceTopology::empty();
+    let diag = run_reducer(&facts, &mut graph, &mut interner, &fs, &topology);
+
+    // test should have edges to all three configs (A directly, B and C transitively)
+    let test_imports: Vec<_> = graph.imports(test_id).collect();
+    assert!(
+        test_imports.iter().any(|e| e.to == config_b_id),
+        "test should have edge to worker B config (transitive via A)"
+    );
+    assert!(
+        test_imports.iter().any(|e| e.to == config_c_id),
+        "test should have edge to worker C config (transitive via A→B)"
+    );
+
+    // config_b -> entry_b
+    let config_b_imports: Vec<_> = graph.imports(config_b_id).collect();
+    assert!(
+        config_b_imports.iter().any(|e| e.to == entry_b_id),
+        "config B should have edge to its entry point"
+    );
+
+    // config_c -> entry_c
+    let config_c_imports: Vec<_> = graph.imports(config_c_id).collect();
+    assert!(
+        config_c_imports.iter().any(|e| e.to == entry_c_id),
+        "config C should have edge to its entry point"
+    );
+
+    assert!(diag.is_empty(), "no diagnostics should be emitted");
+}
+
+// ─── Test 11: Service target not found emits diagnostic ─────────────────────
+
+#[test]
+fn service_target_not_found_emits_diagnostic() {
+    use soll_facts::custom::wrangler_config::ServiceBinding;
+
+    let mut interner = Interner::new();
+    let mut facts = FactsMap::new();
+
+    let refs = vec![MiniflareWorkerRef {
+        wrangler_config_path: Some("../wrangler.toml".to_owned()),
+        name: Some("worker-a".to_owned()),
+    }];
+    let test_fact =
+        make_miniflare_test_fact("packages/a/test/worker.test.ts", &mut interner, &refs);
+    facts.insert(test_fact);
+
+    // Worker A references a non-existent worker
+    let config_a = WranglerConfig {
+        main: Some("src/index.ts".to_owned()),
+        name: Some("worker-a".to_owned()),
+        services: vec![ServiceBinding {
+            binding: "GHOST".to_owned(),
+            service: "ghost-worker".to_owned(),
+        }],
+    };
+    let config_a_fact =
+        make_wrangler_config_fact("packages/a/wrangler.toml", &mut interner, &config_a);
+    facts.insert(config_a_fact);
+
+    let mut graph = ImportGraph::new();
+    add_node(&mut graph, "packages/a/test/worker.test.ts", &mut interner);
+    add_node(&mut graph, "packages/a/wrangler.toml", &mut interner);
+    add_node(&mut graph, "packages/a/src/index.ts", &mut interner);
+
+    let fs = MemoryFs::new();
+    let topology = WorkspaceTopology::empty();
+    let diag = run_reducer(&facts, &mut graph, &mut interner, &fs, &topology);
+
+    let service_diags: Vec<_> = diag
+        .diagnostics()
+        .iter()
+        .filter(|d| d.code == ErrorCode::WranglerServiceTargetMissing)
+        .collect();
+    assert_eq!(
+        service_diags.len(),
+        1,
+        "should emit exactly one WranglerServiceTargetMissing diagnostic"
+    );
+    assert!(
+        service_diags[0].message.contains("ghost-worker"),
+        "diagnostic message should mention the missing worker name"
+    );
+}
+
+// ─── Test 12: Service binding cycle detected ────────────────────────────────
+
+#[test]
+fn service_binding_cycle_detected() {
+    use soll_facts::custom::wrangler_config::ServiceBinding;
+
+    let mut interner = Interner::new();
+    let mut facts = FactsMap::new();
+
+    let refs = vec![MiniflareWorkerRef {
+        wrangler_config_path: Some("../wrangler.toml".to_owned()),
+        name: Some("worker-a".to_owned()),
+    }];
+    let test_fact =
+        make_miniflare_test_fact("packages/a/test/worker.test.ts", &mut interner, &refs);
+    facts.insert(test_fact);
+
+    // Worker A -> B
+    let config_a = WranglerConfig {
+        main: Some("src/index.ts".to_owned()),
+        name: Some("worker-a".to_owned()),
+        services: vec![ServiceBinding {
+            binding: "B".to_owned(),
+            service: "worker-b".to_owned(),
+        }],
+    };
+    let config_a_fact =
+        make_wrangler_config_fact("packages/a/wrangler.toml", &mut interner, &config_a);
+    facts.insert(config_a_fact);
+
+    // Worker B -> A (cycle!)
+    let config_b = WranglerConfig {
+        main: Some("src/index.ts".to_owned()),
+        name: Some("worker-b".to_owned()),
+        services: vec![ServiceBinding {
+            binding: "A".to_owned(),
+            service: "worker-a".to_owned(),
+        }],
+    };
+    let config_b_fact =
+        make_wrangler_config_fact("packages/b/wrangler.toml", &mut interner, &config_b);
+    facts.insert(config_b_fact);
+
+    let mut graph = ImportGraph::new();
+    add_node(&mut graph, "packages/a/test/worker.test.ts", &mut interner);
+    add_node(&mut graph, "packages/a/wrangler.toml", &mut interner);
+    add_node(&mut graph, "packages/a/src/index.ts", &mut interner);
+    add_node(&mut graph, "packages/b/wrangler.toml", &mut interner);
+    add_node(&mut graph, "packages/b/src/index.ts", &mut interner);
+
+    let fs = MemoryFs::new();
+    let topology = WorkspaceTopology::empty();
+    let diag = run_reducer(&facts, &mut graph, &mut interner, &fs, &topology);
+
+    let cycle_diags: Vec<_> = diag
+        .diagnostics()
+        .iter()
+        .filter(|d| d.code == ErrorCode::WranglerServiceCycle)
+        .collect();
+    assert!(
+        !cycle_diags.is_empty(),
+        "should emit WranglerServiceCycle diagnostic for A→B→A cycle"
+    );
+}
+
+// ─── Test 13: Empty services array produces no additional edges ─────────────
+
+#[test]
+fn empty_services_array_no_additional_edges() {
+    let mut interner = Interner::new();
+    let mut facts = FactsMap::new();
+
+    let refs = vec![MiniflareWorkerRef {
+        wrangler_config_path: Some("../wrangler.toml".to_owned()),
+        name: Some("worker-a".to_owned()),
+    }];
+    let test_fact =
+        make_miniflare_test_fact("packages/a/test/worker.test.ts", &mut interner, &refs);
+    let test_id = test_fact.file_id;
+    facts.insert(test_fact);
+
+    // Worker A with empty services
+    let config_a = WranglerConfig {
+        main: Some("src/index.ts".to_owned()),
+        name: Some("worker-a".to_owned()),
+        services: vec![],
+    };
+    let config_a_fact =
+        make_wrangler_config_fact("packages/a/wrangler.toml", &mut interner, &config_a);
+    let config_a_id = config_a_fact.file_id;
+    facts.insert(config_a_fact);
+
+    let mut graph = ImportGraph::new();
+    add_node(&mut graph, "packages/a/test/worker.test.ts", &mut interner);
+    add_node(&mut graph, "packages/a/wrangler.toml", &mut interner);
+    let entry_a_id = add_node(&mut graph, "packages/a/src/index.ts", &mut interner);
+
+    let fs = MemoryFs::new();
+    let topology = WorkspaceTopology::empty();
+    let diag = run_reducer(&facts, &mut graph, &mut interner, &fs, &topology);
+
+    // Should only have direct edges: test -> config, config -> entry
+    let test_imports: Vec<_> = graph.imports(test_id).collect();
+    assert_eq!(
+        test_imports.len(),
+        1,
+        "test should have exactly one edge (to config)"
+    );
+    assert!(
+        test_imports.iter().any(|e| e.to == config_a_id),
+        "test should have edge to config"
+    );
+
+    let config_imports: Vec<_> = graph.imports(config_a_id).collect();
+    assert_eq!(
+        config_imports.len(),
+        1,
+        "config should have exactly one edge (to entry point)"
+    );
+    assert!(
+        config_imports.iter().any(|e| e.to == entry_a_id),
+        "config should have edge to entry point"
+    );
+
+    assert!(diag.is_empty(), "no diagnostics should be emitted");
+}

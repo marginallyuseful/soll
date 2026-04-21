@@ -14,6 +14,7 @@
 //! reducers have resolved import edges and before enrichment reducers attach
 //! metadata.
 
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use soll_core::{Diagnostic, ErrorCode, FileId};
@@ -23,6 +24,13 @@ use soll_facts::custom::wrangler_config::WranglerConfig;
 use crate::reducer::traits::GraphReducer;
 use crate::reducer::types::ReducerContext;
 use crate::types::{EdgeKind, FileEdge};
+
+/// Maximum depth for transitive service binding resolution.
+///
+/// Prevents infinite loops when service binding chains form cycles.
+/// If the traversal reaches this depth, a `WranglerServiceCycle`
+/// diagnostic is emitted and further resolution stops.
+const MAX_SERVICE_BINDING_DEPTH: usize = 5;
 
 /// GraphReducer that wires Miniflare test files to worker source entry
 /// points via wrangler config.
@@ -64,6 +72,13 @@ impl GraphReducer for MiniflareWorkerRefReducer {
     /// config paths relative to the test file, reads the `"wrangler_config"`
     /// annotation from the config file's facts, and creates edges linking
     /// the test file through the config to the worker entry point.
+    ///
+    /// After creating direct edges, traverses `[[services]]` bindings
+    /// transitively: for each service binding target, looks up the target
+    /// worker's config by name, creates edges from the test file to the
+    /// target config and from the target config to its entry point, and
+    /// recurses into the target's own service bindings up to
+    /// [`MAX_SERVICE_BINDING_DEPTH`].
     fn reduce(&self, ctx: &mut ReducerContext<'_>) {
         // Step 1: Collect all (test_file_id, test_path, Vec<MiniflareWorkerRef>).
         let test_files: Vec<(FileId, String, Vec<MiniflareWorkerRef>)> = ctx
@@ -94,7 +109,17 @@ impl GraphReducer for MiniflareWorkerRefReducer {
             })
             .collect();
 
-        // Step 3: Process each test file's refs.
+        // Step 3: Build worker name index for service binding resolution.
+        // Maps worker name -> (config_path, file_id, WranglerConfig).
+        let worker_name_index: HashMap<&str, (&str, FileId, &WranglerConfig)> = config_facts
+            .iter()
+            .filter_map(|(path, file_id, config)| {
+                let name = config.name.as_deref()?;
+                Some((name, (path.as_str(), *file_id, config)))
+            })
+            .collect();
+
+        // Step 4: Process each test file's refs.
         // Collect all edges and diagnostics to avoid borrow conflicts with ctx.
         let mut edges_to_add: Vec<FileEdge> = Vec::new();
         let mut diagnostics_to_add: Vec<Diagnostic> = Vec::new();
@@ -185,6 +210,16 @@ impl GraphReducer for MiniflareWorkerRefReducer {
                         .with_file(resolved_config_path.clone()),
                     );
                 }
+
+                // Step 5: Resolve service bindings transitively.
+                resolve_service_bindings(
+                    *test_file_id,
+                    wrangler_config,
+                    &worker_name_index,
+                    ctx,
+                    &mut edges_to_add,
+                    &mut diagnostics_to_add,
+                );
             }
         }
 
@@ -196,6 +231,140 @@ impl GraphReducer for MiniflareWorkerRefReducer {
         // Apply collected diagnostics.
         for diag in diagnostics_to_add {
             ctx.diagnostics.push(diag);
+        }
+    }
+}
+
+/// Resolves service bindings transitively from a wrangler config.
+///
+/// Uses a depth-limited BFS: pushes `(config, depth)` tuples onto a work
+/// stack. For each `[[services]]` entry, looks up the target worker by
+/// name in `worker_name_index`, creates edges from `test_file_id` to the
+/// target config and from the target config to its entry point, then
+/// enqueues the target for further traversal.
+///
+/// A `visited` set prevents processing the same config twice and detects
+/// cycles (emits `WranglerServiceCycle`). A depth limit of
+/// [`MAX_SERVICE_BINDING_DEPTH`] provides an additional safety net.
+/// Emits `WranglerServiceTargetMissing` when a target worker name is not
+/// found in any discovered config.
+fn resolve_service_bindings(
+    test_file_id: FileId,
+    config: &WranglerConfig,
+    worker_name_index: &HashMap<&str, (&str, FileId, &WranglerConfig)>,
+    ctx: &mut ReducerContext<'_>,
+    edges: &mut Vec<FileEdge>,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    let mut visited = HashSet::new();
+    // Seed visited with the primary config so we don't follow bindings back to it.
+    if let Some(name) = &config.name {
+        if let Some(&(_, config_file_id, _)) = worker_name_index.get(name.as_str()) {
+            visited.insert(config_file_id);
+        }
+    }
+
+    // Work stack: each item is (config reference, current depth).
+    let mut stack: Vec<(&WranglerConfig, usize)> = vec![(config, 0)];
+
+    while let Some((current_config, depth)) = stack.pop() {
+        if depth > MAX_SERVICE_BINDING_DEPTH {
+            diagnostics.push(
+                Diagnostic::new(
+                    ErrorCode::WranglerServiceCycle,
+                    format!(
+                        "service binding chain exceeds max depth ({})",
+                        MAX_SERVICE_BINDING_DEPTH
+                    ),
+                )
+                .with_help("check [[services]] entries for circular references".to_owned()),
+            );
+            continue;
+        }
+
+        for binding in &current_config.services {
+            let target_name = binding.service.as_str();
+
+            let &(target_config_path, target_config_file_id, target_config) =
+                match worker_name_index.get(target_name) {
+                    Some(entry) => entry,
+                    None => {
+                        diagnostics.push(
+                            Diagnostic::new(
+                                ErrorCode::WranglerServiceTargetMissing,
+                                format!(
+                                    "service binding targets worker `{}` which is not in any discovered wrangler config",
+                                    target_name
+                                ),
+                            )
+                            .with_help(format!(
+                                "ensure a wrangler.toml with `name = \"{}\"` exists and is discovered",
+                                target_name
+                            )),
+                        );
+                        continue;
+                    }
+                };
+
+            // Skip already-visited configs to break cycles. Emit a diagnostic
+            // so the user knows a cycle was detected and truncated.
+            if !visited.insert(target_config_file_id) {
+                diagnostics.push(
+                    Diagnostic::new(
+                        ErrorCode::WranglerServiceCycle,
+                        format!(
+                            "service binding cycle detected: worker `{}` was already visited",
+                            target_name
+                        ),
+                    )
+                    .with_help("check [[services]] entries for circular references".to_owned()),
+                );
+                continue;
+            }
+
+            // Create edge: test file -> target config.
+            edges.push(FileEdge {
+                from: test_file_id,
+                to: target_config_file_id,
+                kind: EdgeKind::Resolved,
+                is_type_only: false,
+                symbol_flow: None,
+            });
+
+            // Resolve the target config's entry point.
+            if let Some(main_field) = &target_config.main {
+                let config_dir = parent_dir(target_config_path);
+                let entry_rel = if config_dir.is_empty() {
+                    main_field.clone()
+                } else {
+                    format!("{config_dir}/{main_field}")
+                };
+
+                let entry_file_id = FileId::new(ctx.interner.intern(&entry_rel));
+                if ctx.graph.node(entry_file_id).is_some() {
+                    edges.push(FileEdge {
+                        from: target_config_file_id,
+                        to: entry_file_id,
+                        kind: EdgeKind::Resolved,
+                        is_type_only: false,
+                        symbol_flow: None,
+                    });
+                } else {
+                    diagnostics.push(
+                        Diagnostic::new(
+                            ErrorCode::WranglerEntryUnresolved,
+                            format!(
+                                "wrangler config {} entry point `{}` could not be resolved",
+                                target_config_path, main_field
+                            ),
+                        )
+                        .with_file(target_config_path.to_owned()),
+                    );
+                }
+            }
+
+            // Enqueue target config's service bindings for further traversal.
+            stack.push((target_config, depth + 1));
         }
     }
 }
