@@ -1,0 +1,18 @@
+{
+  "name": "miniflare-spike-worker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "wrangler deploy --dry-run --outdir dist",
+    "dev": "wrangler dev"
+  },
+  "dependencies": {
+    "itty-router": "^5.0.0"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0",
+    "@cloudflare/workers-types": "^4.0.0",
+    "miniflare": "^4.0.0",
+    "typescript": "^5.7.0"
+  }
+}

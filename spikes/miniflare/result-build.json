@@ -1,0 +1,98 @@
+{
+  "mapFileExists": true,
+  "mapFileSize": 9142,
+  "sourcemapVersion": 3,
+  "sourceRoot": "dist",
+  "sources": [
+    "../node_modules/itty-router/index.mjs",
+    "../src/lib/db.ts",
+    "../src/routes/users.ts",
+    "../src/routes/orders.ts",
+    "../src/index.ts"
+  ],
+  "resolvedSources": [
+    {
+      "raw": "../node_modules/itty-router/index.mjs",
+      "absolute": "/Users/mario.nebl/Development/personal/soll/.claude/worktrees/sleepy-nibbling-stallman/spikes/miniflare/worker-app/node_modules/itty-router/index.mjs",
+      "relativeToProject": "node_modules/itty-router/index.mjs"
+    },
+    {
+      "raw": "../src/lib/db.ts",
+      "absolute": "/Users/mario.nebl/Development/personal/soll/.claude/worktrees/sleepy-nibbling-stallman/spikes/miniflare/worker-app/src/lib/db.ts",
+      "relativeToProject": "src/lib/db.ts"
+    },
+    {
+      "raw": "../src/routes/users.ts",
+      "absolute": "/Users/mario.nebl/Development/personal/soll/.claude/worktrees/sleepy-nibbling-stallman/spikes/miniflare/worker-app/src/routes/users.ts",
+      "relativeToProject": "src/routes/users.ts"
+    },
+    {
+      "raw": "../src/routes/orders.ts",
+      "absolute": "/Users/mario.nebl/Development/personal/soll/.claude/worktrees/sleepy-nibbling-stallman/spikes/miniflare/worker-app/src/routes/orders.ts",
+      "relativeToProject": "src/routes/orders.ts"
+    },
+    {
+      "raw": "../src/index.ts",
+      "absolute": "/Users/mario.nebl/Development/personal/soll/.claude/worktrees/sleepy-nibbling-stallman/spikes/miniflare/worker-app/src/index.ts",
+      "relativeToProject": "src/index.ts"
+    }
+  ],
+  "sourcesContent": {
+    "present": true,
+    "count": 5,
+    "nonNullCount": 5
+  },
+  "hasOriginalSourceFiles": true,
+  "findings": [
+    "Sourcemap produced by default with wrangler deploy --dry-run --outdir dist",
+    "Version: 3",
+    "sourceRoot: \"dist\"",
+    "Total sources: 5 (4 app, 1 vendor)",
+    "sourcesContent present: true (5 non-null entries)",
+    "All expected app sources found: true",
+    "Matched files: [\"src/index.ts\",\"src/lib/db.ts\",\"src/routes/users.ts\",\"src/routes/orders.ts\"]",
+    "SUCCESS: Sourcemap contains all original TypeScript source files. Route-level mapping is feasible."
+  ],
+  "appSources": [
+    {
+      "raw": "../src/lib/db.ts",
+      "absolute": "/Users/mario.nebl/Development/personal/soll/.claude/worktrees/sleepy-nibbling-stallman/spikes/miniflare/worker-app/src/lib/db.ts",
+      "relativeToProject": "src/lib/db.ts"
+    },
+    {
+      "raw": "../src/routes/users.ts",
+      "absolute": "/Users/mario.nebl/Development/personal/soll/.claude/worktrees/sleepy-nibbling-stallman/spikes/miniflare/worker-app/src/routes/users.ts",
+      "relativeToProject": "src/routes/users.ts"
+    },
+    {
+      "raw": "../src/routes/orders.ts",
+      "absolute": "/Users/mario.nebl/Development/personal/soll/.claude/worktrees/sleepy-nibbling-stallman/spikes/miniflare/worker-app/src/routes/orders.ts",
+      "relativeToProject": "src/routes/orders.ts"
+    },
+    {
+      "raw": "../src/index.ts",
+      "absolute": "/Users/mario.nebl/Development/personal/soll/.claude/worktrees/sleepy-nibbling-stallman/spikes/miniflare/worker-app/src/index.ts",
+      "relativeToProject": "src/index.ts"
+    }
+  ],
+  "vendorSources": [
+    {
+      "raw": "../node_modules/itty-router/index.mjs",
+      "absolute": "/Users/mario.nebl/Development/personal/soll/.claude/worktrees/sleepy-nibbling-stallman/spikes/miniflare/worker-app/node_modules/itty-router/index.mjs",
+      "relativeToProject": "node_modules/itty-router/index.mjs"
+    }
+  ],
+  "expectedFiles": [
+    "src/index.ts",
+    "src/lib/db.ts",
+    "src/routes/users.ts",
+    "src/routes/orders.ts"
+  ],
+  "matchedFiles": [
+    "src/index.ts",
+    "src/lib/db.ts",
+    "src/routes/users.ts",
+    "src/routes/orders.ts"
+  ],
+  "allSourcesFound": true
+}

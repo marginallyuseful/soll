@@ -1,0 +1,110 @@
+{
+  "approach1_monkeypatch": {
+    "success": false,
+    "error": null,
+    "recordings": [],
+    "findings": [
+      "dispatchFetch is own property on instance: true",
+      "dispatchFetch exists on prototype chain: true",
+      "prototype descriptor: {\"writable\":true,\"enumerable\":true,\"configurable\":true}",
+      "instance descriptor: {\"writable\":true,\"enumerable\":true,\"configurable\":true}",
+      "REASON: dispatchFetch is defined as an own property on each instance, so prototype patching is bypassed by JavaScript's property lookup order.",
+      "Intercept fired: NO",
+      "Worker responded correctly: true",
+      "FAIL: Prototype monkey-patching does NOT intercept dispatchFetch calls."
+    ]
+  },
+  "approach2_instance_wrapper": {
+    "success": true,
+    "error": null,
+    "recordings": [
+      {
+        "url": "http://localhost/api/users",
+        "timestamp": 1776747386313,
+        "testFile": "tests/spike-b-intercept.mjs"
+      },
+      {
+        "url": "http://localhost/api/orders",
+        "timestamp": 1776747386353,
+        "testFile": "tests/spike-b-intercept.mjs"
+      },
+      {
+        "url": "http://localhost/api/health",
+        "timestamp": 1776747386354,
+        "testFile": "tests/spike-b-intercept.mjs"
+      }
+    ],
+    "findings": [
+      "Intercept fired: YES",
+      "URL correct: true",
+      "Worker responded correctly: true",
+      "Test file tracked: tests/spike-b-intercept.mjs"
+    ]
+  },
+  "approach3_proxy": {
+    "success": true,
+    "error": null,
+    "recordings": [
+      {
+        "url": "http://localhost/api/users",
+        "timestamp": 1776747386357,
+        "testFile": "tests/spike-b-intercept.mjs"
+      },
+      {
+        "url": "http://localhost/api/orders",
+        "timestamp": 1776747386396,
+        "testFile": "tests/spike-b-intercept.mjs"
+      },
+      {
+        "url": "http://localhost/api/health",
+        "timestamp": 1776747386398,
+        "testFile": "tests/spike-b-intercept.mjs"
+      }
+    ],
+    "findings": [
+      "Intercept fired: YES",
+      "URL correct: true",
+      "Worker responded correctly: true",
+      "Test file tracked: tests/spike-b-intercept.mjs"
+    ]
+  },
+  "summary": [
+    {
+      "approach": "Approach 1: Monkey-patch prototype",
+      "success": false,
+      "recordingCount": 0,
+      "findings": [
+        "dispatchFetch is own property on instance: true",
+        "dispatchFetch exists on prototype chain: true",
+        "prototype descriptor: {\"writable\":true,\"enumerable\":true,\"configurable\":true}",
+        "instance descriptor: {\"writable\":true,\"enumerable\":true,\"configurable\":true}",
+        "REASON: dispatchFetch is defined as an own property on each instance, so prototype patching is bypassed by JavaScript's property lookup order.",
+        "Intercept fired: NO",
+        "Worker responded correctly: true",
+        "FAIL: Prototype monkey-patching does NOT intercept dispatchFetch calls."
+      ]
+    },
+    {
+      "approach": "Approach 2: Instance wrapper",
+      "success": true,
+      "recordingCount": 3,
+      "findings": [
+        "Intercept fired: YES",
+        "URL correct: true",
+        "Worker responded correctly: true",
+        "Test file tracked: tests/spike-b-intercept.mjs"
+      ]
+    },
+    {
+      "approach": "Approach 3: Proxy",
+      "success": true,
+      "recordingCount": 3,
+      "findings": [
+        "Intercept fired: YES",
+        "URL correct: true",
+        "Worker responded correctly: true",
+        "Test file tracked: tests/spike-b-intercept.mjs"
+      ]
+    }
+  ]
+}

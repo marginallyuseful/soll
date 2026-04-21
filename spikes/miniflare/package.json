@@ -1,0 +1,8 @@
+{
+  "name": "miniflare-spike",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "miniflare": "^4.0.0"
+  }
+}
