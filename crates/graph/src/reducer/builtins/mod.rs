@@ -21,6 +21,9 @@ pub mod gha;
 pub mod jest_config;
 /// Kotlin package-qualified import resolution.
 pub mod kotlin;
+/// Miniflare worker ref graph reduction — wires Miniflare test files to worker
+/// source entry points via wrangler config annotations.
+pub mod miniflare_worker_ref;
 /// Lockfile-based package specifier resolution.
 pub mod package_manager;
 /// PHP namespace-qualified import resolution.
@@ -41,3 +44,6 @@ pub mod vitest_alias;
 pub mod vitest_config;
 /// Workspace package specifier resolution.
 pub mod workspace;
+/// Wrangler config specifier resolution — rewrites `cloudflare:*` specifiers
+/// using the nearest wrangler config's `main` entry point.
+pub mod wrangler_config;

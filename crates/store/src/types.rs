@@ -227,6 +227,8 @@ pub enum CachedDataLanguage {
     Yaml,
     /// TOML files.
     Toml,
+    /// JSONC (JSON with comments) files.
+    Jsonc,
 }
 
 // ─── Resolution cache types ───────────────────────────────────────────────────

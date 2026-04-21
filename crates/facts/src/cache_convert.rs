@@ -364,6 +364,7 @@ fn convert_data_language_to_cached(data: DataLanguage) -> CachedDataLanguage {
         DataLanguage::Json => CachedDataLanguage::Json,
         DataLanguage::Yaml => CachedDataLanguage::Yaml,
         DataLanguage::Toml => CachedDataLanguage::Toml,
+        DataLanguage::Jsonc => CachedDataLanguage::Jsonc,
     }
 }
 
@@ -372,6 +373,7 @@ fn convert_data_language_from_cached(data: CachedDataLanguage) -> DataLanguage {
         CachedDataLanguage::Json => DataLanguage::Json,
         CachedDataLanguage::Yaml => DataLanguage::Yaml,
         CachedDataLanguage::Toml => DataLanguage::Toml,
+        CachedDataLanguage::Jsonc => DataLanguage::Jsonc,
     }
 }
 

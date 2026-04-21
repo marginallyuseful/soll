@@ -391,12 +391,12 @@ fn with_defaults_includes_jest_config_collector() {
 }
 
 #[test]
-fn registry_with_defaults_has_fourteen_collectors() {
+fn registry_with_defaults_has_sixteen_collectors() {
     let registry = FactCollectorRegistry::new().with_defaults();
     assert_eq!(
         registry.collectors().len(),
-        14,
-        "with_defaults() should register 14 collectors after adding VitestConfigCollector, BunConfigCollector and BunMockCollector"
+        16,
+        "with_defaults() should register 16 collectors after adding VitestConfigCollector, BunConfigCollector, BunMockCollector, MiniflareWorkerRefCollector, and WranglerConfigCollector"
     );
 }
 

@@ -98,13 +98,16 @@ pub fn extract_file_fact(
     // data_file_filter matches — see step 3a below.
     let category = FileCategory::from_path(rel_path_as_std);
 
-    // Step 2a: handle JSON and TOML data files before the source-language
-    // dispatch. If any collector has a data_file_filter matching this path we
-    // process the file; otherwise we fall through to return None alongside
-    // other unsupported file types, preserving backwards compatibility.
+    // Step 2a: handle JSON, JSONC, and TOML data files before the
+    // source-language dispatch. If any collector has a data_file_filter
+    // matching this path we process the file; otherwise we fall through to
+    // return None alongside other unsupported file types, preserving
+    // backwards compatibility.
     if matches!(
         category,
-        FileCategory::Data(DataLanguage::Json) | FileCategory::Data(DataLanguage::Toml)
+        FileCategory::Data(DataLanguage::Json)
+            | FileCategory::Data(DataLanguage::Jsonc)
+            | FileCategory::Data(DataLanguage::Toml)
     ) && registry.needs_data_file_parse(&rel_path)
     {
         return extract_data_file(
@@ -564,21 +567,20 @@ pub fn extract_file_fact(
     })
 }
 
-/// Extracts a [`FileFact`] from a JSON or TOML data file by running matching collectors.
+/// Extracts a [`FileFact`] from a JSON, JSONC, or TOML data file by running matching collectors.
 ///
 /// Called from [`extract_file_fact`] when the file is classified as
-/// `FileCategory::Data(DataLanguage::Json)` or
+/// `FileCategory::Data(DataLanguage::Json)`,
+/// `FileCategory::Data(DataLanguage::Jsonc)`, or
 /// `FileCategory::Data(DataLanguage::Toml)` and at least one registered
 /// collector's [`data_file_filter`] matches `rel_path`.
 ///
 /// Steps:
 /// 1. Check file size; oversized files are rejected with a diagnostic.
 /// 2. Read the file content via VFS.
-/// 3. Parse the content as `serde_json::Value` — JSON files are parsed
-///    directly; TOML files are first deserialised into `toml::Value` and then
-///    converted via serde so collectors always receive a uniform JSON
-///    representation.  A parse failure produces a diagnostic and returns
-///    `None`.
+/// 3. Parse the content as `serde_json::Value` (JSON directly, JSONC after
+///    comment stripping via `strip_jsonc_comments()`, TOML via `toml::Value`
+///    round-trip). A parse failure produces a diagnostic and returns `None`.
 /// 4. Build a `CollectorContext` with `AstContext::Json { value: &parsed }`.
 /// 5. Run each collector whose `data_file_filter` matches `rel_path`.
 /// 6. Return a `FileFact` with empty `ParsedFile` (no imports/exports) and the
@@ -649,13 +651,14 @@ fn extract_data_file(
     // Hash the content for cache invalidation.
     let content_hash = ContentHash::from_bytes(content.as_bytes());
 
-    // Parse file content into a serde_json::Value. JSON files are parsed
-    // directly; TOML files are first deserialised into toml::Value and then
-    // round-tripped through serde_json so collectors always receive a uniform
-    // JSON representation.
-    let is_toml = matches!(category, FileCategory::Data(DataLanguage::Toml));
-    let json_value: serde_json::Value = if is_toml {
-        match content.parse::<toml::Value>() {
+    // Parse file content into a serde_json::Value. The strategy depends on
+    // the data language:
+    // - TOML: deserialise into toml::Value, then round-trip through serde_json.
+    // - JSONC: strip comments and trailing commas, then parse as JSON.
+    // - JSON: parse directly.
+    // All paths produce the same uniform JSON representation for collectors.
+    let json_value: serde_json::Value = match category {
+        FileCategory::Data(DataLanguage::Toml) => match content.parse::<toml::Value>() {
             Ok(toml_val) => match serde_json::to_value(toml_val) {
                 Ok(v) => v,
                 Err(err) => {
@@ -679,9 +682,24 @@ fn extract_data_file(
                 );
                 return None;
             }
+        },
+        FileCategory::Data(DataLanguage::Jsonc) => {
+            let stripped = soll_core::jsonc::strip_jsonc_comments(&content);
+            match serde_json::from_str(&stripped) {
+                Ok(v) => v,
+                Err(err) => {
+                    diagnostics.push(
+                        Diagnostic::new(
+                            ErrorCode::IoError,
+                            format!("cannot parse JSONC {}: {}", path.display(), err),
+                        )
+                        .with_file(rel_path.as_str().to_owned()),
+                    );
+                    return None;
+                }
+            }
         }
-    } else {
-        match serde_json::from_str(&content) {
+        _ => match serde_json::from_str(&content) {
             Ok(v) => v,
             Err(err) => {
                 diagnostics.push(
@@ -693,7 +711,7 @@ fn extract_data_file(
                 );
                 return None;
             }
-        }
+        },
     };
 
     // Build an empty ParsedFile — data files have no imports or exports.
