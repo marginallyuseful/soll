@@ -50,11 +50,6 @@ jobs:
 
       - run: mkdir -p ~/.local/bin
 
-      - uses: useblacksmith/stickydisk@v1
-        with:
-          key: ${{ github.repository }}-mise-scope
-          path: ~/.local/share/mise
-
       - uses: ./.github/actions/mise
         with:
           install_args: "rust github:nextest-rs/nextest"
