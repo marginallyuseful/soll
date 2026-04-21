@@ -22,7 +22,7 @@ const RUSTUP_HOME = join(MISE_DATA_DIR, "rustup");
 async function run(): Promise<void> {
   const installArgs = core.getInput("install_args");
 
-  // 1. Install mise binary (may already exist from cache)
+  // 1. Install mise binary (may already exist from stickydisk)
   await installMise();
 
   // 2. Run mise install (no-op when tools are already present)
