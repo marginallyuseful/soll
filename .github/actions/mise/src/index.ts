@@ -1,6 +1,5 @@
 import * as core from "@actions/core";
 import * as exec from "@actions/exec";
-import * as cache from "@actions/cache";
 import { existsSync } from "fs";
 import { join } from "path";
 
@@ -17,47 +16,24 @@ const MISE_INSTALL_DIR = join(MISE_DATA_DIR, "bin");
 const MISE_SHIMS_DIR = join(MISE_DATA_DIR, "shims");
 
 /** Place RUSTUP_HOME inside the mise data dir so rustup toolchains are
- * covered by the same cache entry as mise itself. */
+ * covered by the same cache as mise itself. */
 const RUSTUP_HOME = join(MISE_DATA_DIR, "rustup");
-
-/** Cache key prefix — the full key includes install_args so different tool
- * sets don't collide. */
-const CACHE_KEY_PREFIX = "mise-v1-";
 
 async function run(): Promise<void> {
   const installArgs = core.getInput("install_args");
-  const cacheKey = `${CACHE_KEY_PREFIX}${installArgs.replace(/\s+/g, "-")}`;
 
-  // 1. Restore cache
-  const hit = await cache.restoreCache([MISE_DATA_DIR], cacheKey);
-  if (hit) {
-    core.info(`Cache hit: ${hit}`);
-  } else {
-    core.info("Cache miss");
-  }
-
-  // 2. Install mise binary if not cached
+  // 1. Install mise binary (may already exist from cache)
   await installMise();
 
-  // 3. Run mise install (no-op when tools are already present)
+  // 2. Run mise install (no-op when tools are already present)
   const args = ["install"];
   if (installArgs) {
     args.push(...installArgs.split(/\s+/));
   }
   await runMise(args);
 
-  // 4. Add shims to PATH
+  // 3. Add shims to PATH
   addToPath();
-
-  // 5. Save cache on miss
-  if (!hit) {
-    try {
-      await cache.saveCache([MISE_DATA_DIR], cacheKey);
-      core.info("Cache saved");
-    } catch (e) {
-      core.warning(`Failed to save cache: ${e}`);
-    }
-  }
 }
 
 /** Install mise via the official installer script. */
