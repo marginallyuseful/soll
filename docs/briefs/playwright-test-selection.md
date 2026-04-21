@@ -492,6 +492,183 @@ The recorder writes to `.soll/recorder/mapping.json` using the same `MappingFile
 
 Bun does not use undici and does not support `diagnostics_channel` for HTTP. Recording in Bun uses a `globalThis.fetch` wrapper injected via `--preload` or `setupFiles`. Spike 5 EXP-04 confirmed: wrapper captured all 3 requests, response status/body/headers all preserved through the wrapper, zero perturbation. Trade-off: this is a monkey-patch that could conflict with other tools that replace `globalThis.fetch`.
 
+## Layer 2c: Cloudflare Workers Test Selection (Miniflare / Vitest Pool)
+
+Cloudflare Workers tested via Miniflare or `@cloudflare/vitest-pool-workers` have the same structural gap as Playwright and integration tests: no static import from test to worker source. The test calls `worker.dispatchFetch(url)` (Miniflare) or `exports.default.fetch(url)` (Vitest pool), which are in-process API calls — no real HTTP, no `diagnostics_channel`, no `page.on('response')`.
+
+### Design: fully static, no runtime instrumentation
+
+Unlike the Playwright and Node.js integration test adapters, the Workers adapter uses **pure static analysis** on test files and build artifacts. No recording, no mapping store, no setupFiles.
+
+```
+STATIC ANALYSIS
+=================
+
+  A. Worker entry point discovery (per test file)
+  -------------------------------------------------
+  Fact collector: MiniflareWorkerRef
+    Detects `new Miniflare({ scriptPath: "path/to/worker.js" })`
+    or `new Miniflare({ modules: [{ path: "path/to/worker.js" }] })`
+    Extracts the build output path as a string literal.
+        |
+        v
+  If string literal: resolve path relative to test file
+  If computed/dynamic: emit MINIFLARE_DYNAMIC_PATH diagnostic
+
+  B. Sourcemap-based source file extraction
+  -------------------------------------------
+  Given the build output path from (A):
+    Parse <output>.map (sourcemap produced by wrangler build)
+    Extract sources[] array
+    Filter out node_modules/ paths
+    Remaining paths = worker's source files
+        |
+        v
+  Worker source set: { src/index.ts, src/routes/orders.ts, src/lib/db.ts }
+
+  C. Route-level refinement (optional, uses existing route plugins)
+  -------------------------------------------------------------------
+  If route plugins are configured (itty-router, Hono):
+    Run route fact collector + reducer on the worker source
+    Produces URL pattern → handler file mapping
+    soll import graph gives transitive closure per handler
+        |
+        v
+  Per-route file sets (finer than per-worker)
+
+  D. Vitest pool: direct import path (no build artifacts needed)
+  ---------------------------------------------------------------
+  For tests using `import worker from "../src/index"`:
+    soll's existing import graph resolves the full transitive closure
+    No sourcemap parsing needed — the import IS the edge
+    Works out of the box with zero configuration
+
+
+SELECTION
+===========
+
+  Changed files (auto-detected from git)
+      |
+      v
+  For each test file T:
+    If T has MiniflareWorkerRef → worker W:
+      If changed file ∈ W's source set → select T
+      (With route plugins: if changed file ∈ handler H's transitive closure,
+       and H is reachable from W's entry point → select T)
+    If T has direct import to worker source (Vitest pool pattern):
+      Standard soll import graph — works natively
+      |
+      v
+  Selected tests
+```
+
+### Test-to-worker binding
+
+The fact collector extracts the worker entry point from the Miniflare constructor in the test file:
+
+```typescript
+// Pattern 1: scriptPath (pre-built output)
+const mf = new Miniflare({
+  scriptPath: "dist/index.js",    // ← extracted by MiniflareWorkerRef
+  modules: true,
+});
+
+// Pattern 2: modules array
+const mf = new Miniflare({
+  modules: [
+    { type: "ESModule", path: "dist/index.js" },  // ← extracted
+  ],
+});
+
+// Pattern 3: Vitest pool direct import (no Miniflare constructor)
+import worker from "../src/index";  // ← soll import graph handles natively
+```
+
+For patterns 1 and 2, the extracted path points to the **build output** (produced by `wrangler deploy --dry-run --outdir dist`). The sourcemap alongside it maps back to original source files.
+
+### Wrangler build sourcemaps (validated by spike)
+
+`wrangler deploy --dry-run --outdir dist` produces sourcemaps by default:
+- `sources[]` contains relative paths to all original TypeScript files
+- `sourcesContent` is embedded (self-contained map)
+- `sourceRoot` is `"dist"` — paths resolve correctly via `path.resolve(sourceRoot, source)`
+- App sources vs vendor (`node_modules/`) trivially filterable by path
+
+### Selection granularity
+
+| Level | Mechanism | When a source file changes... |
+|---|---|---|
+| **Per-worker** (default) | Sourcemap `sources[]` | All tests targeting that worker are selected |
+| **Per-route** (with route plugins) | Route manifest + import graph transitive closure | Only tests targeting workers whose matched routes are affected |
+| **Per-import** (Vitest pool direct import) | soll import graph | Standard affected-set — finest granularity, no build artifacts needed |
+
+Per-worker granularity is the default and is sufficient for most Workers projects (typically small, single-purpose microservices). Per-route refinement is available when route plugins are configured for itty-router or Hono.
+
+### `cloudflare:workers` virtual module resolver
+
+The `@cloudflare/vitest-pool-workers` Vitest integration offers two test patterns:
+
+| Pattern | Import | soll coverage |
+|---|---|---|
+| **Unit test** (direct import) | `import worker from "../src/index"` | Works natively — soll resolves full transitive closure |
+| **Integration test** (virtual module) | `import { exports } from "cloudflare:workers"` | **Gap** — `cloudflare:workers` is a runtime protocol, resolves to `Unresolved` |
+
+The `cloudflare:workers` specifier is injected at runtime by the Vitest pool's custom module resolver. It maps to whichever worker entry point is configured in `wrangler.toml` (the `main` field). Without a dedicated resolver, tests using this pattern are invisible to soll's affected set.
+
+**Resolution**: A `WranglerConfig` specifier reducer that:
+1. Detects imports of `cloudflare:workers` or `cloudflare:test`
+2. Reads the wrangler config path from the Vitest config (`cloudflareTest({ wrangler: { configPath } })`)
+3. Parses the `main` field from `wrangler.toml` / `wrangler.jsonc`
+4. Rewrites `cloudflare:workers` → the worker entry point file
+5. soll's import graph then resolves the transitive closure from there
+
+This is structurally identical to existing config-based resolvers (`JestConfig`, `VitestConfig`) that read config files to resolve aliased specifiers.
+
+### Diagnostics
+
+| Code | Level | When |
+|---|---|---|
+| `MINIFLARE_DYNAMIC_PATH` | Warning | `scriptPath` or `modules[].path` is not a string literal — cannot resolve statically. All tests in the file selected conservatively when any file in the project changes. |
+| `MINIFLARE_NO_SOURCEMAP` | Warning | Build output exists but no `.map` file alongside it. Cannot determine source file set. Conservative selection. |
+| `MINIFLARE_STALE_BUILD` | Info | Build output is older than source files. Source set may be incomplete. Recommend rebuilding before test selection. |
+| `WRANGLER_CONFIG_MISSING` | Warning | `cloudflare:workers` import detected but wrangler config path not found. Cannot resolve virtual module to entry point. |
+
+### Multi-worker / service bindings
+
+In a multi-worker setup, each worker has its own entry point, build output, and sourcemap. A test file may construct multiple Miniflare instances (one per worker) or use Miniflare's `workers` option for auxiliary workers.
+
+For v1: each `MiniflareWorkerRef` in a test file is tracked independently. If a test constructs workers A and B, and a source file in worker B changes, the test is selected. Service binding call chains (worker A calls worker B internally) are not tracked — the test is only associated with the workers it directly constructs. This is conservative: changing worker B's source selects the test because the test constructs worker B.
+
+### Configuration
+
+```toml
+# soll.toml — Cloudflare Workers projects
+[workers]
+# Build command to run before source set extraction.
+# Soll runs this and parses the sourcemap from the output.
+build = "npx wrangler deploy --dry-run --outdir dist"
+outdir = "dist"
+
+# Optional: wrangler config path for cloudflare:workers resolution
+wrangler_config = "wrangler.toml"
+```
+
+When `[workers]` is absent, the `MiniflareWorkerRef` fact collector still runs (auto-detection from `new Miniflare(...)` calls), but the build step must be run manually before soll can extract the source set.
+
+### Verification
+
+| Scenario | Setup |
+|---|---|
+| Source file change (per-worker) | Change `src/lib/db.ts` → all tests targeting the worker selected |
+| Route handler change (per-route, with route plugins) | Change `src/routes/orders.ts` → only tests targeting workers with `/api/orders` route selected |
+| Test file change | Change `test/worker.test.ts` → always selected (test's own content changed) |
+| New test file | Not in any mapping → always selected |
+| Vitest pool direct import | Change `src/lib/db.ts` → `soll affected` includes test via import graph |
+| `cloudflare:workers` pattern | Change `src/lib/db.ts` → test selected via WranglerConfig resolver rewriting `cloudflare:workers` → entry point |
+| Dynamic scriptPath | `MINIFLARE_DYNAMIC_PATH` diagnostic → test selected conservatively |
+| Missing sourcemap | `MINIFLARE_NO_SOURCEMAP` diagnostic → test selected conservatively |
+| Multi-worker test | Test constructs workers A and B → source change in either worker selects the test |
+
 ## Layer 3: Hybrid Static + Dynamic Analysis
 
 The adapter combines four information sources:
@@ -1298,6 +1475,9 @@ All follow-up spikes are complete. Findings integrated into the brief above.
 | 7. CSS Sourcemap Resolution | **Done** | `spikes/css-sourcemaps/spike-7-findings.md` | Dev mode: CSS sourcemaps use absolute paths, same algorithm works. Production: Vite does NOT produce CSS sourcemaps. CSS tracking relies on JS import graph. |
 | 8. HMR URL Filtering | **Done** | `spikes/hmr-filtering/spike-8-findings.md` | 7 glob patterns cover Vite + Next.js with zero false positives/negatives. |
 | 9. Dynamic Import Handling | **Done** | `spikes/dynamic-imports/spike-9-findings.md` | ReactLazyCollector exists but edges not applied in `inspect` path — integration bug filed as #48. Low impact for brief. |
+| 10. Wrangler Build Sourcemaps | **Done** | `spikes/miniflare/spike-miniflare-findings.md` | Sourcemaps produced by default. `sources[]` has all TS files. Self-contained with `sourcesContent`. |
+| 11. dispatchFetch Interception | **Done** | `spikes/miniflare/spike-miniflare-findings.md` | Instance wrapper works (prototype patch fails). Not needed for static-only design but validates runtime fallback. |
+| 12. Vitest Pool Import Graph | **Done** | `spikes/vitest-pool-workers/spike-vitest-pool-findings.md` | Direct import works natively in soll. `cloudflare:workers` virtual module is opaque — needs WranglerConfig resolver. |
 
 ## Out of Scope (v1)
 
@@ -1343,6 +1523,13 @@ All follow-up spikes are complete. Findings integrated into the brief above.
 | Create | `crates/routes-itty-router/Cargo.toml` | itty-router route plugin (Cloudflare Workers) |
 | Create | `crates/routes-itty-router/src/lib.rs` | Tree-sitter extraction + entry-point traversal |
 | Create | `crates/routes-itty-router/README.md` | Crate documentation |
+
+### Rust: Cloudflare Workers support (fact collector + resolver)
+
+| Action | Path | Description |
+|---|---|---|
+| Create | `crates/facts/src/custom/miniflare_worker_ref.rs` | Fact collector: extract `scriptPath` / `modules[].path` from `new Miniflare({...})` |
+| Create | `crates/resolver/src/wrangler_config.rs` | Specifier reducer: resolve `cloudflare:workers` → worker entry point via wrangler config |
 
 ### TypeScript package (Playwright adapter)
 
