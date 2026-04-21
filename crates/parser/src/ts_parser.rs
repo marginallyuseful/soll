@@ -2,7 +2,7 @@
 //!
 //! Uses the minimal [`Lexer`](crate::token::Lexer) to extract static import
 //! and export statements directly from source text. Does NOT extract dynamic
-//! `import()` calls — `ParsedFile::dynamic_imports` is always empty.
+//! `import()` calls — no `ImportRecord` with `is_dynamic = true` is produced.
 //!
 //! The entry point is [`parse_typescript`], which has the same signature as the
 //! OXC-backed version so callers can swap between them without changes.
@@ -18,8 +18,9 @@ use crate::types::{
 /// lightweight custom lexer.
 ///
 /// Extracts static import and export declarations. Does NOT extract dynamic
-/// `import()` calls — `dynamic_imports` is always empty. The `is_tsx` and
-/// `is_dts` flags are accepted for API compatibility but have no effect.
+/// `import()` calls — no `ImportRecord` with `is_dynamic = true` is produced.
+/// The `is_tsx` and `is_dts` flags are accepted for API compatibility but have
+/// no effect.
 pub fn parse_typescript(
     source: &str,
     file_id: FileId,
@@ -109,7 +110,6 @@ pub fn parse_typescript(
         file_id,
         imports,
         exports,
-        dynamic_imports: Vec::new(),
         annotations: soll_core::annotations::Annotations::new(),
     }
 }
@@ -214,6 +214,7 @@ fn parse_import(
                 namespace: None,
                 is_type_only: bindings.is_type_only,
                 is_side_effect: true,
+                is_dynamic: false,
                 span: Span {
                     start,
                     end: tok.span.end,
@@ -284,6 +285,7 @@ fn finish_with_from(
         namespace: bindings.namespace,
         is_type_only: bindings.is_type_only,
         is_side_effect: false,
+        is_dynamic: false,
         span: Span {
             start,
             end: str_tok.span.end,

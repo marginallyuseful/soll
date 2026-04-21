@@ -1,0 +1,309 @@
+{
+  "$schema": "../tasks.schema.json",
+  "tasks": [
+    {
+      "id": "DYN-001",
+      "title": "Add is_dynamic to ImportRecord, remove DynamicImportRecord",
+      "status": "done",
+      "depends_on": [],
+      "objective": "Extend ImportRecord with an is_dynamic: bool field and remove the DynamicImportRecord struct and ParsedFile.dynamic_imports field, establishing the unified type model.",
+      "context_files": [
+        "crates/parser/src/types.rs",
+        "docs/superpowers/specs/2026-04-21-dynamic-import-edges-design.md"
+      ],
+      "interface_contract": "pub struct ImportRecord { pub specifier: ModuleSpecifier, pub names: Vec<ImportedName>, pub default: Option<SymbolId>, pub namespace: Option<SymbolId>, pub is_type_only: bool, pub is_side_effect: bool, pub is_dynamic: bool, pub span: Span }. DynamicImportRecord and ParsedFile.dynamic_imports are removed.",
+      "test_file": "crates/parser/tests/types_tests.rs",
+      "test_filter": "import_record_supports_is_dynamic",
+      "verify_command": "cargo xtask verify --filter import_record_supports_is_dynamic",
+      "deliverables": [
+        "crates/parser/src/types.rs",
+        "crates/parser/tests/types_tests.rs"
+      ],
+      "smart": {
+        "specific": "Adds is_dynamic: bool to ImportRecord in crates/parser/src/types.rs. Removes DynamicImportRecord struct and dynamic_imports field from ParsedFile.",
+        "measurable": "cargo xtask verify --filter import_record_supports_is_dynamic exits 0.",
+        "actionable": "Yes — single file edit with the exact type signature specified.",
+        "relevant": "All downstream tasks (DYN-002 through DYN-007) depend on this type change.",
+        "timebound": "Single agent session — one struct modification and one struct removal."
+      },
+      "notes": "This will break compilation across the workspace. DYN-002 fixes all construction sites.",
+      "started_at": "2026-04-21T16:44:58.274348Z",
+      "completed_at": "2026-04-21T18:53:48.256257Z"
+    },
+    {
+      "id": "DYN-002",
+      "title": "Fix all ParsedFile and ImportRecord construction sites",
+      "status": "done",
+      "depends_on": [
+        "DYN-001"
+      ],
+      "objective": "Update all struct literals constructing ParsedFile (remove dynamic_imports field) and ImportRecord (add is_dynamic: false) across parsers, extract.rs, collection.rs, traits.rs, and ~35 test files so the workspace compiles again.",
+      "context_files": [
+        "crates/parser/src/types.rs",
+        "crates/parser/src/ts_parser.rs",
+        "crates/parser/src/rust.rs",
+        "crates/parser/src/kotlin.rs",
+        "crates/parser/src/php.rs",
+        "crates/parser/src/gha.rs",
+        "crates/facts/src/extract.rs",
+        "crates/facts/src/collection.rs",
+        "crates/facts/src/custom/traits.rs",
+        "docs/superpowers/specs/2026-04-21-dynamic-import-edges-design.md"
+      ],
+      "interface_contract": "All ParsedFile literals lose dynamic_imports field. All ImportRecord literals gain is_dynamic: false (or true for ImportAction::Add sites in extract.rs). ImportAction::Add pushes ImportRecord with is_dynamic: true to parsed.imports. table_remap_dynamic_import removed from collection.rs. ImportAction::Add docstring updated in traits.rs.",
+      "test_file": "crates/facts/tests/extract_tests.rs",
+      "test_filter": "extract",
+      "verify_command": "cargo xtask verify",
+      "deliverables": [
+        "crates/parser/src/ts_parser.rs",
+        "crates/parser/src/rust.rs",
+        "crates/parser/src/kotlin.rs",
+        "crates/parser/src/php.rs",
+        "crates/parser/src/gha.rs",
+        "crates/facts/src/extract.rs",
+        "crates/facts/src/collection.rs",
+        "crates/facts/src/custom/traits.rs",
+        "crates/parser/tests/types_tests.rs",
+        "crates/parser/tests/tsx_tests.rs",
+        "crates/parser/tests/scaffold_tests.rs",
+        "crates/parser/tests/rust_use_tests.rs",
+        "crates/parser/tests/php_lexer_tests.rs",
+        "crates/parser/tests/php_import_tests.rs",
+        "crates/parser/tests/language_parser_trait_tests.rs",
+        "crates/parser/tests/kotlin_parser_tests.rs",
+        "crates/parser/tests/import_tests.rs",
+        "crates/parser/tests/import_parser_tests.rs",
+        "crates/store/tests/types_tests.rs",
+        "crates/store/tests/pack_tests.rs",
+        "crates/store/tests/git_cache_tests.rs",
+        "crates/store/tests/gc_tests.rs",
+        "crates/store/tests/blob_store_tests.rs",
+        "crates/facts/tests/types_tests.rs",
+        "crates/facts/tests/root_relative_interning_tests.rs",
+        "crates/facts/tests/persisted_interner_tests.rs",
+        "crates/facts/tests/fact_collector_tests.rs",
+        "crates/facts/tests/fact_annotation_tests.rs",
+        "crates/facts/tests/extract_tests.rs",
+        "crates/facts/tests/data_file_collector_tests.rs",
+        "crates/facts/tests/collection_tests.rs",
+        "crates/facts/tests/cache_convert_tests.rs",
+        "crates/graph/tests/vitest_workspace_reducer_tests.rs",
+        "crates/graph/tests/vitest_config_reducer_tests.rs",
+        "crates/graph/tests/rust_reducer_tests.rs",
+        "crates/graph/tests/php_reducer_tests.rs",
+        "crates/graph/tests/jest_config_reducer_tests.rs",
+        "crates/graph/tests/bun_config_reducer_tests.rs",
+        "crates/resolver/tests/barrel_tests.rs",
+        "crates/resolver/tests/kotlin_index_tests.rs",
+        "crates/resolver/tests/php_resolver_tests.rs",
+        "crates/integration-tests/tests/parser_patterns.rs",
+        "crates/plugin/src/builtins/generated/reducer.rs"
+      ],
+      "smart": {
+        "specific": "Removes dynamic_imports field from ~30 ParsedFile literals, adds is_dynamic: false to ~60 ImportRecord literals, changes ImportAction::Add to push ImportRecord with is_dynamic: true in 4 places in extract.rs, removes table_remap_dynamic_import from collection.rs, updates ImportAction::Add docstring in traits.rs.",
+        "measurable": "cargo xtask verify exits 0 (full workspace compiles and all tests pass).",
+        "actionable": "Yes — mechanical search-and-replace guided by compiler errors and grep results.",
+        "relevant": "Restores workspace compilation after DYN-001 type change. Required for DYN-003+.",
+        "timebound": "Single agent session — large but purely mechanical."
+      },
+      "notes": "This is the largest task by file count but every change is mechanical. Use compiler errors to find all sites. DynamicImportRecord entries in cache_convert_tests.rs become ImportRecord entries with is_dynamic: true.",
+      "started_at": "2026-04-21T16:46:28.110144Z",
+      "completed_at": "2026-04-21T18:53:48.885395Z"
+    },
+    {
+      "id": "DYN-003",
+      "title": "Add is_dynamic to CachedImportRecord, deprecate CachedDynamicImportRecord",
+      "status": "done",
+      "depends_on": [
+        "DYN-002"
+      ],
+      "objective": "Add is_dynamic: bool with #[serde(default)] to CachedImportRecord for backwards-compatible cache deserialization. Deprecate CachedDynamicImportRecord and CachedFileFact.dynamic_imports.",
+      "context_files": [
+        "crates/store/src/types.rs",
+        "docs/superpowers/specs/2026-04-21-dynamic-import-edges-design.md"
+      ],
+      "interface_contract": "CachedImportRecord gains #[serde(default)] pub is_dynamic: bool. CachedDynamicImportRecord gets #[deprecated]. CachedFileFact.dynamic_imports gets #[deprecated]. Old cache entries without is_dynamic deserialize as is_dynamic: false.",
+      "test_file": "crates/store/tests/types_tests.rs",
+      "test_filter": "cached_import_record_supports_is_dynamic",
+      "verify_command": "cargo xtask verify --filter cached_import_record_supports_is_dynamic",
+      "deliverables": [
+        "crates/store/src/types.rs",
+        "crates/store/tests/types_tests.rs"
+      ],
+      "smart": {
+        "specific": "Adds is_dynamic: bool with #[serde(default)] to CachedImportRecord in crates/store/src/types.rs. Marks CachedDynamicImportRecord and CachedFileFact.dynamic_imports as #[deprecated].",
+        "measurable": "cargo xtask verify --filter cached_import_record_supports_is_dynamic exits 0.",
+        "actionable": "Yes — single file edit with the exact field signature specified.",
+        "relevant": "DYN-004 (cache conversion) depends on this field existing.",
+        "timebound": "Single agent session — one field addition and two deprecation annotations."
+      },
+      "started_at": "2026-04-21T18:53:55.891161Z",
+      "completed_at": "2026-04-21T18:53:56.507735Z"
+    },
+    {
+      "id": "DYN-004",
+      "title": "Update cache conversion for unified dynamic imports",
+      "status": "done",
+      "depends_on": [
+        "DYN-003"
+      ],
+      "objective": "Update all to_cached/from_cached variants to pass through is_dynamic on ImportRecord and stop converting DynamicImportRecord. Remove the four convert_dynamic_import_* helper functions.",
+      "context_files": [
+        "crates/facts/src/cache_convert.rs",
+        "crates/store/src/types.rs",
+        "crates/parser/src/types.rs",
+        "docs/superpowers/specs/2026-04-21-dynamic-import-edges-design.md"
+      ],
+      "interface_contract": "convert_import_to_cached passes is_dynamic through. All convert_import_from_cached* variants pass is_dynamic through. to_cached writes dynamic_imports: vec![] (deprecated). from_cached* variants ignore deprecated dynamic_imports field. convert_dynamic_import_to_cached, convert_dynamic_import_from_cached, convert_dynamic_import_from_cached_with_interner, convert_dynamic_import_from_cached_concurrent are all removed.",
+      "test_file": "crates/facts/tests/cache_convert_tests.rs",
+      "test_filter": "dynamic_import_round_trips_as_import_with_is_dynamic",
+      "verify_command": "cargo xtask verify --filter dynamic_import_round_trips",
+      "deliverables": [
+        "crates/facts/src/cache_convert.rs",
+        "crates/facts/tests/cache_convert_tests.rs"
+      ],
+      "smart": {
+        "specific": "Adds is_dynamic passthrough to convert_import_to_cached and all 4 convert_import_from_cached* variants. Removes 4 convert_dynamic_import_* functions. Updates to_cached to write dynamic_imports: vec![]. Updates from_cached* to ignore dynamic_imports.",
+        "measurable": "cargo xtask verify --filter dynamic_import_round_trips exits 0 AND cargo xtask verify passes.",
+        "actionable": "Yes — the conversion pattern is identical to existing is_type_only/is_side_effect passthrough.",
+        "relevant": "Pipeline (DYN-005) consumes ImportRecord from cache via these functions.",
+        "timebound": "Single agent session — 6 function edits and 4 function deletions."
+      },
+      "started_at": "2026-04-21T18:54:02.093837Z",
+      "completed_at": "2026-04-21T18:54:02.734304Z"
+    },
+    {
+      "id": "DYN-005",
+      "title": "Pipeline creates EdgeKind::Dynamic for dynamic imports",
+      "status": "done",
+      "depends_on": [
+        "DYN-002"
+      ],
+      "objective": "Thread is_dynamic through the pipeline work tuple and use it to select EdgeKind::Dynamic when creating edges for resolved dynamic imports.",
+      "context_files": [
+        "crates/graph/src/reducer/pipeline.rs",
+        "crates/graph/src/types.rs",
+        "crates/parser/src/types.rs",
+        "docs/superpowers/specs/2026-04-21-dynamic-import-edges-design.md"
+      ],
+      "interface_contract": "The import work tuple gains is_dynamic: bool (7th field). The resolve loop destructures is_dynamic. SpecifierResolution::Resolved arm uses: kind: if is_dynamic { EdgeKind::Dynamic } else { EdgeKind::Resolved }. Re-export work items always use is_dynamic: false.",
+      "test_file": "crates/graph/tests/dynamic_edge_tests.rs",
+      "test_filter": "pipeline_creates_dynamic_edge",
+      "verify_command": "cargo xtask verify --filter pipeline_creates_dynamic_edge",
+      "deliverables": [
+        "crates/graph/src/reducer/pipeline.rs",
+        "crates/graph/tests/dynamic_edge_tests.rs"
+      ],
+      "smart": {
+        "specific": "Adds is_dynamic to work tuple in execute_inner, threads it through resolved_work map and resolve loop, selects EdgeKind::Dynamic for resolved dynamic imports.",
+        "measurable": "cargo xtask verify --filter pipeline_creates_dynamic_edge exits 0.",
+        "actionable": "Yes — the work tuple and edge creation are in a single function (execute_inner).",
+        "relevant": "This is the core behavior change — soll inspect/affected will now include dynamic import edges.",
+        "timebound": "Single agent session — one function modification."
+      },
+      "notes": "Unresolved specifiers remain EdgeKind::Unresolved regardless of is_dynamic. The ProvisionAvailable diagnostic for unresolved relative specifiers applies to dynamic imports too.",
+      "started_at": "2026-04-21T18:54:07.416233Z",
+      "completed_at": "2026-04-21T19:01:50.542664Z"
+    },
+    {
+      "id": "DYN-006",
+      "title": "Update integration test assertion",
+      "status": "done",
+      "depends_on": [
+        "DYN-002"
+      ],
+      "objective": "Update the parser_patterns.rs integration test that asserts on parsed.dynamic_imports.is_empty() to use the new imports-based assertion.",
+      "context_files": [
+        "crates/integration-tests/tests/parser_patterns.rs",
+        "crates/parser/src/types.rs"
+      ],
+      "interface_contract": "Change result.parsed.dynamic_imports.is_empty() to !result.parsed.imports.iter().any(|i| i.is_dynamic).",
+      "test_file": "crates/integration-tests/tests/parser_patterns.rs",
+      "test_filter": "pattern_dynamic_import_not_extracted",
+      "verify_command": "cargo xtask verify",
+      "deliverables": [
+        "crates/integration-tests/tests/parser_patterns.rs"
+      ],
+      "smart": {
+        "specific": "Changes one assertion in parser_patterns.rs from dynamic_imports.is_empty() to !imports.iter().any(|i| i.is_dynamic).",
+        "measurable": "cargo xtask verify exits 0.",
+        "actionable": "Yes — single line change.",
+        "relevant": "Keeps integration tests passing after the type model change.",
+        "timebound": "Single agent session — trivial."
+      },
+      "notes": "This test is #[ignore] (requires OSS repo clone) so it won't run in normal verify, but the compilation must succeed.",
+      "started_at": "2026-04-21T18:53:49.535660Z",
+      "completed_at": "2026-04-21T18:53:50.169007Z"
+    },
+    {
+      "id": "DYN-007",
+      "title": "Remove stale DynamicImportRecord imports",
+      "status": "done",
+      "depends_on": [
+        "DYN-002",
+        "DYN-004"
+      ],
+      "objective": "Clean up any remaining use/import statements that reference DynamicImportRecord or CachedDynamicImportRecord from source files (not test files).",
+      "context_files": [
+        "crates/facts/src/collection.rs",
+        "crates/facts/src/cache_convert.rs"
+      ],
+      "interface_contract": "Remove DynamicImportRecord from use soll_parser::types::{...} in collection.rs and cache_convert.rs. Remove CachedDynamicImportRecord from use soll_store::types::{...} in cache_convert.rs.",
+      "test_file": "crates/facts/tests/collection_tests.rs",
+      "test_filter": "collection",
+      "verify_command": "cargo xtask verify",
+      "deliverables": [
+        "crates/facts/src/collection.rs",
+        "crates/facts/src/cache_convert.rs"
+      ],
+      "smart": {
+        "specific": "Removes DynamicImportRecord from use statements in collection.rs and cache_convert.rs. Removes CachedDynamicImportRecord from use statement in cache_convert.rs.",
+        "measurable": "cargo xtask verify exits 0 with no unused-import warnings.",
+        "actionable": "Yes — remove items from use lists.",
+        "relevant": "Final cleanup — ensures no dead code references remain.",
+        "timebound": "Single agent session — trivial."
+      },
+      "started_at": "2026-04-21T18:53:57.117101Z",
+      "completed_at": "2026-04-21T18:53:57.759901Z"
+    }
+  ],
+  "phases": [
+    {
+      "id": 0,
+      "name": "Type model",
+      "task_ids": [
+        "DYN-001"
+      ]
+    },
+    {
+      "id": 1,
+      "name": "Mechanical fixes",
+      "task_ids": [
+        "DYN-002"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "Cache layer",
+      "task_ids": [
+        "DYN-003",
+        "DYN-004"
+      ]
+    },
+    {
+      "id": 3,
+      "name": "Pipeline behavior",
+      "task_ids": [
+        "DYN-005"
+      ]
+    },
+    {
+      "id": 4,
+      "name": "Cleanup",
+      "task_ids": [
+        "DYN-006",
+        "DYN-007"
+      ]
+    }
+  ]
+}

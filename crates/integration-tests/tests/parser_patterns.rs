@@ -144,7 +144,7 @@ mod imports {
         let result = parse_fixture_file(&fixture, "packages/next/src/ssrPrepass.ts");
         // The lightweight parser does not extract dynamic imports.
         assert!(
-            result.parsed.dynamic_imports.is_empty(),
+            !result.parsed.imports.iter().any(|i| i.is_dynamic),
             "lightweight parser should not extract dynamic imports"
         );
     }

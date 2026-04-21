@@ -133,7 +133,6 @@ mod language_parser_trait {
 
         assert_eq!(parsed1.imports.len(), parsed2.imports.len());
         assert_eq!(parsed1.exports.len(), parsed2.exports.len());
-        assert_eq!(parsed1.dynamic_imports.len(), parsed2.dynamic_imports.len());
     }
 
     // --- Debug trait ---

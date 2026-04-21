@@ -34,6 +34,7 @@ fn from_cached_with_interner_uses_existing_ids() {
             namespace: None,
             is_type_only: false,
             is_side_effect: false,
+            is_dynamic: false,
             span: CachedSpan { start: 0, end: 30 },
         }],
         exports: vec![],
@@ -67,6 +68,7 @@ fn from_cached_with_interner_interns_unknown_strings() {
             namespace: None,
             is_type_only: false,
             is_side_effect: false,
+            is_dynamic: false,
             span: CachedSpan { start: 0, end: 30 },
         }],
         exports: vec![],
@@ -101,6 +103,7 @@ fn from_cached_with_interner_matches_from_cached_output() {
             namespace: None,
             is_type_only: true,
             is_side_effect: false,
+            is_dynamic: false,
             span: CachedSpan { start: 0, end: 40 },
         }],
         exports: vec![CachedExportRecord {

@@ -278,7 +278,7 @@ fn extract_oversized_file_returns_fact_with_hash_only() {
         "oversized file fact must have no exports"
     );
     assert!(
-        fact.parsed.dynamic_imports.is_empty(),
+        !fact.parsed.imports.iter().any(|i| i.is_dynamic),
         "oversized file fact must have no dynamic imports"
     );
 }

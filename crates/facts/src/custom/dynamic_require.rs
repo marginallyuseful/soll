@@ -1,7 +1,7 @@
 //! `DynamicRequireCollector` — detects `require('./path')` call patterns.
 //!
 //! Walks the oxc AST to find `require(specifier)` calls and records the
-//! specifier as an additional dependency edge (`DynamicImportRecord`). This
+//! specifier as an additional dependency edge via `ImportAction::Add`. This
 //! replaces the tree-sitter `DynamicRequire` built-in template.
 
 use oxc_ast::ast::{Argument, Expression, Statement};
@@ -14,7 +14,7 @@ use crate::custom::traits::{
 /// Detects `require('./path')` calls and produces dynamic dependency edges.
 ///
 /// Any `require(specifier)` call with a string-literal specifier is
-/// recorded as a [`DynamicImportRecord`](soll_parser::types::DynamicImportRecord)
+/// recorded as an `ImportRecord` with `is_dynamic = true` via `ImportAction::Add`
 /// so the import graph treats the required module as a real dependency.
 ///
 /// The collector walks the entire AST recursively because `require` calls
@@ -199,7 +199,7 @@ fn collect_require_stmt(
 /// Recursively walks an [`Expression`] looking for `require(specifier)` calls.
 ///
 /// When a `CallExpression` is found whose callee is the identifier `"require"`
-/// and whose first argument is a string literal, a `DynamicImportRecord` is
+/// and whose first argument is a string literal, an `ImportAction::Add` is
 /// pushed to `out`. All other expression variants are recursed into so that
 /// nested require calls (e.g. inside arrow functions or ternaries) are found.
 fn collect_require_expr(

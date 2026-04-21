@@ -9,8 +9,7 @@ mod cache_convert {
     use soll_facts::cache_convert::{from_cached, to_cached};
     use soll_facts::types::{ContentHash, FileFact};
     use soll_parser::types::{
-        DynamicImportRecord, ExportKind, ExportRecord, ExportedName, ImportRecord, ImportedName,
-        ParsedFile,
+        ExportKind, ExportRecord, ExportedName, ImportRecord, ImportedName, ParsedFile,
     };
 
     /// Helper: build a fully-populated FileFact with diverse import/export/test data.
@@ -59,6 +58,7 @@ mod cache_convert {
                         namespace: None,
                         is_type_only: false,
                         is_side_effect: false,
+                        is_dynamic: false,
                         span: Span { start: 0, end: 50 },
                     },
                     // Default import: import React from "react"
@@ -69,6 +69,7 @@ mod cache_convert {
                         namespace: None,
                         is_type_only: false,
                         is_side_effect: false,
+                        is_dynamic: false,
                         span: Span { start: 51, end: 80 },
                     },
                     // Namespace import: import * as Styles from "./styles"
@@ -79,6 +80,7 @@ mod cache_convert {
                         namespace: Some(sym_ns),
                         is_type_only: false,
                         is_side_effect: false,
+                        is_dynamic: false,
                         span: Span {
                             start: 81,
                             end: 120,
@@ -95,6 +97,7 @@ mod cache_convert {
                         namespace: None,
                         is_type_only: true,
                         is_side_effect: false,
+                        is_dynamic: false,
                         span: Span {
                             start: 121,
                             end: 160,
@@ -108,9 +111,24 @@ mod cache_convert {
                         namespace: None,
                         is_type_only: false,
                         is_side_effect: true,
+                        is_dynamic: false,
                         span: Span {
                             start: 161,
                             end: 180,
+                        },
+                    },
+                    // Dynamic import: import("./LazyComponent")
+                    ImportRecord {
+                        specifier: specifier_lazy,
+                        names: vec![],
+                        default: None,
+                        namespace: None,
+                        is_type_only: false,
+                        is_side_effect: false,
+                        is_dynamic: true,
+                        span: Span {
+                            start: 500,
+                            end: 540,
                         },
                     },
                 ],
@@ -197,13 +215,6 @@ mod cache_convert {
                         },
                     },
                 ],
-                dynamic_imports: vec![DynamicImportRecord {
-                    specifier: specifier_lazy,
-                    span: Span {
-                        start: 500,
-                        end: 540,
-                    },
-                }],
                 annotations: Annotations::new(),
             },
             annotations: Annotations::new(),
@@ -270,6 +281,7 @@ mod cache_convert {
             );
             assert_eq!(r.is_type_only, o.is_type_only);
             assert_eq!(r.is_side_effect, o.is_side_effect);
+            assert_eq!(r.is_dynamic, o.is_dynamic);
             assert_eq!(r.span, o.span);
         }
 
@@ -326,24 +338,6 @@ mod cache_convert {
             assert_eq!(r.is_type_only, o.is_type_only);
             assert_eq!(r.span, o.span);
         }
-
-        // Dynamic imports
-        assert_eq!(
-            restored.parsed.dynamic_imports.len(),
-            original.parsed.dynamic_imports.len()
-        );
-        for (r, o) in restored
-            .parsed
-            .dynamic_imports
-            .iter()
-            .zip(original.parsed.dynamic_imports.iter())
-        {
-            assert_eq!(
-                fresh_interner.resolve(r.specifier.0),
-                orig_interner.resolve(o.specifier.0)
-            );
-            assert_eq!(r.span, o.span);
-        }
     }
 
     /// to_cached produces correct string values in the cached representation.
@@ -386,8 +380,9 @@ mod cache_convert {
         // Side-effect import
         assert!(cached.imports[4].is_side_effect);
 
-        // Dynamic import
-        assert_eq!(cached.dynamic_imports[0].specifier, "./LazyComponent");
+        // Dynamic import (now in imports with is_dynamic=true)
+        assert_eq!(cached.imports[5].specifier, "./LazyComponent");
+        assert!(cached.imports[5].is_dynamic);
     }
 
     /// Empty fact (no imports, exports, dynamic imports, test cases) round-trips correctly.
@@ -406,7 +401,6 @@ mod cache_convert {
                 file_id,
                 imports: vec![],
                 exports: vec![],
-                dynamic_imports: vec![],
                 annotations: Annotations::new(),
             },
             annotations: Annotations::new(),
@@ -415,7 +409,6 @@ mod cache_convert {
         let cached = to_cached(&empty_fact, &interner, &[0u8; 8]);
         assert!(cached.imports.is_empty());
         assert!(cached.exports.is_empty());
-        assert!(cached.dynamic_imports.is_empty());
         assert_eq!(
             cached.category,
             soll_store::types::CachedFileCategory::Unknown
@@ -428,7 +421,6 @@ mod cache_convert {
         assert_eq!(restored.category, FileCategory::Unknown);
         assert!(restored.parsed.imports.is_empty());
         assert!(restored.parsed.exports.is_empty());
-        assert!(restored.parsed.dynamic_imports.is_empty());
     }
 
     /// All FileCategory variants survive the round-trip.
@@ -459,7 +451,6 @@ mod cache_convert {
                     file_id,
                     imports: vec![],
                     exports: vec![],
-                    dynamic_imports: vec![],
                     annotations: Annotations::new(),
                 },
                 annotations: Annotations::new(),
@@ -509,7 +500,6 @@ mod cache_convert {
                         is_type_only: false,
                         span: Span { start: 0, end: 10 },
                     }],
-                    dynamic_imports: vec![],
                     annotations: Annotations::new(),
                 },
                 annotations: Annotations::new(),
@@ -578,23 +568,32 @@ mod cache_convert {
             content_hash: ContentHash([0; 8]),
             parsed: ParsedFile {
                 file_id,
-                imports: vec![ImportRecord {
-                    specifier: spec,
-                    names: vec![],
-                    default: None,
-                    namespace: None,
-                    is_type_only: false,
-                    is_side_effect: true,
-                    span: Span { start: 42, end: 99 },
-                }],
-                exports: vec![],
-                dynamic_imports: vec![DynamicImportRecord {
-                    specifier: spec,
-                    span: Span {
-                        start: 1000,
-                        end: u32::MAX,
+                imports: vec![
+                    ImportRecord {
+                        specifier: spec,
+                        names: vec![],
+                        default: None,
+                        namespace: None,
+                        is_type_only: false,
+                        is_side_effect: true,
+                        is_dynamic: false,
+                        span: Span { start: 42, end: 99 },
                     },
-                }],
+                    ImportRecord {
+                        specifier: spec,
+                        names: vec![],
+                        default: None,
+                        namespace: None,
+                        is_type_only: false,
+                        is_side_effect: false,
+                        is_dynamic: true,
+                        span: Span {
+                            start: 1000,
+                            end: u32::MAX,
+                        },
+                    },
+                ],
+                exports: vec![],
                 annotations: Annotations::new(),
             },
             annotations: Annotations::new(),
@@ -605,12 +604,14 @@ mod cache_convert {
         let restored = from_cached(&cached, &mut fresh);
 
         assert_eq!(restored.parsed.imports[0].span, Span { start: 42, end: 99 });
+        assert!(!restored.parsed.imports[0].is_dynamic);
         assert_eq!(
-            restored.parsed.dynamic_imports[0].span,
+            restored.parsed.imports[1].span,
             Span {
                 start: 1000,
                 end: u32::MAX
             }
         );
+        assert!(restored.parsed.imports[1].is_dynamic);
     }
 }

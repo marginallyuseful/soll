@@ -452,17 +452,17 @@ describe('suite', () => {
         let fact = fact.expect("should extract fact");
 
         // JestMockCollector should have found jest.mock('./bar') and produced
-        // ImportAction::Remove, which strips './bar' from static imports
-        // (rather than adding it to dynamic_imports).
+        // ImportAction::Remove, which strips './bar' from imports.
         let dynamic_specifiers: Vec<_> = fact
             .parsed
-            .dynamic_imports
+            .imports
             .iter()
+            .filter(|i| i.is_dynamic)
             .map(|d| d.specifier.resolve(&interner))
             .collect();
         assert!(
             !dynamic_specifiers.contains(&"./bar"),
-            "jest.mock('./bar') should NOT appear in dynamic_imports (it is a Remove action), got: {:?}",
+            "jest.mock('./bar') should NOT appear in dynamic imports (it is a Remove action), got: {:?}",
             dynamic_specifiers
         );
 

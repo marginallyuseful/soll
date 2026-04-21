@@ -46,7 +46,6 @@ fn make_php_fact(
             file_id,
             imports: vec![],
             exports: vec![],
-            dynamic_imports: vec![],
             annotations: Annotations::new(),
         },
         annotations,

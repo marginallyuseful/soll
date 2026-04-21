@@ -51,7 +51,7 @@ mod php_lexer {
         let file = parse("");
         assert!(file.imports.is_empty());
         assert!(file.exports.is_empty());
-        assert!(file.dynamic_imports.is_empty());
+        assert!(!file.imports.iter().any(|i| i.is_dynamic));
     }
 
     #[test]
@@ -59,7 +59,7 @@ mod php_lexer {
         let file = parse("<?php\n");
         assert!(file.imports.is_empty());
         assert!(file.exports.is_empty());
-        assert!(file.dynamic_imports.is_empty());
+        assert!(!file.imports.iter().any(|i| i.is_dynamic));
     }
 
     #[test]
@@ -236,7 +236,7 @@ echo $x;
         let file = parse(src);
         assert!(file.imports.is_empty());
         assert!(file.exports.is_empty());
-        assert!(file.dynamic_imports.is_empty());
+        assert!(!file.imports.iter().any(|i| i.is_dynamic));
     }
 
     #[test]

@@ -173,19 +173,19 @@ fn side_effect_import_double_quotes() {
 #[test]
 fn dynamic_import_literal_string() {
     let (parsed, _, _) = parse("const m = import('./lazy-module');");
-    assert_eq!(parsed.dynamic_imports.len(), 0);
+    assert!(!parsed.imports.iter().any(|i| i.is_dynamic));
 }
 
 #[test]
 fn dynamic_import_non_literal_skipped() {
     let (parsed, _, _) = parse("const m = import(variable);");
-    assert_eq!(parsed.dynamic_imports.len(), 0);
+    assert!(!parsed.imports.iter().any(|i| i.is_dynamic));
 }
 
 #[test]
 fn dynamic_import_template_literal_skipped() {
     let (parsed, _, _) = parse("const m = import(`./module-${name}`);");
-    assert_eq!(parsed.dynamic_imports.len(), 0);
+    assert!(!parsed.imports.iter().any(|i| i.is_dynamic));
 }
 
 #[test]
@@ -197,7 +197,7 @@ const lazy = import('./dynamic');
     let (parsed, interner, _) = parse(source);
     assert_eq!(parsed.imports.len(), 1);
     assert_eq!(parsed.imports[0].specifier.resolve(&interner), "./static");
-    assert_eq!(parsed.dynamic_imports.len(), 0);
+    assert!(!parsed.imports.iter().any(|i| i.is_dynamic));
 }
 
 // === Type-only imports ===

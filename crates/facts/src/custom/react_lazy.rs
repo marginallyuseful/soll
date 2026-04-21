@@ -1,10 +1,11 @@
 //! `ReactLazyCollector` — detects `import()` expression patterns.
 //!
 //! Walks the oxc AST to find dynamic `import(specifier)` expressions and
-//! records the specifier as an additional dependency edge (`DynamicImportRecord`).
-//! This replaces the tree-sitter `ReactLazy` built-in template. Unlike the
-//! tree-sitter version which needed pattern matching on `call_expression` with
-//! an `import` function, oxc exposes a dedicated `ImportExpression` node.
+//! records the specifier as an additional dependency edge via
+//! `ImportAction::Add`. This replaces the tree-sitter `ReactLazy` built-in
+//! template. Unlike the tree-sitter version which needed pattern matching on
+//! `call_expression` with an `import` function, oxc exposes a dedicated
+//! `ImportExpression` node.
 
 use oxc_ast::ast::{Argument, Expression, Statement};
 use soll_core::{category::Language, DiagnosticBag, Interner, ModuleSpecifier, Span};
@@ -16,7 +17,7 @@ use crate::custom::traits::{
 /// Detects dynamic `import()` expressions and produces dependency edges.
 ///
 /// Any `import(specifier)` expression with a string-literal specifier is
-/// recorded as a [`DynamicImportRecord`](soll_parser::types::DynamicImportRecord).
+/// recorded as an `ImportRecord` with `is_dynamic = true` via `ImportAction::Add`.
 /// This collector handles both bare `import('./module')` calls and
 /// `React.lazy(() => import('./Component'))` patterns.
 ///
@@ -203,7 +204,7 @@ fn collect_dynamic_import_stmt(
 /// Recursively walks an [`Expression`] looking for `import(specifier)` expressions.
 ///
 /// When an `ImportExpression` is found whose source is a string literal, a
-/// `DynamicImportRecord` is pushed to `out`. All other expression variants are
+/// an `ImportAction::Add` is pushed to `out`. All other expression variants are
 /// recursed into so that nested `import()` calls (e.g. inside arrow functions
 /// or ternaries) are also found.
 fn collect_dynamic_import_expr(

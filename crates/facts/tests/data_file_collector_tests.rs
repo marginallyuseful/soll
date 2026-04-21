@@ -391,7 +391,7 @@ fn extract_json_file_has_empty_imports_and_exports() {
     assert!(fact.parsed.imports.is_empty(), "JSON files have no imports");
     assert!(fact.parsed.exports.is_empty(), "JSON files have no exports");
     assert!(
-        fact.parsed.dynamic_imports.is_empty(),
+        !fact.parsed.imports.iter().any(|i| i.is_dynamic),
         "JSON files have no dynamic imports"
     );
 }

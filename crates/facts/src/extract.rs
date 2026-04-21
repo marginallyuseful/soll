@@ -46,9 +46,9 @@ pub(crate) const MAX_PARSE_SIZE: usize = 100 * 1024;
 /// [`ErrorCode::IoError`] diagnostic is also pushed).
 ///
 /// Files exceeding [`MAX_PARSE_SIZE`] are included as leaf nodes: they get a
-/// content hash for change detection but have empty `imports`, `exports`,
-/// `dynamic_imports`. An [`ErrorCode::OversizedFile`]
-/// diagnostic is pushed and `Some(FileFact)` is returned.
+/// content hash for change detection but have empty `imports` and `exports`.
+/// An [`ErrorCode::OversizedFile`] diagnostic is pushed and `Some(FileFact)`
+/// is returned.
 ///
 /// JSON and TOML data files (`FileCategory::Data(DataLanguage::Json)` and
 /// `FileCategory::Data(DataLanguage::Toml)`) are processed when at least one
@@ -202,7 +202,6 @@ pub fn extract_file_fact(
                     file_id,
                     imports: vec![],
                     exports: vec![],
-                    dynamic_imports: vec![],
                     annotations: soll_core::annotations::Annotations::new(),
                 },
                 annotations,
@@ -320,9 +319,16 @@ pub fn extract_file_fact(
             for (specifier, action) in merged_actions {
                 match action {
                     ImportAction::Add { span } => {
-                        parsed
-                            .dynamic_imports
-                            .push(soll_parser::types::DynamicImportRecord { specifier, span });
+                        parsed.imports.push(soll_parser::types::ImportRecord {
+                            specifier,
+                            names: vec![],
+                            default: None,
+                            namespace: None,
+                            is_type_only: false,
+                            is_side_effect: false,
+                            is_dynamic: true,
+                            span,
+                        });
                     }
                     ImportAction::Remove => {
                         parsed.imports.retain(|imp| imp.specifier != specifier);
@@ -397,9 +403,16 @@ pub fn extract_file_fact(
             for (specifier, action) in merged_actions {
                 match action {
                     ImportAction::Add { span } => {
-                        parsed
-                            .dynamic_imports
-                            .push(soll_parser::types::DynamicImportRecord { specifier, span });
+                        parsed.imports.push(soll_parser::types::ImportRecord {
+                            specifier,
+                            names: vec![],
+                            default: None,
+                            namespace: None,
+                            is_type_only: false,
+                            is_side_effect: false,
+                            is_dynamic: true,
+                            span,
+                        });
                     }
                     ImportAction::Remove => {
                         parsed.imports.retain(|imp| imp.specifier != specifier);
@@ -520,9 +533,16 @@ pub fn extract_file_fact(
         for (specifier, action) in merged_actions {
             match action {
                 ImportAction::Add { span } => {
-                    parsed
-                        .dynamic_imports
-                        .push(soll_parser::types::DynamicImportRecord { specifier, span });
+                    parsed.imports.push(soll_parser::types::ImportRecord {
+                        specifier,
+                        names: vec![],
+                        default: None,
+                        namespace: None,
+                        is_type_only: false,
+                        is_side_effect: false,
+                        is_dynamic: true,
+                        span,
+                    });
                 }
                 ImportAction::Remove => {
                     parsed.imports.retain(|imp| imp.specifier != specifier);
@@ -701,7 +721,6 @@ fn extract_data_file(
         file_id,
         imports: Vec::new(),
         exports: Vec::new(),
-        dynamic_imports: Vec::new(),
         annotations: Annotations::new(),
     };
 

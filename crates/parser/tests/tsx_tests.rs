@@ -131,7 +131,7 @@ fn tsx_dynamic_import_in_jsx_file() {
     );
     // The lightweight parser does not track dynamic imports — they are
     // irrelevant for static graph construction.
-    assert_eq!(parsed.dynamic_imports.len(), 0);
+    assert!(!parsed.imports.iter().any(|i| i.is_dynamic));
 }
 
 // --- Export extraction in TSX files ---

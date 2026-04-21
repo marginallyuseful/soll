@@ -145,8 +145,8 @@ impl RustKind {
 /// - Informational [`ErrorCode::ProvisionAvailable`] diagnostics for each
 ///   `include!(...)` macro invocation encountered at the top level.
 ///
-/// Rust has no dynamic `import()` expressions, so `dynamic_imports` is always
-/// empty.
+/// Rust has no dynamic `import()` expressions, so no `ImportRecord` with
+/// `is_dynamic = true` is produced.
 #[derive(Debug)]
 pub struct RustParser;
 
@@ -322,6 +322,7 @@ impl LanguageParser for RustParser {
                             namespace: None,
                             is_type_only: false,
                             is_side_effect: true,
+                            is_dynamic: false,
                             span,
                         });
 
@@ -367,6 +368,7 @@ impl LanguageParser for RustParser {
                             namespace,
                             is_type_only: false,
                             is_side_effect: false,
+                            is_dynamic: false,
                             span,
                         });
                     }
@@ -419,7 +421,6 @@ impl LanguageParser for RustParser {
             file_id,
             imports,
             exports,
-            dynamic_imports: vec![],
             annotations,
         }
     }
@@ -757,6 +758,7 @@ fn extract_use_tree(
                 namespace: Some(star),
                 is_type_only: false,
                 is_side_effect: false,
+                is_dynamic: false,
                 span,
             });
         }
@@ -777,6 +779,7 @@ fn extract_use_tree(
                 namespace: None,
                 is_type_only: false,
                 is_side_effect: false,
+                is_dynamic: false,
                 span,
             });
         }
@@ -798,6 +801,7 @@ fn extract_use_tree(
                 namespace: None,
                 is_type_only: false,
                 is_side_effect: false,
+                is_dynamic: false,
                 span,
             });
         }
@@ -819,6 +823,7 @@ fn extract_use_tree(
                 namespace: None,
                 is_type_only: false,
                 is_side_effect: false,
+                is_dynamic: false,
                 span,
             });
         }
@@ -861,6 +866,7 @@ fn extract_use_tree(
                 namespace: None,
                 is_type_only: false,
                 is_side_effect: false,
+                is_dynamic: false,
                 span,
             });
         }
