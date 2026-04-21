@@ -37,8 +37,7 @@ use soll_core::path::RootRelativePath;
 use soll_core::{ConcurrentInterner, DiagnosticBag, Interner, Vfs};
 use soll_git_index::CacheValidator;
 use soll_parser::types::{
-    DynamicImportRecord, ExportKind, ExportRecord, ExportedName, ImportRecord, ImportedName,
-    ParsedFile,
+    ExportKind, ExportRecord, ExportedName, ImportRecord, ImportedName, ParsedFile,
 };
 use soll_store::traits::BlobCache;
 use soll_store::types::{CachedFileFact, ResolvedManifest};
@@ -879,11 +878,6 @@ fn table_remap_export_record(rec: &mut ExportRecord, table: &[InternId]) {
     }
 }
 
-/// Remaps a [`DynamicImportRecord`] in-place via the remap table.
-fn table_remap_dynamic_import(rec: &mut DynamicImportRecord, table: &[InternId]) {
-    rec.specifier = table_remap_module_specifier(rec.specifier, table);
-}
-
 /// Remaps a [`ParsedFile`] in-place, translating all [`InternId`]-based fields
 /// via a pre-built remap table.
 fn table_remap_parsed_file(parsed: &mut ParsedFile, table: &[InternId]) {
@@ -893,9 +887,6 @@ fn table_remap_parsed_file(parsed: &mut ParsedFile, table: &[InternId]) {
     }
     for rec in &mut parsed.exports {
         table_remap_export_record(rec, table);
-    }
-    for rec in &mut parsed.dynamic_imports {
-        table_remap_dynamic_import(rec, table);
     }
 }
 

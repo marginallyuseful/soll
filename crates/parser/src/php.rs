@@ -118,6 +118,7 @@ impl LanguageParser for PhpParser {
                     namespace: None,
                     is_type_only: false,
                     is_side_effect: false,
+                    is_dynamic: false,
                     span,
                 }
             })
@@ -127,7 +128,6 @@ impl LanguageParser for PhpParser {
             file_id,
             imports,
             exports: Vec::new(),
-            dynamic_imports: Vec::new(),
             annotations,
         }
     }

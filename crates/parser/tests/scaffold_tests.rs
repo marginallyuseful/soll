@@ -19,7 +19,7 @@ fn parser_scaffold_returns_empty_parsed_file() {
     assert_eq!(result.file_id, file_id);
     assert!(result.imports.is_empty());
     assert!(result.exports.is_empty());
-    assert!(result.dynamic_imports.is_empty());
+    assert!(!result.imports.iter().any(|i| i.is_dynamic));
 }
 
 #[test]

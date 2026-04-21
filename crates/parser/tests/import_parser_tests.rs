@@ -1,7 +1,7 @@
 //! Integration tests for the lightweight custom TypeScript import parser.
 //!
 //! Mirrors the cases in `import_tests.rs` but calls `ts_parser::parse_typescript`.
-//! Dynamic import tests assert `dynamic_imports` is always empty.
+//! Dynamic import tests assert no `ImportRecord` has `is_dynamic = true`.
 
 use soll_core::{DiagnosticBag, FileId, Interner};
 use soll_parser::ts_parser::parse_typescript;
@@ -186,7 +186,7 @@ fn import_parser_dynamic_imports_always_empty() {
     let (parsed, interner) = parse(source);
     assert_eq!(parsed.imports.len(), 1);
     assert_eq!(parsed.imports[0].specifier.resolve(&interner), "./static");
-    assert_eq!(parsed.dynamic_imports.len(), 0);
+    assert!(!parsed.imports.iter().any(|i| i.is_dynamic));
 }
 
 // === Type-only imports ===

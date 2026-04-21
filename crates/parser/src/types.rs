@@ -23,6 +23,13 @@ pub struct ImportRecord {
     pub namespace: Option<SymbolId>,
     pub is_type_only: bool,
     pub is_side_effect: bool,
+    /// Whether this import came from a dynamic `import()` expression.
+    ///
+    /// Dynamic imports have no named bindings: `names` is empty, `default`
+    /// and `namespace` are `None`, `is_type_only` and `is_side_effect` are
+    /// `false`. The pipeline uses this flag to select `EdgeKind::Dynamic`
+    /// when creating graph edges.
+    pub is_dynamic: bool,
     pub span: Span,
 }
 
@@ -65,16 +72,6 @@ pub struct ExportRecord {
     pub span: Span,
 }
 
-/// A dynamic `import()` call with a string-literal specifier.
-///
-/// Only string-literal arguments are captured; computed specifiers are ignored
-/// because they cannot be statically resolved.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DynamicImportRecord {
-    pub specifier: ModuleSpecifier,
-    pub span: Span,
-}
-
 /// The complete parse result for a single source file.
 ///
 /// Produced by [`parse_typescript`](crate::typescript::parse_typescript) and
@@ -89,7 +86,6 @@ pub struct ParsedFile {
     pub file_id: FileId,
     pub imports: Vec<ImportRecord>,
     pub exports: Vec<ExportRecord>,
-    pub dynamic_imports: Vec<DynamicImportRecord>,
     /// Language-specific metadata attached to this file during parsing.
     ///
     /// Consumers read typed values via [`Annotations::get`]. Unknown keys are

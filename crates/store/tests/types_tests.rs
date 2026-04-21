@@ -36,6 +36,7 @@ mod store_types {
                     namespace: None,
                     is_type_only: false,
                     is_side_effect: false,
+                    is_dynamic: false,
                     span: CachedSpan { start: 0, end: 42 },
                 },
                 CachedImportRecord {
@@ -45,6 +46,7 @@ mod store_types {
                     namespace: None,
                     is_type_only: false,
                     is_side_effect: true,
+                    is_dynamic: false,
                     span: CachedSpan { start: 43, end: 67 },
                 },
                 CachedImportRecord {
@@ -57,6 +59,7 @@ mod store_types {
                     namespace: None,
                     is_type_only: true,
                     is_side_effect: false,
+                    is_dynamic: false,
                     span: CachedSpan {
                         start: 68,
                         end: 110,

@@ -85,6 +85,12 @@ pub struct CachedImportRecord {
     pub is_type_only: bool,
     /// Whether this import has no bindings (`import "./side-effect"`).
     pub is_side_effect: bool,
+    /// Whether this import came from a dynamic `import()` expression.
+    ///
+    /// Added in the dynamic-import-edges change. Defaults to `false` when
+    /// deserializing caches written before this field existed.
+    #[serde(default)]
+    pub is_dynamic: bool,
     /// Source span of the import statement.
     pub span: CachedSpan,
 }

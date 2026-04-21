@@ -219,6 +219,6 @@ class Main {
 }
 "#;
         let (parsed, _, _) = parse_kotlin(source);
-        assert_eq!(parsed.dynamic_imports.len(), 0);
+        assert!(!parsed.imports.iter().any(|i| i.is_dynamic));
     }
 }

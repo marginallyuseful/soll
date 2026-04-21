@@ -369,10 +369,10 @@ pub struct CollectorContext<'a> {
 pub enum ImportAction {
     /// Add an extra dependency edge for this specifier.
     ///
-    /// The specifier is appended to `ParsedFile.dynamic_imports` so the
-    /// graph builder treats it as a real import. Used by collectors that
-    /// discover runtime dependencies invisible to the static parser
-    /// (e.g. `require()`, `React.lazy`, `jest.requireActual`).
+    /// The specifier is appended to `ParsedFile.imports` with
+    /// `is_dynamic = true` so the graph builder treats it as a real import.
+    /// Used by collectors that discover runtime dependencies invisible to the
+    /// static parser (e.g. `require()`, `React.lazy`, `jest.requireActual`).
     Add {
         /// Source span of the call expression that triggered this action.
         span: Span,

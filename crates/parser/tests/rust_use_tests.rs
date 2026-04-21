@@ -248,7 +248,7 @@ mod rust_use {
     fn rust_has_no_dynamic_imports() {
         let source = "use serde::Serialize;";
         let (parsed, _, _) = parse_rust(source);
-        assert_eq!(parsed.dynamic_imports.len(), 0);
+        assert!(!parsed.imports.iter().any(|i| i.is_dynamic));
     }
 
     // --- Multiple use declarations ---

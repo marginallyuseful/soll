@@ -231,7 +231,7 @@ fn use_in_hash_comment_ignored() {
     );
 }
 
-// ── Exports and dynamic_imports are always empty ─────────────────────────────
+// ── Exports and dynamic imports are always empty ─────────────────────────────
 
 #[test]
 fn exports_always_empty() {
@@ -248,7 +248,7 @@ fn dynamic_imports_always_empty() {
     let src = "<?php\nuse App\\Models\\User;\n";
     let (parsed, _) = parse_php(src);
     assert!(
-        parsed.dynamic_imports.is_empty(),
+        !parsed.imports.iter().any(|i| i.is_dynamic),
         "PHP parser must never produce dynamic import records"
     );
 }

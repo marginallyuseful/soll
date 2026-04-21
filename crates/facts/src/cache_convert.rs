@@ -18,8 +18,7 @@ use soll_core::interner::{InternId, Interner};
 use soll_core::path::RootRelativePath;
 use soll_core::{ConcurrentInterner, FileId, ModuleSpecifier, Span, SymbolId};
 use soll_parser::types::{
-    DynamicImportRecord, ExportKind, ExportRecord, ExportedName, ImportRecord, ImportedName,
-    ParsedFile,
+    ExportKind, ExportRecord, ExportedName, ImportRecord, ImportedName, ParsedFile,
 };
 use soll_store::types::{
     CachedAnnotation, CachedDataLanguage, CachedDynamicImportRecord, CachedExportKind,
@@ -59,12 +58,7 @@ pub fn to_cached(
             .iter()
             .map(|exp| convert_export_to_cached(exp, interner))
             .collect(),
-        dynamic_imports: fact
-            .parsed
-            .dynamic_imports
-            .iter()
-            .map(|di| convert_dynamic_import_to_cached(di, interner))
-            .collect(),
+        dynamic_imports: vec![],
         annotations: fact
             .annotations
             .raw_entries()
@@ -109,20 +103,21 @@ pub fn from_cached(cached: &CachedFileFact, interner: &mut Interner) -> crate::t
         content_hash: ContentHash(cached.content_hash),
         parsed: ParsedFile {
             file_id,
-            imports: cached
-                .imports
-                .iter()
-                .map(|imp| convert_import_from_cached(imp, interner))
-                .collect(),
+            imports: {
+                let mut imports: Vec<ImportRecord> = cached
+                    .imports
+                    .iter()
+                    .map(|imp| convert_import_from_cached(imp, interner))
+                    .collect();
+                for di in &cached.dynamic_imports {
+                    imports.push(convert_legacy_dynamic_import(di, interner));
+                }
+                imports
+            },
             exports: cached
                 .exports
                 .iter()
                 .map(|exp| convert_export_from_cached(exp, interner))
-                .collect(),
-            dynamic_imports: cached
-                .dynamic_imports
-                .iter()
-                .map(|di| convert_dynamic_import_from_cached(di, interner))
                 .collect(),
             annotations: Annotations::new(),
         },
@@ -160,20 +155,21 @@ pub fn from_cached_with_path(
         content_hash: crate::types::ContentHash(cached.content_hash),
         parsed: ParsedFile {
             file_id,
-            imports: cached
-                .imports
-                .iter()
-                .map(|imp| convert_import_from_cached(imp, interner))
-                .collect(),
+            imports: {
+                let mut imports: Vec<ImportRecord> = cached
+                    .imports
+                    .iter()
+                    .map(|imp| convert_import_from_cached(imp, interner))
+                    .collect();
+                for di in &cached.dynamic_imports {
+                    imports.push(convert_legacy_dynamic_import(di, interner));
+                }
+                imports
+            },
             exports: cached
                 .exports
                 .iter()
                 .map(|exp| convert_export_from_cached(exp, interner))
-                .collect(),
-            dynamic_imports: cached
-                .dynamic_imports
-                .iter()
-                .map(|di| convert_dynamic_import_from_cached(di, interner))
                 .collect(),
             annotations: Annotations::new(),
         },
@@ -218,20 +214,21 @@ pub fn from_cached_with_interner(
         content_hash: crate::types::ContentHash(cached.content_hash),
         parsed: ParsedFile {
             file_id,
-            imports: cached
-                .imports
-                .iter()
-                .map(|imp| convert_import_from_cached_with_interner(imp, interner))
-                .collect(),
+            imports: {
+                let mut imports: Vec<ImportRecord> = cached
+                    .imports
+                    .iter()
+                    .map(|imp| convert_import_from_cached_with_interner(imp, interner))
+                    .collect();
+                for di in &cached.dynamic_imports {
+                    imports.push(convert_legacy_dynamic_import_with_interner(di, interner));
+                }
+                imports
+            },
             exports: cached
                 .exports
                 .iter()
                 .map(|exp| convert_export_from_cached_with_interner(exp, interner))
-                .collect(),
-            dynamic_imports: cached
-                .dynamic_imports
-                .iter()
-                .map(|di| convert_dynamic_import_from_cached_with_interner(di, interner))
                 .collect(),
             annotations: Annotations::new(),
         },
@@ -286,20 +283,21 @@ pub fn from_cached_concurrent(
         content_hash: crate::types::ContentHash(cached.content_hash),
         parsed: ParsedFile {
             file_id,
-            imports: cached
-                .imports
-                .iter()
-                .map(|imp| convert_import_from_cached_concurrent(imp, interner))
-                .collect(),
+            imports: {
+                let mut imports: Vec<ImportRecord> = cached
+                    .imports
+                    .iter()
+                    .map(|imp| convert_import_from_cached_concurrent(imp, interner))
+                    .collect();
+                for di in &cached.dynamic_imports {
+                    imports.push(convert_legacy_dynamic_import_concurrent(di, interner));
+                }
+                imports
+            },
             exports: cached
                 .exports
                 .iter()
                 .map(|exp| convert_export_from_cached_concurrent(exp, interner))
-                .collect(),
-            dynamic_imports: cached
-                .dynamic_imports
-                .iter()
-                .map(|di| convert_dynamic_import_from_cached_concurrent(di, interner))
                 .collect(),
             annotations: Annotations::new(),
         },
@@ -412,6 +410,7 @@ fn convert_import_to_cached(imp: &ImportRecord, interner: &Interner) -> CachedIm
         namespace: imp.namespace.map(|s| interner.resolve(s.0).to_owned()),
         is_type_only: imp.is_type_only,
         is_side_effect: imp.is_side_effect,
+        is_dynamic: imp.is_dynamic,
         span: convert_span_to_cached(imp.span),
     }
 }
@@ -437,6 +436,7 @@ fn convert_import_from_cached(imp: &CachedImportRecord, interner: &mut Interner)
             .map(|s| SymbolId::new(interner.intern(s))),
         is_type_only: imp.is_type_only,
         is_side_effect: imp.is_side_effect,
+        is_dynamic: imp.is_dynamic,
         span: convert_span_from_cached(imp.span),
     }
 }
@@ -516,25 +516,60 @@ fn convert_export_kind_from_cached(kind: &CachedExportKind, interner: &mut Inter
 }
 
 // ---------------------------------------------------------------------------
-// Dynamic import conversions
+// Merged import helpers (imports + legacy dynamic_imports)
 // ---------------------------------------------------------------------------
 
-fn convert_dynamic_import_to_cached(
-    di: &DynamicImportRecord,
-    interner: &Interner,
-) -> CachedDynamicImportRecord {
-    CachedDynamicImportRecord {
-        specifier: interner.resolve(di.specifier.0).to_owned(),
-        span: convert_span_to_cached(di.span),
+/// Converts a legacy `CachedDynamicImportRecord` into an `ImportRecord` with
+/// `is_dynamic = true`, using a `&mut Interner` for string interning.
+fn convert_legacy_dynamic_import(
+    di: &CachedDynamicImportRecord,
+    interner: &mut Interner,
+) -> ImportRecord {
+    ImportRecord {
+        specifier: ModuleSpecifier::new(interner.intern(&di.specifier)),
+        names: vec![],
+        default: None,
+        namespace: None,
+        is_type_only: false,
+        is_side_effect: false,
+        is_dynamic: true,
+        span: convert_span_from_cached(di.span),
     }
 }
 
-fn convert_dynamic_import_from_cached(
+/// Converts a legacy `CachedDynamicImportRecord` into an `ImportRecord` with
+/// `is_dynamic = true`, using the lookup-or-intern pattern on a pre-populated
+/// `Interner`.
+fn convert_legacy_dynamic_import_with_interner(
     di: &CachedDynamicImportRecord,
     interner: &mut Interner,
-) -> DynamicImportRecord {
-    DynamicImportRecord {
+) -> ImportRecord {
+    ImportRecord {
+        specifier: ModuleSpecifier::new(lookup_or_intern(interner, &di.specifier)),
+        names: vec![],
+        default: None,
+        namespace: None,
+        is_type_only: false,
+        is_side_effect: false,
+        is_dynamic: true,
+        span: convert_span_from_cached(di.span),
+    }
+}
+
+/// Converts a legacy `CachedDynamicImportRecord` into an `ImportRecord` with
+/// `is_dynamic = true`, using a `ConcurrentInterner` for thread-safe interning.
+fn convert_legacy_dynamic_import_concurrent(
+    di: &CachedDynamicImportRecord,
+    interner: &ConcurrentInterner,
+) -> ImportRecord {
+    ImportRecord {
         specifier: ModuleSpecifier::new(interner.intern(&di.specifier)),
+        names: vec![],
+        default: None,
+        namespace: None,
+        is_type_only: false,
+        is_side_effect: false,
+        is_dynamic: true,
         span: convert_span_from_cached(di.span),
     }
 }
@@ -569,6 +604,7 @@ fn convert_import_from_cached_with_interner(
             .map(|s| SymbolId::new(lookup_or_intern(interner, s))),
         is_type_only: imp.is_type_only,
         is_side_effect: imp.is_side_effect,
+        is_dynamic: imp.is_dynamic,
         span: convert_span_from_cached(imp.span),
     }
 }
@@ -618,18 +654,6 @@ fn convert_export_kind_from_cached_with_interner(
     }
 }
 
-/// Converts a [`CachedDynamicImportRecord`] into a [`DynamicImportRecord`]
-/// using the lookup-or-intern pattern on a pre-populated [`Interner`].
-fn convert_dynamic_import_from_cached_with_interner(
-    di: &CachedDynamicImportRecord,
-    interner: &mut Interner,
-) -> DynamicImportRecord {
-    DynamicImportRecord {
-        specifier: ModuleSpecifier::new(lookup_or_intern(interner, &di.specifier)),
-        span: convert_span_from_cached(di.span),
-    }
-}
-
 // ---------------------------------------------------------------------------
 // Concurrent (ConcurrentInterner) from_cached helpers
 // ---------------------------------------------------------------------------
@@ -660,6 +684,7 @@ fn convert_import_from_cached_concurrent(
             .map(|s| SymbolId::new(interner.intern(s))),
         is_type_only: imp.is_type_only,
         is_side_effect: imp.is_side_effect,
+        is_dynamic: imp.is_dynamic,
         span: convert_span_from_cached(imp.span),
     }
 }
@@ -706,18 +731,5 @@ fn convert_export_kind_from_cached_concurrent(
                 namespace: SymbolId::new(interner.intern(namespace)),
             }
         }
-    }
-}
-
-/// Converts a [`CachedDynamicImportRecord`] into a [`DynamicImportRecord`]
-/// using a [`ConcurrentInterner`] for thread-safe interning in the parallel
-/// phase.
-fn convert_dynamic_import_from_cached_concurrent(
-    di: &CachedDynamicImportRecord,
-    interner: &ConcurrentInterner,
-) -> DynamicImportRecord {
-    DynamicImportRecord {
-        specifier: ModuleSpecifier::new(interner.intern(&di.specifier)),
-        span: convert_span_from_cached(di.span),
     }
 }

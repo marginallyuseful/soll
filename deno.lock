@@ -54,9 +54,107 @@
   "workspace": {
     "packageJson": {
       "dependencies": [
-        "npm:ts-node@10",
-        "npm:typescript@5"
+        "npm:bun-types@latest",
+        "npm:oxfmt@0.45",
+        "npm:typescript@5",
+        "npm:vercel@51"
       ]
+    },
+    "members": {
+      ".github/actions": {
+        "packageJson": {
+          "dependencies": [
+            "npm:@actions/artifact@2",
+            "npm:@actions/cache@4",
+            "npm:@actions/core@^1.11.0",
+            "npm:@actions/exec@^1.1.0",
+            "npm:@actions/github@6",
+            "npm:@actions/glob@0.5",
+            "npm:@actions/io@^1.1.0",
+            "npm:@types/node@20",
+            "npm:typescript@5"
+          ]
+        }
+      },
+      "crates/napi": {
+        "packageJson": {
+          "dependencies": [
+            "npm:@types/node@20",
+            "npm:typescript@5"
+          ]
+        }
+      },
+      "packages/build-tools": {
+        "packageJson": {
+          "dependencies": [
+            "npm:esbuild@0.25"
+          ]
+        }
+      },
+      "packages/bun": {
+        "packageJson": {
+          "dependencies": [
+            "npm:oxc-transform@0.126",
+            "npm:typescript@5"
+          ]
+        }
+      },
+      "packages/jest": {
+        "packageJson": {
+          "dependencies": [
+            "npm:@jest/test-result@30",
+            "npm:@types/node@20",
+            "npm:jest-watcher@30",
+            "npm:jest@30",
+            "npm:oxc-transform@0.126",
+            "npm:typescript@5"
+          ]
+        }
+      },
+      "packages/tsc-oracle": {
+        "packageJson": {
+          "dependencies": [
+            "npm:@types/node@20",
+            "npm:oxc-transform@0.126",
+            "npm:typescript@5"
+          ]
+        }
+      },
+      "packages/vitest": {
+        "packageJson": {
+          "dependencies": [
+            "npm:oxc-transform@0.126",
+            "npm:typescript@5",
+            "npm:vitest@3"
+          ]
+        }
+      },
+      "sites/landing": {
+        "packageJson": {
+          "dependencies": [
+            "npm:@happy-dom/global-registrator@15",
+            "npm:@radix-ui/react-checkbox@^1.1.0",
+            "npm:@radix-ui/react-select@^2.1.0",
+            "npm:@tailwindcss/postcss@4",
+            "npm:@testing-library/jest-dom@6",
+            "npm:@testing-library/react@16",
+            "npm:@types/node@^25.6.0",
+            "npm:@types/react-dom@19",
+            "npm:@types/react@19",
+            "npm:autoprefixer@10",
+            "npm:fumadocs-core@16",
+            "npm:fumadocs-mdx@14",
+            "npm:fumadocs-ui@16",
+            "npm:next@16",
+            "npm:postcss@8",
+            "npm:react-dom@19",
+            "npm:react@19",
+            "npm:shiki@1",
+            "npm:tailwindcss@4",
+            "npm:typescript@5"
+          ]
+        }
+      }
     }
   }
 }

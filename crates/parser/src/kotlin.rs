@@ -109,7 +109,6 @@ impl LanguageParser for KotlinParser {
             file_id,
             imports,
             exports: vec![],
-            dynamic_imports: vec![],
             annotations,
         }
     }
@@ -185,6 +184,7 @@ fn extract_import(
         namespace: None,
         is_type_only: false,
         is_side_effect: false,
+        is_dynamic: false,
         span,
     })
 }

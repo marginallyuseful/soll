@@ -15,6 +15,7 @@ fn parser_types_import_record_construction() {
         namespace: None,
         is_type_only: false,
         is_side_effect: false,
+        is_dynamic: false,
         span: Span { start: 0, end: 40 },
     };
 
@@ -37,6 +38,7 @@ fn parser_types_import_record_with_default() {
         namespace: None,
         is_type_only: false,
         is_side_effect: false,
+        is_dynamic: false,
         span: Span { start: 0, end: 30 },
     };
 
@@ -57,6 +59,7 @@ fn parser_types_import_record_namespace() {
         namespace: Some(ns),
         is_type_only: false,
         is_side_effect: false,
+        is_dynamic: false,
         span: Span { start: 0, end: 35 },
     };
 
@@ -97,17 +100,22 @@ fn parser_types_export_record_construction() {
 }
 
 #[test]
-fn parser_types_dynamic_import_record() {
+fn import_record_supports_is_dynamic_field() {
     let mut interner = Interner::new();
-    let specifier = ModuleSpecifier::new(interner.intern("./lazy-module"));
+    let spec = ModuleSpecifier::new(interner.intern("./lazy"));
 
-    let record = DynamicImportRecord {
-        specifier,
-        span: Span { start: 10, end: 40 },
+    let rec = ImportRecord {
+        specifier: spec,
+        names: vec![],
+        default: None,
+        namespace: None,
+        is_type_only: false,
+        is_side_effect: false,
+        is_dynamic: true,
+        span: Span { start: 0, end: 10 },
     };
 
-    assert_eq!(record.specifier, specifier);
-    assert_eq!(record.span.start, 10);
+    assert!(rec.is_dynamic);
 }
 
 #[test]
@@ -118,14 +126,12 @@ fn parser_types_parsed_file_construction() {
         file_id,
         imports: vec![],
         exports: vec![],
-        dynamic_imports: vec![],
         annotations: Annotations::new(),
     };
 
     assert_eq!(parsed.file_id, file_id);
     assert!(parsed.imports.is_empty());
     assert!(parsed.exports.is_empty());
-    assert!(parsed.dynamic_imports.is_empty());
 }
 
 #[test]
@@ -140,6 +146,7 @@ fn parser_types_import_record_equality() {
         namespace: None,
         is_type_only: false,
         is_side_effect: true,
+        is_dynamic: false,
         span: Span { start: 0, end: 10 },
     };
     let r2 = ImportRecord {
@@ -149,6 +156,7 @@ fn parser_types_import_record_equality() {
         namespace: None,
         is_type_only: false,
         is_side_effect: true,
+        is_dynamic: false,
         span: Span { start: 0, end: 10 },
     };
     assert_eq!(r1, r2);

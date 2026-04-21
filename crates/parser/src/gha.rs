@@ -107,7 +107,6 @@ impl LanguageParser for GitHubActionsParser {
                     file_id,
                     imports: vec![],
                     exports: vec![],
-                    dynamic_imports: vec![],
                     annotations: Annotations::new(),
                 };
             }
@@ -182,6 +181,7 @@ fn parse_composite_action(
                 namespace: None,
                 is_type_only: false,
                 is_side_effect: true,
+                is_dynamic: false,
                 span: Span { start: 0, end: 0 },
             }]
         }
@@ -194,7 +194,6 @@ fn parse_composite_action(
         file_id,
         imports,
         exports: vec![],
-        dynamic_imports: vec![],
         annotations: Annotations::new(),
     }
 }
@@ -222,7 +221,6 @@ fn parse_workflow(
                 file_id,
                 imports: vec![],
                 exports: vec![],
-                dynamic_imports: vec![],
                 annotations: Annotations::new(),
             };
         }
@@ -261,6 +259,7 @@ fn parse_workflow(
                         namespace: None,
                         is_type_only: false,
                         is_side_effect: true,
+                        is_dynamic: false,
                         span: Span { start: 0, end: 0 },
                     });
                 }
@@ -310,7 +309,6 @@ fn parse_workflow(
         file_id,
         imports: file_imports,
         exports: vec![],
-        dynamic_imports: vec![],
         annotations,
     }
 }
@@ -345,6 +343,7 @@ fn extract_step_uses_imports(node: &Value, interner: &mut Interner) -> Vec<Impor
                     namespace: None,
                     is_type_only: false,
                     is_side_effect: true,
+                    is_dynamic: false,
                     span: Span { start: 0, end: 0 },
                 });
             }

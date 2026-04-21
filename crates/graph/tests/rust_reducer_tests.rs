@@ -63,7 +63,6 @@ fn insert_rust_fact(
             file_id,
             imports: vec![],
             exports: vec![],
-            dynamic_imports: vec![],
             annotations: parsed_annotations,
         },
         annotations: Annotations::new(),
