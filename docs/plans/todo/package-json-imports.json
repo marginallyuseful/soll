@@ -1,0 +1,123 @@
+{
+  "$schema": "../tasks.schema.json",
+  "tasks": [
+    {
+      "id": "IMPORTS-001",
+      "title": "Expand CONDITION_PRIORITY and add imports field to PackageJson",
+      "status": "done",
+      "depends_on": [],
+      "objective": "Expand CONDITION_PRIORITY from [types, import, default] to [types, import, module-sync, node, default, require] and add an `imports: Option<ExportsField>` field to PackageJson that is parsed from the \"imports\" key in from_path(). Add resolve_import() and resolve_import_types_only() methods.",
+      "context_files": [
+        "crates/resolver/src/types.rs",
+        "crates/resolver/src/lib.rs",
+        "docs/briefs/package-json-imports.md"
+      ],
+      "interface_contract": "const CONDITION_PRIORITY: &[&str] = &[\"types\", \"import\", \"module-sync\", \"node\", \"default\", \"require\"];\npub struct PackageJson { /* existing fields */ pub imports: Option<ExportsField> }\nimpl PackageJson {\n  pub fn resolve_import(&self, specifier: &str) -> Option<String>; // delegates to resolve_imports_value\n  pub fn resolve_import_types_only(&self, specifier: &str) -> Option<String>; // delegates to resolve_imports_types_only\n}\nfn resolve_imports_value(field: &ExportsField, specifier: &str) -> Option<String>; // same as resolve_exports_value but matches specifier directly as key (no \".\" root convention)\nfn resolve_imports_types_only(field: &ExportsField, specifier: &str) -> Option<String>; // same as resolve_exports_types_only but for imports\nParse imports in from_path() via: let imports = raw.get(\"imports\").map(parse_exports_field);",
+      "test_file": "crates/resolver/tests/condition_priority_tests.rs",
+      "test_filter": "condition_priority",
+      "verify_command": "cargo xtask verify --filter condition_priority",
+      "deliverables": [
+        "crates/resolver/src/types.rs",
+        "crates/resolver/tests/condition_priority_tests.rs"
+      ],
+      "smart": {
+        "specific": "Modifies CONDITION_PRIORITY constant, adds imports field to PackageJson, adds resolve_import and resolve_import_types_only methods, adds resolve_imports_value and resolve_imports_types_only private functions in types.rs.",
+        "measurable": "cargo xtask verify --filter condition_priority exits 0 with all 14 tests green.",
+        "actionable": "context_files provide the existing PackageJson struct, ExportsField enum, resolve_exports_value pattern, and parse_exports_field parser.",
+        "relevant": "IMPORTS-002 depends on the imports field and resolve methods. Condition priority expansion fixes nested condition resolution for both exports and imports.",
+        "timebound": "Single agent session."
+      },
+      "started_at": "2026-04-21T09:17:39.577011Z",
+      "completed_at": "2026-04-21T09:27:05.154577Z"
+    },
+    {
+      "id": "IMPORTS-002",
+      "title": "Create PackageImportsReducer",
+      "status": "pending",
+      "depends_on": [
+        "IMPORTS-001"
+      ],
+      "objective": "Create a SpecifierReducer that resolves #-prefixed specifiers through the nearest parent package.json's imports field. Walk up from the importing file's directory to find the closest package.json with an imports field. Resolve the specifier via resolve_import_types_only (then resolve_import as fallback), strip ./ prefix, join with the package.json's parent directory, and probe extensions. Cache parsed package.json results per directory in the ReducerCache.",
+      "context_files": [
+        "crates/resolver/src/types.rs",
+        "crates/graph/src/reducer/builtins/tsconfig_paths.rs",
+        "crates/graph/src/reducer/builtins/workspace.rs",
+        "crates/graph/src/reducer/traits.rs",
+        "crates/graph/src/reducer/types.rs",
+        "crates/graph/src/reducer/builtins/mod.rs",
+        "crates/graph/src/reducer/builtins/resolve_utils.rs",
+        "crates/resolver/src/extension_probing.rs"
+      ],
+      "interface_contract": "pub struct PackageImportsReducer;\nimpl PackageImportsReducer { pub fn new() -> Self; }\nimpl SpecifierReducer for PackageImportsReducer {\n  fn name(&self) -> &str { \"PackageImports\" }\n  fn cache_scope(&self) -> CacheScope { CacheScope::TopologyDependent }\n  fn resolve_specifier(&self, specifier: &str, from_file: &Path, ctx: &mut ReducerContext) -> SpecifierResolution;\n}\nLogic:\n1. Skip if specifier does not start with '#' or starts with '#/'\n2. Build absolute path from root + from_file\n3. Walk up directories from the importing file to find nearest package.json\n4. Parse it via PackageJson::from_path\n5. If it has imports field: try resolve_import_types_only, then resolve_import\n6. If match found: strip './' prefix, join with package.json parent dir, probe extensions via extension_index/file_set/vfs\n7. Return Resolved on hit, Unresolved on miss (never Skip for # specifiers)\nCache: store HashMap<PathBuf, Option<Arc<PackageJson>>> in ReducerCache, keyed by directory path.\nAdd pub mod package_imports to builtins/mod.rs.",
+      "test_file": "crates/graph/tests/package_imports_reducer_tests.rs",
+      "test_filter": "package_imports_reducer",
+      "verify_command": "cargo xtask verify --filter package_imports_reducer",
+      "deliverables": [
+        "crates/graph/src/reducer/builtins/package_imports.rs",
+        "crates/graph/src/reducer/builtins/mod.rs",
+        "crates/graph/tests/package_imports_reducer_tests.rs"
+      ],
+      "smart": {
+        "specific": "Creates crates/graph/src/reducer/builtins/package_imports.rs with PackageImportsReducer. Adds pub mod package_imports to builtins/mod.rs.",
+        "measurable": "cargo xtask verify --filter package_imports_reducer exits 0 with all 8 tests green.",
+        "actionable": "context_files provide TsconfigPathsReducer as a pattern for ReducerCache usage, WorkspaceReducer for package.json lookup, and extension probing APIs.",
+        "relevant": "IMPORTS-003 wires this reducer into the pipeline.",
+        "timebound": "Single agent session."
+      }
+    },
+    {
+      "id": "IMPORTS-003",
+      "title": "Wire PackageImportsReducer into pipeline and config",
+      "status": "pending",
+      "depends_on": [
+        "IMPORTS-002"
+      ],
+      "objective": "Add a package_imports flag to ResolveConfig (default: true), wire PackageImportsReducer into compose_pipeline between the late specifier reducers and WorkspaceReducer, register the provision name 'package-imports', and update WorkspaceReducer to no longer blanket-skip all # specifiers (it should only skip specifiers starting with '#' since PackageImportsReducer handles them first and returns Unresolved/Resolved, not Skip).",
+      "context_files": [
+        "crates/graph/src/compose.rs",
+        "crates/core/src/config.rs",
+        "crates/graph/src/reducer/builtins/workspace.rs",
+        "crates/graph/src/reducer/builtins/package_imports.rs"
+      ],
+      "interface_contract": "In crates/core/src/config.rs:\n  pub struct ResolveConfig { /* existing */ pub package_imports: bool }\n  impl Default for ResolveConfig { package_imports: true }\n  fn enable_provision: \"package-imports\" => self.resolve.package_imports = true\n  fn all_provisions: package_imports: true\n  fn core_only: package_imports: false\nIn crates/graph/src/compose.rs:\n  // Between step 5 (late specifier reducers) and step 6 (WorkspaceReducer):\n  if config.resolve.package_imports { p = p.add_specifier_reducer(PackageImportsReducer::new()); }\nIn crates/graph/src/reducer/builtins/workspace.rs:\n  Remove the `if specifier.contains('#') { return Skip; }` guard. # specifiers that reach WorkspaceReducer are not workspace packages — they should fall through naturally (they won't match any workspace package name since workspace names don't start with #).",
+      "test_file": "crates/graph/tests/package_imports_reducer_tests.rs",
+      "test_filter": "package_imports_reducer",
+      "verify_command": "cargo xtask verify --filter package_imports_reducer",
+      "deliverables": [
+        "crates/core/src/config.rs",
+        "crates/graph/src/compose.rs",
+        "crates/graph/src/reducer/builtins/workspace.rs"
+      ],
+      "smart": {
+        "specific": "Adds package_imports to ResolveConfig, wires PackageImportsReducer into compose_pipeline, removes # skip guard from WorkspaceReducer.",
+        "measurable": "cargo xtask verify --filter package_imports_reducer exits 0 and cargo xtask verify passes full suite.",
+        "actionable": "context_files provide the exact insertion points in compose.rs and config.rs.",
+        "relevant": "Completes the feature — #imports specifiers are resolved end-to-end after this task.",
+        "timebound": "Single agent session."
+      }
+    }
+  ],
+  "phases": [
+    {
+      "id": 1,
+      "name": "Types and parsing",
+      "task_ids": [
+        "IMPORTS-001"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "Reducer implementation",
+      "task_ids": [
+        "IMPORTS-002"
+      ]
+    },
+    {
+      "id": 3,
+      "name": "Pipeline integration",
+      "task_ids": [
+        "IMPORTS-003"
+      ]
+    }
+  ]
+}

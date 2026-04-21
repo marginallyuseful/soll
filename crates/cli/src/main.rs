@@ -1311,6 +1311,7 @@ fn run_config_display(cwd: &Path, args: &ConfigArgs) -> Result<(), i32> {
             tsconfig_paths: config.resolve.tsconfig_paths,
             workspaces: config.resolve.workspaces,
             package_manager: config.resolve.package_manager,
+            package_imports: config.resolve.package_imports,
         },
         analysis: AnalysisData {
             barrels: config.analysis.barrels,

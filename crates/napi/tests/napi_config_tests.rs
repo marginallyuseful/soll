@@ -55,6 +55,7 @@ mod napi_config {
                 tsconfig_paths: false,
                 workspaces: false,
                 package_manager: false,
+                package_imports: false,
             },
             analysis: soll_core::config::AnalysisConfig {
                 barrels: false,

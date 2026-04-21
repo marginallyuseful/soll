@@ -58,6 +58,10 @@ pub struct PackageJson {
     /// The `"exports"` field, if present. See [`ExportsField`] for the
     /// recursive structure.
     pub exports: Option<ExportsField>,
+    /// The `"imports"` field, if present. Uses the same recursive
+    /// [`ExportsField`] structure as `exports`. Keys are `#`-prefixed
+    /// subpath import specifiers (Node.js subpath imports).
+    pub imports: Option<ExportsField>,
     /// Production dependencies (`"dependencies"`).
     pub dependencies: HashMap<String, String>,
     /// Development dependencies (`"devDependencies"`).
@@ -116,6 +120,7 @@ impl PackageJson {
             .and_then(|v| v.as_str())
             .map(String::from);
         let exports = raw.get("exports").map(parse_exports_field);
+        let imports = raw.get("imports").map(parse_exports_field);
         let dependencies = parse_string_map(raw.get("dependencies"));
         let dev_dependencies = parse_string_map(raw.get("devDependencies"));
 
@@ -124,6 +129,7 @@ impl PackageJson {
             main,
             types,
             exports,
+            imports,
             dependencies,
             dev_dependencies,
         })
@@ -184,6 +190,30 @@ impl PackageJson {
             .and_then(|e| resolve_exports_types_only(e, subpath))
     }
 
+    /// Resolves a `#`-prefixed specifier through the `imports` field.
+    ///
+    /// Delegates to [`resolve_imports_value`] which reuses the same map/wildcard
+    /// resolution logic as `exports`. Returns `None` when the `imports` field
+    /// is absent or the specifier does not match any key.
+    pub fn resolve_import(&self, specifier: &str) -> Option<String> {
+        self.imports
+            .as_ref()
+            .and_then(|e| resolve_imports_value(e, specifier))
+    }
+
+    /// Resolves a `#`-prefixed specifier through the `imports` field,
+    /// looking only at `"types"` conditions (including nested ones inside
+    /// `"import"` / `"require"` / `"default"` branches).
+    ///
+    /// Returns `None` when the specifier has no types condition — callers
+    /// should fall back to [`resolve_import()`](Self::resolve_import) for
+    /// general import resolution.
+    pub fn resolve_import_types_only(&self, specifier: &str) -> Option<String> {
+        self.imports
+            .as_ref()
+            .and_then(|e| resolve_imports_types_only(e, specifier))
+    }
+
     /// Returns `true` if `name` appears in `dependencies` or
     /// `devDependencies` with a `workspace:` protocol prefix.
     pub fn is_workspace_dep(&self, name: &str) -> bool {
@@ -193,8 +223,18 @@ impl PackageJson {
     }
 }
 
-/// Conditions checked (in priority order) when resolving conditional exports.
-const CONDITION_PRIORITY: &[&str] = &["types", "import", "default"];
+/// Conditions checked (in priority order) when resolving conditional exports
+/// and imports. Covers the full set of standard Node.js conditions:
+/// `types` (TypeScript), `import` (ESM), `module-sync`, `node`,
+/// `default` (fallback), and `require` (CJS).
+const CONDITION_PRIORITY: &[&str] = &[
+    "types",
+    "import",
+    "module-sync",
+    "node",
+    "default",
+    "require",
+];
 
 /// Resolves an [`ExportsField`] to a string value for the given `subpath`.
 ///
@@ -286,6 +326,28 @@ fn resolve_exports_types_only(field: &ExportsField, subpath: &str) -> Option<Str
             .iter()
             .find_map(|e| resolve_exports_types_only(e, subpath)),
     }
+}
+
+/// Resolves an [`ExportsField`] to a string value for the given `specifier`
+/// in the `imports` field context.
+///
+/// Delegates to [`resolve_exports_value`] since the Map-level resolution logic
+/// (exact key lookup + wildcard patterns) is identical for imports and exports.
+/// In practice, `imports` fields are always Maps keyed by `#`-prefixed
+/// specifiers, so the `String`-variant `"."` guard in `resolve_exports_value`
+/// is never reached.
+fn resolve_imports_value(field: &ExportsField, specifier: &str) -> Option<String> {
+    resolve_exports_value(field, specifier)
+}
+
+/// Resolves an [`ExportsField`] to a string value in the `imports` field
+/// context, looking only at the `"types"` condition (including nested
+/// `"import"` / `"require"` / `"default"` branches).
+///
+/// Delegates to [`resolve_exports_types_only`] since the resolution logic
+/// is identical — only the calling context differs (imports vs exports).
+fn resolve_imports_types_only(field: &ExportsField, specifier: &str) -> Option<String> {
+    resolve_exports_types_only(field, specifier)
 }
 
 /// Extracts a string from the `"types"` condition, descending into
@@ -388,6 +450,7 @@ mod tests {
             main: None,
             types: None,
             exports: Some(exports),
+            imports: None,
             dependencies: HashMap::new(),
             dev_dependencies: HashMap::new(),
         }

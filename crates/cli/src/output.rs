@@ -202,6 +202,8 @@ pub struct ResolveData {
     pub workspaces: bool,
     /// Whether lockfile-based package resolution is enabled.
     pub package_manager: bool,
+    /// Whether `#`-prefixed subpath import resolution is enabled.
+    pub package_imports: bool,
 }
 
 /// Analysis settings in the config command output.

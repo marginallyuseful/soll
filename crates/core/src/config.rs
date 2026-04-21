@@ -59,6 +59,7 @@ pub const KNOWN_PROVISIONS: &[&str] = &[
     "tsconfig-paths",
     "workspaces",
     "package-manager",
+    "package-imports",
     "barrels",
     "rust-test-filters",
 ];
@@ -81,6 +82,7 @@ impl SollConfig {
                 tsconfig_paths: false,
                 workspaces: false,
                 package_manager: false,
+                package_imports: false,
             },
             analysis: AnalysisConfig {
                 barrels: false,
@@ -102,6 +104,7 @@ impl SollConfig {
                 tsconfig_paths: true,
                 workspaces: true,
                 package_manager: true,
+                package_imports: true,
             },
             analysis: AnalysisConfig {
                 barrels: true,
@@ -122,6 +125,7 @@ impl SollConfig {
             "tsconfig-paths" => self.resolve.tsconfig_paths = true,
             "workspaces" => self.resolve.workspaces = true,
             "package-manager" => self.resolve.package_manager = true,
+            "package-imports" => self.resolve.package_imports = true,
             "barrels" => self.analysis.barrels = true,
             "rust-test-filters" => self.analysis.rust_test_filters = true,
             _ => {
@@ -213,6 +217,14 @@ pub struct ResolveConfig {
     /// Default: `false`.
     #[serde(default)]
     pub package_manager: bool,
+
+    /// When `true`, enables resolution of `#`-prefixed subpath imports
+    /// through the nearest `package.json` `imports` field.
+    ///
+    /// Maps to [`PackageImportsReducer`] in the pipeline.
+    /// Default: `true`.
+    #[serde(default = "default_true")]
+    pub package_imports: bool,
 }
 
 impl Default for ResolveConfig {
@@ -222,6 +234,7 @@ impl Default for ResolveConfig {
             tsconfig_paths: false,
             workspaces: true,
             package_manager: false,
+            package_imports: true,
         }
     }
 }
