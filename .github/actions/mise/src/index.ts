@@ -5,11 +5,14 @@ import { join } from "path";
 
 const HOME = process.env["HOME"] ?? "/root";
 
-/** Directory where the mise binary itself is installed by the installer script. */
-const MISE_INSTALL_DIR = join(HOME, ".local/bin");
-
-/** Mise data directory — where tool installations and shims live. */
+/** Mise data directory — where tool installations and shims live.
+ * The stickydisk cache in CI covers this directory, so we install the mise
+ * binary here too (under `bin/`) so it survives across runs. */
 const MISE_DATA_DIR = process.env["MISE_DATA_DIR"] ?? join(HOME, ".local/share/mise");
+
+/** Directory where the mise binary itself lives — inside the data dir so the
+ * stickydisk cache covers it alongside tool installations. */
+const MISE_INSTALL_DIR = join(MISE_DATA_DIR, "bin");
 
 /** Mise shims directory — added to PATH so installed tools are callable. */
 const MISE_SHIMS_DIR = join(MISE_DATA_DIR, "shims");
@@ -38,7 +41,9 @@ async function installMise(): Promise<void> {
     return;
   }
   core.info("Installing mise...");
-  await exec.exec("bash", ["-c", "curl -fsSL https://mise.jdx.dev/install.sh | bash"]);
+  await exec.exec("bash", ["-c", "curl -fsSL https://mise.jdx.dev/install.sh | bash"], {
+    env: { ...process.env, MISE_INSTALL_PATH: join(MISE_INSTALL_DIR, "mise") },
+  });
 }
 
 /** Run a mise command using the full binary path. */

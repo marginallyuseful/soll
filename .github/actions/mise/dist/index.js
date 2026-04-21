@@ -18786,8 +18786,8 @@ var exec = __toESM(require_exec(), 1);
 import { existsSync } from "fs";
 import { join } from "path";
 var HOME = process.env["HOME"] ?? "/root";
-var MISE_INSTALL_DIR = join(HOME, ".local/bin");
 var MISE_DATA_DIR = process.env["MISE_DATA_DIR"] ?? join(HOME, ".local/share/mise");
+var MISE_INSTALL_DIR = join(MISE_DATA_DIR, "bin");
 var MISE_SHIMS_DIR = join(MISE_DATA_DIR, "shims");
 async function run() {
   const installArgs = core.getInput("install_args");
@@ -18805,7 +18805,9 @@ async function installMise() {
     return;
   }
   core.info("Installing mise...");
-  await exec.exec("bash", ["-c", "curl -fsSL https://mise.jdx.dev/install.sh | bash"]);
+  await exec.exec("bash", ["-c", "curl -fsSL https://mise.jdx.dev/install.sh | bash"], {
+    env: { ...process.env, MISE_INSTALL_PATH: join(MISE_INSTALL_DIR, "mise") }
+  });
 }
 async function runMise(args) {
   const miseBin = join(MISE_INSTALL_DIR, "mise");
@@ -18824,5 +18826,5 @@ function addToPath() {
 }
 run().catch((err) => core.setFailed(err instanceof Error ? err.message : String(err)));
 
-//# debugId=00A13F4422BA0F0864756E2164756E21
+//# debugId=B0F3A2E7240AB96D64756E2164756E21
 //# sourceMappingURL=index.js.map
