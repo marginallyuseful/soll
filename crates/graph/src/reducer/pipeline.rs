@@ -262,6 +262,7 @@ impl Pipeline {
                             imp.is_type_only,
                             imp.names.iter().map(|n| n.local).collect::<Vec<_>>(),
                             imp.span,
+                            imp.is_dynamic,
                         )
                     })
                     .collect::<Vec<_>>()
@@ -285,6 +286,7 @@ impl Pipeline {
                             exp.is_type_only,
                             exp.names.iter().map(|n| n.exported).collect::<Vec<_>>(),
                             exp.span,
+                            false,
                         )),
                         ExportKind::ReExportWildcard { source } => Some((
                             from_file_id,
@@ -293,6 +295,7 @@ impl Pipeline {
                             exp.is_type_only,
                             vec![],
                             exp.span,
+                            false,
                         )),
                         ExportKind::ReExportNamespace { source, namespace } => Some((
                             from_file_id,
@@ -301,6 +304,7 @@ impl Pipeline {
                             exp.is_type_only,
                             vec![*namespace],
                             exp.span,
+                            false,
                         )),
                         ExportKind::Named | ExportKind::Default => None,
                     })
@@ -313,7 +317,7 @@ impl Pipeline {
         let resolved_work: Vec<_> = import_work
             .into_iter()
             .map(
-                |(from_id, from_path, spec_id, is_type_only, symbols, span)| {
+                |(from_id, from_path, spec_id, is_type_only, symbols, span, is_dynamic)| {
                     let specifier_str = spec_id.resolve(ctx.interner).to_owned();
                     (
                         from_id,
@@ -322,6 +326,7 @@ impl Pipeline {
                         is_type_only,
                         symbols,
                         span,
+                        is_dynamic,
                     )
                 },
             )
@@ -344,7 +349,9 @@ impl Pipeline {
             FxHashMap::with_capacity_and_hasher(resolved_work.len(), Default::default());
 
         let resolve_loop_start = Instant::now();
-        for (from_file_id, from_path, specifier, is_type_only, symbols, span) in resolved_work {
+        for (from_file_id, from_path, specifier, is_type_only, symbols, span, is_dynamic) in
+            resolved_work
+        {
             let from_str = from_path.to_str().unwrap_or("");
             let dir_end = from_str.rfind('/').unwrap_or(0);
             key_buf.clear();
@@ -394,7 +401,11 @@ impl Pipeline {
                         from: from_file_id,
                         to: file_id,
                         is_type_only,
-                        kind: EdgeKind::Resolved,
+                        kind: if is_dynamic {
+                            EdgeKind::Dynamic
+                        } else {
+                            EdgeKind::Resolved
+                        },
                         symbol_flow,
                     });
                 }
