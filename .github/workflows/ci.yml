@@ -52,7 +52,7 @@ jobs:
 
       - uses: useblacksmith/stickydisk@v1
         with:
-          key: mise-scope
+          key: ${{ github.repository }}-mise-scope
           path: ~/.local/share/mise
 
       - uses: ./.github/actions/mise
