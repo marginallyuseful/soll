@@ -1,0 +1,54 @@
+name: Stickydisk experiment
+
+on:
+  workflow_dispatch:
+
+jobs:
+  # Writes a marker file into the stickydisk
+  writer:
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    steps:
+      - uses: useblacksmith/stickydisk@v1
+        with:
+          key: stickydisk-experiment
+          path: ~/.experiment
+
+      - name: Write marker
+        run: |
+          echo "written-by=writer at $(date -u +%T)" > ~/.experiment/marker.txt
+          echo "::notice::writer wrote marker: $(cat ~/.experiment/marker.txt)"
+
+  # Starts at the same time as writer — can it see the marker?
+  concurrent-reader:
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    steps:
+      - uses: useblacksmith/stickydisk@v1
+        with:
+          key: stickydisk-experiment
+          path: ~/.experiment
+
+      - name: Read marker
+        run: |
+          if [ -f ~/.experiment/marker.txt ]; then
+            echo "::notice::concurrent-reader sees marker: $(cat ~/.experiment/marker.txt)"
+          else
+            echo "::notice::concurrent-reader sees NO marker"
+          fi
+
+  # Waits for writer to finish — can it see the marker?
+  sequential-reader:
+    needs: writer
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    steps:
+      - uses: useblacksmith/stickydisk@v1
+        with:
+          key: stickydisk-experiment
+          path: ~/.experiment
+
+      - name: Read marker
+        run: |
+          if [ -f ~/.experiment/marker.txt ]; then
+            echo "::notice::sequential-reader sees marker: $(cat ~/.experiment/marker.txt)"
+          else
+            echo "::notice::sequential-reader sees NO marker"
+          fi
