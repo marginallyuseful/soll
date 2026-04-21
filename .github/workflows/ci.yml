@@ -52,7 +52,7 @@ jobs:
 
       - uses: useblacksmith/stickydisk@v1
         with:
-          key: mise-scope
+          key: mise
           path: ~/.local/share/mise
 
       - uses: ./.github/actions/mise
@@ -90,7 +90,7 @@ jobs:
 
       - uses: useblacksmith/stickydisk@v1
         with:
-          key: mise-check-crates
+          key: mise
           path: ~/.local/share/mise
 
       - uses: ./.github/actions/mise
@@ -164,7 +164,7 @@ jobs:
       - uses: useblacksmith/stickydisk@v1
         if: runner.os == 'Linux'
         with:
-          key: mise-cli-${{ matrix.target }}
+          key: mise
           path: ~/.local/share/mise
 
       - uses: ./.github/actions/mise
@@ -226,7 +226,7 @@ jobs:
       - uses: useblacksmith/stickydisk@v1
         if: runner.os == 'Linux'
         with:
-          key: mise-napi-${{ matrix.target }}
+          key: mise
           path: ~/.local/share/mise
 
       - uses: ./.github/actions/mise
@@ -290,7 +290,7 @@ jobs:
 
       - uses: useblacksmith/stickydisk@v1
         with:
-          key: mise-check-packages
+          key: mise
           path: ~/.local/share/mise
 
       - uses: ./.github/actions/mise
@@ -337,7 +337,7 @@ jobs:
 
       - uses: useblacksmith/stickydisk@v1
         with:
-          key: mise-publish-npm
+          key: mise
           path: ~/.local/share/mise
 
       - uses: ./.github/actions/mise
@@ -493,7 +493,7 @@ jobs:
 
       - uses: useblacksmith/stickydisk@v1
         with:
-          key: mise-deploy-site
+          key: mise
           path: ~/.local/share/mise
 
       - uses: ./.github/actions/mise
@@ -556,7 +556,7 @@ jobs:
 
       - uses: useblacksmith/stickydisk@v1
         with:
-          key: mise-deploy-site
+          key: mise
           path: ~/.local/share/mise
 
       - uses: ./.github/actions/mise
