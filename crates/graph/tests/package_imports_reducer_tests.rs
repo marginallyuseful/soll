@@ -4,6 +4,8 @@
 //! parent `package.json`'s `imports` field, including simple mappings,
 //! wildcard patterns, conditional imports, null exclusions, and package.json
 //! scoping in monorepos.
+//!
+//! These tests require the `package_imports` module to exist in the graph crate.
 
 mod package_imports_reducer {
     use std::path::Path;

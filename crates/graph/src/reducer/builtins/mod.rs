@@ -21,6 +21,8 @@ pub mod gha;
 pub mod jest_config;
 /// Kotlin package-qualified import resolution.
 pub mod kotlin;
+/// Package.json `imports` field resolution for `#`-prefixed specifiers.
+pub mod package_imports;
 /// Lockfile-based package specifier resolution.
 pub mod package_manager;
 /// PHP namespace-qualified import resolution.
