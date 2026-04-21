@@ -66,6 +66,22 @@ pub enum ErrorCode {
     /// specifiers when `file-relative` is disabled). The diagnostic message
     /// names the provision and suggests the corresponding `soll.toml` change.
     ProvisionAvailable,
+
+    // Cloudflare Workers diagnostics
+    /// Miniflare constructor detected but no `wranglerConfigPath` option
+    /// and no `@soll-wrangler-config` comment directive found.
+    MiniflareNoConfig,
+    /// `cloudflare:workers` import detected but Vitest config has no
+    /// `configPath` or the referenced config file doesn't exist.
+    WranglerConfigMissing,
+    /// wrangler.toml found but no `main` field.
+    WranglerMainMissing,
+    /// `main` field in wrangler config points to a file not in the git index.
+    WranglerEntryUnresolved,
+    /// `[[services]]` names a worker not found in any discovered wrangler config.
+    WranglerServiceTargetMissing,
+    /// Service binding chain exceeds max depth (possible cycle).
+    WranglerServiceCycle,
 }
 
 impl ErrorCode {
