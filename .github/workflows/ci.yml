@@ -158,9 +158,6 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - run: mkdir -p ~/.local/bin
-        if: runner.os == 'Linux'
-
       - uses: useblacksmith/stickydisk@v1
         if: runner.os == 'Linux'
         with:
@@ -220,9 +217,6 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - run: mkdir -p ~/.local/bin
-        if: runner.os == 'Linux'
-
       - uses: useblacksmith/stickydisk@v1
         if: runner.os == 'Linux'
         with:
@@ -278,15 +272,10 @@ jobs:
         with:
           fetch-depth: 1
 
-      - uses: ./.github/actions/soll-checkout
-        id: checkout
-
       - uses: actions/download-artifact@v8
         with:
           name: napi-linux-x64-gnu
           path: crates/napi
-
-      - run: mkdir -p ~/.local/bin
 
       - uses: useblacksmith/stickydisk@v1
         with:
@@ -332,8 +321,6 @@ jobs:
         with:
           path: artifacts
           pattern: napi-*
-
-      - run: mkdir -p ~/.local/bin
 
       - uses: useblacksmith/stickydisk@v1
         with:
@@ -489,7 +476,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - run: mkdir -p ~/.local/bin ~/.local/share/com.vercel.cli
+      - run: mkdir -p ~/.local/share/com.vercel.cli
 
       - uses: useblacksmith/stickydisk@v1
         with:
@@ -552,7 +539,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - run: mkdir -p ~/.local/bin ~/.local/share/com.vercel.cli
+      - run: mkdir -p ~/.local/share/com.vercel.cli
 
       - uses: useblacksmith/stickydisk@v1
         with:
