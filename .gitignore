@@ -2,7 +2,7 @@
 /mutants.out
 /.repo-cache/
 packages/tests/.oss-cache/
-/.claude/.worktrees/
+/.claude/worktrees/
 node_modules/
 **/node_modules/
 packages/*/dist/

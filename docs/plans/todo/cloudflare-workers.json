@@ -1,0 +1,321 @@
+{
+  "$schema": "../tasks.schema.json",
+  "phases": [
+    { "id": 1, "name": "Core infrastructure: JSONC utility + error codes", "task_ids": ["CFW-001", "CFW-002"] },
+    { "id": 2, "name": "Wrangler config: collector + types", "task_ids": ["CFW-003"] },
+    { "id": 3, "name": "Miniflare: fact collector", "task_ids": ["CFW-004"] },
+    { "id": 4, "name": "Specifier reducer: cloudflare:* protocol", "task_ids": ["CFW-005"] },
+    { "id": 5, "name": "Graph reducer: Miniflare → entry point edges", "task_ids": ["CFW-006"] },
+    { "id": 6, "name": "Service binding resolution", "task_ids": ["CFW-007"] },
+    { "id": 7, "name": "Plugin: auto-detection + registration", "task_ids": ["CFW-008"] },
+    { "id": 8, "name": "Integration tests", "task_ids": ["CFW-009"] }
+  ],
+  "tasks": [
+    {
+      "id": "CFW-001",
+      "title": "Add JSONC comment-stripping utility to core",
+      "status": "pending",
+      "depends_on": [],
+      "objective": "Add a strip_jsonc_comments() function to soll-core that strips // line comments, /* */ block comments, and trailing commas from JSONC strings, producing valid JSON for serde_json::from_str(). Needed for wrangler.jsonc support.",
+      "context_files": [
+        "docs/briefs/cloudflare-workers-test-selection.md",
+        "crates/core/src/lib.rs",
+        "crates/core/Cargo.toml"
+      ],
+      "interface_contract": "// crates/core/src/jsonc.rs\n\n/// Strips JSONC extensions from a string, producing valid JSON.\n///\n/// Handles:\n/// - Single-line comments (`// ...` to end of line)\n/// - Block comments (`/* ... */`)\n/// - Trailing commas before `}` or `]`\n///\n/// Does NOT handle comments inside JSON string values (strings are\n/// passed through verbatim). This is sufficient for configuration\n/// files like wrangler.jsonc.\npub fn strip_jsonc_comments(input: &str) -> String",
+      "test_file": "crates/core/tests/jsonc_tests.rs",
+      "test_filter": "test(jsonc)",
+      "verify_command": "cargo xtask verify --filter jsonc",
+      "deliverables": [
+        "crates/core/src/jsonc.rs",
+        "crates/core/src/lib.rs",
+        "crates/core/tests/jsonc_tests.rs"
+      ],
+      "smart": {
+        "specific": "Creates jsonc.rs with strip_jsonc_comments(). Modifies lib.rs to add `pub mod jsonc;`. Test file covers: line comments, block comments, trailing commas, nested comments, strings containing // and /* (must not strip), empty input, already-valid JSON passthrough.",
+        "measurable": "cargo xtask verify --filter jsonc exits 0",
+        "actionable": "Yes — self-contained string transformation, no crate dependencies beyond std.",
+        "relevant": "CFW-003 (WranglerConfigCollector) uses this for wrangler.jsonc parsing.",
+        "timebound": "Yes"
+      },
+      "notes": null,
+      "assignee": null,
+      "started_at": null,
+      "completed_at": null
+    },
+    {
+      "id": "CFW-002",
+      "title": "Add Cloudflare Workers error codes",
+      "status": "pending",
+      "depends_on": [],
+      "objective": "Add ErrorCode variants for Cloudflare Workers diagnostics: MiniflareNoConfig, WranglerConfigMissing, WranglerMainMissing, WranglerEntryUnresolved, WranglerServiceTargetMissing, WranglerServiceCycle.",
+      "context_files": [
+        "docs/briefs/cloudflare-workers-test-selection.md",
+        "crates/core/src/error.rs"
+      ],
+      "interface_contract": "// Add to pub enum ErrorCode in crates/core/src/error.rs:\n\n/// Miniflare constructor detected but no `wranglerConfigPath` option\n/// and no `@soll-wrangler-config` comment directive found.\nMiniflareNoConfig,\n/// `cloudflare:workers` import detected but Vitest config has no\n/// `configPath` or the referenced config file doesn't exist.\nWranglerConfigMissing,\n/// wrangler.toml found but no `main` field.\nWranglerMainMissing,\n/// `main` field in wrangler config points to a file not in the git index.\nWranglerEntryUnresolved,\n/// `[[services]]` names a worker not found in any discovered wrangler config.\nWranglerServiceTargetMissing,\n/// Service binding chain exceeds max depth (possible cycle).\nWranglerServiceCycle,",
+      "test_file": "crates/core/tests/jsonc_tests.rs",
+      "test_filter": "test(error_code_cloudflare)",
+      "verify_command": "cargo xtask verify --filter error_code_cloudflare",
+      "deliverables": [
+        "crates/core/src/error.rs",
+        "crates/core/tests/error_code_tests.rs"
+      ],
+      "smart": {
+        "specific": "Six new ErrorCode variants in error.rs. Test file asserts Debug, Clone, Copy, PartialEq, Eq, Hash impls work for each new variant (consistent with existing variants).",
+        "measurable": "cargo xtask verify --filter error_code_cloudflare exits 0",
+        "actionable": "Yes — adding enum variants to existing enum, pattern-matching existing tests.",
+        "relevant": "CFW-003 through CFW-007 emit these diagnostics.",
+        "timebound": "Yes"
+      },
+      "notes": "The test file may be a new file or added to an existing error test file depending on codebase conventions. Check if crates/core/tests/ already has error tests.",
+      "assignee": null,
+      "started_at": null,
+      "completed_at": null
+    },
+    {
+      "id": "CFW-003",
+      "title": "Implement WranglerConfigCollector fact collector",
+      "status": "pending",
+      "depends_on": ["CFW-001", "CFW-002"],
+      "objective": "Create WranglerConfigCollector that extracts `main`, `name`, and `[[services]]` from wrangler.toml and wrangler.jsonc files, storing the result as a `wrangler_config` annotation.",
+      "context_files": [
+        "docs/briefs/cloudflare-workers-test-selection.md",
+        "crates/facts/src/custom/bun_config.rs",
+        "crates/facts/src/custom/traits.rs",
+        "crates/facts/src/custom/registry.rs",
+        "crates/facts/src/custom/mod.rs",
+        "crates/facts/tests/bun_config_collector_tests.rs",
+        "crates/core/src/jsonc.rs"
+      ],
+      "interface_contract": "// crates/facts/src/custom/wrangler_config.rs\n\n/// Wrangler configuration relevant to soll's graph construction.\n#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]\npub struct WranglerConfig {\n    /// Worker entry point source file (the `main` field).\n    pub main: Option<String>,\n    /// Worker name for multi-worker disambiguation.\n    pub name: Option<String>,\n    /// Service binding targets from `[[services]]`.\n    pub services: Vec<ServiceBinding>,\n}\n\n#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]\npub struct ServiceBinding {\n    /// The binding variable name (e.g., \"AUTH\").\n    pub binding: String,\n    /// The target worker name.\n    pub service: String,\n}\n\n#[derive(Debug)]\npub struct WranglerConfigCollector {\n    data_file_filter: FileFilter,\n}\n\nimpl WranglerConfigCollector {\n    pub fn new() -> Self;\n}\n\nimpl FactCollector for WranglerConfigCollector {\n    fn name(&self) -> &str { \"WranglerConfig\" }\n    fn languages(&self) -> &[Language] { &[] }\n    fn ast_requirement(&self) -> AstRequirement { AstRequirement::None }\n    fn file_filter(&self) -> Option<&FileFilter> { None }\n    fn data_file_filter(&self) -> Option<&FileFilter> { Some(&self.data_file_filter) }\n    fn collect(&self, ctx: &CollectorContext, interner: &mut Interner, diagnostics: &mut DiagnosticBag) -> CollectorOutput;\n}\n\ndata_file_filter globs: [\"**/wrangler.toml\", \"**/wrangler.jsonc\"]\nAnnotation key: \"wrangler_config\"\n\nParsing: For TOML (pipeline converts to JSON), extract main/name/services from serde_json::Value. For JSONC, the pipeline must strip comments first using soll_core::jsonc::strip_jsonc_comments() before JSON parsing.\n\nNote: The facts pipeline already converts TOML to serde_json::Value for data files (see BunConfigCollector). For .jsonc files, the pipeline reads the raw content, strips comments via strip_jsonc_comments(), then parses as JSON. Both paths deliver AstContext::Json to the collector.\n\nEmit WranglerMainMissing diagnostic when main is absent.\nEmit no diagnostic when name/services are absent (optional).",
+      "test_file": "crates/facts/tests/wrangler_config_collector_tests.rs",
+      "test_filter": "test(wrangler_config_collector)",
+      "verify_command": "cargo xtask verify --filter wrangler_config_collector",
+      "deliverables": [
+        "crates/facts/src/custom/wrangler_config.rs",
+        "crates/facts/src/custom/mod.rs",
+        "crates/facts/src/custom/registry.rs",
+        "crates/facts/tests/wrangler_config_collector_tests.rs"
+      ],
+      "smart": {
+        "specific": "Creates wrangler_config.rs with WranglerConfig/ServiceBinding types and WranglerConfigCollector. Registers in mod.rs and registry.rs (with_defaults). Tests cover: TOML with all fields, TOML with only main, TOML without main (WranglerMainMissing diagnostic), services array, empty services, non-matching AST context returns default, metadata assertions (name, languages, ast_requirement, file_filter, data_file_filter globs).",
+        "measurable": "cargo xtask verify --filter wrangler_config_collector exits 0",
+        "actionable": "Yes — follows BunConfigCollector pattern exactly. TOML-to-JSON path is already in the pipeline.",
+        "relevant": "CFW-005 (specifier reducer) and CFW-006 (graph reducer) read the wrangler_config annotation.",
+        "timebound": "Yes"
+      },
+      "notes": "The JSONC pipeline path (strip comments → parse JSON) needs to be wired in the extraction pipeline (crates/facts/src/extract.rs) if not already handling .jsonc extensions. Check whether data_file_filter matching .jsonc triggers the TOML→JSON path or needs a separate code path. If .jsonc is not yet handled by the pipeline, a small modification to extract.rs is needed to: detect .jsonc extension → read raw content → strip_jsonc_comments → serde_json::from_str → AstContext::Json.",
+      "assignee": null,
+      "started_at": null,
+      "completed_at": null
+    },
+    {
+      "id": "CFW-004",
+      "title": "Implement MiniflareWorkerRefCollector fact collector",
+      "status": "pending",
+      "depends_on": ["CFW-002"],
+      "objective": "Create MiniflareWorkerRefCollector that detects `new Miniflare(...)` constructor calls in test files and extracts the wrangler config path via two strategies: (1) scanning string literals for `wrangler build -c <config>` commands, (2) scanning for `@soll-wrangler-config <path>` comment directives before the constructor.",
+      "context_files": [
+        "docs/briefs/cloudflare-workers-test-selection.md",
+        "crates/facts/src/custom/jest_mock.rs",
+        "crates/facts/src/custom/traits.rs",
+        "crates/facts/src/custom/registry.rs",
+        "crates/facts/src/custom/mod.rs",
+        "crates/facts/tests/bun_config_collector_tests.rs"
+      ],
+      "interface_contract": "// crates/facts/src/custom/miniflare_worker_ref.rs\n\n/// A reference from a test file to a Miniflare worker's wrangler config.\n#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]\npub struct MiniflareWorkerRef {\n    /// Path to the wrangler config (relative to the test file).\n    /// Extracted from build command -c flag or @soll-wrangler-config directive.\n    pub wrangler_config_path: Option<String>,\n    /// Worker name from the workers[] array name property.\n    pub name: Option<String>,\n}\n\n#[derive(Debug)]\npub struct MiniflareWorkerRefCollector {\n    file_filter: FileFilter,\n}\n\nimpl MiniflareWorkerRefCollector {\n    pub fn new() -> Self;\n}\n\nimpl FactCollector for MiniflareWorkerRefCollector {\n    fn name(&self) -> &str { \"MiniflareWorkerRef\" }\n    fn languages(&self) -> &[Language] { &[Language::TypeScript, Language::JavaScript, Language::TypeScriptReact, Language::JavaScriptReact] }\n    fn ast_requirement(&self) -> AstRequirement { AstRequirement::FullAst }\n    fn file_filter(&self) -> Option<&FileFilter> { Some(&self.file_filter) }\n    fn data_file_filter(&self) -> Option<&FileFilter> { None }\n    fn collect(&self, ctx: &CollectorContext, interner: &mut Interner, diagnostics: &mut DiagnosticBag) -> CollectorOutput;\n}\n\nfile_filter globs: [\"**/*.test.{ts,js,mts,mjs}\", \"**/*.spec.{ts,js,mts,mjs}\", \"**/test/**/*.{ts,js,mts,mjs}\", \"**/tests/**/*.{ts,js,mts,mjs}\"]\nAnnotation key: \"miniflare_worker_refs\"\n\nExtraction strategy 1 (inline build command):\n  Scan all string literals in the file for regex: `wrangler\\s+build` (or `wrangler\\s+deploy\\s+--dry-run`)\n  Extract -c or --config flag value. If no flag: default to \"wrangler.toml\".\n  Only match static string literals (StringLiteral nodes), not template literals.\n\nExtraction strategy 2 (@soll-wrangler-config directive):\n  For each `new Miniflare(...)` call, scan the leading comments directly before the NewExpression statement (or before the scriptPath property in the object literal).\n  Match: `@soll-wrangler-config <path>` where path is the remainder of the line after the tag.\n\nIf neither strategy produces a config path and a Miniflare constructor is present:\n  Emit MiniflareNoConfig diagnostic.\n  Store MiniflareWorkerRef with wrangler_config_path: None.\n\nFor workers[] array: extract each entry as a separate MiniflareWorkerRef.",
+      "test_file": "crates/facts/tests/miniflare_worker_ref_collector_tests.rs",
+      "test_filter": "test(miniflare_worker_ref)",
+      "verify_command": "cargo xtask verify --filter miniflare_worker_ref",
+      "deliverables": [
+        "crates/facts/src/custom/miniflare_worker_ref.rs",
+        "crates/facts/src/custom/mod.rs",
+        "crates/facts/src/custom/registry.rs",
+        "crates/facts/tests/miniflare_worker_ref_collector_tests.rs"
+      ],
+      "smart": {
+        "specific": "Creates miniflare_worker_ref.rs with types and collector. Tests cover: build command with -c flag, build command with --config flag, build command without flag (default wrangler.toml), @soll-wrangler-config directive before constructor, @soll-wrangler-config directive above scriptPath key, both strategies in same file (build command wins), template literal build command (not extracted → falls through to directive), no Miniflare constructor (no annotation), Miniflare constructor without config (MiniflareNoConfig diagnostic), workers[] array extraction, metadata assertions.",
+        "measurable": "cargo xtask verify --filter miniflare_worker_ref exits 0",
+        "actionable": "Yes — follows JestMockCollector pattern for AST walking. String literal scanning is straightforward regex on StringLiteral nodes. Comment scanning uses existing oxc span/comment APIs.",
+        "relevant": "CFW-006 (graph reducer) reads the miniflare_worker_refs annotation.",
+        "timebound": "Yes"
+      },
+      "notes": "The file_filter globs must match test files but not source files. The existing test file conventions in the codebase should be checked — some projects use __tests__/ directories. The glob set should be conservative (match common patterns, not all possible test file locations). The collector should also detect `import { Miniflare } from 'miniflare'` to confirm the file uses Miniflare before scanning for constructors.",
+      "assignee": null,
+      "started_at": null,
+      "completed_at": null
+    },
+    {
+      "id": "CFW-005",
+      "title": "Implement WranglerConfigReducer specifier reducer",
+      "status": "pending",
+      "depends_on": ["CFW-003"],
+      "objective": "Create a SpecifierReducer that rewrites `cloudflare:workers` specifiers to the worker's source entry point by reading the wrangler config path from the Vitest config annotation and resolving the `main` field.",
+      "context_files": [
+        "docs/briefs/cloudflare-workers-test-selection.md",
+        "crates/graph/src/reducer/traits.rs",
+        "crates/graph/src/reducer/types.rs",
+        "crates/graph/src/reducer/builtins/tsconfig_paths.rs",
+        "crates/graph/src/reducer/builtins/mod.rs",
+        "crates/facts/src/custom/wrangler_config.rs",
+        "crates/facts/src/custom/vitest_config.rs"
+      ],
+      "interface_contract": "// crates/graph/src/reducer/builtins/wrangler_config.rs\n\n/// Resolves `cloudflare:workers` specifiers to the worker entry point\n/// declared in wrangler.toml. Reads the wrangler config path from the\n/// vitest_config annotation's configPath (from cloudflareTest({ wrangler: { configPath } })).\n///\n/// Specifier dispatch:\n/// - `cloudflare:workers` → resolve to main field from wrangler config → SpecifierResolution::Resolved\n/// - `cloudflare:test` → SpecifierResolution::External { package_name: \"@cloudflare/vitest-pool-workers\" }\n/// - `cloudflare:*` (other) → SpecifierResolution::External { package_name: format!(\"cloudflare:{suffix}\") }\n/// - non-cloudflare specifiers → SpecifierResolution::Skip\n#[derive(Debug)]\npub struct WranglerConfigReducer;\n\nimpl SpecifierReducer for WranglerConfigReducer {\n    fn name(&self) -> &str { \"WranglerConfig\" }\n    fn cache_scope(&self) -> CacheScope { CacheScope::Global }\n    fn resolve_specifier(&self, specifier: &str, from_file: &Path, ctx: &mut ReducerContext<'_>) -> SpecifierResolution;\n}\n\nResolution logic:\n1. If specifier doesn't start with \"cloudflare:\" → Skip\n2. If \"cloudflare:test\" → External\n3. If \"cloudflare:workers\":\n   a. Find the vitest config annotation that references this test file's project\n   b. Extract the wrangler configPath from cloudflareTest({ wrangler: { configPath } })\n   c. Find the wrangler_config annotation for that config file\n   d. Read the main field → resolve relative to wrangler config dir\n   e. Probe extensions to find the actual file\n   f. Return Resolved { file_id }\n   g. If any step fails → emit appropriate diagnostic, return Unresolved\n4. Other cloudflare:* → External\n\nNote: The vitest_config annotation from VitestConfigCollector must be extended to capture cloudflareTest({ wrangler: { configPath } }). This is a modification to the existing VitestConfigCollector, not a new collector. The implementer should check what the VitestConfig type already captures and add a wrangler_config_path: Option<String> field if missing.",
+      "test_file": "crates/graph/tests/wrangler_config_reducer_tests.rs",
+      "test_filter": "test(wrangler_config_reducer)",
+      "verify_command": "cargo xtask verify --filter wrangler_config_reducer",
+      "deliverables": [
+        "crates/graph/src/reducer/builtins/wrangler_config.rs",
+        "crates/graph/src/reducer/builtins/mod.rs",
+        "crates/graph/tests/wrangler_config_reducer_tests.rs"
+      ],
+      "smart": {
+        "specific": "Creates wrangler_config.rs implementing SpecifierReducer. Tests cover: cloudflare:workers resolved to entry point, cloudflare:test as external, cloudflare:sockets as external, non-cloudflare specifier skipped, missing wrangler config (WranglerConfigMissing diagnostic), missing main field (WranglerMainMissing diagnostic), entry point file not found (WranglerEntryUnresolved diagnostic).",
+        "measurable": "cargo xtask verify --filter wrangler_config_reducer exits 0",
+        "actionable": "Yes — follows TsconfigPathsReducer pattern for annotation-reading specifier resolution. ReducerContext provides facts, interner, file_set, extension_index.",
+        "relevant": "CFW-008 (plugin) registers this reducer. Used by cloudflare:workers test pattern.",
+        "timebound": "Yes"
+      },
+      "notes": "This task may require extending VitestConfig/VitestConfigCollector to capture the cloudflareTest wrangler configPath. Check soll_vitest_config types first. If the field doesn't exist, add wrangler_config_path: Option<String> to VitestConfig and extract it from cloudflareTest({ wrangler: { configPath: '...' } }) in the JS parser. This is a small extension, not a rewrite.",
+      "assignee": null,
+      "started_at": null,
+      "completed_at": null
+    },
+    {
+      "id": "CFW-006",
+      "title": "Implement MiniflareWorkerRefReducer graph reducer",
+      "status": "pending",
+      "depends_on": ["CFW-003", "CFW-004"],
+      "objective": "Create a GraphReducer that reads miniflare_worker_refs annotations and creates edges from test files through the wrangler config to the worker's source entry point, enabling soll's affected-set to include the test when any worker source file changes.",
+      "context_files": [
+        "docs/briefs/cloudflare-workers-test-selection.md",
+        "crates/graph/src/reducer/traits.rs",
+        "crates/graph/src/reducer/types.rs",
+        "crates/graph/src/reducer/builtins/jest_config.rs",
+        "crates/graph/src/reducer/builtins/bun_config.rs",
+        "crates/graph/tests/bun_config_reducer_tests.rs",
+        "crates/facts/src/custom/miniflare_worker_ref.rs",
+        "crates/facts/src/custom/wrangler_config.rs"
+      ],
+      "interface_contract": "// crates/graph/src/reducer/builtins/miniflare_worker_ref.rs\n\n/// GraphReducer that wires Miniflare test files to worker source entry\n/// points via wrangler config.\n///\n/// For each test file with \"miniflare_worker_refs\" annotations:\n/// 1. Reads the wrangler config path from the MiniflareWorkerRef\n/// 2. Finds the wrangler_config annotation for that config file\n/// 3. Reads the main field → source entry point\n/// 4. Creates edges: test file → wrangler config file → source entry point\n///\n/// Edges use EdgeKind::Resolved so soll's transitive closure includes\n/// the full worker dependency tree.\n#[derive(Debug)]\npub struct MiniflareWorkerRefReducer;\n\nimpl MiniflareWorkerRefReducer {\n    pub fn new() -> Self { Self }\n}\n\nimpl GraphReducer for MiniflareWorkerRefReducer {\n    fn name(&self) -> &str { \"MiniflareWorkerRef\" }\n    fn reduce(&self, ctx: &mut ReducerContext<'_>);\n}\n\nReduce logic:\n1. Collect all facts with \"miniflare_worker_refs\" annotations\n2. For each test file with refs:\n   a. For each MiniflareWorkerRef:\n      - If wrangler_config_path is None → skip (diagnostic already emitted by collector)\n      - Resolve config path relative to test file dir\n      - Find the file_id for the config file in the graph\n      - Read the wrangler_config annotation from that config file's facts\n      - Extract main field → resolve entry point relative to config dir\n      - Find the file_id for the entry point (use extension_index/file_set)\n      - Create edge: test_file → config_file (EdgeKind::Resolved)\n      - Create edge: config_file → entry_point (EdgeKind::Resolved)\n      - If config file not in graph: emit WranglerConfigMissing diagnostic\n      - If entry point not in graph: emit WranglerEntryUnresolved diagnostic\n3. Collect all edges, then apply them (avoid borrow conflicts)",
+      "test_file": "crates/graph/tests/miniflare_worker_ref_reducer_tests.rs",
+      "test_filter": "test(miniflare_worker_ref_reducer)",
+      "verify_command": "cargo xtask verify --filter miniflare_worker_ref_reducer",
+      "deliverables": [
+        "crates/graph/src/reducer/builtins/miniflare_worker_ref.rs",
+        "crates/graph/src/reducer/builtins/mod.rs",
+        "crates/graph/tests/miniflare_worker_ref_reducer_tests.rs"
+      ],
+      "smart": {
+        "specific": "Creates miniflare_worker_ref.rs implementing GraphReducer. Tests use synthetic FactsMap + ImportGraph (same pattern as bun_config_reducer_tests). Tests cover: single worker ref → edges created to config and entry point, multiple worker refs → edges for each, missing config file → WranglerConfigMissing diagnostic, missing entry point → WranglerEntryUnresolved diagnostic, wrangler_config_path None → skipped, no miniflare_worker_refs annotations → no-op.",
+        "measurable": "cargo xtask verify --filter miniflare_worker_ref_reducer exits 0",
+        "actionable": "Yes — follows JestConfigReducer/BunConfigReducer pattern for annotation-reading and edge creation.",
+        "relevant": "CFW-007 (service bindings) extends this reducer. CFW-008 (plugin) registers it.",
+        "timebound": "Yes"
+      },
+      "notes": null,
+      "assignee": null,
+      "started_at": null,
+      "completed_at": null
+    },
+    {
+      "id": "CFW-007",
+      "title": "Add service binding resolution to MiniflareWorkerRefReducer",
+      "status": "pending",
+      "depends_on": ["CFW-006"],
+      "objective": "Extend MiniflareWorkerRefReducer to resolve service bindings: build a worker name index from all wrangler_config annotations, follow [[services]] entries transitively, and create edges from test files to bound workers' entry points.",
+      "context_files": [
+        "docs/briefs/cloudflare-workers-test-selection.md",
+        "crates/graph/src/reducer/builtins/miniflare_worker_ref.rs",
+        "crates/facts/src/custom/wrangler_config.rs",
+        "crates/graph/tests/miniflare_worker_ref_reducer_tests.rs"
+      ],
+      "interface_contract": "Extension to MiniflareWorkerRefReducer::reduce():\n\nAfter step 2 (creating direct edges), add service binding resolution:\n\n3. Build worker name index:\n   - Scan all facts for \"wrangler_config\" annotations\n   - Build HashMap<String, (FileId, WranglerConfig)> keyed by worker name\n\n4. For each test file's primary wrangler config:\n   - Read services[] array\n   - For each ServiceBinding { service: target_name }:\n     a. Look up target_name in worker name index\n     b. If found: get target config's main field → entry point\n     c. Create edges: test → target config → target entry point\n     d. Recurse into target config's services (transitive)\n     e. Track visited set to prevent cycles; emit WranglerServiceCycle if depth > 5\n     f. If not found: emit WranglerServiceTargetMissing diagnostic\n\nconst MAX_SERVICE_BINDING_DEPTH: usize = 5;",
+      "test_file": "crates/graph/tests/miniflare_worker_ref_reducer_tests.rs",
+      "test_filter": "test(miniflare_worker_ref_reducer)",
+      "verify_command": "cargo xtask verify --filter miniflare_worker_ref_reducer",
+      "deliverables": [
+        "crates/graph/src/reducer/builtins/miniflare_worker_ref.rs",
+        "crates/graph/tests/miniflare_worker_ref_reducer_tests.rs"
+      ],
+      "smart": {
+        "specific": "Extends reduce() with service binding traversal. New tests added to existing test file: service binding A→B creates edges to B's entry point, transitive A→B→C creates edges to both B and C, service target not found → WranglerServiceTargetMissing diagnostic, cycle detection → WranglerServiceCycle diagnostic at depth 5, empty services array → no additional edges.",
+        "measurable": "cargo xtask verify --filter miniflare_worker_ref_reducer exits 0",
+        "actionable": "Yes — worker name index is a HashMap scan over ctx.facts. Transitive traversal with visited set is standard graph traversal.",
+        "relevant": "CFW-008 (plugin) registers the complete reducer. Service bindings are part of the brief's multi-worker design.",
+        "timebound": "Yes"
+      },
+      "notes": "The service binding resolution should also be used by the WranglerConfigReducer (CFW-005) for the cloudflare:workers specifier path. Consider extracting the worker name index + traversal into a shared helper function used by both reducers. This can be done during implementation if the duplication is clear.",
+      "assignee": null,
+      "started_at": null,
+      "completed_at": null
+    },
+    {
+      "id": "CFW-008",
+      "title": "Implement CloudflarePlugin with auto-detection",
+      "status": "pending",
+      "depends_on": ["CFW-003", "CFW-004", "CFW-005", "CFW-006", "CFW-007"],
+      "objective": "Create CloudflarePlugin implementing the Plugin trait. Auto-detects Cloudflare Workers projects by checking package.json devDependencies for miniflare, @cloudflare/vitest-pool-workers, or wrangler. Registers WranglerConfigCollector, MiniflareWorkerRefCollector, WranglerConfigReducer, and MiniflareWorkerRefReducer.",
+      "context_files": [
+        "docs/briefs/cloudflare-workers-test-selection.md",
+        "crates/plugin/src/traits.rs",
+        "crates/plugin/src/builtins/vitest.rs",
+        "crates/plugin/src/builtins/jest.rs",
+        "crates/plugin/src/builtins/mod.rs",
+        "crates/plugin/src/registry.rs"
+      ],
+      "interface_contract": "// crates/plugin/src/builtins/cloudflare.rs\n\n/// Cloudflare Workers framework plugin.\n///\n/// Contributes wrangler config parsing, Miniflare test-to-worker binding,\n/// cloudflare:* specifier resolution, and service binding traversal.\n///\n/// Auto-detected when package.json devDependencies contain\n/// `miniflare`, `@cloudflare/vitest-pool-workers`, or `wrangler`.\n#[derive(Debug)]\npub struct CloudflarePlugin;\n\nimpl Plugin for CloudflarePlugin {\n    fn name(&self) -> &str { \"cloudflare\" }\n\n    fn features(&self) -> Vec<PluginFeature> {\n        vec![\n            PluginFeature {\n                name: \"config-resolution\".to_string(),\n                description: \"Parse wrangler.toml/jsonc and wire into import graph\".to_string(),\n                default_enabled: true,\n            },\n            PluginFeature {\n                name: \"miniflare-detection\".to_string(),\n                description: \"Detect Miniflare constructors and link tests to worker source\".to_string(),\n                default_enabled: true,\n            },\n            PluginFeature {\n                name: \"specifier-resolution\".to_string(),\n                description: \"Resolve cloudflare:* virtual module specifiers\".to_string(),\n                default_enabled: true,\n            },\n        ]\n    }\n\n    fn fact_collectors(&self, enabled: &HashSet<String>) -> Vec<Box<dyn FactCollector>>;\n    fn specifier_reducers(&self, enabled: &HashSet<String>) -> Vec<(ReducerPhase, Box<dyn SpecifierReducer>)>;\n    fn graph_reducers(&self, enabled: &HashSet<String>) -> Vec<Box<dyn GraphReducer>>;\n    fn enrichment_reducers(&self, _enabled: &HashSet<String>) -> Vec<Box<dyn EnrichmentReducer>> { vec![] }\n}\n\nRegistration: Add to crates/plugin/src/builtins/mod.rs default_plugins() list.\nSpecifier reducer phase: ReducerPhase::Early (before ExactMatch, so cloudflare:workers is resolved before other reducers try it).",
+      "test_file": "crates/plugin/tests/cloudflare_plugin_tests.rs",
+      "test_filter": "test(cloudflare_plugin)",
+      "verify_command": "cargo xtask verify --filter cloudflare_plugin",
+      "deliverables": [
+        "crates/plugin/src/builtins/cloudflare.rs",
+        "crates/plugin/src/builtins/mod.rs",
+        "crates/plugin/tests/cloudflare_plugin_tests.rs"
+      ],
+      "smart": {
+        "specific": "Creates cloudflare.rs implementing Plugin. Registers in mod.rs. Tests cover: plugin name is 'cloudflare', features list is correct, all features enabled → returns all collectors/reducers, config-resolution disabled → no WranglerConfigCollector, miniflare-detection disabled → no MiniflareWorkerRefCollector/Reducer, specifier-resolution disabled → no WranglerConfigReducer.",
+        "measurable": "cargo xtask verify --filter cloudflare_plugin exits 0",
+        "actionable": "Yes — follows VitestPlugin pattern exactly. All collectors/reducers are already implemented.",
+        "relevant": "This is the integration point that activates all Cloudflare Workers support.",
+        "timebound": "Yes"
+      },
+      "notes": null,
+      "assignee": null,
+      "started_at": null,
+      "completed_at": null
+    },
+    {
+      "id": "CFW-009",
+      "title": "Integration tests: Cloudflare Workers test selection end-to-end",
+      "status": "pending",
+      "depends_on": ["CFW-008"],
+      "objective": "Write integration tests that verify the full pipeline: Miniflare test file + wrangler.toml → soll affected correctly selects the test when worker source files change, and does not select when unrelated files change. Also verify cloudflare:workers specifier resolution and service binding traversal.",
+      "context_files": [
+        "docs/briefs/cloudflare-workers-test-selection.md",
+        "crates/integration-tests/tests",
+        "crates/graph/tests/config_pipeline_tests.rs",
+        "crates/graph/tests/facts_pipeline_tests.rs"
+      ],
+      "interface_contract": "// crates/integration-tests/tests/cloudflare_workers_test.rs\n\nTest scenarios (each as a separate #[test]):\n\n1. miniflare_test_selected_when_worker_source_changes:\n   - Setup: wrangler.toml (main = \"src/index.ts\"), src/index.ts imports src/lib/db.ts,\n     test/worker.test.ts has @soll-wrangler-config wrangler.toml + new Miniflare({...})\n   - Assert: soll affected --changed src/lib/db.ts includes test/worker.test.ts\n\n2. miniflare_test_not_selected_for_unrelated_change:\n   - Setup: same as above + unrelated/other.ts not imported by worker\n   - Assert: soll affected --changed unrelated/other.ts does NOT include test/worker.test.ts\n\n3. wrangler_config_change_selects_test:\n   - Setup: same as scenario 1\n   - Assert: soll affected --changed wrangler.toml includes test/worker.test.ts\n\n4. cloudflare_workers_specifier_resolves:\n   - Setup: vitest.config.ts with cloudflareTest({ wrangler: { configPath: \"./wrangler.toml\" } }),\n     wrangler.toml (main = \"src/index.ts\"), test file imports cloudflare:workers\n   - Assert: soll inspect test/worker.test.ts shows edge to src/index.ts\n\n5. service_binding_includes_bound_worker:\n   - Setup: api/wrangler.toml (main = \"api/src/index.ts\", services = [{binding: \"AUTH\", service: \"auth-worker\"}]),\n     auth/wrangler.toml (name = \"auth-worker\", main = \"auth/src/index.ts\"),\n     test has @soll-wrangler-config api/wrangler.toml\n   - Assert: soll affected --changed auth/src/index.ts includes the test\n\n6. direct_import_works_natively:\n   - Setup: test/worker.test.ts has `import worker from \"../src/index\"`, no wrangler config needed\n   - Assert: soll affected --changed src/index.ts includes test/worker.test.ts (existing behavior)\n\n7. miniflare_no_config_diagnostic:\n   - Setup: test file with new Miniflare({}) but no build command and no directive\n   - Assert: diagnostics contain MiniflareNoConfig\n\nUse the integration test patterns from the existing crates/integration-tests/tests/ directory.",
+      "test_file": "crates/integration-tests/tests/cloudflare_workers_test.rs",
+      "test_filter": "test(cloudflare_workers)",
+      "verify_command": "cargo xtask verify --filter cloudflare_workers",
+      "deliverables": [
+        "crates/integration-tests/tests/cloudflare_workers_test.rs"
+      ],
+      "smart": {
+        "specific": "Creates cloudflare_workers_test.rs with 7 integration test scenarios covering the full pipeline. Uses in-memory filesystem fixtures (MemoryFs or git repo fixtures depending on integration test conventions).",
+        "measurable": "cargo xtask verify --filter cloudflare_workers exits 0",
+        "actionable": "Yes — all components are implemented. Integration test patterns established in existing test files.",
+        "relevant": "This is the final verification that all components compose correctly for the brief's verification scenarios.",
+        "timebound": "Yes"
+      },
+      "notes": "Check how existing integration tests set up their fixtures (in-memory vs disk). The vitest_config_deps_test.rs in crates/integration-tests/ is a good reference for how to set up a multi-file scenario with configs and verify affected-set output.",
+      "assignee": null,
+      "started_at": null,
+      "completed_at": null
+    }
+  ]
+}

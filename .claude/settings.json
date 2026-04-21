@@ -1,5 +1,17 @@
 {
   "plansDirectory": "./.claude/plans",
+  "permissions": {
+    "allow": [
+      "Bash(bun:*)",
+      "Bash(bunx:*)",
+      "Bash(cargo:*)",
+      "Bash(gh:*)",
+      "Bash(git:*)",
+      "Bash(rg:*)",
+      "Edit",
+      "Write"
+    ]
+  },
   "enabledPlugins": {
     "superpowers@claude-plugins-official": true
   }

@@ -237,4 +237,4 @@ After post-plan verification passes, use the **finishing-a-development-branch** 
 
 ## General instructions
 
-* Use deno for one-off and inline scripting 
+* **Prefer reusable helper scripts over inline scripts.** When a task calls for scripting (data transforms, file manipulation, code generation, etc.), create a reusable TS script in `scripts/` runnable via `bunx` or `bun run` instead of writing bespoke inline shell or Python scripts. Keep scripts general-purpose and parameterized so they can be reused across tasks. Only use commands allowlisted in `.claude/settings.json`: `bun`, `bunx`, `cargo`, `gh`, `git`.
