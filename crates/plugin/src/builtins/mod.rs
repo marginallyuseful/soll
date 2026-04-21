@@ -6,6 +6,7 @@
 //! reducers belong together and which features gate them.
 
 pub mod bun;
+pub mod cloudflare;
 pub mod dynamic_imports;
 pub mod generated;
 pub mod gha;
@@ -30,6 +31,7 @@ pub fn default_plugins() -> Vec<Box<dyn Plugin>> {
         Box::new(gha::GhaPlugin),
         Box::new(jest::JestPlugin),
         Box::new(vitest::VitestPlugin),
+        Box::new(cloudflare::CloudflarePlugin),
         Box::new(bun::BunPlugin),
         Box::new(dynamic_imports::DynamicImportsPlugin),
         Box::new(generated::GeneratedPlugin::new()),
