@@ -1,0 +1,369 @@
+{
+  "directImportPattern": {
+    "ok": true,
+    "data": {
+      "root": "spikes/vitest-pool-workers/test/worker.test.ts",
+      "nodes": [
+        {
+          "path": "spikes/vitest-pool-workers/src/index.ts",
+          "annotations": {
+            "php.declarations": [],
+            "jest_config": []
+          }
+        },
+        {
+          "path": "spikes/vitest-pool-workers/src/routes/orders.ts",
+          "annotations": {
+            "php.declarations": []
+          }
+        },
+        {
+          "path": "spikes/vitest-pool-workers/src/lib/db.ts",
+          "annotations": {
+            "php.declarations": []
+          }
+        },
+        {
+          "path": "sites/landing/src/test-preload.ts",
+          "annotations": {
+            "php.declarations": []
+          }
+        },
+        {
+          "path": "sites/landing/bunfig.toml",
+          "annotations": {
+            "bun_config": [
+              {
+                "jobKey": "./src/test-preload.ts",
+                "needs": [],
+                "workflow": ""
+              }
+            ]
+          }
+        },
+        {
+          "path": "spikes/vitest-pool-workers/test/worker.test.ts",
+          "annotations": {
+            "php.declarations": []
+          }
+        }
+      ],
+      "edges": [
+        {
+          "from": "spikes/vitest-pool-workers/test/worker.test.ts",
+          "to": "spikes/vitest-pool-workers/src/index.ts",
+          "kind": "Resolved",
+          "isTypeOnly": false,
+          "symbols": []
+        },
+        {
+          "from": "spikes/vitest-pool-workers/test/worker.test.ts",
+          "to": "sites/landing/bunfig.toml",
+          "kind": "Resolved",
+          "isTypeOnly": false,
+          "symbols": []
+        },
+        {
+          "from": "spikes/vitest-pool-workers/src/index.ts",
+          "to": "spikes/vitest-pool-workers/src/routes/orders.ts",
+          "kind": "Resolved",
+          "isTypeOnly": false,
+          "symbols": [
+            "handleOrders"
+          ]
+        },
+        {
+          "from": "sites/landing/bunfig.toml",
+          "to": "sites/landing/src/test-preload.ts",
+          "kind": "Resolved",
+          "isTypeOnly": false,
+          "symbols": []
+        },
+        {
+          "from": "spikes/vitest-pool-workers/src/routes/orders.ts",
+          "to": "spikes/vitest-pool-workers/src/lib/db.ts",
+          "kind": "Resolved",
+          "isTypeOnly": false,
+          "symbols": [
+            "getOrders"
+          ]
+        },
+        {
+          "from": "sites/landing/src/test-preload.ts",
+          "to": "@happy-dom/global-registrator",
+          "kind": "Unresolved",
+          "isTypeOnly": false,
+          "symbols": [
+            "GlobalRegistrator"
+          ]
+        }
+      ],
+      "nodeCount": 6,
+      "edgeCount": 6
+    },
+    "errors": [],
+    "timing": {
+      "totalMs": 221,
+      "listingMs": 24,
+      "diffMs": 0,
+      "topologyMs": 0,
+      "factsMs": 23,
+      "factsParallelMs": 18,
+      "factsMergeMs": 0,
+      "baseGraphMs": 2,
+      "specifierReducers": {
+        "totalMs": 0,
+        "items": [
+          {
+            "name": "Kotlin",
+            "ms": 0
+          },
+          {
+            "name": "Php",
+            "ms": 0
+          },
+          {
+            "name": "Rust",
+            "ms": 0
+          },
+          {
+            "name": "Gha",
+            "ms": 0
+          },
+          {
+            "name": "ExactMatch",
+            "ms": 0
+          },
+          {
+            "name": "FileRelative",
+            "ms": 0
+          },
+          {
+            "name": "ExtensionProbe",
+            "ms": 0
+          },
+          {
+            "name": "VitestAlias",
+            "ms": 0
+          }
+        ]
+      },
+      "graphReducers": {
+        "totalMs": 7,
+        "items": [
+          {
+            "name": "JestConfig",
+            "ms": 3
+          },
+          {
+            "name": "VitestConfig",
+            "ms": 2
+          },
+          {
+            "name": "BunConfig",
+            "ms": 2
+          },
+          {
+            "name": "GeneratedEdge",
+            "ms": 0
+          }
+        ]
+      },
+      "enrichmentReducers": {
+        "totalMs": 72,
+        "items": [
+          {
+            "name": "RustTestFilter",
+            "ms": 63
+          },
+          {
+            "name": "GeneratedFile",
+            "ms": 9
+          }
+        ]
+      },
+      "factCollectors": {
+        "totalMs": 0,
+        "items": [
+          {
+            "name": "PhpExport",
+            "ms": 0
+          },
+          {
+            "name": "RustCfg",
+            "ms": 0
+          },
+          {
+            "name": "RustTest",
+            "ms": 0
+          },
+          {
+            "name": "RustMacroUse",
+            "ms": 0
+          },
+          {
+            "name": "RustVisibility",
+            "ms": 0
+          },
+          {
+            "name": "JestMock",
+            "ms": 0
+          },
+          {
+            "name": "JestConfig",
+            "ms": 0
+          },
+          {
+            "name": "VitestConfig",
+            "ms": 0
+          },
+          {
+            "name": "VitestMock",
+            "ms": 0
+          },
+          {
+            "name": "VitestInSource",
+            "ms": 0
+          },
+          {
+            "name": "BunConfig",
+            "ms": 0
+          },
+          {
+            "name": "BunMock",
+            "ms": 0
+          },
+          {
+            "name": "DynamicRequire",
+            "ms": 0
+          },
+          {
+            "name": "ReactLazy",
+            "ms": 0
+          },
+          {
+            "name": "GeneratedFile",
+            "ms": 0
+          }
+        ]
+      },
+      "affectedMs": 0,
+      "parseProfile": {
+        "fileCount": 0,
+        "p50Us": 0,
+        "p95Us": 0,
+        "outliers": []
+      },
+      "factsCache": {
+        "tier1Hits": 666,
+        "tier2Hits": 0,
+        "misses": 0,
+        "hitRate": 1,
+        "readUs": 150651,
+        "writeUs": 1
+      }
+    }
+  },
+  "cloudflareWorkersPattern": {
+    "ok": true,
+    "data": {
+      "root": "spikes/vitest-pool-workers/test/integration.test.ts",
+      "nodes": [
+        {
+          "path": "sites/landing/bunfig.toml",
+          "annotations": {
+            "bun_config": [
+              {
+                "jobKey": "./src/test-preload.ts",
+                "needs": [],
+                "workflow": ""
+              }
+            ]
+          }
+        },
+        {
+          "path": "spikes/vitest-pool-workers/test/integration.test.ts",
+          "annotations": {
+            "php.declarations": []
+          }
+        },
+        {
+          "path": "sites/landing/src/test-preload.ts",
+          "annotations": {
+            "php.declarations": []
+          }
+        }
+      ],
+      "edges": [
+        {
+          "from": "spikes/vitest-pool-workers/test/integration.test.ts",
+          "to": "cloudflare:workers",
+          "kind": "Unresolved",
+          "isTypeOnly": false,
+          "symbols": [
+            "exports"
+          ]
+        },
+        {
+          "from": "spikes/vitest-pool-workers/test/integration.test.ts",
+          "to": "sites/landing/bunfig.toml",
+          "kind": "Resolved",
+          "isTypeOnly": false,
+          "symbols": []
+        },
+        {
+          "from": "sites/landing/bunfig.toml",
+          "to": "sites/landing/src/test-preload.ts",
+          "kind": "Resolved",
+          "isTypeOnly": false,
+          "symbols": []
+        },
+        {
+          "from": "sites/landing/src/test-preload.ts",
+          "to": "@happy-dom/global-registrator",
+          "kind": "Unresolved",
+          "isTypeOnly": false,
+          "symbols": [
+            "GlobalRegistrator"
+          ]
+        }
+      ],
+      "nodeCount": 3,
+      "edgeCount": 4
+    },
+    "errors": [],
+    "timing": {
+      "totalMs": 60,
+      "listingMs": 26,
+      "diffMs": 0,
+      "topologyMs": 0,
+      "factsMs": 0,
+      "factsParallelMs": 0,
+      "factsMergeMs": 0,
+      "baseGraphMs": 0,
+      "specifierReducers": {
+        "totalMs": 0,
+        "items": []
+      },
+      "graphReducers": {
+        "totalMs": 0,
+        "items": []
+      },
+      "enrichmentReducers": {
+        "totalMs": 0,
+        "items": []
+      },
+      "factCollectors": {
+        "totalMs": 0,
+        "items": []
+      },
+      "affectedMs": 0,
+      "parseProfile": {
+        "fileCount": 0,
+        "p50Us": 0,
+        "p95Us": 0,
+        "outliers": []
+      }
+    }
+  }
+}
