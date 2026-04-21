@@ -5,7 +5,7 @@ on:
     branches: [worktree-polymorphic-napping-rose]
 
 jobs:
-  # Writes a marker file into the stickydisk
+  # Writes a marker file into the stickydisk, then lists contents
   writer:
     runs-on: blacksmith-4vcpu-ubuntu-2404
     steps:
@@ -14,12 +14,28 @@ jobs:
           key: stickydisk-experiment
           path: ~/.experiment
 
-      - name: Write marker
+      - name: List contents before write
         run: |
-          echo "written-by=writer at $(date -u +%T)" > ~/.experiment/marker.txt
-          echo "::notice::writer wrote marker: $(cat ~/.experiment/marker.txt)"
+          echo "::group::Contents of ~/.experiment before write"
+          find ~/.experiment -type f 2>/dev/null | head -50 || echo "(empty)"
+          echo "::endgroup::"
 
-  # Starts at the same time as writer — can it see the marker?
+      - name: Write markers
+        run: |
+          mkdir -p ~/.experiment/bin ~/.experiment/data
+          echo "written-by=writer at $(date -u +%T)" > ~/.experiment/marker.txt
+          echo '#!/bin/sh' > ~/.experiment/bin/fake-binary
+          chmod +x ~/.experiment/bin/fake-binary
+          dd if=/dev/urandom bs=1024 count=10 > ~/.experiment/data/blob.bin 2>/dev/null
+          echo "::notice::writer wrote marker, fake-binary, and blob"
+
+      - name: List contents after write
+        run: |
+          echo "::group::Contents of ~/.experiment after write"
+          find ~/.experiment -type f -exec ls -la {} \; 2>/dev/null | head -50
+          echo "::endgroup::"
+
+  # Starts at the same time as writer — can it see prior run's data?
   concurrent-reader:
     runs-on: blacksmith-4vcpu-ubuntu-2404
     steps:
@@ -28,15 +44,20 @@ jobs:
           key: stickydisk-experiment
           path: ~/.experiment
 
-      - name: Read marker
+      - name: Check contents
         run: |
-          if [ -f ~/.experiment/marker.txt ]; then
-            echo "::notice::concurrent-reader sees marker: $(cat ~/.experiment/marker.txt)"
-          else
-            echo "::notice::concurrent-reader sees NO marker"
-          fi
+          echo "::group::Contents of ~/.experiment"
+          find ~/.experiment -type f -exec ls -la {} \; 2>/dev/null | head -50 || echo "(empty)"
+          echo "::endgroup::"
+          for f in marker.txt bin/fake-binary data/blob.bin; do
+            if [ -e ~/.experiment/$f ]; then
+              echo "::notice::concurrent-reader sees $f"
+            else
+              echo "::warning::concurrent-reader MISSING $f"
+            fi
+          done
 
-  # Waits for writer to finish — can it see the marker?
+  # Waits for writer to finish — can it see the committed data?
   sequential-reader:
     needs: writer
     runs-on: blacksmith-4vcpu-ubuntu-2404
@@ -46,10 +67,15 @@ jobs:
           key: stickydisk-experiment
           path: ~/.experiment
 
-      - name: Read marker
+      - name: Check contents
         run: |
-          if [ -f ~/.experiment/marker.txt ]; then
-            echo "::notice::sequential-reader sees marker: $(cat ~/.experiment/marker.txt)"
-          else
-            echo "::notice::sequential-reader sees NO marker"
-          fi
+          echo "::group::Contents of ~/.experiment"
+          find ~/.experiment -type f -exec ls -la {} \; 2>/dev/null | head -50 || echo "(empty)"
+          echo "::endgroup::"
+          for f in marker.txt bin/fake-binary data/blob.bin; do
+            if [ -e ~/.experiment/$f ]; then
+              echo "::notice::sequential-reader sees $f"
+            else
+              echo "::warning::sequential-reader MISSING $f"
+            fi
+          done
