@@ -50,11 +50,6 @@ jobs:
 
       - run: mkdir -p ~/.local/bin
 
-      - uses: useblacksmith/stickydisk@v1
-        with:
-          key: mise
-          path: ~/.local/share/mise
-
       - uses: ./.github/actions/mise
         with:
           install_args: "rust github:nextest-rs/nextest"
@@ -87,11 +82,6 @@ jobs:
         id: checkout
 
       - run: mkdir -p ~/.local/bin
-
-      - uses: useblacksmith/stickydisk@v1
-        with:
-          key: mise
-          path: ~/.local/share/mise
 
       - uses: ./.github/actions/mise
         with:
@@ -158,12 +148,6 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - uses: useblacksmith/stickydisk@v1
-        if: runner.os == 'Linux'
-        with:
-          key: mise
-          path: ~/.local/share/mise
-
       - uses: ./.github/actions/mise
         with:
           install_args: "rust github:nextest-rs/nextest"
@@ -216,12 +200,6 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v6
-
-      - uses: useblacksmith/stickydisk@v1
-        if: runner.os == 'Linux'
-        with:
-          key: mise
-          path: ~/.local/share/mise
 
       - uses: ./.github/actions/mise
         with:
@@ -277,11 +255,6 @@ jobs:
           name: napi-linux-x64-gnu
           path: crates/napi
 
-      - uses: useblacksmith/stickydisk@v1
-        with:
-          key: mise
-          path: ~/.local/share/mise
-
       - uses: ./.github/actions/mise
         with:
           install_args: "node bun"
@@ -321,11 +294,6 @@ jobs:
         with:
           path: artifacts
           pattern: napi-*
-
-      - uses: useblacksmith/stickydisk@v1
-        with:
-          key: mise
-          path: ~/.local/share/mise
 
       - uses: ./.github/actions/mise
         with:
@@ -478,11 +446,6 @@ jobs:
 
       - run: mkdir -p ~/.local/share/com.vercel.cli
 
-      - uses: useblacksmith/stickydisk@v1
-        with:
-          key: mise
-          path: ~/.local/share/mise
-
       - uses: ./.github/actions/mise
         with:
           install_args: "node bun"
@@ -540,11 +503,6 @@ jobs:
       - uses: actions/checkout@v6
 
       - run: mkdir -p ~/.local/share/com.vercel.cli
-
-      - uses: useblacksmith/stickydisk@v1
-        with:
-          key: mise
-          path: ~/.local/share/mise
 
       - uses: ./.github/actions/mise
         with:
