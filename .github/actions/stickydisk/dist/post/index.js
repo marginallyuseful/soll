@@ -36597,8 +36597,14 @@ async function flushBlockDevice(devicePath) {
         core.info(`guest flush failed for ${devicePath} after ${duration}ms: ${errorMsg}`);
     }
 }
+function resolveTilde(p) {
+    if (p && p.startsWith("~/")) {
+        return (process.env.HOME || "/home/runner") + p.slice(1);
+    }
+    return p;
+}
 async function run() {
-    const stickyDiskPath = (0,core.getState)("STICKYDISK_PATH");
+    const stickyDiskPath = resolveTilde((0,core.getState)("STICKYDISK_PATH"));
     const exposeId = (0,core.getState)("STICKYDISK_EXPOSE_ID");
     const stickyDiskKey = (0,core.getState)("STICKYDISK_KEY");
     const stickyDiskErrorState = (0,core.getState)("STICKYDISK_ERROR");
