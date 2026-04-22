@@ -18786,43 +18786,47 @@ var exec = __toESM(require_exec(), 1);
 import { existsSync } from "fs";
 import { join } from "path";
 var HOME = process.env["HOME"] ?? "/root";
-var MISE_INSTALL_DIR = join(HOME, ".local/bin");
-var MISE_DATA_DIR = process.env["MISE_DATA_DIR"] ?? join(HOME, ".local/share/mise");
+var MISE_DATA_DIR = join(HOME, "mise-cache");
+var MISE_INSTALL_DIR = join(MISE_DATA_DIR, "bin");
 var MISE_SHIMS_DIR = join(MISE_DATA_DIR, "shims");
+var RUSTUP_HOME = join(MISE_DATA_DIR, "rustup");
 async function run() {
-  const installArgs = core.getInput("install_args");
-  await installMise();
-  const args = ["install"];
-  if (installArgs) {
-    args.push(...installArgs.split(/\s+/));
-  }
-  await runMise(args);
+  const cached = await installMise();
+  await runMise(["install"]);
   addToPath();
+  core.setOutput("cache-hit", cached ? "true" : "false");
 }
 async function installMise() {
   if (existsSync(join(MISE_INSTALL_DIR, "mise"))) {
     core.info("mise binary already present, skipping install");
-    return;
+    return true;
   }
   core.info("Installing mise...");
-  await exec.exec("bash", ["-c", "curl -fsSL https://mise.jdx.dev/install.sh | bash"]);
+  await exec.exec("bash", ["-c", "curl -fsSL https://mise.jdx.dev/install.sh | bash"], {
+    env: { ...process.env, MISE_INSTALL_PATH: join(MISE_INSTALL_DIR, "mise"), RUSTUP_HOME }
+  });
+  return false;
 }
 async function runMise(args) {
   const miseBin = join(MISE_INSTALL_DIR, "mise");
   await exec.exec(miseBin, args, {
     env: {
       ...process.env,
+      MISE_DATA_DIR,
       MISE_YES: "1",
       MISE_LOG_LEVEL: process.env["MISE_LOG_LEVEL"] ?? "info",
-      MISE_TRUSTED_CONFIG_PATHS: process.env["GITHUB_WORKSPACE"] ?? ""
+      MISE_TRUSTED_CONFIG_PATHS: process.env["GITHUB_WORKSPACE"] ?? "",
+      RUSTUP_HOME
     }
   });
 }
 function addToPath() {
   core.addPath(MISE_INSTALL_DIR);
   core.addPath(MISE_SHIMS_DIR);
+  core.exportVariable("MISE_DATA_DIR", MISE_DATA_DIR);
+  core.exportVariable("RUSTUP_HOME", RUSTUP_HOME);
 }
 run().catch((err) => core.setFailed(err instanceof Error ? err.message : String(err)));
 
-//# debugId=00A13F4422BA0F0864756E2164756E21
+//# debugId=473E30866C1D99F364756E2164756E21
 //# sourceMappingURL=index.js.map

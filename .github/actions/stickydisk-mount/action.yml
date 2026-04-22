@@ -1,0 +1,12 @@
+name: "Stickydisk Mount"
+description: "Mount a Blacksmith sticky disk. No auto-commit — use stickydisk-commit explicitly."
+inputs:
+  key:
+    description: "A unique key to identify the sticky disk"
+    required: true
+  path:
+    description: "The path at which to mount the sticky disk"
+    required: true
+runs:
+  using: "node24"
+  main: "index.js"

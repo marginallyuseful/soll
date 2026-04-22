@@ -50,14 +50,14 @@ jobs:
 
       - run: mkdir -p ~/.local/bin
 
-      - uses: useblacksmith/stickydisk@v1
+      - uses: ./.github/actions/stickydisk-mount
+        id: stickydisk-mise
         with:
-          key: mise-scope
-          path: ~/.local/share/mise
+          key: marginallyuseful/soll-mise-${{ runner.arch }}
+          path: ~/mise-cache
 
       - uses: ./.github/actions/mise
-        with:
-          install_args: "rust github:nextest-rs/nextest"
+        id: mise
 
       - uses: ./.github/actions/soll
         id: scope
@@ -66,6 +66,13 @@ jobs:
 
       - name: Check generated file freshness
         run: ~/.local/bin/soll check generated --strict
+
+      - uses: ./.github/actions/stickydisk-commit
+        if: steps.mise.outputs.cache-hit != 'true'
+        with:
+          expose-id: ${{ steps.stickydisk-mise.outputs.expose-id }}
+          key: marginallyuseful/soll-mise-${{ runner.arch }}
+          path: ~/mise-cache
 
   # ─── Crate checks (fmt + clippy + scoped nextest) ────────────────
   check-crates:
@@ -88,23 +95,21 @@ jobs:
 
       - run: mkdir -p ~/.local/bin
 
-      - uses: useblacksmith/stickydisk@v1
+      - uses: ./.github/actions/stickydisk-mount
         with:
-          key: mise-check-crates
-          path: ~/.local/share/mise
+          key: marginallyuseful/soll-mise-${{ runner.arch }}
+          path: ~/mise-cache
 
       - uses: ./.github/actions/mise
-        with:
-          install_args: "rust github:nextest-rs/nextest"
 
       - run: rustup component add rustfmt clippy
 
-      - uses: useblacksmith/stickydisk@v1
+      - uses: ./.github/actions/stickydisk
         with:
           key: cargo-registry
           path: ~/.cargo/registry
 
-      - uses: useblacksmith/stickydisk@v1
+      - uses: ./.github/actions/stickydisk
         with:
           key: check-crates
           path: target
@@ -134,44 +139,6 @@ jobs:
             --exclude soll-napi \
             --exclude soll-jni
 
-  # ─── Generated file freshness ─────────────────────────────────────
-  check-generated:
-    if: github.event_name != 'workflow_dispatch'
-    runs-on: blacksmith-4vcpu-ubuntu-2404
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          fetch-depth: 1
-
-      - run: mkdir -p ~/.local/bin
-
-      - uses: useblacksmith/stickydisk@v1
-        with:
-          key: mise-scope
-          path: ~/.local/share/mise
-
-      - uses: ./.github/actions/mise
-        with:
-          install_args: "rust"
-
-      - uses: useblacksmith/stickydisk@v1
-        with:
-          key: cargo-registry
-          path: ~/.cargo/registry
-
-      - uses: useblacksmith/stickydisk@v1
-        with:
-          key: check-generated
-          path: target
-
-      - name: Build soll
-        run: |
-          cargo build --release --bin soll
-          cp target/release/soll ~/.local/bin/
-
-      - name: Check generated file freshness
-        run: soll check generated --strict
-
   # ─── Build matrix ─────────────────────────────────────────────────
   build-cli:
     needs: scope
@@ -196,26 +163,23 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - run: mkdir -p ~/.local/bin
-        if: runner.os == 'Linux'
-
-      - uses: useblacksmith/stickydisk@v1
+      - uses: ./.github/actions/stickydisk-mount
+        id: stickydisk-mise
         if: runner.os == 'Linux'
         with:
-          key: mise-cli-${{ matrix.target }}
-          path: ~/.local/share/mise
+          key: marginallyuseful/soll-mise-${{ runner.arch }}
+          path: ~/mise-cache
 
       - uses: ./.github/actions/mise
-        with:
-          install_args: "rust github:nextest-rs/nextest"
+        id: mise
 
-      - uses: useblacksmith/stickydisk@v1
+      - uses: ./.github/actions/stickydisk
         if: runner.os == 'Linux'
         with:
           key: cargo-registry
           path: ~/.cargo/registry
 
-      - uses: useblacksmith/stickydisk@v1
+      - uses: ./.github/actions/stickydisk
         if: runner.os == 'Linux'
         with:
           key: cli-${{ matrix.target }}
@@ -233,6 +197,13 @@ jobs:
       - uses: ./.github/actions/build-cli
         with:
           target: ${{ matrix.target }}
+
+      - uses: ./.github/actions/stickydisk-commit
+        if: runner.os == 'Linux' && steps.mise.outputs.cache-hit != 'true'
+        with:
+          expose-id: ${{ steps.stickydisk-mise.outputs.expose-id }}
+          key: marginallyuseful/soll-mise-${{ runner.arch }}
+          path: ~/mise-cache
 
   build-napi:
     needs: scope
@@ -258,26 +229,23 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - run: mkdir -p ~/.local/bin
-        if: runner.os == 'Linux'
-
-      - uses: useblacksmith/stickydisk@v1
+      - uses: ./.github/actions/stickydisk-mount
+        id: stickydisk-mise
         if: runner.os == 'Linux'
         with:
-          key: mise-napi-${{ matrix.target }}
-          path: ~/.local/share/mise
+          key: marginallyuseful/soll-mise-${{ runner.arch }}
+          path: ~/mise-cache
 
       - uses: ./.github/actions/mise
-        with:
-          install_args: "rust github:nextest-rs/nextest"
+        id: mise
 
-      - uses: useblacksmith/stickydisk@v1
+      - uses: ./.github/actions/stickydisk
         if: runner.os == 'Linux'
         with:
           key: cargo-registry
           path: ~/.cargo/registry
 
-      - uses: useblacksmith/stickydisk@v1
+      - uses: ./.github/actions/stickydisk
         if: runner.os == 'Linux'
         with:
           key: napi-${{ matrix.target }}
@@ -295,6 +263,13 @@ jobs:
       - uses: ./.github/actions/build-napi
         with:
           target: ${{ matrix.target }}
+
+      - uses: ./.github/actions/stickydisk-commit
+        if: runner.os == 'Linux' && steps.mise.outputs.cache-hit != 'true'
+        with:
+          expose-id: ${{ steps.stickydisk-mise.outputs.expose-id }}
+          key: marginallyuseful/soll-mise-${{ runner.arch }}
+          path: ~/mise-cache
 
   # ─── Check workspace packages ─────────────────────────────────────
   check-packages:
@@ -316,24 +291,17 @@ jobs:
         with:
           fetch-depth: 1
 
-      - uses: ./.github/actions/soll-checkout
-        id: checkout
-
       - uses: actions/download-artifact@v8
         with:
           name: napi-linux-x64-gnu
           path: crates/napi
 
-      - run: mkdir -p ~/.local/bin
-
-      - uses: useblacksmith/stickydisk@v1
+      - uses: ./.github/actions/stickydisk
         with:
-          key: mise-check-packages
-          path: ~/.local/share/mise
+          key: marginallyuseful/soll-mise-${{ runner.arch }}
+          path: ~/mise-cache
 
       - uses: ./.github/actions/mise
-        with:
-          install_args: "node bun"
 
       - run: bun install --frozen-lockfile
       - run: bun run format:check
@@ -371,16 +339,12 @@ jobs:
           path: artifacts
           pattern: napi-*
 
-      - run: mkdir -p ~/.local/bin
-
-      - uses: useblacksmith/stickydisk@v1
+      - uses: ./.github/actions/stickydisk
         with:
-          key: mise-publish-npm
-          path: ~/.local/share/mise
+          key: marginallyuseful/soll-mise-${{ runner.arch }}
+          path: ~/mise-cache
 
       - uses: ./.github/actions/mise
-        with:
-          install_args: "node bun"
 
       - name: Determine version and registry
         id: config
@@ -527,16 +491,14 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - run: mkdir -p ~/.local/bin ~/.local/share/com.vercel.cli
+      - run: mkdir -p ~/.local/share/com.vercel.cli
 
-      - uses: useblacksmith/stickydisk@v1
+      - uses: ./.github/actions/stickydisk
         with:
-          key: mise-deploy-site
-          path: ~/.local/share/mise
+          key: marginallyuseful/soll-mise-${{ runner.arch }}
+          path: ~/mise-cache
 
       - uses: ./.github/actions/mise
-        with:
-          install_args: "node bun"
 
       - run: bun install --frozen-lockfile
 
@@ -590,16 +552,14 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - run: mkdir -p ~/.local/bin ~/.local/share/com.vercel.cli
+      - run: mkdir -p ~/.local/share/com.vercel.cli
 
-      - uses: useblacksmith/stickydisk@v1
+      - uses: ./.github/actions/stickydisk
         with:
-          key: mise-deploy-site
-          path: ~/.local/share/mise
+          key: marginallyuseful/soll-mise-${{ runner.arch }}
+          path: ~/mise-cache
 
       - uses: ./.github/actions/mise
-        with:
-          install_args: "node bun"
 
       - run: bun install --frozen-lockfile
 

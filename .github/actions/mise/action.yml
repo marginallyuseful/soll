@@ -1,11 +1,9 @@
 name: "Setup mise"
 description: "Install mise, install tools, and add shims to PATH"
 
-inputs:
-  install_args:
-    description: "Arguments passed to `mise install` (e.g. 'node pnpm rust')"
-    required: false
-    default: ""
+outputs:
+  cache-hit:
+    description: "'true' if mise binary was already present (stickydisk cache hit)"
 
 runs:
   using: "node24"

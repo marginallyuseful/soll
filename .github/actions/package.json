@@ -1,6 +1,7 @@
 {
   "name": "@marginallyuseful/soll-actions",
   "private": true,
+  "type": "module",
   "scripts": {
     "build": "bun run build.mjs",
     "test": "bun test"
