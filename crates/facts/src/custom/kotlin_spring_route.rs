@@ -6,11 +6,15 @@
 //! `@PatchMapping` annotations. Composed class-prefix + method-path pairs are stored
 //! as a `"spring.route"` JSON annotation on the collector output.
 
-use soll_core::{category::Language, DiagnosticBag, Interner};
+use soll_core::{category::Language, AnnotationKey, DiagnosticBag, Interner, TypeTag};
 
 use crate::custom::traits::{
     AstContext, AstRequirement, CollectorContext, CollectorOutput, FactCollector,
 };
+
+/// Typed annotation key for Spring route annotations extracted from Kotlin controllers.
+pub const SPRING_ROUTE: AnnotationKey<Vec<SpringRoute>> =
+    AnnotationKey::new("spring.route", TypeTag::VecSpringRoute);
 
 /// The languages handled by `KotlinSpringRouteCollector`.
 ///
@@ -108,7 +112,7 @@ impl FactCollector for KotlinSpringRouteCollector {
         }
 
         let mut output = CollectorOutput::default();
-        output.annotations.set("spring.route", &routes);
+        output.annotations.set_typed(&SPRING_ROUTE, &routes);
         output
     }
 }

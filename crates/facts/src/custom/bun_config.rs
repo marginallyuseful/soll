@@ -14,11 +14,15 @@
 //! [`data_file_filter`]: BunConfigCollector::data_file_filter
 //! [`collect`]: BunConfigCollector::collect
 
-use soll_core::{category::Language, DiagnosticBag, Interner};
+use soll_core::{category::Language, AnnotationKey, DiagnosticBag, Interner, TypeTag};
 
 use crate::custom::traits::{
     AstContext, AstRequirement, CollectorContext, CollectorOutput, FactCollector, FileFilter,
 };
+
+/// Typed annotation key for Bun test configuration extracted from `bunfig.toml`.
+pub const BUN_CONFIG: AnnotationKey<BunTestConfig> =
+    AnnotationKey::new("bun_config", TypeTag::BunConfig);
 
 /// Bun test runner configuration extracted from a `bunfig.toml` file.
 ///
@@ -150,7 +154,7 @@ impl FactCollector for BunConfigCollector {
         let config = extract_bun_test_config(value);
 
         let mut output = CollectorOutput::default();
-        output.annotations.set("bun_config", &config);
+        output.annotations.set_typed(&BUN_CONFIG, &config);
         output
     }
 }

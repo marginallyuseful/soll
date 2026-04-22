@@ -13,7 +13,7 @@
 
 use std::collections::HashMap;
 
-use soll_core::{category::Language, DiagnosticBag, Interner};
+use soll_core::{category::Language, AnnotationKey, DiagnosticBag, Interner, TypeTag};
 
 use crate::custom::traits::{
     AstContext, AstRequirement, CollectorContext, CollectorOutput, FactCollector,
@@ -25,14 +25,15 @@ use crate::custom::traits::{
 /// `CollectorOutput::default()`.
 static RUST_LANGUAGES: &[Language] = &[Language::Rust];
 
-/// The `rust.nested_visibility` annotation key.
+/// Typed annotation key for nested-module visibility modifiers.
 ///
 /// The value is a `HashMap<String, String>` mapping each specifier string
 /// (the leaf name from a `use_declaration` or `mod_item` inside a nested
 /// module body) to the full text of its visibility modifier (`"pub"`,
 /// `"pub(crate)"`, `"pub(super)"`, etc.). Items without an explicit
 /// visibility modifier are omitted.
-pub const RUST_NESTED_VISIBILITY_KEY: &str = "rust.nested_visibility";
+pub const RUST_NESTED_VISIBILITY: AnnotationKey<HashMap<String, String>> =
+    AnnotationKey::new("rust.nested_visibility", TypeTag::HashMapStringString);
 
 /// Extracts visibility modifiers on items inside inline module bodies.
 ///
@@ -122,7 +123,7 @@ impl FactCollector for RustVisibilityCollector {
         let mut output = CollectorOutput::default();
         output
             .annotations
-            .set(RUST_NESTED_VISIBILITY_KEY, &nested_visibility);
+            .set_typed(&RUST_NESTED_VISIBILITY, &nested_visibility);
         output
     }
 }

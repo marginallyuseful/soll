@@ -256,9 +256,7 @@ mod rust_macro_use {
 
 mod rust_visibility {
     use super::*;
-    use soll_facts::custom::rust_visibility::{
-        RustVisibilityCollector, RUST_NESTED_VISIBILITY_KEY,
-    };
+    use soll_facts::custom::rust_visibility::{RustVisibilityCollector, RUST_NESTED_VISIBILITY};
 
     fn make_collector() -> RustVisibilityCollector {
         RustVisibilityCollector::new()
@@ -339,7 +337,7 @@ mod rust_visibility {
     fn extracts_pub_crate_use_inside_inline_mod() {
         let source = "pub mod outer {\n    pub(crate) use inner::Foo;\n}\n";
         let (annotations, _) = collect(source);
-        let vis: Option<HashMap<String, String>> = annotations.get(RUST_NESTED_VISIBILITY_KEY);
+        let vis: Option<HashMap<String, String>> = annotations.get_typed(&RUST_NESTED_VISIBILITY);
         let vis = vis.expect("rust.nested_visibility should be present");
         assert_eq!(
             vis.get("Foo").map(String::as_str),
@@ -352,7 +350,7 @@ mod rust_visibility {
     fn extracts_pub_super_mod_inside_inline_mod() {
         let source = "mod outer {\n    pub(super) mod helper;\n}\n";
         let (annotations, _) = collect(source);
-        let vis: Option<HashMap<String, String>> = annotations.get(RUST_NESTED_VISIBILITY_KEY);
+        let vis: Option<HashMap<String, String>> = annotations.get_typed(&RUST_NESTED_VISIBILITY);
         let vis = vis.expect("rust.nested_visibility should be present");
         assert_eq!(
             vis.get("helper").map(String::as_str),
@@ -365,7 +363,7 @@ mod rust_visibility {
     fn extracts_plain_pub_use_inside_inline_mod() {
         let source = "pub mod api {\n    pub use crate::types::Request;\n}\n";
         let (annotations, _) = collect(source);
-        let vis: Option<HashMap<String, String>> = annotations.get(RUST_NESTED_VISIBILITY_KEY);
+        let vis: Option<HashMap<String, String>> = annotations.get_typed(&RUST_NESTED_VISIBILITY);
         let vis = vis.expect("rust.nested_visibility should be present");
         assert_eq!(
             vis.get("Request").map(String::as_str),
@@ -378,7 +376,7 @@ mod rust_visibility {
     fn ignores_items_without_visibility_modifier() {
         let source = "mod internal {\n    use std::fmt;\n    mod helper;\n}\n";
         let (annotations, _) = collect(source);
-        let vis: Option<HashMap<String, String>> = annotations.get(RUST_NESTED_VISIBILITY_KEY);
+        let vis: Option<HashMap<String, String>> = annotations.get_typed(&RUST_NESTED_VISIBILITY);
         assert!(
             vis.is_none() || vis.unwrap().is_empty(),
             "no visibility annotation should be emitted when no items have explicit visibility"
@@ -400,7 +398,7 @@ mod rust_visibility {
         let source =
             "pub mod exports {\n    pub use crate::Foo;\n    pub(crate) use crate::Bar;\n    pub mod sub;\n}\n";
         let (annotations, _) = collect(source);
-        let vis: Option<HashMap<String, String>> = annotations.get(RUST_NESTED_VISIBILITY_KEY);
+        let vis: Option<HashMap<String, String>> = annotations.get_typed(&RUST_NESTED_VISIBILITY);
         let vis = vis.expect("rust.nested_visibility should be present");
         assert_eq!(
             vis.get("Foo").map(String::as_str),

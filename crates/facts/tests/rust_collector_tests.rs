@@ -66,7 +66,7 @@ fn collect_rust(
 
 mod rust_cfg_collector {
     use super::*;
-    use soll_facts::custom::rust_cfg::{RustCfgCollector, RUST_CFG_KEY};
+    use soll_facts::custom::rust_cfg::{RustCfgCollector, RUST_CFG};
     use std::collections::HashMap;
 
     fn make_collector() -> RustCfgCollector {
@@ -139,7 +139,7 @@ mod tests {
         let c = make_collector();
         let (annotations, _) = collect_rust(&c, source);
 
-        let cfg: Option<HashMap<String, String>> = annotations.get(RUST_CFG_KEY);
+        let cfg: Option<HashMap<String, String>> = annotations.get_typed(&RUST_CFG);
         assert!(
             cfg.is_some(),
             "should have rust.cfg annotation for block-level #[cfg(test)]"
@@ -167,7 +167,7 @@ mod tests {
         let c = make_collector();
         let (annotations, _) = collect_rust(&c, source);
 
-        let cfg: Option<HashMap<String, String>> = annotations.get(RUST_CFG_KEY);
+        let cfg: Option<HashMap<String, String>> = annotations.get_typed(&RUST_CFG);
         // std::fmt is outside the cfg(test) block — it should NOT appear in the map.
         if let Some(cfg_map) = cfg {
             // "fmt" is from `use std::fmt` outside the mod — must not be in the map.
@@ -224,7 +224,7 @@ mod tests {
         let c = make_collector();
         let (annotations, _) = collect_rust(&c, source);
 
-        let cfg: Option<HashMap<String, String>> = annotations.get(RUST_CFG_KEY);
+        let cfg: Option<HashMap<String, String>> = annotations.get_typed(&RUST_CFG);
         assert!(
             cfg.is_some(),
             "should have rust.cfg for multiple uses in block"
@@ -244,7 +244,7 @@ mod tests {
 mod rust_test_detector {
     use super::*;
     use soll_facts::custom::rust_test::{
-        RustTestDetector, RUST_HAS_TEST_MODULE_KEY, RUST_TEST_FN_COUNT_KEY,
+        RustTestDetector, RUST_HAS_TEST_MODULE, RUST_TEST_FN_COUNT,
     };
 
     fn make_collector() -> RustTestDetector {
@@ -321,7 +321,7 @@ mod tests {
         let c = make_collector();
         let (annotations, _) = collect_rust(&c, source);
 
-        let has_test_module: Option<bool> = annotations.get(RUST_HAS_TEST_MODULE_KEY);
+        let has_test_module: Option<bool> = annotations.get_typed(&RUST_HAS_TEST_MODULE);
         assert_eq!(
             has_test_module,
             Some(true),
@@ -354,7 +354,7 @@ mod tests;
         let c = make_collector();
         let (annotations, _) = collect_rust(&c, source);
 
-        let has_test_module: Option<bool> = annotations.get(RUST_HAS_TEST_MODULE_KEY);
+        let has_test_module: Option<bool> = annotations.get_typed(&RUST_HAS_TEST_MODULE);
         assert!(
             has_test_module.is_none() || has_test_module == Some(false),
             "file-based mod declaration should not set has_test_module"
@@ -377,7 +377,7 @@ fn not_a_test() {}
         let c = make_collector();
         let (annotations, _) = collect_rust(&c, source);
 
-        let count: Option<u32> = annotations.get(RUST_TEST_FN_COUNT_KEY);
+        let count: Option<u32> = annotations.get_typed(&RUST_TEST_FN_COUNT);
         assert_eq!(count, Some(2), "should count two #[test] functions");
     }
 
@@ -404,7 +404,7 @@ mod tests {
         let c = make_collector();
         let (annotations, _) = collect_rust(&c, source);
 
-        let count: Option<u32> = annotations.get(RUST_TEST_FN_COUNT_KEY);
+        let count: Option<u32> = annotations.get_typed(&RUST_TEST_FN_COUNT);
         assert_eq!(
             count,
             Some(2),
@@ -421,7 +421,7 @@ pub fn sub(a: i32, b: i32) -> i32 { a - b }
         let c = make_collector();
         let (annotations, _) = collect_rust(&c, source);
 
-        let count: Option<u32> = annotations.get(RUST_TEST_FN_COUNT_KEY);
+        let count: Option<u32> = annotations.get_typed(&RUST_TEST_FN_COUNT);
         assert!(
             count.is_none(),
             "no test functions means no test_fn_count annotation"
@@ -448,8 +448,8 @@ mod tests {
         let c = make_collector();
         let (annotations, _) = collect_rust(&c, source);
 
-        let has_test_module: Option<bool> = annotations.get(RUST_HAS_TEST_MODULE_KEY);
-        let count: Option<u32> = annotations.get(RUST_TEST_FN_COUNT_KEY);
+        let has_test_module: Option<bool> = annotations.get_typed(&RUST_HAS_TEST_MODULE);
+        let count: Option<u32> = annotations.get_typed(&RUST_TEST_FN_COUNT);
 
         assert_eq!(has_test_module, Some(true));
         assert_eq!(count, Some(1));
@@ -473,7 +473,7 @@ mod tests {
         let c = make_collector();
         let (annotations, _) = collect_rust(&c, source);
 
-        let count: Option<u32> = annotations.get(RUST_TEST_FN_COUNT_KEY);
+        let count: Option<u32> = annotations.get_typed(&RUST_TEST_FN_COUNT);
         assert_eq!(
             count,
             Some(3),

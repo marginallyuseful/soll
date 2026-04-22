@@ -18,12 +18,22 @@
 //! [`file_filter`]: VitestConfigCollector::file_filter
 //! [`data_file_filter`]: VitestConfigCollector::data_file_filter
 
-use soll_core::{category::Language, Diagnostic, DiagnosticBag, ErrorCode, Interner};
+use soll_core::{
+    category::Language, AnnotationKey, Diagnostic, DiagnosticBag, ErrorCode, Interner, TypeTag,
+};
 use soll_vitest_config::{parse_js, parse_workspace_js, parse_workspace_json};
 
 use crate::custom::traits::{
     AstContext, AstRequirement, CollectorContext, CollectorOutput, FactCollector, FileFilter,
 };
+
+/// Typed annotation key for Vitest configuration extracted from `vitest.config.*` files.
+pub const VITEST_CONFIG: AnnotationKey<soll_vitest_config::VitestConfig> =
+    AnnotationKey::new("vitest_config", TypeTag::VitestConfig);
+
+/// Typed annotation key for Vitest workspace configuration extracted from `vitest.workspace.*` files.
+pub const VITEST_WORKSPACE: AnnotationKey<soll_vitest_config::VitestWorkspace> =
+    AnnotationKey::new("vitest_workspace", TypeTag::VitestWorkspace);
 
 /// Extracts Vitest configuration from `vitest.config.*` and `vitest.workspace.*` files.
 ///
@@ -187,7 +197,7 @@ impl FactCollector for VitestConfigCollector {
                     emit_workspace_diagnostics(&workspace, diagnostics);
 
                     let mut output = CollectorOutput::default();
-                    output.annotations.set("vitest_workspace", &workspace);
+                    output.annotations.set_typed(&VITEST_WORKSPACE, &workspace);
                     output
                 } else {
                     let config = match parse_js(program) {
@@ -198,7 +208,7 @@ impl FactCollector for VitestConfigCollector {
                     emit_config_diagnostics(&config, diagnostics);
 
                     let mut output = CollectorOutput::default();
-                    output.annotations.set("vitest_config", &config);
+                    output.annotations.set_typed(&VITEST_CONFIG, &config);
                     output
                 }
             }
@@ -208,7 +218,7 @@ impl FactCollector for VitestConfigCollector {
                 emit_workspace_diagnostics(&workspace, diagnostics);
 
                 let mut output = CollectorOutput::default();
-                output.annotations.set("vitest_workspace", &workspace);
+                output.annotations.set_typed(&VITEST_WORKSPACE, &workspace);
                 output
             }
             _ => CollectorOutput::default(),
