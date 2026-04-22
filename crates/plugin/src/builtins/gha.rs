@@ -11,7 +11,7 @@
 use std::collections::HashSet;
 
 use serde::Serialize;
-use soll_core::gha::{GhaJobInfo, GHA_JOB_KEY};
+use soll_core::gha::GHA_JOB;
 use soll_facts::custom::traits::FactCollector;
 use soll_graph::reducer::builtins::gha::GhaReducer;
 use soll_graph::reducer::traits::{EnrichmentReducer, GraphReducer, SpecifierReducer};
@@ -95,7 +95,7 @@ impl Plugin for GhaPlugin {
 
         for &file_id in affected.all_files() {
             if let Some(node) = ctx.graph.node(file_id) {
-                if let Some(info) = node.annotations.get::<GhaJobInfo>(GHA_JOB_KEY) {
+                if let Some(info) = node.annotations.get_typed(&GHA_JOB) {
                     jobs.push(GhaAffectedJob {
                         workflow: info.workflow.clone(),
                         job: info.job_key.clone(),
@@ -115,7 +115,7 @@ impl Plugin for GhaPlugin {
         let mut jobs = Vec::new();
 
         for node in ctx.graph.nodes() {
-            if let Some(info) = node.annotations.get::<GhaJobInfo>(GHA_JOB_KEY) {
+            if let Some(info) = node.annotations.get_typed(&GHA_JOB) {
                 // Collect action imports (non-virtual-node paths).
                 let actions: Vec<String> = ctx
                     .graph
@@ -149,7 +149,7 @@ mod tests {
     use super::*;
     use std::path::Path;
 
-    use soll_core::gha::{GhaJobInfo, GHA_JOB_KEY};
+    use soll_core::gha::{GhaJobInfo, GHA_JOB};
     use soll_core::{Annotations, FileId, Interner, RootRelativePath};
     use soll_facts::types::FactsMap;
     use soll_graph::affected::AffectedSet;
@@ -168,8 +168,8 @@ mod tests {
         let path = format!("{workflow}#{job}");
         let id = FileId::new(interner.intern(&path));
         let mut annotations = Annotations::new();
-        annotations.set(
-            GHA_JOB_KEY,
+        annotations.set_typed(
+            &GHA_JOB,
             &GhaJobInfo {
                 job_key: job.to_owned(),
                 workflow: workflow.to_owned(),

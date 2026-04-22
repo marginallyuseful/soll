@@ -5,24 +5,29 @@
 //! package. [`LockfileDependencyIndex`] is the concrete implementation backed
 //! by a `HashMap` populated from parsed lockfile data.
 //!
-//! The [`EXTERNAL_DEP_KEY`] constant is used as the annotation key when the
+//! The [`EXTERNAL_DEP`] typed annotation key is used when the
 //! `PackageManagerReducer` attaches an [`ExternalDependency`] to a graph edge.
 
 use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
+use soll_core::{AnnotationKey, TypeTag};
 
-/// Annotation key used by the `PackageManagerReducer` to attach
-/// [`ExternalDependency`] metadata to graph edges that resolve to
-/// external packages.
+/// Typed annotation key for external dependency metadata on graph edges.
 ///
-/// Consumers query `edge.annotations.get::<ExternalDependency>(EXTERNAL_DEP_KEY)`
-/// to retrieve the package name and version for an external import.
-pub const EXTERNAL_DEP_KEY: &str = "external-dep";
+/// Used with [`Annotations::set_typed`] by the `PackageManagerReducer` to
+/// attach [`ExternalDependency`] metadata to graph edges that resolve to
+/// external packages. The [`TypeTag::ExternalDependency`] discriminant
+/// prevents accidental cross-type deserialization.
+///
+/// Consumers query `edge.annotations.get_typed(&EXTERNAL_DEP)` to retrieve
+/// the package name and version for an external import.
+pub const EXTERNAL_DEP: AnnotationKey<ExternalDependency> =
+    AnnotationKey::new("external-dep", TypeTag::ExternalDependency);
 
 /// Metadata for an external (third-party) package found in a lockfile.
 ///
-/// Stored as an edge annotation (under [`EXTERNAL_DEP_KEY`]) when the
+/// Stored as an edge annotation (under [`EXTERNAL_DEP`]) when the
 /// `PackageManagerReducer` resolves a bare specifier to an installed package.
 /// Serializable via postcard so it can round-trip through the annotations bag.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

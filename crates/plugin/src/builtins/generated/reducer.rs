@@ -12,20 +12,23 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
-use soll_core::FileId;
+use soll_core::{AnnotationKey, FileId, TypeTag};
 use soll_graph::reducer::traits::EnrichmentReducer;
 use soll_graph::reducer::types::ReducerContext;
 
-use super::collector::{GeneratedHeaderAnnotation, GENERATED_HEADER_KEY};
+use super::collector::{GeneratedHeaderAnnotation, GENERATED_HEADER};
 use super::config::GeneratedConfig;
 use super::input_hash::compute_input_hash;
 
-/// Annotation key used to store the freshness result on a dist file's graph node.
+/// Typed annotation key for the freshness result on a dist file's graph node.
 ///
 /// The enrichment reducer writes a [`GeneratedAnnotation`] under this key after
 /// computing whether the dist file is stale. Consumers (e.g. the CLI `check`
-/// command) read this annotation to report staleness.
-pub const GENERATED_KEY: &str = "generated";
+/// command) read this annotation to report staleness. The
+/// [`TypeTag::Generated`] discriminant prevents accidental cross-type
+/// deserialization.
+pub const GENERATED: AnnotationKey<GeneratedAnnotation> =
+    AnnotationKey::new("generated", TypeTag::Generated);
 
 /// Lockfile names to probe in the workspace root when computing external
 /// dependency composite hashes.
@@ -119,7 +122,7 @@ impl EnrichmentReducer for GeneratedFileReducer {
             .filter(|node| self.config.matches(node.path.as_str()))
             .map(|node| {
                 let header: Option<GeneratedHeaderAnnotation> =
-                    node.annotations.get(GENERATED_HEADER_KEY);
+                    node.annotations.get_typed(&GENERATED_HEADER);
                 (node.file_id, header)
             })
             .collect();
@@ -222,7 +225,7 @@ impl EnrichmentReducer for GeneratedFileReducer {
         // Write annotations to graph nodes.
         for (file_id, annotation) in annotations {
             if let Some(node) = ctx.graph.node_mut(file_id) {
-                node.annotations.set(GENERATED_KEY, &annotation);
+                node.annotations.set_typed(&GENERATED, &annotation);
             }
         }
     }
@@ -271,7 +274,7 @@ mod tests {
     use soll_graph::types::{FileNode, ImportGraph};
     use soll_parser::types::ParsedFile;
 
-    use super::super::collector::{GeneratedHeaderAnnotation, GENERATED_HEADER_KEY};
+    use super::super::collector::{GeneratedHeaderAnnotation, GENERATED_HEADER};
     use super::super::config::GeneratedConfig;
 
     /// Helper: creates a minimal `ParsedFile` for testing.
@@ -324,7 +327,7 @@ mod tests {
         let intern_id = interner.intern(path);
         let file_id = FileId::new(intern_id);
         let mut annotations = Annotations::new();
-        annotations.set(GENERATED_HEADER_KEY, header);
+        annotations.set_typed(&GENERATED_HEADER, header);
         let node = FileNode {
             file_id,
             path: RootRelativePath::new(path),
@@ -411,7 +414,7 @@ mod tests {
         let dist_intern_id = ctx.interner.lookup("dist/index.js").unwrap();
         let dist_file_id = FileId::new(dist_intern_id);
         let node = ctx.graph.node(dist_file_id).unwrap();
-        let annotation: GeneratedAnnotation = node.annotations.get(GENERATED_KEY).unwrap();
+        let annotation: GeneratedAnnotation = node.annotations.get_typed(&GENERATED).unwrap();
 
         assert!(annotation.stale);
         assert_eq!(annotation.actual_hash.as_deref(), Some("0000000000000000"));
@@ -471,7 +474,7 @@ mod tests {
         let dist_intern_id = ctx.interner.lookup("dist/index.js").unwrap();
         let dist_file_id = FileId::new(dist_intern_id);
         let node = ctx.graph.node(dist_file_id).unwrap();
-        let annotation: GeneratedAnnotation = node.annotations.get(GENERATED_KEY).unwrap();
+        let annotation: GeneratedAnnotation = node.annotations.get_typed(&GENERATED).unwrap();
 
         assert!(annotation.stale);
         assert!(annotation.actual_hash.is_none());
@@ -555,7 +558,7 @@ mod tests {
         let dist_intern_id = ctx.interner.lookup("dist/index.js").unwrap();
         let dist_file_id = FileId::new(dist_intern_id);
         let node = ctx.graph.node(dist_file_id).unwrap();
-        let annotation: GeneratedAnnotation = node.annotations.get(GENERATED_KEY).unwrap();
+        let annotation: GeneratedAnnotation = node.annotations.get_typed(&GENERATED).unwrap();
 
         assert!(!annotation.stale);
         assert_eq!(annotation.expected_hash, expected);
@@ -626,7 +629,7 @@ mod tests {
         let dist_intern_id = ctx.interner.lookup("dist/index.js").unwrap();
         let dist_file_id = FileId::new(dist_intern_id);
         let node = ctx.graph.node(dist_file_id).unwrap();
-        let annotation: GeneratedAnnotation = node.annotations.get(GENERATED_KEY).unwrap();
+        let annotation: GeneratedAnnotation = node.annotations.get_typed(&GENERATED).unwrap();
 
         // Hash should match because external deps are excluded on both sides
         // (no lockfile means no composite hashes).

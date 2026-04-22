@@ -1,7 +1,7 @@
 //! Tests for the DependencyIndex trait and LockfileDependencyIndex implementation.
 
 use soll_resolver::dependency_index::{
-    DependencyIndex, ExternalDependency, LockfileDependencyIndex, EXTERNAL_DEP_KEY,
+    DependencyIndex, ExternalDependency, LockfileDependencyIndex, EXTERNAL_DEP,
 };
 
 mod dependency_index {
@@ -78,7 +78,7 @@ mod dependency_index {
 
     #[test]
     fn external_dep_key_constant() {
-        assert_eq!(EXTERNAL_DEP_KEY, "external-dep");
+        assert_eq!(EXTERNAL_DEP.name, "external-dep");
     }
 
     #[test]
