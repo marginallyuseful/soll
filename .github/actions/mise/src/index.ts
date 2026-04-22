@@ -5,8 +5,9 @@ import { join } from "path";
 
 const HOME = process.env["HOME"] ?? "/root";
 
-/** Mise data directory — where tool installations and shims live. */
-const MISE_DATA_DIR = process.env["MISE_DATA_DIR"] ?? join(HOME, ".local/share/mise");
+/** Mise data directory — where tool installations and shims live.
+ * Uses ~/mise-cache so stickydisk can mount a simple top-level path. */
+const MISE_DATA_DIR = join(HOME, "mise-cache");
 
 /** Directory where the mise binary itself lives — inside the data dir so
  * a single cache entry covers both mise and its tool installations. */
@@ -54,6 +55,7 @@ async function runMise(args: string[]): Promise<void> {
   await exec.exec(miseBin, args, {
     env: {
       ...process.env,
+      MISE_DATA_DIR,
       MISE_YES: "1",
       MISE_LOG_LEVEL: process.env["MISE_LOG_LEVEL"] ?? "info",
       MISE_TRUSTED_CONFIG_PATHS: process.env["GITHUB_WORKSPACE"] ?? "",

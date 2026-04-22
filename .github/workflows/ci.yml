@@ -30,7 +30,6 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
-  MISE_DATA_DIR: ~/mise-cache
 
 jobs:
   # ─── Scope check ──────────────────────────────────────────────────
