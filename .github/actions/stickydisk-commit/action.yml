@@ -1,0 +1,15 @@
+name: "Stickydisk Commit"
+description: "Unmount and commit a Blacksmith sticky disk. Run as a regular step after stickydisk-mount."
+inputs:
+  expose-id:
+    description: "Expose ID from the stickydisk-mount step"
+    required: true
+  key:
+    description: "The sticky disk key (must match the mount step)"
+    required: true
+  path:
+    description: "The mount path (must match the mount step, tilde OK)"
+    required: true
+runs:
+  using: "node24"
+  main: "index.js"

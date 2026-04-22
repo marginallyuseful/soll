@@ -2,7 +2,11 @@ import { readdirSync, statSync } from "fs";
 import { join, relative } from "path";
 
 const actionsDir = new URL(".", import.meta.url).pathname;
+/** Actions with vendored dist that should not be rebuilt. */
+const SKIP = new Set(["stickydisk", "stickydisk-mount", "stickydisk-commit"]);
+
 const actionNames = readdirSync(actionsDir).filter((name) => {
+  if (SKIP.has(name)) return false;
   const dir = join(actionsDir, name, "src");
   try {
     return statSync(dir).isDirectory();

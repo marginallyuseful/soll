@@ -1,12 +1,6 @@
 name: "Setup mise"
 description: "Install mise, install tools, and add shims to PATH"
 
-inputs:
-  install_args:
-    description: "Arguments passed to `mise install` (e.g. 'node pnpm rust')"
-    required: false
-    default: ""
-
 runs:
   using: "node24"
   main: "dist/index.js"

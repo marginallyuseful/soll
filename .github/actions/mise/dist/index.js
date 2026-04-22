@@ -18791,13 +18791,8 @@ var MISE_INSTALL_DIR = join(MISE_DATA_DIR, "bin");
 var MISE_SHIMS_DIR = join(MISE_DATA_DIR, "shims");
 var RUSTUP_HOME = join(MISE_DATA_DIR, "rustup");
 async function run() {
-  const installArgs = core.getInput("install_args");
   await installMise();
-  const args = ["install"];
-  if (installArgs) {
-    args.push(...installArgs.split(/\s+/));
-  }
-  await runMise(args);
+  await runMise(["install"]);
   addToPath();
 }
 async function installMise() {
@@ -18830,5 +18825,5 @@ function addToPath() {
 }
 run().catch((err) => core.setFailed(err instanceof Error ? err.message : String(err)));
 
-//# debugId=EEE678FE7FE79A6C64756E2164756E21
+//# debugId=A04D2EB3376E637D64756E2164756E21
 //# sourceMappingURL=index.js.map

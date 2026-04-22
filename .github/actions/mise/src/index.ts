@@ -21,17 +21,12 @@ const MISE_SHIMS_DIR = join(MISE_DATA_DIR, "shims");
 const RUSTUP_HOME = join(MISE_DATA_DIR, "rustup");
 
 async function run(): Promise<void> {
-  const installArgs = core.getInput("install_args");
-
   // 1. Install mise binary (may already exist from stickydisk)
   await installMise();
 
-  // 2. Run mise install (no-op when tools are already present)
-  const args = ["install"];
-  if (installArgs) {
-    args.push(...installArgs.split(/\s+/));
-  }
-  await runMise(args);
+  // 2. Run mise install — installs all tools from project config.
+  //    No-op when tools are already present from stickydisk cache.
+  await runMise(["install"]);
 
   // 3. Add shims to PATH
   addToPath();
