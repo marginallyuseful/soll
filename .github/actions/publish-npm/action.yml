@@ -1,5 +1,5 @@
 name: "Publish Soll npm Packages"
-description: "Publish or promote @marginallyuseful/soll-native platform packages on npm"
+description: "Publish or promote @marginallyuseful npm platform packages (NAPI bindings or CLI binary)"
 
 inputs:
   mode:
@@ -32,6 +32,10 @@ inputs:
     description: "Enable npm provenance via OIDC (trusted publishing)"
     required: false
     default: "false"
+  product:
+    description: "'native' for NAPI bindings, 'cli' for standalone binary"
+    required: false
+    default: "native"
 
 runs:
   using: "node24"

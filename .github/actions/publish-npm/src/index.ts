@@ -2,7 +2,7 @@ import * as core from "@actions/core";
 import * as exec from "@actions/exec";
 import { writeFileSync, mkdirSync, copyFileSync } from "fs";
 import { join } from "path";
-import { generatePlatformPackageJson, generateRootPackageJson, PLATFORM_TARGETS } from "./packages";
+import { generatePlatformPackageJson, generateRootPackageJson, PLATFORM_TARGETS, type ProductKind } from "./packages";
 
 type Mode = "publish" | "promote";
 
@@ -25,6 +25,36 @@ async function npmDistTagAdd(packageSpec: string, tag: string, registry: string)
   await exec.exec("npm", ["dist-tag", "add", packageSpec, tag, "--registry", registry]);
 }
 
+/** Generate the bin.mjs shim that resolves and execs the platform-specific CLI binary. */
+function generateBinShim(scope: string, baseName: string): string {
+  return `#!/usr/bin/env node
+import { execFileSync } from "node:child_process";
+import { createRequire } from "node:module";
+
+const require = createRequire(import.meta.url);
+
+const PLATFORMS = {
+  "darwin-arm64": "${scope}/${baseName}-darwin-arm64/soll",
+  "linux-x64": "${scope}/${baseName}-linux-x64-gnu/soll",
+  "linux-arm64": "${scope}/${baseName}-linux-arm64-gnu/soll",
+};
+
+const key = \`\${process.platform}-\${process.arch}\`;
+const pkg = PLATFORMS[key];
+if (!pkg) {
+  console.error(\`Unsupported platform: \${key}. Supported: \${Object.keys(PLATFORMS).join(", ")}\`);
+  process.exit(1);
+}
+
+const bin = require.resolve(pkg);
+try {
+  execFileSync(bin, process.argv.slice(2), { stdio: "inherit" });
+} catch (e) {
+  process.exit(e.status ?? 1);
+}
+`;
+}
+
 async function run(): Promise<void> {
   try {
     const mode = core.getInput("mode", { required: true }) as Mode;
@@ -32,8 +62,9 @@ async function run(): Promise<void> {
     const registry = core.getInput("registry") || "https://registry.npmjs.org";
     const tag = core.getInput("tag") || "latest";
     const provenance = core.getInput("provenance") === "true";
+    const product = (core.getInput("product") || "native") as ProductKind;
     const scope = "@marginallyuseful";
-    const baseName = "soll-native";
+    const baseName = product === "cli" ? "soll-cli" : "soll-native";
 
     if (mode === "promote") {
       const fromVersion = core.getInput("from-version", { required: true });
@@ -51,18 +82,22 @@ async function run(): Promise<void> {
     }
 
     const artifactsDir = core.getInput("artifacts-dir", { required: true });
-    const indexJsPath = core.getInput("index-js-path", { required: true });
-    const indexDtsPath = core.getInput("index-dts-path", { required: true });
+    const indexJsPath = product === "native" ? core.getInput("index-js-path", { required: true }) : "";
+    const indexDtsPath = product === "native" ? core.getInput("index-dts-path", { required: true }) : "";
 
     for (const target of PLATFORM_TARGETS) {
       const pkgDir = join("npm-staging", `${baseName}-${target.name}`);
       mkdirSync(pkgDir, { recursive: true });
 
-      const pkgJson = generatePlatformPackageJson(scope, baseName, version, target);
+      const pkgJson = generatePlatformPackageJson(scope, baseName, version, target, product);
       writeFileSync(join(pkgDir, "package.json"), JSON.stringify(pkgJson, null, 2));
 
-      const nodeFile = `${baseName}.${target.name}.node`;
-      copyFileSync(join(artifactsDir, `napi-${target.name}`, nodeFile), join(pkgDir, nodeFile));
+      if (product === "cli") {
+        copyFileSync(join(artifactsDir, `soll-${target.name}`, "soll"), join(pkgDir, "soll"));
+      } else {
+        const nodeFile = `${baseName}.${target.name}.node`;
+        copyFileSync(join(artifactsDir, `napi-${target.name}`, nodeFile), join(pkgDir, nodeFile));
+      }
 
       await npmPublish(pkgDir, registry, tag, provenance);
       core.info(`Published ${pkgJson.name}@${version}`);
@@ -71,10 +106,15 @@ async function run(): Promise<void> {
     const rootDir = join("npm-staging", baseName);
     mkdirSync(rootDir, { recursive: true });
 
-    const rootPkg = generateRootPackageJson(scope, baseName, version, PLATFORM_TARGETS);
+    const rootPkg = generateRootPackageJson(scope, baseName, version, PLATFORM_TARGETS, product);
     writeFileSync(join(rootDir, "package.json"), JSON.stringify(rootPkg, null, 2));
-    copyFileSync(indexJsPath, join(rootDir, "index.js"));
-    copyFileSync(indexDtsPath, join(rootDir, "index.d.ts"));
+
+    if (product === "cli") {
+      writeFileSync(join(rootDir, "bin.mjs"), generateBinShim(scope, baseName));
+    } else {
+      copyFileSync(indexJsPath, join(rootDir, "index.js"));
+      copyFileSync(indexDtsPath, join(rootDir, "index.d.ts"));
+    }
 
     await npmPublish(rootDir, registry, tag, provenance);
     core.info(`Published ${rootPkg.name}@${version}`);
