@@ -13,7 +13,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use soll_core::{FileId, SymbolId};
 
-use crate::reducer::builtins::barrel_classifier::{BarrelInfo, BARREL_KEY};
+use crate::reducer::builtins::barrel_classifier::BARREL;
 use crate::types::ImportGraph;
 
 /// How a file was reached during the BFS.
@@ -112,7 +112,7 @@ impl AffectedSet {
         while let Some(current) = queue.pop_front() {
             let is_barrel = graph
                 .node(current)
-                .is_some_and(|n| n.annotations.get::<BarrelInfo>(BARREL_KEY).is_some());
+                .is_some_and(|n| n.annotations.get_typed(&BARREL).is_some());
 
             if !is_barrel {
                 // Non-barrel: propagate unconditionally to all importers.
