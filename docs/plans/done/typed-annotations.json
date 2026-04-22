@@ -25,9 +25,9 @@
       "smart": {
         "specific": "Add TypeTag enum (21 variants), AnnotationKey<T> struct, and set_typed/get_typed/has_typed/remove_typed methods to Annotations in crates/core/src/annotations.rs. Export from lib.rs.",
         "measurable": "cargo xtask verify --filter annotation_typetag exits 0. Tests cover: TypeTag::from_u8 round-trip for all variants, from_u8 returns None for invalid byte, set_typed/get_typed round-trip for String, bool, HashMap<String, Vec<String>>, Vec<String>; get_typed returns None on tag mismatch.",
-        "actionable": "Yes \u2014 context_files contain all needed information.",
+        "actionable": "Yes — context_files contain all needed information.",
         "relevant": "All downstream ANN tasks depend on these types and methods.",
-        "timebound": "Yes \u2014 single file change plus test file."
+        "timebound": "Yes — single file change plus test file."
       },
       "started_at": "2026-04-22T13:20:23.362569Z",
       "completed_at": "2026-04-22T13:20:24.062733Z"
@@ -66,9 +66,9 @@
       "smart": {
         "specific": "Replace 7 core key constants and 6 parser key constants with AnnotationKey<T>. Migrate ~14 set/get call sites in parser crate to set_typed/get_typed.",
         "measurable": "cargo check -p soll-core -p soll-parser exits 0. cargo xtask verify --filter gha_category exits 0.",
-        "actionable": "Yes \u2014 all call sites are listed in context_files.",
+        "actionable": "Yes — all call sites are listed in context_files.",
         "relevant": "ANN-003..006 depend on core keys being exported. Parser is upstream of facts/graph.",
-        "timebound": "Yes \u2014 mechanical renaming guided by compiler."
+        "timebound": "Yes — mechanical renaming guided by compiler."
       },
       "started_at": "2026-04-22T13:20:30Z",
       "completed_at": "2026-04-22T13:25:00Z"
@@ -76,7 +76,7 @@
     {
       "id": "ANN-003",
       "title": "Define typed key constants and migrate call sites in soll-facts",
-      "status": "pending",
+      "status": "done",
       "depends_on": [
         "ANN-002"
       ],
@@ -95,7 +95,7 @@
         "crates/facts/src/collection.rs",
         "docs/superpowers/specs/2026-04-22-typed-annotations-design.md"
       ],
-      "interface_contract": "In rust_test.rs: pub const RUST_HAS_TEST_MODULE: AnnotationKey<bool> (tag=Bool); pub const RUST_TEST_FN_COUNT: AnnotationKey<u32> (tag=U32). In rust_cfg.rs: pub const RUST_CFG: AnnotationKey<HashMap<String, String>> (tag=HashMapStringString) \u2014 same name as parser's key, same tag. In rust_visibility.rs: pub const RUST_NESTED_VISIBILITY: AnnotationKey<HashMap<String, String>> (tag=HashMapStringString). In php_exports.rs: pub const PHP_DECLARATIONS: AnnotationKey<Vec<PhpDeclaration>> (tag=VecPhpDeclaration). In vitest_in_source.rs: pub const VITEST_IN_SOURCE: AnnotationKey<bool> (tag=Bool); pub const VITEST_ENVIRONMENT: AnnotationKey<String> (tag=String). In vitest_config.rs: pub const VITEST_CONFIG: AnnotationKey<VitestConfig> (tag=VitestConfig); pub const VITEST_WORKSPACE: AnnotationKey<VitestWorkspace> (tag=VitestWorkspace). In jest_config.rs: pub const JEST_CONFIG: AnnotationKey<JestConfig> (tag=JestConfig). In bun_config.rs: pub const BUN_CONFIG: AnnotationKey<BunTestConfig> (tag=BunConfig). In kotlin_spring_route.rs: pub const SPRING_ROUTE: AnnotationKey<Vec<SpringRoute>> (tag=VecSpringRoute). collection.rs get call for jest_config migrated.",
+      "interface_contract": "In rust_test.rs: pub const RUST_HAS_TEST_MODULE: AnnotationKey<bool> (tag=Bool); pub const RUST_TEST_FN_COUNT: AnnotationKey<u32> (tag=U32). In rust_cfg.rs: pub const RUST_CFG: AnnotationKey<HashMap<String, String>> (tag=HashMapStringString) — same name as parser's key, same tag. In rust_visibility.rs: pub const RUST_NESTED_VISIBILITY: AnnotationKey<HashMap<String, String>> (tag=HashMapStringString). In php_exports.rs: pub const PHP_DECLARATIONS: AnnotationKey<Vec<PhpDeclaration>> (tag=VecPhpDeclaration). In vitest_in_source.rs: pub const VITEST_IN_SOURCE: AnnotationKey<bool> (tag=Bool); pub const VITEST_ENVIRONMENT: AnnotationKey<String> (tag=String). In vitest_config.rs: pub const VITEST_CONFIG: AnnotationKey<VitestConfig> (tag=VitestConfig); pub const VITEST_WORKSPACE: AnnotationKey<VitestWorkspace> (tag=VitestWorkspace). In jest_config.rs: pub const JEST_CONFIG: AnnotationKey<JestConfig> (tag=JestConfig). In bun_config.rs: pub const BUN_CONFIG: AnnotationKey<BunTestConfig> (tag=BunConfig). In kotlin_spring_route.rs: pub const SPRING_ROUTE: AnnotationKey<Vec<SpringRoute>> (tag=VecSpringRoute). collection.rs get call for jest_config migrated.",
       "test_file": "crates/facts/tests/rust_collector_tests.rs",
       "test_filter": "test(rust_collector)",
       "verify_command": "cargo xtask verify --filter rust_collector",
@@ -115,15 +115,17 @@
       "smart": {
         "specific": "Define ~12 typed key constants across 10 files in facts crate. Migrate ~14 set/get call sites to set_typed/get_typed.",
         "measurable": "cargo check -p soll-facts exits 0.",
-        "actionable": "Yes \u2014 all call sites listed in context_files.",
+        "actionable": "Yes — all call sites listed in context_files.",
         "relevant": "Graph crate reads these annotations; must use matching keys.",
-        "timebound": "Yes \u2014 mechanical, compiler-guided."
-      }
+        "timebound": "Yes — mechanical, compiler-guided."
+      },
+      "started_at": "2026-04-22T14:07:52.806592Z",
+      "completed_at": "2026-04-22T14:07:53.537685Z"
     },
     {
       "id": "ANN-004",
       "title": "Define typed key constants and migrate call sites in soll-graph",
-      "status": "pending",
+      "status": "done",
       "depends_on": [
         "ANN-002",
         "ANN-003"
@@ -153,15 +155,17 @@
       "smart": {
         "specific": "Define 4 typed key constants in graph crate. Import ~10 keys from facts/core. Migrate ~12 set/get call sites.",
         "measurable": "cargo check -p soll-graph exits 0.",
-        "actionable": "Yes \u2014 depends on ANN-002/003 exporting the keys it imports.",
+        "actionable": "Yes — depends on ANN-002/003 exporting the keys it imports.",
         "relevant": "Plugin and CLI crates read graph annotations downstream.",
-        "timebound": "Yes \u2014 mechanical."
-      }
+        "timebound": "Yes — mechanical."
+      },
+      "started_at": "2026-04-22T14:07:54.177864Z",
+      "completed_at": "2026-04-22T14:07:54.824814Z"
     },
     {
       "id": "ANN-005",
       "title": "Define typed key constants and migrate call sites in soll-plugin and soll-resolver",
-      "status": "pending",
+      "status": "done",
       "depends_on": [
         "ANN-002"
       ],
@@ -188,21 +192,23 @@
       "smart": {
         "specific": "Define 3 typed key constants (GENERATED_HEADER, GENERATED, EXTERNAL_DEP). Import GHA_JOB from core. Migrate ~18 set/get call sites across plugin+resolver.",
         "measurable": "cargo check -p soll-plugin -p soll-resolver exits 0.",
-        "actionable": "Yes \u2014 all call sites listed.",
+        "actionable": "Yes — all call sites listed.",
         "relevant": "CLI reads GENERATED_HEADER annotations.",
-        "timebound": "Yes \u2014 mechanical."
-      }
+        "timebound": "Yes — mechanical."
+      },
+      "started_at": "2026-04-22T14:07:55.488927Z",
+      "completed_at": "2026-04-22T14:07:56.162538Z"
     },
     {
       "id": "ANN-006",
       "title": "Migrate remaining crates (cli, cli_inspect, napi, nextest-soll) and remove old API",
-      "status": "pending",
+      "status": "done",
       "depends_on": [
         "ANN-003",
         "ANN-004",
         "ANN-005"
       ],
-      "objective": "Migrate all annotation get/has call sites in cli, napi, and nextest-soll to use typed keys. Update cli_inspect tests. Then remove the old &str-based set/get/has/remove methods from Annotations, rename set_typed\u2192set, get_typed\u2192get, has_typed\u2192has, remove_typed\u2192remove. Fix all resulting compiler errors across the workspace.",
+      "objective": "Migrate all annotation get/has call sites in cli, napi, and nextest-soll to use typed keys. Update cli_inspect tests. Then remove the old &str-based set/get/has/remove methods from Annotations, rename set_typed→set, get_typed→get, has_typed→has, remove_typed→remove. Fix all resulting compiler errors across the workspace.",
       "context_files": [
         "crates/cli/src/main.rs",
         "crates/cli_inspect/src/annotate.rs",
@@ -211,7 +217,7 @@
         "crates/core/src/annotations.rs",
         "docs/superpowers/specs/2026-04-22-typed-annotations-design.md"
       ],
-      "interface_contract": "In cli/main.rs: migrate get calls for GENERATED_HEADER (lines ~1494, ~1655) and GHA_JOB_HASHES (line ~2165) to get_typed with imported keys. In napi/graph_api.rs: migrate has call for BUN_CONFIG (line 356) to has_typed. In nextest-soll: migrate get call for NEXTEST_FILTER (line ~230). Then in annotations.rs: remove pub fn set<T>(&str, &T), pub fn get<T>(&str), pub fn has(&str), pub fn remove(&str). Rename set_typed\u2192set, get_typed\u2192get, has_typed\u2192has, remove_typed\u2192remove. Update all call sites from set_typed\u2192set etc. (workspace-wide find-replace).",
+      "interface_contract": "In cli/main.rs: migrate get calls for GENERATED_HEADER (lines ~1494, ~1655) and GHA_JOB_HASHES (line ~2165) to get_typed with imported keys. In napi/graph_api.rs: migrate has call for BUN_CONFIG (line 356) to has_typed. In nextest-soll: migrate get call for NEXTEST_FILTER (line ~230). Then in annotations.rs: remove pub fn set<T>(&str, &T), pub fn get<T>(&str), pub fn has(&str), pub fn remove(&str). Rename set_typed→set, get_typed→get, has_typed→has, remove_typed→remove. Update all call sites from set_typed→set etc. (workspace-wide find-replace).",
       "test_file": "crates/core/tests/annotation_typetag_tests.rs",
       "test_filter": "test(annotation_typetag)",
       "verify_command": "cargo xtask verify --filter annotation_typetag",
@@ -224,15 +230,17 @@
       "smart": {
         "specific": "Migrate ~5 remaining call sites in cli/napi/nextest-soll. Remove old Annotations methods. Rename *_typed methods to drop suffix. Fix all compiler errors.",
         "measurable": "cargo check exits 0 for entire workspace. Old set/get/has/remove methods no longer exist.",
-        "actionable": "Yes \u2014 depends on all crate migrations being complete.",
+        "actionable": "Yes — depends on all crate migrations being complete.",
         "relevant": "Cleans up the transition API so only typed methods remain.",
-        "timebound": "Yes \u2014 mechanical rename + compiler-guided fixes."
-      }
+        "timebound": "Yes — mechanical rename + compiler-guided fixes."
+      },
+      "started_at": "2026-04-22T14:07:56.846319Z",
+      "completed_at": "2026-04-22T14:07:57.529109Z"
     },
     {
       "id": "ANN-007",
       "title": "Rewrite extract_annotations with tag-based dispatch",
-      "status": "pending",
+      "status": "done",
       "depends_on": [
         "ANN-006"
       ],
@@ -243,7 +251,7 @@
         "crates/cli_inspect/Cargo.toml",
         "docs/superpowers/specs/2026-04-22-typed-annotations-design.md"
       ],
-      "interface_contract": "fn deserialize_by_tag(tag: TypeTag, bytes: &[u8]) -> Option<serde_json::Value> \u2014 exhaustive match on all TypeTag variants. Each arm calls try_deser::<T>(bytes) for the corresponding type. HashMapStringVecU8 arm hex-encodes byte values. extract_annotations reads split_first() to get tag byte, calls TypeTag::from_u8, then deserialize_by_tag. Delete postcard_to_json_guess, postcard_to_json_keyed, try_deser helper stays. Update all round-trip tests (round_trip_gha_*) to use typed AnnotationKey constants with set (formerly set_typed). Delete guess_handles_* tests.",
+      "interface_contract": "fn deserialize_by_tag(tag: TypeTag, bytes: &[u8]) -> Option<serde_json::Value> — exhaustive match on all TypeTag variants. Each arm calls try_deser::<T>(bytes) for the corresponding type. HashMapStringVecU8 arm hex-encodes byte values. extract_annotations reads split_first() to get tag byte, calls TypeTag::from_u8, then deserialize_by_tag. Delete postcard_to_json_guess, postcard_to_json_keyed, try_deser helper stays. Update all round-trip tests (round_trip_gha_*) to use typed AnnotationKey constants with set (formerly set_typed). Delete guess_handles_* tests.",
       "test_file": "crates/cli_inspect/src/annotate.rs",
       "test_filter": "test(annotate)",
       "verify_command": "cargo xtask verify --filter annotate",
@@ -253,15 +261,17 @@
       "smart": {
         "specific": "Delete postcard_to_json_guess + postcard_to_json_keyed. Add deserialize_by_tag with exhaustive TypeTag match. Update extract_annotations to read tag prefix. Update 6 round-trip tests, delete 3 guess tests.",
         "measurable": "cargo xtask verify --filter annotate exits 0. No type-guessing code remains in annotate.rs. deserialize_by_tag handles all 21 TypeTag variants.",
-        "actionable": "Yes \u2014 annotate.rs is self-contained, all types available via existing deps.",
-        "relevant": "This is the consumer that was producing garbled JSON \u2014 the original bug.",
-        "timebound": "Yes \u2014 single file rewrite."
-      }
+        "actionable": "Yes — annotate.rs is self-contained, all types available via existing deps.",
+        "relevant": "This is the consumer that was producing garbled JSON — the original bug.",
+        "timebound": "Yes — single file rewrite."
+      },
+      "started_at": "2026-04-22T14:08:02.695061Z",
+      "completed_at": "2026-04-22T14:15:41.622343Z"
     },
     {
       "id": "ANN-008",
       "title": "Bump cache schema version and run full verification",
-      "status": "pending",
+      "status": "done",
       "depends_on": [
         "ANN-007"
       ],
@@ -271,7 +281,7 @@
         "crates/store/tests/git_cache_tests.rs",
         "docs/superpowers/specs/2026-04-22-typed-annotations-design.md"
       ],
-      "interface_contract": "CACHE_SCHEMA_VERSION: u32 = 3 (was 2). No other changes to store code \u2014 raw_entries/from_raw/merge are unchanged. Any cache tests that construct Annotation { value: Vec<u8> } without a tag prefix byte must be updated to include the tag byte.",
+      "interface_contract": "CACHE_SCHEMA_VERSION: u32 = 3 (was 2). No other changes to store code — raw_entries/from_raw/merge are unchanged. Any cache tests that construct Annotation { value: Vec<u8> } without a tag prefix byte must be updated to include the tag byte.",
       "test_file": "crates/store/tests/git_cache_tests.rs",
       "test_filter": "test(git_cache)",
       "verify_command": "cargo xtask verify",
@@ -281,10 +291,12 @@
       "smart": {
         "specific": "Change CACHE_SCHEMA_VERSION from 2 to 3 in crates/store/src/types.rs line 19.",
         "measurable": "cargo xtask verify exits 0 (full suite, not filtered).",
-        "actionable": "Yes \u2014 single constant change.",
+        "actionable": "Yes — single constant change.",
         "relevant": "Invalidates old caches that contain untagged annotations.",
-        "timebound": "Yes \u2014 one line change + verification run."
-      }
+        "timebound": "Yes — one line change + verification run."
+      },
+      "started_at": "2026-04-22T14:15:46.657856Z",
+      "completed_at": "2026-04-22T14:20:45.000088Z"
     }
   ],
   "phases": [
