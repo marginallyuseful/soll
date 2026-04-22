@@ -61,8 +61,16 @@ fn postcard_to_json(bytes: &[u8]) -> Option<serde_json::Value> {
     // HashMap<String, Vec<u8>> — used by gha.job_hashes on workflow files.
     // Placed after String-based maps because Vec<u8> accepts any byte sequence
     // and would greedily match String-valued maps.
+    // Byte vectors are hex-encoded for compact JSON output.
     if let Ok(v) = postcard::from_bytes::<HashMap<String, Vec<u8>>>(bytes) {
-        return serde_json::to_value(v).ok();
+        let hex_map: HashMap<String, String> = v
+            .into_iter()
+            .map(|(k, bytes)| {
+                let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+                (k, hex)
+            })
+            .collect();
+        return serde_json::to_value(hex_map).ok();
     }
     // String — used by nextest_filter, module_path, php.namespace, etc.
     if let Ok(v) = postcard::from_bytes::<String>(bytes) {
