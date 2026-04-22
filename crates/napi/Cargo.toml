@@ -13,6 +13,7 @@ crate-type = ["cdylib", "lib"]
 [dependencies]
 soll-core = { path = "../core" }
 soll-discovery = { path = "../discovery" }
+soll-facts = { path = "../facts" }
 soll-graph = { path = "../graph" }
 soll-parser = { path = "../parser" }
 soll-resolver = { path = "../resolver" }

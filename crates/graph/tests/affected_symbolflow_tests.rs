@@ -7,7 +7,7 @@ mod affected_symbolflow {
     use soll_core::symbol_flow::SymbolFlow;
     use soll_core::{FileId, Interner, SymbolId};
     use soll_graph::affected::AffectedSet;
-    use soll_graph::reducer::builtins::barrel_classifier::{BarrelInfo, BARREL_KEY};
+    use soll_graph::reducer::builtins::barrel_classifier::{BarrelInfo, BARREL};
     use soll_graph::types::{EdgeKind, FileEdge, FileNode, ImportGraph};
 
     fn make_node(
@@ -20,7 +20,7 @@ mod affected_symbolflow {
         let mut annotations = Annotations::new();
         if is_barrel {
             annotations.set(
-                BARREL_KEY,
+                &BARREL,
                 &BarrelInfo {
                     has_star_export: false,
                 },

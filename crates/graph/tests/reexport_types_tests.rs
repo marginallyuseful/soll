@@ -1,7 +1,7 @@
 use soll_core::annotations::Annotations;
 use soll_core::path::RootRelativePath;
 use soll_core::{Diagnostic, ErrorCode, FileId, Interner};
-use soll_graph::reducer::builtins::barrel_classifier::{BarrelInfo, BARREL_KEY};
+use soll_graph::reducer::builtins::barrel_classifier::BARREL;
 use soll_graph::types::FileNode;
 
 /// Verifies that `FileNode::annotations` defaults to empty so that existing
@@ -15,7 +15,7 @@ fn reexport_types_file_node_annotations_default_empty() {
         path: RootRelativePath::new("src/index.ts"),
         annotations: Annotations::new(),
     };
-    assert!(node.annotations.get::<BarrelInfo>(BARREL_KEY).is_none());
+    assert!(node.annotations.get(&BARREL).is_none());
 }
 
 /// Verifies that `ErrorCode::StarExportInBarrel` exists and can be used to

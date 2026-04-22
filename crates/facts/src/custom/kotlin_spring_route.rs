@@ -112,7 +112,7 @@ impl FactCollector for KotlinSpringRouteCollector {
         }
 
         let mut output = CollectorOutput::default();
-        output.annotations.set_typed(&SPRING_ROUTE, &routes);
+        output.annotations.set(&SPRING_ROUTE, &routes);
         output
     }
 }

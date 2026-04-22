@@ -18,8 +18,9 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use soll_core::ids::FileId;
-use soll_facts::custom::php_exports::PhpDeclaration;
+use soll_facts::custom::php_exports::{PhpDeclaration, PHP_DECLARATIONS};
 use soll_facts::types::FactsMap;
+use soll_parser::php::PHP_NAMESPACE;
 
 /// An indexed entry pairing a [`FileId`] with its workspace-relative path.
 ///
@@ -74,7 +75,7 @@ impl PhpNamespaceIndex {
         let mut entries: HashMap<String, IndexEntry> = HashMap::new();
 
         for (_file_id, fact) in facts.iter() {
-            let Some(namespace): Option<String> = fact.annotations.get("php.namespace") else {
+            let Some(namespace) = fact.annotations.get(&PHP_NAMESPACE) else {
                 continue;
             };
 
@@ -96,8 +97,7 @@ impl PhpNamespaceIndex {
             );
 
             // Add declaration-based keys if the annotation is present.
-            let declarations: Option<Vec<PhpDeclaration>> =
-                fact.annotations.get("php.declarations");
+            let declarations: Option<Vec<PhpDeclaration>> = fact.annotations.get(&PHP_DECLARATIONS);
             if let Some(decls) = declarations {
                 for decl in decls {
                     let decl_key = build_qualified_name(&namespace, &decl.name);

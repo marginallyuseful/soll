@@ -157,7 +157,7 @@ mod php_oss {
         let files_with_namespace: usize = result
             .parsed_files
             .values()
-            .filter(|pf| pf.annotations.get::<String>("php.namespace").is_some())
+            .filter(|pf| pf.annotations.has(&soll_parser::php::PHP_NAMESPACE))
             .count();
         assert!(
             files_with_namespace >= 50,

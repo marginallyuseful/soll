@@ -91,7 +91,8 @@ class UserController {
 }
 "#;
         let (annotations, _) = parse_and_collect(source);
-        let routes: Option<Vec<SpringRoute>> = annotations.get("spring.route");
+        let routes: Option<Vec<SpringRoute>> =
+            annotations.get(&soll_facts::custom::kotlin_spring_route::SPRING_ROUTE);
         assert!(routes.is_some(), "should have spring.route annotations");
         let routes = routes.unwrap();
         assert_eq!(routes.len(), 1);
@@ -119,7 +120,8 @@ class UserController {
 }
 "#;
         let (annotations, _) = parse_and_collect(source);
-        let routes: Option<Vec<SpringRoute>> = annotations.get("spring.route");
+        let routes: Option<Vec<SpringRoute>> =
+            annotations.get(&soll_facts::custom::kotlin_spring_route::SPRING_ROUTE);
         let routes = routes.unwrap();
         assert_eq!(routes.len(), 3);
     }
@@ -142,7 +144,8 @@ class UserController {
 }
 "#;
         let (annotations, _) = parse_and_collect(source);
-        let routes: Option<Vec<SpringRoute>> = annotations.get("spring.route");
+        let routes: Option<Vec<SpringRoute>> =
+            annotations.get(&soll_facts::custom::kotlin_spring_route::SPRING_ROUTE);
         let routes = routes.unwrap();
         assert_eq!(routes.len(), 2);
 
@@ -161,7 +164,8 @@ class UserService {
 }
 "#;
         let (annotations, _) = parse_and_collect(source);
-        let routes: Option<Vec<SpringRoute>> = annotations.get("spring.route");
+        let routes: Option<Vec<SpringRoute>> =
+            annotations.get(&soll_facts::custom::kotlin_spring_route::SPRING_ROUTE);
         assert!(
             routes.is_none() || routes.unwrap().is_empty(),
             "non-controller class should have no routes"
@@ -185,7 +189,8 @@ class ItemController {
 }
 "#;
         let (annotations, _) = parse_and_collect(source);
-        let routes: Option<Vec<SpringRoute>> = annotations.get("spring.route");
+        let routes: Option<Vec<SpringRoute>> =
+            annotations.get(&soll_facts::custom::kotlin_spring_route::SPRING_ROUTE);
         let routes = routes.unwrap();
         assert_eq!(routes.len(), 2);
 

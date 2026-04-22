@@ -66,12 +66,12 @@ fn collect(source: &str) -> CollectorOutput {
 
 /// Retrieves the `vitest_in_source` annotation as a `bool`.
 fn ann_in_source(output: &CollectorOutput) -> Option<bool> {
-    output.annotations.get_typed(&VITEST_IN_SOURCE)
+    output.annotations.get(&VITEST_IN_SOURCE)
 }
 
 /// Retrieves the `vitest_environment` annotation as a `String`.
 fn ann_environment(output: &CollectorOutput) -> Option<String> {
-    output.annotations.get_typed(&VITEST_ENVIRONMENT)
+    output.annotations.get(&VITEST_ENVIRONMENT)
 }
 
 // ---------------------------------------------------------------------------

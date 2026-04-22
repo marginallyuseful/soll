@@ -43,7 +43,8 @@ static PHP_LANGUAGES: &[Language] = &[Language::Php];
 /// The value is a `String` containing the declared namespace (e.g. `"App\\Models"`)
 /// or an empty string when the file uses the global namespace (no `namespace`
 /// declaration). Always set by the PHP parser.
-const PHP_NAMESPACE: AnnotationKey<String> = AnnotationKey::new("php.namespace", TypeTag::String);
+pub const PHP_NAMESPACE: AnnotationKey<String> =
+    AnnotationKey::new("php.namespace", TypeTag::String);
 
 /// The built-in PHP parser.
 ///
@@ -112,7 +113,7 @@ impl LanguageParser for PhpParser {
         lexer.run();
 
         let mut annotations = Annotations::new();
-        annotations.set_typed(&PHP_NAMESPACE, &lexer.current_namespace);
+        annotations.set(&PHP_NAMESPACE, &lexer.current_namespace);
 
         let imports = lexer
             .collected_specifiers

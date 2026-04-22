@@ -124,7 +124,7 @@ impl FactCollector for VitestInSourceCollector {
             .any(|stmt| stmt_contains_import_meta_vitest(stmt));
 
         if has_in_source {
-            output.annotations.set_typed(&VITEST_IN_SOURCE, &true);
+            output.annotations.set(&VITEST_IN_SOURCE, &true);
         }
 
         // --- Pass 2: leading comment scan for @vitest-environment ---
@@ -157,7 +157,7 @@ impl FactCollector for VitestInSourceCollector {
             if let Some(env_name) = extract_vitest_environment(text) {
                 output
                     .annotations
-                    .set_typed(&VITEST_ENVIRONMENT, &env_name.to_owned());
+                    .set(&VITEST_ENVIRONMENT, &env_name.to_owned());
                 // Only the first matching directive counts; stop scanning.
                 break;
             }

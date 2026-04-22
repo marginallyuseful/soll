@@ -154,9 +154,7 @@ impl FactCollector for PhpExportCollector {
         }
 
         let mut output = CollectorOutput::default();
-        output
-            .annotations
-            .set_typed(&PHP_DECLARATIONS, &declarations);
+        output.annotations.set(&PHP_DECLARATIONS, &declarations);
         output
     }
 }

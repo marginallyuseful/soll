@@ -53,8 +53,8 @@ mod annotation_typetag {
         let key: AnnotationKey<String> = AnnotationKey::new("test_string", TypeTag::String);
         let mut bag = Annotations::new();
         let value = "hello world".to_owned();
-        bag.set_typed(&key, &value);
-        let retrieved = bag.get_typed(&key);
+        bag.set(&key, &value);
+        let retrieved = bag.get(&key);
         assert_eq!(retrieved, Some(value));
     }
 
@@ -62,8 +62,8 @@ mod annotation_typetag {
     fn set_typed_get_typed_round_trip_bool() {
         let key: AnnotationKey<bool> = AnnotationKey::new("test_bool", TypeTag::Bool);
         let mut bag = Annotations::new();
-        bag.set_typed(&key, &true);
-        assert_eq!(bag.get_typed(&key), Some(true));
+        bag.set(&key, &true);
+        assert_eq!(bag.get(&key), Some(true));
     }
 
     #[test]
@@ -77,8 +77,8 @@ mod annotation_typetag {
             vec!["apple".to_owned(), "banana".to_owned()],
         );
         map.insert("vegs".to_owned(), vec!["carrot".to_owned()]);
-        bag.set_typed(&key, &map);
-        let retrieved = bag.get_typed(&key).expect("should deserialize");
+        bag.set(&key, &map);
+        let retrieved = bag.get(&key).expect("should deserialize");
         assert_eq!(retrieved, map);
     }
 
@@ -87,8 +87,8 @@ mod annotation_typetag {
         let key: AnnotationKey<Vec<String>> = AnnotationKey::new("test_vec", TypeTag::VecString);
         let mut bag = Annotations::new();
         let value = vec!["one".to_owned(), "two".to_owned(), "three".to_owned()];
-        bag.set_typed(&key, &value);
-        assert_eq!(bag.get_typed(&key), Some(value));
+        bag.set(&key, &value);
+        assert_eq!(bag.get(&key), Some(value));
     }
 
     #[test]
@@ -97,10 +97,10 @@ mod annotation_typetag {
         let bool_key: AnnotationKey<bool> = AnnotationKey::new("shared_name", TypeTag::Bool);
 
         let mut bag = Annotations::new();
-        bag.set_typed(&string_key, &"hello".to_owned());
+        bag.set(&string_key, &"hello".to_owned());
 
         // Reading with the wrong type tag should return None.
-        assert_eq!(bag.get_typed(&bool_key), None);
+        assert_eq!(bag.get(&bool_key), None);
     }
 
     #[test]
@@ -108,9 +108,9 @@ mod annotation_typetag {
         let key: AnnotationKey<u32> = AnnotationKey::new("counter", TypeTag::U32);
         let mut bag = Annotations::new();
 
-        assert!(!bag.has_typed(&key));
-        bag.set_typed(&key, &42u32);
-        assert!(bag.has_typed(&key));
+        assert!(!bag.has(&key));
+        bag.set(&key, &42u32);
+        assert!(bag.has(&key));
     }
 
     #[test]
@@ -118,15 +118,15 @@ mod annotation_typetag {
         let key: AnnotationKey<u32> = AnnotationKey::new("counter", TypeTag::U32);
         let mut bag = Annotations::new();
 
-        bag.set_typed(&key, &42u32);
-        assert!(bag.has_typed(&key));
+        bag.set(&key, &42u32);
+        assert!(bag.has(&key));
 
-        let removed = bag.remove_typed(&key);
+        let removed = bag.remove(&key);
         assert!(removed);
-        assert!(!bag.has_typed(&key));
-        assert_eq!(bag.get_typed(&key), None);
+        assert!(!bag.has(&key));
+        assert_eq!(bag.get(&key), None);
 
         // Removing again returns false.
-        assert!(!bag.remove_typed(&key));
+        assert!(!bag.remove(&key));
     }
 }

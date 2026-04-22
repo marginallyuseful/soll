@@ -95,7 +95,7 @@ impl Plugin for GhaPlugin {
 
         for &file_id in affected.all_files() {
             if let Some(node) = ctx.graph.node(file_id) {
-                if let Some(info) = node.annotations.get_typed(&GHA_JOB) {
+                if let Some(info) = node.annotations.get(&GHA_JOB) {
                     jobs.push(GhaAffectedJob {
                         workflow: info.workflow.clone(),
                         job: info.job_key.clone(),
@@ -115,7 +115,7 @@ impl Plugin for GhaPlugin {
         let mut jobs = Vec::new();
 
         for node in ctx.graph.nodes() {
-            if let Some(info) = node.annotations.get_typed(&GHA_JOB) {
+            if let Some(info) = node.annotations.get(&GHA_JOB) {
                 // Collect action imports (non-virtual-node paths).
                 let actions: Vec<String> = ctx
                     .graph
@@ -168,7 +168,7 @@ mod tests {
         let path = format!("{workflow}#{job}");
         let id = FileId::new(interner.intern(&path));
         let mut annotations = Annotations::new();
-        annotations.set_typed(
+        annotations.set(
             &GHA_JOB,
             &GhaJobInfo {
                 job_key: job.to_owned(),

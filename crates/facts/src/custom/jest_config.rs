@@ -168,7 +168,7 @@ impl FactCollector for JestConfigCollector {
         }
 
         let mut output = CollectorOutput::default();
-        output.annotations.set_typed(&JEST_CONFIG, &config);
+        output.annotations.set(&JEST_CONFIG, &config);
         output
     }
 }

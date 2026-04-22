@@ -33,7 +33,7 @@ use soll_core::config::SollConfig;
 use soll_core::vfs::OsFs;
 use soll_core::FileId;
 use soll_graph::affected::AffectedSet;
-use soll_graph::reducer::builtins::rust_test_filter::NEXTEST_FILTER_KEY;
+use soll_graph::reducer::builtins::rust_test_filter::NEXTEST_FILTER;
 use soll_graph::ImportGraph;
 use soll_plugin::registry::PluginRegistry;
 
@@ -209,7 +209,7 @@ fn compute_filter(args: &Args) -> Result<FilterResult, String> {
 fn count_test_targets(graph: &ImportGraph) -> usize {
     graph
         .nodes()
-        .filter(|node| node.annotations.get::<String>(NEXTEST_FILTER_KEY).is_some())
+        .filter(|node| node.annotations.has(&NEXTEST_FILTER))
         .count()
 }
 
@@ -227,7 +227,7 @@ fn extract_filter_fragments(
         let Some(node) = graph.node(file_id) else {
             continue;
         };
-        let Some(filter): Option<String> = node.annotations.get(NEXTEST_FILTER_KEY) else {
+        let Some(filter) = node.annotations.get(&NEXTEST_FILTER) else {
             continue;
         };
         if let Some(pkg) = extract_package_name(&filter) {

@@ -144,12 +144,12 @@ impl FactCollector for RustCfgCollector {
         // Any entry already present from the parser's direct-attribute pass
         // is left unchanged — only new (inherited) entries are inserted.
         let existing: HashMap<String, String> =
-            output.annotations.get_typed(&RUST_CFG).unwrap_or_default();
+            output.annotations.get(&RUST_CFG).unwrap_or_default();
         let mut merged = existing;
         for (k, v) in cfg_map {
             merged.entry(k).or_insert(v);
         }
-        output.annotations.set_typed(&RUST_CFG, &merged);
+        output.annotations.set(&RUST_CFG, &merged);
         output
     }
 }

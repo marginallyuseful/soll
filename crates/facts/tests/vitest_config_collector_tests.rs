@@ -218,7 +218,8 @@ export default defineConfig({
 
     assert!(diagnostics.is_empty(), "no skipped keys, no diagnostics");
 
-    let config: Option<VitestConfig> = annotations.get("vitest_config");
+    let config: Option<VitestConfig> =
+        annotations.get(&soll_facts::custom::vitest_config::VITEST_CONFIG);
     assert!(
         config.is_some(),
         "vitest_config annotation should be present"
@@ -236,7 +237,8 @@ fn vitest_config_collector_ts_config_empty_object_stores_annotation_with_default
 
     assert!(diagnostics.is_empty());
 
-    let config: Option<VitestConfig> = annotations.get("vitest_config");
+    let config: Option<VitestConfig> =
+        annotations.get(&soll_facts::custom::vitest_config::VITEST_CONFIG);
     assert!(
         config.is_some(),
         "vitest_config annotation should be present even for empty config"
@@ -259,7 +261,8 @@ export default {
 "#;
     let (annotations, diagnostics) = collect_ts(source, "vitest.config.ts");
 
-    let config: Option<VitestConfig> = annotations.get("vitest_config");
+    let config: Option<VitestConfig> =
+        annotations.get(&soll_facts::custom::vitest_config::VITEST_CONFIG);
     assert!(config.is_some());
     let config = config.unwrap();
     assert_eq!(config.skipped.len(), 1);
@@ -284,7 +287,8 @@ export default ["packages/*", "apps/*"];
 
     assert!(diagnostics.is_empty());
 
-    let workspace: Option<VitestWorkspace> = annotations.get("vitest_workspace");
+    let workspace: Option<VitestWorkspace> =
+        annotations.get(&soll_facts::custom::vitest_config::VITEST_WORKSPACE);
     assert!(
         workspace.is_some(),
         "vitest_workspace annotation should be present"
@@ -307,7 +311,8 @@ fn vitest_config_collector_json_workspace_stores_vitest_workspace_annotation() {
 
     assert!(diagnostics.is_empty());
 
-    let workspace: Option<VitestWorkspace> = annotations.get("vitest_workspace");
+    let workspace: Option<VitestWorkspace> =
+        annotations.get(&soll_facts::custom::vitest_config::VITEST_WORKSPACE);
     assert!(
         workspace.is_some(),
         "vitest_workspace annotation should be present"

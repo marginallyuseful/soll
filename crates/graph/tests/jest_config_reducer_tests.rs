@@ -34,7 +34,7 @@ fn make_jest_config_fact(path: &str, interner: &mut Interner, config: &JestConfi
     let rpath = RootRelativePath::new(path.to_owned());
     let file_id = soll_core::FileId::from_root_relative(&rpath, interner);
     let mut annotations = Annotations::new();
-    annotations.set("jest_config", config);
+    annotations.set(&soll_facts::custom::jest_config::JEST_CONFIG, config);
     FileFact {
         file_id,
         path: rpath,

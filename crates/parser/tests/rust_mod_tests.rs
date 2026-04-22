@@ -51,7 +51,7 @@ mod rust_mod {
         );
         assert!(!imp.is_type_only);
 
-        let kinds: HashMap<String, String> = parsed.annotations.get_typed(&RUST_KIND).unwrap();
+        let kinds: HashMap<String, String> = parsed.annotations.get(&RUST_KIND).unwrap();
         assert_eq!(kinds["foo"], "ModDeclaration");
     }
 
@@ -64,7 +64,7 @@ mod rust_mod {
         assert_eq!(parsed.imports.len(), 1);
         assert_eq!(parsed.imports[0].specifier.resolve(&interner), "bar");
 
-        let kinds: HashMap<String, String> = parsed.annotations.get_typed(&RUST_KIND).unwrap();
+        let kinds: HashMap<String, String> = parsed.annotations.get(&RUST_KIND).unwrap();
         assert_eq!(kinds["bar"], "ModDeclaration");
     }
 
@@ -84,7 +84,7 @@ mod rust_mod {
         assert!(specs.contains(&"bar"));
         assert!(specs.contains(&"baz"));
 
-        let kinds: HashMap<String, String> = parsed.annotations.get_typed(&RUST_KIND).unwrap();
+        let kinds: HashMap<String, String> = parsed.annotations.get(&RUST_KIND).unwrap();
         assert_eq!(kinds["foo"], "ModDeclaration");
         assert_eq!(kinds["bar"], "ModDeclaration");
         assert_eq!(kinds["baz"], "ModDeclaration");
@@ -163,7 +163,7 @@ mod rust_mod {
         assert!(!imp.is_side_effect);
         assert!(!imp.is_type_only);
 
-        let kinds: HashMap<String, String> = parsed.annotations.get_typed(&RUST_KIND).unwrap();
+        let kinds: HashMap<String, String> = parsed.annotations.get(&RUST_KIND).unwrap();
         assert_eq!(kinds["log"], "ExternCrateDecl");
     }
 
@@ -183,7 +183,7 @@ mod rust_mod {
             "bar"
         );
 
-        let kinds: HashMap<String, String> = parsed.annotations.get_typed(&RUST_KIND).unwrap();
+        let kinds: HashMap<String, String> = parsed.annotations.get(&RUST_KIND).unwrap();
         assert_eq!(kinds["foo"], "ExternCrateDecl");
     }
 
@@ -202,7 +202,7 @@ mod rust_mod {
         assert!(specs.contains(&"serde"));
         assert!(specs.contains(&"log"));
 
-        let kinds: HashMap<String, String> = parsed.annotations.get_typed(&RUST_KIND).unwrap();
+        let kinds: HashMap<String, String> = parsed.annotations.get(&RUST_KIND).unwrap();
         assert_eq!(kinds["serde"], "ExternCrateDecl");
         assert_eq!(kinds["log"], "ExternCrateDecl");
     }
@@ -391,7 +391,7 @@ mod rust_mod {
         assert_eq!(imp.specifier.resolve(&interner), "bar");
         assert!(imp.is_side_effect);
 
-        let kinds: HashMap<String, String> = parsed.annotations.get_typed(&RUST_KIND).unwrap();
+        let kinds: HashMap<String, String> = parsed.annotations.get(&RUST_KIND).unwrap();
         assert_eq!(kinds["bar"], "ModDeclaration");
 
         let exp = &parsed.exports[0];
@@ -496,7 +496,7 @@ pub mod bar;
         // Exports: types::Foo (pub use) and bar (pub mod)
         assert_eq!(parsed.exports.len(), 2, "expected 2 exports");
 
-        let kinds: HashMap<String, String> = parsed.annotations.get_typed(&RUST_KIND).unwrap();
+        let kinds: HashMap<String, String> = parsed.annotations.get(&RUST_KIND).unwrap();
         assert_eq!(kinds["submodule"], "ModDeclaration");
         assert_eq!(kinds["log"], "ExternCrateDecl");
         assert_eq!(kinds["serde"], "ExternCrateDecl");

@@ -353,7 +353,10 @@ impl SollInner {
             .result
             .graph
             .nodes()
-            .filter(|n| n.annotations.has("bun_config"))
+            .filter(|n| {
+                n.annotations
+                    .has(&soll_facts::custom::bun_config::BUN_CONFIG)
+            })
             .map(|n| n.file_id)
             .collect();
 

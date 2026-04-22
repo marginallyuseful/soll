@@ -122,7 +122,7 @@ impl EnrichmentReducer for GeneratedFileReducer {
             .filter(|node| self.config.matches(node.path.as_str()))
             .map(|node| {
                 let header: Option<GeneratedHeaderAnnotation> =
-                    node.annotations.get_typed(&GENERATED_HEADER);
+                    node.annotations.get(&GENERATED_HEADER);
                 (node.file_id, header)
             })
             .collect();
@@ -225,7 +225,7 @@ impl EnrichmentReducer for GeneratedFileReducer {
         // Write annotations to graph nodes.
         for (file_id, annotation) in annotations {
             if let Some(node) = ctx.graph.node_mut(file_id) {
-                node.annotations.set_typed(&GENERATED, &annotation);
+                node.annotations.set(&GENERATED, &annotation);
             }
         }
     }
@@ -327,7 +327,7 @@ mod tests {
         let intern_id = interner.intern(path);
         let file_id = FileId::new(intern_id);
         let mut annotations = Annotations::new();
-        annotations.set_typed(&GENERATED_HEADER, header);
+        annotations.set(&GENERATED_HEADER, header);
         let node = FileNode {
             file_id,
             path: RootRelativePath::new(path),
@@ -414,7 +414,7 @@ mod tests {
         let dist_intern_id = ctx.interner.lookup("dist/index.js").unwrap();
         let dist_file_id = FileId::new(dist_intern_id);
         let node = ctx.graph.node(dist_file_id).unwrap();
-        let annotation: GeneratedAnnotation = node.annotations.get_typed(&GENERATED).unwrap();
+        let annotation: GeneratedAnnotation = node.annotations.get(&GENERATED).unwrap();
 
         assert!(annotation.stale);
         assert_eq!(annotation.actual_hash.as_deref(), Some("0000000000000000"));
@@ -474,7 +474,7 @@ mod tests {
         let dist_intern_id = ctx.interner.lookup("dist/index.js").unwrap();
         let dist_file_id = FileId::new(dist_intern_id);
         let node = ctx.graph.node(dist_file_id).unwrap();
-        let annotation: GeneratedAnnotation = node.annotations.get_typed(&GENERATED).unwrap();
+        let annotation: GeneratedAnnotation = node.annotations.get(&GENERATED).unwrap();
 
         assert!(annotation.stale);
         assert!(annotation.actual_hash.is_none());
@@ -558,7 +558,7 @@ mod tests {
         let dist_intern_id = ctx.interner.lookup("dist/index.js").unwrap();
         let dist_file_id = FileId::new(dist_intern_id);
         let node = ctx.graph.node(dist_file_id).unwrap();
-        let annotation: GeneratedAnnotation = node.annotations.get_typed(&GENERATED).unwrap();
+        let annotation: GeneratedAnnotation = node.annotations.get(&GENERATED).unwrap();
 
         assert!(!annotation.stale);
         assert_eq!(annotation.expected_hash, expected);
@@ -629,7 +629,7 @@ mod tests {
         let dist_intern_id = ctx.interner.lookup("dist/index.js").unwrap();
         let dist_file_id = FileId::new(dist_intern_id);
         let node = ctx.graph.node(dist_file_id).unwrap();
-        let annotation: GeneratedAnnotation = node.annotations.get_typed(&GENERATED).unwrap();
+        let annotation: GeneratedAnnotation = node.annotations.get(&GENERATED).unwrap();
 
         // Hash should match because external deps are excluded on both sides
         // (no lockfile means no composite hashes).

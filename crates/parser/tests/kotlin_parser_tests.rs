@@ -132,7 +132,7 @@ import org.springframework.web.bind.annotation.RestController
         let source = "package com.example.users\n\nimport com.example.util.Logger\n";
         let (parsed, _, _) = parse_kotlin(source);
         // Package declaration should be stored in annotations
-        let pkg: Option<String> = parsed.annotations.get_typed(&KOTLIN_PACKAGE);
+        let pkg: Option<String> = parsed.annotations.get(&KOTLIN_PACKAGE);
         assert_eq!(pkg.as_deref(), Some("com.example.users"));
     }
 
@@ -140,7 +140,7 @@ import org.springframework.web.bind.annotation.RestController
     fn no_package_declaration() {
         let source = "class RootLevel\n";
         let (parsed, _, _) = parse_kotlin(source);
-        let pkg: Option<String> = parsed.annotations.get_typed(&KOTLIN_PACKAGE);
+        let pkg: Option<String> = parsed.annotations.get(&KOTLIN_PACKAGE);
         assert!(pkg.is_none());
     }
 

@@ -190,7 +190,7 @@ impl FactCollector for GeneratedFileCollector {
             },
         };
 
-        output.annotations.set_typed(&GENERATED_HEADER, &annotation);
+        output.annotations.set(&GENERATED_HEADER, &annotation);
         output
     }
 }
@@ -245,8 +245,7 @@ impl soll_graph::reducer::traits::GraphReducer for GeneratedEdgeReducer {
             .nodes()
             .filter(|node| self.config.matches(node.path.as_str()))
             .filter_map(|node| {
-                let header: GeneratedHeaderAnnotation =
-                    node.annotations.get_typed(&GENERATED_HEADER)?;
+                let header: GeneratedHeaderAnnotation = node.annotations.get(&GENERATED_HEADER)?;
                 if header.sources.is_empty() {
                     return None;
                 }
@@ -323,7 +322,7 @@ mod tests {
         let intern_id = interner.intern(path);
         let file_id = FileId::new(intern_id);
         let mut annotations = Annotations::new();
-        annotations.set_typed(&GENERATED_HEADER, header);
+        annotations.set(&GENERATED_HEADER, header);
         let node = FileNode {
             file_id,
             path: RootRelativePath::new(path),
@@ -365,8 +364,7 @@ mod tests {
 
         let output = collector.collect(&ctx, &mut interner, &mut diagnostics);
 
-        let header: GeneratedHeaderAnnotation =
-            output.annotations.get_typed(&GENERATED_HEADER).unwrap();
+        let header: GeneratedHeaderAnnotation = output.annotations.get(&GENERATED_HEADER).unwrap();
         assert_eq!(header.sources, vec!["src/index.ts"]);
         assert_eq!(header.hash.as_deref(), Some("a1b2c3d4e5f6a7b8"));
     }
@@ -394,8 +392,7 @@ mod tests {
 
         let output = collector.collect(&ctx, &mut interner, &mut diagnostics);
 
-        let header: GeneratedHeaderAnnotation =
-            output.annotations.get_typed(&GENERATED_HEADER).unwrap();
+        let header: GeneratedHeaderAnnotation = output.annotations.get(&GENERATED_HEADER).unwrap();
         assert!(header.sources.is_empty());
         assert!(header.hash.is_none());
     }
@@ -428,8 +425,7 @@ mod tests {
         let output = collector.collect(&ctx, &mut interner, &mut diagnostics);
 
         // Even though the content is >100KB, the header should be extracted.
-        let ann: GeneratedHeaderAnnotation =
-            output.annotations.get_typed(&GENERATED_HEADER).unwrap();
+        let ann: GeneratedHeaderAnnotation = output.annotations.get(&GENERATED_HEADER).unwrap();
         assert_eq!(ann.sources, vec!["src/index.ts"]);
         assert_eq!(ann.hash.as_deref(), Some("deadbeef12345678"));
     }
@@ -458,8 +454,7 @@ mod tests {
         let output = collector.collect(&ctx, &mut interner, &mut diagnostics);
 
         // No annotation should be set for a non-matching path.
-        let header: Option<GeneratedHeaderAnnotation> =
-            output.annotations.get_typed(&GENERATED_HEADER);
+        let header: Option<GeneratedHeaderAnnotation> = output.annotations.get(&GENERATED_HEADER);
         assert!(header.is_none());
     }
 

@@ -6,7 +6,7 @@
 
 use std::path::Path;
 
-use soll_core::gha::{GhaJobInfo, GHA_ALL_JOBS_KEY, GHA_NEEDS_GRAPH_KEY};
+use soll_core::gha::{GhaJobInfo, GHA_ALL_JOBS, GHA_NEEDS_GRAPH};
 use soll_core::{MemoryFs, WorkspaceTopology};
 use soll_graph::compose::PluginReducers;
 use soll_graph::reducer::builtins::gha::GhaReducer;
@@ -126,7 +126,7 @@ jobs:
     // gha.all_jobs annotation must be present with both jobs.
     let all_jobs: Vec<GhaJobInfo> = file_node
         .annotations
-        .get(GHA_ALL_JOBS_KEY)
+        .get(&GHA_ALL_JOBS)
         .expect("gha.all_jobs annotation must exist on workflow node");
     let job_keys: Vec<&str> = all_jobs.iter().map(|j| j.job_key.as_str()).collect();
     assert!(job_keys.contains(&"build"), "all_jobs must contain 'build'");
@@ -135,7 +135,7 @@ jobs:
     // gha.needs_graph annotation must be present.
     let needs_graph: std::collections::HashMap<String, Vec<String>> = file_node
         .annotations
-        .get(GHA_NEEDS_GRAPH_KEY)
+        .get(&GHA_NEEDS_GRAPH)
         .expect("gha.needs_graph annotation must exist on workflow node");
     assert_eq!(
         needs_graph.get("build").map(|v| v.as_slice()),

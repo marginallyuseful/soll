@@ -31,7 +31,14 @@ static KOTLIN_LANGUAGES: &[Language] = &[Language::Kotlin];
 /// The value is a `String` containing the declared package name
 /// (e.g. `"com.example.service"`). Only set when the file contains a
 /// `package` declaration.
-const KOTLIN_PACKAGE: AnnotationKey<String> = AnnotationKey::new("kotlin.package", TypeTag::String);
+/// Typed annotation key for the Kotlin package declaration.
+///
+/// The value is a `String` containing the declared package name
+/// (e.g. `"com.example.service"`). Only set when the file contains a
+/// `package` declaration. Exported so the resolver can read this key
+/// from file-fact annotations.
+pub const KOTLIN_PACKAGE: AnnotationKey<String> =
+    AnnotationKey::new("kotlin.package", TypeTag::String);
 
 /// The built-in Kotlin parser.
 ///
@@ -98,7 +105,7 @@ impl LanguageParser for KotlinParser {
                     // package_header contains exactly one qualified_identifier child.
                     // Extract its source text as the package name.
                     if let Some(pkg) = extract_package_name(&child, source_bytes) {
-                        annotations.set_typed(&KOTLIN_PACKAGE, &pkg);
+                        annotations.set(&KOTLIN_PACKAGE, &pkg);
                     }
                 }
                 "import" => {

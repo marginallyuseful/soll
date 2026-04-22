@@ -138,8 +138,8 @@ fn gha_job_hashes_annotation_roundtrips() {
         ("build".to_owned(), vec![1, 2, 3]),
         ("test".to_owned(), vec![4, 5, 6]),
     ]);
-    annotations.set_typed(&GHA_JOB_HASHES, &hashes);
-    let got: HashMap<String, Vec<u8>> = annotations.get_typed(&GHA_JOB_HASHES).unwrap();
+    annotations.set(&GHA_JOB_HASHES, &hashes);
+    let got: HashMap<String, Vec<u8>> = annotations.get(&GHA_JOB_HASHES).unwrap();
     assert_eq!(got, hashes);
 }
 
@@ -150,8 +150,8 @@ fn gha_needs_graph_annotation_roundtrips() {
         ("build".to_owned(), vec!["scope".to_owned()]),
         ("scope".to_owned(), vec![]),
     ]);
-    annotations.set_typed(&GHA_NEEDS_GRAPH, &graph);
-    let got: HashMap<String, Vec<String>> = annotations.get_typed(&GHA_NEEDS_GRAPH).unwrap();
+    annotations.set(&GHA_NEEDS_GRAPH, &graph);
+    let got: HashMap<String, Vec<String>> = annotations.get(&GHA_NEEDS_GRAPH).unwrap();
     assert_eq!(got, graph);
 }
 
@@ -162,8 +162,8 @@ fn gha_job_uses_annotation_roundtrips() {
         "build".to_owned(),
         vec![".github/actions/mise/action.yml".to_owned()],
     )]);
-    annotations.set_typed(&GHA_JOB_USES, &uses);
-    let got: HashMap<String, Vec<String>> = annotations.get_typed(&GHA_JOB_USES).unwrap();
+    annotations.set(&GHA_JOB_USES, &uses);
+    let got: HashMap<String, Vec<String>> = annotations.get(&GHA_JOB_USES).unwrap();
     assert_eq!(got, uses);
 }
 
@@ -182,8 +182,8 @@ fn gha_all_jobs_annotation_roundtrips() {
             needs: vec![],
         },
     ];
-    annotations.set_typed(&GHA_ALL_JOBS, &jobs);
-    let got: Vec<GhaJobInfo> = annotations.get_typed(&GHA_ALL_JOBS).unwrap();
+    annotations.set(&GHA_ALL_JOBS, &jobs);
+    let got: Vec<GhaJobInfo> = annotations.get(&GHA_ALL_JOBS).unwrap();
     assert_eq!(got, jobs);
 }
 
@@ -191,7 +191,7 @@ fn gha_all_jobs_annotation_roundtrips() {
 fn gha_affected_jobs_annotation_roundtrips() {
     let mut annotations = Annotations::new();
     let jobs: Vec<String> = vec!["build".to_owned(), "scope".to_owned()];
-    annotations.set_typed(&GHA_AFFECTED_JOBS, &jobs);
-    let got: Vec<String> = annotations.get_typed(&GHA_AFFECTED_JOBS).unwrap();
+    annotations.set(&GHA_AFFECTED_JOBS, &jobs);
+    let got: Vec<String> = annotations.get(&GHA_AFFECTED_JOBS).unwrap();
     assert_eq!(got, jobs);
 }

@@ -234,7 +234,7 @@ fn classify_nodes<'a>(
     let mut unstamped: Vec<UnstampedEntry> = Vec::new();
 
     for node in nodes {
-        let annotation: Option<GeneratedAnnotation> = node.annotations.get_typed(&GENERATED);
+        let annotation: Option<GeneratedAnnotation> = node.annotations.get(&GENERATED);
         let Some(ann) = annotation else {
             continue;
         };
@@ -310,7 +310,7 @@ mod tests {
 
         let id = FileId::new(interner.intern("dist/index.js"));
         let mut annotations = Annotations::new();
-        annotations.set_typed(
+        annotations.set(
             &GENERATED,
             &GeneratedAnnotation {
                 stale: true,
@@ -376,7 +376,7 @@ mod tests {
         // Add a fresh generated file
         let id = FileId::new(interner.intern("dist/fresh.js"));
         let mut annotations = Annotations::new();
-        annotations.set_typed(
+        annotations.set(
             &GENERATED,
             &GeneratedAnnotation {
                 stale: false,

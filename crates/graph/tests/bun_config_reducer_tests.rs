@@ -35,7 +35,7 @@ fn make_bun_config_fact(path: &str, interner: &mut Interner, config: &BunTestCon
     let rpath = RootRelativePath::new(path.to_owned());
     let file_id = soll_core::FileId::from_root_relative(&rpath, interner);
     let mut annotations = Annotations::new();
-    annotations.set("bun_config", config);
+    annotations.set(&soll_facts::custom::bun_config::BUN_CONFIG, config);
     FileFact {
         file_id,
         path: rpath,

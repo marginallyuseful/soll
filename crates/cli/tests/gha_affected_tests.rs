@@ -5,7 +5,7 @@
 //! job-key extraction works correctly.
 
 use soll_core::annotations::Annotations;
-use soll_core::gha::{GHA_ALL_JOBS_KEY, GHA_JOB_HASHES_KEY, GHA_NEEDS_GRAPH_KEY};
+use soll_core::gha::{GHA_ALL_JOBS, GHA_JOB_HASHES, GHA_NEEDS_GRAPH};
 use soll_core::path::RootRelativePath;
 use soll_core::{FileId, GhaJobInfo, Interner};
 use soll_graph::{FileNode, ImportGraph};
@@ -37,17 +37,17 @@ fn gha_affected_workflow_produces_file_node_in_graph() {
             needs: vec!["build".to_owned()],
         },
     ];
-    annotations.set(GHA_ALL_JOBS_KEY, &all_jobs);
+    annotations.set(&GHA_ALL_JOBS, &all_jobs);
 
     let mut job_hashes: HashMap<String, Vec<u8>> = HashMap::new();
     job_hashes.insert("build".to_owned(), vec![1, 2, 3]);
     job_hashes.insert("test".to_owned(), vec![4, 5, 6]);
-    annotations.set(GHA_JOB_HASHES_KEY, &job_hashes);
+    annotations.set(&GHA_JOB_HASHES, &job_hashes);
 
     let mut needs_graph: HashMap<String, Vec<String>> = HashMap::new();
     needs_graph.insert("build".to_owned(), vec![]);
     needs_graph.insert("test".to_owned(), vec!["build".to_owned()]);
-    annotations.set(GHA_NEEDS_GRAPH_KEY, &needs_graph);
+    annotations.set(&GHA_NEEDS_GRAPH, &needs_graph);
 
     // Build a minimal graph with the workflow as a regular node.
     let mut graph = ImportGraph::new();
@@ -67,7 +67,7 @@ fn gha_affected_workflow_produces_file_node_in_graph() {
     // Annotations are on the node itself.
     let retrieved_hashes: HashMap<String, Vec<u8>> = retrieved
         .annotations
-        .get(GHA_JOB_HASHES_KEY)
+        .get(&GHA_JOB_HASHES)
         .expect("gha.job_hashes must be present");
     assert_eq!(retrieved_hashes.len(), 2);
     assert!(retrieved_hashes.contains_key("build"));

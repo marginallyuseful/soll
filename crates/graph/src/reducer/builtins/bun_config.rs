@@ -19,7 +19,7 @@ use std::path::PathBuf;
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use rustc_hash::{FxHashMap, FxHashSet};
 use soll_core::FileId;
-use soll_facts::custom::bun_config::BunTestConfig;
+use soll_facts::custom::bun_config::{BunTestConfig, BUN_CONFIG};
 
 use crate::reducer::traits::GraphReducer;
 use crate::reducer::types::ReducerContext;
@@ -91,7 +91,7 @@ impl GraphReducer for BunConfigReducer {
             .facts
             .iter()
             .filter_map(|(_fid, fact)| {
-                let config: BunTestConfig = fact.annotations.get("bun_config")?;
+                let config: BunTestConfig = fact.annotations.get(&BUN_CONFIG)?;
                 let path_str = fact.path.as_str().to_owned();
                 Some((fact.file_id, path_str, config))
             })

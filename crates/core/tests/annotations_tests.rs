@@ -2,13 +2,56 @@
 
 mod annotations {
     use serde::{Deserialize, Serialize};
-    use soll_core::annotations::{Annotation, Annotations};
+    use soll_core::annotations::{Annotation, AnnotationKey, Annotations, TypeTag};
 
     #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
     struct TestPayload {
         name: String,
         count: u32,
     }
+
+    /// Local test key for a `TestPayload` value.
+    ///
+    /// Re-uses [`TypeTag::GhaJobInfo`] as a stand-in since there is no
+    /// dedicated tag for test-only types; this is safe because these tests
+    /// never mix annotation types within the same bag.
+    const TEST_KEY: AnnotationKey<TestPayload> = AnnotationKey::new("test", TypeTag::GhaJobInfo);
+
+    /// Local test key for a `u32` value.
+    const U32_KEY: AnnotationKey<u32> = AnnotationKey::new("key", TypeTag::U32);
+
+    /// Local test key named `"alpha"` for a `u32` value.
+    const ALPHA_KEY: AnnotationKey<u32> = AnnotationKey::new("alpha", TypeTag::U32);
+
+    /// Local test key named `"beta"` for a `u32` value.
+    const BETA_KEY: AnnotationKey<u32> = AnnotationKey::new("beta", TypeTag::U32);
+
+    /// Local test key named `"a"` for a `u32` value.
+    const A_KEY: AnnotationKey<u32> = AnnotationKey::new("a", TypeTag::U32);
+
+    /// Local test key named `"b"` for a `u32` value.
+    const B_KEY: AnnotationKey<u32> = AnnotationKey::new("b", TypeTag::U32);
+
+    /// Local test key named `"num"` for a `u32` value.
+    const NUM_KEY: AnnotationKey<u32> = AnnotationKey::new("num", TypeTag::U32);
+
+    /// Local test key named `"flag"` for a `bool` value.
+    const FLAG_KEY: AnnotationKey<bool> = AnnotationKey::new("flag", TypeTag::Bool);
+
+    /// Local test key named `"present"` for a `bool` value.
+    const PRESENT_KEY: AnnotationKey<bool> = AnnotationKey::new("present", TypeTag::Bool);
+
+    /// Local test key named `"absent"` for a `bool` value (never stored).
+    const ABSENT_KEY: AnnotationKey<bool> = AnnotationKey::new("absent", TypeTag::Bool);
+
+    /// Local test key named `"missing"` for a `u32` value (never stored).
+    const MISSING_KEY: AnnotationKey<u32> = AnnotationKey::new("missing", TypeTag::U32);
+
+    /// Local test key named `"x"` for a `u32` value.
+    const X_KEY: AnnotationKey<u32> = AnnotationKey::new("x", TypeTag::U32);
+
+    /// Local test key named `"y"` for a `u32` value.
+    const Y_KEY: AnnotationKey<u32> = AnnotationKey::new("y", TypeTag::U32);
 
     #[test]
     fn new_is_empty() {
@@ -30,64 +73,65 @@ mod annotations {
             name: "hello".into(),
             count: 42,
         };
-        bag.set("test", &payload);
-        let retrieved: Option<TestPayload> = bag.get("test");
+        bag.set(&TEST_KEY, &payload);
+        let retrieved: Option<TestPayload> = bag.get(&TEST_KEY);
         assert_eq!(retrieved, Some(payload));
     }
 
     #[test]
     fn get_missing_key_returns_none() {
         let bag = Annotations::new();
-        let result: Option<TestPayload> = bag.get("nonexistent");
+        let result: Option<TestPayload> = bag.get(&TEST_KEY);
         assert!(result.is_none());
     }
 
     #[test]
     fn get_with_wrong_type_returns_none() {
         let mut bag = Annotations::new();
-        bag.set("key", &42u32);
-        // Try to read as a different struct type — should fail gracefully.
-        let result: Option<TestPayload> = bag.get("key");
+        bag.set(&U32_KEY, &42u32);
+        // Try to read as a different struct type — should fail gracefully
+        // because the TypeTag discriminant won't match.
+        let result: Option<TestPayload> = bag.get(&TEST_KEY);
         assert!(result.is_none());
     }
 
     #[test]
     fn set_overwrites_existing_key() {
         let mut bag = Annotations::new();
-        bag.set("key", &1u32);
-        bag.set("key", &2u32);
+        bag.set(&U32_KEY, &1u32);
+        bag.set(&U32_KEY, &2u32);
         assert_eq!(bag.len(), 1);
-        assert_eq!(bag.get::<u32>("key"), Some(2));
+        assert_eq!(bag.get(&U32_KEY), Some(2u32));
     }
 
     #[test]
     fn has_returns_true_for_present_key() {
         let mut bag = Annotations::new();
-        bag.set("present", &true);
-        assert!(bag.has("present"));
-        assert!(!bag.has("absent"));
+        bag.set(&PRESENT_KEY, &true);
+        assert!(bag.has(&PRESENT_KEY));
+        assert!(!bag.has(&ABSENT_KEY));
     }
 
     #[test]
     fn remove_returns_true_on_success() {
         let mut bag = Annotations::new();
-        bag.set("key", &1u32);
-        assert!(bag.remove("key"));
-        assert!(!bag.has("key"));
+        bag.set(&U32_KEY, &1u32);
+        assert!(bag.remove(&U32_KEY));
+        assert!(!bag.has(&U32_KEY));
         assert!(bag.is_empty());
     }
 
     #[test]
     fn remove_returns_false_for_missing_key() {
         let mut bag = Annotations::new();
-        assert!(!bag.remove("missing"));
+        assert!(!bag.remove(&MISSING_KEY));
     }
 
     #[test]
     fn keys_returns_all_keys() {
         let mut bag = Annotations::new();
-        bag.set("alpha", &1u32);
-        bag.set("beta", &2u32);
+        bag.set(&ALPHA_KEY, &1u32);
+        bag.set(&BETA_KEY, &2u32);
         let mut keys: Vec<&str> = bag.keys().collect();
         keys.sort();
         assert_eq!(keys, vec!["alpha", "beta"]);
@@ -96,44 +140,44 @@ mod annotations {
     #[test]
     fn len_reflects_distinct_keys() {
         let mut bag = Annotations::new();
-        bag.set("a", &1u32);
-        bag.set("b", &2u32);
-        bag.set("a", &3u32); // overwrite
+        bag.set(&A_KEY, &1u32);
+        bag.set(&B_KEY, &2u32);
+        bag.set(&A_KEY, &3u32); // overwrite
         assert_eq!(bag.len(), 2);
     }
 
     #[test]
     fn merge_adds_new_keys() {
         let mut bag1 = Annotations::new();
-        bag1.set("a", &1u32);
+        bag1.set(&A_KEY, &1u32);
 
         let mut bag2 = Annotations::new();
-        bag2.set("b", &2u32);
+        bag2.set(&B_KEY, &2u32);
 
         bag1.merge(bag2);
         assert_eq!(bag1.len(), 2);
-        assert_eq!(bag1.get::<u32>("a"), Some(1));
-        assert_eq!(bag1.get::<u32>("b"), Some(2));
+        assert_eq!(bag1.get(&A_KEY), Some(1u32));
+        assert_eq!(bag1.get(&B_KEY), Some(2u32));
     }
 
     #[test]
     fn merge_overwrites_existing_keys() {
         let mut bag1 = Annotations::new();
-        bag1.set("key", &1u32);
+        bag1.set(&U32_KEY, &1u32);
 
         let mut bag2 = Annotations::new();
-        bag2.set("key", &99u32);
+        bag2.set(&U32_KEY, &99u32);
 
         bag1.merge(bag2);
         assert_eq!(bag1.len(), 1);
-        assert_eq!(bag1.get::<u32>("key"), Some(99));
+        assert_eq!(bag1.get(&U32_KEY), Some(99u32));
     }
 
     #[test]
     fn raw_entries_returns_all_entries() {
         let mut bag = Annotations::new();
-        bag.set("x", &10u32);
-        bag.set("y", &20u32);
+        bag.set(&X_KEY, &10u32);
+        bag.set(&Y_KEY, &20u32);
         let entries = bag.raw_entries();
         assert_eq!(entries.len(), 2);
         assert_eq!(entries[0].key, "x");
@@ -155,25 +199,25 @@ mod annotations {
     #[test]
     fn annotations_bag_is_serializable() {
         let mut bag = Annotations::new();
-        bag.set("num", &42u32);
-        bag.set("flag", &true);
+        bag.set(&NUM_KEY, &42u32);
+        bag.set(&FLAG_KEY, &true);
 
         let bytes = postcard::to_allocvec(&bag).unwrap();
         let round: Annotations = postcard::from_bytes(&bytes).unwrap();
-        assert_eq!(round.get::<u32>("num"), Some(42));
-        assert_eq!(round.get::<bool>("flag"), Some(true));
+        assert_eq!(round.get(&NUM_KEY), Some(42u32));
+        assert_eq!(round.get(&FLAG_KEY), Some(true));
     }
 
     #[test]
     fn clone_produces_independent_copy() {
         let mut original = Annotations::new();
-        original.set("key", &1u32);
+        original.set(&U32_KEY, &1u32);
 
         let mut cloned = original.clone();
-        cloned.set("key", &2u32);
+        cloned.set(&U32_KEY, &2u32);
 
-        assert_eq!(original.get::<u32>("key"), Some(1));
-        assert_eq!(cloned.get::<u32>("key"), Some(2));
+        assert_eq!(original.get(&U32_KEY), Some(1u32));
+        assert_eq!(cloned.get(&U32_KEY), Some(2u32));
     }
 }
 
@@ -293,9 +337,9 @@ mod symbol_flow {
         let flow = SymbolFlow::named(vec![a]);
 
         let mut bag = Annotations::new();
-        bag.set_typed(&SYMBOL_FLOW, &flow);
+        bag.set(&SYMBOL_FLOW, &flow);
 
-        let retrieved: Option<SymbolFlow> = bag.get_typed(&SYMBOL_FLOW);
+        let retrieved: Option<SymbolFlow> = bag.get(&SYMBOL_FLOW);
         assert!(retrieved.is_some());
         let retrieved = retrieved.unwrap();
         assert_eq!(retrieved.names.len(), 1);

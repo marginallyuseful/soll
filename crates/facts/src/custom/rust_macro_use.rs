@@ -147,7 +147,7 @@ impl FactCollector for RustMacroUseCollector {
         }
 
         if !rust_kinds.is_empty() {
-            output.annotations.set_typed(&RUST_KIND, &rust_kinds);
+            output.annotations.set(&RUST_KIND, &rust_kinds);
         }
 
         output

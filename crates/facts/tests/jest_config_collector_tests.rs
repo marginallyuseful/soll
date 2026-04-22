@@ -193,7 +193,7 @@ module.exports = {
 
     assert!(diagnostics.is_empty(), "no skipped keys, no diagnostics");
 
-    let config: Option<JestConfig> = annotations.get("jest_config");
+    let config: Option<JestConfig> = annotations.get(&soll_facts::custom::jest_config::JEST_CONFIG);
     assert!(config.is_some(), "jest_config annotation should be present");
 
     let config = config.unwrap();
@@ -208,7 +208,7 @@ fn ts_config_empty_object_stores_annotation_with_defaults() {
 
     assert!(diagnostics.is_empty());
 
-    let config: Option<JestConfig> = annotations.get("jest_config");
+    let config: Option<JestConfig> = annotations.get(&soll_facts::custom::jest_config::JEST_CONFIG);
     assert!(
         config.is_some(),
         "jest_config annotation should be present even for empty config"
@@ -230,7 +230,7 @@ export default {
     let (annotations, diagnostics) = collect_ts(source, "jest.config.ts");
     assert!(diagnostics.is_empty());
 
-    let config: Option<JestConfig> = annotations.get("jest_config");
+    let config: Option<JestConfig> = annotations.get(&soll_facts::custom::jest_config::JEST_CONFIG);
     assert!(config.is_some());
     let config = config.unwrap();
     assert_eq!(config.file_refs.len(), 2);
@@ -250,7 +250,7 @@ module.exports = {
     let (annotations, diagnostics) = collect_ts(source, "jest.config.ts");
 
     // Annotation should still be stored (with skipped entry recorded)
-    let config: Option<JestConfig> = annotations.get("jest_config");
+    let config: Option<JestConfig> = annotations.get(&soll_facts::custom::jest_config::JEST_CONFIG);
     assert!(config.is_some());
     let config = config.unwrap();
     assert_eq!(config.skipped.len(), 1);
@@ -274,7 +274,7 @@ module.exports = {
 "#;
     let (annotations, diagnostics) = collect_ts(source, "jest.config.ts");
 
-    let config: Option<JestConfig> = annotations.get("jest_config");
+    let config: Option<JestConfig> = annotations.get(&soll_facts::custom::jest_config::JEST_CONFIG);
     assert!(config.is_some());
     assert_eq!(config.unwrap().skipped.len(), 2);
     assert_eq!(diagnostics.len(), 2, "two diagnostics for two skipped keys");
@@ -309,7 +309,7 @@ fn json_config_stores_jest_config_annotation() {
 
     assert!(diagnostics.is_empty());
 
-    let config: Option<JestConfig> = annotations.get("jest_config");
+    let config: Option<JestConfig> = annotations.get(&soll_facts::custom::jest_config::JEST_CONFIG);
     assert!(config.is_some(), "jest_config annotation should be present");
     let config = config.unwrap();
     assert_eq!(config.file_refs.len(), 1);
@@ -322,7 +322,7 @@ fn json_config_empty_object_stores_annotation_with_defaults() {
     let (annotations, diagnostics) = collect_json(json, "jest.config.json");
 
     assert!(diagnostics.is_empty());
-    let config: Option<JestConfig> = annotations.get("jest_config");
+    let config: Option<JestConfig> = annotations.get(&soll_facts::custom::jest_config::JEST_CONFIG);
     assert!(config.is_some());
     assert!(!config.unwrap().test_match.is_empty());
 }
@@ -337,7 +337,7 @@ fn json_config_with_multiple_refs_stores_all() {
     let (annotations, diagnostics) = collect_json(json, "jest.config.json");
 
     assert!(diagnostics.is_empty());
-    let config: Option<JestConfig> = annotations.get("jest_config");
+    let config: Option<JestConfig> = annotations.get(&soll_facts::custom::jest_config::JEST_CONFIG);
     assert!(config.is_some());
     let config = config.unwrap();
     // preset + testEnvironment (mapped to jest-environment-node) + setupFiles entry

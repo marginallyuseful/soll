@@ -18,6 +18,7 @@ use std::path::PathBuf;
 
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use soll_core::FileId;
+use soll_facts::custom::jest_config::JEST_CONFIG;
 use soll_jest_config::types::{ConfigFileRef, ConfigOption, JestConfig};
 
 use crate::reducer::traits::GraphReducer;
@@ -69,7 +70,7 @@ impl GraphReducer for JestConfigReducer {
             .facts
             .iter()
             .filter_map(|(_fid, fact)| {
-                let config: JestConfig = fact.annotations.get("jest_config")?;
+                let config: JestConfig = fact.annotations.get(&JEST_CONFIG)?;
                 let path_str = fact.path.as_str().to_owned();
                 Some((fact.file_id, path_str, config))
             })

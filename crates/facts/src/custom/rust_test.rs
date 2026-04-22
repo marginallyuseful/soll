@@ -110,10 +110,8 @@ impl FactCollector for RustTestDetector {
         let mut output = CollectorOutput::default();
         output
             .annotations
-            .set_typed(&RUST_HAS_TEST_MODULE, &has_test_module);
-        output
-            .annotations
-            .set_typed(&RUST_TEST_FN_COUNT, &test_fn_count);
+            .set(&RUST_HAS_TEST_MODULE, &has_test_module);
+        output.annotations.set(&RUST_TEST_FN_COUNT, &test_fn_count);
         output
     }
 }

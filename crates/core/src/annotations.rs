@@ -71,6 +71,8 @@ pub enum TypeTag {
     BunConfig = 19,
     /// `Vec<SpringRoute>`
     VecSpringRoute = 20,
+    /// `Vec<KotlinDeclaration>`
+    VecKotlinDeclaration = 21,
 }
 
 impl TypeTag {
@@ -101,6 +103,7 @@ impl TypeTag {
             18 => Some(TypeTag::VitestAliases),
             19 => Some(TypeTag::BunConfig),
             20 => Some(TypeTag::VecSpringRoute),
+            21 => Some(TypeTag::VecKotlinDeclaration),
             _ => None,
         }
     }
@@ -167,7 +170,8 @@ pub struct Annotation {
 /// # Serialization
 ///
 /// Values are serialized/deserialized via postcard, a compact no-std binary
-/// format. The [`set`](Annotations::set) method serializes; [`get`](Annotations::get)
+/// format. The [`set`](Annotations::set) method serializes with a leading
+/// [`TypeTag`] discriminant; [`get`](Annotations::get) validates the tag and
 /// deserializes. Type mismatches at deserialization time return `None`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Annotations {
@@ -189,52 +193,13 @@ impl Annotations {
         Self { entries }
     }
 
-    /// Serializes `value` with postcard and stores it under `key`.
-    ///
-    /// If `key` already exists, its value is overwritten in place.
-    /// If `key` is new, it is appended to the end.
-    pub fn set<T: Serialize>(&mut self, key: &str, value: &T) {
-        let bytes = postcard::to_allocvec(value).expect("postcard serialization must not fail");
-        if let Some(entry) = self.entries.iter_mut().find(|e| e.key == key) {
-            entry.value = bytes;
-        } else {
-            self.entries.push(Annotation {
-                key: key.to_owned(),
-                value: bytes,
-            });
-        }
-    }
-
-    /// Deserializes the value stored under `key` as type `T`.
-    ///
-    /// Values are always postcard-encoded (via [`set`]). Returns `None` if
-    /// the key is absent or deserialization fails.
-    pub fn get<T: DeserializeOwned>(&self, key: &str) -> Option<T> {
-        let entry = self.entries.iter().find(|e| e.key == key)?;
-        postcard::from_bytes(&entry.value).ok()
-    }
-
-    /// Returns `true` if an annotation with the given `key` exists.
-    pub fn has(&self, key: &str) -> bool {
-        self.entries.iter().any(|e| e.key == key)
-    }
-
-    /// Removes the annotation with the given `key`.
-    ///
-    /// Returns `true` if the key was present and removed, `false` otherwise.
-    pub fn remove(&mut self, key: &str) -> bool {
-        let before = self.entries.len();
-        self.entries.retain(|e| e.key != key);
-        self.entries.len() < before
-    }
-
     /// Serializes `value` with postcard, prepends a 1-byte [`TypeTag`], and
     /// stores the result under `key.name`.
     ///
-    /// The tag byte enables [`get_typed`](Self::get_typed) to reject reads
-    /// with a mismatched type, eliminating accidental cross-type deserialization.
+    /// The tag byte enables [`get`](Self::get) to reject reads with a
+    /// mismatched type, eliminating accidental cross-type deserialization.
     /// If the key already exists, its value is overwritten in place.
-    pub fn set_typed<T: Serialize>(&mut self, key: &AnnotationKey<T>, value: &T) {
+    pub fn set<T: Serialize>(&mut self, key: &AnnotationKey<T>, value: &T) {
         let payload = postcard::to_allocvec(value).expect("postcard serialization must not fail");
         let mut bytes = Vec::with_capacity(1 + payload.len());
         bytes.push(key.tag as u8);
@@ -255,7 +220,7 @@ impl Annotations {
     /// `key.tag`, or postcard deserialization fails. The tag check prevents the
     /// common bug where two types with compatible postcard wire formats silently
     /// deserialize as the wrong type.
-    pub fn get_typed<T: DeserializeOwned>(&self, key: &AnnotationKey<T>) -> Option<T> {
+    pub fn get<T: DeserializeOwned>(&self, key: &AnnotationKey<T>) -> Option<T> {
         let entry = self.entries.iter().find(|e| e.key == key.name)?;
         let (&tag_byte, payload) = entry.value.split_first()?;
         if TypeTag::from_u8(tag_byte) != Some(key.tag) {
@@ -268,14 +233,14 @@ impl Annotations {
     ///
     /// This is a key-existence check only — it does not validate the tag or
     /// attempt deserialization.
-    pub fn has_typed<T>(&self, key: &AnnotationKey<T>) -> bool {
+    pub fn has<T>(&self, key: &AnnotationKey<T>) -> bool {
         self.entries.iter().any(|e| e.key == key.name)
     }
 
     /// Removes the annotation stored under `key.name`.
     ///
     /// Returns `true` if the key was present and removed, `false` otherwise.
-    pub fn remove_typed<T>(&mut self, key: &AnnotationKey<T>) -> bool {
+    pub fn remove<T>(&mut self, key: &AnnotationKey<T>) -> bool {
         let before = self.entries.len();
         self.entries.retain(|e| e.key != key.name);
         self.entries.len() < before

@@ -197,7 +197,7 @@ impl FactCollector for VitestConfigCollector {
                     emit_workspace_diagnostics(&workspace, diagnostics);
 
                     let mut output = CollectorOutput::default();
-                    output.annotations.set_typed(&VITEST_WORKSPACE, &workspace);
+                    output.annotations.set(&VITEST_WORKSPACE, &workspace);
                     output
                 } else {
                     let config = match parse_js(program) {
@@ -208,7 +208,7 @@ impl FactCollector for VitestConfigCollector {
                     emit_config_diagnostics(&config, diagnostics);
 
                     let mut output = CollectorOutput::default();
-                    output.annotations.set_typed(&VITEST_CONFIG, &config);
+                    output.annotations.set(&VITEST_CONFIG, &config);
                     output
                 }
             }
@@ -218,7 +218,7 @@ impl FactCollector for VitestConfigCollector {
                 emit_workspace_diagnostics(&workspace, diagnostics);
 
                 let mut output = CollectorOutput::default();
-                output.annotations.set_typed(&VITEST_WORKSPACE, &workspace);
+                output.annotations.set(&VITEST_WORKSPACE, &workspace);
                 output
             }
             _ => CollectorOutput::default(),

@@ -1,4 +1,4 @@
-use soll_core::annotations::Annotations;
+use soll_core::annotations::{AnnotationKey, Annotations, TypeTag};
 use soll_core::path::RootRelativePath;
 use soll_core::symbol_flow::SymbolFlow;
 use soll_core::{FileId, Interner, SymbolId};
@@ -62,8 +62,9 @@ fn graph_types_add_single_node() {
 fn graph_types_add_node_with_annotations() {
     let mut interner = setup_interner();
     let file_id = FileId::new(interner.intern("src/index.ts"));
+    const TEST_U32: AnnotationKey<u32> = AnnotationKey::new("test", TypeTag::U32);
     let mut annotations = Annotations::new();
-    annotations.set("test", &42u32);
+    annotations.set(&TEST_U32, &42u32);
     let node = FileNode {
         file_id,
         path: RootRelativePath::new("src/index.ts"),
@@ -74,7 +75,7 @@ fn graph_types_add_node_with_annotations() {
     graph.add_node(node);
 
     let retrieved = graph.node(file_id).unwrap();
-    assert_eq!(retrieved.annotations.get::<u32>("test"), Some(42));
+    assert_eq!(retrieved.annotations.get(&TEST_U32), Some(42));
 }
 
 #[test]

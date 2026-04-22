@@ -46,7 +46,7 @@ fn make_php_facts(interner: &mut Interner) -> FactsMap {
     let file_id = FileId::from_root_relative(&rel_path, interner);
 
     let mut annotations = Annotations::new();
-    annotations.set("php.namespace", &"App\\Models".to_string());
+    annotations.set(&soll_parser::php::PHP_NAMESPACE, &"App\\Models".to_string());
 
     let fact = FileFact {
         file_id,

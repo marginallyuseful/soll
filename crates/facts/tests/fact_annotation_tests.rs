@@ -1,7 +1,7 @@
 //! Tests for fact annotations, AstRequirement, and collector fingerprinting.
 
 mod fact_annotations {
-    use soll_core::annotations::Annotations;
+    use soll_core::annotations::{AnnotationKey, Annotations, TypeTag};
     use soll_core::category::FileCategory;
     use soll_core::path::RootRelativePath;
     use soll_core::{FileId, Interner};
@@ -10,6 +10,10 @@ mod fact_annotations {
     use soll_facts::types::{ContentHash, FileFact};
     use soll_parser::types::ParsedFile;
     use soll_store::types::CachedAnnotation;
+
+    const TEST_U32: AnnotationKey<u32> = AnnotationKey::new("test_key", TypeTag::U32);
+    const KEY1_BOOL: AnnotationKey<bool> = AnnotationKey::new("key1", TypeTag::Bool);
+    const KEY2_U32: AnnotationKey<u32> = AnnotationKey::new("key2", TypeTag::U32);
 
     #[test]
     fn file_fact_has_annotations_field() {
@@ -36,7 +40,7 @@ mod fact_annotations {
         let mut interner = Interner::new();
         let file_id = FileId::new(interner.intern("src/a.ts"));
         let mut annotations = Annotations::new();
-        annotations.set("test_key", &42u32);
+        annotations.set(&TEST_U32, &42u32);
 
         let fact = FileFact {
             file_id,
@@ -52,7 +56,7 @@ mod fact_annotations {
             annotations,
         };
 
-        assert_eq!(fact.annotations.get::<u32>("test_key"), Some(42));
+        assert_eq!(fact.annotations.get(&TEST_U32), Some(42));
     }
 
     #[test]
@@ -70,8 +74,8 @@ mod fact_annotations {
         let mut interner = Interner::new();
         let file_id = FileId::new(interner.intern("src/a.ts"));
         let mut annotations = Annotations::new();
-        annotations.set("key1", &true);
-        annotations.set("key2", &99u32);
+        annotations.set(&KEY1_BOOL, &true);
+        annotations.set(&KEY2_U32, &99u32);
 
         let fact = FileFact {
             file_id,
@@ -92,8 +96,8 @@ mod fact_annotations {
 
         let mut new_interner = Interner::new();
         let restored = soll_facts::cache_convert::from_cached(&cached, &mut new_interner);
-        assert_eq!(restored.annotations.get::<bool>("key1"), Some(true));
-        assert_eq!(restored.annotations.get::<u32>("key2"), Some(99));
+        assert_eq!(restored.annotations.get(&KEY1_BOOL), Some(true));
+        assert_eq!(restored.annotations.get(&KEY2_U32), Some(99));
     }
 
     #[test]

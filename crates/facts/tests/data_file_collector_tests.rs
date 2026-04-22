@@ -11,10 +11,14 @@
 //! 6. JSON files with no matching data_file_filter still return `None`
 //!    (backwards-compatible behaviour).
 
+use soll_core::annotations::{AnnotationKey, TypeTag};
 use soll_core::{
     category::{FileCategory, Language},
     DiagnosticBag, FileId, Interner, MemoryFs, RootRelativePath,
 };
+
+/// Typed annotation key used by the test JSON collector.
+const JSON_CONTENT: AnnotationKey<String> = AnnotationKey::new("json.content", TypeTag::String);
 use soll_facts::custom::{
     registry::FactCollectorRegistry,
     traits::{
@@ -44,14 +48,12 @@ fn make_file_id(path: &str, interner: &mut Interner) -> FileId {
 #[derive(Debug)]
 struct JsonDataCollector {
     filter: FileFilter,
-    annotation_key: &'static str,
 }
 
 impl JsonDataCollector {
-    fn new(pattern: &str, annotation_key: &'static str) -> Self {
+    fn new(pattern: &str) -> Self {
         Self {
             filter: FileFilter::Glob(vec![pattern.to_owned()]),
-            annotation_key,
         }
     }
 }
@@ -86,7 +88,7 @@ impl FactCollector for JsonDataCollector {
         if let AstContext::Json { value } = &ctx.ast {
             // Record the raw JSON as a string annotation to prove we saw the value.
             let serialized = serde_json::to_string(value).unwrap_or_default();
-            output.annotations.set(self.annotation_key, &serialized);
+            output.annotations.set(&JSON_CONTENT, &serialized);
         }
 
         output
@@ -138,7 +140,7 @@ fn source_only_collector_has_no_data_file_filter() {
 
 #[test]
 fn json_data_collector_returns_data_file_filter() {
-    let collector = JsonDataCollector::new("**/*.json", "json.content");
+    let collector = JsonDataCollector::new("**/*.json");
     assert!(
         collector.data_file_filter().is_some(),
         "JsonDataCollector should return Some from data_file_filter()"
@@ -188,8 +190,7 @@ fn registry_with_source_only_collector_does_not_need_data_file_parse() {
 
 #[test]
 fn registry_with_matching_data_collector_needs_parse() {
-    let registry =
-        FactCollectorRegistry::new().add(JsonDataCollector::new("**/package.json", "test"));
+    let registry = FactCollectorRegistry::new().add(JsonDataCollector::new("**/package.json"));
     assert!(
         registry.needs_data_file_parse(&rel_path("package.json")),
         "should need data file parse when a collector's data_file_filter matches"
@@ -198,8 +199,7 @@ fn registry_with_matching_data_collector_needs_parse() {
 
 #[test]
 fn registry_with_non_matching_data_collector_does_not_need_parse() {
-    let registry =
-        FactCollectorRegistry::new().add(JsonDataCollector::new("**/jest.config.json", "test"));
+    let registry = FactCollectorRegistry::new().add(JsonDataCollector::new("**/jest.config.json"));
     assert!(
         !registry.needs_data_file_parse(&rel_path("package.json")),
         "should not need data file parse when filter does not match the path"
@@ -210,8 +210,8 @@ fn registry_with_non_matching_data_collector_does_not_need_parse() {
 fn registry_needs_parse_when_any_collector_matches() {
     // One collector matches jest.config.json, another matches package.json.
     let registry = FactCollectorRegistry::new()
-        .add(JsonDataCollector::new("**/jest.config.json", "jest"))
-        .add(JsonDataCollector::new("**/package.json", "pkg"));
+        .add(JsonDataCollector::new("**/jest.config.json"))
+        .add(JsonDataCollector::new("**/package.json"));
 
     assert!(registry.needs_data_file_parse(&rel_path("jest.config.json")));
     assert!(registry.needs_data_file_parse(&rel_path("package.json")));
@@ -264,8 +264,7 @@ fn extract_json_with_matching_collector_returns_some_with_annotations() {
     let mut diagnostics = DiagnosticBag::new();
     let file_id = make_file_id("/project/package.json", &mut interner);
 
-    let registry =
-        FactCollectorRegistry::new().add(JsonDataCollector::new("**/package.json", "json.content"));
+    let registry = FactCollectorRegistry::new().add(JsonDataCollector::new("**/package.json"));
 
     let fact = soll_facts::extract::extract_file_fact(
         file_path,
@@ -293,7 +292,7 @@ fn extract_json_with_matching_collector_returns_some_with_annotations() {
     );
 
     // The collector should have stored an annotation under "json.content".
-    let annotation: Option<String> = fact.annotations.get("json.content");
+    let annotation: Option<String> = fact.annotations.get(&JSON_CONTENT);
     assert!(
         annotation.is_some(),
         "collector should have stored annotation under 'json.content'"
@@ -312,8 +311,7 @@ fn extract_json_with_non_matching_collector_returns_none() {
     let file_id = make_file_id("/project/tsconfig.json", &mut interner);
 
     // Collector only matches package.json, not tsconfig.json
-    let registry =
-        FactCollectorRegistry::new().add(JsonDataCollector::new("**/package.json", "json.content"));
+    let registry = FactCollectorRegistry::new().add(JsonDataCollector::new("**/package.json"));
 
     let fact = soll_facts::extract::extract_file_fact(
         file_path,
@@ -374,8 +372,7 @@ fn extract_json_file_has_empty_imports_and_exports() {
     let mut diagnostics = DiagnosticBag::new();
     let file_id = make_file_id("/project/package.json", &mut interner);
 
-    let registry =
-        FactCollectorRegistry::new().add(JsonDataCollector::new("**/*.json", "json.all"));
+    let registry = FactCollectorRegistry::new().add(JsonDataCollector::new("**/*.json"));
 
     let fact = soll_facts::extract::extract_file_fact(
         file_path,
@@ -408,8 +405,7 @@ fn extract_invalid_json_returns_none_with_diagnostic() {
     let mut diagnostics = DiagnosticBag::new();
     let file_id = make_file_id("/project/package.json", &mut interner);
 
-    let registry =
-        FactCollectorRegistry::new().add(JsonDataCollector::new("**/package.json", "json.content"));
+    let registry = FactCollectorRegistry::new().add(JsonDataCollector::new("**/package.json"));
 
     let fact = soll_facts::extract::extract_file_fact(
         file_path,

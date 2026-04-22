@@ -18,13 +18,11 @@
 
 use std::path::Path;
 
+use crate::reducer::traits::SpecifierReducer;
+use crate::reducer::types::{CacheScope, ReducerContext, SpecifierResolution};
 use soll_core::path::RootRelativePath;
 use soll_core::FileId;
 use soll_resolver::alias::{AliasEntry as ResolverAliasEntry, AliasMap};
-use soll_vitest_config::types::VitestConfig;
-
-use crate::reducer::traits::SpecifierReducer;
-use crate::reducer::types::{CacheScope, ReducerContext, SpecifierResolution};
 
 /// Per-config alias data: directory prefix and merged alias map.
 ///
@@ -232,7 +230,10 @@ fn build_alias_cache(ctx: &ReducerContext<'_>) -> VitestAliasCache {
     let mut configs: Vec<ConfigAliases> = Vec::new();
 
     for (_fid, fact) in ctx.facts.iter() {
-        if let Some(config) = fact.annotations.get::<VitestConfig>("vitest_config") {
+        if let Some(config) = fact
+            .annotations
+            .get(&soll_facts::custom::vitest_config::VITEST_CONFIG)
+        {
             if config.test_aliases.is_empty() && config.resolve_aliases.is_empty() {
                 continue;
             }

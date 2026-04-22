@@ -20,7 +20,7 @@ use soll_core::{AnnotationKey, TypeTag};
 /// external packages. The [`TypeTag::ExternalDependency`] discriminant
 /// prevents accidental cross-type deserialization.
 ///
-/// Consumers query `edge.annotations.get_typed(&EXTERNAL_DEP)` to retrieve
+/// Consumers query `edge.annotations.get(&EXTERNAL_DEP)` to retrieve
 /// the package name and version for an external import.
 pub const EXTERNAL_DEP: AnnotationKey<ExternalDependency> =
     AnnotationKey::new("external-dep", TypeTag::ExternalDependency);

@@ -13,8 +13,8 @@ use crate::annotations::{AnnotationKey, TypeTag};
 
 /// Typed annotation key for GitHub Actions job nodes.
 ///
-/// Used with [`Annotations::set_typed`] to store [`GhaJobInfo`] on workflow
-/// file nodes in the import graph. Consumers check `annotations.has_typed(&GHA_JOB)`
+/// Used with [`Annotations::set`] to store [`GhaJobInfo`] on workflow
+/// file nodes in the import graph. Consumers check `annotations.has(&GHA_JOB)`
 /// to identify CI job nodes.
 pub const GHA_JOB: AnnotationKey<GhaJobInfo> = AnnotationKey::new("gha.job", TypeTag::GhaJobInfo);
 

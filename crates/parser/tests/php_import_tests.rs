@@ -36,7 +36,7 @@ fn namespace_simple() {
     let (parsed, _) = parse_php(src);
     let ns: String = parsed
         .annotations
-        .get_typed(&PHP_NAMESPACE)
+        .get(&PHP_NAMESPACE)
         .expect("php.namespace annotation must be present");
     assert_eq!(ns, "App\\Models");
 }
@@ -47,7 +47,7 @@ fn namespace_nested() {
     let (parsed, _) = parse_php(src);
     let ns: String = parsed
         .annotations
-        .get_typed(&PHP_NAMESPACE)
+        .get(&PHP_NAMESPACE)
         .expect("php.namespace annotation must be present");
     assert_eq!(ns, "App\\Models\\Sub");
 }
@@ -59,7 +59,7 @@ fn namespace_global_when_absent() {
     let (parsed, _) = parse_php(src);
     let ns: String = parsed
         .annotations
-        .get_typed(&PHP_NAMESPACE)
+        .get(&PHP_NAMESPACE)
         .expect("php.namespace annotation must be present even when global");
     assert_eq!(ns, "");
 }

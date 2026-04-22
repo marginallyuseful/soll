@@ -23,12 +23,26 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use soll_core::path::{normalize_path, RootRelativePath};
-use soll_core::{FileId, WorkspaceTopology};
+use soll_core::{AnnotationKey, FileId, TypeTag, WorkspaceTopology};
 use soll_discovery::cargo::build_cargo_crate_map;
 use soll_resolver::rust::{DepScope, RustImportKind, RustResolver};
 
 use crate::reducer::traits::SpecifierReducer;
 use crate::reducer::types::{ReducerContext, SpecifierResolution};
+
+/// Typed annotation key for Rust import kind annotations.
+///
+/// Defined locally because the parser crate's `RUST_KIND` constant is private.
+/// The key name and tag must match the parser's definition exactly.
+const RUST_KIND: AnnotationKey<HashMap<String, String>> =
+    AnnotationKey::new("rust.kind", TypeTag::HashMapStringString);
+
+/// Typed annotation key for Rust `#[path = "..."]` overrides.
+///
+/// Defined locally because the parser crate's `RUST_PATH_OVERRIDE` constant is
+/// private. The key name and tag must match the parser's definition exactly.
+const RUST_PATH_OVERRIDE: AnnotationKey<HashMap<String, String>> =
+    AnnotationKey::new("rust.path_override", TypeTag::HashMapStringString);
 
 // ── CrateMap ─────────────────────────────────────────────────────────────────
 
@@ -279,8 +293,8 @@ impl SpecifierReducer for RustReducer {
         let kind_map: Option<HashMap<String, String>> = fact
             .parsed
             .annotations
-            .get("rust.kind")
-            .or_else(|| fact.annotations.get("rust.kind"));
+            .get(&RUST_KIND)
+            .or_else(|| fact.annotations.get(&RUST_KIND));
 
         let kind_str = kind_map
             .as_ref()
@@ -303,8 +317,8 @@ impl SpecifierReducer for RustReducer {
         let path_override_map: Option<HashMap<String, String>> = fact
             .parsed
             .annotations
-            .get("rust.path_override")
-            .or_else(|| fact.annotations.get("rust.path_override"));
+            .get(&RUST_PATH_OVERRIDE)
+            .or_else(|| fact.annotations.get(&RUST_PATH_OVERRIDE));
 
         let path_override = path_override_map
             .as_ref()

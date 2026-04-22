@@ -154,7 +154,7 @@ impl FactCollector for BunConfigCollector {
         let config = extract_bun_test_config(value);
 
         let mut output = CollectorOutput::default();
-        output.annotations.set_typed(&BUN_CONFIG, &config);
+        output.annotations.set(&BUN_CONFIG, &config);
         output
     }
 }
