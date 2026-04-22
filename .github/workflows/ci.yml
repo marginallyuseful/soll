@@ -431,6 +431,66 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
+  # ─── Publish npm CLI ────────────────────────────────────────────────
+  publish-npm-cli:
+    needs: [scope, check-crates, build-cli]
+    if: |
+      !cancelled() &&
+      needs.check-crates.result != 'failure' &&
+      needs.build-cli.result == 'success' && (
+        contains(needs.scope.outputs.affected-files || '', '"crates/cli/') ||
+        contains(needs.scope.outputs.changed-files || '', '"Cargo.lock"') ||
+        contains(fromJSON(needs.scope.outputs.affected-jobs || '[]'), 'publish-npm-cli') ||
+        contains(fromJSON(needs.scope.outputs.affected-jobs || '[]'), '*') ||
+        inputs.publish-npm == true
+      )
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 1
+
+      - uses: actions/download-artifact@v8
+        with:
+          path: artifacts
+          pattern: soll-*
+
+      - name: Determine version and registry
+        id: config
+        run: |
+          SHA=$(echo "${{ github.sha }}" | cut -c1-8)
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            echo "version=0.0.0-pr.${{ github.event.number }}.${SHA}" >> "$GITHUB_OUTPUT"
+            echo "registry=https://npm.pkg.github.com" >> "$GITHUB_OUTPUT"
+            echo "tag=pr-${{ github.event.number }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=0.0.1-${SHA}" >> "$GITHUB_OUTPUT"
+            echo "registry=https://registry.npmjs.org" >> "$GITHUB_OUTPUT"
+            echo "tag=latest" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Configure npm registry
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            npm config set //npm.pkg.github.com/:_authToken "${{ secrets.GITHUB_TOKEN }}"
+          else
+            npm config set //registry.npmjs.org/:_authToken "${{ secrets.NPM_TOKEN }}"
+          fi
+
+      - uses: ./.github/actions/publish-npm
+        with:
+          mode: publish
+          product: cli
+          version: ${{ steps.config.outputs.version }}
+          registry: ${{ steps.config.outputs.registry }}
+          tag: ${{ steps.config.outputs.tag }}
+          artifacts-dir: artifacts
+        env:
+          NODE_AUTH_TOKEN: ${{ github.event_name == 'pull_request' && secrets.GITHUB_TOKEN || secrets.NPM_TOKEN }}
+
   publish-homebrew:
     needs: [scope, check-crates, build-cli]
     if: |
