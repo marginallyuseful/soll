@@ -30,6 +30,7 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+  MISE_DATA_DIR: ~/mise-cache
 
 jobs:
   # ─── Scope check ──────────────────────────────────────────────────
@@ -53,7 +54,7 @@ jobs:
       - uses: useblacksmith/stickydisk@v1
         with:
           key: marginallyuseful/soll-mise
-          path: ~/.local/share/mise
+          path: ~/mise-cache
 
       - uses: ./.github/actions/mise
         with:
@@ -91,7 +92,7 @@ jobs:
       - uses: useblacksmith/stickydisk@v1
         with:
           key: marginallyuseful/soll-mise
-          path: ~/.local/share/mise
+          path: ~/mise-cache
 
       - uses: ./.github/actions/mise
         with:
@@ -162,7 +163,7 @@ jobs:
         if: runner.os == 'Linux'
         with:
           key: marginallyuseful/soll-mise
-          path: ~/.local/share/mise
+          path: ~/mise-cache
 
       - uses: ./.github/actions/mise
         with:
@@ -221,7 +222,7 @@ jobs:
         if: runner.os == 'Linux'
         with:
           key: marginallyuseful/soll-mise
-          path: ~/.local/share/mise
+          path: ~/mise-cache
 
       - uses: ./.github/actions/mise
         with:
@@ -280,7 +281,7 @@ jobs:
       - uses: useblacksmith/stickydisk@v1
         with:
           key: marginallyuseful/soll-mise
-          path: ~/.local/share/mise
+          path: ~/mise-cache
 
       - uses: ./.github/actions/mise
         with:
@@ -325,7 +326,7 @@ jobs:
       - uses: useblacksmith/stickydisk@v1
         with:
           key: marginallyuseful/soll-mise
-          path: ~/.local/share/mise
+          path: ~/mise-cache
 
       - uses: ./.github/actions/mise
         with:
@@ -481,7 +482,7 @@ jobs:
       - uses: useblacksmith/stickydisk@v1
         with:
           key: marginallyuseful/soll-mise
-          path: ~/.local/share/mise
+          path: ~/mise-cache
 
       - uses: ./.github/actions/mise
         with:
@@ -544,7 +545,7 @@ jobs:
       - uses: useblacksmith/stickydisk@v1
         with:
           key: marginallyuseful/soll-mise
-          path: ~/.local/share/mise
+          path: ~/mise-cache
 
       - uses: ./.github/actions/mise
         with:
