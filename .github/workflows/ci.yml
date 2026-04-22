@@ -104,12 +104,12 @@ jobs:
 
       - run: rustup component add rustfmt clippy
 
-      - uses: useblacksmith/stickydisk@v1
+      - uses: ./.github/actions/stickydisk
         with:
           key: cargo-registry
           path: ~/.cargo/registry
 
-      - uses: useblacksmith/stickydisk@v1
+      - uses: ./.github/actions/stickydisk
         with:
           key: check-crates
           path: target
@@ -173,13 +173,13 @@ jobs:
       - uses: ./.github/actions/mise
         id: mise
 
-      - uses: useblacksmith/stickydisk@v1
+      - uses: ./.github/actions/stickydisk
         if: runner.os == 'Linux'
         with:
           key: cargo-registry
           path: ~/.cargo/registry
 
-      - uses: useblacksmith/stickydisk@v1
+      - uses: ./.github/actions/stickydisk
         if: runner.os == 'Linux'
         with:
           key: cli-${{ matrix.target }}
@@ -239,13 +239,13 @@ jobs:
       - uses: ./.github/actions/mise
         id: mise
 
-      - uses: useblacksmith/stickydisk@v1
+      - uses: ./.github/actions/stickydisk
         if: runner.os == 'Linux'
         with:
           key: cargo-registry
           path: ~/.cargo/registry
 
-      - uses: useblacksmith/stickydisk@v1
+      - uses: ./.github/actions/stickydisk
         if: runner.os == 'Linux'
         with:
           key: napi-${{ matrix.target }}
@@ -296,7 +296,7 @@ jobs:
           name: napi-linux-x64-gnu
           path: crates/napi
 
-      - uses: useblacksmith/stickydisk@v1
+      - uses: ./.github/actions/stickydisk
         with:
           key: marginallyuseful/soll-mise-${{ runner.arch }}
           path: ~/mise-cache
@@ -339,7 +339,7 @@ jobs:
           path: artifacts
           pattern: napi-*
 
-      - uses: useblacksmith/stickydisk@v1
+      - uses: ./.github/actions/stickydisk
         with:
           key: marginallyuseful/soll-mise-${{ runner.arch }}
           path: ~/mise-cache
@@ -493,7 +493,7 @@ jobs:
 
       - run: mkdir -p ~/.local/share/com.vercel.cli
 
-      - uses: useblacksmith/stickydisk@v1
+      - uses: ./.github/actions/stickydisk
         with:
           key: marginallyuseful/soll-mise-${{ runner.arch }}
           path: ~/mise-cache
@@ -554,7 +554,7 @@ jobs:
 
       - run: mkdir -p ~/.local/share/com.vercel.cli
 
-      - uses: useblacksmith/stickydisk@v1
+      - uses: ./.github/actions/stickydisk
         with:
           key: marginallyuseful/soll-mise-${{ runner.arch }}
           path: ~/mise-cache
