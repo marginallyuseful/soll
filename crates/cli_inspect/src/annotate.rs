@@ -1,33 +1,41 @@
-//! Annotation extraction from graph nodes with display filtering.
+//! Tag-based annotation extraction from graph nodes with display filtering.
 //!
 //! Converts the postcard-encoded [`Annotations`] bag on a
 //! [`FileNode`](soll_graph::FileNode) into a `HashMap<String, serde_json::Value>`
 //! for JSON output, applying display filters to control which keys appear.
 //!
-//! ## Key-aware deserialization
+//! ## Deterministic deserialization via TypeTag
 //!
-//! Postcard is not self-describing — the same bytes can decode as multiple
-//! unrelated types (e.g. a `HashMap<String, Vec<String>>` can greedily
-//! parse as a `GhaJobInfo`). To avoid ambiguity, annotations whose key is
-//! registered in [`postcard_to_json_keyed`] are deserialized with the
-//! exact expected type. Unknown keys fall back to the legacy type-guessing
-//! path in [`postcard_to_json_guess`].
+//! Every typed annotation value is prefixed with a 1-byte [`TypeTag`]
+//! discriminant. [`extract_annotations`] reads that tag, dispatches to the
+//! exact Rust type via [`deserialize_by_tag`], and returns the JSON value.
+//! There is no type-guessing fallback — the tag byte fully determines the
+//! deserializer, eliminating the class of bugs where compatible postcard wire
+//! formats cause silent cross-type misdeserialization.
 
 use std::collections::HashMap;
 
 use soll_core::annotations::{Annotations, TypeTag};
-use soll_core::gha::{
-    GHA_AFFECTED_JOBS, GHA_ALL_JOBS, GHA_JOB, GHA_JOB_HASHES, GHA_JOB_USES, GHA_NEEDS_GRAPH,
-};
 use soll_core::GhaJobInfo;
+use soll_core::SymbolFlow;
+use soll_facts::custom::bun_config::BunTestConfig;
+use soll_facts::custom::kotlin_spring_route::SpringRoute;
+use soll_facts::custom::php_exports::PhpDeclaration;
+use soll_graph::reducer::builtins::barrel_classifier::BarrelInfo;
+use soll_jest_config::types::JestConfig;
+use soll_plugin::builtins::generated::collector::GeneratedHeaderAnnotation;
+use soll_plugin::builtins::generated::reducer::GeneratedAnnotation;
+use soll_resolver::dependency_index::ExternalDependency;
+use soll_resolver::kotlin_index::KotlinDeclaration;
+use soll_vitest_config::types::{VitestConfig, VitestWorkspace};
 
 use crate::output::DisplayFilter;
 
 /// Extracts annotations from a node's annotation bag as JSON values.
 ///
-/// For each entry, tries key-aware deserialization first (see
-/// [`postcard_to_json_keyed`]), then falls back to type-guessing.
-/// Entries that fail all attempts are silently skipped.
+/// For each entry, reads the leading [`TypeTag`] byte and dispatches to the
+/// correct deserializer via [`deserialize_by_tag`]. Entries whose tag byte
+/// is unrecognized or whose deserialization fails are silently skipped.
 pub fn extract_annotations(
     annotations: &Annotations,
     filter: &DisplayFilter,
@@ -37,44 +45,59 @@ pub fn extract_annotations(
         if !should_include_key(&entry.key, filter) {
             continue;
         }
-        let val = postcard_to_json_keyed(&entry.key, &entry.value)
-            .or_else(|| postcard_to_json_guess(&entry.value));
-        if let Some(val) = val {
+        let Some((&tag_byte, payload)) = entry.value.split_first() else {
+            continue;
+        };
+        let Some(tag) = TypeTag::from_u8(tag_byte) else {
+            continue;
+        };
+        if let Some(val) = deserialize_by_tag(tag, payload) {
             map.insert(entry.key.clone(), val);
         }
     }
     map
 }
 
-/// Deserializes postcard bytes using the known type for a given annotation key.
+/// Deserializes postcard bytes using the type identified by `tag`.
 ///
-/// Returns `Some` for keys with a registered type, `None` for unknown keys
-/// (callers should fall back to [`postcard_to_json_guess`]).
-///
-/// Annotation values written by [`Annotations::set`] are prefixed with a
-/// 1-byte [`TypeTag`] discriminant. This function strips the tag before
-/// deserializing the postcard payload.
-fn postcard_to_json_keyed(key: &str, bytes: &[u8]) -> Option<serde_json::Value> {
-    let payload = strip_type_tag(bytes);
-    match key {
-        k if k == GHA_JOB.name => try_deser::<GhaJobInfo>(payload),
-        k if k == GHA_ALL_JOBS.name => try_deser::<Vec<GhaJobInfo>>(payload),
-        k if k == GHA_NEEDS_GRAPH.name || k == GHA_JOB_USES.name => {
-            try_deser::<HashMap<String, Vec<String>>>(payload)
-        }
-        k if k == GHA_JOB_HASHES.name => {
-            let v: HashMap<String, Vec<u8>> = postcard::from_bytes(payload).ok()?;
+/// Each [`TypeTag`] variant maps to exactly one Rust type. The match is
+/// exhaustive, so adding a new variant to `TypeTag` without handling it here
+/// will produce a compile error — ensuring new annotation types are never
+/// silently dropped.
+fn deserialize_by_tag(tag: TypeTag, bytes: &[u8]) -> Option<serde_json::Value> {
+    match tag {
+        TypeTag::Bool => try_deser::<bool>(bytes),
+        TypeTag::U32 => try_deser::<u32>(bytes),
+        TypeTag::String => try_deser::<String>(bytes),
+        TypeTag::VecString => try_deser::<Vec<String>>(bytes),
+        TypeTag::HashMapStringString => try_deser::<HashMap<String, String>>(bytes),
+        TypeTag::HashMapStringVecString => try_deser::<HashMap<String, Vec<String>>>(bytes),
+        TypeTag::HashMapStringVecU8 => {
+            let v: HashMap<String, Vec<u8>> = postcard::from_bytes(bytes).ok()?;
             let hex_map: HashMap<String, String> = v
                 .into_iter()
-                .map(|(k, bytes)| {
-                    let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+                .map(|(k, raw)| {
+                    let hex: String = raw.iter().map(|b| format!("{b:02x}")).collect();
                     (k, hex)
                 })
                 .collect();
             serde_json::to_value(hex_map).ok()
         }
-        k if k == GHA_AFFECTED_JOBS.name => try_deser::<Vec<String>>(payload),
-        _ => None,
+        TypeTag::GhaJobInfo => try_deser::<GhaJobInfo>(bytes),
+        TypeTag::VecGhaJobInfo => try_deser::<Vec<GhaJobInfo>>(bytes),
+        TypeTag::SymbolFlow => try_deser::<SymbolFlow>(bytes),
+        TypeTag::BarrelInfo => try_deser::<BarrelInfo>(bytes),
+        TypeTag::VecPhpDeclaration => try_deser::<Vec<PhpDeclaration>>(bytes),
+        TypeTag::ExternalDependency => try_deser::<ExternalDependency>(bytes),
+        TypeTag::GeneratedHeader => try_deser::<GeneratedHeaderAnnotation>(bytes),
+        TypeTag::Generated => try_deser::<GeneratedAnnotation>(bytes),
+        TypeTag::JestConfig => try_deser::<JestConfig>(bytes),
+        TypeTag::VitestConfig => try_deser::<VitestConfig>(bytes),
+        TypeTag::VitestWorkspace => try_deser::<VitestWorkspace>(bytes),
+        TypeTag::VitestAliases => try_deser::<HashMap<String, String>>(bytes),
+        TypeTag::BunConfig => try_deser::<BunTestConfig>(bytes),
+        TypeTag::VecSpringRoute => try_deser::<Vec<SpringRoute>>(bytes),
+        TypeTag::VecKotlinDeclaration => try_deser::<Vec<KotlinDeclaration>>(bytes),
     }
 }
 
@@ -84,71 +107,6 @@ fn try_deser<T: serde::de::DeserializeOwned + serde::Serialize>(
 ) -> Option<serde_json::Value> {
     let v: T = postcard::from_bytes(bytes).ok()?;
     serde_json::to_value(v).ok()
-}
-
-/// Strips the leading [`TypeTag`] byte from annotation value bytes.
-///
-/// Typed annotations written by [`Annotations::set`] are prefixed with a
-/// 1-byte discriminant. This helper strips that prefix so the remaining
-/// bytes can be fed to `postcard::from_bytes`. Returns the full slice
-/// unchanged if the first byte is not a valid `TypeTag` (legacy data).
-fn strip_type_tag(bytes: &[u8]) -> &[u8] {
-    match bytes.split_first() {
-        Some((&tag, rest)) if TypeTag::from_u8(tag).is_some() => rest,
-        _ => bytes,
-    }
-}
-
-/// Fallback: guess the type by trying common annotation types in order.
-///
-/// Used only for annotation keys that are not registered in
-/// [`postcard_to_json_keyed`]. The ordering is a best-effort heuristic —
-/// add new keys to the keyed path instead of relying on this.
-///
-/// Strips the leading [`TypeTag`] byte before attempting deserialization,
-/// since all annotations are now written via the typed API.
-fn postcard_to_json_guess(bytes: &[u8]) -> Option<serde_json::Value> {
-    let payload = strip_type_tag(bytes);
-    // GhaJobInfo (single) — used by gha.job on CI job nodes.
-    if let Ok(v) = postcard::from_bytes::<GhaJobInfo>(payload) {
-        return serde_json::to_value(v).ok();
-    }
-    // Vec<GhaJobInfo> — used by gha.all_jobs on workflow files.
-    if let Ok(v) = postcard::from_bytes::<Vec<GhaJobInfo>>(payload) {
-        return serde_json::to_value(v).ok();
-    }
-    // HashMap<String, Vec<String>> — used by gha.needs_graph and gha.job_uses.
-    if let Ok(v) = postcard::from_bytes::<HashMap<String, Vec<String>>>(payload) {
-        return serde_json::to_value(v).ok();
-    }
-    // HashMap<String, String> — used by rust.kind, rust.visibility, etc.
-    if let Ok(v) = postcard::from_bytes::<HashMap<String, String>>(payload) {
-        return serde_json::to_value(v).ok();
-    }
-    // HashMap<String, Vec<u8>> — used by gha.job_hashes on workflow files.
-    if let Ok(v) = postcard::from_bytes::<HashMap<String, Vec<u8>>>(payload) {
-        let hex_map: HashMap<String, String> = v
-            .into_iter()
-            .map(|(k, bytes)| {
-                let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-                (k, hex)
-            })
-            .collect();
-        return serde_json::to_value(hex_map).ok();
-    }
-    // String — used by nextest_filter, module_path, php.namespace, etc.
-    if let Ok(v) = postcard::from_bytes::<String>(payload) {
-        return Some(serde_json::Value::String(v));
-    }
-    // bool
-    if let Ok(v) = postcard::from_bytes::<bool>(payload) {
-        return Some(serde_json::Value::Bool(v));
-    }
-    // Vec<String> — used by gha.affected_jobs, etc.
-    if let Ok(v) = postcard::from_bytes::<Vec<String>>(payload) {
-        return serde_json::to_value(v).ok();
-    }
-    None
 }
 
 /// Tests whether an annotation key should be included given the display filter.
@@ -167,43 +125,10 @@ mod tests {
         GHA_AFFECTED_JOBS, GHA_ALL_JOBS, GHA_JOB, GHA_JOB_HASHES, GHA_JOB_USES, GHA_NEEDS_GRAPH,
     };
 
-    #[test]
-    fn guess_handles_gha_job_info() {
-        let info = GhaJobInfo {
-            job_key: "build-cli".to_owned(),
-            workflow: ".github/workflows/ci.yml".to_owned(),
-            needs: vec!["scope".to_owned()],
-        };
-        let bytes = postcard::to_allocvec(&info).unwrap();
-        let val = postcard_to_json_guess(&bytes).expect("GhaJobInfo must round-trip");
-        assert_eq!(val["jobKey"], "build-cli");
-        assert_eq!(val["workflow"], ".github/workflows/ci.yml");
-    }
-
-    #[test]
-    fn guess_handles_string() {
-        let s = "package(soll-core) & binary(annotations_tests)".to_owned();
-        let bytes = postcard::to_allocvec(&s).unwrap();
-        let val = postcard_to_json_guess(&bytes).expect("String must round-trip");
-        assert_eq!(
-            val,
-            serde_json::json!("package(soll-core) & binary(annotations_tests)")
-        );
-    }
-
-    #[test]
-    fn guess_handles_hashmap() {
-        let mut m = HashMap::new();
-        m.insert("annotations".to_owned(), "ModDeclaration".to_owned());
-        let bytes = postcard::to_allocvec(&m).unwrap();
-        let val = postcard_to_json_guess(&bytes).expect("HashMap must round-trip");
-        assert_eq!(val["annotations"], "ModDeclaration");
-    }
-
     // ── Round-trip schema tests ──────────────────────────────────────
     //
     // Each known annotation key is serialized with its canonical Rust type,
-    // then deserialized through `extract_annotations` (key-aware path).
+    // then deserialized through `extract_annotations` (tag-based path).
     // This catches postcard ambiguity bugs where one type's bytes are
     // greedily decoded as a different type.
 
