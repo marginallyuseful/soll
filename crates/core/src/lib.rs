@@ -19,7 +19,7 @@ pub mod symbol_flow;
 pub mod vfs;
 pub mod workspace;
 
-pub use annotations::{Annotation, Annotations};
+pub use annotations::{Annotation, AnnotationKey, Annotations, TypeTag};
 pub use category::{DataLanguage, FileCategory, Language};
 pub use concurrent_interner::ConcurrentInterner;
 pub use config::SollConfig;
