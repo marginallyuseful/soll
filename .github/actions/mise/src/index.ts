@@ -69,6 +69,7 @@ async function runMise(args: string[]): Promise<void> {
 function addToPath(): void {
   core.addPath(MISE_INSTALL_DIR);
   core.addPath(MISE_SHIMS_DIR);
+  core.exportVariable("MISE_DATA_DIR", MISE_DATA_DIR);
   core.exportVariable("RUSTUP_HOME", RUSTUP_HOME);
 }
 

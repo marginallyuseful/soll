@@ -18823,9 +18823,10 @@ async function runMise(args) {
 function addToPath() {
   core.addPath(MISE_INSTALL_DIR);
   core.addPath(MISE_SHIMS_DIR);
+  core.exportVariable("MISE_DATA_DIR", MISE_DATA_DIR);
   core.exportVariable("RUSTUP_HOME", RUSTUP_HOME);
 }
 run().catch((err) => core.setFailed(err instanceof Error ? err.message : String(err)));
 
-//# debugId=F3D0D6026FBC93D964756E2164756E21
+//# debugId=473E30866C1D99F364756E2164756E21
 //# sourceMappingURL=index.js.map
