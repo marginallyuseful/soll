@@ -57,6 +57,7 @@ jobs:
           path: ~/mise-cache
 
       - uses: ./.github/actions/mise
+        id: mise
 
       - uses: ./.github/actions/soll
         id: scope
@@ -67,6 +68,7 @@ jobs:
         run: ~/.local/bin/soll check generated --strict
 
       - uses: ./.github/actions/stickydisk-commit
+        if: steps.mise.outputs.cache-hit != 'true'
         with:
           expose-id: ${{ steps.stickydisk-mise.outputs.expose-id }}
           key: marginallyuseful/soll-mise

@@ -1,6 +1,10 @@
 name: "Setup mise"
 description: "Install mise, install tools, and add shims to PATH"
 
+outputs:
+  cache-hit:
+    description: "'true' if mise binary was already present (stickydisk cache hit)"
+
 runs:
   using: "node24"
   main: "dist/index.js"

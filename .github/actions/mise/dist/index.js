@@ -18791,19 +18791,21 @@ var MISE_INSTALL_DIR = join(MISE_DATA_DIR, "bin");
 var MISE_SHIMS_DIR = join(MISE_DATA_DIR, "shims");
 var RUSTUP_HOME = join(MISE_DATA_DIR, "rustup");
 async function run() {
-  await installMise();
+  const cached = await installMise();
   await runMise(["install"]);
   addToPath();
+  core.setOutput("cache-hit", cached ? "true" : "false");
 }
 async function installMise() {
   if (existsSync(join(MISE_INSTALL_DIR, "mise"))) {
     core.info("mise binary already present, skipping install");
-    return;
+    return true;
   }
   core.info("Installing mise...");
   await exec.exec("bash", ["-c", "curl -fsSL https://mise.jdx.dev/install.sh | bash"], {
     env: { ...process.env, MISE_INSTALL_PATH: join(MISE_INSTALL_DIR, "mise"), RUSTUP_HOME }
   });
+  return false;
 }
 async function runMise(args) {
   const miseBin = join(MISE_INSTALL_DIR, "mise");
@@ -18825,5 +18827,5 @@ function addToPath() {
 }
 run().catch((err) => core.setFailed(err instanceof Error ? err.message : String(err)));
 
-//# debugId=A04D2EB3376E637D64756E2164756E21
+//# debugId=F3D0D6026FBC93D964756E2164756E21
 //# sourceMappingURL=index.js.map

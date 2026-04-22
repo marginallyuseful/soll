@@ -22,7 +22,7 @@ const RUSTUP_HOME = join(MISE_DATA_DIR, "rustup");
 
 async function run(): Promise<void> {
   // 1. Install mise binary (may already exist from stickydisk)
-  await installMise();
+  const cached = await installMise();
 
   // 2. Run mise install — installs all tools from project config.
   //    No-op when tools are already present from stickydisk cache.
@@ -30,18 +30,23 @@ async function run(): Promise<void> {
 
   // 3. Add shims to PATH
   addToPath();
+
+  // 4. Output whether the cache was hit so the caller can skip commit
+  core.setOutput("cache-hit", cached ? "true" : "false");
 }
 
-/** Install mise via the official installer script. */
-async function installMise(): Promise<void> {
+/** Install mise via the official installer script.
+ * @returns true if the binary was already present (cache hit). */
+async function installMise(): Promise<boolean> {
   if (existsSync(join(MISE_INSTALL_DIR, "mise"))) {
     core.info("mise binary already present, skipping install");
-    return;
+    return true;
   }
   core.info("Installing mise...");
   await exec.exec("bash", ["-c", "curl -fsSL https://mise.jdx.dev/install.sh | bash"], {
     env: { ...process.env, MISE_INSTALL_PATH: join(MISE_INSTALL_DIR, "mise"), RUSTUP_HOME },
   });
+  return false;
 }
 
 /** Run a mise command using the full binary path. */
