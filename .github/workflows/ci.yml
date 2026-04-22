@@ -170,6 +170,12 @@ jobs:
           key: marginallyuseful/soll-mise-${{ runner.arch }}
           path: ~/mise-cache
 
+      - uses: actions/cache@v5
+        if: runner.os != 'Linux'
+        with:
+          path: ~/mise-cache
+          key: mise-${{ runner.arch }}
+
       - uses: ./.github/actions/mise
         id: mise
 
@@ -178,6 +184,13 @@ jobs:
         with:
           key: cargo-registry
           path: ~/.cargo/registry
+
+      - uses: actions/cache@v5
+        if: runner.os != 'Linux'
+        with:
+          path: ~/.cargo/registry
+          key: cargo-registry-${{ matrix.target }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-registry-${{ matrix.target }}-
 
       - uses: ./.github/actions/stickydisk
         if: runner.os == 'Linux'
@@ -236,6 +249,12 @@ jobs:
           key: marginallyuseful/soll-mise-${{ runner.arch }}
           path: ~/mise-cache
 
+      - uses: actions/cache@v5
+        if: runner.os != 'Linux'
+        with:
+          path: ~/mise-cache
+          key: mise-${{ runner.arch }}
+
       - uses: ./.github/actions/mise
         id: mise
 
@@ -244,6 +263,13 @@ jobs:
         with:
           key: cargo-registry
           path: ~/.cargo/registry
+
+      - uses: actions/cache@v5
+        if: runner.os != 'Linux'
+        with:
+          path: ~/.cargo/registry
+          key: cargo-registry-${{ matrix.target }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-registry-${{ matrix.target }}-
 
       - uses: ./.github/actions/stickydisk
         if: runner.os == 'Linux'
