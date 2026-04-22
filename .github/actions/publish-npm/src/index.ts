@@ -2,7 +2,12 @@ import * as core from "@actions/core";
 import * as exec from "@actions/exec";
 import { writeFileSync, mkdirSync, copyFileSync } from "fs";
 import { join } from "path";
-import { generatePlatformPackageJson, generateRootPackageJson, PLATFORM_TARGETS, type ProductKind } from "./packages";
+import {
+  generatePlatformPackageJson,
+  generateRootPackageJson,
+  PLATFORM_TARGETS,
+  type ProductKind,
+} from "./packages";
 
 type Mode = "publish" | "promote";
 
@@ -82,8 +87,10 @@ async function run(): Promise<void> {
     }
 
     const artifactsDir = core.getInput("artifacts-dir", { required: true });
-    const indexJsPath = product === "native" ? core.getInput("index-js-path", { required: true }) : "";
-    const indexDtsPath = product === "native" ? core.getInput("index-dts-path", { required: true }) : "";
+    const indexJsPath =
+      product === "native" ? core.getInput("index-js-path", { required: true }) : "";
+    const indexDtsPath =
+      product === "native" ? core.getInput("index-dts-path", { required: true }) : "";
 
     for (const target of PLATFORM_TARGETS) {
       const pkgDir = join("npm-staging", `${baseName}-${target.name}`);
