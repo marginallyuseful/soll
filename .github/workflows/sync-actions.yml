@@ -13,8 +13,9 @@ jobs:
   sync-soll-checkout:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: marginallyuseful/actions/soll-checkout@main
         with:
+          soll: "false"
           sparse-checkout: .github/actions/soll-checkout
 
       - uses: actions/create-github-app-token@v3
@@ -24,8 +25,9 @@ jobs:
           private-key: ${{ secrets.SOLL_CI_APP_KEY }}
           repositories: actions
 
-      - uses: actions/checkout@v6
+      - uses: marginallyuseful/actions/soll-checkout@main
         with:
+          soll: "false"
           repository: marginallyuseful/actions
           token: ${{ steps.app-token.outputs.token }}
           path: target

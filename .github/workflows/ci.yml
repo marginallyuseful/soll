@@ -41,11 +41,7 @@ jobs:
       changed-files: ${{ steps.scope.outputs.changed-files }}
       affected-jobs: ${{ steps.scope.outputs.affected-jobs }}
     steps:
-      - uses: actions/checkout@v6
-        with:
-          fetch-depth: 1
-
-      - uses: ./.github/actions/soll-checkout
+      - uses: marginallyuseful/actions/soll-checkout@main
         id: checkout
 
       - run: mkdir -p ~/.local/bin
@@ -86,11 +82,7 @@ jobs:
       )
     runs-on: blacksmith-4vcpu-ubuntu-2404
     steps:
-      - uses: actions/checkout@v6
-        with:
-          fetch-depth: 1
-
-      - uses: ./.github/actions/soll-checkout
+      - uses: marginallyuseful/actions/soll-checkout@main
         id: checkout
 
       - run: mkdir -p ~/.local/bin
@@ -161,7 +153,9 @@ jobs:
             runner: blacksmith-4vcpu-ubuntu-2404-arm
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: marginallyuseful/actions/soll-checkout@main
+        with:
+          soll: "false"
 
       - uses: ./.github/actions/stickydisk-mount
         id: stickydisk-mise
@@ -240,7 +234,9 @@ jobs:
             runner: blacksmith-4vcpu-ubuntu-2404-arm
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: marginallyuseful/actions/soll-checkout@main
+        with:
+          soll: "false"
 
       - uses: ./.github/actions/stickydisk-mount
         id: stickydisk-mise
@@ -313,9 +309,8 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v6
-        with:
-          fetch-depth: 1
+      - uses: marginallyuseful/actions/soll-checkout@main
+        id: checkout
 
       - uses: actions/download-artifact@v8
         with:
@@ -356,9 +351,9 @@ jobs:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v6
+      - uses: marginallyuseful/actions/soll-checkout@main
         with:
-          fetch-depth: 1
+          soll: "false"
 
       - uses: actions/download-artifact@v8
         with:
@@ -450,9 +445,9 @@ jobs:
       )
     runs-on: blacksmith-4vcpu-ubuntu-2404
     steps:
-      - uses: actions/checkout@v6
+      - uses: marginallyuseful/actions/soll-checkout@main
         with:
-          fetch-depth: 1
+          soll: "false"
 
       - uses: actions/download-artifact@v8
         with:
@@ -515,7 +510,9 @@ jobs:
       contents: read
       checks: write
     steps:
-      - uses: actions/checkout@v6
+      - uses: marginallyuseful/actions/soll-checkout@main
+        with:
+          soll: "false"
 
       - run: mkdir -p ~/.local/share/com.vercel.cli
 
@@ -576,7 +573,9 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v6
+      - uses: marginallyuseful/actions/soll-checkout@main
+        with:
+          soll: "false"
 
       - run: mkdir -p ~/.local/share/com.vercel.cli
 
