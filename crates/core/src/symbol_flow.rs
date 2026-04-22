@@ -3,7 +3,7 @@
 //! [`SymbolFlow`] replaces the direct `Vec<SymbolId>` field on `FileEdge` with
 //! a richer type that distinguishes named imports, wildcard imports (`import *`),
 //! and file-level (side-effect) imports. It is stored as an edge annotation
-//! under the [`SYMBOL_FLOW_KEY`] key.
+//! under the [`SYMBOL_FLOW`] key.
 //!
 //! The affected-set BFS uses [`SymbolFlow::overlaps`] to determine whether a
 //! propagated set of changed symbols intersects with the symbols imported by
@@ -11,10 +11,12 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::annotations::{AnnotationKey, TypeTag};
 use crate::ids::SymbolId;
 
-/// Annotation key under which [`SymbolFlow`] is stored on edge annotations.
-pub const SYMBOL_FLOW_KEY: &str = "symbols";
+/// Typed annotation key under which [`SymbolFlow`] is stored on edge annotations.
+pub const SYMBOL_FLOW: AnnotationKey<SymbolFlow> =
+    AnnotationKey::new("symbols", TypeTag::SymbolFlow);
 
 /// Describes which symbols flow through an import/export edge.
 ///

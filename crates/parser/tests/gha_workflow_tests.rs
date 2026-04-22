@@ -2,9 +2,7 @@
 
 use std::collections::HashMap;
 
-use soll_core::gha::{
-    GhaJobInfo, GHA_ALL_JOBS_KEY, GHA_JOB_HASHES_KEY, GHA_JOB_USES_KEY, GHA_NEEDS_GRAPH_KEY,
-};
+use soll_core::gha::{GhaJobInfo, GHA_ALL_JOBS, GHA_JOB_HASHES, GHA_JOB_USES, GHA_NEEDS_GRAPH};
 use soll_core::{DiagnosticBag, FileId, Interner, RootRelativePath};
 use soll_parser::traits::LanguageParser;
 use soll_parser::GitHubActionsParser;
@@ -37,7 +35,7 @@ jobs:
     let (parsed, _, _) = parse_workflow(yaml);
     let all_jobs: Vec<GhaJobInfo> = parsed
         .annotations
-        .get(GHA_ALL_JOBS_KEY)
+        .get_typed(&GHA_ALL_JOBS)
         .expect("gha.all_jobs annotation must exist");
     assert_eq!(all_jobs.len(), 2);
 
@@ -78,7 +76,7 @@ jobs:
     let (parsed, _, _) = parse_workflow(yaml);
     let needs_graph: HashMap<String, Vec<String>> = parsed
         .annotations
-        .get(GHA_NEEDS_GRAPH_KEY)
+        .get_typed(&GHA_NEEDS_GRAPH)
         .expect("gha.needs_graph annotation must exist");
 
     assert_eq!(needs_graph.len(), 3);
@@ -106,7 +104,7 @@ jobs:
     let (parsed, _, _) = parse_workflow(yaml);
     let job_hashes: HashMap<String, Vec<u8>> = parsed
         .annotations
-        .get(GHA_JOB_HASHES_KEY)
+        .get_typed(&GHA_JOB_HASHES)
         .expect("gha.job_hashes annotation must exist");
 
     assert_eq!(job_hashes.len(), 1);
@@ -131,7 +129,7 @@ jobs:
     let (parsed, _, _) = parse_workflow(yaml);
     let job_hashes: HashMap<String, Vec<u8>> = parsed
         .annotations
-        .get(GHA_JOB_HASHES_KEY)
+        .get_typed(&GHA_JOB_HASHES)
         .expect("gha.job_hashes annotation must exist");
 
     let build_hash = job_hashes.get("build").unwrap();
@@ -157,7 +155,7 @@ jobs:
     let (parsed, _, _) = parse_workflow(yaml);
     let job_uses: HashMap<String, Vec<String>> = parsed
         .annotations
-        .get(GHA_JOB_USES_KEY)
+        .get_typed(&GHA_JOB_USES)
         .expect("gha.job_uses annotation must exist");
 
     let build_uses = job_uses.get("build").unwrap();
@@ -233,7 +231,7 @@ jobs:
     let (parsed, _, _) = parse_workflow(yaml);
     let job_uses: HashMap<String, Vec<String>> = parsed
         .annotations
-        .get(GHA_JOB_USES_KEY)
+        .get_typed(&GHA_JOB_USES)
         .expect("gha.job_uses annotation must exist");
 
     let deploy_uses = job_uses.get("deploy").unwrap();

@@ -9,9 +9,22 @@
 
 use std::collections::HashMap;
 
+use soll_core::annotations::{AnnotationKey, TypeTag};
 use soll_core::{DiagnosticBag, ErrorCode, FileId, Interner, RootRelativePath};
 use soll_parser::traits::LanguageParser;
 use soll_parser::{ParsedFile, RustParser};
+
+/// Local typed key matching the parser's private `RUST_CFG` constant.
+const RUST_CFG: AnnotationKey<HashMap<String, String>> =
+    AnnotationKey::new("rust.cfg", TypeTag::HashMapStringString);
+
+/// Local typed key matching the parser's private `RUST_PATH_OVERRIDE` constant.
+const RUST_PATH_OVERRIDE: AnnotationKey<HashMap<String, String>> =
+    AnnotationKey::new("rust.path_override", TypeTag::HashMapStringString);
+
+/// Local typed key matching the parser's private `RUST_VISIBILITY` constant.
+const RUST_VISIBILITY: AnnotationKey<HashMap<String, String>> =
+    AnnotationKey::new("rust.visibility", TypeTag::HashMapStringString);
 
 fn parse_rust(source: &str) -> (ParsedFile, Interner, DiagnosticBag) {
     let parser = RustParser::new();
@@ -46,7 +59,7 @@ mod rust_attr {
 
         let cfg: HashMap<String, String> = parsed
             .annotations
-            .get("rust.cfg")
+            .get_typed(&RUST_CFG)
             .expect("rust.cfg annotation must be present");
         assert_eq!(
             cfg.get("tests").map(String::as_str),
@@ -71,7 +84,7 @@ use serde::Serialize;"#;
 
         let cfg: HashMap<String, String> = parsed
             .annotations
-            .get("rust.cfg")
+            .get_typed(&RUST_CFG)
             .expect("rust.cfg annotation must be present");
         assert_eq!(
             cfg.get("serde::Serialize").map(String::as_str),
@@ -90,7 +103,7 @@ use serde::Serialize;"#;
 
         let cfg: HashMap<String, String> = parsed
             .annotations
-            .get("rust.cfg")
+            .get_typed(&RUST_CFG)
             .expect("rust.cfg annotation must be present");
         assert_eq!(
             cfg.get("foo::Bar").map(String::as_str),
@@ -109,7 +122,7 @@ use serde::Serialize;"#;
 
         let cfg: HashMap<String, String> = parsed
             .annotations
-            .get("rust.cfg")
+            .get_typed(&RUST_CFG)
             .expect("rust.cfg annotation must be present");
         assert_eq!(cfg.get("tests").map(String::as_str), Some("test"));
         assert_eq!(
@@ -125,7 +138,7 @@ use serde::Serialize;"#;
         let (parsed, _, _) = parse_rust(source);
 
         // rust.cfg should be absent or empty — no cfg annotations on these items.
-        let cfg: Option<HashMap<String, String>> = parsed.annotations.get("rust.cfg");
+        let cfg: Option<HashMap<String, String>> = parsed.annotations.get_typed(&RUST_CFG);
         assert!(
             cfg.map_or(true, |m| m.is_empty()),
             "items without #[cfg] must not appear in rust.cfg"
@@ -149,7 +162,7 @@ mod foo;"#;
 
         let overrides: HashMap<String, String> = parsed
             .annotations
-            .get("rust.path_override")
+            .get_typed(&RUST_PATH_OVERRIDE)
             .expect("rust.path_override annotation must be present");
         assert_eq!(
             overrides.get("foo").map(String::as_str),
@@ -171,7 +184,7 @@ mod b;"#;
 
         let overrides: HashMap<String, String> = parsed
             .annotations
-            .get("rust.path_override")
+            .get_typed(&RUST_PATH_OVERRIDE)
             .expect("rust.path_override annotation must be present");
         assert_eq!(overrides.get("a").map(String::as_str), Some("a_impl.rs"));
         assert_eq!(overrides.get("b").map(String::as_str), Some("b_impl.rs"));
@@ -184,7 +197,7 @@ mod b;"#;
         let (parsed, _, _) = parse_rust(source);
 
         let overrides: Option<HashMap<String, String>> =
-            parsed.annotations.get("rust.path_override");
+            parsed.annotations.get_typed(&RUST_PATH_OVERRIDE);
         assert!(
             overrides.map_or(true, |m| m.is_empty()),
             "mod items without #[path] must not appear in rust.path_override"
@@ -206,7 +219,7 @@ mod b;"#;
 
         let vis: HashMap<String, String> = parsed
             .annotations
-            .get("rust.visibility")
+            .get_typed(&RUST_VISIBILITY)
             .expect("rust.visibility annotation must be present");
         assert_eq!(
             vis.get("foo::Bar").map(String::as_str),
@@ -226,7 +239,7 @@ mod b;"#;
 
         let vis: HashMap<String, String> = parsed
             .annotations
-            .get("rust.visibility")
+            .get_typed(&RUST_VISIBILITY)
             .expect("rust.visibility annotation must be present");
         assert_eq!(
             vis.get("internal").map(String::as_str),
@@ -248,7 +261,7 @@ mod b;"#;
 
         let vis: HashMap<String, String> = parsed
             .annotations
-            .get("rust.visibility")
+            .get_typed(&RUST_VISIBILITY)
             .expect("rust.visibility annotation must be present");
         assert_eq!(
             vis.get("X").map(String::as_str),
@@ -263,7 +276,7 @@ mod b;"#;
         let source = "use foo::Bar;\nmod baz;";
         let (parsed, _, _) = parse_rust(source);
 
-        let vis: Option<HashMap<String, String>> = parsed.annotations.get("rust.visibility");
+        let vis: Option<HashMap<String, String>> = parsed.annotations.get_typed(&RUST_VISIBILITY);
         assert!(
             vis.map_or(true, |m| m.is_empty()),
             "private items must not appear in rust.visibility"
@@ -281,7 +294,7 @@ mod b;"#;
 
         let vis: HashMap<String, String> = parsed
             .annotations
-            .get("rust.visibility")
+            .get_typed(&RUST_VISIBILITY)
             .expect("rust.visibility annotation must be present");
         assert_eq!(
             vis.get("utils").map(String::as_str),
@@ -300,7 +313,7 @@ mod b;"#;
 
         let vis: HashMap<String, String> = parsed
             .annotations
-            .get("rust.visibility")
+            .get_typed(&RUST_VISIBILITY)
             .expect("rust.visibility annotation must be present");
         assert_eq!(vis.get("foo::Bar").map(String::as_str), Some("pub"));
         assert_eq!(vis.get("foo::Baz").map(String::as_str), Some("pub"));
@@ -393,13 +406,13 @@ include!("b.rs");"#;
 
         let cfg: HashMap<String, String> = parsed
             .annotations
-            .get("rust.cfg")
+            .get_typed(&RUST_CFG)
             .expect("rust.cfg annotation must be present");
         assert_eq!(cfg.get("tests").map(String::as_str), Some("test"));
 
         let vis: HashMap<String, String> = parsed
             .annotations
-            .get("rust.visibility")
+            .get_typed(&RUST_VISIBILITY)
             .expect("rust.visibility annotation must be present");
         assert_eq!(vis.get("tests").map(String::as_str), Some("pub"));
     }
@@ -417,13 +430,13 @@ mod platform;"#;
 
         let cfg: HashMap<String, String> = parsed
             .annotations
-            .get("rust.cfg")
+            .get_typed(&RUST_CFG)
             .expect("rust.cfg annotation must be present");
         assert_eq!(cfg.get("platform").map(String::as_str), Some("unix"));
 
         let overrides: HashMap<String, String> = parsed
             .annotations
-            .get("rust.path_override")
+            .get_typed(&RUST_PATH_OVERRIDE)
             .expect("rust.path_override annotation must be present");
         assert_eq!(
             overrides.get("platform").map(String::as_str),

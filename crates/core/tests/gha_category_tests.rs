@@ -3,8 +3,8 @@
 use soll_core::annotations::Annotations;
 use soll_core::category::{DataLanguage, FileCategory, Language};
 use soll_core::gha::{
-    GhaJobInfo, GHA_AFFECTED_JOBS_KEY, GHA_ALL_JOBS_KEY, GHA_JOB_HASHES_KEY, GHA_JOB_KEY,
-    GHA_JOB_USES_KEY, GHA_NEEDS_GRAPH_KEY,
+    GhaJobInfo, GHA_AFFECTED_JOBS, GHA_ALL_JOBS, GHA_JOB, GHA_JOB_HASHES, GHA_JOB_USES,
+    GHA_NEEDS_GRAPH,
 };
 use std::collections::HashMap;
 use std::path::Path;
@@ -112,7 +112,7 @@ fn gha_is_gha() {
 
 #[test]
 fn gha_job_key_constant() {
-    assert_eq!(GHA_JOB_KEY, "gha.job");
+    assert_eq!(GHA_JOB.name, "gha.job");
 }
 
 #[test]
@@ -138,8 +138,8 @@ fn gha_job_hashes_annotation_roundtrips() {
         ("build".to_owned(), vec![1, 2, 3]),
         ("test".to_owned(), vec![4, 5, 6]),
     ]);
-    annotations.set(GHA_JOB_HASHES_KEY, &hashes);
-    let got: HashMap<String, Vec<u8>> = annotations.get(GHA_JOB_HASHES_KEY).unwrap();
+    annotations.set_typed(&GHA_JOB_HASHES, &hashes);
+    let got: HashMap<String, Vec<u8>> = annotations.get_typed(&GHA_JOB_HASHES).unwrap();
     assert_eq!(got, hashes);
 }
 
@@ -150,8 +150,8 @@ fn gha_needs_graph_annotation_roundtrips() {
         ("build".to_owned(), vec!["scope".to_owned()]),
         ("scope".to_owned(), vec![]),
     ]);
-    annotations.set(GHA_NEEDS_GRAPH_KEY, &graph);
-    let got: HashMap<String, Vec<String>> = annotations.get(GHA_NEEDS_GRAPH_KEY).unwrap();
+    annotations.set_typed(&GHA_NEEDS_GRAPH, &graph);
+    let got: HashMap<String, Vec<String>> = annotations.get_typed(&GHA_NEEDS_GRAPH).unwrap();
     assert_eq!(got, graph);
 }
 
@@ -162,8 +162,8 @@ fn gha_job_uses_annotation_roundtrips() {
         "build".to_owned(),
         vec![".github/actions/mise/action.yml".to_owned()],
     )]);
-    annotations.set(GHA_JOB_USES_KEY, &uses);
-    let got: HashMap<String, Vec<String>> = annotations.get(GHA_JOB_USES_KEY).unwrap();
+    annotations.set_typed(&GHA_JOB_USES, &uses);
+    let got: HashMap<String, Vec<String>> = annotations.get_typed(&GHA_JOB_USES).unwrap();
     assert_eq!(got, uses);
 }
 
@@ -182,8 +182,8 @@ fn gha_all_jobs_annotation_roundtrips() {
             needs: vec![],
         },
     ];
-    annotations.set(GHA_ALL_JOBS_KEY, &jobs);
-    let got: Vec<GhaJobInfo> = annotations.get(GHA_ALL_JOBS_KEY).unwrap();
+    annotations.set_typed(&GHA_ALL_JOBS, &jobs);
+    let got: Vec<GhaJobInfo> = annotations.get_typed(&GHA_ALL_JOBS).unwrap();
     assert_eq!(got, jobs);
 }
 
@@ -191,7 +191,7 @@ fn gha_all_jobs_annotation_roundtrips() {
 fn gha_affected_jobs_annotation_roundtrips() {
     let mut annotations = Annotations::new();
     let jobs: Vec<String> = vec!["build".to_owned(), "scope".to_owned()];
-    annotations.set(GHA_AFFECTED_JOBS_KEY, &jobs);
-    let got: Vec<String> = annotations.get(GHA_AFFECTED_JOBS_KEY).unwrap();
+    annotations.set_typed(&GHA_AFFECTED_JOBS, &jobs);
+    let got: Vec<String> = annotations.get_typed(&GHA_AFFECTED_JOBS).unwrap();
     assert_eq!(got, jobs);
 }

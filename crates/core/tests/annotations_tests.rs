@@ -181,7 +181,7 @@ mod symbol_flow {
     use soll_core::annotations::Annotations;
     use soll_core::ids::SymbolId;
     use soll_core::interner::Interner;
-    use soll_core::symbol_flow::{SymbolFlow, SYMBOL_FLOW_KEY};
+    use soll_core::symbol_flow::{SymbolFlow, SYMBOL_FLOW};
 
     fn make_symbol(interner: &mut Interner, name: &str) -> SymbolId {
         SymbolId::new(interner.intern(name))
@@ -189,7 +189,7 @@ mod symbol_flow {
 
     #[test]
     fn symbol_flow_key_is_symbols() {
-        assert_eq!(SYMBOL_FLOW_KEY, "symbols");
+        assert_eq!(SYMBOL_FLOW.name, "symbols");
     }
 
     #[test]
@@ -293,9 +293,9 @@ mod symbol_flow {
         let flow = SymbolFlow::named(vec![a]);
 
         let mut bag = Annotations::new();
-        bag.set(SYMBOL_FLOW_KEY, &flow);
+        bag.set_typed(&SYMBOL_FLOW, &flow);
 
-        let retrieved: Option<SymbolFlow> = bag.get(SYMBOL_FLOW_KEY);
+        let retrieved: Option<SymbolFlow> = bag.get_typed(&SYMBOL_FLOW);
         assert!(retrieved.is_some());
         let retrieved = retrieved.unwrap();
         assert_eq!(retrieved.names.len(), 1);

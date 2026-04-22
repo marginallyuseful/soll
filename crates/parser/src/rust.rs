@@ -36,6 +36,7 @@
 
 use std::collections::HashMap;
 
+use soll_core::annotations::{AnnotationKey, TypeTag};
 use soll_core::category::Language;
 use soll_core::error::{Diagnostic, ErrorCode};
 use soll_core::path::RootRelativePath;
@@ -52,34 +53,38 @@ use crate::types::{
 /// without any allocation.
 static RUST_LANGUAGES: &[Language] = &[Language::Rust];
 
-/// The rust.kind annotation key.
+/// Typed annotation key for Rust import kind classification.
 ///
 /// The value is a `HashMap<String, String>` mapping each specifier string to
 /// a kind string. Valid kind strings are defined by [`RustKind`].
-const RUST_KIND_KEY: &str = "rust.kind";
+const RUST_KIND: AnnotationKey<HashMap<String, String>> =
+    AnnotationKey::new("rust.kind", TypeTag::HashMapStringString);
 
-/// The rust.cfg annotation key.
+/// Typed annotation key for Rust cfg conditions.
 ///
 /// The value is a `HashMap<String, String>` mapping each specifier string to the
 /// cfg condition string extracted from the `#[cfg(...)]` attribute immediately
 /// preceding the `use_declaration` or `mod_item` that produced the specifier. For
 /// example, `#[cfg(test)] mod tests;` stores `"tests" -> "test"`.
-const RUST_CFG_KEY: &str = "rust.cfg";
+const RUST_CFG: AnnotationKey<HashMap<String, String>> =
+    AnnotationKey::new("rust.cfg", TypeTag::HashMapStringString);
 
-/// The rust.path_override annotation key.
+/// Typed annotation key for Rust path overrides.
 ///
 /// The value is a `HashMap<String, String>` mapping each mod-specifier string to
 /// the path override string from a `#[path = "..."]` attribute. For example,
 /// `#[path = "custom.rs"] mod foo;` stores `"foo" -> "custom.rs"`. Only
 /// `mod_item` nodes can carry `#[path]`; `use_declaration` nodes do not.
-const RUST_PATH_OVERRIDE_KEY: &str = "rust.path_override";
+const RUST_PATH_OVERRIDE: AnnotationKey<HashMap<String, String>> =
+    AnnotationKey::new("rust.path_override", TypeTag::HashMapStringString);
 
-/// The rust.visibility annotation key.
+/// Typed annotation key for Rust visibility modifiers.
 ///
 /// The value is a `HashMap<String, String>` mapping each specifier string to the
 /// full text of its visibility modifier (`"pub"`, `"pub(crate)"`, `"pub(super)"`,
 /// etc.). Items without an explicit visibility modifier do not appear in this map.
-const RUST_VISIBILITY_KEY: &str = "rust.visibility";
+const RUST_VISIBILITY: AnnotationKey<HashMap<String, String>> =
+    AnnotationKey::new("rust.visibility", TypeTag::HashMapStringString);
 
 /// Classifies the origin of a Rust import record.
 ///
@@ -405,16 +410,16 @@ impl LanguageParser for RustParser {
         }
 
         if !rust_kinds.is_empty() {
-            annotations.set(RUST_KIND_KEY, &rust_kinds);
+            annotations.set_typed(&RUST_KIND, &rust_kinds);
         }
         if !rust_cfg.is_empty() {
-            annotations.set(RUST_CFG_KEY, &rust_cfg);
+            annotations.set_typed(&RUST_CFG, &rust_cfg);
         }
         if !rust_path_overrides.is_empty() {
-            annotations.set(RUST_PATH_OVERRIDE_KEY, &rust_path_overrides);
+            annotations.set_typed(&RUST_PATH_OVERRIDE, &rust_path_overrides);
         }
         if !rust_visibility.is_empty() {
-            annotations.set(RUST_VISIBILITY_KEY, &rust_visibility);
+            annotations.set_typed(&RUST_VISIBILITY, &rust_visibility);
         }
 
         ParsedFile {

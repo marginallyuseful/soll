@@ -7,8 +7,12 @@
 //! - `use function` and `use const` variants
 //! - Aliases (the `as` clause is ignored — only the original specifier is recorded)
 
+use soll_core::annotations::{AnnotationKey, TypeTag};
 use soll_core::{DiagnosticBag, FileId, Interner, RootRelativePath};
 use soll_parser::{LanguageParser, ParsedFile, PhpParser};
+
+/// Local typed key matching the parser's private `PHP_NAMESPACE` constant.
+const PHP_NAMESPACE: AnnotationKey<String> = AnnotationKey::new("php.namespace", TypeTag::String);
 
 /// Helper that runs `PhpParser::parse` on a PHP source snippet.
 ///
@@ -32,7 +36,7 @@ fn namespace_simple() {
     let (parsed, _) = parse_php(src);
     let ns: String = parsed
         .annotations
-        .get("php.namespace")
+        .get_typed(&PHP_NAMESPACE)
         .expect("php.namespace annotation must be present");
     assert_eq!(ns, "App\\Models");
 }
@@ -43,7 +47,7 @@ fn namespace_nested() {
     let (parsed, _) = parse_php(src);
     let ns: String = parsed
         .annotations
-        .get("php.namespace")
+        .get_typed(&PHP_NAMESPACE)
         .expect("php.namespace annotation must be present");
     assert_eq!(ns, "App\\Models\\Sub");
 }
@@ -55,7 +59,7 @@ fn namespace_global_when_absent() {
     let (parsed, _) = parse_php(src);
     let ns: String = parsed
         .annotations
-        .get("php.namespace")
+        .get_typed(&PHP_NAMESPACE)
         .expect("php.namespace annotation must be present even when global");
     assert_eq!(ns, "");
 }
