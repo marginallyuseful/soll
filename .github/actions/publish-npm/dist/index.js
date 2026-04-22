@@ -18783,7 +18783,7 @@ var require_core = __commonJS((exports) => {
 // publish-npm/src/index.ts
 var core = __toESM(require_core(), 1);
 var exec = __toESM(require_exec(), 1);
-import { writeFileSync, mkdirSync, copyFileSync } from "fs";
+import { writeFileSync, mkdirSync, copyFileSync, chmodSync } from "fs";
 import { join } from "path";
 
 // publish-npm/src/packages.ts
@@ -18906,7 +18906,9 @@ async function run() {
       const pkgJson = generatePlatformPackageJson(scope, baseName, version, target, product);
       writeFileSync(join(pkgDir, "package.json"), JSON.stringify(pkgJson, null, 2));
       if (product === "cli") {
-        copyFileSync(join(artifactsDir, `soll-${target.name}`, "soll"), join(pkgDir, "soll"));
+        const binDest = join(pkgDir, "soll");
+        copyFileSync(join(artifactsDir, `soll-${target.name}`, "soll"), binDest);
+        chmodSync(binDest, 493);
       } else {
         const nodeFile = `${baseName}.${target.name}.node`;
         copyFileSync(join(artifactsDir, `napi-${target.name}`, nodeFile), join(pkgDir, nodeFile));
@@ -18932,5 +18934,5 @@ async function run() {
 }
 run();
 
-//# debugId=CEEE444D32C81F8464756E2164756E21
+//# debugId=1AD88C4BCE62F6D864756E2164756E21
 //# sourceMappingURL=index.js.map

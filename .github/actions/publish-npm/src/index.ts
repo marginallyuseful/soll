@@ -1,6 +1,6 @@
 import * as core from "@actions/core";
 import * as exec from "@actions/exec";
-import { writeFileSync, mkdirSync, copyFileSync } from "fs";
+import { writeFileSync, mkdirSync, copyFileSync, chmodSync } from "fs";
 import { join } from "path";
 import {
   generatePlatformPackageJson,
@@ -100,7 +100,9 @@ async function run(): Promise<void> {
       writeFileSync(join(pkgDir, "package.json"), JSON.stringify(pkgJson, null, 2));
 
       if (product === "cli") {
-        copyFileSync(join(artifactsDir, `soll-${target.name}`, "soll"), join(pkgDir, "soll"));
+        const binDest = join(pkgDir, "soll");
+        copyFileSync(join(artifactsDir, `soll-${target.name}`, "soll"), binDest);
+        chmodSync(binDest, 0o755);
       } else {
         const nodeFile = `${baseName}.${target.name}.node`;
         copyFileSync(join(artifactsDir, `napi-${target.name}`, nodeFile), join(pkgDir, nodeFile));
