@@ -249,6 +249,13 @@ struct AffectedArgs {
     #[arg(long, requires = "explain")]
     explain_depth: Option<usize>,
 
+    /// Include chunk nodes (build output artifacts) in the affected set output.
+    ///
+    /// By default, nodes annotated with `kind: "chunk"` are filtered out of
+    /// the `files` array. Use this flag to include them for debugging.
+    #[arg(long)]
+    include_chunks: bool,
+
     /// Comma-separated list of fact collectors to activate.
     ///
     /// Available values: `test-case`, `jest-mock`, `dynamic-require`,
@@ -679,6 +686,16 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
             }
         })
         .collect();
+
+    // Filter out chunk nodes from the affected set unless --include-chunks is set.
+    let files = if args.include_chunks {
+        files
+    } else {
+        files
+            .into_iter()
+            .filter(|f| f.annotations.get("kind").and_then(|v| v.as_str()) != Some("chunk"))
+            .collect()
+    };
 
     let changed_package_strings: Vec<String> = changed_packages.iter().cloned().collect();
 
