@@ -21,9 +21,10 @@ Additional DX problems:
 
 1. **Fixture mixin, not import swap.** Users compose `sollFixtures` into their existing fixture chain. No per-file changes.
 2. **No reporter, no globalSetup.** The fixture handles selection, recording, and persistence entirely.
-3. **Bundler plugins eliminate build orchestration.** The chunk manifest is produced as a side effect of the build the user is already running.
-4. **NAPI stays tool-agnostic.** The native layer exposes primitives (chunk manifests, affected sets, mapping stores), not Playwright-specific methods.
-5. **Binary stores for performance.** Both the chunk manifest and test mapping use opaque binary formats managed by Rust via NAPI.
+3. **Bundler plugins eliminate build orchestration.** Chunk-to-source mappings are produced as a side effect of the build the user is already running.
+4. **Chunks are graph nodes.** Build output chunks are modeled as annotated nodes in soll's existing import graph, with edges to their source files. Selection is just `soll affected` — no separate selection algorithm.
+5. **NAPI stays tool-agnostic.** The native layer exposes graph primitives, not Playwright-specific methods.
+6. **Binary stores for performance.** The test mapping uses an opaque binary format managed by Rust via NAPI.
 
 ## Target DX
 
@@ -55,43 +56,62 @@ BUILD TIME                          TEST TIME
 
 Bundler plugin                      Playwright fixture (sollFixtures)
   │                                   │
-  ├─ hooks into module graph          ├─ NAPI: load chunk manifest (binary)
-  │  (not sourcemaps)                 ├─ NAPI: load test mapping (binary)
-  │                                   ├─ NAPI: compute affected set
-  ├─ NAPI: write chunk manifest       ├─ skip unaffected (testInfo.skip)
-  │  .soll/chunk-manifest (binary)    ├─ record URLs (page.on('response'))
-  │                                   └─ NAPI: append test mapping
-  └─ works in build + dev mode
+  ├─ hooks into module graph          ├─ resolve recorded URLs → chunk nodes
+  │  (not sourcemaps)                 ├─ NAPI: soll affected (graph traversal)
+  │                                   ├─ skip unaffected (testInfo.skip)
+  ├─ NAPI: add chunk nodes + edges    ├─ record URLs (page.on('response'))
+  │  to soll's import graph           └─ NAPI: append test mapping
+  │                                        (test → recorded URLs)
+  └─ full replacement on each build
 ```
 
-## Component 1: Chunk Manifest
+### Key insight: chunks as graph nodes
 
-A binary store mapping build output chunks to their original source files. Produced by bundler plugins (from the module graph) or by the Rust sourcemap scanner (from `.map` files on disk, fallback path).
+Instead of a separate chunk manifest store, build output chunks become annotated nodes in soll's existing import graph:
 
-### Data model
+```
+dist/assets/checkout-a1b2.js [kind: chunk]
+  → src/pages/checkout.tsx
+  → src/components/CheckoutForm.tsx
+  → src/lib/cart.ts
 
-Each entry maps a chunk path to the source files compiled into it:
+e2e/checkout.spec.ts [kind: test]
+  → dist/assets/checkout-a1b2.js [kind: chunk]  (edge from test mapping)
+```
 
-| Field | Type | Description |
-|-------|------|-------------|
-| `chunkPath` | `String` | Git-root-relative path to the output chunk (e.g., `dist/assets/checkout-a1b2.js`) |
-| `sourceFiles` | `Vec<String>` | Git-root-relative paths to all source files in this chunk |
+Selection is just the existing affected-set BFS: changed source file → chunks containing it (reverse edge) → tests that loaded those chunks (reverse edge). No separate `getAffectedTests` computation needed.
 
-All paths are git-root-relative — both chunk keys and source files.
+**Full replacement on rebuild.** Bundler plugins replace all chunk nodes and edges on every build. There is no reliable way to hash a build to detect whether output changed — chunk hashes change, code splitting decisions change, tree-shaking boundaries shift. The plugin clears all chunk-annotated nodes and writes the new set. This is correct by construction.
 
-### Storage
+## Component 1: Chunk Nodes in the Import Graph
 
-Opaque binary file at `.soll/chunk-manifest`. Format: length-prefixed postcard-serialized records, managed entirely by Rust. Not human-readable — use `soll inspect-manifest` (CLI) for debugging.
+Build output chunks are modeled as nodes in soll's import graph with `kind: chunk` annotation. Each chunk node has edges to the source files compiled into it.
+
+### Node model
+
+| Field | Description |
+|-------|-------------|
+| Path | Git-root-relative chunk path (e.g., `dist/assets/checkout-a1b2.js`) |
+| Kind | `chunk` — distinguishes from source file nodes |
+| Edges | Directed edges to each source file in the chunk |
+
+### Graph behavior
+
+- **`soll affected --changed src/cart.ts`** walks reverse edges through chunk nodes to find affected tests. Chunk nodes are intermediate — they participate in traversal but are not themselves "affected" in the user-facing sense.
+- **`soll inspect dist/assets/checkout-a1b2.js`** shows the source files in the chunk.
+- **Default CLI output excludes chunk nodes.** They are build artifacts, not source files. An opt-in flag (e.g., `--include-chunks`) reveals them for debugging.
 
 ### NAPI surface
 
-```typescript
-writeChunkManifest(storePath: string, chunks: Array<{
-  chunkPath: string;
-  sourceFiles: string[];
-}>): void
+Uses existing graph mutation primitives. The bundler plugin:
+1. Clears all nodes with `kind: chunk` annotation
+2. Adds new chunk nodes with edges to source files
+3. This is a full replacement — no diffing, no incremental update
 
-loadChunkManifest(storePath: string): ChunkManifest
+```typescript
+// Existing NAPI (or minimal extensions)
+clearAnnotatedNodes(root: string, kind: string): void
+addAnnotatedNode(root: string, path: string, kind: string, edges: string[]): void
 ```
 
 ### Producers
@@ -110,7 +130,7 @@ The Rust scanner path parses sourcemaps and is the fallback for users who cannot
 
 ## Component 2: Bundler Plugins
 
-Four packages. Each hooks into its bundler's lifecycle to extract the chunk → source file mapping from the module graph and writes the chunk manifest via NAPI.
+Four packages. Each hooks into its bundler's lifecycle to extract the chunk → source file mapping from the module graph and adds chunk nodes + edges to soll's graph via NAPI.
 
 ### `@soll/vite`
 
@@ -122,8 +142,8 @@ export default defineConfig({ plugins: [soll()] });
 | Hook | Mode | What it does |
 |------|------|-------------|
 | `generateBundle` | Build | Iterate `OutputChunk.modules` → chunk path + source files |
-| `writeBundle` | Build | Call NAPI `writeChunkManifest` |
-| `configureServer` + `handleHotUpdate` | Dev | Rebuild manifest from `server.moduleGraph` on each HMR update |
+| `writeBundle` | Build | NAPI: clear chunk nodes, add new chunk nodes + edges |
+| `configureServer` + `handleHotUpdate` | Dev | Rebuild chunk nodes from `server.moduleGraph` on each HMR update |
 
 ### `@soll/webpack`
 
@@ -135,7 +155,7 @@ module.exports = { plugins: [new SollPlugin()] };
 | Hook | What it does |
 |------|-------------|
 | `compilation.hooks.afterOptimizeChunkModules` | Read `chunkGraph.getChunkModules(chunk)` → source files |
-| `compiler.hooks.afterEmit` | Call NAPI `writeChunkManifest` |
+| `compiler.hooks.afterEmit` | NAPI: clear chunk nodes, add new chunk nodes + edges |
 
 ### `@soll/next`
 
@@ -153,7 +173,7 @@ import { soll } from "@soll/esbuild";
 await esbuild.build({ plugins: [soll()], metafile: true });
 ```
 
-Uses esbuild's `metafile.outputs[chunk].inputs` — already a chunk → source mapping. Plugin reformats and calls NAPI `writeChunkManifest`.
+Uses esbuild's `metafile.outputs[chunk].inputs` — already a chunk → source mapping. Plugin reformats and calls NAPI to add chunk nodes.
 
 ### Shared configuration
 
@@ -161,8 +181,8 @@ All plugins accept an optional config:
 
 ```typescript
 soll({
-  /** Manifest output path, relative to git root. */
-  manifestPath?: string; // default: ".soll/chunk-manifest"
+  /** Git root override (auto-detected if omitted). */
+  root?: string;
 })
 ```
 
@@ -186,14 +206,15 @@ export { test, expect };
 
 **Per test — delegate to NAPI:**
 
-1. Call NAPI to load chunk manifest + test mapping + compute affected set (soll's caches handle performance)
-2. If test not affected → `testInfo.skip('soll: not affected')`
-3. If running: instrument `page.on('response')` to record in-scope URLs
-4. Handle popups/new pages via `context.on('page')`
-5. On test end: classify recorded URLs against chunk manifest → source files
-6. Call NAPI `appendTestMapping` with resolved source files
+1. Load test mapping (binary store) → resolve recorded URLs to chunk node paths
+2. Add test → chunk edges to the graph (from mapping data)
+3. Call `soll affected` via NAPI — the graph traversal handles selection (soll's caches handle performance)
+4. If test not affected → `testInfo.skip('soll: not affected')`
+5. If running: instrument `page.on('response')` to record in-scope URLs
+6. Handle popups/new pages via `context.on('page')`
+7. On test end: call NAPI `appendTestMapping` with recorded URLs
 
-**The fixture has no caching logic, no manifest parsing, no selection algorithm.** It is a thin TypeScript shell responsible only for Playwright-specific concerns: page instrumentation, `testInfo.skip`, `testInfo.attach`.
+**The fixture has no selection algorithm.** It resolves URLs to graph node paths, adds edges, and delegates selection to `soll affected`. It is a thin TypeScript shell responsible only for Playwright-specific concerns: page instrumentation, `testInfo.skip`, URL recording.
 
 ### In-scope origin resolution
 
@@ -244,30 +265,30 @@ export const test = base.extend({
     inScopeOrigins: [],
     /** URL patterns for HMR/dev-server infrastructure to ignore. */
     hmrPatterns: undefined, // uses defaults
-    /** Path to chunk manifest (auto-detected if omitted). */
-    manifestPath: undefined, // default: .soll/chunk-manifest
     /** Path to test mapping store (auto-detected if omitted). */
     mappingPath: undefined, // default: .soll/playwright/mapping
   }, { option: true }],
 });
 ```
 
-## Component 4: Binary Mapping Store
+## Component 4: Binary Test Mapping Store
 
-Maps test identifiers to the source files they depend on, derived from network recording. Tool-agnostic — works for any recording-based test adapter (Playwright, Cypress, future adapters).
+Maps test identifiers to the URLs they loaded during execution. Used to reconstruct test → chunk edges in the graph on subsequent runs.
+
+Tool-agnostic — works for any recording-based test adapter (Playwright, Cypress, future adapters).
 
 ### Data model
 
-Each entry records what a single test depends on:
+Each entry records what a single test loaded:
 
 | Field | Type | Description |
 |-------|------|-------------|
 | `key` | `String` | Composite key: `${testPath}::${project}` |
 | `testContentHash` | `String` | Content hash of the test file at recording time |
 | `updatedAt` | `String` | ISO-8601 timestamp of last update |
-| `sourceFiles` | `Vec<String>` | Git-root-relative source files this test depends on |
-| `recordedUrls` | `Vec<String>` | Origin-stripped URLs recorded during the test (for re-resolution) |
-| `fullyResolved` | `bool` | Whether all recorded URLs were resolved to source files |
+| `recordedUrls` | `Vec<String>` | Origin-stripped URLs recorded during the test |
+
+Note: the mapping stores **URLs**, not resolved source files. Resolution from URL → chunk node path happens at query time using the current graph state. This means the mapping remains valid across rebuilds where chunk hashes change — the fixture re-resolves URLs against the current chunk nodes.
 
 ### Storage format
 
@@ -300,9 +321,7 @@ This is the only operation that truncates — workers only ever append.
 ```typescript
 appendTestMapping(storePath: string, key: string, entry: {
   testContentHash: string;
-  sourceFiles: string[];
   recordedUrls: string[];
-  fullyResolved: boolean;
 }): void
 
 loadTestMapping(storePath: string): Map<string, MappingEntry>
@@ -310,74 +329,50 @@ loadTestMapping(storePath: string): Map<string, MappingEntry>
 compactTestMapping(storePath: string, currentTestKeys: string[]): void
 ```
 
-## Component 5: NAPI Additions (Tool-Agnostic)
+## Component 5: Rust Sourcemap Scanner (Fallback)
 
-All new NAPI methods are generic primitives. No Playwright-specific knowledge.
-
-```typescript
-// Chunk manifest I/O
-writeChunkManifest(storePath: string, chunks: Array<{
-  chunkPath: string;
-  sourceFiles: string[];
-}>): void
-
-loadChunkManifest(storePath: string): ChunkManifest
-
-// Test mapping I/O (binary append-only store)
-appendTestMapping(storePath: string, key: string, entry: MappingEntry): void
-loadTestMapping(storePath: string): Map<string, MappingEntry>
-compactTestMapping(storePath: string, currentTestKeys: string[]): void
-
-// Selection computation
-getAffectedTests(options: {
-  changedFiles: string[];
-  chunkManifest: ChunkManifest;
-  testMapping: Record<string, string[]>; // test key → source files
-}): string[] // affected test keys
-```
-
-## Component 6: Rust Sourcemap Scanner (Fallback)
-
-Unchanged from Plan 1 of the original decomposition. Scans a build output directory for `.map` files, parses `sources[]` arrays, and writes the same chunk manifest format via the same Rust types.
+For users who cannot add a bundler plugin. Scans a build output directory for `.map` files, parses `sources[]` arrays, and adds the same chunk nodes + edges to the graph.
 
 ```bash
 soll sourcemap-manifest --outdir dist/
 ```
 
-This is the fallback for users who cannot add a bundler plugin. The primary path is bundler plugins using the module graph.
+This produces the same graph state as a bundler plugin would — chunk nodes with edges to source files. The only difference is the data source (sourcemap `sources[]` arrays instead of the bundler's module graph).
 
-## Selection Algorithm
+## Selection Flow
+
+Selection uses soll's existing affected-set computation. No separate algorithm.
 
 ```
-For each test T:
-  key = "${T.file}::${T.project}"
-  entry = testMapping.get(key)
+1. Bundler plugin has added chunk nodes + edges to the graph
+   (chunk → source files)
 
-  SELECT if any of:
-    1. entry is undefined (new test, no mapping)
-    2. T's own content changed (hash differs from entry.testContentHash)
-    3. Any file in entry.sourceFiles is in changedFiles
-    4. Any file in changedFiles is in the affected set from soll's static
-       import graph AND that affected file is T.file (page objects, fixtures)
-    5. T matches any pattern in config.alwaysRun
-    6. Any file in changedFiles matches config.runAllTriggers
+2. Fixture loads test mapping, resolves URLs → chunk node paths,
+   adds test → chunk edges to the graph
 
-  SKIP otherwise
+3. soll affected --changed <files> traverses:
+   changed source file
+     → chunks containing it (reverse edge)
+       → tests that loaded those chunks (reverse edge)
+
+4. Fixture skips tests not in the affected set
 ```
 
-Conservative additions:
-- New tests (not in mapping) always run
-- Tests with `fullyResolved: false` are selected when any unresolved chunk's source files might overlap with changed files
-- First run (no mapping) = full run, which builds the mapping for subsequent selection
+### Additional selection rules (handled by the fixture, not the graph)
+
+- **New tests** (not in mapping): always selected
+- **Test content changed** (hash differs from `testContentHash`): always selected
+- **`alwaysRun` patterns**: always selected
+- **`runAllTriggers` patterns**: if any changed file matches, all tests selected
+- **First run** (no mapping): all tests selected (cold start builds the mapping)
 
 ## Cold Start Behavior
 
 On the very first run (no mapping store exists):
 - All tests are selected (nothing to skip)
 - Network traffic is recorded for every test
-- URLs are classified against the chunk manifest
-- Mapping store is built from scratch
-- Second run onwards can skip unaffected tests
+- Mapping store is built from recorded URLs
+- Second run onwards: URLs resolved to chunk nodes, graph traversal skips unaffected tests
 
 ## Edge Cases
 
@@ -399,7 +394,8 @@ On the very first run (no mapping store exists):
 | Vite dev mode (unbundled ESM) | Module graph still available via `server.moduleGraph`. |
 | HMR artifacts | Filtered via `hmrPatterns` config. |
 | CSS modules / Tailwind | Tracked via module graph (bundler knows CSS → source mapping). |
-| Chunk hash changes between builds | Chunk manifest rebuilt on each build. No staleness. |
+| Chunk hash changes between builds | Chunk nodes fully replaced on rebuild. Test mapping stores URLs, re-resolved against new chunks. |
+| Rebuild changes code splitting boundaries | Full replacement — new chunk nodes reflect new boundaries. |
 
 ### False negatives
 
@@ -416,12 +412,13 @@ Backend correlation (route manifests, handler mapping) remains additive — it l
 
 This brief supersedes:
 - The DX surface (setup ceremony, integration points)
-- The data flow architecture (bundler plugins, binary stores, NAPI boundaries)
+- The data flow architecture (bundler plugins, graph integration, NAPI boundaries)
 - The manifest production mechanism (module graph vs sourcemap parsing)
+- The chunk manifest as a separate store (now graph nodes)
 
 This brief does NOT supersede:
 - The core analysis: sourcemap theory, network recording primitives (Spike 1), SSR coverage gaps (Spike 3), route extraction accuracy (Spike 4), diagnostics channel recording (Spike 5)
-- The route plugin architecture (Layers 4–5 of the original brief)
+- The route plugin architecture (Layers 4-5 of the original brief)
 - The integration test recorder design (Layer 2b)
 - The Cloudflare Workers design (Layer 2c)
 - The selection algorithm semantics (union of frontend + backend + static + import graph)
@@ -435,18 +432,19 @@ The route plugin system, backend correlation, and integration test recorder from
 | Package | Description |
 |---------|-------------|
 | `@soll/playwright` | Fixture mixin + convenience test export. Playwright-specific wiring. |
-| `@soll/vite` | Vite plugin. Extracts chunk → source from module graph. |
-| `@soll/webpack` | webpack plugin. Extracts chunk → source from chunkGraph. |
+| `@soll/vite` | Vite plugin. Extracts chunk → source from module graph, adds chunk nodes to graph. |
+| `@soll/webpack` | webpack plugin. Extracts chunk → source from chunkGraph, adds chunk nodes to graph. |
 | `@soll/next` | Next.js config wrapper. Injects webpack plugin. |
-| `@soll/esbuild` | esbuild plugin. Reformats metafile outputs. |
+| `@soll/esbuild` | esbuild plugin. Reformats metafile outputs, adds chunk nodes to graph. |
 
 ### Rust additions
 
 | Location | Description |
 |----------|-------------|
-| `crates/store/` (or new module) | Binary mapping store: append-only, length-prefixed postcard records |
+| `crates/graph/` | Support for annotated nodes (`kind: chunk`) and filtered CLI output |
+| `crates/store/` (or new module) | Binary test mapping store: append-only, length-prefixed postcard records |
 | `crates/sourcemap/` | Sourcemap scanner (fallback path, unchanged from Plan 1) |
-| `crates/napi/` | New bindings: chunk manifest I/O, test mapping I/O, `getAffectedTests` |
+| `crates/napi/` | New bindings: `clearAnnotatedNodes`, `addAnnotatedNode`, test mapping I/O |
 
 ## Verification
 
@@ -454,7 +452,9 @@ The route plugin system, backend correlation, and integration test recorder from
 
 | Module | What to verify |
 |--------|---------------|
-| Fixture | Skip decision delegates to NAPI correctly |
+| Fixture | URL → chunk node resolution works with current graph state |
+| Fixture | Test → chunk edges added to graph correctly |
+| Fixture | Skip decision from `soll affected` applied correctly |
 | Fixture | Page instrumentation records in-scope URLs |
 | Fixture | HMR URLs filtered |
 | Fixture | Multi-page/popup URLs collected |
@@ -466,35 +466,35 @@ The route plugin system, backend correlation, and integration test recorder from
 | Plugin | What to verify |
 |--------|---------------|
 | Vite | `generateBundle` extracts modules from OutputChunk |
-| Vite | `handleHotUpdate` rebuilds manifest |
+| Vite | `handleHotUpdate` replaces chunk nodes |
 | webpack | `chunkGraph.getChunkModules` extraction |
 | Next.js | Config wrapper injects webpack plugin |
 | esbuild | `metafile.outputs` reformatted correctly |
-| All | `writeChunkManifest` called with correct git-root-relative paths |
+| All | `clearAnnotatedNodes` + `addAnnotatedNode` called with correct git-root-relative paths |
 
-### Unit tests (Rust — NAPI + stores)
+### Unit tests (Rust — graph + stores)
 
 | Module | What to verify |
 |--------|---------------|
-| Chunk manifest | Write/read round-trip |
+| Graph | Annotated chunk nodes participate in affected-set traversal |
+| Graph | `clearAnnotatedNodes("chunk")` removes only chunk nodes |
+| Graph | Default CLI output excludes chunk nodes |
+| Graph | `--include-chunks` flag includes chunk nodes in output |
 | Test mapping | Append + load deduplicates (last-write-wins) |
 | Test mapping | Concurrent appends produce valid file |
 | Test mapping | Compaction prunes deleted tests |
 | Test mapping | Compaction deduplicates |
-| `getAffectedTests` | Changed source file → test selected |
-| `getAffectedTests` | No relevant changes → test skipped |
-| `getAffectedTests` | New test (no mapping) → selected |
-| `getAffectedTests` | Test content changed → selected |
 
 ### Integration tests
 
 | Scenario | Expected |
 |----------|----------|
 | Cold start → warm run (Vite) | First run: all tests, mapping built. Source change + second run: only affected tests selected. |
-| Dev mode (Vite) | HMR rebuild updates manifest. Selection reflects latest state. |
+| Dev mode (Vite) | HMR rebuild replaces chunk nodes. Selection reflects latest state. |
 | Page object change | Static import graph catches dependent test. |
 | New test added | Always selected (not in mapping). |
 | Sharded execution | All workers append to same mapping file. No merge step. |
 | Test retry | URLs from all attempts unioned in mapping. |
 | Config trigger | `playwright.config.ts` changed → all tests selected. |
-| No bundler plugin (fallback) | `soll sourcemap-manifest` produces same manifest. Selection works identically. |
+| Rebuild with new chunk hashes | Chunk nodes replaced. URLs re-resolved against new nodes. Selection still correct. |
+| No bundler plugin (fallback) | `soll sourcemap-manifest` adds same chunk nodes to graph. Selection works identically. |
