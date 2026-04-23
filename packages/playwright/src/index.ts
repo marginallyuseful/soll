@@ -22,7 +22,9 @@ import { test as base, expect } from "@playwright/test";
 import { sollPageFixture } from "./fixture.ts";
 import type { SollPlaywrightConfig } from "./types.ts";
 
-export type { SollPlaywrightConfig } from "./types.ts";
+export type { SollPlaywrightConfig, SelectionReason } from "./types.ts";
+export { computeSelection } from "./fixture.ts";
+export type { SelectionInput } from "./fixture.ts";
 export { expect };
 
 /**
