@@ -3,9 +3,13 @@
 //! These tests define the correctness contract for Kotlin source file parsing.
 //! KotlinParser extracts import statements and package declarations from .kt files.
 
+use soll_core::annotations::{AnnotationKey, TypeTag};
 use soll_core::{DiagnosticBag, FileId, Interner, Language, RootRelativePath};
 use soll_parser::traits::LanguageParser;
 use soll_parser::KotlinParser;
+
+/// Local typed key matching the parser's private `KOTLIN_PACKAGE` constant.
+const KOTLIN_PACKAGE: AnnotationKey<String> = AnnotationKey::new("kotlin.package", TypeTag::String);
 
 fn parse_kotlin(source: &str) -> (soll_parser::ParsedFile, Interner, DiagnosticBag) {
     let parser = KotlinParser;
@@ -128,7 +132,7 @@ import org.springframework.web.bind.annotation.RestController
         let source = "package com.example.users\n\nimport com.example.util.Logger\n";
         let (parsed, _, _) = parse_kotlin(source);
         // Package declaration should be stored in annotations
-        let pkg: Option<String> = parsed.annotations.get("kotlin.package");
+        let pkg: Option<String> = parsed.annotations.get(&KOTLIN_PACKAGE);
         assert_eq!(pkg.as_deref(), Some("com.example.users"));
     }
 
@@ -136,7 +140,7 @@ import org.springframework.web.bind.annotation.RestController
     fn no_package_declaration() {
         let source = "class RootLevel\n";
         let (parsed, _, _) = parse_kotlin(source);
-        let pkg: Option<String> = parsed.annotations.get("kotlin.package");
+        let pkg: Option<String> = parsed.annotations.get(&KOTLIN_PACKAGE);
         assert!(pkg.is_none());
     }
 

@@ -10,22 +10,24 @@
 //! These annotations enable downstream tools to quickly identify test files
 //! without re-parsing the source.
 
-use soll_core::{category::Language, DiagnosticBag, Interner};
+use soll_core::{category::Language, AnnotationKey, DiagnosticBag, Interner, TypeTag};
 
 use crate::custom::traits::{
     AstContext, AstRequirement, CollectorContext, CollectorOutput, FactCollector,
 };
 
-/// Annotation key for whether the file contains a `#[cfg(test)] mod` block.
+/// Typed annotation key for whether the file contains a `#[cfg(test)] mod` block.
 ///
 /// The value is a `bool`. Consumers look this up on `FileFact::annotations` to
 /// decide whether the file participates in test execution.
-pub const RUST_HAS_TEST_MODULE_KEY: &str = "rust.has_test_module";
+pub const RUST_HAS_TEST_MODULE: AnnotationKey<bool> =
+    AnnotationKey::new("rust.has_test_module", TypeTag::Bool);
 
-/// Annotation key for the count of `#[test]` functions in the file.
+/// Typed annotation key for the count of `#[test]` functions in the file.
 ///
 /// The value is a `u32`. A count of zero means no test functions were found.
-pub const RUST_TEST_FN_COUNT_KEY: &str = "rust.test_fn_count";
+pub const RUST_TEST_FN_COUNT: AnnotationKey<u32> =
+    AnnotationKey::new("rust.test_fn_count", TypeTag::U32);
 
 /// The languages handled by `RustTestDetector`.
 ///
@@ -108,10 +110,8 @@ impl FactCollector for RustTestDetector {
         let mut output = CollectorOutput::default();
         output
             .annotations
-            .set(RUST_HAS_TEST_MODULE_KEY, &has_test_module);
-        output
-            .annotations
-            .set(RUST_TEST_FN_COUNT_KEY, &test_fn_count);
+            .set(&RUST_HAS_TEST_MODULE, &has_test_module);
+        output.annotations.set(&RUST_TEST_FN_COUNT, &test_fn_count);
         output
     }
 }

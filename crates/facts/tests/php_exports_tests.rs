@@ -41,7 +41,7 @@ fn get_declarations(source: &str) -> Vec<PhpDeclaration> {
     let output = run_collector(source);
     output
         .annotations
-        .get::<Vec<PhpDeclaration>>("php.declarations")
+        .get(&soll_facts::custom::php_exports::PHP_DECLARATIONS)
         .unwrap_or_default()
 }
 
@@ -176,7 +176,7 @@ fn empty_php_file_produces_empty_declarations() {
     let output = run_collector("<?php\n");
     let decls = output
         .annotations
-        .get::<Vec<PhpDeclaration>>("php.declarations")
+        .get(&soll_facts::custom::php_exports::PHP_DECLARATIONS)
         .expect("php.declarations annotation must be present even for empty files");
     assert!(
         decls.is_empty(),

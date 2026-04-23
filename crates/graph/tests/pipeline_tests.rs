@@ -1,7 +1,7 @@
 //! Tests for the reducer Pipeline executor.
 
 use soll_graph::base_build::BaseGraphBuilder;
-use soll_graph::reducer::builtins::barrel_classifier::{BarrelInfo, BARREL_KEY};
+use soll_graph::reducer::builtins::barrel_classifier::{BarrelInfo, BARREL};
 use soll_graph::reducer::cache::ReducerCache;
 use soll_graph::reducer::pipeline::Pipeline;
 use soll_graph::reducer::traits::{EnrichmentReducer, SpecifierReducer};
@@ -71,7 +71,7 @@ impl EnrichmentReducer for BarrelMarker {
         for fid in barrel_ids {
             if let Some(node) = ctx.graph.node_mut(fid) {
                 node.annotations.set(
-                    BARREL_KEY,
+                    &BARREL,
                     &BarrelInfo {
                         has_star_export: false,
                     },
@@ -220,7 +220,7 @@ fn pipeline_enrichment_reducer_modifies_nodes() {
 
     let node = graph.nodes().next().unwrap();
     assert!(
-        node.annotations.get::<BarrelInfo>(BARREL_KEY).is_some(),
+        node.annotations.get(&BARREL).is_some(),
         "BarrelMarker should have set barrel annotation"
     );
 }

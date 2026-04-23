@@ -6,8 +6,12 @@
 
 use std::path::Path;
 
+use soll_core::annotations::{AnnotationKey, TypeTag};
 use soll_core::category::{FileCategory, Language};
 use soll_core::{DiagnosticBag, ErrorCode, FileId, Interner, MemoryFs};
+
+/// Typed annotation key for the oversized file test collector.
+const OVERSIZED_TEST: AnnotationKey<String> = AnnotationKey::new("oversized_test", TypeTag::String);
 use soll_facts::custom::registry::FactCollectorRegistry;
 use soll_facts::custom::traits::{
     AstRequirement, CollectorContext, CollectorOutput, FactCollector, FileFilter,
@@ -356,7 +360,9 @@ impl FactCollector for OversizedTestCollector {
         _diagnostics: &mut DiagnosticBag,
     ) -> CollectorOutput {
         let mut output = CollectorOutput::default();
-        output.annotations.set("oversized_test", &"collected");
+        output
+            .annotations
+            .set(&OVERSIZED_TEST, &"collected".to_owned());
         output
     }
 }
@@ -390,7 +396,7 @@ fn oversized_file_runs_collector_with_matching_filter() {
     .expect("expected Some for oversized file with matching collector");
 
     // The collector should have been called and written its annotation.
-    let value: Option<String> = fact.annotations.get("oversized_test");
+    let value: Option<String> = fact.annotations.get(&OVERSIZED_TEST);
     assert_eq!(
         value.as_deref(),
         Some("collected"),
@@ -427,7 +433,7 @@ fn oversized_file_does_not_run_collector_with_non_matching_filter() {
     .expect("expected Some for oversized file");
 
     // The collector should NOT have been called.
-    let value: Option<String> = fact.annotations.get("oversized_test");
+    let value: Option<String> = fact.annotations.get(&OVERSIZED_TEST);
     assert!(
         value.is_none(),
         "collector with non-matching oversized_file_filter should not run"

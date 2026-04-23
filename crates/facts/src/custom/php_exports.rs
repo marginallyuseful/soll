@@ -13,17 +13,18 @@
 use php_ast::ast::{NamespaceBody, StmtKind};
 use serde::{Deserialize, Serialize};
 
-use soll_core::{category::Language, DiagnosticBag, Interner};
+use soll_core::{category::Language, AnnotationKey, DiagnosticBag, Interner, TypeTag};
 
 use crate::custom::traits::{
     AstRequirement, CollectorContext, CollectorOutput, FactCollector, FileFilter,
 };
 
-/// The annotation key used to store PHP declarations in a `FileFact`.
+/// Typed annotation key for PHP declarations in a `FileFact`.
 ///
 /// Consumers look up this key on `FileFact::annotations` to retrieve the
 /// `Vec<PhpDeclaration>` for PHP files.
-pub const PHP_DECLARATIONS_KEY: &str = "php.declarations";
+pub const PHP_DECLARATIONS: AnnotationKey<Vec<PhpDeclaration>> =
+    AnnotationKey::new("php.declarations", TypeTag::VecPhpDeclaration);
 
 /// The kind of a top-level PHP declaration.
 ///
@@ -153,7 +154,7 @@ impl FactCollector for PhpExportCollector {
         }
 
         let mut output = CollectorOutput::default();
-        output.annotations.set(PHP_DECLARATIONS_KEY, &declarations);
+        output.annotations.set(&PHP_DECLARATIONS, &declarations);
         output
     }
 }

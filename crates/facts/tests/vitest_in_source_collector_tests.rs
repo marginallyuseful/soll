@@ -11,7 +11,9 @@ use oxc_parser::Parser;
 use oxc_span::SourceType;
 use soll_core::{DiagnosticBag, FileId, InternId, Interner, RootRelativePath};
 use soll_facts::custom::traits::{AstContext, CollectorContext, CollectorOutput, FactCollector};
-use soll_facts::custom::vitest_in_source::VitestInSourceCollector;
+use soll_facts::custom::vitest_in_source::{
+    VitestInSourceCollector, VITEST_ENVIRONMENT, VITEST_IN_SOURCE,
+};
 use soll_parser::types::ImportRecord;
 
 // ---------------------------------------------------------------------------
@@ -64,12 +66,12 @@ fn collect(source: &str) -> CollectorOutput {
 
 /// Retrieves the `vitest_in_source` annotation as a `bool`.
 fn ann_in_source(output: &CollectorOutput) -> Option<bool> {
-    output.annotations.get::<bool>("vitest_in_source")
+    output.annotations.get(&VITEST_IN_SOURCE)
 }
 
 /// Retrieves the `vitest_environment` annotation as a `String`.
 fn ann_environment(output: &CollectorOutput) -> Option<String> {
-    output.annotations.get::<String>("vitest_environment")
+    output.annotations.get(&VITEST_ENVIRONMENT)
 }
 
 // ---------------------------------------------------------------------------

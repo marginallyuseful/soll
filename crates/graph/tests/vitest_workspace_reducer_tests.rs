@@ -39,7 +39,10 @@ fn make_workspace_fact(
     let rpath = RootRelativePath::new(path.to_owned());
     let file_id = FileId::from_root_relative(&rpath, interner);
     let mut annotations = Annotations::new();
-    annotations.set("vitest_workspace", workspace);
+    annotations.set(
+        &soll_facts::custom::vitest_config::VITEST_WORKSPACE,
+        workspace,
+    );
     FileFact {
         file_id,
         path: rpath,
@@ -57,7 +60,7 @@ fn make_vitest_config_fact(path: &str, interner: &mut Interner, config: &VitestC
     let rpath = RootRelativePath::new(path.to_owned());
     let file_id = FileId::from_root_relative(&rpath, interner);
     let mut annotations = Annotations::new();
-    annotations.set("vitest_config", config);
+    annotations.set(&soll_facts::custom::vitest_config::VITEST_CONFIG, config);
     FileFact {
         file_id,
         path: rpath,

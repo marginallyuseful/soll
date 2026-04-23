@@ -24,6 +24,7 @@
 
 use std::collections::HashSet;
 
+use soll_core::annotations::{AnnotationKey, TypeTag};
 use soll_core::category::Language;
 use soll_core::path::RootRelativePath;
 use soll_core::{Annotations, DiagnosticBag, FileId, Interner, ModuleSpecifier, Span};
@@ -36,6 +37,14 @@ use crate::types::{ImportRecord, ParsedFile};
 /// Stored as a static slice so `languages()` can return a `&[Language]`
 /// without any allocation on every call.
 static PHP_LANGUAGES: &[Language] = &[Language::Php];
+
+/// Typed annotation key for the PHP namespace declaration.
+///
+/// The value is a `String` containing the declared namespace (e.g. `"App\\Models"`)
+/// or an empty string when the file uses the global namespace (no `namespace`
+/// declaration). Always set by the PHP parser.
+pub const PHP_NAMESPACE: AnnotationKey<String> =
+    AnnotationKey::new("php.namespace", TypeTag::String);
 
 /// The built-in PHP parser.
 ///
@@ -104,7 +113,7 @@ impl LanguageParser for PhpParser {
         lexer.run();
 
         let mut annotations = Annotations::new();
-        annotations.set("php.namespace", &lexer.current_namespace);
+        annotations.set(&PHP_NAMESPACE, &lexer.current_namespace);
 
         let imports = lexer
             .collected_specifiers

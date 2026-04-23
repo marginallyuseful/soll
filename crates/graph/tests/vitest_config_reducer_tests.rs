@@ -35,7 +35,7 @@ fn make_vitest_config_fact(path: &str, interner: &mut Interner, config: &VitestC
     let rpath = RootRelativePath::new(path.to_owned());
     let file_id = soll_core::FileId::from_root_relative(&rpath, interner);
     let mut annotations = Annotations::new();
-    annotations.set("vitest_config", config);
+    annotations.set(&soll_facts::custom::vitest_config::VITEST_CONFIG, config);
     FileFact {
         file_id,
         path: rpath,
@@ -69,7 +69,10 @@ fn make_in_source_fact(path: &str, interner: &mut Interner) -> FileFact {
     let rpath = RootRelativePath::new(path.to_owned());
     let file_id = soll_core::FileId::from_root_relative(&rpath, interner);
     let mut annotations = Annotations::new();
-    annotations.set("vitest_in_source", &true);
+    annotations.set(
+        &soll_facts::custom::vitest_in_source::VITEST_IN_SOURCE,
+        &true,
+    );
     FileFact {
         file_id,
         path: rpath,
@@ -87,7 +90,10 @@ fn make_env_fact(path: &str, interner: &mut Interner, env: &str) -> FileFact {
     let rpath = RootRelativePath::new(path.to_owned());
     let file_id = soll_core::FileId::from_root_relative(&rpath, interner);
     let mut annotations = Annotations::new();
-    annotations.set("vitest_environment", &env.to_owned());
+    annotations.set(
+        &soll_facts::custom::vitest_in_source::VITEST_ENVIRONMENT,
+        &env.to_owned(),
+    );
     FileFact {
         file_id,
         path: rpath,

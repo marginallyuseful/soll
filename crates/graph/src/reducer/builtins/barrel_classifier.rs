@@ -14,18 +14,22 @@
 //! them with explicit named re-exports.
 
 use serde::{Deserialize, Serialize};
-use soll_core::{Diagnostic, ErrorCode};
+use soll_core::{AnnotationKey, Diagnostic, ErrorCode, TypeTag};
 use soll_parser::types::ExportKind;
 
 use crate::reducer::traits::EnrichmentReducer;
 use crate::reducer::types::ReducerContext;
 
-/// Annotation key under which [`BarrelInfo`] is stored on node annotations.
-pub const BARREL_KEY: &str = "barrel";
+/// Typed annotation key under which [`BarrelInfo`] is stored on node annotations.
+///
+/// Replaces the former `&str` constant `"barrel"`. The [`TypeTag::BarrelInfo`]
+/// discriminant enables runtime type checking on deserialization, preventing
+/// accidental cross-type reads.
+pub const BARREL: AnnotationKey<BarrelInfo> = AnnotationKey::new("barrel", TypeTag::BarrelInfo);
 
 /// Barrel classification metadata stored as a node annotation.
 ///
-/// Attached to `FileNode.annotations` under [`BARREL_KEY`] by the
+/// Attached to `FileNode.annotations` under [`BARREL`] by the
 /// [`BarrelClassifierReducer`]. Consumers check for the presence of this
 /// annotation to determine whether a file is a barrel, replacing the
 /// former `FileNode.is_barrel` boolean field.
@@ -128,7 +132,7 @@ impl EnrichmentReducer for BarrelClassifierReducer {
         for (file_id, file_path, has_star_export, star_specifiers) in barrel_info {
             if let Some(node) = ctx.graph.node_mut(file_id) {
                 node.annotations
-                    .set(BARREL_KEY, &BarrelInfo { has_star_export });
+                    .set(&BARREL, &BarrelInfo { has_star_export });
             }
 
             for specifier in star_specifiers {

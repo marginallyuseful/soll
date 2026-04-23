@@ -23,9 +23,19 @@
 use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
+use soll_core::annotations::{AnnotationKey, TypeTag};
 use soll_core::ids::FileId;
 use soll_core::workspace::WorkspaceTopology;
 use soll_facts::types::FactsMap;
+use soll_parser::kotlin::KOTLIN_PACKAGE;
+
+/// Typed annotation key for Kotlin top-level declarations.
+///
+/// The value is a `Vec<KotlinDeclaration>` listing all indexable declarations
+/// in the file. Only set on files that have been processed by the Kotlin
+/// declaration collector.
+pub const KOTLIN_DECLARATIONS: AnnotationKey<Vec<KotlinDeclaration>> =
+    AnnotationKey::new("kotlin.declarations", TypeTag::VecKotlinDeclaration);
 
 /// A single top-level Kotlin declaration extracted from a source file.
 ///
@@ -107,13 +117,11 @@ impl KotlinDeclarationIndex {
         let mut entries = HashMap::new();
 
         for (_file_id, fact) in facts.iter() {
-            let Some(package): Option<String> = fact.annotations.get("kotlin.package") else {
+            let Some(package) = fact.annotations.get(&KOTLIN_PACKAGE) else {
                 continue;
             };
 
-            let Some(declarations): Option<Vec<KotlinDeclaration>> =
-                fact.annotations.get("kotlin.declarations")
-            else {
+            let Some(declarations) = fact.annotations.get(&KOTLIN_DECLARATIONS) else {
                 continue;
             };
 

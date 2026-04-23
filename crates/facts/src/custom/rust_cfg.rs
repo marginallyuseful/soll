@@ -20,19 +20,20 @@
 
 use std::collections::HashMap;
 
-use soll_core::{category::Language, DiagnosticBag, Interner};
+use soll_core::{category::Language, AnnotationKey, DiagnosticBag, Interner, TypeTag};
 
 use crate::custom::traits::{
     AstContext, AstRequirement, CollectorContext, CollectorOutput, FactCollector,
 };
 
-/// The annotation key used to store cfg conditions for Rust specifiers.
+/// Typed annotation key for cfg conditions on Rust specifiers.
 ///
 /// The value is a `HashMap<String, String>` mapping each module specifier string
 /// to its `#[cfg(...)]` condition string. This key is shared with the Rust parser
 /// in `soll-parser` — this collector only adds entries not already present
 /// (i.e. it handles the block-level inheritance case).
-pub const RUST_CFG_KEY: &str = "rust.cfg";
+pub const RUST_CFG: AnnotationKey<HashMap<String, String>> =
+    AnnotationKey::new("rust.cfg", TypeTag::HashMapStringString);
 
 /// The languages handled by `RustCfgCollector`.
 ///
@@ -143,12 +144,12 @@ impl FactCollector for RustCfgCollector {
         // Any entry already present from the parser's direct-attribute pass
         // is left unchanged — only new (inherited) entries are inserted.
         let existing: HashMap<String, String> =
-            output.annotations.get(RUST_CFG_KEY).unwrap_or_default();
+            output.annotations.get(&RUST_CFG).unwrap_or_default();
         let mut merged = existing;
         for (k, v) in cfg_map {
             merged.entry(k).or_insert(v);
         }
-        output.annotations.set(RUST_CFG_KEY, &merged);
+        output.annotations.set(&RUST_CFG, &merged);
         output
     }
 }

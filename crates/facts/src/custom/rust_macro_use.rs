@@ -8,7 +8,9 @@
 
 use std::collections::HashMap;
 
-use soll_core::{category::Language, DiagnosticBag, Interner, ModuleSpecifier, Span};
+use soll_core::{
+    category::Language, AnnotationKey, DiagnosticBag, Interner, ModuleSpecifier, Span, TypeTag,
+};
 
 use crate::custom::traits::{
     AstContext, AstRequirement, CollectorContext, CollectorOutput, FactCollector, ImportAction,
@@ -20,12 +22,15 @@ use crate::custom::traits::{
 /// `CollectorOutput::default()`.
 static RUST_LANGUAGES: &[Language] = &[Language::Rust];
 
-/// The `rust.kind` annotation key.
+/// Typed annotation key for the `rust.kind` annotation.
 ///
 /// The value is a `HashMap<String, String>` mapping each macro_use specifier
 /// string to `"MacroUse"`, so downstream tools can identify which import edges
-/// were synthesised by this collector.
-const RUST_KIND_KEY: &str = "rust.kind";
+/// were synthesised by this collector. Uses the same key name and type tag as
+/// the parser's `RUST_KIND` key, but defined locally because the parser's
+/// constant is private.
+const RUST_KIND: AnnotationKey<HashMap<String, String>> =
+    AnnotationKey::new("rust.kind", TypeTag::HashMapStringString);
 
 /// Detects `#[macro_use]` attributes on `mod` and `extern crate` declarations.
 ///
@@ -142,7 +147,7 @@ impl FactCollector for RustMacroUseCollector {
         }
 
         if !rust_kinds.is_empty() {
-            output.annotations.set(RUST_KIND_KEY, &rust_kinds);
+            output.annotations.set(&RUST_KIND, &rust_kinds);
         }
 
         output

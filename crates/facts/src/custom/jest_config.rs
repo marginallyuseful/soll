@@ -15,12 +15,18 @@
 //! [`file_filter`]: JestConfigCollector::file_filter
 //! [`data_file_filter`]: JestConfigCollector::data_file_filter
 
-use soll_core::{category::Language, Diagnostic, DiagnosticBag, ErrorCode, Interner};
+use soll_core::{
+    category::Language, AnnotationKey, Diagnostic, DiagnosticBag, ErrorCode, Interner, TypeTag,
+};
 use soll_jest_config::{parse_js, parse_json};
 
 use crate::custom::traits::{
     AstContext, AstRequirement, CollectorContext, CollectorOutput, FactCollector, FileFilter,
 };
+
+/// Typed annotation key for Jest configuration extracted from `jest.config.*` files.
+pub const JEST_CONFIG: AnnotationKey<soll_jest_config::JestConfig> =
+    AnnotationKey::new("jest_config", TypeTag::JestConfig);
 
 /// Extracts Jest configuration from `jest.config.*` files.
 ///
@@ -162,7 +168,7 @@ impl FactCollector for JestConfigCollector {
         }
 
         let mut output = CollectorOutput::default();
-        output.annotations.set("jest_config", &config);
+        output.annotations.set(&JEST_CONFIG, &config);
         output
     }
 }

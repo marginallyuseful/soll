@@ -16,7 +16,9 @@ use serde::{Deserialize, Serialize};
 /// - v1: Initial format with entries + collector_fingerprint only.
 /// - v2: Added config_hash, resolutions, graph_bytes, extension_index,
 ///   topology_bytes, and interner_strings for cache consolidation.
-pub const CACHE_SCHEMA_VERSION: u32 = 2;
+/// - v3: Annotation values prefixed with 1-byte [`TypeTag`] discriminant.
+///   Old caches without the tag byte are incompatible and discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 3;
 
 /// A single key-value annotation entry in the cached format.
 ///

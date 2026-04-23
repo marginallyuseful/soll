@@ -18,17 +18,19 @@
 
 use oxc_ast::ast::{Expression, Statement};
 use oxc_span::GetSpan;
-use soll_core::{category::Language, DiagnosticBag, Interner};
+use soll_core::{category::Language, AnnotationKey, DiagnosticBag, Interner, TypeTag};
 
 use crate::custom::traits::{
     AstContext, AstRequirement, CollectorContext, CollectorOutput, FactCollector,
 };
 
-/// Annotation key written when `import.meta.vitest` is found in the file.
-const ANN_IN_SOURCE: &str = "vitest_in_source";
+/// Typed annotation key written when `import.meta.vitest` is found in the file.
+pub const VITEST_IN_SOURCE: AnnotationKey<bool> =
+    AnnotationKey::new("vitest_in_source", TypeTag::Bool);
 
-/// Annotation key written when a `@vitest-environment` directive is found.
-const ANN_ENVIRONMENT: &str = "vitest_environment";
+/// Typed annotation key written when a `@vitest-environment` directive is found.
+pub const VITEST_ENVIRONMENT: AnnotationKey<String> =
+    AnnotationKey::new("vitest_environment", TypeTag::String);
 
 /// Regex-free pattern string for detecting the `@vitest-environment` directive.
 ///
@@ -122,7 +124,7 @@ impl FactCollector for VitestInSourceCollector {
             .any(|stmt| stmt_contains_import_meta_vitest(stmt));
 
         if has_in_source {
-            output.annotations.set(ANN_IN_SOURCE, &true);
+            output.annotations.set(&VITEST_IN_SOURCE, &true);
         }
 
         // --- Pass 2: leading comment scan for @vitest-environment ---
@@ -155,7 +157,7 @@ impl FactCollector for VitestInSourceCollector {
             if let Some(env_name) = extract_vitest_environment(text) {
                 output
                     .annotations
-                    .set(ANN_ENVIRONMENT, &env_name.to_owned());
+                    .set(&VITEST_ENVIRONMENT, &env_name.to_owned());
                 // Only the first matching directive counts; stop scanning.
                 break;
             }

@@ -141,7 +141,9 @@ fn base_build_propagates_fact_annotations_to_graph_nodes() {
     // Precondition: the fact has the "bun_config" annotation.
     let fact = facts.iter().next().expect("should have one fact");
     assert!(
-        fact.1.annotations.has("bun_config"),
+        fact.1
+            .annotations
+            .has(&soll_facts::custom::bun_config::BUN_CONFIG),
         "BunConfigCollector should set 'bun_config' annotation on the fact"
     );
 
@@ -151,7 +153,8 @@ fn base_build_propagates_fact_annotations_to_graph_nodes() {
     // The graph node must carry the same annotation so consumers like
     // get_test_files() can find config nodes without accessing the FactsMap.
     assert!(
-        node.annotations.has("bun_config"),
+        node.annotations
+            .has(&soll_facts::custom::bun_config::BUN_CONFIG),
         "fact annotations must propagate to graph node annotations"
     );
 }

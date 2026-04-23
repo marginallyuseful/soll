@@ -153,7 +153,7 @@ mod kotlin_oss {
         let files_with_package: usize = result
             .parsed_files
             .values()
-            .filter(|pf| pf.annotations.get::<String>("kotlin.package").is_some())
+            .filter(|pf| pf.annotations.has(&soll_parser::kotlin::KOTLIN_PACKAGE))
             .count();
         assert!(
             files_with_package >= 10,

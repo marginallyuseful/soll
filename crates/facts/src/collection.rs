@@ -604,7 +604,9 @@ pub fn discover_preset_configs(
         let candidates: Vec<(String, String)> = facts
             .iter()
             .filter_map(|(_fid, fact)| {
-                let config: soll_jest_config::JestConfig = fact.annotations.get("jest_config")?;
+                let config: soll_jest_config::JestConfig = fact
+                    .annotations
+                    .get(&crate::custom::jest_config::JEST_CONFIG)?;
                 let path_str = fact.path.as_str().to_owned();
                 let preset_specifiers: Vec<String> = config
                     .file_refs

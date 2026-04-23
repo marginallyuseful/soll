@@ -25,9 +25,7 @@ use std::collections::HashMap;
 
 use serde_yaml::Value;
 use soll_core::category::Language;
-use soll_core::gha::{
-    GhaJobInfo, GHA_ALL_JOBS_KEY, GHA_JOB_HASHES_KEY, GHA_JOB_USES_KEY, GHA_NEEDS_GRAPH_KEY,
-};
+use soll_core::gha::{GhaJobInfo, GHA_ALL_JOBS, GHA_JOB_HASHES, GHA_JOB_USES, GHA_NEEDS_GRAPH};
 use soll_core::path::RootRelativePath;
 use soll_core::{Annotations, DiagnosticBag, FileId, Interner, ModuleSpecifier, Span};
 
@@ -300,10 +298,10 @@ fn parse_workflow(
 
     // Store all four annotations on the ParsedFile.
     let mut annotations = Annotations::new();
-    annotations.set(GHA_ALL_JOBS_KEY, &all_jobs);
-    annotations.set(GHA_JOB_HASHES_KEY, &job_hashes);
-    annotations.set(GHA_NEEDS_GRAPH_KEY, &needs_graph);
-    annotations.set(GHA_JOB_USES_KEY, &job_uses);
+    annotations.set(&GHA_ALL_JOBS, &all_jobs);
+    annotations.set(&GHA_JOB_HASHES, &job_hashes);
+    annotations.set(&GHA_NEEDS_GRAPH, &needs_graph);
+    annotations.set(&GHA_JOB_USES, &job_uses);
 
     ParsedFile {
         file_id,

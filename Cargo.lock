@@ -1921,8 +1921,12 @@ dependencies = [
  "soll-core",
  "soll-facts",
  "soll-graph",
+ "soll-jest-config",
  "soll-parser",
+ "soll-plugin",
+ "soll-resolver",
  "soll-store",
+ "soll-vitest-config",
 ]
 
 [[package]]
@@ -2079,6 +2083,7 @@ dependencies = [
  "serde",
  "soll-core",
  "soll-discovery",
+ "soll-facts",
  "soll-graph",
  "soll-lockfile",
  "soll-parser",

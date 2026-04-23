@@ -6,24 +6,18 @@
 //! on every `JsAffectedFile` so that consumers (e.g. the Jest adapter) can
 //! inspect node metadata without a second graph lookup.
 
-use serde::{Deserialize, Serialize};
-use soll_core::annotations::Annotations;
+use soll_core::annotations::{AnnotationKey, Annotations, TypeTag};
 use soll_core::path::RootRelativePath;
 use soll_core::vfs::MemoryFs;
 use soll_core::{FileId, Interner};
 use soll_graph::types::{FileNode, ImportGraph};
 use soll_napi::graph_api::{BuildGraphInput, SollInner};
 
-/// A minimal custom annotation type used in tests to verify round-trip
-/// through the postcard serialisation layer without depending on
-/// production annotation types (e.g. `BarrelInfo`).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-struct RouteAnnotation {
-    /// HTTP method (e.g. `"GET"`, `"POST"`).
-    method: String,
-    /// URL path template (e.g. `"/api/users"`).
-    path: String,
-}
+/// A typed annotation key for a simple string payload used in tests.
+///
+/// Exercises the round-trip through set/get without depending on any
+/// production annotation types.
+const TEST_ROUTE: AnnotationKey<String> = AnnotationKey::new("spring.route", TypeTag::String);
 
 fn build(fs: &MemoryFs, root: &str, files: &[&str]) -> SollInner {
     let input = BuildGraphInput {
@@ -79,16 +73,12 @@ fn affected_file_carries_annotations_set_on_node() {
     let mut interner = Interner::new();
     let mut graph = ImportGraph::new();
 
-    let annotation_key = "spring.route";
-    let route = RouteAnnotation {
-        method: "GET".to_string(),
-        path: "/api/users".to_string(),
-    };
+    let route_value = "GET /api/users".to_string();
 
     // Intern the file path and create the annotated node.
     let file_id = FileId::new(interner.intern("src/UserController.kt"));
     let mut annotations = Annotations::new();
-    annotations.set(annotation_key, &route);
+    annotations.set(&TEST_ROUTE, &route_value);
 
     graph.add_node(FileNode {
         file_id,
@@ -107,20 +97,18 @@ fn affected_file_carries_annotations_set_on_node() {
 
     // Look up the node and verify the annotation survives the round-trip.
     let node = graph.node(file_id).expect("node must exist");
-    let retrieved: Option<RouteAnnotation> = node.annotations.get(annotation_key);
+    let retrieved: Option<String> = node.annotations.get(&TEST_ROUTE);
     assert!(
         retrieved.is_some(),
         "annotation must be retrievable from graph node"
     );
-    let retrieved = retrieved.unwrap();
-    assert_eq!(retrieved.method, "GET");
-    assert_eq!(retrieved.path, "/api/users");
+    assert_eq!(retrieved.unwrap(), "GET /api/users");
 
     // Verify that raw_entries surfaces the annotation key — this is what
     // the napi conversion layer reads to populate JsAffectedFile.annotations.
     let raw = node.annotations.raw_entries();
     assert_eq!(raw.len(), 1);
-    assert_eq!(raw[0].key, annotation_key);
+    assert_eq!(raw[0].key, TEST_ROUTE.name);
     assert!(
         !raw[0].value.is_empty(),
         "serialised bytes must be non-empty"

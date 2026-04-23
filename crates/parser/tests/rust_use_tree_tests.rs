@@ -6,9 +6,14 @@
 
 use std::collections::HashMap;
 
+use soll_core::annotations::{AnnotationKey, TypeTag};
 use soll_core::{DiagnosticBag, FileId, Interner, RootRelativePath};
 use soll_parser::traits::LanguageParser;
 use soll_parser::RustParser;
+
+/// Local typed key matching the parser's private `RUST_KIND` constant.
+const RUST_KIND: AnnotationKey<HashMap<String, String>> =
+    AnnotationKey::new("rust.kind", TypeTag::HashMapStringString);
 
 fn parse_rust(source: &str) -> (soll_parser::ParsedFile, Interner, DiagnosticBag) {
     let parser = RustParser::new();
@@ -39,7 +44,7 @@ mod rust_use_tree {
         assert_eq!(imp.namespace.unwrap().resolve(&interner), "*");
         assert!(imp.names.is_empty());
 
-        let kinds: HashMap<String, String> = parsed.annotations.get("rust.kind").unwrap();
+        let kinds: HashMap<String, String> = parsed.annotations.get(&RUST_KIND).unwrap();
         assert_eq!(kinds["foo"], "ExternCrate");
     }
 
@@ -54,7 +59,7 @@ mod rust_use_tree {
         assert_eq!(imp.specifier.resolve(&interner), "std::io");
         assert_eq!(imp.namespace.unwrap().resolve(&interner), "*");
 
-        let kinds: HashMap<String, String> = parsed.annotations.get("rust.kind").unwrap();
+        let kinds: HashMap<String, String> = parsed.annotations.get(&RUST_KIND).unwrap();
         assert_eq!(kinds["std::io"], "ExternCrate");
     }
 
@@ -71,7 +76,7 @@ mod rust_use_tree {
         let imp = &parsed.imports[0];
         assert_eq!(imp.namespace.unwrap().resolve(&interner), "*");
 
-        let kinds: HashMap<String, String> = parsed.annotations.get("rust.kind").unwrap();
+        let kinds: HashMap<String, String> = parsed.annotations.get(&RUST_KIND).unwrap();
         // The specifier (possibly empty or "super") should have SuperRelative kind
         assert!(kinds.values().any(|v| v == "SuperRelative"));
     }
@@ -86,7 +91,7 @@ mod rust_use_tree {
         let imp = &parsed.imports[0];
         assert_eq!(imp.namespace.unwrap().resolve(&interner), "*");
 
-        let kinds: HashMap<String, String> = parsed.annotations.get("rust.kind").unwrap();
+        let kinds: HashMap<String, String> = parsed.annotations.get(&RUST_KIND).unwrap();
         assert!(kinds.values().any(|v| v == "CrateRelative"));
     }
 
@@ -111,7 +116,7 @@ mod rust_use_tree {
         assert!(specs.contains(&"models::User"));
         assert!(specs.contains(&"models::Post"));
 
-        let kinds: HashMap<String, String> = parsed.annotations.get("rust.kind").unwrap();
+        let kinds: HashMap<String, String> = parsed.annotations.get(&RUST_KIND).unwrap();
         assert_eq!(kinds["models::User"], "CrateRelative");
         assert_eq!(kinds["models::Post"], "CrateRelative");
     }
@@ -133,7 +138,7 @@ mod rust_use_tree {
         assert!(specs.contains(&"config"));
         assert!(specs.contains(&"utils::helper"));
 
-        let kinds: HashMap<String, String> = parsed.annotations.get("rust.kind").unwrap();
+        let kinds: HashMap<String, String> = parsed.annotations.get(&RUST_KIND).unwrap();
         assert_eq!(kinds["config"], "SuperRelative");
         assert_eq!(kinds["utils::helper"], "SuperRelative");
     }
@@ -155,7 +160,7 @@ mod rust_use_tree {
         assert!(specs.contains(&"std::collections::HashMap"));
         assert!(specs.contains(&"std::collections::BTreeMap"));
 
-        let kinds: HashMap<String, String> = parsed.annotations.get("rust.kind").unwrap();
+        let kinds: HashMap<String, String> = parsed.annotations.get(&RUST_KIND).unwrap();
         assert_eq!(kinds["std::collections::HashMap"], "ExternCrate");
         assert_eq!(kinds["std::collections::BTreeMap"], "ExternCrate");
     }
@@ -182,7 +187,7 @@ mod rust_use_tree {
         assert_eq!(imp.names[0].local.resolve(&interner), "HM");
         assert_eq!(imp.names[0].imported.resolve(&interner), "HashMap");
 
-        let kinds: HashMap<String, String> = parsed.annotations.get("rust.kind").unwrap();
+        let kinds: HashMap<String, String> = parsed.annotations.get(&RUST_KIND).unwrap();
         assert_eq!(kinds["std::collections::HashMap"], "ExternCrate");
     }
 
@@ -213,7 +218,7 @@ mod rust_use_tree {
         assert_eq!(post_imp.names[0].local.resolve(&interner), "P");
         assert_eq!(post_imp.names[0].imported.resolve(&interner), "Post");
 
-        let kinds: HashMap<String, String> = parsed.annotations.get("rust.kind").unwrap();
+        let kinds: HashMap<String, String> = parsed.annotations.get(&RUST_KIND).unwrap();
         assert_eq!(kinds["models::User"], "CrateRelative");
         assert_eq!(kinds["models::Post"], "CrateRelative");
     }
@@ -263,7 +268,7 @@ mod rust_use_tree {
         assert!(specs.contains(&"foo"), "missing 'foo' from self");
         assert!(specs.contains(&"foo::Bar"));
 
-        let kinds: HashMap<String, String> = parsed.annotations.get("rust.kind").unwrap();
+        let kinds: HashMap<String, String> = parsed.annotations.get(&RUST_KIND).unwrap();
         assert_eq!(kinds["foo"], "ExternCrate");
         assert_eq!(kinds["foo::Bar"], "ExternCrate");
     }
@@ -285,7 +290,7 @@ mod rust_use_tree {
         assert!(specs.contains(&"models"), "missing 'models' from self");
         assert!(specs.contains(&"models::User"));
 
-        let kinds: HashMap<String, String> = parsed.annotations.get("rust.kind").unwrap();
+        let kinds: HashMap<String, String> = parsed.annotations.get(&RUST_KIND).unwrap();
         assert_eq!(kinds["models"], "CrateRelative");
         assert_eq!(kinds["models::User"], "CrateRelative");
     }
@@ -329,7 +334,7 @@ mod rust_use_tree {
         assert_eq!(entry_imp.names[0].local.resolve(&interner), "E");
         assert_eq!(entry_imp.names[0].imported.resolve(&interner), "Entry");
 
-        let kinds: HashMap<String, String> = parsed.annotations.get("rust.kind").unwrap();
+        let kinds: HashMap<String, String> = parsed.annotations.get(&RUST_KIND).unwrap();
         assert_eq!(kinds["std::collections::HashMap"], "ExternCrate");
         assert_eq!(kinds["std::collections::hash_map"], "ExternCrate");
         assert_eq!(kinds["std::collections::hash_map::Entry"], "ExternCrate");
@@ -361,7 +366,7 @@ use crate::types::Foo;
         assert!(specs.contains(&"std::collections::BTreeMap"));
         assert!(specs.contains(&"types::Foo"));
 
-        let kinds: HashMap<String, String> = parsed.annotations.get("rust.kind").unwrap();
+        let kinds: HashMap<String, String> = parsed.annotations.get(&RUST_KIND).unwrap();
         assert_eq!(kinds["serde::Serialize"], "ExternCrate");
         assert_eq!(kinds["std::collections::HashMap"], "ExternCrate");
         assert_eq!(kinds["std::collections::BTreeMap"], "ExternCrate");

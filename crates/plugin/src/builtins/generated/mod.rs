@@ -24,7 +24,7 @@ use crate::traits::{Plugin, ProjectionContext, ReducerPhase};
 
 use self::collector::{GeneratedEdgeReducer, GeneratedFileCollector};
 use self::config::GeneratedConfig;
-use self::reducer::{GeneratedAnnotation, GeneratedFileReducer, GENERATED_KEY};
+use self::reducer::{GeneratedAnnotation, GeneratedFileReducer, GENERATED};
 
 /// One entry in the stale list: the dist file's hash does not match the
 /// computed input hash, meaning the generated file is out of date.
@@ -223,7 +223,7 @@ impl Plugin for GeneratedPlugin {
 /// Classifies an iterator of graph nodes into stale, fresh, and unstamped
 /// generated-file entries.
 ///
-/// Only nodes that carry a [`GeneratedAnnotation`] under [`GENERATED_KEY`] are
+/// Only nodes that carry a [`GeneratedAnnotation`] under [`GENERATED`] are
 /// included. All three output lists are sorted by dist path for deterministic
 /// output.
 fn classify_nodes<'a>(
@@ -234,8 +234,7 @@ fn classify_nodes<'a>(
     let mut unstamped: Vec<UnstampedEntry> = Vec::new();
 
     for node in nodes {
-        let annotation: Option<GeneratedAnnotation> =
-            node.annotations.get::<GeneratedAnnotation>(GENERATED_KEY);
+        let annotation: Option<GeneratedAnnotation> = node.annotations.get(&GENERATED);
         let Some(ann) = annotation else {
             continue;
         };
@@ -312,7 +311,7 @@ mod tests {
         let id = FileId::new(interner.intern("dist/index.js"));
         let mut annotations = Annotations::new();
         annotations.set(
-            GENERATED_KEY,
+            &GENERATED,
             &GeneratedAnnotation {
                 stale: true,
                 expected_hash: "aaaaaaaaaaaaaaaa".to_string(),
@@ -378,7 +377,7 @@ mod tests {
         let id = FileId::new(interner.intern("dist/fresh.js"));
         let mut annotations = Annotations::new();
         annotations.set(
-            GENERATED_KEY,
+            &GENERATED,
             &GeneratedAnnotation {
                 stale: false,
                 expected_hash: "aaaaaaaaaaaaaaaa".to_string(),

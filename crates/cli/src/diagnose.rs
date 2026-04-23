@@ -14,7 +14,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use soll_graph::reducer::builtins::barrel_classifier::{BarrelInfo, BARREL_KEY};
+use soll_graph::reducer::builtins::barrel_classifier::BARREL;
 use soll_graph::reducer::pipeline::PipelineAttribution;
 use soll_graph::types::ImportGraph;
 
@@ -45,7 +45,7 @@ impl DiagnoseResult {
         let reducer_wins = attribution.specifier_wins.clone();
         let has_barrel_annotations = graph
             .nodes()
-            .any(|node| node.annotations.get::<BarrelInfo>(BARREL_KEY).is_some());
+            .any(|node| node.annotations.get(&BARREL).is_some());
         let mut detected_plugins = HashSet::new();
         for (reducer_name, count) in &reducer_wins {
             if *count > 0 {

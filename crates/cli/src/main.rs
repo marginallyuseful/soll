@@ -62,9 +62,7 @@ use soll_lockfile::composite::compute_composite_hashes;
 use soll_lockfile::diff::diff_lockfiles;
 use soll_lockfile::parser::parser_for_path;
 
-use soll_plugin::builtins::generated::collector::{
-    GeneratedHeaderAnnotation, GENERATED_HEADER_KEY,
-};
+use soll_plugin::builtins::generated::collector::{GeneratedHeaderAnnotation, GENERATED_HEADER};
 use soll_plugin::builtins::generated::comment_syntax::CommentSyntax;
 use soll_plugin::builtins::generated::config::GeneratedConfig;
 use soll_plugin::builtins::generated::header::replace_or_prepend_header;
@@ -1490,8 +1488,7 @@ fn run_config_generated_status(
         .nodes()
         .filter(|node| generated_config.matches(node.path.as_str()))
         .map(|node| {
-            let header: Option<GeneratedHeaderAnnotation> =
-                node.annotations.get(GENERATED_HEADER_KEY);
+            let header: Option<GeneratedHeaderAnnotation> = node.annotations.get(&GENERATED_HEADER);
             (node.path.as_str(), header)
         })
         .collect();
@@ -1651,8 +1648,7 @@ fn run_config_generated_write(
             }
         })
         .map(|node| {
-            let header: Option<GeneratedHeaderAnnotation> =
-                node.annotations.get(GENERATED_HEADER_KEY);
+            let header: Option<GeneratedHeaderAnnotation> = node.annotations.get(&GENERATED_HEADER);
             (node.path.as_str().to_owned(), header)
         })
         .collect();
@@ -2162,14 +2158,14 @@ fn compute_affected_jobs(
 
     // Only process files with gha.job_hashes (workflow files).
     let job_hashes: HashMap<String, Vec<u8>> =
-        node.annotations.get(soll_core::gha::GHA_JOB_HASHES_KEY)?;
+        node.annotations.get(&soll_core::gha::GHA_JOB_HASHES)?;
     let needs_graph: HashMap<String, Vec<String>> = node
         .annotations
-        .get(soll_core::gha::GHA_NEEDS_GRAPH_KEY)
+        .get(&soll_core::gha::GHA_NEEDS_GRAPH)
         .unwrap_or_default();
     let job_uses: HashMap<String, Vec<String>> = node
         .annotations
-        .get(soll_core::gha::GHA_JOB_USES_KEY)
+        .get(&soll_core::gha::GHA_JOB_USES)
         .unwrap_or_default();
 
     let mut changed_jobs: HashSet<String> = HashSet::new();

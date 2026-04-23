@@ -13,7 +13,9 @@ use soll_core::interner::Interner;
 use soll_core::path::RootRelativePath;
 use soll_core::workspace::{WorkspacePackage, WorkspaceTopology};
 use soll_facts::types::{ContentHash, FactsMap, FileFact};
+use soll_parser::kotlin::KOTLIN_PACKAGE;
 use soll_parser::types::ParsedFile;
+use soll_resolver::kotlin_index::KOTLIN_DECLARATIONS;
 use soll_resolver::kotlin_index::{KotlinDeclaration, KotlinDeclarationIndex, Visibility};
 use std::path::PathBuf;
 
@@ -30,8 +32,8 @@ mod kotlin_declaration_index {
         let rel = RootRelativePath::new(path.to_string());
         let file_id = FileId::from_root_relative(&rel, interner);
         let mut annotations = Annotations::new();
-        annotations.set("kotlin.package", &package.to_string());
-        annotations.set("kotlin.declarations", &declarations);
+        annotations.set(&KOTLIN_PACKAGE, &package.to_string());
+        annotations.set(&KOTLIN_DECLARATIONS, &declarations);
 
         FileFact {
             file_id,
@@ -275,7 +277,7 @@ mod kotlin_declaration_index {
         let rel = RootRelativePath::new("src/main/kotlin/com/example/NoDecls.kt".to_string());
         let file_id = FileId::from_root_relative(&rel, &mut interner);
         let mut annotations = Annotations::new();
-        annotations.set("kotlin.package", &"com.example".to_string());
+        annotations.set(&KOTLIN_PACKAGE, &"com.example".to_string());
 
         facts.insert(FileFact {
             file_id,

@@ -6,7 +6,7 @@ mod annotation_migration {
     use soll_core::path::RootRelativePath;
     use soll_core::symbol_flow::SymbolFlow;
     use soll_core::{FileId, Interner, SymbolId};
-    use soll_graph::reducer::builtins::barrel_classifier::{BarrelInfo, BARREL_KEY};
+    use soll_graph::reducer::builtins::barrel_classifier::{BarrelInfo, BARREL};
     use soll_graph::types::{EdgeKind, FileEdge, FileNode, ImportGraph};
 
     #[test]
@@ -27,7 +27,7 @@ mod annotation_migration {
         let file_id = FileId::new(interner.intern("src/index.ts"));
         let mut annotations = Annotations::new();
         annotations.set(
-            BARREL_KEY,
+            &BARREL,
             &BarrelInfo {
                 has_star_export: false,
             },
@@ -37,7 +37,7 @@ mod annotation_migration {
             path: RootRelativePath::new("src/index.ts"),
             annotations,
         };
-        assert!(node.annotations.get::<BarrelInfo>(BARREL_KEY).is_some());
+        assert!(node.annotations.get(&BARREL).is_some());
     }
 
     #[test]
@@ -49,7 +49,7 @@ mod annotation_migration {
             path: RootRelativePath::new("src/lib.ts"),
             annotations: Annotations::new(),
         };
-        assert!(node.annotations.get::<BarrelInfo>(BARREL_KEY).is_none());
+        assert!(node.annotations.get(&BARREL).is_none());
     }
 
     #[test]
@@ -132,9 +132,9 @@ mod annotation_migration {
             has_star_export: true,
         };
         let mut annotations = Annotations::new();
-        annotations.set(BARREL_KEY, &info);
+        annotations.set(&BARREL, &info);
 
-        let retrieved: BarrelInfo = annotations.get(BARREL_KEY).unwrap();
+        let retrieved: BarrelInfo = annotations.get(&BARREL).unwrap();
         assert!(retrieved.has_star_export);
     }
 
@@ -151,12 +151,12 @@ mod annotation_migration {
 
         // Initially not a barrel
         let node = graph.node(file_id).unwrap();
-        assert!(node.annotations.get::<BarrelInfo>(BARREL_KEY).is_none());
+        assert!(node.annotations.get(&BARREL).is_none());
 
         // Mutate to set barrel annotation
         let node_mut = graph.node_mut(file_id).unwrap();
         node_mut.annotations.set(
-            BARREL_KEY,
+            &BARREL,
             &BarrelInfo {
                 has_star_export: true,
             },
@@ -164,7 +164,7 @@ mod annotation_migration {
 
         // Verify
         let node = graph.node(file_id).unwrap();
-        let info: BarrelInfo = node.annotations.get(BARREL_KEY).unwrap();
+        let info: BarrelInfo = node.annotations.get(&BARREL).unwrap();
         assert!(info.has_star_export);
     }
 }

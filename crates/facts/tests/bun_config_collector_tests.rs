@@ -126,7 +126,8 @@ preload = ["./setup.ts"]
 
     assert!(diagnostics.is_empty(), "no diagnostics expected");
 
-    let config: Option<BunTestConfig> = annotations.get("bun_config");
+    let config: Option<BunTestConfig> =
+        annotations.get(&soll_facts::custom::bun_config::BUN_CONFIG);
     assert!(config.is_some(), "bun_config annotation should be present");
 
     let config = config.unwrap();
@@ -144,7 +145,8 @@ root = "src"
     let (annotations, diagnostics) = collect_toml(toml, "bunfig.toml");
     assert!(diagnostics.is_empty());
 
-    let config: Option<BunTestConfig> = annotations.get("bun_config");
+    let config: Option<BunTestConfig> =
+        annotations.get(&soll_facts::custom::bun_config::BUN_CONFIG);
     assert!(config.is_some());
     let config = config.unwrap();
     assert_eq!(config.root, Some("src".to_owned()));
@@ -159,7 +161,8 @@ pathIgnorePatterns = ["node_modules", "dist"]
     let (annotations, diagnostics) = collect_toml(toml, "bunfig.toml");
     assert!(diagnostics.is_empty());
 
-    let config: Option<BunTestConfig> = annotations.get("bun_config");
+    let config: Option<BunTestConfig> =
+        annotations.get(&soll_facts::custom::bun_config::BUN_CONFIG);
     assert!(config.is_some());
     let config = config.unwrap();
     assert_eq!(config.path_ignore_patterns, vec!["node_modules", "dist"]);
@@ -176,7 +179,8 @@ pathIgnorePatterns = ["fixtures"]
     let (annotations, diagnostics) = collect_toml(toml, "packages/app/bunfig.toml");
     assert!(diagnostics.is_empty());
 
-    let config: Option<BunTestConfig> = annotations.get("bun_config");
+    let config: Option<BunTestConfig> =
+        annotations.get(&soll_facts::custom::bun_config::BUN_CONFIG);
     assert!(config.is_some());
     let config = config.unwrap();
     assert_eq!(config.preload, vec!["./setup.ts", "./env.ts"]);
@@ -197,7 +201,8 @@ peer = true
     let (annotations, diagnostics) = collect_toml(toml, "bunfig.toml");
     assert!(diagnostics.is_empty());
 
-    let config: Option<BunTestConfig> = annotations.get("bun_config");
+    let config: Option<BunTestConfig> =
+        annotations.get(&soll_facts::custom::bun_config::BUN_CONFIG);
     assert!(
         config.is_some(),
         "bun_config annotation should be present even without [test] section"
@@ -214,7 +219,8 @@ fn empty_toml_stores_default_annotation() {
     let (annotations, diagnostics) = collect_toml(toml, "bunfig.toml");
     assert!(diagnostics.is_empty());
 
-    let config: Option<BunTestConfig> = annotations.get("bun_config");
+    let config: Option<BunTestConfig> =
+        annotations.get(&soll_facts::custom::bun_config::BUN_CONFIG);
     assert!(config.is_some());
     let config = config.unwrap();
     assert!(config.preload.is_empty());

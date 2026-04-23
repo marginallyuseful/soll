@@ -12,6 +12,7 @@
 //! so the resolver can map them to file paths via the package-to-directory
 //! convention.
 
+use soll_core::annotations::{AnnotationKey, TypeTag};
 use soll_core::category::Language;
 use soll_core::path::RootRelativePath;
 use soll_core::{Annotations, DiagnosticBag, FileId, Interner, ModuleSpecifier, Span};
@@ -24,6 +25,20 @@ use crate::types::{ImportRecord, ParsedFile};
 /// Stored as a static slice so `languages()` can return a `&[Language]`
 /// without any allocation.
 static KOTLIN_LANGUAGES: &[Language] = &[Language::Kotlin];
+
+/// Typed annotation key for the Kotlin package declaration.
+///
+/// The value is a `String` containing the declared package name
+/// (e.g. `"com.example.service"`). Only set when the file contains a
+/// `package` declaration.
+/// Typed annotation key for the Kotlin package declaration.
+///
+/// The value is a `String` containing the declared package name
+/// (e.g. `"com.example.service"`). Only set when the file contains a
+/// `package` declaration. Exported so the resolver can read this key
+/// from file-fact annotations.
+pub const KOTLIN_PACKAGE: AnnotationKey<String> =
+    AnnotationKey::new("kotlin.package", TypeTag::String);
 
 /// The built-in Kotlin parser.
 ///
@@ -90,7 +105,7 @@ impl LanguageParser for KotlinParser {
                     // package_header contains exactly one qualified_identifier child.
                     // Extract its source text as the package name.
                     if let Some(pkg) = extract_package_name(&child, source_bytes) {
-                        annotations.set("kotlin.package", &pkg);
+                        annotations.set(&KOTLIN_PACKAGE, &pkg);
                     }
                 }
                 "import" => {

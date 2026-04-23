@@ -11,7 +11,139 @@
 //! semantics, and the affected-set BFS can read it without depending on the
 //! classifier crate.
 
+use std::marker::PhantomData;
+
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
+
+/// Discriminant byte that identifies the Rust type stored in a typed annotation.
+///
+/// Every typed annotation value is prefixed with a single `TypeTag` byte before
+/// the postcard payload. On read-back, the tag is validated against the
+/// [`AnnotationKey`]'s expected tag — a mismatch returns `None` instead of
+/// attempting a wrong-type deserialization. This eliminates the class of bugs
+/// where a postcard blob accidentally deserializes as the wrong type because
+/// the two types happen to have compatible wire formats.
+///
+/// Variants are `#[repr(u8)]` so the discriminant is stable across compiler
+/// versions and can be written/read as a single byte.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum TypeTag {
+    /// `bool`
+    Bool = 0,
+    /// `u32`
+    U32 = 1,
+    /// `String`
+    String = 2,
+    /// `Vec<String>`
+    VecString = 3,
+    /// `HashMap<String, String>`
+    HashMapStringString = 4,
+    /// `HashMap<String, Vec<String>>`
+    HashMapStringVecString = 5,
+    /// `HashMap<String, Vec<u8>>`
+    HashMapStringVecU8 = 6,
+    /// `GhaJobInfo`
+    GhaJobInfo = 7,
+    /// `Vec<GhaJobInfo>`
+    VecGhaJobInfo = 8,
+    /// `SymbolFlow`
+    SymbolFlow = 9,
+    /// `BarrelInfo`
+    BarrelInfo = 10,
+    /// `Vec<PhpDeclaration>`
+    VecPhpDeclaration = 11,
+    /// `ExternalDependency`
+    ExternalDependency = 12,
+    /// `GeneratedHeader`
+    GeneratedHeader = 13,
+    /// `Generated`
+    Generated = 14,
+    /// `JestConfig`
+    JestConfig = 15,
+    /// `VitestConfig`
+    VitestConfig = 16,
+    /// `VitestWorkspace`
+    VitestWorkspace = 17,
+    /// `VitestAliases`
+    VitestAliases = 18,
+    /// `BunConfig`
+    BunConfig = 19,
+    /// `Vec<SpringRoute>`
+    VecSpringRoute = 20,
+    /// `Vec<KotlinDeclaration>`
+    VecKotlinDeclaration = 21,
+}
+
+impl TypeTag {
+    /// Converts a raw byte back into a `TypeTag` variant.
+    ///
+    /// Returns `None` for byte values that do not correspond to any variant,
+    /// making this safe to call on untrusted / cached data.
+    pub fn from_u8(byte: u8) -> Option<TypeTag> {
+        match byte {
+            0 => Some(TypeTag::Bool),
+            1 => Some(TypeTag::U32),
+            2 => Some(TypeTag::String),
+            3 => Some(TypeTag::VecString),
+            4 => Some(TypeTag::HashMapStringString),
+            5 => Some(TypeTag::HashMapStringVecString),
+            6 => Some(TypeTag::HashMapStringVecU8),
+            7 => Some(TypeTag::GhaJobInfo),
+            8 => Some(TypeTag::VecGhaJobInfo),
+            9 => Some(TypeTag::SymbolFlow),
+            10 => Some(TypeTag::BarrelInfo),
+            11 => Some(TypeTag::VecPhpDeclaration),
+            12 => Some(TypeTag::ExternalDependency),
+            13 => Some(TypeTag::GeneratedHeader),
+            14 => Some(TypeTag::Generated),
+            15 => Some(TypeTag::JestConfig),
+            16 => Some(TypeTag::VitestConfig),
+            17 => Some(TypeTag::VitestWorkspace),
+            18 => Some(TypeTag::VitestAliases),
+            19 => Some(TypeTag::BunConfig),
+            20 => Some(TypeTag::VecSpringRoute),
+            21 => Some(TypeTag::VecKotlinDeclaration),
+            _ => None,
+        }
+    }
+}
+
+/// A statically-typed annotation key that pairs a string name with a [`TypeTag`].
+///
+/// The phantom type parameter `T` ties the key to a specific Rust type at
+/// compile time, so callers cannot accidentally store a `bool` with a
+/// `String`-typed key. The [`TypeTag`] is written into the value blob at
+/// runtime so that readers can detect and reject type mismatches even when
+/// the compile-time type is erased (e.g. after a cache round-trip).
+///
+/// Keys are typically declared as module-level constants:
+///
+/// ```ignore
+/// const MY_FLAG: AnnotationKey<bool> = AnnotationKey::new("my_flag", TypeTag::Bool);
+/// ```
+pub struct AnnotationKey<T> {
+    /// Human-readable name used as the lookup key in the [`Annotations`] bag.
+    pub name: &'static str,
+    /// Runtime type discriminant prepended to the serialized value bytes.
+    pub tag: TypeTag,
+    /// Ties this key to a specific Rust type at compile time.
+    _marker: PhantomData<T>,
+}
+
+impl<T> AnnotationKey<T> {
+    /// Creates a new typed annotation key.
+    ///
+    /// This is a `const fn` so keys can be declared as module-level constants
+    /// with zero runtime cost.
+    pub const fn new(name: &'static str, tag: TypeTag) -> Self {
+        Self {
+            name,
+            tag,
+            _marker: PhantomData,
+        }
+    }
+}
 
 /// A single key-value entry in an [`Annotations`] bag.
 ///
@@ -38,7 +170,8 @@ pub struct Annotation {
 /// # Serialization
 ///
 /// Values are serialized/deserialized via postcard, a compact no-std binary
-/// format. The [`set`](Annotations::set) method serializes; [`get`](Annotations::get)
+/// format. The [`set`](Annotations::set) method serializes with a leading
+/// [`TypeTag`] discriminant; [`get`](Annotations::get) validates the tag and
 /// deserializes. Type mismatches at deserialization time return `None`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Annotations {
@@ -60,42 +193,56 @@ impl Annotations {
         Self { entries }
     }
 
-    /// Serializes `value` with postcard and stores it under `key`.
+    /// Serializes `value` with postcard, prepends a 1-byte [`TypeTag`], and
+    /// stores the result under `key.name`.
     ///
-    /// If `key` already exists, its value is overwritten in place.
-    /// If `key` is new, it is appended to the end.
-    pub fn set<T: Serialize>(&mut self, key: &str, value: &T) {
-        let bytes = postcard::to_allocvec(value).expect("postcard serialization must not fail");
-        if let Some(entry) = self.entries.iter_mut().find(|e| e.key == key) {
+    /// The tag byte enables [`get`](Self::get) to reject reads with a
+    /// mismatched type, eliminating accidental cross-type deserialization.
+    /// If the key already exists, its value is overwritten in place.
+    pub fn set<T: Serialize>(&mut self, key: &AnnotationKey<T>, value: &T) {
+        let payload = postcard::to_allocvec(value).expect("postcard serialization must not fail");
+        let mut bytes = Vec::with_capacity(1 + payload.len());
+        bytes.push(key.tag as u8);
+        bytes.extend_from_slice(&payload);
+        if let Some(entry) = self.entries.iter_mut().find(|e| e.key == key.name) {
             entry.value = bytes;
         } else {
             self.entries.push(Annotation {
-                key: key.to_owned(),
+                key: key.name.to_owned(),
                 value: bytes,
             });
         }
     }
 
-    /// Deserializes the value stored under `key` as type `T`.
+    /// Reads and deserializes a typed annotation stored under `key.name`.
     ///
-    /// Values are always postcard-encoded (via [`set`]). Returns `None` if
-    /// the key is absent or deserialization fails.
-    pub fn get<T: DeserializeOwned>(&self, key: &str) -> Option<T> {
-        let entry = self.entries.iter().find(|e| e.key == key)?;
-        postcard::from_bytes(&entry.value).ok()
+    /// Returns `None` if the key is absent, the stored tag byte does not match
+    /// `key.tag`, or postcard deserialization fails. The tag check prevents the
+    /// common bug where two types with compatible postcard wire formats silently
+    /// deserialize as the wrong type.
+    pub fn get<T: DeserializeOwned>(&self, key: &AnnotationKey<T>) -> Option<T> {
+        let entry = self.entries.iter().find(|e| e.key == key.name)?;
+        let (&tag_byte, payload) = entry.value.split_first()?;
+        if TypeTag::from_u8(tag_byte) != Some(key.tag) {
+            return None;
+        }
+        postcard::from_bytes(payload).ok()
     }
 
-    /// Returns `true` if an annotation with the given `key` exists.
-    pub fn has(&self, key: &str) -> bool {
-        self.entries.iter().any(|e| e.key == key)
+    /// Returns `true` if a typed annotation with `key.name` exists.
+    ///
+    /// This is a key-existence check only — it does not validate the tag or
+    /// attempt deserialization.
+    pub fn has<T>(&self, key: &AnnotationKey<T>) -> bool {
+        self.entries.iter().any(|e| e.key == key.name)
     }
 
-    /// Removes the annotation with the given `key`.
+    /// Removes the annotation stored under `key.name`.
     ///
     /// Returns `true` if the key was present and removed, `false` otherwise.
-    pub fn remove(&mut self, key: &str) -> bool {
+    pub fn remove<T>(&mut self, key: &AnnotationKey<T>) -> bool {
         let before = self.entries.len();
-        self.entries.retain(|e| e.key != key);
+        self.entries.retain(|e| e.key != key.name);
         self.entries.len() < before
     }
 

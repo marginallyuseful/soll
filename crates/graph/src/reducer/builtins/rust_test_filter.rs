@@ -11,24 +11,40 @@
 //!
 //! [`RustTestDetector`]: soll_facts::custom::rust_test::RustTestDetector
 
-use soll_core::FileId;
+use soll_core::{AnnotationKey, FileId, TypeTag};
 
 use crate::reducer::traits::EnrichmentReducer;
 use crate::reducer::types::ReducerContext;
 
-/// Annotation key for the nextest filter expression.
+/// Typed annotation key for the nextest filter expression.
 ///
 /// The value is a `String` containing a nextest filter expression fragment,
 /// e.g. `"package(soll-parser) & test(/^rust::/)"`. Consumers combine
 /// multiple fragments with `|` to build a complete `-E` expression.
-pub const NEXTEST_FILTER_KEY: &str = "rust.nextest_filter";
+pub const NEXTEST_FILTER: AnnotationKey<String> =
+    AnnotationKey::new("rust.nextest_filter", TypeTag::String);
 
-/// Annotation key for the derived module path within the crate.
+/// Typed annotation key for the derived module path within the crate.
 ///
 /// The value is a `String`, e.g. `"reducer::builtins::rust"` for the file
 /// `crates/graph/src/reducer/builtins/rust.rs`. Empty string for root modules
 /// (`lib.rs`, `main.rs`).
-pub const MODULE_PATH_KEY: &str = "rust.module_path";
+pub const MODULE_PATH: AnnotationKey<String> =
+    AnnotationKey::new("rust.module_path", TypeTag::String);
+
+/// Typed annotation key for `rust.has_test_module` (set by `RustTestDetector` in facts).
+///
+/// Defined locally because the facts crate has not yet exported typed keys.
+/// The key name and tag must match the facts crate's definition exactly.
+const RUST_HAS_TEST_MODULE: AnnotationKey<bool> =
+    AnnotationKey::new("rust.has_test_module", TypeTag::Bool);
+
+/// Typed annotation key for `rust.test_fn_count` (set by `RustTestDetector` in facts).
+///
+/// Defined locally because the facts crate has not yet exported typed keys.
+/// The key name and tag must match the facts crate's definition exactly.
+const RUST_TEST_FN_COUNT: AnnotationKey<u32> =
+    AnnotationKey::new("rust.test_fn_count", TypeTag::U32);
 
 /// Enrichment reducer that annotates Rust test files with nextest filter
 /// expressions derived from their module path and owning crate.
@@ -77,11 +93,8 @@ impl EnrichmentReducer for RustTestFilterEnricher {
                     return None;
                 }
 
-                let has_tests: bool = fact
-                    .annotations
-                    .get("rust.has_test_module")
-                    .unwrap_or(false);
-                let test_count: u32 = fact.annotations.get("rust.test_fn_count").unwrap_or(0);
+                let has_tests: bool = fact.annotations.get(&RUST_HAS_TEST_MODULE).unwrap_or(false);
+                let test_count: u32 = fact.annotations.get(&RUST_TEST_FN_COUNT).unwrap_or(0);
                 if !has_tests && test_count == 0 {
                     return None;
                 }
@@ -107,10 +120,10 @@ impl EnrichmentReducer for RustTestFilterEnricher {
 
         for (file_id, module_path, filter) in entries {
             if let Some(node) = ctx.graph.node_mut(file_id) {
-                node.annotations.set(MODULE_PATH_KEY, &module_path);
+                node.annotations.set(&MODULE_PATH, &module_path);
 
                 if let Some(f) = &filter {
-                    node.annotations.set(NEXTEST_FILTER_KEY, f);
+                    node.annotations.set(&NEXTEST_FILTER, f);
                 }
             }
         }

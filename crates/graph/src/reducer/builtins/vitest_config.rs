@@ -18,13 +18,23 @@ use std::path::PathBuf;
 
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use rustc_hash::{FxHashMap, FxHashSet};
-use soll_core::FileId;
+use soll_core::{AnnotationKey, FileId, TypeTag};
+use soll_facts::custom::vitest_config::{VITEST_CONFIG, VITEST_WORKSPACE};
+use soll_facts::custom::vitest_in_source::{VITEST_ENVIRONMENT, VITEST_IN_SOURCE};
 use soll_resolver::alias::{AliasEntry as ResolverAliasEntry, AliasMap};
 use soll_vitest_config::types::{ConfigFileRef, ConfigOption, VitestConfig, VitestWorkspace};
 
 use crate::reducer::traits::GraphReducer;
 use crate::reducer::types::ReducerContext;
 use crate::types::{EdgeKind, FileEdge, FileNode};
+
+/// Typed annotation key for the per-file [`AliasMap`] written by this reducer.
+///
+/// Test files receive a merged alias map (test aliases first, then resolve
+/// aliases); non-test files receive resolve aliases only. The
+/// [`VitestAliasReducer`] reads this annotation during specifier resolution.
+pub const VITEST_ALIASES: AnnotationKey<AliasMap> =
+    AnnotationKey::new("vitest_aliases", TypeTag::VitestAliases);
 
 /// GraphReducer that wires Vitest configuration into the import graph.
 ///
@@ -79,7 +89,7 @@ impl GraphReducer for VitestConfigReducer {
             .facts
             .iter()
             .filter_map(|(_fid, fact)| {
-                let config: VitestConfig = fact.annotations.get("vitest_config")?;
+                let config: VitestConfig = fact.annotations.get(&VITEST_CONFIG)?;
                 let path_str = fact.path.as_str().to_owned();
                 Some((fact.file_id, path_str, config))
             })
@@ -90,7 +100,7 @@ impl GraphReducer for VitestConfigReducer {
             .facts
             .iter()
             .filter_map(|(_fid, fact)| {
-                let ws: VitestWorkspace = fact.annotations.get("vitest_workspace")?;
+                let ws: VitestWorkspace = fact.annotations.get(&VITEST_WORKSPACE)?;
                 let path_str = fact.path.as_str().to_owned();
                 Some((fact.file_id, path_str, ws))
             })
@@ -241,7 +251,7 @@ impl GraphReducer for VitestConfigReducer {
             .facts
             .iter()
             .filter_map(|(_fid, fact)| {
-                let has_in_source: bool = fact.annotations.get("vitest_in_source").unwrap_or(false);
+                let has_in_source: bool = fact.annotations.get(&VITEST_IN_SOURCE).unwrap_or(false);
                 if has_in_source {
                     Some((fact.file_id, fact.path.as_str().to_owned(), true))
                 } else {
@@ -254,7 +264,7 @@ impl GraphReducer for VitestConfigReducer {
             .facts
             .iter()
             .filter_map(|(_fid, fact)| {
-                let env: String = fact.annotations.get("vitest_environment")?;
+                let env: String = fact.annotations.get(&VITEST_ENVIRONMENT)?;
                 Some((fact.file_id, env))
             })
             .collect();
@@ -441,7 +451,7 @@ impl GraphReducer for VitestConfigReducer {
                     &cfg.resolve_alias_map
                 };
                 if let Some(node) = ctx.graph.node_mut(file_id) {
-                    node.annotations.set("vitest_aliases", alias_map);
+                    node.annotations.set(&VITEST_ALIASES, alias_map);
                 }
             }
         }

@@ -251,7 +251,9 @@ fn discover_preset_configs_relative_preset_not_in_facts_is_extracted() {
         "preset fact must be findable by FileId"
     );
     let preset_fact = preset_fact.unwrap();
-    let config: Option<JestConfig> = preset_fact.annotations.get("jest_config");
+    let config: Option<JestConfig> = preset_fact
+        .annotations
+        .get(&soll_facts::custom::jest_config::JEST_CONFIG);
     assert!(
         config.is_some(),
         "preset fact must have jest_config annotation"

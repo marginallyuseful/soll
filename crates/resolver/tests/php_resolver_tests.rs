@@ -12,8 +12,9 @@ use soll_core::ids::FileId;
 use soll_core::interner::Interner;
 use soll_core::path::RootRelativePath;
 use soll_core::MemoryFs;
-use soll_facts::custom::php_exports::{PhpDeclaration, PhpDeclarationKind};
+use soll_facts::custom::php_exports::{PhpDeclaration, PhpDeclarationKind, PHP_DECLARATIONS};
 use soll_facts::types::{ContentHash, FactsMap, FileFact};
+use soll_parser::php::PHP_NAMESPACE;
 use soll_parser::types::ParsedFile;
 use soll_resolver::php::PhpResolver;
 use soll_resolver::php_index::PhpNamespaceIndex;
@@ -31,10 +32,10 @@ fn make_php_fact(
     let file_id = FileId::from_root_relative(&rel, interner);
     let mut annotations = Annotations::new();
     if let Some(ns) = namespace {
-        annotations.set("php.namespace", &ns.to_string());
+        annotations.set(&PHP_NAMESPACE, &ns.to_string());
     }
     if let Some(decls) = declarations {
-        annotations.set("php.declarations", &decls);
+        annotations.set(&PHP_DECLARATIONS, &decls);
     }
 
     FileFact {
