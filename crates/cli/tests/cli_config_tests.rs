@@ -12,6 +12,8 @@ mod cli_config {
         assert!(!config.resolve.workspaces);
         assert!(!config.resolve.package_manager);
         assert!(!config.analysis.barrels);
+        assert!(!config.analysis.bundler);
+        assert!(!config.analysis.browser_test);
     }
 
     #[test]
@@ -22,6 +24,8 @@ mod cli_config {
         assert!(config.resolve.workspaces);
         assert!(config.resolve.package_manager);
         assert!(config.analysis.barrels);
+        assert!(config.analysis.bundler);
+        assert!(config.analysis.browser_test);
     }
 
     #[test]
@@ -86,6 +90,8 @@ mod cli_config {
         assert!(config.resolve.workspaces);
         assert!(config.resolve.package_manager);
         assert!(config.analysis.barrels);
+        assert!(config.analysis.bundler);
+        assert!(config.analysis.browser_test);
     }
 }
 
@@ -110,6 +116,8 @@ mod cli_config_command {
             },
             analysis: AnalysisData {
                 barrels: config.analysis.barrels,
+                bundler: config.analysis.bundler,
+                browser_test: config.analysis.browser_test,
             },
         };
 
@@ -123,6 +131,8 @@ mod cli_config_command {
         assert!(json["data"]["resolve"]["packageManager"].is_boolean());
         assert!(json["data"]["resolve"]["packageImports"].is_boolean());
         assert!(json["data"]["analysis"]["barrels"].is_boolean());
+        assert!(json["data"]["analysis"]["bundler"].is_boolean());
+        assert!(json["data"]["analysis"]["browserTest"].is_boolean());
         assert!(json["data"]["configFile"].is_null());
     }
 
@@ -137,7 +147,11 @@ mod cli_config_command {
                 package_manager: false,
                 package_imports: true,
             },
-            analysis: AnalysisData { barrels: true },
+            analysis: AnalysisData {
+                barrels: true,
+                bundler: false,
+                browser_test: false,
+            },
         };
 
         let response = CliResponse::ok(data, vec![], Timing::default());
@@ -161,6 +175,8 @@ mod cli_config_command {
             },
             analysis: AnalysisData {
                 barrels: config.analysis.barrels,
+                bundler: config.analysis.bundler,
+                browser_test: config.analysis.browser_test,
             },
         };
 
@@ -171,5 +187,7 @@ mod cli_config_command {
         assert_eq!(json["resolve"]["packageManager"], false);
         assert_eq!(json["resolve"]["packageImports"], false);
         assert_eq!(json["analysis"]["barrels"], false);
+        assert_eq!(json["analysis"]["bundler"], false);
+        assert_eq!(json["analysis"]["browserTest"], false);
     }
 }

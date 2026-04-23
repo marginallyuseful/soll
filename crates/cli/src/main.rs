@@ -249,12 +249,14 @@ struct AffectedArgs {
     #[arg(long, requires = "explain")]
     explain_depth: Option<usize>,
 
-    /// Include chunk nodes (build output artifacts) in the affected set output.
+    /// Enable additional provisions for this run.
     ///
-    /// By default, nodes annotated with `kind: "chunk"` are filtered out of
-    /// the `files` array. Use this flag to include them for debugging.
-    #[arg(long)]
-    include_chunks: bool,
+    /// Accepts provision names like `bundler` or `browser-test`.
+    /// Can be specified multiple times. Enables the named provision
+    /// on top of the loaded soll.toml config, in addition to any
+    /// `--provision` flags.
+    #[arg(long = "enable")]
+    enable: Vec<String>,
 
     /// Comma-separated list of fact collectors to activate.
     ///
@@ -456,12 +458,17 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
         soll_discovery::types::DiscoveryMode::Auto
     };
     let base_config = SollConfig::load_or_default(&cwd, &OsFs);
-    let config = merge_config(
+    let mut config = merge_config(
         base_config,
         &args.provisions,
         &args.collector,
         args.core_only,
     )?;
+
+    // Apply --enable flags (additional provisions on top of --provision).
+    for name in &args.enable {
+        config.enable_provision(name)?;
+    }
 
     // Build the plugin registry with defaults and config-driven overrides.
     // Load generated plugin config from the raw TOML (if present) so the
@@ -686,16 +693,6 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
             }
         })
         .collect();
-
-    // Filter out chunk nodes from the affected set unless --include-chunks is set.
-    let files = if args.include_chunks {
-        files
-    } else {
-        files
-            .into_iter()
-            .filter(|f| f.annotations.get("kind").and_then(|v| v.as_str()) != Some("chunk"))
-            .collect()
-    };
 
     let changed_package_strings: Vec<String> = changed_packages.iter().cloned().collect();
 
@@ -1330,6 +1327,8 @@ fn run_config_display(cwd: &Path, args: &ConfigArgs) -> Result<(), i32> {
         },
         analysis: AnalysisData {
             barrels: config.analysis.barrels,
+            bundler: config.analysis.bundler,
+            browser_test: config.analysis.browser_test,
         },
     };
 

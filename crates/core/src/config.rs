@@ -62,6 +62,8 @@ pub const KNOWN_PROVISIONS: &[&str] = &[
     "package-imports",
     "barrels",
     "rust-test-filters",
+    "bundler",
+    "browser-test",
 ];
 
 /// Known collector names that map to fact collectors.
@@ -87,6 +89,8 @@ impl SollConfig {
             analysis: AnalysisConfig {
                 barrels: false,
                 rust_test_filters: false,
+                bundler: false,
+                browser_test: false,
             },
             cache: CacheConfig::default(),
             plugins: PluginConfig::default(),
@@ -109,6 +113,8 @@ impl SollConfig {
             analysis: AnalysisConfig {
                 barrels: true,
                 rust_test_filters: true,
+                bundler: true,
+                browser_test: true,
             },
             cache: CacheConfig::default(),
             plugins: PluginConfig::default(),
@@ -128,6 +134,8 @@ impl SollConfig {
             "package-imports" => self.resolve.package_imports = true,
             "barrels" => self.analysis.barrels = true,
             "rust-test-filters" => self.analysis.rust_test_filters = true,
+            "bundler" => self.analysis.bundler = true,
+            "browser-test" => self.analysis.browser_test = true,
             _ => {
                 return Err(format!(
                     "unknown provision '{}'. Valid provisions: {}",
@@ -260,6 +268,23 @@ pub struct AnalysisConfig {
     /// Default: `false`.
     #[serde(default)]
     pub rust_test_filters: bool,
+
+    /// When `true`, enables chunk node restoration from the bundler plugin store.
+    ///
+    /// Maps to [`BundlerReducer`] in the pipeline. Chunk nodes and chunk-to-source
+    /// edges from a previous bundler build are loaded into the graph.
+    /// Default: `false`.
+    #[serde(default)]
+    pub bundler: bool,
+
+    /// When `true`, enables test-to-chunk edge restoration from the browser-test plugin store.
+    ///
+    /// Maps to [`BrowserTestReducer`] in the pipeline. Test-to-chunk edges from
+    /// previous test runs are loaded into the graph, enabling affected-set
+    /// traversal through the source-to-chunk-to-test chain.
+    /// Default: `false`.
+    #[serde(default, rename = "browser-test")]
+    pub browser_test: bool,
 }
 
 impl Default for AnalysisConfig {
@@ -267,6 +292,8 @@ impl Default for AnalysisConfig {
         Self {
             barrels: true,
             rust_test_filters: false,
+            bundler: false,
+            browser_test: false,
         }
     }
 }

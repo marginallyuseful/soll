@@ -58,6 +58,10 @@ pub struct JsResolveConfig {
 pub struct JsAnalysisConfig {
     /// Enable barrel file detection.
     pub barrels: Option<bool>,
+    /// Enable chunk node restoration from bundler plugin store.
+    pub bundler: Option<bool>,
+    /// Enable test-to-chunk edge restoration from browser-test plugin store.
+    pub browser_test: Option<bool>,
 }
 
 /// A single annotation entry on a graph node, as returned to JavaScript.
@@ -183,6 +187,8 @@ impl From<JsSollConfig> for soll_core::config::SollConfig {
             soll_core::config::AnalysisConfig {
                 barrels: a.barrels.unwrap_or(defaults.analysis.barrels),
                 rust_test_filters: defaults.analysis.rust_test_filters,
+                bundler: a.bundler.unwrap_or(defaults.analysis.bundler),
+                browser_test: a.browser_test.unwrap_or(defaults.analysis.browser_test),
             }
         } else {
             defaults.analysis
