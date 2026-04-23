@@ -1,3 +1,6 @@
+/** Product kind: "native" for Node.js bindings, "cli" for standalone binary. */
+export type ProductKind = "native" | "cli";
+
 /** Platform target metadata for npm package.json generation. */
 export interface PlatformTarget {
   /** Platform name used in package name and .node filename (e.g., "darwin-arm64"). */
@@ -20,7 +23,8 @@ export const PLATFORM_TARGETS: PlatformTarget[] = [
 /**
  * Generate a package.json for a single platform-specific npm package.
  *
- * Each platform package contains exactly one prebuilt `.node` binary.
+ * For "native" kind, each platform package contains exactly one prebuilt `.node` binary.
+ * For "cli" kind, each platform package contains the raw `soll` binary.
  * npm uses the `os`, `cpu`, and `libc` fields to install only the matching package.
  */
 export function generatePlatformPackageJson(
@@ -28,15 +32,16 @@ export function generatePlatformPackageJson(
   baseName: string,
   version: string,
   target: PlatformTarget,
+  kind: ProductKind = "native",
 ): Record<string, unknown> {
-  const nodeFile = `${baseName}.${target.name}.node`;
+  const file = kind === "cli" ? "soll" : `${baseName}.${target.name}.node`;
   const pkg: Record<string, unknown> = {
     name: `${scope}/${baseName}-${target.name}`,
     version,
     os: [target.os],
     cpu: [target.cpu],
-    main: nodeFile,
-    files: [nodeFile],
+    main: file,
+    files: [file],
     license: "LicenseRef-Proprietary",
   };
   if (target.libc) {
@@ -46,20 +51,34 @@ export function generatePlatformPackageJson(
 }
 
 /**
- * Generate the root package.json for the main `@marginallyuseful/soll-native` package.
+ * Generate the root package.json for the main package (native or CLI).
  *
  * The root package declares all platform packages as `optionalDependencies`.
  * npm installs only the one matching the user's platform/arch/libc.
+ *
+ * For "native" kind, the root package exposes `main`/`types` pointing to the JS/TS bindings.
+ * For "cli" kind, the root package exposes a `bin` entry pointing to `bin.mjs`.
  */
 export function generateRootPackageJson(
   scope: string,
   baseName: string,
   version: string,
   targets: readonly PlatformTarget[],
+  kind: ProductKind = "native",
 ): Record<string, unknown> {
   const optionalDependencies: Record<string, string> = {};
   for (const target of targets) {
     optionalDependencies[`${scope}/${baseName}-${target.name}`] = version;
+  }
+  if (kind === "cli") {
+    return {
+      name: `${scope}/${baseName}`,
+      version,
+      bin: { soll: "bin.mjs" },
+      files: ["bin.mjs"],
+      optionalDependencies,
+      license: "LicenseRef-Proprietary",
+    };
   }
   return {
     name: `${scope}/${baseName}`,

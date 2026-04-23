@@ -56,6 +56,37 @@ describe("generatePlatformPackageJson", () => {
     );
     expect(pkg.license).toBe("LicenseRef-Proprietary");
   });
+
+  it("generates correct darwin CLI package", () => {
+    const pkg = generatePlatformPackageJson(
+      "@marginallyuseful",
+      "soll-cli",
+      "1.1.0",
+      darwinArm64,
+      "cli",
+    );
+    expect(pkg.name).toBe("@marginallyuseful/soll-cli-darwin-arm64");
+    expect(pkg.version).toBe("1.1.0");
+    expect(pkg.os).toEqual(["darwin"]);
+    expect(pkg.cpu).toEqual(["arm64"]);
+    expect(pkg).not.toHaveProperty("libc");
+    expect(pkg.main).toBe("soll");
+    expect(pkg.files).toEqual(["soll"]);
+  });
+
+  it("generates correct linux CLI package with libc field", () => {
+    const pkg = generatePlatformPackageJson(
+      "@marginallyuseful",
+      "soll-cli",
+      "1.2.0",
+      linuxX64Gnu,
+      "cli",
+    );
+    expect(pkg.name).toBe("@marginallyuseful/soll-cli-linux-x64-gnu");
+    expect(pkg.libc).toEqual(["glibc"]);
+    expect(pkg.main).toBe("soll");
+    expect(pkg.files).toEqual(["soll"]);
+  });
 });
 
 describe("generateRootPackageJson", () => {
@@ -86,6 +117,42 @@ describe("generateRootPackageJson", () => {
     expect(pkg.types).toBe("index.d.ts");
     expect(pkg.files).toContain("index.js");
     expect(pkg.files).toContain("index.d.ts");
+  });
+
+  it("generates CLI root package with bin entry", () => {
+    const pkg = generateRootPackageJson(
+      "@marginallyuseful",
+      "soll-cli",
+      "1.3.0",
+      PLATFORM_TARGETS,
+      "cli",
+    );
+    expect(pkg.name).toBe("@marginallyuseful/soll-cli");
+    expect(pkg.version).toBe("1.3.0");
+    expect(pkg.bin).toEqual({ soll: "bin.mjs" });
+    expect(pkg.files).toEqual(["bin.mjs"]);
+    expect(pkg).not.toHaveProperty("main");
+    expect(pkg).not.toHaveProperty("types");
+    expect(pkg.optionalDependencies).toEqual({
+      "@marginallyuseful/soll-cli-darwin-arm64": "1.3.0",
+      "@marginallyuseful/soll-cli-linux-x64-gnu": "1.3.0",
+      "@marginallyuseful/soll-cli-linux-arm64-gnu": "1.3.0",
+    });
+  });
+
+  it("generates native root package unchanged when kind is native", () => {
+    const pkg = generateRootPackageJson(
+      "@marginallyuseful",
+      "soll-native",
+      "1.1.0",
+      PLATFORM_TARGETS,
+      "native",
+    );
+    expect(pkg.main).toBe("index.js");
+    expect(pkg.types).toBe("index.d.ts");
+    expect(pkg.files).toContain("index.js");
+    expect(pkg.files).toContain("index.d.ts");
+    expect(pkg).not.toHaveProperty("bin");
   });
 });
 
