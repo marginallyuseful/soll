@@ -101,6 +101,7 @@ mod napi_config {
             root: "project".to_string(),
             include: vec![],
             config: None,
+            enable: None,
         };
     }
 }

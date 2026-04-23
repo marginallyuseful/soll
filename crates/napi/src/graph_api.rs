@@ -9,11 +9,11 @@
 //! is excluded from test builds (`#[cfg(not(test))]`).
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use rustc_hash::FxHashSet;
-use soll_core::annotations::Annotations;
+use soll_core::annotations::{Annotation, Annotations, TypeTag};
 use soll_core::config::SollConfig;
 use soll_core::path::{normalize_path, RootRelativePath};
 #[cfg(not(test))]
@@ -36,7 +36,12 @@ use soll_plugin::builtins::generated::header::{parse_header, replace_or_prepend_
 use soll_plugin::builtins::generated::input_hash::compute_input_hash;
 use soll_resolver::extension_probing::{build_extension_index, ExtensionIndex};
 use soll_store::git_cache::GitCache;
+use soll_store::plugin_store::{
+    PluginEdge, PluginNode, PluginSnapshot, PLUGIN_STORE_SCHEMA_VERSION,
+};
 use soll_store::traits::BlobCache;
+#[cfg(not(test))]
+use soll_store::types::CachedAnnotation;
 
 use crate::conversions::{
     diagnostics_to_js, JsAffectedFile, JsAffectedResult, JsAnnotation, JsGraphResult,
@@ -476,6 +481,59 @@ impl SollInner {
         Ok(())
     }
 
+    /// Adds a file node to the graph with optional annotations and returns its [`FileId`].
+    ///
+    /// If the node already exists, its annotations are merged (new values overwrite).
+    /// String annotations are serialized with [`TypeTag::String`] and a leading tag byte,
+    /// matching the convention used by [`Annotations::set`].
+    pub fn add_node_with_annotations(
+        &mut self,
+        path: &str,
+        annotations: Option<&HashMap<String, String>>,
+    ) -> FileId {
+        let file_id = self.resolve_or_create_node(path);
+
+        if let Some(ann_map) = annotations {
+            if let Some(node) = self.result.graph.node_mut(file_id) {
+                let raw_entries: Vec<Annotation> = ann_map
+                    .iter()
+                    .map(|(key, value)| {
+                        let payload = postcard::to_allocvec(value)
+                            .expect("postcard serialization must not fail");
+                        let mut bytes = Vec::with_capacity(1 + payload.len());
+                        bytes.push(TypeTag::String as u8);
+                        bytes.extend_from_slice(&payload);
+                        Annotation {
+                            key: key.clone(),
+                            value: bytes,
+                        }
+                    })
+                    .collect();
+                node.annotations.merge(Annotations::from_raw(raw_entries));
+            }
+        }
+
+        file_id
+    }
+
+    /// Writes a plugin snapshot to the plugin store on disk.
+    ///
+    /// For the `"browser-test"` plugin, merges with any existing snapshot
+    /// (updating edges by `(from, to)` key, keeping others). For all other
+    /// plugins, writes a fresh snapshot that fully replaces the previous one.
+    pub fn commit_plugin(
+        &self,
+        plugin_name: &str,
+        snapshot: &PluginSnapshot,
+    ) -> Result<(), String> {
+        if plugin_name == "browser-test" {
+            commit_browser_test_merged(&self.root, snapshot)
+        } else {
+            soll_store::plugin_store::write_snapshot(&self.root, plugin_name, snapshot)
+                .map_err(|e| e.to_string())
+        }
+    }
+
     /// Resolves a path to an existing [`FileId`], or returns `None`.
     fn resolve_file_id(&self, path: &str) -> Option<FileId> {
         let rel = to_root_relative(path, &self.root);
@@ -662,6 +720,63 @@ impl SollInner {
     }
 }
 
+/// Merges a browser-test plugin snapshot with any existing one on disk.
+///
+/// Reads the current snapshot (if any), builds a lookup by `(from, to)` edge key,
+/// overlays new edges, and writes back. Nodes are fully replaced because the
+/// caller provides a complete set of plugin nodes for this session.
+fn commit_browser_test_merged(root: &Path, new_snapshot: &PluginSnapshot) -> Result<(), String> {
+    let existing =
+        soll_store::plugin_store::read_snapshot(root, "browser-test").map_err(|e| e.to_string())?;
+
+    let merged = match existing {
+        Some(mut old) => {
+            // Merge edges: keyed by (from, to), new overwrites old.
+            let mut edge_map: HashMap<(String, String), PluginEdge> = old
+                .edges
+                .drain(..)
+                .map(|e| ((e.from.clone(), e.to.clone()), e))
+                .collect();
+            for edge in &new_snapshot.edges {
+                edge_map.insert((edge.from.clone(), edge.to.clone()), edge.clone());
+            }
+
+            // Merge nodes: keyed by path, new overwrites old.
+            let mut node_map: HashMap<String, PluginNode> =
+                old.nodes.drain(..).map(|n| (n.path.clone(), n)).collect();
+            for node in &new_snapshot.nodes {
+                node_map.insert(node.path.clone(), node.clone());
+            }
+
+            PluginSnapshot {
+                schema_version: PLUGIN_STORE_SCHEMA_VERSION,
+                nodes: node_map.into_values().collect(),
+                edges: edge_map.into_values().collect(),
+            }
+        }
+        None => new_snapshot.clone(),
+    };
+
+    soll_store::plugin_store::write_snapshot(root, "browser-test", &merged)
+        .map_err(|e| e.to_string())
+}
+
+/// Converts annotation entries from an [`Annotations`] bag into [`CachedAnnotation`] format.
+///
+/// Used when recording plugin nodes so that raw annotation bytes are persisted
+/// in the same format as the fact cache.
+#[cfg(not(test))]
+fn annotations_to_cached(annotations: &Annotations) -> Vec<CachedAnnotation> {
+    annotations
+        .raw_entries()
+        .iter()
+        .map(|entry| CachedAnnotation {
+            key: entry.key.clone(),
+            value: entry.value.clone(),
+        })
+        .collect()
+}
+
 /// Converts a changed-file path to a root-relative string for interner lookup.
 ///
 /// If the path is absolute, it is stripped of the root prefix and normalised
@@ -684,12 +799,21 @@ fn to_root_relative(path: &str, root: &std::path::Path) -> String {
 ///
 /// Construct with `new Soll(options)` to build the graph, then
 /// call query methods to compute affected sets.
+///
+/// Plugin-scoped mutations (via `addNode`, `addEdge` with `plugin` option)
+/// are tracked in `plugin_mutations` and persisted to disk by `commit`.
 #[cfg(not(test))]
 #[napi_derive::napi]
 pub struct Soll {
     inner: SollInner,
     /// Cached graph statistics returned from the constructor.
     graph_result: JsGraphResult,
+    /// Plugin-scoped graph mutations awaiting `commit`.
+    ///
+    /// Keyed by plugin name. Each value accumulates the nodes and edges
+    /// added via `addNode` / `addEdge` with a `plugin` option until
+    /// `commit(pluginName)` serializes them to the plugin store.
+    plugin_mutations: HashMap<String, PluginSnapshot>,
 }
 
 #[cfg(not(test))]
@@ -698,19 +822,35 @@ impl Soll {
     /// Builds the import graph from the provided options.
     ///
     /// When `include` is empty, files are discovered automatically via git.
+    /// When `enable` is provided, each provision name is enabled on the config
+    /// before graph construction.
     #[napi(constructor)]
     pub fn new(options: crate::conversions::JsGraphOptions) -> napi::Result<Self> {
-        let config = options.config.map(soll_core::config::SollConfig::from);
+        let mut config = options
+            .config
+            .map(soll_core::config::SollConfig::from)
+            .unwrap_or_default();
+
+        // Apply enable list before graph build.
+        if let Some(provisions) = &options.enable {
+            for name in provisions {
+                config
+                    .enable_provision(name)
+                    .map_err(napi::Error::from_reason)?;
+            }
+        }
+
         let input = BuildGraphInput {
             root: options.root,
             files: options.include,
             base_ref: None,
-            config,
+            config: Some(config),
         };
         let (inner, graph_result) = SollInner::build(input, &OsFs);
         Ok(Self {
             inner,
             graph_result,
+            plugin_mutations: HashMap::new(),
         })
     }
 
@@ -738,12 +878,80 @@ impl Soll {
         self.inner.get_test_files()
     }
 
+    /// Adds a file node to the graph with plugin-scoped tracking and optional annotations.
+    ///
+    /// The node is created (or updated) in the live graph and recorded in
+    /// `plugin_mutations[options.plugin]` for later persistence via `commit`.
+    #[napi]
+    pub fn add_node(
+        &mut self,
+        path: String,
+        options: crate::conversions::JsAddNodeOptions,
+    ) -> napi::Result<()> {
+        let file_id = self
+            .inner
+            .add_node_with_annotations(&path, options.annotations.as_ref());
+
+        // Record the node in plugin mutations for later commit.
+        let snapshot = self
+            .plugin_mutations
+            .entry(options.plugin)
+            .or_insert_with(|| PluginSnapshot {
+                schema_version: PLUGIN_STORE_SCHEMA_VERSION,
+                nodes: Vec::new(),
+                edges: Vec::new(),
+            });
+
+        let cached_annotations = self
+            .inner
+            .result
+            .graph
+            .node(file_id)
+            .map(|n| annotations_to_cached(&n.annotations))
+            .unwrap_or_default();
+
+        let rel = to_root_relative(&path, &self.inner.root);
+        snapshot.nodes.push(PluginNode {
+            path: rel,
+            annotations: cached_annotations,
+        });
+
+        Ok(())
+    }
+
     /// Adds a directed edge between two files, auto-creating nodes if needed.
     ///
-    /// Returns `this` for fluent chaining.
+    /// When `options.plugin` is provided, the edge is also recorded in
+    /// `plugin_mutations` for later persistence via `commit`.
     #[napi]
-    pub fn add_edge(&mut self, from: String, to: String) -> napi::Result<()> {
+    pub fn add_edge(
+        &mut self,
+        from: String,
+        to: String,
+        options: Option<crate::conversions::JsAddEdgeOptions>,
+    ) -> napi::Result<()> {
         self.inner.add_edge(&from, &to);
+
+        // Track plugin-scoped edge if a plugin name is given.
+        if let Some(opts) = options {
+            if let Some(plugin) = opts.plugin {
+                let snapshot =
+                    self.plugin_mutations
+                        .entry(plugin)
+                        .or_insert_with(|| PluginSnapshot {
+                            schema_version: PLUGIN_STORE_SCHEMA_VERSION,
+                            nodes: Vec::new(),
+                            edges: Vec::new(),
+                        });
+                let from_rel = to_root_relative(&from, &self.inner.root);
+                let to_rel = to_root_relative(&to, &self.inner.root);
+                snapshot.edges.push(PluginEdge {
+                    from: from_rel,
+                    to: to_rel,
+                });
+            }
+        }
+
         Ok(())
     }
 
@@ -754,6 +962,28 @@ impl Soll {
     pub fn remove_edge(&mut self, from: String, to: String) -> napi::Result<()> {
         self.inner.remove_edge(&from, &to);
         Ok(())
+    }
+
+    /// Persists plugin-scoped mutations to the plugin store on disk.
+    ///
+    /// For `"browser-test"`, merges with any existing snapshot (updating edges
+    /// by `(from, to)` key, keeping others). For all other plugins, writes a
+    /// fresh snapshot that fully replaces the previous one. After commit, the
+    /// plugin's in-memory mutations are cleared.
+    #[napi]
+    pub fn commit(&mut self, plugin_name: String) -> napi::Result<()> {
+        let snapshot = self
+            .plugin_mutations
+            .remove(&plugin_name)
+            .unwrap_or_else(|| PluginSnapshot {
+                schema_version: PLUGIN_STORE_SCHEMA_VERSION,
+                nodes: Vec::new(),
+                edges: Vec::new(),
+            });
+
+        self.inner
+            .commit_plugin(&plugin_name, &snapshot)
+            .map_err(napi::Error::from_reason)
     }
 
     /// Merges a chunk overlay from disk into the current graph.
@@ -834,6 +1064,122 @@ impl Soll {
         self.inner
             .stamp_generated_content(&content, &source_refs, &hash, &extension)
             .map_err(napi::Error::from_reason)
+    }
+
+    /// Enables browser test selection for a named integration.
+    ///
+    /// Loads the chunk overlay (`.soll/chunk-overlay`) and the integration's
+    /// recorded test→chunk edges (`.soll/<name>/edges`), adding all edges to the
+    /// graph so that `getAffectedFiles` naturally traverses test→chunk→source
+    /// chains. After this call, affected-set queries include test files that
+    /// loaded affected chunks.
+    ///
+    /// This is the primary API for integrations — they call `enable("playwright")`
+    /// and then use `getAffectedFiles` without dealing with overlays or edges.
+    #[napi]
+    pub fn enable(&mut self, name: String) -> napi::Result<()> {
+        // 1. Load chunk overlay (errors are non-fatal — overlay may not exist yet).
+        let overlay_path = PathBuf::from(&self.inner.root)
+            .join(".soll")
+            .join("chunk-overlay");
+        if overlay_path.exists() {
+            self.inner
+                .merge_chunk_overlay(overlay_path.to_str().unwrap_or_default())
+                .map_err(napi::Error::from_reason)?;
+        }
+
+        // 2. Load test→chunk edges and add them as real graph edges.
+        let store_path = PathBuf::from(&self.inner.root)
+            .join(".soll")
+            .join(&name)
+            .join("edges");
+        if store_path.exists() {
+            let edges = soll_store::test_chunk_edges::EdgeStore::load(&store_path)
+                .map_err(|e| napi::Error::from_reason(e.to_string()))?;
+            for edge in &edges {
+                self.inner.add_edge(&edge.test_path, &edge.chunk_path);
+            }
+        }
+
+        Ok(())
+    }
+
+    /// Loads a named overlay from `.soll/<name>` inside the git root and merges it into the graph.
+    ///
+    /// Convenience wrapper around `mergeChunkOverlay` that constructs the
+    /// canonical path from the overlay name, hiding the `.soll/` layout from
+    /// integrations. For example, `loadOverlay("chunk-overlay")` reads
+    /// `<root>/.soll/chunk-overlay`.
+    #[napi]
+    pub fn load_overlay(&mut self, name: String) -> napi::Result<()> {
+        let overlay_path = PathBuf::from(&self.inner.root).join(".soll").join(&name);
+        self.inner
+            .merge_chunk_overlay(overlay_path.to_str().unwrap_or_default())
+            .map_err(napi::Error::from_reason)
+    }
+
+    /// Appends a test-to-chunk edge to the named edge store inside `.soll/<store_name>/edges`.
+    ///
+    /// Constructs the canonical edge store path from the store name, hiding the
+    /// `.soll/` layout from integrations. For example,
+    /// `appendEdge("playwright", edge)` writes to `<root>/.soll/playwright/edges`.
+    #[napi]
+    pub fn append_edge(&mut self, store_name: String, edge: JsTestChunkEdge) -> napi::Result<()> {
+        let store_path = PathBuf::from(&self.inner.root)
+            .join(".soll")
+            .join(&store_name)
+            .join("edges");
+        let rust_edge = soll_store::test_chunk_edges::TestChunkEdge {
+            test_path: edge.test_path,
+            chunk_path: edge.chunk_path,
+            test_content_hash: vec_to_hash8(&edge.test_content_hash),
+            chunk_content_hash: vec_to_hash8(&edge.chunk_content_hash),
+            source_files: edge.source_files,
+            recorded_urls: edge.recorded_urls,
+        };
+        soll_store::test_chunk_edges::EdgeStore::append(&store_path, &rust_edge)
+            .map_err(|e| napi::Error::from_reason(e.to_string()))
+    }
+
+    /// Loads all edges from a named edge store, deduplicated (last-write-wins).
+    ///
+    /// Reads from `.soll/<store_name>/edges` inside the git root.
+    #[napi]
+    pub fn load_edges(&self, store_name: String) -> napi::Result<Vec<JsTestChunkEdge>> {
+        let store_path = PathBuf::from(&self.inner.root)
+            .join(".soll")
+            .join(&store_name)
+            .join("edges");
+        let edges = soll_store::test_chunk_edges::EdgeStore::load(&store_path)
+            .map_err(|e| napi::Error::from_reason(e.to_string()))?;
+        Ok(edges
+            .into_iter()
+            .map(|e| JsTestChunkEdge {
+                test_path: e.test_path,
+                chunk_path: e.chunk_path,
+                test_content_hash: e.test_content_hash.to_vec(),
+                chunk_content_hash: e.chunk_content_hash.to_vec(),
+                source_files: e.source_files,
+                recorded_urls: e.recorded_urls,
+            })
+            .collect())
+    }
+
+    /// Compacts a named edge store: deduplicates and prunes deleted tests.
+    ///
+    /// Operates on `.soll/<store_name>/edges` inside the git root.
+    #[napi]
+    pub fn compact_edges(
+        &self,
+        store_name: String,
+        current_test_keys: Vec<String>,
+    ) -> napi::Result<()> {
+        let store_path = PathBuf::from(&self.inner.root)
+            .join(".soll")
+            .join(&store_name)
+            .join("edges");
+        soll_store::test_chunk_edges::EdgeStore::compact(&store_path, &current_test_keys)
+            .map_err(|e| napi::Error::from_reason(e.to_string()))
     }
 }
 
@@ -994,6 +1340,7 @@ pub fn compact_test_chunk_edges(
 }
 
 /// Converts a JS byte array to a fixed 8-byte hash, zero-padding if needed.
+#[cfg(not(test))]
 fn vec_to_hash8(bytes: &[u8]) -> [u8; 8] {
     let mut arr = [0u8; 8];
     let len = bytes.len().min(8);

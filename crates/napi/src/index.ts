@@ -21,6 +21,12 @@ export interface GraphOptions {
    * When empty, files are discovered automatically via git.
    */
   include: string[];
+  /**
+   * Provision names to enable before graph construction.
+   * Each name is passed to `SollConfig.enable_provision` (kebab-case,
+   * e.g. `"bundler"`, `"browser-test"`).
+   */
+  enable?: string[];
 }
 
 /** A file node in the affected set. */
@@ -146,6 +152,45 @@ export interface SollInstance {
     hash: string,
     extension: string,
   ): string;
+  /**
+   * Adds a file node to the graph with plugin-scoped tracking.
+   *
+   * The node is created in the live graph and recorded for later
+   * persistence via `commit(pluginName)`.
+   */
+  addNode(path: string, options: { plugin: string; annotations?: Record<string, string> }): void;
+  /**
+   * Adds a directed edge between two files, auto-creating nodes if needed.
+   *
+   * When `options.plugin` is provided, the edge is recorded for later
+   * persistence via `commit(pluginName)`.
+   */
+  addEdge(from: string, to: string, options?: { plugin?: string }): void;
+  /**
+   * Persists plugin-scoped mutations to the plugin store on disk.
+   *
+   * For "browser-test", merges with any existing snapshot. For other
+   * plugins, writes a fresh snapshot replacing the previous one.
+   */
+  commit(pluginName: string): void;
+  /**
+   * Enables browser test selection for a named integration.
+   *
+   * Loads the chunk overlay and recorded test→chunk edges, adding them
+   * as graph edges so `getAffectedFiles` naturally includes test files
+   * that loaded affected chunks. This is the primary API — after calling
+   * `enable("playwright")`, use `getAffectedFiles` without dealing with
+   * overlays or edges.
+   */
+  enable(name: string): void;
+  /** Loads a named overlay from `.soll/<name>` and merges it into the graph. */
+  loadOverlay(name: string): void;
+  /** Appends a test-to-chunk edge to the named edge store at `.soll/<storeName>/edges`. */
+  appendEdge(storeName: string, edge: TestChunkEdge): void;
+  /** Loads all edges from a named edge store, deduplicated (last-write-wins). */
+  loadEdges(storeName: string): TestChunkEdge[];
+  /** Compacts a named edge store: deduplicates and prunes deleted tests. */
+  compactEdges(storeName: string, currentTestKeys: string[]): void;
 }
 
 const { platform, arch } = process;

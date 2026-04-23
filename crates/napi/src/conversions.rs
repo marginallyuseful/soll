@@ -20,6 +20,42 @@ pub struct JsGraphOptions {
     /// When provided, controls which provisions and collectors are active.
     /// When `None`, auto-loads from `soll.toml` at the workspace root.
     pub config: Option<JsSollConfig>,
+    /// Optional list of provision names to enable before graph construction.
+    ///
+    /// Each name is passed to [`SollConfig::enable_provision`], turning on the
+    /// corresponding reducer or analysis feature. Names use kebab-case
+    /// (e.g. `"bundler"`, `"browser-test"`).
+    pub enable: Option<Vec<String>>,
+}
+
+/// Options for the `addNode` NAPI method.
+///
+/// Specifies which plugin owns the node and optional annotation metadata
+/// to attach.
+#[cfg_attr(not(test), napi_derive::napi(object))]
+#[derive(Debug, Clone)]
+pub struct JsAddNodeOptions {
+    /// Plugin name that owns this node (e.g. `"browser-test"`).
+    pub plugin: String,
+    /// Optional string annotations to attach to the node.
+    ///
+    /// Keys are annotation names, values are string payloads serialized
+    /// with [`TypeTag::String`].
+    pub annotations: Option<std::collections::HashMap<String, String>>,
+}
+
+/// Options for the `addEdge` NAPI method when tracking plugin mutations.
+///
+/// When `plugin` is provided, the edge is recorded in the plugin's mutation
+/// set for later persistence via [`commit`].
+#[cfg_attr(not(test), napi_derive::napi(object))]
+#[derive(Debug, Clone)]
+pub struct JsAddEdgeOptions {
+    /// Plugin name that owns this edge (e.g. `"browser-test"`).
+    ///
+    /// When `None`, the edge is added to the graph but not tracked
+    /// for plugin persistence.
+    pub plugin: Option<String>,
 }
 
 /// JavaScript-facing pipeline configuration.
