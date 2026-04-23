@@ -88,15 +88,46 @@ fn snapshot_path(root: &Path, plugin_name: &str) -> PathBuf {
         .join("data")
 }
 
+/// Serialize a [`PluginSnapshot`] to postcard bytes.
+///
+/// This is the pure serialization half of the persistence API, useful for
+/// testing or for callers that manage their own I/O (e.g. writing into a
+/// network buffer or an in-memory store).
+///
+/// # Errors
+///
+/// Returns an `io::Error` if postcard serialization fails.
+pub fn serialize_snapshot(snapshot: &PluginSnapshot) -> io::Result<Vec<u8>> {
+    postcard::to_allocvec(snapshot).map_err(io::Error::other)
+}
+
+/// Deserialize a [`PluginSnapshot`] from postcard bytes.
+///
+/// Returns `Ok(None)` when the stored schema version does not match
+/// [`PLUGIN_STORE_SCHEMA_VERSION`], treating an outdated snapshot as a silent
+/// cache miss rather than an error. This is the preferred eviction behavior:
+/// callers get a clean slate without any special-casing.
+///
+/// Returns `Ok(Some(snapshot))` when deserialization succeeds and the schema
+/// version matches. Returns `Err` on corrupt/unreadable bytes.
+pub fn deserialize_snapshot(bytes: &[u8]) -> io::Result<Option<PluginSnapshot>> {
+    let snapshot: PluginSnapshot = postcard::from_bytes(bytes).map_err(io::Error::other)?;
+    if snapshot.schema_version != PLUGIN_STORE_SCHEMA_VERSION {
+        return Ok(None);
+    }
+    Ok(Some(snapshot))
+}
+
 /// Write a plugin snapshot to disk.
 ///
-/// Serializes `snapshot` with postcard and writes the bytes to
+/// Serializes `snapshot` with [`serialize_snapshot`] and writes the bytes to
 /// `<git-common-dir>/soll/plugins/<plugin_name>/data`, creating all necessary
 /// parent directories if they do not exist.
 ///
 /// # Errors
 ///
-/// Returns an `io::Error` on directory-creation or write failure.
+/// Returns an `io::Error` on serialization, directory-creation, or write
+/// failure.
 pub fn write_snapshot(root: &Path, plugin_name: &str, snapshot: &PluginSnapshot) -> io::Result<()> {
     let path = snapshot_path(root, plugin_name);
 
@@ -104,7 +135,7 @@ pub fn write_snapshot(root: &Path, plugin_name: &str, snapshot: &PluginSnapshot)
         std::fs::create_dir_all(parent)?;
     }
 
-    let bytes = postcard::to_allocvec(snapshot).map_err(io::Error::other)?;
+    let bytes = serialize_snapshot(snapshot)?;
 
     let mut file = std::fs::File::create(&path)?;
     file.write_all(&bytes)
@@ -113,7 +144,9 @@ pub fn write_snapshot(root: &Path, plugin_name: &str, snapshot: &PluginSnapshot)
 /// Read a plugin snapshot from disk.
 ///
 /// Returns `Ok(None)` when no snapshot file exists for the given plugin (first
-/// run or cache eviction). Returns `Ok(Some(snapshot))` on a successful read.
+/// run or cache eviction), or when the stored schema version does not match
+/// [`PLUGIN_STORE_SCHEMA_VERSION`] (silent cache eviction after a format
+/// change). Returns `Ok(Some(snapshot))` on a successful, version-matched read.
 /// Returns `Err` on corrupt data or any IO error other than file-not-found.
 pub fn read_snapshot(root: &Path, plugin_name: &str) -> io::Result<Option<PluginSnapshot>> {
     let path = snapshot_path(root, plugin_name);
@@ -127,6 +160,5 @@ pub fn read_snapshot(root: &Path, plugin_name: &str) -> io::Result<Option<Plugin
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes)?;
 
-    let snapshot = postcard::from_bytes(&bytes).map_err(io::Error::other)?;
-    Ok(Some(snapshot))
+    deserialize_snapshot(&bytes)
 }

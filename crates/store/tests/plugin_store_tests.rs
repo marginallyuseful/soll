@@ -5,8 +5,8 @@
 //! and handle missing files gracefully.
 
 use soll_store::plugin_store::{
-    read_snapshot, write_snapshot, PluginEdge, PluginNode, PluginSnapshot,
-    PLUGIN_STORE_SCHEMA_VERSION,
+    deserialize_snapshot, read_snapshot, serialize_snapshot, write_snapshot, PluginEdge,
+    PluginNode, PluginSnapshot, PLUGIN_STORE_SCHEMA_VERSION,
 };
 use soll_store::types::CachedAnnotation;
 use tempfile::TempDir;
@@ -122,4 +122,68 @@ fn write_creates_directories() {
         .unwrap()
         .expect("snapshot should exist after write");
     assert_eq!(loaded.schema_version, PLUGIN_STORE_SCHEMA_VERSION);
+}
+
+/// Verifies that `read_snapshot` returns `Ok(None)` when the stored snapshot
+/// has a schema version that does not match `PLUGIN_STORE_SCHEMA_VERSION`.
+///
+/// This exercises the silent cache-eviction path: after a format bump callers
+/// get a clean slate instead of an error.
+#[test]
+fn read_returns_none_for_version_mismatch() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+
+    // Write a snapshot with a deliberately wrong schema version.
+    let stale = PluginSnapshot {
+        schema_version: 999,
+        nodes: vec![],
+        edges: vec![],
+    };
+    write_snapshot(root, "versioned-plugin", &stale).unwrap();
+
+    // Reading back must return None, not Some or an error.
+    let result = read_snapshot(root, "versioned-plugin").unwrap();
+    assert!(
+        result.is_none(),
+        "expected Ok(None) for schema version mismatch, got Some"
+    );
+}
+
+/// Verifies that `serialize_snapshot` / `deserialize_snapshot` form a pure
+/// round-trip independent of the filesystem.
+#[test]
+fn serialize_deserialize_round_trip() {
+    let snapshot = PluginSnapshot {
+        schema_version: PLUGIN_STORE_SCHEMA_VERSION,
+        nodes: vec![PluginNode {
+            path: "src/foo.ts".to_owned(),
+            annotations: vec![],
+        }],
+        edges: vec![],
+    };
+
+    let bytes = serialize_snapshot(&snapshot).unwrap();
+    let loaded = deserialize_snapshot(&bytes).unwrap().unwrap();
+
+    assert_eq!(loaded.schema_version, snapshot.schema_version);
+    assert_eq!(loaded.nodes.len(), 1);
+    assert_eq!(loaded.nodes[0].path, "src/foo.ts");
+}
+
+/// Verifies that `deserialize_snapshot` returns `Ok(None)` for version mismatches
+/// without touching the filesystem.
+#[test]
+fn deserialize_returns_none_for_version_mismatch() {
+    let stale = PluginSnapshot {
+        schema_version: 999,
+        nodes: vec![],
+        edges: vec![],
+    };
+    let bytes = serialize_snapshot(&stale).unwrap();
+    let result = deserialize_snapshot(&bytes).unwrap();
+    assert!(
+        result.is_none(),
+        "expected Ok(None) for schema version mismatch in deserialize_snapshot"
+    );
 }
