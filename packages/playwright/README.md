@@ -34,11 +34,14 @@ The fixture handles everything automatically:
 ```typescript
 export const test = base.extend({
   ...sollFixtures,
-  sollConfig: [{
-    alwaysRun: ["**/visual-*.spec.ts"],
-    runAllTriggers: ["playwright.config.*", ".env*"],
-    inScopeOrigins: ["http://api.local:4000"],
-  }, { option: true }],
+  sollConfig: [
+    {
+      alwaysRun: ["**/visual-*.spec.ts"],
+      runAllTriggers: ["playwright.config.*", ".env*"],
+      inScopeOrigins: ["http://api.local:4000"],
+    },
+    { option: true },
+  ],
 });
 ```
 

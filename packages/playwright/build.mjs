@@ -22,12 +22,7 @@ const __dirname = new URL(".", import.meta.url).pathname;
 const repoRoot = resolve(__dirname, "..", "..");
 const distDir = resolve(__dirname, "dist");
 
-const SOURCE_FILES = [
-  "src/index.ts",
-  "src/fixture.ts",
-  "src/url-filter.ts",
-  "src/types.ts",
-];
+const SOURCE_FILES = ["src/index.ts", "src/fixture.ts", "src/url-filter.ts", "src/types.ts"];
 
 const workspacePackages = getWorkspacePackages(repoRoot);
 

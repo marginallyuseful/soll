@@ -26,13 +26,13 @@
   "dependencies": {
     "@marginallyuseful/soll-native": "workspace:*"
   },
-  "peerDependencies": {
-    "@playwright/test": ">=1.40.0"
-  },
   "devDependencies": {
     "@marginallyuseful/soll-build-tools": "workspace:*",
     "@playwright/test": "^1.52.0",
     "oxc-transform": "^0.126.0",
     "typescript": "^5.0.0"
+  },
+  "peerDependencies": {
+    "@playwright/test": ">=1.40.0"
   }
 }

@@ -26,13 +26,13 @@
   "dependencies": {
     "@marginallyuseful/soll-native": "workspace:*"
   },
-  "peerDependencies": {
-    "vite": ">=5.0.0"
-  },
   "devDependencies": {
     "@marginallyuseful/soll-build-tools": "workspace:*",
     "oxc-transform": "^0.126.0",
     "typescript": "^5.0.0",
     "vite": "^6.0.0"
+  },
+  "peerDependencies": {
+    "vite": ">=5.0.0"
   }
 }
