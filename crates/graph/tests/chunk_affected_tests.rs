@@ -3,7 +3,7 @@
 //! Verifies that `AffectedSet::compute` correctly propagates through
 //! chunk nodes (annotated with `kind: "chunk"`) to find affected tests.
 
-use soll_core::annotations::Annotations;
+use soll_core::annotations::{AnnotationKey, Annotations, TypeTag};
 use soll_core::path::RootRelativePath;
 use soll_core::{FileId, Interner};
 use soll_graph::affected::AffectedSet;
@@ -54,11 +54,15 @@ fn merge_adds_chunk_nodes_and_edges() {
     // Chunk node exists with kind annotation.
     let chunk_id = interner.lookup("dist/assets/checkout-a1b2.js").unwrap();
     let chunk_node = graph.node(FileId::new(chunk_id)).unwrap();
-    let kind: String = chunk_node.annotations.get("kind").unwrap();
+    const KIND_KEY: AnnotationKey<String> = AnnotationKey::new("kind", TypeTag::String);
+    const HASH_KEY: AnnotationKey<[u8; 8]> =
+        AnnotationKey::new("content_hash", TypeTag::ContentHash8);
+
+    let kind: String = chunk_node.annotations.get(&KIND_KEY).unwrap();
     assert_eq!(kind, "chunk");
 
     // Content hash stored.
-    let hash: [u8; 8] = chunk_node.annotations.get("content_hash").unwrap();
+    let hash: [u8; 8] = chunk_node.annotations.get(&HASH_KEY).unwrap();
     assert_eq!(hash, [0xaa; 8]);
 
     // Edge from chunk → source file exists.

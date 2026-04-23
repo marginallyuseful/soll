@@ -98,6 +98,11 @@ fn deserialize_by_tag(tag: TypeTag, bytes: &[u8]) -> Option<serde_json::Value> {
         TypeTag::BunConfig => try_deser::<BunTestConfig>(bytes),
         TypeTag::VecSpringRoute => try_deser::<Vec<SpringRoute>>(bytes),
         TypeTag::VecKotlinDeclaration => try_deser::<Vec<KotlinDeclaration>>(bytes),
+        TypeTag::ContentHash8 => {
+            let v: [u8; 8] = postcard::from_bytes(bytes).ok()?;
+            let hex: String = v.iter().map(|b| format!("{b:02x}")).collect();
+            serde_json::to_value(hex).ok()
+        }
     }
 }
 

@@ -29,8 +29,7 @@ pub struct ChunkOverlay {
 
 /// Writes a chunk overlay to the given writer as postcard bytes.
 pub fn write_overlay(writer: &mut dyn Write, overlay: &ChunkOverlay) -> std::io::Result<()> {
-    let bytes = postcard::to_allocvec(overlay)
-        .map_err(std::io::Error::other)?;
+    let bytes = postcard::to_allocvec(overlay).map_err(std::io::Error::other)?;
     writer.write_all(&bytes)
 }
 

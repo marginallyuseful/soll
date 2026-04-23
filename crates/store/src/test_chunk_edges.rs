@@ -35,8 +35,7 @@ pub struct EdgeStore;
 impl EdgeStore {
     /// Appends a single edge to the store file. Concurrent-safe via `O_APPEND`.
     pub fn append(store_path: &Path, edge: &TestChunkEdge) -> std::io::Result<()> {
-        let bytes = postcard::to_allocvec(edge)
-            .map_err(std::io::Error::other)?;
+        let bytes = postcard::to_allocvec(edge).map_err(std::io::Error::other)?;
         let len = (bytes.len() as u32).to_le_bytes();
 
         if let Some(parent) = store_path.parent() {
@@ -95,8 +94,7 @@ impl EdgeStore {
 
         for edge in edges {
             if current.contains(edge.test_path.as_str()) {
-                let bytes = postcard::to_allocvec(&edge)
-                    .map_err(std::io::Error::other)?;
+                let bytes = postcard::to_allocvec(&edge).map_err(std::io::Error::other)?;
                 let len = (bytes.len() as u32).to_le_bytes();
                 writer.write_all(&len)?;
                 writer.write_all(&bytes)?;

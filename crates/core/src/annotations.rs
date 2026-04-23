@@ -73,6 +73,8 @@ pub enum TypeTag {
     VecSpringRoute = 20,
     /// `Vec<KotlinDeclaration>`
     VecKotlinDeclaration = 21,
+    /// `[u8; 8]` — fixed-size content hash for chunk overlay nodes.
+    ContentHash8 = 22,
 }
 
 impl TypeTag {
@@ -104,6 +106,7 @@ impl TypeTag {
             19 => Some(TypeTag::BunConfig),
             20 => Some(TypeTag::VecSpringRoute),
             21 => Some(TypeTag::VecKotlinDeclaration),
+            22 => Some(TypeTag::ContentHash8),
             _ => None,
         }
     }
