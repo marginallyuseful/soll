@@ -253,6 +253,25 @@ impl ImportGraph {
         self.imports.get(&id).is_none_or(|v| v.is_empty())
     }
 
+    /// Removes a file node and all associated edges from the graph.
+    ///
+    /// Removes the node entry, its forward and reverse adjacency lists, and
+    /// cleans references to this node from other nodes' adjacency lists.
+    /// Edge arena entries are not reclaimed (they become unreachable).
+    pub fn remove_node(&mut self, id: FileId) {
+        self.nodes.remove(&id);
+        self.imports.remove(&id);
+        self.imported_by.remove(&id);
+        // Clean references from other nodes' forward lists (edges targeting this node).
+        for indices in self.imports.values_mut() {
+            indices.retain(|&idx| self.edges[idx as usize].to != id);
+        }
+        // Clean references from other nodes' reverse lists (edges originating from this node).
+        for indices in self.imported_by.values_mut() {
+            indices.retain(|&idx| self.edges[idx as usize].from != id);
+        }
+    }
+
     /// Iterates over all file nodes in the graph.
     pub fn nodes(&self) -> impl Iterator<Item = &FileNode> {
         self.nodes.values()

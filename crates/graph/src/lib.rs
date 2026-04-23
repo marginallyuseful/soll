@@ -8,6 +8,7 @@
 pub mod affected;
 pub mod base_build;
 pub mod cached_builder;
+pub mod chunk_merge;
 pub mod compose;
 pub mod cycles;
 pub mod facts_pipeline;
