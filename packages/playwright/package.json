@@ -1,0 +1,38 @@
+{
+  "name": "@marginallyuseful/soll-playwright",
+  "version": "0.1.0",
+  "description": "Playwright integration for soll — scope E2E test runs to affected files",
+  "type": "module",
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
+    }
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "bun test",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@marginallyuseful/soll-native": "workspace:*"
+  },
+  "peerDependencies": {
+    "@playwright/test": ">=1.40.0"
+  },
+  "devDependencies": {
+    "@marginallyuseful/soll-build-tools": "workspace:*",
+    "@playwright/test": "^1.52.0",
+    "oxc-transform": "^0.126.0",
+    "typescript": "^5.0.0"
+  }
+}
