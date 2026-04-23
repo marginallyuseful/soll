@@ -1,0 +1,132 @@
+//! Generic plugin store for persisting plugin-contributed graph data.
+//!
+//! Plugins such as `BundlerReducer` and `BrowserTestReducer` contribute extra
+//! nodes and edges to the import graph. This module provides a single,
+//! consistent place to persist and restore that data across runs so that
+//! graph construction can be incremental.
+//!
+//! Each plugin writes to its own isolated directory:
+//! `<git-common-dir>/soll/plugins/<plugin-name>/data`
+//!
+//! The snapshot is serialized with postcard for compact, deterministic binary
+//! output. On load, `Ok(None)` is returned when no snapshot exists yet (first
+//! run), so callers can treat absence as an empty baseline without special-casing.
+
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use soll_git_odb::GitOdb;
+
+use crate::types::CachedAnnotation;
+
+/// Schema version for the plugin store format.
+///
+/// Bump this whenever the serialized layout changes in a backwards-incompatible
+/// way. Readers should reject (or ignore) data whose version does not match.
+pub const PLUGIN_STORE_SCHEMA_VERSION: u32 = 1;
+
+/// A single plugin-contributed node in the import graph.
+///
+/// Nodes carry a workspace-relative path (used as the graph node identity) plus
+/// any annotations the plugin wants to attach. Annotations are stored as raw
+/// postcard bytes so the store crate need not know the plugin's annotation types.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PluginNode {
+    /// Workspace-relative path to the file (or virtual node) this represents.
+    pub path: String,
+    /// Plugin-contributed annotations in cached format.
+    ///
+    /// Each entry stores the annotation key and its raw postcard-serialized
+    /// value bytes, reusing [`CachedAnnotation`] so the encoding is consistent
+    /// with the fact-cache format.
+    pub annotations: Vec<CachedAnnotation>,
+}
+
+/// A directed edge between two plugin-contributed nodes.
+///
+/// Both `from` and `to` are workspace-relative paths that must correspond to
+/// nodes in the graph (either plugin nodes or regular source file nodes).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PluginEdge {
+    /// Workspace-relative path of the source node (the importer / parent).
+    pub from: String,
+    /// Workspace-relative path of the target node (the importee / child).
+    pub to: String,
+}
+
+/// A complete snapshot of all nodes and edges contributed by a single plugin.
+///
+/// Written after each build/analysis pass and read at the start of the next
+/// run to seed the graph with the plugin's previously-computed data. The
+/// `schema_version` field guards against loading stale data after a format
+/// change.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PluginSnapshot {
+    /// Schema version — must equal [`PLUGIN_STORE_SCHEMA_VERSION`] to be used.
+    pub schema_version: u32,
+    /// All nodes contributed by this plugin.
+    pub nodes: Vec<PluginNode>,
+    /// All directed edges contributed by this plugin.
+    pub edges: Vec<PluginEdge>,
+}
+
+/// Resolve the path where a plugin's snapshot file is stored.
+///
+/// Uses the git common directory when available so the store is shared across
+/// worktrees. Falls back to `<root>/.git/soll/plugins/<name>/data` when the
+/// git common directory cannot be determined (e.g. outside a git repo or in
+/// tests using a plain temporary directory).
+fn snapshot_path(root: &Path, plugin_name: &str) -> PathBuf {
+    let base = GitOdb::open(root)
+        .map(|odb| odb.git_common_dir())
+        .unwrap_or_else(|| root.join(".git"));
+
+    base.join("soll")
+        .join("plugins")
+        .join(plugin_name)
+        .join("data")
+}
+
+/// Write a plugin snapshot to disk.
+///
+/// Serializes `snapshot` with postcard and writes the bytes to
+/// `<git-common-dir>/soll/plugins/<plugin_name>/data`, creating all necessary
+/// parent directories if they do not exist.
+///
+/// # Errors
+///
+/// Returns an `io::Error` on directory-creation or write failure.
+pub fn write_snapshot(root: &Path, plugin_name: &str, snapshot: &PluginSnapshot) -> io::Result<()> {
+    let path = snapshot_path(root, plugin_name);
+
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+
+    let bytes = postcard::to_allocvec(snapshot).map_err(io::Error::other)?;
+
+    let mut file = std::fs::File::create(&path)?;
+    file.write_all(&bytes)
+}
+
+/// Read a plugin snapshot from disk.
+///
+/// Returns `Ok(None)` when no snapshot file exists for the given plugin (first
+/// run or cache eviction). Returns `Ok(Some(snapshot))` on a successful read.
+/// Returns `Err` on corrupt data or any IO error other than file-not-found.
+pub fn read_snapshot(root: &Path, plugin_name: &str) -> io::Result<Option<PluginSnapshot>> {
+    let path = snapshot_path(root, plugin_name);
+
+    let mut file = match std::fs::File::open(&path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+
+    let snapshot = postcard::from_bytes(&bytes).map_err(io::Error::other)?;
+    Ok(Some(snapshot))
+}
