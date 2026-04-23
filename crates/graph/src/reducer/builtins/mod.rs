@@ -8,6 +8,9 @@ pub mod barrel_classifier;
 /// Bun test configuration graph reduction — wires bunfig.toml, preload scripts,
 /// env files, and test files into the import graph.
 pub mod bun_config;
+/// Bundler plugin graph reduction — materializes chunk nodes and chunk→source
+/// edges from the bundler plugin snapshot into the import graph.
+pub mod bundler;
 /// Exact-match specifier resolution for root-relative, fully-specified imports.
 pub mod exact_match;
 /// TypeScript extension probing for specifier resolution.
