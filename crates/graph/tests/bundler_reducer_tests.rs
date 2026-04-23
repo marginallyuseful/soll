@@ -320,4 +320,15 @@ fn reduce_replaces_previous_chunk_nodes() {
         graph.node(v1_fid).is_none(),
         "v1 chunk node should have been removed by second run"
     );
+
+    // Exactly one chunk node must exist — confirming full replacement, not
+    // accumulation: v1 was removed and v2 was added, leaving a total of 1.
+    let chunk_count = graph
+        .nodes()
+        .filter(|n| n.annotations.get(&CHUNK_KIND_KEY).as_deref() == Some(CHUNK_KIND_VALUE))
+        .count();
+    assert_eq!(
+        chunk_count, 1,
+        "exactly one chunk node should remain after replacement (got {chunk_count})"
+    );
 }
