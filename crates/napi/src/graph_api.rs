@@ -458,6 +458,24 @@ impl SollInner {
         self.result.graph.remove_edge(from_id, to_id);
     }
 
+    /// Merges a chunk overlay from disk into the current graph.
+    ///
+    /// Clears any existing chunk nodes, then adds new chunk nodes and edges
+    /// from the overlay. After this call, `get_affected_files` will traverse
+    /// through chunk nodes.
+    pub fn merge_chunk_overlay(&mut self, overlay_path: &str) -> Result<(), String> {
+        let path = std::path::PathBuf::from(overlay_path);
+        let mut file = std::fs::File::open(&path).map_err(|e| e.to_string())?;
+        let overlay =
+            soll_store::chunk_overlay::read_overlay(&mut file).map_err(|e| e.to_string())?;
+        soll_graph::chunk_merge::merge_chunk_overlay(
+            &mut self.result.graph,
+            &mut self.result.interner,
+            &overlay,
+        );
+        Ok(())
+    }
+
     /// Resolves a path to an existing [`FileId`], or returns `None`.
     fn resolve_file_id(&self, path: &str) -> Option<FileId> {
         let rel = to_root_relative(path, &self.root);
@@ -738,6 +756,17 @@ impl Soll {
         Ok(())
     }
 
+    /// Merges a chunk overlay from disk into the current graph.
+    ///
+    /// Clears existing chunk nodes, adds new chunk nodes + edges from the file.
+    /// After this, `getAffectedFiles` will traverse through chunk nodes.
+    #[napi]
+    pub fn merge_chunk_overlay(&mut self, overlay_path: String) -> napi::Result<()> {
+        self.inner
+            .merge_chunk_overlay(&overlay_path)
+            .map_err(napi::Error::from_reason)
+    }
+
     /// Rebuilds the graph after file changes.
     ///
     /// Invalidates the given files in the facts cache and rebuilds the graph.
@@ -846,4 +875,128 @@ pub fn get_changed_files(root: String, base_branch: Option<String>) -> napi::Res
         .into_iter()
         .map(|p| p.to_string_lossy().to_string())
         .collect())
+}
+
+// ── Chunk overlay and test-chunk edge store ─────────────────────────────────
+
+/// A single chunk entry for writing a chunk overlay from JavaScript.
+#[cfg(not(test))]
+#[napi_derive::napi(object)]
+pub struct JsChunkEntry {
+    /// Git-root-relative path to the output chunk.
+    pub chunk_path: String,
+    /// 8-byte content hash of the chunk file.
+    pub content_hash: Vec<u8>,
+    /// Git-root-relative paths to all source files in this chunk.
+    pub source_files: Vec<String>,
+}
+
+/// Writes a chunk overlay file from JavaScript-provided data.
+///
+/// Called by bundler plugins after each build. The overlay file is read
+/// by `mergeChunkOverlay` on the Soll instance during test initialization.
+#[cfg(not(test))]
+#[napi_derive::napi]
+pub fn write_chunk_overlay(store_path: String, chunks: Vec<JsChunkEntry>) -> napi::Result<()> {
+    let overlay = soll_store::chunk_overlay::ChunkOverlay {
+        schema_version: 1,
+        chunks: chunks
+            .into_iter()
+            .map(|c| soll_store::chunk_overlay::ChunkEntry {
+                chunk_path: c.chunk_path,
+                content_hash: vec_to_hash8(&c.content_hash),
+                source_files: c.source_files,
+            })
+            .collect(),
+    };
+    let path = std::path::PathBuf::from(&store_path);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| napi::Error::from_reason(e.to_string()))?;
+    }
+    let mut file =
+        std::fs::File::create(&path).map_err(|e| napi::Error::from_reason(e.to_string()))?;
+    soll_store::chunk_overlay::write_overlay(&mut file, &overlay)
+        .map_err(|e| napi::Error::from_reason(e.to_string()))
+}
+
+/// A single test→chunk edge for the edge store.
+#[cfg(not(test))]
+#[napi_derive::napi(object)]
+pub struct JsTestChunkEdge {
+    /// Composite key: `${testPath}::${project}`.
+    pub test_path: String,
+    /// Git-root-relative chunk path.
+    pub chunk_path: String,
+    /// Content hash of the test file at recording time.
+    pub test_content_hash: Vec<u8>,
+    /// Content hash of the chunk file at recording time.
+    pub chunk_content_hash: Vec<u8>,
+    /// Resolved source files for conservative fallback on stale edges.
+    pub source_files: Vec<String>,
+    /// Origin-stripped URLs recorded during the test.
+    pub recorded_urls: Vec<String>,
+}
+
+/// Appends a test→chunk edge to the edge store. Concurrent-safe.
+///
+/// Called by the Playwright fixture after a test runs to record
+/// which chunks the test loaded.
+#[cfg(not(test))]
+#[napi_derive::napi]
+pub fn append_test_chunk_edge(store_path: String, edge: JsTestChunkEdge) -> napi::Result<()> {
+    let rust_edge = soll_store::test_chunk_edges::TestChunkEdge {
+        test_path: edge.test_path,
+        chunk_path: edge.chunk_path,
+        test_content_hash: vec_to_hash8(&edge.test_content_hash),
+        chunk_content_hash: vec_to_hash8(&edge.chunk_content_hash),
+        source_files: edge.source_files,
+        recorded_urls: edge.recorded_urls,
+    };
+    soll_store::test_chunk_edges::EdgeStore::append(
+        &std::path::PathBuf::from(store_path),
+        &rust_edge,
+    )
+    .map_err(|e| napi::Error::from_reason(e.to_string()))
+}
+
+/// Loads all test→chunk edges, deduplicated (last-write-wins).
+#[cfg(not(test))]
+#[napi_derive::napi]
+pub fn load_test_chunk_edges(store_path: String) -> napi::Result<Vec<JsTestChunkEdge>> {
+    let edges =
+        soll_store::test_chunk_edges::EdgeStore::load(&std::path::PathBuf::from(&store_path))
+            .map_err(|e| napi::Error::from_reason(e.to_string()))?;
+    Ok(edges
+        .into_iter()
+        .map(|e| JsTestChunkEdge {
+            test_path: e.test_path,
+            chunk_path: e.chunk_path,
+            test_content_hash: e.test_content_hash.to_vec(),
+            chunk_content_hash: e.chunk_content_hash.to_vec(),
+            source_files: e.source_files,
+            recorded_urls: e.recorded_urls,
+        })
+        .collect())
+}
+
+/// Compacts the edge store: deduplicates and prunes deleted tests.
+#[cfg(not(test))]
+#[napi_derive::napi]
+pub fn compact_test_chunk_edges(
+    store_path: String,
+    current_test_keys: Vec<String>,
+) -> napi::Result<()> {
+    soll_store::test_chunk_edges::EdgeStore::compact(
+        &std::path::PathBuf::from(store_path),
+        &current_test_keys,
+    )
+    .map_err(|e| napi::Error::from_reason(e.to_string()))
+}
+
+/// Converts a JS byte array to a fixed 8-byte hash, zero-padding if needed.
+fn vec_to_hash8(bytes: &[u8]) -> [u8; 8] {
+    let mut arr = [0u8; 8];
+    let len = bytes.len().min(8);
+    arr[..len].copy_from_slice(&bytes[..len]);
+    arr
 }

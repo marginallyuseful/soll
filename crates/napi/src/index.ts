@@ -72,11 +72,41 @@ export interface ParsedHeader {
   hash: string | null;
 }
 
+/** A chunk entry for writing a chunk overlay. */
+export interface ChunkEntry {
+  /** Git-root-relative path to the output chunk. */
+  chunkPath: string;
+  /** 8-byte content hash of the chunk file. */
+  contentHash: number[];
+  /** Git-root-relative paths to all source files in this chunk. */
+  sourceFiles: string[];
+}
+
+/** A test→chunk edge with content hashes for cache validity. */
+export interface TestChunkEdge {
+  /** Composite key: `${testPath}::${project}`. */
+  testPath: string;
+  /** Git-root-relative chunk path. */
+  chunkPath: string;
+  /** Content hash of the test file at recording time. */
+  testContentHash: number[];
+  /** Content hash of the chunk file at recording time. */
+  chunkContentHash: number[];
+  /** Resolved source files for conservative fallback on stale edges. */
+  sourceFiles: string[];
+  /** Origin-stripped URLs recorded during the test. */
+  recordedUrls: string[];
+}
+
 /** Shape of the native addon exports loaded from the .node binary. */
 interface NativeBindings {
   Soll: new (options: GraphOptions) => SollInstance;
   getGitRoot: (dir?: string) => string;
   getChangedFiles: (root: string, baseBranch?: string) => string[];
+  writeChunkOverlay: (storePath: string, chunks: ChunkEntry[]) => void;
+  appendTestChunkEdge: (storePath: string, edge: TestChunkEdge) => void;
+  loadTestChunkEdges: (storePath: string) => TestChunkEdge[];
+  compactTestChunkEdges: (storePath: string, currentTestKeys: string[]) => void;
 }
 
 /** Instance returned by `new Soll(options)`. */
@@ -84,6 +114,8 @@ export interface SollInstance {
   readonly graph: GraphResult;
   rebuild(changedFiles: string[]): GraphResult;
   getAffectedFiles(changedFiles: string[]): AffectedResult;
+  /** Merges a chunk overlay from disk into the graph. */
+  mergeChunkOverlay(overlayPath: string): void;
   getFiles(): string[];
   /**
    * Returns all file paths identified as test entry points.
@@ -239,5 +271,35 @@ export const getGitRoot: (dir?: string) => string = nativeBinding.getGitRoot;
  */
 export const getChangedFiles: (root: string, baseBranch?: string) => string[] =
   nativeBinding.getChangedFiles;
+
+/**
+ * Writes a chunk overlay file from JavaScript-provided data.
+ *
+ * Called by bundler plugins after each build. The overlay file is read
+ * by `mergeChunkOverlay` on the Soll instance during test initialization.
+ */
+export const writeChunkOverlay: (storePath: string, chunks: ChunkEntry[]) => void =
+  nativeBinding.writeChunkOverlay;
+
+/**
+ * Appends a test→chunk edge to the edge store. Concurrent-safe.
+ *
+ * Called by the Playwright fixture after a test runs to record
+ * which chunks the test loaded.
+ */
+export const appendTestChunkEdge: (storePath: string, edge: TestChunkEdge) => void =
+  nativeBinding.appendTestChunkEdge;
+
+/**
+ * Loads all test→chunk edges, deduplicated (last-write-wins).
+ */
+export const loadTestChunkEdges: (storePath: string) => TestChunkEdge[] =
+  nativeBinding.loadTestChunkEdges;
+
+/**
+ * Compacts the edge store: deduplicates and prunes deleted tests.
+ */
+export const compactTestChunkEdges: (storePath: string, currentTestKeys: string[]) => void =
+  nativeBinding.compactTestChunkEdges;
 
 export default nativeBinding;
