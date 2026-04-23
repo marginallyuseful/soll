@@ -7,8 +7,8 @@
  */
 
 import type { Plugin, ResolvedConfig } from "vite";
-import { getGitRoot, writeChunkOverlay } from "-/crates/napi/src/index.ts";
-import type { ChunkEntry } from "-/crates/napi/src/index.ts";
+import { Soll, getGitRoot } from "-/crates/napi/src/index.ts";
+import type { SollInstance } from "-/crates/napi/src/index.ts";
 import { toGitRelative } from "./path-utils.ts";
 import * as path from "path";
 import * as crypto from "crypto";
@@ -32,6 +32,7 @@ export interface SollViteConfig {
 export default function soll(config: SollViteConfig = {}): Plugin {
   let gitRoot: string;
   let resolvedConfig: ResolvedConfig;
+  let sollInstance: SollInstance | undefined;
 
   return {
     name: "soll",
@@ -40,6 +41,7 @@ export default function soll(config: SollViteConfig = {}): Plugin {
       resolvedConfig = cfg;
       try {
         gitRoot = config.root ?? getGitRoot(cfg.root);
+        sollInstance = new Soll({ root: gitRoot, include: [], enable: ["bundler"] });
       } catch {
         // Outside a git repo — plugin is a no-op.
         gitRoot = "";
@@ -47,11 +49,10 @@ export default function soll(config: SollViteConfig = {}): Plugin {
     },
 
     writeBundle(options, bundle) {
-      if (!gitRoot) return;
+      if (!gitRoot || !sollInstance) return;
 
       const outDir = options.dir ?? resolvedConfig.build.outDir;
       const absOutDir = path.resolve(resolvedConfig.root, outDir);
-      const chunks: ChunkEntry[] = [];
 
       for (const [fileName, chunk] of Object.entries(bundle)) {
         if (chunk.type !== "chunk") continue;
@@ -62,7 +63,7 @@ export default function soll(config: SollViteConfig = {}): Plugin {
 
         // Content hash from chunk source (8 bytes).
         const hash = crypto.createHash("sha256").update(chunk.code).digest();
-        const contentHash = Array.from(hash.subarray(0, 8));
+        const contentHash = Buffer.from(hash.subarray(0, 8)).toString("hex");
 
         // Extract source files from the chunk's module list.
         // Vite module IDs in OutputChunk.modules are absolute paths.
@@ -74,15 +75,19 @@ export default function soll(config: SollViteConfig = {}): Plugin {
           }
         }
 
-        if (sourceFiles.length > 0) {
-          chunks.push({ chunkPath, contentHash, sourceFiles });
+        if (sourceFiles.length === 0) continue;
+
+        sollInstance.addNode(chunkPath, {
+          plugin: "bundler",
+          annotations: { type: "chunk", contentHash },
+        });
+
+        for (const sourcePath of sourceFiles) {
+          sollInstance.addEdge(chunkPath, sourcePath, { plugin: "bundler" });
         }
       }
 
-      if (chunks.length > 0) {
-        const overlayPath = path.join(gitRoot, ".soll", "chunk-overlay");
-        writeChunkOverlay(overlayPath, chunks);
-      }
+      sollInstance.commit("bundler");
     },
   };
 }
