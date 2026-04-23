@@ -9,6 +9,7 @@
 //! re-interning on warm starts.
 
 pub mod blob_store;
+pub mod chunk_overlay;
 pub mod gc;
 pub mod git_cache;
 pub mod manifest;
