@@ -14,6 +14,7 @@ pub mod gc;
 pub mod git_cache;
 pub mod manifest;
 pub mod pack;
+pub mod test_chunk_edges;
 pub mod traits;
 pub mod types;
 
