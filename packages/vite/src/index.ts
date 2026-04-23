@@ -2,8 +2,8 @@
  * @soll/vite — Vite plugin for soll.
  *
  * Extracts chunk→source file mappings from Vite's module graph
- * and writes a chunk overlay for browser test selection. The overlay
- * is consumed by the Playwright fixture via `mergeChunkOverlay()`.
+ * and writes a bundler plugin snapshot for browser test selection.
+ * The snapshot is consumed by the Playwright fixture via `enable("playwright")`.
  */
 
 import type { Plugin, ResolvedConfig } from "vite";
