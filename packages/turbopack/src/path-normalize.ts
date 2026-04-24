@@ -21,6 +21,7 @@ export function normalizeTurbopackSource(source: string): string | null {
   if (!source.startsWith(PROJECT_PREFIX)) return null;
 
   let path = source.slice(PROJECT_PREFIX.length);
+  if (!path) return null;
 
   if (path.endsWith(PROXY_SUFFIX)) {
     path = path.slice(0, -PROXY_SUFFIX.length);
