@@ -19,7 +19,7 @@
     }
   },
   "scripts": {
-    "build": "node ../../packages/build-tools/cli.mjs",
+    "build": "soll-build",
     "test": "bun test",
     "typecheck": "tsc --noEmit"
   },
