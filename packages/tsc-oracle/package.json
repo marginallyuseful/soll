@@ -9,7 +9,7 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "scripts": {
-    "build": "node build.mjs",
+    "build": "soll-build",
     "test": "bun test",
     "typecheck": "tsc"
   },
