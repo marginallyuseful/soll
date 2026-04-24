@@ -36,6 +36,10 @@ describe("normalizeTurbopackSource", () => {
     expect(normalizeTurbopackSource("./src/app.tsx")).toBeNull();
   });
 
+  test("discards empty path after prefix strip", () => {
+    expect(normalizeTurbopackSource("turbopack:///[project]/")).toBeNull();
+  });
+
   test("preserves monorepo-relative paths", () => {
     expect(normalizeTurbopackSource("turbopack:///[project]/sites/landing/src/app/page.tsx")).toBe(
       "sites/landing/src/app/page.tsx",
