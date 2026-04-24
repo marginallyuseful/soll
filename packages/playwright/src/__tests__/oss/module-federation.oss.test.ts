@@ -195,27 +195,41 @@ describe("module-federation/vite | SC-BT-03 multiple remotes to one host test", 
 
 // ── SC-BT-04: Non-source change with chunk edges ────────────────────────────
 //
-// Scenario:  Change package.json.  Chunk edges should not cause false positives.
+// Scenario:  Change a non-source file.  Chunk edges should not cause false
+//            positives for the chunk-bridged test.
 //
-// Why:       Non-source changes must not trigger any tests even when the graph
-//            has chunk overlay edges.
+// Why:       Non-source changes must not propagate through chunk overlay edges
+//            to trigger e2e tests.
+//
+// Note:      package.json and README.md may have legitimate importers in some
+//            repos (e.g. vite configs that resolve package.json).  The changed
+//            file itself and its direct importers are correctly in the affected
+//            set — the assertion checks that the chunk-bridged test is NOT.
 
 describe("module-federation/vite | SC-BT-04 non-source change with chunks", () => {
-  test("package.json change does not affect chunk-bridged tests", () => {
+  test("non-source change does not propagate through chunks to e2e test", () => {
     if (!ossEnabled() || !buildNativeAvailable()) return;
     if (sourceFiles.length === 0) return;
 
     const scope = new Soll({ root: repoRoot, include: [], enable: [] });
 
-    // Set up chunk bridge.
+    // Set up chunk bridge from a source file to a test.
     const srcRel = toGitRelative(sourceFiles[0]!, repoRoot);
     const testRel = "tests/test.spec.ts";
     scope.addNode("dist/chunk.js", { plugin: "bundler", annotations: { type: "chunk" } });
     scope.addEdge("dist/chunk.js", srcRel, { plugin: "bundler" });
     scope.addEdge(testRel, "dist/chunk.js", { plugin: "browser-test" });
 
-    // Change non-source file.
+    // Change a non-source file — the bridged test must NOT be reached.
     const affected = scope.getAffectedFiles(["package.json"]);
-    expect(affected.affectedFiles.length).toBe(0);
+    const affectedPaths = new Set(affected.affectedFiles.map((f) => f.path));
+
+    console.log(
+      `[SC-BT-04] Changed: package.json\n` +
+        `          Total affected: ${affected.affectedFiles.length}\n` +
+        `          Bridged test affected: ${affectedPaths.has(testRel)}`,
+    );
+
+    expect(affectedPaths.has(testRel)).toBe(false);
   });
 });

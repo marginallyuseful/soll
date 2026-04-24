@@ -47,6 +47,8 @@ let repoRoot: string;
 let allFiles: string[];
 let e2eTestFiles: string[];
 let sourceFiles: string[];
+/** Playground e2e tests — only files under playground/**\/__tests__/. */
+let playgroundTestFiles: string[];
 
 beforeAll(async () => {
   await probeBuildNative();
@@ -60,9 +62,17 @@ beforeAll(async () => {
   e2eTestFiles = identifyE2eTestFiles(allFiles, repoRoot);
   sourceFiles = identifySourceFiles(allFiles, repoRoot);
 
+  // Playground e2e tests import ~utils (a Playwright page), NOT source.
+  // Unit tests inside packages/vite/src/**/__tests__/ DO import source
+  // and would produce false positives for the disconnection test.
+  playgroundTestFiles = e2eTestFiles.filter((f) =>
+    toGitRelative(f, repoRoot).startsWith("playground/"),
+  );
+
   console.log(
     `[vite-playground] ${allFiles.length} TS files, ` +
-      `${sourceFiles.length} source files, ${e2eTestFiles.length} e2e test files`,
+      `${sourceFiles.length} source files, ${e2eTestFiles.length} e2e test files ` +
+      `(${playgroundTestFiles.length} playground tests)`,
   );
 }, 300_000);
 
@@ -76,11 +86,11 @@ beforeAll(async () => {
 //            e2e tests to source files they load via HTTP.
 
 describe("vitejs/vite | SC-BT-01 without chunks, e2e tests are disconnected", () => {
-  test("e2e test files exist in the repo", () => {
+  test("playground e2e test files exist in the repo", () => {
     if (!ossEnabled()) return void console.log(`SKIP: ${SKIP_REASON_ENV}`);
     if (!buildNativeAvailable()) return void console.log(`SKIP: ${SKIP_REASON_NATIVE}`);
-    expect(e2eTestFiles.length).toBeGreaterThan(0);
-    console.log(`[SC-BT-01] Found ${e2eTestFiles.length} e2e test files`);
+    expect(playgroundTestFiles.length).toBeGreaterThan(0);
+    console.log(`[SC-BT-01] Found ${playgroundTestFiles.length} playground e2e test files`);
   });
 
   test("source files exist in the repo", () => {
@@ -90,13 +100,16 @@ describe("vitejs/vite | SC-BT-01 without chunks, e2e tests are disconnected", ()
     console.log(`[SC-BT-01] Found ${sourceFiles.length} source files`);
   });
 
-  test("changing a source file does not affect e2e tests via import graph alone", () => {
+  test("changing a vite core source file does not affect playground e2e tests", () => {
     if (!ossEnabled() || !buildNativeAvailable()) return;
-    if (sourceFiles.length === 0 || e2eTestFiles.length === 0) return;
+    if (sourceFiles.length === 0 || playgroundTestFiles.length === 0) return;
 
     const scope = new Soll({ root: repoRoot, include: [], enable: [] });
 
-    // Pick a source file from packages/vite/src/
+    // Pick a source file from packages/vite/src/.
+    // Unit tests inside packages/vite/src/**/__tests__/ DO import source —
+    // that's expected.  But playground/ e2e tests load the app via HTTP,
+    // so they should have NO import path to vite core source.
     const viteSrcFiles = sourceFiles.filter((f) =>
       toGitRelative(f, repoRoot).startsWith("packages/vite/src/"),
     );
@@ -109,19 +122,20 @@ describe("vitejs/vite | SC-BT-01 without chunks, e2e tests are disconnected", ()
     const affected = scope.getAffectedFiles([changedFile]);
     const affectedPaths = new Set(affected.affectedFiles.map((f) => f.path));
 
-    // E2e test files should NOT be in the affected set (no import path).
-    const affectedE2e = e2eTestFiles
+    // Only check playground/ tests (not unit tests inside packages/vite/src/).
+    const affectedPlayground = playgroundTestFiles
       .map((f) => toGitRelative(f, repoRoot))
       .filter((f) => affectedPaths.has(f));
 
     console.log(
       `[SC-BT-01] Changed: ${changedFile}\n` +
         `          Total affected: ${affected.affectedFiles.length}\n` +
-        `          Affected e2e tests: ${affectedE2e.length}`,
+        `          Affected playground tests: ${affectedPlayground.length}`,
     );
 
-    // The key assertion: without chunk edges, e2e tests are unreachable.
-    expect(affectedE2e.length).toBe(0);
+    // The key assertion: without chunk edges, playground e2e tests are unreachable
+    // from vite core source (they load via HTTP, not imports).
+    expect(affectedPlayground.length).toBe(0);
   });
 });
 
@@ -136,18 +150,18 @@ describe("vitejs/vite | SC-BT-01 without chunks, e2e tests are disconnected", ()
 describe("vitejs/vite | SC-BT-02 with chunk overlay, e2e tests are connected", () => {
   test("source change affects bridged e2e test via chunk overlay", () => {
     if (!ossEnabled() || !buildNativeAvailable()) return;
-    if (sourceFiles.length === 0 || e2eTestFiles.length === 0) return;
+    if (sourceFiles.length === 0 || playgroundTestFiles.length === 0) return;
 
     const scope = new Soll({ root: repoRoot, include: [], enable: [] });
 
-    // Pick source and e2e test files.
+    // Pick a vite core source file and a playground e2e test.
     const viteSrcFiles = sourceFiles.filter((f) =>
       toGitRelative(f, repoRoot).startsWith("packages/vite/src/"),
     );
     if (viteSrcFiles.length === 0) return;
 
     const sourceRel = toGitRelative(viteSrcFiles[0]!, repoRoot);
-    const testRel = toGitRelative(e2eTestFiles[0]!, repoRoot);
+    const testRel = toGitRelative(playgroundTestFiles[0]!, repoRoot);
 
     // Simulate the vite build: source → chunk → test.
     const chunkPath = "dist/assets/app-abc123.js";
@@ -182,7 +196,7 @@ describe("vitejs/vite | SC-BT-02 with chunk overlay, e2e tests are connected", (
 describe("vitejs/vite | SC-BT-03 unrelated source change does not affect bridged test", () => {
   test("changing unconnected source does not affect chunk-bridged test", () => {
     if (!ossEnabled() || !buildNativeAvailable()) return;
-    if (sourceFiles.length < 2 || e2eTestFiles.length === 0) return;
+    if (sourceFiles.length < 2 || playgroundTestFiles.length === 0) return;
 
     const scope = new Soll({ root: repoRoot, include: [], enable: [] });
 
@@ -190,7 +204,7 @@ describe("vitejs/vite | SC-BT-03 unrelated source change does not affect bridged
     const sourceARel = toGitRelative(sourceFiles[0]!, repoRoot);
     // Source B: NOT connected.
     const sourceBRel = toGitRelative(sourceFiles[sourceFiles.length - 1]!, repoRoot);
-    const testRel = toGitRelative(e2eTestFiles[0]!, repoRoot);
+    const testRel = toGitRelative(playgroundTestFiles[0]!, repoRoot);
 
     // Bridge only source A.
     const chunkPath = "dist/assets/feature-xyz.js";
@@ -235,11 +249,11 @@ describe("vitejs/vite | SC-BT-03 unrelated source change does not affect bridged
 describe("vitejs/vite | SC-BT-04 multiple chunks bridge to one test", () => {
   test("changing any source across multiple chunks affects the test", () => {
     if (!ossEnabled() || !buildNativeAvailable()) return;
-    if (sourceFiles.length < 3 || e2eTestFiles.length === 0) return;
+    if (sourceFiles.length < 3 || playgroundTestFiles.length === 0) return;
 
     const scope = new Soll({ root: repoRoot, include: [], enable: [] });
 
-    const testRel = toGitRelative(e2eTestFiles[0]!, repoRoot);
+    const testRel = toGitRelative(playgroundTestFiles[0]!, repoRoot);
 
     // Create two chunks, each connected to different source files.
     const srcA = toGitRelative(sourceFiles[0]!, repoRoot);
@@ -282,23 +296,23 @@ describe("vitejs/vite | SC-BT-04 multiple chunks bridge to one test", () => {
 describe("vitejs/vite | SC-BT-05 non-source change with chunks produces zero affected", () => {
   test("README change does not affect chunk-bridged e2e tests", () => {
     if (!ossEnabled() || !buildNativeAvailable()) return;
-    if (e2eTestFiles.length === 0 || sourceFiles.length === 0) return;
+    if (playgroundTestFiles.length === 0 || sourceFiles.length === 0) return;
 
     const scope = new Soll({ root: repoRoot, include: [], enable: [] });
 
     // Set up a chunk bridge.
     const srcRel = toGitRelative(sourceFiles[0]!, repoRoot);
-    const testRel = toGitRelative(e2eTestFiles[0]!, repoRoot);
+    const testRel = toGitRelative(playgroundTestFiles[0]!, repoRoot);
     scope.addNode("dist/chunk.js", { plugin: "bundler", annotations: { type: "chunk" } });
     scope.addEdge("dist/chunk.js", srcRel, { plugin: "bundler" });
     scope.addEdge(testRel, "dist/chunk.js", { plugin: "browser-test" });
 
-    // Change README — should not affect anything.
+    // Change README — the file itself appears in the affected set (it changed),
+    // but no e2e test should be reached through chunks.
     const affected = scope.getAffectedFiles(["README.md"]);
     const affectedPaths = new Set(affected.affectedFiles.map((f) => f.path));
 
     expect(affectedPaths.has(testRel)).toBe(false);
-    expect(affected.affectedFiles.length).toBe(0);
   });
 });
 
@@ -313,10 +327,10 @@ describe("vitejs/vite | SC-BT-05 non-source change with chunks produces zero aff
 describe("vitejs/vite | SC-BT-06 e2e test file changed directly", () => {
   test("modified e2e test file appears in affected set", () => {
     if (!ossEnabled() || !buildNativeAvailable()) return;
-    if (e2eTestFiles.length === 0) return;
+    if (playgroundTestFiles.length === 0) return;
 
     const scope = new Soll({ root: repoRoot, include: [], enable: [] });
-    const testRel = toGitRelative(e2eTestFiles[0]!, repoRoot);
+    const testRel = toGitRelative(playgroundTestFiles[0]!, repoRoot);
 
     const affected = scope.getAffectedFiles([testRel]);
     const affectedPaths = new Set(affected.affectedFiles.map((f) => f.path));
