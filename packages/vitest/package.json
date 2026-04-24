@@ -29,7 +29,7 @@
     }
   },
   "scripts": {
-    "build": "node build.mjs",
+    "build": "soll-build",
     "test": "vitest run",
     "test:oss": "SOLL_OSS=1 vitest run --testTimeout 180000 --config vitest.oss.config.ts",
     "typecheck": "tsc --noEmit"
