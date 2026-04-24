@@ -21,7 +21,7 @@ export interface SollViteConfig {
 
 /**
  * Vite plugin for soll — extracts chunk→source mappings from the module graph
- * and writes a chunk overlay for browser test selection.
+ * and commits them as bundler plugin data for browser test selection.
  *
  * @example
  * ```ts
@@ -30,7 +30,7 @@ export interface SollViteConfig {
  * ```
  */
 export default function soll(config: SollViteConfig = {}): Plugin {
-  let gitRoot: string;
+  let gitRoot = "";
   let resolvedConfig: ResolvedConfig;
   let sollInstance: SollInstance | undefined;
 
@@ -42,9 +42,9 @@ export default function soll(config: SollViteConfig = {}): Plugin {
       try {
         gitRoot = config.root ?? getGitRoot(cfg.root);
         sollInstance = new Soll({ root: gitRoot, include: [], enable: ["bundler"] });
-      } catch {
-        // Outside a git repo — plugin is a no-op.
-        gitRoot = "";
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        console.warn(`[soll] plugin disabled: ${msg}`);
       }
     },
 
@@ -61,12 +61,14 @@ export default function soll(config: SollViteConfig = {}): Plugin {
         const chunkPath = toGitRelative(absChunkPath, gitRoot);
         if (!chunkPath) continue;
 
-        // Content hash from chunk source (8 bytes).
+        // Content hash from chunk source (8 bytes, truncated SHA-256).
         const hash = crypto.createHash("sha256").update(chunk.code).digest();
         const contentHash = Buffer.from(hash.subarray(0, 8)).toString("hex");
 
         // Extract source files from the chunk's module list.
         // Vite module IDs in OutputChunk.modules are absolute paths.
+        // node_modules paths are excluded — they correspond to external
+        // dependencies tracked separately via soll's external edge system.
         const sourceFiles: string[] = [];
         for (const moduleId of Object.keys(chunk.modules)) {
           const rel = toGitRelative(moduleId, gitRoot);
@@ -87,7 +89,12 @@ export default function soll(config: SollViteConfig = {}): Plugin {
         }
       }
 
-      sollInstance.commit("bundler");
+      try {
+        sollInstance.commit("bundler");
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        console.warn(`[soll] failed to commit bundler data: ${msg}`);
+      }
     },
   };
 }

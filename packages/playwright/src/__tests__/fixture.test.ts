@@ -1,108 +1,175 @@
 /**
- * Tests for the soll Playwright fixture selection logic.
+ * Tests for the soll Playwright fixture selection and recording logic.
  *
- * Tests `computeSelection` which determines whether a test should
- * run based on changed files and the import graph. After `soll.enable()`,
- * the graph has test→chunk→source edges, so selection just checks
- * whether the test file appears in the affected set.
+ * Tests `sollPageFixture` with mocked NAPI bindings and Playwright types.
+ * Selection is tested via the annotations added to TestInfo.
  */
 
-import { describe, test, expect, mock } from "bun:test";
+import { describe, test, expect, mock, beforeEach } from "bun:test";
 
-// Mock the NAPI bindings before importing the fixture module.
+// State captured from mocks.
+let constructorArgs: { enable?: string[] } | undefined;
+let affectedPaths: string[] = [];
+let addedEdges: Array<{ from: string; to: string }> = [];
+let committed: string[] = [];
+let graphFiles: string[] = [];
+let changedFilesOverride: string[] = [];
+
+// Mock the NAPI bindings.
 mock.module("-/crates/napi/src/index.ts", () => ({
-  Soll: class {},
+  Soll: class {
+    constructor(opts: { enable?: string[] }) {
+      constructorArgs = opts;
+    }
+    getAffectedFiles() {
+      return {
+        affectedFiles: affectedPaths.map((p) => ({ path: p })),
+        diagnostics: [],
+      };
+    }
+    getFiles() {
+      return graphFiles;
+    }
+    addEdge(from: string, to: string) {
+      addedEdges.push({ from, to });
+    }
+    commit(name: string) {
+      committed.push(name);
+    }
+  },
   getGitRoot: () => "/repo",
-  getChangedFiles: () => [],
+  getChangedFiles: () => changedFilesOverride,
 }));
 
-const { computeSelection } = await import("../fixture.ts");
-type SelectionInput = Parameters<typeof computeSelection>[0];
+const { sollPageFixture } = await import("../fixture.ts");
 
-/** Creates a mock SollInstance that returns the given affected paths. */
-function mockScope(affectedPaths: string[] = []): SelectionInput["scope"] {
+/** Creates a minimal mock Page with event emitter. */
+function mockPage(): any {
+  const listeners: Record<string, Array<(arg: any) => void>> = {};
   return {
-    getAffectedFiles: () => ({
-      affectedFiles: affectedPaths.map((p) => ({ path: p })),
-      diagnostics: [],
-    }),
-  } as any;
-}
-
-/** Builds a SelectionInput with defaults. */
-function input(overrides: Partial<SelectionInput> = {}): SelectionInput {
-  return {
-    scope: mockScope(),
-    testFile: "e2e/checkout.spec.ts",
-    changedFiles: ["src/cart.ts"],
-    config: {},
-    ...overrides,
+    on(event: string, fn: (arg: any) => void) {
+      (listeners[event] ??= []).push(fn);
+    },
+    _emit(event: string, arg: any) {
+      for (const fn of listeners[event] ?? []) fn(arg);
+    },
   };
 }
 
-describe("computeSelection", () => {
-  test("selects test when test file changed directly", () => {
-    const result = computeSelection(input({ changedFiles: ["e2e/checkout.spec.ts"] }));
-    expect(result.selected).toBe(true);
-    expect(result.reason).toContain("test file changed directly");
+/** Creates a minimal mock BrowserContext. */
+function mockContext(): any {
+  return {
+    on(_event: string, _fn: (arg: any) => void) {},
+  };
+}
+
+/** Creates a minimal mock TestInfo. */
+function mockTestInfo(file = "/repo/e2e/checkout.spec.ts"): any {
+  return {
+    file,
+    project: { name: "chromium" },
+    annotations: [] as Array<{ type: string; description: string }>,
+    skip(_condition: boolean, _reason: string) {},
+  };
+}
+
+describe("sollPageFixture selection", () => {
+  beforeEach(() => {
+    constructorArgs = undefined;
+    affectedPaths = [];
+    addedEdges = [];
+    committed = [];
+    graphFiles = [];
+    changedFilesOverride = [];
   });
 
-  test("skips test when no files changed", () => {
-    const result = computeSelection(input({ changedFiles: [] }));
-    expect(result.selected).toBe(false);
-    expect(result.reason).toContain("no changed files");
+  test("enables bundler and browser-test provisions", async () => {
+    await sollPageFixture(mockPage(), mockContext(), async () => {}, mockTestInfo(), {});
+    expect(constructorArgs?.enable).toEqual(["bundler", "browser-test"]);
   });
 
-  test("selects test matching alwaysRun pattern", () => {
-    const result = computeSelection(
-      input({
-        changedFiles: [],
-        config: { alwaysRun: ["checkout"] },
+  test("skips test when no files changed", async () => {
+    const info = mockTestInfo();
+    await sollPageFixture(mockPage(), mockContext(), async () => {}, info, {});
+    expect(info.annotations).toContainEqual(
+      expect.objectContaining({ description: expect.stringContaining("no changed files") }),
+    );
+  });
+
+  test("selects test when file changed directly", async () => {
+    changedFilesOverride = ["e2e/checkout.spec.ts"];
+    const info = mockTestInfo();
+    await sollPageFixture(mockPage(), mockContext(), async () => {}, info, {});
+    expect(info.annotations).toContainEqual(
+      expect.objectContaining({ description: expect.stringContaining("changed directly") }),
+    );
+  });
+
+  test("selects test when in affected set via chunk", async () => {
+    changedFilesOverride = ["src/cart.ts"];
+    affectedPaths = ["e2e/checkout.spec.ts", "dist/assets/checkout.js"];
+    const info = mockTestInfo();
+    await sollPageFixture(mockPage(), mockContext(), async () => {}, info, {});
+    expect(info.annotations).toContainEqual(
+      expect.objectContaining({
+        description: expect.stringContaining("affected via import graph"),
       }),
     );
-    expect(result.selected).toBe(true);
-    expect(result.reason).toContain("alwaysRun");
   });
 
-  test("selects test when it appears in affected set (via chunk)", () => {
-    // After soll.enable(), test→chunk→source edges are in the graph.
-    // When a source changes, the test appears in the affected set.
-    const scope = mockScope(["e2e/checkout.spec.ts", "dist/assets/checkout.js"]);
-    const result = computeSelection(input({ scope }));
-    expect(result.selected).toBe(true);
-    expect(result.reason).toContain("affected via import graph");
+  test("skips test when not in affected set", async () => {
+    changedFilesOverride = ["src/unrelated.ts"];
+    affectedPaths = ["src/other.ts"];
+    const info = mockTestInfo();
+    await sollPageFixture(mockPage(), mockContext(), async () => {}, info, {});
+    expect(info.annotations).toContainEqual(
+      expect.objectContaining({ description: expect.stringContaining("not in affected set") }),
+    );
   });
 
-  test("skips test not in affected set", () => {
-    // Test is not affected by the changed file.
-    const scope = mockScope(["src/other.ts"]);
-    const result = computeSelection(input({ scope, changedFiles: ["src/unrelated.ts"] }));
-    expect(result.selected).toBe(false);
-    expect(result.reason).toContain("not in affected set");
+  test("selects test matching alwaysRun pattern", async () => {
+    const info = mockTestInfo();
+    await sollPageFixture(mockPage(), mockContext(), async () => {}, info, {
+      alwaysRun: ["checkout"],
+    });
+    expect(info.annotations).toContainEqual(
+      expect.objectContaining({ description: expect.stringContaining("alwaysRun") }),
+    );
+  });
+});
+
+describe("sollPageFixture recording", () => {
+  beforeEach(() => {
+    constructorArgs = undefined;
+    affectedPaths = [];
+    addedEdges = [];
+    committed = [];
+    graphFiles = [];
+    changedFilesOverride = [];
   });
 
-  test("selects test affected via static import graph (page objects)", () => {
-    // Test imports a page object that transitively imports the changed file.
-    const scope = mockScope(["e2e/checkout.spec.ts", "e2e/helpers/auth.ts"]);
-    const result = computeSelection(input({ scope, changedFiles: ["e2e/helpers/auth.ts"] }));
-    expect(result.selected).toBe(true);
-    expect(result.reason).toContain("affected via import graph");
-  });
+  test("commits browser-test edges after test run", async () => {
+    changedFilesOverride = ["src/cart.ts"];
+    affectedPaths = ["e2e/checkout.spec.ts"];
+    graphFiles = ["dist/assets/checkout-a1b2.js"];
 
-  test("selects test when multiple chunks are affected", () => {
-    const scope = mockScope([
-      "e2e/checkout.spec.ts",
-      "dist/assets/checkout.js",
-      "dist/assets/cart.js",
-    ]);
-    const result = computeSelection(input({ scope }));
-    expect(result.selected).toBe(true);
-  });
+    const page = mockPage();
+    const info = mockTestInfo();
 
-  test("skips when changed file only affects unrelated tests", () => {
-    // Another test is affected, but not this one.
-    const scope = mockScope(["e2e/other.spec.ts"]);
-    const result = computeSelection(input({ scope, changedFiles: ["src/other.ts"] }));
-    expect(result.selected).toBe(false);
+    await sollPageFixture(
+      page,
+      mockContext(),
+      async (p) => {
+        p._emit("response", { url: () => "http://localhost:3000/assets/checkout-a1b2.js" });
+      },
+      info,
+      {},
+    );
+
+    expect(addedEdges).toContainEqual({
+      from: "e2e/checkout.spec.ts",
+      to: "dist/assets/checkout-a1b2.js",
+    });
+    expect(committed).toContain("browser-test");
   });
 });

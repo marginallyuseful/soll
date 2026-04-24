@@ -14,58 +14,6 @@ import { isInScope, isHmrUrl, stripOrigin, DEFAULT_HMR_PATTERNS } from "./url-fi
 import type { SollPlaywrightConfig, SelectionReason } from "./types.ts";
 import * as path from "path";
 
-/** Input for test selection — groups related args into a single object. */
-export interface SelectionInput {
-  /** The soll graph instance with overlays and edges loaded. */
-  scope: SollInstance;
-  /** Git-root-relative path to the test file. */
-  testFile: string;
-  /** List of git-root-relative changed file paths. */
-  changedFiles: string[];
-  /** Fixture configuration. */
-  config: SollPlaywrightConfig;
-}
-
-/**
- * Determines whether a test should run based on changed files and the import graph.
- *
- * With `enable: ['bundler', 'browser-test']`, the graph already contains
- * source→chunk edges (from bundler) and test→chunk edges (from browser-test,
- * persisted from previous runs). So `getAffectedFiles(changedFiles)` naturally
- * includes test files that loaded affected chunks. Selection is just "is testFile
- * in the affected set?". Exported for testing.
- */
-export function computeSelection(input: SelectionInput): SelectionReason {
-  const { scope, testFile, changedFiles, config } = input;
-
-  // Always-run patterns.
-  const matchedPattern = config.alwaysRun?.find((p) => new RegExp(p).test(testFile));
-  if (matchedPattern) {
-    return { selected: true, reason: `matches alwaysRun pattern: ${matchedPattern}` };
-  }
-
-  // No changed files = nothing to select against — skip everything.
-  if (changedFiles.length === 0) {
-    return { selected: false, reason: "no changed files detected" };
-  }
-
-  // Test file itself changed.
-  if (changedFiles.includes(testFile)) {
-    return { selected: true, reason: "test file changed directly" };
-  }
-
-  // Compute affected set — the graph already has test→chunk→source edges
-  // from `enable: ['bundler', 'browser-test']`, so BFS naturally finds affected tests.
-  const affected = scope.getAffectedFiles(changedFiles);
-  const affectedPaths = new Set(affected.affectedFiles.map((f) => f.path));
-
-  if (affectedPaths.has(testFile)) {
-    return { selected: true, reason: "affected via import graph" };
-  }
-
-  return { selected: false, reason: "not in affected set" };
-}
-
 /**
  * Core fixture logic: selection check and network recording.
  *
@@ -97,9 +45,8 @@ export async function sollPageFixture(
   const changedFiles = getChangedFiles(gitRoot, config.baseBranch);
 
   // Build graph with bundler and browser-test provisions enabled.
-  // `enable: ['bundler', 'browser-test']` loads source→chunk edges (bundler)
-  // and test→chunk edges (browser-test, from previous runs) so that
-  // getAffectedFiles naturally traverses through chunks to find affected tests.
+  // This loads source→chunk edges (bundler) and test→chunk edges (browser-test,
+  // from previous runs) so getAffectedFiles naturally traverses through chunks.
   let scope: SollInstance;
   try {
     scope = new Soll({ root: gitRoot, include: [], enable: ["bundler", "browser-test"] });
@@ -116,8 +63,7 @@ export async function sollPageFixture(
 
   // Selection: should this test run?
   const testFile = path.relative(gitRoot, testInfo.file).split(path.sep).join("/");
-
-  const result = computeSelection({ scope, testFile, changedFiles, config });
+  const result = selectTest(scope, testFile, changedFiles, config);
 
   testInfo.annotations.push({ type: "soll", description: result.reason });
 
@@ -146,17 +92,7 @@ export async function sollPageFixture(
 
   await use(page);
 
-  // Post-test: resolve URLs to chunk nodes and write edges via plugin-scoped API.
-  writeEdges(scope, testFile, recordedUrls);
-}
-
-/**
- * Resolves recorded URLs to chunk nodes and writes test→chunk edges.
- *
- * Uses the plugin-scoped `addEdge` / `commit` API so edges are persisted
- * to `.soll/browser-test` and merged on the next run.
- */
-function writeEdges(scope: SollInstance, testFile: string, recordedUrls: string[]): void {
+  // Post-test: resolve URLs to chunk nodes and persist test→chunk edges.
   const allFiles = scope.getFiles();
   const uniqueUrls = [...new Set(recordedUrls)];
 
@@ -167,15 +103,52 @@ function writeEdges(scope: SollInstance, testFile: string, recordedUrls: string[
     if (matchingChunk) {
       try {
         scope.addEdge(testFile, matchingChunk, { plugin: "browser-test" });
-      } catch {
-        // Best-effort — don't fail the test over edge persistence.
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        console.warn(`[soll] failed to record edge ${testFile} → ${matchingChunk}: ${msg}`);
       }
     }
   }
 
   try {
     scope.commit("browser-test");
-  } catch {
-    // Best-effort — don't fail the test over edge persistence.
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.warn(`[soll] failed to commit browser-test edges: ${msg}`);
   }
+}
+
+/** Determines whether a test should run based on changed files and the import graph. */
+function selectTest(
+  scope: SollInstance,
+  testFile: string,
+  changedFiles: string[],
+  config: SollPlaywrightConfig,
+): SelectionReason {
+  // Always-run patterns.
+  const matchedPattern = config.alwaysRun?.find((p) => new RegExp(p).test(testFile));
+  if (matchedPattern) {
+    return { selected: true, reason: `matches alwaysRun pattern: ${matchedPattern}` };
+  }
+
+  // No changed files = nothing to select against — skip everything.
+  if (changedFiles.length === 0) {
+    return { selected: false, reason: "no changed files detected" };
+  }
+
+  // Test file itself changed.
+  if (changedFiles.includes(testFile)) {
+    return { selected: true, reason: "test file changed directly" };
+  }
+
+  // The graph already has test→chunk→source edges from `enable: ['bundler', 'browser-test']`,
+  // so BFS naturally finds affected tests.
+  const affected = scope.getAffectedFiles(changedFiles);
+  const affectedPaths = new Set(affected.affectedFiles.map((f) => f.path));
+
+  if (affectedPaths.has(testFile)) {
+    return { selected: true, reason: "affected via import graph" };
+  }
+
+  return { selected: false, reason: "not in affected set" };
 }
