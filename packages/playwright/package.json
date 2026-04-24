@@ -21,6 +21,7 @@
   "scripts": {
     "build": "soll-build",
     "test": "bun test",
+    "test:oss": "SOLL_OSS=1 bun test --timeout 180000 src/__tests__/oss/",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
