@@ -35,7 +35,8 @@ export interface FileReader {
  * back to the `.js.map` convention.
  */
 function resolveMapFile(jsPath: string, jsContent: string, reader: FileReader): string | null {
-  const match = jsContent.match(/\/\/# sourceMappingURL=(.+)$/m);
+  const matches = [...jsContent.matchAll(/\/\/# sourceMappingURL=(.+)$/gm)];
+  const match = matches.at(-1);
   if (match) {
     const dir = jsPath.slice(0, jsPath.lastIndexOf("/"));
     const mapPath = dir + "/" + match[1]!.trim();
@@ -70,7 +71,13 @@ interface SourceMap {
 
 /** Extracts all source paths from a sourcemap (standard or index format). */
 function extractSources(mapJson: string): string[] {
-  const map: SourceMap = JSON.parse(mapJson);
+  let map: SourceMap;
+  try {
+    map = JSON.parse(mapJson);
+  } catch {
+    console.warn("Failed to parse sourcemap JSON; skipping.");
+    return [];
+  }
 
   if (map.sources && map.sources.length > 0) {
     return map.sources;
