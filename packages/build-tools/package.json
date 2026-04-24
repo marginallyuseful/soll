@@ -2,14 +2,18 @@
   "name": "@marginallyuseful/soll-build-tools",
   "version": "0.1.0",
   "private": true,
-  "description": "Shared build utilities for soll workspace packages — rewrites -/ import paths",
+  "description": "Shared build utilities and CLI for soll workspace packages",
   "license": "MIT",
   "type": "module",
   "main": "index.mjs",
+  "bin": {
+    "soll-build": "./cli.mjs"
+  },
   "exports": {
     ".": "./index.mjs"
   },
   "dependencies": {
-    "esbuild": "^0.25.0"
+    "esbuild": "^0.25.0",
+    "oxc-transform": "^0.126.0"
   }
 }

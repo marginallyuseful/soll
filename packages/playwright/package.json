@@ -18,8 +18,11 @@
       }
     }
   },
+  "build": {
+    "files": ["src/index.ts", "src/fixture.ts", "src/url-filter.ts", "src/types.ts"]
+  },
   "scripts": {
-    "build": "node build.mjs",
+    "build": "node ../../packages/build-tools/cli.mjs",
     "test": "bun test",
     "typecheck": "tsc --noEmit"
   },
