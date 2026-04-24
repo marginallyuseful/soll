@@ -83,6 +83,7 @@ interface NativeBindings {
   Soll: new (options: GraphOptions) => SollInstance;
   getGitRoot: (dir?: string) => string;
   getChangedFiles: (root: string, baseBranch?: string) => string[];
+  xxhash: (data: Buffer) => string;
 }
 
 /** Instance returned by `new Soll(options)`. */
@@ -276,5 +277,8 @@ export const getGitRoot: (dir?: string) => string = nativeBinding.getGitRoot;
  */
 export const getChangedFiles: (root: string, baseBranch?: string) => string[] =
   nativeBinding.getChangedFiles;
+
+/** Computes an xxHash3-64 digest, returned as a 16-char hex string. */
+export const xxhash: (data: Buffer) => string = nativeBinding.xxhash;
 
 export default nativeBinding;

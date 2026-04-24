@@ -1069,6 +1069,17 @@ impl Soll {
 
 // ── Standalone napi-exported functions ────────────────────────────────────────
 
+/// Computes an xxHash3-64 digest of the given bytes, returned as a 16-char hex string.
+///
+/// This is the same hash function used by soll's content-addressed cache,
+/// exposed for bundler plugins that need consistent content hashing.
+#[cfg(not(test))]
+#[napi_derive::napi]
+pub fn xxhash(data: napi::bindgen_prelude::Buffer) -> String {
+    let hash = xxhash_rust::xxh3::xxh3_64(&data);
+    format!("{hash:016x}")
+}
+
 /// Returns the git repository root for a directory.
 ///
 /// Walks up from `dir` to find the `.git` directory, then returns the

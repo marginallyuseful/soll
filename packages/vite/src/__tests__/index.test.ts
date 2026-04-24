@@ -15,6 +15,18 @@ let committedPlugins: string[] = [];
 
 mock.module("-/crates/napi/src/index.ts", () => ({
   getGitRoot: (_dir?: string) => "/repo",
+  xxhash: (data: Buffer) => {
+    // Simple deterministic mock: XOR-fold all bytes into a 64-bit value and
+    // return as a 16-char hex string, matching the real xxhash contract.
+    const buf = Buffer.from(data);
+    let lo = 0,
+      hi = 0;
+    for (let i = 0; i < buf.length; i++) {
+      if (i % 2 === 0) lo = ((lo ^ buf[i]) * 0x1000193) >>> 0;
+      else hi = ((hi ^ buf[i]) * 0x1000193) >>> 0;
+    }
+    return hi.toString(16).padStart(8, "0") + lo.toString(16).padStart(8, "0");
+  },
   Soll: class {
     addNode(path: string, options: any) {
       capturedNodes.push({ path, options });

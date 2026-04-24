@@ -7,11 +7,10 @@
  */
 
 import type { Plugin, ResolvedConfig } from "vite";
-import { Soll, getGitRoot } from "-/crates/napi/src/index.ts";
+import { Soll, getGitRoot, xxhash } from "-/crates/napi/src/index.ts";
 import type { SollInstance } from "-/crates/napi/src/index.ts";
 import { toGitRelative } from "./path-utils.ts";
 import * as path from "path";
-import * as crypto from "crypto";
 
 /** Configuration for the soll Vite plugin. */
 export interface SollViteConfig {
@@ -61,9 +60,9 @@ export default function soll(config: SollViteConfig = {}): Plugin {
         const chunkPath = toGitRelative(absChunkPath, gitRoot);
         if (!chunkPath) continue;
 
-        // Content hash from chunk source (8 bytes, truncated SHA-256).
-        const hash = crypto.createHash("sha256").update(chunk.code).digest();
-        const contentHash = Buffer.from(hash.subarray(0, 8)).toString("hex");
+        // Content hash from chunk source using xxHash3-64 for consistent hashing
+        // with soll's content-addressed cache.
+        const contentHash = xxhash(Buffer.from(chunk.code));
 
         // Extract source files from the chunk's module list.
         // Vite module IDs in OutputChunk.modules are absolute paths.
