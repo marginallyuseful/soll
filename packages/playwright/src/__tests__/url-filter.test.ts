@@ -39,8 +39,11 @@ describe("isHmrUrl", () => {
     expect(isHmrUrl("/node_modules/.vite/chunk.js", DEFAULT_HMR_PATTERNS)).toBe(true);
   });
 
-  test("filters Next.js HMR URLs", () => {
-    expect(isHmrUrl("/_next/static/chunks/main.js", DEFAULT_HMR_PATTERNS)).toBe(true);
+  test("filters Next.js HMR/data URLs but not static chunks", () => {
+    expect(isHmrUrl("/_next/data/build-id/page.json", DEFAULT_HMR_PATTERNS)).toBe(true);
+    expect(isHmrUrl("/_next/image?url=foo", DEFAULT_HMR_PATTERNS)).toBe(true);
+    expect(isHmrUrl("/_next/webpack-hmr", DEFAULT_HMR_PATTERNS)).toBe(true);
+    expect(isHmrUrl("/_next/static/chunks/main.js", DEFAULT_HMR_PATTERNS)).toBe(false);
   });
 
   test("filters hot-update URLs", () => {

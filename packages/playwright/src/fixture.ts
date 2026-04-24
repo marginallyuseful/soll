@@ -97,7 +97,11 @@ export async function sollPageFixture(
   const uniqueUrls = [...new Set(recordedUrls)];
 
   for (const url of uniqueUrls) {
-    const urlPath = url.startsWith("/") ? url.slice(1) : url;
+    let urlPath = url.startsWith("/") ? url.slice(1) : url;
+    // Next.js serves .next/ files under /_next/ — translate back to filesystem path.
+    if (urlPath.startsWith("_next/")) {
+      urlPath = ".next/" + urlPath.slice("_next/".length);
+    }
     const matchingChunk = allFiles.find((f) => f.endsWith(urlPath));
 
     if (matchingChunk) {
