@@ -104,7 +104,7 @@ function extractSources(mapJson: string): string[] {
  *                  but reserved for future dev-mode absolute path handling).
  * @param reader    Filesystem abstraction (real or mock).
  */
-export function scanBuildDir(buildDir: string, gitRoot: string, reader: FileReader): ChunkEntry[] {
+export function scanBuildDir(buildDir: string, _gitRoot: string, reader: FileReader): ChunkEntry[] {
   const jsFiles = findJsFiles(buildDir, reader);
   const entries: ChunkEntry[] = [];
 
