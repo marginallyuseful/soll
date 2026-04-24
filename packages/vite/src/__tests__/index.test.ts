@@ -76,10 +76,10 @@ describe("soll vite plugin", () => {
     );
 
     expect(capturedNodes).toHaveLength(1);
-    expect(capturedNodes[0].path).toBe("dist/assets/checkout-a1b2.js");
-    expect(capturedNodes[0].options.plugin).toBe("bundler");
-    expect(capturedNodes[0].options.annotations.type).toBe("chunk");
-    expect(capturedNodes[0].options.annotations.contentHash).toHaveLength(16);
+    expect(capturedNodes[0]!.path).toBe("dist/assets/checkout-a1b2.js");
+    expect(capturedNodes[0]!.options.plugin).toBe("bundler");
+    expect(capturedNodes[0]!.options.annotations.type).toBe("chunk");
+    expect(capturedNodes[0]!.options.annotations.contentHash).toHaveLength(16);
 
     const edgeTos = capturedEdges.map((e) => e.to);
     expect(edgeTos).toContain("src/pages/checkout.tsx");
@@ -210,7 +210,7 @@ describe("soll vite plugin", () => {
         },
       }),
     );
-    const hash1 = capturedNodes[0].options.annotations.contentHash;
+    const hash1 = capturedNodes[0]!.options.annotations.contentHash;
 
     capturedNodes = [];
     capturedEdges = [];
@@ -225,7 +225,7 @@ describe("soll vite plugin", () => {
         },
       }),
     );
-    const hash2 = capturedNodes[0].options.annotations.contentHash;
+    const hash2 = capturedNodes[0]!.options.annotations.contentHash;
 
     expect(hash1).not.toEqual(hash2);
   });

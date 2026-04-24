@@ -18,13 +18,18 @@
  *    ```
  */
 
-import type { Page, BrowserContext, TestInfo } from "@playwright/test";
+import type { TestType, PlaywrightTestArgs, PlaywrightTestOptions } from "@playwright/test";
 import { test as base, expect } from "@playwright/test";
 import { sollPageFixture } from "./fixture.ts";
 import type { SollPlaywrightConfig } from "./types.ts";
 
 export type { SollPlaywrightConfig, SelectionReason } from "./types.ts";
 export { expect };
+
+/** Fixture types added by the soll Playwright integration. */
+interface SollFixtures {
+  sollConfig: SollPlaywrightConfig;
+}
 
 /**
  * Fixture mixin for existing Playwright fixture chains.
@@ -36,22 +41,13 @@ export { expect };
  * export const test = base.extend(sollFixtures);
  * ```
  */
-export const sollFixtures: Parameters<typeof base.extend>[0] = {
+export const sollFixtures: Parameters<typeof base.extend<SollFixtures>>[0] = {
   sollConfig: [{} as SollPlaywrightConfig, { option: true }],
-  page: async (
-    {
-      page,
-      context,
-      sollConfig,
-    }: { page: Page; context: BrowserContext; sollConfig: SollPlaywrightConfig },
-    use: (page: Page) => Promise<void>,
-    testInfo: TestInfo,
-  ) => {
+  page: async ({ page, context, sollConfig }, use, testInfo) => {
     await sollPageFixture(page, context, use, testInfo, sollConfig);
   },
 };
 
 /** Pre-composed test with soll fixture for zero-fixture users. */
-export const test = base.extend<{ sollConfig: SollPlaywrightConfig }>(
-  sollFixtures as Parameters<typeof base.extend>[0],
-);
+export const test: TestType<PlaywrightTestArgs & PlaywrightTestOptions & SollFixtures, {}> =
+  base.extend<SollFixtures>(sollFixtures);

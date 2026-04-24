@@ -5,6 +5,7 @@
  * Selection is tested via the annotations added to TestInfo.
  */
 
+import type { Page, BrowserContext, TestInfo } from "@playwright/test";
 import { describe, test, expect, mock, beforeEach } from "bun:test";
 
 // State captured from mocks.
@@ -43,33 +44,43 @@ mock.module("-/crates/napi/src/index.ts", () => ({
 
 const { sollPageFixture } = await import("../fixture.ts");
 
-/** Creates a minimal mock Page with event emitter. */
-function mockPage(): any {
-  const listeners: Record<string, Array<(arg: any) => void>> = {};
+/** A mock Page that exposes `_emit` for simulating browser events. */
+interface MockPage extends Pick<Page, "on"> {
+  _emit(event: string, arg: unknown): void;
+}
+
+/** Creates a mock Page with event emitter support. */
+function mockPage(): MockPage {
+  const listeners: Record<string, Array<(arg: unknown) => void>> = {};
   return {
-    on(event: string, fn: (arg: any) => void) {
-      (listeners[event] ??= []).push(fn);
+    on(event: string, fn: (...args: never[]) => void) {
+      (listeners[event] ??= []).push(fn as (arg: unknown) => void);
+      return this as unknown as Page;
     },
-    _emit(event: string, arg: any) {
+    _emit(event: string, arg: unknown) {
       for (const fn of listeners[event] ?? []) fn(arg);
     },
   };
 }
 
 /** Creates a minimal mock BrowserContext. */
-function mockContext(): any {
+function mockContext(): Pick<BrowserContext, "on"> {
   return {
-    on(_event: string, _fn: (arg: any) => void) {},
+    on(_event: string, _fn: (arg: never) => void) {
+      return this as unknown as BrowserContext;
+    },
   };
 }
 
 /** Creates a minimal mock TestInfo. */
-function mockTestInfo(file = "/repo/e2e/checkout.spec.ts"): any {
+function mockTestInfo(
+  file = "/repo/e2e/checkout.spec.ts",
+): Pick<TestInfo, "file" | "project" | "annotations"> & { skip: TestInfo["skip"] } {
   return {
     file,
-    project: { name: "chromium" },
-    annotations: [] as Array<{ type: string; description: string }>,
-    skip(_condition: boolean, _reason: string) {},
+    project: { name: "chromium" } as TestInfo["project"],
+    annotations: [] as TestInfo["annotations"],
+    skip(_conditionOrUndefined?: boolean, _description?: string) {},
   };
 }
 
@@ -84,13 +95,26 @@ describe("sollPageFixture selection", () => {
   });
 
   test("enables bundler and browser-test provisions", async () => {
-    await sollPageFixture(mockPage(), mockContext(), async () => {}, mockTestInfo(), {});
+    const info = mockTestInfo();
+    await sollPageFixture(
+      mockPage() as unknown as Page,
+      mockContext() as unknown as BrowserContext,
+      async () => {},
+      info as unknown as TestInfo,
+      {},
+    );
     expect(constructorArgs?.enable).toEqual(["bundler", "browser-test"]);
   });
 
   test("skips test when no files changed", async () => {
     const info = mockTestInfo();
-    await sollPageFixture(mockPage(), mockContext(), async () => {}, info, {});
+    await sollPageFixture(
+      mockPage() as unknown as Page,
+      mockContext() as unknown as BrowserContext,
+      async () => {},
+      info as unknown as TestInfo,
+      {},
+    );
     expect(info.annotations).toContainEqual(
       expect.objectContaining({ description: expect.stringContaining("no changed files") }),
     );
@@ -99,7 +123,13 @@ describe("sollPageFixture selection", () => {
   test("selects test when file changed directly", async () => {
     changedFilesOverride = ["e2e/checkout.spec.ts"];
     const info = mockTestInfo();
-    await sollPageFixture(mockPage(), mockContext(), async () => {}, info, {});
+    await sollPageFixture(
+      mockPage() as unknown as Page,
+      mockContext() as unknown as BrowserContext,
+      async () => {},
+      info as unknown as TestInfo,
+      {},
+    );
     expect(info.annotations).toContainEqual(
       expect.objectContaining({ description: expect.stringContaining("changed directly") }),
     );
@@ -109,7 +139,13 @@ describe("sollPageFixture selection", () => {
     changedFilesOverride = ["src/cart.ts"];
     affectedPaths = ["e2e/checkout.spec.ts", "dist/assets/checkout.js"];
     const info = mockTestInfo();
-    await sollPageFixture(mockPage(), mockContext(), async () => {}, info, {});
+    await sollPageFixture(
+      mockPage() as unknown as Page,
+      mockContext() as unknown as BrowserContext,
+      async () => {},
+      info as unknown as TestInfo,
+      {},
+    );
     expect(info.annotations).toContainEqual(
       expect.objectContaining({
         description: expect.stringContaining("affected via import graph"),
@@ -121,7 +157,13 @@ describe("sollPageFixture selection", () => {
     changedFilesOverride = ["src/unrelated.ts"];
     affectedPaths = ["src/other.ts"];
     const info = mockTestInfo();
-    await sollPageFixture(mockPage(), mockContext(), async () => {}, info, {});
+    await sollPageFixture(
+      mockPage() as unknown as Page,
+      mockContext() as unknown as BrowserContext,
+      async () => {},
+      info as unknown as TestInfo,
+      {},
+    );
     expect(info.annotations).toContainEqual(
       expect.objectContaining({ description: expect.stringContaining("not in affected set") }),
     );
@@ -129,9 +171,13 @@ describe("sollPageFixture selection", () => {
 
   test("selects test matching alwaysRun pattern", async () => {
     const info = mockTestInfo();
-    await sollPageFixture(mockPage(), mockContext(), async () => {}, info, {
-      alwaysRun: ["checkout"],
-    });
+    await sollPageFixture(
+      mockPage() as unknown as Page,
+      mockContext() as unknown as BrowserContext,
+      async () => {},
+      info as unknown as TestInfo,
+      { alwaysRun: ["checkout"] },
+    );
     expect(info.annotations).toContainEqual(
       expect.objectContaining({ description: expect.stringContaining("alwaysRun") }),
     );
@@ -157,12 +203,15 @@ describe("sollPageFixture recording", () => {
     const info = mockTestInfo();
 
     await sollPageFixture(
-      page,
-      mockContext(),
-      async (p) => {
-        p._emit("response", { url: () => "http://localhost:3000/assets/checkout-a1b2.js" });
+      page as unknown as Page,
+      mockContext() as unknown as BrowserContext,
+      async (_p: Page) => {
+        // Simulate a network response during the test via the mock's _emit.
+        (page as MockPage)._emit("response", {
+          url: () => "http://localhost:3000/assets/checkout-a1b2.js",
+        });
       },
-      info,
+      info as unknown as TestInfo,
       {},
     );
 
