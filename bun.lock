@@ -175,8 +175,6 @@
       },
       "devDependencies": {
         "@happy-dom/global-registrator": "^15.0.0",
-        "@marginallyuseful/soll-playwright": "workspace:*",
-        "@marginallyuseful/soll-turbopack": "workspace:*",
         "@playwright/test": "^1.59.1",
         "@tailwindcss/postcss": "^4.0.0",
         "@testing-library/jest-dom": "^6.0.0",

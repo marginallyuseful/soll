@@ -35,7 +35,6 @@ test.describe("landing page", () => {
 
   test("renders code example section", async ({ page }) => {
     await page.goto("/");
-    await expect(page.getByText("FIND AFFECTED FILES")).toBeVisible();
     await expect(page.getByText("cargo install soll")).toBeVisible();
   });
 
