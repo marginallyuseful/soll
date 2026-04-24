@@ -1,4 +1,4 @@
-import { describe, test, expect, beforeEach, mock } from "bun:test";
+import { describe, test, expect } from "bun:test";
 import { scanBuildDir } from "../scanner.ts";
 
 /** In-memory filesystem for testing. */
