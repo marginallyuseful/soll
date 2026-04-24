@@ -2094,6 +2094,7 @@ dependencies = [
  "soll-store",
  "tempfile",
  "toml 0.8.23",
+ "xxhash-rust",
 ]
 
 [[package]]
