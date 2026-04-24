@@ -4,11 +4,11 @@
   "private": true,
   "description": "Shared build utilities and CLI for soll workspace packages",
   "license": "MIT",
-  "type": "module",
-  "main": "index.mjs",
   "bin": {
     "soll-build": "./cli.mjs"
   },
+  "type": "module",
+  "main": "index.mjs",
   "exports": {
     ".": "./index.mjs"
   },

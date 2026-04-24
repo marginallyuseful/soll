@@ -18,9 +18,6 @@
       }
     }
   },
-  "build": {
-    "files": ["src/index.ts", "src/fixture.ts", "src/url-filter.ts", "src/types.ts"]
-  },
   "scripts": {
     "build": "node ../../packages/build-tools/cli.mjs",
     "test": "bun test",
@@ -37,5 +34,13 @@
   },
   "peerDependencies": {
     "@playwright/test": ">=1.40.0"
+  },
+  "build": {
+    "files": [
+      "src/index.ts",
+      "src/fixture.ts",
+      "src/url-filter.ts",
+      "src/types.ts"
+    ]
   }
 }
