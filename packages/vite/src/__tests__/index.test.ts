@@ -230,6 +230,114 @@ describe("soll vite plugin", () => {
     expect(hash1).not.toEqual(hash2);
   });
 
+  test("adds chunk→HTML entry edges when bundle contains HTML assets", () => {
+    const plugin = soll({ root: "/repo" });
+    (plugin as any).configResolved(fakeConfig());
+    (plugin as any).writeBundle(
+      { dir: "dist" },
+      {
+        "index.html": {
+          type: "asset",
+          source: "<html><script src='/assets/app.js'></script></html>",
+        },
+        "assets/app.js": {
+          type: "chunk",
+          code: "app()",
+          modules: { "/repo/src/app.ts": {} },
+        },
+        "assets/vendor.js": {
+          type: "chunk",
+          code: "vendor()",
+          modules: { "/repo/src/lib/utils.ts": {} },
+        },
+      },
+    );
+
+    // Each chunk should have an edge to the HTML entry.
+    const htmlEdges = capturedEdges.filter((e) => e.to === "index.html");
+    expect(htmlEdges).toHaveLength(2);
+    const fromPaths = htmlEdges.map((e) => e.from).sort();
+    expect(fromPaths).toEqual(["dist/assets/app.js", "dist/assets/vendor.js"]);
+    for (const edge of htmlEdges) {
+      expect(edge.options.plugin).toBe("bundler");
+    }
+  });
+
+  test("handles multiple HTML entries (multi-page app)", () => {
+    const plugin = soll({ root: "/repo" });
+    (plugin as any).configResolved(fakeConfig());
+    (plugin as any).writeBundle(
+      { dir: "dist" },
+      {
+        "index.html": {
+          type: "asset",
+          source: "<html><script src='/assets/main.js'></script></html>",
+        },
+        "admin/index.html": {
+          type: "asset",
+          source: "<html><script src='/assets/admin.js'></script></html>",
+        },
+        "assets/main.js": {
+          type: "chunk",
+          code: "main()",
+          modules: { "/repo/src/main.ts": {} },
+        },
+      },
+    );
+
+    // The chunk should have edges to both HTML entries.
+    const htmlEdges = capturedEdges.filter(
+      (e) => e.to === "index.html" || e.to === "admin/index.html",
+    );
+    expect(htmlEdges).toHaveLength(2);
+    expect(htmlEdges.map((e) => e.to).sort()).toEqual(["admin/index.html", "index.html"]);
+  });
+
+  test("does not add HTML edges for chunks with only node_modules sources", () => {
+    const plugin = soll({ root: "/repo" });
+    (plugin as any).configResolved(fakeConfig());
+    (plugin as any).writeBundle(
+      { dir: "dist" },
+      {
+        "index.html": {
+          type: "asset",
+          source: "<html></html>",
+        },
+        "assets/vendor.js": {
+          type: "chunk",
+          code: "export default {}",
+          modules: {
+            "/repo/node_modules/react/index.js": {},
+          },
+        },
+      },
+    );
+
+    // Vendor chunk has no workspace sources → no node, no edges at all.
+    expect(capturedNodes).toHaveLength(0);
+    const htmlEdges = capturedEdges.filter((e) => e.to === "index.html");
+    expect(htmlEdges).toHaveLength(0);
+  });
+
+  test("bundle with no HTML assets produces no HTML edges", () => {
+    const plugin = soll({ root: "/repo" });
+    (plugin as any).configResolved(fakeConfig());
+    (plugin as any).writeBundle(
+      { dir: "dist" },
+      fakeBundle({
+        "assets/app.js": {
+          type: "chunk",
+          code: "app()",
+          modules: { "/repo/src/app.ts": {} },
+        },
+      }),
+    );
+
+    // Source edges exist but no HTML edges.
+    expect(capturedEdges.some((e) => e.to.endsWith(".html"))).toBe(false);
+    expect(capturedEdges.some((e) => e.to === "src/app.ts")).toBe(true);
+  });
+
   test("is no-op outside git repo", () => {
     // Import a fresh plugin that will fail getGitRoot.
     const noGitPlugin = soll();

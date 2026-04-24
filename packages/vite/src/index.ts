@@ -54,6 +54,23 @@ export default function soll(config: SollViteConfig = {}): Plugin {
       const outDir = options.dir ?? resolvedConfig.build.outDir;
       const absOutDir = path.resolve(resolvedConfig.root, outDir);
 
+      // Collect HTML entry source paths from the bundle output.
+      // Vite emits processed HTML files as assets; each corresponds to
+      // a source HTML entry point under resolvedConfig.root (e.g. index.html).
+      // When an HTML entry changes, all chunks it loads are affected.
+      const htmlEntries: string[] = [];
+      for (const [fileName, asset] of Object.entries(bundle)) {
+        if (asset.type !== "asset" || !fileName.endsWith(".html")) continue;
+        // Map output path back to source: Vite preserves the relative
+        // path structure, so output "index.html" → source "index.html".
+        const sourceHtmlAbs = path.resolve(resolvedConfig.root, fileName);
+        const rel = toGitRelative(sourceHtmlAbs, gitRoot);
+        if (rel) htmlEntries.push(rel);
+      }
+
+      // Track chunk paths so we can add HTML entry edges after the main loop.
+      const registeredChunks: string[] = [];
+
       for (const [fileName, chunk] of Object.entries(bundle)) {
         if (chunk.type !== "chunk") continue;
 
@@ -86,6 +103,18 @@ export default function soll(config: SollViteConfig = {}): Plugin {
 
         for (const sourcePath of sourceFiles) {
           sollInstance.addEdge(chunkPath, sourcePath, { plugin: "bundler" });
+        }
+
+        registeredChunks.push(chunkPath);
+      }
+
+      // Add edges from each registered chunk to each HTML entry point.
+      // This ensures that changing an HTML entry (e.g. index.html)
+      // marks all chunks as affected, and transitively all e2e tests
+      // that loaded those chunks via the browser-test provision.
+      for (const chunkPath of registeredChunks) {
+        for (const htmlEntry of htmlEntries) {
+          sollInstance.addEdge(chunkPath, htmlEntry, { plugin: "bundler" });
         }
       }
 
