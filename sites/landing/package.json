@@ -8,6 +8,8 @@
     "start": "next start",
     "test": "bun test",
     "test:watch": "bun test --watch",
+    "test:e2e": "playwright test",
+    "test:e2e:setup": "next build && bun scripts/scan-turbopack.ts .next",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
@@ -23,6 +25,7 @@
   },
   "devDependencies": {
     "@happy-dom/global-registrator": "^15.0.0",
+    "@playwright/test": "^1.59.1",
     "@tailwindcss/postcss": "^4.0.0",
     "@testing-library/jest-dom": "^6.0.0",
     "@testing-library/react": "^16.0.0",
