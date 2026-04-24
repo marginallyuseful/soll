@@ -1,0 +1,44 @@
+{
+  "name": "@marginallyuseful/soll-turbopack",
+  "version": "0.1.0",
+  "description": "Turbopack integration for soll — scans production builds for chunk-to-source mappings",
+  "bin": {
+    "soll-turbopack": "./cli.mjs"
+  },
+  "type": "module",
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
+    }
+  },
+  "scripts": {
+    "build": "node ../../packages/build-tools/cli.mjs",
+    "test": "bun test",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@marginallyuseful/soll-native": "workspace:*"
+  },
+  "devDependencies": {
+    "@marginallyuseful/soll-build-tools": "workspace:*",
+    "oxc-transform": "^0.126.0",
+    "typescript": "^5.0.0"
+  },
+  "build": {
+    "files": [
+      "src/index.ts",
+      "src/scanner.ts",
+      "src/path-normalize.ts"
+    ]
+  }
+}

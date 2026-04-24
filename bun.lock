@@ -112,6 +112,21 @@
         "typescript": "^5.0.0",
       },
     },
+    "packages/turbopack": {
+      "name": "@marginallyuseful/soll-turbopack",
+      "version": "0.1.0",
+      "bin": {
+        "soll-turbopack": "./cli.mjs",
+      },
+      "dependencies": {
+        "@marginallyuseful/soll-native": "workspace:*",
+      },
+      "devDependencies": {
+        "@marginallyuseful/soll-build-tools": "workspace:*",
+        "oxc-transform": "^0.126.0",
+        "typescript": "^5.0.0",
+      },
+    },
     "packages/vite": {
       "name": "@marginallyuseful/soll-vite",
       "version": "0.1.0",
@@ -505,6 +520,8 @@
     "@marginallyuseful/soll-native": ["@marginallyuseful/soll-native@workspace:crates/napi"],
 
     "@marginallyuseful/soll-playwright": ["@marginallyuseful/soll-playwright@workspace:packages/playwright"],
+
+    "@marginallyuseful/soll-turbopack": ["@marginallyuseful/soll-turbopack@workspace:packages/turbopack"],
 
     "@marginallyuseful/soll-vite": ["@marginallyuseful/soll-vite@workspace:packages/vite"],
 
