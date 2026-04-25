@@ -22,6 +22,7 @@ fn tsconfig_parse_basic_paths_and_base_url() {
     );
 
     let result = parse_tsconfig_paths(Path::new("/repo/tsconfig.json"), &fs).unwrap();
+    assert_eq!(result.tsconfig_path, Path::new("/repo/tsconfig.json"));
     assert_eq!(result.base_url, Path::new("/repo/src"));
     assert_eq!(result.paths.len(), 2);
 
@@ -45,6 +46,10 @@ fn tsconfig_parse_base_url_defaults_to_tsconfig_dir() {
     );
 
     let result = parse_tsconfig_paths(Path::new("/repo/apps/web/tsconfig.json"), &fs).unwrap();
+    assert_eq!(
+        result.tsconfig_path,
+        Path::new("/repo/apps/web/tsconfig.json")
+    );
     assert_eq!(result.base_url, Path::new("/repo/apps/web"));
 }
 
