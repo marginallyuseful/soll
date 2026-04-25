@@ -41,6 +41,32 @@ Task tool (general-purpose):
 
     Work from: [directory]
 
+    ## Verification Commands
+
+    - Task-specific: `cargo xtask verify --filter <test_filter>`
+    - Affected-only: `cargo xtask verify --affected`
+    - Full pipeline: `cargo xtask verify`
+    - **Never** run `cargo nextest run` directly
+
+    ## Task Lifecycle
+
+    - Before implementing: `cargo xtask task --plan <PLAN_NAME> start <ID>`
+    - After implementing: `cargo xtask task --plan <PLAN_NAME> done <ID>`
+
+    ## Code Navigation
+
+    Use these scripts instead of find/grep/ls/head/tail:
+
+    | Task | Command |
+    |------|---------|
+    | Find files | `bun scripts/glob.ts "**/*.rs" [root]` |
+    | Search contents | `bun scripts/grep.ts "pattern" ["**/*.ts"] [root]` (-l files, -c counts, -C N context) |
+    | List directory | `bun scripts/ls.ts [path]` (-r recursive, -f files, --depth N) |
+    | Read file start | `bun scripts/head.ts <file> [n]` |
+    | Read file range | `bun scripts/tail.ts <file> [n]` (--offset N for mid-file) |
+
+    All scripts: --limit N (default 50, 0=unlimited). Summary on stderr.
+
     **While you work:** If you encounter something unexpected or unclear, **ask questions**.
     It's always OK to pause and clarify. Don't guess or make assumptions.
 

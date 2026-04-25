@@ -28,6 +28,7 @@ crates/
 
 ## Key docs
 
+- `docs/codebase-context.md` — **start here**: pipeline overview + index to deep-dive context docs (`docs/context/`)
 - `docs/concept.md` — constraints, guarantees, design decisions
 - `docs/tech-strategy.md` — component architecture, API surfaces, performance discipline
 - `docs/test-strategy.md` — test layers, verification pipeline, component scenarios, task schema
