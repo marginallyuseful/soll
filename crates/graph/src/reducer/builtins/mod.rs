@@ -14,6 +14,9 @@ pub mod bun_config;
 /// Bundler plugin graph reduction — materializes chunk nodes and chunk→source
 /// edges from the bundler plugin snapshot into the import graph.
 pub mod bundler;
+/// CSS pipeline graph reduction — wires chunk→postcss/tailwind config edges into
+/// the import graph so config changes propagate to all affected chunks.
+pub mod css_pipeline;
 /// Exact-match specifier resolution for root-relative, fully-specified imports.
 pub mod exact_match;
 /// TypeScript extension probing for specifier resolution.
@@ -33,14 +36,25 @@ pub mod package_imports;
 pub mod package_manager;
 /// PHP namespace-qualified import resolution.
 pub mod php;
+/// Playwright configuration graph reduction — wires playwright.config and
+/// global-setup files into browser-test nodes so config/setup changes
+/// propagate to all affected browser tests.
+pub mod playwright_config;
 /// Shared file-relative resolution utilities used by multiple reducers.
 pub mod resolve_utils;
 /// Rust module-path import resolution.
 pub mod rust;
 /// Nextest filter expression enrichment for Rust test files.
 pub mod rust_test_filter;
+/// Tsconfig dependency graph wiring — adds source→tsconfig and
+/// tsconfig→extends_target edges so tsconfig changes propagate through
+/// the affected-set BFS.
+pub mod tsconfig_dep;
 /// Tsconfig paths alias resolution for bare specifiers.
 pub mod tsconfig_paths;
+/// Vite configuration graph reduction — wires chunk→vite.config edges into
+/// the import graph so config changes propagate to all affected chunks.
+pub mod vite_config;
 /// Vitest alias specifier resolution — rewrites import specifiers using
 /// alias entries from vitest config facts, before workspace/external classification.
 pub mod vitest_alias;

@@ -6,6 +6,7 @@ use soll_resolver::tsconfig::TsconfigPaths;
 
 fn make_config(base_url: &str, paths: Vec<(&str, Vec<&str>)>) -> TsconfigPaths {
     TsconfigPaths {
+        tsconfig_path: PathBuf::from("/repo/tsconfig.json"),
         base_url: PathBuf::from(base_url),
         paths: paths
             .into_iter()

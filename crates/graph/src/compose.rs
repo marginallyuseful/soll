@@ -9,12 +9,16 @@ use soll_core::config::SollConfig;
 use crate::reducer::builtins::barrel_classifier::BarrelClassifierReducer;
 use crate::reducer::builtins::browser_test::BrowserTestReducer;
 use crate::reducer::builtins::bundler::BundlerReducer;
+use crate::reducer::builtins::css_pipeline::CssPipelineReducer;
 use crate::reducer::builtins::exact_match::ExactMatchReducer;
 use crate::reducer::builtins::extension_probe::ExtensionProbeReducer;
 use crate::reducer::builtins::file_relative::FileRelativeReducer;
 use crate::reducer::builtins::package_imports::PackageImportsReducer;
 use crate::reducer::builtins::package_manager::PackageManagerReducer;
+use crate::reducer::builtins::playwright_config::PlaywrightConfigReducer;
+use crate::reducer::builtins::tsconfig_dep::TsconfigDepReducer;
 use crate::reducer::builtins::tsconfig_paths::TsconfigPathsReducer;
+use crate::reducer::builtins::vite_config::ViteConfigReducer;
 use crate::reducer::builtins::workspace::WorkspaceReducer;
 use crate::reducer::pipeline::Pipeline;
 use crate::reducer::traits::{EnrichmentReducer, GraphReducer, SpecifierReducer};
@@ -36,6 +40,7 @@ use crate::reducer::traits::{EnrichmentReducer, GraphReducer, SpecifierReducer};
 /// 6. Core: PackageImportsReducer (if package_imports)
 /// 7. Core: WorkspaceReducer (if workspaces)
 /// 8. Core: TsconfigPathsReducer (if tsconfig_paths)
+///    8b. Core: TsconfigDepReducer (if tsconfig_paths)
 /// 9. Graph reducers (Jest/Vitest/Bun config wiring)
 ///    9b. Core: BundlerReducer (if bundler), BrowserTestReducer (if browser-test)
 /// 10. Core: BarrelClassifierReducer (if barrels)
@@ -76,6 +81,7 @@ impl PluginReducers {
 /// 6. Core: PackageImportsReducer (if package_imports)
 /// 7. Core: WorkspaceReducer (if workspaces)
 /// 8. Core: TsconfigPathsReducer (if tsconfig_paths)
+///    8b. Core: TsconfigDepReducer (if tsconfig_paths)
 /// 9. Plugin graph reducers (Jest/Vitest/Bun config wiring)
 ///    9b. Core: BundlerReducer (if bundler), BrowserTestReducer (if browser-test)
 /// 10. Core: BarrelClassifierReducer (if barrels)
@@ -116,6 +122,9 @@ pub fn compose_pipeline(config: &SollConfig, reducers: PluginReducers) -> Pipeli
     }
     if config.resolve.tsconfig_paths {
         p = p.add_specifier_reducer(TsconfigPathsReducer::new());
+        // 8b. Wire source→tsconfig and tsconfig→extends edges so tsconfig
+        // changes propagate through the affected-set BFS.
+        p = p.add_graph_reducer(TsconfigDepReducer::new());
     }
 
     // 9. Plugin graph reducers.
@@ -124,13 +133,17 @@ pub fn compose_pipeline(config: &SollConfig, reducers: PluginReducers) -> Pipeli
     }
 
     // 9b. Plugin-scoped graph reducers (provision-gated).
-    // BundlerReducer must run before BrowserTestReducer so chunk nodes exist
-    // when browser-test validates edges.
+    // BundlerReducer must run before ViteConfigReducer (chunk nodes must exist
+    // before vite.config edges are wired) and before BrowserTestReducer (chunk
+    // nodes must exist when browser-test validates edges).
     if config.analysis.bundler {
         p = p.add_graph_reducer(BundlerReducer::new());
+        p = p.add_graph_reducer(ViteConfigReducer::new());
+        p = p.add_graph_reducer(CssPipelineReducer::new());
     }
     if config.analysis.browser_test {
         p = p.add_graph_reducer(BrowserTestReducer::new());
+        p = p.add_graph_reducer(PlaywrightConfigReducer::new());
     }
 
     // 10. Core: BarrelClassifierReducer (conditional).
