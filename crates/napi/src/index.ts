@@ -277,8 +277,4 @@ export const getGitRoot: (dir?: string) => string = nativeBinding.getGitRoot;
 export const getChangedFiles: (root: string, baseBranch?: string) => string[] =
   nativeBinding.getChangedFiles;
 
-// Re-export path utilities for backwards compatibility.
-// Prefer importing from "@marginallyuseful/soll-native/path-utils" directly.
-export { toGitRelative, isInsideRoot, isUserSource, stripQuery } from "./path-utils.ts";
-
 export default nativeBinding;
