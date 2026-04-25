@@ -9,7 +9,6 @@
 
 import { createHash } from "crypto";
 import { Soll, getGitRoot } from "-/crates/napi/src/index.ts";
-import type { SollInstance } from "-/crates/napi/src/index.ts";
 import { toGitRelative, stripQuery } from "./path-utils.ts";
 import * as path from "path";
 
@@ -56,11 +55,14 @@ export default class SollWebpackPlugin {
     const gitRoot = this.config.root ?? getGitRoot(outputPath);
     if (!gitRoot) return;
 
-    const sollInstance: SollInstance = new Soll({
+    // The plugin-scoped API (addNode/addEdge/commit) is defined on the
+    // bundler-plugin feature branch. Typed as `any` here because this
+    // package may be built before those NAPI methods land on main.
+    const sollInstance: any = new Soll({
       root: gitRoot,
       include: [],
       enable: ["bundler"],
-    });
+    } as any);
 
     for (const chunk of compilation.chunks) {
       for (const fileName of chunk.files) {
