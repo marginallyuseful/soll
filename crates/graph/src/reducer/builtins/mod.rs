@@ -14,6 +14,9 @@ pub mod bun_config;
 /// Bundler plugin graph reduction — materializes chunk nodes and chunk→source
 /// edges from the bundler plugin snapshot into the import graph.
 pub mod bundler;
+/// CSS pipeline graph reduction — wires chunk→postcss/tailwind config edges into
+/// the import graph so config changes propagate to all affected chunks.
+pub mod css_pipeline;
 /// Exact-match specifier resolution for root-relative, fully-specified imports.
 pub mod exact_match;
 /// TypeScript extension probing for specifier resolution.

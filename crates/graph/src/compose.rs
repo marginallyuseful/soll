@@ -9,6 +9,7 @@ use soll_core::config::SollConfig;
 use crate::reducer::builtins::barrel_classifier::BarrelClassifierReducer;
 use crate::reducer::builtins::browser_test::BrowserTestReducer;
 use crate::reducer::builtins::bundler::BundlerReducer;
+use crate::reducer::builtins::css_pipeline::CssPipelineReducer;
 use crate::reducer::builtins::exact_match::ExactMatchReducer;
 use crate::reducer::builtins::extension_probe::ExtensionProbeReducer;
 use crate::reducer::builtins::file_relative::FileRelativeReducer;
@@ -137,6 +138,7 @@ pub fn compose_pipeline(config: &SollConfig, reducers: PluginReducers) -> Pipeli
     if config.analysis.bundler {
         p = p.add_graph_reducer(BundlerReducer::new());
         p = p.add_graph_reducer(ViteConfigReducer::new());
+        p = p.add_graph_reducer(CssPipelineReducer::new());
     }
     if config.analysis.browser_test {
         p = p.add_graph_reducer(BrowserTestReducer::new());
