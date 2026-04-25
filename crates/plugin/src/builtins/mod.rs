@@ -13,6 +13,7 @@ pub mod gha;
 pub mod jest;
 pub mod kotlin;
 pub mod php;
+pub mod playwright_config;
 pub mod rust;
 pub mod tsconfig_dep;
 pub mod vite_config;
@@ -36,6 +37,7 @@ pub fn default_plugins() -> Vec<Box<dyn Plugin>> {
         Box::new(bun::BunPlugin),
         Box::new(vite_config::ViteConfigPlugin),
         Box::new(css_pipeline::CssPipelinePlugin),
+        Box::new(playwright_config::PlaywrightConfigPlugin),
         Box::new(tsconfig_dep::TsconfigDepPlugin),
         Box::new(dynamic_imports::DynamicImportsPlugin),
         Box::new(generated::GeneratedPlugin::new()),

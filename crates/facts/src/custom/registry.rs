@@ -15,6 +15,7 @@ use crate::custom::{
     jest_config::JestConfigCollector,
     jest_mock::JestMockCollector,
     php_exports::PhpExportCollector,
+    playwright_config::PlaywrightConfigCollector,
     react_lazy::ReactLazyCollector,
     rust_cfg::RustCfgCollector,
     rust_macro_use::RustMacroUseCollector,
@@ -93,14 +94,15 @@ impl FactCollectorRegistry {
     /// 7. [`BunMockCollector`] — detects `mock.module()` calls in Bun test files
     /// 8. [`ViteConfigCollector`] — marks `vite.config.*` files with a `'vite_config'` annotation
     /// 9. [`CssPipelineCollector`] — marks `postcss.config.*` and `tailwind.config.*` files with a `'css_pipeline_config'` annotation
-    /// 10. [`TsconfigDepCollector`] — marks `tsconfig*.json` files and records `extends` path
-    /// 11. [`DynamicRequireCollector`] — detects `require()` calls
-    /// 12. [`ReactLazyCollector`] — detects `import()` expressions
-    /// 13. [`PhpExportCollector`] — extracts PHP top-level declarations
-    /// 14. [`RustCfgCollector`] — propagates `#[cfg(test)]` to block-level imports
-    /// 15. [`RustTestDetector`] — detects `#[cfg(test)] mod` blocks and `#[test]` functions
-    /// 16. [`RustMacroUseCollector`] — detects `#[macro_use]` on mod and extern crate items
-    /// 17. [`RustVisibilityCollector`] — extracts visibility modifiers from nested module bodies
+    /// 10. [`PlaywrightConfigCollector`] — marks `playwright.config.*` files with `'playwright_config'` and setup/teardown files with `'playwright_setup'`
+    /// 11. [`TsconfigDepCollector`] — marks `tsconfig*.json` files and records `extends` path
+    /// 12. [`DynamicRequireCollector`] — detects `require()` calls
+    /// 13. [`ReactLazyCollector`] — detects `import()` expressions
+    /// 14. [`PhpExportCollector`] — extracts PHP top-level declarations
+    /// 15. [`RustCfgCollector`] — propagates `#[cfg(test)]` to block-level imports
+    /// 16. [`RustTestDetector`] — detects `#[cfg(test)] mod` blocks and `#[test]` functions
+    /// 17. [`RustMacroUseCollector`] — detects `#[macro_use]` on mod and extern crate items
+    /// 18. [`RustVisibilityCollector`] — extracts visibility modifiers from nested module bodies
     ///
     /// This is the recommended setup for the CLI and full-featured adapters.
     pub fn with_defaults(self) -> Self {
@@ -113,6 +115,7 @@ impl FactCollectorRegistry {
             .add(BunMockCollector::new())
             .add(ViteConfigCollector::new())
             .add(CssPipelineCollector::new())
+            .add(PlaywrightConfigCollector::new())
             .add(TsconfigDepCollector::new())
             .add(DynamicRequireCollector::new())
             .add(ReactLazyCollector::new())

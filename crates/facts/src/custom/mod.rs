@@ -71,6 +71,10 @@ pub mod vite_config;
 /// with a `'css_pipeline_config'` annotation.
 pub mod css_pipeline;
 
+/// `PlaywrightConfigCollector` — marks `playwright.config.*` files with a `'playwright_config'`
+/// annotation and global-setup/teardown files with a `'playwright_setup'` annotation.
+pub mod playwright_config;
+
 /// `TsconfigDepCollector` — marks `tsconfig.json` / `tsconfig.*.json` data files and records
 /// their `extends` target for out-of-band config dependency tracking.
 pub mod tsconfig_dep;
