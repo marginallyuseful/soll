@@ -559,6 +559,99 @@ pub(crate) fn read_object_from_packs(packs: &[CachedPack], oid: &[u8; 20]) -> Op
     None
 }
 
+/// Return the decompressed size of a pack object without reconstructing its data.
+///
+/// For base objects (commit, tree, blob, tag) the size is encoded directly in
+/// the varint header — **no zlib decompression at all**.
+///
+/// For delta objects (OFS_DELTA, REF_DELTA) the delta instruction stream must
+/// be decompressed to read the target-size varint, but the base object is
+/// **not** reconstructed and the delta is not applied. This is significantly
+/// cheaper than a full [`read_pack_object`] call when only the size is needed.
+fn read_pack_object_size(
+    pack_data: &[u8],
+    offset: u64,
+    _pack_index: &PackIndex,
+    depth: usize,
+) -> Option<u64> {
+    if depth > MAX_DELTA_DEPTH {
+        return None;
+    }
+
+    let mut pos = offset as usize;
+    if pos >= pack_data.len() {
+        return None;
+    }
+
+    // Read the type+size varint header (identical to read_pack_object).
+    let first = pack_data[pos];
+    pos += 1;
+
+    let obj_type = (first >> 4) & 0x07;
+    let mut size = (first & 0x0f) as u64;
+    let mut shift = 4u32;
+
+    let mut byte = first;
+    while byte & 0x80 != 0 {
+        if pos >= pack_data.len() {
+            return None;
+        }
+        byte = pack_data[pos];
+        pos += 1;
+        size |= ((byte & 0x7f) as u64) << shift;
+        shift += 7;
+    }
+
+    match obj_type {
+        // Base object types: the header size IS the decompressed data size.
+        1..=4 => Some(size),
+
+        // OFS_DELTA: skip the negative-offset varint, decompress the delta
+        // instruction stream, and read the target_size varint from it.
+        6 => {
+            let (_, bytes_read) = read_ofs_delta_offset(&pack_data[pos..])?;
+            pos += bytes_read;
+            let delta_data = zlib_decompress(&pack_data[pos..], size as usize)?;
+            read_delta_target_size(&delta_data)
+        }
+
+        // REF_DELTA: skip the 20-byte base OID, decompress and read target_size.
+        7 => {
+            if pos + 20 > pack_data.len() {
+                return None;
+            }
+            pos += 20;
+            let delta_data = zlib_decompress(&pack_data[pos..], size as usize)?;
+            read_delta_target_size(&delta_data)
+        }
+
+        _ => None,
+    }
+}
+
+/// Extract the target (output) size from the beginning of a decompressed delta.
+///
+/// Delta format starts with two varints: `source_size` then `target_size`.
+/// We skip `source_size` and return `target_size`.
+fn read_delta_target_size(delta: &[u8]) -> Option<u64> {
+    let (_source_size, consumed) = read_size_varint(delta)?;
+    let (target_size, _) = read_size_varint(&delta[consumed..])?;
+    Some(target_size)
+}
+
+/// Search pre-loaded packs for an object's decompressed size by OID.
+///
+/// Like [`read_object_from_packs`] but returns only the size, avoiding full
+/// data reconstruction for base objects and delta application for delta objects.
+pub(crate) fn read_object_size_from_packs(packs: &[CachedPack], oid: &[u8; 20]) -> Option<u64> {
+    for pack in packs {
+        if let Some(offset) = pack.index.find_offset(oid) {
+            return read_pack_object_size(&pack.data, offset, &pack.index, 0);
+        }
+    }
+    None
+}
+
 /// Read a pack object by OID, searching all pack indices in the objects directory.
 ///
 /// Scans `.git/objects/pack/*.idx` for the given OID and reads the object
@@ -693,5 +786,32 @@ mod tests {
 
         let result = apply_delta(base, &delta).unwrap();
         assert_eq!(result, target);
+    }
+
+    #[test]
+    fn delta_target_size_extracted_correctly() {
+        // Build a delta with source_size=5, target_size=11.
+        let mut delta = Vec::new();
+        delta.push(5); // source size varint (single byte)
+        delta.push(11); // target size varint (single byte)
+                        // (remaining delta instructions don't matter for size extraction)
+        delta.push(0x80 | 0x01 | 0x10);
+        delta.push(0);
+        delta.push(5);
+        delta.push(6);
+        delta.extend_from_slice(b" world");
+
+        let target_size = read_delta_target_size(&delta).unwrap();
+        assert_eq!(target_size, 11);
+    }
+
+    #[test]
+    fn delta_target_size_multi_byte_varint() {
+        // source_size = 257 (two-byte varint: 0x81, 0x02)
+        // target_size = 1000 (two-byte varint: 0xe8, 0x07)
+        // 1000 = 0x3E8 → bits 6-0 = 0x68 | 0x80 = 0xE8, bits 13-7 = 0x07
+        let delta = vec![0x81, 0x02, 0xe8, 0x07];
+        let target_size = read_delta_target_size(&delta).unwrap();
+        assert_eq!(target_size, 1000);
     }
 }

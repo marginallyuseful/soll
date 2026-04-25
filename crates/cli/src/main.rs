@@ -286,13 +286,6 @@ struct AffectedArgs {
     /// The resulting pipeline uses only ExactMatchReducer with no collectors.
     #[arg(long)]
     core_only: bool,
-
-    /// [Experimental] Read source files from git pack files instead of disk.
-    ///
-    /// Trades per-file open/stat/read/close syscalls for in-memory zlib
-    /// decompression from mmap'd pack data. Hidden flag for benchmarking.
-    #[arg(long, hide = true)]
-    experimental_pack_reads: bool,
 }
 
 /// Arguments for the `inspect` sub-command.
@@ -363,10 +356,6 @@ struct InspectArgs {
     /// Include only edges matching predicate in traversal (repeatable, field=value).
     #[arg(long)]
     include: Vec<String>,
-
-    /// [Experimental] Read source files from git pack files instead of disk.
-    #[arg(long, hide = true)]
-    experimental_pack_reads: bool,
 }
 
 fn main() {
@@ -481,11 +470,7 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
     }
 
     let git_cache = open_git_cache(&cwd);
-    let pack_vfs = if args.experimental_pack_reads {
-        soll_discovery::GitPackVfs::from_head(&cwd)
-    } else {
-        None
-    };
+    let pack_vfs = soll_discovery::GitPackVfs::from_head(&cwd);
     let vfs: &dyn Vfs = match &pack_vfs {
         Some(pv) => pv,
         None => &OsFs,
@@ -1047,11 +1032,7 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
 
     // Build the full graph using auto-discovery (no files_override, no base_ref).
     let git_cache = open_git_cache(&cwd);
-    let pack_vfs = if args.experimental_pack_reads {
-        soll_discovery::GitPackVfs::from_head(&cwd)
-    } else {
-        None
-    };
+    let pack_vfs = soll_discovery::GitPackVfs::from_head(&cwd);
     let vfs: &dyn Vfs = match &pack_vfs {
         Some(pv) => pv,
         None => &OsFs,

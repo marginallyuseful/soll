@@ -11,9 +11,11 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use crate::commit::parse_commit;
-use crate::loose::read_loose_object;
+use crate::loose::{read_loose_object, read_loose_object_size};
 use crate::merge_base::merge_base;
-use crate::pack::{load_all_packs, read_object_from_packs, CachedPack};
+use crate::pack::{
+    load_all_packs, read_object_from_packs, read_object_size_from_packs, CachedPack,
+};
 use crate::refs::resolve_ref;
 use crate::tree::{diff_trees, parse_tree};
 use crate::types::{GitObject, ObjectKind};
@@ -99,6 +101,23 @@ impl GitOdb {
 
         // Fall back to cached packs (indices loaded + data mmap'd at open time).
         read_object_from_packs(&self.packs, oid)
+    }
+
+    /// Return the decompressed data size of an object without reading its full data.
+    ///
+    /// For pack base objects the size is read directly from the varint header
+    /// with **zero decompression**. For delta objects only the delta instruction
+    /// stream is decompressed (much smaller than the final blob). Loose objects
+    /// still require full decompression of the file but avoid copying the data
+    /// portion.
+    ///
+    /// Use this instead of [`read_object`] when only the byte count is needed
+    /// (e.g. to skip oversized files before committing to a full parse).
+    pub fn read_object_size(&self, oid: &[u8; 20]) -> Option<u64> {
+        if let Some(size) = read_loose_object_size(&self.objects_dir, oid) {
+            return Some(size);
+        }
+        read_object_size_from_packs(&self.packs, oid)
     }
 
     /// Resolve a ref name (e.g. "HEAD", "refs/heads/main") to a 20-byte OID.

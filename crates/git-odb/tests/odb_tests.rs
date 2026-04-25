@@ -306,3 +306,34 @@ fn collect_tree_oids_flat_repo() {
     assert!(oids.contains_key("a.txt"));
     assert!(oids.contains_key("b.txt"));
 }
+
+#[test]
+fn read_object_size_matches_data_len() {
+    // For every blob in a commit tree, read_object_size must return the same
+    // value as read_object().data.len().
+    let dir = make_repo();
+    let p = dir.path();
+    std::fs::write(p.join("small.txt"), "hi").unwrap();
+    std::fs::write(p.join("medium.txt"), "x".repeat(5_000)).unwrap();
+    std::fs::create_dir_all(p.join("sub")).unwrap();
+    std::fs::write(p.join("sub/nested.txt"), "nested content here").unwrap();
+    git(p, &["add", "."]);
+    git(p, &["commit", "-m", "blobs"]);
+
+    let odb = GitOdb::open(p).unwrap();
+    let head = odb.resolve_ref("HEAD").unwrap();
+    let oids = odb.collect_tree_oids(&head).unwrap();
+
+    for (path, oid) in &oids {
+        let obj = odb.read_object(oid).expect("read_object should succeed");
+        let size = odb
+            .read_object_size(oid)
+            .expect("read_object_size should succeed");
+        assert_eq!(
+            size,
+            obj.data.len() as u64,
+            "size mismatch for {path}: read_object_size={size}, data.len()={}",
+            obj.data.len()
+        );
+    }
+}
