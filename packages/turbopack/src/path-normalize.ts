@@ -29,11 +29,3 @@ export function normalizeTurbopackSource(source: string): string | null {
 
   return path;
 }
-
-/**
- * Returns true if the normalized path is a user source file.
- * Rejects paths inside node_modules directories.
- */
-export function isUserSource(normalizedPath: string): boolean {
-  return !normalizedPath.includes("node_modules/");
-}

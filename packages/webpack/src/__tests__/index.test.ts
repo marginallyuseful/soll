@@ -25,6 +25,29 @@ mock.module("-/crates/napi/src/index.ts", () => ({
     commit(pluginName: string) {
       committedPlugins.push(pluginName);
     }
+    getStats() {
+      return { toJson: () => ({ chunks: [] }) };
+    }
+  },
+  toGitRelative(absolutePath: string, gitRoot: string): string | null {
+    const normalized = absolutePath.split("\\").join("/");
+    const normalizedRoot = gitRoot.split("\\").join("/");
+    if (!normalized.startsWith(normalizedRoot + "/") && normalized !== normalizedRoot) return null;
+    return normalized.slice(normalizedRoot.length + 1);
+  },
+  isInsideRoot(absolutePath: string, gitRoot: string): boolean {
+    const normalized = absolutePath.split("\\").join("/");
+    const normalizedRoot = gitRoot.split("\\").join("/");
+    if (!normalized.startsWith(normalizedRoot + "/") && normalized !== normalizedRoot) return false;
+    const rel = normalized.slice(normalizedRoot.length + 1);
+    return !rel.includes("node_modules/");
+  },
+  isUserSource(normalizedPath: string): boolean {
+    return !normalizedPath.includes("node_modules/");
+  },
+  stripQuery(resource: string): string {
+    const idx = resource.indexOf("?");
+    return idx === -1 ? resource : resource.slice(0, idx);
   },
 }));
 

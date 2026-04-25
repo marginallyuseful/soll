@@ -19,7 +19,7 @@
     }
   },
   "scripts": {
-    "build": "node build.mjs",
+    "build": "soll-build",
     "test": "bun test",
     "typecheck": "tsc --noEmit"
   },
@@ -33,5 +33,10 @@
   },
   "peerDependencies": {
     "webpack": ">=5.0.0"
+  },
+  "build": {
+    "files": [
+      "src/index.ts"
+    ]
   }
 }

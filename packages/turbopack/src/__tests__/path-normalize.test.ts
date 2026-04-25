@@ -1,5 +1,6 @@
 import { describe, test, expect } from "bun:test";
-import { normalizeTurbopackSource, isUserSource } from "../path-normalize.ts";
+import { normalizeTurbopackSource } from "../path-normalize.ts";
+import { isUserSource } from "-/crates/napi/src/index.ts";
 
 describe("normalizeTurbopackSource", () => {
   test("strips turbopack:///[project]/ prefix", () => {
