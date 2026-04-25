@@ -10,16 +10,20 @@ use soll_core::{category::Language, RootRelativePath};
 use crate::custom::{
     bun_config::BunConfigCollector,
     bun_mock::BunMockCollector,
+    css_pipeline::CssPipelineCollector,
     dynamic_require::DynamicRequireCollector,
     jest_config::JestConfigCollector,
     jest_mock::JestMockCollector,
     php_exports::PhpExportCollector,
+    playwright_config::PlaywrightConfigCollector,
     react_lazy::ReactLazyCollector,
     rust_cfg::RustCfgCollector,
     rust_macro_use::RustMacroUseCollector,
     rust_test::RustTestDetector,
     rust_visibility::RustVisibilityCollector,
     traits::{AstRequirement, FactCollector},
+    tsconfig_dep::TsconfigDepCollector,
+    vite_config::ViteConfigCollector,
     vitest_config::VitestConfigCollector,
     vitest_in_source::VitestInSourceCollector,
     vitest_mock::VitestMockCollector,
@@ -88,13 +92,17 @@ impl FactCollectorRegistry {
     /// 5. [`VitestInSourceCollector`] — detects `import.meta.vitest` and `@vitest-environment`
     /// 6. [`BunConfigCollector`] — extracts Bun configuration from `bunfig.toml` files
     /// 7. [`BunMockCollector`] — detects `mock.module()` calls in Bun test files
-    /// 8. [`DynamicRequireCollector`] — detects `require()` calls
-    /// 9. [`ReactLazyCollector`] — detects `import()` expressions
-    /// 10. [`PhpExportCollector`] — extracts PHP top-level declarations
-    /// 11. [`RustCfgCollector`] — propagates `#[cfg(test)]` to block-level imports
-    /// 12. [`RustTestDetector`] — detects `#[cfg(test)] mod` blocks and `#[test]` functions
-    /// 13. [`RustMacroUseCollector`] — detects `#[macro_use]` on mod and extern crate items
-    /// 14. [`RustVisibilityCollector`] — extracts visibility modifiers from nested module bodies
+    /// 8. [`ViteConfigCollector`] — marks `vite.config.*` files with a `'vite_config'` annotation
+    /// 9. [`CssPipelineCollector`] — marks `postcss.config.*` and `tailwind.config.*` files with a `'css_pipeline_config'` annotation
+    /// 10. [`PlaywrightConfigCollector`] — marks `playwright.config.*` files with `'playwright_config'` and setup/teardown files with `'playwright_setup'`
+    /// 11. [`TsconfigDepCollector`] — marks `tsconfig*.json` files and records `extends` path
+    /// 12. [`DynamicRequireCollector`] — detects `require()` calls
+    /// 13. [`ReactLazyCollector`] — detects `import()` expressions
+    /// 14. [`PhpExportCollector`] — extracts PHP top-level declarations
+    /// 15. [`RustCfgCollector`] — propagates `#[cfg(test)]` to block-level imports
+    /// 16. [`RustTestDetector`] — detects `#[cfg(test)] mod` blocks and `#[test]` functions
+    /// 17. [`RustMacroUseCollector`] — detects `#[macro_use]` on mod and extern crate items
+    /// 18. [`RustVisibilityCollector`] — extracts visibility modifiers from nested module bodies
     ///
     /// This is the recommended setup for the CLI and full-featured adapters.
     pub fn with_defaults(self) -> Self {
@@ -105,6 +113,10 @@ impl FactCollectorRegistry {
             .add(VitestInSourceCollector::new())
             .add(BunConfigCollector::new())
             .add(BunMockCollector::new())
+            .add(ViteConfigCollector::new())
+            .add(CssPipelineCollector::new())
+            .add(PlaywrightConfigCollector::new())
+            .add(TsconfigDepCollector::new())
             .add(DynamicRequireCollector::new())
             .add(ReactLazyCollector::new())
             .add(PhpExportCollector::new())

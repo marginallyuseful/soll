@@ -20,8 +20,19 @@ use soll_core::vfs::Vfs;
 /// `compilerOptions`. The `baseUrl` is resolved to an absolute
 /// directory path relative to the tsconfig.json location. Candidate
 /// paths from `paths` are resolved against `base_url` at match time.
+///
+/// The `tsconfig_path` field records the absolute path of the
+/// `tsconfig.json` file that was parsed. Downstream consumers (e.g.
+/// `TsconfigDepReducer`) use this to identify which tsconfig governs
+/// a given source file without re-discovering it.
 #[derive(Debug, Clone)]
 pub struct TsconfigPaths {
+    /// Absolute path to the `tsconfig.json` file that was parsed.
+    ///
+    /// Set from the `tsconfig_path` argument to `parse_tsconfig_paths_inner()`
+    /// before any `extends` resolution. Always refers to the *child* (i.e. the
+    /// tsconfig closest to the source file), not to any parent it extends.
+    pub tsconfig_path: PathBuf,
     /// Absolute directory path that relative path candidates are
     /// resolved against. Derived from `compilerOptions.baseUrl`
     /// relative to the tsconfig.json directory. Defaults to the
@@ -222,7 +233,11 @@ fn parse_tsconfig_paths_inner(
     let paths =
         local_paths.unwrap_or_else(|| parent.as_ref().map(|p| p.paths.clone()).unwrap_or_default());
 
-    Ok(TsconfigPaths { base_url, paths })
+    Ok(TsconfigPaths {
+        tsconfig_path: tsconfig_path.to_path_buf(),
+        base_url,
+        paths,
+    })
 }
 
 /// Cached store of parsed tsconfig path configurations.
