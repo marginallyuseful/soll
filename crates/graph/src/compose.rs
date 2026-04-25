@@ -14,6 +14,7 @@ use crate::reducer::builtins::extension_probe::ExtensionProbeReducer;
 use crate::reducer::builtins::file_relative::FileRelativeReducer;
 use crate::reducer::builtins::package_imports::PackageImportsReducer;
 use crate::reducer::builtins::package_manager::PackageManagerReducer;
+use crate::reducer::builtins::tsconfig_dep::TsconfigDepReducer;
 use crate::reducer::builtins::tsconfig_paths::TsconfigPathsReducer;
 use crate::reducer::builtins::vite_config::ViteConfigReducer;
 use crate::reducer::builtins::workspace::WorkspaceReducer;
@@ -37,6 +38,7 @@ use crate::reducer::traits::{EnrichmentReducer, GraphReducer, SpecifierReducer};
 /// 6. Core: PackageImportsReducer (if package_imports)
 /// 7. Core: WorkspaceReducer (if workspaces)
 /// 8. Core: TsconfigPathsReducer (if tsconfig_paths)
+///    8b. Core: TsconfigDepReducer (if tsconfig_paths)
 /// 9. Graph reducers (Jest/Vitest/Bun config wiring)
 ///    9b. Core: BundlerReducer (if bundler), BrowserTestReducer (if browser-test)
 /// 10. Core: BarrelClassifierReducer (if barrels)
@@ -77,6 +79,7 @@ impl PluginReducers {
 /// 6. Core: PackageImportsReducer (if package_imports)
 /// 7. Core: WorkspaceReducer (if workspaces)
 /// 8. Core: TsconfigPathsReducer (if tsconfig_paths)
+///    8b. Core: TsconfigDepReducer (if tsconfig_paths)
 /// 9. Plugin graph reducers (Jest/Vitest/Bun config wiring)
 ///    9b. Core: BundlerReducer (if bundler), BrowserTestReducer (if browser-test)
 /// 10. Core: BarrelClassifierReducer (if barrels)
@@ -117,6 +120,9 @@ pub fn compose_pipeline(config: &SollConfig, reducers: PluginReducers) -> Pipeli
     }
     if config.resolve.tsconfig_paths {
         p = p.add_specifier_reducer(TsconfigPathsReducer::new());
+        // 8b. Wire source→tsconfig and tsconfig→extends edges so tsconfig
+        // changes propagate through the affected-set BFS.
+        p = p.add_graph_reducer(TsconfigDepReducer::new());
     }
 
     // 9. Plugin graph reducers.

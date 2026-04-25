@@ -39,6 +39,10 @@ pub mod resolve_utils;
 pub mod rust;
 /// Nextest filter expression enrichment for Rust test files.
 pub mod rust_test_filter;
+/// Tsconfig dependency graph wiring — adds source→tsconfig and
+/// tsconfig→extends_target edges so tsconfig changes propagate through
+/// the affected-set BFS.
+pub mod tsconfig_dep;
 /// Tsconfig paths alias resolution for bare specifiers.
 pub mod tsconfig_paths;
 /// Vite configuration graph reduction — wires chunk→vite.config edges into
