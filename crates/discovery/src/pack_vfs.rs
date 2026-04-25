@@ -14,7 +14,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use soll_core::vfs::{OsFs, Vfs};
-use soll_git_odb::GitOdb;
+use soll_git_odb::{GitOdb, ObjectKind};
 
 /// VFS that reads blob content from git pack files via mmap'd object database.
 ///
@@ -29,10 +29,8 @@ use soll_git_odb::GitOdb;
 /// rayon worker threads are safe.
 pub struct GitPackVfs {
     /// Git object database handle (packs mmap'd at construction time).
-    #[expect(dead_code, reason = "used by pack-backed read in Task 2")]
     odb: GitOdb,
     /// Root-relative path (forward-slash separated) to 20-byte blob OID.
-    #[expect(dead_code, reason = "used by pack-backed read in Task 2")]
     oid_map: HashMap<String, [u8; 20]>,
     /// Workspace root for converting absolute paths to root-relative.
     root: PathBuf,
@@ -65,7 +63,6 @@ impl GitPackVfs {
     /// Convert an absolute path to a root-relative forward-slash string.
     ///
     /// Returns `None` if the path is not under `self.root`.
-    #[expect(dead_code, reason = "used by pack-backed read in Task 2")]
     fn to_relative(&self, path: &Path) -> Option<String> {
         let stripped = path.strip_prefix(&self.root).ok()?;
         // `collect_tree_oids` returns forward-slash paths. On Unix,
@@ -76,10 +73,29 @@ impl GitPackVfs {
 
 impl Vfs for GitPackVfs {
     fn read_to_string(&self, path: &Path) -> io::Result<String> {
+        if let Some(rel) = self.to_relative(path) {
+            if let Some(oid) = self.oid_map.get(&rel) {
+                if let Some(obj) = self.odb.read_object(oid) {
+                    if obj.kind == ObjectKind::Blob {
+                        return String::from_utf8(obj.data)
+                            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e));
+                    }
+                }
+            }
+        }
         self.fallback.read_to_string(path)
     }
 
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
+        if let Some(rel) = self.to_relative(path) {
+            if let Some(oid) = self.oid_map.get(&rel) {
+                if let Some(obj) = self.odb.read_object(oid) {
+                    if obj.kind == ObjectKind::Blob {
+                        return Ok(obj.data);
+                    }
+                }
+            }
+        }
         self.fallback.read(path)
     }
 

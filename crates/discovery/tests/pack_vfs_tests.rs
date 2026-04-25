@@ -1,6 +1,7 @@
 use std::path::Path;
 use std::process::Command;
 
+use soll_core::vfs::Vfs;
 use soll_discovery::pack_vfs::GitPackVfs;
 use tempfile::TempDir;
 
@@ -53,4 +54,39 @@ fn from_head_returns_none_for_non_repo() {
         GitPackVfs::from_head(dir.path()).is_none(),
         "from_head should return None for a non-git directory"
     );
+}
+
+#[test]
+fn read_to_string_returns_committed_not_working_tree_content() {
+    let dir = setup_repo();
+    let vfs = GitPackVfs::from_head(dir.path()).unwrap();
+
+    // Overwrite the working tree file AFTER constructing the VFS.
+    // The VFS should still return the committed content from the ODB,
+    // not the modified working tree content.
+    std::fs::write(dir.path().join("hello.ts"), "modified!\n").unwrap();
+
+    let content = vfs.read_to_string(&dir.path().join("hello.ts")).unwrap();
+    assert_eq!(
+        content, "export const x = 1;\n",
+        "should read from git ODB, not working tree"
+    );
+}
+
+#[test]
+fn read_to_string_reads_nested_file() {
+    let dir = setup_repo();
+    let vfs = GitPackVfs::from_head(dir.path()).unwrap();
+
+    let content = vfs.read_to_string(&dir.path().join("src/lib.ts")).unwrap();
+    assert_eq!(content, "import { x } from '../hello';\n");
+}
+
+#[test]
+fn read_returns_committed_bytes() {
+    let dir = setup_repo();
+    let vfs = GitPackVfs::from_head(dir.path()).unwrap();
+
+    let bytes = vfs.read(&dir.path().join("hello.ts")).unwrap();
+    assert_eq!(bytes, b"export const x = 1;\n");
 }
