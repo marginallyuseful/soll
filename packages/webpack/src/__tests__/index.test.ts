@@ -229,7 +229,7 @@ describe("SollWebpackPlugin", () => {
     expect(edgeTos).toEqual(["src/app.ts"]);
   });
 
-  test("skips chunks with only external modules", async () => {
+  test("emits node with no edges for chunks with only external modules", async () => {
     const compilation = fakeCompilation({
       chunks: [
         {
@@ -247,11 +247,12 @@ describe("SollWebpackPlugin", () => {
     plugin.apply(compiler as any);
     await compiler.triggerAfterEmit();
 
-    expect(capturedNodes).toHaveLength(0);
+    expect(capturedNodes).toHaveLength(1);
+    expect(capturedNodes[0]!.path).toBe("dist/assets/vendor.js");
     expect(capturedEdges).toHaveLength(0);
   });
 
-  test("skips non-.js chunk files", async () => {
+  test("processes non-.js chunk files (CSS flows into bundles)", async () => {
     const compilation = fakeCompilation({
       chunks: [
         {
@@ -266,8 +267,10 @@ describe("SollWebpackPlugin", () => {
     plugin.apply(compiler as any);
     await compiler.triggerAfterEmit();
 
-    expect(capturedNodes).toHaveLength(0);
-    expect(capturedEdges).toHaveLength(0);
+    expect(capturedNodes).toHaveLength(1);
+    expect(capturedNodes[0]!.path).toBe("dist/assets/style.css");
+    const edgeTos = capturedEdges.map((e) => e.to);
+    expect(edgeTos).toEqual(["src/styles.css"]);
   });
 
   test("handles multiple chunks in one compilation", async () => {
@@ -457,9 +460,10 @@ describe("SollWebpackPlugin", () => {
     plugin.apply(compiler as any);
     await compiler.triggerAfterEmit();
 
-    // The exposed-module chunk gets a node + source edges
-    expect(capturedNodes).toHaveLength(1);
-    expect(capturedNodes[0]!.path).toBe("dist/assets/exposed-module.js");
+    // Both chunks get nodes — remote entry (no sources) and exposed module (with sources)
+    expect(capturedNodes).toHaveLength(2);
+    const nodePaths = capturedNodes.map((n) => n.path).sort();
+    expect(nodePaths).toEqual(["dist/__remote/entry.js", "dist/assets/exposed-module.js"]);
 
     // Parent→child edge: remote entry → exposed module chunk
     const parentChildEdge = capturedEdges.find(
