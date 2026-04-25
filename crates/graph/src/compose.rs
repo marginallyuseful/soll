@@ -7,6 +7,8 @@
 use soll_core::config::SollConfig;
 
 use crate::reducer::builtins::barrel_classifier::BarrelClassifierReducer;
+use crate::reducer::builtins::browser_test::BrowserTestReducer;
+use crate::reducer::builtins::bundler::BundlerReducer;
 use crate::reducer::builtins::exact_match::ExactMatchReducer;
 use crate::reducer::builtins::extension_probe::ExtensionProbeReducer;
 use crate::reducer::builtins::file_relative::FileRelativeReducer;
@@ -35,6 +37,7 @@ use crate::reducer::traits::{EnrichmentReducer, GraphReducer, SpecifierReducer};
 /// 7. Core: WorkspaceReducer (if workspaces)
 /// 8. Core: TsconfigPathsReducer (if tsconfig_paths)
 /// 9. Graph reducers (Jest/Vitest/Bun config wiring)
+///    9b. Core: BundlerReducer (if bundler), BrowserTestReducer (if browser-test)
 /// 10. Core: BarrelClassifierReducer (if barrels)
 /// 11. Enrichment reducers (RustTestFilter)
 pub struct PluginReducers {
@@ -74,6 +77,7 @@ impl PluginReducers {
 /// 7. Core: WorkspaceReducer (if workspaces)
 /// 8. Core: TsconfigPathsReducer (if tsconfig_paths)
 /// 9. Plugin graph reducers (Jest/Vitest/Bun config wiring)
+///    9b. Core: BundlerReducer (if bundler), BrowserTestReducer (if browser-test)
 /// 10. Core: BarrelClassifierReducer (if barrels)
 /// 11. Plugin enrichment reducers (RustTestFilter)
 pub fn compose_pipeline(config: &SollConfig, reducers: PluginReducers) -> Pipeline {
@@ -117,6 +121,16 @@ pub fn compose_pipeline(config: &SollConfig, reducers: PluginReducers) -> Pipeli
     // 9. Plugin graph reducers.
     for reducer in reducers.graph_reducers {
         p = p.add_graph_reducer_boxed(reducer);
+    }
+
+    // 9b. Plugin-scoped graph reducers (provision-gated).
+    // BundlerReducer must run before BrowserTestReducer so chunk nodes exist
+    // when browser-test validates edges.
+    if config.analysis.bundler {
+        p = p.add_graph_reducer(BundlerReducer::new());
+    }
+    if config.analysis.browser_test {
+        p = p.add_graph_reducer(BrowserTestReducer::new());
     }
 
     // 10. Core: BarrelClassifierReducer (conditional).

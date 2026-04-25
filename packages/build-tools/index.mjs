@@ -61,7 +61,8 @@ export function getWorkspacePackages(repoRoot) {
 export function rewriteImportPaths(source, sourceFileRootRel, repoRoot, workspacePackages) {
   const sourceDir = dirname(resolve(repoRoot, sourceFileRootRel));
 
-  return source.replace(
+  // Rewrite root-relative `-/` imports to workspace package names or relative .js paths.
+  let result = source.replace(
     /(from\s+|require\.resolve\s*\(\s*|require\s*\(\s*)(["'])-\/(.*?\.ts)\2/g,
     (_match, prefix, quote, rootRelPath) => {
       // Check if this path maps to a workspace package
@@ -80,6 +81,16 @@ export function rewriteImportPaths(source, sourceFileRootRel, repoRoot, workspac
       return `${prefix}${quote}${rel}${quote}`;
     },
   );
+
+  // Rewrite local relative `.ts` imports to `.js` so dist output works under Node ESM and CJS.
+  result = result.replace(
+    /(from\s+|require\.resolve\s*\(\s*|require\s*\(\s*)(["'])(\.\.?\/.*?)\.ts\2/g,
+    (_match, prefix, quote, pathWithoutExt) => {
+      return `${prefix}${quote}${pathWithoutExt}.js${quote}`;
+    },
+  );
+
+  return result;
 }
 
 /**

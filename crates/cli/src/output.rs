@@ -212,6 +212,10 @@ pub struct ResolveData {
 pub struct AnalysisData {
     /// Whether barrel file detection is enabled.
     pub barrels: bool,
+    /// Whether bundler chunk overlay is enabled.
+    pub bundler: bool,
+    /// Whether browser-test edge restoration is enabled.
+    pub browser_test: bool,
 }
 
 /// Top-level JSON envelope returned by every CLI command.

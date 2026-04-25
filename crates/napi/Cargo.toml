@@ -22,6 +22,7 @@ soll-plugin = { path = "../plugin" }
 soll-lockfile = { path = "../lockfile" }
 napi = { version = "2", features = ["napi4"] }
 napi-derive = "2"
+postcard = { version = "1", features = ["alloc"] }
 rustc-hash = "2"
 toml = "0.8"
 

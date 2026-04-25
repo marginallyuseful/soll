@@ -60,6 +60,8 @@ mod napi_config {
             analysis: soll_core::config::AnalysisConfig {
                 barrels: false,
                 rust_test_filters: false,
+                bundler: false,
+                browser_test: false,
             },
             cache: soll_core::config::CacheConfig::default(),
             plugins: soll_core::plugin_config::PluginConfig::default(),
@@ -99,6 +101,7 @@ mod napi_config {
             root: "project".to_string(),
             include: vec![],
             config: None,
+            enable: None,
         };
     }
 }

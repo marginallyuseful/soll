@@ -20,6 +20,42 @@ pub struct JsGraphOptions {
     /// When provided, controls which provisions and collectors are active.
     /// When `None`, auto-loads from `soll.toml` at the workspace root.
     pub config: Option<JsSollConfig>,
+    /// Optional list of provision names to enable before graph construction.
+    ///
+    /// Each name is passed to [`SollConfig::enable_provision`], turning on the
+    /// corresponding reducer or analysis feature. Names use kebab-case
+    /// (e.g. `"bundler"`, `"browser-test"`).
+    pub enable: Option<Vec<String>>,
+}
+
+/// Options for the `addNode` NAPI method.
+///
+/// Specifies which plugin owns the node and optional annotation metadata
+/// to attach.
+#[cfg_attr(not(test), napi_derive::napi(object))]
+#[derive(Debug, Clone)]
+pub struct JsAddNodeOptions {
+    /// Plugin name that owns this node (e.g. `"browser-test"`).
+    pub plugin: String,
+    /// Optional string annotations to attach to the node.
+    ///
+    /// Keys are annotation names, values are string payloads serialized
+    /// with [`TypeTag::String`].
+    pub annotations: Option<std::collections::HashMap<String, String>>,
+}
+
+/// Options for the `addEdge` NAPI method when tracking plugin mutations.
+///
+/// When `plugin` is provided, the edge is recorded in the plugin's mutation
+/// set for later persistence via [`commit`].
+#[cfg_attr(not(test), napi_derive::napi(object))]
+#[derive(Debug, Clone)]
+pub struct JsAddEdgeOptions {
+    /// Plugin name that owns this edge (e.g. `"browser-test"`).
+    ///
+    /// When `None`, the edge is added to the graph but not tracked
+    /// for plugin persistence.
+    pub plugin: Option<String>,
 }
 
 /// JavaScript-facing pipeline configuration.
@@ -58,6 +94,10 @@ pub struct JsResolveConfig {
 pub struct JsAnalysisConfig {
     /// Enable barrel file detection.
     pub barrels: Option<bool>,
+    /// Enable chunk node restoration from bundler plugin store.
+    pub bundler: Option<bool>,
+    /// Enable test-to-chunk edge restoration from browser-test plugin store.
+    pub browser_test: Option<bool>,
 }
 
 /// A single annotation entry on a graph node, as returned to JavaScript.
@@ -183,6 +223,8 @@ impl From<JsSollConfig> for soll_core::config::SollConfig {
             soll_core::config::AnalysisConfig {
                 barrels: a.barrels.unwrap_or(defaults.analysis.barrels),
                 rust_test_filters: defaults.analysis.rust_test_filters,
+                bundler: a.bundler.unwrap_or(defaults.analysis.bundler),
+                browser_test: a.browser_test.unwrap_or(defaults.analysis.browser_test),
             }
         } else {
             defaults.analysis

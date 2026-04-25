@@ -249,6 +249,15 @@ struct AffectedArgs {
     #[arg(long, requires = "explain")]
     explain_depth: Option<usize>,
 
+    /// Enable additional provisions for this run.
+    ///
+    /// Accepts provision names like `bundler` or `browser-test`.
+    /// Can be specified multiple times. Enables the named provision
+    /// on top of the loaded soll.toml config, in addition to any
+    /// `--provision` flags.
+    #[arg(long = "enable")]
+    enable: Vec<String>,
+
     /// Comma-separated list of fact collectors to activate.
     ///
     /// Available values: `test-case`, `jest-mock`, `dynamic-require`,
@@ -449,12 +458,17 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
         soll_discovery::types::DiscoveryMode::Auto
     };
     let base_config = SollConfig::load_or_default(&cwd, &OsFs);
-    let config = merge_config(
+    let mut config = merge_config(
         base_config,
         &args.provisions,
         &args.collector,
         args.core_only,
     )?;
+
+    // Apply --enable flags (additional provisions on top of --provision).
+    for name in &args.enable {
+        config.enable_provision(name)?;
+    }
 
     // Build the plugin registry with defaults and config-driven overrides.
     // Load generated plugin config from the raw TOML (if present) so the
@@ -1313,6 +1327,8 @@ fn run_config_display(cwd: &Path, args: &ConfigArgs) -> Result<(), i32> {
         },
         analysis: AnalysisData {
             barrels: config.analysis.barrels,
+            bundler: config.analysis.bundler,
+            browser_test: config.analysis.browser_test,
         },
     };
 

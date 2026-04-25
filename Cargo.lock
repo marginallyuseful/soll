@@ -2028,6 +2028,7 @@ dependencies = [
  "soll-resolver",
  "soll-store",
  "soll-vitest-config",
+ "tempfile",
  "toml 0.8.23",
  "xxhash-rust",
 ]
@@ -2079,6 +2080,7 @@ dependencies = [
  "napi",
  "napi-build",
  "napi-derive",
+ "postcard",
  "rustc-hash",
  "serde",
  "soll-core",

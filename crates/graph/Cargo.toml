@@ -29,3 +29,4 @@ soll-store = { path = "../store" }
 soll-jest-config = { path = "../jest-config" }
 soll-vitest-config = { path = "../vitest-config" }
 proptest = "1"
+tempfile = "3"

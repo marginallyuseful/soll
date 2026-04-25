@@ -13,6 +13,7 @@ pub mod gc;
 pub mod git_cache;
 pub mod manifest;
 pub mod pack;
+pub mod plugin_store;
 pub mod traits;
 pub mod types;
 
