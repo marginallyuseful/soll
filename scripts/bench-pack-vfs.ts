@@ -56,10 +56,23 @@ interface RunResult {
   misses: number | null;
 }
 
+/** Locate the soll binary — prefer release build, fall back to debug. */
+function findSollBinary(): string {
+  const scriptDir = import.meta.dir;
+  const repoRoot = join(scriptDir, "..");
+  const release = join(repoRoot, "target", "release", "soll");
+  if (existsSync(release)) return release;
+  const debug = join(repoRoot, "target", "debug", "soll");
+  if (existsSync(debug)) return debug;
+  throw new Error("soll binary not found — run `cargo build --release --bin soll` first");
+}
+
+const sollBin = findSollBinary();
+
 /** Run soll and extract timing from the profile output. */
 function runSoll(root: string, packReads: boolean): RunResult {
   const flag = packReads ? "--experimental-pack-reads" : "";
-  const cmd = `cargo run --release --bin soll -- affected --no-cache ${flag} 2>&1`;
+  const cmd = `${sollBin} affected --no-cache ${flag} 2>&1`;
   const opts: ExecSyncOptions = { cwd: root, encoding: "utf-8", maxBuffer: 50 * 1024 * 1024 };
 
   const start = performance.now();
