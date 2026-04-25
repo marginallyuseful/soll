@@ -8,8 +8,9 @@
  */
 
 import { createHash } from "crypto";
-import { Soll, getGitRoot, toGitRelative, stripQuery } from "-/crates/napi/src/index.ts";
+import { Soll, getGitRoot } from "-/crates/napi/src/index.ts";
 import type { SollInstance } from "-/crates/napi/src/index.ts";
+import { toGitRelative, stripQuery } from "-/crates/napi/src/path-utils.ts";
 import * as path from "path";
 
 /** Configuration for the soll webpack plugin. */

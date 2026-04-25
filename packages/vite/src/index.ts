@@ -7,8 +7,9 @@
  */
 
 import type { Plugin, ResolvedConfig } from "vite";
-import { Soll, getGitRoot, toGitRelative } from "-/crates/napi/src/index.ts";
+import { Soll, getGitRoot } from "-/crates/napi/src/index.ts";
 import type { SollInstance } from "-/crates/napi/src/index.ts";
+import { toGitRelative } from "-/crates/napi/src/path-utils.ts";
 import * as path from "path";
 import * as crypto from "crypto";
 

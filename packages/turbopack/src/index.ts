@@ -15,7 +15,7 @@ import type { FileReader } from "./scanner.ts";
 
 export type { ChunkEntry } from "./scanner.ts";
 export { normalizeTurbopackSource } from "./path-normalize.ts";
-export { isUserSource } from "-/crates/napi/src/index.ts";
+export { isUserSource } from "-/crates/napi/src/path-utils.ts";
 export { scanBuildDir } from "./scanner.ts";
 
 /** Options for scanning a Turbopack build. */

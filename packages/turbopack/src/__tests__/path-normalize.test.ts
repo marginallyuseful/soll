@@ -1,6 +1,13 @@
-import { describe, test, expect } from "bun:test";
+import { describe, test, expect, mock } from "bun:test";
+
+mock.module("-/crates/napi/src/path-utils.ts", () => ({
+  isUserSource(normalizedPath: string): boolean {
+    return !normalizedPath.includes("node_modules/");
+  },
+}));
+
 import { normalizeTurbopackSource } from "../path-normalize.ts";
-import { isUserSource } from "-/crates/napi/src/index.ts";
+import { isUserSource } from "-/crates/napi/src/path-utils.ts";
 
 describe("normalizeTurbopackSource", () => {
   test("strips turbopack:///[project]/ prefix", () => {

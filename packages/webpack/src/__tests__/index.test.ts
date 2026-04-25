@@ -29,6 +29,9 @@ mock.module("-/crates/napi/src/index.ts", () => ({
       return { toJson: () => ({ chunks: [] }) };
     }
   },
+}));
+
+mock.module("-/crates/napi/src/path-utils.ts", () => ({
   toGitRelative(absolutePath: string, gitRoot: string): string | null {
     const normalized = absolutePath.split("\\").join("/");
     const normalizedRoot = gitRoot.split("\\").join("/");
