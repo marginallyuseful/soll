@@ -22,8 +22,9 @@ mock.module("-/crates/napi/src/index.ts", () => ({
     let lo = 0,
       hi = 0;
     for (let i = 0; i < buf.length; i++) {
-      if (i % 2 === 0) lo = ((lo ^ buf[i]) * 0x1000193) >>> 0;
-      else hi = ((hi ^ buf[i]) * 0x1000193) >>> 0;
+      const byte = buf[i]!;
+      if (i % 2 === 0) lo = ((lo ^ byte) * 0x1000193) >>> 0;
+      else hi = ((hi ^ byte) * 0x1000193) >>> 0;
     }
     return hi.toString(16).padStart(8, "0") + lo.toString(16).padStart(8, "0");
   },
