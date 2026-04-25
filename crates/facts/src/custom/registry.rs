@@ -20,6 +20,7 @@ use crate::custom::{
     rust_test::RustTestDetector,
     rust_visibility::RustVisibilityCollector,
     traits::{AstRequirement, FactCollector},
+    vite_config::ViteConfigCollector,
     vitest_config::VitestConfigCollector,
     vitest_in_source::VitestInSourceCollector,
     vitest_mock::VitestMockCollector,
@@ -88,13 +89,14 @@ impl FactCollectorRegistry {
     /// 5. [`VitestInSourceCollector`] — detects `import.meta.vitest` and `@vitest-environment`
     /// 6. [`BunConfigCollector`] — extracts Bun configuration from `bunfig.toml` files
     /// 7. [`BunMockCollector`] — detects `mock.module()` calls in Bun test files
-    /// 8. [`DynamicRequireCollector`] — detects `require()` calls
-    /// 9. [`ReactLazyCollector`] — detects `import()` expressions
-    /// 10. [`PhpExportCollector`] — extracts PHP top-level declarations
-    /// 11. [`RustCfgCollector`] — propagates `#[cfg(test)]` to block-level imports
-    /// 12. [`RustTestDetector`] — detects `#[cfg(test)] mod` blocks and `#[test]` functions
-    /// 13. [`RustMacroUseCollector`] — detects `#[macro_use]` on mod and extern crate items
-    /// 14. [`RustVisibilityCollector`] — extracts visibility modifiers from nested module bodies
+    /// 8. [`ViteConfigCollector`] — marks `vite.config.*` files with a `'vite_config'` annotation
+    /// 9. [`DynamicRequireCollector`] — detects `require()` calls
+    /// 10. [`ReactLazyCollector`] — detects `import()` expressions
+    /// 11. [`PhpExportCollector`] — extracts PHP top-level declarations
+    /// 12. [`RustCfgCollector`] — propagates `#[cfg(test)]` to block-level imports
+    /// 13. [`RustTestDetector`] — detects `#[cfg(test)] mod` blocks and `#[test]` functions
+    /// 14. [`RustMacroUseCollector`] — detects `#[macro_use]` on mod and extern crate items
+    /// 15. [`RustVisibilityCollector`] — extracts visibility modifiers from nested module bodies
     ///
     /// This is the recommended setup for the CLI and full-featured adapters.
     pub fn with_defaults(self) -> Self {
@@ -105,6 +107,7 @@ impl FactCollectorRegistry {
             .add(VitestInSourceCollector::new())
             .add(BunConfigCollector::new())
             .add(BunMockCollector::new())
+            .add(ViteConfigCollector::new())
             .add(DynamicRequireCollector::new())
             .add(ReactLazyCollector::new())
             .add(PhpExportCollector::new())

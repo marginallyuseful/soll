@@ -63,3 +63,6 @@ pub mod bun_config;
 
 /// `BunMockCollector` — detects `mock.module()` calls from Bun's test runner.
 pub mod bun_mock;
+
+/// `ViteConfigCollector` — marks `vite.config.*` source files with a `'vite_config'` annotation.
+pub mod vite_config;
