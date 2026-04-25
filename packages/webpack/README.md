@@ -24,6 +24,6 @@ The `@marginallyuseful/soll-playwright` fixture reads these mappings for test se
 
 ## Options
 
-| Option | Type | Default | Description |
-|--------|------|---------|-------------|
+| Option | Type     | Default     | Description       |
+| ------ | -------- | ----------- | ----------------- |
 | `root` | `string` | auto-detect | Git root override |
