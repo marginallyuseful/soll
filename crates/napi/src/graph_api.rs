@@ -788,8 +788,6 @@ fn to_root_relative(path: &str, root: &std::path::Path) -> String {
 #[napi_derive::napi]
 pub struct Soll {
     inner: SollInner,
-    /// Cached graph statistics returned from the constructor.
-    graph_result: JsGraphResult,
     /// Plugin-scoped graph mutations awaiting `commit`.
     ///
     /// Keyed by plugin name. Each value accumulates the nodes and edges
@@ -828,18 +826,20 @@ impl Soll {
             base_ref: None,
             config: Some(config),
         };
-        let (inner, graph_result) = SollInner::build(input, &OsFs);
+        let (inner, _initial_result) = SollInner::build(input, &OsFs);
         Ok(Self {
             inner,
-            graph_result,
             plugin_mutations: HashMap::new(),
         })
     }
 
     /// Returns the graph build statistics (file count, edge count, diagnostics).
+    ///
+    /// Returns live graph state — file and edge counts reflect mutations from
+    /// `addNode`, `addEdge`, and `enable` calls, not just the initial build.
     #[napi(getter)]
     pub fn graph(&self) -> JsGraphResult {
-        self.graph_result.clone()
+        self.inner.get_graph_result()
     }
 
     /// Returns all files transitively affected by the given changed files.
@@ -977,9 +977,8 @@ impl Soll {
     #[napi]
     pub fn rebuild(&mut self, changed_files: Vec<String>) -> napi::Result<JsGraphResult> {
         let paths: Vec<PathBuf> = changed_files.iter().map(PathBuf::from).collect();
-        let result = self.inner.rebuild(paths, &OsFs);
-        self.graph_result = result.clone();
-        Ok(result)
+        let _result = self.inner.rebuild(paths, &OsFs);
+        Ok(self.inner.get_graph_result())
     }
 
     /// Parses the `@soll-generated` header from a dist file on disk.

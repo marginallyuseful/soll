@@ -120,6 +120,35 @@ fn make_snapshot(nodes: Vec<PluginNode>, edges: Vec<PluginEdge>) -> PluginSnapsh
     }
 }
 
+/// Build a `PluginNode` with annotations from raw string key-value pairs.
+///
+/// Simulates the annotation path used by the NAPI `addNode` JS API, where
+/// callers pass `annotations: { type: "chunk", contentHash: "abc123" }`.
+/// Each value is serialized as a postcard string with a `TypeTag::String`
+/// leading byte, matching the encoding in `SollInner::add_node_with_annotations`.
+fn make_plugin_node_from_js_annotations(path: &str, annotations: &[(&str, &str)]) -> PluginNode {
+    use soll_core::annotations::TypeTag;
+
+    let cached = annotations
+        .iter()
+        .map(|(key, value)| {
+            let payload = postcard::to_allocvec(value).expect("postcard string serialization");
+            let mut bytes = Vec::with_capacity(1 + payload.len());
+            bytes.push(TypeTag::String as u8);
+            bytes.extend_from_slice(&payload);
+            soll_store::types::CachedAnnotation {
+                key: key.to_string(),
+                value: bytes,
+            }
+        })
+        .collect();
+
+    PluginNode {
+        path: path.to_owned(),
+        annotations: cached,
+    }
+}
+
 // ─── Test 1: no snapshot → no-op ─────────────────────────────────────────────
 
 /// When no browser-test snapshot exists in the plugin store, the reducer must
@@ -358,5 +387,77 @@ fn affected_set_traverses_test_chunk_source_chain() {
     assert!(
         chunk_imported_by.iter().any(|e| e.from == test_fid),
         "test should appear as an importer of the chunk"
+    );
+}
+
+// ─── Test: JS API annotation roundtrip ─────────────────────────────────────
+
+/// Verifies that annotations written using the JS API convention (string
+/// key-value pairs like `{ type: "chunk" }`) survive the full roundtrip:
+/// JS `addNode` serialization → plugin store → `BundlerReducer` load →
+/// `BrowserTestReducer` chunk validation.
+///
+/// This guards against annotation key mismatches between the JS API and the
+/// Rust constants (`CHUNK_KIND_KEY`). A previous bug used `"kind"` in Rust
+/// but `"type"` in JS, causing `BrowserTestReducer` to silently skip all
+/// edges because chunk nodes failed the annotation check.
+#[test]
+fn js_api_annotation_roundtrip_enables_browser_test_edges() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+
+    let mut interner = Interner::new();
+    let mut graph = ImportGraph::new();
+
+    // 1. Add a source file node.
+    let _src_fid = add_node(&mut graph, "src/app.tsx", &mut interner);
+
+    // 2. Write a bundler snapshot using the JS API annotation convention.
+    //    The JS API writes { type: "chunk", contentHash: "abc123" }.
+    let bundler_snapshot = make_snapshot(
+        vec![make_plugin_node_from_js_annotations(
+            "dist/chunks/app.js",
+            &[("type", "chunk"), ("contentHash", "abc123")],
+        )],
+        vec![PluginEdge {
+            from: "dist/chunks/app.js".to_owned(),
+            to: "src/app.tsx".to_owned(),
+        }],
+    );
+    write_snapshot(root, "bundler", &bundler_snapshot).expect("write bundler snapshot");
+    run_bundler_reducer(root, &mut graph, &mut interner);
+
+    // 3. Verify the BundlerReducer restored the chunk node with correct annotation.
+    let chunk_rpath = RootRelativePath::new("dist/chunks/app.js".to_owned());
+    let chunk_fid = FileId::from_root_relative(&chunk_rpath, &mut interner);
+    let chunk_node = graph
+        .node(chunk_fid)
+        .expect("chunk node should exist after BundlerReducer");
+    assert_eq!(
+        chunk_node.annotations.get(&CHUNK_KIND_KEY).as_deref(),
+        Some(CHUNK_KIND_VALUE),
+        "CHUNK_KIND_KEY annotation must match the JS API convention"
+    );
+
+    // 4. Write a browser-test snapshot: test → chunk.
+    let browser_test_snapshot = make_snapshot(
+        vec![],
+        vec![PluginEdge {
+            from: "e2e/app.spec.ts".to_owned(),
+            to: "dist/chunks/app.js".to_owned(),
+        }],
+    );
+    write_snapshot(root, "browser-test", &browser_test_snapshot)
+        .expect("write browser-test snapshot");
+    run_browser_test_reducer(root, &mut graph, &mut interner);
+
+    // 5. Verify BrowserTestReducer added the test→chunk edge.
+    let test_rpath = RootRelativePath::new("e2e/app.spec.ts".to_owned());
+    let test_fid = FileId::from_root_relative(&test_rpath, &mut interner);
+    let test_imports: Vec<_> = graph.imports(test_fid).collect();
+    assert!(
+        test_imports.iter().any(|e| e.to == chunk_fid),
+        "BrowserTestReducer must add test→chunk edge when chunk annotation \
+         was written using JS API convention (key = \"type\", not \"kind\")"
     );
 }

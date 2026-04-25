@@ -38,7 +38,10 @@ use crate::types::{EdgeKind, FileEdge, FileNode};
 /// The value is the string `"chunk"`. Consumers that need to distinguish chunk
 /// nodes from regular source-file nodes (e.g. the `affected` output filter)
 /// check for this annotation.
-pub const CHUNK_KIND_KEY: AnnotationKey<String> = AnnotationKey::new("kind", TypeTag::String);
+///
+/// Uses `"type"` to match the JS plugin API convention where callers write
+/// `annotations: { type: "chunk" }` when calling `addNode`.
+pub const CHUNK_KIND_KEY: AnnotationKey<String> = AnnotationKey::new("type", TypeTag::String);
 
 /// The annotation value stored under [`CHUNK_KIND_KEY`] for chunk nodes.
 pub const CHUNK_KIND_VALUE: &str = "chunk";
