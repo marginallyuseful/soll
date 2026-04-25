@@ -41,6 +41,9 @@ pub mod rust;
 pub mod rust_test_filter;
 /// Tsconfig paths alias resolution for bare specifiers.
 pub mod tsconfig_paths;
+/// Vite configuration graph reduction — wires chunk→vite.config edges into
+/// the import graph so config changes propagate to all affected chunks.
+pub mod vite_config;
 /// Vitest alias specifier resolution — rewrites import specifiers using
 /// alias entries from vitest config facts, before workspace/external classification.
 pub mod vitest_alias;

@@ -15,6 +15,7 @@ use crate::reducer::builtins::file_relative::FileRelativeReducer;
 use crate::reducer::builtins::package_imports::PackageImportsReducer;
 use crate::reducer::builtins::package_manager::PackageManagerReducer;
 use crate::reducer::builtins::tsconfig_paths::TsconfigPathsReducer;
+use crate::reducer::builtins::vite_config::ViteConfigReducer;
 use crate::reducer::builtins::workspace::WorkspaceReducer;
 use crate::reducer::pipeline::Pipeline;
 use crate::reducer::traits::{EnrichmentReducer, GraphReducer, SpecifierReducer};
@@ -124,10 +125,12 @@ pub fn compose_pipeline(config: &SollConfig, reducers: PluginReducers) -> Pipeli
     }
 
     // 9b. Plugin-scoped graph reducers (provision-gated).
-    // BundlerReducer must run before BrowserTestReducer so chunk nodes exist
-    // when browser-test validates edges.
+    // BundlerReducer must run before ViteConfigReducer (chunk nodes must exist
+    // before vite.config edges are wired) and before BrowserTestReducer (chunk
+    // nodes must exist when browser-test validates edges).
     if config.analysis.bundler {
         p = p.add_graph_reducer(BundlerReducer::new());
+        p = p.add_graph_reducer(ViteConfigReducer::new());
     }
     if config.analysis.browser_test {
         p = p.add_graph_reducer(BrowserTestReducer::new());
