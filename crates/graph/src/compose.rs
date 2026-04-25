@@ -15,6 +15,7 @@ use crate::reducer::builtins::extension_probe::ExtensionProbeReducer;
 use crate::reducer::builtins::file_relative::FileRelativeReducer;
 use crate::reducer::builtins::package_imports::PackageImportsReducer;
 use crate::reducer::builtins::package_manager::PackageManagerReducer;
+use crate::reducer::builtins::playwright_config::PlaywrightConfigReducer;
 use crate::reducer::builtins::tsconfig_dep::TsconfigDepReducer;
 use crate::reducer::builtins::tsconfig_paths::TsconfigPathsReducer;
 use crate::reducer::builtins::vite_config::ViteConfigReducer;
@@ -142,6 +143,7 @@ pub fn compose_pipeline(config: &SollConfig, reducers: PluginReducers) -> Pipeli
     }
     if config.analysis.browser_test {
         p = p.add_graph_reducer(BrowserTestReducer::new());
+        p = p.add_graph_reducer(PlaywrightConfigReducer::new());
     }
 
     // 10. Core: BarrelClassifierReducer (conditional).

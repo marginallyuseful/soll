@@ -36,6 +36,10 @@ pub mod package_imports;
 pub mod package_manager;
 /// PHP namespace-qualified import resolution.
 pub mod php;
+/// Playwright configuration graph reduction — wires playwright.config and
+/// global-setup files into browser-test nodes so config/setup changes
+/// propagate to all affected browser tests.
+pub mod playwright_config;
 /// Shared file-relative resolution utilities used by multiple reducers.
 pub mod resolve_utils;
 /// Rust module-path import resolution.
