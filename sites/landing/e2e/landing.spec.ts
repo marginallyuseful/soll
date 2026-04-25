@@ -4,9 +4,7 @@ test.describe("landing page", () => {
   test("renders hero section with title and tagline", async ({ page }) => {
     await page.goto("/");
     await expect(page.locator("h1")).toContainText("SOLL");
-    await expect(
-      page.getByText("Static Import Graph Analyzer", { exact: true }),
-    ).toBeVisible();
+    await expect(page.getByText("Static Import Graph Analyzer", { exact: true })).toBeVisible();
   });
 
   test("shows supported languages in hero", async ({ page }) => {
