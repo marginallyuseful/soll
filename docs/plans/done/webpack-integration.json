@@ -4,7 +4,7 @@
     {
       "id": "WPK-001",
       "title": "Scaffold webpack package",
-      "status": "pending",
+      "status": "done",
       "depends_on": [],
       "objective": "Create the @marginallyuseful/soll-webpack package with package.json, tsconfig.json, build.mjs, and README.md. This establishes the workspace package that all downstream tasks build on.",
       "context_files": [
@@ -40,7 +40,7 @@
     {
       "id": "WPK-002",
       "title": "Implement path utilities with query string stripping",
-      "status": "pending",
+      "status": "done",
       "depends_on": ["WPK-001"],
       "objective": "Implement toGitRelative(), isInsideRoot(), and stripQuery() for normalizing webpack module resource paths to git-root-relative paths. These are consumed by the plugin in WPK-003.",
       "context_files": [
@@ -70,7 +70,7 @@
     {
       "id": "WPK-003",
       "title": "Implement SollWebpackPlugin",
-      "status": "pending",
+      "status": "done",
       "depends_on": ["WPK-002"],
       "objective": "Implement the SollWebpackPlugin class that hooks into compiler.hooks.afterEmit to extract chunk-to-source mappings from webpack's compilation module graph and commit them via the soll NAPI bindings.",
       "context_files": [
@@ -101,7 +101,7 @@
     {
       "id": "WPK-004",
       "title": "Build and verify complete package",
-      "status": "pending",
+      "status": "done",
       "depends_on": ["WPK-003"],
       "objective": "Run all package tests, typecheck, build dual-format output, and run full workspace verification to confirm the webpack package integrates correctly with the monorepo.",
       "context_files": [
