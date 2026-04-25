@@ -100,7 +100,61 @@ export default class SollWebpackPlugin {
       }
     }
 
+    // Emit parent→child chunk edges for Module Federation.
+    // The remote entry chunk (e.g., __remote/entry.js) is loaded by the browser,
+    // and its child chunks contain the actual source modules. Without these edges,
+    // a test that loads remoteEntry.js would not be connected to the source files
+    // in the child chunks. The stats chunk relationships give us parent→children.
+    this.emitChunkRelationships(compilation, outputPath, gitRoot, sollInstance);
+
     sollInstance.commit("bundler");
+  }
+
+  /**
+   * Emits edges between parent and child chunks from webpack's chunk graph.
+   *
+   * In Module Federation builds, the remote entry chunk has child chunks
+   * containing the exposed modules. These edges allow soll's BFS to traverse:
+   * test → remoteEntry → child chunk → source files.
+   */
+  private emitChunkRelationships(
+    compilation: any,
+    outputPath: string,
+    gitRoot: string,
+    sollInstance: SollInstance,
+  ): void {
+    const statsJson = compilation.getStats().toJson({
+      chunks: true,
+      chunkRelations: true,
+      chunkModules: false,
+      modules: false,
+      assets: false,
+    });
+
+    // Build chunk ID → git-relative path lookup
+    const chunkIdToPath = new Map<number | string, string>();
+    for (const chunk of statsJson.chunks ?? []) {
+      const jsFile = chunk.files?.find((f: string) => f.endsWith(".js"));
+      if (!jsFile) continue;
+      const absPath = path.resolve(outputPath, jsFile);
+      const relPath = toGitRelative(absPath, gitRoot);
+      if (relPath) {
+        chunkIdToPath.set(chunk.id, relPath);
+      }
+    }
+
+    // Emit parent→child edges
+    for (const chunk of statsJson.chunks ?? []) {
+      const parentPath = chunkIdToPath.get(chunk.id);
+      if (!parentPath) continue;
+
+      for (const childId of chunk.children ?? []) {
+        const childPath = chunkIdToPath.get(childId);
+        if (childPath) {
+          sollInstance.addEdge(parentPath, childPath, { plugin: "bundler" });
+        }
+      }
+    }
   }
 
   /**

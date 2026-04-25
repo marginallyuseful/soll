@@ -52,8 +52,10 @@ function externalModule() {
 function fakeCompilation(options: {
   outputPath?: string;
   chunks: Array<{
+    id?: number | string;
     files: Set<string>;
     modules: any[];
+    children?: Array<number | string>;
   }>;
   assets?: Record<string, { source: () => string }>;
 }) {
@@ -72,11 +74,19 @@ function fakeCompilation(options: {
   const chunkModulesMap = new Map();
   const compilationChunks = new Set();
 
-  for (const chunk of chunks) {
+  for (let i = 0; i < chunks.length; i++) {
+    const chunk = chunks[i]!;
     const chunkObj = { files: chunk.files };
     compilationChunks.add(chunkObj);
     chunkModulesMap.set(chunkObj, chunk.modules);
   }
+
+  // Build stats chunks for getStats().toJson()
+  const statsChunks = chunks.map((chunk, i) => ({
+    id: chunk.id ?? i,
+    files: [...chunk.files],
+    children: chunk.children ?? [],
+  }));
 
   return {
     outputOptions: { path: outputPath },
@@ -89,6 +99,13 @@ function fakeCompilation(options: {
     getAsset(name: string) {
       const asset = resolvedAssets[name];
       return asset ? { source: asset } : undefined;
+    },
+    getStats() {
+      return {
+        toJson(_opts: any) {
+          return { chunks: statsChunks };
+        },
+      };
     },
   };
 }
@@ -387,5 +404,49 @@ describe("SollWebpackPlugin", () => {
 
     expect(capturedNodes).toHaveLength(0);
     expect(capturedEdges).toHaveLength(0);
+  });
+
+  test("emits parent→child chunk edges for Module Federation", async () => {
+    const compilation = fakeCompilation({
+      chunks: [
+        {
+          id: 0,
+          files: new Set(["__remote/entry.js"]),
+          modules: [], // remote entry has no user source modules
+          children: [1],
+        },
+        {
+          id: 1,
+          files: new Set(["assets/exposed-module.js"]),
+          modules: [
+            normalModule("/repo/src/components/Token.tsx"),
+            normalModule("/repo/src/lib/utils.ts"),
+          ],
+        },
+      ],
+    });
+
+    const plugin = new SollWebpackPlugin({ root: "/repo" });
+    const compiler = fakeCompiler(compilation);
+    plugin.apply(compiler as any);
+    await compiler.triggerAfterEmit();
+
+    // The exposed-module chunk gets a node + source edges
+    expect(capturedNodes).toHaveLength(1);
+    expect(capturedNodes[0]!.path).toBe("dist/assets/exposed-module.js");
+
+    // Parent→child edge: remote entry → exposed module chunk
+    const parentChildEdge = capturedEdges.find(
+      (e) => e.from === "dist/__remote/entry.js" && e.to === "dist/assets/exposed-module.js",
+    );
+    expect(parentChildEdge).toBeDefined();
+    expect(parentChildEdge!.options.plugin).toBe("bundler");
+
+    // Source edges still present
+    const sourceEdges = capturedEdges.filter((e) => e.from === "dist/assets/exposed-module.js");
+    expect(sourceEdges.map((e) => e.to).sort()).toEqual([
+      "src/components/Token.tsx",
+      "src/lib/utils.ts",
+    ]);
   });
 });
