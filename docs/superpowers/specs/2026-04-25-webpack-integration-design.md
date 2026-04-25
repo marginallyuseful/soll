@@ -12,7 +12,7 @@ Webpack 5 has a rich plugin API with direct access to `compilation.chunks` and `
 - Webpack 5 plugin that extracts chunk-to-source mappings via compilation API
 - Path normalization for webpack module resources (absolute paths to git-root-relative)
 - Query string stripping from `module.resource` paths
-- Content hashing via xxhash (consistent with soll-vite)
+- Content hashing via sha256 (consistent with soll-vite and soll-turbopack)
 
 **Out of scope:**
 - Webpack 4 support (legacy, uses different chunk/module API without `chunkGraph`)
@@ -78,7 +78,7 @@ compiler.hooks.afterEmit.tapAsync("soll", (compilation, callback) => {
         - Get asset via compilation.getAsset(fileName)
         - Skip if no asset source
         - Compute chunkPath = toGitRelative(resolve(outputPath, fileName), gitRoot)
-        - Compute contentHash = xxhash(Buffer.from(source))
+        - Compute contentHash = sha256(source).subarray(0, 8).toString("hex")
 
      b. Get modules via compilation.chunkGraph.getChunkModules(chunk)
         - Filter to modules with .resource property (NormalModule only)
@@ -141,7 +141,7 @@ For `ConcatenatedModule`, webpack exposes `.modules` (the inner modules). We ite
 | Hook | `writeBundle(options, bundle)` | `compiler.hooks.afterEmit` |
 | Module source | `OutputChunk.modules` keys (absolute paths) | `chunkGraph.getChunkModules(chunk)` -> `module.resource` |
 | Chunk iteration | `Object.entries(bundle)` filtering `type === "chunk"` | `compilation.chunks` filtering `chunk.files` for `.js` |
-| Content hash | `xxhash(Buffer.from(chunk.code))` | `xxhash(Buffer.from(compilation.getAsset(file).source.source()))` |
+| Content hash | `sha256(chunk.code).subarray(0, 8)` | `sha256(asset.source()).subarray(0, 8)` |
 | Plugin shape | Returns `Plugin` object with name + hooks | Class with `apply(compiler)` method |
 | Peer dep | `vite >=5.0.0` | `webpack >=5.0.0` |
 | Query strings | Not present in Vite module IDs | Must be stripped from `module.resource` |
@@ -167,7 +167,7 @@ module.exports = {
 
 ## Dependencies
 
-- `@marginallyuseful/soll-native` (workspace) — for `Soll`, `getGitRoot`, `xxhash`
+- `@marginallyuseful/soll-native` (workspace) — for `Soll`, `getGitRoot`
 - `webpack` (peer, >=5.0.0) — compilation API types
 - No external sourcemap parsing library (direct module graph access)
 
