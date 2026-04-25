@@ -67,6 +67,10 @@ pub mod bun_mock;
 /// `ViteConfigCollector` — marks `vite.config.*` source files with a `'vite_config'` annotation.
 pub mod vite_config;
 
+/// `CssPipelineCollector` — marks `postcss.config.*` and `tailwind.config.*` source files
+/// with a `'css_pipeline_config'` annotation.
+pub mod css_pipeline;
+
 /// `TsconfigDepCollector` — marks `tsconfig.json` / `tsconfig.*.json` data files and records
 /// their `extends` target for out-of-band config dependency tracking.
 pub mod tsconfig_dep;

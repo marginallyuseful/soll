@@ -6,6 +6,7 @@
 //! reducers belong together and which features gate them.
 
 pub mod bun;
+pub mod css_pipeline;
 pub mod dynamic_imports;
 pub mod generated;
 pub mod gha;
@@ -34,6 +35,7 @@ pub fn default_plugins() -> Vec<Box<dyn Plugin>> {
         Box::new(vitest::VitestPlugin),
         Box::new(bun::BunPlugin),
         Box::new(vite_config::ViteConfigPlugin),
+        Box::new(css_pipeline::CssPipelinePlugin),
         Box::new(tsconfig_dep::TsconfigDepPlugin),
         Box::new(dynamic_imports::DynamicImportsPlugin),
         Box::new(generated::GeneratedPlugin::new()),

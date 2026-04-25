@@ -10,6 +10,7 @@ use soll_core::{category::Language, RootRelativePath};
 use crate::custom::{
     bun_config::BunConfigCollector,
     bun_mock::BunMockCollector,
+    css_pipeline::CssPipelineCollector,
     dynamic_require::DynamicRequireCollector,
     jest_config::JestConfigCollector,
     jest_mock::JestMockCollector,
@@ -91,14 +92,15 @@ impl FactCollectorRegistry {
     /// 6. [`BunConfigCollector`] — extracts Bun configuration from `bunfig.toml` files
     /// 7. [`BunMockCollector`] — detects `mock.module()` calls in Bun test files
     /// 8. [`ViteConfigCollector`] — marks `vite.config.*` files with a `'vite_config'` annotation
-    /// 9. [`TsconfigDepCollector`] — marks `tsconfig*.json` files and records `extends` path
-    /// 10. [`DynamicRequireCollector`] — detects `require()` calls
-    /// 11. [`ReactLazyCollector`] — detects `import()` expressions
-    /// 12. [`PhpExportCollector`] — extracts PHP top-level declarations
-    /// 13. [`RustCfgCollector`] — propagates `#[cfg(test)]` to block-level imports
-    /// 14. [`RustTestDetector`] — detects `#[cfg(test)] mod` blocks and `#[test]` functions
-    /// 15. [`RustMacroUseCollector`] — detects `#[macro_use]` on mod and extern crate items
-    /// 16. [`RustVisibilityCollector`] — extracts visibility modifiers from nested module bodies
+    /// 9. [`CssPipelineCollector`] — marks `postcss.config.*` and `tailwind.config.*` files with a `'css_pipeline_config'` annotation
+    /// 10. [`TsconfigDepCollector`] — marks `tsconfig*.json` files and records `extends` path
+    /// 11. [`DynamicRequireCollector`] — detects `require()` calls
+    /// 12. [`ReactLazyCollector`] — detects `import()` expressions
+    /// 13. [`PhpExportCollector`] — extracts PHP top-level declarations
+    /// 14. [`RustCfgCollector`] — propagates `#[cfg(test)]` to block-level imports
+    /// 15. [`RustTestDetector`] — detects `#[cfg(test)] mod` blocks and `#[test]` functions
+    /// 16. [`RustMacroUseCollector`] — detects `#[macro_use]` on mod and extern crate items
+    /// 17. [`RustVisibilityCollector`] — extracts visibility modifiers from nested module bodies
     ///
     /// This is the recommended setup for the CLI and full-featured adapters.
     pub fn with_defaults(self) -> Self {
@@ -110,6 +112,7 @@ impl FactCollectorRegistry {
             .add(BunConfigCollector::new())
             .add(BunMockCollector::new())
             .add(ViteConfigCollector::new())
+            .add(CssPipelineCollector::new())
             .add(TsconfigDepCollector::new())
             .add(DynamicRequireCollector::new())
             .add(ReactLazyCollector::new())
