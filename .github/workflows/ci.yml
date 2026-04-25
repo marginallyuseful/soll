@@ -556,6 +556,67 @@ jobs:
           path: ~/.local/bin/soll
           key: soll-binary-${{ github.sha }}
 
+  # ─── E2E tests (Playwright + soll test selection) ─────────────────
+  e2e-landing:
+    needs: [scope, build-napi]
+    if: |
+      !cancelled() &&
+      needs.build-napi.result == 'success' && (
+        contains(needs.scope.outputs.affected-files || '', '"sites/landing/') ||
+        contains(needs.scope.outputs.affected-files || '', '"packages/playwright/') ||
+        contains(needs.scope.outputs.affected-files || '', '"packages/turbopack/') ||
+        contains(needs.scope.outputs.affected-files || '', '"crates/napi/') ||
+        contains(fromJSON(needs.scope.outputs.affected-jobs || '[]'), 'e2e-landing') ||
+        contains(fromJSON(needs.scope.outputs.affected-jobs || '[]'), '*')
+      )
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    permissions:
+      contents: read
+    steps:
+      - uses: marginallyuseful/actions/soll-checkout@main
+        id: checkout
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: napi-linux-x64-gnu
+          path: crates/napi
+
+      - uses: ./.github/actions/stickydisk
+        with:
+          key: marginallyuseful/soll-mise-${{ runner.arch }}
+          path: ~/mise-cache
+
+      - uses: ./.github/actions/mise
+
+      - run: bun install --frozen-lockfile
+
+      - name: Compile napi TypeScript loader
+        run: cd crates/napi && bunx tsc
+
+      - name: Build workspace packages
+        run: bun run --filter './packages/*' build
+
+      - name: Build landing site
+        run: cd sites/landing && bun run build
+
+      - name: Scan turbopack sourcemaps
+        run: cd sites/landing && bun scripts/scan-turbopack.ts .next
+
+      - name: Install Playwright browsers
+        run: bunx playwright install --with-deps chromium
+
+      - name: Run Playwright tests
+        run: cd sites/landing && bun run test:e2e
+        env:
+          CI: "true"
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: playwright-report
+          path: sites/landing/test-results/
+          retention-days: 7
+
   # ─── Deploy site ───────────────────────────────────────────────────
   deploy-site-preview:
     needs: scope
