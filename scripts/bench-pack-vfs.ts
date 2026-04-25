@@ -7,7 +7,7 @@
 //
 // Runs `soll affected --no-cache` with and without --experimental-pack-reads,
 // capturing the timing output. Deletes the soll cache between runs to force
-// cold-cache behavior. Reports median wall-clock and parse_parallel_ms.
+// cold-cache behavior. Reports median wall-clock and factsParallelMs.
 
 import { parseArgs } from "util";
 import { execSync, type ExecSyncOptions } from "child_process";
@@ -75,10 +75,13 @@ function runSoll(root: string, packReads: boolean): RunResult {
     const json = JSON.parse(output);
     const timing = json.timing;
     if (timing) {
-      parseParallelMs = timing.parse_parallel_ms ?? null;
-      tier1 = timing.cache_tier1_hits ?? null;
-      tier2 = timing.cache_tier2_hits ?? null;
-      misses = timing.cache_misses ?? null;
+      parseParallelMs = timing.factsParallelMs ?? null;
+      const cache = timing.factsCache;
+      if (cache) {
+        tier1 = cache.tier1Hits ?? null;
+        tier2 = cache.tier2Hits ?? null;
+        misses = cache.misses ?? null;
+      }
     }
   } catch {
     // Timing not available in output format — use wall clock only.
@@ -132,7 +135,7 @@ if (osParse.length > 0 && packParse.length > 0) {
   const packP = median(packParse);
   const parseDelta = ((packP - osP) / osP) * 100;
   console.log(
-    `  parse_parallel: OsFs ${osP.toFixed(0)}ms  |  PackVfs ${packP.toFixed(0)}ms  (${parseDelta > 0 ? "+" : ""}${parseDelta.toFixed(1)}%)`,
+    `  factsParallel:  OsFs ${osP.toFixed(0)}ms  |  PackVfs ${packP.toFixed(0)}ms  (${parseDelta > 0 ? "+" : ""}${parseDelta.toFixed(1)}%)`,
   );
 }
 
