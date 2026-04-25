@@ -47,7 +47,7 @@ use soll_cli_inspect::output::{
     DisplayFilter, InspectData, InspectOptions, OutputFormat, StructuralFilter,
 };
 use soll_core::config::{SollConfig, KNOWN_COLLECTORS};
-use soll_core::vfs::OsFs;
+use soll_core::vfs::{OsFs, Vfs};
 use soll_facts::custom::dynamic_require::DynamicRequireCollector;
 use soll_facts::custom::jest_mock::JestMockCollector;
 use soll_facts::custom::react_lazy::ReactLazyCollector;
@@ -484,13 +484,18 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
     }
 
     let git_cache = open_git_cache(&cwd);
+    let pack_vfs = soll_discovery::GitPackVfs::from_head(&cwd);
+    let vfs: &dyn Vfs = match &pack_vfs {
+        Some(pv) => pv,
+        None => &OsFs,
+    };
     let graph_input = build_graph_with_mode(
         &cwd,
         files_override,
         base_ref,
         mode,
         GraphBuildOptions {
-            vfs: &OsFs,
+            vfs,
             plugin_registry: &plugin_registry,
             registry_override,
             git_cache,
@@ -1041,12 +1046,17 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
 
     // Build the full graph using auto-discovery (no files_override, no base_ref).
     let git_cache = open_git_cache(&cwd);
+    let pack_vfs = soll_discovery::GitPackVfs::from_head(&cwd);
+    let vfs: &dyn Vfs = match &pack_vfs {
+        Some(pv) => pv,
+        None => &OsFs,
+    };
     let graph_input = build_graph(
         &cwd,
         None,
         None,
         GraphBuildOptions {
-            vfs: &OsFs,
+            vfs,
             plugin_registry: &plugin_registry,
             registry_override,
             git_cache,

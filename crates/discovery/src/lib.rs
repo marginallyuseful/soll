@@ -33,6 +33,7 @@ pub(crate) mod filter;
 pub mod git;
 pub mod gradle;
 pub mod maven;
+pub mod pack_vfs;
 pub mod traits;
 pub mod types;
 
@@ -43,5 +44,6 @@ pub use explicit::ExplicitSources;
 pub use git::GitSourceDiscovery;
 pub use gradle::GradleWorkspaceDiscovery;
 pub use maven::MavenWorkspaceDiscovery;
+pub use pack_vfs::GitPackVfs;
 pub use traits::SourceDiscovery;
 pub use types::{DiscoveryMode, DiscoveryOptions, SourceSnapshot};
