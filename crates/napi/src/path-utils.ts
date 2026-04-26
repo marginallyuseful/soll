@@ -28,8 +28,7 @@ export function toGitRelative(absolutePath: string, gitRoot: string): string | n
 export function isInsideRoot(absolutePath: string, gitRoot: string): boolean {
   const rel = toGitRelative(absolutePath, gitRoot);
   if (rel === null) return false;
-  if (rel.includes("node_modules/")) return false;
-  return true;
+  return isUserSource(rel);
 }
 
 /**

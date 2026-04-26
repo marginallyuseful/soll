@@ -7,8 +7,11 @@
  */
 
 import { describe, test, expect, mock, beforeEach } from "bun:test";
+import * as pathUtils from "../../../../crates/napi/src/path-utils.ts";
 
 // Mock the NAPI bindings before importing the plugin.
+// path-utils is pure TS so we pass the real module through; the mock only
+// bridges the `-/` tsconfig path alias that bun test cannot resolve.
 let capturedNodes: Array<{ path: string; options: any }> = [];
 let capturedEdges: Array<{ from: string; to: string; options: any }> = [];
 let committedPlugins: string[] = [];
@@ -28,28 +31,7 @@ mock.module("-/crates/napi/src/index.ts", () => ({
   },
 }));
 
-mock.module("-/crates/napi/src/path-utils.ts", () => ({
-  toGitRelative(absolutePath: string, gitRoot: string): string | null {
-    const normalized = absolutePath.split("\\").join("/");
-    const normalizedRoot = gitRoot.split("\\").join("/");
-    if (!normalized.startsWith(normalizedRoot + "/") && normalized !== normalizedRoot) return null;
-    return normalized.slice(normalizedRoot.length + 1);
-  },
-  isInsideRoot(absolutePath: string, gitRoot: string): boolean {
-    const normalized = absolutePath.split("\\").join("/");
-    const normalizedRoot = gitRoot.split("\\").join("/");
-    if (!normalized.startsWith(normalizedRoot + "/") && normalized !== normalizedRoot) return false;
-    const rel = normalized.slice(normalizedRoot.length + 1);
-    return !rel.includes("node_modules/");
-  },
-  isUserSource(normalizedPath: string): boolean {
-    return !normalizedPath.includes("node_modules/");
-  },
-  stripQuery(resource: string): string {
-    const idx = resource.indexOf("?");
-    return idx === -1 ? resource : resource.slice(0, idx);
-  },
-}));
+mock.module("-/crates/napi/src/path-utils.ts", () => pathUtils);
 
 // Import after mock registration so the plugin picks up mocks.
 const { default: soll } = await import("../index.ts");

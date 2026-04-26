@@ -11,7 +11,7 @@ import { createHash } from "crypto";
 import { Soll, getGitRoot } from "-/crates/napi/src/index.ts";
 import type { SollInstance } from "-/crates/napi/src/index.ts";
 import { toGitRelative, stripQuery } from "-/crates/napi/src/path-utils.ts";
-import type { Compiler, Compilation, Module, NormalModule } from "webpack";
+import type { Compiler, Compilation, Module, NormalModule, WebpackError } from "webpack";
 import * as path from "path";
 
 /** Configuration for the soll webpack plugin. */
@@ -43,8 +43,8 @@ export default class SollWebpackPlugin {
       try {
         this.processCompilation(compiler, compilation);
       } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        console.warn(`[soll] plugin disabled: ${msg}`);
+        const error = new Error(`[soll] ${err instanceof Error ? err.message : String(err)}`);
+        compilation.errors.push(error as WebpackError);
       }
       callback();
     });
