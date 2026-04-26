@@ -11,7 +11,7 @@ main_worktree=$(git worktree list --porcelain | head -1 | sed 's/^worktree //')
 
 if [[ -z "$main_worktree" ]]; then
   echo "setup-worktree-deps: could not determine main worktree, running bun install" >&2
-  bun install
+  bun install || true
   exit 0
 fi
 
@@ -23,12 +23,13 @@ fi
 # ── Guard: parent has no node_modules ────────────────────────────────
 if [[ ! -d "$main_worktree/node_modules" ]]; then
   echo "setup-worktree-deps: parent has no node_modules, running bun install" >&2
-  bun install
+  bun install || true
   exit 0
 fi
 
 # ── CoW clone node_modules from parent ───────────────────────────────
 clone_ok=true
+cloned_ws_nms=()
 
 # Clone root node_modules
 if ! cp -cR "$main_worktree/node_modules" node_modules 2>/dev/null; then
@@ -43,10 +44,12 @@ if $clone_ok; then
   for pattern in $workspaces; do
     # Bash glob expansion against the parent directory
     for parent_ws in $main_worktree/$pattern; do
-      ws_dir="${parent_ws#$main_worktree/}"
+      ws_dir="${parent_ws#"$main_worktree"/}"
       parent_nm="$parent_ws/node_modules"
       if [[ -d "$parent_nm" && -d "$ws_dir" && ! -d "$ws_dir/node_modules" ]]; then
-        if ! cp -cR "$parent_nm" "$ws_dir/node_modules" 2>/dev/null; then
+        if cp -cR "$parent_nm" "$ws_dir/node_modules" 2>/dev/null; then
+          cloned_ws_nms+=("$ws_dir/node_modules")
+        else
           clone_ok=false
           break 2
         fi
@@ -59,14 +62,17 @@ fi
 if ! $clone_ok; then
   echo "setup-worktree-deps: CoW clone failed, running bun install" >&2
   rm -rf node_modules
-  bun install
+  for ws_nm in "${cloned_ws_nms[@]}"; do
+    rm -rf "$ws_nm"
+  done
+  bun install || true
   exit 0
 fi
 
 # ── Reconcile if lockfile diverges ───────────────────────────────────
 if ! diff -q "$main_worktree/bun.lock" bun.lock >/dev/null 2>&1; then
   echo "setup-worktree-deps: bun.lock differs from parent, reconciling with bun install" >&2
-  bun install
+  bun install || true
 fi
 
 exit 0
