@@ -40,6 +40,16 @@
             "timeout": 30
           }
         ]
+      },
+      {
+        "matcher": "EnterWorktree",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash .claude/scripts/setup-worktree-deps.sh",
+            "timeout": 120
+          }
+        ]
       }
     ],
     "Stop": [
