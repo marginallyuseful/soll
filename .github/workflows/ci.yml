@@ -40,7 +40,6 @@ jobs:
       affected-files: ${{ steps.scope.outputs.affected-files }}
       changed-files: ${{ steps.scope.outputs.changed-files }}
       affected-jobs: ${{ steps.scope.outputs.affected-jobs }}
-      e2e-landing: ${{ steps.job-scope.outputs.e2e-landing }}
     steps:
       - uses: marginallyuseful/actions/soll-checkout@main
         id: checkout
@@ -63,36 +62,6 @@ jobs:
 
       - name: Check generated file freshness
         run: ~/.local/bin/soll check generated --strict
-
-      - name: Compute e2e-landing scope
-        id: job-scope
-        env:
-          AFFECTED: ${{ steps.scope.outputs.affected-files || '[]' }}
-          CHANGED: ${{ steps.scope.outputs.changed-files || '[]' }}
-        run: |
-          e2e=false
-
-          # Bundle or test-affecting source directories
-          if echo "$AFFECTED" | jq -e '[.[] | select(
-            startswith("sites/landing/src/") or
-            startswith("sites/landing/content/") or
-            startswith("sites/landing/e2e/") or
-            startswith("sites/landing/scripts/") or
-            startswith("packages/playwright/") or
-            startswith("packages/turbopack/") or
-            startswith("crates/napi/")
-          )] | length > 0' > /dev/null 2>&1; then
-            e2e=true
-          fi
-
-          # Landing site config files (leaf nodes — only direct changes matter)
-          if echo "$CHANGED" | jq -e '[.[] | select(
-            test("^sites/landing/(next[.]config|tailwind[.]config|postcss[.]config|source[.]config|playwright[.]config|package[.]json|bunfig[.]toml|tsconfig[.]json)")
-          )] | length > 0' > /dev/null 2>&1; then
-            e2e=true
-          fi
-
-          echo "e2e-landing=$e2e" >> "$GITHUB_OUTPUT"
 
       - uses: ./.github/actions/stickydisk-commit
         if: steps.mise.outputs.cache-hit != 'true'
@@ -593,7 +562,7 @@ jobs:
     if: |
       !cancelled() &&
       needs.build-napi.result == 'success' && (
-        needs.scope.outputs.e2e-landing == 'true' ||
+        contains(needs.scope.outputs.affected-files || '', '"sites/landing/') ||
         contains(fromJSON(needs.scope.outputs.affected-jobs || '[]'), 'e2e-landing') ||
         contains(fromJSON(needs.scope.outputs.affected-jobs || '[]'), '*')
       )
