@@ -16,26 +16,7 @@ jobs:
   prune:
     runs-on: blacksmith-4vcpu-ubuntu-2404
     steps:
-      - uses: actions/checkout@v6
-
-      - uses: ./.github/actions/stickydisk-mount
-        id: check-crates
+      - name: Delete sticky disk
+        uses: useblacksmith/stickydisk-delete@v1
         with:
-          key: check-crates
-          path: target
-
-      - name: Wipe stale cache
-        run: |
-          echo "=== Before pruning ==="
-          du -sh target/ 2>/dev/null || echo "(empty)"
-
-          rm -rf target/*
-
-          echo "=== After pruning ==="
-          du -sh target/ 2>/dev/null || echo "(empty)"
-
-      - uses: ./.github/actions/stickydisk-commit
-        with:
-          expose-id: ${{ steps.check-crates.outputs.expose-id }}
-          key: check-crates
-          path: target
+          delete-key: check-crates
