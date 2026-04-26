@@ -7,6 +7,7 @@
     ".github/actions"
   ],
   "scripts": {
+    "preinstall": "bash .claude/scripts/eject-symlinked-nm.sh",
     "build": "bun run --filter '*' build",
     "test": "bun run --filter '*' test",
     "typecheck": "bun run --filter '*' typecheck",
