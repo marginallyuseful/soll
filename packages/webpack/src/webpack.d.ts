@@ -57,9 +57,14 @@ declare module "webpack" {
     toJson(options?: Record<string, unknown>): StatsCompilation;
   }
 
+  export class WebpackError extends Error {
+    module?: Module;
+  }
+
   export class Compilation {
     chunks: Set<Chunk>;
     chunkGraph: ChunkGraph;
+    errors: WebpackError[];
     outputOptions: { path?: string };
     getAsset(name: string): Asset | undefined;
     getStats(): Stats;
