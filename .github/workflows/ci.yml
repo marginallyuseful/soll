@@ -621,8 +621,10 @@ jobs:
 
   # ─── Deploy site ───────────────────────────────────────────────────
   deploy-site-preview:
-    needs: scope
+    needs: [scope, e2e-landing]
     if: |
+      !cancelled() &&
+      needs.e2e-landing.result != 'failure' &&
       github.event_name == 'pull_request' && (
         contains(needs.scope.outputs.affected-files || '', '"sites/landing/') ||
         contains(fromJSON(needs.scope.outputs.affected-jobs || '[]'), 'deploy-site') ||
@@ -684,9 +686,11 @@ jobs:
             --field "output[summary]=Site preview deployed to ${{ steps.deploy.outputs.url }}"
 
   deploy-site-production:
-    needs: scope
+    needs: [scope, e2e-landing]
     if: |
-      !cancelled() && github.ref == 'refs/heads/main' && (
+      !cancelled() &&
+      needs.e2e-landing.result != 'failure' &&
+      github.ref == 'refs/heads/main' && (
         contains(needs.scope.outputs.affected-files || '', '"sites/landing/') ||
         contains(fromJSON(needs.scope.outputs.affected-jobs || '[]'), 'deploy-site') ||
         contains(fromJSON(needs.scope.outputs.affected-jobs || '[]'), '*') ||
