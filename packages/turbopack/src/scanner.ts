@@ -7,7 +7,8 @@
  */
 
 import { createHash } from "crypto";
-import { normalizeTurbopackSource, isUserSource } from "./path-normalize.ts";
+import { isUserSource } from "-/crates/napi/src/path-utils.ts";
+import { normalizeTurbopackSource } from "./path-normalize.ts";
 
 /** A chunk→source mapping extracted from a sourcemap. */
 export interface ChunkEntry {

@@ -112,6 +112,24 @@
         "typescript": "^5.0.0",
       },
     },
+    "packages/webpack": {
+      "name": "@marginallyuseful/soll-webpack",
+      "version": "0.1.0",
+      "dependencies": {
+        "@marginallyuseful/soll-native": "workspace:*",
+      },
+      "devDependencies": {
+        "@marginallyuseful/soll-build-tools": "workspace:*",
+        "oxc-transform": "^0.126.0",
+        "typescript": "^5.0.0",
+      },
+      "peerDependencies": {
+        "webpack": ">=5.0.0",
+      },
+      "optionalPeers": [
+        "webpack",
+      ],
+    },
     "packages/turbopack": {
       "name": "@marginallyuseful/soll-turbopack",
       "version": "0.1.0",
@@ -527,6 +545,8 @@
     "@marginallyuseful/soll-turbopack": ["@marginallyuseful/soll-turbopack@workspace:packages/turbopack"],
 
     "@marginallyuseful/soll-vite": ["@marginallyuseful/soll-vite@workspace:packages/vite"],
+
+    "@marginallyuseful/soll-webpack": ["@marginallyuseful/soll-webpack@workspace:packages/webpack"],
 
     "@marginallyuseful/soll-vitest": ["@marginallyuseful/soll-vitest@workspace:packages/vitest"],
 

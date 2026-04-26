@@ -1,5 +1,12 @@
-import { describe, test, expect } from "bun:test";
-import { scanBuildDir } from "../scanner.ts";
+import { describe, test, expect, mock } from "bun:test";
+import * as pathUtils from "../../../../crates/napi/src/path-utils.ts";
+
+// Pass the real path-utils through; the mock only bridges the `-/` tsconfig
+// path alias that bun test cannot resolve.
+mock.module("-/crates/napi/src/path-utils.ts", () => pathUtils);
+
+// Dynamic import so scanner resolves after mock registration.
+const { scanBuildDir } = await import("../scanner.ts");
 
 /** In-memory filesystem for testing. */
 type MockFs = Map<string, string>;

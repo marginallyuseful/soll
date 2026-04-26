@@ -9,6 +9,16 @@
   ],
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./path-utils": {
+      "types": "./dist/path-utils.d.ts",
+      "default": "./dist/path-utils.js"
+    }
+  },
   "scripts": {
     "build": "node build.mjs && tsc",
     "build:release": "node build.mjs --release && tsc",

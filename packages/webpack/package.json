@@ -1,0 +1,47 @@
+{
+  "name": "@marginallyuseful/soll-webpack",
+  "version": "0.1.0",
+  "description": "Webpack plugin for soll — extracts chunk-to-source mappings for browser test selection",
+  "type": "module",
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
+    }
+  },
+  "scripts": {
+    "build": "soll-build",
+    "test": "bun test",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@marginallyuseful/soll-native": "workspace:*"
+  },
+  "devDependencies": {
+    "@marginallyuseful/soll-build-tools": "workspace:*",
+    "oxc-transform": "^0.126.0",
+    "typescript": "^5.0.0"
+  },
+  "peerDependencies": {
+    "webpack": ">=5.0.0"
+  },
+  "peerDependenciesMeta": {
+    "webpack": {
+      "optional": true
+    }
+  },
+  "build": {
+    "files": [
+      "src/index.ts"
+    ]
+  }
+}

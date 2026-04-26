@@ -37,8 +37,7 @@
   },
   "build": {
     "files": [
-      "src/index.ts",
-      "src/path-utils.ts"
+      "src/index.ts"
     ]
   }
 }

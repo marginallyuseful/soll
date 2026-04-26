@@ -14,7 +14,7 @@ import { scanBuildDir } from "./scanner.ts";
 import type { FileReader } from "./scanner.ts";
 
 export type { ChunkEntry } from "./scanner.ts";
-export { normalizeTurbopackSource, isUserSource } from "./path-normalize.ts";
+export { normalizeTurbopackSource } from "./path-normalize.ts";
 export { scanBuildDir } from "./scanner.ts";
 
 /** Options for scanning a Turbopack build. */
