@@ -563,9 +563,6 @@ jobs:
       !cancelled() &&
       needs.build-napi.result == 'success' && (
         contains(needs.scope.outputs.affected-files || '', '"sites/landing/') ||
-        contains(needs.scope.outputs.affected-files || '', '"packages/playwright/') ||
-        contains(needs.scope.outputs.affected-files || '', '"packages/turbopack/') ||
-        contains(needs.scope.outputs.affected-files || '', '"crates/napi/') ||
         contains(fromJSON(needs.scope.outputs.affected-jobs || '[]'), 'e2e-landing') ||
         contains(fromJSON(needs.scope.outputs.affected-jobs || '[]'), '*')
       )
@@ -602,8 +599,13 @@ jobs:
       - name: Scan turbopack sourcemaps
         run: cd sites/landing && bun scripts/scan-turbopack.ts .next
 
+      - uses: ./.github/actions/stickydisk
+        with:
+          key: playwright-chromium
+          path: ~/.cache/ms-playwright
+
       - name: Install Playwright browsers
-        run: bunx playwright install --with-deps chromium
+        run: bunx playwright install chromium
 
       - name: Run Playwright tests
         run: cd sites/landing && bun run test:e2e
