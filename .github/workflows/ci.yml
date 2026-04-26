@@ -636,7 +636,7 @@ jobs:
           path: ~/.cache/ms-playwright
 
       - name: Install Playwright browsers
-        run: bunx playwright install --with-deps chromium
+        run: bunx playwright install chromium
 
       - name: Run Playwright tests
         run: cd sites/landing && bun run test:e2e
