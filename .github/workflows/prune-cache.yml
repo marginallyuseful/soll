@@ -1,0 +1,63 @@
+name: Prune check-crates cache
+
+on:
+  schedule:
+    # Twice daily at 06:00 and 18:00 UTC
+    - cron: "0 6,18 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  prune:
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    steps:
+      - uses: actions/checkout@v6
+
+      - run: mkdir -p ~/.local/bin
+
+      - uses: ./.github/actions/stickydisk
+        with:
+          key: marginallyuseful/soll-mise-${{ runner.arch }}
+          path: ~/mise-cache
+          commit: "false"
+
+      - uses: ./.github/actions/mise
+
+      - run: rustup component add rustfmt clippy
+
+      - uses: ./.github/actions/stickydisk
+        with:
+          key: cargo-registry
+          path: ~/.cargo/registry
+          commit: "false"
+
+      - uses: ./.github/actions/stickydisk-mount
+        id: check-crates
+        with:
+          key: check-crates
+          path: target
+
+      - name: Prune and rebuild from main
+        run: |
+          echo "=== Before pruning ==="
+          du -sh target/ 2>/dev/null || echo "(empty)"
+
+          rm -rf target/*
+
+          cargo clippy -- -D warnings
+          cargo build -p nextest-soll --bin cargo-nextest-soll
+
+          echo "=== After rebuild ==="
+          du -sh target/
+
+      - uses: ./.github/actions/stickydisk-commit
+        with:
+          expose-id: ${{ steps.check-crates.outputs.expose-id }}
+          key: check-crates
+          path: target
