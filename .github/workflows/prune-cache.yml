@@ -1,0 +1,53 @@
+name: Prune check-crates cache
+
+on:
+  schedule:
+    # Twice daily at 06:00 and 18:00 UTC
+    - cron: "0 6,18 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  prune:
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    steps:
+      - name: Delete stale sticky disk
+        uses: useblacksmith/stickydisk-delete@v1
+        with:
+          delete-key: check-crates
+
+      - uses: actions/checkout@v6
+
+      - run: mkdir -p ~/.local/bin
+
+      - uses: ./.github/actions/stickydisk
+        with:
+          key: marginallyuseful/soll-mise-${{ runner.arch }}
+          path: ~/mise-cache
+          commit: "false"
+
+      - uses: ./.github/actions/mise
+
+      - run: rustup component add rustfmt clippy
+
+      - uses: ./.github/actions/stickydisk
+        with:
+          key: cargo-registry
+          path: ~/.cargo/registry
+          commit: "false"
+
+      - uses: ./.github/actions/stickydisk
+        with:
+          key: check-crates
+          path: target
+
+      - name: Prime cache from main
+        run: |
+          cargo clippy -- -D warnings
+          cargo build -p nextest-soll --bin cargo-nextest-soll
