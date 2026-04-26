@@ -10,7 +10,6 @@ permissions:
   contents: read
 
 env:
-  CARGO_TERM_COLOR: always
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 jobs:
@@ -19,42 +18,21 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - run: mkdir -p ~/.local/bin
-
-      - uses: ./.github/actions/stickydisk
-        with:
-          key: marginallyuseful/soll-mise-${{ runner.arch }}
-          path: ~/mise-cache
-          commit: "false"
-
-      - uses: ./.github/actions/mise
-
-      - run: rustup component add rustfmt clippy
-
-      - uses: ./.github/actions/stickydisk
-        with:
-          key: cargo-registry
-          path: ~/.cargo/registry
-          commit: "false"
-
       - uses: ./.github/actions/stickydisk-mount
         id: check-crates
         with:
           key: check-crates
           path: target
 
-      - name: Prune and rebuild from main
+      - name: Wipe stale cache
         run: |
           echo "=== Before pruning ==="
           du -sh target/ 2>/dev/null || echo "(empty)"
 
           rm -rf target/*
 
-          cargo clippy -- -D warnings
-          cargo build -p nextest-soll --bin cargo-nextest-soll
-
-          echo "=== After rebuild ==="
-          du -sh target/
+          echo "=== After pruning ==="
+          du -sh target/ 2>/dev/null || echo "(empty)"
 
       - uses: ./.github/actions/stickydisk-commit
         with:
