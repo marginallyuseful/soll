@@ -58,9 +58,7 @@ fn source_snapshot_with_changed_files() {
 
 #[test]
 fn discovery_error_display_git() {
-    let err = DiscoveryError::Git(Box::new(std::io::Error::other(
-        "repo not found",
-    )));
+    let err = DiscoveryError::Git(Box::new(std::io::Error::other("repo not found")));
     let msg = err.to_string();
     assert!(
         msg.contains("git error"),
