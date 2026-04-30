@@ -7,7 +7,7 @@ fn crate_compiles_and_strip_is_callable() {
         language: soll_strip::Language::Typescript,
         strip_comments: false,
     };
-    // Identical inputs must produce StripOutput::no_change.
+    // Identical inputs must produce a zero-essential-byte output that equals before.
     let before = b"const x = 1;\n";
     let after = b"const x = 1;\n";
     let result =
