@@ -12,8 +12,9 @@
 
 pub mod error;
 pub mod options;
+pub mod parse;
 
-pub use error::StripError;
+pub use error::{ParseSide, StripError};
 pub use options::{Language, StripOptions, StripOutput};
 
 /// Strips non-essential changes between `before` and `after`, returning the

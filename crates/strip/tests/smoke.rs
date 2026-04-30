@@ -2,6 +2,29 @@
 //! function is reachable.
 
 #[test]
+fn parses_valid_typescript() {
+    let tree = soll_strip::parse::parse(b"const x = 1;\n", soll_strip::Language::Typescript)
+        .expect("valid TS must parse");
+    assert!(!tree.root_node().has_error());
+}
+
+#[test]
+fn parses_valid_tsx() {
+    let tree = soll_strip::parse::parse(b"const x = <div />;\n", soll_strip::Language::Tsx)
+        .expect("valid TSX must parse");
+    assert!(!tree.root_node().has_error());
+}
+
+#[test]
+fn rejects_invalid_typescript() {
+    let result = soll_strip::parse::parse(b"const = ;\n", soll_strip::Language::Typescript);
+    assert!(matches!(
+        result,
+        Err(soll_strip::StripError::ParseFailed { .. })
+    ));
+}
+
+#[test]
 fn crate_compiles_and_strip_is_callable() {
     let opts = soll_strip::StripOptions {
         language: soll_strip::Language::Typescript,
