@@ -1,0 +1,7 @@
+{
+  "name": "fixture-with-resolutions",
+  "private": true,
+  "resolutions": {
+    "react": "18.2.0"
+  }
+}

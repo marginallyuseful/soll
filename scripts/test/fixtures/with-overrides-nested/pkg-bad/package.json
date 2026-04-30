@@ -1,0 +1,8 @@
+{
+  "name": "fixture-overrides-nested-pkg-bad",
+  "version": "0.0.0",
+  "private": true,
+  "overrides": {
+    "lodash": "4.17.21"
+  }
+}

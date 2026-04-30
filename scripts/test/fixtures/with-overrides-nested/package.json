@@ -1,0 +1,5 @@
+{
+  "name": "fixture-overrides-nested-root",
+  "private": true,
+  "workspaces": ["pkg-bad"]
+}

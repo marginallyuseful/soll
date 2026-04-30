@@ -1,0 +1,5 @@
+{
+  "name": "fixture-clean-root",
+  "private": true,
+  "workspaces": ["pkg-a"]
+}
