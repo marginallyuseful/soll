@@ -32,12 +32,18 @@ inline so the agent has all context in the expanded prompt.
 
 Save as `.pi/prompts/<name>.md`, `/reload`, and `/<name>` is available.
 
-## Why these five
+## Why these eight
 
-These match the five highest-friction multi-step workflows in this repo:
+The forward five match the highest-friction multi-step workflows that produce new work:
 
 - **PR creation** — was a 5-step manual process; `branch-summary.ts` (#101) plus this template collapses it to one slash command + one polish pass.
 - **Test triage** — easy to skip `systematic-debugging`; this template makes the skill the default first move.
 - **Brief → plan handoff** — the workflow has a hard "discard context after planning" boundary; this template embeds that rule in the prompt.
 - **Scoped verify** — once `cargo xtask verify --json` (#95) shipped, the natural follow-up is "run that and explain failures structurally". This template wires the affected blast-radius preview onto the front.
-- **SDD pipeline** — the implementer/spec-reviewer/code-quality-reviewer flow described in the SDD skill becomes one command instead of three orchestrated dispatches with their own context.
+- **SDD pipeline** — the implementer/spec-reviewer/code-quality-reviewer flow becomes one command instead of three orchestrated dispatches with their own context.
+
+The backward three close the loop on the audit's Tier-1 finding *"the workflow assumes happy paths and never loops back"*:
+
+- **Demote** — the audit-trailed way to undo a status transition. No manual JSON editing; reasons land in `notes`; archived plans auto-unarchive when their done tasks get demoted.
+- **Escalate from review** — a disputed verdict gets a structured triage (4 paths: spec ambiguous, reviewer wrong, implementer wrong, spec wrong) instead of ad-hoc judgment.
+- **Revisit brief** — makes "the design was wrong, go back" a *workflow*, not a panicked rewrite. Demotes governed tasks first, append-edits the brief (preserves history), decides re-plan scope (patch vs rebuild).

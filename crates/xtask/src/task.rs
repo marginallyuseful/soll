@@ -18,6 +18,26 @@ pub enum TaskCommand {
     Done { id: String },
     /// Show the next unblocked pending task
     Next,
+    /// Move a task backward in the lifecycle.
+    ///
+    /// Demotion paths:
+    ///   in-progress -> pending      (clears started_at)
+    ///   done        -> in-progress  (clears completed_at, refreshes started_at)
+    ///   blocked     -> pending      (clears blocker note if present)
+    ///   pending     -> error (already at the bottom)
+    ///
+    /// If demoting a `done` task in a plan that's been auto-archived to
+    /// docs/plans/done/, the plan is automatically moved back to
+    /// docs/plans/todo/ since it now has incomplete work.
+    ///
+    /// Use --reason to record why the demotion happened (appended to the
+    /// task's `notes` field with a timestamp). Strongly recommended for
+    /// auditability — backwards transitions are rare and worth a paper trail.
+    Demote {
+        id: String,
+        #[arg(long)]
+        reason: Option<String>,
+    },
 }
 
 pub fn run(plan: &str, cmd: TaskCommand) -> Result<(), String> {
@@ -44,7 +64,98 @@ pub fn run(plan: &str, cmd: TaskCommand) -> Result<(), String> {
             let info = task_model::resolve_plan(&workspace_root, plan)?;
             cmd_next(&info)
         }
+        TaskCommand::Demote { id, reason } => {
+            let info = task_model::resolve_plan_mutable(&workspace_root, plan)?;
+            cmd_demote(&workspace_root, &info, &id, reason.as_deref())
+        }
     }
+}
+
+/// Demote a task to its previous lifecycle state.
+///
+/// Encodes the lifecycle transitions documented on `TaskCommand::Demote`.
+/// When demoting a `done` task whose plan has been archived to
+/// `docs/plans/done/`, the plan file is moved back to `docs/plans/todo/`
+/// because it now has incomplete work — keeping `done/` semantically
+/// meaningful ("every task complete").
+///
+/// `reason`, when provided, is appended to the task's `notes` field with
+/// a timestamp prefix (`[demoted YYYY-MM-DD ...]`) so the audit trail
+/// survives across sessions.
+fn cmd_demote(
+    workspace_root: &Path,
+    info: &PlanInfo,
+    id: &str,
+    reason: Option<&str>,
+) -> Result<(), String> {
+    let mut file = task_model::load(&info.path)?;
+    let idx = task_model::find_task_index(&file.tasks, id)
+        .ok_or_else(|| format!("task not found: {id}"))?;
+
+    let prev_status = file.tasks[idx].status.clone();
+    let new_status = match prev_status {
+        TaskStatus::Pending => {
+            return Err(format!(
+                "task {id} is already 'pending' — cannot demote further"
+            ));
+        }
+        TaskStatus::InProgress => TaskStatus::Pending,
+        TaskStatus::Blocked => TaskStatus::Pending,
+        TaskStatus::Done => TaskStatus::InProgress,
+    };
+
+    // Apply the new state, clearing or refreshing timestamps appropriately.
+    file.tasks[idx].status = new_status.clone();
+    match new_status {
+        TaskStatus::Pending => {
+            file.tasks[idx].started_at = None;
+            file.tasks[idx].completed_at = None;
+        }
+        TaskStatus::InProgress => {
+            // Demote done -> in-progress: clear completed_at, refresh started_at
+            // so the new "start" of work is timestamped from the demotion.
+            file.tasks[idx].completed_at = None;
+            file.tasks[idx].started_at = Some(Utc::now());
+        }
+        _ => {}
+    }
+
+    if let Some(text) = reason {
+        let stamp = Utc::now().format("%Y-%m-%d %H:%M UTC").to_string();
+        let note = format!("[demoted {stamp}] {text}");
+        file.tasks[idx].notes = match file.tasks[idx].notes.take() {
+            Some(existing) if !existing.is_empty() => Some(format!("{existing}\n{note}")),
+            _ => Some(note),
+        };
+    }
+
+    // If the plan was archived (all done) and we're now demoting a done
+    // task, the plan no longer satisfies "all tasks done". Move it back
+    // to todo/ so plan-status, plan list, and the rest of the pipeline
+    // see it as in-progress work.
+    let unarchived = info.location == PlanLocation::Done;
+    let final_path = if unarchived {
+        let todo_dir = task_model::plans_todo_dir(workspace_root);
+        // Save first (so the new content lands), then move.
+        task_model::save(&info.path, &file)?;
+        task_model::atomic_move(&info.path, &todo_dir)?
+    } else {
+        task_model::save(&info.path, &file)?;
+        info.path.clone()
+    };
+
+    let confirmation = serde_json::json!({
+        "action": "demoted",
+        "id": file.tasks[idx].id,
+        "title": file.tasks[idx].title,
+        "from": prev_status.to_string(),
+        "to": new_status.to_string(),
+        "unarchived": unarchived,
+        "plan_path": final_path,
+        "reason": reason,
+    });
+    println!("{}", serde_json::to_string_pretty(&confirmation).unwrap());
+    Ok(())
 }
 
 fn collect_list(info: &PlanInfo, status_filter: Option<&str>) -> Result<Vec<TaskSummary>, String> {
@@ -478,5 +589,124 @@ mod tests {
         let task = make_task("T-001", TaskStatus::Done);
         let confirmation = build_done_confirmation(&task, false, &[]);
         assert!(confirmation.get("post_plan_verification").is_none());
+    }
+
+    // ── demote tests ────────────────────────────────────────────────────────────────
+
+    fn make_in_progress_task(id: &str) -> task_model::Task {
+        let mut t = make_task(id, TaskStatus::InProgress);
+        t.started_at = Some(Utc::now());
+        t
+    }
+
+    fn make_done_task(id: &str) -> task_model::Task {
+        let mut t = make_task(id, TaskStatus::Done);
+        t.started_at = Some(Utc::now());
+        t.completed_at = Some(Utc::now());
+        t
+    }
+
+    #[test]
+    fn cmd_demote_in_progress_to_pending_clears_started_at() {
+        let file = make_tasks_file(vec![make_in_progress_task("T-001")]);
+        let tmp = setup_workspace(&file, "p", PlanLocation::Todo);
+        let info = plan_info(&tmp, "p", PlanLocation::Todo);
+        cmd_demote(tmp.path(), &info, "T-001", None).unwrap();
+        let reloaded = task_model::load(&info.path).unwrap();
+        assert_eq!(reloaded.tasks[0].status, TaskStatus::Pending);
+        assert!(reloaded.tasks[0].started_at.is_none());
+        assert!(reloaded.tasks[0].completed_at.is_none());
+    }
+
+    #[test]
+    fn cmd_demote_done_to_in_progress_refreshes_started_at() {
+        let file = make_tasks_file(vec![make_done_task("T-001")]);
+        let tmp = setup_workspace(&file, "p", PlanLocation::Todo);
+        let info = plan_info(&tmp, "p", PlanLocation::Todo);
+        cmd_demote(tmp.path(), &info, "T-001", None).unwrap();
+        let reloaded = task_model::load(&info.path).unwrap();
+        assert_eq!(reloaded.tasks[0].status, TaskStatus::InProgress);
+        assert!(reloaded.tasks[0].started_at.is_some());
+        assert!(reloaded.tasks[0].completed_at.is_none());
+    }
+
+    #[test]
+    fn cmd_demote_blocked_to_pending() {
+        let file = make_tasks_file(vec![make_task("T-001", TaskStatus::Blocked)]);
+        let tmp = setup_workspace(&file, "p", PlanLocation::Todo);
+        let info = plan_info(&tmp, "p", PlanLocation::Todo);
+        cmd_demote(tmp.path(), &info, "T-001", None).unwrap();
+        let reloaded = task_model::load(&info.path).unwrap();
+        assert_eq!(reloaded.tasks[0].status, TaskStatus::Pending);
+    }
+
+    #[test]
+    fn cmd_demote_pending_returns_error() {
+        let file = make_tasks_file(vec![make_task("T-001", TaskStatus::Pending)]);
+        let tmp = setup_workspace(&file, "p", PlanLocation::Todo);
+        let info = plan_info(&tmp, "p", PlanLocation::Todo);
+        let result = cmd_demote(tmp.path(), &info, "T-001", None);
+        assert!(result.is_err());
+        assert!(result.unwrap_err().contains("already 'pending'"));
+    }
+
+    #[test]
+    fn cmd_demote_with_reason_appends_to_notes() {
+        let file = make_tasks_file(vec![make_in_progress_task("T-001")]);
+        let tmp = setup_workspace(&file, "p", PlanLocation::Todo);
+        let info = plan_info(&tmp, "p", PlanLocation::Todo);
+        cmd_demote(tmp.path(), &info, "T-001", Some("spec was wrong")).unwrap();
+        let reloaded = task_model::load(&info.path).unwrap();
+        let notes = reloaded.tasks[0].notes.as_ref().unwrap();
+        assert!(notes.starts_with("[demoted "));
+        assert!(notes.contains("spec was wrong"));
+    }
+
+    #[test]
+    fn cmd_demote_with_reason_preserves_existing_notes() {
+        let mut t = make_in_progress_task("T-001");
+        t.notes = Some("earlier note".to_string());
+        let file = make_tasks_file(vec![t]);
+        let tmp = setup_workspace(&file, "p", PlanLocation::Todo);
+        let info = plan_info(&tmp, "p", PlanLocation::Todo);
+        cmd_demote(tmp.path(), &info, "T-001", Some("new reason")).unwrap();
+        let reloaded = task_model::load(&info.path).unwrap();
+        let notes = reloaded.tasks[0].notes.as_ref().unwrap();
+        assert!(notes.starts_with("earlier note\n[demoted "));
+        assert!(notes.contains("new reason"));
+    }
+
+    #[test]
+    fn cmd_demote_unarchives_plan_from_done_back_to_todo() {
+        let file = make_tasks_file(vec![make_done_task("T-001")]);
+        let tmp = setup_workspace(&file, "p", PlanLocation::Done);
+        let info = plan_info(&tmp, "p", PlanLocation::Done);
+        assert!(info.path.exists());
+        cmd_demote(tmp.path(), &info, "T-001", None).unwrap();
+
+        // Plan should now be in todo/, not done/.
+        let todo_path = tmp.path().join("docs/plans/todo/p.json");
+        let done_path = tmp.path().join("docs/plans/done/p.json");
+        assert!(
+            todo_path.exists(),
+            "plan should be in todo/ after unarchive"
+        );
+        assert!(
+            !done_path.exists(),
+            "plan should no longer be in done/ after unarchive"
+        );
+
+        let reloaded = task_model::load(&todo_path).unwrap();
+        assert_eq!(reloaded.tasks[0].status, TaskStatus::InProgress);
+    }
+
+    #[test]
+    fn cmd_demote_unknown_task_returns_error() {
+        let file = make_tasks_file(vec![make_task("T-001", TaskStatus::Pending)]);
+        let tmp = setup_workspace(&file, "p", PlanLocation::Todo);
+        let info = plan_info(&tmp, "p", PlanLocation::Todo);
+        let result = cmd_demote(tmp.path(), &info, "T-999", None);
+        assert!(result.is_err());
+        assert!(result.unwrap_err().contains("task not found"));
     }
 }
