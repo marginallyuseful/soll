@@ -10,6 +10,10 @@ on:
         description: "Print what would be deleted without performing deletions"
         type: boolean
         default: false
+      keep-recent-commits:
+        description: "Number of most-recent commits per open PR whose builds we keep"
+        type: string
+        default: "3"
 
 permissions:
   contents: read
@@ -27,19 +31,12 @@ jobs:
         with:
           fetch-depth: 1
 
-      - uses: ./.github/actions/stickydisk
+      - uses: ./.github/actions/cleanup-npm-packages
         with:
-          key: marginallyuseful/soll-mise-${{ runner.arch }}
-          path: ~/mise-cache
-          commit: "false"
-
-      - uses: ./.github/actions/mise
-
-      - name: Delete closed-PR npm versions
-        run: bun scripts/cleanup-pr-packages.ts ${{ inputs.dry-run && '--dry-run' || '' }}
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          OWNER: marginallyuseful
-          OWNER_TYPE: orgs
-          REPO: soll
-          PACKAGE_PREFIX: soll-
+          dry-run: ${{ inputs.dry-run || false }}
+          owner: marginallyuseful
+          owner-type: orgs
+          repo: soll
+          package-prefix: soll-
+          keep-recent-commits: ${{ inputs.keep-recent-commits || '3' }}
+          token: ${{ secrets.GITHUB_TOKEN }}
