@@ -281,10 +281,10 @@ pub(crate) fn has_template_substitution(node: Node<'_>) -> bool {
 /// Returns `true` when the `formal_parameters` node contains exactly one
 /// named child and that child is a `required_parameter`.
 fn single_required_param(node: Node<'_>) -> bool {
-    let named: Vec<_> = (0..node.named_child_count())
-        .filter_map(|i| node.named_child(i))
-        .collect();
-    named.len() == 1 && named[0].kind() == "required_parameter"
+    node.named_child_count() == 1
+        && node
+            .named_child(0)
+            .is_some_and(|c| c.kind() == "required_parameter")
 }
 
 /// Strips the outer quote characters (`'`, `"`) from a string literal's raw
