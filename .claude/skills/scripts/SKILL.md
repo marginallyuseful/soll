@@ -21,6 +21,18 @@ Navigation and benchmark helpers. **All agents (including subagents) must use th
 
 All scripts: `--limit N` caps output (default 50, `0` = unlimited). Summary on stderr.
 
+## Composite Scripts — Quick Reference
+
+These chain primitives or wrap soll/git to answer common multi-step questions in one shot.
+
+| Task | Command | What it does |
+|------|---------|--------------|
+| Blast radius summary | `bun scripts/affected.ts [--base <ref>]` | Categorized counts (tests/sources/configs/docs) + suggested verify command |
+| PR body draft | `bun scripts/branch-summary.ts [--base <ref>]` | Markdown PR body from current branch state (commits + diff stats + blast radius) |
+| Plan status | `bun scripts/plan-status.ts [<plan>] [--next]` | Per-plan progress bars + next unblocked task |
+
+All three accept `--json` for machine-readable output.
+
 ## glob.ts
 
 ```bash
@@ -132,6 +144,54 @@ bun scripts/tail.ts -n 30 Cargo.toml                      # last 30 lines
 bun scripts/tail.ts --offset 100 crates/cli/src/main.rs   # from line 100
 bun scripts/tail.ts --offset 100 --limit 20 src/main.rs   # lines 100-119
 ```
+
+## affected.ts
+
+```bash
+bun scripts/affected.ts [--base <ref>] [--changed <files...>] [--json]
+```
+
+Wraps `soll affected` with a categorized text summary so agents don't burn tokens parsing raw envelopes. Defaults to `--base main`.
+
+**Output (text):** `Changed: N`, `Affected: M (incl. transitive)` plus per-category breakdown (tests/sources/configs/docs/other), affected packages, and `Verify: cargo xtask verify --affected --json`.
+
+```bash
+bun scripts/affected.ts                          # vs main
+bun scripts/affected.ts --base origin/main
+bun scripts/affected.ts --changed crates/core/src/lib.rs
+bun scripts/affected.ts --json | jq '.buckets.test'
+```
+
+## branch-summary.ts
+
+```bash
+bun scripts/branch-summary.ts [--base <ref>] [--no-affected] [--json]
+```
+
+Assembles a markdown PR-body draft from current branch state — branch + base, shortstat diff, commit list, categorized blast radius, suggested verify command. Pipe straight into `gh pr create --body-file -` then edit.
+
+```bash
+bun scripts/branch-summary.ts                    # full draft to stdout
+bun scripts/branch-summary.ts --no-affected      # skip soll (faster)
+bun scripts/branch-summary.ts > /tmp/body.md && gh pr create --body-file /tmp/body.md
+```
+
+## plan-status.ts
+
+```bash
+bun scripts/plan-status.ts [<plan-name>] [--next] [--json]
+```
+
+Reads `docs/plans/todo/*.json` and shows per-plan progress (done/in-progress/pending/blocked) plus the next *unblocked* task (status `pending` AND every `depends_on` already `done`).
+
+```bash
+bun scripts/plan-status.ts                       # all open plans
+bun scripts/plan-status.ts code-audit-2026-04    # single plan
+bun scripts/plan-status.ts --next                # only print next actionable task
+bun scripts/plan-status.ts --json | jq '.[] | select(.pending > 0)'
+```
+
+Plans with older or invalid schemas are skipped with a stderr note rather than failing.
 
 ## Benchmark Scripts
 
