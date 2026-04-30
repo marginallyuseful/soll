@@ -255,7 +255,9 @@ fn strip_trailing_commas(tokens: &mut Vec<CanonicalToken>, branch_start: usize) 
 /// branch node by concatenating all `string_fragment` children. The quote /
 /// backtick delimiter children are ignored, so `'foo'`, `"foo"`, and `` `foo` ``
 /// all produce the same canonical bytes `foo`.
-fn collect_string_content(node: Node<'_>, source: &[u8]) -> Vec<u8> {
+///
+/// Exported for reuse by the pair-walk module (Task 7).
+pub(crate) fn collect_string_content(node: Node<'_>, source: &[u8]) -> Vec<u8> {
     let mut content = Vec::new();
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
@@ -293,7 +295,6 @@ fn single_required_param(node: Node<'_>) -> bool {
 /// input bytes unchanged if the outer characters don't form a matching pair.
 ///
 /// Exported for reuse by the pair-walk module (Task 7).
-#[allow(dead_code)]
 pub(crate) fn strip_string_quotes(node: Node<'_>, source: &[u8]) -> Vec<u8> {
     let bytes = &source[node.start_byte()..node.end_byte()];
     if bytes.len() >= 2
@@ -310,7 +311,6 @@ pub(crate) fn strip_string_quotes(node: Node<'_>, source: &[u8]) -> Vec<u8> {
 /// Used as a helper for raw-byte operations; returns inner bytes on success.
 ///
 /// Exported for reuse by the pair-walk module (Task 7).
-#[allow(dead_code)]
 pub(crate) fn strip_template_backticks(node: Node<'_>, source: &[u8]) -> Vec<u8> {
     let bytes = &source[node.start_byte()..node.end_byte()];
     if bytes.len() >= 2 && bytes[0] == b'`' && bytes[bytes.len() - 1] == b'`' {

@@ -14,6 +14,7 @@ pub mod canonical;
 pub mod error;
 pub mod lcs;
 pub mod options;
+pub mod pair_walk;
 pub mod parse;
 
 pub use error::{ParseSide, StripError};
