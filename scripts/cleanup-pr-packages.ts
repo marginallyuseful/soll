@@ -105,7 +105,8 @@ async function gh<T>(args: string[]): Promise<T> {
       proc.exited,
     ]);
     if (exitCode === 0) {
-      return JSON.parse(stdout) as T;
+      // 204 No Content (e.g. DELETE) returns empty stdout; surface as null.
+      return (stdout.trim() === "" ? null : JSON.parse(stdout)) as T;
     }
     lastError = new GhError(
       `gh api ${args.join(" ")} exited ${exitCode}: ${stderr.trim()}`,
@@ -129,7 +130,10 @@ function isTransient(error: GhError): boolean {
     /HTTP 5\d\d/.test(error.stderr) ||
     /HTTP 429/.test(error.stderr) ||
     /timeout/i.test(error.stderr) ||
-    /connection reset/i.test(error.stderr)
+    /connection reset/i.test(error.stderr) ||
+    /unexpected EOF/i.test(error.stderr) ||
+    /TLS handshake/i.test(error.stderr) ||
+    /no such host/i.test(error.stderr)
   );
 }
 
