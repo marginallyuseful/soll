@@ -91,8 +91,8 @@ Four-phase workflow: design → plan → implement → complete. Full details in
 Hard context boundaries: discard session after design, discard again after planning. When debugging, use **systematic-debugging** before attempting fixes. Post-plan: run `cargo xtask verify --post-plan` (never `--mutants`).
 
 **Harness-specific notes:**
-- The phase skills (**brainstorming**, **writing-plans**, **subagent-driven-development**, **using-git-worktrees**, **finishing-a-development-branch**, **systematic-debugging**) come from the superpowers plugin in Claude Code and from `~/.claude/plugins/cache/claude-plugins-official/superpowers/<version>/skills/` in pi (loaded via `.pi/settings.json`).
-- Local skills (`scripts`, `subagent-driven-development`, `xtask`) live in `.claude/skills/` and are loaded by both harnesses.
+- The phase skills (**brainstorming**, **writing-plans**, **subagent-driven-development**, **using-git-worktrees**, **finishing-a-development-branch**, **systematic-debugging**) come from the superpowers plugin in Claude Code and from a vendored snapshot at `.pi/skills/superpowers/` in pi (loaded via `.pi/settings.json`). Bump the snapshot with `bun scripts/sync-superpowers.ts`.
+- Local skills (`scripts`, `subagent-driven-development`, `using-soll-for-navigation`, `xtask`) live in `.claude/skills/` and are loaded by both harnesses.
 
 ## General instructions
 
