@@ -13,8 +13,12 @@ use crate::options::Language;
 /// Parses `source` with the grammar selected by `language`. Returns the parsed
 /// tree on success.
 ///
-/// The `side` parameter is unused at this layer — callers wrap the error in
-/// [`map_parse_side`] to attach the buffer identity.
+/// This is a convenience wrapper around [`parse_with_side`] that defaults
+/// `side` to [`ParseSide::After`]. Use it in contexts where the caller has not
+/// yet differentiated between buffers (e.g. single-buffer pipelines or tests).
+/// Callers that know which buffer they are parsing should call
+/// [`parse_with_side`] directly so that any [`StripError`] carries the correct
+/// buffer identity for diagnostics.
 pub fn parse(source: &[u8], language: Language) -> Result<Tree, StripError> {
     parse_with_side(source, language, ParseSide::After)
 }
@@ -58,6 +62,13 @@ fn first_error_node(tree: &Tree) -> Option<tree_sitter::Node<'_>> {
     walk(&mut cursor)
 }
 
+/// Recursively searches the subtree rooted at the cursor's current node for
+/// the first `ERROR` or missing node.
+///
+/// **Cursor invariant:** this function always returns with the cursor
+/// positioned on the same node it was called with. Every `goto_first_child` or
+/// `goto_next_sibling` descent is paired with a `goto_parent` call before
+/// returning, which is what makes the recursive structure correct.
 fn walk<'a>(cursor: &mut tree_sitter::TreeCursor<'a>) -> Option<tree_sitter::Node<'a>> {
     let node = cursor.node();
     if node.is_error() || node.is_missing() {
