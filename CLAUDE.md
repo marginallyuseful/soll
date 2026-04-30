@@ -63,7 +63,13 @@ Prefer `soll inspect` and `soll affected` over grepping for imports or tracing d
 
 ## TDD and formatting
 
-TDD enforced by `tdd-guard` hook in `.claude/hooks.json`. Subagents don't inherit hooks — all agents must format before committing: `cargo fmt` (Rust), `bunx oxfmt <file>` (TS/JS/MDX). Verify with `bun run format:check`.
+TDD is enforced by the `tdd-guard` binary, wired into both Claude Code and pi:
+- **Claude Code:** via `PreToolUse` hooks in `.claude/hooks.json`.
+- **pi:** via `.pi/extensions/hooks.ts`, which translates pi tool events into Claude-compatible payloads.
+
+Formatting is automatic on Write/Edit (oxfmt for TS/JS/MDX, rustfmt for Rust) and at end of turn (`cargo fmt` + `bun run format`) in **both harnesses**. The pi extension also fires for child `pi` processes spawned as subagents, since they share the project's `.pi/` directory — so subagents inherit hooks in pi (unlike Claude Code's in-process Task tool).
+
+If you commit outside an agent session, run `cargo fmt` and `bun run format` yourself. Verify with `bun run format:check`.
 
 ## Coding conventions
 
@@ -83,6 +89,10 @@ Four-phase workflow: design → plan → implement → complete. Full details in
 | 4. Complete | all tasks done | **finishing-a-development-branch** | Merged to main |
 
 Hard context boundaries: discard session after design, discard again after planning. When debugging, use **systematic-debugging** before attempting fixes. Post-plan: run `cargo xtask verify --post-plan` (never `--mutants`).
+
+**Harness-specific notes:**
+- The phase skills (**brainstorming**, **writing-plans**, **subagent-driven-development**, **using-git-worktrees**, **finishing-a-development-branch**, **systematic-debugging**) come from the superpowers plugin in Claude Code and from `~/.claude/plugins/cache/claude-plugins-official/superpowers/<version>/skills/` in pi (loaded via `.pi/settings.json`).
+- Local skills (`scripts`, `subagent-driven-development`, `xtask`) live in `.claude/skills/` and are loaded by both harnesses.
 
 ## General instructions
 

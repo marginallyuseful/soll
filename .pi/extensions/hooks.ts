@@ -1,0 +1,495 @@
+/**
+ * Soll project hooks — pi port of `.claude/hooks.json`.
+ *
+ * Mirrors the Claude Code hook contract using pi's extension events so
+ * the same guardrails apply in pi sessions and to pi subagents (which
+ * spawn child `pi` processes in the same cwd and auto-load this extension).
+ *
+ * Hook → pi event mapping
+ *   PreToolUse  Write|Edit         → tool_call (write|edit)        — block on TODO/FIXME/HACK/XXX
+ *   PreToolUse  Write|Edit|TodoWrite → tool_call (write|edit|todo_write) — tdd-guard if installed
+ *   PostToolUse Write|Edit         → tool_result (write|edit)      — format with oxfmt/rustfmt
+ *   PostToolUse Bash               → tool_result (bash)            — bun.lock drift advisory
+ *   Stop                           → agent_end                     — cargo fmt + bun run format + check-generated
+ *   EnterWorktree                  → session_start (best-effort)   — symlink/install node_modules
+ */
+
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { extname, join } from "node:path";
+import type { ExtensionAPI, ExtensionContext } from "@mariozechner/pi-coding-agent";
+import { isToolCallEventType } from "@mariozechner/pi-coding-agent";
+
+// ── Constants ──────────────────────────────────────────────────────────
+
+const TS_EXTS = new Set([".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".mdx"]);
+
+const TODO_PATTERN = /(?:\/\/|#)\s*(?:TODO|FIXME|HACK|XXX)\b/;
+
+// Tool names that mutate code or session state and should run pre-checks.
+const MUTATING_TOOLS = new Set(["write", "edit", "todo_write"]);
+
+// ── Entry point ────────────────────────────────────────────────────────
+
+export default function (pi: ExtensionAPI) {
+  registerTestCommand(pi);
+
+  // PreToolUse — guardrails that can block the tool call.
+  pi.on("tool_call", async (event, _ctx) => {
+    if (!MUTATING_TOOLS.has(event.toolName)) return;
+
+    // 1. Block writes that introduce TODO/FIXME/HACK/XXX comments.
+    if (isToolCallEventType("write", event) || isToolCallEventType("edit", event)) {
+      const newTexts = collectNewTexts(event.toolName, event.input);
+      for (const text of newTexts) {
+        if (TODO_PATTERN.test(text)) {
+          return {
+            block: true,
+            reason:
+              "BLOCKED: content contains a TODO/FIXME/HACK/XXX comment. " +
+              "Remove or resolve it before writing.",
+          };
+        }
+      }
+    }
+
+    // 2. tdd-guard (best effort — only if the binary is installed).
+    const tdd = await runTddGuard(event);
+    if (tdd?.block) {
+      return { block: true, reason: tdd.reason };
+    }
+  });
+
+  // PostToolUse — fire-and-forget side effects after a successful tool run.
+  pi.on("tool_result", async (event, ctx) => {
+    if (event.isError) return;
+
+    if (event.toolName === "write" || event.toolName === "edit") {
+      const filePath = (event.input as { path?: string })?.path;
+      if (filePath) formatFile(filePath, ctx);
+    }
+
+    if (event.toolName === "bash") {
+      checkLockfile(ctx);
+    }
+  });
+
+  // Stop — at the end of every agent turn run repo-wide formatters and
+  // generated-file freshness check, matching the Claude Stop hook.
+  pi.on("agent_end", async (_event, ctx) => {
+    runStopChecks(ctx);
+  });
+
+  // EnterWorktree analogue — pi has no native worktree event, but we can
+  // bootstrap node_modules on session_start when the cwd looks like a
+  // freshly-checked-out worktree.
+  pi.on("session_start", async (event, ctx) => {
+    if (event.reason !== "startup" && event.reason !== "new") return;
+    maybeBootstrapWorktree(ctx);
+  });
+}
+
+// ── /test-hooks command ────────────────────────────────────────────────
+
+/**
+ * Register `/test-hooks` — an in-process smoke test that exercises every
+ * gate the extension installs and reports a per-check pass/fail summary.
+ * Designed to be safe to run any time: only side effect is writing and
+ * deleting a temporary `.ts` file in the OS tmpdir.
+ */
+function registerTestCommand(pi: ExtensionAPI): void {
+  pi.registerCommand("test-hooks", {
+    description:
+      "Run an in-process smoke test of soll's pi hooks (TODO block, payload translate, formatter, tdd-guard, Stop deps).",
+    handler: async (_args, ctx) => {
+      const lines: string[] = [];
+      let pass = 0;
+      let fail = 0;
+      const check = (name: string, ok: boolean, detail?: string) => {
+        if (ok) {
+          pass++;
+          lines.push(`  ✓ ${name}`);
+        } else {
+          fail++;
+          lines.push(`  ✗ ${name}${detail ? ` — ${detail}` : ""}`);
+        }
+      };
+
+      // Markers built at runtime so this file itself doesn't trip the no-TODO hook.
+      const M_TODO = "// " + "TODO" + " fix";
+      const M_FIX = "// " + "FIXME" + " later";
+      const M_HACK = "# " + "HACK" + ": ugly";
+      const M_XXX = "// " + "XXX" + ": revisit";
+
+      lines.push("── PreToolUse: TODO/FIXME/HACK/XXX blocking ──");
+      check(
+        "blocks write with marker",
+        collectNewTexts("write", { content: M_TODO }).some((t) => TODO_PATTERN.test(t)),
+      );
+      check(
+        "allows clean write",
+        !collectNewTexts("write", { content: "fn();" }).some((t) => TODO_PATTERN.test(t)),
+      );
+      check(
+        "blocks edit with FIXME",
+        collectNewTexts("edit", { edits: [{ newText: M_FIX }] }).some((t) => TODO_PATTERN.test(t)),
+      );
+      check("allows bare word in prose", !TODO_PATTERN.test("things to do"));
+      check("blocks python HACK", TODO_PATTERN.test(M_HACK));
+      check("blocks XXX comment", TODO_PATTERN.test(M_XXX));
+
+      lines.push("── tdd-guard payload translation ──");
+      const w = translateToClaudeHook({
+        toolName: "write",
+        input: { path: "a.ts", content: "x" },
+      }) as Record<string, unknown> | undefined;
+      check(
+        "write → Write { file_path, content }",
+        !!w &&
+          (w.tool_name as string) === "Write" &&
+          ((w.tool_input as Record<string, unknown>)?.file_path as string) === "a.ts",
+      );
+      const e = translateToClaudeHook({
+        toolName: "edit",
+        input: { path: "a.rs", edits: [{ oldText: "o", newText: "n" }] },
+      }) as Record<string, unknown> | undefined;
+      const eEdits = (e?.tool_input as Record<string, unknown>)?.edits as
+        | Array<Record<string, string>>
+        | undefined;
+      check(
+        "edit → MultiEdit w/ old_string+new_string",
+        (e?.tool_name as string) === "MultiEdit" &&
+          eEdits?.[0]?.old_string === "o" &&
+          eEdits?.[0]?.new_string === "n",
+      );
+      check(
+        "todo_write → TodoWrite passthrough",
+        ((
+          translateToClaudeHook({ toolName: "todo_write", input: { todos: [] } }) as
+            | Record<string, unknown>
+            | undefined
+        )?.tool_name as string) === "TodoWrite",
+      );
+      check(
+        "read → undefined (no pre-check)",
+        translateToClaudeHook({ toolName: "read", input: {} }) === undefined,
+      );
+
+      lines.push("── PostToolUse: format-on-write ──");
+      const dir = mkdtempSync(join(tmpdir(), "hooks-test-"));
+      try {
+        const f = join(dir, "sample.ts");
+        const ugly = "const   x=1;export   {x};\n";
+        writeFileSync(f, ugly);
+        const r = spawnSync("npx", ["oxfmt", f], {
+          stdio: ["ignore", "pipe", "pipe"],
+          timeout: 30_000,
+        });
+        const after = readFileSync(f, "utf8");
+        check("oxfmt rewrites a file", r.status === 0 && after !== ugly, `exit=${r.status}`);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+
+      lines.push("── Stop hook: required binaries ──");
+      check(
+        "cargo fmt available",
+        spawnSync("cargo", ["fmt", "--version"], { stdio: "ignore" }).status === 0,
+      );
+      check("bun available", spawnSync("bun", ["--version"], { stdio: "ignore" }).status === 0);
+      check(
+        "check-generated.ts present",
+        existsSync(join(ctx.cwd, ".claude/scripts/check-generated.ts")),
+      );
+      check("soll.toml present (gates check-generated)", existsSync(join(ctx.cwd, "soll.toml")));
+
+      lines.push("── tdd-guard ──");
+      const probe = spawnSync("which", ["tdd-guard"], {
+        stdio: ["ignore", "pipe", "ignore"],
+      });
+      const tddPath = probe.status === 0 ? probe.stdout.toString().trim() : "";
+      check("tdd-guard binary on PATH", probe.status === 0, tddPath || "not found");
+      if (tddPath) {
+        // Pipe a benign payload and confirm the binary at least accepts it.
+        const payload = JSON.stringify(
+          translateToClaudeHook({
+            toolName: "write",
+            input: { path: join(ctx.cwd, "docs/.tdd-probe.md"), content: "probe" },
+          }),
+        );
+        const guard = spawnSync("tdd-guard", [], {
+          input: payload,
+          stdio: ["pipe", "pipe", "pipe"],
+          timeout: 10_000,
+        });
+        // Any well-formed exit (0 = allow, 2 = block) means the contract holds.
+        check(
+          "tdd-guard accepts Claude-shaped payload",
+          guard.status === 0 || guard.status === 2,
+          `exit=${guard.status}`,
+        );
+      }
+
+      lines.push("── Skills loaded ──");
+      const localSkills = join(ctx.cwd, ".claude/skills");
+      check("local skills dir exists", existsSync(localSkills));
+      const superpowers = join(
+        process.env.HOME ?? "",
+        ".claude/plugins/cache/claude-plugins-official/superpowers",
+      );
+      check("superpowers cache dir exists", existsSync(superpowers));
+
+      const summary = `\nsoll /test-hooks: ${pass} passed, ${fail} failed\n` + lines.join("\n");
+      // Stream to stdout so the full report is visible in the TUI scrollback.
+      console.log(summary);
+      ctx.ui?.notify(
+        `test-hooks: ${pass} passed, ${fail} failed`,
+        fail === 0 ? "success" : "error",
+      );
+    },
+  });
+}
+
+// ── Pre-checks ─────────────────────────────────────────────────────────
+
+/**
+ * Extract every "new" text fragment from a write/edit input, so we can scan
+ * it for forbidden marker comments before the tool runs.
+ */
+function collectNewTexts(toolName: string, input: unknown): string[] {
+  const texts: string[] = [];
+  const i = input as {
+    content?: string;
+    edits?: Array<{ newText?: string }>;
+  };
+  if (toolName === "write" && typeof i?.content === "string") {
+    texts.push(i.content);
+  }
+  if (toolName === "edit" && Array.isArray(i?.edits)) {
+    for (const edit of i.edits) {
+      if (typeof edit.newText === "string") texts.push(edit.newText);
+    }
+  }
+  return texts;
+}
+
+/**
+ * Translate a pi tool_call event into the Claude Code hook payload shape
+ * (`{ hook_event_name, tool_name, tool_input }`) and pipe it to `tdd-guard`
+ * on stdin. Exit code 2 is treated as a hard block, matching Claude's
+ * PreToolUse contract. Missing binary or any other failure is a no-op so
+ * tdd-guard remains optional.
+ */
+async function runTddGuard(event: {
+  toolName: string;
+  input: unknown;
+}): Promise<{ block: boolean; reason: string } | undefined> {
+  const payload = translateToClaudeHook(event);
+  if (!payload) return undefined;
+
+  return new Promise((resolve) => {
+    let proc: ReturnType<typeof spawn>;
+    try {
+      proc = spawn("tdd-guard", [], { stdio: ["pipe", "pipe", "pipe"] });
+    } catch {
+      resolve(undefined);
+      return;
+    }
+    let stderr = "";
+    proc.stderr?.on("data", (d) => {
+      stderr += d.toString();
+    });
+    proc.on("error", () => resolve(undefined));
+    proc.on("close", (code) => {
+      if (code === 2) {
+        resolve({
+          block: true,
+          reason: stderr.trim() || "Blocked by tdd-guard",
+        });
+      } else {
+        resolve(undefined);
+      }
+    });
+    proc.stdin?.end(JSON.stringify(payload));
+  });
+}
+
+/**
+ * Build a Claude-Code-compatible PreToolUse payload from a pi event so
+ * existing Claude-flavoured tools (tdd-guard, etc.) accept it unchanged.
+ */
+function translateToClaudeHook(event: { toolName: string; input: unknown }): unknown | undefined {
+  const input = event.input as {
+    path?: string;
+    content?: string;
+    edits?: Array<{ oldText?: string; newText?: string }>;
+    todos?: unknown;
+  };
+  if (event.toolName === "write") {
+    return {
+      hook_event_name: "PreToolUse",
+      tool_name: "Write",
+      tool_input: { file_path: input.path, content: input.content },
+    };
+  }
+  if (event.toolName === "edit") {
+    return {
+      hook_event_name: "PreToolUse",
+      tool_name: "MultiEdit",
+      tool_input: {
+        file_path: input.path,
+        edits: (input.edits ?? []).map((e) => ({
+          old_string: e.oldText,
+          new_string: e.newText,
+        })),
+      },
+    };
+  }
+  if (event.toolName === "todo_write") {
+    return {
+      hook_event_name: "PreToolUse",
+      tool_name: "TodoWrite",
+      tool_input: input,
+    };
+  }
+  return undefined;
+}
+
+// ── Post-effects ───────────────────────────────────────────────────────
+
+/**
+ * Format a single file in place using the same toolchain the Claude
+ * format-on-write hook uses: oxfmt for TS/JS/MDX, rustfmt for Rust.
+ * Failures are surfaced via UI notify but do not block — the file is
+ * already on disk by the time tool_result fires.
+ */
+function formatFile(filePath: string, ctx: ExtensionContext): void {
+  const ext = extname(filePath).toLowerCase();
+  const cwd = ctx.cwd;
+  let cmd: string | undefined;
+  let args: string[] = [];
+  if (TS_EXTS.has(ext)) {
+    cmd = "npx";
+    args = ["oxfmt", filePath];
+  } else if (ext === ".rs") {
+    cmd = "rustfmt";
+    args = [filePath];
+  }
+  if (!cmd) return;
+  const result = spawnSync(cmd, args, {
+    cwd,
+    stdio: ["ignore", "pipe", "pipe"],
+    timeout: 30_000,
+  });
+  if (result.status !== 0) {
+    const msg = result.stderr?.toString().trim() || `exit ${result.status}`;
+    ctx.ui?.notify(`format-on-write failed for ${filePath}: ${msg}`, "warning");
+  }
+}
+
+/**
+ * Advisory check that bun.lock matches package.json. Runs asynchronously so
+ * it never blocks tool execution. Notifies on drift, mirroring the Claude
+ * PostToolUse Bash hook.
+ */
+function checkLockfile(ctx: ExtensionContext): void {
+  if (!existsSync(join(ctx.cwd, "bun.lock"))) return;
+  const proc = spawn("bun", ["install", "--frozen-lockfile"], {
+    cwd: ctx.cwd,
+    stdio: "ignore",
+  });
+  proc.on("error", () => {
+    /* bun missing — silently skip */
+  });
+  proc.on("close", (code) => {
+    if (code !== 0) {
+      ctx.ui?.notify(
+        "WARNING: bun.lock is out of sync. Run `bun install` to update it.",
+        "warning",
+      );
+    }
+  });
+}
+
+// ── Stop hook ──────────────────────────────────────────────────────────
+
+/**
+ * Run the same checks the Claude Stop hook runs at end of turn:
+ * cargo fmt, bun run format, and (when soll.toml has [plugins.generated])
+ * the generated-file freshness check.
+ *
+ * Each step has its own timeout and surfaces failures through ctx.ui so
+ * formatting issues are visible without disrupting the TUI.
+ */
+function runStopChecks(ctx: ExtensionContext): void {
+  const cwd = ctx.cwd;
+
+  const fmt = spawnSync("cargo", ["fmt"], {
+    cwd,
+    stdio: ["ignore", "pipe", "pipe"],
+    timeout: 30_000,
+  });
+  if (fmt.status !== 0 && fmt.status !== null) {
+    ctx.ui?.notify(
+      `cargo fmt failed: ${fmt.stderr?.toString().trim() || "non-zero exit"}`,
+      "warning",
+    );
+  }
+
+  const bunFmt = spawnSync("bun", ["run", "format"], {
+    cwd,
+    stdio: ["ignore", "pipe", "pipe"],
+    timeout: 30_000,
+  });
+  if (bunFmt.status !== 0 && bunFmt.status !== null) {
+    ctx.ui?.notify(
+      `bun run format failed: ${bunFmt.stderr?.toString().trim() || "non-zero exit"}`,
+      "warning",
+    );
+  }
+
+  const checkScript = join(cwd, ".claude/scripts/check-generated.ts");
+  if (existsSync(join(cwd, "soll.toml")) && existsSync(checkScript)) {
+    const gen = spawnSync("bun", [checkScript], {
+      cwd,
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: 120_000,
+    });
+    if (gen.status !== 0 && gen.status !== null) {
+      const msg =
+        gen.stderr?.toString().trim() || gen.stdout?.toString().trim() || "stale generated files";
+      ctx.ui?.notify(`check-generated: ${msg}`, "error");
+    }
+  }
+}
+
+// ── Worktree bootstrap ─────────────────────────────────────────────────
+
+/**
+ * Best-effort port of `.claude/scripts/setup-worktree-deps.sh` for pi:
+ * if the cwd has a package.json but no node_modules, run the setup script
+ * detached so the session can start immediately. The script itself decides
+ * whether to symlink from the main worktree or run a full bun install.
+ */
+function maybeBootstrapWorktree(ctx: ExtensionContext): void {
+  const cwd = ctx.cwd;
+  const setup = join(cwd, ".claude/scripts/setup-worktree-deps.sh");
+  if (!existsSync(join(cwd, "package.json"))) return;
+  if (existsSync(join(cwd, "node_modules"))) return;
+  if (!existsSync(setup)) return;
+  try {
+    const proc = spawn("bash", [setup], {
+      cwd,
+      stdio: "ignore",
+      detached: true,
+    });
+    proc.on("error", () => {
+      /* ignore */
+    });
+    proc.unref();
+    ctx.ui?.notify("Bootstrapping worktree node_modules in background…", "info");
+  } catch {
+    /* ignore */
+  }
+}
