@@ -1,6 +1,6 @@
 // @soll-generated
 // @soll-source .github/actions/cleanup-npm-packages/src/index.ts
-// @soll-hash b3cab5154f288f77
+// @soll-hash b57306fc99d537eb
 // @end-soll-generated
 import { createRequire } from "node:module";
 var __create = Object.create;
@@ -37644,60 +37644,6 @@ function isNotFound(error48) {
   const status = "status" in error48 ? error48.status : null;
   return status === 404;
 }
-async function listPackages(octokit, owner) {
-  return octokit.paginate(octokit.rest.packages.listPackagesForOrganization, {
-    org: owner,
-    package_type: "npm",
-    per_page: 100
-  });
-}
-async function listPackageVersions(octokit, owner, packageName) {
-  return octokit.paginate(octokit.rest.packages.getAllPackageVersionsForPackageOwnedByOrg, {
-    org: owner,
-    package_type: "npm",
-    package_name: packageName,
-    per_page: 100
-  });
-}
-async function deleteVersion(octokit, owner, packageName, versionId) {
-  try {
-    await octokit.rest.packages.deletePackageVersionForOrg({
-      org: owner,
-      package_type: "npm",
-      package_name: packageName,
-      package_version_id: versionId
-    });
-  } catch (error48) {
-    if (isNotFound(error48))
-      return;
-    throw error48;
-  }
-}
-async function fetchPullRequest(octokit, owner, repo, prNumber) {
-  try {
-    const { data } = await octokit.rest.pulls.get({ owner, repo, pull_number: prNumber });
-    return { state: data.state, headSha: data.head.sha };
-  } catch (error48) {
-    if (isNotFound(error48))
-      return null;
-    throw error48;
-  }
-}
-async function fetchRecentCommits(octokit, owner, repo, headSha, count) {
-  try {
-    const { data } = await octokit.rest.repos.listCommits({
-      owner,
-      repo,
-      sha: headSha,
-      per_page: count
-    });
-    return data.map((c) => c.sha);
-  } catch (error48) {
-    if (isNotFound(error48))
-      return [];
-    throw error48;
-  }
-}
 
 // cleanup-npm-packages/src/index.ts
 async function run() {
@@ -37716,7 +37662,11 @@ async function run() {
     }
   });
   core3.info(`Listing npm packages owned by orgs/${inputs.owner}…`);
-  const allPackages = await listPackages(octokit, inputs.owner);
+  const allPackages = await octokit.paginate(octokit.rest.packages.listPackagesForOrganization, {
+    org: inputs.owner,
+    package_type: "npm",
+    per_page: 100
+  });
   const packages = allPackages.filter((p) => p.name.startsWith(inputs.packagePrefix));
   if (packages.length === 0) {
     core3.info(`No packages matching prefix "${inputs.packagePrefix}" found.`);
@@ -37726,7 +37676,7 @@ async function run() {
   const seen = new Set;
   const parsed = [];
   for (const pkg of packages) {
-    const versions2 = await listPackageVersions(octokit, inputs.owner, pkg.name);
+    const versions2 = await octokit.paginate(octokit.rest.packages.getAllPackageVersionsForPackageOwnedByOrg, { org: inputs.owner, package_type: "npm", package_name: pkg.name, per_page: 100 });
     for (const version2 of versions2) {
       const info2 = parsePrVersion(version2.name);
       if (info2 === null)
@@ -37753,11 +37703,28 @@ async function run() {
   const prInfo = new Map;
   const keepShasByPr = new Map;
   for (const prNumber of uniquePrs) {
-    const info2 = await fetchPullRequest(octokit, inputs.owner, inputs.repo, prNumber);
+    let info2;
+    try {
+      const { data } = await octokit.rest.pulls.get({
+        owner: inputs.owner,
+        repo: inputs.repo,
+        pull_number: prNumber
+      });
+      info2 = { state: data.state, headSha: data.head.sha };
+    } catch (error48) {
+      if (!isNotFound(error48))
+        throw error48;
+      info2 = null;
+    }
     prInfo.set(prNumber, info2);
     if (info2?.state === "open") {
-      const recent = await fetchRecentCommits(octokit, inputs.owner, inputs.repo, info2.headSha, inputs.keepRecentCommits);
-      keepShasByPr.set(prNumber, new Set(recent.map((sha) => sha.slice(0, 8))));
+      const { data } = await octokit.rest.repos.listCommits({
+        owner: inputs.owner,
+        repo: inputs.repo,
+        sha: info2.headSha,
+        per_page: inputs.keepRecentCommits
+      });
+      keepShasByPr.set(prNumber, new Set(data.map((c) => c.sha.slice(0, 8))));
     }
   }
   const pending = [];
@@ -37789,7 +37756,19 @@ async function run() {
   }
   if (!inputs.dryRun) {
     const limit = pLimit(inputs.concurrency);
-    await Promise.all(pending.map((item) => limit(() => deleteVersion(octokit, inputs.owner, item.packageName, item.versionId))));
+    await Promise.all(pending.map((item) => limit(async () => {
+      try {
+        await octokit.rest.packages.deletePackageVersionForOrg({
+          org: inputs.owner,
+          package_type: "npm",
+          package_name: item.packageName,
+          package_version_id: item.versionId
+        });
+      } catch (error48) {
+        if (!isNotFound(error48))
+          throw error48;
+      }
+    })));
   }
   const closed = pending.filter((p) => p.reason === "pr-closed").length;
   const stale = pending.filter((p) => p.reason === "stale-commit").length;
@@ -37799,5 +37778,5 @@ run().catch((error48) => {
   core3.setFailed(error48 instanceof Error ? error48.message : String(error48));
 });
 
-//# debugId=CD04A9994EABD7A964756E2164756E21
+//# debugId=4D5EC68CC20CA0DD64756E2164756E21
 //# sourceMappingURL=index.js.map

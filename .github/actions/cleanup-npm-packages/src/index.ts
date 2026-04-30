@@ -2,15 +2,7 @@ import * as core from "@actions/core";
 import pLimit from "p-limit";
 import { readInputs } from "./lib/inputs";
 import { parsePrVersion } from "./lib/parse";
-import {
-  ResilientOctokit,
-  type Client,
-  deleteVersion,
-  fetchPullRequest,
-  fetchRecentCommits,
-  listPackageVersions,
-  listPackages,
-} from "./lib/octokit";
+import { ResilientOctokit, type Client, isNotFound } from "./lib/octokit";
 
 interface PackageVersionRef {
   packageName: string;
@@ -49,7 +41,11 @@ async function run(): Promise<void> {
 
   // ── 1. List packages ───────────────────────────────────────────────
   core.info(`Listing npm packages owned by orgs/${inputs.owner}…`);
-  const allPackages = await listPackages(octokit, inputs.owner);
+  const allPackages = await octokit.paginate(octokit.rest.packages.listPackagesForOrganization, {
+    org: inputs.owner,
+    package_type: "npm",
+    per_page: 100,
+  });
   const packages = allPackages.filter((p) => p.name.startsWith(inputs.packagePrefix));
   if (packages.length === 0) {
     core.info(`No packages matching prefix "${inputs.packagePrefix}" found.`);
@@ -63,7 +59,10 @@ async function run(): Promise<void> {
   const seen = new Set<string>();
   const parsed: PackageVersionRef[] = [];
   for (const pkg of packages) {
-    const versions = await listPackageVersions(octokit, inputs.owner, pkg.name);
+    const versions = await octokit.paginate(
+      octokit.rest.packages.getAllPackageVersionsForPackageOwnedByOrg,
+      { org: inputs.owner, package_type: "npm", package_name: pkg.name, per_page: 100 },
+    );
     for (const version of versions) {
       const info = parsePrVersion(version.name);
       if (info === null) continue;
@@ -91,17 +90,27 @@ async function run(): Promise<void> {
   const prInfo = new Map<number, PrInfo>();
   const keepShasByPr = new Map<number, Set<string>>();
   for (const prNumber of uniquePrs) {
-    const info = await fetchPullRequest(octokit, inputs.owner, inputs.repo, prNumber);
+    let info: PrInfo;
+    try {
+      const { data } = await octokit.rest.pulls.get({
+        owner: inputs.owner,
+        repo: inputs.repo,
+        pull_number: prNumber,
+      });
+      info = { state: data.state as "open" | "closed", headSha: data.head.sha };
+    } catch (error) {
+      if (!isNotFound(error)) throw error;
+      info = null;
+    }
     prInfo.set(prNumber, info);
     if (info?.state === "open") {
-      const recent = await fetchRecentCommits(
-        octokit,
-        inputs.owner,
-        inputs.repo,
-        info.headSha,
-        inputs.keepRecentCommits,
-      );
-      keepShasByPr.set(prNumber, new Set(recent.map((sha) => sha.slice(0, 8))));
+      const { data } = await octokit.rest.repos.listCommits({
+        owner: inputs.owner,
+        repo: inputs.repo,
+        sha: info.headSha,
+        per_page: inputs.keepRecentCommits,
+      });
+      keepShasByPr.set(prNumber, new Set(data.map((c) => c.sha.slice(0, 8))));
     }
   }
 
@@ -145,7 +154,19 @@ async function run(): Promise<void> {
     const limit = pLimit(inputs.concurrency);
     await Promise.all(
       pending.map((item) =>
-        limit(() => deleteVersion(octokit, inputs.owner, item.packageName, item.versionId)),
+        limit(async () => {
+          try {
+            await octokit.rest.packages.deletePackageVersionForOrg({
+              org: inputs.owner,
+              package_type: "npm",
+              package_name: item.packageName,
+              package_version_id: item.versionId,
+            });
+          } catch (error) {
+            // 404 means it's already gone — idempotent retry.
+            if (!isNotFound(error)) throw error;
+          }
+        }),
       ),
     );
   }
