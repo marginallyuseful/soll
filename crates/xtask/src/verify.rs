@@ -168,6 +168,13 @@ fn build_verify_steps(
         });
     }
 
+    // Cross-file / cross-manifest constraint checks (R9 today; R6/R10/R11 follow).
+    // Single aggregator script — adding rules amounts to extending bun run check.
+    steps.push(VerifyStep {
+        label: "bun run check".to_string(),
+        args: vec!["bun".into(), "run".into(), "check".into()],
+    });
+
     if mutants {
         steps.push(VerifyStep {
             label: "cargo mutants --test-tool=nextest".to_string(),
