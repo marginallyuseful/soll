@@ -1,0 +1,54 @@
+name: Cleanup Soll preview Homebrew tap
+
+on:
+  pull_request:
+    types: [closed]
+  schedule:
+    # Daily at 06:30 UTC (right after cleanup-pr-packages.yml at 06:00).
+    - cron: "30 6 * * *"
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: "Print planned deletions without performing them"
+        type: boolean
+        default: false
+      keep-recent-commits:
+        description: "Number of most-recent commits per open PR whose releases we keep"
+        type: string
+        default: "3"
+
+permissions:
+  contents: read
+  pull-requests: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  cleanup:
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 1
+
+      - uses: actions/create-github-app-token@v3
+        id: app-token
+        with:
+          client-id: ${{ secrets.SOLL_CI_APP_ID }}
+          private-key: ${{ secrets.SOLL_CI_APP_KEY }}
+          repositories: homebrew-soll-preview
+
+      - uses: ./.github/actions/cleanup-homebrew-tap
+        with:
+          tap-repo: marginallyuseful/homebrew-soll-preview
+          owner: marginallyuseful
+          repo: soll
+          formula-prefix: "soll-pr-"
+          release-tag-prefix: "pr-"
+          # On pull_request:closed, restrict to the closed PR.
+          # On schedule / workflow_dispatch, leave empty for a full sweep.
+          pr-numbers: ${{ github.event.pull_request.number || '' }}
+          keep-recent-commits: ${{ inputs.keep-recent-commits || '3' }}
+          dry-run: ${{ inputs.dry-run || false }}
+          token: ${{ steps.app-token.outputs.token }}

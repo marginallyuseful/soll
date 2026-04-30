@@ -1,3 +1,7 @@
+// @soll-generated
+// @soll-source .github/actions/publish-homebrew/src/index.ts
+// @soll-hash 7e34b3f58c4b1582
+// @end-soll-generated
 import { createRequire } from "node:module";
 var __create = Object.create;
 var __getProtoOf = Object.getPrototypeOf;
@@ -18783,19 +18787,39 @@ var require_core = __commonJS((exports) => {
 // publish-homebrew/src/index.ts
 var core = __toESM(require_core(), 1);
 var exec = __toESM(require_exec(), 1);
-import { writeFileSync } from "fs";
+import { copyFileSync, mkdirSync, writeFileSync } from "fs";
 import { join } from "path";
 
 // publish-homebrew/src/formula.ts
-function generateFormula(name, version, assets) {
-  const className = name.charAt(0).toUpperCase() + name.slice(1);
-  const macosArm64 = assets.find((a) => a.platform === "macos" && a.arch === "arm64");
-  const linuxX64 = assets.find((a) => a.platform === "linux" && a.arch === "x64");
-  const linuxArm64 = assets.find((a) => a.platform === "linux" && a.arch === "arm64");
+function formulaClassName(name) {
+  if (name.length === 0)
+    return "";
+  const head = name[0].toUpperCase() + name.slice(1);
+  return head.replace(/[-_.\s]([a-zA-Z0-9])/g, (_match, ch) => String(ch).toUpperCase());
+}
+var DEFAULT_DESC = "Static import graph analyzer";
+function generateFormula(nameOrOptions, version, assets) {
+  const opts = typeof nameOrOptions === "string" ? { name: nameOrOptions, version: version ?? "", assets: assets ?? [] } : nameOrOptions;
+  const name = opts.name;
+  const binName = opts.binName ?? name;
+  const className = formulaClassName(name);
+  const desc = opts.desc ?? DEFAULT_DESC;
+  const macosArm64 = opts.assets.find((a) => a.platform === "macos" && a.arch === "arm64");
+  const linuxX64 = opts.assets.find((a) => a.platform === "linux" && a.arch === "x64");
+  const linuxArm64 = opts.assets.find((a) => a.platform === "linux" && a.arch === "arm64");
+  const caveatsBlock = opts.caveats ? `
+  def caveats
+    <<~EOS
+${opts.caveats.split(`
+`).map((line) => `      ${line}`).join(`
+`)}
+    EOS
+  end
+` : "";
   return `class ${className} < Formula
-  desc "Static import graph analyzer"
+  desc "${desc}"
   homepage "https://github.com/marginallyuseful/soll"
-  version "${version}"
+  version "${opts.version}"
   license :cannot_represent
 
   on_macos do
@@ -18815,82 +18839,164 @@ function generateFormula(name, version, assets) {
   end
 
   def install
-    bin.install Dir.glob("*").first => "${name}"
+    bin.install Dir.glob("*").first => "${binName}"
   end
-
+${caveatsBlock}
   test do
-    system "#{bin}/${name}", "--help"
+    system "#{bin}/${binName}", "--help"
   end
 end
 `;
 }
 
+// publish-homebrew/src/inputs.ts
+function resolveInputs(raw) {
+  const formulaName = raw.formulaName.trim() || "soll";
+  const binName = raw.binName.trim() || formulaName;
+  const assetNamePrefix = raw.assetNamePrefix.trim() || binName;
+  const version = raw.version;
+  const releaseTag = raw.releaseTag.trim() || version;
+  const tapRepo = raw.tapRepo.trim() || "marginallyuseful/homebrew-tap";
+  const prerelease = parseBoolean(raw.prerelease);
+  const releaseTitle = raw.releaseTitle.trim() || `soll ${version}`;
+  const releaseNotes = raw.releaseNotes.trim() || `soll CLI ${version}`;
+  const commitMessage = raw.commitMessage.trim() || `soll ${version}`;
+  const caveats = raw.caveats.length > 0 ? raw.caveats : undefined;
+  const desc = raw.desc.trim().length > 0 ? raw.desc.trim() : undefined;
+  let parsed;
+  try {
+    parsed = JSON.parse(raw.assets);
+  } catch (err) {
+    throw new Error(`assets input is not valid JSON: ${err.message}`);
+  }
+  if (!Array.isArray(parsed)) {
+    throw new Error("assets input must be a JSON array");
+  }
+  const assets = parsed;
+  return {
+    tapRepo,
+    formulaName,
+    formulaPath: `Formula/${formulaName}.rb`,
+    binName,
+    assetNamePrefix,
+    version,
+    releaseTag,
+    prerelease,
+    releaseTitle,
+    releaseNotes,
+    commitMessage,
+    caveats,
+    desc,
+    assets
+  };
+}
+function parseBoolean(raw) {
+  const v = raw.trim().toLowerCase();
+  return v === "true" || v === "1" || v === "yes";
+}
+function assetFileName(plan, platform, arch) {
+  return `${plan.assetNamePrefix}-${platform}-${arch}`;
+}
+function assetDownloadUrl(plan, fileName) {
+  return `https://github.com/${plan.tapRepo}/releases/download/${plan.releaseTag}/${fileName}`;
+}
+
 // publish-homebrew/src/index.ts
+function readRawInputs() {
+  return {
+    version: core.getInput("version", { required: true }),
+    assets: core.getInput("assets", { required: true }),
+    tapRepo: core.getInput("tap-repo"),
+    formulaName: core.getInput("formula-name"),
+    binName: core.getInput("bin-name"),
+    releaseTag: core.getInput("release-tag"),
+    prerelease: core.getInput("prerelease"),
+    releaseTitle: core.getInput("release-title"),
+    releaseNotes: core.getInput("release-notes"),
+    commitMessage: core.getInput("commit-message"),
+    caveats: core.getInput("caveats"),
+    desc: core.getInput("desc"),
+    assetNamePrefix: core.getInput("asset-name-prefix")
+  };
+}
 async function run() {
   try {
-    const version = core.getInput("version", { required: true });
-    const assetsJson = core.getInput("assets", { required: true });
-    const tapRepo = core.getInput("tap-repo") || "marginallyuseful/homebrew-tap";
     const token = core.getInput("token", { required: true });
-    const assets = JSON.parse(assetsJson);
+    const plan = resolveInputs(readRawInputs());
     const tapDir = "homebrew-tap";
     await exec.exec("git", [
       "clone",
-      `https://x-access-token:${token}@github.com/${tapRepo}.git`,
+      `https://x-access-token:${token}@github.com/${plan.tapRepo}.git`,
       tapDir,
       "--depth",
       "1"
     ]);
     const ghEnv = { ...process.env, GH_TOKEN: token };
+    const createArgs = [
+      "release",
+      "create",
+      plan.releaseTag,
+      "--repo",
+      plan.tapRepo,
+      "--title",
+      plan.releaseTitle,
+      "--notes",
+      plan.releaseNotes
+    ];
+    if (plan.prerelease)
+      createArgs.push("--prerelease");
     try {
-      await exec.exec("gh", [
-        "release",
-        "create",
-        version,
-        "--repo",
-        tapRepo,
-        "--title",
-        `soll ${version}`,
-        "--notes",
-        `soll CLI ${version}`
-      ], { env: ghEnv });
+      await exec.exec("gh", createArgs, { env: ghEnv });
     } catch {
-      core.info(`Release ${version} may already exist, continuing`);
+      core.info(`Release ${plan.releaseTag} may already exist on ${plan.tapRepo}, continuing`);
     }
-    const { copyFileSync } = await import("fs");
+    mkdirSync("homebrew-staging", { recursive: true });
     const publicAssets = [];
-    for (const asset of assets) {
+    for (const asset of plan.assets) {
       if (!asset.localPath)
         continue;
-      const fileName = `soll-${asset.platform}-${asset.arch}`;
+      const fileName = assetFileName(plan, asset.platform, asset.arch);
       const stagedPath = join("homebrew-staging", fileName);
-      const { mkdirSync } = await import("fs");
-      mkdirSync("homebrew-staging", { recursive: true });
       copyFileSync(asset.localPath, stagedPath);
-      await exec.exec("gh", ["release", "upload", version, stagedPath, "--repo", tapRepo, "--clobber"], { env: ghEnv });
+      await exec.exec("gh", ["release", "upload", plan.releaseTag, stagedPath, "--repo", plan.tapRepo, "--clobber"], { env: ghEnv });
       publicAssets.push({
         platform: asset.platform,
         arch: asset.arch,
-        url: `https://github.com/${tapRepo}/releases/download/${version}/${fileName}`,
+        url: assetDownloadUrl(plan, fileName),
         sha256: asset.sha256
       });
     }
-    const formula = generateFormula("soll", version, publicAssets);
+    const formula = generateFormula({
+      name: plan.formulaName,
+      binName: plan.binName,
+      version: plan.version,
+      desc: plan.desc,
+      caveats: plan.caveats,
+      assets: publicAssets
+    });
     core.info("Generated formula:");
     core.info(formula);
     await exec.exec("git", ["-C", tapDir, "config", "user.name", "Soll CI"]);
     await exec.exec("git", ["-C", tapDir, "config", "user.email", "noreply@github.com"]);
-    const formulaPath = join(tapDir, "Formula", "soll.rb");
+    const formulaPath = join(tapDir, plan.formulaPath);
+    mkdirSync(join(tapDir, "Formula"), { recursive: true });
     writeFileSync(formulaPath, formula);
-    await exec.exec("git", ["-C", tapDir, "add", "Formula/soll.rb"]);
-    await exec.exec("git", ["-C", tapDir, "commit", "-m", `soll ${version}`]);
-    await exec.exec("git", ["-C", tapDir, "push"]);
-    core.info(`Updated ${tapRepo} to version ${version}`);
+    await exec.exec("git", ["-C", tapDir, "add", plan.formulaPath]);
+    const diffExit = await exec.exec("git", ["-C", tapDir, "diff", "--cached", "--quiet"], {
+      ignoreReturnCode: true
+    });
+    if (diffExit !== 0) {
+      await exec.exec("git", ["-C", tapDir, "commit", "-m", plan.commitMessage]);
+      await exec.exec("git", ["-C", tapDir, "push"]);
+      core.info(`Updated ${plan.tapRepo} to ${plan.releaseTag}`);
+    } else {
+      core.info(`Formula ${plan.formulaPath} unchanged on ${plan.tapRepo}; skipping commit`);
+    }
   } catch (error) {
     core.setFailed(error instanceof Error ? error.message : String(error));
   }
 }
 run();
 
-//# debugId=49F4D46861BC943664756E2164756E21
+//# debugId=48709A9D04F3967464756E2164756E21
 //# sourceMappingURL=index.js.map

@@ -383,6 +383,7 @@ jobs:
     permissions:
       contents: read
       packages: write
+      checks: write
     steps:
       - uses: marginallyuseful/actions/soll-checkout@main
         with:
@@ -464,6 +465,57 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
+      - uses: actions/create-github-app-token@v3
+        if: github.event_name == 'pull_request'
+        id: app-token
+        with:
+          client-id: ${{ secrets.SOLL_CI_APP_ID }}
+          private-key: ${{ secrets.SOLL_CI_APP_KEY }}
+
+      - name: Post Soll Preview — npm (native) check
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          VERSION: ${{ steps.config.outputs.version }}
+          TAG: ${{ steps.config.outputs.tag }}
+          REGISTRY: ${{ steps.config.outputs.registry }}
+        run: |
+          SUMMARY=$(cat <<EOM
+          ### 📦 Soll NAPI bindings (preview)
+
+          Published to **GitHub Packages** (auth required). Configure once:
+
+          \`\`\`bash
+          # Use a PAT with read:packages scope
+          echo "//npm.pkg.github.com/:_authToken=\${GH_TOKEN}" >> ~/.npmrc
+          echo "@marginallyuseful:registry=https://npm.pkg.github.com" >> ~/.npmrc
+          \`\`\`
+
+          Then install the PR build:
+
+          \`\`\`bash
+          npm install @marginallyuseful/native@$TAG
+          # exact pinned version: $VERSION
+          \`\`\`
+
+          - **Registry:** $REGISTRY
+          - **Tag:** \`$TAG\` (mutable; tracks PR head)
+          - **Version:** \`$VERSION\` (immutable; pinned to commit)
+          - **Note:** Auth-only. Promoted to public npm on merge.
+          EOM
+          )
+          gh api repos/${{ github.repository }}/check-runs \
+            --method POST \
+            --field name="Soll Preview — npm (native)" \
+            --field head_sha="$HEAD_SHA" \
+            --field status="completed" \
+            --field conclusion="success" \
+            --field "details_url=https://github.com/marginallyuseful/soll/pkgs/npm/native" \
+            --field "output[title]=Preview NAPI package installable via npm" \
+            --field "output[summary]=$SUMMARY"
+
   # ─── Publish npm CLI ────────────────────────────────────────────────
   publish-npm-cli:
     needs: [scope, check-crates, build-cli]
@@ -481,6 +533,7 @@ jobs:
     permissions:
       contents: read
       packages: write
+      checks: write
     steps:
       - uses: actions/checkout@v6
         with:
@@ -523,6 +576,60 @@ jobs:
           artifacts-dir: artifacts
         env:
           NODE_AUTH_TOKEN: ${{ github.event_name == 'pull_request' && secrets.GITHUB_TOKEN || secrets.NPM_TOKEN }}
+
+      - uses: actions/create-github-app-token@v3
+        if: github.event_name == 'pull_request'
+        id: app-token
+        with:
+          client-id: ${{ secrets.SOLL_CI_APP_ID }}
+          private-key: ${{ secrets.SOLL_CI_APP_KEY }}
+
+      - name: Post Soll Preview — npm (CLI) check
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          VERSION: ${{ steps.config.outputs.version }}
+          TAG: ${{ steps.config.outputs.tag }}
+          REGISTRY: ${{ steps.config.outputs.registry }}
+        run: |
+          SUMMARY=$(cat <<EOM
+          ### 🛠 Soll CLI via npm (preview)
+
+          Published to **GitHub Packages** (auth required). Configure once:
+
+          \`\`\`bash
+          # Use a PAT with read:packages scope
+          echo "//npm.pkg.github.com/:_authToken=\${GH_TOKEN}" >> ~/.npmrc
+          echo "@marginallyuseful:registry=https://npm.pkg.github.com" >> ~/.npmrc
+          \`\`\`
+
+          Then run the PR build directly:
+
+          \`\`\`bash
+          npx @marginallyuseful/cli@$TAG --version
+          # exact pinned version: $VERSION
+          \`\`\`
+
+          For a Homebrew-style install instead, see the
+          **Soll Preview — Homebrew** check on this PR.
+
+          - **Registry:** $REGISTRY
+          - **Tag:** \`$TAG\`
+          - **Version:** \`$VERSION\`
+          - **Note:** Auth-only. Promoted to public npm on merge.
+          EOM
+          )
+          gh api repos/${{ github.repository }}/check-runs \
+            --method POST \
+            --field name="Soll Preview — npm (CLI)" \
+            --field head_sha="$HEAD_SHA" \
+            --field status="completed" \
+            --field conclusion="success" \
+            --field "details_url=https://github.com/marginallyuseful/soll/pkgs/npm/cli" \
+            --field "output[title]=Preview CLI installable via npm" \
+            --field "output[summary]=$SUMMARY"
 
   publish-homebrew:
     needs: [scope, check-crates, build-cli]
@@ -588,6 +695,126 @@ jobs:
         with:
           path: ~/.local/bin/soll
           key: soll-binary-${{ github.sha }}
+
+  # ─── Publish PR-preview Homebrew tap ──────────────────────────────
+  # Mirror PR CLI builds onto a public Homebrew tap so reviewers can
+  # install experimental binaries with one command. The formula name
+  # `soll-pr-<N>` makes multiple PR builds coexist on PATH; the binary
+  # is installed under the same name (so it never clashes with stable
+  # `soll`). Cleanup is handled by .github/workflows/cleanup-preview-tap.yml.
+  publish-homebrew-preview:
+    needs: [scope, check-crates, build-cli]
+    if: |
+      !cancelled() &&
+      needs.check-crates.result != 'failure' &&
+      needs.build-cli.result == 'success' &&
+      github.event_name == 'pull_request'
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 1
+
+      - uses: actions/download-artifact@v8
+        with:
+          path: artifacts
+          pattern: soll-*
+
+      - name: Compute preview metadata and assets JSON
+        id: meta
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          SHA8=$(echo "$HEAD_SHA" | cut -c1-8)
+          FORMULA="soll-pr-${PR_NUMBER}"
+          TAG="pr-${PR_NUMBER}-${SHA8}"
+          VERSION="0.0.0-pr.${PR_NUMBER}.${SHA8}"
+
+          echo "formula=$FORMULA" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "sha8=$SHA8" >> "$GITHUB_OUTPUT"
+
+          get_sha() { cut -d' ' -f1 "artifacts/$1/sha256.txt"; }
+          ASSETS=$(cat <<EOJSON
+          [
+            {"platform":"macos","arch":"arm64","localPath":"artifacts/soll-darwin-arm64/soll","sha256":"$(get_sha soll-darwin-arm64)","url":""},
+            {"platform":"linux","arch":"x64","localPath":"artifacts/soll-linux-x64-gnu/soll","sha256":"$(get_sha soll-linux-x64-gnu)","url":""},
+            {"platform":"linux","arch":"arm64","localPath":"artifacts/soll-linux-arm64-gnu/soll","sha256":"$(get_sha soll-linux-arm64-gnu)","url":""}
+          ]
+          EOJSON
+          )
+          echo "assets<<EOF" >> "$GITHUB_OUTPUT"
+          echo "$ASSETS" >> "$GITHUB_OUTPUT"
+          echo "EOF" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/create-github-app-token@v3
+        id: app-token
+        with:
+          client-id: ${{ secrets.SOLL_CI_APP_ID }}
+          private-key: ${{ secrets.SOLL_CI_APP_KEY }}
+          repositories: homebrew-soll-preview
+
+      - uses: ./.github/actions/publish-homebrew
+        with:
+          tap-repo: marginallyuseful/homebrew-soll-preview
+          version: ${{ steps.meta.outputs.version }}
+          formula-name: ${{ steps.meta.outputs.formula }}
+          bin-name: ${{ steps.meta.outputs.formula }}
+          asset-name-prefix: ${{ steps.meta.outputs.formula }}
+          release-tag: ${{ steps.meta.outputs.tag }}
+          prerelease: "true"
+          release-title: "soll PR #${{ github.event.pull_request.number }} @ ${{ steps.meta.outputs.sha8 }}"
+          release-notes: |
+            Experimental build from PR #${{ github.event.pull_request.number }} at ${{ github.event.pull_request.head.sha }}.
+
+            See ${{ github.event.pull_request.html_url }} for the change set.
+          commit-message: "${{ steps.meta.outputs.formula }} @ ${{ steps.meta.outputs.sha8 }}"
+          desc: "Soll preview build (PR #${{ github.event.pull_request.number }})"
+          caveats: |
+            Experimental build from PR #${{ github.event.pull_request.number }}.
+            Do not use in production. The binary is installed as
+            `${{ steps.meta.outputs.formula }}` so it does not collide with stable `soll`.
+          assets: ${{ steps.meta.outputs.assets }}
+          token: ${{ steps.app-token.outputs.token }}
+
+      - name: Post Soll Preview — Homebrew check
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          FORMULA: ${{ steps.meta.outputs.formula }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          SUMMARY=$(cat <<EOM
+          ### 🍺 Soll preview build available
+
+          \`\`\`bash
+          brew tap marginallyuseful/soll-preview
+          brew install marginallyuseful/soll-preview/$FORMULA
+          $FORMULA --version
+          # → soll $VERSION
+          \`\`\`
+
+          - **Formula:** [\`$FORMULA\`](https://github.com/marginallyuseful/homebrew-soll-preview/blob/main/Formula/$FORMULA.rb)
+          - **Release:** [\`$TAG\`](https://github.com/marginallyuseful/homebrew-soll-preview/releases/tag/$TAG)
+          - **Note:** Experimental, unsigned. Removed automatically when this PR closes.
+          EOM
+          )
+          gh api repos/${{ github.repository }}/check-runs \
+            --method POST \
+            --field name="Soll Preview — Homebrew" \
+            --field head_sha="$HEAD_SHA" \
+            --field status="completed" \
+            --field conclusion="success" \
+            --field "details_url=https://github.com/marginallyuseful/homebrew-soll-preview/blob/main/Formula/$FORMULA.rb" \
+            --field "output[title]=Preview CLI installable via Homebrew" \
+            --field "output[summary]=$SUMMARY"
 
   # ─── E2E tests (Playwright + soll test selection) ─────────────────
   e2e-landing:
