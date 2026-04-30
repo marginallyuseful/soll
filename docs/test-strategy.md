@@ -217,6 +217,23 @@ Configured via `.cargo/mutants.toml` with per-module examine/exclude globs.
 | 9 | Error output | Errors include file path, span, code, message, help |
 | 10 | `--format=pretty` | Human-readable rustc-style output |
 | 11 | Timing fields | `totalMs`, `parseMs`, `resolveMs`, `graphMs` present |
+| 12 | `soll strip` | Stripped file bytes (raw) or `{ ok, data, errors, timing }` (json) |
+
+### Strip
+
+| # | Scenario | Expected |
+|---|----------|----------|
+| 1 | Quote-style flip only | Output equals before bytes |
+| 2 | Trailing-comma additions only | Output equals before bytes |
+| 3 | Comment-only added with `--strip-comments` | Output equals before bytes |
+| 4 | Identifier rename | Essential range covers the renamed identifier; surrounding bytes match before |
+| 5 | Mixed quote-flip + rename | Original quote style preserved; rename reflected |
+| 6 | Parse error in either side | `STRIP_PARSE_FAILED` diagnostic, no output |
+| 7 | Non-UTF-8 input | `STRIP_INVALID_ENCODING` diagnostic, no output |
+| 8 | New file (no before-side) | Output equals after bytes verbatim |
+| 9 | CLI raw format | Stripped bytes written to stdout, exit 0 |
+| 10 | CLI JSON format | `{ ok, data: { stripped, essentialBytes, totalBytes }, errors, timing }` envelope |
+| 11 | `--strip-comments` flag respected | Comment-only changes ignored when flag set |
 
 ### napi Bindings
 

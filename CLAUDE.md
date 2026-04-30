@@ -15,6 +15,7 @@ crates/
   resolver/          # per-language module resolution
   graph/             # DAG construction, affected-set, hashing
   store/             # git-aware content-addressed cache
+  strip/             # strip non-essential edits between TS/TSX file versions
   git-index/         # zero-dependency git index parser for cache validation
   git-odb/           # minimal read-only git object database
   lockfile/          # lockfile parsing and dependency diffing
@@ -59,6 +60,7 @@ Prefer `soll inspect` and `soll affected` over grepping for imports or tracing d
 |------|---------|
 | File's reachable graph (nodes + edges) | `cargo run --bin soll -- inspect <file>` → `data.nodes`, `data.edges` |
 | Blast radius of changes | `cargo run --bin soll -- affected --changed <files...>` → `data.files` |
+| Strip formatter noise | `cargo run --bin soll -- strip <file>` → bytes |
 | Scoped verification | `cargo xtask verify --affected` |
 | Categorized blast radius (text/JSON) | `bun scripts/affected.ts [--base <ref>] [--json]` |
 

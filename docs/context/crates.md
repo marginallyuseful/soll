@@ -126,6 +126,17 @@ Watchman socket client for file change detection. Deps: serde, serde_json.
 
 Lockfile parsing + dependency diffing. Deps: core, blake3. Supports npm, yarn, pnpm lockfiles.
 
+### strip (`soll-strip`)
+
+Strip non-essential edits (trivia, formatter noise, optionally comments) between two versions of a TS/TSX file. Deps: core, tree-sitter, tree-sitter-typescript. Backs the `soll strip` CLI subcommand.
+
+| Type | Role |
+|------|------|
+| `strip()` | Top-level entry point — takes before/after bytes + options, returns the reconstructed file |
+| `StripOptions` | Per-invocation options (language + strip-comments toggle) |
+| `StripOutput` | Reconstructed bytes + essential/total byte counts |
+| `Language` | Enum: `Typescript`, `Tsx`. Seam for future Rust / Kotlin / PHP support |
+
 ### plugin (`soll-plugin`)
 
 Extension point for tool adapters. Deps: core, facts, graph, lockfile.
