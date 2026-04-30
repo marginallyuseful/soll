@@ -364,12 +364,18 @@ fn shapes_match(a: Node<'_>, a_src: &[u8], b: Node<'_>, b_src: &[u8]) -> bool {
             crate::canonical::collect_string_content(a, a_src)
                 == crate::canonical::collect_string_content(b, b_src)
         }
-        "template_string"
-            if !crate::canonical::has_template_substitution(a)
-                && !crate::canonical::has_template_substitution(b) =>
-        {
-            crate::canonical::collect_string_content(a, a_src)
-                == crate::canonical::collect_string_content(b, b_src)
+        "template_string" => {
+            let a_has_sub = crate::canonical::has_template_substitution(a);
+            let b_has_sub = crate::canonical::has_template_substitution(b);
+            if a_has_sub != b_has_sub {
+                return false;
+            }
+            if !a_has_sub {
+                crate::canonical::collect_string_content(a, a_src)
+                    == crate::canonical::collect_string_content(b, b_src)
+            } else {
+                true // both have substitutions; recurse into children
+            }
         }
         _ if a.child_count() == 0 && b.child_count() == 0 => {
             canonical_leaf(a, a_src) == canonical_leaf(b, b_src)
@@ -493,6 +499,9 @@ fn hash_node<H: std::hash::Hasher>(node: Node<'_>, source: &[u8], h: &mut H) {
         let mut cursor = node.walk();
         for child in node.children(&mut cursor) {
             if child.start_byte() == child.end_byte() {
+                continue;
+            }
+            if matches!(child.kind(), ";" | ",") {
                 continue;
             }
             hash_node(child, source, h);
