@@ -1,32 +1,42 @@
 #!/usr/bin/env bun
 /**
- * Delete GitHub Packages npm versions whose owning pull request is closed.
+ * Delete superseded GitHub Packages npm versions for the configured owner.
  *
  * Per-PR CI publishes ephemeral prerelease versions like
- * `0.0.0-pr.<number>.<sha>` to npm.pkg.github.com. They never become
- * useful again once the PR is closed (merged or not), but they keep
- * counting toward the org's GitHub Packages storage quota until deleted.
+ * `0.0.0-pr.<number>.<sha>` to npm.pkg.github.com. They keep counting
+ * toward the org's GitHub Packages storage quota indefinitely unless
+ * pruned. This script deletes two classes of versions:
  *
- * This script enumerates the org's npm packages, parses each version's
- * embedded PR number, asks the GitHub API whether that PR is closed,
- * and deletes versions for closed PRs.
+ * 1. **Closed PRs** — every PR build is useless once the PR is merged
+ *    or closed.
+ * 2. **Stale commits on open PRs** — once a PR has been pushed past a
+ *    given commit, older builds for that PR are superseded by newer
+ *    ones; only the most recent `KEEP_RECENT_COMMITS` (default 2) on
+ *    the PR's current head branch are retained.
+ *
+ * The version regex is intentionally narrow (`^0\.0\.0-pr\.\d+\.<hex>$`)
+ * so stable releases are never touched.
  *
  * Usage:
  *   GH_TOKEN=... bun scripts/cleanup-pr-packages.ts [--dry-run]
  *
  * Env:
- *   GH_TOKEN       — token with `read:packages, delete:packages` (or
- *                    workflow `packages: write`) on the owner, plus repo
- *                    pull-request read access.
- *   OWNER          — GitHub org or user that owns the packages (default
- *                    `marginallyuseful`).
- *   OWNER_TYPE     — `orgs` or `users` (default `orgs`).
- *   REPO           — repository whose PRs to consult (default `soll`).
- *   PACKAGE_PREFIX — only packages whose name starts with this prefix
- *                    are considered (default `soll-`).
+ *   GH_TOKEN              — token with `read:packages, delete:packages`
+ *                           (or workflow `packages: write`) on the
+ *                           owner, plus repo pull-request read access.
+ *   OWNER                 — org or user that owns the packages (default
+ *                           `marginallyuseful`).
+ *   OWNER_TYPE            — `orgs` or `users` (default `orgs`).
+ *   REPO                  — repository whose PRs to consult (default
+ *                           `soll`).
+ *   PACKAGE_PREFIX        — only packages whose name starts with this
+ *                           prefix are considered (default `soll-`).
+ *   KEEP_RECENT_COMMITS   — how many most-recent commits per open PR
+ *                           keep their builds (default 3, i.e. HEAD,
+ *                           HEAD~1, and HEAD~2).
  *
  * Flags:
- *   --dry-run      — log every deletion without performing it.
+ *   --dry-run             — log every deletion without performing it.
  */
 
 import { parseArgs } from "util";
@@ -66,27 +76,61 @@ interface PullRequest {
   number: number;
   state: "open" | "closed";
   merged_at: string | null;
+  head: { sha: string };
 }
 
-/** Run `gh api` and return parsed JSON stdout. */
+interface CommitSummary {
+  sha: string;
+}
+
+/**
+ * Run `gh api` and return parsed JSON stdout, retrying transient
+ * failures with exponential backoff.
+ *
+ * Network blips, secondary rate limits, and the occasional GitHub
+ * 5xx are transient and re-resolve quickly. 4xx (auth, not-found,
+ * conflict) are caller errors and surface immediately.
+ */
 async function gh<T>(args: string[]): Promise<T> {
-  const proc = spawn(["gh", "api", ...args], {
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  const [stdout, stderr, exitCode] = await Promise.all([
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-    proc.exited,
-  ]);
-  if (exitCode !== 0) {
-    throw new GhError(
+  const maxAttempts = 4;
+  let lastError: GhError | undefined;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const proc = spawn(["gh", "api", ...args], {
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const [stdout, stderr, exitCode] = await Promise.all([
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+      proc.exited,
+    ]);
+    if (exitCode === 0) {
+      return JSON.parse(stdout) as T;
+    }
+    lastError = new GhError(
       `gh api ${args.join(" ")} exited ${exitCode}: ${stderr.trim()}`,
       exitCode,
       stderr,
     );
+    if (!isTransient(lastError) || attempt === maxAttempts) {
+      throw lastError;
+    }
+    const delayMs = 500 * 2 ** (attempt - 1);
+    console.error(`  retry ${attempt}/${maxAttempts - 1} in ${delayMs}ms: ${stderr.trim()}`);
+    await new Promise((resolve) => setTimeout(resolve, delayMs));
   }
-  return JSON.parse(stdout) as T;
+  throw lastError;
+}
+
+/** Heuristic: which `gh` failures are worth retrying. */
+function isTransient(error: GhError): boolean {
+  return (
+    /context deadline exceeded/i.test(error.stderr) ||
+    /HTTP 5\d\d/.test(error.stderr) ||
+    /HTTP 429/.test(error.stderr) ||
+    /timeout/i.test(error.stderr) ||
+    /connection reset/i.test(error.stderr)
+  );
 }
 
 /** Distinguishes failures from `gh` so callers can match on exit code or stderr. */
@@ -141,25 +185,71 @@ async function fetchPullRequest(prNumber: number): Promise<PullRequest | null> {
 }
 
 /**
+ * Fetch the most recent `count` commit SHAs on a ref, newest first.
+ *
+ * Used to compute the "keep" set for an open PR: only versions whose
+ * embedded short SHA matches one of these are still useful for testing.
+ */
+async function fetchRecentCommits(headSha: string, count: number): Promise<CommitSummary[]> {
+  try {
+    return await gh<CommitSummary[]>([
+      `/repos/${owner}/${repo}/commits?sha=${headSha}&per_page=${count}`,
+    ]);
+  } catch (error) {
+    if (isNotFound(error)) return [];
+    throw error;
+  }
+}
+
+/**
  * Pull request prerelease tag, e.g. `0.0.0-pr.91.abc12345`.
  *
  * The CI publish step in `.github/workflows/ci.yml` builds versions with
  * exactly this shape; anything else is a permanent release we must not
- * touch.
+ * touch. The trailing capture is the 8-char short SHA the publish step
+ * derives from the commit hash.
  */
-const PR_VERSION = /^0\.0\.0-pr\.(\d+)\./;
+const PR_VERSION = /^0\.0\.0-pr\.(\d+)\.([0-9a-f]+)$/;
 
-/** Extract the PR number from a version string, or null if it's not a PR build. */
-function parsePrNumber(versionName: string): number | null {
-  const match = PR_VERSION.exec(versionName);
-  return match ? Number(match[1]) : null;
+interface ParsedVersion {
+  prNumber: number;
+  shortSha: string;
 }
+
+/** Extract the PR number and short SHA, or null if it's not a PR build. */
+function parsePrVersion(versionName: string): ParsedVersion | null {
+  const match = PR_VERSION.exec(versionName);
+  if (!match) return null;
+  return { prNumber: Number(match[1]), shortSha: match[2]! };
+}
+
+type DeleteReason = "pr-closed" | "stale-commit";
 
 interface PendingDeletion {
   packageName: string;
   versionId: number;
   versionName: string;
   prNumber: number;
+  shortSha: string;
+  reason: DeleteReason;
+}
+
+/**
+ * Number of most-recent commits per open PR whose builds we keep.
+ *
+ * Default 3 — anything strictly older than HEAD~2 on an open PR's head
+ * branch is superseded by a newer push, or simply uninteresting once
+ * the latest CI runs are green. Pruning them keeps quota usage
+ * proportional to active testing rather than total push history.
+ */
+const KEEP_RECENT_COMMITS = Number(process.env.KEEP_RECENT_COMMITS ?? "3");
+
+interface VersionParse {
+  packageName: string;
+  versionId: number;
+  versionName: string;
+  prNumber: number;
+  shortSha: string;
 }
 
 async function main(): Promise<void> {
@@ -174,66 +264,91 @@ async function main(): Promise<void> {
     `Found ${packages.length} matching package(s): ${packages.map((p) => p.name).join(", ")}`,
   );
 
-  const pending: PendingDeletion[] = [];
+  const parsed: VersionParse[] = [];
 
   for (const pkg of packages) {
     const versions = await listPackageVersions(pkg.name);
     for (const version of versions) {
-      const prNumber = parsePrNumber(version.name);
-      if (prNumber === null) continue;
-      pending.push({
+      const info = parsePrVersion(version.name);
+      if (info === null) continue;
+      parsed.push({
         packageName: pkg.name,
         versionId: version.id,
         versionName: version.name,
-        prNumber,
+        prNumber: info.prNumber,
+        shortSha: info.shortSha,
       });
     }
   }
 
-  if (pending.length === 0) {
+  if (parsed.length === 0) {
     console.error("No PR-prerelease versions found.");
     return;
   }
 
-  const uniquePrs = [...new Set(pending.map((p) => p.prNumber))].sort((a, b) => a - b);
+  const uniquePrs = [...new Set(parsed.map((p) => p.prNumber))].sort((a, b) => a - b);
   console.error(
-    `Found ${pending.length} PR-prerelease version(s) across ${uniquePrs.length} PR(s).`,
+    `Found ${parsed.length} PR-prerelease version(s) across ${uniquePrs.length} PR(s).`,
   );
 
   const prStates = new Map<number, PullRequest | null>();
+  const keepShasByPr = new Map<number, Set<string>>();
   for (const prNumber of uniquePrs) {
-    prStates.set(prNumber, await fetchPullRequest(prNumber));
+    const pr = await fetchPullRequest(prNumber);
+    prStates.set(prNumber, pr);
+    if (pr === null || pr.state !== "open") continue;
+    const recent = await fetchRecentCommits(pr.head.sha, KEEP_RECENT_COMMITS);
+    keepShasByPr.set(prNumber, new Set(recent.map((c) => c.sha.slice(0, 8))));
+  }
+
+  const pending: PendingDeletion[] = [];
+  const skipped: VersionParse[] = [];
+  let keptForOpenPr = 0;
+
+  for (const item of parsed) {
+    const pr = prStates.get(item.prNumber);
+    if (pr === null || pr === undefined) {
+      skipped.push(item);
+      continue;
+    }
+    if (pr.state === "closed") {
+      pending.push({ ...item, reason: "pr-closed" });
+      continue;
+    }
+    const keepShas = keepShasByPr.get(item.prNumber);
+    if (keepShas && keepShas.has(item.shortSha)) {
+      keptForOpenPr++;
+      continue;
+    }
+    pending.push({ ...item, reason: "stale-commit" });
   }
 
   let deleted = 0;
-  let kept = 0;
-  let missing = 0;
-
   for (const item of pending) {
-    const pr = prStates.get(item.prNumber);
-    if (pr === null || pr === undefined) {
-      console.error(
-        `  skip (PR #${item.prNumber} not found): ${item.packageName}@${item.versionName}`,
-      );
-      missing++;
-      continue;
-    }
-    if (pr.state !== "closed") {
-      kept++;
-      continue;
-    }
     const action = dryRun ? "would delete" : "delete";
-    console.error(
-      `  ${action}: ${item.packageName}@${item.versionName} (PR #${item.prNumber} closed)`,
-    );
+    const reasonText =
+      item.reason === "pr-closed"
+        ? `PR #${item.prNumber} closed`
+        : `PR #${item.prNumber} open, commit ${item.shortSha} older than HEAD~${KEEP_RECENT_COMMITS - 1} of head`;
+    console.error(`  ${action}: ${item.packageName}@${item.versionName} (${reasonText})`);
     if (!dryRun) {
       await deletePackageVersion(item.packageName, item.versionId);
     }
     deleted++;
   }
+  for (const item of skipped) {
+    console.error(
+      `  skip (PR #${item.prNumber} not found): ${item.packageName}@${item.versionName}`,
+    );
+  }
 
+  const closed = pending.filter((p) => p.reason === "pr-closed").length;
+  const stale = pending.filter((p) => p.reason === "stale-commit").length;
   console.error(
-    `Done: ${dryRun ? "would have deleted" : "deleted"} ${deleted}, kept ${kept} (open PR), skipped ${missing} (PR not found).`,
+    `Done: ${dryRun ? "would have deleted" : "deleted"} ${deleted} ` +
+      `(${closed} closed-PR, ${stale} stale-commit), ` +
+      `kept ${keptForOpenPr} (open PR, within last ${KEEP_RECENT_COMMITS} commits of head), ` +
+      `skipped ${skipped.length} (PR not found).`,
   );
 }
 
