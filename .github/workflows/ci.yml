@@ -758,7 +758,12 @@ jobs:
         with:
           client-id: ${{ secrets.SOLL_CI_APP_ID }}
           private-key: ${{ secrets.SOLL_CI_APP_KEY }}
-          repositories: homebrew-soll-preview
+          # Token must scope to BOTH the tap (write contents/releases) and the
+          # source repo (write check-runs). Listing both keeps a single token
+          # for the entire job.
+          repositories: |
+            soll
+            homebrew-soll-preview
 
       - uses: ./.github/actions/publish-homebrew
         with:
