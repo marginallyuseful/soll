@@ -1,0 +1,41 @@
+name: Cleanup PR npm packages
+
+on:
+  schedule:
+    # Daily at 06:00 UTC.
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: "Print what would be deleted without performing deletions"
+        type: boolean
+        default: false
+      keep-recent-commits:
+        description: "Number of most-recent commits per open PR whose builds we keep"
+        type: string
+        default: "3"
+
+permissions:
+  contents: read
+  packages: write
+  pull-requests: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  cleanup:
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 1
+
+      - uses: ./.github/actions/cleanup-npm-packages
+        with:
+          dry-run: ${{ inputs.dry-run || false }}
+          owner: marginallyuseful
+          repo: soll
+          package-prefix: soll-
+          keep-recent-commits: ${{ inputs.keep-recent-commits || '3' }}
+          token: ${{ secrets.GITHUB_TOKEN }}
