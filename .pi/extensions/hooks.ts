@@ -96,7 +96,7 @@ export default function (pi: ExtensionAPI) {
     }
 
     // 2. tdd-guard (best effort — only if the binary is installed).
-    const tdd = await runTddGuard(event);
+    const tdd = await runTddGuard(event, ctx);
     if (tdd?.block) {
       return { block: true, reason: tdd.reason };
     }
@@ -371,16 +371,22 @@ function collectNewTexts(toolName: string, input: unknown): string[] {
 
 /**
  * Translate a pi tool_call event into the Claude Code hook payload shape
- * (`{ hook_event_name, tool_name, tool_input }`) and pipe it to `tdd-guard`
- * on stdin. Exit code 2 is treated as a hard block, matching Claude's
- * PreToolUse contract. Missing binary or any other failure is a no-op so
- * tdd-guard remains optional.
+ * (`{ session_id, transcript_path, hook_event_name, tool_name, tool_input }`)
+ * and pipe it to `tdd-guard` on stdin. Exit code 2 is treated as a hard block,
+ * matching Claude's PreToolUse contract. Missing binary or any other failure
+ * is a no-op so tdd-guard remains optional.
+ *
+ * `session_id` and `transcript_path` are required by tdd-guard's zod schema
+ * (`HookContextSchema`). Without them, `safeParse` fails silently and the
+ * tool short-circuits before any validation runs — i.e. tdd-guard is inert.
+ * We synthesize stable values from pi's session state so the schema passes
+ * and tdd-guard's runtime logic actually fires.
  */
-async function runTddGuard(event: {
-  toolName: string;
-  input: unknown;
-}): Promise<{ block: boolean; reason: string } | undefined> {
-  const payload = translateToClaudeHook(event);
+async function runTddGuard(
+  event: { toolName: string; input: unknown },
+  ctx: ExtensionContext,
+): Promise<{ block: boolean; reason: string } | undefined> {
+  const payload = translateToClaudeHook(event, ctx);
   if (!payload) return undefined;
 
   return new Promise((resolve) => {
@@ -391,20 +397,44 @@ async function runTddGuard(event: {
       resolve(undefined);
       return;
     }
+    let stdout = "";
     let stderr = "";
+    proc.stdout?.on("data", (d) => {
+      stdout += d.toString();
+    });
     proc.stderr?.on("data", (d) => {
       stderr += d.toString();
     });
     proc.on("error", () => resolve(undefined));
     proc.on("close", (code) => {
+      // tdd-guard signals decisions in two ways:
+      //   - Exit code 2 (Claude Code's hook contract for hard block).
+      //   - JSON object on stdout: `{ decision: "block", reason: "..." }`
+      //     (the canonical interface; what the latest tdd-guard emits).
+      // We accept either. If both are absent, the call is allowed.
       if (code === 2) {
         resolve({
           block: true,
           reason: stderr.trim() || "Blocked by tdd-guard",
         });
-      } else {
-        resolve(undefined);
+        return;
       }
+      try {
+        const decision = JSON.parse(stdout || "{}") as {
+          decision?: string;
+          reason?: string;
+        };
+        if (decision.decision === "block") {
+          resolve({
+            block: true,
+            reason: decision.reason?.trim() || "Blocked by tdd-guard",
+          });
+          return;
+        }
+      } catch {
+        /* not JSON — treat as allow */
+      }
+      resolve(undefined);
     });
     proc.stdin?.end(JSON.stringify(payload));
   });
@@ -413,16 +443,26 @@ async function runTddGuard(event: {
 /**
  * Build a Claude-Code-compatible PreToolUse payload from a pi event so
  * existing Claude-flavoured tools (tdd-guard, etc.) accept it unchanged.
+ *
+ * Includes the schema-required `session_id` and `transcript_path` fields
+ * synthesized from `ctx`. The optional `ctx` parameter keeps the function
+ * usable from `/test-hooks` smoke tests where no real ExtensionContext is
+ * available — in that case we fall back to placeholder strings.
  */
-function translateToClaudeHook(event: { toolName: string; input: unknown }): unknown | undefined {
+function translateToClaudeHook(
+  event: { toolName: string; input: unknown },
+  ctx?: ExtensionContext,
+): unknown | undefined {
   const input = event.input as {
     path?: string;
     content?: string;
     edits?: Array<{ oldText?: string; newText?: string }>;
     todos?: unknown;
   };
+  const context = sessionContext(ctx);
   if (event.toolName === "write") {
     return {
+      ...context,
       hook_event_name: "PreToolUse",
       tool_name: "Write",
       tool_input: { file_path: input.path, content: input.content },
@@ -430,6 +470,7 @@ function translateToClaudeHook(event: { toolName: string; input: unknown }): unk
   }
   if (event.toolName === "edit") {
     return {
+      ...context,
       hook_event_name: "PreToolUse",
       tool_name: "MultiEdit",
       tool_input: {
@@ -443,12 +484,52 @@ function translateToClaudeHook(event: { toolName: string; input: unknown }): unk
   }
   if (event.toolName === "todo_write") {
     return {
+      ...context,
       hook_event_name: "PreToolUse",
       tool_name: "TodoWrite",
       tool_input: input,
     };
   }
   return undefined;
+}
+
+/**
+ * Synthesize the schema-required HookContext fields (`session_id`,
+ * `transcript_path`) from the pi session.
+ *
+ * `session_id` is the basename of pi's session file (stable across all
+ * tool calls in the same session). For ephemeral pi runs without a
+ * session file, falls back to a hash of cwd + process pid so the same
+ * process gets the same id throughout its lifetime.
+ *
+ * `transcript_path` is the session file path itself when known. tdd-guard
+ * doesn't actually read it at runtime — the field exists in the schema
+ * for Claude-Code parity — but it must be a non-empty string for
+ * `HookDataSchema.safeParse` to succeed.
+ */
+function sessionContext(ctx: ExtensionContext | undefined): {
+  session_id: string;
+  transcript_path: string;
+} {
+  const sessionFile = ctx?.sessionManager?.getSessionFile?.();
+  if (sessionFile) {
+    const basename = sessionFile.split("/").pop() ?? sessionFile;
+    return { session_id: basename, transcript_path: sessionFile };
+  }
+  // Ephemeral fallback: synthesize a stable id for this process lifetime.
+  return {
+    session_id: ephemeralSessionId(ctx),
+    transcript_path: ctx?.cwd ?? process.cwd(),
+  };
+}
+
+let cachedEphemeralId: string | undefined;
+
+function ephemeralSessionId(ctx: ExtensionContext | undefined): string {
+  if (cachedEphemeralId) return cachedEphemeralId;
+  const cwd = ctx?.cwd ?? process.cwd();
+  cachedEphemeralId = `pi-ephemeral-${process.pid}-${Buffer.from(cwd).toString("base64url").slice(-12)}`;
+  return cachedEphemeralId;
 }
 
 // ── Post-effects ───────────────────────────────────────────────────────
