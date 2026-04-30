@@ -10,6 +10,7 @@
 //! See `docs/superpowers/specs/2026-04-30-soll-strip-design.md` for the full
 //! design.
 
+pub mod canonical;
 pub mod error;
 pub mod options;
 pub mod parse;
