@@ -1,46 +1,16 @@
 import * as core from "@actions/core";
-import { Octokit } from "@octokit/rest";
-import { retry } from "@octokit/plugin-retry";
-import { throttling } from "@octokit/plugin-throttling";
-
-/**
- * Octokit composed with retry + throttling plugins. The retry plugin
- * handles 5xx and network errors with exponential backoff; the
- * throttling plugin honours the GitHub API's primary and secondary
- * rate limits via the `onRateLimit` / `onSecondaryRateLimit` callbacks
- * configured below.
- */
-const ResilientOctokit = Octokit.plugin(retry, throttling);
-
-/**
- * Owner kind for the GitHub Packages REST API. Determines which path
- * prefix (`/orgs/...` vs `/users/...`) we hit. Validated at runtime so
- * a mistyped input fails fast instead of silently 404ing later.
- */
-type OwnerType = "orgs" | "users";
-
-function parseOwnerType(value: string): OwnerType {
-  if (value === "orgs" || value === "users") return value;
-  throw new Error(`owner-type must be "orgs" or "users", got "${value}"`);
-}
-
-/**
- * PR prerelease tag emitted by the per-PR publish step in CI:
- * `0.0.0-pr.<number>.<short-sha>`. The regex is intentionally narrow
- * so stable releases (`0.0.1-...`, semver) never match.
- */
-const PR_VERSION = /^0\.0\.0-pr\.(\d+)\.([0-9a-f]+)$/;
-
-interface ParsedVersion {
-  prNumber: number;
-  shortSha: string;
-}
-
-function parsePrVersion(versionName: string): ParsedVersion | null {
-  const match = PR_VERSION.exec(versionName);
-  if (!match) return null;
-  return { prNumber: Number(match[1]), shortSha: match[2]! };
-}
+import pLimit from "p-limit";
+import { readInputs } from "./lib/inputs";
+import { parsePrVersion } from "./lib/parse";
+import {
+  ResilientOctokit,
+  type Client,
+  deleteVersion,
+  fetchPullRequest,
+  fetchRecentCommits,
+  listPackageVersions,
+  listPackages,
+} from "./lib/octokit";
 
 interface PackageVersionRef {
   packageName: string;
@@ -56,170 +26,11 @@ interface PendingDeletion extends PackageVersionRef {
   reason: DeleteReason;
 }
 
-type Client = InstanceType<typeof ResilientOctokit>;
-
-/**
- * Run a worker function over `items` with at most `limit` running in
- * parallel. Errors propagate after in-flight work drains.
- *
- * Used to bound the number of simultaneous DELETE requests; without
- * this, a thousand-version cleanup would fan out a thousand-way
- * concurrent burst that the API throttles aggressively.
- */
-async function runWithConcurrency<T>(
-  items: T[],
-  limit: number,
-  worker: (item: T, index: number) => Promise<void>,
-): Promise<void> {
-  let cursor = 0;
-  const failures: unknown[] = [];
-  const runners = Array.from({ length: Math.min(limit, items.length) }, async () => {
-    while (true) {
-      const index = cursor++;
-      if (index >= items.length) return;
-      try {
-        await worker(items[index]!, index);
-      } catch (error) {
-        failures.push(error);
-      }
-    }
-  });
-  await Promise.all(runners);
-  if (failures.length > 0) {
-    throw failures[0];
-  }
-}
-
-function isNotFound(error: unknown): boolean {
-  return (
-    typeof error === "object" && error !== null && (error as { status?: number }).status === 404
-  );
-}
-
-async function listPackages(
-  octokit: Client,
-  ownerType: OwnerType,
-  owner: string,
-): Promise<{ name: string }[]> {
-  return ownerType === "orgs"
-    ? octokit.paginate(octokit.rest.packages.listPackagesForOrganization, {
-        org: owner,
-        package_type: "npm",
-        per_page: 100,
-      })
-    : octokit.paginate(octokit.rest.packages.listPackagesForUser, {
-        username: owner,
-        package_type: "npm",
-        per_page: 100,
-      });
-}
-
-async function listPackageVersions(
-  octokit: Client,
-  ownerType: OwnerType,
-  owner: string,
-  packageName: string,
-): Promise<{ id: number; name: string }[]> {
-  return ownerType === "orgs"
-    ? octokit.paginate(octokit.rest.packages.getAllPackageVersionsForPackageOwnedByOrg, {
-        org: owner,
-        package_type: "npm",
-        package_name: packageName,
-        per_page: 100,
-      })
-    : octokit.paginate(octokit.rest.packages.getAllPackageVersionsForPackageOwnedByUser, {
-        username: owner,
-        package_type: "npm",
-        package_name: packageName,
-        per_page: 100,
-      });
-}
-
-async function deleteVersion(
-  octokit: Client,
-  ownerType: OwnerType,
-  owner: string,
-  packageName: string,
-  versionId: number,
-): Promise<void> {
-  try {
-    if (ownerType === "orgs") {
-      await octokit.rest.packages.deletePackageVersionForOrg({
-        org: owner,
-        package_type: "npm",
-        package_name: packageName,
-        package_version_id: versionId,
-      });
-    } else {
-      await octokit.rest.packages.deletePackageVersionForUser({
-        username: owner,
-        package_type: "npm",
-        package_name: packageName,
-        package_version_id: versionId,
-      });
-    }
-  } catch (error) {
-    // 404 means it's already gone — idempotent retry.
-    if (isNotFound(error)) return;
-    throw error;
-  }
-}
-
-async function fetchPullRequest(
-  octokit: Client,
-  owner: string,
-  repo: string,
-  prNumber: number,
-): Promise<{ state: "open" | "closed"; headSha: string } | null> {
-  try {
-    const { data } = await octokit.rest.pulls.get({ owner, repo, pull_number: prNumber });
-    return { state: data.state as "open" | "closed", headSha: data.head.sha };
-  } catch (error) {
-    if (isNotFound(error)) return null;
-    throw error;
-  }
-}
-
-async function fetchRecentCommits(
-  octokit: Client,
-  owner: string,
-  repo: string,
-  headSha: string,
-  count: number,
-): Promise<string[]> {
-  try {
-    const { data } = await octokit.rest.repos.listCommits({
-      owner,
-      repo,
-      sha: headSha,
-      per_page: count,
-    });
-    return data.map((c) => c.sha);
-  } catch (error) {
-    if (isNotFound(error)) return [];
-    throw error;
-  }
-}
-
 async function run(): Promise<void> {
-  const dryRun = core.getBooleanInput("dry-run");
-  const owner = core.getInput("owner", { required: true });
-  const ownerType = parseOwnerType(core.getInput("owner-type") || "orgs");
-  const repo = core.getInput("repo", { required: true });
-  const packagePrefix = core.getInput("package-prefix") || "";
-  const keepRecent = Number(core.getInput("keep-recent-commits") || "3");
-  const concurrency = Number(core.getInput("concurrency") || "5");
-  const token = core.getInput("token", { required: true });
+  const inputs = readInputs();
 
-  if (!Number.isInteger(keepRecent) || keepRecent < 1) {
-    throw new Error(`keep-recent-commits must be a positive integer, got "${keepRecent}"`);
-  }
-  if (!Number.isInteger(concurrency) || concurrency < 1) {
-    throw new Error(`concurrency must be a positive integer, got "${concurrency}"`);
-  }
-
-  const octokit = new ResilientOctokit({
-    auth: token,
+  const octokit: Client = new ResilientOctokit({
+    auth: inputs.token,
     throttle: {
       onRateLimit: (retryAfter, options, _octokit, retryCount) => {
         core.warning(
@@ -237,11 +48,11 @@ async function run(): Promise<void> {
   });
 
   // ── 1. List packages ───────────────────────────────────────────────
-  core.info(`Listing npm packages owned by ${ownerType}/${owner}…`);
-  const allPackages = await listPackages(octokit, ownerType, owner);
-  const packages = allPackages.filter((p) => p.name.startsWith(packagePrefix));
+  core.info(`Listing npm packages owned by orgs/${inputs.owner}…`);
+  const allPackages = await listPackages(octokit, inputs.owner);
+  const packages = allPackages.filter((p) => p.name.startsWith(inputs.packagePrefix));
   if (packages.length === 0) {
-    core.info(`No packages matching prefix "${packagePrefix}" found.`);
+    core.info(`No packages matching prefix "${inputs.packagePrefix}" found.`);
     return;
   }
   core.info(
@@ -252,7 +63,7 @@ async function run(): Promise<void> {
   const seen = new Set<string>();
   const parsed: PackageVersionRef[] = [];
   for (const pkg of packages) {
-    const versions = await listPackageVersions(octokit, ownerType, owner, pkg.name);
+    const versions = await listPackageVersions(octokit, inputs.owner, pkg.name);
     for (const version of versions) {
       const info = parsePrVersion(version.name);
       if (info === null) continue;
@@ -280,10 +91,16 @@ async function run(): Promise<void> {
   const prInfo = new Map<number, PrInfo>();
   const keepShasByPr = new Map<number, Set<string>>();
   for (const prNumber of uniquePrs) {
-    const info = await fetchPullRequest(octokit, owner, repo, prNumber);
+    const info = await fetchPullRequest(octokit, inputs.owner, inputs.repo, prNumber);
     prInfo.set(prNumber, info);
     if (info?.state === "open") {
-      const recent = await fetchRecentCommits(octokit, owner, repo, info.headSha, keepRecent);
+      const recent = await fetchRecentCommits(
+        octokit,
+        inputs.owner,
+        inputs.repo,
+        info.headSha,
+        inputs.keepRecentCommits,
+      );
       keepShasByPr.set(prNumber, new Set(recent.map((sha) => sha.slice(0, 8))));
     }
   }
@@ -315,27 +132,30 @@ async function run(): Promise<void> {
     const reasonText =
       item.reason === "pr-closed"
         ? `PR #${item.prNumber} closed`
-        : `PR #${item.prNumber} open, commit ${item.shortSha} older than HEAD~${keepRecent - 1} of head`;
+        : `PR #${item.prNumber} open, commit ${item.shortSha} older than HEAD~${inputs.keepRecentCommits - 1} of head`;
     core.info(
-      `  ${dryRun ? "would delete" : "delete"}: ${item.packageName}@${item.versionName} (${reasonText})`,
+      `  ${inputs.dryRun ? "would delete" : "delete"}: ${item.packageName}@${item.versionName} (${reasonText})`,
     );
   }
   for (const item of skipped) {
     core.info(`  skip (PR #${item.prNumber} not found): ${item.packageName}@${item.versionName}`);
   }
 
-  if (!dryRun) {
-    await runWithConcurrency(pending, concurrency, (item) =>
-      deleteVersion(octokit, ownerType, owner, item.packageName, item.versionId),
+  if (!inputs.dryRun) {
+    const limit = pLimit(inputs.concurrency);
+    await Promise.all(
+      pending.map((item) =>
+        limit(() => deleteVersion(octokit, inputs.owner, item.packageName, item.versionId)),
+      ),
     );
   }
 
   const closed = pending.filter((p) => p.reason === "pr-closed").length;
   const stale = pending.filter((p) => p.reason === "stale-commit").length;
   core.info(
-    `Done: ${dryRun ? "would have deleted" : "deleted"} ${pending.length} ` +
+    `Done: ${inputs.dryRun ? "would have deleted" : "deleted"} ${pending.length} ` +
       `(${closed} closed-PR, ${stale} stale-commit), ` +
-      `kept ${keptForOpenPr} (open PR, within last ${keepRecent} commits of head), ` +
+      `kept ${keptForOpenPr} (open PR, within last ${inputs.keepRecentCommits} commits of head), ` +
       `skipped ${skipped.length} (PR not found).`,
   );
 }

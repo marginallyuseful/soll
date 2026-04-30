@@ -16,7 +16,9 @@
     "@actions/io": "^1.1.0",
     "@octokit/plugin-retry": "^8.0.0",
     "@octokit/plugin-throttling": "^11.0.0",
-    "@octokit/rest": "^22.0.0"
+    "@octokit/rest": "^22.0.0",
+    "p-limit": "^6",
+    "zod": "^4"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",

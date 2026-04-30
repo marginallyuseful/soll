@@ -35,7 +35,6 @@ jobs:
         with:
           dry-run: ${{ inputs.dry-run || false }}
           owner: marginallyuseful
-          owner-type: orgs
           repo: soll
           package-prefix: soll-
           keep-recent-commits: ${{ inputs.keep-recent-commits || '3' }}
