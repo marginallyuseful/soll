@@ -24,6 +24,7 @@ soll-resolver = { path = "../resolver" }
 soll-store = { path = "../store" }
 soll-plugin = { path = "../plugin" }
 soll-git-index = { path = "../git-index" }
+soll-strip = { path = "../strip" }
 clap = { version = "4", features = ["derive"] }
 postcard = { version = "1", features = ["alloc"] }
 serde = { version = "1", features = ["derive"] }

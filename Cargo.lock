@@ -1907,6 +1907,7 @@ dependencies = [
  "soll-plugin",
  "soll-resolver",
  "soll-store",
+ "soll-strip",
  "tempfile",
  "toml 0.8.23",
 ]

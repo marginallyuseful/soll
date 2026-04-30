@@ -93,6 +93,8 @@ enum Command {
     Config(ConfigArgs),
     /// Auto-detect required provisions and recommend a soll.toml.
     Diagnose(DiagnoseArgs),
+    /// Strip non-essential edits between a TS/TSX file and its prior version.
+    Strip(soll_cli::strip_cmd::StripArgs),
 }
 
 /// Arguments for the `diagnose` sub-command.
@@ -413,6 +415,10 @@ fn main() {
             if let Err(exit_code) = run_diagnose(args) {
                 process::exit(exit_code);
             }
+        }
+        Command::Strip(args) => {
+            let code = soll_cli::strip_cmd::run(args);
+            process::exit(code);
         }
     }
 }
