@@ -10,9 +10,12 @@
     "preinstall": "bash .claude/scripts/eject-symlinked-nm.sh",
     "build": "bun run --filter '*' build",
     "test": "bun run --filter '*' test",
+    "test:scripts": "bun test scripts/test/",
     "typecheck": "bun run --filter '*' typecheck",
     "format": "oxfmt packages/ sites/ crates/napi/ .github/actions/ '!**/dist/**' '!.github/actions/stickydisk/**' '!.github/actions/stickydisk-mount/**' '!.github/actions/stickydisk-commit/**'",
-    "format:check": "oxfmt --check packages/ sites/ crates/napi/ .github/actions/ '!**/dist/**' '!.github/actions/stickydisk/**' '!.github/actions/stickydisk-mount/**' '!.github/actions/stickydisk-commit/**'"
+    "format:check": "oxfmt --check packages/ sites/ crates/napi/ .github/actions/ '!**/dist/**' '!.github/actions/stickydisk/**' '!.github/actions/stickydisk-mount/**' '!.github/actions/stickydisk-commit/**'",
+    "check:no-resolutions": "bun scripts/check-no-resolutions.ts",
+    "check": "bun run check:no-resolutions"
   },
   "devDependencies": {
     "bun-types": "latest",
