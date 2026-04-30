@@ -60,6 +60,9 @@ Prefer `soll inspect` and `soll affected` over grepping for imports or tracing d
 | File's reachable graph (nodes + edges) | `cargo run --bin soll -- inspect <file>` → `data.nodes`, `data.edges` |
 | Blast radius of changes | `cargo run --bin soll -- affected --changed <files...>` → `data.files` |
 | Scoped verification | `cargo xtask verify --affected` |
+| Categorized blast radius (text/JSON) | `bun scripts/affected.ts [--base <ref>] [--json]` |
+
+In pi sessions, the same operations are also available as first-class tools the LLM calls directly (typed parameters, structured `details` in the result): `soll_inspect(path)`, `soll_affected(base|changed)`, `soll_verify(scope|filter)`. Registered by `.pi/extensions/soll-tools.ts` — prefer these over shelling out to `bash` when the agent is reasoning about the import graph.
 
 ## TDD and formatting
 
