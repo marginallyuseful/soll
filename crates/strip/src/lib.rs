@@ -12,6 +12,7 @@
 
 pub mod canonical;
 pub mod error;
+pub mod lcs;
 pub mod options;
 pub mod parse;
 
