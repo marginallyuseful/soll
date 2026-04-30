@@ -84,6 +84,57 @@ fn strip_subcommand_returns_before_bytes_for_quote_only_change() {
     );
 }
 
+/// Regression: invoking `soll strip` with an **absolute** path must resolve
+/// the before-source from the file's enclosing repo, regardless of cwd.
+///
+/// Before the fix to `strip_cmd::git_show`, the CLI ran `git show` from its
+/// own cwd and passed the absolute path verbatim as `<ref>:<path>`. Both git
+/// invocations failed silently (treated as `GitMiss` ⇒ empty before), so the
+/// pipeline emitted the after bytes verbatim — defeating the headline
+/// "pure formatter ⇒ before bytes" contract for any caller using absolute paths.
+#[test]
+fn strip_subcommand_handles_absolute_path_from_outside_cwd() {
+    let tmp = tempdir();
+    run(&tmp, &["git", "init", "-q"]);
+    run(&tmp, &["git", "config", "user.email", "test@example.com"]);
+    run(&tmp, &["git", "config", "user.name", "Test"]);
+    run(&tmp, &["git", "config", "commit.gpgsign", "false"]);
+    run(&tmp, &["git", "config", "tag.gpgsign", "false"]);
+
+    fs::write(tmp.join("file.ts"), b"const x = 'hi';\n").unwrap();
+    run(&tmp, &["git", "add", "file.ts"]);
+    run(&tmp, &["git", "commit", "-q", "-m", "init"]);
+
+    fs::write(tmp.join("file.ts"), b"const x = \"hi\";\n").unwrap();
+
+    let bin = cargo_bin_soll();
+    assert!(
+        bin.exists(),
+        "soll binary not found at {bin:?} — run `cargo build --bin soll` first"
+    );
+
+    // Run from a cwd OUTSIDE the test repo, with the file given as an
+    // absolute path. This is the failure mode the user hit.
+    let outside_cwd = std::env::temp_dir();
+    let abs_path = tmp.join("file.ts");
+    let output = Command::new(&bin)
+        .args(["strip", abs_path.to_str().unwrap()])
+        .current_dir(&outside_cwd)
+        .output()
+        .expect("run soll strip");
+    assert!(
+        output.status.success(),
+        "soll strip exited non-zero. stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        output.stdout,
+        b"const x = 'hi';\n",
+        "expected before-style quotes preserved (formatter-only change should round-trip to before bytes); stdout was {:?}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+}
+
 fn run(dir: &Path, args: &[&str]) {
     let status = Command::new(args[0])
         .args(&args[1..])

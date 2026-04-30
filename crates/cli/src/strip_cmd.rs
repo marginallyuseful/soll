@@ -145,16 +145,50 @@ fn resolve_before(args: &StripArgs) -> Result<Vec<u8>, BeforeResolveError> {
 }
 
 fn git_show(base: &str, path: &std::path::Path) -> Result<Vec<u8>, String> {
-    let path_str = path
+    // Run git from the after-file's directory and pass the basename. This
+    // makes `git show <ref>:<rel>` resolve correctly regardless of the CLI's
+    // own cwd and regardless of whether `path` is absolute or relative,
+    // provided the file lives at the repo root next to its parent dir.
+    // For files in subdirectories, `git -C <dir> ls-files --full-name`
+    // gives the repo-root-relative path that `git show` requires.
+    let dir = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(std::path::Path::to_path_buf)
+        .unwrap_or_else(|| std::path::PathBuf::from("."));
+    let basename = path
+        .file_name()
+        .ok_or_else(|| format!("path has no file name: {}", path.display()))?
         .to_str()
         .ok_or_else(|| format!("non-UTF-8 path: {}", path.display()))?;
+
+    let ls_out = Command::new("git")
+        .args(["ls-files", "--full-name", "--", basename])
+        .current_dir(&dir)
+        .output()
+        .map_err(|e| format!("failed to run git: {e}"))?;
+    if !ls_out.status.success() {
+        let stderr = String::from_utf8_lossy(&ls_out.stderr);
+        return Err(format!(
+            "git ls-files --full-name {basename} failed in {}: {stderr}",
+            dir.display()
+        ));
+    }
+    let rel_str = std::str::from_utf8(&ls_out.stdout)
+        .map_err(|e| format!("git ls-files output not UTF-8: {e}"))?
+        .lines()
+        .next()
+        .ok_or_else(|| format!("{} is not tracked by git", path.display()))?
+        .to_string();
+
     let output = Command::new("git")
-        .args(["show", &format!("{base}:{path_str}")])
+        .args(["show", &format!("{base}:{rel_str}")])
+        .current_dir(&dir)
         .output()
         .map_err(|e| format!("failed to run git: {e}"))?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("git show {base}:{path_str} failed: {stderr}"));
+        return Err(format!("git show {base}:{rel_str} failed: {stderr}"));
     }
     Ok(output.stdout)
 }
