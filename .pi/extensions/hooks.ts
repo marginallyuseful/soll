@@ -110,9 +110,29 @@ export default function (pi: ExtensionAPI) {
     if (tdd?.block) {
       return { block: true, reason: tdd.reason };
     }
+
+    // 3. Format-on-write (pre-effect): format the new content in memory
+    //    before pi commits the write. Eliminates the 'briefly broken on
+    //    disk' window the post-effect formatter leaves behind. Mutates
+    //    event.input.content; pi sees the formatted bytes.
+    //
+    //    Only applies to `write` (full-file replacement). `edit` ships
+    //    fragments which a formatter can't safely reformat in isolation,
+    //    so edit keeps the post-effect formatFile() in tool_result below.
+    if (isToolCallEventType("write", event)) {
+      const input = event.input as { path?: string; content?: string };
+      if (input.path && typeof input.content === "string") {
+        const formatted = await formatContent(input.path, input.content);
+        if (formatted !== undefined && formatted !== input.content) {
+          input.content = formatted;
+        }
+      }
+    }
   });
 
   // PostToolUse — fire-and-forget side effects after a successful tool run.
+  // For `write`, formatting was already handled pre-effect (see tool_call
+  // above), so we only run formatFile() on `edit` here.
   pi.on("tool_result", async (event, ctx) => {
     if (event.isError) return;
 
@@ -121,7 +141,9 @@ export default function (pi: ExtensionAPI) {
       if (filePath) {
         recordTouched(filePath);
         recordSpecialBasename(filePath);
-        formatFile(filePath, ctx);
+        if (event.toolName === "edit") {
+          formatFile(filePath, ctx);
+        }
       }
     }
 
@@ -550,6 +572,74 @@ function ephemeralSessionId(ctx: ExtensionContext | undefined): string {
  * Failures are surfaced via UI notify but do not block — the file is
  * already on disk by the time tool_result fires.
  */
+/**
+ * Format file content in memory by piping through oxfmt or rustfmt via
+ * stdin. Returns the formatted string, or `undefined` if no formatter
+ * applies, the formatter exits non-zero (e.g. syntax error), or the
+ * spawn fails. Callers should fall back to leaving the content unchanged
+ * and let the Stop hook catch it.
+ *
+ * Used by the pre-effect format-on-write path in `tool_call` for `write`.
+ * Edit calls keep using the post-effect file-based formatFile() because
+ * formatting fragments in isolation isn't safe.
+ */
+async function formatContent(filePath: string, content: string): Promise<string | undefined> {
+  const ext = extname(filePath).toLowerCase();
+  let cmd: string | undefined;
+  let args: string[] = [];
+  if (TS_EXTS.has(ext)) {
+    cmd = "npx";
+    args = ["oxfmt", "--stdin-filepath", filePath];
+  } else if (ext === ".rs") {
+    cmd = "rustfmt";
+    args = [];
+  } else {
+    return undefined;
+  }
+  return new Promise<string | undefined>((resolve) => {
+    let proc: ReturnType<typeof spawn>;
+    try {
+      proc = spawn(cmd, args, { stdio: ["pipe", "pipe", "pipe"] });
+    } catch {
+      resolve(undefined);
+      return;
+    }
+    let stdout = "";
+    let stderr = "";
+    let settled = false;
+    const settle = (v: string | undefined) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(v);
+    };
+    const timer = setTimeout(() => {
+      proc.kill("SIGKILL");
+      settle(undefined);
+    }, 10_000);
+    proc.stdout?.on("data", (d) => {
+      stdout += d.toString();
+    });
+    proc.stderr?.on("data", (d) => {
+      stderr += d.toString();
+    });
+    proc.on("error", () => settle(undefined));
+    proc.on("close", (code) => {
+      if (code === 0 && stdout.length > 0) {
+        settle(stdout);
+      } else {
+        // Formatter rejected the input (likely a syntax error in the
+        // new content). Surface a soft warning but don't block the write.
+        if (stderr.trim()) {
+          console.error(`format-on-write skipped for ${filePath}: ${stderr.trim().slice(0, 200)}`);
+        }
+        settle(undefined);
+      }
+    });
+    proc.stdin?.end(content);
+  });
+}
+
 function formatFile(filePath: string, ctx: ExtensionContext): void {
   const ext = extname(filePath).toLowerCase();
   const cwd = ctx.cwd;
