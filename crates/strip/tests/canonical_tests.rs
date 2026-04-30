@@ -91,3 +91,33 @@ fn line_wrap_only_difference_is_equivalent() {
     let multi = kinds(b"call(\n  a,\n  b,\n  c,\n);\n");
     assert_eq!(one_line, multi);
 }
+
+fn kinds_with(source: &[u8], strip_comments: bool) -> Vec<CanonicalKind> {
+    let tree = parse(source, Language::Typescript).expect("parse");
+    canonicalize(&tree, source, strip_comments)
+        .tokens
+        .into_iter()
+        .map(|t| t.kind)
+        .collect()
+}
+
+#[test]
+fn comments_are_preserved_when_flag_is_off() {
+    let with_comment = kinds_with(b"// hello\nconst x = 1;\n", false);
+    let without = kinds_with(b"const x = 1;\n", false);
+    assert_ne!(with_comment, without);
+}
+
+#[test]
+fn comments_are_dropped_when_flag_is_on() {
+    let with_comment = kinds_with(b"// hello\nconst x = 1;\n", true);
+    let without = kinds_with(b"const x = 1;\n", true);
+    assert_eq!(with_comment, without);
+}
+
+#[test]
+fn block_comments_are_dropped_when_flag_is_on() {
+    let with = kinds_with(b"/* hi */\nconst x = 1;\n", true);
+    let without = kinds_with(b"const x = 1;\n", true);
+    assert_eq!(with, without);
+}
