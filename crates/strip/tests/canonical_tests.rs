@@ -33,3 +33,61 @@ fn bom_does_not_affect_canonical_stream() {
     let b = kinds("\u{feff}const x = 1;\n".as_bytes());
     assert_eq!(a, b);
 }
+
+#[test]
+fn quote_style_is_normalized() {
+    let single = kinds(b"const x = 'foo';\n");
+    let double = kinds(b"const x = \"foo\";\n");
+    let backtick = kinds(b"const x = `foo`;\n");
+    assert_eq!(single, double);
+    assert_eq!(single, backtick);
+}
+
+#[test]
+fn trailing_commas_are_dropped() {
+    let with = kinds(b"const x = [1, 2, 3,];\n");
+    let without = kinds(b"const x = [1, 2, 3];\n");
+    assert_eq!(with, without);
+}
+
+#[test]
+fn trailing_commas_in_object_are_dropped() {
+    let with = kinds(b"const x = { a: 1, b: 2, };\n");
+    let without = kinds(b"const x = { a: 1, b: 2 };\n");
+    assert_eq!(with, without);
+}
+
+#[test]
+fn trailing_commas_in_params_are_dropped() {
+    let with = kinds(b"function f(a, b,) {}\n");
+    let without = kinds(b"function f(a, b) {}\n");
+    assert_eq!(with, without);
+}
+
+#[test]
+fn arrow_fn_single_param_parens_are_equivalent() {
+    let with = kinds(b"const f = (x) => x;\n");
+    let without = kinds(b"const f = x => x;\n");
+    assert_eq!(with, without);
+}
+
+#[test]
+fn redundant_grouping_parens_are_dropped() {
+    let with = kinds(b"const x = ((1 + 2));\n");
+    let without = kinds(b"const x = (1 + 2);\n");
+    assert_eq!(with, without);
+}
+
+#[test]
+fn trailing_semicolons_are_dropped() {
+    let with = kinds(b"const x = 1;\nconst y = 2;\n");
+    let without = kinds(b"const x = 1\nconst y = 2\n");
+    assert_eq!(with, without);
+}
+
+#[test]
+fn line_wrap_only_difference_is_equivalent() {
+    let one_line = kinds(b"call(a, b, c);\n");
+    let multi = kinds(b"call(\n  a,\n  b,\n  c,\n);\n");
+    assert_eq!(one_line, multi);
+}
