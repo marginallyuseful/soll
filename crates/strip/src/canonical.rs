@@ -47,8 +47,10 @@ pub struct CanonicalStream {
 /// Projects `tree` into the canonical stream.
 ///
 /// `strip_comments` controls level-3 stripping: when `true`, comment nodes are
-/// dropped; when `false`, they remain in the stream as `Branch("comment")`
-/// tokens with their text in a child `Literal`.
+/// dropped entirely; when `false`, comments are emitted as a single `Punct`
+/// token carrying the comment node's kind (`"comment"` or `"html_comment"`),
+/// since the TS grammar represents comments as leaf nodes whose content is
+/// not navigated further.
 pub fn canonicalize(tree: &Tree, source: &[u8], strip_comments: bool) -> CanonicalStream {
     let mut tokens = Vec::new();
     let mut cursor = tree.walk();
@@ -56,6 +58,12 @@ pub fn canonicalize(tree: &Tree, source: &[u8], strip_comments: bool) -> Canonic
     CanonicalStream { tokens }
 }
 
+/// Recursive visitor over the tree-sitter cursor. Cursor invariant: this
+/// function is always called with the cursor positioned on the node to visit
+/// and never moves the cursor on the early-return paths (trivia, leaf, comment
+/// when stripped). On the branch path it descends with `goto_first_child` and
+/// pairs the descent with a single `goto_parent` before returning, so callers'
+/// surrounding loops always see the cursor back on the originally-visited node.
 fn visit(
     cursor: &mut TreeCursor<'_>,
     source: &[u8],
