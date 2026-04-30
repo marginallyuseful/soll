@@ -1,12 +1,12 @@
 name: "Publish Soll Homebrew Formula"
-description: "Update the Homebrew formula in marginallyuseful/homebrew-tap"
+description: "Update a Homebrew formula in a tap repo. Default behaviour matches the production tap; optional inputs enable preview-tap publishing for PR builds."
 
 inputs:
   version:
-    description: "Release version (counter number)"
+    description: "Release version (semver-ish string embedded in the formula)"
     required: true
   assets:
-    description: "JSON array of FormulaAsset objects ({platform, arch, url, sha256})"
+    description: "JSON array of FormulaAsset objects ({platform, arch, sha256, localPath})"
     required: true
   tap-repo:
     description: "GitHub repo for the Homebrew tap"
@@ -15,6 +15,46 @@ inputs:
   token:
     description: "GitHub token with write access to the tap repo"
     required: true
+  formula-name:
+    description: "Formula filename without extension (e.g. 'soll' or 'soll-pr-123'). Defaults to 'soll'."
+    required: false
+    default: "soll"
+  bin-name:
+    description: "Binary name installed onto PATH. Empty → fall back to formula-name."
+    required: false
+    default: ""
+  release-tag:
+    description: "GitHub Release tag on the tap repo. Empty → fall back to version."
+    required: false
+    default: ""
+  prerelease:
+    description: "Mark the GitHub Release as a prerelease."
+    required: false
+    default: "false"
+  release-title:
+    description: "GitHub Release title. Empty → 'soll <version>'."
+    required: false
+    default: ""
+  release-notes:
+    description: "GitHub Release body. Empty → 'soll CLI <version>'."
+    required: false
+    default: ""
+  commit-message:
+    description: "Commit message on the tap repo. Empty → 'soll <version>'."
+    required: false
+    default: ""
+  caveats:
+    description: "Optional text rendered as a `caveats do ... end` block in the formula."
+    required: false
+    default: ""
+  desc:
+    description: "Optional desc-line override. Empty → default production description."
+    required: false
+    default: ""
+  asset-name-prefix:
+    description: "Prefix for uploaded binary file names (e.g. 'soll-pr-123' yields 'soll-pr-123-macos-arm64'). Empty → fall back to bin-name."
+    required: false
+    default: ""
 
 runs:
   using: "node24"

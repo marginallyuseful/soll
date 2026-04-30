@@ -1,0 +1,44 @@
+name: "Cleanup Soll Homebrew preview tap"
+description: "Prune per-PR formula files and GitHub Releases on the soll-preview Homebrew tap when PRs close or stale commits accumulate."
+
+inputs:
+  tap-repo:
+    description: "GitHub repo for the preview Homebrew tap (e.g. marginallyuseful/homebrew-soll-preview)"
+    required: true
+  owner:
+    description: "Source repo owner (used to resolve PR state)"
+    required: true
+  repo:
+    description: "Source repo name (used to resolve PR state)"
+    required: true
+  formula-prefix:
+    description: "Only formula files whose stem starts with this prefix are considered"
+    required: false
+    default: "soll-pr-"
+  release-tag-prefix:
+    description: "Only releases whose tag starts with this prefix are considered"
+    required: false
+    default: "pr-"
+  keep-recent-commits:
+    description: "For open PRs, keep this many most-recent commits' releases"
+    required: false
+    default: "3"
+  pr-numbers:
+    description: "Optional comma-separated list of PR numbers; when set, pruning is restricted to those PRs (closed-event mode)"
+    required: false
+    default: ""
+  dry-run:
+    description: "Print planned deletions without performing them"
+    required: false
+    default: "false"
+  concurrency:
+    description: "Maximum simultaneous DELETE requests"
+    required: false
+    default: "5"
+  token:
+    description: "GitHub token with contents:write on the tap repo and pull-requests:read on the source repo"
+    required: true
+
+runs:
+  using: "node24"
+  main: "dist/index.js"

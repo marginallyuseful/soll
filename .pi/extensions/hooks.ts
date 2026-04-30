@@ -87,7 +87,7 @@ export default function (pi: ExtensionAPI) {
   registerTestCommand(pi);
 
   // PreToolUse — guardrails that can block the tool call.
-  pi.on("tool_call", async (event, _ctx) => {
+  pi.on("tool_call", async (event, ctx) => {
     if (!MUTATING_TOOLS.has(event.toolName)) return;
 
     // 1. Block writes that introduce TODO/FIXME/HACK/XXX comments.

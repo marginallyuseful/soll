@@ -32,6 +32,24 @@ soll affected --base main  # see what your branch changed
 
 See the full [getting started guide](docs/guides/getting-started.md) for install options, configuration, and troubleshooting.
 
+### Preview builds (per-PR experimental binaries)
+
+Every open PR publishes a public Homebrew formula on the
+[`marginallyuseful/soll-preview`](https://github.com/marginallyuseful/homebrew-soll-preview)
+tap. Each formula installs its binary under a PR-qualified name so multiple
+preview builds can coexist with stable `soll`:
+
+```bash
+brew tap marginallyuseful/soll-preview
+brew install marginallyuseful/soll-preview/soll-pr-123
+soll-pr-123 --version
+```
+
+Preview formulae are removed automatically when the PR closes. Binaries are
+unsigned and explicitly experimental — see
+[`docs/briefs/soll-preview-tap.md`](docs/briefs/soll-preview-tap.md) for the
+full design.
+
 ## CLI
 
 ```sh

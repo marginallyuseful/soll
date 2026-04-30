@@ -1,0 +1,273 @@
+{
+  "$schema": "../tasks.schema.json",
+  "tasks": [
+    {
+      "id": "TAP-001",
+      "title": "Generalize publish-homebrew formula generator",
+      "status": "pending",
+      "depends_on": [],
+      "objective": "Make formula.generateFormula() parametric over formula name and binary name so the same generator serves the production tap (`soll`) and the preview tap (`soll-pr-<N>`). Derives the Ruby class name from the formula name using Homebrew's rule (split on -/_/./space, capitalize next char).",
+      "context_files": [
+        "docs/briefs/soll-preview-tap.md",
+        ".github/actions/publish-homebrew/src/formula.ts",
+        ".github/actions/publish-homebrew/src/__tests__/formula.test.ts"
+      ],
+      "interface_contract": "// .github/actions/publish-homebrew/src/formula.ts\n//\n// /** Convert a Homebrew formula name to its Ruby class name.\n//  *  Mirrors Homebrew::Formulary.class_s: capitalize first letter, then\n//  *  uppercase any letter/digit following -, _, ., or whitespace. */\n// export function formulaClassName(name: string): string;\n//\n// export interface GenerateFormulaOptions {\n//   /** Formula name on disk (Formula/<name>.rb) and on the tap. */\n//   name: string;\n//   /** Binary name installed onto PATH. Defaults to `name`. */\n//   binName?: string;\n//   /** SemVer-ish version string to embed in the formula. */\n//   version: string;\n//   /** Optional one-line description override (defaults to the production desc). */\n//   desc?: string;\n//   /** Optional caveats text rendered as a `caveats do ... end` block. */\n//   caveats?: string;\n//   /** Per-platform release assets. */\n//   assets: FormulaAsset[];\n// }\n//\n// export function generateFormula(options: GenerateFormulaOptions): string;\n//\n// // Backwards-compat alias used by existing callers + tests.\n// // Kept as a thin wrapper around generateFormula({ name, version, assets }).\n// export function generateFormula(name: string, version: string, assets: FormulaAsset[]): string;",
+      "test_file": ".github/actions/publish-homebrew/src/__tests__/formula.test.ts",
+      "test_filter": "formula",
+      "verify_command": "cd .github/actions && bun test publish-homebrew/src/__tests__/formula.test.ts",
+      "deliverables": [
+        ".github/actions/publish-homebrew/src/formula.ts",
+        ".github/actions/publish-homebrew/src/__tests__/formula.test.ts"
+      ],
+      "smart": {
+        "specific": "Adds formulaClassName() + GenerateFormulaOptions overload to formula.ts. Existing positional-arg signature preserved.",
+        "measurable": "bun test passes both the existing 5 cases and new cases for soll-pr-123 \u2192 class SollPr123, custom binName, custom desc, and caveats block.",
+        "actionable": "Yes \u2014 pure string templating, no I/O.",
+        "relevant": "TAP-002 consumes formulaClassName/generateFormula(options) when generating preview formulae from the action runner.",
+        "timebound": "Yes \u2014 single file refactor."
+      },
+      "notes": null,
+      "assignee": null,
+      "started_at": null,
+      "completed_at": null
+    },
+    {
+      "id": "TAP-002",
+      "title": "Wire publish-homebrew action for preview mode",
+      "status": "pending",
+      "depends_on": [
+        "TAP-001"
+      ],
+      "objective": "Add new optional inputs (formula-name, bin-name, release-tag, prerelease, release-title, commit-message, caveats) to .github/actions/publish-homebrew. The runner uses them when generating the formula, creating the GitHub Release, and committing to the tap repo. Defaults preserve the production behaviour exactly.",
+      "context_files": [
+        "docs/briefs/soll-preview-tap.md",
+        ".github/actions/publish-homebrew/action.yml",
+        ".github/actions/publish-homebrew/src/index.ts",
+        ".github/actions/publish-homebrew/src/formula.ts"
+      ],
+      "interface_contract": "// .github/actions/publish-homebrew/action.yml\n// inputs (additions, all required: false):\n//   formula-name:    default 'soll'\n//   bin-name:        default ''  (empty \u2192 fall back to formula-name)\n//   release-tag:     default ''  (empty \u2192 fall back to version)\n//   prerelease:      default 'false'\n//   release-title:   default ''  (empty \u2192 'soll <version>')\n//   release-notes:   default ''  (empty \u2192 'soll CLI <version>')\n//   commit-message:  default ''  (empty \u2192 'soll <version>')\n//   caveats:         default ''\n//\n// .github/actions/publish-homebrew/src/index.ts\n// const formulaName = core.getInput('formula-name') || 'soll';\n// const binName = core.getInput('bin-name') || formulaName;\n// const releaseTag = core.getInput('release-tag') || version;\n// const prerelease = core.getBooleanInput('prerelease');\n// const releaseTitle = core.getInput('release-title') || `soll ${version}`;\n// const releaseNotes = core.getInput('release-notes') || `soll CLI ${version}`;\n// const commitMessage = core.getInput('commit-message') || `soll ${version}`;\n// const caveats = core.getInput('caveats');\n//\n// Asset filename uses binName: `${binName}-${platform}-${arch}` (preserves\n// existing 'soll-macos-arm64' etc. when binName==='soll').\n// Formula path: Formula/<formulaName>.rb.\n// `gh release create` is invoked with --prerelease when prerelease===true,\n// and --target <ref> set to the tap's default branch HEAD (deterministic).",
+      "test_file": ".github/actions/publish-homebrew/src/__tests__/inputs.test.ts",
+      "test_filter": "publish-homebrew inputs",
+      "verify_command": "cd .github/actions && bun test publish-homebrew/src/__tests__",
+      "deliverables": [
+        ".github/actions/publish-homebrew/action.yml",
+        ".github/actions/publish-homebrew/src/index.ts",
+        ".github/actions/publish-homebrew/src/inputs.ts",
+        ".github/actions/publish-homebrew/src/__tests__/inputs.test.ts"
+      ],
+      "smart": {
+        "specific": "Splits input parsing into a pure inputs.ts module (testable). index.ts becomes a thin orchestrator that reads inputs, then performs git/gh side effects unchanged in shape.",
+        "measurable": "bun test passes; running the action with no new inputs reproduces the production code path (verified by snapshotting the constructed `gh release create` arg list).",
+        "actionable": "Yes \u2014 additive inputs with defaults.",
+        "relevant": "TAP-004 invokes the action with preview-mode inputs from CI.",
+        "timebound": "Yes \u2014 single action refactor."
+      },
+      "notes": null,
+      "assignee": null,
+      "started_at": null,
+      "completed_at": null
+    },
+    {
+      "id": "TAP-003",
+      "title": "Create cleanup-homebrew-tap action",
+      "status": "pending",
+      "depends_on": [],
+      "objective": "New TypeScript action that lists Formula/soll-pr-*.rb in the preview tap repo, looks up the matching PR, and deletes formula files + releases + tags whose PR is closed or whose embedded short SHA is older than --keep-recent-commits. Pure planning logic isolated from Octokit calls so it can be unit-tested.",
+      "context_files": [
+        "docs/briefs/soll-preview-tap.md",
+        ".github/actions/cleanup-npm-packages/action.yml",
+        ".github/actions/cleanup-npm-packages/src/index.ts",
+        ".github/actions/cleanup-npm-packages/src/lib"
+      ],
+      "interface_contract": "// .github/actions/cleanup-homebrew-tap/action.yml mirrors cleanup-npm-packages\n// inputs:\n//   tap-repo:            required, e.g. 'marginallyuseful/homebrew-soll-preview'\n//   owner:               required (source repo owner)\n//   repo:                required (source repo name)\n//   formula-prefix:      default 'soll-pr-'\n//   release-tag-prefix:  default 'pr-'\n//   keep-recent-commits: default '3'\n//   pr-numbers:          optional CSV; when set, only those PRs are pruned (closed-event mode)\n//   dry-run:             default 'false'\n//   token:               required\n//\n// .github/actions/cleanup-homebrew-tap/src/lib/parse.ts\n// /** Parse 'soll-pr-<N>.rb' into { prNumber }. Returns null on miss. */\n// export function parseFormulaName(name: string, prefix: string): { prNumber: number } | null;\n// /** Parse 'pr-<N>-<sha>' into { prNumber, shortSha }. Returns null on miss. */\n// export function parseReleaseTag(tag: string, prefix: string): { prNumber: number; shortSha: string } | null;\n//\n// .github/actions/cleanup-homebrew-tap/src/lib/plan.ts\n// export interface FormulaRef { path: string; prNumber: number; }\n// export interface ReleaseRef { id: number; tag: string; prNumber: number; shortSha: string; }\n// export interface PrInfo { number: number; state: 'open' | 'closed'; recentShortShas: string[]; }\n// export interface CleanupPlan {\n//   deleteFormulas: FormulaRef[];\n//   deleteReleases: ReleaseRef[];\n// }\n// /** Pure planner: given the current tap state and PR data, decide what to delete. */\n// export function planCleanup(input: {\n//   formulas: FormulaRef[];\n//   releases: ReleaseRef[];\n//   prs: Map<number, PrInfo>;\n//   restrictToPrs?: Set<number>;\n// }): CleanupPlan;",
+      "test_file": ".github/actions/cleanup-homebrew-tap/src/__tests__/plan.test.ts",
+      "test_filter": "cleanup-homebrew-tap",
+      "verify_command": "cd .github/actions && bun test cleanup-homebrew-tap/src/__tests__",
+      "deliverables": [
+        ".github/actions/cleanup-homebrew-tap/action.yml",
+        ".github/actions/cleanup-homebrew-tap/src/index.ts",
+        ".github/actions/cleanup-homebrew-tap/src/lib/parse.ts",
+        ".github/actions/cleanup-homebrew-tap/src/lib/plan.ts",
+        ".github/actions/cleanup-homebrew-tap/src/lib/inputs.ts",
+        ".github/actions/cleanup-homebrew-tap/src/__tests__/parse.test.ts",
+        ".github/actions/cleanup-homebrew-tap/src/__tests__/plan.test.ts"
+      ],
+      "smart": {
+        "specific": "Action with planner unit tests covering: closed PR \u2192 delete formula+all releases; open PR with new commits \u2192 delete only releases beyond keep-recent-commits; orphan formula (no PR) \u2192 delete; restrictToPrs limits scope to the closed-event case.",
+        "measurable": "bun test passes; planCleanup() given fixture inputs returns the expected CleanupPlan.",
+        "actionable": "Yes \u2014 closely mirrors cleanup-npm-packages structure.",
+        "relevant": "TAP-005 wires this action into a workflow.",
+        "timebound": "Yes \u2014 small, contained action."
+      },
+      "notes": null,
+      "assignee": null,
+      "started_at": null,
+      "completed_at": null
+    },
+    {
+      "id": "TAP-004",
+      "title": "Add publish-homebrew-preview CI job (with check run)",
+      "status": "pending",
+      "depends_on": [
+        "TAP-002"
+      ],
+      "objective": "New job in .github/workflows/ci.yml that runs on every PR after build-cli succeeds, downloads the soll-* artifacts, computes version/tag/assets, invokes publish-homebrew in preview mode against marginallyuseful/homebrew-soll-preview, and posts a `Soll Preview \u2014 Homebrew` check run on the PR carrying the install snippet (matching the existing `Soll Preview \u2014 Site` check posted by deploy-site-preview).",
+      "context_files": [
+        "docs/briefs/soll-preview-tap.md",
+        ".github/workflows/ci.yml",
+        ".github/actions/publish-homebrew/action.yml"
+      ],
+      "interface_contract": "# Job structure (yaml outline):\n# publish-homebrew-preview:\n#   needs: [scope, check-crates, build-cli]\n#   if: |\n#     !cancelled() && needs.check-crates.result != 'failure' &&\n#     needs.build-cli.result == 'success' &&\n#     github.event_name == 'pull_request'\n#   runs-on: blacksmith-2vcpu-ubuntu-2404\n#   permissions: { contents: read, pull-requests: write }\n#   steps:\n#     - actions/checkout (depth 1, soll-checkout with soll: false)\n#     - actions/download-artifact pattern: soll-*\n#     - id: assets\n#       run: build assets JSON with formula-name=soll-pr-${PR}, release-tag=pr-${PR}-${SHA8},\n#            binary names soll-pr-${PR}-<platform>-<arch>\n#     - actions/create-github-app-token with repositories: homebrew-soll-preview\n#     - uses: ./.github/actions/publish-homebrew\n#       with:\n#         version: pr-${{ github.event.number }}-${SHA8}\n#         formula-name: soll-pr-${{ github.event.number }}\n#         bin-name: soll-pr-${{ github.event.number }}\n#         release-tag: pr-${{ github.event.number }}-${SHA8}\n#         prerelease: 'true'\n#         release-title: 'soll PR #${{ github.event.number }} @ ${SHA8}'\n#         release-notes: '...'\n#         commit-message: 'soll-pr-${{ github.event.number }} @ ${SHA8}'\n#         caveats: 'Experimental build from PR #${{ github.event.number }}. Do not use in production.'\n#         tap-repo: marginallyuseful/homebrew-soll-preview\n#         assets: ${{ steps.assets.outputs.assets }}\n#         token: ${{ steps.app-token.outputs.token }}\n#     - name: Comment install snippet\n#       uses: peter-evans/create-or-update-comment via gh CLI keyed on a hidden marker",
+      "test_file": "scripts/check-ci-preview-tap.ts",
+      "test_filter": "ci-preview-tap",
+      "verify_command": "bun scripts/check-ci-preview-tap.ts",
+      "deliverables": [
+        ".github/workflows/ci.yml",
+        "scripts/check-ci-preview-tap.ts"
+      ],
+      "smart": {
+        "specific": "Adds publish-homebrew-preview job + a sanity script that parses ci.yml and asserts the job's `if` predicate, `needs`, and step ordering match the contract.",
+        "measurable": "bun scripts/check-ci-preview-tap.ts exits 0 when ci.yml contains the job with the expected gating; non-zero otherwise.",
+        "actionable": "Yes \u2014 yaml edit + small parser script.",
+        "relevant": "End-user deliverable; downstream of the action work in TAP-002.",
+        "timebound": "Yes."
+      },
+      "notes": null,
+      "assignee": null,
+      "started_at": null,
+      "completed_at": null
+    },
+    {
+      "id": "TAP-005",
+      "title": "Add cleanup-preview-tap workflow",
+      "status": "pending",
+      "depends_on": [
+        "TAP-003"
+      ],
+      "objective": "New .github/workflows/cleanup-preview-tap.yml that triggers on pull_request:closed and a daily cron, calling cleanup-homebrew-tap with the right inputs. Restricts to the closed PR's number on the close event; runs unrestricted on the cron.",
+      "context_files": [
+        "docs/briefs/soll-preview-tap.md",
+        ".github/workflows/cleanup-pr-packages.yml",
+        ".github/actions/cleanup-homebrew-tap/action.yml"
+      ],
+      "interface_contract": "# .github/workflows/cleanup-preview-tap.yml\n# on:\n#   pull_request:\n#     types: [closed]\n#   schedule:\n#     - cron: '30 6 * * *'\n#   workflow_dispatch:\n#     inputs:\n#       dry-run: { type: boolean, default: false }\n#       keep-recent-commits: { type: string, default: '3' }\n# permissions: { contents: read, pull-requests: read }\n# jobs:\n#   cleanup:\n#     runs-on: blacksmith-2vcpu-ubuntu-2404\n#     steps:\n#       - actions/checkout@v6\n#       - actions/create-github-app-token (repositories: homebrew-soll-preview)\n#       - uses: ./.github/actions/cleanup-homebrew-tap\n#         with:\n#           tap-repo: marginallyuseful/homebrew-soll-preview\n#           owner: marginallyuseful\n#           repo: soll\n#           pr-numbers: ${{ github.event.pull_request.number || '' }}\n#           dry-run: ${{ inputs.dry-run || false }}\n#           keep-recent-commits: ${{ inputs.keep-recent-commits || '3' }}\n#           token: ${{ steps.app-token.outputs.token }}",
+      "test_file": "scripts/check-ci-preview-tap.ts",
+      "test_filter": "cleanup-preview-tap",
+      "verify_command": "bun scripts/check-ci-preview-tap.ts",
+      "deliverables": [
+        ".github/workflows/cleanup-preview-tap.yml"
+      ],
+      "smart": {
+        "specific": "Workflow file with both triggers; sanity script extended to assert it exists and references the new action.",
+        "measurable": "bun scripts/check-ci-preview-tap.ts exits 0.",
+        "actionable": "Yes.",
+        "relevant": "Closes the lifecycle loop opened in TAP-004.",
+        "timebound": "Yes."
+      },
+      "notes": null,
+      "assignee": null,
+      "started_at": null,
+      "completed_at": null
+    },
+    {
+      "id": "TAP-006",
+      "title": "Document preview tap and bootstrap public repo README",
+      "status": "pending",
+      "depends_on": [
+        "TAP-004",
+        "TAP-005"
+      ],
+      "objective": "Add a 'Preview builds' section to the project README pointing at the public tap. Provide a checked-in seed README for the homebrew-soll-preview repo (one-shot bootstrap; the tap repo itself lives outside this repo).",
+      "context_files": [
+        "docs/briefs/soll-preview-tap.md",
+        "README.md"
+      ],
+      "interface_contract": "# README.md (root)\n# Add a 'Preview builds' subsection under installation:\n#   brew tap marginallyuseful/soll-preview\n#   brew install marginallyuseful/soll-preview/soll-pr-<N>\n#   soll-pr-<N> --version\n# Link to docs/briefs/soll-preview-tap.md for the full design.\n#\n# docs/preview-tap-readme.md (seed for the public tap repo)\n# Self-contained README that the tap repo can copy verbatim. Lists currently\n# open formulae conceptually, warns about prerelease/unsigned binaries, and\n# explains the soll-pr-<N> binary naming and lifecycle.",
+      "test_file": "scripts/check-ci-preview-tap.ts",
+      "test_filter": "docs",
+      "verify_command": "bun run format:check && grep -q 'soll-preview' README.md && test -f docs/preview-tap-readme.md",
+      "deliverables": [
+        "README.md",
+        "docs/preview-tap-readme.md"
+      ],
+      "smart": {
+        "specific": "Adds README section + seeds the tap-repo README.",
+        "measurable": "format:check passes and grep finds 'soll-preview' in README.md.",
+        "actionable": "Yes \u2014 pure docs.",
+        "relevant": "Final user-facing surface for the feature.",
+        "timebound": "Yes."
+      },
+      "notes": null,
+      "assignee": null,
+      "started_at": null,
+      "completed_at": null
+    },
+    {
+      "id": "TAP-007",
+      "title": "Post Soll Preview check runs from publish-npm / publish-npm-cli",
+      "status": "pending",
+      "depends_on": [
+        "TAP-004"
+      ],
+      "objective": "Add a `Soll Preview \u2014 npm (native)` check run to the publish-npm job and a `Soll Preview \u2014 npm (CLI)` check run to the publish-npm-cli job, gated on `github.event_name == 'pull_request'`. Each summary includes the GHCR `.npmrc` configuration and the `npm install @marginallyuseful/<pkg>@pr-<N>` snippet so reviewers can install any published artifact directly from the PR's Checks tab.",
+      "context_files": [
+        "docs/briefs/soll-preview-tap.md",
+        ".github/workflows/ci.yml",
+        "scripts/check-ci-preview-tap.ts"
+      ],
+      "interface_contract": "# .github/workflows/ci.yml \u2014 add to BOTH publish-npm and publish-npm-cli:\n# permissions:\n#   checks: write\n# steps (appended at end, gated `if: github.event_name == 'pull_request'`):\n#   - actions/create-github-app-token@v3 (id: app-token)\n#   - name: Post Soll Preview \u2014 npm (<native|CLI>) check\n#     run: |\n#       SUMMARY=$(cat <<EOM ...EOM)\n#       gh api repos/${{ github.repository }}/check-runs --method POST \\\n#         --field name=\"Soll Preview \u2014 npm (<native|CLI>)\" \\\n#         --field head_sha=\"<pull_request.head.sha>\" \\\n#         --field status=completed --field conclusion=success \\\n#         --field details_url=https://github.com/marginallyuseful/soll/pkgs/npm/<native|cli> \\\n#         --field output[title]=... --field output[summary]=$SUMMARY",
+      "test_file": "scripts/check-ci-preview-tap.ts",
+      "test_filter": "ci-preview-tap-checks",
+      "verify_command": "bun scripts/check-ci-preview-tap.ts",
+      "deliverables": [
+        ".github/workflows/ci.yml",
+        "scripts/check-ci-preview-tap.ts"
+      ],
+      "smart": {
+        "specific": "Adds two check-run-creating steps + extends the validator to assert checks: write perms, the right step name, the pull_request gate, and a GHCR-aware install snippet body.",
+        "measurable": "bun scripts/check-ci-preview-tap.ts exits 0; YAML parses cleanly.",
+        "actionable": "Yes \u2014 small yaml additions; mirrors the existing deploy-site-preview check pattern.",
+        "relevant": "Closes the install-discovery gap for npm artifacts that the Homebrew check alone doesn't cover.",
+        "timebound": "Yes."
+      },
+      "notes": null,
+      "assignee": null,
+      "started_at": null,
+      "completed_at": null
+    }
+  ],
+  "phases": [
+    {
+      "id": 1,
+      "name": "Generalize publish-homebrew",
+      "task_ids": [
+        "TAP-001",
+        "TAP-002"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "Cleanup action",
+      "task_ids": [
+        "TAP-003"
+      ]
+    },
+    {
+      "id": 3,
+      "name": "CI integration",
+      "task_ids": [
+        "TAP-004",
+        "TAP-005",
+        "TAP-007"
+      ]
+    },
+    {
+      "id": 4,
+      "name": "Documentation",
+      "task_ids": [
+        "TAP-006"
+      ]
+    }
+  ]
+}
