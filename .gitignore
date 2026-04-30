@@ -1,4 +1,5 @@
 /target
+.pi/telemetry/
 /mutants.out
 /.repo-cache/
 packages/tests/.oss-cache/
