@@ -1,0 +1,18 @@
+//! Smoke test — verifies the crate compiles and the public placeholder
+//! function is reachable.
+
+#[test]
+fn crate_compiles_and_strip_is_callable() {
+    let opts = soll_strip::StripOptions {
+        language: soll_strip::Language::Typescript,
+        strip_comments: false,
+    };
+    // Identical inputs must produce StripOutput::no_change.
+    let before = b"const x = 1;\n";
+    let after = b"const x = 1;\n";
+    let result =
+        soll_strip::strip(before, after, &opts).expect("strip must succeed on identical inputs");
+    assert_eq!(result.bytes, before);
+    assert_eq!(result.essential_byte_count, 0);
+    assert_eq!(result.total_byte_count, before.len() as u64);
+}
