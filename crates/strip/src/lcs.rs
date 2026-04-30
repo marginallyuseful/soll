@@ -33,6 +33,9 @@ pub fn patience_align<T: Eq>(a: &[T], b: &[T]) -> Vec<Pair> {
 
 /// Pairs of `(i, j)` where `a[i] == b[j]` and the value is unique within both
 /// `a` and `b`. These act as anchors for patience LCS.
+///
+/// Complexity: O(n*m) where n = a.len(), m = b.len(). Acceptable for sibling
+/// lists at typical CST node sizes (well under 100 children per node).
 fn unique_anchors<T: Eq>(a: &[T], b: &[T]) -> Vec<(usize, usize)> {
     let mut anchors = Vec::new();
     for (i, ai) in a.iter().enumerate() {
@@ -61,6 +64,15 @@ fn patience_lcs(anchors: &[(usize, usize)]) -> Vec<(usize, usize)> {
     lis_indices.into_iter().map(|i| anchors[i]).collect()
 }
 
+/// Returns the indices (into `values`) that form a strictly-increasing
+/// subsequence of maximum length, in order.
+///
+/// Complexity: O(n log n) via patience-stack + backpointer reconstruction.
+/// `tails_index[k]` holds the index of the smallest tail among all
+/// increasing subsequences of length `k + 1` seen so far. Reading
+/// `tails_index[pos - 1]` after writing `tails_index[pos]` is safe because
+/// the write only touches slot `pos`, so slot `pos - 1` still names the best
+/// predecessor for the just-placed element.
 fn longest_increasing_subsequence(values: &[usize]) -> Vec<usize> {
     let n = values.len();
     if n == 0 {
@@ -94,6 +106,10 @@ fn longest_increasing_subsequence(values: &[usize]) -> Vec<usize> {
     result
 }
 
+/// Walks `matches` in order and emits a flat `Pair` sequence covering every
+/// index in `a` and `b`: items between consecutive anchors (or before the
+/// first / after the last) are emitted as `DeleteA` for `a` and `InsertB`
+/// for `b`. Anchors themselves emit `Match`. Result preserves input order.
 fn interleave<T: Eq>(a: &[T], b: &[T], matches: &[(usize, usize)]) -> Vec<Pair> {
     let mut pairs = Vec::new();
     let mut ai = 0usize;
