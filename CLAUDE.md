@@ -53,11 +53,11 @@ Runs in parallel: `bun run format:check` → `bun run --filter './packages/*' bu
 
 ## Code navigation with soll
 
-Prefer `soll inspect` and `soll affected` over grepping for imports or tracing dependencies manually.
+Prefer `soll inspect` and `soll affected` over grepping for imports or tracing dependencies manually. See **[using-soll-for-navigation](.claude/skills/using-soll-for-navigation/SKILL.md)** skill for the full decision rule, output shapes, and idiomatic patterns.
 
 | Goal | Command |
 |------|---------|
-| File's imports and importers | `cargo run --bin soll -- inspect <file>` → `data.imports`, `data.importedBy` |
+| File's reachable graph (nodes + edges) | `cargo run --bin soll -- inspect <file>` → `data.nodes`, `data.edges` |
 | Blast radius of changes | `cargo run --bin soll -- affected --changed <files...>` → `data.files` |
 | Scoped verification | `cargo xtask verify --affected` |
 
