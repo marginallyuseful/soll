@@ -27,6 +27,7 @@
  */
 
 import { spawnSync } from "node:child_process";
+import { type Buckets, bucket } from "./lib/categorize.ts";
 
 interface AffectedFile {
   path: string;
@@ -121,44 +122,6 @@ function runSoll(args: Args): AffectedEnvelope {
 
 // ── Categorization ────────────────────────────────────────────────────
 
-type Category = "test" | "source" | "config" | "doc" | "other";
-
-const TEST_PATTERN = /(?:^|\/)(?:tests?|specs?|e2e|__tests__)(?:\/|$)|\.(?:test|spec)\.[^/]+$/i;
-const CONFIG_EXTS = /\.(?:toml|json|yaml|yml|lock)$/i;
-const CONFIG_NAMES =
-  /^(?:Cargo\.toml|package\.json|tsconfig.*\.json|soll\.toml|bun\.lock|Cargo\.lock)$/;
-const DOC_EXTS = /\.(?:md|mdx)$/i;
-
-function categorize(path: string): Category {
-  const basename = path.split("/").pop() ?? "";
-  if (TEST_PATTERN.test(path)) return "test";
-  if (DOC_EXTS.test(path)) return "doc";
-  if (CONFIG_NAMES.test(basename) || CONFIG_EXTS.test(path)) return "config";
-  if (/\.(?:rs|ts|tsx|mts|cts|js|jsx|mjs|cjs|kt|kts|php)$/i.test(path)) return "source";
-  return "other";
-}
-
-interface Buckets {
-  test: string[];
-  source: string[];
-  config: string[];
-  doc: string[];
-  other: string[];
-}
-
-function bucket(files: AffectedFile[]): Buckets {
-  const out: Buckets = {
-    test: [],
-    source: [],
-    config: [],
-    doc: [],
-    other: [],
-  };
-  for (const f of files) out[categorize(f.path)].push(f.path);
-  for (const k of Object.keys(out) as (keyof Buckets)[]) out[k].sort();
-  return out;
-}
-
 // ── Output ────────────────────────────────────────────────────────────
 
 interface Summary {
@@ -175,7 +138,7 @@ function buildSummary(env: AffectedEnvelope): Summary {
     changedCount: data.changedFiles.length,
     affectedCount: data.files.length,
     packages: [...data.changedPackages].sort(),
-    buckets: bucket(data.files),
+    buckets: bucket(data.files.map((f) => f.path)),
     verifyCommand: "cargo xtask verify --affected --json",
   };
 }
