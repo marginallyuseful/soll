@@ -1,5 +1,16 @@
 import * as core from "@actions/core";
-import * as github from "@actions/github";
+import { Octokit } from "@octokit/rest";
+import { retry } from "@octokit/plugin-retry";
+import { throttling } from "@octokit/plugin-throttling";
+
+/**
+ * Octokit composed with retry + throttling plugins. The retry plugin
+ * handles 5xx and network errors with exponential backoff; the
+ * throttling plugin honours the GitHub API's primary and secondary
+ * rate limits via the `onRateLimit` / `onSecondaryRateLimit` callbacks
+ * configured below.
+ */
+const ResilientOctokit = Octokit.plugin(retry, throttling);
 
 /**
  * Owner kind for the GitHub Packages REST API. Determines which path
@@ -45,7 +56,7 @@ interface PendingDeletion extends PackageVersionRef {
   reason: DeleteReason;
 }
 
-type Octokit = ReturnType<typeof github.getOctokit>;
+type Client = InstanceType<typeof ResilientOctokit>;
 
 /**
  * Run a worker function over `items` with at most `limit` running in
@@ -79,47 +90,6 @@ async function runWithConcurrency<T>(
   }
 }
 
-/**
- * Retry transient octokit failures with exponential backoff. Network
- * blips, secondary rate limits, and 5xx responses re-resolve quickly;
- * 4xx/auth errors surface immediately so callers don't loop on
- * unrecoverable mistakes.
- */
-async function retry<T>(label: string, fn: () => Promise<T>, maxAttempts = 4): Promise<T> {
-  let lastError: unknown;
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    try {
-      return await fn();
-    } catch (error) {
-      lastError = error;
-      if (!isTransient(error) || attempt === maxAttempts) throw error;
-      const delay = 500 * 2 ** (attempt - 1);
-      core.warning(
-        `  retry ${attempt}/${maxAttempts - 1} ${label} in ${delay}ms: ${describe(error)}`,
-      );
-      await new Promise((resolve) => setTimeout(resolve, delay));
-    }
-  }
-  throw lastError;
-}
-
-function isTransient(error: unknown): boolean {
-  if (typeof error !== "object" || error === null) return false;
-  const status = (error as { status?: number }).status;
-  if (status != null && (status >= 500 || status === 429 || status === 408)) return true;
-  const message = String((error as { message?: unknown }).message ?? "");
-  return /timeout|EAI_AGAIN|ECONNRESET|ETIMEDOUT|EOF|TLS|socket hang up/i.test(message);
-}
-
-function describe(error: unknown): string {
-  if (typeof error === "object" && error !== null) {
-    const status = (error as { status?: number }).status;
-    const message = (error as { message?: string }).message ?? String(error);
-    return status != null ? `${status} ${message}` : message;
-  }
-  return String(error);
-}
-
 function isNotFound(error: unknown): boolean {
   return (
     typeof error === "object" && error !== null && (error as { status?: number }).status === 404
@@ -127,117 +97,108 @@ function isNotFound(error: unknown): boolean {
 }
 
 async function listPackages(
-  octokit: Octokit,
+  octokit: Client,
   ownerType: OwnerType,
   owner: string,
 ): Promise<{ name: string }[]> {
-  return retry("list packages", () =>
-    ownerType === "orgs"
-      ? octokit.paginate("GET /orgs/{org}/packages", {
-          org: owner,
-          package_type: "npm",
-          per_page: 100,
-        })
-      : octokit.paginate("GET /users/{username}/packages", {
-          username: owner,
-          package_type: "npm",
-          per_page: 100,
-        }),
-  );
+  return ownerType === "orgs"
+    ? octokit.paginate(octokit.rest.packages.listPackagesForOrganization, {
+        org: owner,
+        package_type: "npm",
+        per_page: 100,
+      })
+    : octokit.paginate(octokit.rest.packages.listPackagesForUser, {
+        username: owner,
+        package_type: "npm",
+        per_page: 100,
+      });
 }
 
 async function listPackageVersions(
-  octokit: Octokit,
+  octokit: Client,
   ownerType: OwnerType,
   owner: string,
   packageName: string,
 ): Promise<{ id: number; name: string }[]> {
-  return retry(`list versions of ${packageName}`, () =>
-    ownerType === "orgs"
-      ? octokit.paginate("GET /orgs/{org}/packages/{package_type}/{package_name}/versions", {
-          org: owner,
-          package_type: "npm",
-          package_name: packageName,
-          per_page: 100,
-        })
-      : octokit.paginate("GET /users/{username}/packages/{package_type}/{package_name}/versions", {
-          username: owner,
-          package_type: "npm",
-          package_name: packageName,
-          per_page: 100,
-        }),
-  );
+  return ownerType === "orgs"
+    ? octokit.paginate(octokit.rest.packages.getAllPackageVersionsForPackageOwnedByOrg, {
+        org: owner,
+        package_type: "npm",
+        package_name: packageName,
+        per_page: 100,
+      })
+    : octokit.paginate(octokit.rest.packages.getAllPackageVersionsForPackageOwnedByUser, {
+        username: owner,
+        package_type: "npm",
+        package_name: packageName,
+        per_page: 100,
+      });
 }
 
 async function deleteVersion(
-  octokit: Octokit,
+  octokit: Client,
   ownerType: OwnerType,
   owner: string,
   packageName: string,
   versionId: number,
 ): Promise<void> {
-  await retry(`delete ${packageName}@${versionId}`, async () => {
-    try {
-      if (ownerType === "orgs") {
-        await octokit.rest.packages.deletePackageVersionForOrg({
-          org: owner,
-          package_type: "npm",
-          package_name: packageName,
-          package_version_id: versionId,
-        });
-      } else {
-        await octokit.rest.packages.deletePackageVersionForUser({
-          username: owner,
-          package_type: "npm",
-          package_name: packageName,
-          package_version_id: versionId,
-        });
-      }
-    } catch (error) {
-      if (isNotFound(error)) return;
-      throw error;
+  try {
+    if (ownerType === "orgs") {
+      await octokit.rest.packages.deletePackageVersionForOrg({
+        org: owner,
+        package_type: "npm",
+        package_name: packageName,
+        package_version_id: versionId,
+      });
+    } else {
+      await octokit.rest.packages.deletePackageVersionForUser({
+        username: owner,
+        package_type: "npm",
+        package_name: packageName,
+        package_version_id: versionId,
+      });
     }
-  });
+  } catch (error) {
+    // 404 means it's already gone — idempotent retry.
+    if (isNotFound(error)) return;
+    throw error;
+  }
 }
 
 async function fetchPullRequest(
-  octokit: Octokit,
+  octokit: Client,
   owner: string,
   repo: string,
   prNumber: number,
 ): Promise<{ state: "open" | "closed"; headSha: string } | null> {
-  return retry(`fetch PR #${prNumber}`, async () => {
-    try {
-      const { data } = await octokit.rest.pulls.get({ owner, repo, pull_number: prNumber });
-      return { state: data.state as "open" | "closed", headSha: data.head.sha };
-    } catch (error) {
-      if (isNotFound(error)) return null;
-      throw error;
-    }
-  });
+  try {
+    const { data } = await octokit.rest.pulls.get({ owner, repo, pull_number: prNumber });
+    return { state: data.state as "open" | "closed", headSha: data.head.sha };
+  } catch (error) {
+    if (isNotFound(error)) return null;
+    throw error;
+  }
 }
 
 async function fetchRecentCommits(
-  octokit: Octokit,
+  octokit: Client,
   owner: string,
   repo: string,
   headSha: string,
   count: number,
 ): Promise<string[]> {
-  return retry(`commits on ${headSha.slice(0, 8)}`, async () => {
-    try {
-      const { data } = await octokit.rest.repos.listCommits({
-        owner,
-        repo,
-        sha: headSha,
-        per_page: count,
-      });
-      return data.map((c) => c.sha);
-    } catch (error) {
-      if (isNotFound(error)) return [];
-      throw error;
-    }
-  });
+  try {
+    const { data } = await octokit.rest.repos.listCommits({
+      owner,
+      repo,
+      sha: headSha,
+      per_page: count,
+    });
+    return data.map((c) => c.sha);
+  } catch (error) {
+    if (isNotFound(error)) return [];
+    throw error;
+  }
 }
 
 async function run(): Promise<void> {
@@ -257,7 +218,23 @@ async function run(): Promise<void> {
     throw new Error(`concurrency must be a positive integer, got "${concurrency}"`);
   }
 
-  const octokit = github.getOctokit(token);
+  const octokit = new ResilientOctokit({
+    auth: token,
+    throttle: {
+      onRateLimit: (retryAfter, options, _octokit, retryCount) => {
+        core.warning(
+          `Primary rate limit on ${options.method} ${options.url}; retry ${retryCount} after ${retryAfter}s`,
+        );
+        return retryCount < 3;
+      },
+      onSecondaryRateLimit: (retryAfter, options) => {
+        core.warning(
+          `Secondary rate limit on ${options.method} ${options.url}; retry after ${retryAfter}s`,
+        );
+        return true;
+      },
+    },
+  });
 
   // ── 1. List packages ───────────────────────────────────────────────
   core.info(`Listing npm packages owned by ${ownerType}/${owner}…`);
