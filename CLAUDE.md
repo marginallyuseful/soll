@@ -76,9 +76,20 @@ If you commit outside an agent session, run `cargo fmt` and `bun run format` you
 
 ## Coding conventions
 
-- Docblocks on all public structs, methods, types, and functions — explain **why** and **how**.
-- Every crate and package must have a README.md.
-- **Rust:** avoid `.clone()` — prefer borrowing, references, and lifetimes.
+Marked **[enforced]** = wired into a tool that fails the build. **[guidance]** = preference, not enforced; reviewers may flag.
+
+- **[enforced]** No `TODO`/`FIXME`/`HACK`/`XXX` comments. Blocked at the agent's tool layer (Claude hook + pi extension) and by `clippy::todo` / `clippy::unimplemented` denials in CI.
+- **[enforced]** No clones on `Copy` types and no provably-redundant `.clone()` calls. `clippy::clone_on_copy` and `clippy::redundant_clone` denied workspace-wide.
+- **[enforced]** TDD via `tdd-guard` (see TDD and formatting section).
+- **[enforced]** Formatting via oxfmt / rustfmt on save (see TDD and formatting section).
+- **[enforced]** Hook parity between `.claude/hooks.json` and `.pi/extensions/hooks.ts` (CI: `check-agent-parity`).
+- **[enforced]** Plan schema conformance (CI: `check-plans`; see `docs/plans/tasks.schema.json`).
+- **[guidance]** Docblocks on all public structs, methods, types, and functions — explain **why** and **how**. Reviewers (and the `soll-code-quality-reviewer` agent) check this.
+- **[guidance]** Every crate and package must have a README.md.
+- **[guidance]** Rust: avoid `.clone()` more broadly than the lints catch — prefer borrowing, references, and lifetimes.
+- **[guidance]** Avoid bare `unwrap()`/`expect()` outside test code unless an invariant comment justifies it.
+- **[guidance]** Use `bun scripts/{glob,grep,ls,head,tail}.ts` over raw `find`/`grep`/`ls`/`head`/`tail` in code-gen scripts.
+- **[guidance]** Use `cargo xtask verify` (or `cargo nextest-soll`) over raw `cargo nextest run`.
 
 ## Workflow
 

@@ -200,7 +200,7 @@ pub fn expand_workspace_globs(
             Some(WorkspacePackage {
                 name,
                 path: entry.clone(),
-                main_entry: pkg.main.clone(),
+                main_entry: pkg.main,
                 source_entry,
             })
         })

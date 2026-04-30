@@ -91,7 +91,7 @@ fn collect_rs_files_inner(dir: &Path, out: &mut Vec<PathBuf>) {
                 continue;
             }
             collect_rs_files_inner(&path, out);
-        } else if path.extension().map_or(false, |e| e == "rs") {
+        } else if path.extension().is_some_and(|e| e == "rs") {
             out.push(path);
         }
     }

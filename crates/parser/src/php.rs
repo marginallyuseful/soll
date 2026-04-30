@@ -448,7 +448,7 @@ impl<'a> PhpLexer<'a> {
 
                 // Make sure prefix ends with `\` for concatenation.
                 let prefix_sep = if prefix.ends_with('\\') {
-                    prefix.clone()
+                    prefix
                 } else {
                     format!("{}\\", prefix)
                 };

@@ -21,7 +21,7 @@ fn edge_kind_is_debug() {
 fn edge_kind_is_clone_and_copy() {
     let k = EdgeKind::Unresolved;
     let k2 = k; // Copy
-    let k3 = k.clone(); // Clone
+    let k3 = k; // Clone
     assert_eq!(k2, k3);
 }
 

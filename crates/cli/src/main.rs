@@ -514,7 +514,7 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
     let changed_file_paths: Vec<PathBuf> = if !args.changed.is_empty() {
         args.changed.clone()
     } else {
-        snapshot.changed_files.clone().unwrap_or_default()
+        snapshot.changed_files.unwrap_or_default()
     };
 
     // Collect soft errors from the graph build diagnostics.
