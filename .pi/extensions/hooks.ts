@@ -12,6 +12,16 @@
  *   PostToolUse Bash               → tool_result (bash)            — bun.lock drift advisory
  *   Stop                           → agent_end                     — scoped formatters: cargo fmt iff .rs touched, bun run format iff TS touched, check-generated iff soll-affecting file touched
  *   EnterWorktree                  → session_start (best-effort)   — symlink/install node_modules
+ *
+ * Claude hook parity manifest (referenced by scripts/check-hooks-parity.ts):
+ *   tdd-guard                          → runTddGuard() in tool_call
+ *   no-todo-comments.ts                → TODO_PATTERN regex in tool_call
+ *   format-on-write.ts                 → formatFile() in tool_result
+ *   check-lockfile.sh                  → checkLockfile() in tool_result
+ *   check-generated.ts                 → spawned in runStopChecks() in agent_end
+ *   setup-worktree-deps.sh             → maybeBootstrapWorktree() in session_start
+ *   cargo fmt                          → spawned in runStopChecks() in agent_end
+ *   bun run format                     → spawned in runStopChecks() in agent_end
  */
 
 import { spawn, spawnSync } from "node:child_process";
