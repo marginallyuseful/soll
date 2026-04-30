@@ -11,6 +11,7 @@
 //! design.
 
 pub mod canonical;
+pub mod emit;
 pub mod error;
 pub mod lcs;
 pub mod options;
