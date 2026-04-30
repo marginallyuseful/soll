@@ -16,6 +16,7 @@ Development task runner for verification, plan/task lifecycle, and integration t
 | Full verify | `cargo xtask verify` |
 | Scoped verify (test filter) | `cargo xtask verify --filter "parser::tests"` |
 | Scoped verify (changed files) | `cargo xtask verify --affected` |
+| Structured output for agents/CI | `cargo xtask verify --json` |
 | Post-plan verify | `cargo xtask verify --post-plan` |
 | Post-plan + mutation testing | `cargo xtask verify --post-plan --mutants` |
 | List plans | `cargo xtask plan list` |
@@ -30,10 +31,58 @@ Development task runner for verification, plan/task lifecycle, and integration t
 ## verify
 
 ```bash
-cargo xtask verify [--filter <EXPR>] [--affected] [--mutants] [--post-plan]
+cargo xtask verify [--filter <EXPR>] [--affected] [--mutants] [--post-plan] [--json]
 ```
 
 Runs the full verification pipeline. **Never run `cargo nextest run` directly** — always use this or `cargo nextest-soll`.
+
+### --json (structured output)
+
+Emits a single JSON envelope on stdout with per-step results. Designed for agents and CI consumers that want to parse failures programmatically.
+
+```jsonc
+{
+  "ok": false,                           // true iff every step passed and none were skipped
+  "duration_ms": 91659,
+  "steps": [
+    {
+      "label": "cargo clippy -- -D warnings",
+      "args":  ["cargo", "clippy", "--", "-D", "warnings"],
+      "ok": false,
+      "exit_code": 101,                  // null if killed by signal
+      "duration_ms": 3864,
+      "stdout": "...",
+      "stderr": "warning: ..."
+    }
+    // ...one entry per executed step, in lane execution order
+  ],
+  "skipped": [
+    {
+      "label": "cargo nextest run",
+      "args":  ["cargo", "nextest", "run", "--no-tests=pass"],
+      "reason": "previous step in lane failed"
+    }
+  ]
+}
+```
+
+**Behavior in `--json` mode:**
+- Per-step output is captured (not streamed). Brief progress notes (`--- label ---`) still go to stderr so long runs aren't silent.
+- Within-lane fail-fast: if a cargo step fails, later cargo steps appear in `skipped`. Same for the bun lane. Lanes run in parallel.
+- Process exits non-zero when any step fails or is skipped, so callers can branch on exit code or parse `ok`.
+
+**Examples:**
+
+```bash
+# Quick pass/fail check
+cargo xtask verify --json | jq -r '.ok'
+
+# Failed step labels
+cargo xtask verify --json | jq -r '.steps[] | select(.ok == false) | .label'
+
+# Stderr of every failure (for the agent to read)
+cargo xtask verify --json | jq -r '.steps[] | select(.ok == false) | .stderr'
+```
 
 **Pipeline stages (sequential):**
 
