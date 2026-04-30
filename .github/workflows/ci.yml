@@ -85,7 +85,24 @@ jobs:
     steps:
       - uses: marginallyuseful/actions/soll-checkout@main
       - uses: ./.github/actions/mise
+      - run: bun install --frozen-lockfile
       - run: bun scripts/check-hooks-parity.ts
+
+  check-plans:
+    needs: scope
+    if: |
+      !cancelled() && (
+        contains(needs.scope.outputs.affected-files || '', '"docs/plans/') ||
+        contains(needs.scope.outputs.affected-files || '', '"scripts/check-plans.ts"') ||
+        contains(fromJSON(needs.scope.outputs.affected-jobs || '[]'), 'check-plans') ||
+        contains(fromJSON(needs.scope.outputs.affected-jobs || '[]'), '*')
+      )
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    steps:
+      - uses: marginallyuseful/actions/soll-checkout@main
+      - uses: ./.github/actions/mise
+      - run: bun install --frozen-lockfile
+      - run: bun scripts/check-plans.ts
 
   check-crates:
     needs: scope

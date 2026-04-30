@@ -1,5 +1,5 @@
 {
-  "name": "24-facts-io-optimization",
-  "brief": "docs/briefs/24-facts-io-optimization.md",
+  "$schema": "../tasks.schema.json",
+  "phases": [],
   "tasks": []
 }
