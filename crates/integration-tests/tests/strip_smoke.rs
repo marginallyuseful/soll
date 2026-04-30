@@ -49,6 +49,10 @@ fn strip_subcommand_returns_before_bytes_for_quote_only_change() {
     run(&tmp, &["git", "init", "-q"]);
     run(&tmp, &["git", "config", "user.email", "test@example.com"]);
     run(&tmp, &["git", "config", "user.name", "Test"]);
+    // Disable any inherited signing config (e.g. global 1Password / GPG hooks)
+    // so the test commit succeeds in any contributor's environment.
+    run(&tmp, &["git", "config", "commit.gpgsign", "false"]);
+    run(&tmp, &["git", "config", "tag.gpgsign", "false"]);
 
     fs::write(tmp.join("file.ts"), b"const x = 'hi';\n").unwrap();
     run(&tmp, &["git", "add", "file.ts"]);
