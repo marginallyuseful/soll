@@ -10,7 +10,7 @@
  *   PreToolUse  Write|Edit|TodoWrite → tool_call (write|edit|todo_write) — tdd-guard if installed
  *   PostToolUse Write|Edit         → tool_result (write|edit)      — format with oxfmt/rustfmt
  *   PostToolUse Bash               → tool_result (bash)            — bun.lock drift advisory
- *   Stop                           → agent_end                     — cargo fmt + bun run format + check-generated
+ *   Stop                           → agent_end                     — scoped formatters: cargo fmt iff .rs touched, bun run format iff TS touched, check-generated iff soll-affecting file touched
  *   EnterWorktree                  → session_start (best-effort)   — symlink/install node_modules
  */
 
@@ -29,6 +29,47 @@ const TODO_PATTERN = /(?:\/\/|#)\s*(?:TODO|FIXME|HACK|XXX)\b/;
 
 // Tool names that mutate code or session state and should run pre-checks.
 const MUTATING_TOOLS = new Set(["write", "edit", "todo_write"]);
+
+// ── Per-turn touched-file tracking ────────────────────────────────────────────
+
+/**
+ * Set of file extensions / special filenames written or edited during
+ * the current agent turn. Used at `agent_end` to scope the Stop hook so
+ * prose-only turns don't pay for `cargo fmt` + `bun run format` +
+ * `check-generated.ts`.
+ *
+ * Module-scoped because pi loads each extension into one closure per
+ * session; reset on `session_start` and after each `agent_end`.
+ */
+const touchedExtensions = new Set<string>();
+
+/**
+ * Record that the agent wrote or edited a file. Stores the lowercased
+ * extension when present (e.g. `.rs`), otherwise the lowercased basename
+ * so callers can match special files like `Cargo.toml` / `soll.toml`.
+ */
+function recordTouched(path: string): void {
+  const ext = extname(path).toLowerCase();
+  if (ext) {
+    touchedExtensions.add(ext);
+    return;
+  }
+  const basename = path.split("/").pop()?.toLowerCase();
+  if (basename) touchedExtensions.add(basename);
+}
+
+/**
+ * Also record special configuration filenames by basename so we can
+ * gate `check-generated.ts` on changes to `Cargo.toml` / `soll.toml`
+ * even though they have an extension. Called from `recordTouched` for
+ * paths whose basename matters beyond their extension.
+ */
+function recordSpecialBasename(path: string): void {
+  const basename = path.split("/").pop()?.toLowerCase();
+  if (basename === "cargo.toml" || basename === "soll.toml") {
+    touchedExtensions.add(basename);
+  }
+}
 
 // ── Entry point ────────────────────────────────────────────────────────
 
@@ -67,7 +108,11 @@ export default function (pi: ExtensionAPI) {
 
     if (event.toolName === "write" || event.toolName === "edit") {
       const filePath = (event.input as { path?: string })?.path;
-      if (filePath) formatFile(filePath, ctx);
+      if (filePath) {
+        recordTouched(filePath);
+        recordSpecialBasename(filePath);
+        formatFile(filePath, ctx);
+      }
     }
 
     if (event.toolName === "bash") {
@@ -75,16 +120,19 @@ export default function (pi: ExtensionAPI) {
     }
   });
 
-  // Stop — at the end of every agent turn run repo-wide formatters and
-  // generated-file freshness check, matching the Claude Stop hook.
+  // Stop — at the end of every agent turn, run formatters and the
+  // generated-file freshness check, scoped to languages actually
+  // touched in this turn (so prose-only turns are effectively free).
   pi.on("agent_end", async (_event, ctx) => {
     runStopChecks(ctx);
+    touchedExtensions.clear();
   });
 
   // EnterWorktree analogue — pi has no native worktree event, but we can
   // bootstrap node_modules on session_start when the cwd looks like a
   // freshly-checked-out worktree.
   pi.on("session_start", async (event, ctx) => {
+    touchedExtensions.clear();
     if (event.reason !== "startup" && event.reason !== "new") return;
     maybeBootstrapWorktree(ctx);
   });
@@ -234,11 +282,58 @@ function registerTestCommand(pi: ExtensionAPI): void {
       lines.push("── Skills loaded ──");
       const localSkills = join(ctx.cwd, ".claude/skills");
       check("local skills dir exists", existsSync(localSkills));
-      const superpowers = join(
-        process.env.HOME ?? "",
-        ".claude/plugins/cache/claude-plugins-official/superpowers",
-      );
-      check("superpowers cache dir exists", existsSync(superpowers));
+      const vendoredSuperpowers = join(ctx.cwd, ".pi/skills/superpowers");
+      check("vendored superpowers dir exists", existsSync(vendoredSuperpowers));
+
+      lines.push("── Stop hook: scoped formatter dispatch ──");
+      // Snapshot and clear so this probe doesn't leak into a real turn.
+      const snapshot = new Set(touchedExtensions);
+      touchedExtensions.clear();
+      try {
+        // 1. empty set → nothing should run
+        check("empty turn: cargo fmt would skip", !touchedExtensions.has(".rs"));
+        check(
+          "empty turn: bun run format would skip",
+          !Array.from(TS_EXTS).some((e) => touchedExtensions.has(e)),
+        );
+
+        // 2. .rs touch → cargo fmt + check-generated
+        recordTouched("crates/cli/src/main.rs");
+        check("after .rs touch: cargo fmt would run", touchedExtensions.has(".rs"));
+        check("after .rs touch: check-generated would run", touchedExtensions.has(".rs"));
+        touchedExtensions.clear();
+
+        // 3. TS touch → bun run format only
+        recordTouched("packages/foo/src/index.ts");
+        check(
+          "after .ts touch: bun run format would run",
+          Array.from(TS_EXTS).some((e) => touchedExtensions.has(e)),
+        );
+        check("after .ts touch: cargo fmt would skip", !touchedExtensions.has(".rs"));
+        touchedExtensions.clear();
+
+        // 4. Cargo.toml touch → check-generated only
+        recordTouched("Cargo.toml");
+        recordSpecialBasename("Cargo.toml");
+        check(
+          "after Cargo.toml touch: check-generated would run",
+          touchedExtensions.has("cargo.toml"),
+        );
+        check("after Cargo.toml touch: cargo fmt would skip", !touchedExtensions.has(".rs"));
+        touchedExtensions.clear();
+
+        // 5. .md touch → nothing
+        recordTouched("docs/codebase-context.md");
+        check("after .md touch: cargo fmt would skip", !touchedExtensions.has(".rs"));
+        check(
+          "after .md touch: bun run format would skip",
+          !Array.from(TS_EXTS).some((e) => touchedExtensions.has(e)),
+        );
+      } finally {
+        // Restore the real per-turn state so the rest of the session is unaffected.
+        touchedExtensions.clear();
+        for (const ext of snapshot) touchedExtensions.add(ext);
+      }
 
       const summary = `\nsoll /test-hooks: ${pass} passed, ${fail} failed\n` + lines.join("\n");
       // Stream to stdout so the full report is visible in the TUI scrollback.
@@ -415,42 +510,62 @@ function checkLockfile(ctx: ExtensionContext): void {
 // ── Stop hook ──────────────────────────────────────────────────────────
 
 /**
- * Run the same checks the Claude Stop hook runs at end of turn:
- * cargo fmt, bun run format, and (when soll.toml has [plugins.generated])
- * the generated-file freshness check.
+ * Run end-of-turn checks scoped to what was actually touched in this turn.
  *
- * Each step has its own timeout and surfaces failures through ctx.ui so
- * formatting issues are visible without disrupting the TUI.
+ * Decision rules (each step independent):
+ *   `cargo fmt`           runs iff `.rs` was written/edited.
+ *   `bun run format`      runs iff any TS-family extension was touched
+ *                         (.ts/.tsx/.mts/.cts/.js/.jsx/.mjs/.cjs/.mdx).
+ *   `check-generated.ts`  runs iff a soll-affecting file was touched
+ *                         (.rs, Cargo.toml, soll.toml) AND `soll.toml`
+ *                         exists in cwd.
+ *
+ * If `touchedExtensions` is empty (prose-only turns, planning turns,
+ * debugging conversations), the entire hook is a no-op — no spawns,
+ * no UI noise.
+ *
+ * Each step still has its own timeout and surfaces failures through
+ * `ctx.ui` so formatting issues are visible without disrupting the TUI.
  */
 function runStopChecks(ctx: ExtensionContext): void {
-  const cwd = ctx.cwd;
+  if (touchedExtensions.size === 0) return;
 
-  const fmt = spawnSync("cargo", ["fmt"], {
-    cwd,
-    stdio: ["ignore", "pipe", "pipe"],
-    timeout: 30_000,
-  });
-  if (fmt.status !== 0 && fmt.status !== null) {
-    ctx.ui?.notify(
-      `cargo fmt failed: ${fmt.stderr?.toString().trim() || "non-zero exit"}`,
-      "warning",
-    );
+  const cwd = ctx.cwd;
+  const touchedRust = touchedExtensions.has(".rs");
+  const touchedTs = Array.from(TS_EXTS).some((ext) => touchedExtensions.has(ext));
+  const touchedSollAffecting =
+    touchedRust || touchedExtensions.has("cargo.toml") || touchedExtensions.has("soll.toml");
+
+  if (touchedRust) {
+    const fmt = spawnSync("cargo", ["fmt"], {
+      cwd,
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: 30_000,
+    });
+    if (fmt.status !== 0 && fmt.status !== null) {
+      ctx.ui?.notify(
+        `cargo fmt failed: ${fmt.stderr?.toString().trim() || "non-zero exit"}`,
+        "warning",
+      );
+    }
   }
 
-  const bunFmt = spawnSync("bun", ["run", "format"], {
-    cwd,
-    stdio: ["ignore", "pipe", "pipe"],
-    timeout: 30_000,
-  });
-  if (bunFmt.status !== 0 && bunFmt.status !== null) {
-    ctx.ui?.notify(
-      `bun run format failed: ${bunFmt.stderr?.toString().trim() || "non-zero exit"}`,
-      "warning",
-    );
+  if (touchedTs) {
+    const bunFmt = spawnSync("bun", ["run", "format"], {
+      cwd,
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: 30_000,
+    });
+    if (bunFmt.status !== 0 && bunFmt.status !== null) {
+      ctx.ui?.notify(
+        `bun run format failed: ${bunFmt.stderr?.toString().trim() || "non-zero exit"}`,
+        "warning",
+      );
+    }
   }
 
   const checkScript = join(cwd, ".claude/scripts/check-generated.ts");
-  if (existsSync(join(cwd, "soll.toml")) && existsSync(checkScript)) {
+  if (touchedSollAffecting && existsSync(join(cwd, "soll.toml")) && existsSync(checkScript)) {
     const gen = spawnSync("bun", [checkScript], {
       cwd,
       stdio: ["ignore", "pipe", "pipe"],
