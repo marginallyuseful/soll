@@ -277,3 +277,79 @@ impl<T: Serialize> CliResponse<T> {
         println!("{json}");
     }
 }
+
+/// Per-invocation timing for the `soll strip` subcommand.
+///
+/// Smaller than the import-graph [`Timing`] struct because strip operates on
+/// a single file pair and has no graph or store stages.
+#[derive(Debug, Serialize, Default, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct StripTiming {
+    /// Wall-clock time for the entire `strip` invocation in milliseconds.
+    pub total_ms: u64,
+    /// Time spent parsing both before and after sources in milliseconds.
+    pub parse_ms: u64,
+    /// Time spent in canonicalise + pair-walk + LCS in milliseconds.
+    pub diff_ms: u64,
+    /// Time spent in byte-range emit in milliseconds.
+    pub emit_ms: u64,
+}
+
+/// Output payload for the `soll strip` subcommand.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StripData {
+    /// The path that was stripped (root-relative).
+    pub path: String,
+    /// The stripped output, as a UTF-8 string.
+    ///
+    /// Non-UTF-8 inputs are rejected at parse time, so the output is always
+    /// valid UTF-8 by construction.
+    pub stripped: String,
+    /// Sum of byte-range lengths emitted from the after file.
+    pub essential_bytes: u64,
+    /// Total length of the stripped output in bytes.
+    pub total_bytes: u64,
+}
+
+/// JSON envelope returned by `soll strip`.
+///
+/// Parallel to [`CliResponse<T>`] but uses [`StripTiming`] in place of the
+/// import-graph [`Timing`] struct.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StripCliResponse {
+    pub ok: bool,
+    pub data: Option<StripData>,
+    pub errors: Vec<CliError>,
+    pub timing: StripTiming,
+}
+
+impl StripCliResponse {
+    /// Constructs a successful response.
+    pub fn ok(data: StripData, timing: StripTiming) -> Self {
+        Self {
+            ok: true,
+            data: Some(data),
+            errors: Vec::new(),
+            timing,
+        }
+    }
+
+    /// Constructs a hard-failure response.
+    pub fn err(errors: Vec<CliError>) -> Self {
+        Self {
+            ok: false,
+            data: None,
+            errors,
+            timing: StripTiming::default(),
+        }
+    }
+
+    /// Serialises the envelope to JSON and prints it to stdout.
+    pub fn print(&self) {
+        let json =
+            serde_json::to_string(self).expect("StripCliResponse serialisation must not fail");
+        println!("{json}");
+    }
+}
