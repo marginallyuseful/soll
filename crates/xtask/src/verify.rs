@@ -1,6 +1,8 @@
 use crate::task_model;
 use clap::Args;
-use std::process::Command;
+use serde::Serialize;
+use std::process::{Command, Stdio};
+use std::time::Instant;
 
 #[derive(Args)]
 pub struct VerifyArgs {
@@ -24,6 +26,75 @@ pub struct VerifyArgs {
     /// suite if soll is unavailable or fails.
     #[arg(long, conflicts_with = "filter")]
     pub affected: bool,
+
+    /// Emit a single JSON envelope with per-step results to stdout.
+    ///
+    /// Captures stdout/stderr of every step instead of streaming them.
+    /// Brief progress notes still go to stderr so long runs aren't silent.
+    /// In JSON mode, every step in a lane runs even if a previous step
+    /// failed (within-lane fail-fast still applies; cross-lane is parallel
+    /// like the default mode). Designed for agents and CI consumers that
+    /// want structured failure data.
+    #[arg(long)]
+    pub json: bool,
+}
+
+/// Result of executing a single verification step. Serialized as part of
+/// the `--json` envelope. `stdout`/`stderr` are captured verbatim from the
+/// child process; `duration_ms` is wall-clock time.
+#[derive(Debug, Clone, Serialize)]
+pub struct StepOutcome {
+    pub label: String,
+    pub args: Vec<String>,
+    pub ok: bool,
+    /// Process exit code, or `null` if the process was killed by a signal.
+    pub exit_code: Option<i32>,
+    pub duration_ms: u128,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+/// A step that was queued but never started, typically because a prior
+/// step in the same lane failed (within-lane fail-fast).
+#[derive(Debug, Clone, Serialize)]
+pub struct SkippedStep {
+    pub label: String,
+    pub args: Vec<String>,
+    pub reason: String,
+}
+
+/// Top-level JSON envelope emitted by `cargo xtask verify --json`.
+///
+/// Stable shape consumers can rely on:
+/// - `ok` is true iff every executed step succeeded *and* no steps were
+///   skipped due to upstream failure.
+/// - `steps` preserves execution order within each lane; cross-lane order
+///   is undefined (cargo and bun lanes run in parallel).
+/// - `skipped` is empty unless one or more steps bailed out.
+#[derive(Debug, Clone, Serialize)]
+pub struct VerifyEnvelope {
+    pub ok: bool,
+    pub duration_ms: u128,
+    pub steps: Vec<StepOutcome>,
+    pub skipped: Vec<SkippedStep>,
+}
+
+impl VerifyEnvelope {
+    /// Build an envelope from collected outcomes, deriving `ok` from the
+    /// step results. Pure function for testability.
+    pub fn from_parts(
+        steps: Vec<StepOutcome>,
+        skipped: Vec<SkippedStep>,
+        duration_ms: u128,
+    ) -> Self {
+        let ok = skipped.is_empty() && steps.iter().all(|s| s.ok);
+        Self {
+            ok,
+            duration_ms,
+            steps,
+            skipped,
+        }
+    }
 }
 
 #[derive(Debug, PartialEq, Clone)]
@@ -221,6 +292,9 @@ fn build_verify_steps(
 }
 
 pub fn run(args: VerifyArgs) -> Result<(), String> {
+    if args.json {
+        return run_json(args);
+    }
     let affected = if args.affected {
         match crate::affected::compute_affected_targets() {
             Ok(crate::affected::AffectedTargets::FilterExpression(expr)) => {
@@ -313,6 +387,160 @@ fn run_step(label: &str, args: &[String]) -> Result<(), String> {
             "'{label}' failed with exit code {}",
             status.code().unwrap_or(-1)
         ))
+    }
+}
+
+/// Execute a step, capturing stdout/stderr instead of streaming them.
+///
+/// Used by `--json` mode so per-step output is included in the envelope.
+/// A short progress note (`--- label ---`) is still written to stderr so
+/// long runs show liveness in interactive terminals.
+fn run_step_capture(label: &str, args: &[String]) -> StepOutcome {
+    eprintln!("--- {label} ---");
+    let started = Instant::now();
+    let result = Command::new(&args[0])
+        .args(&args[1..])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output();
+    let duration_ms = started.elapsed().as_millis();
+
+    match result {
+        Ok(output) => StepOutcome {
+            label: label.to_string(),
+            args: args.to_vec(),
+            ok: output.status.success(),
+            exit_code: output.status.code(),
+            duration_ms,
+            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        },
+        Err(e) => StepOutcome {
+            label: label.to_string(),
+            args: args.to_vec(),
+            ok: false,
+            exit_code: None,
+            duration_ms,
+            stdout: String::new(),
+            stderr: format!("failed to spawn process: {e}"),
+        },
+    }
+}
+
+/// Run a lane (cargo or bun) of steps with within-lane fail-fast,
+/// returning every step's outcome and any steps that were skipped because
+/// an earlier step in the lane failed.
+fn run_lane_capture(steps: &[VerifyStep]) -> (Vec<StepOutcome>, Vec<SkippedStep>) {
+    let mut outcomes: Vec<StepOutcome> = Vec::with_capacity(steps.len());
+    let mut skipped: Vec<SkippedStep> = Vec::new();
+    let mut bailed = false;
+    for step in steps {
+        if bailed {
+            skipped.push(SkippedStep {
+                label: step.label.clone(),
+                args: step.args.clone(),
+                reason: "previous step in lane failed".to_string(),
+            });
+            continue;
+        }
+        let outcome = run_step_capture(&step.label, &step.args);
+        if !outcome.ok {
+            bailed = true;
+        }
+        outcomes.push(outcome);
+    }
+    (outcomes, skipped)
+}
+
+/// JSON-mode entry point. Mirrors `run`'s lane partitioning but captures
+/// every step's output and emits a single `VerifyEnvelope` to stdout.
+/// Returns Err only when arg validation fails; an envelope with `ok:false`
+/// is the success signal that *we ran* — the consumer reads `ok` to know
+/// whether the verify itself passed.
+fn run_json(args: VerifyArgs) -> Result<(), String> {
+    let started = Instant::now();
+
+    let affected = if args.affected {
+        match crate::affected::compute_affected_targets() {
+            Ok(crate::affected::AffectedTargets::FilterExpression(expr)) => {
+                eprintln!("--- soll: file-level filter: {expr} ---");
+                AffectedScope::Filter(expr)
+            }
+            Ok(crate::affected::AffectedTargets::Packages(packages)) => {
+                if packages.is_empty() {
+                    eprintln!("--- soll: no affected crates, skipping nextest ---");
+                } else {
+                    eprintln!(
+                        "--- soll: {} affected crate(s): {} ---",
+                        packages.len(),
+                        packages.join(", ")
+                    );
+                }
+                AffectedScope::Packages(packages)
+            }
+            Err(e) => {
+                eprintln!("--- warning: soll affected failed: {e}, falling back to full suite ---");
+                AffectedScope::None
+            }
+        }
+    } else {
+        AffectedScope::None
+    };
+
+    let steps = build_verify_steps(
+        args.filter.as_deref(),
+        args.mutants,
+        args.post_plan,
+        &affected,
+    )?;
+
+    let (bun_steps, cargo_steps): (Vec<_>, Vec<_>) = steps
+        .iter()
+        .partition(|s| s.args.first().is_some_and(|a| a == "bun"));
+    let bun_steps: Vec<VerifyStep> = bun_steps.into_iter().cloned().collect();
+    let cargo_steps: Vec<VerifyStep> = cargo_steps.into_iter().cloned().collect();
+
+    let bun_handle = if !bun_steps.is_empty() {
+        Some(std::thread::spawn(
+            move || -> (Vec<StepOutcome>, Vec<SkippedStep>) { run_lane_capture(&bun_steps) },
+        ))
+    } else {
+        None
+    };
+
+    let (cargo_outcomes, cargo_skipped) = run_lane_capture(&cargo_steps);
+
+    let (bun_outcomes, bun_skipped) = match bun_handle {
+        Some(h) => h
+            .join()
+            .map_err(|_| "bun verification thread panicked".to_string())?,
+        None => (Vec::new(), Vec::new()),
+    };
+
+    let mut all_outcomes = cargo_outcomes;
+    all_outcomes.extend(bun_outcomes);
+    let mut all_skipped = cargo_skipped;
+    all_skipped.extend(bun_skipped);
+
+    if args.mutants && all_outcomes.iter().all(|o| o.ok) && all_skipped.is_empty() {
+        if let Ok(workspace_root) = task_model::find_workspace_root() {
+            let ts = task_model::stamp_mutants_watermark(&workspace_root)?;
+            eprintln!("--- mutants watermark stamped: {ts} ---");
+        }
+    }
+
+    let envelope =
+        VerifyEnvelope::from_parts(all_outcomes, all_skipped, started.elapsed().as_millis());
+    let json = serde_json::to_string_pretty(&envelope)
+        .map_err(|e| format!("failed to serialize verify envelope: {e}"))?;
+    println!("{json}");
+
+    if envelope.ok {
+        Ok(())
+    } else {
+        // Non-zero exit even though we successfully *ran*, so callers
+        // (CI, agents) can also branch on exit code without parsing JSON.
+        Err("one or more verify steps failed (see JSON envelope on stdout)".to_string())
     }
 }
 
@@ -669,5 +897,153 @@ mod tests {
         let steps = build_verify_steps(None, false, false, &scope).unwrap();
         let nextest = &steps[2];
         assert!(nextest.label.contains("rust::"));
+    }
+
+    // ── JSON envelope tests ─────────────────────────────────────────────────────────────────
+
+    fn ok_outcome(label: &str) -> StepOutcome {
+        StepOutcome {
+            label: label.to_string(),
+            args: vec!["cargo".into(), "fmt".into()],
+            ok: true,
+            exit_code: Some(0),
+            duration_ms: 100,
+            stdout: String::new(),
+            stderr: String::new(),
+        }
+    }
+
+    fn fail_outcome(label: &str) -> StepOutcome {
+        StepOutcome {
+            label: label.to_string(),
+            args: vec!["cargo".into(), "clippy".into()],
+            ok: false,
+            exit_code: Some(101),
+            duration_ms: 200,
+            stdout: String::new(),
+            stderr: "warning: ...".into(),
+        }
+    }
+
+    fn skipped(label: &str) -> SkippedStep {
+        SkippedStep {
+            label: label.to_string(),
+            args: vec!["cargo".into(), "nextest".into()],
+            reason: "previous step in lane failed".into(),
+        }
+    }
+
+    #[test]
+    fn envelope_ok_when_all_steps_passed_and_none_skipped() {
+        let env = VerifyEnvelope::from_parts(vec![ok_outcome("a"), ok_outcome("b")], vec![], 1234);
+        assert!(env.ok);
+        assert_eq!(env.duration_ms, 1234);
+        assert_eq!(env.steps.len(), 2);
+        assert!(env.skipped.is_empty());
+    }
+
+    #[test]
+    fn envelope_not_ok_when_any_step_failed() {
+        let env = VerifyEnvelope::from_parts(vec![ok_outcome("a"), fail_outcome("b")], vec![], 0);
+        assert!(!env.ok);
+    }
+
+    #[test]
+    fn envelope_not_ok_when_steps_were_skipped_even_if_completed_steps_passed() {
+        let env = VerifyEnvelope::from_parts(vec![ok_outcome("a")], vec![skipped("b")], 0);
+        assert!(!env.ok);
+    }
+
+    #[test]
+    fn envelope_serializes_to_stable_shape() {
+        let env = VerifyEnvelope::from_parts(
+            vec![fail_outcome("cargo clippy")],
+            vec![skipped("cargo nextest")],
+            500,
+        );
+        let json: serde_json::Value = serde_json::to_value(&env).unwrap();
+        assert_eq!(json["ok"], false);
+        assert_eq!(json["duration_ms"], 500);
+        assert_eq!(json["steps"][0]["label"], "cargo clippy");
+        assert_eq!(json["steps"][0]["ok"], false);
+        assert_eq!(json["steps"][0]["exit_code"], 101);
+        assert_eq!(json["steps"][0]["stderr"], "warning: ...");
+        assert_eq!(json["skipped"][0]["label"], "cargo nextest");
+        assert_eq!(json["skipped"][0]["reason"], "previous step in lane failed");
+    }
+
+    #[test]
+    fn envelope_serializes_null_exit_code_when_signal_killed() {
+        let outcome = StepOutcome {
+            label: "signal-killed".into(),
+            args: vec!["cargo".into()],
+            ok: false,
+            exit_code: None,
+            duration_ms: 0,
+            stdout: String::new(),
+            stderr: String::new(),
+        };
+        let env = VerifyEnvelope::from_parts(vec![outcome], vec![], 0);
+        let json: serde_json::Value = serde_json::to_value(&env).unwrap();
+        assert!(json["steps"][0]["exit_code"].is_null());
+    }
+
+    /// `sh -c 'exit N'` is portable across Linux and macOS (where `true`
+    /// and `false` live in different prefixes). `Command::new("sh")` uses
+    /// PATH lookup which resolves on every supported platform.
+    fn shell_step(label: &str, exit_code: u8) -> VerifyStep {
+        VerifyStep {
+            label: label.into(),
+            args: vec!["sh".into(), "-c".into(), format!("exit {exit_code}")],
+        }
+    }
+
+    #[test]
+    fn run_lane_capture_skips_steps_after_failure() {
+        let steps = vec![shell_step("first", 1), shell_step("second", 0)];
+        let (outcomes, skipped) = run_lane_capture(&steps);
+        assert_eq!(outcomes.len(), 1);
+        assert_eq!(outcomes[0].label, "first");
+        assert!(!outcomes[0].ok);
+        assert_eq!(outcomes[0].exit_code, Some(1));
+        assert_eq!(skipped.len(), 1);
+        assert_eq!(skipped[0].label, "second");
+        assert_eq!(skipped[0].reason, "previous step in lane failed");
+    }
+
+    #[test]
+    fn run_lane_capture_runs_all_steps_when_all_pass() {
+        let steps = vec![shell_step("first", 0), shell_step("second", 0)];
+        let (outcomes, skipped) = run_lane_capture(&steps);
+        assert_eq!(outcomes.len(), 2);
+        assert!(outcomes.iter().all(|o| o.ok));
+        assert_eq!(outcomes[0].exit_code, Some(0));
+        assert!(skipped.is_empty());
+    }
+
+    #[test]
+    fn run_step_capture_records_stdout_and_stderr() {
+        let outcome = run_step_capture(
+            "echo-and-err",
+            &[
+                "sh".into(),
+                "-c".into(),
+                "printf hello; printf world 1>&2; exit 0".into(),
+            ],
+        );
+        assert!(outcome.ok);
+        assert_eq!(outcome.exit_code, Some(0));
+        assert_eq!(outcome.stdout, "hello");
+        assert_eq!(outcome.stderr, "world");
+        assert_eq!(outcome.label, "echo-and-err");
+    }
+
+    #[test]
+    fn run_step_capture_handles_spawn_failure_gracefully() {
+        let outcome =
+            run_step_capture("missing-binary", &["this-binary-does-not-exist-xyz".into()]);
+        assert!(!outcome.ok);
+        assert_eq!(outcome.exit_code, None);
+        assert!(outcome.stderr.contains("failed to spawn"));
     }
 }
