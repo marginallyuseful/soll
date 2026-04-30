@@ -11,7 +11,7 @@ use std::path::PathBuf;
 
 /// Build a graph from in-memory TS files rooted at `/p`.
 fn build(fs: &MemoryFs, files: &[&str]) -> soll_graph::facts_pipeline::GraphBuildResult {
-    let paths: Vec<PathBuf> = files.iter().map(|s| PathBuf::from(s)).collect();
+    let paths: Vec<PathBuf> = files.iter().map(PathBuf::from).collect();
     let topology = WorkspaceTopology::empty();
     let input = PipelineInput {
         files: &paths,

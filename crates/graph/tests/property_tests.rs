@@ -86,7 +86,7 @@ proptest! {
         // Create S (single file) and T (all files)
         let s_idx = subset_idx % ids.len();
         let s = vec![ids[s_idx]];
-        let t: Vec<FileId> = ids.clone();
+        let t: Vec<FileId> = ids;
 
         let affected_s = AffectedSet::compute(&s, &graph);
         let affected_t = AffectedSet::compute(&t, &graph);

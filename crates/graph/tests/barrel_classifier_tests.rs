@@ -100,7 +100,7 @@ fn barrel_classifier_only_local_exports_not_barrel() {
     let graph = run_barrel_classifier(&fs, &["/p/src/a.ts"]);
     let node = graph.nodes().next().expect("should have one node");
     assert!(
-        !node.annotations.get(&BARREL).is_some(),
+        node.annotations.get(&BARREL).is_none(),
         "file with only local named exports should NOT be barrel"
     );
 }
@@ -113,7 +113,7 @@ fn barrel_classifier_empty_file_not_barrel() {
     let graph = run_barrel_classifier(&fs, &["/p/src/empty.ts"]);
     let node = graph.nodes().next().expect("should have one node");
     assert!(
-        !node.annotations.get(&BARREL).is_some(),
+        node.annotations.get(&BARREL).is_none(),
         "file with no exports should NOT be classified as barrel"
     );
 }

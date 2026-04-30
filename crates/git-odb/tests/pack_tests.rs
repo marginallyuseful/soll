@@ -191,7 +191,7 @@ fn read_delta_object_from_pack() {
         .unwrap();
 
     // Slightly modify the file to produce a delta.
-    let mut modified = base_content.clone();
+    let mut modified = base_content;
     modified.push_str("extra line at the end\n");
     std::fs::write(dir.path().join("big.txt"), &modified).unwrap();
     Command::new("git")

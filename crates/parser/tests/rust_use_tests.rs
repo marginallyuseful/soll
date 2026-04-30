@@ -57,7 +57,7 @@ mod rust_use {
 
     #[test]
     fn default_works() {
-        let parser = RustParser::default();
+        let parser = RustParser;
         assert_eq!(parser.languages(), &[Language::Rust]);
     }
 

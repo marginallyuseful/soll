@@ -140,7 +140,7 @@ use serde::Serialize;"#;
         // rust.cfg should be absent or empty — no cfg annotations on these items.
         let cfg: Option<HashMap<String, String>> = parsed.annotations.get(&RUST_CFG);
         assert!(
-            cfg.map_or(true, |m| m.is_empty()),
+            cfg.is_none_or(|m| m.is_empty()),
             "items without #[cfg] must not appear in rust.cfg"
         );
     }
@@ -199,7 +199,7 @@ mod b;"#;
         let overrides: Option<HashMap<String, String>> =
             parsed.annotations.get(&RUST_PATH_OVERRIDE);
         assert!(
-            overrides.map_or(true, |m| m.is_empty()),
+            overrides.is_none_or(|m| m.is_empty()),
             "mod items without #[path] must not appear in rust.path_override"
         );
     }
@@ -278,7 +278,7 @@ mod b;"#;
 
         let vis: Option<HashMap<String, String>> = parsed.annotations.get(&RUST_VISIBILITY);
         assert!(
-            vis.map_or(true, |m| m.is_empty()),
+            vis.is_none_or(|m| m.is_empty()),
             "private items must not appear in rust.visibility"
         );
     }

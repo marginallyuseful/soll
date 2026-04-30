@@ -306,7 +306,7 @@ impl TsconfigStore {
                 let config = parse_tsconfig_paths(&tsconfig_path, vfs).ok().map(Arc::new);
                 // Cache for this directory and all uncached directories below.
                 let mut cache = self.cache.borrow_mut();
-                cache.insert(dir.clone(), config.clone());
+                cache.insert(dir, config.clone());
                 for d in &uncached_dirs {
                     cache.insert(d.clone(), config.clone());
                 }

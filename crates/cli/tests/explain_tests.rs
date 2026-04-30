@@ -44,10 +44,10 @@ fn add_edge(graph: &mut ImportGraph, from: FileId, to: FileId) {
 }
 
 /// Helper: find an entry by FileId in the explain results.
-fn find_entry<'a>(
-    entries: &'a [(FileId, AffectedReason)],
+fn find_entry(
+    entries: &[(FileId, AffectedReason)],
     target: FileId,
-) -> Option<&'a (FileId, AffectedReason)> {
+) -> Option<&(FileId, AffectedReason)> {
     entries.iter().find(|(fid, _)| *fid == target)
 }
 

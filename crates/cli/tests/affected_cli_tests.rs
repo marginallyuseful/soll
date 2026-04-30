@@ -279,7 +279,7 @@ fn affected_cli_cli_response_envelope_has_required_keys() {
     assert!(json.get("errors").is_some(), "errors key must be present");
     assert!(json.get("timing").is_some(), "timing key must be present");
 
-    assert_eq!(json["ok"].as_bool().unwrap(), true);
+    assert!(json["ok"].as_bool().unwrap());
 }
 
 // ---------------------------------------------------------------------------

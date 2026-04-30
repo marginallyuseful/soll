@@ -51,7 +51,7 @@ fn build_v2_index(entries: &[(&str, u8, u32, u32)]) -> Vec<u8> {
         let consumed = buf.len() - entry_start;
         let rem = consumed % 8;
         if rem != 0 {
-            buf.extend(std::iter::repeat(0u8).take(8 - rem));
+            buf.extend(std::iter::repeat_n(0u8, 8 - rem));
         }
     }
 

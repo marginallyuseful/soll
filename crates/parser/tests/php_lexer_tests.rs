@@ -43,7 +43,7 @@ mod php_lexer {
 
     #[test]
     fn default_creates_parser() {
-        let _parser = PhpParser::default();
+        let _parser = PhpParser;
     }
 
     #[test]

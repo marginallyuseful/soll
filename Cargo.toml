@@ -7,5 +7,14 @@ edition = "2021"
 license = "LicenseRef-Proprietary"
 
 [workspace.lints.clippy]
+# Block placeholder code in production: incomplete handlers should fail
+# fast at PR time, not silently in production.
 todo = "deny"
 unimplemented = "deny"
+
+# Enforce the CLAUDE.md ".clone() discipline" — start with the obvious-bug
+# subset (cloning Copy types, cloning a value that's never read again).
+# Cheap to fix when they fire and they catch real waste; the broader
+# "avoid .clone()" rule remains a stylistic preference (see CLAUDE.md).
+clone_on_copy = "deny"
+redundant_clone = "deny"
