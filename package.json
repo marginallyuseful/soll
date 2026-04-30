@@ -13,9 +13,12 @@
     "typecheck": "bun run --filter '*' typecheck",
     "format": "oxfmt packages/ sites/ crates/napi/ .github/actions/ '!.github/actions/stickydisk/**' '!.github/actions/stickydisk-mount/**' '!.github/actions/stickydisk-commit/**'",
     "format:check": "oxfmt --check packages/ sites/ crates/napi/ .github/actions/ '!.github/actions/stickydisk/**' '!.github/actions/stickydisk-mount/**' '!.github/actions/stickydisk-commit/**'",
-    "lint:hooks-parity": "bun scripts/check-hooks-parity.ts"
+    "lint:hooks-parity": "bun scripts/check-hooks-parity.ts",
+    "lint:plans": "bun scripts/check-plans.ts"
   },
   "devDependencies": {
+    "ajv": "^8.20.0",
+    "ajv-formats": "^3.0.1",
     "bun-types": "latest",
     "oxfmt": "^0.45.0",
     "typescript": "^5.0.0",

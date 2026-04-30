@@ -41,7 +41,6 @@
           "context_files": {
             "type": "array",
             "items": { "type": "string" },
-            "minItems": 1,
             "description": "Files the implementor must read. Must be sufficient to implement without guessing. [SMART: Specific + Actionable]"
           },
           "interface_contract": {
@@ -63,7 +62,6 @@
           "deliverables": {
             "type": "array",
             "items": { "type": "string" },
-            "minItems": 1,
             "description": "Exact file paths this task produces or modifies. [SMART: Specific]"
           },
           "smart": {

@@ -125,7 +125,12 @@ function loadPlans(filter?: string): ParsedPlan[] {
     }
     const tasks = plan.tasks;
     if (!Array.isArray(tasks)) {
-      console.error(`skip ${f}: no tasks[] array (older schema?)`);
+      // After the schema migration (PR #109) every plan has tasks:[]
+      // even when empty. A missing tasks[] now means a genuinely
+      // malformed file — fail loud rather than silently skip so the
+      // contributor catches it before merging.
+      console.error(`malformed plan ${f}: no tasks[] array`);
+      console.error(`run \`bun scripts/check-plans.ts\` for details`);
       continue;
     }
     const name = plan.name ?? basename(f, ".json");
