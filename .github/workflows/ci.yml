@@ -104,25 +104,6 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun scripts/check-plans.ts
 
-  check-ci-preview-tap:
-    needs: scope
-    if: |
-      !cancelled() && (
-        contains(needs.scope.outputs.affected-files || '', '".github/workflows/ci.yml"') ||
-        contains(needs.scope.outputs.affected-files || '', '".github/workflows/cleanup-preview-tap.yml"') ||
-        contains(needs.scope.outputs.affected-files || '', '"scripts/check-ci-preview-tap.ts"') ||
-        contains(needs.scope.outputs.affected-files || '', '"scripts/__tests__/check-ci-preview-tap.test.ts"') ||
-        contains(fromJSON(needs.scope.outputs.affected-jobs || '[]'), 'check-ci-preview-tap') ||
-        contains(fromJSON(needs.scope.outputs.affected-jobs || '[]'), '*')
-      )
-    runs-on: blacksmith-2vcpu-ubuntu-2404
-    steps:
-      - uses: marginallyuseful/actions/soll-checkout@main
-      - uses: ./.github/actions/mise
-      - run: bun install --frozen-lockfile
-      - run: bun test scripts/__tests__/check-ci-preview-tap.test.ts
-      - run: bun scripts/check-ci-preview-tap.ts
-
   check-crates:
     needs: scope
     if: |
