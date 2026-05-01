@@ -37,7 +37,16 @@ jobs:
         with:
           client-id: ${{ secrets.SOLL_CI_APP_ID }}
           private-key: ${{ secrets.SOLL_CI_APP_KEY }}
-          repositories: homebrew-soll-preview
+          # Token must scope to BOTH the tap (read+write Formula files
+          # and releases) and the source repo (read pulls + commits to
+          # decide which formulae/releases are still backed by an open
+          # PR head). Without `soll` here, GET /repos/.../soll/pulls/<n>
+          # returns 404 and the cleanup mis-classifies live PRs as
+          # `pr-not-found`, deleting their formulae (PR #91 mishap on
+          # 2026-05-01).
+          repositories: |
+            soll
+            homebrew-soll-preview
 
       - uses: ./.github/actions/cleanup-homebrew-tap
         with:

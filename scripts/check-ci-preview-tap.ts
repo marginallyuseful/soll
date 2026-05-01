@@ -89,7 +89,10 @@ if (job) {
         (formulaInput as string).includes("steps.meta.outputs.formula"),
       "ci.yml: formula-name must reference steps.meta.outputs.formula",
     );
-    expect(typeof binInput === "string" && binInput === formulaInput, "ci.yml: bin-name must mirror formula-name");
+    expect(
+      typeof binInput === "string" && binInput === formulaInput,
+      "ci.yml: bin-name must mirror formula-name",
+    );
     // And the metadata step must construct the soll-pr-<N> name.
     expect(
       job.steps.some((s) => (s.run ?? "").includes('FORMULA="soll-pr-')),
@@ -168,6 +171,17 @@ if (fs.existsSync(cleanupPath)) {
   expect(
     cleanupJob.steps.some((s) => s.uses === "./.github/actions/cleanup-homebrew-tap"),
     `${cleanupPath}: must invoke ./.github/actions/cleanup-homebrew-tap`,
+  );
+  // Regression guard for PR #91 (2026-05-01): the cleanup action calls
+  // GET /repos/marginallyuseful/soll/pulls/<n>, so the App token must
+  // scope to the source repo as well as the tap.
+  const tokenStep = cleanupJob.steps.find((s) =>
+    (s.uses ?? "").startsWith("actions/create-github-app-token"),
+  );
+  const reposRaw = String(tokenStep?.with?.["repositories"] ?? "");
+  expect(
+    /(^|\s)soll(\s|$)/.test(reposRaw),
+    `${cleanupPath}: create-github-app-token 'repositories' must include 'soll' (got: ${reposRaw.trim() || "<empty>"})`,
   );
 }
 
