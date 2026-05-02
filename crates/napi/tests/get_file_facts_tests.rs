@@ -56,11 +56,12 @@ fn get_file_facts_not_found_for_missing_file() {
     let fs = MemoryFs::new();
     let mut inner = build(&fs, "project", &[]);
 
-    let result = inner.get_file_facts(&["project/missing.ts".to_string()], false, &fs);
+    // Paths use the same convention as get_affected_files: absolute or root-relative.
+    let result = inner.get_file_facts(&["missing.ts".to_string()], false, &fs);
 
     assert_eq!(result.len(), 1);
     assert_eq!(result[0].status, "not_found");
-    assert_eq!(result[0].path, "project/missing.ts");
+    assert_eq!(result[0].path, "missing.ts");
     assert!(result[0].imports.is_empty());
 }
 
@@ -73,7 +74,7 @@ fn get_file_facts_resolves_imports_for_untracked_file() {
     // Add an untracked file that imports utils
     fs.add_file("project/index.ts", "import { greet } from './utils';");
 
-    let result = inner.get_file_facts(&["project/index.ts".to_string()], false, &fs);
+    let result = inner.get_file_facts(&["index.ts".to_string()], false, &fs);
 
     assert_eq!(result.len(), 1);
     assert_eq!(result[0].status, "ok");
@@ -93,7 +94,7 @@ fn get_file_facts_marks_external_package_imports() {
     fs.add_file("project/index.ts", "import { useState } from 'react';");
     let mut inner = build(&fs, "project", &["project/index.ts"]);
 
-    let result = inner.get_file_facts(&["project/index.ts".to_string()], false, &fs);
+    let result = inner.get_file_facts(&["index.ts".to_string()], false, &fs);
 
     assert_eq!(result[0].status, "ok");
     assert_eq!(result[0].imports[0].specifier, "react");
@@ -112,7 +113,7 @@ fn get_file_facts_mixed_batch_ok_and_not_found() {
     let mut inner = build(&fs, "project", &["project/a.ts"]);
 
     let result = inner.get_file_facts(
-        &["project/a.ts".to_string(), "project/missing.ts".to_string()],
+        &["a.ts".to_string(), "missing.ts".to_string()],
         false,
         &fs,
     );
@@ -129,8 +130,8 @@ fn get_file_facts_use_cache_false_produces_same_result_as_default() {
     fs.add_file("project/utils.ts", "export function foo() {}");
     let mut inner = build(&fs, "project", &["project/index.ts", "project/utils.ts"]);
 
-    let without_cache = inner.get_file_facts(&["project/index.ts".to_string()], false, &fs);
-    let with_cache_opt = inner.get_file_facts(&["project/index.ts".to_string()], true, &fs);
+    let without_cache = inner.get_file_facts(&["index.ts".to_string()], false, &fs);
+    let with_cache_opt = inner.get_file_facts(&["index.ts".to_string()], true, &fs);
 
     // Both paths should return the same logical result
     assert_eq!(without_cache[0].status, with_cache_opt[0].status);
@@ -151,7 +152,7 @@ fn get_file_facts_type_only_import_sets_kind_and_flag() {
     fs.add_file("project/types.ts", "export type Foo = string;");
     let mut inner = build(&fs, "project", &["project/types.ts"]);
 
-    let result = inner.get_file_facts(&["project/index.ts".to_string()], false, &fs);
+    let result = inner.get_file_facts(&["index.ts".to_string()], false, &fs);
 
     assert_eq!(result[0].status, "ok");
     assert_eq!(result[0].imports[0].kind, "type_only");
