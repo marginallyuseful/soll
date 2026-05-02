@@ -539,19 +539,15 @@ impl SollInner {
         vfs: &dyn Vfs,
         pipeline: &Pipeline,
     ) -> JsFileFactsEntry {
-        let p = std::path::Path::new(path);
-        // Accept three input forms: absolute (`/repo/src/foo.ts`),
-        // root-prefixed (`project/foo.ts` with root `project`), and pure
-        // root-relative (`foo.ts`). The first two are detected by checking
-        // whether the input already begins with the workspace root.
-        let abs_path = if p.starts_with(&self.root) {
-            normalize_path(p)
+        // Match the convention used by `get_affected_files`: callers pass
+        // absolute or root-relative paths. `to_root_relative` strips an
+        // absolute prefix and returns relative paths as-is.
+        let rel_path = to_root_relative(path, &self.root);
+        let abs_path = if std::path::Path::new(path).is_absolute() {
+            normalize_path(std::path::Path::new(path))
         } else {
-            normalize_path(&self.root.join(path))
+            normalize_path(&self.root.join(&rel_path))
         };
-        let rel_path = soll_core::path::RootRelativePath::from_absolute(&abs_path, &self.root)
-            .map(|r| r.as_str().to_owned())
-            .unwrap_or_else(|| path.to_owned());
 
         if use_cache {
             if let Some(entry) = self.try_cache_hit(&rel_path, &abs_path, vfs, pipeline) {
