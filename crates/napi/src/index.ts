@@ -70,6 +70,70 @@ export interface AffectedResult {
   diagnostics: Diagnostic[];
 }
 
+/**
+ * A single annotation entry on a graph node.
+ *
+ * Annotations are typed key-value metadata attached to file nodes during
+ * graph construction (e.g. barrel classification). The `value` field carries
+ * the raw postcard-serialised bytes; consumers that know the schema for a
+ * given `key` can deserialise them with the appropriate type.
+ */
+export interface JsAnnotation {
+  /** Human-readable annotation key (e.g. `"barrel"`, `"symbols"`). */
+  key: string;
+  /** Postcard-serialised value bytes. Opaque to this layer. */
+  value: number[];
+}
+
+/** A resolved import statement, as returned by `getFileFacts`. */
+export interface ResolvedImport {
+  /** The original import specifier string (e.g. `"./utils"` or `"react"`). */
+  specifier: string;
+  /** Root-relative path to the resolved file, or `null` for external/unresolved. */
+  resolvedPath: string | null;
+  /** Package name for external imports (e.g. `"react"`), or `null` otherwise. */
+  externalPackage: string | null;
+  /** Import classification. */
+  kind: "resolved" | "unresolved" | "external" | "type_only" | "dynamic" | "side_effect";
+  /** Whether this is `import type { … }` or `import { type … }`. */
+  isTypeOnly: boolean;
+}
+
+/** A single export declaration, as returned by `getFileFacts`. */
+export interface ExportRecord {
+  /** Export kind. */
+  kind: "named" | "default" | "re_export_named" | "re_export_wildcard" | "re_export_namespace";
+  /** Exported binding names visible to importers. */
+  names: string[];
+  /** Source specifier for re-exports; `null` for local exports. */
+  source: string | null;
+  /** Whether this is `export type { … }`. */
+  isTypeOnly: boolean;
+}
+
+/**
+ * One entry in the `getFileFacts` result, parallel to the input `paths` array.
+ *
+ * `status === "ok"` means the file was found and parsed successfully.
+ * `status === "not_found"` means the file does not exist on disk; `imports`,
+ * `exports`, and `annotations` are always empty in that case.
+ */
+export type FileFactsEntry =
+  | {
+      status: "ok";
+      path: string;
+      imports: ResolvedImport[];
+      exports: ExportRecord[];
+      annotations: JsAnnotation[];
+    }
+  | {
+      status: "not_found";
+      path: string;
+      imports: [];
+      exports: [];
+      annotations: [];
+    };
+
 /** A parsed @soll-generated header from a dist file. */
 export interface ParsedHeader {
   /** Root-relative source paths from @soll-source lines. */
@@ -151,6 +215,20 @@ export interface SollInstance {
    * dealing with overlays or edges.
    */
   enable(name: string): void;
+  /**
+   * Returns resolved import/export facts for each path in `paths`.
+   *
+   * `paths` may be absolute or root-relative. The result array is parallel
+   * to `paths`: index N of the result corresponds to index N of `paths`.
+   *
+   * Files that do not exist on disk return `{ status: "not_found" }` rather
+   * than throwing. The graph is never mutated.
+   *
+   * `options.useCache` defaults to `false`. When `true`, files whose content
+   * hash matches the last build are served from the blob cache without
+   * re-parsing.
+   */
+  getFileFacts(paths: string[], options?: { useCache?: boolean }): FileFactsEntry[];
 }
 
 const { platform, arch } = process;
