@@ -177,6 +177,29 @@ impl Pipeline {
         self
     }
 
+    /// Resolve a single import specifier using the specifier reducer chain.
+    ///
+    /// Iterates the registered specifier reducers in order and returns the first
+    /// non-[`SpecifierResolution::Skip`] result. Returns
+    /// [`SpecifierResolution::Unresolved`] when no reducer claims the specifier.
+    ///
+    /// Lighter-weight than [`Pipeline::execute`] — suitable for single-file
+    /// queries that do not need the full graph build machinery.
+    pub fn resolve_specifier_for_file(
+        &self,
+        specifier: &str,
+        from_file: &std::path::Path,
+        ctx: &mut ReducerContext<'_>,
+    ) -> SpecifierResolution {
+        for reducer in &self.specifier_reducers {
+            let result = reducer.resolve_specifier(specifier, from_file, ctx);
+            if result != SpecifierResolution::Skip {
+                return result;
+            }
+        }
+        SpecifierResolution::Unresolved
+    }
+
     /// Returns an iterator over the names of all registered specifier reducers.
     ///
     /// Useful for tests and diagnostics that need to verify which reducers
@@ -532,5 +555,77 @@ impl Pipeline {
             }
         }
         (SpecifierResolution::Skip, None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use soll_core::vfs::MemoryFs;
+    use soll_core::workspace::WorkspaceTopology;
+    use soll_core::{DiagnosticBag, Interner};
+    use soll_facts::types::FactsMap;
+
+    use crate::reducer::cache::ReducerCache;
+    use crate::types::ImportGraph;
+
+    use super::*;
+
+    #[allow(clippy::too_many_arguments)]
+    fn make_ctx<'a>(
+        graph: &'a mut ImportGraph,
+        facts: &'a FactsMap,
+        interner: &'a mut Interner,
+        diagnostics: &'a mut DiagnosticBag,
+        topology: &'a WorkspaceTopology,
+        reducer_cache: &'a mut ReducerCache,
+        vfs: &'a MemoryFs,
+        root: &'a Path,
+    ) -> ReducerContext<'a> {
+        ReducerContext {
+            graph,
+            facts,
+            interner,
+            vfs,
+            root,
+            diagnostics,
+            topology,
+            file_set: None,
+            extension_index: None,
+            config: None,
+            reducer_cache,
+        }
+    }
+
+    #[test]
+    fn empty_pipeline_returns_unresolved_for_any_specifier() {
+        let mut graph = ImportGraph::new();
+        let facts = FactsMap::new();
+        let mut interner = Interner::default();
+        let mut diagnostics = DiagnosticBag::new();
+        let topology = WorkspaceTopology::empty();
+        let mut reducer_cache = ReducerCache::new();
+        let vfs = MemoryFs::new();
+        let root = Path::new("project");
+
+        let pipeline = Pipeline::new();
+        let mut ctx = make_ctx(
+            &mut graph,
+            &facts,
+            &mut interner,
+            &mut diagnostics,
+            &topology,
+            &mut reducer_cache,
+            &vfs,
+            root,
+        );
+
+        let result = pipeline.resolve_specifier_for_file(
+            "./foo",
+            Path::new("project/index.ts"),
+            &mut ctx,
+        );
+        assert_eq!(result, SpecifierResolution::Unresolved);
     }
 }
