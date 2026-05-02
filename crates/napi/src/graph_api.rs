@@ -26,7 +26,7 @@ use soll_discovery::GitSourceDiscovery;
 use soll_discovery::SourceSnapshot;
 use soll_facts::custom::registry::FactCollectorRegistry;
 use soll_facts::extract::extract_file_fact;
-use soll_facts::types::{ContentHash, FactsMap};
+use soll_facts::types::FactsMap;
 use soll_graph::compose::{compose_pipeline, PluginReducers};
 use soll_graph::facts_pipeline::{FactsPipelineBuilder, GraphBuildResult, PipelineInput};
 use soll_graph::reducer::cache::ReducerCache;
@@ -50,11 +50,10 @@ use soll_store::plugin_store::{
 use soll_store::traits::BlobCache;
 #[cfg(not(test))]
 use soll_store::types::CachedAnnotation;
-use soll_store::types::CachedExportKind;
 
 use crate::conversions::{
     diagnostics_to_js, JsAffectedFile, JsAffectedResult, JsAnnotation, JsExportRecord,
-    JsFileFactsEntry, JsGetFileFactsOptions, JsGraphResult, JsResolvedImport,
+    JsFileFactsEntry, JsGraphResult, JsResolvedImport,
 };
 
 /// Input for graph construction, used by both the napi wrapper and tests.
@@ -179,8 +178,8 @@ fn resolution_to_path_and_package(
 
 /// Converts a parser-produced [`ExportRecord`] into its JS-facing mirror.
 ///
-/// Used on the fresh-extraction path where exports are still interned in the
-/// per-build interner. The cache-hit path uses [`cached_export_to_js`] instead.
+/// Resolves interned `ModuleSpecifier`/`SymbolId` ids back to strings via the
+/// per-build interner.
 ///
 /// [`ExportRecord`]: soll_parser::types::ExportRecord
 fn export_record_to_js(
@@ -210,32 +209,6 @@ fn export_record_to_js(
             .iter()
             .map(|n| interner.resolve(n.exported.0).to_owned())
             .collect(),
-        source,
-        is_type_only: exp.is_type_only,
-    }
-}
-
-/// Converts a cached [`CachedExportRecord`] into its JS-facing mirror.
-///
-/// Used on the cache-hit path where exports are stored as owned strings rather
-/// than interned ids. Mirrors [`export_record_to_js`] for interned input.
-///
-/// [`CachedExportRecord`]: soll_store::types::CachedExportRecord
-fn cached_export_to_js(exp: &soll_store::types::CachedExportRecord) -> JsExportRecord {
-    let (kind_str, source) = match &exp.kind {
-        CachedExportKind::Named => ("named", None),
-        CachedExportKind::Default => ("default", None),
-        CachedExportKind::ReExportNamed { source } => ("re_export_named", Some(source.clone())),
-        CachedExportKind::ReExportWildcard { source } => {
-            ("re_export_wildcard", Some(source.clone()))
-        }
-        CachedExportKind::ReExportNamespace { source, .. } => {
-            ("re_export_namespace", Some(source.clone()))
-        }
-    };
-    JsExportRecord {
-        kind: kind_str.to_owned(),
-        names: exp.names.iter().map(|n| n.exported.clone()).collect(),
         source,
         is_type_only: exp.is_type_only,
     }
@@ -510,32 +483,29 @@ impl SollInner {
     /// `paths` may be absolute or root-relative. The result is parallel to the
     /// input: index N of the result corresponds to index N of `paths`.
     ///
-    /// When `use_cache` is `false` (the default), every file is freshly parsed
-    /// and resolved. When `use_cache` is `true`, files whose content hash
-    /// matches the last build's manifest are served from the blob cache without
-    /// re-parsing; all others fall back to fresh extraction.
+    /// Each file is freshly parsed and resolved on every call — there is no
+    /// cache fast-path. Resolution uses the instance's topology, file-set,
+    /// extension index, and config so behaviour matches the live build.
     ///
     /// Files that do not exist on disk are returned as `{ status: "not_found" }`
     /// rather than causing an error. The graph is never mutated.
-    pub fn get_file_facts(
-        &mut self,
-        paths: &[String],
-        use_cache: bool,
-        vfs: &dyn Vfs,
-    ) -> Vec<JsFileFactsEntry> {
+    ///
+    /// **Limitation:** the pipeline is composed with [`PluginReducers::empty()`],
+    /// so plugin-contributed reducers (Kotlin, PHP, Rust, GHA, framework
+    /// aliases) are not active. Non-TS/TSX files therefore under-resolve.
+    pub fn get_file_facts(&mut self, paths: &[String], vfs: &dyn Vfs) -> Vec<JsFileFactsEntry> {
         let pipeline = compose_pipeline(&self.config, PluginReducers::empty());
         let mut results = Vec::with_capacity(paths.len());
         for path in paths {
-            let entry = self.get_single_file_facts(path, use_cache, vfs, &pipeline);
+            let entry = self.extract_fresh(path, vfs, &pipeline);
             results.push(entry);
         }
         results
     }
 
-    fn get_single_file_facts(
+    fn extract_fresh(
         &mut self,
         path: &str,
-        use_cache: bool,
         vfs: &dyn Vfs,
         pipeline: &Pipeline,
     ) -> JsFileFactsEntry {
@@ -549,129 +519,27 @@ impl SollInner {
             normalize_path(&self.root.join(&rel_path))
         };
 
-        if use_cache {
-            if let Some(entry) = self.try_cache_hit(&rel_path, &abs_path, vfs, pipeline) {
-                return entry;
-            }
-        }
-
-        self.extract_fresh(path, &rel_path, &abs_path, vfs, pipeline)
-    }
-
-    fn try_cache_hit(
-        &mut self,
-        rel_path: &str,
-        abs_path: &std::path::Path,
-        vfs: &dyn Vfs,
-        pipeline: &Pipeline,
-    ) -> Option<JsFileFactsEntry> {
-        // Requires a blob cache (only present for git-backed builds).
-        let git_cache = self.git_cache.as_ref().map(std::sync::Arc::clone)?;
-
-        // Check if this file was part of the last build.
-        let stored_hash = self
-            .result
-            .content_hashes
-            .iter()
-            .find(|(p, _)| p == rel_path)
-            .map(|(_, h)| *h)?;
-
-        // Hash the file on disk and compare.
-        let content = vfs.read(abs_path).ok()?;
-        let current_hash = ContentHash::from_bytes(&content).0;
-        if current_hash != stored_hash {
-            return None;
-        }
-
-        // Cache hit: fetch specifiers from blob store.
-        let cached = git_cache.get(&stored_hash)?;
-
-        let exports = cached.exports.iter().map(cached_export_to_js).collect();
-        let annotations = cached
-            .annotations
-            .iter()
-            .map(|a| JsAnnotation {
-                key: a.key.clone(),
-                value: a.value.clone(),
-            })
-            .collect();
-
-        // Resolve specifiers from cached string data. Reducers expect
-        // `from_file` in root-relative form (see `Pipeline::execute_inner`),
-        // so pass `rel_path` rather than the absolute path.
-        let from_file = std::path::PathBuf::from(rel_path);
-        let mut imports = Vec::with_capacity(cached.imports.len());
-        for imp in &cached.imports {
-            let mut temp_graph = ImportGraph::new();
-            let empty_facts = FactsMap::new();
-            let mut temp_diag = DiagnosticBag::new();
-            let mut ctx = ReducerContext {
-                graph: &mut temp_graph,
-                facts: &empty_facts,
-                interner: &mut self.result.interner,
-                vfs,
-                root: &self.root,
-                diagnostics: &mut temp_diag,
-                topology: &self.topology,
-                file_set: Some(&self.file_set),
-                extension_index: Some(&self.extension_index),
-                config: Some(&self.config),
-                reducer_cache: &mut self.reducer_cache,
-            };
-            let resolution =
-                pipeline.resolve_specifier_for_file(&imp.specifier, &from_file, &mut ctx);
-            let (resolved_path, external_package) =
-                resolution_to_path_and_package(&resolution, &self.result.interner);
-            imports.push(JsResolvedImport {
-                specifier: imp.specifier.clone(),
-                resolved_path,
-                external_package,
-                kind: import_kind_str(
-                    imp.is_side_effect,
-                    imp.is_dynamic,
-                    imp.is_type_only,
-                    &resolution,
-                )
-                .to_owned(),
-                is_type_only: imp.is_type_only,
-            });
-        }
-
-        Some(JsFileFactsEntry {
-            status: "ok".to_string(),
-            path: rel_path.to_string(),
-            imports,
-            exports,
-            annotations,
-        })
-    }
-
-    fn extract_fresh(
-        &mut self,
-        original_path: &str,
-        rel_path: &str,
-        abs_path: &std::path::Path,
-        vfs: &dyn Vfs,
-        pipeline: &Pipeline,
-    ) -> JsFileFactsEntry {
-        if vfs.read(abs_path).is_err() {
+        if vfs.read(&abs_path).is_err() {
             return JsFileFactsEntry {
                 status: "not_found".to_string(),
-                path: original_path.to_string(),
+                path: rel_path,
                 imports: vec![],
                 exports: vec![],
                 annotations: vec![],
+                diagnostics: vec![],
             };
         }
 
-        let rel = RootRelativePath::new(rel_path);
+        let rel = RootRelativePath::new(&rel_path);
         let file_id = FileId::from_root_relative(&rel, &mut self.result.interner);
 
         let mut diagnostics = DiagnosticBag::new();
-        let registry = FactCollectorRegistry::new();
+        // Use the same default collectors the live build uses so dynamic
+        // `import()` calls, test wiring, etc. are surfaced consistently.
+        let registry = FactCollectorRegistry::new().with_defaults();
 
         let fact = match extract_file_fact(
-            abs_path,
+            &abs_path,
             &self.root,
             file_id,
             &mut self.result.interner,
@@ -683,10 +551,11 @@ impl SollInner {
             None => {
                 return JsFileFactsEntry {
                     status: "not_found".to_string(),
-                    path: original_path.to_string(),
+                    path: rel_path,
                     imports: vec![],
                     exports: vec![],
                     annotations: vec![],
+                    diagnostics: diagnostics_to_js(&diagnostics),
                 };
             }
         };
@@ -708,22 +577,24 @@ impl SollInner {
             .collect();
 
         // Reducers expect `from_file` in root-relative form (see
-        // `Pipeline::execute_inner`), so pass `rel_path` rather than the
-        // absolute path.
-        let from_file = std::path::PathBuf::from(rel_path);
+        // `Pipeline::execute_inner`). The temp graph is required by
+        // `ReducerContext` but `resolve_specifier_for_file` only reads
+        // the resolution result — no edges are added. Hoist the temp
+        // allocations outside the per-import loop so files with many
+        // imports don't pay an allocation per specifier.
+        let from_file = std::path::PathBuf::from(&rel_path);
+        let mut temp_graph = ImportGraph::new();
+        let empty_facts = FactsMap::new();
         let mut imports = Vec::with_capacity(fact.parsed.imports.len());
         for imp in &fact.parsed.imports {
             let specifier = self.result.interner.resolve(imp.specifier.0).to_owned();
-            let mut temp_graph = ImportGraph::new();
-            let empty_facts = FactsMap::new();
-            let mut temp_diag = DiagnosticBag::new();
             let mut ctx = ReducerContext {
                 graph: &mut temp_graph,
                 facts: &empty_facts,
                 interner: &mut self.result.interner,
                 vfs,
                 root: &self.root,
-                diagnostics: &mut temp_diag,
+                diagnostics: &mut diagnostics,
                 topology: &self.topology,
                 file_set: Some(&self.file_set),
                 extension_index: Some(&self.extension_index),
@@ -750,10 +621,11 @@ impl SollInner {
 
         JsFileFactsEntry {
             status: "ok".to_string(),
-            path: rel_path.to_string(),
+            path: rel_path,
             imports,
             exports,
             annotations,
+            diagnostics: diagnostics_to_js(&diagnostics),
         }
     }
 
@@ -1358,20 +1230,18 @@ impl Soll {
     /// `paths` may be absolute or root-relative. The result array is parallel
     /// to `paths`: index N of the result corresponds to index N of `paths`.
     ///
-    /// Files that do not exist on disk return `{ status: "not_found" }` rather
-    /// than causing an error. The graph is never mutated.
+    /// Each file is freshly parsed and resolved on every call. Files that do
+    /// not exist on disk return `{ status: "not_found" }` rather than causing
+    /// an error. The graph is never mutated.
     ///
-    /// `options.useCache` defaults to `false`. When `true`, files whose content
-    /// hash matches the last build are served from the blob cache without
-    /// re-parsing.
+    /// **Limitation:** the pipeline runs only the built-in reducers composed
+    /// from `SollConfig`. Plugin-contributed reducers (Kotlin, PHP, Rust, GHA,
+    /// framework aliases) are not active, so non-TS/TSX files will under-resolve.
+    /// Use `getAffectedFiles` if you need full-fidelity resolution for those
+    /// languages.
     #[napi]
-    pub fn get_file_facts(
-        &mut self,
-        paths: Vec<String>,
-        options: Option<JsGetFileFactsOptions>,
-    ) -> napi::Result<Vec<JsFileFactsEntry>> {
-        let use_cache = options.and_then(|o| o.use_cache).unwrap_or(false);
-        Ok(self.inner.get_file_facts(&paths, use_cache, &OsFs))
+    pub fn get_file_facts(&mut self, paths: Vec<String>) -> napi::Result<Vec<JsFileFactsEntry>> {
+        Ok(self.inner.get_file_facts(&paths, &OsFs))
     }
 
     /// Parses the `@soll-generated` header from a dist file on disk.
