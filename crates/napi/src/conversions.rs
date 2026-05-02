@@ -197,17 +197,6 @@ pub fn diagnostics_to_js(bag: &soll_core::DiagnosticBag) -> Vec<JsDiagnostic> {
     bag.diagnostics().iter().map(JsDiagnostic::from).collect()
 }
 
-/// Options for the `getFileFacts` NAPI method.
-#[cfg_attr(not(test), napi_derive::napi(object))]
-#[derive(Debug, Clone, PartialEq)]
-pub struct JsGetFileFactsOptions {
-    /// When `true`, attempt to serve facts from the blob cache before parsing.
-    ///
-    /// Defaults to `false` — always parse fresh. Only set to `true` when the
-    /// caller can tolerate a stale result in exchange for lower latency.
-    pub use_cache: Option<bool>,
-}
-
 /// A resolved import statement, as returned by `getFileFacts`.
 #[cfg_attr(not(test), napi_derive::napi(object))]
 #[derive(Debug, Clone, PartialEq)]
@@ -245,12 +234,15 @@ pub struct JsExportRecord {
 /// `status == "ok"` means the file was found and parsed successfully.
 /// `status == "not_found"` means the file does not exist on disk; `imports`,
 /// `exports`, and `annotations` are always empty in that case.
+///
+/// `path` is always normalised to the workspace-root-relative form regardless
+/// of the input shape (absolute or relative).
 #[cfg_attr(not(test), napi_derive::napi(object))]
 #[derive(Debug, Clone, PartialEq)]
 pub struct JsFileFactsEntry {
     /// `"ok"` or `"not_found"`.
     pub status: String,
-    /// The path as supplied by the caller (or normalised to root-relative).
+    /// Workspace-root-relative path of the file.
     pub path: String,
     /// Resolved imports for this file. Empty when `status == "not_found"`.
     pub imports: Vec<JsResolvedImport>,
@@ -258,6 +250,12 @@ pub struct JsFileFactsEntry {
     pub exports: Vec<JsExportRecord>,
     /// Raw postcard-serialised annotation entries. Empty when `status == "not_found"`.
     pub annotations: Vec<JsAnnotation>,
+    /// Diagnostics emitted while parsing the file and resolving its imports.
+    ///
+    /// Includes parser errors (e.g. syntax errors), I/O errors that did not
+    /// abort extraction, and informational diagnostics produced by reducers
+    /// during specifier resolution. May be non-empty even when `status == "ok"`.
+    pub diagnostics: Vec<JsDiagnostic>,
 }
 
 /// Converts a [`JsSollConfig`] to a [`SollConfig`].

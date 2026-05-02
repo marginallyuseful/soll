@@ -117,6 +117,10 @@ export interface ExportRecord {
  * `status === "ok"` means the file was found and parsed successfully.
  * `status === "not_found"` means the file does not exist on disk; `imports`,
  * `exports`, and `annotations` are always empty in that case.
+ *
+ * `path` is always normalised to the workspace-root-relative form regardless
+ * of the input shape. `diagnostics` carries parser/resolver diagnostics for
+ * this file and may be non-empty even when `status === "ok"`.
  */
 export type FileFactsEntry =
   | {
@@ -125,6 +129,7 @@ export type FileFactsEntry =
       imports: ResolvedImport[];
       exports: ExportRecord[];
       annotations: JsAnnotation[];
+      diagnostics: Diagnostic[];
     }
   | {
       status: "not_found";
@@ -132,6 +137,7 @@ export type FileFactsEntry =
       imports: [];
       exports: [];
       annotations: [];
+      diagnostics: Diagnostic[];
     };
 
 /** A parsed @soll-generated header from a dist file. */
@@ -221,14 +227,16 @@ export interface SollInstance {
    * `paths` may be absolute or root-relative. The result array is parallel
    * to `paths`: index N of the result corresponds to index N of `paths`.
    *
-   * Files that do not exist on disk return `{ status: "not_found" }` rather
-   * than throwing. The graph is never mutated.
+   * Each file is freshly parsed and resolved on every call. Files that do
+   * not exist on disk return `{ status: "not_found" }` rather than throwing.
+   * The graph is never mutated.
    *
-   * `options.useCache` defaults to `false`. When `true`, files whose content
-   * hash matches the last build are served from the blob cache without
-   * re-parsing.
+   * **Limitation:** runs only the built-in reducers composed from `SollConfig`.
+   * Plugin-contributed reducers (Kotlin, PHP, Rust, GHA, framework aliases) are
+   * not active, so non-TS/TSX files will under-resolve. Use `getAffectedFiles`
+   * if you need full-fidelity resolution for those languages.
    */
-  getFileFacts(paths: string[], options?: { useCache?: boolean }): FileFactsEntry[];
+  getFileFacts(paths: string[]): FileFactsEntry[];
 }
 
 const { platform, arch } = process;
