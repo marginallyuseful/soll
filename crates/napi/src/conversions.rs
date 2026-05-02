@@ -197,6 +197,69 @@ pub fn diagnostics_to_js(bag: &soll_core::DiagnosticBag) -> Vec<JsDiagnostic> {
     bag.diagnostics().iter().map(JsDiagnostic::from).collect()
 }
 
+/// Options for the `getFileFacts` NAPI method.
+#[cfg_attr(not(test), napi_derive::napi(object))]
+#[derive(Debug, Clone, PartialEq)]
+pub struct JsGetFileFactsOptions {
+    /// When `true`, attempt to serve facts from the blob cache before parsing.
+    ///
+    /// Defaults to `false` — always parse fresh. Only set to `true` when the
+    /// caller can tolerate a stale result in exchange for lower latency.
+    pub use_cache: Option<bool>,
+}
+
+/// A resolved import statement, as returned by `getFileFacts`.
+#[cfg_attr(not(test), napi_derive::napi(object))]
+#[derive(Debug, Clone, PartialEq)]
+pub struct JsResolvedImport {
+    /// The original import specifier string (e.g. `"./utils"` or `"react"`).
+    pub specifier: String,
+    /// Root-relative path to the resolved file, or `None` for external/unresolved imports.
+    pub resolved_path: Option<String>,
+    /// Package name for external imports (e.g. `"react"`), or `None` otherwise.
+    pub external_package: Option<String>,
+    /// Classification of the import: `"resolved"`, `"unresolved"`, `"external"`,
+    /// `"type_only"`, `"dynamic"`, or `"side_effect"`.
+    pub kind: String,
+    /// Whether this import is `import type { … }` or `import { type … }`.
+    pub is_type_only: bool,
+}
+
+/// A single export declaration, as returned by `getFileFacts`.
+#[cfg_attr(not(test), napi_derive::napi(object))]
+#[derive(Debug, Clone, PartialEq)]
+pub struct JsExportRecord {
+    /// Export kind: `"named"`, `"default"`, `"re_export_named"`,
+    /// `"re_export_wildcard"`, or `"re_export_namespace"`.
+    pub kind: String,
+    /// Exported binding names (the names visible to importers).
+    pub names: Vec<String>,
+    /// Source specifier for re-exports; `None` for local exports.
+    pub source: Option<String>,
+    /// Whether this is `export type { … }`.
+    pub is_type_only: bool,
+}
+
+/// One entry in the `getFileFacts` result, parallel to the input `paths` array.
+///
+/// `status == "ok"` means the file was found and parsed successfully.
+/// `status == "not_found"` means the file does not exist on disk; `imports`,
+/// `exports`, and `annotations` are always empty in that case.
+#[cfg_attr(not(test), napi_derive::napi(object))]
+#[derive(Debug, Clone, PartialEq)]
+pub struct JsFileFactsEntry {
+    /// `"ok"` or `"not_found"`.
+    pub status: String,
+    /// The path as supplied by the caller (or normalised to root-relative).
+    pub path: String,
+    /// Resolved imports for this file. Empty when `status == "not_found"`.
+    pub imports: Vec<JsResolvedImport>,
+    /// Exports for this file. Empty when `status == "not_found"`.
+    pub exports: Vec<JsExportRecord>,
+    /// Raw postcard-serialised annotation entries. Empty when `status == "not_found"`.
+    pub annotations: Vec<JsAnnotation>,
+}
+
 /// Converts a [`JsSollConfig`] to a [`SollConfig`].
 ///
 /// Missing fields fall back to their default values from
