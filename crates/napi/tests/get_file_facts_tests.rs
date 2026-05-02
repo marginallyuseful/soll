@@ -112,10 +112,7 @@ fn get_file_facts_mixed_batch_ok_and_not_found() {
     let mut inner = build(&fs, "project", &["project/a.ts"]);
 
     let result = inner.get_file_facts(
-        &[
-            "project/a.ts".to_string(),
-            "project/missing.ts".to_string(),
-        ],
+        &["project/a.ts".to_string(), "project/missing.ts".to_string()],
         false,
         &fs,
     );
@@ -130,18 +127,17 @@ fn get_file_facts_use_cache_false_produces_same_result_as_default() {
     let mut fs = MemoryFs::new();
     fs.add_file("project/index.ts", "import { foo } from './utils';");
     fs.add_file("project/utils.ts", "export function foo() {}");
-    let mut inner = build(
-        &fs,
-        "project",
-        &["project/index.ts", "project/utils.ts"],
-    );
+    let mut inner = build(&fs, "project", &["project/index.ts", "project/utils.ts"]);
 
     let without_cache = inner.get_file_facts(&["project/index.ts".to_string()], false, &fs);
     let with_cache_opt = inner.get_file_facts(&["project/index.ts".to_string()], true, &fs);
 
     // Both paths should return the same logical result
     assert_eq!(without_cache[0].status, with_cache_opt[0].status);
-    assert_eq!(without_cache[0].imports.len(), with_cache_opt[0].imports.len());
+    assert_eq!(
+        without_cache[0].imports.len(),
+        with_cache_opt[0].imports.len()
+    );
     assert_eq!(
         without_cache[0].imports[0].specifier,
         with_cache_opt[0].imports[0].specifier
@@ -151,10 +147,7 @@ fn get_file_facts_use_cache_false_produces_same_result_as_default() {
 #[test]
 fn get_file_facts_type_only_import_sets_kind_and_flag() {
     let mut fs = MemoryFs::new();
-    fs.add_file(
-        "project/index.ts",
-        "import type { Foo } from './types';",
-    );
+    fs.add_file("project/index.ts", "import type { Foo } from './types';");
     fs.add_file("project/types.ts", "export type Foo = string;");
     let mut inner = build(&fs, "project", &["project/types.ts"]);
 

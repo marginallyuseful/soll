@@ -621,11 +621,8 @@ mod tests {
             root,
         );
 
-        let result = pipeline.resolve_specifier_for_file(
-            "./foo",
-            Path::new("project/index.ts"),
-            &mut ctx,
-        );
+        let result =
+            pipeline.resolve_specifier_for_file("./foo", Path::new("project/index.ts"), &mut ctx);
         assert_eq!(result, SpecifierResolution::Unresolved);
     }
 }
