@@ -1357,6 +1357,27 @@ impl Soll {
         Ok(self.inner.get_graph_result())
     }
 
+    /// Return resolved import/export facts for each path in `paths`.
+    ///
+    /// `paths` may be absolute or root-relative. The result array is parallel
+    /// to `paths`: index N of the result corresponds to index N of `paths`.
+    ///
+    /// Files that do not exist on disk return `{ status: "not_found" }` rather
+    /// than causing an error. The graph is never mutated.
+    ///
+    /// `options.useCache` defaults to `false`. When `true`, files whose content
+    /// hash matches the last build are served from the blob cache without
+    /// re-parsing.
+    #[napi]
+    pub fn get_file_facts(
+        &mut self,
+        paths: Vec<String>,
+        options: Option<JsGetFileFactsOptions>,
+    ) -> napi::Result<Vec<JsFileFactsEntry>> {
+        let use_cache = options.and_then(|o| o.use_cache).unwrap_or(false);
+        Ok(self.inner.get_file_facts(&paths, use_cache, &OsFs))
+    }
+
     /// Parses the `@soll-generated` header from a dist file on disk.
     ///
     /// `dist_path` is root-relative. Returns `null` when no complete
