@@ -112,11 +112,7 @@ fn get_file_facts_mixed_batch_ok_and_not_found() {
     fs.add_file("project/a.ts", "export const x = 1;");
     let mut inner = build(&fs, "project", &["project/a.ts"]);
 
-    let result = inner.get_file_facts(
-        &["a.ts".to_string(), "missing.ts".to_string()],
-        false,
-        &fs,
-    );
+    let result = inner.get_file_facts(&["a.ts".to_string(), "missing.ts".to_string()], false, &fs);
 
     assert_eq!(result.len(), 2);
     assert_eq!(result[0].status, "ok");
