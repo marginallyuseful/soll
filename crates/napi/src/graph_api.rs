@@ -20,16 +20,24 @@ use soll_core::path::{normalize_path, RootRelativePath};
 use soll_core::vfs::OsFs;
 use soll_core::vfs::Vfs;
 use soll_core::workspace::WorkspaceTopology;
-use soll_core::FileId;
+use soll_core::{DiagnosticBag, FileId};
 #[cfg(not(test))]
 use soll_discovery::GitSourceDiscovery;
 use soll_discovery::SourceSnapshot;
+use soll_facts::custom::registry::FactCollectorRegistry;
+use soll_facts::extract::extract_file_fact;
+use soll_facts::types::{ContentHash, FactsMap};
+use soll_graph::compose::{compose_pipeline, PluginReducers};
 use soll_graph::facts_pipeline::{FactsPipelineBuilder, GraphBuildResult, PipelineInput};
 use soll_graph::reducer::cache::ReducerCache;
+use soll_graph::reducer::pipeline::Pipeline;
+use soll_graph::reducer::types::{ReducerContext, SpecifierResolution};
 use soll_graph::types::{FileEdge, FileNode};
+use soll_graph::ImportGraph;
 use soll_lockfile::composite::compute_composite_hashes;
 use soll_lockfile::parser::parser_for_path;
 use soll_lockfile::types::PackageCompositeHash;
+use soll_parser::types::ExportKind;
 use soll_plugin::builtins::generated::comment_syntax::CommentSyntax;
 use soll_plugin::builtins::generated::config::GeneratedConfig;
 use soll_plugin::builtins::generated::header::{parse_header, replace_or_prepend_header};
@@ -42,9 +50,11 @@ use soll_store::plugin_store::{
 use soll_store::traits::BlobCache;
 #[cfg(not(test))]
 use soll_store::types::CachedAnnotation;
+use soll_store::types::CachedExportKind;
 
 use crate::conversions::{
-    diagnostics_to_js, JsAffectedFile, JsAffectedResult, JsAnnotation, JsGraphResult,
+    diagnostics_to_js, JsAffectedFile, JsAffectedResult, JsAnnotation, JsExportRecord,
+    JsFileFactsEntry, JsGetFileFactsOptions, JsGraphResult, JsResolvedImport,
 };
 
 /// Input for graph construction, used by both the napi wrapper and tests.
@@ -119,6 +129,116 @@ pub struct ParsedHeaderData {
     pub sources: Vec<String>,
     /// Hex hash from the `@soll-hash` line, or `None` if absent.
     pub hash: Option<String>,
+}
+
+/// Maps the booleans on an [`ImportRecord`] (or its cached mirror) and the resolved
+/// outcome to the discriminant string surfaced through the JS `kind` field.
+///
+/// The classification is intentionally narrow: side-effect imports take precedence
+/// because they have no bindings, dynamic imports next, then type-only, and finally
+/// the resolution-derived label (`resolved` / `external` / `unresolved`).
+fn import_kind_str(
+    is_side_effect: bool,
+    is_dynamic: bool,
+    is_type_only: bool,
+    resolution: &SpecifierResolution,
+) -> &'static str {
+    if is_side_effect {
+        "side_effect"
+    } else if is_dynamic {
+        "dynamic"
+    } else if is_type_only {
+        "type_only"
+    } else {
+        match resolution {
+            SpecifierResolution::Resolved { .. } => "resolved",
+            SpecifierResolution::External { .. } => "external",
+            _ => "unresolved",
+        }
+    }
+}
+
+/// Splits a [`SpecifierResolution`] into the `(resolved_path, external_package)`
+/// pair surfaced through the JS shape.
+///
+/// Resolved imports populate `resolved_path` only; external imports populate
+/// `external_package` only; unresolved or skipped imports leave both `None`.
+fn resolution_to_path_and_package(
+    resolution: &SpecifierResolution,
+    interner: &soll_core::Interner,
+) -> (Option<String>, Option<String>) {
+    match resolution {
+        SpecifierResolution::Resolved { file_id } => {
+            let path = interner.get(file_id.0).map(|s| s.to_owned());
+            (path, None)
+        }
+        SpecifierResolution::External { package_name } => (None, Some(package_name.clone())),
+        _ => (None, None),
+    }
+}
+
+/// Converts a parser-produced [`ExportRecord`] into its JS-facing mirror.
+///
+/// Used on the fresh-extraction path where exports are still interned in the
+/// per-build interner. The cache-hit path uses [`cached_export_to_js`] instead.
+///
+/// [`ExportRecord`]: soll_parser::types::ExportRecord
+fn export_record_to_js(
+    exp: &soll_parser::types::ExportRecord,
+    interner: &soll_core::Interner,
+) -> JsExportRecord {
+    let (kind_str, source) = match &exp.kind {
+        ExportKind::Named => ("named", None),
+        ExportKind::Default => ("default", None),
+        ExportKind::ReExportNamed { source } => (
+            "re_export_named",
+            Some(interner.resolve(source.0).to_owned()),
+        ),
+        ExportKind::ReExportWildcard { source } => (
+            "re_export_wildcard",
+            Some(interner.resolve(source.0).to_owned()),
+        ),
+        ExportKind::ReExportNamespace { source, .. } => (
+            "re_export_namespace",
+            Some(interner.resolve(source.0).to_owned()),
+        ),
+    };
+    JsExportRecord {
+        kind: kind_str.to_owned(),
+        names: exp
+            .names
+            .iter()
+            .map(|n| interner.resolve(n.exported.0).to_owned())
+            .collect(),
+        source,
+        is_type_only: exp.is_type_only,
+    }
+}
+
+/// Converts a cached [`CachedExportRecord`] into its JS-facing mirror.
+///
+/// Used on the cache-hit path where exports are stored as owned strings rather
+/// than interned ids. Mirrors [`export_record_to_js`] for interned input.
+///
+/// [`CachedExportRecord`]: soll_store::types::CachedExportRecord
+fn cached_export_to_js(exp: &soll_store::types::CachedExportRecord) -> JsExportRecord {
+    let (kind_str, source) = match &exp.kind {
+        CachedExportKind::Named => ("named", None),
+        CachedExportKind::Default => ("default", None),
+        CachedExportKind::ReExportNamed { source } => ("re_export_named", Some(source.clone())),
+        CachedExportKind::ReExportWildcard { source } => {
+            ("re_export_wildcard", Some(source.clone()))
+        }
+        CachedExportKind::ReExportNamespace { source, .. } => {
+            ("re_export_namespace", Some(source.clone()))
+        }
+    };
+    JsExportRecord {
+        kind: kind_str.to_owned(),
+        names: exp.names.iter().map(|n| n.exported.clone()).collect(),
+        source,
+        is_type_only: exp.is_type_only,
+    }
 }
 
 impl SollInner {
@@ -383,6 +503,262 @@ impl SollInner {
             })
             .map(|n| n.path.as_str().to_owned())
             .collect()
+    }
+
+    /// Return resolved import/export facts for each path in `paths`.
+    ///
+    /// `paths` may be absolute or root-relative. The result is parallel to the
+    /// input: index N of the result corresponds to index N of `paths`.
+    ///
+    /// When `use_cache` is `false` (the default), every file is freshly parsed
+    /// and resolved. When `use_cache` is `true`, files whose content hash
+    /// matches the last build's manifest are served from the blob cache without
+    /// re-parsing; all others fall back to fresh extraction.
+    ///
+    /// Files that do not exist on disk are returned as `{ status: "not_found" }`
+    /// rather than causing an error. The graph is never mutated.
+    pub fn get_file_facts(
+        &mut self,
+        paths: &[String],
+        use_cache: bool,
+        vfs: &dyn Vfs,
+    ) -> Vec<JsFileFactsEntry> {
+        let pipeline = compose_pipeline(&self.config, PluginReducers::empty());
+        let mut results = Vec::with_capacity(paths.len());
+        for path in paths {
+            let entry = self.get_single_file_facts(path, use_cache, vfs, &pipeline);
+            results.push(entry);
+        }
+        results
+    }
+
+    fn get_single_file_facts(
+        &mut self,
+        path: &str,
+        use_cache: bool,
+        vfs: &dyn Vfs,
+        pipeline: &Pipeline,
+    ) -> JsFileFactsEntry {
+        let p = std::path::Path::new(path);
+        // Accept three input forms: absolute (`/repo/src/foo.ts`),
+        // root-prefixed (`project/foo.ts` with root `project`), and pure
+        // root-relative (`foo.ts`). The first two are detected by checking
+        // whether the input already begins with the workspace root.
+        let abs_path = if p.starts_with(&self.root) {
+            normalize_path(p)
+        } else {
+            normalize_path(&self.root.join(path))
+        };
+        let rel_path = soll_core::path::RootRelativePath::from_absolute(&abs_path, &self.root)
+            .map(|r| r.as_str().to_owned())
+            .unwrap_or_else(|| path.to_owned());
+
+        if use_cache {
+            if let Some(entry) = self.try_cache_hit(&rel_path, &abs_path, vfs, pipeline) {
+                return entry;
+            }
+        }
+
+        self.extract_fresh(path, &rel_path, &abs_path, vfs, pipeline)
+    }
+
+    fn try_cache_hit(
+        &mut self,
+        rel_path: &str,
+        abs_path: &std::path::Path,
+        vfs: &dyn Vfs,
+        pipeline: &Pipeline,
+    ) -> Option<JsFileFactsEntry> {
+        // Requires a blob cache (only present for git-backed builds).
+        let git_cache = self.git_cache.as_ref().map(std::sync::Arc::clone)?;
+
+        // Check if this file was part of the last build.
+        let stored_hash = self
+            .result
+            .content_hashes
+            .iter()
+            .find(|(p, _)| p == rel_path)
+            .map(|(_, h)| *h)?;
+
+        // Hash the file on disk and compare.
+        let content = vfs.read(abs_path).ok()?;
+        let current_hash = ContentHash::from_bytes(&content).0;
+        if current_hash != stored_hash {
+            return None;
+        }
+
+        // Cache hit: fetch specifiers from blob store.
+        let cached = git_cache.get(&stored_hash)?;
+
+        let exports = cached.exports.iter().map(cached_export_to_js).collect();
+        let annotations = cached
+            .annotations
+            .iter()
+            .map(|a| JsAnnotation {
+                key: a.key.clone(),
+                value: a.value.clone(),
+            })
+            .collect();
+
+        // Resolve specifiers from cached string data. Reducers expect
+        // `from_file` in root-relative form (see `Pipeline::execute_inner`),
+        // so pass `rel_path` rather than the absolute path.
+        let from_file = std::path::PathBuf::from(rel_path);
+        let mut imports = Vec::with_capacity(cached.imports.len());
+        for imp in &cached.imports {
+            let mut temp_graph = ImportGraph::new();
+            let empty_facts = FactsMap::new();
+            let mut temp_diag = DiagnosticBag::new();
+            let mut ctx = ReducerContext {
+                graph: &mut temp_graph,
+                facts: &empty_facts,
+                interner: &mut self.result.interner,
+                vfs,
+                root: &self.root,
+                diagnostics: &mut temp_diag,
+                topology: &self.topology,
+                file_set: Some(&self.file_set),
+                extension_index: Some(&self.extension_index),
+                config: Some(&self.config),
+                reducer_cache: &mut self.reducer_cache,
+            };
+            let resolution =
+                pipeline.resolve_specifier_for_file(&imp.specifier, &from_file, &mut ctx);
+            let (resolved_path, external_package) =
+                resolution_to_path_and_package(&resolution, &self.result.interner);
+            imports.push(JsResolvedImport {
+                specifier: imp.specifier.clone(),
+                resolved_path,
+                external_package,
+                kind: import_kind_str(
+                    imp.is_side_effect,
+                    imp.is_dynamic,
+                    imp.is_type_only,
+                    &resolution,
+                )
+                .to_owned(),
+                is_type_only: imp.is_type_only,
+            });
+        }
+
+        Some(JsFileFactsEntry {
+            status: "ok".to_string(),
+            path: rel_path.to_string(),
+            imports,
+            exports,
+            annotations,
+        })
+    }
+
+    fn extract_fresh(
+        &mut self,
+        original_path: &str,
+        rel_path: &str,
+        abs_path: &std::path::Path,
+        vfs: &dyn Vfs,
+        pipeline: &Pipeline,
+    ) -> JsFileFactsEntry {
+        if vfs.read(abs_path).is_err() {
+            return JsFileFactsEntry {
+                status: "not_found".to_string(),
+                path: original_path.to_string(),
+                imports: vec![],
+                exports: vec![],
+                annotations: vec![],
+            };
+        }
+
+        let rel = RootRelativePath::new(rel_path);
+        let file_id = FileId::from_root_relative(&rel, &mut self.result.interner);
+
+        let mut diagnostics = DiagnosticBag::new();
+        let registry = FactCollectorRegistry::new();
+
+        let fact = match extract_file_fact(
+            abs_path,
+            &self.root,
+            file_id,
+            &mut self.result.interner,
+            vfs,
+            &mut diagnostics,
+            &registry,
+        ) {
+            Some(f) => f,
+            None => {
+                return JsFileFactsEntry {
+                    status: "not_found".to_string(),
+                    path: original_path.to_string(),
+                    imports: vec![],
+                    exports: vec![],
+                    annotations: vec![],
+                };
+            }
+        };
+
+        let exports = fact
+            .parsed
+            .exports
+            .iter()
+            .map(|e| export_record_to_js(e, &self.result.interner))
+            .collect();
+        let annotations = fact
+            .annotations
+            .raw_entries()
+            .iter()
+            .map(|a| JsAnnotation {
+                key: a.key.clone(),
+                value: a.value.clone(),
+            })
+            .collect();
+
+        // Reducers expect `from_file` in root-relative form (see
+        // `Pipeline::execute_inner`), so pass `rel_path` rather than the
+        // absolute path.
+        let from_file = std::path::PathBuf::from(rel_path);
+        let mut imports = Vec::with_capacity(fact.parsed.imports.len());
+        for imp in &fact.parsed.imports {
+            let specifier = self.result.interner.resolve(imp.specifier.0).to_owned();
+            let mut temp_graph = ImportGraph::new();
+            let empty_facts = FactsMap::new();
+            let mut temp_diag = DiagnosticBag::new();
+            let mut ctx = ReducerContext {
+                graph: &mut temp_graph,
+                facts: &empty_facts,
+                interner: &mut self.result.interner,
+                vfs,
+                root: &self.root,
+                diagnostics: &mut temp_diag,
+                topology: &self.topology,
+                file_set: Some(&self.file_set),
+                extension_index: Some(&self.extension_index),
+                config: Some(&self.config),
+                reducer_cache: &mut self.reducer_cache,
+            };
+            let resolution = pipeline.resolve_specifier_for_file(&specifier, &from_file, &mut ctx);
+            let (resolved_path, external_package) =
+                resolution_to_path_and_package(&resolution, &self.result.interner);
+            imports.push(JsResolvedImport {
+                specifier,
+                resolved_path,
+                external_package,
+                kind: import_kind_str(
+                    imp.is_side_effect,
+                    imp.is_dynamic,
+                    imp.is_type_only,
+                    &resolution,
+                )
+                .to_owned(),
+                is_type_only: imp.is_type_only,
+            });
+        }
+
+        JsFileFactsEntry {
+            status: "ok".to_string(),
+            path: rel_path.to_string(),
+            imports,
+            exports,
+            annotations,
+        }
     }
 
     /// Stamps content with a `@soll-generated` header.
