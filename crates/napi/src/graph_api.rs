@@ -15,7 +15,7 @@ use std::sync::Arc;
 use rustc_hash::FxHashSet;
 use soll_core::annotations::{Annotation, Annotations, TypeTag};
 use soll_core::config::SollConfig;
-use soll_core::path::{normalize_path, RootRelativePath, WorkspacePath};
+use soll_core::path::WorkspacePath;
 #[cfg(not(test))]
 use soll_core::vfs::OsFs;
 use soll_core::vfs::Vfs;
@@ -303,10 +303,10 @@ impl SollInner {
         let changed_ids: Vec<soll_core::FileId> = changed_files
             .iter()
             .filter_map(|path| {
-                let lookup_key = to_root_relative(path, &self.root);
+                let ws = WorkspacePath::from_input(path, &self.root);
                 self.result
                     .interner
-                    .lookup(lookup_key.as_str())
+                    .lookup(ws.as_rel_str())
                     .map(soll_core::FileId::new)
             })
             .collect();
@@ -364,20 +364,17 @@ impl SollInner {
     /// added, or deleted.
     pub fn rebuild(&mut self, changed_files: Vec<PathBuf>, vfs: &dyn Vfs) -> JsGraphResult {
         // Update file_set: remove files that no longer exist, add new ones.
-        // Changed files may be absolute or root-relative — normalize to
-        // root-relative for file_set operations, use original for VFS checks.
+        // Changed files may be absolute or root-relative — `WorkspacePath`
+        // normalises to root-relative for file_set operations; the original
+        // PathBuf is still used for VFS existence checks since the VFS may
+        // accept either form.
         for path in &changed_files {
-            let rel_key = if path.is_absolute() || path.starts_with(&self.root) {
-                // Convert absolute path to root-relative
-                RootRelativePath::from_absolute(&normalize_path(path), &self.root)
-                    .map(|r| r.as_str().to_owned())
-                    .unwrap_or_else(|| path.to_string_lossy().to_string())
-            } else {
-                path.to_string_lossy().to_string()
-            };
+            let path_str = path.to_string_lossy();
+            let rel_key = WorkspacePath::from_input(&path_str, &self.root)
+                .into_rel()
+                .as_str()
+                .to_owned();
 
-            // Check existence using the path as given (may be absolute or
-            // VFS-compatible relative)
             if !vfs.is_file(path) {
                 // File was deleted — remove from file_set
                 self.file_set.remove(&rel_key);
@@ -759,14 +756,16 @@ impl SollInner {
 
     /// Resolves a path to an existing [`FileId`], or returns `None`.
     fn resolve_file_id(&self, path: &str) -> Option<FileId> {
-        let rel = to_root_relative(path, &self.root);
-        self.result.interner.lookup(rel.as_str()).map(FileId::new)
+        let ws = WorkspacePath::from_input(path, &self.root);
+        self.result
+            .interner
+            .lookup(ws.as_rel_str())
+            .map(FileId::new)
     }
 
     /// Resolves a path to a [`FileId`], creating the node if it does not exist.
     fn resolve_or_create_node(&mut self, path: &str) -> FileId {
-        let rel = to_root_relative(path, &self.root);
-        let rel_path = RootRelativePath::new(rel);
+        let rel_path = WorkspacePath::from_input(path, &self.root).into_rel();
         let file_id = FileId::from_root_relative(&rel_path, &mut self.result.interner);
 
         if self.result.graph.node(file_id).is_none() {
@@ -1000,22 +999,6 @@ fn annotations_to_cached(annotations: &Annotations) -> Vec<CachedAnnotation> {
         .collect()
 }
 
-/// Converts a changed-file path to a root-relative string for interner lookup.
-///
-/// If the path is absolute, it is stripped of the root prefix and normalised
-/// to forward slashes via [`soll_core::path::RootRelativePath::from_absolute`].
-/// If the path is already relative, it is returned as-is (assumed root-relative).
-fn to_root_relative(path: &str, root: &std::path::Path) -> String {
-    let p = std::path::Path::new(path);
-    if p.is_absolute() {
-        soll_core::path::RootRelativePath::from_absolute(p, root)
-            .map(|r| r.as_str().to_owned())
-            .unwrap_or_else(|| path.to_owned())
-    } else {
-        path.to_owned()
-    }
-}
-
 // ── napi-exported class (excluded from test builds) ──────────────────────────
 
 /// JavaScript class wrapping the soll import graph engine.
@@ -1133,7 +1116,10 @@ impl Soll {
             .map(|n| annotations_to_cached(&n.annotations))
             .unwrap_or_default();
 
-        let rel = to_root_relative(&path, &self.inner.root);
+        let rel = WorkspacePath::from_input(&path, &self.inner.root)
+            .into_rel()
+            .as_str()
+            .to_owned();
         snapshot.nodes.push(PluginNode {
             path: rel,
             annotations: cached_annotations,
@@ -1166,8 +1152,14 @@ impl Soll {
                             nodes: Vec::new(),
                             edges: Vec::new(),
                         });
-                let from_rel = to_root_relative(&from, &self.inner.root);
-                let to_rel = to_root_relative(&to, &self.inner.root);
+                let from_rel = WorkspacePath::from_input(&from, &self.inner.root)
+                    .into_rel()
+                    .as_str()
+                    .to_owned();
+                let to_rel = WorkspacePath::from_input(&to, &self.inner.root)
+                    .into_rel()
+                    .as_str()
+                    .to_owned();
                 snapshot.edges.push(PluginEdge {
                     from: from_rel,
                     to: to_rel,
