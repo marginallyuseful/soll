@@ -583,26 +583,45 @@ impl SollInner {
         let mut temp_graph = ImportGraph::new();
         let empty_facts = FactsMap::new();
         let mut imports = Vec::with_capacity(fact.parsed.imports.len());
-        for imp in &fact.parsed.imports {
-            let specifier = self.result.interner.resolve(imp.specifier.0).to_owned();
-            let mut ctx = ReducerContext {
-                graph: &mut temp_graph,
-                facts: &empty_facts,
-                interner: &mut self.result.interner,
-                vfs,
-                root: &self.root,
-                diagnostics: &mut diagnostics,
-                topology: &self.topology,
-                file_set: Some(&self.file_set),
-                extension_index: Some(&self.extension_index),
-                config: Some(&self.config),
-                reducer_cache: &mut self.reducer_cache,
-            };
-            let resolution = pipeline.resolve_specifier_for_file(&specifier, &from_file, &mut ctx);
+
+        // Pre-resolve specifier strings into owned values so the loop below
+        // can hold `ctx` (which mutably borrows `self.result.interner`) for
+        // the entire iteration without conflicting with per-iteration interner
+        // reads.
+        let specifiers: Vec<String> = fact
+            .parsed
+            .imports
+            .iter()
+            .map(|imp| self.result.interner.resolve(imp.specifier.0).to_owned())
+            .collect();
+
+        // Hoist `ReducerContext` construction out of the loop. Constructing
+        // the context allocates nothing on its own, but it does re-borrow
+        // ~10 fields of `self` per iteration; on files with many imports
+        // (tens of thousands of total imports across a large repo) that
+        // dominates the call. With the context hoisted the loop body is
+        // just `pipeline.resolve_specifier_for_file(...)` plus the result
+        // unpacking.
+        let mut ctx = ReducerContext {
+            graph: &mut temp_graph,
+            facts: &empty_facts,
+            interner: &mut self.result.interner,
+            vfs,
+            root: &self.root,
+            diagnostics: &mut diagnostics,
+            topology: &self.topology,
+            file_set: Some(&self.file_set),
+            extension_index: Some(&self.extension_index),
+            config: Some(&self.config),
+            reducer_cache: &mut self.reducer_cache,
+        };
+
+        for (imp, specifier) in fact.parsed.imports.iter().zip(specifiers.iter()) {
+            let resolution = pipeline.resolve_specifier_for_file(specifier, &from_file, &mut ctx);
             let (resolved_path, external_package) =
-                resolution_to_path_and_package(&resolution, &self.result.interner);
+                resolution_to_path_and_package(&resolution, ctx.interner);
             imports.push(JsResolvedImport {
-                specifier,
+                specifier: specifier.clone(),
                 resolved_path,
                 external_package,
                 kind: import_kind_str(
