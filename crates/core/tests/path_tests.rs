@@ -174,3 +174,29 @@ fn workspace_path_as_rel_returns_root_relative_path_value() {
     let p = WorkspacePath::from_input("src/lib.rs", root);
     assert_eq!(p.as_rel().as_str(), "src/lib.rs");
 }
+
+#[test]
+fn workspace_path_strips_relative_root_prefix() {
+    // When both the input and root are relative — the convention used by
+    // MemoryFs-backed test fixtures — the root prefix is still stripped.
+    let root = Path::new("project");
+    let p = WorkspacePath::from_input("project/src/lib.rs", root);
+    assert_eq!(p.as_rel_str(), "src/lib.rs");
+}
+
+#[test]
+fn workspace_path_relative_input_without_root_prefix_is_preserved() {
+    // Truly root-relative input (no `root` component prefix) is taken as-is.
+    let root = Path::new("project");
+    let p = WorkspacePath::from_input("src/lib.rs", root);
+    assert_eq!(p.as_rel_str(), "src/lib.rs");
+}
+
+#[test]
+fn workspace_path_into_rel_yields_owned_root_relative() {
+    // `into_rel` consumes the WorkspacePath and yields an owned RootRelativePath
+    // that outlives the borrow on root.
+    let root = Path::new("/ws/project");
+    let rel = WorkspacePath::from_input("/ws/project/src/lib.rs", root).into_rel();
+    assert_eq!(rel.as_str(), "src/lib.rs");
+}

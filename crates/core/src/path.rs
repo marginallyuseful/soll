@@ -164,17 +164,20 @@ pub struct WorkspacePath<'a> {
 impl<'a> WorkspacePath<'a> {
     /// Build a `WorkspacePath` from any caller-supplied path string.
     ///
-    /// Accepts:
-    /// - **Absolute paths** under `root` — the `root` prefix is stripped and
-    ///   `.`/`..` components are resolved lexically before stripping.
-    /// - **Absolute paths outside `root`** — preserved verbatim as the rel
-    ///   form (the caller is responsible for handling this unusual case).
-    /// - **Root-relative paths** — used as-is.
+    /// Always tries to strip `root` from the input (after lexical
+    /// `.`/`..` normalisation). Concretely:
     ///
-    /// The resulting `as_rel_str` always uses forward slashes for portability
-    /// when derived from an absolute input. Input strings passed as relative
-    /// are not separator-converted; callers passing OS-native separators in
-    /// relative form are responsible for that themselves.
+    /// - **Absolute paths under `root`** → `root` prefix stripped, separators
+    ///   converted to forward slashes for portability.
+    /// - **Relative paths whose first components match `root`** (e.g. test
+    ///   fixtures using `"project/foo.ts"` with root `"project"`) → the same
+    ///   prefix-strip applies.
+    /// - **Anything else** (truly root-relative input, or paths outside
+    ///   `root`) → preserved verbatim as the rel form.
+    ///
+    /// The strip-prefix is implemented via `RootRelativePath::from_absolute`,
+    /// which is a misnomer — it works on any path that has `root` as a
+    /// component prefix, not just absolute ones.
     ///
     /// # Example
     /// ```
@@ -186,17 +189,22 @@ impl<'a> WorkspacePath<'a> {
     /// assert_eq!(p.to_abs(), PathBuf::from("/ws/project/src/lib.rs"));
     /// ```
     pub fn from_input(path: &str, root: &'a Path) -> Self {
-        let p = Path::new(path);
-        let rel = if p.is_absolute() {
-            // Normalise `.`/`..` then strip the root prefix. If the absolute
-            // path is not under the root, fall back to the input string so the
-            // value is still constructible.
-            RootRelativePath::from_absolute(&normalize_path(p), root)
-                .unwrap_or_else(|| RootRelativePath::new(path))
-        } else {
-            RootRelativePath::new(path)
-        };
+        // Always normalise then strip-prefix. Falls back to the input
+        // string when stripping fails (path is not under root, or is
+        // already root-relative without a root prefix).
+        let rel = RootRelativePath::from_absolute(&normalize_path(Path::new(path)), root)
+            .unwrap_or_else(|| RootRelativePath::new(path));
         Self { rel, root }
+    }
+
+    /// Consume the `WorkspacePath` and return the owned root-relative form.
+    ///
+    /// Useful when the caller needs to store the relative path beyond the
+    /// lifetime of the borrow on `root` (e.g. inserting into a hash table or
+    /// constructing a [`FileNode`]). When you only need a borrowed view,
+    /// prefer [`as_rel`](Self::as_rel) or [`as_rel_str`](Self::as_rel_str).
+    pub fn into_rel(self) -> RootRelativePath {
+        self.rel
     }
 
     /// The workspace-root-relative form (e.g. `"src/lib.rs"`).
