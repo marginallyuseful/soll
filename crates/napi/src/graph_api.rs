@@ -15,7 +15,7 @@ use std::sync::Arc;
 use rustc_hash::FxHashSet;
 use soll_core::annotations::{Annotation, Annotations, TypeTag};
 use soll_core::config::SollConfig;
-use soll_core::path::{normalize_path, RootRelativePath};
+use soll_core::path::{normalize_path, RootRelativePath, WorkspacePath};
 #[cfg(not(test))]
 use soll_core::vfs::OsFs;
 use soll_core::vfs::Vfs;
@@ -510,14 +510,12 @@ impl SollInner {
         pipeline: &Pipeline,
     ) -> JsFileFactsEntry {
         // Match the convention used by `get_affected_files`: callers pass
-        // absolute or root-relative paths. `to_root_relative` strips an
-        // absolute prefix and returns relative paths as-is.
-        let rel_path = to_root_relative(path, &self.root);
-        let abs_path = if std::path::Path::new(path).is_absolute() {
-            normalize_path(std::path::Path::new(path))
-        } else {
-            normalize_path(&self.root.join(&rel_path))
-        };
+        // absolute or root-relative paths. `WorkspacePath::from_input` accepts
+        // either form and exposes both (`as_rel_str` for interner lookups,
+        // `to_abs` for VFS reads) without making the caller juggle root.
+        let ws = WorkspacePath::from_input(path, &self.root);
+        let abs_path = ws.to_abs();
+        let rel_path = ws.as_rel_str().to_owned();
 
         if vfs.read(&abs_path).is_err() {
             return JsFileFactsEntry {
@@ -530,8 +528,7 @@ impl SollInner {
             };
         }
 
-        let rel = RootRelativePath::new(&rel_path);
-        let file_id = FileId::from_root_relative(&rel, &mut self.result.interner);
+        let file_id = FileId::from_root_relative(ws.as_rel(), &mut self.result.interner);
 
         let mut diagnostics = DiagnosticBag::new();
         // Use the same default collectors the live build uses so dynamic

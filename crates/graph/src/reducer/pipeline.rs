@@ -183,21 +183,28 @@ impl Pipeline {
     /// non-[`SpecifierResolution::Skip`] result. Returns
     /// [`SpecifierResolution::Unresolved`] when no reducer claims the specifier.
     ///
-    /// Lighter-weight than [`Pipeline::execute`] — suitable for single-file
-    /// queries that do not need the full graph build machinery.
+    /// Suitable for single-file queries (e.g. `getFileFacts`) that need the
+    /// resolution result for one specifier without running the full graph
+    /// build machinery — graph reducers, enrichment reducers, work-list
+    /// construction, and resolution-cache writes are all skipped.
+    ///
+    /// Internally delegates to the same inner reducer-walk loop used during
+    /// full-pipeline execution, so any change to dispatch semantics applies
+    /// consistently to both code paths.
     pub fn resolve_specifier_for_file(
         &self,
         specifier: &str,
         from_file: &std::path::Path,
         ctx: &mut ReducerContext<'_>,
     ) -> SpecifierResolution {
-        for reducer in &self.specifier_reducers {
-            let result = reducer.resolve_specifier(specifier, from_file, ctx);
-            if result != SpecifierResolution::Skip {
-                return result;
-            }
+        let (result, _winner) = self.try_specifier_reducers(specifier, from_file, ctx, |_, _| {});
+        match result {
+            // The full-pipeline caller treats `Skip` as `Unresolved` (it
+            // creates an `Unresolved` placeholder edge). Map here too so
+            // callers don't have to know about the internal `Skip` sentinel.
+            SpecifierResolution::Skip => SpecifierResolution::Unresolved,
+            other => other,
         }
-        SpecifierResolution::Unresolved
     }
 
     /// Returns an iterator over the names of all registered specifier reducers.
@@ -537,7 +544,11 @@ impl Pipeline {
     ///
     /// Accumulates nanoseconds per reducer into `timing_ns`. When attribution
     /// is active, the caller uses the winner name to record which reducer
-    /// resolved each specifier.
+    /// resolved each specifier. Thin adapter over [`try_specifier_reducers`]
+    /// that converts the borrowed winner name to an owned `String` for the
+    /// attribution map.
+    ///
+    /// [`try_specifier_reducers`]: Self::try_specifier_reducers
     fn resolve_specifier_timed_with_winner<'a>(
         &'a self,
         specifier: &str,
@@ -545,13 +556,39 @@ impl Pipeline {
         ctx: &mut ReducerContext<'_>,
         timing_ns: &mut HashMap<&'a str, u128>,
     ) -> (SpecifierResolution, Option<String>) {
+        let (result, winner) =
+            self.try_specifier_reducers(specifier, from_file, ctx, |name, elapsed_ns| {
+                *timing_ns.entry(name).or_insert(0) += elapsed_ns;
+            });
+        (result, winner.map(|n| n.to_owned()))
+    }
+
+    /// Walk the specifier reducer chain in order and return the first
+    /// non-[`SpecifierResolution::Skip`] result, plus the name of the
+    /// winning reducer (if any).
+    ///
+    /// `on_reducer` is invoked once per reducer attempt with the reducer
+    /// name and elapsed nanoseconds — the timed caller threads that through
+    /// to its per-reducer timing map; cheap callers pass a no-op closure
+    /// (the optimiser erases it).
+    ///
+    /// Single source of truth for "how do specifier reducers dispatch":
+    /// any change to iteration order, early-exit semantics, or `Skip`
+    /// handling lives here, not duplicated across call sites.
+    fn try_specifier_reducers<'a>(
+        &'a self,
+        specifier: &str,
+        from_file: &std::path::Path,
+        ctx: &mut ReducerContext<'_>,
+        mut on_reducer: impl FnMut(&'a str, u128),
+    ) -> (SpecifierResolution, Option<&'a str>) {
         for reducer in &self.specifier_reducers {
             let start = Instant::now();
             let result = reducer.resolve_specifier(specifier, from_file, ctx);
             let elapsed_ns = start.elapsed().as_nanos();
-            *timing_ns.entry(reducer.name()).or_insert(0) += elapsed_ns;
+            on_reducer(reducer.name(), elapsed_ns);
             if result != SpecifierResolution::Skip {
-                return (result, Some(reducer.name().to_owned()));
+                return (result, Some(reducer.name()));
             }
         }
         (SpecifierResolution::Skip, None)

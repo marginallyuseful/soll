@@ -1,8 +1,8 @@
 //! Tests for RootRelativePath — verifies creation, conversion, ordering, and trait impls.
 
-use soll_core::path::RootRelativePath;
+use soll_core::path::{RootRelativePath, WorkspacePath};
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[test]
 fn new_creates_from_string_slice() {
@@ -124,4 +124,53 @@ fn hash_allows_use_as_hashmap_key() {
     assert_eq!(map.get(&key), Some(&42));
     assert_eq!(map.get(&RootRelativePath::new("src/lib.rs")), Some(&42));
     assert_eq!(map.get(&RootRelativePath::new("src/other.rs")), None);
+}
+
+// ── WorkspacePath ────────────────────────────────────────────────────────────
+
+#[test]
+fn workspace_path_from_input_accepts_root_relative_form() {
+    let root = Path::new("/ws/project");
+    let p = WorkspacePath::from_input("src/lib.rs", root);
+    assert_eq!(p.as_rel_str(), "src/lib.rs");
+    assert_eq!(p.to_abs(), PathBuf::from("/ws/project/src/lib.rs"));
+}
+
+#[test]
+fn workspace_path_from_input_strips_root_for_absolute_input() {
+    let root = Path::new("/ws/project");
+    let p = WorkspacePath::from_input("/ws/project/src/lib.rs", root);
+    assert_eq!(p.as_rel_str(), "src/lib.rs");
+    assert_eq!(p.to_abs(), PathBuf::from("/ws/project/src/lib.rs"));
+}
+
+#[test]
+fn workspace_path_from_input_normalises_dots() {
+    // `./` and `..` segments are resolved lexically before stripping.
+    let root = Path::new("/ws/project");
+    let p = WorkspacePath::from_input("/ws/project/src/./lib.rs", root);
+    assert_eq!(p.as_rel_str(), "src/lib.rs");
+}
+
+#[test]
+fn workspace_path_from_input_falls_back_to_input_when_absolute_outside_root() {
+    // Absolute input not under the root is preserved verbatim — caller is
+    // responsible for handling the unusual case.
+    let root = Path::new("/ws/project");
+    let p = WorkspacePath::from_input("/elsewhere/foo.rs", root);
+    assert_eq!(p.as_rel_str(), "/elsewhere/foo.rs");
+}
+
+#[test]
+fn workspace_path_root_returns_anchor() {
+    let root = Path::new("/ws/project");
+    let p = WorkspacePath::from_input("src/lib.rs", root);
+    assert_eq!(p.root(), root);
+}
+
+#[test]
+fn workspace_path_as_rel_returns_root_relative_path_value() {
+    let root = Path::new("/ws/project");
+    let p = WorkspacePath::from_input("src/lib.rs", root);
+    assert_eq!(p.as_rel().as_str(), "src/lib.rs");
 }
