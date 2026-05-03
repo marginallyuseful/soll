@@ -623,6 +623,186 @@ impl SollInner {
         }
     }
 
+    /// Return resolved import/export facts for *every* file in the graph.
+    ///
+    /// `extras` is an optional list of additional file paths (absolute or
+    /// root-relative) to force-include in the result. Each extra is checked
+    /// for existence on disk via the VFS:
+    /// - **Missing files** are silently dropped — pass a known-good path or
+    ///   call `vfs.is_file` yourself first if you need to detect typos.
+    /// - **Already-in-graph files** are no-ops.
+    /// - **New files** trigger an internal [`SollInner::rebuild`], which
+    ///   adds them to the file set and re-runs the pipeline. After a
+    ///   successful add, subsequent `get_affected_files` calls also see
+    ///   them — the graph is mutated.
+    ///
+    /// Always returns the full graph; callers that want a single file should
+    /// filter the result on the JS side. Each entry has `status: "ok"` —
+    /// the `not_found` arm of [`JsFileFactsEntry`] is unused here because
+    /// missing extras are dropped before the graph walk.
+    ///
+    /// Per-entry `diagnostics` is empty in this method; the build's
+    /// aggregate diagnostics live on `self.result.diagnostics` and are
+    /// surfaced via [`SollInner::get_graph_result`]. This is the main
+    /// behaviour difference from [`get_file_facts`].
+    ///
+    /// **Limitation:** the resolver re-runs with [`PluginReducers::empty()`],
+    /// same as `get_file_facts`. Plugin-contributed reducers (Kotlin, PHP,
+    /// Rust, GHA, framework aliases) are not active. The build itself uses
+    /// the same empty plugin set in the napi binding today, so this is
+    /// consistent with `get_affected_files`.
+    pub fn get_graph(
+        &mut self,
+        extras: Option<Vec<String>>,
+        vfs: &dyn Vfs,
+    ) -> Vec<JsFileFactsEntry> {
+        // Step 0: ensure parsed_files is populated.
+        //
+        // The cold/full build populates `result.parsed_files` with each
+        // file's parsed imports/exports. The warm build (graph cache hit)
+        // restores only the graph + interner — `parsed_files` is left
+        // empty because the live graph doesn't need it. We do, so trigger
+        // an empty rebuild that runs `FactsPipelineBuilder` (which
+        // re-populates `parsed_files`). The per-file blob cache keeps
+        // parser cost minimal on unchanged files.
+        let needs_repopulate = self.result.parsed_files.is_empty() && !self.file_set.is_empty();
+        if needs_repopulate {
+            self.rebuild(Vec::new(), vfs);
+        }
+
+        // Step 1: handle extras. Filter to existing-on-disk paths that aren't
+        // already in the graph, then trigger a single rebuild for the new ones.
+        if let Some(extras) = extras {
+            let new_paths: Vec<PathBuf> = extras
+                .iter()
+                .filter_map(|p| {
+                    let ws = WorkspacePath::from_input(p, &self.root);
+                    let abs = ws.to_abs();
+                    if !vfs.is_file(&abs) {
+                        return None; // nonexistent file — silently drop
+                    }
+                    if self.file_set.contains(ws.as_rel_str()) {
+                        return None; // already in graph — no-op
+                    }
+                    Some(abs)
+                })
+                .collect();
+            if !new_paths.is_empty() {
+                self.rebuild(new_paths, vfs);
+            }
+        }
+
+        // Step 2: first pass — collect everything that needs immutable
+        // interner / graph borrows into owned data so the second pass can
+        // take a mutable borrow on the interner for resolution.
+        struct PreEntry {
+            rel_path: String,
+            exports: Vec<JsExportRecord>,
+            annotations: Vec<JsAnnotation>,
+            // (specifier, is_side_effect, is_dynamic, is_type_only)
+            import_specs: Vec<(String, bool, bool, bool)>,
+        }
+
+        let mut pre_entries: Vec<PreEntry> = self
+            .result
+            .parsed_files
+            .iter()
+            .filter_map(|(file_id, parsed)| {
+                let node = self.result.graph.node(*file_id)?;
+                let rel_path = node.path.as_str().to_owned();
+                let exports = parsed
+                    .exports
+                    .iter()
+                    .map(|e| export_record_to_js(e, &self.result.interner))
+                    .collect();
+                let annotations = node
+                    .annotations
+                    .raw_entries()
+                    .iter()
+                    .map(|a| JsAnnotation {
+                        key: a.key.clone(),
+                        value: a.value.clone(),
+                    })
+                    .collect();
+                let import_specs = parsed
+                    .imports
+                    .iter()
+                    .map(|imp| {
+                        (
+                            self.result.interner.resolve(imp.specifier.0).to_owned(),
+                            imp.is_side_effect,
+                            imp.is_dynamic,
+                            imp.is_type_only,
+                        )
+                    })
+                    .collect();
+                Some(PreEntry {
+                    rel_path,
+                    exports,
+                    annotations,
+                    import_specs,
+                })
+            })
+            .collect();
+
+        // Sort by rel_path for stable output across calls (parsed_files is a
+        // HashMap with arbitrary iteration order otherwise). O(N log N) on
+        // node count — negligible compared to the resolution loop.
+        pre_entries.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
+
+        // Step 3: second pass — resolve imports per file. Hoist the
+        // ReducerContext temp allocations across all files; the temp graph
+        // is never read by `resolve_specifier_for_file` (it only needs to
+        // satisfy the ReducerContext shape) so reuse is safe.
+        let pipeline = compose_pipeline(&self.config, PluginReducers::empty());
+        let mut temp_graph = ImportGraph::new();
+        let empty_facts = FactsMap::new();
+        let mut diagnostics = DiagnosticBag::new();
+        let mut entries = Vec::with_capacity(pre_entries.len());
+
+        for pre in pre_entries {
+            let from_file = std::path::PathBuf::from(&pre.rel_path);
+            let mut imports = Vec::with_capacity(pre.import_specs.len());
+            for (specifier, is_side_effect, is_dynamic, is_type_only) in pre.import_specs {
+                let mut ctx = ReducerContext {
+                    graph: &mut temp_graph,
+                    facts: &empty_facts,
+                    interner: &mut self.result.interner,
+                    vfs,
+                    root: &self.root,
+                    diagnostics: &mut diagnostics,
+                    topology: &self.topology,
+                    file_set: Some(&self.file_set),
+                    extension_index: Some(&self.extension_index),
+                    config: Some(&self.config),
+                    reducer_cache: &mut self.reducer_cache,
+                };
+                let resolution =
+                    pipeline.resolve_specifier_for_file(&specifier, &from_file, &mut ctx);
+                let (resolved_path, external_package) =
+                    resolution_to_path_and_package(&resolution, &self.result.interner);
+                imports.push(JsResolvedImport {
+                    specifier,
+                    resolved_path,
+                    external_package,
+                    kind: import_kind_str(is_side_effect, is_dynamic, is_type_only, &resolution)
+                        .to_owned(),
+                    is_type_only,
+                });
+            }
+            entries.push(JsFileFactsEntry {
+                status: "ok".to_string(),
+                path: pre.rel_path,
+                imports,
+                exports: pre.exports,
+                annotations: pre.annotations,
+                diagnostics: vec![],
+            });
+        }
+
+        entries
+    }
+
     /// Stamps content with a `@soll-generated` header.
     ///
     /// Pure string manipulation — detects comment syntax from the file
@@ -1231,6 +1411,32 @@ impl Soll {
     #[napi]
     pub fn get_file_facts(&mut self, paths: Vec<String>) -> napi::Result<Vec<JsFileFactsEntry>> {
         Ok(self.inner.get_file_facts(&paths, &OsFs))
+    }
+
+    /// Return resolved import/export facts for *every* file in the graph.
+    ///
+    /// Optional `extras` is a list of file paths (absolute or root-relative)
+    /// to force-include. Each is checked for existence on disk; missing
+    /// files are silently dropped, files already in the graph are no-ops,
+    /// and new files trigger an internal rebuild that mutates the graph
+    /// (subsequent `getAffectedFiles` calls also see them).
+    ///
+    /// Always returns the full graph; callers wanting a single file should
+    /// filter the result on the JS side. Each entry has `status: "ok"` —
+    /// missing extras drop out before the walk so `not_found` is unused.
+    ///
+    /// Per-entry `diagnostics` is empty here; the build's aggregate
+    /// diagnostics live on `soll.graph.diagnostics`. This is the main
+    /// behaviour difference from `getFileFacts`.
+    ///
+    /// **Limitation:** same `PluginReducers::empty()` constraint as
+    /// `getFileFacts` — plugin-contributed reducers are not active.
+    #[napi]
+    pub fn get_graph(
+        &mut self,
+        extras: Option<Vec<String>>,
+    ) -> napi::Result<Vec<JsFileFactsEntry>> {
+        Ok(self.inner.get_graph(extras, &OsFs))
     }
 
     /// Parses the `@soll-generated` header from a dist file on disk.

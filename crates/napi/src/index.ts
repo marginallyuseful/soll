@@ -237,6 +237,27 @@ export interface SollInstance {
    * if you need full-fidelity resolution for those languages.
    */
   getFileFacts(paths: string[]): FileFactsEntry[];
+  /**
+   * Returns resolved import/export facts for **every** file in the graph.
+   *
+   * Optional `extras` is a list of file paths (absolute or root-relative) to
+   * force-include. Each is checked against the filesystem; missing files are
+   * silently dropped, files already in the graph are no-ops, and new files
+   * trigger an internal rebuild that mutates the graph (subsequent
+   * `getAffectedFiles` calls also see them).
+   *
+   * Always returns the full graph. Filter on the JS side if you only care
+   * about specific files. Each entry has `status: "ok"` — missing extras
+   * drop out before the walk so `not_found` is unused.
+   *
+   * Per-entry `diagnostics` is empty here; aggregate build diagnostics live
+   * on `soll.graph.diagnostics`. This is the main behaviour difference from
+   * `getFileFacts`.
+   *
+   * **Limitation:** same `PluginReducers::empty()` constraint as
+   * `getFileFacts` — plugin-contributed reducers are not active.
+   */
+  getGraph(extras?: string[]): FileFactsEntry[];
 }
 
 const { platform, arch } = process;
