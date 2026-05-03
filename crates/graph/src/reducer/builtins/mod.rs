@@ -21,6 +21,8 @@ pub mod css_pipeline;
 pub mod exact_match;
 /// TypeScript extension probing for specifier resolution.
 pub mod extension_probe;
+/// Tail reducer that classifies any remaining bare specifier as external.
+pub mod external_fallback;
 /// File-relative specifier resolution via path joining and file-set lookup.
 pub mod file_relative;
 /// GitHub Actions action file resolution for root-relative `.github/` specifiers.

@@ -2,6 +2,15 @@
 //!
 //! Handles workspace package lookup, subpath exports, and entry point resolution
 //! by delegating to the existing TypeScript resolver logic.
+//!
+//! Bare specifiers that don't match any workspace package return [`Skip`], not
+//! [`External`], so later reducers (e.g. tsconfig `paths`) get a chance to
+//! resolve them. The pipeline's tail [`ExternalFallbackReducer`] is responsible
+//! for the final "unknown bare specifier ⇒ external" classification.
+//!
+//! [`Skip`]: crate::reducer::types::SpecifierResolution::Skip
+//! [`External`]: crate::reducer::types::SpecifierResolution::External
+//! [`ExternalFallbackReducer`]: crate::reducer::builtins::external_fallback::ExternalFallbackReducer
 
 use std::path::Path;
 
@@ -9,6 +18,7 @@ use soll_core::path::RootRelativePath;
 use soll_core::FileId;
 use soll_resolver::typescript::resolve_workspace_package;
 
+use super::resolve_utils::bare_package_name;
 use crate::reducer::traits::SpecifierReducer;
 use crate::reducer::types::{CacheScope, ReducerContext, SpecifierResolution};
 
@@ -16,7 +26,9 @@ use crate::reducer::types::{CacheScope, ReducerContext, SpecifierResolution};
 ///
 /// Skips relative specifiers (those starting with `./`, `../`, or `.`).
 /// For bare specifiers like `"@scope/pkg"` or `"utils"`, looks up the
-/// workspace topology to find a matching package.
+/// workspace topology to find a matching package. If the specifier doesn't
+/// match any workspace package, returns [`SpecifierResolution::Skip`] so
+/// downstream reducers (e.g. tsconfig `paths`) can still try to resolve it.
 #[derive(Debug)]
 pub struct WorkspaceReducer;
 
@@ -57,25 +69,7 @@ impl SpecifierReducer for WorkspaceReducer {
             return SpecifierResolution::Skip;
         }
 
-        // Extract the package name from the specifier.
-        // Scoped: "@scope/name/sub" → "@scope/name"
-        // Unscoped: "name/sub" → "name"
-        let pkg_name = if specifier.starts_with('@') {
-            // Scoped package: take first two segments
-            let mut parts = specifier.splitn(3, '/');
-            let scope = parts.next().unwrap_or(specifier);
-            match parts.next() {
-                Some(name) => {
-                    // Reconstruct "@scope/name"
-                    let end = scope.len() + 1 + name.len();
-                    &specifier[..end]
-                }
-                None => specifier,
-            }
-        } else {
-            // Unscoped: take first segment
-            specifier.split('/').next().unwrap_or(specifier)
-        };
+        let pkg_name = bare_package_name(specifier);
 
         match resolve_workspace_package(pkg_name, ctx.topology, ctx.vfs) {
             Some(resolved_path) => {
@@ -86,12 +80,9 @@ impl SpecifierReducer for WorkspaceReducer {
                     SpecifierResolution::Unresolved
                 }
             }
-            None => {
-                // Not a workspace package — mark as external.
-                SpecifierResolution::External {
-                    package_name: pkg_name.to_string(),
-                }
-            }
+            // Not a workspace package — let later reducers (e.g. TsconfigPaths) try.
+            // Final external classification is the ExternalFallbackReducer's job.
+            None => SpecifierResolution::Skip,
         }
     }
 }
