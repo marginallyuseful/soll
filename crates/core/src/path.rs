@@ -131,3 +131,95 @@ impl AsRef<str> for RootRelativePath {
         &self.0
     }
 }
+
+/// A caller-supplied path normalised against a workspace root.
+///
+/// Bundles the workspace root with the root-relative form of the path so
+/// consumers can ask for either representation without re-passing the root
+/// or re-deriving the relative form. Constructed from any caller-supplied
+/// string via [`WorkspacePath::from_input`] — that constructor accepts both
+/// absolute paths (stripped of `root`) and root-relative paths (used as-is).
+///
+/// # Why this exists
+///
+/// Several call sites need both the root-relative form (for interner lookups,
+/// graph keys, hash table membership) and the absolute form (for `vfs.read`
+/// or `std::fs` calls) of the same input. Without this type, every site does
+/// `to_root_relative(...)` followed by `root.join(...)` or
+/// [`RootRelativePath::to_path`] passing the same root twice. `WorkspacePath`
+/// hoists the root into the value, so the conversions are field accesses.
+///
+/// # Lifetime
+///
+/// Borrows the root for the lifetime of the value. Designed for transient,
+/// per-call use within a function body — not for long-term storage. For a
+/// long-lived identifier use [`RootRelativePath`] directly.
+pub struct WorkspacePath<'a> {
+    /// Root-relative form of the path.
+    rel: RootRelativePath,
+    /// Workspace root the path is anchored to.
+    root: &'a Path,
+}
+
+impl<'a> WorkspacePath<'a> {
+    /// Build a `WorkspacePath` from any caller-supplied path string.
+    ///
+    /// Accepts:
+    /// - **Absolute paths** under `root` — the `root` prefix is stripped and
+    ///   `.`/`..` components are resolved lexically before stripping.
+    /// - **Absolute paths outside `root`** — preserved verbatim as the rel
+    ///   form (the caller is responsible for handling this unusual case).
+    /// - **Root-relative paths** — used as-is.
+    ///
+    /// The resulting `as_rel_str` always uses forward slashes for portability
+    /// when derived from an absolute input. Input strings passed as relative
+    /// are not separator-converted; callers passing OS-native separators in
+    /// relative form are responsible for that themselves.
+    ///
+    /// # Example
+    /// ```
+    /// # use soll_core::path::WorkspacePath;
+    /// # use std::path::{Path, PathBuf};
+    /// let root = Path::new("/ws/project");
+    /// let p = WorkspacePath::from_input("/ws/project/src/lib.rs", root);
+    /// assert_eq!(p.as_rel_str(), "src/lib.rs");
+    /// assert_eq!(p.to_abs(), PathBuf::from("/ws/project/src/lib.rs"));
+    /// ```
+    pub fn from_input(path: &str, root: &'a Path) -> Self {
+        let p = Path::new(path);
+        let rel = if p.is_absolute() {
+            // Normalise `.`/`..` then strip the root prefix. If the absolute
+            // path is not under the root, fall back to the input string so the
+            // value is still constructible.
+            RootRelativePath::from_absolute(&normalize_path(p), root)
+                .unwrap_or_else(|| RootRelativePath::new(path))
+        } else {
+            RootRelativePath::new(path)
+        };
+        Self { rel, root }
+    }
+
+    /// The workspace-root-relative form (e.g. `"src/lib.rs"`).
+    pub fn as_rel(&self) -> &RootRelativePath {
+        &self.rel
+    }
+
+    /// The workspace-root-relative form as a string slice.
+    pub fn as_rel_str(&self) -> &str {
+        self.rel.as_str()
+    }
+
+    /// Reconstruct the absolute `PathBuf` by joining the relative form onto
+    /// the workspace root.
+    ///
+    /// Equivalent to `self.as_rel().to_path(self.root())` but avoids the need
+    /// for the caller to re-pass the root.
+    pub fn to_abs(&self) -> PathBuf {
+        self.rel.to_path(self.root)
+    }
+
+    /// The workspace root this path is anchored to.
+    pub fn root(&self) -> &Path {
+        self.root
+    }
+}
