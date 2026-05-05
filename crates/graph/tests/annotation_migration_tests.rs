@@ -63,6 +63,7 @@ mod annotation_migration {
             kind: EdgeKind::Resolved,
             is_type_only: false,
             symbol_flow: None,
+            raw_specifier: None,
         };
         assert!(edge.symbol_flow.is_none());
     }
@@ -80,6 +81,7 @@ mod annotation_migration {
             kind: EdgeKind::Resolved,
             is_type_only: false,
             symbol_flow: Some(SymbolFlow::named(vec![sym])),
+            raw_specifier: None,
         };
 
         let flow = edge
@@ -102,6 +104,7 @@ mod annotation_migration {
             kind: EdgeKind::Resolved,
             is_type_only: false,
             symbol_flow: Some(SymbolFlow::wildcard()),
+            raw_specifier: None,
         };
 
         let flow = edge.symbol_flow.as_ref().unwrap();
@@ -121,6 +124,7 @@ mod annotation_migration {
             kind: EdgeKind::SideEffect,
             is_type_only: false,
             symbol_flow: None,
+            raw_specifier: None,
         };
 
         assert!(edge.symbol_flow.is_none());

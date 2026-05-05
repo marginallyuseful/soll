@@ -194,6 +194,7 @@ impl GraphReducer for BunConfigReducer {
                         kind: EdgeKind::Resolved,
                         is_type_only: false,
                         symbol_flow: None,
+                        raw_specifier: None,
                     });
                 }
             }
@@ -252,6 +253,7 @@ fn resolve_preload(
             kind: EdgeKind::Resolved,
             is_type_only: false,
             symbol_flow: None,
+            raw_specifier: None,
         });
     } else {
         // Bare specifier → external edge.
@@ -287,6 +289,7 @@ fn resolve_env_files(
                 kind: EdgeKind::Resolved,
                 is_type_only: false,
                 symbol_flow: None,
+                raw_specifier: None,
             });
         }
     }

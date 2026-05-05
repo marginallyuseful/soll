@@ -350,6 +350,7 @@ mod tests {
             kind: soll_graph::types::EdgeKind::Resolved,
             is_type_only: false,
             symbol_flow: None,
+            raw_specifier: None,
         });
     }
 
@@ -513,6 +514,7 @@ mod tests {
             kind: soll_graph::types::EdgeKind::Resolved,
             is_type_only: false,
             symbol_flow: None,
+            raw_specifier: None,
         });
 
         // Compute the expected hash including both files.

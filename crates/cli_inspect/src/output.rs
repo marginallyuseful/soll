@@ -45,6 +45,12 @@ pub struct InspectEdge {
     /// The named symbols imported across this edge. May be empty for
     /// namespace or side-effect imports.
     pub symbols: Vec<String>,
+    /// The raw import specifier as written in source (e.g. `"./utils"`,
+    /// `"@/utils"`). Absent on synthetic edges that were not produced by
+    /// an import statement (e.g. test → vitest config). Serialized as
+    /// `rawSpecifier` per the struct's `camelCase` rename.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub raw_specifier: Option<String>,
 }
 
 /// The data payload returned by `soll inspect`.

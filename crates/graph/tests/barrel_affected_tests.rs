@@ -60,6 +60,7 @@ fn add_edge_with_symbols(
         kind: EdgeKind::Resolved,
         is_type_only: false,
         symbol_flow,
+        raw_specifier: None,
     });
 }
 
@@ -71,6 +72,7 @@ fn add_edge_wildcard(graph: &mut ImportGraph, from: FileId, to: FileId) {
         kind: EdgeKind::Resolved,
         is_type_only: false,
         symbol_flow: None,
+        raw_specifier: None,
     });
 }
 

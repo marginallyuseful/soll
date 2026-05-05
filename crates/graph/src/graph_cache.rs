@@ -106,6 +106,9 @@ pub fn graph_to_cached(graph: &ImportGraph, interner: &Interner) -> GraphCacheFi
                 }
                 None => (Vec::new(), false),
             };
+            let raw_specifier = edge
+                .raw_specifier
+                .map(|ms| interner.resolve(ms.0).to_owned());
             CachedGraphEdge {
                 from_idx,
                 to_idx,
@@ -113,6 +116,7 @@ pub fn graph_to_cached(graph: &ImportGraph, interner: &Interner) -> GraphCacheFi
                 is_type_only: edge.is_type_only,
                 symbols,
                 is_wildcard,
+                raw_specifier,
             }
         })
         .collect();
@@ -225,12 +229,17 @@ pub fn graph_from_cached(cached: &GraphCacheFile) -> (ImportGraph, Interner) {
                     is_wildcard: ce.is_wildcard,
                 })
             };
+            let raw_specifier = ce
+                .raw_specifier
+                .as_ref()
+                .map(|s| soll_core::ModuleSpecifier::new(interner.intern(s)));
             FileEdge {
                 from,
                 to,
                 kind,
                 is_type_only: ce.is_type_only,
                 symbol_flow,
+                raw_specifier,
             }
         })
         .collect();

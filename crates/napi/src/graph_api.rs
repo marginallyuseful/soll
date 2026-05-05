@@ -443,6 +443,7 @@ impl SollInner {
             kind: Default::default(),
             is_type_only: false,
             symbol_flow: None,
+            raw_specifier: None,
         });
     }
 

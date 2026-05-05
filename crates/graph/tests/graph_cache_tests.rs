@@ -54,6 +54,7 @@ fn build_test_graph() -> (ImportGraph, Interner) {
         kind: EdgeKind::Resolved,
         is_type_only: false,
         symbol_flow: Some(SymbolFlow::named(vec![sym_foo, sym_bar])),
+        raw_specifier: None,
     });
 
     // Edge b → c: Dynamic, wildcard symbol flow.
@@ -63,6 +64,7 @@ fn build_test_graph() -> (ImportGraph, Interner) {
         kind: EdgeKind::Dynamic,
         is_type_only: false,
         symbol_flow: Some(SymbolFlow::wildcard()),
+        raw_specifier: None,
     });
 
     // Add an external package node with a reverse-import edge from a.
@@ -223,6 +225,7 @@ fn graph_cache_round_trip_type_only_edge() {
         kind: EdgeKind::TypeOnly,
         is_type_only: true,
         symbol_flow: None,
+        raw_specifier: None,
     });
 
     let cached = graph_to_cached(&graph, &interner);

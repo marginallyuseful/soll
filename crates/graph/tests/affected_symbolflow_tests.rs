@@ -47,6 +47,7 @@ mod affected_symbolflow {
             kind: EdgeKind::Resolved,
             is_type_only: false,
             symbol_flow,
+            raw_specifier: None,
         });
     }
 

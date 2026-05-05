@@ -143,6 +143,7 @@ impl GraphReducer for TsconfigDepReducer {
                             kind: EdgeKind::Resolved,
                             is_type_only: false,
                             symbol_flow: None,
+                            raw_specifier: None,
                         });
                     }
                 }
@@ -175,6 +176,7 @@ impl GraphReducer for TsconfigDepReducer {
                         kind: EdgeKind::Resolved,
                         is_type_only: false,
                         symbol_flow: None,
+                        raw_specifier: None,
                     });
                 }
             }

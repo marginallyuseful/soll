@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use soll_core::annotations::Annotations;
 use soll_core::path::RootRelativePath;
 use soll_core::symbol_flow::SymbolFlow;
-use soll_core::FileId;
+use soll_core::{FileId, ModuleSpecifier};
 use std::collections::HashMap;
 
 /// Classification of an import edge in the graph.
@@ -123,6 +123,13 @@ pub struct FileEdge {
     /// per edge: the `Vec` for the annotations list, the `String` key, and the postcard
     /// serialization buffer.
     pub symbol_flow: Option<SymbolFlow>,
+    /// The raw import specifier as written in source, interned via the graph's interner.
+    ///
+    /// `None` means the edge was not produced by an import statement (synthetic config or
+    /// structural edge — e.g. test-file → vitest config, css-chunk → vite config,
+    /// tsconfig `extends`, plugin-authored edges). Storing the interned id avoids
+    /// allocating per edge; resolution to `&str` happens only at JSON-render time.
+    pub raw_specifier: Option<ModuleSpecifier>,
 }
 
 /// The central import graph: a directed graph with forward (imports) and

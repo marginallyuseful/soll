@@ -28,6 +28,7 @@ fn make_edge(
         kind,
         is_type_only,
         symbol_flow,
+        raw_specifier: None,
     }
 }
 

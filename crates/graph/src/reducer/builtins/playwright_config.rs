@@ -176,6 +176,7 @@ impl GraphReducer for PlaywrightConfigReducer {
                     kind: EdgeKind::Resolved,
                     is_type_only: false,
                     symbol_flow: None,
+                    raw_specifier: None,
                 });
             }
             for &setup in &setup_ids {
@@ -185,6 +186,7 @@ impl GraphReducer for PlaywrightConfigReducer {
                     kind: EdgeKind::Resolved,
                     is_type_only: false,
                     symbol_flow: None,
+                    raw_specifier: None,
                 });
             }
         }
