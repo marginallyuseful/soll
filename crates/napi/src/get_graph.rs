@@ -5,10 +5,10 @@
 
 use std::collections::HashMap;
 
+use soll_core::{FileId, SymbolFlow};
 use soll_graph::facts_pipeline::GraphBuildResult;
 use soll_graph::types::{EdgeKind, FileEdge, FileNode};
-
-use soll_core::SymbolFlow;
+use soll_parser::types::{ExportKind, ExportRecord, ParsedFile};
 
 use crate::conversions::{
     JsExportRecord, JsExternalImport, JsFileEntry, JsImportEdge, JsSymbolFlow,
@@ -20,10 +20,11 @@ use crate::conversions::{
 pub fn build_entries(result: &GraphBuildResult) -> Vec<JsFileEntry> {
     let interner = &result.interner;
     let graph = &result.graph;
+    let parsed = &result.parsed_files;
 
     // Invert the package→files index into a files→packages index so each
     // node's external-import list is a single map lookup.
-    let mut external_by_file: HashMap<soll_core::FileId, Vec<String>> = HashMap::new();
+    let mut external_by_file: HashMap<FileId, Vec<String>> = HashMap::new();
     for (pkg, file_ids) in graph.external_imported_by_iter() {
         for &fid in file_ids {
             external_by_file
@@ -35,7 +36,7 @@ pub fn build_entries(result: &GraphBuildResult) -> Vec<JsFileEntry> {
 
     let mut entries: Vec<JsFileEntry> = graph
         .nodes()
-        .map(|node| build_one(node, graph, interner, &external_by_file))
+        .map(|node| build_one(node, graph, interner, &external_by_file, parsed))
         .collect();
 
     entries.sort_by(|a, b| a.path.cmp(&b.path));
@@ -46,7 +47,8 @@ fn build_one(
     node: &FileNode,
     graph: &soll_graph::types::ImportGraph,
     interner: &soll_core::interner::Interner,
-    external_by_file: &HashMap<soll_core::FileId, Vec<String>>,
+    external_by_file: &HashMap<FileId, Vec<String>>,
+    parsed: &HashMap<FileId, ParsedFile>,
 ) -> JsFileEntry {
     let mut imports: Vec<JsImportEdge> = graph
         .imports(node.file_id)
@@ -75,12 +77,57 @@ fn build_one(
         .unwrap_or_default();
     external_imports.sort_by(|a, b| a.package.cmp(&b.package));
 
+    let exports = parsed
+        .get(&node.file_id)
+        .map(|pf| {
+            pf.exports
+                .iter()
+                .map(|e| export_record_to_js(e, interner))
+                .collect()
+        })
+        .unwrap_or_default();
+
     JsFileEntry {
         path: node.path.as_str().to_owned(),
         annotations: HashMap::new(),
-        exports: Vec::<JsExportRecord>::new(),
+        exports,
         imports,
         external_imports,
+    }
+}
+
+fn export_record_to_js(
+    record: &ExportRecord,
+    interner: &soll_core::interner::Interner,
+) -> JsExportRecord {
+    let (kind, source) = match &record.kind {
+        ExportKind::Named => ("named", None),
+        ExportKind::Default => ("default", None),
+        ExportKind::ReExportNamed { source } => (
+            "reExportNamed",
+            Some(interner.resolve(source.0).to_owned()),
+        ),
+        ExportKind::ReExportWildcard { source } => (
+            "reExportWildcard",
+            Some(interner.resolve(source.0).to_owned()),
+        ),
+        ExportKind::ReExportNamespace { source, .. } => (
+            "reExportNamespace",
+            Some(interner.resolve(source.0).to_owned()),
+        ),
+    };
+
+    let names = record
+        .names
+        .iter()
+        .map(|n| interner.resolve(n.exported.0).to_owned())
+        .collect();
+
+    JsExportRecord {
+        kind: kind.to_string(),
+        names,
+        source,
+        is_type_only: record.is_type_only,
     }
 }
 

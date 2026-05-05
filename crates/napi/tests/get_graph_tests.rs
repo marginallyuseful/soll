@@ -156,6 +156,41 @@ fn get_graph_symbol_flow_file_level_for_side_effect() {
 }
 
 #[test]
+fn get_graph_local_named_export_appears_on_entry() {
+    let mut fs = MemoryFs::new();
+    fs.add_file("project/lib.ts", "export const x = 1;");
+    let mut inner = build(&fs, "project", &["project/lib.ts"]);
+
+    let entries = inner.get_graph(None, &fs);
+    let lib = entry(&entries, "lib.ts");
+    let exp = lib
+        .exports
+        .iter()
+        .find(|e| e.kind == "named")
+        .unwrap_or_else(|| panic!("no named export, got {:?}", lib.exports));
+    assert!(exp.names.iter().any(|n| n == "x"));
+    assert!(exp.source.is_none());
+    assert!(!exp.is_type_only);
+}
+
+#[test]
+fn get_graph_re_export_wildcard_appears_with_source() {
+    let mut fs = MemoryFs::new();
+    fs.add_file("project/bar.ts", "export const y = 1;");
+    fs.add_file("project/foo.ts", "export * from './bar';");
+    let mut inner = build(&fs, "project", &["project/foo.ts", "project/bar.ts"]);
+
+    let entries = inner.get_graph(None, &fs);
+    let foo = entry(&entries, "foo.ts");
+    let exp = foo
+        .exports
+        .iter()
+        .find(|e| e.kind == "reExportWildcard")
+        .unwrap_or_else(|| panic!("no wildcard re-export, got {:?}", foo.exports));
+    assert_eq!(exp.source.as_deref(), Some("./bar"));
+}
+
+#[test]
 fn get_graph_external_imports_appear_in_external_imports_field() {
     let mut fs = MemoryFs::new();
     fs.add_file("project/app.ts", "import React from 'react';");

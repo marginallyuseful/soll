@@ -716,8 +716,15 @@ impl SollInner {
     pub fn get_graph(
         &mut self,
         _extras: Option<Vec<String>>,
-        _vfs: &dyn Vfs,
+        vfs: &dyn Vfs,
     ) -> Vec<crate::conversions::JsFileEntry> {
+        // Warm-cache builds (graph-cache hit) restore graph + interner but
+        // leave parsed_files empty — the live graph doesn't need it. Trigger
+        // an empty rebuild to re-populate; the per-file blob cache keeps
+        // parser cost minimal on unchanged files.
+        if self.result.parsed_files.is_empty() && !self.file_set.is_empty() {
+            let _ = self.rebuild(Vec::new(), vfs);
+        }
         crate::get_graph::build_entries(&self.result)
     }
 }
