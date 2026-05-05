@@ -188,7 +188,8 @@ pub struct JsParsedHeader {
 /// `{ kind: "wildcard" } | { kind: "named"; names: string[] }
 ///   | { kind: "fileLevel" }`.
 #[cfg_attr(not(test), napi_derive::napi(object))]
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct JsSymbolFlow {
     /// `"wildcard"`, `"named"`, or `"fileLevel"`.
     pub kind: String,
@@ -203,7 +204,8 @@ pub struct JsSymbolFlow {
 /// re-export specifier (e.g. `"./bar"`) for re-export kinds; `None` for
 /// local exports.
 #[cfg_attr(not(test), napi_derive::napi(object))]
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct JsExportRecord {
     /// `"named"`, `"default"`, `"reExportNamed"`, `"reExportWildcard"`,
     /// or `"reExportNamespace"`.
@@ -219,7 +221,8 @@ pub struct JsExportRecord {
 
 /// A single outgoing file→file edge.
 #[cfg_attr(not(test), napi_derive::napi(object))]
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct JsImportEdge {
     /// Root-relative path of the imported file.
     pub to: String,
@@ -241,7 +244,8 @@ pub struct JsImportEdge {
 /// `raw_specifier` is always `None` in v1 — the external-imported-by index
 /// does not currently carry per-edge specifiers. Reserved for a follow-up.
 #[cfg_attr(not(test), napi_derive::napi(object))]
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct JsExternalImport {
     /// Package name (e.g. `"react"`, `"@trpc/server"`).
     pub package: String,
@@ -251,7 +255,8 @@ pub struct JsExternalImport {
 
 /// One per-file payload in the result of `Soll::get_graph`.
 #[cfg_attr(not(test), napi_derive::napi(object))]
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct JsFileEntry {
     /// Root-relative path of the file (e.g. `"src/utils.ts"`).
     pub path: String,
