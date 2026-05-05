@@ -1130,6 +1130,25 @@ impl Soll {
 
         Ok(())
     }
+
+    /// Returns the full import graph as an array of per-file entries.
+    ///
+    /// `extras` is an optional list of file paths (absolute or
+    /// root-relative) to force-include. Each is checked on disk; missing
+    /// files are silently dropped, files already in the graph are no-ops,
+    /// and new files trigger an internal rebuild that mutates the live
+    /// graph (subsequent `getAffectedFiles` / `getGraph` calls see them).
+    ///
+    /// Per-entry payload: `path`, decoded `annotations`, `exports`, file→file
+    /// `imports` (with `rawSpecifier`, `kind`, `isTypeOnly`, `symbols`),
+    /// and file→external-package `externalImports`.
+    #[napi]
+    pub fn get_graph(
+        &mut self,
+        extras: Option<Vec<String>>,
+    ) -> napi::Result<Vec<crate::conversions::JsFileEntry>> {
+        Ok(self.inner.get_graph(extras, &OsFs))
+    }
 }
 
 // ── Standalone napi-exported functions ────────────────────────────────────────
