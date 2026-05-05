@@ -180,6 +180,93 @@ pub struct JsParsedHeader {
     pub hash: Option<String>,
 }
 
+/// One element of a single edge's symbol-flow info.
+///
+/// Cross-FFI shape: a single struct with a string discriminant and an
+/// optional names list. JS consumers refine via the TypeScript declaration
+/// in `index.ts` to the discriminated union
+/// `{ kind: "wildcard" } | { kind: "named"; names: string[] }
+///   | { kind: "fileLevel" }`.
+#[cfg_attr(not(test), napi_derive::napi(object))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JsSymbolFlow {
+    /// `"wildcard"`, `"named"`, or `"fileLevel"`.
+    pub kind: String,
+    /// Present only when `kind == "named"`. `None` for `"wildcard"` and
+    /// `"fileLevel"`.
+    pub names: Option<Vec<String>>,
+}
+
+/// A single export declaration on a file entry.
+///
+/// Mirrors the fields on the parser's `ExportRecord`. `source` is the raw
+/// re-export specifier (e.g. `"./bar"`) for re-export kinds; `None` for
+/// local exports.
+#[cfg_attr(not(test), napi_derive::napi(object))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JsExportRecord {
+    /// `"named"`, `"default"`, `"reExportNamed"`, `"reExportWildcard"`,
+    /// or `"reExportNamespace"`.
+    pub kind: String,
+    /// Exported binding names visible to importers. Empty for wildcard
+    /// re-exports.
+    pub names: Vec<String>,
+    /// Source specifier for re-exports; `None` for local exports.
+    pub source: Option<String>,
+    /// Whether this is `export type { … }`.
+    pub is_type_only: bool,
+}
+
+/// A single outgoing file→file edge.
+#[cfg_attr(not(test), napi_derive::napi(object))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JsImportEdge {
+    /// Root-relative path of the imported file.
+    pub to: String,
+    /// Raw import specifier as written in source. `None` for synthetic
+    /// edges (added by reducers, not present in source).
+    pub raw_specifier: Option<String>,
+    /// `"resolved"`, `"unresolved"`, `"typeOnly"`, `"dynamic"`, or
+    /// `"sideEffect"`.
+    pub kind: String,
+    /// Mirrors `FileEdge.is_type_only`. Note that `kind == "typeOnly"`
+    /// implies this is `true`.
+    pub is_type_only: bool,
+    /// Symbol-level info. `None` when the edge has no symbol-flow record.
+    pub symbols: Option<JsSymbolFlow>,
+}
+
+/// A single outgoing file→external-package edge.
+///
+/// `raw_specifier` is always `None` in v1 — the external-imported-by index
+/// does not currently carry per-edge specifiers. Reserved for a follow-up.
+#[cfg_attr(not(test), napi_derive::napi(object))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JsExternalImport {
+    /// Package name (e.g. `"react"`, `"@trpc/server"`).
+    pub package: String,
+    /// Always `None` in v1.
+    pub raw_specifier: Option<String>,
+}
+
+/// One per-file payload in the result of `Soll::get_graph`.
+#[cfg_attr(not(test), napi_derive::napi(object))]
+#[derive(Debug, Clone)]
+pub struct JsFileEntry {
+    /// Root-relative path of the file (e.g. `"src/utils.ts"`).
+    pub path: String,
+    /// Decoded annotations keyed by name. Values are JSON; the schema
+    /// varies per key. Unknown / undecodable annotations are dropped.
+    pub annotations: std::collections::HashMap<String, serde_json::Value>,
+    /// Exports declared by the file.
+    pub exports: Vec<JsExportRecord>,
+    /// Outgoing file→file edges, sorted by `(to, raw_specifier)`.
+    pub imports: Vec<JsImportEdge>,
+    /// Outgoing file→external-package edges, sorted by
+    /// `(package, raw_specifier)`.
+    pub external_imports: Vec<JsExternalImport>,
+}
+
 /// Converts an internal [`Diagnostic`] into a JavaScript-friendly [`JsDiagnostic`].
 impl From<&soll_core::Diagnostic> for JsDiagnostic {
     fn from(diag: &soll_core::Diagnostic) -> Self {

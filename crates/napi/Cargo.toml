@@ -11,6 +11,7 @@ workspace = true
 crate-type = ["cdylib", "lib"]
 
 [dependencies]
+soll-annotations-json = { path = "../annotations-json" }
 soll-core = { path = "../core" }
 soll-discovery = { path = "../discovery" }
 soll-facts = { path = "../facts" }
@@ -20,10 +21,11 @@ soll-resolver = { path = "../resolver" }
 soll-store = { path = "../store" }
 soll-plugin = { path = "../plugin" }
 soll-lockfile = { path = "../lockfile" }
-napi = { version = "2", features = ["napi4"] }
+napi = { version = "2", features = ["napi4", "serde-json"] }
 napi-derive = "2"
 postcard = { version = "1", features = ["alloc"] }
 rustc-hash = "2"
+serde_json = "1"
 toml = "0.8"
 
 [dev-dependencies]
