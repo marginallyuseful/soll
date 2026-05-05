@@ -156,6 +156,78 @@ fn get_graph_symbol_flow_file_level_for_side_effect() {
 }
 
 #[test]
+fn get_graph_synthetic_edge_carries_null_raw_specifier() {
+    use soll_graph::types::{EdgeKind, FileEdge};
+
+    let mut fs = MemoryFs::new();
+    fs.add_file("project/a.ts", "export const x = 1;");
+    fs.add_file("project/b.ts", "export const y = 1;");
+    let mut inner = build(&fs, "project", &["project/a.ts", "project/b.ts"]);
+
+    // Inject a synthetic edge a → b directly on the graph.
+    {
+        let result = inner.result_mut_unstable();
+        let from = soll_core::FileId::new(result.interner.lookup("a.ts").unwrap());
+        let to = soll_core::FileId::new(result.interner.lookup("b.ts").unwrap());
+        result.graph.add_edge(FileEdge {
+            from,
+            to,
+            kind: EdgeKind::Resolved,
+            is_type_only: false,
+            symbol_flow: None,
+            raw_specifier: None,
+        });
+    }
+
+    let entries = inner.get_graph(None, &fs);
+    let a = entry(&entries, "a.ts");
+    let synthetic = a
+        .imports
+        .iter()
+        .find(|e| e.to == "b.ts" && e.raw_specifier.is_none())
+        .unwrap_or_else(|| panic!("no synthetic edge a→b, got {:?}", a.imports));
+    assert!(synthetic.raw_specifier.is_none());
+}
+
+#[test]
+fn get_graph_entries_are_sorted_by_path() {
+    let mut fs = MemoryFs::new();
+    fs.add_file("project/z.ts", "export const z = 1;");
+    fs.add_file("project/a.ts", "export const a = 1;");
+    fs.add_file("project/m.ts", "export const m = 1;");
+    let mut inner = build(
+        &fs,
+        "project",
+        &["project/z.ts", "project/a.ts", "project/m.ts"],
+    );
+
+    let entries = inner.get_graph(None, &fs);
+    let paths: Vec<&str> = entries.iter().map(|e| e.path.as_str()).collect();
+    assert_eq!(paths, vec!["a.ts", "m.ts", "z.ts"]);
+}
+
+#[test]
+fn get_graph_imports_within_file_are_sorted_by_to_then_raw_specifier() {
+    let mut fs = MemoryFs::new();
+    fs.add_file("project/c.ts", "export const c = 1;");
+    fs.add_file("project/b.ts", "export const b = 1;");
+    fs.add_file(
+        "project/a.ts",
+        "import { c } from './c';\nimport { b } from './b';",
+    );
+    let mut inner = build(
+        &fs,
+        "project",
+        &["project/a.ts", "project/b.ts", "project/c.ts"],
+    );
+
+    let entries = inner.get_graph(None, &fs);
+    let a = entry(&entries, "a.ts");
+    let tos: Vec<&str> = a.imports.iter().map(|e| e.to.as_str()).collect();
+    assert_eq!(tos, vec!["b.ts", "c.ts"]);
+}
+
+#[test]
 fn get_graph_decoded_barrel_annotation_round_trips_to_json_object() {
     use soll_core::annotations::Annotations;
     use soll_graph::reducer::builtins::barrel_classifier::{BarrelInfo, BARREL};
