@@ -22,6 +22,29 @@ pub fn is_relative_specifier(specifier: &str) -> bool {
         || specifier == ".."
 }
 
+/// Extracts the package name from a bare specifier.
+///
+/// - Scoped specifiers like `"@scope/name/sub"` return `"@scope/name"`.
+/// - Unscoped specifiers like `"name/sub"` return `"name"`.
+/// - Returns the original specifier when it has no `/` separator.
+///
+/// The caller must ensure `specifier` is a bare specifier (i.e.
+/// [`is_relative_specifier`] is `false`); behaviour on relative input is
+/// not meaningful.
+pub fn bare_package_name(specifier: &str) -> &str {
+    if specifier.starts_with('@') {
+        // Scoped: take the first two `/`-separated segments.
+        let mut parts = specifier.splitn(3, '/');
+        let scope = parts.next().unwrap_or(specifier);
+        match parts.next() {
+            Some(name) => &specifier[..scope.len() + 1 + name.len()],
+            None => specifier,
+        }
+    } else {
+        specifier.split('/').next().unwrap_or(specifier)
+    }
+}
+
 /// Resolves a relative specifier against the importer's root-relative path.
 ///
 /// Takes a relative specifier (e.g. `./foo` or `../bar`) and the importer's

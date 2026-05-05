@@ -1,8 +1,13 @@
 //! Tests for config-driven pipeline composition.
 
 mod compose_pipeline {
+    use std::path::Path;
+
     use soll_core::config::SollConfig;
+    use soll_core::{MemoryFs, WorkspaceTopology};
     use soll_graph::compose::{compose_pipeline, PluginReducers};
+    use soll_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
+    use soll_graph::reducer::cache::ReducerCache;
 
     #[test]
     fn default_config_includes_extension_probe() {
@@ -74,7 +79,7 @@ mod compose_pipeline {
     }
 
     #[test]
-    fn all_disabled_only_has_exact_match() {
+    fn all_disabled_only_has_exact_match_and_external_fallback() {
         let mut cfg = SollConfig::default();
         cfg.resolve.file_relative = false;
         cfg.resolve.workspaces = false;
@@ -84,6 +89,10 @@ mod compose_pipeline {
         assert!(
             debug.contains("ExactMatch"),
             "all disabled should still have ExactMatch"
+        );
+        assert!(
+            debug.contains("ExternalFallback"),
+            "ExternalFallback is always present so genuine externals still classify"
         );
         assert!(
             !debug.contains("ExtensionProbe"),
@@ -96,6 +105,101 @@ mod compose_pipeline {
         assert!(
             !debug.contains("BarrelClassifier"),
             "all disabled should have no BarrelClassifier"
+        );
+    }
+
+    #[test]
+    fn external_fallback_is_always_appended() {
+        let cfg = SollConfig::default();
+        let pipeline = compose_pipeline(&cfg, PluginReducers::empty());
+        let names: Vec<&str> = pipeline.specifier_reducer_names().collect();
+        assert_eq!(
+            names.last().copied(),
+            Some("ExternalFallback"),
+            "ExternalFallback must be the last specifier reducer: {names:?}"
+        );
+    }
+
+    /// End-to-end repro of the bug fixed by the ExternalFallbackReducer split:
+    /// with `workspaces=true` and `tsconfig_paths=true`, a bare specifier that
+    /// matches a tsconfig `paths` alias must resolve to the aliased source file
+    /// instead of being shadowed as External by WorkspaceReducer.
+    ///
+    /// Before the fix, WorkspaceReducer returned External for any non-workspace
+    /// bare specifier, short-circuiting the chain before TsconfigPathsReducer
+    /// ever ran. The repro is the one documented in the brief: `import "@/utils"`
+    /// in `src/entry.ts` should resolve to `src/utils/index.ts`.
+    #[test]
+    fn tsconfig_paths_resolves_with_workspaces_enabled() {
+        let mut fs = MemoryFs::new();
+        fs.add_file(
+            "/p/tsconfig.json",
+            r#"{ "compilerOptions": { "baseUrl": ".", "paths": { "@/*": ["./src/*"] } } }"#,
+        );
+        fs.add_file("/p/src/entry.ts", r#"import { a } from "@/utils";"#);
+        fs.add_file("/p/src/utils/index.ts", "export const a = 1;");
+
+        let mut cfg = SollConfig::default();
+        // Defaults: workspaces=true, file_relative=true, package_imports=true,
+        // barrels=true. tsconfig_paths defaults to false — enable it for the repro.
+        cfg.resolve.tsconfig_paths = true;
+
+        let topology = WorkspaceTopology::empty();
+        let files = vec!["/p/src/entry.ts".into(), "/p/src/utils/index.ts".into()];
+        let input = PipelineInput {
+            files: &files,
+            root: Path::new("/p"),
+            topology: &topology,
+            vfs: &fs,
+            file_set: None,
+            extension_index: None,
+            cache_validator: None,
+            index_sizes: None,
+            blob_cache: None,
+            resolved_manifest: None,
+            source_hash: None,
+        };
+        let (result, _timing) = FactsPipelineBuilder::new()
+            .with_config(cfg)
+            .build(&input, &mut ReducerCache::new());
+
+        let entry = result
+            .graph
+            .nodes()
+            .find(|n| n.path.as_str() == "src/entry.ts")
+            .expect("entry node must exist");
+        let utils = result
+            .graph
+            .nodes()
+            .find(|n| n.path.as_str() == "src/utils/index.ts")
+            .expect("utils node must exist");
+
+        let edges_to_utils: Vec<_> = result
+            .graph
+            .imports(entry.file_id)
+            .filter(|e| e.to == utils.file_id)
+            .collect();
+        assert_eq!(
+            edges_to_utils.len(),
+            1,
+            "expected exactly one resolved edge from entry.ts to src/utils/index.ts via the @/* paths alias; \
+             saw imports={:?}, externals={:?}",
+            result.graph.imports(entry.file_id).collect::<Vec<_>>(),
+            result
+                .graph
+                .external_nodes_iter()
+                .map(|(name, _)| name.to_owned())
+                .collect::<Vec<_>>(),
+        );
+
+        // And the alias must NOT have been classified as external — that was
+        // the original bug symptom.
+        assert!(
+            result
+                .graph
+                .external_nodes_iter()
+                .all(|(name, _)| name != "@/utils"),
+            "@/utils must not appear as an external node when the paths alias resolves"
         );
     }
 }

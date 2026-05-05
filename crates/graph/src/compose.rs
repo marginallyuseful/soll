@@ -12,6 +12,7 @@ use crate::reducer::builtins::bundler::BundlerReducer;
 use crate::reducer::builtins::css_pipeline::CssPipelineReducer;
 use crate::reducer::builtins::exact_match::ExactMatchReducer;
 use crate::reducer::builtins::extension_probe::ExtensionProbeReducer;
+use crate::reducer::builtins::external_fallback::ExternalFallbackReducer;
 use crate::reducer::builtins::file_relative::FileRelativeReducer;
 use crate::reducer::builtins::package_imports::PackageImportsReducer;
 use crate::reducer::builtins::package_manager::PackageManagerReducer;
@@ -38,13 +39,15 @@ use crate::reducer::traits::{EnrichmentReducer, GraphReducer, SpecifierReducer};
 /// 4. Core: PackageManagerReducer (if package_manager)
 /// 5. Late specifier reducers (framework aliases: VitestAlias)
 /// 6. Core: PackageImportsReducer (if package_imports)
-/// 7. Core: WorkspaceReducer (if workspaces)
+/// 7. Core: WorkspaceReducer (if workspaces) — Skip-on-miss
 /// 8. Core: TsconfigPathsReducer (if tsconfig_paths)
 ///    8b. Core: TsconfigDepReducer (if tsconfig_paths)
-/// 9. Graph reducers (Jest/Vitest/Bun config wiring)
-///    9b. Core: BundlerReducer (if bundler), BrowserTestReducer (if browser-test)
-/// 10. Core: BarrelClassifierReducer (if barrels)
-/// 11. Enrichment reducers (RustTestFilter)
+/// 9. Core: ExternalFallbackReducer (always) — tail; classifies any remaining
+///    bare specifier as external
+/// 10. Graph reducers (Jest/Vitest/Bun config wiring)
+///     10b. Core: BundlerReducer (if bundler), BrowserTestReducer (if browser-test)
+/// 11. Core: BarrelClassifierReducer (if barrels)
+/// 12. Enrichment reducers (RustTestFilter)
 pub struct PluginReducers {
     /// Specifier reducers that run before core reducers (language-specific).
     pub early_specifier_reducers: Vec<Box<dyn SpecifierReducer>>,
@@ -79,13 +82,16 @@ impl PluginReducers {
 /// 4. Core: PackageManagerReducer (if package_manager)
 /// 5. Plugin late specifier reducers (framework aliases: VitestAlias)
 /// 6. Core: PackageImportsReducer (if package_imports)
-/// 7. Core: WorkspaceReducer (if workspaces)
+/// 7. Core: WorkspaceReducer (if workspaces) — Skip-on-miss; defers external
+///    classification to the tail [`ExternalFallbackReducer`]
 /// 8. Core: TsconfigPathsReducer (if tsconfig_paths)
 ///    8b. Core: TsconfigDepReducer (if tsconfig_paths)
-/// 9. Plugin graph reducers (Jest/Vitest/Bun config wiring)
-///    9b. Core: BundlerReducer (if bundler), BrowserTestReducer (if browser-test)
-/// 10. Core: BarrelClassifierReducer (if barrels)
-/// 11. Plugin enrichment reducers (RustTestFilter)
+/// 9. Core: ExternalFallbackReducer (always) — tail; any bare specifier still
+///    unresolved at this point is classified as external
+/// 10. Plugin graph reducers (Jest/Vitest/Bun config wiring)
+///     10b. Core: BundlerReducer (if bundler), BrowserTestReducer (if browser-test)
+/// 11. Core: BarrelClassifierReducer (if barrels)
+/// 12. Plugin enrichment reducers (RustTestFilter)
 pub fn compose_pipeline(config: &SollConfig, reducers: PluginReducers) -> Pipeline {
     let mut p = Pipeline::new();
 
@@ -127,12 +133,18 @@ pub fn compose_pipeline(config: &SollConfig, reducers: PluginReducers) -> Pipeli
         p = p.add_graph_reducer(TsconfigDepReducer::new());
     }
 
-    // 9. Plugin graph reducers.
+    // 9. Tail reducer that classifies any remaining bare specifier as external.
+    // Always present so genuine third-party imports are still reported as
+    // External even when WorkspaceReducer / PackageManagerReducer are off
+    // (or skipped a particular specifier).
+    p = p.add_specifier_reducer(ExternalFallbackReducer::new());
+
+    // 10. Plugin graph reducers.
     for reducer in reducers.graph_reducers {
         p = p.add_graph_reducer_boxed(reducer);
     }
 
-    // 9b. Plugin-scoped graph reducers (provision-gated).
+    // 10b. Plugin-scoped graph reducers (provision-gated).
     // BundlerReducer must run before ViteConfigReducer (chunk nodes must exist
     // before vite.config edges are wired) and before BrowserTestReducer (chunk
     // nodes must exist when browser-test validates edges).
@@ -146,12 +158,12 @@ pub fn compose_pipeline(config: &SollConfig, reducers: PluginReducers) -> Pipeli
         p = p.add_graph_reducer(PlaywrightConfigReducer::new());
     }
 
-    // 10. Core: BarrelClassifierReducer (conditional).
+    // 11. Core: BarrelClassifierReducer (conditional).
     if config.analysis.barrels {
         p = p.add_enrichment_reducer(BarrelClassifierReducer::new());
     }
 
-    // 11. Plugin enrichment reducers.
+    // 12. Plugin enrichment reducers.
     for reducer in reducers.enrichment_reducers {
         p = p.add_enrichment_reducer_boxed(reducer);
     }
