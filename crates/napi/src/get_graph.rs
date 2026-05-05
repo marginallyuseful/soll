@@ -21,9 +21,21 @@ pub fn build_entries(result: &GraphBuildResult) -> Vec<JsFileEntry> {
     let interner = &result.interner;
     let graph = &result.graph;
 
+    // Invert the package→files index into a files→packages index so each
+    // node's external-import list is a single map lookup.
+    let mut external_by_file: HashMap<soll_core::FileId, Vec<String>> = HashMap::new();
+    for (pkg, file_ids) in graph.external_imported_by_iter() {
+        for &fid in file_ids {
+            external_by_file
+                .entry(fid)
+                .or_default()
+                .push(pkg.to_owned());
+        }
+    }
+
     let mut entries: Vec<JsFileEntry> = graph
         .nodes()
-        .map(|node| build_one(node, graph, interner))
+        .map(|node| build_one(node, graph, interner, &external_by_file))
         .collect();
 
     entries.sort_by(|a, b| a.path.cmp(&b.path));
@@ -34,6 +46,7 @@ fn build_one(
     node: &FileNode,
     graph: &soll_graph::types::ImportGraph,
     interner: &soll_core::interner::Interner,
+    external_by_file: &HashMap<soll_core::FileId, Vec<String>>,
 ) -> JsFileEntry {
     let mut imports: Vec<JsImportEdge> = graph
         .imports(node.file_id)
@@ -49,12 +62,25 @@ fn build_one(
         })
     });
 
+    let mut external_imports: Vec<JsExternalImport> = external_by_file
+        .get(&node.file_id)
+        .map(|pkgs| {
+            pkgs.iter()
+                .map(|p| JsExternalImport {
+                    package: p.clone(),
+                    raw_specifier: None,
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    external_imports.sort_by(|a, b| a.package.cmp(&b.package));
+
     JsFileEntry {
         path: node.path.as_str().to_owned(),
         annotations: HashMap::new(),
         exports: Vec::<JsExportRecord>::new(),
         imports,
-        external_imports: Vec::<JsExternalImport>::new(),
+        external_imports,
     }
 }
 

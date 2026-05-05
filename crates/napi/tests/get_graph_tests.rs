@@ -156,6 +156,28 @@ fn get_graph_symbol_flow_file_level_for_side_effect() {
 }
 
 #[test]
+fn get_graph_external_imports_appear_in_external_imports_field() {
+    let mut fs = MemoryFs::new();
+    fs.add_file("project/app.ts", "import React from 'react';");
+    let mut inner = build(&fs, "project", &["project/app.ts"]);
+
+    let entries = inner.get_graph(None, &fs);
+    let app = entry(&entries, "app.ts");
+    assert!(
+        app.external_imports.iter().any(|x| x.package == "react"),
+        "expected 'react' in external_imports, got {:?}",
+        app.external_imports,
+    );
+    // v1 always sets external rawSpecifier to None.
+    let react = app
+        .external_imports
+        .iter()
+        .find(|x| x.package == "react")
+        .unwrap();
+    assert!(react.raw_specifier.is_none());
+}
+
+#[test]
 fn get_graph_side_effect_import_appears_as_resolved_edge() {
     // The current pipeline does not preserve the parser's `is_side_effect`
     // signal on the edge: side-effect imports register as `Resolved` edges
