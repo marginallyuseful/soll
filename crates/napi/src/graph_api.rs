@@ -702,6 +702,14 @@ impl SollInner {
             .unwrap_or(GeneratedConfig { files: vec![] })
     }
 
+    /// Mutable access to the inner build result. Intended for tests that
+    /// need to simulate post-build mutations (e.g. attaching annotations
+    /// or adding synthetic edges); not part of the supported napi surface.
+    #[doc(hidden)]
+    pub fn result_mut_unstable(&mut self) -> &mut soll_graph::facts_pipeline::GraphBuildResult {
+        &mut self.result
+    }
+
     /// Returns the full import graph as a sorted vector of per-file payloads.
     ///
     /// `extras` is an optional list of file paths (absolute or root-relative)

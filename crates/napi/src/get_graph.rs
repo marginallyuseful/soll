@@ -89,7 +89,7 @@ fn build_one(
 
     JsFileEntry {
         path: node.path.as_str().to_owned(),
-        annotations: HashMap::new(),
+        annotations: soll_annotations_json::decode_annotations(&node.annotations),
         exports,
         imports,
         external_imports,

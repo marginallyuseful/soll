@@ -156,6 +156,34 @@ fn get_graph_symbol_flow_file_level_for_side_effect() {
 }
 
 #[test]
+fn get_graph_decoded_barrel_annotation_round_trips_to_json_object() {
+    use soll_core::annotations::Annotations;
+    use soll_graph::reducer::builtins::barrel_classifier::{BarrelInfo, BARREL};
+
+    let mut fs = MemoryFs::new();
+    fs.add_file("project/index.ts", "export const x = 1;");
+    let mut inner = build(&fs, "project", &["project/index.ts"]);
+
+    // Inject a BarrelInfo annotation directly on the node so the test
+    // does not depend on the BarrelClassifierReducer firing.
+    {
+        let result = inner.result_mut_unstable();
+        let id = soll_core::FileId::new(
+            result.interner.lookup("index.ts").expect("file in graph"),
+        );
+        let node = result.graph.node_mut(id).expect("node present after build");
+        let mut anns = Annotations::default();
+        anns.set(&BARREL, &BarrelInfo { has_star_export: true });
+        node.annotations.merge(anns);
+    }
+
+    let entries = inner.get_graph(None, &fs);
+    let idx = entry(&entries, "index.ts");
+    let val = idx.annotations.get("barrel").expect("barrel decoded");
+    assert_eq!(val["has_star_export"], serde_json::Value::Bool(true));
+}
+
+#[test]
 fn get_graph_local_named_export_appears_on_entry() {
     let mut fs = MemoryFs::new();
     fs.add_file("project/lib.ts", "export const x = 1;");
