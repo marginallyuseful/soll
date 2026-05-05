@@ -723,16 +723,47 @@ impl SollInner {
     /// file→external-package edges. See `crate::get_graph` for the walker.
     pub fn get_graph(
         &mut self,
-        _extras: Option<Vec<String>>,
+        extras: Option<Vec<String>>,
         vfs: &dyn Vfs,
     ) -> Vec<crate::conversions::JsFileEntry> {
-        // Warm-cache builds (graph-cache hit) restore graph + interner but
-        // leave parsed_files empty — the live graph doesn't need it. Trigger
-        // an empty rebuild to re-populate; the per-file blob cache keeps
-        // parser cost minimal on unchanged files.
+        // Step 0: warm-cache builds — re-populate parsed_files if a graph-cache
+        // hit left it empty. The per-file blob cache keeps this cheap on
+        // unchanged files.
         if self.result.parsed_files.is_empty() && !self.file_set.is_empty() {
             let _ = self.rebuild(Vec::new(), vfs);
         }
+
+        // Step 1: handle extras. Filter to existing-on-disk paths that are
+        // not already in the graph, then trigger one rebuild for them.
+        // Inputs may be absolute, prefixed with the root, or already
+        // root-relative — match `rebuild`'s normalisation rules.
+        if let Some(extras) = extras {
+            let new_paths: Vec<PathBuf> = extras
+                .iter()
+                .filter_map(|p| {
+                    let path = std::path::Path::new(p);
+                    let rel = if path.is_absolute() || path.starts_with(&self.root) {
+                        RootRelativePath::from_absolute(&normalize_path(path), &self.root)
+                            .map(|r| r.as_str().to_owned())
+                            .unwrap_or_else(|| p.to_owned())
+                    } else {
+                        p.to_owned()
+                    };
+                    if self.file_set.contains(rel.as_str()) {
+                        return None;
+                    }
+                    let abs = self.root.join(&rel);
+                    if !vfs.is_file(&abs) {
+                        return None;
+                    }
+                    Some(abs)
+                })
+                .collect();
+            if !new_paths.is_empty() {
+                let _ = self.rebuild(new_paths, vfs);
+            }
+        }
+
         crate::get_graph::build_entries(&self.result)
     }
 }

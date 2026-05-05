@@ -156,6 +156,75 @@ fn get_graph_symbol_flow_file_level_for_side_effect() {
 }
 
 #[test]
+fn get_graph_extras_already_in_graph_is_noop() {
+    let mut fs = MemoryFs::new();
+    fs.add_file("project/a.ts", "export const a = 1;");
+    let mut inner = build(&fs, "project", &["project/a.ts"]);
+
+    let before = inner.get_graph(None, &fs).len();
+    let after = inner
+        .get_graph(Some(vec!["a.ts".to_string()]), &fs)
+        .len();
+    assert_eq!(before, after);
+}
+
+#[test]
+fn get_graph_extras_new_file_triggers_rebuild_and_appears_in_result() {
+    let mut fs = MemoryFs::new();
+    fs.add_file("project/a.ts", "export const a = 1;");
+    let mut inner = build(&fs, "project", &["project/a.ts"]);
+
+    // Add a file that wasn't in the original include list.
+    fs.add_file("project/b.ts", "export const b = 1;");
+
+    let entries = inner.get_graph(Some(vec!["b.ts".to_string()]), &fs);
+    assert!(entries.iter().any(|e| e.path == "b.ts"));
+}
+
+#[test]
+fn get_graph_extras_missing_file_is_silently_dropped() {
+    let mut fs = MemoryFs::new();
+    fs.add_file("project/a.ts", "export const a = 1;");
+    let mut inner = build(&fs, "project", &["project/a.ts"]);
+
+    let entries = inner.get_graph(Some(vec!["does-not-exist.ts".to_string()]), &fs);
+    assert!(!entries.iter().any(|e| e.path == "does-not-exist.ts"));
+    assert_eq!(entries.len(), 1, "still just a.ts");
+}
+
+#[test]
+fn get_graph_is_idempotent_with_no_extras() {
+    let mut fs = MemoryFs::new();
+    fs.add_file("project/a.ts", "export const a = 1;");
+    fs.add_file("project/b.ts", "export const b = 1;");
+    let mut inner = build(&fs, "project", &["project/a.ts", "project/b.ts"]);
+
+    let first: Vec<String> = inner
+        .get_graph(None, &fs)
+        .into_iter()
+        .map(|e| e.path)
+        .collect();
+    let second: Vec<String> = inner
+        .get_graph(None, &fs)
+        .into_iter()
+        .map(|e| e.path)
+        .collect();
+    assert_eq!(first, second);
+}
+
+#[test]
+fn get_graph_extras_accept_absolute_path() {
+    let mut fs = MemoryFs::new();
+    fs.add_file("project/a.ts", "export const a = 1;");
+    let mut inner = build(&fs, "project", &["project/a.ts"]);
+
+    fs.add_file("project/c.ts", "export const c = 1;");
+    let entries = inner.get_graph(Some(vec!["project/c.ts".to_string()]), &fs);
+    // Result paths must always be root-relative regardless of input shape.
+    assert!(entries.iter().any(|e| e.path == "c.ts"));
+}
+
+#[test]
 fn get_graph_synthetic_edge_carries_null_raw_specifier() {
     use soll_graph::types::{EdgeKind, FileEdge};
 
