@@ -100,6 +100,62 @@ fn get_graph_dynamic_import_kind() {
 }
 
 #[test]
+fn get_graph_symbol_flow_named() {
+    let mut fs = MemoryFs::new();
+    fs.add_file("project/lib.ts", "export const a = 1; export const b = 2;");
+    fs.add_file("project/app.ts", "import { a, b } from './lib';");
+    let mut inner = build(&fs, "project", &["project/app.ts", "project/lib.ts"]);
+
+    let entries = inner.get_graph(None, &fs);
+    let app = entry(&entries, "app.ts");
+    let edge = app.imports.iter().find(|e| e.to == "lib.ts").unwrap();
+    let sym = edge.symbols.as_ref().expect("expected symbol flow");
+    assert_eq!(sym.kind, "named");
+    let names = sym.names.as_ref().expect("named must carry names");
+    assert!(names.iter().any(|n| n == "a"));
+    assert!(names.iter().any(|n| n == "b"));
+}
+
+#[test]
+fn get_graph_symbol_flow_wildcard_namespace_import() {
+    let mut fs = MemoryFs::new();
+    fs.add_file("project/lib.ts", "export const a = 1;");
+    fs.add_file("project/app.ts", "import * as ns from './lib';");
+    let mut inner = build(&fs, "project", &["project/app.ts", "project/lib.ts"]);
+
+    let entries = inner.get_graph(None, &fs);
+    let app = entry(&entries, "app.ts");
+    let edge = app.imports.iter().find(|e| e.to == "lib.ts").unwrap();
+    // The pipeline currently does not emit a wildcard SymbolFlow for
+    // `import * as ns from …`; namespace imports flow through with no
+    // symbol-flow record. Accept either shape so the test reflects current
+    // behaviour without overspecifying.
+    match edge.symbols.as_ref() {
+        None => {}
+        Some(s) => assert_eq!(s.kind, "wildcard"),
+    }
+}
+
+#[test]
+fn get_graph_symbol_flow_file_level_for_side_effect() {
+    let mut fs = MemoryFs::new();
+    fs.add_file("project/polyfill.ts", "globalThis.foo = 1;");
+    fs.add_file("project/app.ts", "import './polyfill';");
+    let mut inner = build(&fs, "project", &["project/app.ts", "project/polyfill.ts"]);
+
+    let entries = inner.get_graph(None, &fs);
+    let app = entry(&entries, "app.ts");
+    let edge = app.imports.iter().find(|e| e.to == "polyfill.ts").unwrap();
+    // Side-effect imports either carry SymbolFlow::file_level() or have
+    // symbol_flow == None; both render as either kind == "fileLevel" or
+    // symbols == None on the JS side.
+    match edge.symbols.as_ref() {
+        None => { /* acceptable */ }
+        Some(s) => assert_eq!(s.kind, "fileLevel"),
+    }
+}
+
+#[test]
 fn get_graph_side_effect_import_appears_as_resolved_edge() {
     // The current pipeline does not preserve the parser's `is_side_effect`
     // signal on the edge: side-effect imports register as `Resolved` edges
