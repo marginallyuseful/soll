@@ -6,4 +6,5 @@
 //! npm packages.
 
 pub mod conversions;
+pub mod get_graph;
 pub mod graph_api;

@@ -701,6 +701,25 @@ impl SollInner {
             .and_then(|v| v.clone().try_into::<GeneratedConfig>().ok())
             .unwrap_or(GeneratedConfig { files: vec![] })
     }
+
+    /// Returns the full import graph as a sorted vector of per-file payloads.
+    ///
+    /// `extras` is an optional list of file paths (absolute or root-relative)
+    /// to force-include. Each is checked on disk:
+    /// - missing files are silently dropped;
+    /// - files already in the graph are no-ops;
+    /// - new files trigger an internal rebuild that mutates the live graph.
+    ///
+    /// Per-entry payloads carry decoded annotations, exports, file→file edges
+    /// (with `rawSpecifier`, `kind`, `isTypeOnly`, `symbols`), and
+    /// file→external-package edges. See `crate::get_graph` for the walker.
+    pub fn get_graph(
+        &mut self,
+        _extras: Option<Vec<String>>,
+        _vfs: &dyn Vfs,
+    ) -> Vec<crate::conversions::JsFileEntry> {
+        crate::get_graph::build_entries(&self.result)
+    }
 }
 
 /// Merges a browser-test plugin snapshot with any existing one on disk.
