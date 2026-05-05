@@ -90,12 +90,7 @@ export interface ExportRecord {
    * `"named"`, `"default"`, `"reExportNamed"`, `"reExportWildcard"`,
    * or `"reExportNamespace"`.
    */
-  kind:
-    | "named"
-    | "default"
-    | "reExportNamed"
-    | "reExportWildcard"
-    | "reExportNamespace";
+  kind: "named" | "default" | "reExportNamed" | "reExportWildcard" | "reExportNamespace";
   /** Exported binding names visible to importers. */
   names: string[];
   /** Source specifier for re-exports; `null` for local exports. */

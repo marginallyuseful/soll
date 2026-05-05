@@ -162,9 +162,7 @@ fn get_graph_extras_already_in_graph_is_noop() {
     let mut inner = build(&fs, "project", &["project/a.ts"]);
 
     let before = inner.get_graph(None, &fs).len();
-    let after = inner
-        .get_graph(Some(vec!["a.ts".to_string()]), &fs)
-        .len();
+    let after = inner.get_graph(Some(vec!["a.ts".to_string()]), &fs).len();
     assert_eq!(before, after);
 }
 
@@ -309,12 +307,15 @@ fn get_graph_decoded_barrel_annotation_round_trips_to_json_object() {
     // does not depend on the BarrelClassifierReducer firing.
     {
         let result = inner.result_mut_unstable();
-        let id = soll_core::FileId::new(
-            result.interner.lookup("index.ts").expect("file in graph"),
-        );
+        let id = soll_core::FileId::new(result.interner.lookup("index.ts").expect("file in graph"));
         let node = result.graph.node_mut(id).expect("node present after build");
         let mut anns = Annotations::default();
-        anns.set(&BARREL, &BarrelInfo { has_star_export: true });
+        anns.set(
+            &BARREL,
+            &BarrelInfo {
+                has_star_export: true,
+            },
+        );
         node.annotations.merge(anns);
     }
 

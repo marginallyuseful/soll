@@ -103,10 +103,9 @@ fn export_record_to_js(
     let (kind, source) = match &record.kind {
         ExportKind::Named => ("named", None),
         ExportKind::Default => ("default", None),
-        ExportKind::ReExportNamed { source } => (
-            "reExportNamed",
-            Some(interner.resolve(source.0).to_owned()),
-        ),
+        ExportKind::ReExportNamed { source } => {
+            ("reExportNamed", Some(interner.resolve(source.0).to_owned()))
+        }
         ExportKind::ReExportWildcard { source } => (
             "reExportWildcard",
             Some(interner.resolve(source.0).to_owned()),
@@ -201,4 +200,3 @@ fn edge_kind_str(kind: EdgeKind) -> &'static str {
         EdgeKind::SideEffect => "sideEffect",
     }
 }
-

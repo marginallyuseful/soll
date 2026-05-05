@@ -9,7 +9,12 @@ use soll_graph::reducer::builtins::barrel_classifier::{BarrelInfo, BARREL};
 #[test]
 fn decode_barrel_info_round_trips_to_json_object() {
     let mut anns = Annotations::default();
-    anns.set(&BARREL, &BarrelInfo { has_star_export: true });
+    anns.set(
+        &BARREL,
+        &BarrelInfo {
+            has_star_export: true,
+        },
+    );
 
     let map = decode_annotations(&anns);
     let value = map.get("barrel").expect("barrel key present");

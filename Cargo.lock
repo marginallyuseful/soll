@@ -1042,6 +1042,8 @@ dependencies = [
  "napi-derive",
  "napi-sys",
  "once_cell",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -1888,6 +1890,22 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b7c388c1b5e93756d0c740965c41e8822f866621d41acbdf6336a6a168f8840c"
 
 [[package]]
+name = "soll-annotations-json"
+version = "0.1.0"
+dependencies = [
+ "postcard",
+ "serde",
+ "serde_json",
+ "soll-core",
+ "soll-facts",
+ "soll-graph",
+ "soll-jest-config",
+ "soll-plugin",
+ "soll-resolver",
+ "soll-vitest-config",
+]
+
+[[package]]
 name = "soll-cli"
 version = "0.1.0"
 dependencies = [
@@ -1918,6 +1936,7 @@ dependencies = [
  "postcard",
  "serde",
  "serde_json",
+ "soll-annotations-json",
  "soll-core",
  "soll-facts",
  "soll-graph",
@@ -2084,6 +2103,8 @@ dependencies = [
  "postcard",
  "rustc-hash",
  "serde",
+ "serde_json",
+ "soll-annotations-json",
  "soll-core",
  "soll-discovery",
  "soll-facts",
