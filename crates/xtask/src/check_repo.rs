@@ -164,7 +164,7 @@ fn workspace_root() -> PathBuf {
 /// Spawns the tsc-oracle CLI via `node dist/cli.js` and parses its JSON output.
 ///
 /// Uses the pre-built `packages/tsc-oracle/dist/cli.js` artifact. Run
-/// `pnpm --filter @soll/tsc-oracle build` to rebuild after source changes.
+/// `bun run --filter @marginallyuseful/tsc-oracle build` to rebuild after source changes.
 fn run_oracle(
     root: &std::path::Path,
     changed_file_rel: &str,
@@ -175,7 +175,7 @@ fn run_oracle(
 
     if !oracle_cli.exists() {
         return Err(format!(
-            "tsc-oracle dist not found at {}; run `pnpm --filter @soll/tsc-oracle build`",
+            "tsc-oracle dist not found at {}; run `bun run --filter @marginallyuseful/tsc-oracle build`",
             oracle_cli.display()
         ));
     }

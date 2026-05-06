@@ -20,7 +20,7 @@ crates/napi/
   build.mjs          # Node.js build script (cargo build + copy binary)
   index.js           # platform-aware binary loader
   index.d.ts         # TypeScript type definitions for all exports
-  package.json       # published as @soll/native in the pnpm workspace
+  package.json       # published as @marginallyuseful/soll-native in the bun workspace
 ```
 
 The crate is both a Rust library (`lib` crate type for unit testing) and a C dynamic library (`cdylib` for napi-rs). The `#[napi]` attribute is conditionally compiled out during `cargo test` so tests run without a Node.js runtime.
@@ -40,8 +40,8 @@ Call `buildGraph()` once, then call any `getAffected*()` function. The graph is 
 
 ```bash
 # From workspace root:
-pnpm --filter @soll/native build           # debug build
-pnpm --filter @soll/native build:release    # release build
+bun run --filter @marginallyuseful/soll-native build           # debug build
+bun run --filter @marginallyuseful/soll-native build:release    # release build
 
 # Or directly:
 cd crates/napi && node build.mjs [--release]
@@ -52,7 +52,7 @@ The build script compiles the Rust crate and copies the resulting binary into `c
 ## Consuming from TypeScript
 
 ```ts
-import { buildGraph, getAffectedTests } from "@soll/native";
+import { buildGraph, getAffectedTests } from "@marginallyuseful/soll-native";
 
 const graph = buildGraph({ root: "/path/to/repo", include: files });
 const affected = getAffectedTests(changedFiles);
@@ -67,6 +67,6 @@ All types are exported from `index.d.ts`: `GraphOptions`, `GraphResult`, `Affect
 cargo test -p soll-napi
 
 # Build and run smoke test via jest package:
-pnpm --filter @soll/native build
-pnpm --filter @soll/jest test
+bun run --filter @marginallyuseful/soll-native build
+bun run --filter @marginallyuseful/soll-jest test
 ```
