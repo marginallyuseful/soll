@@ -223,6 +223,35 @@ fn get_graph_extras_accept_absolute_path() {
 }
 
 #[test]
+fn get_graph_extras_outside_root_drops_and_emits_diagnostic() {
+    use soll_core::ErrorCode;
+
+    let mut fs = MemoryFs::new();
+    fs.add_file("project/a.ts", "export const a = 1;");
+    // The extras file exists on disk but lives outside the workspace root.
+    fs.add_file("/elsewhere/b.ts", "export const b = 1;");
+    let mut inner = build(&fs, "project", &["project/a.ts"]);
+
+    let entries = inner.get_graph(Some(vec!["/elsewhere/b.ts".to_string()]), &fs);
+
+    // The outside-root path is dropped — it must not appear in the graph
+    // under any key shape.
+    assert!(
+        !entries.iter().any(|e| e.path.contains("elsewhere")),
+        "outside-root path leaked into graph entries: {:?}",
+        entries.iter().map(|e| &e.path).collect::<Vec<_>>()
+    );
+
+    // A diagnostic should record the dropped path so callers can surface it.
+    let diagnostics = inner.result_mut_unstable().diagnostics.diagnostics();
+    let outside_root = diagnostics
+        .iter()
+        .find(|d| d.code == ErrorCode::IoError && d.message.contains("outside workspace root"))
+        .unwrap_or_else(|| panic!("no extras-outside-root diagnostic, got {diagnostics:?}"));
+    assert_eq!(outside_root.file.as_deref(), Some("/elsewhere/b.ts"));
+}
+
+#[test]
 fn get_graph_synthetic_edge_carries_null_raw_specifier() {
     use soll_graph::types::{EdgeKind, FileEdge};
 

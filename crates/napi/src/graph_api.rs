@@ -21,6 +21,7 @@ use soll_core::vfs::OsFs;
 use soll_core::vfs::Vfs;
 use soll_core::workspace::WorkspaceTopology;
 use soll_core::FileId;
+use soll_core::{Diagnostic, ErrorCode};
 #[cfg(not(test))]
 use soll_discovery::GitSourceDiscovery;
 use soll_discovery::SourceSnapshot;
@@ -716,6 +717,8 @@ impl SollInner {
     /// to force-include. Each is checked on disk:
     /// - missing files are silently dropped;
     /// - files already in the graph are no-ops;
+    /// - absolute paths that lie outside the workspace root are dropped and
+    ///   produce an `IoError` diagnostic on `self.result.diagnostics`;
     /// - new files trigger an internal rebuild that mutates the live graph.
     ///
     /// Per-entry payloads carry decoded annotations, exports, file→file edges
@@ -738,27 +741,39 @@ impl SollInner {
         // Inputs may be absolute, prefixed with the root, or already
         // root-relative — match `rebuild`'s normalisation rules.
         if let Some(extras) = extras {
-            let new_paths: Vec<PathBuf> = extras
-                .iter()
-                .filter_map(|p| {
-                    let path = std::path::Path::new(p);
-                    let rel = if path.is_absolute() || path.starts_with(&self.root) {
-                        RootRelativePath::from_absolute(&normalize_path(path), &self.root)
-                            .map(|r| r.as_str().to_owned())
-                            .unwrap_or_else(|| p.to_owned())
-                    } else {
-                        p.to_owned()
-                    };
-                    if self.file_set.contains(rel.as_str()) {
-                        return None;
+            let mut new_paths: Vec<PathBuf> = Vec::new();
+            for p in &extras {
+                let path = std::path::Path::new(p);
+                let rel = if path.is_absolute() || path.starts_with(&self.root) {
+                    match RootRelativePath::from_absolute(&normalize_path(path), &self.root) {
+                        Some(r) => r.as_str().to_owned(),
+                        None => {
+                            // Absolute path outside the workspace root: feeding
+                            // the raw string into `rebuild` would let `Path::join`
+                            // discard the root and pollute the live graph with a
+                            // non-root-relative key. Surface a diagnostic instead.
+                            self.result.diagnostics.push(
+                                Diagnostic::new(
+                                    ErrorCode::IoError,
+                                    format!("extras path {p:?} is outside workspace root"),
+                                )
+                                .with_file(p.clone()),
+                            );
+                            continue;
+                        }
                     }
-                    let abs = self.root.join(&rel);
-                    if !vfs.is_file(&abs) {
-                        return None;
-                    }
-                    Some(abs)
-                })
-                .collect();
+                } else {
+                    p.to_owned()
+                };
+                if self.file_set.contains(rel.as_str()) {
+                    continue;
+                }
+                let abs = self.root.join(&rel);
+                if !vfs.is_file(&abs) {
+                    continue;
+                }
+                new_paths.push(abs);
+            }
             if !new_paths.is_empty() {
                 let _ = self.rebuild(new_paths, vfs);
             }
