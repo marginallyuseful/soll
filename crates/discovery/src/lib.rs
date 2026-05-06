@@ -27,6 +27,7 @@
 pub mod cargo;
 pub mod ci;
 pub mod composer;
+pub mod duplicates;
 pub mod error;
 pub mod explicit;
 pub(crate) mod filter;
@@ -39,6 +40,7 @@ pub mod types;
 
 pub use cargo::CargoWorkspaceDiscovery;
 pub use composer::ComposerWorkspaceDiscovery;
+pub use duplicates::{find_duplicate_files, DuplicateGroup};
 pub use error::DiscoveryError;
 pub use explicit::ExplicitSources;
 pub use git::GitSourceDiscovery;
