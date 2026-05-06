@@ -267,8 +267,7 @@ pub struct JsFileEntry {
     pub exports: Vec<JsExportRecord>,
     /// Outgoing file→file edges, sorted by `(to, raw_specifier)`.
     pub imports: Vec<JsImportEdge>,
-    /// Outgoing file→external-package edges, sorted by
-    /// `(package, raw_specifier)`.
+    /// Outgoing file→external-package edges, sorted by `package`.
     pub external_imports: Vec<JsExternalImport>,
 }
 
