@@ -1189,9 +1189,7 @@ impl Soll {
     ///
     /// Groups are sorted by stem; paths within a group are sorted ascending.
     #[napi]
-    pub fn find_duplicate_files(
-        &self,
-    ) -> napi::Result<Vec<crate::conversions::JsDuplicateGroup>> {
+    pub fn find_duplicate_files(&self) -> napi::Result<Vec<crate::conversions::JsDuplicateGroup>> {
         Ok(self.inner.find_duplicate_files())
     }
 }
