@@ -53,6 +53,7 @@ pub enum PhpDeclarationKind {
 /// function, or constant definition found at the top level of a PHP file
 /// (including inside namespace blocks).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct PhpDeclaration {
     /// The unqualified name of the symbol as it appears in source.
     ///

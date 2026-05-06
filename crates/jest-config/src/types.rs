@@ -27,6 +27,7 @@ pub const DEFAULT_TEST_MATCH: &[&str] = &[
 /// - `soll-facts` serialises this into the facts cache.
 /// - `soll-graph` uses [`JestConfig::file_refs`] to add edges to the import graph.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct JestConfig {
     /// Static file/package specifiers found in known configuration keys.
     ///
@@ -59,6 +60,7 @@ pub struct JestConfig {
 /// specifier string found at that position. For array-valued options (e.g.
 /// `setupFiles`), one `ConfigFileRef` is emitted per array element.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ConfigFileRef {
     /// Which Jest configuration option this reference came from.
     pub option: ConfigOption,
@@ -120,6 +122,7 @@ pub enum ConfigOption {
 /// plain string (e.g. it is a template literal or a computed expression), the
 /// key is recorded here so callers can log or audit the gap.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SkippedConfigKey {
     /// The raw config key name (e.g. `"preset"`, `"setupFiles"`).
     pub option: String,

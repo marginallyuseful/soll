@@ -18,7 +18,7 @@ fn decode_barrel_info_round_trips_to_json_object() {
 
     let map = decode_annotations(&anns);
     let value = map.get("barrel").expect("barrel key present");
-    assert_eq!(value["has_star_export"], serde_json::Value::Bool(true));
+    assert_eq!(value["hasStarExport"], serde_json::Value::Bool(true));
 }
 
 #[test]

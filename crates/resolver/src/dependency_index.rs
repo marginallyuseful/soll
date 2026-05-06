@@ -31,6 +31,7 @@ pub const EXTERNAL_DEP: AnnotationKey<ExternalDependency> =
 /// `PackageManagerReducer` resolves a bare specifier to an installed package.
 /// Serializable via postcard so it can round-trip through the annotations bag.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ExternalDependency {
     /// The canonical package name (e.g. `"lodash"`, `"@trpc/server"`).
     pub package_name: String,

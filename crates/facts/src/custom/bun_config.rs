@@ -32,6 +32,7 @@ pub const BUN_CONFIG: AnnotationKey<BunTestConfig> =
 /// (timeout, bail, etc.) are intentionally omitted because the soll graph does
 /// not need them.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
 pub struct BunTestConfig {
     /// Paths to modules that are loaded before every test file.
     ///

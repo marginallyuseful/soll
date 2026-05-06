@@ -42,6 +42,7 @@ pub const KOTLIN_DECLARATIONS: AnnotationKey<Vec<KotlinDeclaration>> =
 /// Produced by the Kotlin parser and stored in the `"kotlin.declarations"`
 /// annotation as a `Vec<KotlinDeclaration>`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct KotlinDeclaration {
     /// The simple name of the declaration (e.g. `"UserService"`, `"main"`).
     pub name: String,

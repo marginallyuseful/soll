@@ -322,7 +322,7 @@ fn get_graph_decoded_barrel_annotation_round_trips_to_json_object() {
     let entries = inner.get_graph(None, &fs);
     let idx = entry(&entries, "index.ts");
     let val = idx.annotations.get("barrel").expect("barrel decoded");
-    assert_eq!(val["has_star_export"], serde_json::Value::Bool(true));
+    assert_eq!(val["hasStarExport"], serde_json::Value::Bool(true));
 }
 
 #[test]
