@@ -781,6 +781,22 @@ impl SollInner {
 
         crate::get_graph::build_entries(&self.result)
     }
+
+    /// Returns groups of files whose lowercase basename stems collide.
+    ///
+    /// Stem rule: lowercase of the filename with the final extension stripped
+    /// (`Path::file_stem()`). Strict — every collision is reported, with no
+    /// allowlist or path-based filtering. Empty Vec means every discovered
+    /// file has a unique stem.
+    ///
+    /// Operates on the cached discovery snapshot; does not re-traverse the
+    /// filesystem and does not require a graph rebuild.
+    pub fn find_duplicate_files(&self) -> Vec<crate::conversions::JsDuplicateGroup> {
+        soll_discovery::find_duplicate_files(&self.snapshot.all_files_relative)
+            .into_iter()
+            .map(crate::conversions::JsDuplicateGroup::from)
+            .collect()
+    }
 }
 
 /// Merges a browser-test plugin snapshot with any existing one on disk.
@@ -1163,6 +1179,20 @@ impl Soll {
         extras: Option<Vec<String>>,
     ) -> napi::Result<Vec<crate::conversions::JsFileEntry>> {
         Ok(self.inner.get_graph(extras, &OsFs))
+    }
+
+    /// Returns groups of files whose basename stems collide.
+    ///
+    /// Stem rule: lowercase of the filename with the final extension stripped.
+    /// Strict — every collision is reported. No allowlist, no path-based
+    /// filtering. Empty array means every discovered file has a unique stem.
+    ///
+    /// Groups are sorted by stem; paths within a group are sorted ascending.
+    #[napi]
+    pub fn find_duplicate_files(
+        &self,
+    ) -> napi::Result<Vec<crate::conversions::JsDuplicateGroup>> {
+        Ok(self.inner.find_duplicate_files())
     }
 }
 
