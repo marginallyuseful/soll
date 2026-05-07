@@ -10,8 +10,13 @@
 import type { Page, BrowserContext, TestInfo } from "@playwright/test";
 import { Soll, getGitRoot, getChangedFiles } from "-/crates/napi/src/index.ts";
 import type { SollInstance } from "-/crates/napi/src/index.ts";
-import { isInScope, isHmrUrl, stripOrigin, DEFAULT_HMR_PATTERNS } from "./url-filter.ts";
-import type { SollPlaywrightConfig, SelectionReason } from "./types.ts";
+import {
+  isInScope,
+  isHmrUrl,
+  stripOrigin,
+  DEFAULT_HMR_PATTERNS,
+} from "-/packages/playwright/src/url-filter.ts";
+import type { SollPlaywrightConfig, SelectionReason } from "-/packages/playwright/src/types.ts";
 import * as path from "path";
 
 /**

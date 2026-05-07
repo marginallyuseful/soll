@@ -27,7 +27,7 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { type Buckets, bucket } from "./lib/categorize.ts";
+import { type Buckets, bucket } from "-/scripts/lib/categorize.ts";
 
 interface AffectedFile {
   path: string;

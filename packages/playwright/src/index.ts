@@ -20,10 +20,10 @@
 
 import type { TestType, PlaywrightTestArgs, PlaywrightTestOptions } from "@playwright/test";
 import { test as base, expect } from "@playwright/test";
-import { sollPageFixture } from "./fixture.ts";
-import type { SollPlaywrightConfig } from "./types.ts";
+import { sollPageFixture } from "-/packages/playwright/src/fixture.ts";
+import type { SollPlaywrightConfig } from "-/packages/playwright/src/types.ts";
 
-export type { SollPlaywrightConfig, SelectionReason } from "./types.ts";
+export type { SollPlaywrightConfig, SelectionReason } from "-/packages/playwright/src/types.ts";
 export { expect };
 
 /** Fixture types added by the soll Playwright integration. */

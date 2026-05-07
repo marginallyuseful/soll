@@ -42,7 +42,7 @@ mock.module("-/crates/napi/src/index.ts", () => ({
   getChangedFiles: () => changedFilesOverride,
 }));
 
-const { sollPageFixture } = await import("../fixture.ts");
+const { sollPageFixture } = await import("-/packages/playwright/src/fixture.ts");
 
 /** A mock Page that exposes `_emit` for simulating browser events. */
 interface MockPage extends Pick<Page, "on"> {
