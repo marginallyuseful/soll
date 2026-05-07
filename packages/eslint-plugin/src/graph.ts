@@ -34,9 +34,7 @@ export function getEntryForFile(absPath: string): FileEntry | null {
   }
 
   if (!state || state.root !== root) {
-    const rel = toRootRelative(absPath, root);
-    if (rel === null) return null;
-    state = { root, instance: new Soll({ root, include: [rel] }) };
+    state = { root, instance: new Soll({ root, include: [] }) };
   }
 
   const rel = toRootRelative(absPath, root);

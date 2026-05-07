@@ -30,6 +30,24 @@ describe("prefer-root-relative-imports — scaffold", () => {
         filename: resolve(FIXTURES, "basic/src/index.ts"),
       },
     ],
-    invalid: [],
+    invalid: [
+      {
+        // Sibling import that should be rewritten to workspace-root-relative.
+        code: 'import { helper } from "./helper.ts";\nimport { util } from "./util.ts";\nexport const v = helper(util);\n',
+        filename: resolve(FIXTURES, "basic/src/index.ts"),
+        output:
+          'import { helper } from "-/src/helper.ts";\nimport { util } from "-/src/util.ts";\nexport const v = helper(util);\n',
+        errors: [
+          {
+            messageId: "prefer-prefix",
+            data: { prefix: "-/", resolved: "src/helper.ts", actual: "./helper.ts" },
+          },
+          {
+            messageId: "prefer-prefix",
+            data: { prefix: "-/", resolved: "src/util.ts", actual: "./util.ts" },
+          },
+        ],
+      },
+    ],
   });
 });

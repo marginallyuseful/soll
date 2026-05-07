@@ -7,6 +7,8 @@
  */
 
 import type { Rule } from "eslint";
+import type { Node, Literal } from "estree";
+import { getEntryForFile } from "../graph.ts";
 
 type Options = {
   prefix: string;
@@ -17,6 +19,17 @@ const DEFAULT_OPTIONS: Options = {
   prefix: "-/",
   unresolved: "skip",
 };
+
+function readOptions(raw: unknown): Options {
+  const parsed = (raw && typeof raw === "object" ? raw : {}) as Partial<Options>;
+  return {
+    prefix:
+      typeof parsed.prefix === "string" && parsed.prefix.length > 0
+        ? parsed.prefix
+        : DEFAULT_OPTIONS.prefix,
+    unresolved: parsed.unresolved === "report" ? "report" : DEFAULT_OPTIONS.unresolved,
+  };
+}
 
 const rule: Rule.RuleModule = {
   meta: {
@@ -45,8 +58,73 @@ const rule: Rule.RuleModule = {
     },
   },
 
-  create() {
-    return {};
+  create(context) {
+    const options = readOptions(context.options[0]);
+    const filename = context.filename;
+    const entry = getEntryForFile(filename);
+    if (!entry) return {};
+
+    function check(literalNode: Literal & { value: string }): void {
+      const literal = literalNode.value;
+      const edge = entry!.imports.find((e) => e.rawSpecifier === literal);
+      if (!edge) return; // external or unclassifiable; out of scope
+
+      if (edge.kind === "unresolved") {
+        if (options.unresolved === "report") {
+          context.report({
+            node: literalNode,
+            messageId: "unresolved",
+            data: { actual: literal },
+          });
+        }
+        return;
+      }
+
+      const expected = options.prefix + edge.to;
+      if (literal === expected) return;
+
+      const quote = literalNode.raw && literalNode.raw[0] === "'" ? "'" : '"';
+      context.report({
+        node: literalNode,
+        messageId: "prefer-prefix",
+        data: { prefix: options.prefix, resolved: edge.to, actual: literal },
+        fix(fixer) {
+          return fixer.replaceText(literalNode, `${quote}${expected}${quote}`);
+        },
+      });
+    }
+
+    function literalArgument(arg: Node | null | undefined): (Literal & { value: string }) | null {
+      if (arg && arg.type === "Literal" && typeof (arg as Literal).value === "string") {
+        return arg as Literal & { value: string };
+      }
+      return null;
+    }
+
+    return {
+      ImportDeclaration(node) {
+        const src = node.source as Literal | null;
+        if (src && typeof src.value === "string") check(src as Literal & { value: string });
+      },
+      ExportNamedDeclaration(node) {
+        const src = node.source as Literal | null;
+        if (src && typeof src.value === "string") check(src as Literal & { value: string });
+      },
+      ExportAllDeclaration(node) {
+        const src = node.source as Literal | null;
+        if (src && typeof src.value === "string") check(src as Literal & { value: string });
+      },
+      ImportExpression(node) {
+        const lit = literalArgument(node.source as Node);
+        if (lit) check(lit);
+      },
+      'CallExpression[callee.type="Identifier"][callee.name="require"]'(node: {
+        arguments: Node[];
+      }) {
+        const lit = literalArgument(node.arguments[0]);
+        if (lit) check(lit);
+      },
+    };
   },
 };
 
