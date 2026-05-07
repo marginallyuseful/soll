@@ -2,7 +2,7 @@ import { describe, it } from "bun:test";
 import { RuleTester } from "eslint";
 import { resolve } from "node:path";
 import "./_fixtures.ts";
-import rule from "../rules/prefer-root-relative-imports.ts";
+import rule from "../prefer-root-relative-imports.ts";
 import { _resetState } from "../graph.ts";
 
 // RuleTester needs `describe`/`it` injected from the test runner.

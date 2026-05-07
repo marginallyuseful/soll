@@ -5,7 +5,7 @@
  */
 
 import type { ESLint, Linter } from "eslint";
-import preferRootRelativeImports from "./rules/prefer-root-relative-imports.ts";
+import preferRootRelativeImports from "./prefer-root-relative-imports.ts";
 
 const meta = {
   name: "@marginallyuseful/soll-eslint-plugin",

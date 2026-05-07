@@ -45,7 +45,7 @@
     "files": [
       "src/index.ts",
       "src/graph.ts",
-      "src/rules/prefer-root-relative-imports.ts"
+      "src/prefer-root-relative-imports.ts"
     ]
   }
 }

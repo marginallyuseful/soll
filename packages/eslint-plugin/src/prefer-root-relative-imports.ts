@@ -8,7 +8,7 @@
 
 import type { Rule } from "eslint";
 import type { Node, Literal } from "estree";
-import { getEntryForFile } from "../graph.ts";
+import { getEntryForFile } from "./graph.ts";
 
 type Options = {
   prefix: string;
@@ -69,7 +69,11 @@ const rule: Rule.RuleModule = {
       const edge = entry!.imports.find((e) => e.rawSpecifier === literal);
       if (!edge) return; // external or unclassifiable; out of scope
 
-      if (edge.kind === "unresolved") {
+      // Soll occasionally surfaces edges with `kind: "resolved"` but an
+      // empty `to` (e.g. a workspace package whose `main` points at a
+      // non-existent dist file). Treat those the same as `"unresolved"`
+      // — we have no path to rewrite to.
+      if (edge.kind === "unresolved" || edge.to === "") {
         if (options.unresolved === "report") {
           context.report({
             node: literalNode,
