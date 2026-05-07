@@ -45,17 +45,6 @@ export function getEntryForFile(absPath: string): FileEntry | null {
 }
 
 /**
- * Returns the workspace root absolute path the cached Soll instance is
- * keyed on, or `null` when no instance has been built yet.
- *
- * Used by the rule to construct autofix output relative to the same root
- * the entry's `to` field is rooted at.
- */
-export function currentRoot(): string | null {
-  return state?.root ?? null;
-}
-
-/**
  * Test-only: drop the cached instance so each test starts fresh.
  */
 export function _resetState(): void {

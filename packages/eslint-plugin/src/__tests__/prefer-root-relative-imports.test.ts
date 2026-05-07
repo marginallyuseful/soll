@@ -113,6 +113,39 @@ describe("prefer-root-relative-imports — scaffold", () => {
           },
         ],
       },
+      {
+        // Custom prefix: same shape as the basic happy path but the rule option
+        // overrides the default "-/" with "~/".
+        code: 'import { helper } from "./helper.ts";\nexport const v = helper;\n',
+        filename: resolve(FIXTURES, "basic/src/index.ts"),
+        options: [{ prefix: "~/" }],
+        output: 'import { helper } from "~/src/helper.ts";\nexport const v = helper;\n',
+        errors: [
+          {
+            messageId: "prefer-prefix",
+            data: { prefix: "~/", resolved: "src/helper.ts", actual: "./helper.ts" },
+          },
+        ],
+      },
+      {
+        // Workspace package referenced by its npm name. Soll's resolver follows
+        // the package.json `main` field into the sibling source. The rule
+        // rewrites to the prefix form.
+        code: 'import { sibling } from "@scope/sibling";\nexport const main = sibling;\n',
+        filename: resolve(FIXTURES, "workspace-package-name/packages/main/src/index.ts"),
+        output:
+          'import { sibling } from "-/packages/sibling/src/index.ts";\nexport const main = sibling;\n',
+        errors: [
+          {
+            messageId: "prefer-prefix",
+            data: {
+              prefix: "-/",
+              resolved: "packages/sibling/src/index.ts",
+              actual: "@scope/sibling",
+            },
+          },
+        ],
+      },
     ],
   });
 });
