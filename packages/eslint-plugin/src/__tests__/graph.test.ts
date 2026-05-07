@@ -1,5 +1,6 @@
 import { describe, test, expect, beforeEach } from "bun:test";
 import { resolve } from "node:path";
+import "./_fixtures.ts";
 import { getEntryForFile, _resetState } from "../graph.ts";
 
 const FIXTURE_ROOT = resolve(import.meta.dirname, "../../__fixtures__/basic");

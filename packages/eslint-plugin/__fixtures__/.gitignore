@@ -1,0 +1,4 @@
+# Fixture .git/ markers are materialised at test runtime by
+# src/__tests__/_fixtures.ts. Git refuses to track `.git/` paths anyway,
+# but this keeps `git status` clean across machines.
+*/.git/
