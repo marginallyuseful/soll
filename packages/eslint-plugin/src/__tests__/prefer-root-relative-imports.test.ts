@@ -40,6 +40,11 @@ describe("prefer-root-relative-imports — scaffold", () => {
         code: 'import pkg from "some-pkg";\nexport const x = pkg;\n',
         filename: resolve(FIXTURES, "external/src/main.ts"),
       },
+      {
+        // Default `unresolved: "skip"` — soll cannot resolve, rule passes silently.
+        code: 'import { thing } from "./does-not-exist.ts";\nexport const x = thing;\n',
+        filename: resolve(FIXTURES, "unresolved/src/main.ts"),
+      },
     ],
     invalid: [
       {
@@ -68,6 +73,19 @@ describe("prefer-root-relative-imports — scaffold", () => {
           {
             messageId: "prefer-prefix",
             data: { prefix: "-/", resolved: "src/helper.ts", actual: "./helper.ts" },
+          },
+        ],
+      },
+      {
+        // Opt-in `unresolved: "report"` — rule reports, no autofix.
+        code: 'import { thing } from "./does-not-exist.ts";\nexport const x = thing;\n',
+        filename: resolve(FIXTURES, "unresolved/src/main.ts"),
+        options: [{ unresolved: "report" }],
+        // No `output` — RuleTester treats absence as "no fix expected".
+        errors: [
+          {
+            messageId: "unresolved",
+            data: { actual: "./does-not-exist.ts" },
           },
         ],
       },
