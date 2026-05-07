@@ -12,6 +12,9 @@
   "exports": {
     ".": "./index.mjs"
   },
+  "scripts": {
+    "test": "bun test"
+  },
   "dependencies": {
     "esbuild": "^0.25.0",
     "oxc-transform": "^0.126.0"

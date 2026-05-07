@@ -48,9 +48,17 @@ export function getWorkspacePackages(repoRoot) {
 /**
  * Rewrites `-/<root-relative-path>.ts` import specifiers in source code.
  *
- * If the resolved path falls inside a workspace package, the import is
- * rewritten to the bare package name (e.g. `@marginallyuseful/soll-native`).
- * Otherwise it becomes a file-relative `.js` path.
+ * If the resolved path falls inside a *different* workspace package, the
+ * import is rewritten to that package's bare name (e.g.
+ * `@marginallyuseful/soll-native`). Self-references — where the source
+ * file and the target both live in the same workspace package — are
+ * rewritten to a relative `.js` path instead. Collapsing a self-reference
+ * to the bare name re-enters the package via its public entry, which
+ * under CJS hands back a partially-loaded `module.exports` and silently
+ * drops any symbol the entry doesn't re-export.
+ *
+ * Paths that don't fall in any workspace package become file-relative
+ * `.js` paths.
  *
  * @param {string} source             Source code to transform.
  * @param {string} sourceFileRootRel  Root-relative path of the source file (e.g. `"packages/jest/src/index.ts"`).
@@ -61,17 +69,32 @@ export function getWorkspacePackages(repoRoot) {
 export function rewriteImportPaths(source, sourceFileRootRel, repoRoot, workspacePackages) {
   const sourceDir = dirname(resolve(repoRoot, sourceFileRootRel));
 
+  // Identify the source file's own package, if any, so self-references can
+  // be rewritten to a relative path instead of the package's bare name.
+  let sourcePackagePrefix = null;
+  for (const dirPrefix of workspacePackages.keys()) {
+    if (sourceFileRootRel.startsWith(dirPrefix)) {
+      sourcePackagePrefix = dirPrefix;
+      break;
+    }
+  }
+
   // Rewrite root-relative `-/` imports to workspace package names or relative .js paths.
   let result = source.replace(
     /(from\s+|require\.resolve\s*\(\s*|require\s*\(\s*)(["'])-\/(.*?\.ts)\2/g,
     (_match, prefix, quote, rootRelPath) => {
-      // Check if this path maps to a workspace package
-      for (const [dirPrefix, pkgName] of workspacePackages) {
-        if (rootRelPath.startsWith(dirPrefix)) {
-          return `${prefix}${quote}${pkgName}${quote}`;
+      const isSelfReference =
+        sourcePackagePrefix !== null && rootRelPath.startsWith(sourcePackagePrefix);
+
+      if (!isSelfReference) {
+        for (const [dirPrefix, pkgName] of workspacePackages) {
+          if (rootRelPath.startsWith(dirPrefix)) {
+            return `${prefix}${quote}${pkgName}${quote}`;
+          }
         }
       }
-      // Fall back to relative path rewrite
+
+      // Fall back to relative path rewrite (self-reference, or no matching package).
       const targetAbs = resolve(repoRoot, rootRelPath);
       let rel = relative(sourceDir, targetAbs);
       if (!rel.startsWith(".")) {
