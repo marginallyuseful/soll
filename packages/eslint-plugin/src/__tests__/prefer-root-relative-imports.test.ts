@@ -29,6 +29,17 @@ describe("prefer-root-relative-imports — scaffold", () => {
         code: "export const x = 1;",
         filename: resolve(FIXTURES, "basic/src/index.ts"),
       },
+      {
+        // Already-correct: literal already equals "-/<edge.to>" — no report, no fix.
+        code: 'import { b } from "-/src/b.ts";\nexport const a = b + 1;\n',
+        filename: resolve(FIXTURES, "already-correct/src/a.ts"),
+      },
+      {
+        // External package — soll places it in `externalImports[]`, not `imports[]`.
+        // The literal has no matching file→file edge; the rule silently passes.
+        code: 'import pkg from "some-pkg";\nexport const x = pkg;\n',
+        filename: resolve(FIXTURES, "external/src/main.ts"),
+      },
     ],
     invalid: [
       {
@@ -45,6 +56,18 @@ describe("prefer-root-relative-imports — scaffold", () => {
           {
             messageId: "prefer-prefix",
             data: { prefix: "-/", resolved: "src/util.ts", actual: "./util.ts" },
+          },
+        ],
+      },
+      {
+        // Single-quote source — autofix preserves the quote style.
+        code: "import { helper } from './helper.ts';\nexport const v = helper;\n",
+        filename: resolve(FIXTURES, "basic/src/index.ts"),
+        output: "import { helper } from '-/src/helper.ts';\nexport const v = helper;\n",
+        errors: [
+          {
+            messageId: "prefer-prefix",
+            data: { prefix: "-/", resolved: "src/helper.ts", actual: "./helper.ts" },
           },
         ],
       },
