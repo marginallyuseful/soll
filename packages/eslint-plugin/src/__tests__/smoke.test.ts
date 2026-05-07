@@ -3,7 +3,6 @@ import { ESLint } from "eslint";
 import tsParser from "@typescript-eslint/parser";
 import { resolve } from "node:path";
 import { readFileSync } from "node:fs";
-import "./_fixtures.ts";
 import plugin from "../index.ts";
 import { _resetState } from "../graph.ts";
 

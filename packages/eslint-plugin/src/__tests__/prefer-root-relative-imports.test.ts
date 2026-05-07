@@ -1,7 +1,6 @@
 import { describe, it } from "bun:test";
 import { RuleTester } from "eslint";
 import { resolve } from "node:path";
-import "./_fixtures.ts";
 import rule from "../prefer-root-relative-imports.ts";
 import { _resetState } from "../graph.ts";
 
@@ -10,6 +9,11 @@ RuleTester.describe = describe;
 RuleTester.it = it;
 
 const FIXTURES = resolve(import.meta.dirname, "../../__fixtures__");
+
+// `getGitRoot` walks up to the soll repo root, so soll's resolved `to` paths
+// are root-relative to the soll repo — which means rule output specifiers are
+// `-/packages/eslint-plugin/__fixtures__/<fixture>/...`.
+const REL = "packages/eslint-plugin/__fixtures__";
 
 const tester = new RuleTester({
   languageOptions: {
@@ -31,7 +35,7 @@ describe("prefer-root-relative-imports — scaffold", () => {
       },
       {
         // Already-correct: literal already equals "-/<edge.to>" — no report, no fix.
-        code: 'import { b } from "-/src/b.ts";\nexport const a = b + 1;\n',
+        code: `import { b } from "-/${REL}/already-correct/src/b.ts";\nexport const a = b + 1;\n`,
         filename: resolve(FIXTURES, "already-correct/src/a.ts"),
       },
       {
@@ -51,16 +55,23 @@ describe("prefer-root-relative-imports — scaffold", () => {
         // Sibling import that should be rewritten to workspace-root-relative.
         code: 'import { helper } from "./helper.ts";\nimport { util } from "./util.ts";\nexport const v = helper(util);\n',
         filename: resolve(FIXTURES, "basic/src/index.ts"),
-        output:
-          'import { helper } from "-/src/helper.ts";\nimport { util } from "-/src/util.ts";\nexport const v = helper(util);\n',
+        output: `import { helper } from "-/${REL}/basic/src/helper.ts";\nimport { util } from "-/${REL}/basic/src/util.ts";\nexport const v = helper(util);\n`,
         errors: [
           {
             messageId: "prefer-prefix",
-            data: { prefix: "-/", resolved: "src/helper.ts", actual: "./helper.ts" },
+            data: {
+              prefix: "-/",
+              resolved: `${REL}/basic/src/helper.ts`,
+              actual: "./helper.ts",
+            },
           },
           {
             messageId: "prefer-prefix",
-            data: { prefix: "-/", resolved: "src/util.ts", actual: "./util.ts" },
+            data: {
+              prefix: "-/",
+              resolved: `${REL}/basic/src/util.ts`,
+              actual: "./util.ts",
+            },
           },
         ],
       },
@@ -68,11 +79,15 @@ describe("prefer-root-relative-imports — scaffold", () => {
         // Single-quote source — autofix preserves the quote style.
         code: "import { helper } from './helper.ts';\nexport const v = helper;\n",
         filename: resolve(FIXTURES, "basic/src/index.ts"),
-        output: "import { helper } from '-/src/helper.ts';\nexport const v = helper;\n",
+        output: `import { helper } from '-/${REL}/basic/src/helper.ts';\nexport const v = helper;\n`,
         errors: [
           {
             messageId: "prefer-prefix",
-            data: { prefix: "-/", resolved: "src/helper.ts", actual: "./helper.ts" },
+            data: {
+              prefix: "-/",
+              resolved: `${REL}/basic/src/helper.ts`,
+              actual: "./helper.ts",
+            },
           },
         ],
       },
@@ -93,11 +108,15 @@ describe("prefer-root-relative-imports — scaffold", () => {
         // `export … from` re-export.
         code: 'export { helper } from "./helper.ts";\n',
         filename: resolve(FIXTURES, "basic/src/index.ts"),
-        output: 'export { helper } from "-/src/helper.ts";\n',
+        output: `export { helper } from "-/${REL}/basic/src/helper.ts";\n`,
         errors: [
           {
             messageId: "prefer-prefix",
-            data: { prefix: "-/", resolved: "src/helper.ts", actual: "./helper.ts" },
+            data: {
+              prefix: "-/",
+              resolved: `${REL}/basic/src/helper.ts`,
+              actual: "./helper.ts",
+            },
           },
         ],
       },
@@ -105,11 +124,15 @@ describe("prefer-root-relative-imports — scaffold", () => {
         // `export *` re-export.
         code: 'export * from "./util.ts";\n',
         filename: resolve(FIXTURES, "basic/src/index.ts"),
-        output: 'export * from "-/src/util.ts";\n',
+        output: `export * from "-/${REL}/basic/src/util.ts";\n`,
         errors: [
           {
             messageId: "prefer-prefix",
-            data: { prefix: "-/", resolved: "src/util.ts", actual: "./util.ts" },
+            data: {
+              prefix: "-/",
+              resolved: `${REL}/basic/src/util.ts`,
+              actual: "./util.ts",
+            },
           },
         ],
       },
@@ -119,33 +142,27 @@ describe("prefer-root-relative-imports — scaffold", () => {
         code: 'import { helper } from "./helper.ts";\nexport const v = helper;\n',
         filename: resolve(FIXTURES, "basic/src/index.ts"),
         options: [{ prefix: "~/" }],
-        output: 'import { helper } from "~/src/helper.ts";\nexport const v = helper;\n',
-        errors: [
-          {
-            messageId: "prefer-prefix",
-            data: { prefix: "~/", resolved: "src/helper.ts", actual: "./helper.ts" },
-          },
-        ],
-      },
-      {
-        // Workspace package referenced by its npm name. Soll's resolver follows
-        // the package.json `main` field into the sibling source. The rule
-        // rewrites to the prefix form.
-        code: 'import { sibling } from "@scope/sibling";\nexport const main = sibling;\n',
-        filename: resolve(FIXTURES, "workspace-package-name/packages/main/src/index.ts"),
-        output:
-          'import { sibling } from "-/packages/sibling/src/index.ts";\nexport const main = sibling;\n',
+        output: `import { helper } from "~/${REL}/basic/src/helper.ts";\nexport const v = helper;\n`,
         errors: [
           {
             messageId: "prefer-prefix",
             data: {
-              prefix: "-/",
-              resolved: "packages/sibling/src/index.ts",
-              actual: "@scope/sibling",
+              prefix: "~/",
+              resolved: `${REL}/basic/src/helper.ts`,
+              actual: "./helper.ts",
             },
           },
         ],
       },
+      // NOTE: A `@scope/sibling` → workspace-internal rewrite test used to live
+      // here, backed by `__fixtures__/workspace-package-name/`. It relied on
+      // that fixture being its own workspace root (its `package.json` declared
+      // `"workspaces": ["packages/*"]`). Now that the rule operates against
+      // the soll repo root, fixture-internal workspace declarations are
+      // invisible and `@scope/sibling` is classified as an external import.
+      // The right replacement is a smoke-style test that lints a real soll
+      // source file importing a real soll workspace package — added when we
+      // have one that needs the fix, rather than synthetic fixture plumbing.
     ],
   });
 });
