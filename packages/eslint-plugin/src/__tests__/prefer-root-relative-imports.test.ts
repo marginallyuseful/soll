@@ -89,6 +89,30 @@ describe("prefer-root-relative-imports — scaffold", () => {
           },
         ],
       },
+      {
+        // `export … from` re-export.
+        code: 'export { helper } from "./helper.ts";\n',
+        filename: resolve(FIXTURES, "basic/src/index.ts"),
+        output: 'export { helper } from "-/src/helper.ts";\n',
+        errors: [
+          {
+            messageId: "prefer-prefix",
+            data: { prefix: "-/", resolved: "src/helper.ts", actual: "./helper.ts" },
+          },
+        ],
+      },
+      {
+        // `export *` re-export.
+        code: 'export * from "./util.ts";\n',
+        filename: resolve(FIXTURES, "basic/src/index.ts"),
+        output: 'export * from "-/src/util.ts";\n',
+        errors: [
+          {
+            messageId: "prefer-prefix",
+            data: { prefix: "-/", resolved: "src/util.ts", actual: "./util.ts" },
+          },
+        ],
+      },
     ],
   });
 });
