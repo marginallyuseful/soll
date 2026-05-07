@@ -791,11 +791,8 @@ impl SollInner {
     ///
     /// Operates on the cached discovery snapshot; does not re-traverse the
     /// filesystem and does not require a graph rebuild.
-    pub fn find_duplicate_files(&self) -> Vec<crate::conversions::JsDuplicateGroup> {
+    pub fn find_duplicate_files(&self) -> Vec<soll_discovery::DuplicateGroup> {
         soll_discovery::find_duplicate_files(&self.snapshot.all_files_relative)
-            .into_iter()
-            .map(crate::conversions::JsDuplicateGroup::from)
-            .collect()
     }
 }
 
@@ -1190,7 +1187,12 @@ impl Soll {
     /// Groups are sorted by stem; paths within a group are sorted ascending.
     #[napi]
     pub fn find_duplicate_files(&self) -> napi::Result<Vec<crate::conversions::JsDuplicateGroup>> {
-        Ok(self.inner.find_duplicate_files())
+        Ok(self
+            .inner
+            .find_duplicate_files()
+            .into_iter()
+            .map(crate::conversions::JsDuplicateGroup::from)
+            .collect())
     }
 }
 

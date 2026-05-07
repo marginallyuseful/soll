@@ -3,6 +3,7 @@
 //! reports the right groups and the right wire shape.
 
 use soll_core::vfs::MemoryFs;
+use soll_napi::conversions::JsDuplicateGroup;
 use soll_napi::graph_api::{BuildGraphInput, SollInner};
 
 #[test]
@@ -63,7 +64,14 @@ fn json_wire_shape_uses_camel_case_safe_field_names() {
     };
     let (inner, _result) = SollInner::build(input, &fs);
 
-    let groups = inner.find_duplicate_files();
+    // Convert through the wire type to lock the JSON shape that JS receives.
+    // `inner.find_duplicate_files()` returns the engine type without serde
+    // decoration; `JsDuplicateGroup` carries the camelCase wire shape.
+    let groups: Vec<JsDuplicateGroup> = inner
+        .find_duplicate_files()
+        .into_iter()
+        .map(JsDuplicateGroup::from)
+        .collect();
     let json = serde_json::to_value(&groups).expect("serialise");
 
     // Locks field names. `JsDuplicateGroup` uses `stem` and `paths` —
