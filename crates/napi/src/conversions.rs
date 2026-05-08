@@ -28,6 +28,18 @@ pub struct JsGraphOptions {
     pub enable: Option<Vec<String>>,
 }
 
+/// Options for the `getFileEntries` NAPI method.
+#[cfg_attr(not(test), napi_derive::napi(object))]
+#[derive(Debug, Clone, Default)]
+pub struct JsGetFileEntriesOptions {
+    /// When `true`, populate each entry's `annotations` field with the
+    /// decoded annotation map. Defaults to `false` — most callers
+    /// (lint rules, IDE tooling, dependency analysers) only read
+    /// imports/exports and shouldn't pay for the postcard +
+    /// `serde_json::to_value` decode pass.
+    pub annotations: Option<bool>,
+}
+
 /// Options for the `addNode` NAPI method.
 ///
 /// Specifies which plugin owns the node and optional annotation metadata

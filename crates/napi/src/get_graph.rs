@@ -17,7 +17,16 @@ use crate::conversions::{
 /// Builds the per-file payloads from a finished `GraphBuildResult`.
 ///
 /// Sorted ascending by file path. Includes every node in the graph.
-pub fn build_entries(result: &GraphBuildResult) -> Vec<JsFileEntry> {
+///
+/// `decode_annotations_flag` controls whether each entry's `annotations`
+/// field is populated. When `false`, the field is left as an empty
+/// `HashMap`, which serialises to `{}` on the JS side. Skipping decode
+/// avoids the postcard + `serde_json::to_value` cost on hot paths where
+/// the caller doesn't read annotations.
+pub fn build_entries(
+    result: &GraphBuildResult,
+    decode_annotations_flag: bool,
+) -> Vec<JsFileEntry> {
     let interner = &result.interner;
     let graph = &result.graph;
     let parsed = &result.parsed_files;
@@ -36,7 +45,16 @@ pub fn build_entries(result: &GraphBuildResult) -> Vec<JsFileEntry> {
 
     let mut entries: Vec<JsFileEntry> = graph
         .nodes()
-        .map(|node| build_one(node, graph, interner, &external_by_file, parsed))
+        .map(|node| {
+            build_one(
+                node,
+                graph,
+                interner,
+                &external_by_file,
+                parsed,
+                decode_annotations_flag,
+            )
+        })
         .collect();
 
     entries.sort_by(|a, b| a.path.cmp(&b.path));
@@ -49,6 +67,7 @@ fn build_one(
     interner: &soll_core::interner::Interner,
     external_by_file: &HashMap<FileId, Vec<String>>,
     parsed: &HashMap<FileId, ParsedFile>,
+    decode_annotations_flag: bool,
 ) -> JsFileEntry {
     let mut imports: Vec<JsImportEdge> = graph
         .imports(node.file_id)
@@ -87,9 +106,15 @@ fn build_one(
         })
         .unwrap_or_default();
 
+    let annotations = if decode_annotations_flag {
+        soll_annotations_json::decode_annotations(&node.annotations)
+    } else {
+        HashMap::new()
+    };
+
     JsFileEntry {
         path: node.path.as_str().to_owned(),
-        annotations: soll_annotations_json::decode_annotations(&node.annotations),
+        annotations,
         exports,
         imports,
         external_imports,
