@@ -23,7 +23,7 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { categorize } from "./lib/categorize.ts";
+import { categorize } from "-/scripts/lib/categorize.ts";
 
 // ── Args ──────────────────────────────────────────────────────────────
 
