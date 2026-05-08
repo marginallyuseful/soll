@@ -23,10 +23,7 @@ use crate::conversions::{
 /// `HashMap`, which serialises to `{}` on the JS side. Skipping decode
 /// avoids the postcard + `serde_json::to_value` cost on hot paths where
 /// the caller doesn't read annotations.
-pub fn build_entries(
-    result: &GraphBuildResult,
-    decode_annotations_flag: bool,
-) -> Vec<JsFileEntry> {
+pub fn build_entries(result: &GraphBuildResult, decode_annotations_flag: bool) -> Vec<JsFileEntry> {
     let interner = &result.interner;
     let graph = &result.graph;
     let parsed = &result.parsed_files;

@@ -812,8 +812,7 @@ impl SollInner {
     ) -> Vec<crate::conversions::JsFileEntry> {
         self.prepare_for_get_graph(Some(paths.clone()), vfs);
         let entries = crate::get_graph::build_entries(&self.result, decode_annotations);
-        let wanted: std::collections::HashSet<&str> =
-            paths.iter().map(|p| p.as_str()).collect();
+        let wanted: std::collections::HashSet<&str> = paths.iter().map(|p| p.as_str()).collect();
         entries
             .into_iter()
             .filter(|e| wanted.contains(e.path.as_str()))
@@ -1222,7 +1221,9 @@ impl Soll {
         opts: Option<crate::conversions::JsGetFileEntriesOptions>,
     ) -> napi::Result<Vec<crate::conversions::JsFileEntry>> {
         let decode_annotations = opts.and_then(|o| o.annotations).unwrap_or(false);
-        Ok(self.inner.get_file_entries(paths, &OsFs, decode_annotations))
+        Ok(self
+            .inner
+            .get_file_entries(paths, &OsFs, decode_annotations))
     }
 }
 
