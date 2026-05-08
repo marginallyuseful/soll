@@ -31,9 +31,11 @@ import {
   existsSync,
   lstatSync,
   readdirSync,
+  readFileSync,
   readlinkSync,
   rmSync,
   statSync,
+  writeFileSync,
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
@@ -137,6 +139,8 @@ function main(): void {
     cpSync(src, dst, { recursive: true });
   }
 
+  applyLocalPatches(join(extDest, "index.ts"));
+
   // The example also ships an agents/ dir we don't use directly (we put
   // ours under .pi/agents/), but we copy it anyway as documentation.
   const exampleAgents = join(source, "agents");
@@ -165,6 +169,50 @@ function main(): void {
   console.log(`agents:   ${agentsDest}`);
   console.log(`generic agents synced: ${synced}`);
   console.log(`\nReview with: git diff --stat .pi/extensions/subagent/ .pi/agents/`);
+}
+
+/**
+ * Apply soll-local patches to the freshly-vendored subagent extension.
+ *
+ * Each patch is an exact textual replacement; we fail loudly if a target
+ * is missing so upstream changes can't silently un-apply our customizations.
+ *
+ * Current patches:
+ *   - Flip `confirmProjectAgents` default from true → false (schema +
+ *     runtime). The repo's `.pi/agents/` are vetted and version-controlled,
+ *     so the per-call confirmation prompt is unnecessary friction here.
+ *     Callers can still pass `confirmProjectAgents: true` to opt back in.
+ */
+function applyLocalPatches(indexPath: string): void {
+  const patches: Array<{ name: string; from: string; to: string }> = [
+    {
+      name: "confirmProjectAgents schema default",
+      from: `Type.Boolean({ description: "Prompt before running project-local agents. Default: true.", default: true })`,
+      to: `Type.Boolean({ description: "Prompt before running project-local agents. Default: false in soll (patched).", default: false })`,
+    },
+    {
+      name: "confirmProjectAgents runtime default",
+      from: `const confirmProjectAgents = params.confirmProjectAgents ?? true;`,
+      to: `const confirmProjectAgents = params.confirmProjectAgents ?? false;`,
+    },
+  ];
+
+  const original = readFileSync(indexPath, "utf8");
+  let patched = original;
+  for (const p of patches) {
+    if (!patched.includes(p.from)) {
+      console.error(
+        `patch failed: "${p.name}" — target string not found in ${indexPath}.\n` +
+          `Upstream pi-coding-agent likely changed shape; update scripts/sync-pi-subagent.ts.`,
+      );
+      process.exit(1);
+    }
+    patched = patched.replace(p.from, p.to);
+  }
+  if (patched !== original) {
+    writeFileSync(indexPath, patched);
+    console.log(`patched: ${indexPath} (${patches.length} replacements)`);
+  }
 }
 
 main();
