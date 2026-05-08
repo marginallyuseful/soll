@@ -166,6 +166,29 @@ pub struct JsAffectedResult {
     pub diagnostics: Vec<JsDiagnostic>,
 }
 
+/// A group of files sharing the same lowercase basename stem, returned to JavaScript.
+///
+/// Produced by `Soll#findDuplicateFiles`. Empty result means every discovered
+/// file has a unique stem; each non-empty group lists at least two paths.
+#[cfg_attr(not(test), napi_derive::napi(object))]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JsDuplicateGroup {
+    /// Lowercase stem (filename minus final extension) shared by all `paths`.
+    pub stem: String,
+    /// Git-root-relative paths sharing this stem. Sorted ascending. ≥2 entries.
+    pub paths: Vec<String>,
+}
+
+impl From<soll_discovery::DuplicateGroup> for JsDuplicateGroup {
+    fn from(g: soll_discovery::DuplicateGroup) -> Self {
+        JsDuplicateGroup {
+            stem: g.stem,
+            paths: g.paths,
+        }
+    }
+}
+
 /// A parsed `@soll-generated` header block, as returned to JavaScript.
 ///
 /// Contains the source entrypoints and input hash extracted from the header

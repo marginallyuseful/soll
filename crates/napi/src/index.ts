@@ -141,6 +141,14 @@ export interface FileEntry {
   externalImports: ExternalImport[];
 }
 
+/** A group of files sharing the same lowercase basename stem. Returned by `findDuplicateFiles`. */
+export interface DuplicateGroup {
+  /** The lowercase stem (filename minus final extension) all paths share. */
+  stem: string;
+  /** Git-root-relative paths sharing this stem. Sorted ascending. At least 2 entries. */
+  paths: string[];
+}
+
 /** Shape of the native addon exports loaded from the .node binary. */
 interface NativeBindings {
   Soll: new (options: GraphOptions) => SollInstance;
@@ -224,6 +232,18 @@ export interface SollInstance {
    * that mutates the live graph.
    */
   getGraph(extras?: string[]): FileEntry[];
+  /**
+   * Returns groups of files whose basename stems collide.
+   *
+   * Stem rule: lowercase of the filename with the final extension stripped.
+   * Strict — every collision is reported. No allowlist, no path-based
+   * filtering. Empty array means every discovered file has a unique stem.
+   *
+   * Groups are sorted by stem; paths within a group are sorted ascending.
+   * Reuses the discovered source-file list; does not re-traverse the
+   * filesystem.
+   */
+  findDuplicateFiles(): DuplicateGroup[];
 }
 
 const { platform, arch } = process;
