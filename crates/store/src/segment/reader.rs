@@ -28,6 +28,12 @@ impl Segment {
     /// cache misses without aborting the read path.
     pub fn open(path: &Path) -> std::io::Result<Option<Self>> {
         let file = File::open(path)?;
+        // SAFETY: file is opened read-only and the resulting Mmap is also read-only.
+        // External mutations (e.g. another process truncating the file) can change the
+        // bytes we observe; this is accepted POSIX/git semantics — the same envelope
+        // gix-pack uses for packfile mmaps. Compaction in this crate publishes new
+        // segments via temp+rename and only unlinks old segments after the new one
+        // is in place, so a Segment held by a reader continues to serve correctly.
         let mmap = unsafe { Mmap::map(&file)? };
 
         if mmap.len() < FOOTER_SIZE {
@@ -81,13 +87,16 @@ impl Segment {
             u32::from_le_bytes(footer[16..20].try_into().expect("slice is exactly 4 bytes"))
                 as usize;
 
-        if index_off + index_len > mmap.len() {
+        if index_off
+            .checked_add(index_len)
+            .is_none_or(|end| end > mmap.len())
+        {
             tracing::warn!(
                 ?path,
-                ?index_off,
-                ?index_len,
+                index_off,
+                index_len,
                 file_len = mmap.len(),
-                "truncated index region"
+                "segment index region out of bounds; treating as cache miss"
             );
             return Ok(None);
         }
@@ -98,6 +107,7 @@ impl Segment {
             return Ok(None);
         }
 
+        // SAFETY: bounds-checked above with overflow-safe addition
         let index_region = &mmap[index_off..index_off + index_len];
         let mut index = FxHashMap::with_capacity_and_hasher(entry_count, Default::default());
 
@@ -123,16 +133,23 @@ impl Segment {
         }))
     }
 
-    /// Get the payload for a key, or None if the key is not in this segment.
+    /// Returns the payload for the given key by looking up its offset/length in the in-memory
+    /// index and slicing into the mmap. Returns `None` if the key is not present, or if the
+    /// stored offset/length would exceed the file bounds — a defensive check for malformed
+    /// index entries that survived `open()`.
     pub fn get(&self, key: &Key) -> Option<&[u8]> {
         let (offset, len) = *self.index.get(key)?;
         let offset = offset as usize;
         let len = len as usize;
 
-        if offset + len > self.mmap.len() {
+        if offset
+            .checked_add(len)
+            .is_none_or(|end| end > self.mmap.len())
+        {
             return None;
         }
 
+        // SAFETY: bounds-checked above with overflow-safe addition
         Some(&self.mmap[offset..offset + len])
     }
 

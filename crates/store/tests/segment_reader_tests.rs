@@ -23,10 +23,8 @@ fn write_segment_file(
     buf.push(compression);
     buf.extend_from_slice(&[0u8; 3]);
 
-    let mut payload_offset = HEADER_SIZE as u64;
     for (_, payload) in entries {
         buf.extend_from_slice(payload);
-        payload_offset += payload.len() as u64;
     }
 
     let index_off = buf.len() as u64;

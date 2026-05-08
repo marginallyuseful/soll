@@ -36,7 +36,7 @@
     {
       "id": "SEG-002",
       "title": "Segment reader: open + parse + skip-unparseable",
-      "status": "in-progress",
+      "status": "done",
       "depends_on": [
         "SEG-001"
       ],
@@ -62,7 +62,8 @@
         "relevant": "Read path used by SegmentStore::get (SEG-005), iter_all_keys (SEG-007), and the compactor merge (SEG-009).",
         "timebound": "Yes — single agent session"
       },
-      "started_at": "2026-05-08T21:55:19.109654Z"
+      "started_at": "2026-05-08T21:55:19.109654Z",
+      "completed_at": "2026-05-08T23:13:58.961929Z"
     },
     {
       "id": "SEG-003",
