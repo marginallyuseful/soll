@@ -1,0 +1,811 @@
+{
+  "$schema": "../tasks.schema.json",
+  "tasks": [
+    {
+      "id": "SEG-001",
+      "title": "Define segment file format constants + header types",
+      "status": "in-progress",
+      "depends_on": [],
+      "objective": "Codify the v1 inline segment-file format constants (magic, version, header layout, footer offsets, compression byte) in a new module crates/store/src/segment/format.rs. This single file is the canonical reference for both writer and reader.",
+      "context_files": [
+        "docs/briefs/29-segment-blob-store.md",
+        "docs/spikes/blob-store/findings.md",
+        "docs/spikes/blob-store/spike-snapshot/segment.rs",
+        "crates/store/src/lib.rs"
+      ],
+      "interface_contract": "// crates/store/src/segment/format.rs\npub const MAGIC: &[u8; 4] = b\"SLLB\";\npub const FORMAT_VERSION: u32 = 1;\n/// compression: 0 = raw postcard (v1). All other values are unknown to v1 readers and trigger skip-unparseable.\npub const COMPRESSION_RAW: u8 = 0;\n/// Inline layout (little-endian, single file, single rename to publish):\n///   [magic:4][version:u32][compression:u8][reserved:[u8;3]][payloads:..][index_off:u64][index_len:u64][entry_count:u32][trailer_magic:4]\n/// Index entries are fixed-size: [key:[u8;8], offset:u64, len:u32].\npub const HEADER_SIZE: usize = 4 + 4 + 1 + 3; // magic + version + compression + reserved\npub const ENTRY_SIZE: usize = 8 + 8 + 4;\npub const FOOTER_SIZE: usize = 8 + 8 + 4 + 4; // index_off + index_len + entry_count + trailer_magic\npub const TRAILER_MAGIC: &[u8; 4] = b\"SLLE\";\npub type Key = [u8; 8];",
+      "test_file": "crates/store/tests/segment_format_tests.rs",
+      "test_filter": "segment_format_tests",
+      "verify_command": "cargo xtask verify --filter segment_format_tests",
+      "deliverables": [
+        "crates/store/src/segment/mod.rs",
+        "crates/store/src/segment/format.rs",
+        "crates/store/src/lib.rs",
+        "crates/store/tests/segment_format_tests.rs"
+      ],
+      "smart": {
+        "specific": "Create crates/store/src/segment/{mod.rs,format.rs} and re-export from lib.rs. Define MAGIC, FORMAT_VERSION, COMPRESSION_RAW, HEADER_SIZE, ENTRY_SIZE, FOOTER_SIZE, TRAILER_MAGIC, Key. No logic — pure constants + a Key alias.",
+        "measurable": "cargo xtask verify --filter segment_format_tests exits 0; constants compile and have the documented values.",
+        "actionable": "Yes — single new module with documented constants; layout is fully specified in interface_contract.",
+        "relevant": "Consumed by SEG-002 (reader parses header/footer) and SEG-003 (writer emits header/footer) — every later task depends on these constants.",
+        "timebound": "Yes — single agent session"
+      },
+      "started_at": "2026-05-08T21:12:18.236602Z"
+    },
+    {
+      "id": "SEG-002",
+      "title": "Segment reader: open + parse + skip-unparseable",
+      "status": "pending",
+      "depends_on": [
+        "SEG-001"
+      ],
+      "objective": "Implement Segment (mmap'd reader with parsed hash index). Codifies the unified skip-unparseable rule from brainstorm B/I (TODO #3): unknown magic, unknown FORMAT_VERSION, unknown compression byte, missing/torn trailer, or truncated index all return Ok(None) with a tracing::warn so the segment is treated as a cache miss.",
+      "context_files": [
+        "docs/briefs/29-segment-blob-store.md",
+        "docs/spikes/blob-store/spike-snapshot/segment.rs",
+        "crates/store/src/segment/format.rs"
+      ],
+      "interface_contract": "// crates/store/src/segment/reader.rs\nuse crate::segment::format::Key;\npub struct Segment {\n    pub path: std::path::PathBuf,\n    mmap: memmap2::Mmap,\n    index: rustc_hash::FxHashMap<Key, (u64, u32)>,\n}\nimpl Segment {\n    /// Open and parse a segment file. Returns Ok(None) if the file is malformed,\n    /// has an unknown FORMAT_VERSION, an unknown compression byte, a torn footer,\n    /// or a truncated index. Logs `tracing::warn!` on every Ok(None) case so\n    /// operators can audit cache misses without aborting the read path.\n    pub fn open(path: &std::path::Path) -> std::io::Result<Option<Self>>;\n    pub fn get(&self, key: &Key) -> Option<&[u8]>;\n    pub fn keys(&self) -> impl Iterator<Item = &Key>;\n    pub fn len(&self) -> usize;\n}",
+      "test_file": "crates/store/tests/segment_reader_tests.rs",
+      "test_filter": "segment_reader_tests",
+      "verify_command": "cargo xtask verify --filter segment_reader_tests",
+      "deliverables": [
+        "crates/store/src/segment/reader.rs",
+        "crates/store/src/segment/mod.rs",
+        "crates/store/tests/segment_reader_tests.rs"
+      ],
+      "smart": {
+        "specific": "Add Segment struct with mmap + FxHashMap<Key, (u64, u32)>. open() parses [magic][version][compression][reserved] header, reads footer (index_off, index_len, entry_count, trailer_magic), validates against constants, then mmap-slices the index region into the FxHashMap. Returns Ok(None) on every parse failure with tracing::warn.",
+        "measurable": "cargo xtask verify --filter segment_reader_tests exits 0. Tests cover: happy path, bad magic, future version, unknown compression byte, missing trailer, truncated file, truncated index region.",
+        "actionable": "Yes — every error branch and constant is specified by SEG-001 + interface_contract.",
+        "relevant": "Read path used by SegmentStore::get (SEG-005), iter_all_keys (SEG-007), and the compactor merge (SEG-009).",
+        "timebound": "Yes — single agent session"
+      }
+    },
+    {
+      "id": "SEG-003",
+      "title": "Segment writer: atomic temp + rename emit",
+      "status": "pending",
+      "depends_on": [
+        "SEG-001"
+      ],
+      "objective": "Implement write_segment(path, entries) — buffer header, payloads, then index, then footer; write to <path>.tmp, fsync-free flush, single rename to publish. Filename is unique per (session_id, monotonic seq) so concurrent writers cannot collide.",
+      "context_files": [
+        "docs/briefs/29-segment-blob-store.md",
+        "docs/spikes/blob-store/spike-snapshot/segment.rs",
+        "crates/store/src/segment/format.rs"
+      ],
+      "interface_contract": "// crates/store/src/segment/writer.rs\nuse crate::segment::format::Key;\n/// Write `entries` (key + raw postcard payload) to a new segment file at `final_path`.\n/// Implementation:\n///   1. Build at <final_path>.tmp: [header][payloads concatenated][index entries][footer].\n///   2. BufWriter::flush() — no fsync (per brief: matches git core.fsync default).\n///   3. fs::rename(<final_path>.tmp, <final_path>) — atomic publish.\npub fn write_segment(\n    final_path: &std::path::Path,\n    entries: &[(Key, Vec<u8>)],\n) -> std::io::Result<()>;\n/// Generate a unique segment filename in `packs_dir` of form `{seq:032x}-{session_id:016x}.seg`.\npub fn segment_filename(packs_dir: &std::path::Path, session_id: u64) -> std::path::PathBuf;",
+      "test_file": "crates/store/tests/segment_writer_tests.rs",
+      "test_filter": "segment_writer_tests",
+      "verify_command": "cargo xtask verify --filter segment_writer_tests",
+      "deliverables": [
+        "crates/store/src/segment/writer.rs",
+        "crates/store/src/segment/mod.rs",
+        "crates/store/tests/segment_writer_tests.rs"
+      ],
+      "smart": {
+        "specific": "Implement write_segment + segment_filename. Header writes COMPRESSION_RAW + 3 zero reserved bytes. Footer is index_off (u64), index_len (u64), entry_count (u32), TRAILER_MAGIC (4 bytes). No fsync. Round-trip test: write_segment then Segment::open returns the same keys+payloads.",
+        "measurable": "cargo xtask verify --filter segment_writer_tests exits 0. Tests: round-trip, empty-entries no-op, .tmp absent after success, deterministic filename ordering.",
+        "actionable": "Yes — exact byte layout from SEG-001 + reader from SEG-002 closes the loop.",
+        "relevant": "Used by SegmentStore::flush (SEG-005) and the compactor (SEG-009).",
+        "timebound": "Yes — single agent session"
+      }
+    },
+    {
+      "id": "SEG-004",
+      "title": "SegmentStore::open with packs scan + mtime-debounced reprepare cache",
+      "status": "pending",
+      "depends_on": [
+        "SEG-002"
+      ],
+      "objective": "Construct SegmentStore: create <root>/packs/, scan for *.seg, build segment list under a single RwLock that also caches the packs/ mtime used by the reprepare debounce (brainstorm E). Generate a unique session_id (pid ^ nanos) for this process's flushes.",
+      "context_files": [
+        "docs/briefs/29-segment-blob-store.md",
+        "docs/spikes/blob-store/spike-snapshot/segment.rs",
+        "crates/store/src/segment/reader.rs"
+      ],
+      "interface_contract": "// crates/store/src/segment/store.rs\nuse crate::segment::reader::Segment;\nuse crate::segment::format::Key;\nuse parking_lot::RwLock;\nstruct SegmentSet { segments: Vec<std::sync::Arc<Segment>>, packs_mtime: Option<std::time::SystemTime> }\npub struct SegmentStore {\n    root: std::path::PathBuf,\n    set: RwLock<SegmentSet>,\n    pending: parking_lot::Mutex<Vec<(Key, Vec<u8>)>>,\n    session_id: u64,\n    /// Set true when this process emits a new segment so reprepare() short-circuits\n    /// without trusting filesystem mtime granularity (brainstorm E).\n    self_flushed: parking_lot::Mutex<bool>,\n}\nimpl SegmentStore {\n    /// Open or create a SegmentStore rooted at `root`. Scans <root>/packs/.\n    /// Returns Ok with an empty store if `packs/` does not exist; creates it lazily on flush.\n    /// On platforms where mmap is unavailable or fails, returns Err — callers (GitCache)\n    /// fall through to no-cache (mirrors today's deopt). See SEG-014/SEG-015 for the\n    /// graceful-deopt wrapper.\n    pub fn open(root: &std::path::Path) -> std::io::Result<Self>;\n    pub fn root(&self) -> &std::path::Path;\n    pub fn segment_count(&self) -> usize;\n}",
+      "test_file": "crates/store/tests/segment_store_open_tests.rs",
+      "test_filter": "segment_store_open_tests",
+      "verify_command": "cargo xtask verify --filter segment_store_open_tests",
+      "deliverables": [
+        "crates/store/src/segment/store.rs",
+        "crates/store/src/segment/mod.rs",
+        "crates/store/tests/segment_store_open_tests.rs",
+        "crates/store/Cargo.toml"
+      ],
+      "smart": {
+        "specific": "Add `parking_lot` dep (or use std::sync). Build SegmentStore::open: mkdir_p packs/, list *.seg, sort by filename ascending (oldest first → last-write-wins on insert), Segment::open each (skip Ok(None) entries), seed SegmentSet with packs/ mtime. session_id derived from pid ^ nanos.",
+        "measurable": "cargo xtask verify --filter segment_store_open_tests exits 0. Tests: opens empty dir, ignores malformed segments, segment_count matches.",
+        "actionable": "Yes — orchestration of SEG-002 reader + dir scan; no new format work.",
+        "relevant": "Foundation for SEG-005..SEG-007; consumed by every downstream task.",
+        "timebound": "Yes — single agent session"
+      }
+    },
+    {
+      "id": "SEG-005",
+      "title": "SegmentStore::put / get / flush",
+      "status": "pending",
+      "depends_on": [
+        "SEG-003",
+        "SEG-004"
+      ],
+      "objective": "Implement the data-plane methods: put buffers (key, postcard bytes); get checks pending then segments newest-first; flush drains pending into ONE new segment per call (brainstorm A: one segment per rebuild). Flush also bumps self_flushed so a subsequent reprepare in the same process is a no-op.",
+      "context_files": [
+        "docs/briefs/29-segment-blob-store.md",
+        "docs/spikes/blob-store/spike-snapshot/segment.rs",
+        "crates/store/src/segment/store.rs",
+        "crates/store/src/segment/writer.rs"
+      ],
+      "interface_contract": "impl SegmentStore {\n    pub fn put(&self, key: Key, payload: Vec<u8>);\n    /// Read order: pending (newest-first) → segments (newest-first, last-write-wins).\n    pub fn get(&self, key: &Key) -> Option<Vec<u8>>;\n    /// Drain pending into one immutable segment via writer::write_segment.\n    /// No-op when pending is empty. Pushes the new Segment into the in-memory set\n    /// under the RwLock write guard, then sets self_flushed = true so reprepare()\n    /// on this process short-circuits.\n    pub fn flush(&self) -> std::io::Result<()>;\n}",
+      "test_file": "crates/store/tests/segment_store_io_tests.rs",
+      "test_filter": "segment_store_io_tests",
+      "verify_command": "cargo xtask verify --filter segment_store_io_tests",
+      "deliverables": [
+        "crates/store/src/segment/store.rs",
+        "crates/store/tests/segment_store_io_tests.rs"
+      ],
+      "smart": {
+        "specific": "put pushes (key, Vec<u8>) under pending mutex; get scans pending in reverse then segments in reverse; flush drains pending, calls writer::write_segment to <packs>/<seq:032x>-<session:016x>.seg, opens the new Segment, pushes into RwLock<SegmentSet>, sets self_flushed.",
+        "measurable": "cargo xtask verify --filter segment_store_io_tests exits 0. Tests: empty-flush no-op, get-after-put hits pending, get-after-flush hits segment, last-write-wins across two flushes, flush emits exactly one new file.",
+        "actionable": "Yes — uses SEG-003 writer + SEG-004 SegmentSet under RwLock.",
+        "relevant": "Implements brainstorm-A's flush granularity. Consumed by SEG-011 BlobCache impl.",
+        "timebound": "Yes — single agent session"
+      }
+    },
+    {
+      "id": "SEG-006",
+      "title": "Reprepare-on-miss with mtime debounce",
+      "status": "pending",
+      "depends_on": [
+        "SEG-005"
+      ],
+      "objective": "Implement reprepare() (rescan packs/ for new *.seg files written by other processes) and get_with_retry (get → reprepare → get). Debounce: if self_flushed is true, skip; else if packs/ mtime is unchanged from cached packs_mtime, skip. Provides explicit reprepare() entry point for brainstorm-F (called at rebuild start in napi, GC start, etc.).",
+      "context_files": [
+        "docs/briefs/29-segment-blob-store.md",
+        "docs/spikes/blob-store/spike-snapshot/segment.rs",
+        "crates/store/src/segment/store.rs"
+      ],
+      "interface_contract": "impl SegmentStore {\n    /// Re-scan packs/ for new segments written by other processes.\n    /// Debounce: returns Ok(0) (no segments added) if either:\n    ///   1. self_flushed is true — this process emitted the latest visible state.\n    ///   2. packs/ mtime equals the cached packs_mtime in SegmentSet.\n    /// Otherwise loads any *.seg not already in the set and updates cached mtime.\n    /// Returns the number of newly loaded segments.\n    pub fn reprepare(&self) -> std::io::Result<usize>;\n    /// get → on miss, reprepare → get again. For background callers; no-op when debounce hits.\n    pub fn get_with_retry(&self, key: &Key) -> std::io::Result<Option<Vec<u8>>>;\n}",
+      "test_file": "crates/store/tests/segment_store_reprepare_tests.rs",
+      "test_filter": "segment_store_reprepare_tests",
+      "verify_command": "cargo xtask verify --filter segment_store_reprepare_tests",
+      "deliverables": [
+        "crates/store/src/segment/store.rs",
+        "crates/store/tests/segment_store_reprepare_tests.rs"
+      ],
+      "smart": {
+        "specific": "reprepare(): take a write lock on SegmentSet only when work is needed. Compare packs/ mtime to cached value; if unchanged or self_flushed, return Ok(0). Else read_dir packs/, Segment::open each *.seg not in known-paths set, push, sort, update cached mtime. get_with_retry calls get; on None calls reprepare; on Ok(>0) retries get.",
+        "measurable": "cargo xtask verify --filter segment_store_reprepare_tests exits 0. Tests: reprepare picks up an externally-written segment, debounce short-circuits when mtime is unchanged, self_flushed short-circuits even when mtime advances.",
+        "actionable": "Yes — orchestration; uses SEG-002 reader + SEG-004 SegmentSet.",
+        "relevant": "Required for multi-process correctness AC-6 (SEG-020) and napi soak AC (SEG-022).",
+        "timebound": "Yes — single agent session"
+      }
+    },
+    {
+      "id": "SEG-007",
+      "title": "iter_all_keys / keys_not_in / delete_keys via tombstone-defer",
+      "status": "pending",
+      "depends_on": [
+        "SEG-005"
+      ],
+      "objective": "Provide bulk-key APIs needed by gc.rs: iter_all_keys (union of segment keys); keys_not_in (subset not in `keep`); delete_keys (recorded as a set of pending tombstones merged at the next compaction — defers actual byte removal to compaction, avoiding the GC vs concurrent flusher race in plan-phase TODO #2).",
+      "context_files": [
+        "docs/briefs/29-segment-blob-store.md",
+        "docs/spikes/blob-store/spike-snapshot/segment.rs",
+        "crates/store/src/segment/store.rs",
+        "crates/store/src/gc.rs"
+      ],
+      "interface_contract": "impl SegmentStore {\n    /// Union of keys across all currently-loaded segments. Last-write-wins\n    /// (a key in multiple segments is yielded once).\n    pub fn iter_all_keys(&self) -> Vec<Key>;\n    /// Keys present in any segment but absent from `keep`. Streams over\n    /// segment indices without materializing payloads.\n    pub fn keys_not_in(&self, keep: &std::collections::HashSet<Key>) -> Vec<Key>;\n    /// Record `keys` as drop-keys to be honored at the next compaction.\n    /// Persisted to `<root>/packs/.tombstones` (line-oriented hex keys, append-only)\n    /// so a crash before compaction does not lose the request.\n    /// Returns the number of new keys appended.\n    pub fn delete_keys(&self, keys: &[Key]) -> std::io::Result<usize>;\n    /// Read-and-clear tombstones for use by the compactor. Atomic via\n    /// rename-to-`.tombstones.processing` then unlink-on-success.\n    pub(crate) fn take_tombstones(&self) -> std::io::Result<std::collections::HashSet<Key>>;\n}",
+      "test_file": "crates/store/tests/segment_store_keys_tests.rs",
+      "test_filter": "segment_store_keys_tests",
+      "verify_command": "cargo xtask verify --filter segment_store_keys_tests",
+      "deliverables": [
+        "crates/store/src/segment/store.rs",
+        "crates/store/tests/segment_store_keys_tests.rs"
+      ],
+      "smart": {
+        "specific": "iter_all_keys/keys_not_in iterate Segment::keys() under a read lock. delete_keys appends 16-hex-char lines to <root>/packs/.tombstones (open with O_APPEND). take_tombstones renames .tombstones → .tombstones.processing, parses, unlinks on success. Tombstones are only consumed by the compactor (SEG-009).",
+        "measurable": "cargo xtask verify --filter segment_store_keys_tests exits 0. Tests: keys_not_in correctness, delete_keys persists across reopen, take_tombstones is idempotent under concurrent callers.",
+        "actionable": "Yes — entirely within SegmentStore module + a single line-oriented file format.",
+        "relevant": "Resolves plan-phase TODO #2 (GC race). Consumed by SEG-009 (compactor merges drop_keys ∪ tombstones) and SEG-012 (gc.rs rewire).",
+        "timebound": "Yes — single agent session"
+      }
+    },
+    {
+      "id": "SEG-008",
+      "title": "PID-aware advisory compaction lock",
+      "status": "pending",
+      "depends_on": [
+        "SEG-004"
+      ],
+      "objective": "Port the spike's flock + kill(pid,0) liveness probe + RAII LockGuard into crates/store/src/segment/lock.rs. Non-blocking try_acquire returns Acquired or HeldByLive(pid). Stale-lock recovery: read holder PID, kill(pid, 0), unlink + retry once on ESRCH.",
+      "context_files": [
+        "docs/briefs/29-segment-blob-store.md",
+        "docs/spikes/blob-store/spike-snapshot/compactor.rs"
+      ],
+      "interface_contract": "// crates/store/src/segment/lock.rs\npub enum LockOutcome { Acquired(LockGuard), HeldByLive(u32) }\npub struct LockGuard { /* file fd + path; Drop releases flock and unlinks */ }\nimpl Drop for LockGuard { fn drop(&mut self); }\n/// Non-blocking acquire of <packs>/.compact.lock. Writes our PID on success.\n/// On EWOULDBLOCK: read holder PID, probe via kill(pid, 0); ESRCH → unlink + retry once;\n/// alive (or unparseable PID) → HeldByLive.\npub fn try_acquire(lock_path: &std::path::Path) -> std::io::Result<LockOutcome>;",
+      "test_file": "crates/store/tests/segment_lock_tests.rs",
+      "test_filter": "segment_lock_tests",
+      "verify_command": "cargo xtask verify --filter segment_lock_tests",
+      "deliverables": [
+        "crates/store/src/segment/lock.rs",
+        "crates/store/src/segment/mod.rs",
+        "crates/store/tests/segment_lock_tests.rs",
+        "crates/store/Cargo.toml"
+      ],
+      "smart": {
+        "specific": "Add `libc` dep if not present. flock(LOCK_EX|LOCK_NB); on success seek 0, set_len 0, write PID. On WouldBlock, read PID, kill(pid,0); ESRCH → remove_file + retry; otherwise HeldByLive. Drop unlinks lockfile then closes fd. Behind cfg(unix); cfg(not(unix)) returns a stub HeldByLive(0) — Windows graceful deopt is wired in SEG-014.",
+        "measurable": "cargo xtask verify --filter segment_lock_tests exits 0. Tests: two-thread acquire (one wins), retry-after-stale-lock (fork a child that exits with the lock held), self-PID detected as alive.",
+        "actionable": "Yes — direct port of compactor.rs `try_acquire`, well-specified.",
+        "relevant": "Required by SEG-009 (compact_with_lock) and AC-2 SIGKILL-of-lock-holder test (SEG-017).",
+        "timebound": "Yes — single agent session"
+      }
+    },
+    {
+      "id": "SEG-009",
+      "title": "compact_with_lock + sweep_stale_temps + segment merge",
+      "status": "pending",
+      "depends_on": [
+        "SEG-007",
+        "SEG-008"
+      ],
+      "objective": "Compaction body: under the advisory lock, sweep <packs>/*.tmp (TODO #3 unified rule for crash-truncated writes), drain tombstones via SegmentStore::take_tombstones, merge all *.seg into one new segment via writer::write_segment (oldest-first → last-write-wins), rename in, then unlink absorbed segments.",
+      "context_files": [
+        "docs/briefs/29-segment-blob-store.md",
+        "docs/spikes/blob-store/spike-snapshot/compactor.rs",
+        "docs/spikes/blob-store/spike-snapshot/segment.rs",
+        "crates/store/src/segment/lock.rs",
+        "crates/store/src/segment/store.rs",
+        "crates/store/src/segment/writer.rs"
+      ],
+      "interface_contract": "// crates/store/src/segment/compactor.rs\n/// Sweep <packs_dir>/*.tmp left behind by interrupted writers/compactors. Safe because\n/// every live writer renames its .tmp before any reader can observe it.\npub fn sweep_stale_temps(packs_dir: &std::path::Path) -> std::io::Result<usize>;\n/// Compaction entry point. Returns Ok(Some(new_seg)) on success, Ok(None) when:\n///   - another live process holds the lock (HeldByLive), OR\n///   - fewer than 2 segments exist (nothing to compact).\npub fn compact_with_lock(\n    store: &crate::segment::store::SegmentStore,\n) -> std::io::Result<Option<std::path::PathBuf>>;",
+      "test_file": "crates/store/tests/segment_compactor_tests.rs",
+      "test_filter": "segment_compactor_tests",
+      "verify_command": "cargo xtask verify --filter segment_compactor_tests",
+      "deliverables": [
+        "crates/store/src/segment/compactor.rs",
+        "crates/store/src/segment/mod.rs",
+        "crates/store/tests/segment_compactor_tests.rs"
+      ],
+      "smart": {
+        "specific": "compact_with_lock: try_acquire; bail on HeldByLive; sweep_stale_temps; list_segments oldest-first; if <2 → Ok(None); take_tombstones into drop_keys; build merged FxHashMap (later overrides earlier, skip drop_keys); writer::write_segment to <seq>-compact.seg; remove_file each absorbed segment; bail-safe on partial unlink (next compactor merges leftovers).",
+        "measurable": "cargo xtask verify --filter segment_compactor_tests exits 0. Tests: two-segments-merged into one, drop_keys honored, .tmp swept, no-op when <2 segments, two compactors → one wins exactly.",
+        "actionable": "Yes — direct synthesis of SEG-002, SEG-003, SEG-007, SEG-008.",
+        "relevant": "Required by SEG-010 background trigger and AC-1, AC-3, AC-4 tests.",
+        "timebound": "Yes — single agent session"
+      }
+    },
+    {
+      "id": "SEG-010",
+      "title": "Background compactor: maybe_compact + OnceCell<JoinHandle> + Drop join",
+      "status": "pending",
+      "depends_on": [
+        "SEG-009"
+      ],
+      "objective": "Resolve plan-phase TODO #1 (D follow-ups). Add maybe_compact_async fired after SegmentStore::flush when segment_count > THRESHOLD (16). Single inflight compactor per process via OnceCell<Mutex<Option<JoinHandle>>>. Drop joins (NOT detaches) the handle to guarantee napi/CLI processes do not exit mid-compaction; opportunistic at-open is left out — flush-trigger is sufficient because both napi (long-lived) and CLI (always flushes once before exit) hit it.",
+      "context_files": [
+        "docs/briefs/29-segment-blob-store.md",
+        "docs/spikes/blob-store/spike-snapshot/compactor.rs",
+        "crates/store/src/segment/compactor.rs",
+        "crates/store/src/segment/store.rs"
+      ],
+      "interface_contract": "// crates/store/src/segment/store.rs (extension)\npub const COMPACT_THRESHOLD: usize = 16;\nimpl SegmentStore {\n    /// Spawn (or coalesce with) a background compaction thread iff segment_count > COMPACT_THRESHOLD.\n    /// Idempotent under concurrent callers — at most one inflight thread per process.\n    /// Errors inside the thread are logged via tracing::warn and never panic the host.\n    pub(crate) fn maybe_compact_async(self: &std::sync::Arc<Self>);\n}\n// In Drop: take the JoinHandle and `.join()` it so the process awaits an in-flight compaction.\nimpl Drop for SegmentStore { fn drop(&mut self); }",
+      "test_file": "crates/store/tests/segment_background_compact_tests.rs",
+      "test_filter": "segment_background_compact_tests",
+      "verify_command": "cargo xtask verify --filter segment_background_compact_tests",
+      "deliverables": [
+        "crates/store/src/segment/store.rs",
+        "crates/store/tests/segment_background_compact_tests.rs"
+      ],
+      "smart": {
+        "specific": "Add COMPACT_THRESHOLD = 16. SegmentStore gains a `compactor_handle: Mutex<Option<JoinHandle<()>>>`. maybe_compact_async: lock; if Some and !is_finished → return; else spawn a thread that runs compact_with_lock, logs errors, then drops the lock guard. Drop: take the handle, join it (bounded — single compaction is sub-second). flush() calls maybe_compact_async at end on success.",
+        "measurable": "cargo xtask verify --filter segment_background_compact_tests exits 0. Tests: 32 sequential flushes converge to ≤16 segments; second concurrent maybe_compact_async call is a no-op while first is running; Drop joins (verified via thread-id capture).",
+        "actionable": "Yes — synthesis with explicit lifecycle policy locked in interface_contract.",
+        "relevant": "Resolves D follow-ups (TODO #1). Required by AC-5 auto-trigger (SEG-019) and AC napi soak (SEG-022).",
+        "timebound": "Yes — single agent session"
+      }
+    },
+    {
+      "id": "SEG-011",
+      "title": "BlobCache impl on SegmentStore (keep trait, single impl)",
+      "status": "pending",
+      "depends_on": [
+        "SEG-005",
+        "SEG-007"
+      ],
+      "objective": "Resolve plan-phase TODO #4: keep the BlobCache trait (it remains the abstraction GitCache, pack.rs, and tests use; folding it would force callers to depend on the concrete SegmentStore). Implement BlobCache for SegmentStore: get/put/flush serialize to/from postcard CachedFileFact bytes.",
+      "context_files": [
+        "docs/briefs/29-segment-blob-store.md",
+        "crates/store/src/traits.rs",
+        "crates/store/src/types.rs",
+        "crates/store/src/blob_store.rs",
+        "crates/store/src/segment/store.rs"
+      ],
+      "interface_contract": "impl crate::traits::BlobCache for crate::segment::store::SegmentStore {\n    /// Look up + postcard::from_bytes::<CachedFileFact>. None on missing key or decode error.\n    fn get(&self, content_hash: &[u8; 8]) -> Option<crate::types::CachedFileFact>;\n    /// postcard::to_allocvec(fact) → SegmentStore::put(fact.content_hash, bytes).\n    fn put(&self, fact: &crate::types::CachedFileFact);\n    /// Calls SegmentStore::flush, then maybe_compact_async, mapping io::Error to String.\n    fn flush(&self) -> Result<(), String>;\n}",
+      "test_file": "crates/store/tests/segment_blob_cache_tests.rs",
+      "test_filter": "segment_blob_cache_tests",
+      "verify_command": "cargo xtask verify --filter segment_blob_cache_tests",
+      "deliverables": [
+        "crates/store/src/segment/blob_cache_impl.rs",
+        "crates/store/src/segment/mod.rs",
+        "crates/store/tests/segment_blob_cache_tests.rs"
+      ],
+      "smart": {
+        "specific": "New file segment/blob_cache_impl.rs implementing BlobCache for SegmentStore. get: SegmentStore::get → postcard::from_bytes → Some/None on decode failure. put: postcard::to_allocvec → SegmentStore::put. flush: SegmentStore::flush().map_err + maybe_compact_async.",
+        "measurable": "cargo xtask verify --filter segment_blob_cache_tests exits 0. Tests: round-trip CachedFileFact, decode-failure returns None (does not panic), flush wires through to a new segment file.",
+        "actionable": "Yes — adapter only.",
+        "relevant": "Drop-in replacement enabling SEG-012 to delete RedbBlobStore.",
+        "timebound": "Yes — single agent session"
+      }
+    },
+    {
+      "id": "SEG-012",
+      "title": "Hard cut: delete RedbBlobStore, drop redb dep, rewire GitCache + gc + pack",
+      "status": "pending",
+      "depends_on": [
+        "SEG-011"
+      ],
+      "objective": "Execute brainstorm-H. Delete crates/store/src/blob_store.rs and the redb workspace dep. GitCache, gc.rs, and pack.rs use SegmentStore via the BlobCache trait. .git/soll/blobs.redb is left untouched on disk (no read-through migration, no delete-on-open) — operators clean it up manually.",
+      "context_files": [
+        "docs/briefs/29-segment-blob-store.md",
+        "crates/store/src/blob_store.rs",
+        "crates/store/src/git_cache.rs",
+        "crates/store/src/gc.rs",
+        "crates/store/src/pack.rs",
+        "crates/store/Cargo.toml",
+        "Cargo.toml"
+      ],
+      "interface_contract": "// crates/store/src/git_cache.rs\npub struct GitCache {\n    blob_store: crate::segment::store::SegmentStore, // was RedbBlobStore\n    /* manifests_dir, oid_snapshot unchanged */\n}\nimpl GitCache {\n    pub fn open(...) -> Option<Self>; // calls SegmentStore::open(<git_common_dir>/soll)\n    pub fn blob_store(&self) -> &crate::segment::store::SegmentStore;\n}\n// crates/store/src/gc.rs\npub fn reachability_gc(blob_store: &crate::segment::store::SegmentStore, manifests_dir: &Path) -> Result<usize, String>;\npub fn collect_cache_info(blob_store: &crate::segment::store::SegmentStore, manifests_dir: &Path) -> ...;\n// pack.rs already uses &dyn BlobCache — no signature change.\n// Workspace Cargo.toml: redb dep removed. crates/store/Cargo.toml: redb dep removed; memmap2 added (already transitive via git-odb but make it explicit).",
+      "test_file": "crates/store/tests/git_cache_tests.rs",
+      "test_filter": "git_cache_tests | gc_tests | pack_tests",
+      "verify_command": "cargo xtask verify --filter 'git_cache_tests | gc_tests | pack_tests'",
+      "deliverables": [
+        "crates/store/src/git_cache.rs",
+        "crates/store/src/gc.rs",
+        "crates/store/src/pack.rs",
+        "crates/store/src/lib.rs",
+        "crates/store/Cargo.toml",
+        "Cargo.toml",
+        "crates/store/tests/git_cache_tests.rs",
+        "crates/store/tests/gc_tests.rs",
+        "crates/store/tests/pack_tests.rs"
+      ],
+      "smart": {
+        "specific": "Delete crates/store/src/blob_store.rs and crates/store/tests/blob_store_tests.rs (replaced by segment_*_tests). Remove redb from workspace + crates/store deps. Replace `RedbBlobStore` with `SegmentStore` in git_cache, gc, pack. GitCache::open calls SegmentStore::open(soll_dir) — no longer needs to open a single .redb file. gc.rs uses keys_not_in / delete_keys (SEG-007).",
+        "measurable": "cargo xtask verify --filter 'git_cache_tests | gc_tests | pack_tests' exits 0; `cargo tree -p soll-store | grep redb` returns nothing.",
+        "actionable": "Yes — mechanical rename + dep removal; signatures from SEG-011.",
+        "relevant": "Removes the deopt root cause. Required for AC-7 regression test (SEG-021).",
+        "timebound": "Yes — single agent session"
+      }
+    },
+    {
+      "id": "SEG-013",
+      "title": "Wire SegmentStore::reprepare() at brainstorm-F entry points",
+      "status": "pending",
+      "depends_on": [
+        "SEG-012"
+      ],
+      "objective": "Add explicit reprepare() calls at the well-defined entry points from brainstorm-F: napi rebuild start (graph_api.rs), GC start (gc.rs::reachability_gc), and any future bulk-index API. CLI is short-lived so a single open() scan is sufficient — no reprepare needed.",
+      "context_files": [
+        "docs/briefs/29-segment-blob-store.md",
+        "crates/napi/src/graph_api.rs",
+        "crates/store/src/gc.rs",
+        "crates/store/src/segment/store.rs"
+      ],
+      "interface_contract": "// crates/napi/src/graph_api.rs (rebuild entry)\nimpl SollInner {\n    pub fn build_graph(...) -> ... {\n        if let Some(gc) = &self.git_cache { gc.blob_store().reprepare()?; }\n        // ... existing pipeline\n    }\n}\n// crates/store/src/gc.rs (GC entry)\npub fn reachability_gc(blob_store: &SegmentStore, manifests_dir: &Path) -> Result<usize, String> {\n    blob_store.reprepare().map_err(|e| e.to_string())?;\n    // ... existing logic\n}",
+      "test_file": "crates/integration-tests/tests/segment_store_reprepare_integration_tests.rs",
+      "test_filter": "segment_store_reprepare_integration",
+      "verify_command": "cargo xtask verify --filter segment_store_reprepare_integration",
+      "deliverables": [
+        "crates/napi/src/graph_api.rs",
+        "crates/store/src/gc.rs",
+        "crates/integration-tests/tests/segment_store_reprepare_integration_tests.rs"
+      ],
+      "smart": {
+        "specific": "Insert blob_store.reprepare() at the start of SollInner build_graph (and any rebuild_* entry points) and at the start of reachability_gc. Errors are logged via tracing::warn and downgraded to no-op so reprepare failures never abort the rebuild/GC.",
+        "measurable": "cargo xtask verify --filter segment_store_reprepare_integration exits 0. Integration test: process A flushes, then process B (already opened) calls reprepare and observes A's keys.",
+        "actionable": "Yes — two call sites, both well-located.",
+        "relevant": "Closes brainstorm-F. Required for AC-6 multi-process test (SEG-020) and napi soak (SEG-022).",
+        "timebound": "Yes — single agent session"
+      }
+    },
+    {
+      "id": "SEG-014",
+      "title": "Windows graceful no-cache deopt",
+      "status": "pending",
+      "depends_on": [
+        "SEG-004"
+      ],
+      "objective": "Resolve brainstorm-G: on Windows, SegmentStore::open returns a clear NotSupported io::Error so GitCache::open propagates None and the pipeline runs without a blob cache (mirrors today's silent deopt). No mapped-file unlink semantics work needed in v1.",
+      "context_files": [
+        "docs/briefs/29-segment-blob-store.md",
+        "crates/store/src/segment/store.rs",
+        "crates/store/src/git_cache.rs"
+      ],
+      "interface_contract": "// crates/store/src/segment/store.rs\nimpl SegmentStore {\n    #[cfg(not(unix))]\n    pub fn open(_root: &std::path::Path) -> std::io::Result<Self> {\n        Err(std::io::Error::new(\n            std::io::ErrorKind::Unsupported,\n            \"soll segment blob store is not supported on this platform; running without a blob cache\",\n        ))\n    }\n}\n// crates/store/src/git_cache.rs\nimpl GitCache {\n    pub fn open(...) -> Option<Self> {\n        // SegmentStore::open(...).ok()? mirrors today's RedbBlobStore::open(...).ok()? — None propagates upward.\n    }\n}",
+      "test_file": "crates/store/tests/segment_store_windows_tests.rs",
+      "test_filter": "segment_store_windows_tests",
+      "verify_command": "cargo xtask verify --filter segment_store_windows_tests",
+      "deliverables": [
+        "crates/store/src/segment/store.rs",
+        "crates/store/src/git_cache.rs",
+        "crates/store/tests/segment_store_windows_tests.rs"
+      ],
+      "smart": {
+        "specific": "Gate the unix open() body behind #[cfg(unix)]; provide a #[cfg(not(unix))] stub returning ErrorKind::Unsupported. Document in lib.rs and crates/store/README.md that Windows is explicitly out of scope per brief brainstorm-G. GitCache::open already uses .ok()? so propagation is automatic.",
+        "measurable": "cargo xtask verify --filter segment_store_windows_tests exits 0. Test (cfg(not(unix))): SegmentStore::open returns Err(Unsupported); GitCache::open returns None; pipeline integration test: full reparse path works without a blob cache.",
+        "actionable": "Yes — single cfg gate + GitCache leaves existing .ok()? as is.",
+        "relevant": "Closes brainstorm-G. Verified by SEG-024 README updates.",
+        "timebound": "Yes — single agent session"
+      }
+    },
+    {
+      "id": "SEG-015",
+      "title": "Fail-soft on mmap exhaustion",
+      "status": "pending",
+      "depends_on": [
+        "SEG-002",
+        "SEG-004"
+      ],
+      "objective": "Resolve original-draft-E. If memmap2::Mmap::map fails for a segment during open(), SegmentStore::open logs tracing::warn and skips that segment (same uniform skip-unparseable rule, brainstorm B/I). If ALL segments fail to mmap, return Err so GitCache::open falls through to no-cache rather than panic.",
+      "context_files": [
+        "docs/briefs/29-segment-blob-store.md",
+        "crates/store/src/segment/reader.rs",
+        "crates/store/src/segment/store.rs"
+      ],
+      "interface_contract": "// crates/store/src/segment/reader.rs\nimpl Segment {\n    /// Opens the file and attempts mmap. Returns:\n    ///   - Ok(Some(seg)) on success\n    ///   - Ok(None) on parse failure (existing skip-unparseable)\n    ///   - Ok(None) ALSO on mmap failure (logged via tracing::warn). v1 does not\n    ///     distinguish mmap exhaustion from a malformed segment — both treat the\n    ///     segment as a cache miss.\n    pub fn open(path: &std::path::Path) -> std::io::Result<Option<Self>>;\n}\n// SegmentStore::open is unchanged: it accumulates Ok(Some) entries and ignores Ok(None).",
+      "test_file": "crates/store/tests/segment_mmap_failure_tests.rs",
+      "test_filter": "segment_mmap_failure_tests",
+      "verify_command": "cargo xtask verify --filter segment_mmap_failure_tests",
+      "deliverables": [
+        "crates/store/src/segment/reader.rs",
+        "crates/store/tests/segment_mmap_failure_tests.rs"
+      ],
+      "smart": {
+        "specific": "In Segment::open, wrap unsafe { Mmap::map(&f) } in a match: on Err, tracing::warn!(?path, ?err, \"failed to mmap segment; treating as cache miss\") and return Ok(None). The behavior unifies with skip-unparseable so the same code path covers crash-truncation, unknown version, unknown compression, AND fd/mmap pressure.",
+        "measurable": "cargo xtask verify --filter segment_mmap_failure_tests exits 0. Test injects a mock that forces map() to error and asserts SegmentStore::open succeeds with one fewer segment.",
+        "actionable": "Yes — single match on the existing call site.",
+        "relevant": "Original-draft-E mitigation; required to land before SEG-022 napi soak (long-running processes are most exposed to fd pressure).",
+        "timebound": "Yes — single agent session"
+      }
+    },
+    {
+      "id": "SEG-016",
+      "title": "AC-1: N-process compaction lock race",
+      "status": "pending",
+      "depends_on": [
+        "SEG-009"
+      ],
+      "objective": "Acceptance criterion 1 (brief §Acceptance criteria): N processes race for the compaction lock; exactly one wins; others bail in <1ms; final state has the merged segment and zero stale lockfile. Port from spike compact_race.rs.",
+      "context_files": [
+        "docs/briefs/29-segment-blob-store.md",
+        "docs/spikes/blob-store/spike-snapshot/compact_race.rs",
+        "crates/store/src/segment/compactor.rs",
+        "crates/store/src/segment/lock.rs"
+      ],
+      "interface_contract": "// crates/store/tests/segment_ac_lock_race_tests.rs\n#[test]\nfn ac1_eight_processes_race_for_compaction_lock() {\n    // Pre-populate `<root>/packs/` with 8 segments via SegmentStore::flush.\n    // Spawn 8 child processes (via std::process::Command of a small bin in tests/) that each\n    // call compact_with_lock once and report their LockOutcome to stdout.\n    // Assertions:\n    //   - exactly one stdout reports an Acquired+Some(merged_path);\n    //   - 7 report HeldByLive within 100ms of start;\n    //   - <root>/packs/.compact.lock does NOT exist after all children exit;\n    //   - final segment count is 1 and contains every key.\n}",
+      "test_file": "crates/store/tests/segment_ac_lock_race_tests.rs",
+      "test_filter": "segment_ac_lock_race_tests::ac1_eight_processes_race_for_compaction_lock",
+      "verify_command": "cargo xtask verify --filter ac1_eight_processes_race_for_compaction_lock",
+      "deliverables": [
+        "crates/store/tests/segment_ac_lock_race_tests.rs",
+        "crates/store/tests/bin/segment_ac_compact_helper.rs"
+      ],
+      "smart": {
+        "specific": "Add a small bin-test helper crates/store/tests/bin/segment_ac_compact_helper.rs that takes a path arg, calls compact_with_lock, prints {acquired:bool, merged_path:Option<...>} as JSON. ac1 test pre-populates 8 segments, spawns 8 helpers, parses stdouts, asserts the win/bail counts + lockfile cleanup.",
+        "measurable": "cargo xtask verify --filter ac1_eight_processes_race_for_compaction_lock exits 0.",
+        "actionable": "Yes — direct port; the spike's compact_race.rs is the reference.",
+        "relevant": "Brief AC-1.",
+        "timebound": "Yes — single agent session"
+      }
+    },
+    {
+      "id": "SEG-017",
+      "title": "AC-2 + AC-4: SIGKILL of lock holder and SIGKILL mid-compaction",
+      "status": "pending",
+      "depends_on": [
+        "SEG-009",
+        "SEG-016"
+      ],
+      "objective": "Acceptance criteria 2 and 4 + plan-phase TODO #5. AC-2: SIGKILL the compaction lock holder; the next process reclaims the lock via PID liveness probe and completes compaction with no missing keys. AC-4: SIGKILL mid-compaction may leave .tmp + .compact.lock behind; the next compactor sweeps .tmp and reclaims the lock. Port from spike compact_kill.rs + compact_stale_lock.rs.",
+      "context_files": [
+        "docs/briefs/29-segment-blob-store.md",
+        "docs/spikes/blob-store/spike-snapshot/compact_kill.rs",
+        "docs/spikes/blob-store/spike-snapshot/compact_stale_lock.rs",
+        "crates/store/src/segment/compactor.rs",
+        "crates/store/src/segment/lock.rs"
+      ],
+      "interface_contract": "// crates/store/tests/segment_ac_sigkill_tests.rs\n#[cfg(unix)]\n#[test]\nfn ac2_next_process_reclaims_lock_after_holder_sigkill() {\n    // 1. Pre-populate 4 segments.\n    // 2. fork() — child holds the lock (writes its PID, sleeps).\n    // 3. Parent waits until <packs>/.compact.lock exists with child's PID, then kill(child, SIGKILL).\n    // 4. Parent calls compact_with_lock; asserts Acquired (via PID liveness retry), final segment count == 1, all keys present.\n}\n#[cfg(unix)]\n#[test]\nfn ac4_next_compactor_sweeps_tmp_after_mid_compaction_sigkill() {\n    // 1. Pre-populate 4 segments + drop a fake `<seq>-compact.seg.tmp` and a stale `.compact.lock` with a dead PID.\n    // 2. compact_with_lock; assert Acquired, .tmp absent after, all original keys present.\n}",
+      "test_file": "crates/store/tests/segment_ac_sigkill_tests.rs",
+      "test_filter": "segment_ac_sigkill_tests",
+      "verify_command": "cargo xtask verify --filter segment_ac_sigkill_tests",
+      "deliverables": [
+        "crates/store/tests/segment_ac_sigkill_tests.rs"
+      ],
+      "smart": {
+        "specific": "Use libc::fork + libc::kill(SIGKILL) under #[cfg(unix)]. Synchronise via filesystem polling for the .compact.lock with the expected PID. AC-4 fabricates the post-crash state directly (don't rely on actually crashing mid-compaction — it's racy). Both tests assert key set is preserved by content-addressing.",
+        "measurable": "cargo xtask verify --filter segment_ac_sigkill_tests exits 0 on Linux + macOS.",
+        "actionable": "Yes — spike has the patterns; PID liveness probe lives in SEG-008 lock.rs.",
+        "relevant": "Brief AC-2 + AC-4. Closes plan-phase TODO #5.",
+        "timebound": "Yes — single agent session"
+      }
+    },
+    {
+      "id": "SEG-018",
+      "title": "AC-3: reader during compaction (mmap survives unlink)",
+      "status": "pending",
+      "depends_on": [
+        "SEG-009"
+      ],
+      "objective": "Acceptance criterion 3: a reader holding Arc<Segment> mmaps continues to serve correctly while the compactor unlinks old segments — POSIX semantics. Zero misses, zero garbled bytes. Port from spike compact_with_reader.rs.",
+      "context_files": [
+        "docs/briefs/29-segment-blob-store.md",
+        "docs/spikes/blob-store/spike-snapshot/compact_with_reader.rs",
+        "crates/store/src/segment/store.rs",
+        "crates/store/src/segment/compactor.rs"
+      ],
+      "interface_contract": "// crates/store/tests/segment_ac_reader_during_compaction_tests.rs\n#[test]\nfn ac3_reader_during_compaction_observes_no_misses_no_garbled_bytes() {\n    // 1. Pre-populate 8 segments with 5_000 known (key, payload) pairs.\n    // 2. Spawn a reader thread: in a tight loop call store.get for random known keys for 2 seconds; assert byte equality each call. Count misses.\n    // 3. Spawn a compactor thread: call compact_with_lock once.\n    // 4. Join both. Assert misses == 0 and total reads >= 1_000_000 (sanity).\n}",
+      "test_file": "crates/store/tests/segment_ac_reader_during_compaction_tests.rs",
+      "test_filter": "ac3_reader_during_compaction_observes_no_misses_no_garbled_bytes",
+      "verify_command": "cargo xtask verify --filter ac3_reader_during_compaction_observes_no_misses_no_garbled_bytes",
+      "deliverables": [
+        "crates/store/tests/segment_ac_reader_during_compaction_tests.rs"
+      ],
+      "smart": {
+        "specific": "Reader thread holds &SegmentStore (which holds Arc<Segment>); reads survive unlink because mmap'd pages remain mapped after unlink on Unix. The test must hold an Arc<Segment> snapshot via SegmentStore::get path so the compactor's unlinks do not close the underlying fd until the Arc drops.",
+        "measurable": "cargo xtask verify --filter ac3_reader_during_compaction_observes_no_misses_no_garbled_bytes exits 0; reader sees 0 misses.",
+        "actionable": "Yes — direct port of compact_with_reader.rs.",
+        "relevant": "Brief AC-3.",
+        "timebound": "Yes — single agent session"
+      }
+    },
+    {
+      "id": "SEG-019",
+      "title": "AC-5: auto-trigger keeps segment count bounded",
+      "status": "pending",
+      "depends_on": [
+        "SEG-010"
+      ],
+      "objective": "Acceptance criterion 5: 200 sequential SegmentStore::flush calls with COMPACT_THRESHOLD=16 produce a final segment count ≤16. Port from spike compact_auto.rs.",
+      "context_files": [
+        "docs/briefs/29-segment-blob-store.md",
+        "docs/spikes/blob-store/spike-snapshot/compact_auto.rs",
+        "crates/store/src/segment/store.rs"
+      ],
+      "interface_contract": "// crates/store/tests/segment_ac_auto_compaction_tests.rs\n#[test]\nfn ac5_two_hundred_flushes_stay_within_threshold() {\n    let store = std::sync::Arc::new(SegmentStore::open(tmp.path()).unwrap());\n    for i in 0..200 {\n        store.put([i as u8; 8], vec![i as u8; 64]);\n        store.flush().unwrap();\n        // maybe_compact_async is called inside flush.\n    }\n    drop(store); // joins any in-flight compactor — see SEG-010 Drop.\n    assert!(list_segments(tmp.path().join(\"packs\").as_path()).unwrap().len() <= COMPACT_THRESHOLD);\n}",
+      "test_file": "crates/store/tests/segment_ac_auto_compaction_tests.rs",
+      "test_filter": "ac5_two_hundred_flushes_stay_within_threshold",
+      "verify_command": "cargo xtask verify --filter ac5_two_hundred_flushes_stay_within_threshold",
+      "deliverables": [
+        "crates/store/tests/segment_ac_auto_compaction_tests.rs"
+      ],
+      "smart": {
+        "specific": "Loops 200 flushes, then drops the store (which joins the background compactor per SEG-010). Asserts list_segments(packs).len() <= 16. The drop-join is the key correctness boundary — without it the assertion races the compactor.",
+        "measurable": "cargo xtask verify --filter ac5_two_hundred_flushes_stay_within_threshold exits 0.",
+        "actionable": "Yes — depends entirely on SEG-010's Drop semantics.",
+        "relevant": "Brief AC-5.",
+        "timebound": "Yes — single agent session"
+      }
+    },
+    {
+      "id": "SEG-020",
+      "title": "AC-6: multi-process correctness (mixed writers + readers)",
+      "status": "pending",
+      "depends_on": [
+        "SEG-013"
+      ],
+      "objective": "Acceptance criterion 6: N concurrent writer processes (mix of distinct + overlapping keys) and M concurrent reader processes all succeed; every key eventually visible (after reprepare); zero corruption. Port from spike seg_concurrency.rs.",
+      "context_files": [
+        "docs/briefs/29-segment-blob-store.md",
+        "docs/spikes/blob-store/spike-snapshot/seg_concurrency.rs",
+        "crates/store/src/segment/store.rs"
+      ],
+      "interface_contract": "// crates/integration-tests/tests/segment_multi_process_tests.rs\n#[test]\nfn ac6_four_writers_four_readers_all_succeed() {\n    // 1. Spawn 4 child processes (helper bin). Each writes 1_000 entries — half distinct per-pid, half overlapping across all pids.\n    // 2. Spawn 4 reader processes. Each opens the store, then in a loop: get_with_retry every expected key with a 2s deadline.\n    // 3. Assert every reader eventually returns Some for every expected key (no dropped writes).\n    // 4. Assert deterministic content: overlapping keys all carry the same payload bytes (content-addressed).\n}",
+      "test_file": "crates/integration-tests/tests/segment_multi_process_tests.rs",
+      "test_filter": "ac6_four_writers_four_readers_all_succeed",
+      "verify_command": "cargo xtask verify --filter ac6_four_writers_four_readers_all_succeed",
+      "deliverables": [
+        "crates/integration-tests/tests/segment_multi_process_tests.rs",
+        "crates/integration-tests/tests/bin/segment_writer_helper.rs",
+        "crates/integration-tests/tests/bin/segment_reader_helper.rs"
+      ],
+      "smart": {
+        "specific": "Helper bins parametric on (root, role, pid_seed, count). Writer: open, put N, flush, exit. Reader: open, get_with_retry every expected key with deadline, write JSON {missing: [...], mismatched: [...]} to stdout. Test parses stdout JSONs; asserts both arrays empty across all readers.",
+        "measurable": "cargo xtask verify --filter ac6_four_writers_four_readers_all_succeed exits 0.",
+        "actionable": "Yes — sit in integration-tests crate which already has multi-bin patterns.",
+        "relevant": "Brief AC-6 — the deopt-elimination payoff.",
+        "timebound": "Yes — single agent session"
+      }
+    },
+    {
+      "id": "SEG-021",
+      "title": "AC-7: parallel-soll regression (replaces DatabaseAlreadyOpen)",
+      "status": "pending",
+      "depends_on": [
+        "SEG-012"
+      ],
+      "objective": "Acceptance criterion 7. The spike's failure mode (`RedbBlobStore` flock causing the second process to silently deopt to no-cache) is replaced with: two `soll` CLI invocations against the same workspace at the same time both succeed and both populate the cache. Demonstrates the brief's Goal 1a (parallel readers).",
+      "context_files": [
+        "docs/briefs/29-segment-blob-store.md",
+        "crates/cli/src/main.rs",
+        "crates/cli/src/graph_builder.rs",
+        "crates/store/src/git_cache.rs"
+      ],
+      "interface_contract": "// crates/integration-tests/tests/segment_parallel_soll_tests.rs\n#[test]\nfn ac7_two_concurrent_soll_inspect_invocations_both_use_cache() {\n    // 1. Build a small fixture workspace.\n    // 2. Cold-run `soll inspect <file>` once to seed the cache (one segment).\n    // 3. Spawn two `soll inspect <file>` processes concurrently.\n    // 4. Assert both exit 0 and both produce identical JSON.\n    // 5. Assert <git>/soll/packs/ contains exactly 1 segment after a brief drain (no duplicate flushes since both runs hit the cache).\n}",
+      "test_file": "crates/integration-tests/tests/segment_parallel_soll_tests.rs",
+      "test_filter": "ac7_two_concurrent_soll_inspect_invocations_both_use_cache",
+      "verify_command": "cargo xtask verify --filter ac7_two_concurrent_soll_inspect_invocations_both_use_cache",
+      "deliverables": [
+        "crates/integration-tests/tests/segment_parallel_soll_tests.rs"
+      ],
+      "smart": {
+        "specific": "Use std::process::Command to invoke `cargo run --bin soll -- inspect <file>` twice in parallel. Compare JSON outputs for byte equality. Use packs/ dir listing to confirm cache occupancy.",
+        "measurable": "cargo xtask verify --filter ac7_two_concurrent_soll_inspect_invocations_both_use_cache exits 0.",
+        "actionable": "Yes — uses existing integration-tests CLI harness pattern.",
+        "relevant": "Brief AC-7. The whole-point regression test.",
+        "timebound": "Yes — single agent session"
+      }
+    },
+    {
+      "id": "SEG-022",
+      "title": "Napi soak: 100+ rebuilds in one process without leaks",
+      "status": "pending",
+      "depends_on": [
+        "SEG-010",
+        "SEG-013"
+      ],
+      "objective": "Brainstorm-J: napi soak test — 100+ sequential rebuilds in one node process. Asserts segment count stays bounded (background compactor wins), peak fd usage stays below ulimit/2, and no panics. Validates SEG-010 Drop join + SEG-013 reprepare wiring under realistic load.",
+      "context_files": [
+        "docs/briefs/29-segment-blob-store.md",
+        "crates/napi/src/graph_api.rs",
+        "crates/integration-tests/tests/"
+      ],
+      "interface_contract": "// crates/integration-tests/tests/segment_napi_soak_tests.rs\n#[test]\nfn soak_one_hundred_rebuilds_in_one_process_keeps_segments_bounded() {\n    // Use the napi-rs binding crate's Rust-level Soll constructor (not the JS bridge) to avoid bun.\n    let soll = Soll::new(workspace.path());\n    for _ in 0..120 {\n        soll.build_graph(...);\n        // mutate one file each iteration to force a flush.\n    }\n    drop(soll); // joins background compactor.\n    let segs = list_segments(<root>/packs).unwrap();\n    assert!(segs.len() <= COMPACT_THRESHOLD, \"segments not bounded: {}\", segs.len());\n}",
+      "test_file": "crates/integration-tests/tests/segment_napi_soak_tests.rs",
+      "test_filter": "soak_one_hundred_rebuilds_in_one_process_keeps_segments_bounded",
+      "verify_command": "cargo xtask verify --filter soak_one_hundred_rebuilds_in_one_process_keeps_segments_bounded",
+      "deliverables": [
+        "crates/integration-tests/tests/segment_napi_soak_tests.rs"
+      ],
+      "smart": {
+        "specific": "Build a small synthetic 50-file TS workspace; in a loop touch one file's mtime + content, then call SollInner::build_graph. After 120 iterations drop the Soll handle (join background compactor) and assert segment count ≤ COMPACT_THRESHOLD.",
+        "measurable": "cargo xtask verify --filter soak_one_hundred_rebuilds_in_one_process_keeps_segments_bounded exits 0.",
+        "actionable": "Yes — uses napi crate's Rust API (the JS bridge is not needed for this test).",
+        "relevant": "Brainstorm-J completion + validation of D follow-ups (TODO #1) under realistic load.",
+        "timebound": "Yes — single agent session"
+      }
+    },
+    {
+      "id": "SEG-023",
+      "title": "Linux + macOS bench matrix in crates/store/benches/",
+      "status": "pending",
+      "depends_on": [
+        "SEG-012"
+      ],
+      "objective": "Brainstorm-J: replace the spike microbenches with Criterion benches under crates/store/benches/. Cover bulk write 5k, random get warm, GC iterate 50k, compaction 50k, cold open + index build, and varying segment count (1, 16, 64, 256). Linux + macOS run in CI via the existing bench job; OSS-repo benches are deferred to the post-plan suite per the brief.",
+      "context_files": [
+        "docs/briefs/29-segment-blob-store.md",
+        "docs/spikes/blob-store/findings.md",
+        "docs/spikes/blob-store/spike-snapshot/microbench_segment.rs",
+        "docs/spikes/blob-store/spike-snapshot/microbench_segment_scaling.rs",
+        "docs/spikes/blob-store/spike-snapshot/microbench_compaction.rs"
+      ],
+      "interface_contract": "// crates/store/benches/segment_store.rs (new) — Criterion harness.\n// Benches:\n//   bench_bulk_write_5k\n//   bench_random_get_warm_n_segments (N in {1, 16, 64, 256})\n//   bench_iter_all_keys_50k\n//   bench_compaction_50k\n//   bench_cold_open_n_segments (N in {1, 16, 64, 256})\n// crates/store/Cargo.toml: [[bench]] entry pointing at benches/segment_store.rs with harness = false.",
+      "test_file": "crates/store/benches/segment_store.rs",
+      "test_filter": "segment_store_bench",
+      "verify_command": "cargo bench -p soll-store --bench segment_store -- --test",
+      "deliverables": [
+        "crates/store/benches/segment_store.rs",
+        "crates/store/Cargo.toml"
+      ],
+      "smart": {
+        "specific": "Add criterion as a dev-dep of soll-store. Implement the five bench groups against SegmentStore. The verify_command runs criterion's --test mode (single iteration each) so it fits inside `cargo xtask verify` budget; the full bench is run manually via `cargo bench`.",
+        "measurable": "cargo bench -p soll-store --bench segment_store -- --test exits 0 on Linux and macOS CI.",
+        "actionable": "Yes — direct port of spike microbenches into Criterion shape.",
+        "relevant": "Brainstorm-J. Validates the brief's performance numbers on the production code; OSS bench is deferred to post-plan.",
+        "timebound": "Yes — single agent session"
+      }
+    },
+    {
+      "id": "SEG-024",
+      "title": "Documentation: store README, codebase-context, blob-store deep-dive",
+      "status": "pending",
+      "depends_on": [
+        "SEG-012",
+        "SEG-014"
+      ],
+      "objective": "Update all docs called out in brief §Doc updates required: crates/store/README.md, docs/codebase-context.md, new docs/context/blob-store.md, docs/concept.md, docs/tech-strategy.md. Document brainstorm-G (Windows out of scope), brainstorm-H (no migration, leftover blobs.redb), brainstorm-I (no fsync), and the unified skip-unparseable rule.",
+      "context_files": [
+        "docs/briefs/29-segment-blob-store.md",
+        "docs/spikes/blob-store/findings.md",
+        "crates/store/README.md",
+        "docs/codebase-context.md",
+        "docs/concept.md",
+        "docs/tech-strategy.md"
+      ],
+      "interface_contract": "// docs/context/blob-store.md (new): top-level deep-dive covering:\n//   - Layout (.git/soll/{manifests,packs,oid-snapshot.bin})\n//   - Segment file format (port findings.md diagrams)\n//   - Locking & PID-aware recovery\n//   - Auto-compaction (N=16, background, Drop joins)\n//   - Reprepare-on-miss with mtime debounce\n//   - Tombstone-defer GC\n//   - Out of scope: Windows, network FS, tombstone segments, sorted iteration, blobs.redb migration\n// docs/codebase-context.md: add an entry under the store section linking docs/context/blob-store.md.\n// docs/concept.md, docs/tech-strategy.md: replace `RedbBlobStore` and `redb` mentions with SegmentStore.\n// crates/store/README.md: rewrite the BlobStore section.",
+      "test_file": "crates/xtask/tests/check_docs_tests.rs",
+      "test_filter": "check_docs_tests::no_redb_references_outside_history",
+      "verify_command": "cargo xtask verify --filter check_docs_tests::no_redb_references_outside_history",
+      "deliverables": [
+        "docs/context/blob-store.md",
+        "docs/codebase-context.md",
+        "docs/concept.md",
+        "docs/tech-strategy.md",
+        "crates/store/README.md",
+        "crates/xtask/tests/check_docs_tests.rs"
+      ],
+      "smart": {
+        "specific": "Write docs/context/blob-store.md (~400 lines, port the findings.md diagrams). Update the four existing docs to remove `RedbBlobStore`/`redb` references except inside docs/spikes/** and docs/plans/done/**. Add a check_docs test that greps for `RedbBlobStore|redb::|blobs\\.redb` outside those directories and fails if any remain.",
+        "measurable": "cargo xtask verify --filter check_docs_tests::no_redb_references_outside_history exits 0.",
+        "actionable": "Yes — docs are concrete + the grep test is mechanical.",
+        "relevant": "Closes brief §Doc updates required.",
+        "timebound": "Yes — single agent session"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "id": 1,
+      "name": "Segment format + reader",
+      "task_ids": [
+        "SEG-001",
+        "SEG-002",
+        "SEG-003"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "SegmentStore (open / get / put / flush / reprepare)",
+      "task_ids": [
+        "SEG-004",
+        "SEG-005",
+        "SEG-006",
+        "SEG-007"
+      ]
+    },
+    {
+      "id": 3,
+      "name": "Compaction (lock + sweep + background)",
+      "task_ids": [
+        "SEG-008",
+        "SEG-009",
+        "SEG-010"
+      ]
+    },
+    {
+      "id": 4,
+      "name": "Wiring: BlobCache impl, GitCache rewire, redb removal",
+      "task_ids": [
+        "SEG-011",
+        "SEG-012",
+        "SEG-013",
+        "SEG-014",
+        "SEG-015"
+      ]
+    },
+    {
+      "id": 5,
+      "name": "Acceptance scenarios (ports of spike scenarios)",
+      "task_ids": [
+        "SEG-016",
+        "SEG-017",
+        "SEG-018",
+        "SEG-019",
+        "SEG-020",
+        "SEG-021",
+        "SEG-022"
+      ]
+    },
+    {
+      "id": 6,
+      "name": "Benches + documentation",
+      "task_ids": [
+        "SEG-023",
+        "SEG-024"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,96 @@
+[package]
+name = "soll-blob-spike"
+version = "0.0.0"
+edition = "2021"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+tempfile = "3"
+xxhash-rust = { version = "0.8", features = ["xxh3"] }
+postcard = { version = "1", features = ["alloc"] }
+serde = { version = "1", features = ["derive"] }
+zstd = "0.13"
+redb = "2"
+memmap2 = "0.9"
+rustc-hash = "2"
+libc = "0.2"
+
+# gix building blocks under evaluation (lazily added when probing).
+gix-tempfile = { version = "17", optional = true, features = ["signals"] }
+gix-lock = { version = "18", optional = true }
+gix-hash = { version = "0.20", optional = true }
+gix-object = { version = "0.51", optional = true }
+gix-pack = { version = "0.61", optional = true }
+gix-features = { version = "0.45", optional = true }
+gix-odb = { version = "0.71", optional = true }
+
+[features]
+default = []
+gix-eval = ["gix-tempfile", "gix-lock", "gix-hash", "gix-object", "gix-pack", "gix-features", "gix-odb"]
+
+[[bin]]
+name = "concurrency"
+path = "src/bin/concurrency.rs"
+
+[[bin]]
+name = "gix-eval"
+path = "src/bin/gix_eval.rs"
+required-features = ["gix-eval"]
+
+[[bin]]
+name = "microbench"
+path = "src/bin/microbench.rs"
+
+[profile.release]
+debug = false
+lto = "thin"
+
+[[bin]]
+name = "microbench2"
+path = "src/bin/microbench2.rs"
+
+[[bin]]
+name = "microbench3"
+path = "src/bin/microbench3.rs"
+
+[[bin]]
+name = "seg-concurrency"
+path = "src/bin/seg_concurrency.rs"
+
+[[bin]]
+name = "microbench4"
+path = "src/bin/microbench4.rs"
+
+[[bin]]
+name = "microbench5"
+path = "src/bin/microbench5.rs"
+
+[[bin]]
+name = "microbench6"
+path = "src/bin/microbench6.rs"
+
+[[bin]]
+name = "microbench7"
+path = "src/bin/microbench7.rs"
+
+[[bin]]
+name = "compact-race"
+path = "src/bin/compact_race.rs"
+
+[[bin]]
+name = "compact-stale-lock"
+path = "src/bin/compact_stale_lock.rs"
+
+[[bin]]
+name = "compact-with-reader"
+path = "src/bin/compact_with_reader.rs"
+
+[[bin]]
+name = "compact-kill"
+path = "src/bin/compact_kill.rs"
+
+[[bin]]
+name = "compact-auto"
+path = "src/bin/compact_auto.rs"

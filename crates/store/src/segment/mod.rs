@@ -1,0 +1,5 @@
+//! Segment-based blob store module.
+//!
+//! This module contains the segment file format definitions and implementation.
+
+pub mod format;
