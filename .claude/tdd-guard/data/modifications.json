@@ -1,14 +1,14 @@
 {
-  "session_id": "pi-ephemeral-90009-ZWRiLWxvY2tz",
+  "session_id": "pi-ephemeral-37871-ZWRiLWxvY2tz",
   "transcript_path": "/Users/mario.nebl/Development/personal/soll/.claude/worktrees/avoid-redb-locks",
   "hook_event_name": "PreToolUse",
   "tool_name": "MultiEdit",
   "tool_input": {
-    "file_path": "crates/store/src/segment/format.rs",
+    "file_path": "crates/store/src/segment/reader.rs",
     "edits": [
       {
-        "old_string": "//! Segment file format constants and types.\n//!\n//! This module defines the v1 inline segment-file format: magic bytes, version,\n//! header layout, footer offsets, and compression byte.",
-        "new_string": "//! Segment file format constants and types.\n//!\n//! This module defines the v1 inline segment-file format: magic bytes, version,\n//! header layout, footer offsets, and compression byte.\n//!\n//! ## Inline layout (little-endian, single file, single rename to publish)\n//!\n//! ```text\n//! [magic:4][version:u32][compression:u8][reserved:[u8;3]][payloads:..][index_off:u64][index_len:u64][entry_count:u32][trailer_magic:4]\n//! ```\n//!\n//! Index entries are fixed-size: `[key:[u8;8], offset:u64, len:u32]`."
+        "old_string": "    /// Number of entries in this segment.\n    pub fn len(&self) -> usize {\n        self.index.len()\n    }\n}",
+        "new_string": "    /// Number of entries in this segment.\n    pub fn len(&self) -> usize {\n        self.index.len()\n    }\n\n    /// Returns true if this segment contains no entries.\n    pub fn is_empty(&self) -> bool {\n        self.index.is_empty()\n    }\n}"
       }
     ]
   }
