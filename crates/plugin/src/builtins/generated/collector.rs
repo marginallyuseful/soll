@@ -46,6 +46,7 @@ pub const GENERATED_HEADER: AnnotationKey<GeneratedHeaderAnnotation> =
 ///   listed in the plugin config but has never been stamped (or the header was
 ///   manually removed). The reducer will treat this as stale.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct GeneratedHeaderAnnotation {
     /// Repository-relative source paths extracted from `@soll-source` lines,
     /// in the order they appear in the header.

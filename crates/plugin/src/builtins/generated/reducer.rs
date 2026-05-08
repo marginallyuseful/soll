@@ -51,6 +51,7 @@ const LOCKFILE_NAMES: &[&str] = &[
 /// found in the file's `@soll-generated` header. Consumers use this to
 /// decide whether to re-run the code generator.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct GeneratedAnnotation {
     /// `true` when the embedded hash does not match the computed hash, or
     /// when no hash is embedded at all (unstamped file).

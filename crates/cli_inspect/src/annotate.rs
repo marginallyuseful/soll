@@ -6,112 +6,32 @@
 //!
 //! ## Deterministic deserialization via TypeTag
 //!
-//! Every typed annotation value is prefixed with a 1-byte [`TypeTag`]
-//! discriminant. [`extract_annotations`] reads that tag, dispatches to the
-//! exact Rust type via [`deserialize_by_tag`], and returns the JSON value.
-//! There is no type-guessing fallback — the tag byte fully determines the
-//! deserializer, eliminating the class of bugs where compatible postcard wire
-//! formats cause silent cross-type misdeserialization.
+//! Decoding is delegated to [`soll_annotations_json::decode_annotations`],
+//! which reads the leading [`TypeTag`](soll_core::annotations::TypeTag) byte
+//! on every entry and dispatches to the exact Rust type. There is no
+//! type-guessing fallback — the tag byte fully determines the deserializer,
+//! eliminating the class of bugs where compatible postcard wire formats
+//! cause silent cross-type misdeserialization.
 
 use std::collections::HashMap;
 
-use soll_core::annotations::{Annotations, TypeTag};
-use soll_core::GhaJobInfo;
-use soll_core::SymbolFlow;
-use soll_facts::custom::bun_config::BunTestConfig;
-use soll_facts::custom::kotlin_spring_route::SpringRoute;
-use soll_facts::custom::php_exports::PhpDeclaration;
-use soll_graph::reducer::builtins::barrel_classifier::BarrelInfo;
-use soll_jest_config::types::JestConfig;
-use soll_plugin::builtins::generated::collector::GeneratedHeaderAnnotation;
-use soll_plugin::builtins::generated::reducer::GeneratedAnnotation;
-use soll_resolver::dependency_index::ExternalDependency;
-use soll_resolver::kotlin_index::KotlinDeclaration;
-use soll_vitest_config::types::{VitestConfig, VitestWorkspace};
+use soll_core::annotations::Annotations;
 
 use crate::output::DisplayFilter;
 
 /// Extracts annotations from a node's annotation bag as JSON values.
 ///
-/// For each entry, reads the leading [`TypeTag`] byte and dispatches to the
-/// correct deserializer via [`deserialize_by_tag`]. Entries whose tag byte
-/// is unrecognized or whose deserialization fails are silently skipped.
+/// Decodes every entry via [`soll_annotations_json::decode_annotations`]
+/// (which is pure — no filtering), then applies the supplied
+/// [`DisplayFilter`] to drop keys the caller does not want surfaced.
 pub fn extract_annotations(
     annotations: &Annotations,
     filter: &DisplayFilter,
 ) -> HashMap<String, serde_json::Value> {
-    let mut map = HashMap::new();
-    for entry in annotations.raw_entries() {
-        if !should_include_key(&entry.key, filter) {
-            continue;
-        }
-        let Some((&tag_byte, payload)) = entry.value.split_first() else {
-            continue;
-        };
-        let Some(tag) = TypeTag::from_u8(tag_byte) else {
-            continue;
-        };
-        if let Some(val) = deserialize_by_tag(tag, payload) {
-            map.insert(entry.key.clone(), val);
-        }
-    }
-    map
-}
-
-/// Deserializes postcard bytes using the type identified by `tag`.
-///
-/// Each [`TypeTag`] variant maps to exactly one Rust type. The match is
-/// exhaustive, so adding a new variant to `TypeTag` without handling it here
-/// will produce a compile error — ensuring new annotation types are never
-/// silently dropped.
-fn deserialize_by_tag(tag: TypeTag, bytes: &[u8]) -> Option<serde_json::Value> {
-    match tag {
-        TypeTag::Bool => try_deser::<bool>(bytes),
-        TypeTag::U32 => try_deser::<u32>(bytes),
-        TypeTag::String => try_deser::<String>(bytes),
-        TypeTag::VecString => try_deser::<Vec<String>>(bytes),
-        TypeTag::HashMapStringString => try_deser::<HashMap<String, String>>(bytes),
-        TypeTag::HashMapStringVecString => try_deser::<HashMap<String, Vec<String>>>(bytes),
-        TypeTag::HashMapStringVecU8 => {
-            let v: HashMap<String, Vec<u8>> = postcard::from_bytes(bytes).ok()?;
-            let hex_map: HashMap<String, String> = v
-                .into_iter()
-                .map(|(k, raw)| {
-                    let hex: String = raw.iter().map(|b| format!("{b:02x}")).collect();
-                    (k, hex)
-                })
-                .collect();
-            serde_json::to_value(hex_map).ok()
-        }
-        TypeTag::GhaJobInfo => try_deser::<GhaJobInfo>(bytes),
-        TypeTag::VecGhaJobInfo => try_deser::<Vec<GhaJobInfo>>(bytes),
-        TypeTag::SymbolFlow => try_deser::<SymbolFlow>(bytes),
-        TypeTag::BarrelInfo => try_deser::<BarrelInfo>(bytes),
-        TypeTag::VecPhpDeclaration => try_deser::<Vec<PhpDeclaration>>(bytes),
-        TypeTag::ExternalDependency => try_deser::<ExternalDependency>(bytes),
-        TypeTag::GeneratedHeader => try_deser::<GeneratedHeaderAnnotation>(bytes),
-        TypeTag::Generated => try_deser::<GeneratedAnnotation>(bytes),
-        TypeTag::JestConfig => try_deser::<JestConfig>(bytes),
-        TypeTag::VitestConfig => try_deser::<VitestConfig>(bytes),
-        TypeTag::VitestWorkspace => try_deser::<VitestWorkspace>(bytes),
-        TypeTag::VitestAliases => try_deser::<HashMap<String, String>>(bytes),
-        TypeTag::BunConfig => try_deser::<BunTestConfig>(bytes),
-        TypeTag::VecSpringRoute => try_deser::<Vec<SpringRoute>>(bytes),
-        TypeTag::VecKotlinDeclaration => try_deser::<Vec<KotlinDeclaration>>(bytes),
-        TypeTag::ContentHash8 => {
-            let v: [u8; 8] = postcard::from_bytes(bytes).ok()?;
-            let hex: String = v.iter().map(|b| format!("{b:02x}")).collect();
-            serde_json::to_value(hex).ok()
-        }
-    }
-}
-
-/// Helper: deserialize postcard bytes as `T` and convert to JSON.
-fn try_deser<T: serde::de::DeserializeOwned + serde::Serialize>(
-    bytes: &[u8],
-) -> Option<serde_json::Value> {
-    let v: T = postcard::from_bytes(bytes).ok()?;
-    serde_json::to_value(v).ok()
+    soll_annotations_json::decode_annotations(annotations)
+        .into_iter()
+        .filter(|(key, _)| should_include_key(key, filter))
+        .collect()
 }
 
 /// Tests whether an annotation key should be included given the display filter.
@@ -129,6 +49,7 @@ mod tests {
     use soll_core::gha::{
         GHA_AFFECTED_JOBS, GHA_ALL_JOBS, GHA_JOB, GHA_JOB_HASHES, GHA_JOB_USES, GHA_NEEDS_GRAPH,
     };
+    use soll_core::GhaJobInfo;
 
     // ── Round-trip schema tests ──────────────────────────────────────
     //

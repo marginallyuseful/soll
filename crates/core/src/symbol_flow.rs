@@ -35,6 +35,7 @@ pub const SYMBOL_FLOW: AnnotationKey<SymbolFlow> =
 ///   No symbols are tracked; the edge exists purely for the dependency
 ///   relationship.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SymbolFlow {
     /// The specific symbol names that flow through this edge.
     /// Empty for wildcard and file-level edges.

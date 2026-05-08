@@ -90,3 +90,61 @@ fn napi_conversion_all_error_codes_format() {
         assert!(!js.code.is_empty());
     }
 }
+
+use soll_napi::conversions::{
+    JsExportRecord, JsExternalImport, JsFileEntry, JsImportEdge, JsSymbolFlow,
+};
+
+#[test]
+fn js_symbol_flow_named_constructs() {
+    let f = JsSymbolFlow {
+        kind: "named".to_string(),
+        names: Some(vec!["A".to_string(), "B".to_string()]),
+    };
+    assert_eq!(f.kind, "named");
+    assert_eq!(f.names.as_ref().unwrap().len(), 2);
+}
+
+#[test]
+fn js_symbol_flow_wildcard_constructs() {
+    let f = JsSymbolFlow {
+        kind: "wildcard".to_string(),
+        names: None,
+    };
+    assert_eq!(f.kind, "wildcard");
+    assert!(f.names.is_none());
+}
+
+#[test]
+fn js_file_entry_constructs_with_all_fields() {
+    let entry = JsFileEntry {
+        path: "src/a.ts".to_string(),
+        annotations: std::collections::HashMap::new(),
+        exports: vec![],
+        imports: vec![JsImportEdge {
+            to: "src/b.ts".to_string(),
+            raw_specifier: Some("./b".to_string()),
+            kind: "resolved".to_string(),
+            is_type_only: false,
+            symbols: None,
+        }],
+        external_imports: vec![JsExternalImport {
+            package: "react".to_string(),
+            raw_specifier: None,
+        }],
+    };
+    assert_eq!(entry.path, "src/a.ts");
+    assert_eq!(entry.imports[0].to, "src/b.ts");
+    assert_eq!(entry.external_imports[0].package, "react");
+}
+
+#[test]
+fn js_export_record_constructs() {
+    let e = JsExportRecord {
+        kind: "named".to_string(),
+        names: vec!["foo".to_string()],
+        source: None,
+        is_type_only: false,
+    };
+    assert_eq!(e.kind, "named");
+}

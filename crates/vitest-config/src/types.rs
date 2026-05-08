@@ -24,6 +24,7 @@ pub const DEFAULT_INCLUDE: &[&str] = &["**/*.test.{js,ts,mjs,mts}", "**/*.spec.{
 /// - `soll-facts` serialises this into the facts cache.
 /// - `soll-graph` uses [`VitestConfig::file_refs`] to add edges to the import graph.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct VitestConfig {
     /// Static file/package specifiers found in known configuration keys.
     ///
@@ -99,6 +100,7 @@ pub struct VitestConfig {
 /// - `soll-graph` uses [`VitestWorkspace::project_globs`] to discover workspace
 ///   sub-projects and [`VitestWorkspace::inline_projects`] to inline their configs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct VitestWorkspace {
     /// Glob patterns that expand to workspace project directories or config files.
     ///
@@ -126,6 +128,7 @@ pub struct VitestWorkspace {
 /// `replacement` path (e.g. `"./src"`). Both fields are stored as raw strings;
 /// resolution to absolute paths is the responsibility of `soll-resolver`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AliasEntry {
     /// The alias pattern to match against import specifiers.
     ///
@@ -146,6 +149,7 @@ pub struct AliasEntry {
 /// specifier string found at that position. For array-valued options (e.g.
 /// `setupFiles`), one `ConfigFileRef` is emitted per array element.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ConfigFileRef {
     /// Which Vitest configuration option this reference came from.
     pub option: ConfigOption,
@@ -191,6 +195,7 @@ pub enum ConfigOption {
 /// a plain string (e.g. it is a template literal or a computed expression), the
 /// key is recorded here so callers can log or audit the gap.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SkippedConfigKey {
     /// The raw config key name (e.g. `"setupFiles"`, `"environment"`).
     pub option: String,
