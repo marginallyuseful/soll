@@ -224,6 +224,24 @@ export interface SollInstance {
    * that mutates the live graph.
    */
   getGraph(extras?: string[]): FileEntry[];
+  /**
+   * Returns graph entries only for the specified root-relative paths.
+   *
+   * The full graph is still walked internally — this method only reduces
+   * what crosses the napi boundary, and optionally skips annotation
+   * decoding when the caller doesn't need them.
+   *
+   * Paths must be root-relative (matching `entry.path`'s format). Paths
+   * not present in the graph are silently dropped.
+   *
+   * `opts.annotations` defaults to `false`: each returned entry's
+   * `annotations` field is `{}`. Set `annotations: true` only when the
+   * caller actually reads the decoded annotation payloads (e.g. test
+   * selection, generated-file invalidation). Most consumers — lint
+   * rules, IDE tooling, dependency analysers — don't need them and
+   * shouldn't pay for the decode.
+   */
+  getFileEntries(paths: string[], opts?: { annotations?: boolean }): FileEntry[];
 }
 
 const { platform, arch } = process;

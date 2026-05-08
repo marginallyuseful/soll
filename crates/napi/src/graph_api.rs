@@ -729,6 +729,16 @@ impl SollInner {
         extras: Option<Vec<String>>,
         vfs: &dyn Vfs,
     ) -> Vec<crate::conversions::JsFileEntry> {
+        self.prepare_for_get_graph(extras, vfs);
+        crate::get_graph::build_entries(&self.result, true)
+    }
+
+    /// Performs the warm-cache + extras rebuild prep that `get_graph`
+    /// runs before walking the result.
+    ///
+    /// Exposed so sibling methods (`get_file_entries`) can reuse the
+    /// exact same pre-state. Called automatically by `get_graph` itself.
+    pub fn prepare_for_get_graph(&mut self, extras: Option<Vec<String>>, vfs: &dyn Vfs) {
         // Step 0: warm-cache builds — re-populate parsed_files if a graph-cache
         // hit left it empty. The per-file blob cache keeps this cheap on
         // unchanged files.
@@ -778,8 +788,35 @@ impl SollInner {
                 let _ = self.rebuild(new_paths, vfs);
             }
         }
+    }
 
-        crate::get_graph::build_entries(&self.result)
+    /// Returns graph entries for the specified root-relative paths only.
+    ///
+    /// Walks the full graph internally (via `build_entries`), then filters
+    /// to the requested paths before returning. The savings are entirely
+    /// at the napi boundary — only the requested entries cross into V8 —
+    /// plus the option to skip annotation decoding when the caller
+    /// doesn't read them.
+    ///
+    /// Paths must be root-relative (matching `entry.path`'s format).
+    /// Paths not present in the graph are silently dropped from the
+    /// returned vector.
+    ///
+    /// `decode_annotations` controls whether each entry's `annotations`
+    /// field is populated; the napi wrapper defaults this to `false`.
+    pub fn get_file_entries(
+        &mut self,
+        paths: Vec<String>,
+        vfs: &dyn Vfs,
+        decode_annotations: bool,
+    ) -> Vec<crate::conversions::JsFileEntry> {
+        self.prepare_for_get_graph(Some(paths.clone()), vfs);
+        let entries = crate::get_graph::build_entries(&self.result, decode_annotations);
+        let wanted: std::collections::HashSet<&str> = paths.iter().map(|p| p.as_str()).collect();
+        entries
+            .into_iter()
+            .filter(|e| wanted.contains(e.path.as_str()))
+            .collect()
     }
 }
 
@@ -1163,6 +1200,30 @@ impl Soll {
         extras: Option<Vec<String>>,
     ) -> napi::Result<Vec<crate::conversions::JsFileEntry>> {
         Ok(self.inner.get_graph(extras, &OsFs))
+    }
+
+    /// Returns graph entries for the specified root-relative paths only.
+    ///
+    /// The full graph is still walked internally — this method only
+    /// reduces what crosses the napi boundary, plus optionally skips
+    /// annotation decoding (off by default).
+    ///
+    /// `paths` must be root-relative; absolute paths or paths not in the
+    /// graph are silently dropped. The returned vector contains at most
+    /// `paths.len()` entries.
+    ///
+    /// `opts.annotations` defaults to `false`. Set it to `true` only if
+    /// you need the decoded annotation payloads — most callers don't.
+    #[napi]
+    pub fn get_file_entries(
+        &mut self,
+        paths: Vec<String>,
+        opts: Option<crate::conversions::JsGetFileEntriesOptions>,
+    ) -> napi::Result<Vec<crate::conversions::JsFileEntry>> {
+        let decode_annotations = opts.and_then(|o| o.annotations).unwrap_or(false);
+        Ok(self
+            .inner
+            .get_file_entries(paths, &OsFs, decode_annotations))
     }
 }
 
