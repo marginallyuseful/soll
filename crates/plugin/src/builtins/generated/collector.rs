@@ -272,6 +272,7 @@ impl soll_graph::reducer::traits::GraphReducer for GeneratedEdgeReducer {
                     kind: soll_graph::types::EdgeKind::Resolved,
                     is_type_only: false,
                     symbol_flow: None,
+                    raw_specifier: None,
                 });
             }
         }

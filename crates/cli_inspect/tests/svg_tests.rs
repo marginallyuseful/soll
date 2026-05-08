@@ -35,6 +35,7 @@ fn sample_data() -> InspectData {
                 kind: "Resolved".to_string(),
                 is_type_only: false,
                 symbols: vec!["foo".to_string()],
+                raw_specifier: None,
             },
             InspectEdge {
                 from: "src/c.ts".to_string(),
@@ -42,6 +43,7 @@ fn sample_data() -> InspectData {
                 kind: "Resolved".to_string(),
                 is_type_only: false,
                 symbols: vec!["bar".to_string()],
+                raw_specifier: None,
             },
         ],
         node_count: 3,
@@ -139,6 +141,7 @@ fn render_svg_cross_reference_edges_are_dashed() {
                 kind: "Resolved".to_string(),
                 is_type_only: false,
                 symbols: vec![],
+                raw_specifier: None,
             },
             InspectEdge {
                 from: "src/d.ts".to_string(),
@@ -146,6 +149,7 @@ fn render_svg_cross_reference_edges_are_dashed() {
                 kind: "Resolved".to_string(),
                 is_type_only: false,
                 symbols: vec![],
+                raw_specifier: None,
             },
             InspectEdge {
                 from: "src/b.ts".to_string(),
@@ -153,6 +157,7 @@ fn render_svg_cross_reference_edges_are_dashed() {
                 kind: "Resolved".to_string(),
                 is_type_only: false,
                 symbols: vec![],
+                raw_specifier: None,
             },
             InspectEdge {
                 from: "src/c.ts".to_string(),
@@ -160,6 +165,7 @@ fn render_svg_cross_reference_edges_are_dashed() {
                 kind: "Resolved".to_string(),
                 is_type_only: false,
                 symbols: vec![],
+                raw_specifier: None,
             },
         ],
         node_count: 4,

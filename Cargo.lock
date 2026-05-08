@@ -2019,6 +2019,7 @@ dependencies = [
  "proptest",
  "rustc-hash",
  "serde",
+ "serde_json",
  "soll-core",
  "soll-discovery",
  "soll-facts",

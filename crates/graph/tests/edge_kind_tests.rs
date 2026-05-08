@@ -94,6 +94,7 @@ fn file_edge_kind_field_stores_resolved() {
         symbol_flow: None,
         is_type_only: false,
         kind: EdgeKind::Resolved,
+        raw_specifier: None,
     };
     assert_eq!(edge.kind, EdgeKind::Resolved);
 }
@@ -112,6 +113,7 @@ fn file_edge_kind_field_stores_type_only() {
         symbol_flow: Some(SymbolFlow::named(vec![sym])),
         is_type_only: true,
         kind: EdgeKind::TypeOnly,
+        raw_specifier: None,
     };
     assert_eq!(edge.kind, EdgeKind::TypeOnly);
 }
@@ -129,6 +131,7 @@ fn file_edge_kind_field_stores_dynamic() {
         symbol_flow: None,
         is_type_only: false,
         kind: EdgeKind::Dynamic,
+        raw_specifier: None,
     };
     assert_eq!(edge.kind, EdgeKind::Dynamic);
 }
@@ -146,6 +149,7 @@ fn file_edge_kind_field_stores_side_effect() {
         symbol_flow: None,
         is_type_only: false,
         kind: EdgeKind::SideEffect,
+        raw_specifier: None,
     };
     assert_eq!(edge.kind, EdgeKind::SideEffect);
 }
@@ -163,6 +167,7 @@ fn file_edge_kind_field_stores_unresolved() {
         symbol_flow: None,
         is_type_only: false,
         kind: EdgeKind::Unresolved,
+        raw_specifier: None,
     };
     assert_eq!(edge.kind, EdgeKind::Unresolved);
 }
@@ -180,6 +185,7 @@ fn file_edge_kind_default_value_is_resolved() {
         symbol_flow: None,
         is_type_only: false,
         kind: EdgeKind::default(),
+        raw_specifier: None,
     };
     assert_eq!(edge.kind, EdgeKind::Resolved);
 }

@@ -36,6 +36,7 @@ fn all_graph_node_ids_resolve_to_root_relative() {
         symbol_flow: None,
         is_type_only: false,
         kind: soll_graph::types::EdgeKind::Resolved,
+        raw_specifier: None,
     });
 
     // Every node's FileId must resolve to its root-relative path

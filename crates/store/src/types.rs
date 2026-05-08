@@ -432,6 +432,13 @@ pub struct CachedGraphEdge {
     pub symbols: Vec<String>,
     /// Whether this is a wildcard re-export (`export * from "..."`).
     pub is_wildcard: bool,
+    /// Raw import specifier as written in source (e.g. `"./utils"`, `"@/utils"`).
+    ///
+    /// `None` means the edge was not produced by an import statement
+    /// (synthetic config or structural edge). `#[serde(default)]` keeps
+    /// caches written by older binaries — which lack this field — readable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raw_specifier: Option<String>,
 }
 
 /// A cached external package node.

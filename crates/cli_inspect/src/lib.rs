@@ -103,12 +103,15 @@ pub fn inspect(
         .edges
         .iter()
         .map(
-            |(_from_id, from_path, to_path, kind_str, is_type_only, symbols)| InspectEdge {
-                from: from_path.clone(),
-                to: to_path.clone(),
-                kind: kind_str.clone(),
-                is_type_only: *is_type_only,
-                symbols: symbols.clone(),
+            |(_from_id, from_path, to_path, kind_str, is_type_only, symbols, raw_specifier)| {
+                InspectEdge {
+                    from: from_path.clone(),
+                    to: to_path.clone(),
+                    kind: kind_str.clone(),
+                    is_type_only: *is_type_only,
+                    symbols: symbols.clone(),
+                    raw_specifier: raw_specifier.clone(),
+                }
             },
         )
         .collect();

@@ -40,6 +40,7 @@ fn add_edge(graph: &mut ImportGraph, from: FileId, to: FileId) {
         symbol_flow: None,
         is_type_only: false,
         kind: EdgeKind::Resolved,
+        raw_specifier: None,
     });
 }
 

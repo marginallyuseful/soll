@@ -158,6 +158,7 @@ impl GraphReducer for BundlerReducer {
                     kind: EdgeKind::Resolved,
                     is_type_only: false,
                     symbol_flow: None,
+                    raw_specifier: None,
                 });
             }
         }

@@ -275,7 +275,7 @@ A test helper clones repos at pinned commit hashes to `packages/jest/tests/.oss-
 ### Running
 
 ```bash
-pnpm --filter @soll/jest test:oss   # sets SOLL_OSS=1
+bun run --filter @marginallyuseful/soll-jest test:oss   # sets SOLL_OSS=1
 ```
 
 Without `SOLL_OSS=1`, all OSS tests gracefully skip (unit test run stays fast).

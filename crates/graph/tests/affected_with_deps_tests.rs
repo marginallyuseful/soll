@@ -43,6 +43,7 @@ fn affected_with_deps_file_only_changes_backward_compat() {
         symbol_flow: None,
         is_type_only: false,
         kind: EdgeKind::Resolved,
+        raw_specifier: None,
     });
 
     let affected = AffectedSet::compute_with_deps(&[id_a], &HashSet::new(), &graph);
@@ -95,6 +96,7 @@ fn affected_with_deps_package_change_propagates_to_importers_of_importers() {
         symbol_flow: None,
         is_type_only: false,
         kind: EdgeKind::Resolved,
+        raw_specifier: None,
     });
 
     let affected = AffectedSet::compute_with_deps(&[], &pkg_set(&["react"]), &graph);
@@ -128,6 +130,7 @@ fn affected_with_deps_mixed_file_and_package_changes() {
         symbol_flow: None,
         is_type_only: false,
         kind: EdgeKind::Resolved,
+        raw_specifier: None,
     });
 
     // Changed: file a and package lodash.

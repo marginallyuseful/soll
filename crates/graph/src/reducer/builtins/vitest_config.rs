@@ -152,6 +152,7 @@ impl GraphReducer for VitestConfigReducer {
                         kind: EdgeKind::Resolved,
                         is_type_only: false,
                         symbol_flow: None,
+                        raw_specifier: None,
                     });
                 }
             }
@@ -306,6 +307,7 @@ impl GraphReducer for VitestConfigReducer {
                         kind: EdgeKind::Resolved,
                         is_type_only: false,
                         symbol_flow: None,
+                        raw_specifier: None,
                     });
                 }
 
@@ -328,6 +330,7 @@ impl GraphReducer for VitestConfigReducer {
                             kind: EdgeKind::Resolved,
                             is_type_only: false,
                             symbol_flow: None,
+                            raw_specifier: None,
                         });
                     }
                 }
@@ -350,6 +353,7 @@ impl GraphReducer for VitestConfigReducer {
                             kind: EdgeKind::Resolved,
                             is_type_only: false,
                             symbol_flow: None,
+                            raw_specifier: None,
                         });
                     }
                 }
@@ -383,6 +387,7 @@ impl GraphReducer for VitestConfigReducer {
                             kind: EdgeKind::Resolved,
                             is_type_only: false,
                             symbol_flow: None,
+                            raw_specifier: None,
                         });
                     }
                 }
@@ -551,6 +556,7 @@ fn resolve_file_ref(
             kind: EdgeKind::Resolved,
             is_type_only: false,
             symbol_flow: None,
+            raw_specifier: None,
         });
     } else {
         // Bare specifier -> external edge.

@@ -322,6 +322,7 @@ impl Pipeline {
                     (
                         from_id,
                         from_path,
+                        spec_id,
                         specifier_str,
                         is_type_only,
                         symbols,
@@ -349,8 +350,16 @@ impl Pipeline {
             FxHashMap::with_capacity_and_hasher(resolved_work.len(), Default::default());
 
         let resolve_loop_start = Instant::now();
-        for (from_file_id, from_path, specifier, is_type_only, symbols, span, is_dynamic) in
-            resolved_work
+        for (
+            from_file_id,
+            from_path,
+            spec_id,
+            specifier,
+            is_type_only,
+            symbols,
+            span,
+            is_dynamic,
+        ) in resolved_work
         {
             let from_str = from_path.to_str().unwrap_or("");
             let dir_end = from_str.rfind('/').unwrap_or(0);
@@ -407,6 +416,7 @@ impl Pipeline {
                             EdgeKind::Resolved
                         },
                         symbol_flow,
+                        raw_specifier: Some(spec_id),
                     });
                 }
                 SpecifierResolution::External { package_name } => {
@@ -421,6 +431,7 @@ impl Pipeline {
                         is_type_only,
                         kind: EdgeKind::Unresolved,
                         symbol_flow,
+                        raw_specifier: Some(spec_id),
                     });
 
                     if let Some(config) = ctx.config {

@@ -1,0 +1,241 @@
+{
+  "$schema": "../tasks.schema.json",
+  "tasks": [
+    {
+      "id": "RAWSPEC-001",
+      "title": "Add raw_specifier field to FileEdge and update all construction sites",
+      "status": "done",
+      "depends_on": [],
+      "objective": "Extend FileEdge with `raw_specifier: Option<ModuleSpecifier>` (default None) and update every existing FileEdge construction site to pass `raw_specifier: None` so the workspace continues to compile. This is a purely mechanical type-foundation task; no behaviour changes yet.",
+      "context_files": [
+        "crates/graph/src/types.rs",
+        "crates/core/src/ids.rs",
+        "crates/parser/src/types.rs",
+        "crates/graph/src/reducer/builtins/css_pipeline.rs",
+        "crates/graph/src/reducer/builtins/bundler.rs",
+        "crates/graph/src/reducer/builtins/browser_test.rs",
+        "crates/graph/src/reducer/builtins/tsconfig_dep.rs",
+        "crates/graph/src/reducer/builtins/playwright_config.rs",
+        "crates/graph/src/reducer/builtins/vite_config.rs",
+        "crates/graph/src/reducer/builtins/vitest_config.rs",
+        "crates/graph/src/reducer/builtins/bun_config.rs",
+        "crates/graph/src/reducer/builtins/jest_config.rs",
+        "crates/graph/src/reducer/pipeline.rs",
+        "crates/graph/src/graph_cache.rs",
+        "crates/napi/src/graph_api.rs",
+        "docs/briefs/28-edge-raw-specifier.md",
+        "docs/plans/done/reexport-edges.json"
+      ],
+      "interface_contract": "In crates/graph/src/types.rs: add `pub raw_specifier: Option<ModuleSpecifier>` to FileEdge struct (after `symbol_flow`). Update the docblock to mirror `symbol_flow`'s phrasing — `None` means the edge was not produced by an import statement (synthetic config/structural edge). `ModuleSpecifier` is already in scope via `soll_core::ModuleSpecifier`; if not, add the import. Update every `FileEdge { … }` literal in the workspace to include `raw_specifier: None`: pipeline.rs (lines ~400 and ~418, both branches), graph_cache.rs (~line 228, deserialize path), napi/src/graph_api.rs (~line 440), and the ten reducer/builtins files listed in context_files (search for `FileEdge {` in each). Test file asserts (a) FileEdge can be constructed with raw_specifier: Some(…) and raw_specifier: None, (b) the field is exposed via the public API and round-trips through serde.",
+      "test_file": "crates/graph/tests/edge_raw_specifier_types_tests.rs",
+      "test_filter": "edge_raw_specifier_types",
+      "verify_command": "cargo xtask verify --filter edge_raw_specifier_types",
+      "deliverables": [
+        "crates/graph/src/types.rs",
+        "crates/graph/src/reducer/pipeline.rs",
+        "crates/graph/src/graph_cache.rs",
+        "crates/graph/src/reducer/builtins/css_pipeline.rs",
+        "crates/graph/src/reducer/builtins/bundler.rs",
+        "crates/graph/src/reducer/builtins/browser_test.rs",
+        "crates/graph/src/reducer/builtins/tsconfig_dep.rs",
+        "crates/graph/src/reducer/builtins/playwright_config.rs",
+        "crates/graph/src/reducer/builtins/vite_config.rs",
+        "crates/graph/src/reducer/builtins/vitest_config.rs",
+        "crates/graph/src/reducer/builtins/bun_config.rs",
+        "crates/graph/src/reducer/builtins/jest_config.rs",
+        "crates/napi/src/graph_api.rs",
+        "crates/graph/tests/edge_raw_specifier_types_tests.rs"
+      ],
+      "smart": {
+        "specific": "Adds one `Option<ModuleSpecifier>` field to FileEdge and threads `raw_specifier: None` through ~13 construction sites. Creates a dedicated test file pinning construction-with-Some, construction-with-None, and serde round-trip.",
+        "measurable": "cargo xtask verify --filter edge_raw_specifier_types exits 0; `cargo build -p soll-graph -p soll-napi` exits 0",
+        "actionable": "Field addition + mechanical site updates — fully specified, no design decisions. The REEX-001 task in docs/plans/done/reexport-edges.json followed the same pattern (adding `is_barrel: bool` to FileNode and updating every construction site).",
+        "relevant": "RAWSPEC-002 populates this field from the resolver pipeline; RAWSPEC-003 round-trips it through the cache; RAWSPEC-004 surfaces it on the CLI. Without this field, none of those tasks can compile.",
+        "timebound": "Mechanical type changes plus ~13 trivial site updates — completable in one session"
+      },
+      "notes": "Use `..Default::default()` only if the existing site already does so for other fields. Otherwise spell `raw_specifier: None` explicitly to match the prevailing struct-literal style at each site. The `EdgeKind` `Default` impl already returns `Resolved`; do NOT change that.",
+      "started_at": "2026-05-05T04:11:08.985784Z",
+      "completed_at": "2026-05-05T04:11:09.512279Z"
+    },
+    {
+      "id": "RAWSPEC-002",
+      "title": "Populate raw_specifier from import-statement edges in the resolver pipeline",
+      "status": "done",
+      "depends_on": [
+        "RAWSPEC-001"
+      ],
+      "objective": "In Pipeline::resolve_specifier_loop, populate the new `raw_specifier` field with the interned `ModuleSpecifier` for both the Resolved/Dynamic branch and the Unresolved/Skip placeholder branch, so every edge that originates from a parsed import or re-export carries its source-text specifier.",
+      "context_files": [
+        "crates/graph/src/reducer/pipeline.rs",
+        "crates/graph/src/types.rs",
+        "crates/parser/src/types.rs",
+        "crates/core/src/ids.rs",
+        "docs/briefs/28-edge-raw-specifier.md",
+        "docs/plans/done/reexport-edges.json"
+      ],
+      "interface_contract": "In `crates/graph/src/reducer/pipeline.rs::resolve_specifier_loop` (around lines 240-340): the work tuple currently maps `imp.specifier: ModuleSpecifier` to `specifier_str: String` and discards the ModuleSpecifier. Keep the ModuleSpecifier (`spec_id`) alongside the resolved string in the work tuple so it is in scope at the FileEdge construction sites. At the two `ctx.graph.add_edge(FileEdge { … })` literals (around lines 400 and 418), set `raw_specifier: Some(spec_id)`. Both the import-work pass and the reexport-work pass already carry a ModuleSpecifier on `imp.specifier` / `*source`; preserve it through the same tuple shape used today. Tests assert: (a) an import statement `import x from \"./utils\"` produces an edge with `raw_specifier == Some(ModuleSpecifier_for(\"./utils\"))`, (b) a tsconfig-paths-aliased import `@/utils` produces an edge with `raw_specifier == Some(ModuleSpecifier_for(\"@/utils\"))` and the resolved `to` points at the on-disk file (workspaces+tsconfig-paths enabled), (c) an unresolved relative specifier still carries `raw_specifier == Some(ModuleSpecifier_for(\"./missing\"))` on the placeholder edge with `kind == Unresolved`, (d) a re-export `export * from \"./bar\"` produces an edge with `raw_specifier == Some(ModuleSpecifier_for(\"./bar\"))`.",
+      "test_file": "crates/graph/tests/edge_raw_specifier_pipeline_tests.rs",
+      "test_filter": "edge_raw_specifier_pipeline",
+      "verify_command": "cargo xtask verify --filter edge_raw_specifier_pipeline",
+      "deliverables": [
+        "crates/graph/src/reducer/pipeline.rs",
+        "crates/graph/tests/edge_raw_specifier_pipeline_tests.rs"
+      ],
+      "smart": {
+        "specific": "Modifies one function (resolve_specifier_loop) to keep the interned ModuleSpecifier in scope and populate it on both edge-construction branches. Adds four pipeline tests covering resolved, tsconfig-aliased, unresolved, and re-export cases.",
+        "measurable": "cargo xtask verify --filter edge_raw_specifier_pipeline exits 0",
+        "actionable": "The modification site is already enumerated in the brief (pipeline.rs lines ~398-424). The work-tuple shape change is mechanical. ParsedImport.specifier and ExportKind::ReExport*.source are already ModuleSpecifier per crates/parser/src/types.rs.",
+        "relevant": "This is the core feature — every downstream consumer (cache, CLI inspect) reads the field this task populates. Without it those surfaces would always see None.",
+        "timebound": "Single-function modification + 4 focused tests — completable in one session"
+      },
+      "notes": "The existing `resolution_cache` HashMap is keyed by the resolved-string form of the specifier; do NOT change the cache key shape. Only the work-tuple (`(from_id, from_path, specifier, is_type_only, symbols, span, is_dynamic)`) needs to grow to include the ModuleSpecifier alongside the resolved String — or, more simply, keep just the ModuleSpecifier in the work tuple and resolve to `&str` once per cache-miss inside the loop.",
+      "started_at": "2026-05-05T04:11:10.022192Z",
+      "completed_at": "2026-05-05T04:11:10.531963Z"
+    },
+    {
+      "id": "RAWSPEC-003",
+      "title": "Round-trip raw_specifier through the graph cache with backward-compat",
+      "status": "done",
+      "depends_on": [
+        "RAWSPEC-001"
+      ],
+      "objective": "Persist the new `raw_specifier` field through the on-disk graph cache by adding `raw_specifier: Option<String>` to `CachedGraphEdge` with `#[serde(default)]` so existing caches still load. Resolve the interned ModuleSpecifier to a string on serialize and re-intern on deserialize, mirroring how `symbols` are handled today.",
+      "context_files": [
+        "crates/store/src/types.rs",
+        "crates/graph/src/graph_cache.rs",
+        "crates/graph/src/types.rs",
+        "crates/core/src/ids.rs",
+        "docs/briefs/28-edge-raw-specifier.md"
+      ],
+      "interface_contract": "In `crates/store/src/types.rs::CachedGraphEdge`: add `#[serde(default, skip_serializing_if = \"Option::is_none\")] pub raw_specifier: Option<String>` after `is_wildcard`. Document that None means the edge was not produced by an import statement (synthetic). In `crates/graph/src/graph_cache.rs::graph_to_cached` (around lines 90-118): when constructing each `CachedGraphEdge`, add `raw_specifier: edge.raw_specifier.map(|ms| interner.resolve(ms.0).to_owned())`. In `graph_from_cached` (around lines 207-236): when constructing each `FileEdge`, add `raw_specifier: ce.raw_specifier.as_ref().map(|s| ModuleSpecifier::new(interner.intern(s)))`. Tests assert: (a) an `ImportGraph` containing one edge with `raw_specifier = Some(\"./utils\")` round-trips through `graph_to_cached`/`graph_from_cached` preserving the value, (b) an `ImportGraph` with a synthetic edge (raw_specifier = None) round-trips with None, (c) deserialising a `GraphCacheFile` JSON whose CachedGraphEdge entries lack the `raw_specifier` field (simulating an old cache) yields edges with `raw_specifier == None` and no error.",
+      "test_file": "crates/graph/tests/edge_raw_specifier_cache_tests.rs",
+      "test_filter": "edge_raw_specifier_cache",
+      "verify_command": "cargo xtask verify --filter edge_raw_specifier_cache",
+      "deliverables": [
+        "crates/store/src/types.rs",
+        "crates/graph/src/graph_cache.rs",
+        "crates/graph/tests/edge_raw_specifier_cache_tests.rs"
+      ],
+      "smart": {
+        "specific": "Adds one optional string field to CachedGraphEdge with serde defaults, plus serialize/deserialize plumbing in graph_cache.rs (~3 lines each side). Tests cover Some round-trip, None round-trip, and old-cache-format compatibility.",
+        "measurable": "cargo xtask verify --filter edge_raw_specifier_cache exits 0",
+        "actionable": "The exact pattern is already used for `symbols` (resolve via interner on serialize, intern on deserialize) — see graph_cache.rs lines 100-104 and 218-222.",
+        "relevant": "Without cache round-trip support, rebuilds would silently drop the new field and every consumer would see None on warm starts. Not optional.",
+        "timebound": "Two small functions touched + 3 focused tests — completable in one session"
+      },
+      "notes": "Do NOT bump `GraphCacheFile.invalidation_key`. `#[serde(default)]` plus `skip_serializing_if = \"Option::is_none\"` is enough to keep old caches readable and new caches readable by old binaries that ignore unknown fields. Verify by writing a cache JSON without the field (e.g. with serde_json), parsing it, and asserting all edges have raw_specifier: None.",
+      "started_at": "2026-05-05T04:11:11.056808Z",
+      "completed_at": "2026-05-05T04:11:11.573718Z"
+    },
+    {
+      "id": "RAWSPEC-004",
+      "title": "Surface rawSpecifier on InspectEdge through the cli_inspect projection",
+      "status": "done",
+      "depends_on": [
+        "RAWSPEC-002"
+      ],
+      "objective": "Add `raw_specifier: Option<String>` to `InspectEdge` with camelCase JSON serialization (`rawSpecifier`) and `skip_serializing_if = \"Option::is_none\"`, then thread the value from `FileEdge` through the `traverse → lib` projection so `soll inspect` consumers see the raw specifier on every edge that has one.",
+      "context_files": [
+        "crates/cli_inspect/src/output.rs",
+        "crates/cli_inspect/src/lib.rs",
+        "crates/cli_inspect/src/traverse.rs",
+        "crates/graph/src/types.rs",
+        "crates/cli/src/inspect.rs",
+        "crates/cli/tests/inspect_cli_tests.rs",
+        "docs/briefs/28-edge-raw-specifier.md",
+        "docs/plans/done/reexport-edges.json"
+      ],
+      "interface_contract": "In `crates/cli_inspect/src/output.rs::InspectEdge`: add `#[serde(skip_serializing_if = \"Option::is_none\")] pub raw_specifier: Option<String>` after `symbols`. The struct already has `#[serde(rename_all = \"camelCase\")]`, so it serializes as `rawSpecifier`. In `crates/cli_inspect/src/traverse.rs::CollectedEdge`: extend the projection so the resolved-by-interner specifier string is carried alongside `kind_str`, `is_type_only`, and `symbols`. In `crates/cli_inspect/src/lib.rs` (around line 102-106 where the tuple is destructured into `InspectEdge`): extend the tuple to include `Option<String>` and pass into the new field. Tests use the existing `inspect_cli_tests.rs` MemoryFs pattern and assert: (a) inspecting a file whose import is `import x from \"./utils\"` yields an edge with `rawSpecifier == \"./utils\"` in the JSON, (b) a synthetic edge (e.g. test → vitest config) yields an edge with `rawSpecifier` absent (skipped due to None), (c) a re-export `export * from \"./bar\"` yields an edge with `rawSpecifier == \"./bar\"`, (d) an unresolved import `import x from \"./missing\"` yields an edge with `rawSpecifier == \"./missing\"` and `kind == \"Unresolved\"`.",
+      "test_file": "crates/cli/tests/inspect_cli_tests.rs",
+      "test_filter": "inspect_cli_raw_specifier",
+      "verify_command": "cargo xtask verify --filter inspect_cli_raw_specifier",
+      "deliverables": [
+        "crates/cli_inspect/src/output.rs",
+        "crates/cli_inspect/src/lib.rs",
+        "crates/cli_inspect/src/traverse.rs",
+        "crates/cli/tests/inspect_cli_tests.rs"
+      ],
+      "smart": {
+        "specific": "Adds one optional camelCase field to InspectEdge, extends one tuple in the cli_inspect projection, and resolves the ModuleSpecifier via the graph's interner. Adds 4 CLI integration tests prefixed `inspect_cli_raw_specifier_*`.",
+        "measurable": "cargo xtask verify --filter inspect_cli_raw_specifier exits 0",
+        "actionable": "REEX-006 in docs/plans/done/reexport-edges.json followed the same pattern (adding a JSON field + integration tests via inspect_cli_tests.rs's MemoryFs harness).",
+        "relevant": "This is the user-visible deliverable — once this lands, `cargo run --bin soll -- inspect <file>` shows `rawSpecifier` on every import-statement edge.",
+        "timebound": "One field addition + tuple plumbing + 4 mechanical integration tests — completable in one session"
+      },
+      "notes": "The graph's interner is the source of truth for resolving ModuleSpecifier → &str. The projection in cli_inspect/src/lib.rs already has access to the interner via the InspectContext (or equivalent — read traverse.rs to confirm the exact path). Do NOT introduce a second interner.",
+      "started_at": "2026-05-05T04:11:12.094362Z",
+      "completed_at": "2026-05-05T04:11:12.607171Z"
+    },
+    {
+      "id": "RAWSPEC-005",
+      "title": "Pin getFileFacts specifier output for the tsconfig-paths use case",
+      "status": "done",
+      "depends_on": [
+        "RAWSPEC-002"
+      ],
+      "objective": "Add a regression test asserting that `getFileFacts` continues to return `specifier` (raw) alongside `resolvedPath` for tsconfig-paths-aliased imports — pinning the consumer use case from the preceding tsconfig-paths bugfix. No production code changes; this is a behaviour guard only.",
+      "context_files": [
+        "crates/napi/dist/index.d.ts",
+        "crates/napi/src/graph_api.rs",
+        "crates/napi/tests/affected_api_tests.rs",
+        "crates/napi/tests/graph_api_tests.rs",
+        "bugfix.md",
+        "docs/briefs/28-edge-raw-specifier.md"
+      ],
+      "interface_contract": "Add a Rust integration test in a new file crates/napi/tests/get_file_facts_raw_specifier_tests.rs that: (1) builds a Soll instance with `enable: [\"file-relative\", \"tsconfig-paths\"]`, (2) creates an in-memory or tempdir fixture with `tsconfig.json` declaring `\"paths\": { \"@/*\": [\"src/*\"] }`, `src/entry.ts` with `import { a } from \"@/utils\";`, and `src/utils/index.ts` exporting `a`, (3) calls `getFileFacts([\"src/entry.ts\"])`, (4) asserts the returned `ResolvedImport` has `specifier == \"@/utils\"`, `resolved_path == Some(\"src/utils/index.ts\")`, and `kind == \"resolved\"`. The exact napi-test pattern is in `crates/napi/tests/graph_api_tests.rs`. Test should also assert a relative import case (`import './foo'`) carries `specifier == \"./foo\"` and the correct resolvedPath.",
+      "test_file": "crates/napi/tests/get_file_facts_raw_specifier_tests.rs",
+      "test_filter": "get_file_facts_raw_specifier",
+      "verify_command": "cargo xtask verify --filter get_file_facts_raw_specifier",
+      "deliverables": [
+        "crates/napi/tests/get_file_facts_raw_specifier_tests.rs"
+      ],
+      "smart": {
+        "specific": "Adds one new test file with two integration tests covering tsconfig-paths-aliased and relative-import cases. No production code change.",
+        "measurable": "cargo xtask verify --filter get_file_facts_raw_specifier exits 0",
+        "actionable": "graph_api_tests.rs and affected_api_tests.rs in crates/napi/tests/ provide working examples of the napi test harness with in-memory or tempdir fixtures.",
+        "relevant": "Pins the original consumer use case so future refactors of getFileFacts cannot silently drop the raw specifier field. Closes the loop on the tsconfig-paths bugfix narrative.",
+        "timebound": "Two integration tests with established harness — completable in one session"
+      },
+      "notes": "If the existing napi tests use a Rust harness rather than node-side .test.ts, follow the Rust harness pattern. Do NOT add JS/TS tests in this task — keep it pure-Rust integration tests that drive napi entry points directly.",
+      "started_at": "2026-05-05T04:11:35.212442Z",
+      "completed_at": "2026-05-05T04:11:35.729523Z"
+    }
+  ],
+  "phases": [
+    {
+      "id": 1,
+      "name": "Types",
+      "task_ids": [
+        "RAWSPEC-001"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "Pipeline — populate raw_specifier on import edges",
+      "task_ids": [
+        "RAWSPEC-002"
+      ]
+    },
+    {
+      "id": 3,
+      "name": "Cache round-trip",
+      "task_ids": [
+        "RAWSPEC-003"
+      ]
+    },
+    {
+      "id": 4,
+      "name": "CLI surface",
+      "task_ids": [
+        "RAWSPEC-004"
+      ]
+    },
+    {
+      "id": 5,
+      "name": "Napi regression test",
+      "task_ids": [
+        "RAWSPEC-005"
+      ]
+    }
+  ]
+}

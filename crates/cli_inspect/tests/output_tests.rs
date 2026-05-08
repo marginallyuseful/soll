@@ -23,6 +23,7 @@ fn inspect_data_serializes_to_expected_json_shape() {
             kind: "Resolved".to_string(),
             is_type_only: false,
             symbols: vec!["foo".to_string()],
+            raw_specifier: None,
         }],
         node_count: 2,
         edge_count: 1,

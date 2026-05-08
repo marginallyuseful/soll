@@ -6,11 +6,20 @@ use std::path::{Path, PathBuf};
 
 use soll_cli_inspect::inspect;
 use soll_cli_inspect::output::InspectOptions;
+use soll_core::config::SollConfig;
 use soll_core::{MemoryFs, WorkspaceTopology};
 use soll_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
 use soll_graph::reducer::cache::ReducerCache;
 
 fn build(fs: &MemoryFs, files: &[&str]) -> soll_graph::facts_pipeline::GraphBuildResult {
+    build_with_config(fs, files, SollConfig::default())
+}
+
+fn build_with_config(
+    fs: &MemoryFs,
+    files: &[&str],
+    cfg: SollConfig,
+) -> soll_graph::facts_pipeline::GraphBuildResult {
     let paths: Vec<PathBuf> = files.iter().map(PathBuf::from).collect();
     let topology = WorkspaceTopology::empty();
     let input = PipelineInput {
@@ -26,7 +35,9 @@ fn build(fs: &MemoryFs, files: &[&str]) -> soll_graph::facts_pipeline::GraphBuil
         resolved_manifest: None,
         source_hash: None,
     };
-    let (result, _timing) = FactsPipelineBuilder::new().build(&input, &mut ReducerCache::new());
+    let (result, _timing) = FactsPipelineBuilder::new()
+        .with_config(cfg)
+        .build(&input, &mut ReducerCache::new());
     result
 }
 
@@ -277,4 +288,131 @@ fn inspect_cli_two_single_line_reexports() {
         "edge to b.ts must exist; got {:?}",
         data.edges
     );
+}
+
+/// (a) `import x from "./utils"` — the resolved edge carries `rawSpecifier == "./utils"`.
+#[test]
+fn inspect_cli_raw_specifier_resolved_relative_import() {
+    let mut fs = MemoryFs::new();
+    fs.add_file("/p/src/utils.ts", "export const a = 1;");
+    fs.add_file("/p/src/index.ts", r#"import { a } from "./utils";"#);
+
+    let result = build(&fs, &["/p/src/index.ts", "/p/src/utils.ts"]);
+    let (data, _) = inspect("src/index.ts", Path::new("/p"), &result, &default_options());
+    let data = data.expect("data must be present");
+
+    let edge = data
+        .edges
+        .iter()
+        .find(|e| e.from == "src/index.ts" && e.to == "src/utils.ts")
+        .expect("expected forward edge index.ts → utils.ts");
+
+    assert_eq!(
+        edge.raw_specifier.as_deref(),
+        Some("./utils"),
+        "rawSpecifier should equal the source-text specifier"
+    );
+
+    // And the JSON envelope should include the field.
+    let json = serde_json::to_string(&data).expect("data should serialize");
+    assert!(
+        json.contains("\"rawSpecifier\":\"./utils\""),
+        "rawSpecifier must appear in JSON for resolved import edge: {json}"
+    );
+}
+
+/// (b) Synthetic edge (test → tsconfig via `TsconfigDepReducer`) carries
+/// no `rawSpecifier`, so the field is omitted from JSON output.
+#[test]
+fn inspect_cli_raw_specifier_synthetic_edge_absent() {
+    let mut fs = MemoryFs::new();
+    fs.add_file(
+        "/p/tsconfig.json",
+        r#"{ "compilerOptions": { "baseUrl": ".", "paths": { "@/*": ["./src/*"] } } }"#,
+    );
+    fs.add_file("/p/src/entry.ts", r#"import { a } from "@/utils";"#);
+    fs.add_file("/p/src/utils/index.ts", "export const a = 1;");
+
+    let mut cfg = SollConfig::default();
+    cfg.resolve.tsconfig_paths = true;
+
+    let result = build_with_config(
+        &fs,
+        &[
+            "/p/src/entry.ts",
+            "/p/src/utils/index.ts",
+            "/p/tsconfig.json",
+        ],
+        cfg,
+    );
+    let (data, _) = inspect("src/entry.ts", Path::new("/p"), &result, &default_options());
+    let data = data.expect("data must be present");
+
+    // The synthetic source→tsconfig edge from TsconfigDepReducer must have no rawSpecifier.
+    let synthetic_edge = data
+        .edges
+        .iter()
+        .find(|e| e.from == "src/entry.ts" && e.to == "tsconfig.json")
+        .expect("expected synthetic source→tsconfig edge from TsconfigDepReducer");
+    assert!(
+        synthetic_edge.raw_specifier.is_none(),
+        "synthetic edge must carry rawSpecifier == None; got {:?}",
+        synthetic_edge
+    );
+
+    // And the field must be skipped from the JSON for this edge.
+    let edge_json = serde_json::to_string(synthetic_edge).expect("edge should serialize");
+    assert!(
+        !edge_json.contains("rawSpecifier"),
+        "rawSpecifier must be omitted from JSON for synthetic edge: {edge_json}"
+    );
+}
+
+/// (c) `export * from "./bar"` — the re-export edge carries `rawSpecifier == "./bar"`.
+#[test]
+fn inspect_cli_raw_specifier_reexport_wildcard() {
+    let mut fs = MemoryFs::new();
+    fs.add_file("/p/src/bar.ts", "export const b = 2;");
+    fs.add_file("/p/src/index.ts", r#"export * from "./bar";"#);
+
+    let result = build(&fs, &["/p/src/index.ts", "/p/src/bar.ts"]);
+    let (data, _) = inspect("src/index.ts", Path::new("/p"), &result, &default_options());
+    let data = data.expect("data must be present");
+
+    let edge = data
+        .edges
+        .iter()
+        .find(|e| e.from == "src/index.ts" && e.to == "src/bar.ts")
+        .expect("expected re-export edge index.ts → bar.ts");
+
+    assert_eq!(
+        edge.raw_specifier.as_deref(),
+        Some("./bar"),
+        "rawSpecifier should preserve re-export source text"
+    );
+}
+
+/// (d) `import x from "./missing"` — the unresolved placeholder edge still
+/// carries `rawSpecifier == "./missing"` and `kind == "Unresolved"`.
+#[test]
+fn inspect_cli_raw_specifier_unresolved_placeholder() {
+    let mut fs = MemoryFs::new();
+    fs.add_file("/p/src/index.ts", r#"import { a } from "./missing";"#);
+
+    let result = build(&fs, &["/p/src/index.ts"]);
+    let (data, _) = inspect("src/index.ts", Path::new("/p"), &result, &default_options());
+    let data = data.expect("data must be present");
+
+    let edge = data
+        .edges
+        .iter()
+        .find(|e| e.kind == "Unresolved")
+        .expect("expected an unresolved edge");
+
+    assert_eq!(
+        edge.raw_specifier.as_deref(),
+        Some("./missing"),
+        "rawSpecifier should preserve the unresolvable source text"
+    );
+    assert_eq!(edge.kind, "Unresolved");
 }

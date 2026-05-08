@@ -141,6 +141,7 @@ fn external_edge_existing_file_edges_unaffected() {
         symbol_flow: None,
         is_type_only: false,
         kind: EdgeKind::Resolved,
+        raw_specifier: None,
     });
     graph.add_external_node(ExternalNode {
         name: "lodash".to_string(),

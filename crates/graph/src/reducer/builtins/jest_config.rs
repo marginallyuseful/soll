@@ -177,6 +177,7 @@ impl GraphReducer for JestConfigReducer {
                         kind: EdgeKind::Resolved,
                         is_type_only: false,
                         symbol_flow: None,
+                        raw_specifier: None,
                     });
                 }
             }
@@ -237,6 +238,7 @@ fn resolve_file_ref(
             kind: EdgeKind::Resolved,
             is_type_only: false,
             symbol_flow: None,
+            raw_specifier: None,
         });
     } else if file_ref.option == ConfigOption::Preset {
         // Bare specifier preset: check workspace topology, fallback to external.
@@ -259,6 +261,7 @@ fn resolve_file_ref(
                 kind: EdgeKind::Resolved,
                 is_type_only: false,
                 symbol_flow: None,
+                raw_specifier: None,
             });
         } else {
             external_edges.push((config_id, specifier.to_owned()));

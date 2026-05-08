@@ -140,6 +140,7 @@ fn add_test_to_chunk_edge(graph: &mut ImportGraph, test: FileId, chunk: FileId) 
         kind: EdgeKind::Resolved,
         is_type_only: false,
         symbol_flow: None,
+        raw_specifier: None,
     });
 }
 

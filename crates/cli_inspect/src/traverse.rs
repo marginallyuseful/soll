@@ -18,19 +18,29 @@ use soll_graph::types::{EdgeKind, FileEdge};
 use crate::filter::predicate_matches_edge;
 use crate::output::StructuralFilter;
 
-/// A single collected edge: `(from_file_id, from_path, to_path, kind_str, is_type_only, symbols)`.
+/// A single collected edge:
+/// `(from_file_id, from_path, to_path, kind_str, is_type_only, symbols, raw_specifier)`.
 ///
 /// Used internally by the traversal to accumulate edge metadata before the
 /// caller converts it into `InspectEdge` values. The `FileId` field lets
 /// downstream code attach annotations without a second graph lookup.
-pub type CollectedEdge = (FileId, String, String, String, bool, Vec<String>);
+/// `raw_specifier` is `None` for synthetic edges (no source-text specifier).
+pub type CollectedEdge = (
+    FileId,
+    String,
+    String,
+    String,
+    bool,
+    Vec<String>,
+    Option<String>,
+);
 
 /// An intermediate subgraph result from BFS traversal.
 ///
 /// Contains raw data that the caller converts into `InspectData` by applying
 /// display filters and resolving annotations. Node tuples are
 /// `(path, file_id)` for downstream annotation lookup. Edge tuples carry
-/// `(from_file_id, from_path, to_path, kind_str, is_type_only, symbols)`.
+/// `(from_file_id, from_path, to_path, kind_str, is_type_only, symbols, raw_specifier)`.
 pub struct TraversalResult {
     /// Nodes as `(git-root-relative path, FileId)`.
     pub nodes: Vec<(String, FileId)>,
@@ -150,6 +160,9 @@ fn bfs_direction(
                         .collect()
                 })
                 .unwrap_or_default();
+            let raw_specifier = edge
+                .raw_specifier
+                .map(|ms| ms.resolve(&result.interner).to_string());
 
             collected_edges.push((
                 from_id,
@@ -158,6 +171,7 @@ fn bfs_direction(
                 kind_str,
                 edge.is_type_only,
                 symbols,
+                raw_specifier,
             ));
 
             // Enqueue neighbor if not yet visited.
