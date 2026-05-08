@@ -10,12 +10,12 @@ import { readFileSync, readdirSync, existsSync } from "fs";
 import { resolve } from "path";
 import { Soll, getGitRoot } from "-/crates/napi/src/index.ts";
 import type { SollInstance } from "-/crates/napi/src/index.ts";
-import { scanBuildDir } from "./scanner.ts";
-import type { FileReader } from "./scanner.ts";
+import { scanBuildDir } from "-/packages/turbopack/src/scanner.ts";
+import type { FileReader } from "-/packages/turbopack/src/scanner.ts";
 
-export type { ChunkEntry } from "./scanner.ts";
-export { normalizeTurbopackSource } from "./path-normalize.ts";
-export { scanBuildDir } from "./scanner.ts";
+export type { ChunkEntry } from "-/packages/turbopack/src/scanner.ts";
+export { normalizeTurbopackSource } from "-/packages/turbopack/src/path-normalize.ts";
+export { scanBuildDir } from "-/packages/turbopack/src/scanner.ts";
 
 /** Options for scanning a Turbopack build. */
 export interface ScanTurbopackOptions {

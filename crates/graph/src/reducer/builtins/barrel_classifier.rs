@@ -34,6 +34,7 @@ pub const BARREL: AnnotationKey<BarrelInfo> = AnnotationKey::new("barrel", TypeT
 /// annotation to determine whether a file is a barrel, replacing the
 /// former `FileNode.is_barrel` boolean field.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct BarrelInfo {
     /// Whether this barrel file contains at least one `export * from '...'`.
     ///

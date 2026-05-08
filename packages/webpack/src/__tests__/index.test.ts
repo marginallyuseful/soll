@@ -7,7 +7,7 @@
  */
 
 import { describe, test, expect, mock, beforeEach } from "bun:test";
-import * as pathUtils from "../../../../crates/napi/src/path-utils.ts";
+import * as pathUtils from "-/crates/napi/src/path-utils.ts";
 
 // Mock the NAPI bindings before importing the plugin.
 // path-utils is pure TS so we pass the real module through; the mock only
@@ -37,7 +37,7 @@ mock.module("-/crates/napi/src/index.ts", () => ({
 mock.module("-/crates/napi/src/path-utils.ts", () => pathUtils);
 
 // Import after mock registration so the plugin picks up mocks.
-const { default: SollWebpackPlugin } = await import("../index.ts");
+const { default: SollWebpackPlugin } = await import("-/packages/webpack/src/index.ts");
 
 /** Creates a mock webpack module with a resource path. */
 function normalModule(resource: string) {

@@ -1,5 +1,10 @@
 import { describe, test, expect } from "bun:test";
-import { isInScope, isHmrUrl, stripOrigin, DEFAULT_HMR_PATTERNS } from "../url-filter.ts";
+import {
+  isInScope,
+  isHmrUrl,
+  stripOrigin,
+  DEFAULT_HMR_PATTERNS,
+} from "-/packages/playwright/src/url-filter.ts";
 
 describe("isInScope", () => {
   test("localhost is always in-scope", () => {

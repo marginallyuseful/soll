@@ -78,6 +78,69 @@ export interface ParsedHeader {
   hash: string | null;
 }
 
+/** Symbol-flow info on an import edge. */
+export type SymbolFlow =
+  | { kind: "wildcard"; names: null | undefined }
+  | { kind: "named"; names: string[] }
+  | { kind: "fileLevel"; names: null | undefined };
+
+/** A single export declaration on a file entry. */
+export interface ExportRecord {
+  /**
+   * `"named"`, `"default"`, `"reExportNamed"`, `"reExportWildcard"`,
+   * or `"reExportNamespace"`.
+   */
+  kind: "named" | "default" | "reExportNamed" | "reExportWildcard" | "reExportNamespace";
+  /** Exported binding names visible to importers. */
+  names: string[];
+  /** Source specifier for re-exports; `null` for local exports. */
+  source: string | null;
+  /** Whether this is `export type { … }`. */
+  isTypeOnly: boolean;
+}
+
+/** A single outgoing file→file edge. */
+export interface ImportEdge {
+  /** Root-relative path of the imported file. */
+  to: string;
+  /**
+   * Raw import specifier as written in source. `null` for synthetic
+   * edges (added by reducers, not present in source).
+   */
+  rawSpecifier: string | null;
+  /**
+   * `"resolved"`, `"unresolved"`, `"typeOnly"`, `"dynamic"`, or
+   * `"sideEffect"`.
+   */
+  kind: "resolved" | "unresolved" | "typeOnly" | "dynamic" | "sideEffect";
+  /** Mirrors FileEdge.is_type_only. */
+  isTypeOnly: boolean;
+  /** Symbol-level info. `null` when the edge has no symbol-flow record. */
+  symbols: SymbolFlow | null;
+}
+
+/** A single outgoing file→external-package edge. */
+export interface ExternalImport {
+  /** Package name (e.g. `"react"`, `"@trpc/server"`). */
+  package: string;
+  /** Always `null` in v1. */
+  rawSpecifier: string | null;
+}
+
+/** One per-file payload returned by `getGraph`. */
+export interface FileEntry {
+  /** Root-relative path of the file. */
+  path: string;
+  /** Decoded annotations keyed by name. */
+  annotations: Record<string, unknown>;
+  /** Exports declared by the file. */
+  exports: ExportRecord[];
+  /** Outgoing file→file edges, sorted by `(to, rawSpecifier)`. */
+  imports: ImportEdge[];
+  /** Outgoing file→external-package edges, sorted by `(package, rawSpecifier)`. */
+  externalImports: ExternalImport[];
+}
+
 /** Shape of the native addon exports loaded from the .node binary. */
 interface NativeBindings {
   Soll: new (options: GraphOptions) => SollInstance;
@@ -151,6 +214,16 @@ export interface SollInstance {
    * dealing with overlays or edges.
    */
   enable(name: string): void;
+  /**
+   * Returns the full import graph as an array of per-file entries,
+   * sorted by path.
+   *
+   * `extras` is an optional list of file paths (absolute or root-relative)
+   * to force-include. Missing files are silently dropped, files already
+   * in the graph are no-ops, and new files trigger an internal rebuild
+   * that mutates the live graph.
+   */
+  getGraph(extras?: string[]): FileEntry[];
 }
 
 const { platform, arch } = process;

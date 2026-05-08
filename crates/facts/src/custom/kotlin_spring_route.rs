@@ -59,6 +59,7 @@ impl Default for KotlinSpringRouteCollector {
 /// `path` field is the composed URL path, merging any class-level
 /// `@RequestMapping` prefix with the method-level mapping path.
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SpringRoute {
     /// HTTP verb in uppercase (e.g. `"GET"`, `"POST"`).
     pub method: String,

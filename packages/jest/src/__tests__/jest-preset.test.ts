@@ -3,7 +3,7 @@ import * as path from "path";
 
 describe("jest-preset — configuration", () => {
   test("jest-preset exports testSequencer and watchPlugins with correct values", () => {
-    const mod = require("../jest-preset");
+    const mod = require("-/packages/jest/src/jest-preset.ts");
     // ESM default export: bun's require() wraps it as { default: ... }
     const preset = mod.default ?? mod;
 

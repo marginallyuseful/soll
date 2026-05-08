@@ -21,6 +21,7 @@ use soll_core::vfs::OsFs;
 use soll_core::vfs::Vfs;
 use soll_core::workspace::WorkspaceTopology;
 use soll_core::FileId;
+use soll_core::{Diagnostic, ErrorCode};
 #[cfg(not(test))]
 use soll_discovery::GitSourceDiscovery;
 use soll_discovery::SourceSnapshot;
@@ -701,6 +702,85 @@ impl SollInner {
             .and_then(|v| v.clone().try_into::<GeneratedConfig>().ok())
             .unwrap_or(GeneratedConfig { files: vec![] })
     }
+
+    /// Mutable access to the inner build result. Intended for tests that
+    /// need to simulate post-build mutations (e.g. attaching annotations
+    /// or adding synthetic edges); not part of the supported napi surface.
+    #[doc(hidden)]
+    pub fn result_mut_unstable(&mut self) -> &mut soll_graph::facts_pipeline::GraphBuildResult {
+        &mut self.result
+    }
+
+    /// Returns the full import graph as a sorted vector of per-file payloads.
+    ///
+    /// `extras` is an optional list of file paths (absolute or root-relative)
+    /// to force-include. Each is checked on disk:
+    /// - missing files are silently dropped;
+    /// - files already in the graph are no-ops;
+    /// - absolute paths that lie outside the workspace root are dropped and
+    ///   produce an `IoError` diagnostic on `self.result.diagnostics`;
+    /// - new files trigger an internal rebuild that mutates the live graph.
+    ///
+    /// Per-entry payloads carry decoded annotations, exports, file→file edges
+    /// (with `rawSpecifier`, `kind`, `isTypeOnly`, `symbols`), and
+    /// file→external-package edges. See `crate::get_graph` for the walker.
+    pub fn get_graph(
+        &mut self,
+        extras: Option<Vec<String>>,
+        vfs: &dyn Vfs,
+    ) -> Vec<crate::conversions::JsFileEntry> {
+        // Step 0: warm-cache builds — re-populate parsed_files if a graph-cache
+        // hit left it empty. The per-file blob cache keeps this cheap on
+        // unchanged files.
+        if self.result.parsed_files.is_empty() && !self.file_set.is_empty() {
+            let _ = self.rebuild(Vec::new(), vfs);
+        }
+
+        // Step 1: handle extras. Filter to existing-on-disk paths that are
+        // not already in the graph, then trigger one rebuild for them.
+        // Inputs may be absolute, prefixed with the root, or already
+        // root-relative — match `rebuild`'s normalisation rules.
+        if let Some(extras) = extras {
+            let mut new_paths: Vec<PathBuf> = Vec::new();
+            for p in &extras {
+                let path = std::path::Path::new(p);
+                let rel = if path.is_absolute() || path.starts_with(&self.root) {
+                    match RootRelativePath::from_absolute(&normalize_path(path), &self.root) {
+                        Some(r) => r.as_str().to_owned(),
+                        None => {
+                            // Absolute path outside the workspace root: feeding
+                            // the raw string into `rebuild` would let `Path::join`
+                            // discard the root and pollute the live graph with a
+                            // non-root-relative key. Surface a diagnostic instead.
+                            self.result.diagnostics.push(
+                                Diagnostic::new(
+                                    ErrorCode::IoError,
+                                    format!("extras path {p:?} is outside workspace root"),
+                                )
+                                .with_file(p.clone()),
+                            );
+                            continue;
+                        }
+                    }
+                } else {
+                    p.to_owned()
+                };
+                if self.file_set.contains(rel.as_str()) {
+                    continue;
+                }
+                let abs = self.root.join(&rel);
+                if !vfs.is_file(&abs) {
+                    continue;
+                }
+                new_paths.push(abs);
+            }
+            if !new_paths.is_empty() {
+                let _ = self.rebuild(new_paths, vfs);
+            }
+        }
+
+        crate::get_graph::build_entries(&self.result)
+    }
 }
 
 /// Merges a browser-test plugin snapshot with any existing one on disk.
@@ -1064,6 +1144,25 @@ impl Soll {
         }
 
         Ok(())
+    }
+
+    /// Returns the full import graph as an array of per-file entries.
+    ///
+    /// `extras` is an optional list of file paths (absolute or
+    /// root-relative) to force-include. Each is checked on disk; missing
+    /// files are silently dropped, files already in the graph are no-ops,
+    /// and new files trigger an internal rebuild that mutates the live
+    /// graph (subsequent `getAffectedFiles` / `getGraph` calls see them).
+    ///
+    /// Per-entry payload: `path`, decoded `annotations`, `exports`, file→file
+    /// `imports` (with `rawSpecifier`, `kind`, `isTypeOnly`, `symbols`),
+    /// and file→external-package `externalImports`.
+    #[napi]
+    pub fn get_graph(
+        &mut self,
+        extras: Option<Vec<String>>,
+    ) -> napi::Result<Vec<crate::conversions::JsFileEntry>> {
+        Ok(self.inner.get_graph(extras, &OsFs))
     }
 }
 
