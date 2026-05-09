@@ -227,7 +227,7 @@
     {
       "id": "SEG-008",
       "title": "PID-aware advisory compaction lock",
-      "status": "pending",
+      "status": "done",
       "depends_on": [
         "SEG-004"
       ],
@@ -252,7 +252,9 @@
         "actionable": "Yes — direct port of compactor.rs `try_acquire`, well-specified.",
         "relevant": "Required by SEG-009 (compact_with_lock) and AC-2 SIGKILL-of-lock-holder test (SEG-017).",
         "timebound": "Yes — single agent session"
-      }
+      },
+      "started_at": "2026-05-09T06:28:47.465320Z",
+      "completed_at": "2026-05-09T07:03:21.128210Z"
     },
     {
       "id": "SEG-009",

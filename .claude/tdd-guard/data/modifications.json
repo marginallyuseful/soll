@@ -1,14 +1,30 @@
 {
-  "session_id": "2026-05-08T20-57-31-409Z_019e0961-9810-71fb-9bff-e3b1e17d198c.jsonl",
-  "transcript_path": "/Users/mario.nebl/.pi/agent/sessions/--Users-mario.nebl-Development-personal-soll-.claude-worktrees-avoid-redb-locks--/2026-05-08T20-57-31-409Z_019e0961-9810-71fb-9bff-e3b1e17d198c.jsonl",
+  "session_id": "pi-ephemeral-46853-ZWRiLWxvY2tz",
+  "transcript_path": "/Users/mario.nebl/Development/personal/soll/.claude/worktrees/avoid-redb-locks",
   "hook_event_name": "PreToolUse",
   "tool_name": "MultiEdit",
   "tool_input": {
-    "file_path": "crates/store/src/segment/store.rs",
+    "file_path": "crates/store/src/segment/lock.rs",
     "edits": [
       {
-        "old_string": "    #[allow(dead_code)] // Used in SEG-006",
-        "new_string": ""
+        "old_string": "impl Drop for LockGuard {\n    fn drop(&mut self) {\n        // Best-effort: remove the lockfile so the next process doesn't have to\n        // reclaim a stale-but-clean entry. flock is released by closing the fd\n        // anyway (implicit when file drops), but unlinking + closing is cleaner.\n        let _ = fs::remove_file(&self.path);\n        // file drops here, releasing flock implicitly.\n    }\n}",
+        "new_string": "impl Drop for LockGuard {\n    /// Best-effort cleanup: unlink lockfile and release flock.\n    ///\n    /// Errors from `remove_file` are silently ignored because:\n    /// 1. The flock is released by closing the fd (when `file` drops), so\n    ///    the lock is already released regardless of unlink success.\n    /// 2. A failed unlink leaves a stale-but-unlocked file that the next\n    ///    acquire will clean up via the PID liveness probe.\n    /// 3. By the time Drop runs, the holder process is exiting, so there's\n    ///    no meaningful recovery action.\n    fn drop(&mut self) {\n        let _ = fs::remove_file(&self.path);\n    }\n}"
+      },
+      {
+        "old_string": "/// Non-blocking acquire of `<lock_path>` (typically `<root>/packs/.compact.lock`).\n///\n/// On success: writes our PID into the lockfile so subsequent contention can\n/// probe holder liveness, and returns `Acquired(LockGuard)`.\n///\n/// On EWOULDBLOCK: read the holder's PID from the lockfile, probe via\n/// `kill(pid, 0)`. If the holder is dead (ESRCH) we unlink the lockfile and\n/// retry once. If the holder is alive (or the PID is unparseable) we return\n/// `HeldByLive(pid)` so the caller can bail cleanly.\n///\n/// Behind `cfg(unix)`. On `cfg(not(unix))` a stub returns `HeldByLive(0)` —\n/// callers (the compactor) treat this as \"another process is compacting\" and\n/// bail. SEG-014 will wire SegmentStore::open to fail with Unsupported on\n/// non-unix so this stub is never reached in practice.\n#[cfg(unix)]\npub fn try_acquire(lock_path: &Path) -> io::Result<LockOutcome> {",
+        "new_string": "/// Non-blocking acquire of the compaction lock via flock + PID liveness probe.\n///\n/// Writes our PID into `lock_path` on success so subsequent contention can\n/// verify holder liveness. Returns `Acquired(LockGuard)` on success.\n///\n/// On `EWOULDBLOCK` (lock held): reads the holder's PID, probes liveness via\n/// `kill(pid, 0)`. If dead (`ESRCH`), unlinks the stale lockfile and retries\n/// once. If alive (or PID unparseable), returns `HeldByLive(pid)` so the\n/// caller can bail cleanly.\n///\n/// Retries at most twice (original attempt + one stale-lock recovery). If the\n/// second attempt also hits `EWOULDBLOCK`, returns `HeldByLive` defensively\n/// to avoid infinite retry loops.\n#[cfg(unix)]\npub fn try_acquire(lock_path: &Path) -> io::Result<LockOutcome> {"
+      },
+      {
+        "old_string": "        // If we couldn't parse a PID, treat as live (be conservative).\n        let holder_pid = match holder_pid {\n            Some(p) => p,\n            None => return Ok(LockOutcome::HeldByLive(0)),\n        };",
+        "new_string": "        // If we couldn't parse a PID (corrupted lockfile or non-PID content),\n        // treat as live (conservative: don't reclaim a lock we can't verify).\n        // Return PID 0 as a sentinel for \"unknown holder\".\n        let holder_pid = match holder_pid {\n            Some(p) => p,\n            None => return Ok(LockOutcome::HeldByLive(0)),\n        };"
+      },
+      {
+        "old_string": "                    let e = io::Error::last_os_error();\n                    // ESRCH = no such process; EPERM = exists but other user.\n                    e.raw_os_error() != Some(libc::ESRCH)",
+        "new_string": "                    let e = io::Error::last_os_error();\n                    // ESRCH = no such process; EPERM = exists but other user.\n                    // If raw_os_error is None, treat as alive (conservative).\n                    e.raw_os_error() != Some(libc::ESRCH)"
+      },
+      {
+        "old_string": "/// Stub for non-Unix platforms. Returns `HeldByLive(0)` so callers treat it\n/// as \"another process is compacting\" and bail gracefully.\n#[cfg(not(unix))]\npub fn try_acquire(_lock_path: &Path) -> io::Result<LockOutcome> {\n    Ok(LockOutcome::HeldByLive(0))\n}",
+        "new_string": "/// Non-Unix stub: always returns `HeldByLive(0)`.\n///\n/// Compaction requires Unix flock semantics (non-blocking, process-death\n/// cleanup). On non-Unix platforms, callers interpret `HeldByLive` as\n/// \"compaction unavailable\" and skip the compaction attempt.\n///\n/// In practice, `SegmentStore::open` will fail with `Unsupported` on non-Unix\n/// (SEG-014), so this stub is never reached. It exists to allow the module to\n/// compile cross-platform during development.\n#[cfg(not(unix))]\npub fn try_acquire(_lock_path: &Path) -> io::Result<LockOutcome> {\n    Ok(LockOutcome::HeldByLive(0))\n}"
       }
     ]
   }

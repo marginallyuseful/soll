@@ -19,6 +19,7 @@ soll-git-index = { path = "../git-index" }
 memmap2 = "0.9"
 parking_lot = "0.12"
 tracing = "0.1"
+libc = "0.2"
 
 [dev-dependencies]
 tempfile = "3"
