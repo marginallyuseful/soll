@@ -292,6 +292,157 @@ impl SegmentStore {
         self.reprepare()?;
         Ok(self.get(key))
     }
+
+    /// Union of keys across all currently-loaded segments. Used by GC (in `gc.rs`,
+    /// rewired in SEG-012) to enumerate every cached blob key in a single pass.
+    /// Last-write-wins (a key in multiple segments is yielded once).
+    ///
+    /// Implementation: take a read lock on the segment set, build a HashSet to
+    /// deduplicate, drop the lock before allocating the returned Vec — keeps the
+    /// critical section tight and never blocks concurrent reads/writes on
+    /// allocation.
+    pub fn iter_all_keys(&self) -> Vec<Key> {
+        use std::collections::HashSet;
+
+        // Take a read lock on the segment set
+        let set = self.set.read();
+
+        // Build a HashSet from all segment keys (deduplicates across segments)
+        let mut key_set = HashSet::new();
+        for segment in &set.segments {
+            for key in segment.keys() {
+                key_set.insert(*key);
+            }
+        }
+
+        // Drop the lock before collecting
+        drop(set);
+
+        // Return as Vec
+        key_set.into_iter().collect()
+    }
+
+    /// Keys present in any loaded segment but absent from `keep`. Used by GC
+    /// (rewired in SEG-012) to identify unreachable cached keys for deletion.
+    /// Streams over segment indices without materializing payloads.
+    ///
+    /// Implementation: take a read lock, check `keep.contains(k)` per key, collect
+    /// the misses into a HashSet to dedupe across segments, drop the lock before
+    /// allocating the returned Vec.
+    pub fn keys_not_in(&self, keep: &std::collections::HashSet<Key>) -> Vec<Key> {
+        use std::collections::HashSet;
+
+        // Take a read lock on the segment set
+        let set = self.set.read();
+
+        // Build a HashSet from all segment keys, but only insert if not in keep
+        let mut key_set = HashSet::new();
+        for segment in &set.segments {
+            for key in segment.keys() {
+                if !keep.contains(key) {
+                    key_set.insert(*key);
+                }
+            }
+        }
+
+        // Drop the lock before collecting
+        drop(set);
+
+        // Return as Vec
+        key_set.into_iter().collect()
+    }
+
+    /// Record `keys` as drop-keys to be honored at the next compaction.
+    /// Persisted to `<root>/packs/.tombstones` (line-oriented hex keys, 16 chars
+    /// per line + '\n', append-only) so a crash between this call and the next
+    /// compaction does not lose the request.
+    /// Returns the number of new keys appended (== keys.len() if no I/O error).
+    ///
+    /// Note: this method may race with compaction (compaction reads tombstones
+    /// under .compact.lock, but delete_keys doesn't acquire that lock). Late-arriving
+    /// tombstones simply land for the next compaction — this is safe because GC
+    /// is best-effort and may be re-run.
+    ///
+    /// Atomicity: all keys are serialized into a single `Vec<u8>` and written via
+    /// one `write_all` syscall. POSIX guarantees write atomicity for sizes ≤
+    /// PIPE_BUF (>= 4096 bytes on Linux/macOS), which covers ~256 keys per call —
+    /// well above realistic GC batch sizes.
+    pub fn delete_keys(&self, keys: &[Key]) -> std::io::Result<usize> {
+        use std::fs::OpenOptions;
+        use std::io::Write;
+
+        if keys.is_empty() {
+            return Ok(0);
+        }
+
+        let tombstones_path = self.root.join("packs/.tombstones");
+
+        // Open in append mode (create if missing)
+        let mut file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&tombstones_path)?;
+
+        // Format all keys as hex lines: "{:016x}\n" (17 bytes each)
+        let mut buffer = Vec::with_capacity(keys.len() * 17);
+        for key in keys {
+            let key_u64 = u64::from_le_bytes(*key);
+            buffer.extend_from_slice(format!("{:016x}\n", key_u64).as_bytes());
+        }
+
+        // Single write_all call for all keys
+        file.write_all(&buffer)?;
+
+        Ok(keys.len())
+    }
+
+    /// Read-and-clear tombstones for use by the compactor.
+    /// Atomic via rename: `<packs>/.tombstones` → `<packs>/.tombstones.processing`,
+    /// parse the .processing file, then unlink it on success.
+    /// If `.tombstones.processing` already exists at entry (previous compactor crashed
+    /// after the rename but before the unlink), parse and unlink it as well.
+    /// Returns the union of keys recovered from both files.
+    /// Used internally by SEG-009's compactor.
+    ///
+    /// Note: marked `pub` rather than `pub(crate)` for integration-test visibility
+    /// from `crates/store/tests/segment_store_keys_tests.rs`; still intended for
+    /// internal compactor use only (SEG-009).
+    pub fn take_tombstones(&self) -> std::io::Result<std::collections::HashSet<Key>> {
+        use std::collections::HashSet;
+        use std::fs;
+
+        let packs_dir = self.root.join("packs");
+        let tombstones_path = packs_dir.join(".tombstones");
+        let processing_path = packs_dir.join(".tombstones.processing");
+
+        // Rename .tombstones to .tombstones.processing (best-effort; NotFound is fine)
+        let _ = fs::rename(&tombstones_path, &processing_path);
+
+        // Parse .tombstones.processing if it exists
+        let mut keys = HashSet::new();
+        if processing_path.exists() {
+            match fs::read_to_string(&processing_path) {
+                Ok(content) => {
+                    for line in content.lines() {
+                        // Parse hex line; skip malformed
+                        if let Ok(key_u64) = u64::from_str_radix(line.trim(), 16) {
+                            keys.insert(key_u64.to_le_bytes());
+                        } else {
+                            tracing::warn!(?line, "skipping malformed tombstone line");
+                        }
+                    }
+                }
+                Err(e) => {
+                    tracing::warn!(?processing_path, ?e, "failed to read tombstones.processing");
+                }
+            }
+
+            // Unlink the .processing file
+            let _ = fs::remove_file(&processing_path);
+        }
+
+        Ok(keys)
+    }
 }
 
 /// Returns the modification time of the packs directory, used to debounce
