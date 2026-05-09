@@ -2,6 +2,7 @@
 //!
 //! This module contains the segment file format definitions and implementation.
 
+pub mod compactor;
 pub mod format;
 pub mod lock;
 pub mod reader;

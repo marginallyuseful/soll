@@ -443,6 +443,63 @@ impl SegmentStore {
 
         Ok(keys)
     }
+    /// Replace segments after compaction.
+    ///
+    /// Called by SEG-009's compactor after successfully merging multiple segments into
+    /// one new segment. Updates the loaded segment set to drop the absorbed segments
+    /// Atomically replaces the absorbed segments in the loaded set with the new
+    /// compacted segment. Used by `compactor::compact_with_lock` (SEG-009) after
+    /// a successful merge to keep the in-memory state consistent with the
+    /// post-compaction filesystem.
+    ///
+    /// Why this exists: after compaction unlinks absorbed segments and renames
+    /// in the new compact file, readers in this process must observe the new
+    /// state without a torn intermediate where neither old nor new is visible.
+    /// Existing readers holding `Arc<Segment>` clones from before this call
+    /// continue to serve correctly via POSIX mmap-after-unlink semantics; new
+    /// readers (those that take a fresh `set.read()` after this method returns)
+    /// see exactly the new compact segment.
+    ///
+    /// How it works: takes a single write guard on the segment set, drops every
+    /// `Arc<Segment>` whose path is in `absorbed_paths`, pushes the new segment,
+    /// re-sorts by path so newer filenames sort last (preserves last-write-wins
+    /// for `get`), and refreshes `packs_mtime` so subsequent `reprepare` calls
+    /// debounce against the post-compaction directory state.
+    ///
+    /// Parameters:
+    ///   - `absorbed_paths`: Paths of segments that were merged into the new
+    ///     segment. These are removed from the loaded set.
+    ///   - `new_segment`: The newly created compacted segment to push.
+    ///
+    /// Important: this method deliberately does NOT touch `self_flushed`.
+    /// Compaction is a logical-state-preserving operation (no new keys, just
+    /// reorganization), so peer processes do not need a reprepare to remain
+    /// correct after we run.
+    pub(crate) fn replace_segments_after_compact(
+        &self,
+        absorbed_paths: &std::collections::HashSet<std::path::PathBuf>,
+        new_segment: std::sync::Arc<Segment>,
+    ) -> std::io::Result<()> {
+        let packs_dir = self.root.join("packs");
+
+        // Take a write lock to modify the segment set
+        let mut set = self.set.write();
+
+        // Remove absorbed segments
+        set.segments
+            .retain(|seg| !absorbed_paths.contains(&seg.path));
+
+        // Add the new compacted segment
+        set.segments.push(new_segment);
+
+        // Re-sort by filename (oldest first)
+        set.segments.sort_by(|a, b| a.path.cmp(&b.path));
+
+        // Update packs_mtime
+        set.packs_mtime = read_packs_mtime(&packs_dir);
+
+        Ok(())
+    }
 }
 
 /// Returns the modification time of the packs directory, used to debounce

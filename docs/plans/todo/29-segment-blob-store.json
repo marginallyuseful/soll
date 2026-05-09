@@ -259,7 +259,7 @@
     {
       "id": "SEG-009",
       "title": "compact_with_lock + sweep_stale_temps + segment merge",
-      "status": "pending",
+      "status": "done",
       "depends_on": [
         "SEG-007",
         "SEG-008"
@@ -288,7 +288,9 @@
         "actionable": "Yes — direct synthesis of SEG-002, SEG-003, SEG-007, SEG-008.",
         "relevant": "Required by SEG-010 background trigger and AC-1, AC-3, AC-4 tests.",
         "timebound": "Yes — single agent session"
-      }
+      },
+      "started_at": "2026-05-09T07:39:14.345255Z",
+      "completed_at": "2026-05-09T08:12:25.252414Z"
     },
     {
       "id": "SEG-010",
