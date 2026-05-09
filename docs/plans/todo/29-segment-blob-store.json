@@ -166,7 +166,7 @@
     {
       "id": "SEG-006",
       "title": "Reprepare-on-miss with mtime debounce",
-      "status": "pending",
+      "status": "done",
       "depends_on": [
         "SEG-005"
       ],
@@ -190,7 +190,9 @@
         "actionable": "Yes — orchestration; uses SEG-002 reader + SEG-004 SegmentSet.",
         "relevant": "Required for multi-process correctness AC-6 (SEG-020) and napi soak AC (SEG-022).",
         "timebound": "Yes — single agent session"
-      }
+      },
+      "started_at": "2026-05-09T04:35:34.831450Z",
+      "completed_at": "2026-05-09T05:12:29.218243Z"
     },
     {
       "id": "SEG-007",

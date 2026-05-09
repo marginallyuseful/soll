@@ -17,7 +17,6 @@ pub(crate) struct SegmentSet {
     pub(crate) segments: Vec<Arc<Segment>>,
     /// mtime of packs/ at the time we last scanned. Used to short-circuit
     /// reprepare() when the directory hasn't changed.
-    #[allow(dead_code)] // Used in SEG-006
     pub(crate) packs_mtime: Option<SystemTime>,
 }
 
@@ -213,6 +212,105 @@ impl SegmentStore {
         }
 
         Ok(())
+    }
+
+    /// Re-scan `<root>/packs/` for new segments written by other processes.
+    ///
+    /// Debounce (returns Ok(0) without doing work):
+    ///   1. If `self_flushed` is true — this process has emitted the latest
+    ///      visible state, so reprepare is a no-op until the next process restart.
+    ///      (Long-running processes that need to observe peer flushes should call
+    ///      reprepare at well-defined entry points; SEG-013 wires those.)
+    ///   2. If `packs/` mtime equals the cached `packs_mtime` in SegmentSet —
+    ///      the directory hasn't changed since the last open or reprepare.
+    ///
+    /// Otherwise: read_dir packs/, Segment::open each `*.seg` not already in the
+    /// loaded set, append, sort by filename ascending, update cached mtime.
+    ///
+    /// Returns the number of newly loaded segments.
+    pub fn reprepare(&self) -> std::io::Result<usize> {
+        // Check self_flushed flag first
+        {
+            let flag = self.self_flushed.lock();
+            if *flag {
+                return Ok(0);
+            }
+        }
+
+        let packs_dir = self.root.join("packs");
+
+        // Read current mtime
+        let current_mtime = read_packs_mtime(&packs_dir);
+
+        // Check if mtime has changed (acquire read lock to peek)
+        {
+            let set = self.set.read();
+            if set.packs_mtime == current_mtime {
+                // mtime unchanged, no work needed
+                return Ok(0);
+            }
+        }
+
+        // mtime changed or was None — acquire write lock and scan
+        let mut set = self.set.write();
+
+        // Build a set of known paths to avoid double-loading
+        let known_paths: std::collections::HashSet<PathBuf> =
+            set.segments.iter().map(|s| s.path.clone()).collect();
+
+        // Scan packs/ for new .seg files
+        let mut new_segments = Vec::new();
+        if let Ok(entries) = fs::read_dir(&packs_dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if let Some(ext) = path.extension() {
+                    if ext == "seg" && !known_paths.contains(&path) {
+                        match Segment::open(&path) {
+                            Ok(Some(seg)) => new_segments.push(Arc::new(seg)),
+                            Ok(None) => {
+                                // Skip unparseable (logged in Segment::open)
+                            }
+                            Err(e) => {
+                                tracing::warn!(
+                                    ?path,
+                                    ?e,
+                                    "failed to open segment during reprepare"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let new_count = new_segments.len();
+
+        // Append new segments and sort by path (filename ascending)
+        if new_count > 0 {
+            set.segments.extend(new_segments);
+            set.segments.sort_by(|a, b| a.path.cmp(&b.path));
+        }
+
+        // Update cached mtime
+        set.packs_mtime = current_mtime;
+
+        Ok(new_count)
+    }
+
+    /// `get` → on miss, `reprepare` → `get` again.
+    ///
+    /// For background/multi-process callers; the second `get` only differs from the
+    /// first when `reprepare` actually loaded new segments (which the debounce
+    /// short-circuits in the common case).
+    pub fn get_with_retry(&self, key: &Key) -> std::io::Result<Option<Vec<u8>>> {
+        // Try get first
+        if let Some(payload) = self.get(key) {
+            return Ok(Some(payload));
+        }
+
+        // Miss — reprepare and try again
+        self.reprepare()?;
+        Ok(self.get(key))
     }
 }
 
