@@ -242,59 +242,39 @@ impl SegmentStore {
         // Read current mtime
         let current_mtime = read_packs_mtime(&packs_dir);
 
-        // Check if mtime has changed (acquire read lock to peek)
-        {
+        // Snapshot known paths + check mtime under a SHORT read guard
+        let known_paths: std::collections::HashSet<PathBuf> = {
             let set = self.set.read();
-            if set.packs_mtime == current_mtime {
-                // mtime unchanged, no work needed
+            if current_mtime.is_some() && current_mtime == set.packs_mtime {
                 return Ok(0);
             }
-        }
+            set.segments.iter().map(|s| s.path.clone()).collect()
+        }; // read guard dropped here
 
-        // mtime changed or was None — acquire write lock and scan
-        let mut set = self.set.write();
-
-        // Build a set of known paths to avoid double-loading
-        let known_paths: std::collections::HashSet<PathBuf> =
-            set.segments.iter().map(|s| s.path.clone()).collect();
-
-        // Scan packs/ for new .seg files
-        let mut new_segments = Vec::new();
-        if let Ok(entries) = fs::read_dir(&packs_dir) {
-            for entry in entries.flatten() {
+        // Do the I/O without holding any lock
+        let mut new_segments: Vec<Arc<Segment>> = Vec::new();
+        if packs_dir.exists() {
+            for entry in fs::read_dir(&packs_dir)? {
+                let entry = entry?;
                 let path = entry.path();
-                if let Some(ext) = path.extension() {
-                    if ext == "seg" && !known_paths.contains(&path) {
-                        match Segment::open(&path) {
-                            Ok(Some(seg)) => new_segments.push(Arc::new(seg)),
-                            Ok(None) => {
-                                // Skip unparseable (logged in Segment::open)
-                            }
-                            Err(e) => {
-                                tracing::warn!(
-                                    ?path,
-                                    ?e,
-                                    "failed to open segment during reprepare"
-                                );
-                            }
-                        }
+                if path.extension().is_some_and(|e| e == "seg") && !known_paths.contains(&path) {
+                    match Segment::open(&path)? {
+                        Some(seg) => new_segments.push(Arc::new(seg)),
+                        None => continue, // skip-unparseable; tracing::warn already emitted by Segment::open
                     }
                 }
             }
         }
 
-        let new_count = new_segments.len();
-
-        // Append new segments and sort by path (filename ascending)
-        if new_count > 0 {
+        // Re-acquire the write guard ONLY to mutate the set
+        let mut set = self.set.write();
+        let added = new_segments.len();
+        if added > 0 {
             set.segments.extend(new_segments);
             set.segments.sort_by(|a, b| a.path.cmp(&b.path));
         }
-
-        // Update cached mtime
         set.packs_mtime = current_mtime;
-
-        Ok(new_count)
+        Ok(added)
     }
 
     /// `get` → on miss, `reprepare` → `get` again.
