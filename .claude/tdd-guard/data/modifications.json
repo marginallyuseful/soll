@@ -1,14 +1,22 @@
 {
-  "session_id": "pi-ephemeral-81187-ZWRiLWxvY2tz",
+  "session_id": "pi-ephemeral-58449-ZWRiLWxvY2tz",
   "transcript_path": "/Users/mario.nebl/Development/personal/soll/.claude/worktrees/avoid-redb-locks",
   "hook_event_name": "PreToolUse",
   "tool_name": "MultiEdit",
   "tool_input": {
-    "file_path": "crates/store/src/segment/writer.rs",
+    "file_path": "crates/store/src/segment/store.rs",
     "edits": [
       {
-        "old_string": "//! Segment file writer.\n\nuse crate::segment::format::Key;\nuse std::path::Path;\n\npub fn write_segment(_final_path: &Path, _entries: &[(Key, Vec<u8>)]) -> std::io::Result<()> {\n    unimplemented!(\"write_segment\")\n}",
-        "new_string": "//! Segment file writer.\n//!\n//! Provides atomic write of segment files via temp + rename.\n\nuse crate::segment::format::{\n    Key, COMPRESSION_RAW, ENTRY_SIZE, FORMAT_VERSION, HEADER_SIZE, MAGIC, TRAILER_MAGIC,\n};\nuse std::fs;\nuse std::io::{BufWriter, Write};\nuse std::path::Path;\n\n/// Write `entries` (key + raw postcard payload) to a new segment file at `final_path`.\n///\n/// Implementation:\n///   1. Build at <final_path>.tmp: [header][payloads concatenated][index entries][footer].\n///   2. BufWriter::flush() — no fsync (per brief: matches git core.fsync default).\n///   3. fs::rename(<final_path>.tmp, <final_path>) — atomic publish.\n///\n/// No-op (returns Ok(())) when `entries` is empty so callers can call unconditionally.\npub fn write_segment(final_path: &Path, entries: &[(Key, Vec<u8>)]) -> std::io::Result<()> {\n    if entries.is_empty() {\n        return Ok(());\n    }\n\n    let tmp_path = final_path.with_extension(\"seg.tmp\");\n\n    let file = fs::File::create(&tmp_path)?;\n    let mut writer = BufWriter::with_capacity(1 << 16, file);\n\n    // Write header: [magic:4][version:u32][compression:u8][reserved:[u8;3]]\n    writer.write_all(MAGIC)?;\n    writer.write_all(&FORMAT_VERSION.to_le_bytes())?;\n    writer.write_all(&[COMPRESSION_RAW])?;\n    writer.write_all(&[0u8; 3])?; // reserved\n\n    // Write payloads and compute offsets\n    let mut offsets = Vec::with_capacity(entries.len());\n    let mut current_offset = HEADER_SIZE as u64;\n\n    for (_, payload) in entries {\n        offsets.push((current_offset, payload.len() as u32));\n        writer.write_all(payload)?;\n        current_offset += payload.len() as u64;\n    }\n\n    // Write index entries: [key:[u8;8]][offset:u64][len:u32]\n    let index_off = current_offset;\n    for (i, (key, _)) in entries.iter().enumerate() {\n        writer.write_all(key)?;\n        let (offset, len) = offsets[i];\n        writer.write_all(&offset.to_le_bytes())?;\n        writer.write_all(&len.to_le_bytes())?;\n    }\n\n    // Write footer: [index_off:u64][index_len:u64][entry_count:u32][trailer_magic:4]\n    let index_len = (entries.len() * ENTRY_SIZE) as u64;\n    writer.write_all(&index_off.to_le_bytes())?;\n    writer.write_all(&index_len.to_le_bytes())?;\n    writer.write_all(&(entries.len() as u32).to_le_bytes())?;\n    writer.write_all(TRAILER_MAGIC)?;\n\n    // Flush but don't fsync (per brief: matches git core.fsync default)\n    writer.flush()?;\n\n    // Atomic publish via rename\n    fs::rename(&tmp_path, final_path)?;\n\n    Ok(())\n}"
+        "old_string": "    #[allow(dead_code)] // Used in SEG-005\n    pending: Mutex<Vec<(Key, Vec<u8>)>>,",
+        "new_string": "    pending: Mutex<Vec<(Key, Vec<u8>)>>,"
+      },
+      {
+        "old_string": "    #[allow(dead_code)] // Used in SEG-005, SEG-006\n    self_flushed: Mutex<bool>,",
+        "new_string": "    self_flushed: Mutex<bool>,"
+      },
+      {
+        "old_string": "    /// Look up a payload by key.\n    ///\n    /// Read order:\n    ///   1. Pending buffer (most recent writes from this process), iterated in reverse for last-write-wins.\n    ///   2. Loaded segments, iterated in reverse (newest filename first) for last-write-wins across flushes.\n    ///\n    /// Returns a heap-allocated Vec because callers (BlobCache::get) need owned bytes;\n    /// the underlying Segment::get returns a borrowed slice that we copy here.\n    /// Look up a payload by key.\n    ///\n    /// Read order:\n    ///   1. Pending buffer (most recent writes from this process), iterated in reverse for last-write-wins.\n    ///   2. Loaded segments, iterated in reverse (newest filename first) for last-write-wins across flushes.\n    ///\n    /// Returns a heap-allocated Vec because callers (BlobCache::get) need owned bytes;\n    /// the underlying Segment::get returns a borrowed slice that we copy here.\n    pub fn get(&self, key: &Key) -> Option<Vec<u8>> {",
+        "new_string": "    /// Look up a payload by key.\n    ///\n    /// Read order:\n    ///   1. Pending buffer (most recent writes from this process), iterated in reverse for last-write-wins.\n    ///   2. Loaded segments, iterated in reverse (newest filename first) for last-write-wins across flushes.\n    ///\n    /// Returns a heap-allocated Vec because callers (BlobCache::get) need owned bytes;\n    /// the underlying Segment::get returns a borrowed slice that we copy here.\n    pub fn get(&self, key: &Key) -> Option<Vec<u8>> {"
       }
     ]
   }

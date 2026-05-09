@@ -28,13 +28,11 @@ pub(crate) struct SegmentSet {
 pub struct SegmentStore {
     root: PathBuf,
     set: RwLock<SegmentSet>,
-    #[allow(dead_code)] // Used in SEG-005
     pending: Mutex<Vec<(Key, Vec<u8>)>>,
     /// Process-unique session id used in segment filenames.
     session_id: u64,
     /// Set true when this process emits a new segment so reprepare() short-circuits
     /// without trusting filesystem mtime granularity (brainstorm E). Defaults false.
-    #[allow(dead_code)] // Used in SEG-005, SEG-006
     self_flushed: Mutex<bool>,
 }
 
@@ -124,6 +122,98 @@ impl SegmentStore {
     pub fn session_id(&self) -> u64 {
         self.session_id
     }
+
+    /// Buffer (key, payload) for write. Holds the bytes in memory until flush().
+    ///
+    /// Multiple puts of the same key are kept in insertion order; the LAST one
+    /// wins on a subsequent get() because get() iterates the pending buffer in
+    /// reverse.
+    pub fn put(&self, key: Key, payload: Vec<u8>) {
+        let mut pending = self.pending.lock();
+        pending.push((key, payload));
+    }
+
+    /// Look up a payload by key.
+    ///
+    /// Read order:
+    ///   1. Pending buffer (most recent writes from this process), iterated in reverse for last-write-wins.
+    ///   2. Loaded segments, iterated in reverse (newest filename first) for last-write-wins across flushes.
+    ///
+    /// Returns a heap-allocated Vec because callers (BlobCache::get) need owned bytes;
+    /// the underlying Segment::get returns a borrowed slice that we copy here.
+    pub fn get(&self, key: &Key) -> Option<Vec<u8>> {
+        // Check pending buffer in reverse (last-write-wins)
+        {
+            let pending = self.pending.lock();
+            for (k, payload) in pending.iter().rev() {
+                if k == key {
+                    return Some(payload.clone());
+                }
+            }
+        }
+
+        // Check loaded segments in reverse (newest first)
+        let set = self.set.read();
+        for segment in set.segments.iter().rev() {
+            if let Some(bytes) = segment.get(key) {
+                return Some(bytes.to_vec());
+            }
+        }
+
+        None
+    }
+
+    /// Drain the pending buffer into one immutable segment file.
+    ///
+    /// No-op when pending is empty. Otherwise:
+    ///   1. Take the pending Vec (replacing it with empty).
+    ///   2. Generate a new filename via writer::segment_filename(<root>/packs, session_id).
+    ///   3. Call writer::write_segment.
+    ///   4. Open the new segment via Segment::open and push it onto the loaded set under the RwLock write guard.
+    ///   5. Set self_flushed = true so subsequent reprepare() short-circuits.
+    pub fn flush(&self) -> std::io::Result<()> {
+        use crate::segment::writer::{segment_filename, write_segment};
+
+        // Take pending entries
+        let entries = {
+            let mut pending = self.pending.lock();
+            std::mem::take(&mut *pending)
+        };
+
+        // No-op when pending is empty
+        if entries.is_empty() {
+            return Ok(());
+        }
+
+        // Generate new segment filename
+        let packs_dir = self.root.join("packs");
+        let seg_path = segment_filename(&packs_dir, self.session_id);
+
+        // Write segment to disk
+        write_segment(&seg_path, &entries)?;
+
+        // Load the new segment
+        let new_segment = Segment::open(&seg_path)?.ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "just-written segment failed to parse",
+            )
+        })?;
+
+        // Push onto loaded set under write lock
+        {
+            let mut set = self.set.write();
+            set.segments.push(Arc::new(new_segment));
+        }
+
+        // Set self_flushed flag
+        {
+            let mut flag = self.self_flushed.lock();
+            *flag = true;
+        }
+
+        Ok(())
+    }
 }
 
 /// Returns the modification time of the packs directory, used to debounce
@@ -176,5 +266,27 @@ mod unit_tests {
         let set = store.set.read();
         // packs/ was just created, so mtime should be Some
         assert!(set.packs_mtime.is_some());
+    }
+
+    #[test]
+    fn flush_sets_self_flushed_flag() {
+        let tmp = TempDir::new().unwrap();
+        let store = SegmentStore::open(tmp.path()).unwrap();
+
+        // Initially self_flushed should be false
+        {
+            let flag = store.self_flushed.lock();
+            assert!(!*flag, "self_flushed should start false");
+        }
+
+        // Flush with non-empty pending
+        store.put([99u8; 8], b"data".to_vec());
+        store.flush().unwrap();
+
+        // Now self_flushed should be true
+        {
+            let flag = store.self_flushed.lock();
+            assert!(*flag, "self_flushed should be true after flush");
+        }
     }
 }

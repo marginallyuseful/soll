@@ -100,7 +100,7 @@
     {
       "id": "SEG-004",
       "title": "SegmentStore::open with packs scan + mtime-debounced reprepare cache",
-      "status": "pending",
+      "status": "done",
       "depends_on": [
         "SEG-002"
       ],
@@ -126,12 +126,14 @@
         "actionable": "Yes — orchestration of SEG-002 reader + dir scan; no new format work.",
         "relevant": "Foundation for SEG-005..SEG-007; consumed by every downstream task.",
         "timebound": "Yes — single agent session"
-      }
+      },
+      "started_at": "2026-05-09T01:04:25.415363Z",
+      "completed_at": "2026-05-09T02:58:43.610909Z"
     },
     {
       "id": "SEG-005",
       "title": "SegmentStore::put / get / flush",
-      "status": "pending",
+      "status": "done",
       "depends_on": [
         "SEG-003",
         "SEG-004"
@@ -157,7 +159,9 @@
         "actionable": "Yes — uses SEG-003 writer + SEG-004 SegmentSet under RwLock.",
         "relevant": "Implements brainstorm-A's flush granularity. Consumed by SEG-011 BlobCache impl.",
         "timebound": "Yes — single agent session"
-      }
+      },
+      "started_at": "2026-05-09T03:24:53.243523Z",
+      "completed_at": "2026-05-09T04:05:05.908581Z"
     },
     {
       "id": "SEG-006",
