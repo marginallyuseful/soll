@@ -68,7 +68,7 @@
     {
       "id": "SEG-003",
       "title": "Segment writer: atomic temp + rename emit",
-      "status": "in-progress",
+      "status": "done",
       "depends_on": [
         "SEG-001"
       ],
@@ -94,7 +94,8 @@
         "relevant": "Used by SegmentStore::flush (SEG-005) and the compactor (SEG-009).",
         "timebound": "Yes — single agent session"
       },
-      "started_at": "2026-05-08T23:42:42.354611Z"
+      "started_at": "2026-05-08T23:42:42.354611Z",
+      "completed_at": "2026-05-09T00:05:07.653773Z"
     },
     {
       "id": "SEG-004",
