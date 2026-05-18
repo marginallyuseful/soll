@@ -661,7 +661,7 @@
     {
       "id": "SEG-021",
       "title": "AC-7: parallel-soll regression (replaces DatabaseAlreadyOpen)",
-      "status": "pending",
+      "status": "done",
       "depends_on": [
         "SEG-012"
       ],
@@ -685,7 +685,9 @@
         "actionable": "Yes — uses existing integration-tests CLI harness pattern.",
         "relevant": "Brief AC-7. The whole-point regression test.",
         "timebound": "Yes — single agent session"
-      }
+      },
+      "started_at": "2026-05-18T11:08:21.182086Z",
+      "completed_at": "2026-05-18T11:08:21.878711Z"
     },
     {
       "id": "SEG-022",
