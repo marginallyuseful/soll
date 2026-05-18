@@ -629,7 +629,7 @@
     {
       "id": "SEG-020",
       "title": "AC-6: multi-process correctness (mixed writers + readers)",
-      "status": "pending",
+      "status": "done",
       "depends_on": [
         "SEG-013"
       ],
@@ -654,7 +654,9 @@
         "actionable": "Yes — sit in integration-tests crate which already has multi-bin patterns.",
         "relevant": "Brief AC-6 — the deopt-elimination payoff.",
         "timebound": "Yes — single agent session"
-      }
+      },
+      "started_at": "2026-05-18T10:56:44.136212Z",
+      "completed_at": "2026-05-18T10:56:44.766674Z"
     },
     {
       "id": "SEG-021",
