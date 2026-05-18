@@ -67,6 +67,7 @@ impl SegmentStore {
     /// On Unix this is the canonical entry point; on non-Unix targets a sibling
     /// stub (added in SEG-014) returns ErrorKind::Unsupported so GitCache::open
     /// falls through to no-cache.
+    #[cfg(unix)]
     pub fn open(root: &Path) -> std::io::Result<Arc<Self>> {
         let packs_dir = root.join("packs");
         fs::create_dir_all(&packs_dir)?;
@@ -129,6 +130,22 @@ impl SegmentStore {
                 compactor_handle: Mutex::new(None),
             }
         }))
+    }
+
+    /// Windows/non-Unix stub: returns Unsupported so GitCache::open gracefully
+    /// falls through to no-cache mode.
+    ///
+    /// The segment store relies on mmap and POSIX file semantics (unlink while
+    /// open, advisory locking) that are not available or reliable on non-Unix
+    /// platforms. Rather than ship a half-working implementation, we return a
+    /// clear error so the pipeline runs without a blob cache (matching the
+    /// behavior when the cache directory is unavailable).
+    #[cfg(not(unix))]
+    pub fn open(_root: &Path) -> std::io::Result<Arc<Self>> {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "soll segment blob store is not supported on this platform; running without a blob cache",
+        ))
     }
 
     /// Returns the root path of this store.

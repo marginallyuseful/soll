@@ -435,7 +435,7 @@
     {
       "id": "SEG-014",
       "title": "Windows graceful no-cache deopt",
-      "status": "pending",
+      "status": "done",
       "depends_on": [
         "SEG-004"
       ],
@@ -460,7 +460,9 @@
         "actionable": "Yes — single cfg gate + GitCache leaves existing .ok()? as is.",
         "relevant": "Closes brainstorm-G. Verified by SEG-024 README updates.",
         "timebound": "Yes — single agent session"
-      }
+      },
+      "started_at": "2026-05-18T09:50:42.538820Z",
+      "completed_at": "2026-05-18T09:50:47.037036Z"
     },
     {
       "id": "SEG-015",
