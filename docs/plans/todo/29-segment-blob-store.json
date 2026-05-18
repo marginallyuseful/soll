@@ -467,7 +467,7 @@
     {
       "id": "SEG-015",
       "title": "Fail-soft on mmap exhaustion",
-      "status": "pending",
+      "status": "done",
       "depends_on": [
         "SEG-002",
         "SEG-004"
@@ -492,7 +492,9 @@
         "actionable": "Yes — single match on the existing call site.",
         "relevant": "Original-draft-E mitigation; required to land before SEG-022 napi soak (long-running processes are most exposed to fd pressure).",
         "timebound": "Yes — single agent session"
-      }
+      },
+      "started_at": "2026-05-18T10:13:41.503054Z",
+      "completed_at": "2026-05-18T10:13:46.358934Z"
     },
     {
       "id": "SEG-016",

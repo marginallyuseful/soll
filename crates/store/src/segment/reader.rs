@@ -6,8 +6,24 @@ use crate::segment::format::{
 };
 use memmap2::Mmap;
 use rustc_hash::FxHashMap;
+use std::cell::Cell;
 use std::fs::File;
 use std::path::Path;
+
+thread_local! {
+    static FORCE_MMAP_FAILURE: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Test-only: arm a one-shot mmap-failure injection for the next
+/// `Segment::open` call on this thread.
+///
+/// Why this exists: SEG-015 unifies real mmap errors (e.g. fd exhaustion under
+/// load) with the skip-unparseable rule. There is no portable way to make the
+/// kernel actually fail `mmap(2)` from a test, so production code routes
+/// through this thread-local flag to exercise the warn-and-skip branch.
+pub fn inject_mmap_failure_for_next_open() {
+    FORCE_MMAP_FAILURE.with(|c| c.set(true));
+}
 
 /// A memory-mapped segment file with a parsed hash index.
 ///
@@ -28,13 +44,40 @@ impl Segment {
     /// cache misses without aborting the read path.
     pub fn open(path: &Path) -> std::io::Result<Option<Self>> {
         let file = File::open(path)?;
+
+        // SEG-015 test hook: if the one-shot mmap-failure flag is set, take
+        // the same warn-and-skip path a real mmap error would.
+        if FORCE_MMAP_FAILURE.with(|c| c.replace(false)) {
+            tracing::warn!(
+                ?path,
+                "test-injected mmap failure; treating segment as cache miss"
+            );
+            return Ok(None);
+        }
+
         // SAFETY: file is opened read-only and the resulting Mmap is also read-only.
         // External mutations (e.g. another process truncating the file) can change the
         // bytes we observe; this is accepted POSIX/git semantics — the same envelope
         // gix-pack uses for packfile mmaps. Compaction in this crate publishes new
         // segments via temp+rename and only unlinks old segments after the new one
         // is in place, so a Segment held by a reader continues to serve correctly.
-        let mmap = unsafe { Mmap::map(&file)? };
+        //
+        // SEG-015: real mmap errors (e.g. fd exhaustion under sustained load) are
+        // logged via tracing::warn and downgraded to `Ok(None)` — same skip-unparseable
+        // rule applied to malformed headers and unknown FORMAT_VERSION. This keeps the
+        // read path live under resource pressure rather than bubbling EMFILE/ENOMEM up
+        // to the caller.
+        let mmap = match unsafe { Mmap::map(&file) } {
+            Ok(m) => m,
+            Err(e) => {
+                tracing::warn!(
+                    ?path,
+                    error = %e,
+                    "failed to mmap segment; treating as cache miss"
+                );
+                return Ok(None);
+            }
+        };
 
         if mmap.len() < FOOTER_SIZE {
             tracing::warn!(?path, "segment file shorter than FOOTER_SIZE");

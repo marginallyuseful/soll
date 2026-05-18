@@ -45,8 +45,8 @@ fn decode_failure_returns_none() {
     // Put garbage bytes directly into the segment store (not via BlobCache trait)
     let key = [9, 8, 7, 6, 5, 4, 3, 2];
     let garbage_bytes = vec![0xFF, 0xFE, 0xFD, 0xFC]; // invalid postcard
-    SegmentStore::put(&*store, key, garbage_bytes);
-    SegmentStore::flush(&*store).expect("flush should succeed");
+    SegmentStore::put(&store, key, garbage_bytes);
+    SegmentStore::flush(&store).expect("flush should succeed");
 
     // Act: get via BlobCache trait
     let result = BlobCache::get(&*store, &key);
