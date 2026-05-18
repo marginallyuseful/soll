@@ -197,7 +197,7 @@
     {
       "id": "SEG-007",
       "title": "iter_all_keys / keys_not_in / delete_keys via tombstone-defer",
-      "status": "pending",
+      "status": "done",
       "depends_on": [
         "SEG-005"
       ],
@@ -222,7 +222,9 @@
         "actionable": "Yes — entirely within SegmentStore module + a single line-oriented file format.",
         "relevant": "Resolves plan-phase TODO #2 (GC race). Consumed by SEG-009 (compactor merges drop_keys ∪ tombstones) and SEG-012 (gc.rs rewire).",
         "timebound": "Yes — single agent session"
-      }
+      },
+      "started_at": "2026-05-18T08:35:09.725543Z",
+      "completed_at": "2026-05-18T08:35:10.332576Z"
     },
     {
       "id": "SEG-008",
@@ -295,7 +297,7 @@
     {
       "id": "SEG-010",
       "title": "Background compactor: maybe_compact + OnceCell<JoinHandle> + Drop join",
-      "status": "pending",
+      "status": "done",
       "depends_on": [
         "SEG-009"
       ],
@@ -320,12 +322,14 @@
         "actionable": "Yes — synthesis with explicit lifecycle policy locked in interface_contract.",
         "relevant": "Resolves D follow-ups (TODO #1). Required by AC-5 auto-trigger (SEG-019) and AC napi soak (SEG-022).",
         "timebound": "Yes — single agent session"
-      }
+      },
+      "started_at": "2026-05-09T08:37:59.981930Z",
+      "completed_at": "2026-05-18T08:42:58.873111Z"
     },
     {
       "id": "SEG-011",
       "title": "BlobCache impl on SegmentStore (keep trait, single impl)",
-      "status": "pending",
+      "status": "done",
       "depends_on": [
         "SEG-005",
         "SEG-007"
@@ -353,7 +357,9 @@
         "actionable": "Yes — adapter only.",
         "relevant": "Drop-in replacement enabling SEG-012 to delete RedbBlobStore.",
         "timebound": "Yes — single agent session"
-      }
+      },
+      "started_at": "2026-05-18T09:03:58.245730Z",
+      "completed_at": "2026-05-18T09:32:30.898139Z"
     },
     {
       "id": "SEG-012",
