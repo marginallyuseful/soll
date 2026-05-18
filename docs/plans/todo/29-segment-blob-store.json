@@ -692,7 +692,7 @@
     {
       "id": "SEG-022",
       "title": "Napi soak: 100+ rebuilds in one process without leaks",
-      "status": "pending",
+      "status": "done",
       "depends_on": [
         "SEG-010",
         "SEG-013"
@@ -716,7 +716,9 @@
         "actionable": "Yes — uses napi crate's Rust API (the JS bridge is not needed for this test).",
         "relevant": "Brainstorm-J completion + validation of D follow-ups (TODO #1) under realistic load.",
         "timebound": "Yes — single agent session"
-      }
+      },
+      "started_at": "2026-05-18T11:10:27.541121Z",
+      "completed_at": "2026-05-18T11:10:28.171448Z"
     },
     {
       "id": "SEG-023",
