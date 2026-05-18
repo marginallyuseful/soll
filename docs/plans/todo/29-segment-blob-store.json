@@ -723,7 +723,7 @@
     {
       "id": "SEG-023",
       "title": "Linux + macOS bench matrix in crates/store/benches/",
-      "status": "pending",
+      "status": "done",
       "depends_on": [
         "SEG-012"
       ],
@@ -749,7 +749,9 @@
         "actionable": "Yes — direct port of spike microbenches into Criterion shape.",
         "relevant": "Brainstorm-J. Validates the brief's performance numbers on the production code; OSS bench is deferred to post-plan.",
         "timebound": "Yes — single agent session"
-      }
+      },
+      "started_at": "2026-05-18T11:12:38.517042Z",
+      "completed_at": "2026-05-18T11:12:39.153538Z"
     },
     {
       "id": "SEG-024",

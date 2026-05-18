@@ -2181,6 +2181,7 @@ dependencies = [
 name = "soll-store"
 version = "0.1.0"
 dependencies = [
+ "criterion",
  "libc",
  "memmap2",
  "parking_lot",

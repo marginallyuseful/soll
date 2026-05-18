@@ -24,9 +24,14 @@ libc = "0.2"
 tempfile = "3"
 zstd = "0.13"
 serde_json = "1"
+criterion = { version = "0.5", features = ["html_reports"] }
 
 [[bin]]
 name = "segment_ac_compact_helper"
 path = "tests/bin/segment_ac_compact_helper.rs"
 test = false
 doc = false
+
+[[bench]]
+name = "segment_store"
+harness = false
