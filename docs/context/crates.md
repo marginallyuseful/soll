@@ -99,7 +99,7 @@ Cycle detection: hard error with full path. Affected-set: full transitive closur
 
 ### store (`soll-store`)
 
-Persisted KV cache. No dependency on core (schema independence). Uses redb, postcard, zstd.
+Persisted cache. No dependency on core (schema independence). Backed by the segment blob store (mmap'd append-only segment files under `.git/soll/packs/`, deep-dive in `docs/context/blob-store.md`). Uses postcard for serialization, zstd for manifest/pack compression.
 
 | Type | Role |
 |------|------|

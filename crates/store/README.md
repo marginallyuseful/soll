@@ -9,15 +9,20 @@ Soll avoids re-parsing files that have not changed since the last run.
 
 - The **on-disk types** (`CachedFileFact`, `Manifest`, `Pack`) that represent
   parsed facts in a format that survives process restarts.
-- The **blob store** that retrieves and persists facts by content hash.
+- The **segment blob store** (`segment::store::SegmentStore`) that retrieves
+  and persists facts by content hash via append-only mmap'd segment files.
 - The **manifest layer** that indexes which facts belong to each git commit.
 - The **orchestrator** (`GitCache`) that ties those layers together and places
   them inside `.git/soll/` so they are shared across worktrees.
 - The **pack format** for seeding the cache from CI artifacts.
 - The **GC routines** that keep the cache from growing without bound.
 
-The crate intentionally has **no dependency on `soll-core`** so that the
-cache schema can evolve independently of the in-memory graph representation.
+The crate intentionally has **no dependency on `soll-core`** so that the cache
+schema can evolve independently of the in-memory graph representation.
+
+For the segment store design — file format, locking model, compaction policy,
+the unified skip-unparseable rule, and the platform deopt matrix — see
+**[`docs/context/blob-store.md`](../../docs/context/blob-store.md)**.
 
 ## Where it sits in the architecture
 
@@ -30,10 +35,12 @@ discovery / git index
         │  CachedFileFact
         ▼
   soll-store ◄──── .git/soll/
-   GitCache              ├── blobs.redb        (RedbBlobStore)
+   GitCache              ├── packs/             (segment files *.seg,
+        │                │                       compaction lock,
+        │                │                       tombstones)
         │                ├── manifests/         (per-commit Manifest files)
-        │                └── packs/             (CI transfer packs)
-        │
+        │                └── packs/             (CI transfer *.pack files —
+        │                                        same dir, different ext)
         ▼
   graph builder
    (graph crate)
@@ -48,15 +55,23 @@ that have not changed.
 
 The cache is built from three complementary layers:
 
-### Layer 1 — Content-addressed blob store (`blobs.redb`)
+### Layer 1 — Segment blob store (`packs/*.seg`)
 
-Each `CachedFileFact` is stored under its 8-byte content hash inside a
-[redb](https://docs.rs/redb) embedded database. Facts are written in a single
-transaction on `flush`, so partial writes never corrupt the store.
+Each `CachedFileFact` is serialized with postcard and written to a `.seg`
+segment file under `<root>/packs/`. Segments are **immutable** after publish:
+writers buffer pending entries, then emit one segment file per `flush()` via
+temp + rename. Readers `mmap` each segment once at `open()` time and serve
+point lookups directly from the mapped index.
 
-Because blobs are keyed by content — not by path — the same parsed fact is
-automatically reused whenever two files (or the same file at different commits)
-produce identical bytes.
+A background **compactor** folds the segment list back to ≤
+`COMPACT_THRESHOLD` (16) once the threshold is crossed. Compaction takes a
+PID-aware advisory `flock` on `packs/.compact.lock`, so cooperating
+processes never produce torn writes or duplicate work.
+
+This replaces the previous embedded-KV approach, which required exclusive
+write access via a database file lock — the source of the parallel-soll
+deopt that the segment store was designed to eliminate. See
+`docs/context/blob-store.md` for the full design.
 
 ### Layer 2 — Per-commit manifests (`manifests/`)
 
@@ -64,10 +79,10 @@ A `Manifest` is a sorted list of `(path, content_hash)` pairs for every source
 file at a specific git commit. Manifests are serialized with
 [postcard](https://docs.rs/postcard) and compressed with zstd at level 3.
 
-When Soll starts, `GitCache::resolve_manifest` walks first-parent
-ancestors looking for a usable manifest. It returns a `ResolvedManifest` that
-tells the pipeline exactly which files need verification (ancestor hit) and
-which can be trusted without re-reading (exact hit at HEAD).
+When Soll starts, `GitCache::resolve_manifest` walks first-parent ancestors
+looking for a usable manifest. It returns a `ResolvedManifest` that tells the
+pipeline exactly which files need verification (ancestor hit) and which can be
+trusted without re-reading (exact hit at HEAD).
 
 ### Layer 3 — Git ODB integration
 
@@ -84,18 +99,23 @@ without shelling out to `git`. This powers:
 
 ```
 .git/soll/
-  blobs.redb        # content-addressed fact store (RedbBlobStore)
-  manifests/        # per-commit manifests: <40-hex>.manifest
-  packs/            # CI transfer packs: <40-hex>.pack
+  packs/
+    <seq>-<session>.seg            # immutable per-flush segment files
+    <seq>-compact.seg              # output of a compaction pass
+    .compact.lock                  # PID-aware advisory flock (held during compaction)
+    .tombstones                    # GC-scheduled deletes (merged at next compaction)
+    <40-hex>.pack                  # CI transfer packs (separate concept from .seg)
+  manifests/                       # per-commit manifests: <40-hex>.manifest
+  oid-snapshot.bin                 # per-worktree git index OID snapshot
 ```
 
-The cache lives in the git **common directory** (`git rev-parse --git-common-dir`),
-so it is shared automatically across linked worktrees without any additional
-configuration.
+The `.git/soll/` directory lives in the git **common directory**
+(`git rev-parse --git-common-dir`), so the cache is shared automatically
+across linked worktrees without any additional configuration.
 
 ## Key components
 
-### `BlobCache` trait and `RedbBlobStore`
+### `BlobCache` trait and `SegmentStore`
 
 ```rust
 pub trait BlobCache: Send + Sync {
@@ -106,8 +126,10 @@ pub trait BlobCache: Send + Sync {
 ```
 
 `BlobCache` is the abstraction for content-addressed fact storage. Writes are
-buffered in memory and committed atomically by `flush`. `RedbBlobStore` is the
-production implementation backed by a redb database file.
+buffered in memory and committed as a single segment file by `flush()`.
+`SegmentStore` is the production implementation; it implements `BlobCache`
+with postcard serialization. `GitCache` also implements `BlobCache` and
+delegates to its inner `SegmentStore`.
 
 ### `Manifest` type and filesystem operations
 
@@ -136,11 +158,12 @@ let resolved = cache.resolve_manifest(
     /* max_depth */ 50,
     CACHE_SCHEMA_VERSION,
     &collector_fingerprint,
+    config_hash,
 );
 
 // After processing, persist new blobs and write the manifest for HEAD.
 cache.flush()?;
-cache.write_manifest(&entries, &collector_fingerprint)?;
+cache.write_manifest(&entries, &collector_fingerprint, data)?;
 
 // Check whether the working tree is clean (index matches HEAD tree).
 if cache.is_tree_clean() { ... }
@@ -151,7 +174,9 @@ if cache.is_tree_clean() { ... }
 
 ### Pack format
 
-Packs are self-contained binary bundles for CI cache transfer:
+Packs are self-contained binary bundles for CI cache transfer (a different
+concept from segment files — packs are versioned cross-host artifacts, segments
+are local mmap'd storage):
 
 ```text
 [8 bytes]  magic   = b"FSCPACK\0"
@@ -173,15 +198,28 @@ import_pack(&blob_store, manifests_dir, &pack_path)?;
 
 ### GC
 
-Two complementary strategies keep the cache size in check:
+Three complementary strategies keep the cache size in check:
 
 - **`prune_stale_manifests`** — removes manifest (and pack) files whose
   filesystem mtime is older than a given `Duration`. Conservative: it never
   touches the blob store.
 - **`reachability_gc`** — reads every surviving manifest, builds the union of
-  referenced content hashes, then deletes any blob not in that set.
+  referenced content hashes, then **records tombstones** in
+  `packs/.tombstones` for any blob not in that set. The next compaction
+  honors the tombstones and physically removes the bytes. This
+  deferred-delete pattern resolves the race between GC and concurrent
+  flushers (see SEG-007 in the plan history).
 - **`collect_cache_info`** — returns a `CacheInfo` snapshot (manifest count,
   blob count, pack count, unreferenced blob count) without deleting anything.
+
+## Platform support
+
+The segment store relies on POSIX semantics (mmap that survives unlink,
+advisory `flock`, `kill(pid, 0)` for liveness probing). On non-Unix targets
+`SegmentStore::open` returns `io::ErrorKind::Unsupported`, and `GitCache::open`
+propagates that as `None` so the rest of the pipeline runs without a blob
+cache (the same behavior the legacy implementation exhibited under any cache
+failure).
 
 ## How to use it
 
@@ -196,7 +234,12 @@ fn example(root: &Path, collector_fingerprint: &[u8; 8]) {
     let cache = GitCache::open(root).expect("not a git repo");
 
     // Resolve the best manifest for the current HEAD.
-    let resolved = cache.resolve_manifest(50, CACHE_SCHEMA_VERSION, collector_fingerprint);
+    let resolved = cache.resolve_manifest(
+        50,
+        CACHE_SCHEMA_VERSION,
+        collector_fingerprint,
+        /* config_hash */ 0,
+    );
 
     // Look up a cached fact by content hash.
     if let Some(fact) = cache.get(&[0u8; 8]) {
@@ -208,10 +251,6 @@ fn example(root: &Path, collector_fingerprint: &[u8; 8]) {
 
     // Commit all pending blobs to disk.
     cache.flush().expect("flush failed");
-
-    // Write the manifest for HEAD once all facts are collected.
-    let entries: Vec<(String, [u8; 8])> = vec![];
-    cache.write_manifest(&entries, collector_fingerprint).expect("write_manifest failed");
 }
 ```
 
@@ -226,4 +265,10 @@ cargo xtask verify --filter store
 
 # Full pipeline (fmt + clippy + nextest).
 cargo xtask verify
+
+# Run benches (Criterion).
+cargo bench -p soll-store --bench segment_store
+
+# Quick bench smoke (single iteration per group).
+cargo bench -p soll-store --bench segment_store -- --test
 ```

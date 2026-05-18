@@ -756,7 +756,7 @@
     {
       "id": "SEG-024",
       "title": "Documentation: store README, codebase-context, blob-store deep-dive",
-      "status": "pending",
+      "status": "done",
       "depends_on": [
         "SEG-012",
         "SEG-014"
@@ -788,7 +788,9 @@
         "actionable": "Yes — docs are concrete + the grep test is mechanical.",
         "relevant": "Closes brief §Doc updates required.",
         "timebound": "Yes — single agent session"
-      }
+      },
+      "started_at": "2026-05-18T11:17:48.531829Z",
+      "completed_at": "2026-05-18T11:17:49.135071Z"
     }
   ],
   "phases": [

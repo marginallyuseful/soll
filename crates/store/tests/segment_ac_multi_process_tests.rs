@@ -4,9 +4,9 @@
 //! overlap range; four reader processes (opened AFTER the writers exit)
 //! must see every expected key via `get_with_retry` within a deadline.
 //!
-//! This is the deopt-elimination payoff: under the old RedbBlobStore, the
-//! second writer would silently deopt to no-cache because of the redb
-//! database lock. With the segment store, every writer's flush lands its
+//! This is the deopt-elimination payoff: under the legacy embedded-KV store
+//! the second writer would silently deopt to no-cache because of the
+//! database write lock. With the segment store, every writer's flush lands its
 //! own segment file under `<root>/packs/` and every reader observes them
 //! after the SEG-013 reprepare hook (which `get_with_retry` triggers
 //! automatically).

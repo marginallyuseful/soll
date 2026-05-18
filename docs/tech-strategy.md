@@ -211,11 +211,10 @@ TypeScript workspace topology is discovered by parsing root and nested `package.
 - **Hashing:** Per-file content hashes (SHA-256 or xxHash). Subgraph hashes for efficient cache invalidation.
 
 ### Store
-- Embedded key-value store for graph persistence and caching.
-- Candidates: SQLite (`rusqlite`) or redb (pure Rust).
-  - SQLite: mature, concurrent read support, single-file, widely understood.
-  - redb: zero C dependencies, simpler API, pure Rust.
-- Interface: `key: String → value: Bytes`. Content-hash-based keys.
+- Append-only segment blob store for cached file facts (see `docs/context/blob-store.md`).
+- Format: a directory of immutable mmap'd segment files (`*.seg`) under `<git-common-dir>/soll/packs/`. Writers publish a segment via temp+rename; readers mmap on open.
+- Concurrency: PID-aware advisory `flock` guards compaction; parallel writers and readers cooperate via the same packs/ directory without database locks (this was the deopt root cause under the previous redb-backed store).
+- Interface: 8-byte content-hash key → postcard-encoded `CachedFileFact` bytes, via the `BlobCache` trait.
 - **All stored paths are git-root-relative.** Because paths are never absolute, the cache remains valid when the repo is cloned to a different location, checked out in a different worktree, or used in CI with a different workspace prefix.
 - Cache invalidation: files are re-parsed only when their content hash changes.
 - Incremental updates: only re-process files with changed hashes, then update affected graph edges.
@@ -300,7 +299,7 @@ crates/
   parser/                   # tree-sitter parsing, import/export extraction
   resolver/                 # Per-language module resolution (TypeScript + Rust)
   graph/                    # DAG construction, affected-set, hashing
-  store/                    # KV store trait + backend (SQLite or redb)
+  store/                    # BlobCache trait + segment blob store (mmap'd append-only)
   cli/                      # soll binary, JSON output contract
   core/                     # shared types, error types, string interner
   napi/                     # napi-rs Node.js bindings
@@ -338,7 +337,7 @@ Performance is a first-order concern, not an afterthought. The Rust core must be
 - **String interning:** File paths (always git-root-relative), module specifiers, and symbol names are interned into a global string table. Graph edges and symbol references store interned IDs (u32), not owned strings. Comparisons become integer equality checks.
 - **Borrowed AST traversal:** tree-sitter nodes are traversed in-place over the memory-mapped source. Import/export extraction produces interned IDs and byte-range spans — no intermediate AST copies.
 - **Parallel file processing:** Use `rayon` for parallel parsing and resolution across files. Each file's parse is independent and operates on its own mmap'd region. The graph merge step is the only synchronization point.
-- **Incremental rebuild:** Only re-parse files whose content hash changed. Unchanged files reuse cached graph edges from the KV store. The store itself uses zero-copy reads where the storage backend supports it (redb's zero-copy `get`).
+- **Incremental rebuild:** Only re-parse files whose content hash changed. Unchanged files reuse cached graph edges from the KV store. The store itself uses zero-copy reads: segment lookups slice directly into the mmap'd file region.
 - **Serialization:** Graph serialization to the KV store uses a compact binary format (e.g., `rkyv` for zero-copy deserialization, or `postcard` for compact size). Avoid JSON for internal persistence.
 
 ### Allocation budget

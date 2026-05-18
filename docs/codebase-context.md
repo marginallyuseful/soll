@@ -7,7 +7,7 @@ Static import graph analyzer for TypeScript/TSX, Rust, Kotlin, and PHP. Scopes d
 ```
 git index/diff → discovery → parser → facts → resolver → graph → affected-set
                                                             ↕
-                                                          store (redb at .git/soll/)
+                                                          store (segment files at .git/soll/packs/)
 ```
 
 All paths are git-root-relative (`RootRelativePath`), never absolute.
@@ -18,6 +18,7 @@ All paths are git-root-relative (`RootRelativePath`), never absolute.
 |-------|------|-------------|
 | Data flow | [context/data-flow.md](context/data-flow.md) | Pipeline stages, incremental behavior, path conventions, output contract |
 | Crates | [context/crates.md](context/crates.md) | Dependency graph, per-crate types and responsibilities |
+| Blob store | [context/blob-store.md](context/blob-store.md) | Segment file format, locking, auto-compaction, reprepare, tombstone GC |
 | npm packages | [context/packages.md](context/packages.md) | Adapter packages, napi binding, workspace layout |
 | Code patterns | [context/code-patterns.md](context/code-patterns.md) | Interning, reducers, diagnostics, Vfs, zero-copy, testing |
 | CI pipeline | [context/ci.md](context/ci.md) | Job graph, conditional scoping, publish/deploy flows |
