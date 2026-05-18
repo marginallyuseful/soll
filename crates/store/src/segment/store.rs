@@ -16,8 +16,8 @@ use crate::segment::reader::Segment;
 ///
 /// 16 is the value validated by the spike (`docs/spikes/blob-store/findings.md`):
 /// segment count oscillates 1-16 across 200 sequential flushes, keeping warm
-/// `get` latency in the always-faster regime relative to the previous redb
-/// store.
+/// `get` latency in the always-faster regime relative to the previous redb-
+/// backed store.
 pub const COMPACT_THRESHOLD: usize = 16;
 
 /// Snapshot of all segments visible to this process plus the cached packs/ mtime
@@ -452,6 +452,16 @@ impl SegmentStore {
         // Miss — reprepare and try again
         self.reprepare()?;
         Ok(self.get(key))
+    }
+
+    /// Returns the number of unique keys currently cached across all segments.
+    ///
+    /// Wrapper over `iter_all_keys().len()` exposed for gc.rs::collect_cache_info,
+    /// which reports the blob count as part of its diagnostic snapshot. The
+    /// underlying read takes a single read lock on the segment set; the lock is
+    /// dropped before the count is returned.
+    pub fn count(&self) -> usize {
+        self.iter_all_keys().len()
     }
 
     /// Union of keys across all currently-loaded segments. Used by GC (in `gc.rs`,

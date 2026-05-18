@@ -103,7 +103,7 @@ fn resolve_manifest_ancestor_hit() {
         )
         .unwrap();
 
-    // Drop first cache to release redb lock before re-opening.
+    // Drop first cache to release file handles before re-opening.
     drop(cache);
 
     std::fs::write(root.join("b.ts"), "export const b = 2;").unwrap();

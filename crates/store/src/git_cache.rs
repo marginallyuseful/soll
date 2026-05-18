@@ -4,7 +4,7 @@
 //! lives inside `.git/soll/` (shared across worktrees via the git common dir)
 //! and provides:
 //!
-//! - **Blob storage** via [`RedbBlobStore`] for content-addressed file facts
+//! - **Blob storage** via [`SegmentStore`] for content-addressed file facts
 //! - **Manifest resolution** with commit ancestry walking for incremental cache hits
 //! - **Dirty-tree detection** by comparing git index OIDs against HEAD tree OIDs
 //!
@@ -12,9 +12,10 @@
 //!
 //! ```text
 //! .git/soll/
-//!   manifests/     # per-commit manifest files
-//!   packs/         # pack files for CI transfer
-//!   blobs.redb     # content-addressed fact store
+//!   manifests/        # per-commit manifest files
+//!   packs/            # CI pack files (.pack) AND segment-store blobs (.seg)
+//!     .compact.lock   # advisory lock held during background compaction
+//!     .tombstones     # pending GC deletions (merged at next compaction)
 //! ```
 
 use std::path::{Path, PathBuf};
@@ -22,8 +23,8 @@ use std::path::{Path, PathBuf};
 use soll_git_index::GitIndex;
 use soll_git_odb::GitOdb;
 
-use crate::blob_store::RedbBlobStore;
 use crate::manifest::{read_manifest, write_manifest};
+use crate::segment::store::SegmentStore;
 use crate::traits::BlobCache;
 use crate::types::{
     CachedFileFact, Manifest, ResolutionCacheEntry, ResolvedManifest, CACHE_SCHEMA_VERSION,
@@ -60,8 +61,8 @@ pub struct ManifestWriteData {
 /// The cache directory is placed inside `.git/soll/` in the git common
 /// directory, so it is automatically shared across worktrees.
 pub struct GitCache {
-    /// Content-addressed fact store backed by redb.
-    blob_store: RedbBlobStore,
+    /// Content-addressed fact store backed by segment files.
+    blob_store: std::sync::Arc<SegmentStore>,
     /// Directory containing per-commit manifest files.
     manifests_dir: PathBuf,
     /// Directory for pack files used in CI artifact transfer.
@@ -77,8 +78,8 @@ pub struct GitCache {
 impl GitCache {
     /// Open (or create) a git cache for the repository at `root`.
     ///
-    /// Locates the git common directory, creates the `.git/soll/{manifests,packs}`
-    /// directory tree if it does not already exist, and opens the redb blob store.
+    /// Locates the git common directory, creates the \`.git/soll/{manifests,packs}\`
+    /// directory tree if it does not already exist, and opens the segment store.
     ///
     /// Returns `None` if `root` is not inside a git repository or if any of the
     /// underlying stores fail to initialize.
@@ -93,7 +94,7 @@ impl GitCache {
         std::fs::create_dir_all(&manifests_dir).ok()?;
         std::fs::create_dir_all(&packs_dir).ok()?;
 
-        let blob_store = RedbBlobStore::open(soll_dir.join("blobs.redb"))?;
+        let blob_store = SegmentStore::open(&soll_dir).ok()?;
 
         // Resolve the per-worktree git directory for index file access.
         let git_dir = resolve_git_dir(root)?;
@@ -271,9 +272,11 @@ impl GitCache {
 
     /// Borrow the inner content-addressed blob store.
     ///
-    /// Provides direct access to the redb-backed store for callers that need
-    /// to perform bulk reads or writes outside the manifest workflow.
-    pub fn blob_store(&self) -> &RedbBlobStore {
+    /// Provides direct access to the segment-backed store for callers that need
+    /// to perform bulk reads or writes outside the manifest workflow (e.g.
+    /// `gc::reachability_gc` operating on raw keys, or the napi rebuild path
+    /// calling `reprepare()`).
+    pub fn blob_store(&self) -> &SegmentStore {
         &self.blob_store
     }
 
@@ -342,19 +345,20 @@ impl GitCache {
 /// This allows `GitCache` to be used as a drop-in `BlobCache` wherever the
 /// trait is expected, without forcing callers to unwrap the inner store.
 impl BlobCache for GitCache {
-    /// Delegate content-hash lookup to the inner `RedbBlobStore`.
+    /// Delegate content-hash lookup to the inner `SegmentStore`.
     fn get(&self, content_hash: &[u8; 8]) -> Option<CachedFileFact> {
-        self.blob_store.get(content_hash)
+        BlobCache::get(&*self.blob_store, content_hash)
     }
 
-    /// Delegate buffered write to the inner `RedbBlobStore`.
+    /// Delegate buffered write to the inner `SegmentStore`.
     fn put(&self, fact: &CachedFileFact) {
-        self.blob_store.put(fact);
+        BlobCache::put(&*self.blob_store, fact);
     }
 
-    /// Delegate flush to the inner `RedbBlobStore`.
+    /// Delegate flush to the inner `SegmentStore` (which also triggers
+    /// background compaction if the segment-count threshold is crossed).
     fn flush(&self) -> Result<(), String> {
-        self.blob_store.flush()
+        BlobCache::flush(&*self.blob_store)
     }
 }
 

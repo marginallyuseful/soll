@@ -14,8 +14,8 @@ use std::collections::HashSet;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
-use crate::blob_store::RedbBlobStore;
 use crate::manifest::{list_manifests, read_manifest};
+use crate::segment::store::SegmentStore;
 
 /// Diagnostic snapshot of the on-disk cache state.
 ///
@@ -114,8 +114,12 @@ pub fn prune_stale_manifests(
 /// Remove blobs from the store that are not referenced by any manifest.
 ///
 /// Reads every manifest in `manifests_dir`, builds the union of all referenced
-/// content hashes, then calls [`RedbBlobStore::keys_not_in`] to find orphaned
-/// blobs and [`RedbBlobStore::delete_keys`] to remove them.
+/// content hashes, then calls [`SegmentStore::keys_not_in`] to find orphaned
+/// blobs and [`SegmentStore::delete_keys`] to remove them.
+///
+/// Note: deletions are tombstone-deferred — `delete_keys` appends to a
+/// `.tombstones` file under `packs/` and the next compaction materializes
+/// the deletes (see SEG-007). This is what closes the GC-vs-flusher race.
 ///
 /// Returns the number of blobs deleted.
 ///
@@ -124,7 +128,7 @@ pub fn prune_stale_manifests(
 /// Returns an error string if:
 /// - the manifests directory cannot be read
 /// - querying or deleting blobs in the store fails
-pub fn reachability_gc(blob_store: &RedbBlobStore, manifests_dir: &Path) -> Result<usize, String> {
+pub fn reachability_gc(blob_store: &SegmentStore, manifests_dir: &Path) -> Result<usize, String> {
     // Build the reachability set: all hashes referenced by any manifest.
     let commits = list_manifests(manifests_dir)?;
     let mut keep: HashSet<[u8; 8]> = HashSet::new();
@@ -136,10 +140,16 @@ pub fn reachability_gc(blob_store: &RedbBlobStore, manifests_dir: &Path) -> Resu
         }
     }
 
-    // Find blobs not reachable from any manifest.
-    let orphans = blob_store.keys_not_in(&keep)?;
+    // Find blobs not reachable from any manifest. SegmentStore::keys_not_in
+    // returns Vec<Key> directly (it's an in-memory scan over already-loaded
+    // segment indices), so there is no fallible step here.
+    let orphans = blob_store.keys_not_in(&keep);
     let count = orphans.len();
-    blob_store.delete_keys(&orphans)?;
+    // SegmentStore::delete_keys records tombstones to packs/.tombstones; the
+    // next compaction physically removes the bytes (SEG-007 tombstone-defer).
+    blob_store
+        .delete_keys(&orphans)
+        .map_err(|e| format!("delete_keys failed: {e}"))?;
 
     Ok(count)
 }
@@ -154,15 +164,16 @@ pub fn reachability_gc(blob_store: &RedbBlobStore, manifests_dir: &Path) -> Resu
 ///
 /// Returns an error string if any directory scan or blob store query fails.
 pub fn collect_cache_info(
-    blob_store: &RedbBlobStore,
+    blob_store: &SegmentStore,
     manifests_dir: &Path,
     packs_dir: &Path,
 ) -> Result<CacheInfo, String> {
     // Count manifests.
     let manifest_count = list_manifests(manifests_dir)?.len();
 
-    // Count blobs.
-    let blob_count = blob_store.count()?;
+    // Count blobs. SegmentStore::count is an in-memory scan; no I/O,
+    // no fallible step.
+    let blob_count = blob_store.count();
 
     // Count pack files.
     let pack_count = count_files_with_extension(packs_dir, ".pack")?;
@@ -177,7 +188,7 @@ pub fn collect_cache_info(
             }
         }
     }
-    let unreferenced_blobs = blob_store.keys_not_in(&keep)?.len();
+    let unreferenced_blobs = blob_store.keys_not_in(&keep).len();
 
     Ok(CacheInfo {
         manifest_count,

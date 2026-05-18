@@ -364,7 +364,7 @@
     {
       "id": "SEG-012",
       "title": "Hard cut: delete RedbBlobStore, drop redb dep, rewire GitCache + gc + pack",
-      "status": "pending",
+      "status": "done",
       "depends_on": [
         "SEG-011"
       ],
@@ -399,7 +399,9 @@
         "actionable": "Yes — mechanical rename + dep removal; signatures from SEG-011.",
         "relevant": "Removes the deopt root cause. Required for AC-7 regression test (SEG-021).",
         "timebound": "Yes — single agent session"
-      }
+      },
+      "started_at": "2026-05-18T10:43:24.523947Z",
+      "completed_at": "2026-05-18T10:43:25.223145Z"
     },
     {
       "id": "SEG-013",
