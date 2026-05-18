@@ -39,7 +39,7 @@ fn flush_empty_is_noop() {
     let seg_files: Vec<_> = std::fs::read_dir(&packs_dir)
         .unwrap()
         .filter_map(Result::ok)
-        .filter(|e| e.path().extension().map_or(false, |ext| ext == "seg"))
+        .filter(|e| e.path().extension().is_some_and(|ext| ext == "seg"))
         .collect();
 
     assert_eq!(
@@ -64,7 +64,7 @@ fn flush_emits_one_segment_file() {
     let seg_files: Vec<_> = std::fs::read_dir(&packs_dir)
         .unwrap()
         .filter_map(Result::ok)
-        .filter(|e| e.path().extension().map_or(false, |ext| ext == "seg"))
+        .filter(|e| e.path().extension().is_some_and(|ext| ext == "seg"))
         .collect();
 
     assert_eq!(

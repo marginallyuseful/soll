@@ -3,11 +3,22 @@
 use parking_lot::{Mutex, RwLock};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
+use std::thread::JoinHandle;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::segment::format::Key;
 use crate::segment::reader::Segment;
+
+/// Auto-compaction threshold: when `SegmentStore::segment_count() > this`,
+/// `SegmentStore::flush` spawns a single background compactor thread
+/// (`maybe_compact_async`).
+///
+/// 16 is the value validated by the spike (`docs/spikes/blob-store/findings.md`):
+/// segment count oscillates 1-16 across 200 sequential flushes, keeping warm
+/// `get` latency in the always-faster regime relative to the previous redb
+/// store.
+pub const COMPACT_THRESHOLD: usize = 16;
 
 /// Snapshot of all segments visible to this process plus the cached packs/ mtime
 /// used to debounce reprepare() calls (brainstorm-E).
@@ -33,6 +44,16 @@ pub struct SegmentStore {
     /// Set true when this process emits a new segment so reprepare() short-circuits
     /// without trusting filesystem mtime granularity (brainstorm E). Defaults false.
     self_flushed: Mutex<bool>,
+    /// Weak self-reference used by `flush()` to upgrade to an `Arc<SegmentStore>`
+    /// and spawn the background compactor with a strong reference. The strong
+    /// reference keeps the store alive for the duration of the compaction even
+    /// if the original `Arc` is dropped before the thread joins; `Drop` joins
+    /// before the destructor returns, so this is belt-and-braces.
+    self_weak: Weak<SegmentStore>,
+    /// Background compaction handle. Coalesced via `Mutex<Option<...>>`:
+    /// at most one inflight compactor per process. `Drop` joins this handle
+    /// so processes never exit mid-compaction.
+    compactor_handle: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl SegmentStore {
@@ -46,7 +67,7 @@ impl SegmentStore {
     /// On Unix this is the canonical entry point; on non-Unix targets a sibling
     /// stub (added in SEG-014) returns ErrorKind::Unsupported so GitCache::open
     /// falls through to no-cache.
-    pub fn open(root: &Path) -> std::io::Result<Self> {
+    pub fn open(root: &Path) -> std::io::Result<Arc<Self>> {
         let packs_dir = root.join("packs");
         fs::create_dir_all(&packs_dir)?;
 
@@ -88,14 +109,26 @@ impl SegmentStore {
         };
 
         let session_id = generate_session_id();
+        let root_buf = root.to_path_buf();
+        let mut set_opt = Some(set);
 
-        Ok(Self {
-            root: root.to_path_buf(),
-            set: RwLock::new(set),
-            pending: Mutex::new(Vec::new()),
-            session_id,
-            self_flushed: Mutex::new(false),
-        })
+        // Use Arc::new_cyclic so the store can hold a Weak<Self> and self-trigger
+        // background compaction from `flush()` without forcing every method to
+        // take `Arc<Self>`. The closure runs once; we move our prepared state in.
+        Ok(Arc::new_cyclic(|weak: &Weak<SegmentStore>| {
+            let set = set_opt
+                .take()
+                .expect("new_cyclic closure runs exactly once");
+            SegmentStore {
+                root: root_buf.clone(),
+                set: RwLock::new(set),
+                pending: Mutex::new(Vec::new()),
+                session_id,
+                self_flushed: Mutex::new(false),
+                self_weak: weak.clone(),
+                compactor_handle: Mutex::new(None),
+            }
+        }))
     }
 
     /// Returns the root path of this store.
@@ -211,7 +244,118 @@ impl SegmentStore {
             *flag = true;
         }
 
+        // Trigger background compaction if we crossed the threshold. Upgrades
+        // self_weak to a strong Arc<Self> so the spawned thread can outlive
+        // the immediate caller's stack frame.
+        if let Some(arc_self) = self.self_weak.upgrade() {
+            arc_self.maybe_compact_async();
+        }
+
         Ok(())
+    }
+
+    /// Spawn (or coalesce with) a background compaction thread iff
+    /// `segment_count() > COMPACT_THRESHOLD`.
+    ///
+    /// Why this exists: brainstorm-D locked "background compaction post-flush"
+    /// as the trigger policy. Synchronous compaction would add 5-50 ms to the
+    /// triggering flush and would be visible to napi consumers awaiting the
+    /// rebuild result. Background trigger keeps wall-time invisible while still
+    /// bounding segment count via the auto-trigger.
+    ///
+    /// How it coalesces: `compactor_handle: Mutex<Option<JoinHandle<()>>>`
+    /// holds at most one inflight handle. Repeated calls observe a live handle
+    /// (`is_finished()` returns false) and return immediately - the existing
+    /// compactor will absorb the additional segments on its next pass. A
+    /// finished handle is cleared so the next call can spawn a fresh thread.
+    ///
+    /// Errors inside the spawned thread are logged via `tracing::warn` and
+    /// never panic the host. The thread captures a `Weak<Self>` and upgrades
+    /// per iteration: this lets external owners drop their `Arc` at any time
+    /// (the next upgrade fails and the thread exits cleanly), while `Drop`
+    /// still joins the handle so processes never exit mid-compaction.
+    ///
+    /// Called from `flush()` at end of a successful flush. Not called at
+    /// `open()` (locked decision D: flush-only triggering keeps the policy
+    /// simple and covers both long-lived napi and short-lived CLI).
+    pub(crate) fn maybe_compact_async(self: &Arc<Self>) {
+        if self.segment_count() <= COMPACT_THRESHOLD {
+            return;
+        }
+
+        let mut handle_slot = self.compactor_handle.lock();
+        // Coalesce: if the previous compactor is still running, do nothing
+        // - it will pick up the segment count growth on its next iteration.
+        if let Some(h) = handle_slot.as_ref() {
+            if !h.is_finished() {
+                return;
+            }
+        }
+        // The previous handle (if any) has finished; clear it before spawning.
+        *handle_slot = None;
+
+        // The thread holds a Weak<Self> so it does NOT keep the SegmentStore
+        // alive. This lets external owners drop their Arc and trigger Drop,
+        // which joins us. Each loop iteration upgrades the Weak; if the upgrade
+        // fails (last external Arc gone), the thread exits cleanly.
+        let weak = Arc::downgrade(self);
+        let handle = std::thread::spawn(move || {
+            // Loop until segment count is bounded or we hit the iteration cap.
+            // Each pass merges everything currently on disk; flushes that land
+            // during the pass create new segments which the next iteration
+            // absorbs. Bounded at 8 iterations so a pathological hot-loop
+            // (e.g. a writer flushing faster than we compact) cannot wedge
+            // the thread.
+            for _ in 0..8 {
+                let store = match weak.upgrade() {
+                    Some(s) => s,
+                    None => break, // store has been dropped; exit cleanly.
+                };
+                if store.segment_count() <= COMPACT_THRESHOLD {
+                    break;
+                }
+                match crate::segment::compactor::compact_with_lock(&store) {
+                    Ok(Some(path)) => {
+                        tracing::debug!(?path, "background compaction pass complete");
+                    }
+                    Ok(None) => {
+                        // Either another process holds the lock, or fewer
+                        // than 2 segments exist. Stop iterating.
+                        break;
+                    }
+                    Err(e) => {
+                        tracing::warn!(error = %e, "background compaction failed");
+                        break;
+                    }
+                }
+                // Drop the strong `store` ref before the next iteration so the
+                // owning thread can run Drop the moment it releases its Arc.
+                drop(store);
+            }
+        });
+        *handle_slot = Some(handle);
+    }
+
+    /// Block until any in-flight background compactor finishes.
+    ///
+    /// Why this exists: the compactor thread holds a strong `Arc<Self>` so it
+    /// outlives the store-dropping caller (this is required so a fire-and-forget
+    /// call like `flush()` from short-lived contexts still completes the
+    /// compaction). Callers that need to observe the post-compaction state on
+    /// disk before dropping their `Arc` (tests, GC drivers, the AC-5 acceptance
+    /// test in SEG-019) call this method to await completion.
+    ///
+    /// Idempotent: returns immediately if no compactor is running.
+    pub fn join_compactor(&self) {
+        let handle = self.compactor_handle.lock().take();
+        if let Some(h) = handle {
+            if let Err(panic_payload) = h.join() {
+                tracing::warn!(
+                    ?panic_payload,
+                    "background compactor thread panicked during join"
+                );
+            }
+        }
     }
 
     /// Re-scan `<root>/packs/` for new segments written by other processes.
@@ -522,6 +666,29 @@ fn generate_session_id() -> u64 {
         .unwrap_or_default()
         .as_nanos() as u64;
     (nanos << 16) ^ pid
+}
+
+/// Joins the background compactor (if any) so a process owning the store
+/// does not exit mid-compaction.
+///
+/// Why join (not detach): an interrupted compaction can leave a `<seq>-compact.seg.tmp`
+/// and a held `.compact.lock` for the next process to clean up. Single compaction
+/// is sub-second on realistic workloads (validated by the spike's
+/// `microbench_compaction` at ~25 ms for 50k entries), so blocking Drop briefly
+/// is the right trade-off.
+impl Drop for SegmentStore {
+    /// The compactor thread only holds a `Weak<Self>`, so Drop fires as soon
+    /// as the last external `Arc<SegmentStore>` is released - even if the
+    /// compactor is still running. We must therefore join the handle here so
+    /// the OS does not tear down the process (and its mmaps, file handles,
+    /// and the `.compact.lock` flock) out from under an in-flight compaction.
+    ///
+    /// Callers that want to observe post-compaction disk state from the same
+    /// thread (without relying on Drop ordering) should call
+    /// `join_compactor()` explicitly before inspecting `packs/`.
+    fn drop(&mut self) {
+        self.join_compactor();
+    }
 }
 
 #[cfg(test)]

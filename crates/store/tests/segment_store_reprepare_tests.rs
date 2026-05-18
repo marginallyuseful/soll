@@ -74,7 +74,7 @@ fn reprepare_skips_when_mtime_unchanged() {
     // Pre-populate with one segment
     let key = [99u8; 8];
     let payload = b"pre-existing".to_vec();
-    externally_write_segment(&packs_dir, &[(key, payload.clone())]).unwrap();
+    externally_write_segment(&packs_dir, &[(key, payload)]).unwrap();
 
     // Open store (will load the pre-existing segment)
     let store = Arc::new(SegmentStore::open(tmp.path()).unwrap());
@@ -199,7 +199,7 @@ fn get_with_retry_short_circuits_after_self_flush() {
     let sentinel_key = [99u8; 8];
     let sentinel_payload = b"sentinel".to_vec();
     let packs_dir = tmp.path().join("packs");
-    externally_write_segment(&packs_dir, &[(sentinel_key, sentinel_payload.clone())]).unwrap();
+    externally_write_segment(&packs_dir, &[(sentinel_key, sentinel_payload)]).unwrap();
 
     // get_with_retry on a key NOT in the store should return None and NOT pick up the sentinel
     let key2 = [20u8; 8];
