@@ -503,7 +503,7 @@
     {
       "id": "SEG-016",
       "title": "AC-1: N-process compaction lock race",
-      "status": "pending",
+      "status": "done",
       "depends_on": [
         "SEG-009"
       ],
@@ -528,7 +528,9 @@
         "actionable": "Yes — direct port; the spike's compact_race.rs is the reference.",
         "relevant": "Brief AC-1.",
         "timebound": "Yes — single agent session"
-      }
+      },
+      "started_at": "2026-05-18T10:49:47.510059Z",
+      "completed_at": "2026-05-18T10:49:48.166889Z"
     },
     {
       "id": "SEG-017",
