@@ -129,6 +129,17 @@ pub fn prune_stale_manifests(
 /// - the manifests directory cannot be read
 /// - querying or deleting blobs in the store fails
 pub fn reachability_gc(blob_store: &SegmentStore, manifests_dir: &Path) -> Result<usize, String> {
+    // SEG-013: rescan packs/ so segments written by concurrent writers (CLI
+    // builds, napi rebuilds) are visible before we compute reachability.
+    // Without this, GC could observe an empty `iter_all_keys()` while another
+    // process has just landed a fresh segment, leading to either spurious
+    // empty work or — worse — tombstoning reachable keys on the next pass
+    // (the manifest scan sees them, the segment scan does not). Debounced by
+    // packs/ mtime so single-process callers do almost no extra work.
+    if let Err(e) = blob_store.reprepare() {
+        tracing::warn!(error = %e, "SegmentStore::reprepare in reachability_gc failed; continuing with current snapshot");
+    }
+
     // Build the reachability set: all hashes referenced by any manifest.
     let commits = list_manifests(manifests_dir)?;
     let mut keep: HashSet<[u8; 8]> = HashSet::new();

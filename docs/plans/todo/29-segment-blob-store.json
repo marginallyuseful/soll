@@ -406,7 +406,7 @@
     {
       "id": "SEG-013",
       "title": "Wire SegmentStore::reprepare() at brainstorm-F entry points",
-      "status": "pending",
+      "status": "done",
       "depends_on": [
         "SEG-012"
       ],
@@ -432,7 +432,9 @@
         "actionable": "Yes — two call sites, both well-located.",
         "relevant": "Closes brainstorm-F. Required for AC-6 multi-process test (SEG-020) and napi soak (SEG-022).",
         "timebound": "Yes — single agent session"
-      }
+      },
+      "started_at": "2026-05-18T10:47:34.182998Z",
+      "completed_at": "2026-05-18T10:47:38.878281Z"
     },
     {
       "id": "SEG-014",

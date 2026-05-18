@@ -147,6 +147,16 @@ impl SollInner {
 
         let git_cache = GitCache::open(&root).map(Arc::new);
 
+        // SEG-013: rescan the segment store on every build entry so segments
+        // written by other processes (parallel CLI invocations, prior daemon
+        // sessions) are visible. Debounced internally via packs/ mtime so
+        // single-process runs pay only a stat() per call.
+        if let Some(ref gc) = git_cache {
+            if let Err(e) = gc.blob_store().reprepare() {
+                eprintln!("soll: SegmentStore::reprepare on build failed ({e}); continuing without rescan");
+            }
+        }
+
         let mut builder =
             soll_graph::cached_builder::CachedGraphBuilder::new(&root, config.clone())
                 .with_manifest_write(true)
@@ -271,6 +281,17 @@ impl SollInner {
     /// `changed_files` are root-relative paths of files that were modified,
     /// added, or deleted.
     pub fn rebuild(&mut self, changed_files: Vec<PathBuf>, vfs: &dyn Vfs) -> JsGraphResult {
+        // SEG-013: rescan the segment store on every rebuild entry. Other
+        // processes (parallel soll invocations, GC drivers, peer daemons) may
+        // have written new segments since the previous build/rebuild. The
+        // reprepare itself is debounced via packs/ mtime so single-process
+        // loops pay only a stat() per call.
+        if let Some(ref gc) = self.git_cache {
+            if let Err(e) = gc.blob_store().reprepare() {
+                eprintln!("soll: SegmentStore::reprepare on rebuild failed ({e}); continuing without rescan");
+            }
+        }
+
         // Update file_set: remove files that no longer exist, add new ones.
         // Changed files may be absolute or root-relative — normalize to
         // root-relative for file_set operations, use original for VFS checks.
