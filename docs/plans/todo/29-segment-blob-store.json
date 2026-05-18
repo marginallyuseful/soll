@@ -535,7 +535,7 @@
     {
       "id": "SEG-017",
       "title": "AC-2 + AC-4: SIGKILL of lock holder and SIGKILL mid-compaction",
-      "status": "pending",
+      "status": "done",
       "depends_on": [
         "SEG-009",
         "SEG-016"
@@ -561,7 +561,9 @@
         "actionable": "Yes — spike has the patterns; PID liveness probe lives in SEG-008 lock.rs.",
         "relevant": "Brief AC-2 + AC-4. Closes plan-phase TODO #5.",
         "timebound": "Yes — single agent session"
-      }
+      },
+      "started_at": "2026-05-18T10:52:34.162044Z",
+      "completed_at": "2026-05-18T10:52:34.793893Z"
     },
     {
       "id": "SEG-018",
