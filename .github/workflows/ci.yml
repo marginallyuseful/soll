@@ -870,7 +870,11 @@ jobs:
           path: ~/.cache/ms-playwright
 
       - name: Install Playwright browsers
-        run: bunx playwright install chromium
+        # Run from sites/landing so bun resolves the same `playwright` package
+        # the test step uses (the workflow root may resolve a different
+        # version, causing the browser version baked into the test runtime
+        # not to match the one downloaded here).
+        run: cd sites/landing && bunx playwright install chromium
 
       - name: Run Playwright tests
         run: cd sites/landing && bun run test:e2e
