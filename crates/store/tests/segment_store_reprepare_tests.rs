@@ -66,23 +66,24 @@ fn reprepare_after_self_flush_is_noop() {
 }
 
 #[test]
-fn reprepare_skips_when_mtime_unchanged() {
+fn reprepare_returns_zero_when_no_new_segments_on_disk() {
     let tmp = TempDir::new().unwrap();
     let packs_dir = tmp.path().join("packs");
     std::fs::create_dir_all(&packs_dir).unwrap();
 
-    // Pre-populate with one segment
+    // Pre-populate with one segment, then open the store so it loads.
     let key = [99u8; 8];
     let payload = b"pre-existing".to_vec();
     externally_write_segment(&packs_dir, &[(key, payload)]).unwrap();
 
-    // Open store (will load the pre-existing segment)
     let store = Arc::new(SegmentStore::open(tmp.path()).unwrap());
     assert_eq!(store.segment_count(), 1);
 
-    // Reprepare should return 0 because mtime is unchanged
+    // Reprepare reads packs/ on every call (the old mtime-equality debounce
+    // was unsound on second-granular filesystems). With no new segments on
+    // disk vs the in-memory set, it must return 0.
     let count = store.reprepare().unwrap();
-    assert_eq!(count, 0, "reprepare should skip when mtime unchanged");
+    assert_eq!(count, 0, "no new segments → reprepare returns 0");
     assert_eq!(
         store.segment_count(),
         1,

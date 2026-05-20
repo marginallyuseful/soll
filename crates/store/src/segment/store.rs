@@ -377,16 +377,25 @@ impl SegmentStore {
 
     /// Re-scan `<root>/packs/` for new segments written by other processes.
     ///
-    /// Debounce (returns Ok(0) without doing work):
-    ///   1. If `self_flushed` is true — this process has emitted the latest
-    ///      visible state, so reprepare is a no-op until the next process restart.
-    ///      (Long-running processes that need to observe peer flushes should call
-    ///      reprepare at well-defined entry points; SEG-013 wires those.)
-    ///   2. If `packs/` mtime equals the cached `packs_mtime` in SegmentSet —
-    ///      the directory hasn't changed since the last open or reprepare.
+    /// Short-circuit: if `self_flushed` is true, this process has emitted the
+    /// latest visible state and any reprepare within the same process is a
+    /// no-op. (Long-running processes that need to observe peer flushes call
+    /// reprepare at well-defined entry points after their own flush is done;
+    /// SEG-013 wires those at napi build/rebuild and reachability_gc.)
     ///
-    /// Otherwise: read_dir packs/, Segment::open each `*.seg` not already in the
-    /// loaded set, append, sort by filename ascending, update cached mtime.
+    /// Otherwise: always `read_dir(packs/)` and compare disk against the in-
+    /// memory segment set. Any `*.seg` on disk that we don't already hold is
+    /// loaded via `Segment::open` and merged into the set.
+    ///
+    /// Why no mtime debounce: the previous implementation short-circuited when
+    /// `current_mtime == set.packs_mtime`, but on second-granular filesystems
+    /// (ext4 with default mount options on some Linux CI runners) a peer's
+    /// rename within the same wall-clock second produces an *unchanged* mtime.
+    /// A debounced reprepare would then miss the new segment silently — the
+    /// exact failure mode SEG-013 was meant to eliminate. The replacement
+    /// (always `read_dir` + set diff) is bounded by `COMPACT_THRESHOLD` (=16)
+    /// in steady state, so the cost is a handful of syscalls per reprepare —
+    /// negligible against the surrounding pipeline work.
     ///
     /// Returns the number of newly loaded segments.
     pub fn reprepare(&self) -> std::io::Result<usize> {
@@ -400,19 +409,16 @@ impl SegmentStore {
 
         let packs_dir = self.root.join("packs");
 
-        // Read current mtime
-        let current_mtime = read_packs_mtime(&packs_dir);
-
-        // Snapshot known paths + check mtime under a SHORT read guard
+        // Snapshot known paths under a SHORT read guard. Drop the guard before
+        // doing any I/O so concurrent readers are not blocked on our scan.
         let known_paths: std::collections::HashSet<PathBuf> = {
             let set = self.set.read();
-            if current_mtime.is_some() && current_mtime == set.packs_mtime {
-                return Ok(0);
-            }
             set.segments.iter().map(|s| s.path.clone()).collect()
-        }; // read guard dropped here
+        };
 
-        // Do the I/O without holding any lock
+        // Do the I/O without holding any lock. Always read_dir — mtime equality
+        // is not a reliable "nothing changed" signal on second-granular
+        // filesystems (see method docblock).
         let mut new_segments: Vec<Arc<Segment>> = Vec::new();
         if packs_dir.exists() {
             for entry in fs::read_dir(&packs_dir)? {
@@ -427,14 +433,21 @@ impl SegmentStore {
             }
         }
 
-        // Re-acquire the write guard ONLY to mutate the set
+        if new_segments.is_empty() {
+            // Refresh the cached mtime so post-compaction state stays
+            // consistent (replace_segments_after_compact also updates it),
+            // but otherwise nothing to do.
+            let mut set = self.set.write();
+            set.packs_mtime = read_packs_mtime(&packs_dir);
+            return Ok(0);
+        }
+
+        // Re-acquire the write guard ONLY to mutate the set.
         let mut set = self.set.write();
         let added = new_segments.len();
-        if added > 0 {
-            set.segments.extend(new_segments);
-            set.segments.sort_by(|a, b| a.path.cmp(&b.path));
-        }
-        set.packs_mtime = current_mtime;
+        set.segments.extend(new_segments);
+        set.segments.sort_by(|a, b| a.path.cmp(&b.path));
+        set.packs_mtime = read_packs_mtime(&packs_dir);
         Ok(added)
     }
 

@@ -153,15 +153,23 @@ loads any segments not already in the list. It is called:
   - `SollInner::build` and `SollInner::rebuild` in `crates/napi/src/graph_api.rs`.
   - `gc::reachability_gc` in `crates/store/src/gc.rs`.
 
-`reprepare()` is debounced two ways so single-process workloads pay almost
-nothing:
+`reprepare()` short-circuits in exactly one case: `self_flushed == true`.
+After a same-process `flush()`, the in-memory segment list contains every
+segment this process has produced and there is nothing for `reprepare` to
+discover from the same process. Long-running processes that need to observe
+peer flushes call `reprepare` again at the well-defined entry points listed
+above (those are the points where a peer might have written something).
 
-- If `self_flushed` is true, the process has emitted the latest visible
-  state. No rescan needed.
-- If `packs/`'s `mtime` is unchanged from the cached value, no rescan needed.
+In every other case `reprepare()` reads `packs/` and diffs the on-disk
+`*.seg` set against the in-memory set; any new file is mmap'd and added. We
+deliberately do *not* short-circuit on `mtime` equality — second-granular
+filesystems (ext4 on some Linux CI runners) can report an unchanged `mtime`
+even when a peer's rename within the same wall-clock second has added a
+new segment, and a debounced `reprepare` would miss it silently — the
+exact failure mode SEG-013 was meant to eliminate. The fallback read is
+bounded by `COMPACT_THRESHOLD` (=16) in steady state, so the cost is a
+handful of syscalls per call.
 
-Otherwise, the directory is scanned, new segments are mmap'd, and the cache
-is updated.
 
 ### Compaction (SEG-009, SEG-010)
 
