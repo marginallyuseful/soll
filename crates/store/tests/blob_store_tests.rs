@@ -1,4 +1,4 @@
-use soll_store::blob_store::RedbBlobStore;
+use soll_store::blob_store::BlobStore;
 use soll_store::traits::BlobCache;
 use soll_store::types::{CachedFileCategory, CachedFileFact, CachedLanguage};
 use tempfile::TempDir;
@@ -19,7 +19,7 @@ fn make_fact(content_hash: [u8; 8]) -> CachedFileFact {
 #[test]
 fn put_get_round_trip() {
     let dir = TempDir::new().unwrap();
-    let store = RedbBlobStore::open(dir.path().join("blobs.redb")).unwrap();
+    let store = BlobStore::open(dir.path().join("blobs")).unwrap();
     let fact = make_fact([0x01; 8]);
     store.put(&fact);
     store.flush().unwrap();
@@ -31,14 +31,14 @@ fn put_get_round_trip() {
 #[test]
 fn get_missing_returns_none() {
     let dir = TempDir::new().unwrap();
-    let store = RedbBlobStore::open(dir.path().join("blobs.redb")).unwrap();
+    let store = BlobStore::open(dir.path().join("blobs")).unwrap();
     assert!(store.get(&[0xFF; 8]).is_none());
 }
 
 #[test]
 fn duplicate_put_is_idempotent() {
     let dir = TempDir::new().unwrap();
-    let store = RedbBlobStore::open(dir.path().join("blobs.redb")).unwrap();
+    let store = BlobStore::open(dir.path().join("blobs")).unwrap();
     let fact = make_fact([0x01; 8]);
     store.put(&fact);
     store.put(&fact);
@@ -49,13 +49,13 @@ fn duplicate_put_is_idempotent() {
 #[test]
 fn persists_across_reopen() {
     let dir = TempDir::new().unwrap();
-    let path = dir.path().join("blobs.redb");
+    let path = dir.path().join("blobs");
     {
-        let store = RedbBlobStore::open(path.clone()).unwrap();
+        let store = BlobStore::open(path.clone()).unwrap();
         store.put(&make_fact([0x42; 8]));
         store.flush().unwrap();
     }
-    let store = RedbBlobStore::open(path).unwrap();
+    let store = BlobStore::open(path).unwrap();
     let retrieved = store.get(&[0x42; 8]).unwrap();
     assert_eq!(retrieved.content_hash, [0x42; 8]);
 }
@@ -63,6 +63,6 @@ fn persists_across_reopen() {
 #[test]
 fn flush_without_puts_is_noop() {
     let dir = TempDir::new().unwrap();
-    let store = RedbBlobStore::open(dir.path().join("blobs.redb")).unwrap();
+    let store = BlobStore::open(dir.path().join("blobs")).unwrap();
     store.flush().unwrap();
 }

@@ -99,7 +99,7 @@ Cycle detection: hard error with full path. Affected-set: full transitive closur
 
 ### store (`soll-store`)
 
-Persisted KV cache. No dependency on core (schema independence). Uses redb, postcard, zstd.
+Persisted KV cache. No dependency on core (schema independence). Uses LMDB (via `heed`), postcard, zstd.
 
 | Type | Role |
 |------|------|

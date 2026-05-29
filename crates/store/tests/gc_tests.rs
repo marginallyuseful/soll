@@ -1,4 +1,4 @@
-use soll_store::blob_store::RedbBlobStore;
+use soll_store::blob_store::BlobStore;
 use soll_store::gc::{collect_cache_info, reachability_gc};
 use soll_store::manifest::write_manifest;
 use soll_store::traits::BlobCache;
@@ -18,8 +18,8 @@ fn make_fact(hash: [u8; 8]) -> CachedFileFact {
     }
 }
 
-fn make_store(dir: &TempDir, name: &str) -> RedbBlobStore {
-    RedbBlobStore::open(dir.path().join(name)).unwrap()
+fn make_store(dir: &TempDir, name: &str) -> BlobStore {
+    BlobStore::open(dir.path().join(name)).unwrap()
 }
 
 fn make_manifests_dir(dir: &TempDir, name: &str) -> std::path::PathBuf {
@@ -31,7 +31,7 @@ fn make_manifests_dir(dir: &TempDir, name: &str) -> std::path::PathBuf {
 #[test]
 fn reachability_gc_removes_unreferenced_blobs() {
     let dir = TempDir::new().unwrap();
-    let store = make_store(&dir, "blobs.redb");
+    let store = make_store(&dir, "blobs");
     let manifests_dir = make_manifests_dir(&dir, "manifests");
 
     // Store 3 blobs.
@@ -72,7 +72,7 @@ fn reachability_gc_removes_unreferenced_blobs() {
 #[test]
 fn reachability_gc_no_orphans() {
     let dir = TempDir::new().unwrap();
-    let store = make_store(&dir, "blobs.redb");
+    let store = make_store(&dir, "blobs");
     let manifests_dir = make_manifests_dir(&dir, "manifests");
 
     // Store 1 blob.
@@ -109,7 +109,7 @@ fn reachability_gc_no_orphans() {
 #[test]
 fn collect_cache_info_reports_counts() {
     let dir = TempDir::new().unwrap();
-    let store = make_store(&dir, "blobs.redb");
+    let store = make_store(&dir, "blobs");
     let manifests_dir = make_manifests_dir(&dir, "manifests");
     // Packs dir exists but is empty.
     let packs_dir = make_manifests_dir(&dir, "packs");

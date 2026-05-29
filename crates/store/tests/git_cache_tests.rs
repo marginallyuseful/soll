@@ -103,7 +103,8 @@ fn resolve_manifest_ancestor_hit() {
         )
         .unwrap();
 
-    // Drop first cache to release redb lock before re-opening.
+    // Drop first cache before re-opening so the next `GitCache::open`
+    // sees the latest manifest layout on disk.
     drop(cache);
 
     std::fs::write(root.join("b.ts"), "export const b = 2;").unwrap();
