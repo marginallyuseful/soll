@@ -157,13 +157,30 @@ impl BlobStore {
         Ok(len as usize)
     }
 
-    /// Open (or create) an LMDB-backed blob store at `dir`.
+    /// Open (or create) an LMDB-backed blob store at `dir` using the
+    /// default 16 GiB map size.
     ///
     /// `dir` is the directory that will hold the LMDB env files
     /// (`data.mdb`, `lock.mdb`). Created if it does not exist. Returns
     /// `None` if env creation, database open, or the initialising
     /// transaction fails.
     pub fn open(dir: PathBuf) -> Option<Self> {
+        Self::open_with_map_size(dir, DEFAULT_MAP_SIZE)
+    }
+
+    /// Open (or create) an LMDB-backed blob store at `dir` with a
+    /// caller-supplied address-space reservation.
+    ///
+    /// `map_size` is the maximum total size of the env (sparse to that
+    /// size on supported filesystems). Almost all callers should use
+    /// [`open`](Self::open); this entry point exists for environments
+    /// with constrained disk address space (e.g. NFS where the file is
+    /// not properly sparse) and for tests that need to provoke
+    /// `MDB_MAP_FULL` deterministically.
+    ///
+    /// Returns `None` if env creation, database open, or the initialising
+    /// transaction fails.
+    pub fn open_with_map_size(dir: PathBuf, map_size: usize) -> Option<Self> {
         std::fs::create_dir_all(&dir).ok()?;
         // SAFETY: LMDB envs use mmap. The caller guarantees `dir` is a
         // regular directory on a local filesystem; soll never forks after
@@ -171,7 +188,7 @@ impl BlobStore {
         // (`GitCache::open` is called once per soll invocation).
         let env = unsafe {
             EnvOpenOptions::new()
-                .map_size(DEFAULT_MAP_SIZE)
+                .map_size(map_size)
                 .max_dbs(2)
                 .open(&dir)
                 .ok()?
@@ -185,6 +202,17 @@ impl BlobStore {
             db,
             pending: Mutex::new(Vec::new()),
         })
+    }
+
+    /// Number of entries currently buffered in `pending` (i.e. `put` but
+    /// not yet successfully flushed).
+    ///
+    /// Exposed primarily for tests that need to verify the
+    /// [`flush`](BlobCache::flush) failure-recovery contract: if a
+    /// flush returns `Err`, the entries it attempted to write remain in
+    /// `pending` and a subsequent successful flush will persist them.
+    pub fn pending_len(&self) -> usize {
+        self.pending.lock().unwrap().len()
     }
 }
 
@@ -217,21 +245,46 @@ impl BlobCache for BlobStore {
     ///
     /// After a successful flush the write buffer is empty. If the buffer
     /// was already empty this is a no-op and returns `Ok(())` immediately.
+    ///
+    /// # Recovery on failure
+    ///
+    /// If the write transaction or its commit fails, the entries this
+    /// call attempted to write are placed back into `pending` so a
+    /// subsequent successful flush can persist them. Because values are
+    /// content-addressed (the key is a hash of the value), interleaving
+    /// with concurrent `put` calls during the failure window is safe:
+    /// duplicates collapse to the same byte-identical entry on retry.
     fn flush(&self) -> Result<(), String> {
+        // Take the current pending batch under the lock. A failed flush
+        // restores it; a successful flush leaves the buffer empty.
         let entries: Vec<([u8; 8], Vec<u8>)> = std::mem::take(&mut *self.pending.lock().unwrap());
         if entries.is_empty() {
             return Ok(());
         }
-        let mut wtxn = self
-            .env
-            .write_txn()
-            .map_err(|e| format!("begin write: {e}"))?;
-        for (hash, data) in &entries {
-            self.db
-                .put(&mut wtxn, hash.as_slice(), data.as_slice())
-                .map_err(|e| format!("put: {e}"))?;
+
+        // Wrap the txn lifecycle so we can put the batch back on any
+        // failure path — begin_write, per-entry put, or final commit.
+        let result = (|| -> Result<(), String> {
+            let mut wtxn = self
+                .env
+                .write_txn()
+                .map_err(|e| format!("begin write: {e}"))?;
+            for (hash, data) in &entries {
+                self.db
+                    .put(&mut wtxn, hash.as_slice(), data.as_slice())
+                    .map_err(|e| format!("put: {e}"))?;
+            }
+            wtxn.commit().map_err(|e| format!("commit: {e}"))?;
+            Ok(())
+        })();
+
+        if let Err(e) = result {
+            // Restore the batch to `pending` so a retry can recover.
+            // Order doesn't matter — keys are content-hashes and values
+            // are byte-identical for the same key.
+            self.pending.lock().unwrap().extend(entries);
+            return Err(e);
         }
-        wtxn.commit().map_err(|e| format!("commit: {e}"))?;
         Ok(())
     }
 }

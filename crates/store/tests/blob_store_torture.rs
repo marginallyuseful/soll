@@ -539,56 +539,60 @@ fn second_open_while_first_alive_returns_none_within_same_process() {
 }
 
 // ───────────────────────────────────────────────────────────────────────────
-// Suspicion A′ — if flush() returns Err, were the entries lost?
-//
-// The current impl `mem::take`s `pending` BEFORE attempting the write txn.
-// If `env.write_txn()` or `wtxn.commit()` fails, those entries are gone
-// from `pending` AND not in the store. This probe forces a flush failure
-// by making the env directory read-only after open and confirms whether
-// a subsequent retry can recover the data.
+// Fix for Finding 1: flush() must preserve `pending` on failure so a
+// subsequent retry can recover the data. We force a deterministic
+// failure by opening with a tiny map_size and writing enough to
+// overflow it.
 // ───────────────────────────────────────────────────────────────────────────
 
-#[cfg(unix)]
 #[test]
-fn flush_failure_drops_pending_irrecoverably() {
-    use std::os::unix::fs::PermissionsExt;
-
+fn flush_failure_preserves_pending_for_retry() {
     let tmp = TempDir::new().unwrap();
-    let path = tmp.path().join("blobs");
-    let store = BlobStore::open(path.clone()).expect("open");
-    let _ = &path;
 
-    store.put(&fact(1, "will-be-lost.ts"));
+    // Tiny map (64 KiB) so we can overflow it deterministically.
+    let store =
+        BlobStore::open_with_map_size(tmp.path().join("blobs"), 64 * 1024).expect("open small");
 
-    // Make data.mdb read-only so the next commit fails.
-    let data_mdb = path.join("data.mdb");
-    let mut perms = std::fs::metadata(&data_mdb).unwrap().permissions();
-    perms.set_mode(0o400);
-    std::fs::set_permissions(&data_mdb, perms).unwrap();
-
-    let result = store.flush();
-
-    // Restore permissions so TempDir cleanup works.
-    let mut perms = std::fs::metadata(&data_mdb).unwrap().permissions();
-    perms.set_mode(0o600);
-    std::fs::set_permissions(&data_mdb, perms).unwrap();
-
-    // We *expect* this to capture the bug: even though flush returned Err,
-    // a retry sees nothing because `pending` was drained at the top.
-    if result.is_err() {
-        let retry = store.flush();
-        let after_retry = store.get(&1u64.to_le_bytes()).is_some();
-        eprintln!(
-            "flush failed as expected; retry={retry:?}; entry visible after retry={after_retry}"
-        );
-        assert!(
-            !after_retry,
-            "BUG: data lost on flush failure -- retry must recover but does not. \
-             Fix: keep `pending` until commit succeeds."
-        );
-    } else {
-        // Permission denial didn't propagate to LMDB on this platform; the
-        // test inconclusive. Document and skip.
-        eprintln!("flush succeeded despite read-only file; probe inconclusive on this FS");
+    // Stage enough data to overflow the map on commit. Each fact is
+    // small (~150 B postcard); 4_000 of them is ~600 KiB ≫ 64 KiB.
+    for i in 0..4_000u64 {
+        store.put(&fact(i, "x.ts"));
     }
+
+    let before = store.pending_len();
+    assert_eq!(
+        before, 4_000,
+        "pending must hold 4_000 entries before flush"
+    );
+
+    let first_attempt = store.flush();
+    assert!(
+        first_attempt.is_err(),
+        "flush into a 64 KiB map with ~600 KiB pending must fail"
+    );
+    eprintln!("first flush err: {first_attempt:?}");
+
+    // Fix #1: after a failed flush, the buffered entries must still be
+    // present in `pending` so a caller can retry (or persist them out
+    // of band). Without this, a transient commit failure silently drops
+    // a build's worth of fact deltas.
+    let after = store.pending_len();
+    assert_eq!(
+        after, before,
+        "after a failed flush, pending must still hold every entry; \
+         had {before} before, now has {after}"
+    );
+
+    // Add one more entry and re-flush; it must still fail (map is still
+    // too small) but pending must now hold 4_001 — proving the old
+    // batch was put back rather than left over from before.
+    store.put(&fact(99_999_999, "plus-one.ts"));
+    let second_attempt = store.flush();
+    assert!(second_attempt.is_err(), "second flush must also fail");
+    assert_eq!(
+        store.pending_len(),
+        4_001,
+        "after a second failed flush with one extra put, pending must hold 4_001 \
+         (proves entries are being put back, not just persisting from before)"
+    );
 }
