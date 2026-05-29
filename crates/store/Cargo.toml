@@ -20,3 +20,10 @@ soll-git-index = { path = "../git-index" }
 [dev-dependencies]
 tempfile = "3"
 zstd = "0.13"
+rayon = "1"
+
+[[bin]]
+name = "blob_store_torture_helper"
+path = "tests/bin/blob_store_torture_helper.rs"
+test = false
+doc = false
