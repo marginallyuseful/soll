@@ -212,9 +212,7 @@ TypeScript workspace topology is discovered by parsing root and nested `package.
 
 ### Store
 - Embedded key-value store for graph persistence and caching.
-- Candidates: SQLite (`rusqlite`) or redb (pure Rust).
-  - SQLite: mature, concurrent read support, single-file, widely understood.
-  - redb: zero C dependencies, simpler API, pure Rust.
+- Backend: LMDB via [`heed`](https://docs.rs/heed). Chosen for its N-readers + 1-writer concurrent model across processes (shared reader table mmap'd into `lock.mdb`), which is necessary for safely sharing the cache between simultaneous `soll` invocations (CI matrix, watcher alongside CLI, parallel `soll_inspect` tool calls). Pure-Rust alternatives (redb) take a process-exclusive `flock` and force concurrent processes into a cold-rebuild deopt.
 - Interface: `key: String → value: Bytes`. Content-hash-based keys.
 - **All stored paths are git-root-relative.** Because paths are never absolute, the cache remains valid when the repo is cloned to a different location, checked out in a different worktree, or used in CI with a different workspace prefix.
 - Cache invalidation: files are re-parsed only when their content hash changes.
@@ -300,7 +298,7 @@ crates/
   parser/                   # tree-sitter parsing, import/export extraction
   resolver/                 # Per-language module resolution (TypeScript + Rust)
   graph/                    # DAG construction, affected-set, hashing
-  store/                    # KV store trait + backend (SQLite or redb)
+  store/                    # KV store trait + LMDB backend (via heed)
   cli/                      # soll binary, JSON output contract
   core/                     # shared types, error types, string interner
   napi/                     # napi-rs Node.js bindings
@@ -338,7 +336,7 @@ Performance is a first-order concern, not an afterthought. The Rust core must be
 - **String interning:** File paths (always git-root-relative), module specifiers, and symbol names are interned into a global string table. Graph edges and symbol references store interned IDs (u32), not owned strings. Comparisons become integer equality checks.
 - **Borrowed AST traversal:** tree-sitter nodes are traversed in-place over the memory-mapped source. Import/export extraction produces interned IDs and byte-range spans — no intermediate AST copies.
 - **Parallel file processing:** Use `rayon` for parallel parsing and resolution across files. Each file's parse is independent and operates on its own mmap'd region. The graph merge step is the only synchronization point.
-- **Incremental rebuild:** Only re-parse files whose content hash changed. Unchanged files reuse cached graph edges from the KV store. The store itself uses zero-copy reads where the storage backend supports it (redb's zero-copy `get`).
+- **Incremental rebuild:** Only re-parse files whose content hash changed. Unchanged files reuse cached graph edges from the KV store. The store itself uses zero-copy reads where the storage backend supports it (LMDB's mmap-backed `get` returns slices into the mapped file).
 - **Serialization:** Graph serialization to the KV store uses a compact binary format (e.g., `rkyv` for zero-copy deserialization, or `postcard` for compact size). Avoid JSON for internal persistence.
 
 ### Allocation budget

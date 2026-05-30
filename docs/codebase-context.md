@@ -7,7 +7,7 @@ Static import graph analyzer for TypeScript/TSX, Rust, Kotlin, and PHP. Scopes d
 ```
 git index/diff → discovery → parser → facts → resolver → graph → affected-set
                                                             ↕
-                                                          store (redb at .git/soll/)
+                                                          store (LMDB at .git/soll/)
 ```
 
 All paths are git-root-relative (`RootRelativePath`), never absolute.

@@ -14,7 +14,7 @@ use std::collections::HashSet;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
-use crate::blob_store::RedbBlobStore;
+use crate::blob_store::BlobStore;
 use crate::manifest::{list_manifests, read_manifest};
 
 /// Diagnostic snapshot of the on-disk cache state.
@@ -114,8 +114,8 @@ pub fn prune_stale_manifests(
 /// Remove blobs from the store that are not referenced by any manifest.
 ///
 /// Reads every manifest in `manifests_dir`, builds the union of all referenced
-/// content hashes, then calls [`RedbBlobStore::keys_not_in`] to find orphaned
-/// blobs and [`RedbBlobStore::delete_keys`] to remove them.
+/// content hashes, then calls [`BlobStore::keys_not_in`] to find orphaned
+/// blobs and [`BlobStore::delete_keys`] to remove them.
 ///
 /// Returns the number of blobs deleted.
 ///
@@ -124,7 +124,7 @@ pub fn prune_stale_manifests(
 /// Returns an error string if:
 /// - the manifests directory cannot be read
 /// - querying or deleting blobs in the store fails
-pub fn reachability_gc(blob_store: &RedbBlobStore, manifests_dir: &Path) -> Result<usize, String> {
+pub fn reachability_gc(blob_store: &BlobStore, manifests_dir: &Path) -> Result<usize, String> {
     // Build the reachability set: all hashes referenced by any manifest.
     let commits = list_manifests(manifests_dir)?;
     let mut keep: HashSet<[u8; 8]> = HashSet::new();
@@ -154,7 +154,7 @@ pub fn reachability_gc(blob_store: &RedbBlobStore, manifests_dir: &Path) -> Resu
 ///
 /// Returns an error string if any directory scan or blob store query fails.
 pub fn collect_cache_info(
-    blob_store: &RedbBlobStore,
+    blob_store: &BlobStore,
     manifests_dir: &Path,
     packs_dir: &Path,
 ) -> Result<CacheInfo, String> {

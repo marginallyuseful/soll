@@ -30,7 +30,7 @@ discovery / git index
         │  CachedFileFact
         ▼
   soll-store ◄──── .git/soll/
-   GitCache              ├── blobs.redb        (RedbBlobStore)
+   GitCache              ├── blobs/            (BlobStore, LMDB env)
         │                ├── manifests/         (per-commit Manifest files)
         │                └── packs/             (CI transfer packs)
         │
@@ -48,11 +48,17 @@ that have not changed.
 
 The cache is built from three complementary layers:
 
-### Layer 1 — Content-addressed blob store (`blobs.redb`)
+### Layer 1 — Content-addressed blob store (`blobs/`)
 
-Each `CachedFileFact` is stored under its 8-byte content hash inside a
-[redb](https://docs.rs/redb) embedded database. Facts are written in a single
+Each `CachedFileFact` is stored under its 8-byte content hash inside an LMDB
+environment (via [heed](https://docs.rs/heed)). Facts are written in a single
 transaction on `flush`, so partial writes never corrupt the store.
+
+LMDB is used (rather than e.g. redb) because it supports N concurrent readers
+plus 1 concurrent writer across processes by design — coordinated by a shared
+reader table mmap'd into `lock.mdb`. This lets two `soll` processes touching
+the same cache (CI matrix, watcher alongside CLI, parallel `soll_inspect`
+calls) coexist without either falling through to a cold reparse.
 
 Because blobs are keyed by content — not by path — the same parsed fact is
 automatically reused whenever two files (or the same file at different commits)
@@ -84,7 +90,9 @@ without shelling out to `git`. This powers:
 
 ```
 .git/soll/
-  blobs.redb        # content-addressed fact store (RedbBlobStore)
+  blobs/            # content-addressed fact store (BlobStore, LMDB env)
+    data.mdb
+    lock.mdb
   manifests/        # per-commit manifests: <40-hex>.manifest
   packs/            # CI transfer packs: <40-hex>.pack
 ```
@@ -95,7 +103,7 @@ configuration.
 
 ## Key components
 
-### `BlobCache` trait and `RedbBlobStore`
+### `BlobCache` trait and `BlobStore`
 
 ```rust
 pub trait BlobCache: Send + Sync {
@@ -106,8 +114,8 @@ pub trait BlobCache: Send + Sync {
 ```
 
 `BlobCache` is the abstraction for content-addressed fact storage. Writes are
-buffered in memory and committed atomically by `flush`. `RedbBlobStore` is the
-production implementation backed by a redb database file.
+buffered in memory and committed atomically by `flush`. `BlobStore` is the
+production implementation backed by an LMDB environment (via `heed`).
 
 ### `Manifest` type and filesystem operations
 

@@ -1,4 +1,4 @@
-use soll_store::blob_store::RedbBlobStore;
+use soll_store::blob_store::BlobStore;
 use soll_store::manifest::{read_manifest, write_manifest};
 use soll_store::pack::{export_pack, import_pack};
 use soll_store::traits::BlobCache;
@@ -18,8 +18,8 @@ fn make_fact(hash: [u8; 8]) -> CachedFileFact {
     }
 }
 
-fn make_store(dir: &TempDir, name: &str) -> RedbBlobStore {
-    RedbBlobStore::open(dir.path().join(name)).unwrap()
+fn make_store(dir: &TempDir, name: &str) -> BlobStore {
+    BlobStore::open(dir.path().join(name)).unwrap()
 }
 
 fn make_manifests_dir(dir: &TempDir, name: &str) -> std::path::PathBuf {
@@ -31,7 +31,7 @@ fn make_manifests_dir(dir: &TempDir, name: &str) -> std::path::PathBuf {
 #[test]
 fn full_pack_round_trip() {
     let dir = TempDir::new().unwrap();
-    let src_store = make_store(&dir, "src_blobs.redb");
+    let src_store = make_store(&dir, "src_blobs_dir");
     let manifests_dir = make_manifests_dir(&dir, "manifests");
 
     let commit: [u8; 20] = [0x01; 20];
@@ -69,7 +69,7 @@ fn full_pack_round_trip() {
     assert!(pack_path.exists());
 
     // Import into a fresh destination store.
-    let dst_store = make_store(&dir, "dst_blobs.redb");
+    let dst_store = make_store(&dir, "dst_blobs_dir");
     let dst_manifests = make_manifests_dir(&dir, "dst_manifests");
     import_pack(&dst_store, &dst_manifests, &pack_path).unwrap();
 
@@ -87,7 +87,7 @@ fn full_pack_round_trip() {
 #[test]
 fn thin_pack_excludes_base_blobs() {
     let dir = TempDir::new().unwrap();
-    let src_store = make_store(&dir, "src_blobs.redb");
+    let src_store = make_store(&dir, "src_blobs_dir");
     let manifests_dir = make_manifests_dir(&dir, "manifests");
 
     let base_commit: [u8; 20] = [0xBB; 20];
@@ -148,7 +148,7 @@ fn thin_pack_excludes_base_blobs() {
     .unwrap();
 
     // Import into destination that already has blob 0x01.
-    let dst_store = make_store(&dir, "dst_blobs.redb");
+    let dst_store = make_store(&dir, "dst_blobs_dir");
     dst_store.put(&make_fact([0x01; 8]));
     dst_store.flush().unwrap();
     let dst_manifests = make_manifests_dir(&dir, "dst_manifests");
@@ -166,7 +166,7 @@ fn thin_pack_excludes_base_blobs() {
 #[test]
 fn import_pack_rejects_wrong_magic() {
     let dir = TempDir::new().unwrap();
-    let store = make_store(&dir, "blobs.redb");
+    let store = make_store(&dir, "blobs");
     let manifests = make_manifests_dir(&dir, "manifests");
     let bad_path = dir.path().join("bad.pack");
     std::fs::write(&bad_path, b"BADMAGIC\x01\x00\x00\x00somedata").unwrap();
@@ -179,7 +179,7 @@ fn import_pack_rejects_wrong_magic() {
 #[test]
 fn import_pack_rejects_wrong_version() {
     let dir = TempDir::new().unwrap();
-    let store = make_store(&dir, "blobs.redb");
+    let store = make_store(&dir, "blobs");
     let manifests = make_manifests_dir(&dir, "manifests");
     let bad_path = dir.path().join("bad_ver.pack");
     // Correct magic, version = 99 (u32 LE).

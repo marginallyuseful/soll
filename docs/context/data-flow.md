@@ -5,7 +5,7 @@
 ```
 git index/diff → discovery → parser → facts → resolver → graph → affected-set
                                                             ↕
-                                                          store (redb at .git/soll/)
+                                                          store (LMDB at .git/soll/)
 ```
 
 ## Stages
@@ -20,7 +20,7 @@ git index/diff → discovery → parser → facts → resolver → graph → aff
 
 5. **Graph** (`soll-graph`) — assembles `ImportGraph` DAG via reducer pipeline. Nodes = files, edges = symbol-level or file-level imports. Cycle detection (hard error). Affected-set = full transitive closure from changed files (BFS, no depth cutoff).
 
-6. **Store** (`soll-store`) — persists `CachedFileFact` and graph edges in redb (embedded KV store at `.git/soll/`). Keys are content-hash-based. Only re-parses files whose hash changed. Pack format (zstd) for CI cache seeding.
+6. **Store** (`soll-store`) — persists `CachedFileFact` and graph edges in LMDB via `heed` (embedded KV store at `.git/soll/blobs/`). Keys are content-hash-based. Only re-parses files whose hash changed. Pack format (zstd) for CI cache seeding.
 
 ## Path convention
 
