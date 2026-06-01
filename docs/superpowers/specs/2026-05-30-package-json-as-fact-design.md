@@ -21,10 +21,13 @@ This work has no user-visible behaviour change. It's a structural cleanup that f
 Soll's structure is **discovery → parse → facts → reducers → graph**. The facts crate has a first-class mechanism for parsing structured config files:
 
 - A collector declares a `data_file_filter` glob.
-- The pipeline parses matching files to `serde_json::Value` and hands them to the collector via `AstContext::Json { value }`.
+- The pipeline parses matching files to `serde_json::Value` (transient — lives only for the duration of one collector invocation) and hands them to the collector via `AstContext::Json { value }`.
 - The collector returns typed annotations attached to the file's `FileFact`.
-- `FileFact` is cached as `CachedFileFact` in the content-hash-keyed KV store (`crates/store/`), persistent across processes.
+- `FileFact` is cached as `CachedFileFact` in the content-hash-keyed KV store (`crates/store/`), persistent across processes. **The cached payload is the typed annotation** (postcard-serialised); the `serde_json::Value` is never stored.
+- On a subsequent run with unchanged file content, the pipeline does **not** parse the JSON — it deserialises the cached postcard blob directly to the typed annotation. The parse cost is paid exactly once per content hash, ever.
 - Reducers read the typed annotation from `FactsMap`.
+
+**Why route `package.json` through this rather than parsing fresh:** the win is the persistent cache and the deserialise-only fast path. In principle the parse is also shared across collectors that match the same file, but `**/package.json` has only one matcher (ours) so that benefit is theoretical here. The real win is the cache.
 
 Collectors already using this pattern: `bun_config`, `jest_config`, `vitest_config`, `vite_config`, `playwright_config`, `tsconfig_dep`. All produce typed annotations from parsed JSON.
 
@@ -157,7 +160,53 @@ This matches the existing pattern for implicit collectors (e.g., the `tsconfig_d
 
 ### Consumers read from `FactsMap`
 
-Every consumer that today calls `PackageJson::from_path` or rolls its own `serde_json::from_str` is rewritten to read the typed annotation from `FactsMap`:
+The `PackageJson` annotation lives on **the manifest file's own `FileFact`** — exactly one annotation per `package.json`, not duplicated onto importing source files. Consumers locate the relevant manifest by walking up the importer's directory chain and looking up `<ancestor>/package.json` in the path interner. Two cases:
+
+- **`FileId` is interned for that path** — the manifest exists and is part of the workspace. `facts.get(file_id)` returns its `FileFact`; the typed annotation is extracted from there.
+- **No `FileId` interned** — the manifest doesn't exist (the discovery layer would have interned it if it did). Walk continues up to the next ancestor.
+
+The interner doubles as the negative cache. No per-directory `HashMap<PathBuf, Option<...>>` is needed — a significant simplification over the current `PackageImportsReducer`, which maintains its own negative-cache map for exactly this purpose.
+
+The walk-up-and-probe pattern is **not specific to `package.json`** — it's the same shape used to find the nearest `tsconfig.json`, `bunfig.toml`, or any other config file. We generalise it as a primitive in `crates/core/src/path.rs`:
+
+```rust
+/// Walks up from `start`, probing `<ancestor>/<filename>` in the interner.
+/// Returns the FileId of the first match, or None if no ancestor contains
+/// the named file. The interner's keyspace is the set of discovered workspace
+/// files; an absent path means the named file does not exist in this branch.
+pub fn nearest_ancestor_file(
+    interner: &Interner,
+    start: &Path,
+    filename: &str,
+) -> Option<FileId>;
+```
+
+Lives as a free function in `path.rs` rather than a method on `Interner`: the interner is currently a pure string-interning datastructure with no filesystem semantics, and keeping it that way preserves the layering. Same call ergonomics either way (`path::nearest_ancestor_file(...)` vs `interner.nearest_ancestor_file(...)`).
+
+Worst case is O(workspace depth) interner lookups, all O(1); typical case is 1–2 hops before a hit.
+
+On top of that primitive, two `PackageJson`-typed helpers live next to `PackageJson` in `crates/core/`:
+
+```rust
+/// Lookup by manifest FileId. O(1) when the caller already knows the id.
+pub fn package_json_for<'a>(facts: &'a FactsMap, id: FileId) -> Option<&'a PackageJson>;
+
+/// Walk up from `start` to find the nearest `package.json` and return its parsed form.
+pub fn nearest_package_json<'a>(
+    facts: &'a FactsMap,
+    interner: &Interner,
+    start: &Path,
+) -> Option<&'a PackageJson> {
+    let id = nearest_ancestor_file(interner, start, "package.json")?;
+    package_json_for(facts, id)
+}
+```
+
+Reducers like `PackageImportsReducer` end up calling `nearest_package_json`. The generalisation lets future work (e.g., the inevitable `nearest_tsconfig`) reuse the primitive without duplicating walk logic; that refactor is out of scope here but explicitly unblocked.
+
+For consumers that already have a `FileId` for the importer (most reducers do, since `FactsMap` keys are `FileId`s), a `nearest_package_json_by_id(facts, interner, importer_id)` thin wrapper resolves the id to a path first.
+
+Direct access also exists for call sites that already hold the manifest's `FileId` (e.g., the workspace-discovery flow, which iterates over known manifests):
 
 ```rust
 let pkg: &PackageJson = facts
@@ -165,13 +214,7 @@ let pkg: &PackageJson = facts
     .and_then(|f| f.annotations.get::<PackageJson>(PACKAGE_JSON_KEY))?;
 ```
 
-A small typed helper lives next to `PackageJson` in `crates/core/`:
-
-```rust
-pub fn package_json_for<'a>(facts: &'a FactsMap, id: FileId) -> Option<&'a PackageJson>;
-```
-
-so call sites don't repeat the boilerplate.
+In practice the typed helpers above wrap this; consumers don't see the raw annotation lookup.
 
 Consumers migrated in this work:
 - `crates/resolver/src/package_json_discovery.rs` — workspace discovery.
@@ -217,6 +260,8 @@ Approximate total: ~100 lines deleted, ~50 lines added (collector + `Workspaces`
 
 - **Annotation-typed access.** `package_json_for(facts, id) -> Option<&PackageJson>` helper next to `PackageJson` in `crates/core/`, so call sites don't repeat the `annotations.get::<PackageJson>(PACKAGE_JSON_KEY)` boilerplate.
 
+- **Generalised ancestor walk.** `path::nearest_ancestor_file(interner, start, filename) -> Option<FileId>` in `crates/core/src/path.rs`. The bespoke ancestor walk in `PackageImportsReducer::resolve` (the `for ancestor in dir.ancestors() { let pkg = ancestor.join("package.json"); ... }` loop) is replaced by a one-liner call. Future config-file lookups (tsconfig, bunfig) get to reuse the primitive instead of open-coding the walk.
+
 - **`PackageImportsReducer` loses `cache_scope()`.** The method exists today purely to declare which slot of `ReducerCache` this reducer owns. With facts as the cache, the reducer has no `ReducerCache` slot. The trait method either becomes optional (default `None`) on the reducer trait, or this reducer returns a sentinel — decided during implementation based on how it's read.
 
 - **`package_json_discovery.rs` shrinks dramatically.** Once `extract_workspace_patterns` and the ad-hoc parse are gone, the file is mostly `expand_workspace_globs` glue. Worth considering whether `PackageJsonWorkspaceDiscovery` collapses into a thin function in `workspace_util.rs` instead of being its own file. Decided during implementation.
@@ -247,8 +292,9 @@ The branch lands as a sequence of independently-shippable commits:
 1. **Move `PackageJson` to `crates/core/`.** Pure relocation. All `use` paths updated. `from_path` and `from_json_value` both present at this point (during transition).
 2. **Add new fields** (`workspaces`, `peer_dependencies`) + `Workspaces` enum. Unit tests for each.
 3. **Land `PackageJsonCollector`** + `PACKAGE_JSON_KEY` annotation key + `TypeTag::PackageJson` registration. Conditional registration via `needs_package_json(config)`.
-4. **Migrate consumers off `from_path`.** Rewrite `package_json_discovery.rs`, `workspace_util.rs`, `typescript.rs`, `package_imports.rs`, `package_manager.rs` to read from `FactsMap`. Rewrite `lockfile/composite.rs` to use `from_json_value` synchronously. Delete `from_path`. Delete the local `PackageJsonCache` in `package_imports.rs`.
-5. **Cleanup pass.** Collapse `package_json_discovery.rs` if it becomes one function. Remove dead diagnostic codes.
+4. **Add `path::nearest_ancestor_file` + `package_json_for` + `nearest_package_json` helpers** in `crates/core/`. Unit-test against fixtures that vary the workspace depth.
+5. **Migrate consumers off `from_path`.** Rewrite `package_json_discovery.rs`, `workspace_util.rs`, `typescript.rs`, `package_imports.rs`, `package_manager.rs` to read from `FactsMap` via the new helpers. Rewrite `lockfile/composite.rs` to use `from_json_value` synchronously. Delete `from_path`. Delete the local `PackageJsonCache` in `package_imports.rs` (its bespoke walk + negative cache collapse into a single `nearest_package_json` call).
+6. **Cleanup pass.** Collapse `package_json_discovery.rs` if it becomes one function. Remove dead diagnostic codes.
 
 Each step is `cargo xtask verify` green.
 
@@ -259,7 +305,8 @@ Each step is `cargo xtask verify` green.
 - All three ad-hoc parsers deleted. All production consumers read from `FactsMap` (or, for the composite hasher, from `from_json_value`).
 - `PackageImportsReducer`'s local `PackageJsonCache` deleted.
 - `PackageJson::from_path` deleted; `from_json_value` is the synchronous constructor.
-- `package_json_for(facts, id)` helper in `crates/core/`.
+- `path::nearest_ancestor_file(interner, start, filename)` primitive in `crates/core/src/path.rs`.
+- `package_json_for(facts, id)` + `nearest_package_json(facts, interner, start)` helpers next to `PackageJson` in `crates/core/`.
 - Behavioural parity: identical graphs and diagnostics before/after for the existing test suite + new cache-hit assertions.
 - `cargo xtask verify` green.
 
