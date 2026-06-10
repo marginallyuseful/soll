@@ -1,0 +1,44 @@
+name: Cleanup Soll stable Homebrew tap
+
+on:
+  schedule:
+    # Daily at 07:00 UTC (after the PR-preview cleanup at 06:30).
+    - cron: "0 7 * * *"
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: "Print planned deletions without performing them"
+        type: boolean
+        default: false
+      keep:
+        description: "Number of most-recent releases to retain"
+        type: string
+        default: "2"
+
+permissions:
+  contents: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  cleanup:
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 1
+
+      - uses: actions/create-github-app-token@v3
+        id: app-token
+        with:
+          client-id: ${{ secrets.SOLL_CI_APP_ID }}
+          private-key: ${{ secrets.SOLL_CI_APP_KEY }}
+          repositories: homebrew-tap
+
+      - uses: ./.github/actions/cleanup-stable-tap
+        with:
+          tap-repo: marginallyuseful/homebrew-tap
+          keep: ${{ inputs.keep || '2' }}
+          dry-run: ${{ inputs.dry-run || false }}
+          token: ${{ steps.app-token.outputs.token }}

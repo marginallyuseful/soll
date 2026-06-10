@@ -1,0 +1,30 @@
+name: "Cleanup Soll stable Homebrew tap"
+description: "Prune old GitHub Releases from the stable Homebrew tap, keeping only the N most recent."
+
+inputs:
+  tap-repo:
+    description: "GitHub repo for the stable Homebrew tap (e.g. marginallyuseful/homebrew-tap)"
+    required: true
+  keep:
+    description: "Number of most-recent releases to retain"
+    required: false
+    default: "2"
+  release-tag-prefix:
+    description: "Only releases whose tag starts with this prefix are eligible for pruning. Empty = all releases."
+    required: false
+    default: ""
+  dry-run:
+    description: "Print planned deletions without performing them"
+    required: false
+    default: "false"
+  concurrency:
+    description: "Maximum simultaneous DELETE requests"
+    required: false
+    default: "5"
+  token:
+    description: "GitHub token with contents:write on the tap repo"
+    required: true
+
+runs:
+  using: "node24"
+  main: "dist/index.js"
