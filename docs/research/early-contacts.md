@@ -14,4 +14,4 @@
 | Malte Ubl | CTO at Vercel | 🤯 | indirect via Holger Blank / Meno Abels - never met in person |
 | Joshua Görner | Product Engineer | Inside View on Qualio | colleague at Personio |
 | Leonard Osang | Senior Engineering Manager | Inside View in Canva | colleague at Personio |
-
+| Björn Brauer | Software Engineer | JetStream Security Inc. | friend, hacker buddy, colleague at SinnerSchrader |
