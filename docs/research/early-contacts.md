@@ -1,5 +1,6 @@
 
 | Name | Role | Value | Connection |
+| --- | --- | --- | --- |
 | Holger Blank | Managing director OH-SO | Inside/outside view on clients, agent native, buyer/advisor position | direct - needs rewarming - former boss |
 | Radek Dabrowski | Principal Engineer Samsara | DevTooling, Samsara pain | direct - needs deepening - former colleague at Personio |
 | Paul Mölders | Head of Software at Dance | Inside view on Dance, buyer position | indirect via Tim Sebastian  |
