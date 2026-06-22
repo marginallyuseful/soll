@@ -15,3 +15,4 @@
 | Joshua Görner | Product Engineer | Inside View on Qualio | colleague at Personio |
 | Leonard Osang | Senior Engineering Manager | Inside View in Canva | colleague at Personio |
 | Björn Brauer | Software Engineer | JetStream Security Inc. | friend, hacker buddy, colleague at SinnerSchrader |
+| Robert Bartel | Staff Software Engineer | Airbnb | friend, former SinnerSchrader colleague, has Meta experience |
