@@ -219,6 +219,40 @@ describe("selectRedCandidates", () => {
     expect(result).toEqual([]);
   });
 
+  test("first-wins property: input order beats sorted order for duplicates", () => {
+    // runId 100 appears FIRST in input but would be LAST if sorted by databaseId.
+    // A buggy sort-then-dedup (or a stray secondary sort key) would wrongly pick runId 1.
+    const runs: GhRun[] = [
+      {
+        databaseId: 100,
+        headSha: "duplicate",
+        conclusion: "failure",
+        workflowName: "test",
+        displayTitle: "Later run",
+      },
+      {
+        databaseId: 50,
+        headSha: "other",
+        conclusion: "failure",
+        workflowName: "CI",
+        displayTitle: "Middle",
+      },
+      {
+        databaseId: 1,
+        headSha: "duplicate",
+        conclusion: "failure",
+        workflowName: "unit-tests",
+        displayTitle: "Earlier by ID",
+      },
+    ];
+    const result = selectRedCandidates(runs);
+    // "duplicate" -> runId 100 (first in INPUT order); output sorted by headSha so "duplicate" < "other".
+    expect(result).toEqual([
+      { runId: 100, headSha: "duplicate", workflow: "test" },
+      { runId: 50, headSha: "other", workflow: "CI" },
+    ]);
+  });
+
   test("comprehensive integration - all filters and deduplication", () => {
     const runs: GhRun[] = [
       // Should be included (failure + test workflow), first for sha1
@@ -253,7 +287,7 @@ describe("selectRedCandidates", () => {
         workflowName: "e2e",
         displayTitle: "PR #4",
       },
-      // Should be dropped (duplicate sha1, first wins)
+      // Should be dropped (duplicate sha1, first by INPUT order wins)
       {
         databaseId: 5,
         headSha: "sha1",
