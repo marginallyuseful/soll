@@ -66,28 +66,26 @@ function extractAttribute(tag: string, attrName: string): string | null {
  */
 export function parseJUnit(xml: string): TestResult[] {
   const results: TestResult[] = [];
-  
+
   const testcasePattern = /<testcase\s+[^>]*>/g;
   let match: RegExpExecArray | null;
-  
+
   while ((match = testcasePattern.exec(xml)) !== null) {
     const openingTag = match[0];
     const startIndex = match.index;
-    
+
     const classname = extractAttribute(openingTag, "classname");
     const name = extractAttribute(openingTag, "name");
-    
+
     if (!name) {
       throw new Error("malformed JUnit: <testcase> missing name attribute");
     }
-    
-    const id = classname && classname.trim().length > 0 
-      ? `${classname}#${name}` 
-      : name;
-    
+
+    const id = classname && classname.trim().length > 0 ? `${classname}#${name}` : name;
+
     const isSelfClosing = /\/>\s*$/.test(openingTag);
     let testcaseContent: string;
-    
+
     if (isSelfClosing) {
       testcaseContent = openingTag;
     } else {
@@ -97,17 +95,17 @@ export function parseJUnit(xml: string): TestResult[] {
       }
       testcaseContent = xml.slice(startIndex, closingIndex + 11);
     }
-    
+
     let status: TestStatus = "pass";
     if (/<failure[\s>/]/.test(testcaseContent) || /<error[\s>/]/.test(testcaseContent)) {
       status = "fail";
     } else if (/<skipped[\s>/]/.test(testcaseContent)) {
       status = "skip";
     }
-    
+
     results.push({ id, status });
   }
-  
+
   return results;
 }
 
@@ -129,23 +127,23 @@ export function parseJUnit(xml: string): TestResult[] {
 export function parseTap(tap: string): TestResult[] {
   const results: TestResult[] = [];
   const lines = tap.split("\n");
-  
+
   const testLinePattern = /^(not )?ok\s+(\d+)(?:\s*-\s*(.+))?$/;
-  
+
   for (const line of lines) {
     const trimmed = line.trim();
     const match = testLinePattern.exec(trimmed);
-    
+
     if (!match) {
       continue;
     }
-    
+
     const isNotOk = match[1] !== undefined;
     const testNumber = match[2];
     const description = match[3];
-    
+
     const hasSkipDirective = /#\s*skip\b/i.test(description || "");
-    
+
     let id: string;
     if (description) {
       const idMatch = description.match(/^(.+?)(?:\s*#\s*skip\b.*)?$/i);
@@ -153,7 +151,7 @@ export function parseTap(tap: string): TestResult[] {
     } else {
       id = testNumber;
     }
-    
+
     let status: TestStatus;
     if (hasSkipDirective) {
       status = "skip";
@@ -162,9 +160,9 @@ export function parseTap(tap: string): TestResult[] {
     } else {
       status = "pass";
     }
-    
+
     results.push({ id, status });
   }
-  
+
   return results;
 }

@@ -119,9 +119,7 @@ export function aggregate(
     return meta?.messy === true;
   });
 
-  const medianPruningMessy = median(
-    messyRepoRecords.map((r) => r.prunedFraction),
-  );
+  const medianPruningMessy = median(messyRepoRecords.map((r) => r.prunedFraction));
 
   const perRepoPruning: RepoPruning[] = repos
     .map((repoMeta) => {

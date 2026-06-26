@@ -368,9 +368,7 @@ describe("aggregate", () => {
 
     const report = aggregate(records, repos, tags);
 
-    expect(report.perRepoPruning).toEqual([
-      { repo: "empty-repo", messy: true, median: NaN, n: 0 },
-    ]);
+    expect(report.perRepoPruning).toEqual([{ repo: "empty-repo", messy: true, median: NaN, n: 0 }]);
     expect(Number.isNaN(report.medianPruningMessy)).toBe(true);
   });
 
@@ -411,9 +409,7 @@ describe("validateReport", () => {
         },
       ],
       medianPruningMessy: 0.7,
-      perRepoPruning: [
-        { repo: "repo-a", messy: true, median: 0.7, n: 1 },
-      ],
+      perRepoPruning: [{ repo: "repo-a", messy: true, median: 0.7, n: 1 }],
     };
 
     const problems = validateReport(report);
@@ -445,9 +441,7 @@ describe("validateReport", () => {
         },
       ],
       medianPruningMessy: 0.5,
-      perRepoPruning: [
-        { repo: "repo-a", messy: true, median: 0.5, n: 1 },
-      ],
+      perRepoPruning: [{ repo: "repo-a", messy: true, median: 0.5, n: 1 }],
     };
 
     const problems = validateReport(report);
@@ -462,16 +456,12 @@ describe("validateReport", () => {
       totalMisses: 0,
       misses: [],
       medianPruningMessy: NaN,
-      perRepoPruning: [
-        { repo: "repo-a", messy: false, median: 0.5, n: 1 },
-      ],
+      perRepoPruning: [{ repo: "repo-a", messy: false, median: 0.5, n: 1 }],
     };
 
     const problems = validateReport(report);
 
-    expect(problems).toContain(
-      "No messy repo data: medianPruningMessy is NaN"
-    );
+    expect(problems).toContain("No messy repo data: medianPruningMessy is NaN");
   });
 
   test("flags empty perRepoPruning", () => {

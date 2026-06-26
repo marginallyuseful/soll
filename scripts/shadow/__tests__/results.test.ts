@@ -111,9 +111,7 @@ describe("parseJUnit", () => {
   </testsuite>
 </testsuites>`;
 
-    expect(() => parseJUnit(xml)).toThrow(
-      "malformed JUnit: <testcase> missing name attribute"
-    );
+    expect(() => parseJUnit(xml)).toThrow("malformed JUnit: <testcase> missing name attribute");
   });
 
   test("does not treat encoded failure elements as real failures", () => {

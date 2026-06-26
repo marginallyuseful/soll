@@ -71,8 +71,7 @@ export function compareSelection(input: CompareInput): CompareResult {
 
   const sound = misses.length === 0;
 
-  const prunedFraction =
-    totalTests === 0 ? 0 : (totalTests - dedupedSelectedCount) / totalTests;
+  const prunedFraction = totalTests === 0 ? 0 : (totalTests - dedupedSelectedCount) / totalTests;
 
   return { sound, misses, prunedFraction };
 }
