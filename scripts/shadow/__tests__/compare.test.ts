@@ -132,4 +132,36 @@ describe("compareSelection", () => {
       "Invariant violation: selected count (3) exceeds total tests (2)",
     );
   });
+
+  test("complete under-selection: empty selected with flips is unsound", () => {
+    const result = compareSelection({
+      selected: [],
+      flips: ["test-a", "test-b"],
+      totalTests: 10,
+    });
+    expect(result.sound).toBe(false);
+    expect(result.misses).toEqual(["test-a", "test-b"]);
+    expect(result.prunedFraction).toBe(1.0);
+  });
+
+  test("vacuous soundness: no flips with selected is sound, shows pruning", () => {
+    const result = compareSelection({
+      selected: ["test-a", "test-b"],
+      flips: [],
+      totalTests: 10,
+    });
+    expect(result.sound).toBe(true);
+    expect(result.misses).toEqual([]);
+    expect(result.prunedFraction).toBe(0.8);
+  });
+
+  test("phantom flip id not in selected is a miss, not an error", () => {
+    const result = compareSelection({
+      selected: ["test-a"],
+      flips: ["phantom"],
+      totalTests: 5,
+    });
+    expect(result.sound).toBe(false);
+    expect(result.misses).toEqual(["phantom"]);
+  });
 });

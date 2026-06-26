@@ -31,6 +31,7 @@
  * disagree — soll selected a test ID that doesn't exist in the ground truth
  * test suite. Every downstream metric (soundness, pruning fraction) would be
  * poisoned, so we fail loudly with a clear error message.
+ * Flips containing IDs outside the test universe are treated conservatively as misses, not errors — the invariant only checks count overflow, not ID membership.
  */
 
 export interface CompareInput {
