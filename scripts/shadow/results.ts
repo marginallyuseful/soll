@@ -16,6 +16,24 @@
 import type { TestResult, TestStatus } from "./types.ts";
 
 /**
+ * Decode XML entities in a string.
+ *
+ * Handles the five standard XML entities: &lt; &gt; &quot; &apos; &amp;
+ * Decodes &amp; last to correctly handle double-encoded entities like &amp;lt;
+ *
+ * @param s - String potentially containing XML entities
+ * @returns Decoded string
+ */
+function decodeXmlEntities(s: string): string {
+  return s
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, "&");
+}
+
+/**
  * Extract an XML attribute value from a tag string.
  * Returns the first match for the given attribute name.
  * Uses word boundary to avoid matching partial attribute names
@@ -24,20 +42,24 @@ import type { TestResult, TestStatus } from "./types.ts";
 function extractAttribute(tag: string, attrName: string): string | null {
   const pattern = new RegExp(`\\b${attrName}=["']([^"']*)["']`);
   const match = pattern.exec(tag);
-  return match ? match[1] : null;
+  return match ? decodeXmlEntities(match[1]) : null;
 }
 
 /**
  * Parse JUnit XML output into normalized test results.
  *
  * Extracts all <testcase> elements and maps them to TestResult objects.
- * Test id composition: if classname attribute exists, use `classname#name`,
- * otherwise use just the name attribute.
+ * Test id composition: if classname attribute exists and is non-empty,
+ * use `classname#name`, otherwise use just the name attribute.
  *
  * Status determination:
  * - fail: has <failure> or <error> child element
  * - skip: has <skipped> child element
  * - pass: no failure/error/skip children
+ *
+ * Throws on malformed XML:
+ * - Unclosed <testcase> element (not self-closing, no closing tag)
+ * - Missing name attribute
  *
  * @param xml - JUnit XML string (well-formed)
  * @returns Array of TestResult objects in document order
@@ -56,27 +78,30 @@ export function parseJUnit(xml: string): TestResult[] {
     const name = extractAttribute(openingTag, "name");
     
     if (!name) {
-      continue;
+      throw new Error("malformed JUnit: <testcase> missing name attribute");
     }
     
-    const id = classname ? `${classname}#${name}` : name;
+    const id = classname && classname.trim().length > 0 
+      ? `${classname}#${name}` 
+      : name;
     
-    const isSelfClosing = openingTag.endsWith("/>");
+    const isSelfClosing = /\/>\s*$/.test(openingTag);
     let testcaseContent: string;
     
     if (isSelfClosing) {
       testcaseContent = openingTag;
     } else {
       const closingIndex = xml.indexOf("</testcase>", startIndex);
-      testcaseContent = closingIndex !== -1 
-        ? xml.slice(startIndex, closingIndex + 11)
-        : xml.slice(startIndex);
+      if (closingIndex === -1) {
+        throw new Error("malformed JUnit: unclosed <testcase>");
+      }
+      testcaseContent = xml.slice(startIndex, closingIndex + 11);
     }
     
     let status: TestStatus = "pass";
-    if (testcaseContent.includes("<failure") || testcaseContent.includes("<error")) {
+    if (/<failure[\s>/]/.test(testcaseContent) || /<error[\s>/]/.test(testcaseContent)) {
       status = "fail";
-    } else if (testcaseContent.includes("<skipped")) {
+    } else if (/<skipped[\s>/]/.test(testcaseContent)) {
       status = "skip";
     }
     
@@ -90,11 +115,12 @@ export function parseJUnit(xml: string): TestResult[] {
  * Parse TAP (Test Anything Protocol) output into normalized test results.
  *
  * Handles TAP14 format as emitted by node:test. Parses lines matching:
- * - `ok N - description` -> pass (unless # SKIP directive)
- * - `not ok N - description` -> fail
+ * - `ok N` or `ok N - description` -> pass (unless # SKIP directive)
+ * - `not ok N` or `not ok N - description` -> fail
  * - `# SKIP` or `# skip` directive marks test as skip
  *
- * Test id is extracted from the description portion after the hyphen.
+ * Test id is extracted from the description if present, otherwise the test
+ * number is used as a stable identifier.
  * Empty TAP (1..0) returns an empty array.
  *
  * @param tap - TAP output string
@@ -104,7 +130,7 @@ export function parseTap(tap: string): TestResult[] {
   const results: TestResult[] = [];
   const lines = tap.split("\n");
   
-  const testLinePattern = /^(not )?ok\s+\d+\s*-\s*(.+)$/;
+  const testLinePattern = /^(not )?ok\s+(\d+)(?:\s*-\s*(.+))?$/;
   
   for (const line of lines) {
     const trimmed = line.trim();
@@ -115,12 +141,18 @@ export function parseTap(tap: string): TestResult[] {
     }
     
     const isNotOk = match[1] !== undefined;
-    const description = match[2];
+    const testNumber = match[2];
+    const description = match[3];
     
-    const hasSkipDirective = /#\s*(?:SKIP|skip)\b/i.test(description);
+    const hasSkipDirective = /#\s*skip\b/i.test(description || "");
     
-    const idMatch = description.match(/^(.+?)(?:\s*#\s*(?:SKIP|skip)\b.*)?$/i);
-    const id = idMatch ? idMatch[1].trim() : description.trim();
+    let id: string;
+    if (description) {
+      const idMatch = description.match(/^(.+?)(?:\s*#\s*skip\b.*)?$/i);
+      id = idMatch ? idMatch[1].trim() : description.trim();
+    } else {
+      id = testNumber;
+    }
     
     let status: TestStatus;
     if (hasSkipDirective) {

@@ -70,6 +70,93 @@ describe("parseJUnit", () => {
     const results = parseJUnit(xml);
     expect(results).toEqual([]);
   });
+
+  test("decodes XML entities in name attribute", () => {
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<testsuites>
+  <testsuite name="EntityTests">
+    <testcase name="test &quot;q&quot;" time="0.1" />
+    <testcase name="a &amp; b" time="0.1" />
+    <testcase name="&lt;tag&gt;" time="0.1" />
+    <testcase name="it&apos;s fine" time="0.1" />
+  </testsuite>
+</testsuites>`;
+
+    const results = parseJUnit(xml);
+    expect(results).toEqual([
+      { id: 'test "q"', status: "pass" },
+      { id: "a & b", status: "pass" },
+      { id: "<tag>", status: "pass" },
+      { id: "it's fine", status: "pass" },
+    ]);
+  });
+
+  test("throws on unclosed testcase element", () => {
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<testsuites>
+  <testsuite name="Bad">
+    <testcase name="test1" time="0.1">
+    <testcase name="test2" time="0.1" />
+  </testsuite>
+</testsuites>`;
+
+    expect(() => parseJUnit(xml)).toThrow("malformed JUnit: unclosed <testcase>");
+  });
+
+  test("throws on testcase missing name attribute", () => {
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<testsuites>
+  <testsuite name="MissingName">
+    <testcase classname="com.example.Test" time="0.1" />
+  </testsuite>
+</testsuites>`;
+
+    expect(() => parseJUnit(xml)).toThrow(
+      "malformed JUnit: <testcase> missing name attribute"
+    );
+  });
+
+  test("does not treat encoded failure elements as real failures", () => {
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<testsuites>
+  <testsuite name="EncodedText">
+    <testcase name="test with text" time="0.1">
+      <system-out>Output contains &lt;failure&gt; as text</system-out>
+    </testcase>
+  </testsuite>
+</testsuites>`;
+
+    const results = parseJUnit(xml);
+    expect(results).toEqual([{ id: "test with text", status: "pass" }]);
+  });
+
+  test("treats empty classname as absent", () => {
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<testsuites>
+  <testsuite name="EmptyClassname">
+    <testcase classname="" name="my-test" time="0.1" />
+  </testsuite>
+</testsuites>`;
+
+    const results = parseJUnit(xml);
+    expect(results).toEqual([{ id: "my-test", status: "pass" }]);
+  });
+
+  test("handles self-closing testcase with whitespace before slash", () => {
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<testsuites>
+  <testsuite name="Whitespace">
+    <testcase name="test1" time="0.1"  />
+    <testcase name="test2" time="0.1"   />
+  </testsuite>
+</testsuites>`;
+
+    const results = parseJUnit(xml);
+    expect(results).toEqual([
+      { id: "test1", status: "pass" },
+      { id: "test2", status: "pass" },
+    ]);
+  });
 });
 
 describe("parseTap", () => {
@@ -145,6 +232,22 @@ not ok 2 - test two
     expect(results).toEqual([
       { id: "test one", status: "pass" },
       { id: "test two", status: "fail" },
+    ]);
+  });
+
+  test("handles test with no description", () => {
+    const tap = `TAP version 14
+1..3
+ok 1
+not ok 2
+ok 3 - this one has a description
+`;
+
+    const results = parseTap(tap);
+    expect(results).toEqual([
+      { id: "1", status: "pass" },
+      { id: "2", status: "fail" },
+      { id: "this one has a description", status: "pass" },
     ]);
   });
 });
