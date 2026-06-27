@@ -44,4 +44,18 @@ describe("REPOS registry", () => {
       expect(repo.reportGlob.length).toBeGreaterThan(0);
     }
   });
+
+  test("reportGlob matches the suiteCommand output target", () => {
+    for (const repo of REPOS) {
+      const writesViaFlag = repo.suiteCommand.includes(`--outputFile=${repo.reportGlob}`);
+      const writesViaRedirect = repo.suiteCommand.includes(`> ${repo.reportGlob}`);
+      expect(writesViaFlag || writesViaRedirect).toBe(true);
+    }
+  });
+
+  test("every testFileGlob is a non-empty string", () => {
+    for (const repo of REPOS) {
+      expect(repo.testFileGlob.length).toBeGreaterThan(0);
+    }
+  });
 });
