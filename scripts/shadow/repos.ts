@@ -1,0 +1,101 @@
+/**
+ * Curated OSS monorepo registry for soundness shadow validation.
+ *
+ * This registry encodes the 5 vetted repositories used in the shadow
+ * experiment, each pinned to a specific commit and pre-screened for
+ * reproducible test execution. The corpus is 4 messy repos (stressing
+ * soll's resolver with decorator DI, conditional exports, barrels, and
+ * mixed ESM/CJS) and 1 clean contrast repo.
+ *
+ * **Install quirks per repo:**
+ * - **nest**: `npm ci --legacy-peer-deps` (npm 11 peer conflicts; commit
+ *   pinned to release tag v11.1.27 with synced lockfile). TAP because
+ *   nest runs mocha.
+ * - **effect**: `corepack pnpm install --frozen-lockfile` (pnpm@10.17.1).
+ *   No build needed.
+ * - **vite**: `corepack pnpm install --frozen-lockfile` (pnpm@10.34.4),
+ *   then the suiteCommand's `pnpm --filter vite build` is required because
+ *   vitest dogfoods vite's own dist.
+ * - **vue**: `corepack pnpm install --frozen-lockfile` (pnpm@11.9.0).
+ *   No build needed.
+ * - **trpc**: `corepack pnpm install --frozen-lockfile` (pnpm@10.33.1).
+ *   No build needed.
+ *
+ * **Corpus**: 4 messy + 1 clean (>=3 messy per the brief). Messy repos
+ * stress soll's resolver; trpc is the clean contrast.
+ */
+
+import type { GroundTruthSource } from "./types.ts";
+
+export interface RepoConfig {
+  name: string;
+  url: string;
+  commit: string;
+  messy: boolean;
+  reportFormat: "junit" | "tap";
+  suiteCommand: string;
+  reportGlob: string;
+  testFileGlob: string;
+  sources: GroundTruthSource[];
+}
+
+export const REPOS: RepoConfig[] = [
+  {
+    name: "nest",
+    url: "https://github.com/nestjs/nest.git",
+    commit: "660a1249e32e7701cdd7e5ccb20b7f695e721bce",
+    messy: true,
+    reportFormat: "tap",
+    suiteCommand:
+      'node --loader ts-node/esm ./node_modules/mocha/bin/mocha.js --reporter tap "packages/**/*.spec.ts" > shadow-report.tap',
+    reportGlob: "shadow-report.tap",
+    testFileGlob: "packages/**/*.spec.ts",
+    sources: ["replay", "red-ci"],
+  },
+  {
+    name: "effect",
+    url: "https://github.com/Effect-TS/effect.git",
+    commit: "cfa2bbf7f290e88e2c57480eb9b2d7b058389cda",
+    messy: true,
+    reportFormat: "junit",
+    suiteCommand: "corepack pnpm exec vitest run --reporter=junit --outputFile=shadow-report.xml",
+    reportGlob: "shadow-report.xml",
+    testFileGlob: "packages/*/test/**/*.test.ts",
+    sources: ["replay"],
+  },
+  {
+    name: "vite",
+    url: "https://github.com/vitejs/vite.git",
+    commit: "869e8ead2eab03190435855ac39aa63de3d05526",
+    messy: true,
+    reportFormat: "junit",
+    suiteCommand:
+      "corepack pnpm --filter vite build && corepack pnpm test-unit -- --reporter=junit --outputFile=shadow-report.xml",
+    reportGlob: "shadow-report.xml",
+    testFileGlob: "packages/vite/src/**/__tests__/**/*.spec.ts",
+    sources: ["replay", "red-ci"],
+  },
+  {
+    name: "vue",
+    url: "https://github.com/vuejs/core.git",
+    commit: "c0606e91798c8dca4f33d101e1dd836d672592c1",
+    messy: true,
+    reportFormat: "junit",
+    suiteCommand:
+      "corepack pnpm exec vitest run --project unit --reporter=junit --outputFile=shadow-report.xml",
+    reportGlob: "shadow-report.xml",
+    testFileGlob: "packages/*/__tests__/**/*.spec.ts",
+    sources: ["replay"],
+  },
+  {
+    name: "trpc",
+    url: "https://github.com/trpc/trpc.git",
+    commit: "340811ba5320637fbaf48fccf3dbfdd258bd34db",
+    messy: false,
+    reportFormat: "junit",
+    suiteCommand: "corepack pnpm exec vitest run --reporter=junit --outputFile=shadow-report.xml",
+    reportGlob: "shadow-report.xml",
+    testFileGlob: "packages/*/src/**/*.test.ts",
+    sources: ["replay"],
+  },
+];

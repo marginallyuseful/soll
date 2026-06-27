@@ -1,0 +1,47 @@
+import { describe, expect, test } from "bun:test";
+import { REPOS } from "../repos.ts";
+
+describe("REPOS registry", () => {
+  test("has at least 5 repos", () => {
+    expect(REPOS.length).toBeGreaterThanOrEqual(5);
+  });
+
+  test("has at least 3 messy repos", () => {
+    const messyCount = REPOS.filter((r) => r.messy).length;
+    expect(messyCount).toBeGreaterThanOrEqual(3);
+  });
+
+  test("every commit is a 40-char hex sha", () => {
+    const commitPattern = /^[0-9a-f]{40}$/;
+    for (const repo of REPOS) {
+      expect(repo.commit).toMatch(commitPattern);
+    }
+  });
+
+  test("every name is unique", () => {
+    const names = REPOS.map((r) => r.name);
+    const uniqueNames = new Set(names);
+    expect(uniqueNames.size).toBe(REPOS.length);
+  });
+
+  test("every entry has at least one source", () => {
+    for (const repo of REPOS) {
+      expect(repo.sources.length).toBeGreaterThanOrEqual(1);
+    }
+  });
+
+  test("every reportFormat is junit or tap", () => {
+    for (const repo of REPOS) {
+      expect(["junit", "tap"]).toContain(repo.reportFormat);
+    }
+  });
+
+  test("every suiteCommand and reportGlob is non-empty", () => {
+    for (const repo of REPOS) {
+      expect(repo.suiteCommand).toBeTruthy();
+      expect(repo.suiteCommand.length).toBeGreaterThan(0);
+      expect(repo.reportGlob).toBeTruthy();
+      expect(repo.reportGlob.length).toBeGreaterThan(0);
+    }
+  });
+});
