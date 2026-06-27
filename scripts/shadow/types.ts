@@ -11,6 +11,7 @@ export type TestStatus = "pass" | "fail" | "skip";
 export interface TestResult {
   id: string;
   status: TestStatus;
+  file?: string;
 }
 
 export type GroundTruthSource = "replay" | "red-ci";

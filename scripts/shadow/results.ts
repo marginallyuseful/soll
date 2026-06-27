@@ -66,14 +66,26 @@ function extractAttribute(tag: string, attrName: string): string | null {
  */
 export function parseJUnit(xml: string): TestResult[] {
   const results: TestResult[] = [];
+  let currentFile: string | undefined;
 
-  const testcasePattern = /<testcase\s+[^>]*>/g;
+  // Combined pattern to find both testsuite and testcase elements in document order
+  const elementPattern = /<(testsuite|testcase)\s+[^>]*>/g;
   let match: RegExpExecArray | null;
 
-  while ((match = testcasePattern.exec(xml)) !== null) {
+  while ((match = elementPattern.exec(xml)) !== null) {
+    const elementType = match[1];
     const openingTag = match[0];
     const startIndex = match.index;
 
+    if (elementType === "testsuite") {
+      // Update currentFile from testsuite: prefer file attribute, fallback to name
+      const fileAttr = extractAttribute(openingTag, "file");
+      const nameAttr = extractAttribute(openingTag, "name");
+      currentFile = fileAttr ?? nameAttr;
+      continue;
+    }
+
+    // Process testcase element
     const classname = extractAttribute(openingTag, "classname");
     const name = extractAttribute(openingTag, "name");
 
@@ -103,27 +115,12 @@ export function parseJUnit(xml: string): TestResult[] {
       status = "skip";
     }
 
-    results.push({ id, status });
+    results.push({ id, status, file: currentFile });
   }
 
   return results;
 }
 
-/**
- * Parse TAP (Test Anything Protocol) output into normalized test results.
- *
- * Handles TAP14 format as emitted by node:test. Parses lines matching:
- * - `ok N` or `ok N - description` -> pass (unless # SKIP directive)
- * - `not ok N` or `not ok N - description` -> fail
- * - `# SKIP` or `# skip` directive marks test as skip
- *
- * Test id is extracted from the description if present, otherwise the test
- * number is used as a stable identifier.
- * Empty TAP (1..0) returns an empty array.
- *
- * @param tap - TAP output string
- * @returns Array of TestResult objects in test order
- */
 export function parseTap(tap: string): TestResult[] {
   const results: TestResult[] = [];
   const lines = tap.split("\n");

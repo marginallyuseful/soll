@@ -36,10 +36,10 @@ describe("parseJUnit", () => {
 
     const results = parseJUnit(xml);
     expect(results).toEqual([
-      { id: "com.example.MyClass#testPass", status: "pass" },
-      { id: "com.example.MyClass#testFail", status: "fail" },
-      { id: "com.example.OtherClass#testError", status: "fail" },
-      { id: "com.example.SkipClass#testSkipped", status: "skip" },
+      { id: "com.example.MyClass#testPass", status: "pass", file: "MyTests" },
+      { id: "com.example.MyClass#testFail", status: "fail", file: "MyTests" },
+      { id: "com.example.OtherClass#testError", status: "fail", file: "MyTests" },
+      { id: "com.example.SkipClass#testSkipped", status: "skip", file: "MyTests" },
     ]);
   });
 
@@ -56,8 +56,8 @@ describe("parseJUnit", () => {
 
     const results = parseJUnit(xml);
     expect(results).toEqual([
-      { id: "my-test-name", status: "pass" },
-      { id: "another test", status: "fail" },
+      { id: "my-test-name", status: "pass", file: "Tests" },
+      { id: "another test", status: "fail", file: "Tests" },
     ]);
   });
 
@@ -84,10 +84,10 @@ describe("parseJUnit", () => {
 
     const results = parseJUnit(xml);
     expect(results).toEqual([
-      { id: 'test "q"', status: "pass" },
-      { id: "a & b", status: "pass" },
-      { id: "<tag>", status: "pass" },
-      { id: "it's fine", status: "pass" },
+      { id: 'test "q"', status: "pass", file: "EntityTests" },
+      { id: "a & b", status: "pass", file: "EntityTests" },
+      { id: "<tag>", status: "pass", file: "EntityTests" },
+      { id: "it's fine", status: "pass", file: "EntityTests" },
     ]);
   });
 
@@ -125,7 +125,7 @@ describe("parseJUnit", () => {
 </testsuites>`;
 
     const results = parseJUnit(xml);
-    expect(results).toEqual([{ id: "test with text", status: "pass" }]);
+    expect(results).toEqual([{ id: "test with text", status: "pass", file: "EncodedText" }]);
   });
 
   test("treats empty classname as absent", () => {
@@ -137,7 +137,7 @@ describe("parseJUnit", () => {
 </testsuites>`;
 
     const results = parseJUnit(xml);
-    expect(results).toEqual([{ id: "my-test", status: "pass" }]);
+    expect(results).toEqual([{ id: "my-test", status: "pass", file: "EmptyClassname" }]);
   });
 
   test("handles self-closing testcase with whitespace before slash", () => {
@@ -151,8 +151,85 @@ describe("parseJUnit", () => {
 
     const results = parseJUnit(xml);
     expect(results).toEqual([
-      { id: "test1", status: "pass" },
-      { id: "test2", status: "pass" },
+      { id: "test1", status: "pass", file: "Whitespace" },
+      { id: "test2", status: "pass", file: "Whitespace" },
+    ]);
+  });
+});
+
+describe("parseJUnit file attribution", () => {
+  test("vitest shape: testsuite name as file path", () => {
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<testsuites>
+  <testsuite name="packages/x/foo.test.ts" tests="2">
+    <testcase name="test one" time="0.1" />
+    <testcase name="test two" time="0.2">
+      <failure message="boom" />
+    </testcase>
+  </testsuite>
+</testsuites>`;
+
+    const results = parseJUnit(xml);
+    expect(results).toEqual([
+      { id: "test one", status: "pass", file: "packages/x/foo.test.ts" },
+      { id: "test two", status: "fail", file: "packages/x/foo.test.ts" },
+    ]);
+  });
+
+  test("mocha shape: testsuite file attribute (absolute path)", () => {
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<testsuites>
+  <testsuite name="MySuite" file="/abs/path/foo.spec.ts" tests="1">
+    <testcase name="my test" time="0.1" />
+  </testsuite>
+</testsuites>`;
+
+    const results = parseJUnit(xml);
+    expect(results).toEqual([{ id: "my test", status: "pass", file: "/abs/path/foo.spec.ts" }]);
+  });
+
+  test("mocha nested: inner testsuite inherits file from outer", () => {
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<testsuites>
+  <testsuite name="OuterSuite" file="/abs/foo.spec.ts" tests="0" />
+  <testsuite name="when X" file="/abs/foo.spec.ts" tests="1">
+    <testcase name="should work" time="0.1" />
+  </testsuite>
+</testsuites>`;
+
+    const results = parseJUnit(xml);
+    expect(results).toEqual([{ id: "should work", status: "pass", file: "/abs/foo.spec.ts" }]);
+  });
+
+  test("multiple testsuites with different files", () => {
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<testsuites>
+  <testsuite name="packages/a/test.ts" tests="1">
+    <testcase name="test A" time="0.1" />
+  </testsuite>
+  <testsuite name="packages/b/test.ts" tests="1">
+    <testcase name="test B" time="0.2" />
+  </testsuite>
+</testsuites>`;
+
+    const results = parseJUnit(xml);
+    expect(results).toEqual([
+      { id: "test A", status: "pass", file: "packages/a/test.ts" },
+      { id: "test B", status: "pass", file: "packages/b/test.ts" },
+    ]);
+  });
+
+  test("decodes XML entities in file attribute", () => {
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<testsuites>
+  <testsuite name="MySuite" file="/path/with &amp; ampersand.spec.ts" tests="1">
+    <testcase name="test" time="0.1" />
+  </testsuite>
+</testsuites>`;
+
+    const results = parseJUnit(xml);
+    expect(results).toEqual([
+      { id: "test", status: "pass", file: "/path/with & ampersand.spec.ts" },
     ]);
   });
 });
@@ -247,5 +324,21 @@ ok 3 - this one has a description
       { id: "2", status: "fail" },
       { id: "this one has a description", status: "pass" },
     ]);
+  });
+
+  test("TAP results have no file field", () => {
+    const tap = `TAP version 14
+1..2
+ok 1 - test one
+not ok 2 - test two
+`;
+
+    const results = parseTap(tap);
+    expect(results).toEqual([
+      { id: "test one", status: "pass" },
+      { id: "test two", status: "fail" },
+    ]);
+    expect(results[0].file).toBeUndefined();
+    expect(results[1].file).toBeUndefined();
   });
 });
