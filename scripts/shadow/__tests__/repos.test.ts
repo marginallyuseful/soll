@@ -49,7 +49,8 @@ describe("REPOS registry", () => {
     for (const repo of REPOS) {
       const writesViaFlag = repo.suiteCommand.includes(`--outputFile=${repo.reportGlob}`);
       const writesViaRedirect = repo.suiteCommand.includes(`> ${repo.reportGlob}`);
-      expect(writesViaFlag || writesViaRedirect).toBe(true);
+      const writesViaMochaFile = repo.suiteCommand.includes(`mochaFile=${repo.reportGlob}`);
+      expect(writesViaFlag || writesViaRedirect || writesViaMochaFile).toBe(true);
     }
   });
 

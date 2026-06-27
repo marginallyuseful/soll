@@ -8,9 +8,12 @@
  * mixed ESM/CJS) and 1 clean contrast repo.
  *
  * **Install quirks per repo:**
- * - **nest**: `npm ci --legacy-peer-deps` (npm 11 peer conflicts; commit
- *   pinned to release tag v11.1.27 with synced lockfile). TAP because
- *   nest runs mocha.
+ * - **nest**: operator runs `npm ci --legacy-peer-deps` (npm 11 peer
+ *   conflicts; commit pinned to release tag v11.1.27 with synced lockfile)
+ *   AND adds the reporter with `npm i -D mocha-junit-reporter --legacy-peer-deps`
+ *   before the suiteCommand. JUnit emitted via mocha-junit-reporter
+ *   (which records the source file on `<testsuite file="...">`, enabling
+ *   file-granular attribution).
  * - **effect**: `corepack pnpm install --frozen-lockfile` (pnpm@10.17.1).
  *   No build needed.
  * - **vite**: `corepack pnpm install --frozen-lockfile` (pnpm@10.34.4),
@@ -45,10 +48,10 @@ export const REPOS: RepoConfig[] = [
     url: "https://github.com/nestjs/nest.git",
     commit: "660a1249e32e7701cdd7e5ccb20b7f695e721bce",
     messy: true,
-    reportFormat: "tap",
+    reportFormat: "junit",
     suiteCommand:
-      'node --loader ts-node/esm ./node_modules/mocha/bin/mocha.js --reporter tap "packages/**/*.spec.ts" > shadow-report.tap',
-    reportGlob: "shadow-report.tap",
+      'node --loader ts-node/esm ./node_modules/mocha/bin/mocha.js --reporter mocha-junit-reporter --reporter-options mochaFile=shadow-report.xml "packages/**/*.spec.ts"',
+    reportGlob: "shadow-report.xml",
     testFileGlob: "packages/**/*.spec.ts",
     sources: ["replay", "red-ci"],
   },
