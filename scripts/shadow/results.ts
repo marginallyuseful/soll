@@ -9,8 +9,16 @@
  * child elements (<failure>/<error> -> fail, <skipped> -> skip, else pass).
  * Test id is `${classname}#${name}` if classname is present, else just name.
  *
+ * File attribution: parseJUnit does a forward pass over <testsuite> elements,
+ * tracking the most recent file (prefers the `file` attribute from
+ * mocha-junit-reporter, which is an absolute path, over the `name` attribute
+ * from vitest, which is repo-relative). Each <testcase> inherits that file
+ * as TestResult.file. The value is RAW (absolute or repo-relative depending
+ * on runner) and is relativized later in the replay driver, not here.
+ *
  * TAP parser handles TAP14 (node:test format): ok/not ok lines with test
- * descriptions. A `# SKIP` or `# skip` directive marks a skip.
+ * descriptions. A `# SKIP` or `# skip` directive marks a skip. TAP has no
+ * file info, so parseTap leaves file undefined.
  */
 
 import type { TestResult, TestStatus } from "./types.ts";
@@ -57,6 +65,11 @@ function extractAttribute(tag: string, attrName: string): string | null {
  * - skip: has <skipped> child element
  * - pass: no failure/error/skip children
  *
+ * File attribution: does a forward pass over <testsuite> elements, tracking
+ * the most recent file (prefers the `file` attribute over `name` attribute).
+ * Each <testcase> inherits that file as TestResult.file. The value is RAW
+ * (absolute or repo-relative depending on runner) and is not normalized here.
+ *
  * Throws on malformed XML:
  * - Unclosed <testcase> element (not self-closing, no closing tag)
  * - Missing name attribute
@@ -69,6 +82,7 @@ export function parseJUnit(xml: string): TestResult[] {
   let currentFile: string | undefined;
 
   // Combined pattern to find both testsuite and testcase elements in document order
+  // Known limitation: [^>]* would mis-handle attribute values containing literal/encoded >
   const elementPattern = /<(testsuite|testcase)\s+[^>]*>/g;
   let match: RegExpExecArray | null;
 
