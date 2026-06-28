@@ -46,15 +46,18 @@ function defaultRunSuite(
       timeout: 300_000,
     });
 
-    if (result.status !== 0) {
-      throw new Error(
-        `Suite command failed (exit ${result.status}): ${result.stderr || result.stdout}`,
-      );
-    }
-
     const reportPath = join(repoRoot, repo.reportGlob);
-    const report = readFileSync(reportPath, "utf8");
-    return { report };
+    try {
+      const report = readFileSync(reportPath, "utf8");
+      return { report };
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+        throw new Error(
+          `suite command completed but report file not found: ${reportPath} — check that suiteCommand writes to reportGlob`,
+        );
+      }
+      throw err;
+    }
   };
 }
 
@@ -67,8 +70,9 @@ function defaultRunSuite(
  * - skip: if all cases skipped
  *
  * File attribution:
- * - Absolute paths (starting with repoRoot) are relativized
+ * - Absolute paths (starting with repoRoot + "/") are relativized
  * - Already-relative paths are kept as-is
+ * - Paths not starting with repoRoot + "/" (e.g., sibling dirs) are kept as-is
  * - If reportFormat is "junit" and any result has undefined file, throws
  *   (file attribution is required for soundness comparison)
  *
@@ -98,13 +102,10 @@ export function reduceToFiles(
     if (!result.file) continue;
 
     let relativePath = result.file;
-    if (relativePath.startsWith(repoRoot + "/")) {
+    if (relativePath === repoRoot) {
+      continue;
+    } else if (relativePath.startsWith(repoRoot + "/")) {
       relativePath = relativePath.slice(repoRoot.length + 1);
-    } else if (relativePath.startsWith(repoRoot)) {
-      relativePath = relativePath.slice(repoRoot.length);
-      if (relativePath.startsWith("/")) {
-        relativePath = relativePath.slice(1);
-      }
     }
 
     if (!fileMap.has(relativePath)) {
@@ -144,6 +145,9 @@ export function reduceToFiles(
  * 7. Compare selection against flips
  * 8. Build and return ChangeRecord
  *
+ * Leaves the repo checked out at headRef on success; on failure the repo may be at
+ * an intermediate ref — the operator should reset between changes.
+ *
  * @param repo - Repository configuration
  * @param repoRoot - Path to repository root on disk
  * @param baseRef - Git ref for baseline (parent commit)
@@ -160,16 +164,30 @@ export async function replayChange(
   const runSuite = deps?.runSuite ?? defaultRunSuite(repoRoot, repo);
   const parser = repo.reportFormat === "junit" ? parseJUnit : parseTap;
 
-  spawnSync("git", ["-C", repoRoot, "checkout", baseRef], {
-    stdio: "ignore",
+  const baseCheckout = spawnSync("git", ["-C", repoRoot, "checkout", baseRef], {
+    stdio: ["ignore", "pipe", "pipe"],
+    encoding: "utf8",
   });
+  if (baseCheckout.status !== 0) {
+    throw new Error(
+      `git checkout ${baseRef} failed (exit ${baseCheckout.status}): ${baseCheckout.stderr}`,
+    );
+  }
+
   const baseReport = runSuite(repoRoot, repo.suiteCommand);
   const baseResults = parser(baseReport.report);
   const baseFiles = reduceToFiles(baseResults, repoRoot, repo.reportFormat);
 
-  spawnSync("git", ["-C", repoRoot, "checkout", headRef], {
-    stdio: "ignore",
+  const headCheckout = spawnSync("git", ["-C", repoRoot, "checkout", headRef], {
+    stdio: ["ignore", "pipe", "pipe"],
+    encoding: "utf8",
   });
+  if (headCheckout.status !== 0) {
+    throw new Error(
+      `git checkout ${headRef} failed (exit ${headCheckout.status}): ${headCheckout.stderr}`,
+    );
+  }
+
   const headReport = runSuite(repoRoot, repo.suiteCommand);
   const headResults = parser(headReport.report);
   const headFiles = reduceToFiles(headResults, repoRoot, repo.reportFormat);
@@ -183,6 +201,12 @@ export async function replayChange(
     stdio: ["ignore", "pipe", "pipe"],
     encoding: "utf8",
   });
+  if (diffResult.status !== 0) {
+    throw new Error(
+      `git diff --name-only ${baseRef} ${headRef} failed (exit ${diffResult.status}): ${diffResult.stderr}`,
+    );
+  }
+
   const changedFiles = diffResult.stdout
     .split("\n")
     .map((l) => l.trim())
