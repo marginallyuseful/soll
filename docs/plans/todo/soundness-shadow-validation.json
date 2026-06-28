@@ -220,7 +220,7 @@
     {
       "id": "SHADOW-008",
       "title": "Replay driver and shadow CLI",
-      "status": "in-progress",
+      "status": "done",
       "depends_on": [
         "SHADOW-002",
         "SHADOW-003",
@@ -252,7 +252,8 @@
         "relevant": "The CLI is the operator's entrypoint for SHADOW-009 and SHADOW-010.",
         "timebound": "Yes - single session."
       },
-      "started_at": "2026-06-27T20:01:30.866363Z"
+      "started_at": "2026-06-27T20:01:30.866363Z",
+      "completed_at": "2026-06-28T05:48:22.976537Z"
     },
     {
       "id": "SHADOW-009",
