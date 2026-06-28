@@ -61,7 +61,8 @@ export function mapAffectedToTests(affectedPaths: string[], testFiles: string[])
 /**
  * Run soll affected and map its output to the selected test-id set.
  *
- * 1. Invokes `<sollBin> affected --changed <changedFiles...> --json` with cwd=repoRoot
+ * 1. Invokes `<sollBin> affected --changed <changedFiles...>` with cwd=repoRoot
+ *    (soll emits the JSON envelope by default)
  * 2. Parses the stdout as a soll envelope
  * 3. Extracts data.files[].path
  * 4. Calls mapAffectedToTests to intersect with testFiles
@@ -82,8 +83,14 @@ export async function selectTests(args: {
   testFiles: string[];
   sollBin?: string;
 }): Promise<string[]> {
+  // Empty changed set → no selection. Don't invoke soll with bare --changed (would
+  // fall back to git discovery and return wrong results).
+  if (args.changedFiles.length === 0) {
+    return [];
+  }
+
   const sollBin = args.sollBin ?? process.env.SOLL_BIN ?? "soll";
-  const sollArgs = ["affected", "--changed", ...args.changedFiles, "--json"];
+  const sollArgs = ["affected", "--changed", ...args.changedFiles];
 
   const result = spawnSync(sollBin, sollArgs, {
     cwd: args.repoRoot,

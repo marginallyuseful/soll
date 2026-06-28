@@ -98,3 +98,19 @@ describe("mapAffectedToTests", () => {
     expect(result).toEqual(["tests/test500.test.ts"]);
   });
 });
+
+describe("selectTests", () => {
+  test("returns empty array for empty changedFiles without invoking soll", async () => {
+    const { selectTests } = await import("../select.ts");
+
+    // Use a nonexistent soll binary path to prove soll is never invoked
+    const result = await selectTests({
+      repoRoot: "/some/repo",
+      changedFiles: [],
+      testFiles: ["tests/a.test.ts", "tests/b.test.ts"],
+      sollBin: "/nonexistent/soll",
+    });
+
+    expect(result).toEqual([]);
+  });
+});
