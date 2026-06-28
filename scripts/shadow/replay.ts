@@ -1,0 +1,215 @@
+/**
+ * File-granular replay driver for soundness shadow validation.
+ *
+ * The harness compares at test-FILE granularity rather than individual test cases.
+ * This is the orchestration layer that wires together:
+ *   - Test suite execution (junit/tap parsing)
+ *   - File-level result aggregation
+ *   - Git-based change enumeration
+ *   - Soll selection
+ *   - Soundness comparison
+ *
+ * Into a reproducible ChangeRecord per commit pair.
+ */
+
+import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import type { ChangeRecord, TestResult } from "./types.ts";
+import type { RepoConfig } from "./repos.ts";
+import { parseJUnit, parseTap } from "./results.ts";
+import { computeFlips } from "./flip.ts";
+import { compareSelection } from "./compare.ts";
+import { selectTests } from "./select.ts";
+
+export interface ReplayDeps {
+  runSuite: (cwd: string, command: string) => { report: string };
+  sollBin?: string;
+}
+
+/**
+ * Default runSuite implementation: checkout ref, spawn suite command, read report.
+ *
+ * Since replayChange manages the checkout lifecycle, this function doesn't
+ * do its own git checkout - the ref to run is determined by replayChange
+ * before it calls this function.
+ */
+function defaultRunSuite(
+  repoRoot: string,
+  repo: RepoConfig,
+): (cwd: string, command: string) => { report: string } {
+  return (cwd: string, command: string) => {
+    const result = spawnSync("sh", ["-lc", command], {
+      cwd,
+      stdio: ["ignore", "pipe", "pipe"],
+      encoding: "utf8",
+      timeout: 300_000,
+    });
+
+    if (result.status !== 0) {
+      throw new Error(
+        `Suite command failed (exit ${result.status}): ${result.stderr || result.stdout}`,
+      );
+    }
+
+    const reportPath = join(repoRoot, repo.reportGlob);
+    const report = readFileSync(reportPath, "utf8");
+    return { report };
+  };
+}
+
+/**
+ * Reduce case-level test results to file-level results.
+ *
+ * Groups by file (repo-relative path), aggregating status:
+ * - fail: if any case in the file failed
+ * - pass: if any case passed and none failed
+ * - skip: if all cases skipped
+ *
+ * File attribution:
+ * - Absolute paths (starting with repoRoot) are relativized
+ * - Already-relative paths are kept as-is
+ * - If reportFormat is "junit" and any result has undefined file, throws
+ *   (file attribution is required for soundness comparison)
+ *
+ * @param results - Case-level TestResult[] from parseJUnit/parseTap
+ * @param repoRoot - Repository root for path relativization
+ * @param reportFormat - Optional format hint for validation
+ * @returns File-level TestResult[] with id=file path, sorted by id
+ */
+export function reduceToFiles(
+  results: TestResult[],
+  repoRoot: string,
+  reportFormat?: "junit" | "tap",
+): TestResult[] {
+  if (reportFormat === "junit") {
+    for (const r of results) {
+      if (r.file === undefined) {
+        throw new Error(
+          `File attribution required for junit format, but test ${r.id} has undefined file`,
+        );
+      }
+    }
+  }
+
+  const fileMap = new Map<string, { statuses: Set<string>; file: string }>();
+
+  for (const result of results) {
+    if (!result.file) continue;
+
+    let relativePath = result.file;
+    if (relativePath.startsWith(repoRoot + "/")) {
+      relativePath = relativePath.slice(repoRoot.length + 1);
+    } else if (relativePath.startsWith(repoRoot)) {
+      relativePath = relativePath.slice(repoRoot.length);
+      if (relativePath.startsWith("/")) {
+        relativePath = relativePath.slice(1);
+      }
+    }
+
+    if (!fileMap.has(relativePath)) {
+      fileMap.set(relativePath, { statuses: new Set(), file: relativePath });
+    }
+    fileMap.get(relativePath)!.statuses.add(result.status);
+  }
+
+  const fileResults: TestResult[] = [];
+  for (const [filePath, { statuses, file }] of fileMap) {
+    let status: TestResult["status"];
+    if (statuses.has("fail")) {
+      status = "fail";
+    } else if (statuses.has("pass")) {
+      status = "pass";
+    } else {
+      status = "skip";
+    }
+
+    fileResults.push({ id: filePath, status, file });
+  }
+
+  fileResults.sort((a, b) => a.id.localeCompare(b.id));
+  return fileResults;
+}
+
+/**
+ * Replay a single change: run suite at base and head, compute flips, run soll, compare.
+ *
+ * Algorithm:
+ * 1. Checkout baseRef, run suite, parse results, reduce to file-level
+ * 2. Checkout headRef, run suite, parse results, reduce to file-level
+ * 3. Compute flips between base and head file-level results
+ * 4. Enumerate test files via repo.testFileGlob
+ * 5. Get changed files via `git diff --name-only baseRef headRef`
+ * 6. Run soll selection on changed files
+ * 7. Compare selection against flips
+ * 8. Build and return ChangeRecord
+ *
+ * @param repo - Repository configuration
+ * @param repoRoot - Path to repository root on disk
+ * @param baseRef - Git ref for baseline (parent commit)
+ * @param headRef - Git ref for head (current commit)
+ * @param deps - Injectable dependencies for testing
+ */
+export async function replayChange(
+  repo: RepoConfig,
+  repoRoot: string,
+  baseRef: string,
+  headRef: string,
+  deps?: ReplayDeps,
+): Promise<ChangeRecord> {
+  const runSuite = deps?.runSuite ?? defaultRunSuite(repoRoot, repo);
+  const parser = repo.reportFormat === "junit" ? parseJUnit : parseTap;
+
+  spawnSync("git", ["-C", repoRoot, "checkout", baseRef], {
+    stdio: "ignore",
+  });
+  const baseReport = runSuite(repoRoot, repo.suiteCommand);
+  const baseResults = parser(baseReport.report);
+  const baseFiles = reduceToFiles(baseResults, repoRoot, repo.reportFormat);
+
+  spawnSync("git", ["-C", repoRoot, "checkout", headRef], {
+    stdio: "ignore",
+  });
+  const headReport = runSuite(repoRoot, repo.suiteCommand);
+  const headResults = parser(headReport.report);
+  const headFiles = reduceToFiles(headResults, repoRoot, repo.reportFormat);
+
+  const flips = computeFlips(baseFiles, headFiles);
+
+  const testFileGlob = new Bun.Glob(repo.testFileGlob);
+  const testFiles = Array.from(testFileGlob.scanSync({ cwd: repoRoot })).sort();
+
+  const diffResult = spawnSync("git", ["-C", repoRoot, "diff", "--name-only", baseRef, headRef], {
+    stdio: ["ignore", "pipe", "pipe"],
+    encoding: "utf8",
+  });
+  const changedFiles = diffResult.stdout
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0);
+
+  const selected = await selectTests({
+    repoRoot,
+    changedFiles,
+    testFiles,
+    sollBin: deps?.sollBin,
+  });
+
+  const comparison = compareSelection({
+    selected,
+    flips,
+    totalTests: testFiles.length,
+  });
+
+  return {
+    repo: repo.name,
+    changeId: headRef,
+    source: "replay",
+    selected,
+    flips,
+    totalTests: testFiles.length,
+    sound: comparison.sound,
+    misses: comparison.misses,
+    prunedFraction: comparison.prunedFraction,
+  };
+}

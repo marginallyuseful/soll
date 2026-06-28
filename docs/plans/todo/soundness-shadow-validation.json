@@ -4,7 +4,7 @@
     {
       "id": "SHADOW-001",
       "title": "Shared types and test-result parsing",
-      "status": "in-progress",
+      "status": "done",
       "depends_on": [],
       "objective": "Define the shared TypeScript types for the shadow harness and a pure parser that turns a test runner's JUnit XML or node:test TAP output into a normalized TestResult[]. This is the trust-critical input layer: every downstream number derives from these parsed results.",
       "context_files": [
@@ -13,7 +13,7 @@
         "scripts/__tests__/check-ci-preview-tap.test.ts",
         "package.json"
       ],
-      "interface_contract": "// scripts/shadow/types.ts\nexport type TestStatus = \"pass\" | \"fail\" | \"skip\";\nexport interface TestResult { id: string; status: TestStatus; }\nexport type GroundTruthSource = \"replay\" | \"red-ci\";\nexport type MissTag = \"resolver-gap\" | \"missing-deopt\" | \"untagged\";\nexport interface ChangeRecord {\n  repo: string;\n  changeId: string;        // commit sha or PR number\n  source: GroundTruthSource;\n  selected: string[];      // test ids soll selected (sorted, deduped)\n  flips: string[];         // ground-truth change-induced test ids (sorted, deduped)\n  totalTests: number;\n  sound: boolean;          // every flip is in selected\n  misses: string[];        // flips not in selected\n  prunedFraction: number;  // (totalTests - selected.length) / totalTests\n}\n\n// scripts/shadow/results.ts\n// parseJUnit: read <testsuite>/<testcase> nodes; id = `${classname}#${name}` (classname omitted -> just name);\n//   status = fail if child <failure> or <error>, skip if <skipped>, else pass.\n// parseTap: parse node:test TAP14; id = test description; status from `ok`/`not ok`/`# SKIP`.\nexport function parseJUnit(xml: string): TestResult[];\nexport function parseTap(tap: string): TestResult[];",
+      "interface_contract": "// scripts/shadow/types.ts\nexport type TestStatus = \"pass\" | \"fail\" | \"skip\";\nexport interface TestResult { id: string; status: TestStatus; file?: string; }\nexport type GroundTruthSource = \"replay\" | \"red-ci\";\nexport type MissTag = \"resolver-gap\" | \"missing-deopt\" | \"untagged\";\nexport interface ChangeRecord {\n  repo: string;\n  changeId: string;        // commit sha or PR number\n  source: GroundTruthSource;\n  selected: string[];      // test FILE paths soll selected (sorted, deduped)\n  flips: string[];         // ground-truth change-induced test FILE paths (sorted, deduped)\n  totalTests: number;      // total test FILES\n  sound: boolean;          // every flip is in selected\n  misses: string[];        // flips not in selected\n  prunedFraction: number;  // (totalTests - selected.length) / totalTests\n}\n\n// scripts/shadow/results.ts\n// parseJUnit: read <testsuite>/<testcase> nodes; id = `${classname}#${name}` (classname omitted -> just name);\n//   status = fail if child <failure> or <error>, skip if <skipped>, else pass.\n//   file attribution: each <testcase> inherits the file of its enclosing <testsuite> --\n//     the testsuite `file` attribute (mocha-junit-reporter, absolute path) if present,\n//     else the testsuite `name` attribute (vitest sets name = repo-relative file path).\n//     Stored raw on TestResult.file (relativization happens in the replay driver).\n// parseTap: parse node:test/mocha TAP14; id = test description; status from `ok`/`not ok`/`# SKIP`.\n//   TAP carries no file info, so TestResult.file is undefined for TAP.\nexport function parseJUnit(xml: string): TestResult[];\nexport function parseTap(tap: string): TestResult[];",
       "test_file": "scripts/shadow/__tests__/results.test.ts",
       "test_filter": "scripts/shadow/__tests__/results.test.ts",
       "verify_command": "bun test scripts/shadow/__tests__/results.test.ts",
@@ -29,12 +29,13 @@
         "relevant": "TestResult and ChangeRecord are consumed by SHADOW-002, 003, 004, 008.",
         "timebound": "Yes - single session."
       },
-      "started_at": "2026-06-26T20:44:18.715719Z"
+      "started_at": "2026-06-26T20:44:18.715719Z",
+      "completed_at": "2026-06-26T20:48:11.635286Z"
     },
     {
       "id": "SHADOW-002",
       "title": "Flip-set computation",
-      "status": "pending",
+      "status": "done",
       "depends_on": [
         "SHADOW-001"
       ],
@@ -58,12 +59,14 @@
         "actionable": "Pure function over two TestResult[]; fixtures inline.",
         "relevant": "Flip set is consumed by the comparator (SHADOW-003) and the replay driver (SHADOW-008).",
         "timebound": "Yes - single session."
-      }
+      },
+      "started_at": "2026-06-26T20:57:54.796277Z",
+      "completed_at": "2026-06-26T21:06:25.835110Z"
     },
     {
       "id": "SHADOW-003",
       "title": "Selection comparator",
-      "status": "pending",
+      "status": "done",
       "depends_on": [
         "SHADOW-001"
       ],
@@ -86,12 +89,14 @@
         "actionable": "Pure function; fixtures inline.",
         "relevant": "Consumed by replay driver (SHADOW-008) to build each ChangeRecord.",
         "timebound": "Yes - single session."
-      }
+      },
+      "started_at": "2026-06-26T21:09:36.405229Z",
+      "completed_at": "2026-06-26T21:11:09.270603Z"
     },
     {
       "id": "SHADOW-004",
       "title": "Report aggregation and validation",
-      "status": "pending",
+      "status": "done",
       "depends_on": [
         "SHADOW-001",
         "SHADOW-003"
@@ -116,12 +121,14 @@
         "actionable": "Pure functions over arrays; fixtures inline.",
         "relevant": "Consumed by the report command (SHADOW-010) and its verify gate.",
         "timebound": "Yes - single session."
-      }
+      },
+      "started_at": "2026-06-26T21:16:34.480839Z",
+      "completed_at": "2026-06-26T21:19:13.158560Z"
     },
     {
       "id": "SHADOW-005",
       "title": "Soll selection adapter",
-      "status": "pending",
+      "status": "done",
       "depends_on": [
         "SHADOW-001"
       ],
@@ -145,12 +152,14 @@
         "actionable": "Pure mapper tested directly; the subprocess path is exercised in SHADOW-008's integration test, not here.",
         "relevant": "selectTests is called by the replay driver (SHADOW-008).",
         "timebound": "Yes - single session."
-      }
+      },
+      "started_at": "2026-06-26T21:23:32.455057Z",
+      "completed_at": "2026-06-26T21:25:04.020320Z"
     },
     {
       "id": "SHADOW-006",
       "title": "Red-CI commit miner",
-      "status": "pending",
+      "status": "done",
       "depends_on": [
         "SHADOW-001"
       ],
@@ -173,12 +182,14 @@
         "actionable": "Pure filter over fixture JSON; the live `gh run list` call is operator-driven in SHADOW-009.",
         "relevant": "RedCandidate head shas seed the red-ci ground-truth source consumed by SHADOW-009.",
         "timebound": "Yes - single session."
-      }
+      },
+      "started_at": "2026-06-26T21:36:54.591740Z",
+      "completed_at": "2026-06-26T21:39:42.274334Z"
     },
     {
       "id": "SHADOW-007",
       "title": "Curated repo registry",
-      "status": "pending",
+      "status": "done",
       "depends_on": [
         "SHADOW-001"
       ],
@@ -188,7 +199,7 @@
         "crates/integration-tests/src/repos.rs",
         "scripts/shadow/types.ts"
       ],
-      "interface_contract": "// scripts/shadow/repos.ts\nimport type { GroundTruthSource } from \"./types.ts\";\nexport interface RepoConfig {\n  name: string;\n  url: string;\n  commit: string;            // pinned 40-char sha\n  messy: boolean;\n  suiteCommand: string;      // shell command run at repo root that writes JUnit to junitGlob\n  junitGlob: string;         // glob locating the JUnit XML the suite produces\n  testFileGlob: string;      // glob enumerating repo-relative test files\n  sources: GroundTruthSource[];\n}\nexport const REPOS: RepoConfig[];",
+      "interface_contract": "// scripts/shadow/repos.ts\nimport type { GroundTruthSource } from \"./types.ts\";\nexport interface RepoConfig {\n  name: string;\n  url: string;\n  commit: string;            // pinned 40-char sha\n  messy: boolean;\n  reportFormat: \"junit\" | \"tap\"; // which parser the replay driver uses on the suite output\n  suiteCommand: string;      // shell command run at repo root that writes the report to reportGlob\n  reportGlob: string;        // glob locating the JUnit XML or TAP report the suite produces\n  testFileGlob: string;      // glob enumerating repo-relative test files\n  sources: GroundTruthSource[];\n}\nexport const REPOS: RepoConfig[];",
       "test_file": "scripts/shadow/__tests__/repos.test.ts",
       "test_filter": "scripts/shadow/__tests__/repos.test.ts",
       "verify_command": "bun test scripts/shadow/__tests__/repos.test.ts",
@@ -202,12 +213,14 @@
         "actionable": "Final repo list is chosen by the operator during a reproducibility pre-screen (clone + run suite once); the task encodes the vetted result. Candidate pool from the brief (NestJS apps, TypeORM consumers, Angular/Nx workspaces, Effect-TS).",
         "relevant": "REPOS drives the experiment runner (SHADOW-008/009).",
         "timebound": "Yes - single session once the pre-screen list is known."
-      }
+      },
+      "started_at": "2026-06-27T19:12:31.224588Z",
+      "completed_at": "2026-06-27T19:15:56.628828Z"
     },
     {
       "id": "SHADOW-008",
       "title": "Replay driver and shadow CLI",
-      "status": "pending",
+      "status": "in-progress",
       "depends_on": [
         "SHADOW-002",
         "SHADOW-003",
@@ -223,7 +236,7 @@
         "scripts/shadow/repos.ts",
         "scripts/shadow/results.ts"
       ],
-      "interface_contract": "// scripts/shadow/replay.ts\nimport type { ChangeRecord } from \"./types.ts\";\nimport type { RepoConfig } from \"./repos.ts\";\n// replayChange: in repoRoot (already cloned), run the suite at baseRef and headRef, parse JUnit from\n//   repo.junitGlob, computeFlips, enumerate testFiles via repo.testFileGlob, get changed files via\n//   `git diff --name-only baseRef headRef`, call selectTests, compareSelection -> ChangeRecord.\n//   suiteRunner is injectable for tests: (cwd, command) => { junitXml: string }.\nexport interface ReplayDeps {\n  runSuite: (cwd: string, command: string) => { junitXml: string };\n  sollBin?: string;\n}\nexport async function replayChange(\n  repo: RepoConfig,\n  repoRoot: string,\n  baseRef: string,\n  headRef: string,\n  deps?: ReplayDeps,\n): Promise<ChangeRecord>;\n\n// scripts/shadow.ts (CLI)\n// `bun scripts/shadow.ts run --repo <name> [--source replay|red-ci]` -> writes docs/validation/results/<name>.json (ChangeRecord[])\n// `bun scripts/shadow.ts check-results` -> exits non-zero unless every REPOS entry has a valid results file\n// `bun scripts/shadow.ts report` -> reads all results, aggregates, writes docs/validation/report.json + soundness-shadow-report.md\n// `bun scripts/shadow.ts check-report` -> runs validateReport over docs/validation/report.json; exits non-zero on problems",
+      "interface_contract": "// scripts/shadow/replay.ts\nimport type { ChangeRecord } from \"./types.ts\";\nimport type { RepoConfig } from \"./repos.ts\";\n// The harness compares at TEST-FILE granularity. replayChange:\n//   1. checkout baseRef, runSuite -> parse report (parseJUnit | parseTap by repo.reportFormat) -> TestResult[].\n//   2. reduce to file level: group by repo-relative file (strip repoRoot prefix from TestResult.file);\n//      a file's status = \"fail\" if any case in it failed, else \"pass\" if any passed, else \"skip\".\n//   3. repeat for headRef.\n//   4. computeFlips(baseFiles, headFiles) over FILE-id TestResults -> flipped file paths.\n//   5. enumerate testFiles via repo.testFileGlob (repo-relative); changed files via `git diff --name-only baseRef headRef`.\n//   6. selected = selectTests({ repoRoot, changedFiles, testFiles }); compareSelection({selected, flips, totalTests: testFiles.length}).\n//   runSuite is injectable for tests: (cwd, command) => { report: string } (raw JUnit XML or TAP text).\n//   Default runSuite: git checkout the ref, spawn repo.suiteCommand in repoRoot, read the file matching repo.reportGlob.\nexport interface ReplayDeps {\n  runSuite: (cwd: string, command: string) => { report: string };\n  sollBin?: string;\n}\nexport async function replayChange(\n  repo: RepoConfig,\n  repoRoot: string,\n  baseRef: string,\n  headRef: string,\n  deps?: ReplayDeps,\n): Promise<ChangeRecord>;\n\n// scripts/shadow.ts (CLI)\n// `bun scripts/shadow.ts run --repo <name> --repo-root <path> --changes <changes.json>` -> writes docs/validation/results/<name>.json (ChangeRecord[])\n//    changes.json: Array<{ changeId: string; base: string; head: string; source: \"replay\" | \"red-ci\" }>\n// `bun scripts/shadow.ts check-results` -> exits non-zero unless every REPOS entry has a valid results file\n// `bun scripts/shadow.ts report` -> reads all results, aggregates, writes docs/validation/report.json + soundness-shadow-report.md\n// `bun scripts/shadow.ts check-report` -> runs validateReport over docs/validation/report.json; exits non-zero on problems",
       "test_file": "scripts/shadow/__tests__/replay.test.ts",
       "test_filter": "scripts/shadow/__tests__/replay.test.ts",
       "verify_command": "bun test scripts/shadow/__tests__/replay.test.ts",
@@ -238,7 +251,8 @@
         "actionable": "Driver composes already-tested pure functions; the only new logic is git/process orchestration, covered by the temp-repo integration test.",
         "relevant": "The CLI is the operator's entrypoint for SHADOW-009 and SHADOW-010.",
         "timebound": "Yes - single session."
-      }
+      },
+      "started_at": "2026-06-27T20:01:30.866363Z"
     },
     {
       "id": "SHADOW-009",
