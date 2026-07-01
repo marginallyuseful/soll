@@ -96,7 +96,8 @@ export const REPOS: RepoConfig[] = [
     commit: "340811ba5320637fbaf48fccf3dbfdd258bd34db",
     messy: false,
     reportFormat: "junit",
-    suiteCommand: "corepack pnpm exec vitest run --reporter=junit --outputFile=shadow-report.xml",
+    suiteCommand:
+      "corepack pnpm install --frozen-lockfile --prefer-offline > /dev/null 2>&1 && corepack pnpm exec vitest run --reporter=junit --outputFile=shadow-report.xml",
     reportGlob: "shadow-report.xml",
     // Corrected during the SHADOW-009 pre-screen: trpc test files live under
     // packages/*/test, packages/*/src, and packages/tests — not just src. This
