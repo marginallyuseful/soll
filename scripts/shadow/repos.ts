@@ -98,7 +98,11 @@ export const REPOS: RepoConfig[] = [
     reportFormat: "junit",
     suiteCommand: "corepack pnpm exec vitest run --reporter=junit --outputFile=shadow-report.xml",
     reportGlob: "shadow-report.xml",
-    testFileGlob: "packages/*/src/**/*.test.ts",
+    // Corrected during the SHADOW-009 pre-screen: trpc test files live under
+    // packages/*/test, packages/*/src, and packages/tests — not just src. This
+    // glob matches the exact JUnit classname universe (170 files) so the flip
+    // set and the selected set are drawn from the same file namespace.
+    testFileGlob: "packages/**/*.test.{ts,tsx}",
     sources: ["replay"],
   },
 ];
