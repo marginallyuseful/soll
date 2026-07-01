@@ -3,7 +3,7 @@
  * Thin CLI for the shadow harness.
  *
  * Subcommands:
- * - run --repo <name> --repo-root <path> --changes <changes.json> [--out docs/validation/results]
+ * - run --repo <name> --repo-root <path> --changes <changes.json> [--out docs/validation/results] [--quarantine <quarantine.json>]
  * - check-results [--out docs/validation/results]
  * - report [--out docs/validation/results] [--tags docs/validation/miss-tags.json]
  *           [--report-json docs/validation/report.json] [--report-md docs/validation/soundness-shadow-report.md]
@@ -11,6 +11,7 @@
  */
 
 import { runRepo, checkResults, generateReport, checkReport } from "./shadow/cli.ts";
+import { readFileSync } from "node:fs";
 
 function parseArgs(): { command: string; args: Record<string, string> } {
   const argv = process.argv.slice(2);
@@ -42,7 +43,7 @@ function printUsage(): void {
   console.error(`Usage: bun scripts/shadow.ts <command> [options]
 
 Commands:
-  run --repo <name> --repo-root <path> --changes <changes.json> [--out docs/validation/results]
+  run --repo <name> --repo-root <path> --changes <changes.json> [--out docs/validation/results] [--quarantine <quarantine.json>]
     Run the replay driver on one repo.
 
   check-results [--out docs/validation/results]
@@ -65,13 +66,20 @@ async function main(): Promise<void> {
     const repoRoot = args["repo-root"];
     const changes = args["changes"];
     const outDir = args["out"] ?? "docs/validation/results";
+    const quarantinePath = args["quarantine"];
 
     if (!repo || !repoRoot || !changes) {
       console.error("run requires --repo, --repo-root, and --changes");
       process.exit(1);
     }
 
-    await runRepo(repo, repoRoot, changes, outDir);
+    let quarantine: string[] | undefined;
+    if (quarantinePath) {
+      const quarantineJson = readFileSync(quarantinePath, "utf8");
+      quarantine = JSON.parse(quarantineJson) as string[];
+    }
+
+    await runRepo(repo, repoRoot, changes, outDir, undefined, quarantine);
     console.log(`Results written to ${outDir}/${repo}.json`);
   } else if (command === "check-results") {
     const outDir = args["out"] ?? "docs/validation/results";

@@ -284,4 +284,92 @@ console.log(JSON.stringify({
 
     expect(runSuiteCalls).toBe(2);
   });
+
+  test("excludes quarantined files from flips, selected, and totalTests", async () => {
+    const baseResult = spawnSync("git", ["rev-parse", "HEAD~1"], {
+      cwd: tmpRepo,
+      encoding: "utf8",
+    });
+    const baseSha = baseResult.stdout.trim();
+
+    const headResult = spawnSync("git", ["rev-parse", "HEAD"], {
+      cwd: tmpRepo,
+      encoding: "utf8",
+    });
+    const headSha = headResult.stdout.trim();
+
+    await writeFile(join(tmpRepo, "src", "flaky.test.ts"), "// flaky test");
+    spawnSync("git", ["add", "src/flaky.test.ts"], { cwd: tmpRepo });
+    spawnSync("git", ["commit", "--amend", "--no-edit"], { cwd: tmpRepo });
+
+    const fixtureRepo: RepoConfig = {
+      name: "fixture-quarantine",
+      url: "",
+      commit: "0000000000000000000000000000000000000000",
+      messy: true,
+      reportFormat: "junit",
+      suiteCommand: "unused",
+      reportGlob: "report.xml",
+      testFileGlob: "src/**/*.test.ts",
+      sources: ["replay"],
+    };
+
+    let runSuiteCalls = 0;
+    const stubRunSuite = (cwd: string, command: string) => {
+      runSuiteCalls++;
+
+      if (runSuiteCalls === 1) {
+        return {
+          report: `<?xml version="1.0" encoding="UTF-8"?>
+<testsuites>
+  <testsuite name="src/foo.test.ts" tests="1" failures="0">
+    <testcase name="test1" classname="FooTest"/>
+  </testsuite>
+  <testsuite name="src/flaky.test.ts" tests="1" failures="0">
+    <testcase name="flaky1" classname="FlakyTest"/>
+  </testsuite>
+</testsuites>`,
+        };
+      } else {
+        return {
+          report: `<?xml version="1.0" encoding="UTF-8"?>
+<testsuites>
+  <testsuite name="src/foo.test.ts" tests="1" failures="1">
+    <testcase name="test1" classname="FooTest">
+      <failure message="assertion failed"/>
+    </testcase>
+  </testsuite>
+  <testsuite name="src/flaky.test.ts" tests="1" failures="1">
+    <testcase name="flaky1" classname="FlakyTest">
+      <failure message="nondeterministic failure"/>
+    </testcase>
+  </testsuite>
+</testsuites>`,
+        };
+      }
+    };
+
+    const record = await replayChange(fixtureRepo, tmpRepo, baseSha, headSha, {
+      runSuite: stubRunSuite,
+      sollBin: fakeSollBin,
+      quarantine: ["src/flaky.test.ts"],
+    });
+
+    expect(record.repo).toBe("fixture-quarantine");
+    expect(record.changeId).toBe(headSha);
+    expect(record.source).toBe("replay");
+
+    expect(record.flips).not.toContain("src/flaky.test.ts");
+    expect(record.flips).toContain("src/foo.test.ts");
+    expect(record.flips).toHaveLength(1);
+
+    expect(record.selected).not.toContain("src/flaky.test.ts");
+
+    expect(record.totalTests).toBe(1);
+
+    expect(record.sound).toBe(true);
+    expect(record.misses).toHaveLength(0);
+
+    expect(runSuiteCalls).toBe(2);
+  });
 });

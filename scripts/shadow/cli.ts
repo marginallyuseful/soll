@@ -33,6 +33,7 @@ export async function runRepo(
   changesPath: string,
   outDir: string,
   deps?: ReplayDeps,
+  quarantine?: string[],
 ): Promise<void> {
   const repo = REPOS.find((r) => r.name === repoName);
   if (!repo) {
@@ -49,7 +50,10 @@ export async function runRepo(
 
   const records: ChangeRecord[] = [];
   for (const change of changes) {
-    const record = await replayChange(repo, repoRoot, change.base, change.head, deps);
+    const mergedDeps: ReplayDeps | undefined = deps || quarantine
+      ? { ...deps, quarantine: quarantine ?? deps?.quarantine }
+      : undefined;
+    const record = await replayChange(repo, repoRoot, change.base, change.head, mergedDeps);
     record.changeId = change.changeId;
     record.source = change.source;
     records.push(record);

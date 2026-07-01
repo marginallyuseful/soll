@@ -25,6 +25,15 @@ import { selectTests } from "./select.ts";
 export interface ReplayDeps {
   runSuite: (cwd: string, command: string) => { report: string };
   sollBin?: string;
+  /**
+   * Repo-relative test-file IDs to exclude from the deterministic universe.
+   *
+   * Quarantined files are removed from both testFiles and flips to prevent
+   * nondeterministic test outcomes from producing false soundness misses.
+   * Universe alignment: a quarantined file contributes to NONE of flips,
+   * selected, or totalTests.
+   */
+  quarantine?: string[];
 }
 
 /**
@@ -192,10 +201,23 @@ export async function replayChange(
   const headResults = parser(headReport.report);
   const headFiles = reduceToFiles(headResults, repoRoot, repo.reportFormat);
 
-  const flips = computeFlips(baseFiles, headFiles);
+  const computedFlips = computeFlips(baseFiles, headFiles);
 
   const testFileGlob = new Bun.Glob(repo.testFileGlob);
-  const testFiles = Array.from(testFileGlob.scanSync({ cwd: repoRoot })).sort();
+  let testFiles = Array.from(testFileGlob.scanSync({ cwd: repoRoot })).sort();
+
+  /**
+   * Apply quarantine filter to maintain universe alignment.
+   *
+   * Quarantined files are excluded from BOTH testFiles (which determines
+   * totalTests and is passed to selectTests) AND flips. This ensures that
+   * nondeterministic test files don't pollute the soundness comparison:
+   * a quarantined file can never be a flip, can never be selected, and
+   * doesn't contribute to the test universe size.
+   */
+  const quarantineSet = new Set(deps?.quarantine ?? []);
+  testFiles = testFiles.filter((f) => !quarantineSet.has(f));
+  const flips = computedFlips.filter((f) => !quarantineSet.has(f));
 
   const diffResult = spawnSync("git", ["-C", repoRoot, "diff", "--name-only", baseRef, headRef], {
     stdio: ["ignore", "pipe", "pipe"],
