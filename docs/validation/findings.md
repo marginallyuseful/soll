@@ -44,3 +44,10 @@ fix must yield `selected ⊇ {standalone.http2.test.ts}` (sound = true).
   identified it by hand for SHADOW-009. If the harness graduates beyond one-shot,
   make the test-workflow pattern a per-repo `RepoConfig` field.
 </content>
+
+- **Red-CI miner is GitHub-Actions-only.** nest runs its test suite on CircleCI
+  (`.circleci/config.yml`), not GH Actions, so `selectRedCandidates` (built on
+  `gh run list`) cannot mine its red commits — nest is replay-only in practice.
+  A general harness would need a CI-provider abstraction (GH Actions + CircleCI +
+  …) to obtain red-CI probes uniformly. Also, trpc's test workflow is named `main`,
+  which the miner's `/test|ci|check|unit|e2e/` name filter misses (operator-identified).

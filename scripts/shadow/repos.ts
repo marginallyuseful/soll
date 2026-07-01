@@ -53,7 +53,11 @@ export const REPOS: RepoConfig[] = [
       'node --loader ts-node/esm ./node_modules/mocha/bin/mocha.js --reporter mocha-junit-reporter --reporter-options mochaFile=shadow-report.xml "packages/**/*.spec.ts"',
     reportGlob: "shadow-report.xml",
     testFileGlob: "packages/**/*.spec.ts",
-    sources: ["replay", "red-ci"],
+    // SHADOW-009: red-ci dropped for nest. Its test suite runs on CircleCI
+    // (.circleci/config.yml: `npm run test`), not GitHub Actions — GH only hosts
+    // CodeQL/Dependabot/Copilot. The gh-based selectRedCandidates miner cannot
+    // reach CircleCI failures, so replay is the only obtainable source here.
+    sources: ["replay"],
   },
   {
     name: "effect",
