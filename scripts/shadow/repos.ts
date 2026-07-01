@@ -65,9 +65,18 @@ export const REPOS: RepoConfig[] = [
     commit: "cfa2bbf7f290e88e2c57480eb9b2d7b058389cda",
     messy: true,
     reportFormat: "junit",
-    suiteCommand: "corepack pnpm exec vitest run --reporter=junit --outputFile=shadow-report.xml",
+    // SHADOW-009: per-checkout install is REQUIRED for effect. Dependency-
+    // restructuring commits (e.g. removing @opentelemetry/semantic-conventions)
+    // fail spuriously when head's source runs against pinned node_modules — a
+    // no-reinstall run produced a reproducible 38-flip cascade that vanished
+    // (0 flips, sound) once deps were installed per ref.
+    suiteCommand:
+      "corepack pnpm install --frozen-lockfile --prefer-offline > /dev/null 2>&1 && corepack pnpm exec vitest run --reporter=junit --outputFile=shadow-report.xml",
     reportGlob: "shadow-report.xml",
-    testFileGlob: "packages/*/test/**/*.test.ts",
+    // effect nests packages two levels deep (packages/ai/ai,
+    // packages/ai/amazon-bedrock, ...), so packages/*/test misses them. The
+    // recursive glob matches all 667 JUnit files exactly (0 gaps/extra).
+    testFileGlob: "packages/**/test/**/*.test.ts",
     sources: ["replay"],
   },
   {

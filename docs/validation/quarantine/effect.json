@@ -1,0 +1,22 @@
+[
+  "packages/cluster/test/SqlMessageStorage.test.ts",
+  "packages/cluster/test/SqlRunnerStorage.test.ts",
+  "packages/effect/test/Schema/Schema/BigDecimal/clampBigDecimal.test.ts",
+  "packages/experimental/test/PersistedQueue.test.ts",
+  "packages/platform-browser/test/KeyValueStore.test.ts",
+  "packages/platform/test/HttpApp.test.ts",
+  "packages/sql-drizzle/test/Sqlite.test.ts",
+  "packages/sql-kysely/test/Kysely.test.ts",
+  "packages/sql-kysely/test/Mssql.test.ts",
+  "packages/sql-kysely/test/Mysql.test.ts",
+  "packages/sql-kysely/test/Pg.test.ts",
+  "packages/sql-kysely/test/Sqlite.test.ts",
+  "packages/sql-libsql/test/Client.test.ts",
+  "packages/sql-libsql/test/Resolver.test.ts",
+  "packages/sql-mysql2/test/SqlPersistedQueue.test.ts",
+  "packages/sql-pg/test/Client.test.ts",
+  "packages/sql-pg/test/SqlPersistedQueue.test.ts",
+  "packages/sql-sqlite-node/test/Client.test.ts",
+  "packages/sql-sqlite-node/test/Resolver.test.ts",
+  "packages/sql-sqlite-node/test/SqlPersistedQueue.test.ts"
+]
