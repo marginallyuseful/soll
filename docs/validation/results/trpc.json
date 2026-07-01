@@ -589,5 +589,20 @@
     "sound": true,
     "misses": [],
     "prunedFraction": 0.9485294117647058
+  },
+  {
+    "repo": "trpc",
+    "changeId": "c257e87401",
+    "source": "red-ci",
+    "selected": [],
+    "flips": [
+      "packages/tests/server/adapters/standalone.http2.test.ts"
+    ],
+    "totalTests": 165,
+    "sound": false,
+    "misses": [
+      "packages/tests/server/adapters/standalone.http2.test.ts"
+    ],
+    "prunedFraction": 1
   }
 ]

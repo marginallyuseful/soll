@@ -104,6 +104,9 @@ export const REPOS: RepoConfig[] = [
     // glob matches the exact JUnit classname universe (170 files) so the flip
     // set and the selected set are drawn from the same file namespace.
     testFileGlob: "packages/**/*.test.{ts,tsx}",
-    sources: ["replay"],
+    // red-ci added during SHADOW-009: trpc's test workflow is named "main"
+    // (selectRedCandidates' /test|ci|.../ pattern doesn't match it; operator
+    // identified it by hand). One reproducible red commit found (undici bump).
+    sources: ["replay", "red-ci"],
   },
 ];
