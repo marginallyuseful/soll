@@ -84,10 +84,16 @@ export const REPOS: RepoConfig[] = [
     commit: "c0606e91798c8dca4f33d101e1dd836d672592c1",
     messy: true,
     reportFormat: "junit",
+    // SHADOW-009: per-checkout install (lockfile drift across history) + glob
+    // tightened to the packages the `unit` project actually runs. vue routes
+    // vue/vue-compat/runtime-dom into a separate unit-jsdom project, so including
+    // them would inflate totalTests and overstate pruning. Verified glob covers
+    // all 149 JUnit classnames (0 missing); baseline green across 3 runs.
     suiteCommand:
-      "corepack pnpm exec vitest run --project unit --reporter=junit --outputFile=shadow-report.xml",
+      "corepack pnpm install --frozen-lockfile --prefer-offline > /dev/null 2>&1 && corepack pnpm exec vitest run --project unit --reporter=junit --outputFile=shadow-report.xml",
     reportGlob: "shadow-report.xml",
-    testFileGlob: "packages/*/__tests__/**/*.spec.ts",
+    testFileGlob:
+      "packages/{compiler-core,compiler-dom,compiler-sfc,compiler-ssr,reactivity,runtime-core,runtime-test,server-renderer,shared}/__tests__/**/*.spec.ts",
     sources: ["replay"],
   },
   {
