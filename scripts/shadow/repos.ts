@@ -76,8 +76,12 @@ export const REPOS: RepoConfig[] = [
     commit: "869e8ead2eab03190435855ac39aa63de3d05526",
     messy: true,
     reportFormat: "junit",
+    // SHADOW-009: root `test-unit` runs the whole workspace (create-vite etc.,
+    // which need their own build and pollute the vite-only flip universe). Scope
+    // vitest to packages/vite so JUnit matches testFileGlob exactly (58 files).
+    // `--filter vite build` per checkout is required (vitest dogfoods vite's dist).
     suiteCommand:
-      "corepack pnpm --filter vite build && corepack pnpm test-unit -- --reporter=junit --outputFile=shadow-report.xml",
+      "corepack pnpm --filter vite build && corepack pnpm exec vitest run packages/vite --reporter=junit --outputFile=shadow-report.xml",
     reportGlob: "shadow-report.xml",
     testFileGlob: "packages/vite/src/**/__tests__/**/*.spec.ts",
     sources: ["replay", "red-ci"],
