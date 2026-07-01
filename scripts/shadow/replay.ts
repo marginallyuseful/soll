@@ -173,13 +173,13 @@ export async function replayChange(
   const runSuite = deps?.runSuite ?? defaultRunSuite(repoRoot, repo);
   const parser = repo.reportFormat === "junit" ? parseJUnit : parseTap;
 
-  const baseCheckout = spawnSync("git", ["-C", repoRoot, "checkout", baseRef], {
+  const baseCheckout = spawnSync("git", ["-C", repoRoot, "checkout", "-f", baseRef], {
     stdio: ["ignore", "pipe", "pipe"],
     encoding: "utf8",
   });
   if (baseCheckout.status !== 0) {
     throw new Error(
-      `git checkout ${baseRef} failed (exit ${baseCheckout.status}): ${baseCheckout.stderr}`,
+      `git checkout -f ${baseRef} failed (exit ${baseCheckout.status}): ${baseCheckout.stderr}`,
     );
   }
 
@@ -187,13 +187,13 @@ export async function replayChange(
   const baseResults = parser(baseReport.report);
   const baseFiles = reduceToFiles(baseResults, repoRoot, repo.reportFormat);
 
-  const headCheckout = spawnSync("git", ["-C", repoRoot, "checkout", headRef], {
+  const headCheckout = spawnSync("git", ["-C", repoRoot, "checkout", "-f", headRef], {
     stdio: ["ignore", "pipe", "pipe"],
     encoding: "utf8",
   });
   if (headCheckout.status !== 0) {
     throw new Error(
-      `git checkout ${headRef} failed (exit ${headCheckout.status}): ${headCheckout.stderr}`,
+      `git checkout -f ${headRef} failed (exit ${headCheckout.status}): ${headCheckout.stderr}`,
     );
   }
 

@@ -285,6 +285,89 @@ console.log(JSON.stringify({
     expect(runSuiteCalls).toBe(2);
   });
 
+  test("handles dirty tracked files by forcing checkout", async () => {
+    const baseResult = spawnSync("git", ["rev-parse", "HEAD~1"], {
+      cwd: tmpRepo,
+      encoding: "utf8",
+    });
+    const baseSha = baseResult.stdout.trim();
+
+    const headResult = spawnSync("git", ["rev-parse", "HEAD"], {
+      cwd: tmpRepo,
+      encoding: "utf8",
+    });
+    const headSha = headResult.stdout.trim();
+
+    // Dirty the working tree by modifying a tracked file without committing.
+    // This simulates test suites that regenerate tracked files (e.g., trpc's openapi gen fixtures).
+    await writeFile(join(tmpRepo, "src", "foo.ts"), "export const foo = 999;");
+
+    const fixtureRepo: RepoConfig = {
+      name: "fixture-dirty-tree",
+      url: "",
+      commit: "0000000000000000000000000000000000000000",
+      messy: true,
+      reportFormat: "junit",
+      suiteCommand: "unused",
+      reportGlob: "report.xml",
+      testFileGlob: "src/**/*.test.ts",
+      sources: ["replay"],
+    };
+
+    let runSuiteCalls = 0;
+    const stubRunSuite = (cwd: string, command: string) => {
+      runSuiteCalls++;
+
+      if (runSuiteCalls === 1) {
+        return {
+          report: `<?xml version="1.0" encoding="UTF-8"?>
+<testsuites>
+  <testsuite name="src/foo.test.ts" tests="1" failures="0">
+    <testcase name="test1" classname="FooTest"/>
+  </testsuite>
+</testsuites>`,
+        };
+      } else {
+        return {
+          report: `<?xml version="1.0" encoding="UTF-8"?>
+<testsuites>
+  <testsuite name="src/foo.test.ts" tests="1" failures="1">
+    <testcase name="test1" classname="FooTest">
+      <failure message="assertion failed"/>
+    </testcase>
+  </testsuite>
+</testsuites>`,
+        };
+      }
+    };
+
+    // This should NOT throw despite the dirty working tree.
+    // The forced checkout should discard local changes to tracked files.
+    const record = await replayChange(fixtureRepo, tmpRepo, baseSha, headSha, {
+      runSuite: stubRunSuite,
+      sollBin: fakeSollBin,
+    });
+
+    expect(record.repo).toBe("fixture-dirty-tree");
+    expect(record.changeId).toBe(headSha);
+    expect(record.source).toBe("replay");
+
+    expect(record.flips).toContain("src/foo.test.ts");
+    expect(record.flips).toHaveLength(1);
+
+    expect(record.selected).toContain("src/foo.test.ts");
+    expect(record.selected).toHaveLength(1);
+
+    expect(record.sound).toBe(true);
+    expect(record.misses).toHaveLength(0);
+
+    expect(record.totalTests).toBe(1);
+
+    expect(record.prunedFraction).toBe(0);
+
+    expect(runSuiteCalls).toBe(2);
+  });
+
   test("excludes quarantined files from flips, selected, and totalTests", async () => {
     const baseResult = spawnSync("git", ["rev-parse", "HEAD~1"], {
       cwd: tmpRepo,
