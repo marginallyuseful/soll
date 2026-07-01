@@ -1,0 +1,46 @@
+{
+  "totalMisses": 1,
+  "misses": [
+    {
+      "repo": "trpc",
+      "changeId": "c257e87401",
+      "testIds": [
+        "packages/tests/server/adapters/standalone.http2.test.ts"
+      ],
+      "tag": "missing-deopt"
+    }
+  ],
+  "medianPruningMessy": 0.8002220593308037,
+  "perRepoPruning": [
+    {
+      "repo": "effect",
+      "messy": true,
+      "median": 0.00631911532385466,
+      "n": 15
+    },
+    {
+      "repo": "nest",
+      "messy": true,
+      "median": 0.8071748878923767,
+      "n": 25
+    },
+    {
+      "repo": "trpc",
+      "messy": false,
+      "median": 0.9395323346729996,
+      "n": 26
+    },
+    {
+      "repo": "vite",
+      "messy": true,
+      "median": 0.08771929824561403,
+      "n": 27
+    },
+    {
+      "repo": "vue",
+      "messy": true,
+      "median": 0.8986486486486487,
+      "n": 25
+    }
+  ]
+}
