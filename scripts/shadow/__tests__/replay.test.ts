@@ -455,4 +455,108 @@ console.log(JSON.stringify({
 
     expect(runSuiteCalls).toBe(2);
   });
+
+  test("normalizes package-relative flip ids to repo-relative (F-2 fix)", async () => {
+    // Create proper directory structure with packages/tests
+    await mkdir(join(tmpRepo, "packages"), { recursive: true });
+    await mkdir(join(tmpRepo, "packages/tests"), { recursive: true });
+    await mkdir(join(tmpRepo, "packages/tests/server"), { recursive: true });
+    await writeFile(join(tmpRepo, "packages/tests/server/api.test.ts"), "// test file");
+
+    spawnSync("git", ["add", "."], { cwd: tmpRepo });
+    spawnSync("git", ["commit", "-m", "add api test"], { cwd: tmpRepo });
+
+    const baseResult = spawnSync("git", ["rev-parse", "HEAD"], {
+      cwd: tmpRepo,
+      encoding: "utf8",
+    });
+    const baseSha = baseResult.stdout.trim();
+
+    // Make a change to the test file
+    await writeFile(join(tmpRepo, "packages/tests/server/api.test.ts"), "// modified test file");
+
+    spawnSync("git", ["add", "."], { cwd: tmpRepo });
+    spawnSync("git", ["commit", "-m", "modify api test"], { cwd: tmpRepo });
+
+    const headResult = spawnSync("git", ["rev-parse", "HEAD"], {
+      cwd: tmpRepo,
+      encoding: "utf8",
+    });
+    const headSha = headResult.stdout.trim();
+
+    const fixtureRepo: RepoConfig = {
+      name: "fixture-package-relative",
+      url: "",
+      commit: "0000000000000000000000000000000000000000",
+      messy: true,
+      reportFormat: "junit",
+      suiteCommand: "unused",
+      reportGlob: "report.xml",
+      testFileGlob: "packages/tests/**/*.test.ts",
+      sources: ["replay"],
+    };
+
+    let runSuiteCalls = 0;
+    const stubRunSuite = (cwd: string, command: string) => {
+      runSuiteCalls++;
+
+      if (runSuiteCalls === 1) {
+        return {
+          report: `<?xml version="1.0" encoding="UTF-8"?>
+<testsuites>
+  <testsuite name="server/api.test.ts" tests="1" failures="0">
+    <testcase name="test1" classname="ApiTest"/>
+  </testsuite>
+</testsuites>`,
+        };
+      } else {
+        return {
+          report: `<?xml version="1.0" encoding="UTF-8"?>
+<testsuites>
+  <testsuite name="server/api.test.ts" tests="1" failures="1">
+    <testcase name="test1" classname="ApiTest">
+      <failure message="assertion failed"/>
+    </testcase>
+  </testsuite>
+</testsuites>`,
+        };
+      }
+    };
+
+    const fakeSollForThisTest = join(tmpRepo, "fake-soll-pkg-rel");
+    await writeFile(
+      fakeSollForThisTest,
+      `#!/usr/bin/env bun
+console.log(JSON.stringify({
+  "ok": true,
+  "data": {
+    "files": [{"path": "packages/tests/server/api.test.ts"}],
+    "changedFiles": [],
+    "changedPackages": [],
+    "nodeCount": 0,
+    "edgeCount": 0
+  }
+}));
+`,
+    );
+    await chmod(fakeSollForThisTest, 0o755);
+
+    const record = await replayChange(fixtureRepo, tmpRepo, baseSha, headSha, {
+      runSuite: stubRunSuite,
+      sollBin: fakeSollForThisTest,
+    });
+
+    expect(record.repo).toBe("fixture-package-relative");
+
+    expect(record.flips).toContain("packages/tests/server/api.test.ts");
+    expect(record.flips).toHaveLength(1);
+
+    expect(record.selected).toContain("packages/tests/server/api.test.ts");
+    expect(record.selected).toHaveLength(1);
+
+    expect(record.sound).toBe(true);
+    expect(record.misses).toHaveLength(0);
+
+    expect(runSuiteCalls).toBe(2);
+  });
 });

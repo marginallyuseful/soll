@@ -142,6 +142,52 @@ export function reduceToFiles(
 }
 
 /**
+ * Normalize raw JUnit-derived test-file ids to the repo-relative testFiles
+ * namespace. Some runners emit package-relative paths (e.g. per-package vitest
+ * configs) that won't match soll's repo-relative selection. For each raw id:
+ *  - if it exactly matches a repo-relative testFile, keep it;
+ *  - else if exactly ONE testFile ends with `/${rawId}`, map to that testFile;
+ *  - else if MULTIPLE testFiles end with `/${rawId}`, throw (ambiguous id scheme);
+ *  - else (no match) keep the raw id unchanged (it will surface as a genuine miss).
+ * Returns sorted, deduped ids.
+ */
+export function normalizeFlipIds(flips: string[], testFiles: string[]): string[] {
+  const testFileSet = new Set(testFiles);
+  const normalized = new Set<string>();
+
+  for (const rawId of flips) {
+    // Exact match
+    if (testFileSet.has(rawId)) {
+      normalized.add(rawId);
+      continue;
+    }
+
+    // Suffix match
+    const candidates: string[] = [];
+    for (const tf of testFiles) {
+      if (tf === rawId || tf.endsWith("/" + rawId)) {
+        candidates.push(tf);
+      }
+    }
+
+    if (candidates.length === 0) {
+      // No match - keep unchanged
+      normalized.add(rawId);
+    } else if (candidates.length === 1) {
+      // Unique suffix match
+      normalized.add(candidates[0]);
+    } else {
+      // Ambiguous
+      throw new Error(
+        `Ambiguous flip ID "${rawId}" matches multiple test files: ${candidates.join(", ")}`,
+      );
+    }
+  }
+
+  return Array.from(normalized).sort();
+}
+
+/**
  * Replay a single change: run suite at base and head, compute flips, run soll, compare.
  *
  * Algorithm:
@@ -204,7 +250,9 @@ export async function replayChange(
   const computedFlips = computeFlips(baseFiles, headFiles);
 
   const testFileGlob = new Bun.Glob(repo.testFileGlob);
-  let testFiles = Array.from(testFileGlob.scanSync({ cwd: repoRoot })).sort();
+  const allTestFiles = Array.from(testFileGlob.scanSync({ cwd: repoRoot })).sort();
+
+  const normalizedFlips = normalizeFlipIds(computedFlips, allTestFiles);
 
   /**
    * Apply quarantine filter to maintain universe alignment.
@@ -216,8 +264,8 @@ export async function replayChange(
    * doesn't contribute to the test universe size.
    */
   const quarantineSet = new Set(deps?.quarantine ?? []);
-  testFiles = testFiles.filter((f) => !quarantineSet.has(f));
-  const flips = computedFlips.filter((f) => !quarantineSet.has(f));
+  const testFiles = allTestFiles.filter((f) => !quarantineSet.has(f));
+  const flips = normalizedFlips.filter((f) => !quarantineSet.has(f));
 
   const diffResult = spawnSync("git", ["-C", repoRoot, "diff", "--name-only", baseRef, headRef], {
     stdio: ["ignore", "pipe", "pipe"],
