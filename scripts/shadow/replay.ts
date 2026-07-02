@@ -14,7 +14,7 @@
 
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative, isAbsolute } from "node:path";
 import type { ChangeRecord, TestResult } from "./types.ts";
 import type { RepoConfig } from "./repos.ts";
 import { resolveSetup } from "./repos.ts";
@@ -80,21 +80,35 @@ function defaultRunSuite(
  * - skip: if all cases skipped
  *
  * File attribution:
- * - Absolute paths (starting with repoRoot + "/") are relativized
- * - Already-relative paths are kept as-is
- * - Paths not starting with repoRoot + "/" (e.g., sibling dirs) are kept as-is
+ * - With reportBaseDir: relative paths are resolved against join(repoRoot, reportBaseDir),
+ *   then relativized to repoRoot (e.g., "src/foo.test.ts" with reportBaseDir="packages/server"
+ *   becomes "packages/server/src/foo.test.ts"; "../client/src/bar.test.ts" becomes
+ *   "packages/client/src/bar.test.ts")
+ * - Without reportBaseDir: absolute paths (starting with repoRoot + "/") are relativized;
+ *   already-relative paths are kept as-is
+ * - If a path resolves to exactly repoRoot, it is skipped (not a file)
+ * - If a path resolves outside repoRoot, throws (prevents silent corruption from
+ *   `../`-prefixed test IDs that cannot match soll's repo-relative selection)
  * - If reportFormat is "junit" and any result has undefined file, throws
  *   (file attribution is required for soundness comparison)
+ *
+ * Why reportBaseDir exists: Some test runners (e.g., jest run inside packages/server) emit
+ * file paths relative to their working directory, not the repo root. This parameter enables
+ * mapping those paths back to repo-relative IDs for soundness comparison.
+ *
+ * Path utilities: Uses Node's platform-aware path module (corpus is POSIX-only).
  *
  * @param results - Case-level TestResult[] from parseJUnit/parseTap
  * @param repoRoot - Repository root for path relativization
  * @param reportFormat - Optional format hint for validation
+ * @param reportBaseDir - Optional repo-relative directory that file paths are resolved against
  * @returns File-level TestResult[] with id=file path, sorted by id
  */
 export function reduceToFiles(
   results: TestResult[],
   repoRoot: string,
   reportFormat?: "junit" | "tap",
+  reportBaseDir?: string,
 ): TestResult[] {
   if (reportFormat === "junit") {
     for (const r of results) {
@@ -111,17 +125,21 @@ export function reduceToFiles(
   for (const result of results) {
     if (!result.file) continue;
 
-    let relativePath = result.file;
-    if (relativePath === repoRoot) {
-      continue;
-    } else if (relativePath.startsWith(repoRoot + "/")) {
-      relativePath = relativePath.slice(repoRoot.length + 1);
+    const base = reportBaseDir ? join(repoRoot, reportBaseDir) : repoRoot;
+    const resolved = isAbsolute(result.file) ? result.file : join(base, result.file);
+    let rel = relative(repoRoot, resolved);
+    if (rel === "") continue;
+
+    if (rel.startsWith("..")) {
+      throw new Error(
+        `Test file path resolves outside repo root: ${result.file} -> ${resolved} (repoRoot ${repoRoot}${reportBaseDir ? `, reportBaseDir ${reportBaseDir}` : ""}). Check the era's reportBaseDir / the runner's path scheme.`,
+      );
     }
 
-    if (!fileMap.has(relativePath)) {
-      fileMap.set(relativePath, { statuses: new Set(), file: relativePath });
+    if (!fileMap.has(rel)) {
+      fileMap.set(rel, { statuses: new Set(), file: rel });
     }
-    fileMap.get(relativePath)!.statuses.add(result.status);
+    fileMap.get(rel)!.statuses.add(result.status);
   }
 
   const fileResults: TestResult[] = [];
@@ -274,7 +292,7 @@ export async function replayChange(
 
   const baseReport = runSuite(repoRoot, setup.suiteCommand);
   const baseResults = parser(baseReport.report);
-  const baseFiles = reduceToFiles(baseResults, repoRoot, setup.reportFormat);
+  const baseFiles = reduceToFiles(baseResults, repoRoot, setup.reportFormat, setup.reportBaseDir);
 
   spawnSync("git", ["-C", repoRoot, "checkout", "-f", headRef], {
     stdio: ["ignore", "pipe", "pipe"],
@@ -283,7 +301,7 @@ export async function replayChange(
 
   const headReport = runSuite(repoRoot, setup.suiteCommand);
   const headResults = parser(headReport.report);
-  const headFiles = reduceToFiles(headResults, repoRoot, setup.reportFormat);
+  const headFiles = reduceToFiles(headResults, repoRoot, setup.reportFormat, setup.reportBaseDir);
 
   const computedFlips = computeFlips(baseFiles, headFiles);
 

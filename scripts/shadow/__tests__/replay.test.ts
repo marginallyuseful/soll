@@ -82,6 +82,62 @@ describe("reduceToFiles", () => {
     expect(reduced).toHaveLength(1);
     expect(reduced[0].status).toBe("pass");
   });
+
+  test("resolves package-relative path with reportBaseDir", () => {
+    const results: TestResult[] = [
+      { id: "test1", status: "fail", file: "src/observable/x.test.ts" },
+    ];
+
+    const reduced = reduceToFiles(results, repoRoot, "junit", "packages/server");
+
+    expect(reduced).toHaveLength(1);
+    expect(reduced[0].id).toBe("packages/server/src/observable/x.test.ts");
+    expect(reduced[0].file).toBe("packages/server/src/observable/x.test.ts");
+  });
+
+  test("resolves sibling package path with reportBaseDir", () => {
+    const results: TestResult[] = [
+      { id: "test1", status: "pass", file: "../client/src/y.test.ts" },
+    ];
+
+    const reduced = reduceToFiles(results, repoRoot, "junit", "packages/server");
+
+    expect(reduced).toHaveLength(1);
+    expect(reduced[0].id).toBe("packages/client/src/y.test.ts");
+    expect(reduced[0].file).toBe("packages/client/src/y.test.ts");
+  });
+
+  test("preserves existing behavior with no reportBaseDir", () => {
+    const results: TestResult[] = [
+      { id: "test1", status: "pass", file: "src/foo.test.ts" },
+    ];
+
+    const reduced = reduceToFiles(results, repoRoot);
+
+    expect(reduced).toHaveLength(1);
+    expect(reduced[0].id).toBe("src/foo.test.ts");
+    expect(reduced[0].file).toBe("src/foo.test.ts");
+  });
+
+  test("throws if file path resolves outside repoRoot", () => {
+    const results: TestResult[] = [
+      { id: "test1", status: "pass", file: "../../outside.test.ts" },
+    ];
+
+    expect(() => reduceToFiles(results, repoRoot)).toThrow(
+      /Test file path resolves outside repo root/,
+    );
+  });
+
+  test("throws if file path with reportBaseDir resolves outside repoRoot", () => {
+    const results: TestResult[] = [
+      { id: "test1", status: "pass", file: "../../../../outside.test.ts" },
+    ];
+
+    expect(() => reduceToFiles(results, repoRoot, "junit", "packages/server")).toThrow(
+      /Test file path resolves outside repo root/,
+    );
+  });
 });
 
 describe("replayChange integration", () => {

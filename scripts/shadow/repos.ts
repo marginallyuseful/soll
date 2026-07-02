@@ -43,6 +43,16 @@ export interface TestSetupEra {
   testFileGlob: string;
   reportFormat: "junit" | "tap";
   /**
+   * The repo-relative directory that this era's JUnit file paths are resolved
+   * against (e.g. "packages/server" when jest runs inside that directory).
+   * Default (undefined) = repo root.
+   *
+   * Why: Some test runners emit paths relative to their working directory, not
+   * the repo root. This field enables mapping those paths back to repo-relative
+   * IDs for soundness comparison.
+   */
+  reportBaseDir?: string;
+  /**
    * Informational reference to the Node.js version required for this era.
    * NOT enforced by the harness — the operator must ensure the correct Node
    * version is active before replaying commits from this era.
@@ -178,6 +188,7 @@ export interface ResolvedSetup {
   reportGlob: string;
   testFileGlob: string;
   reportFormat: "junit" | "tap";
+  reportBaseDir?: string;
 }
 
 /**
@@ -216,6 +227,7 @@ export function resolveSetup(
       reportGlob: repo.reportGlob,
       testFileGlob: repo.testFileGlob,
       reportFormat: repo.reportFormat,
+      reportBaseDir: undefined,
     };
   }
 
@@ -236,6 +248,7 @@ export function resolveSetup(
         reportGlob: era.reportGlob,
         testFileGlob: era.testFileGlob,
         reportFormat: era.reportFormat,
+        reportBaseDir: era.reportBaseDir,
       };
     }
   }
@@ -245,5 +258,6 @@ export function resolveSetup(
     reportGlob: repo.reportGlob,
     testFileGlob: repo.testFileGlob,
     reportFormat: repo.reportFormat,
+    reportBaseDir: undefined,
   };
 }

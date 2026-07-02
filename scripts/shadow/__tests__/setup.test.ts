@@ -178,4 +178,54 @@ describe("resolveSetup", () => {
     const result3 = resolveSetup(repoWithEras, "2022-12-31T23:00:00");
     expect(result3.suiteCommand).toBe("jest");
   });
+
+  test("returns reportBaseDir from priorEra when commit date matches", () => {
+    const repoWithEraBaseDir: RepoConfig = {
+      ...baseConfig,
+      priorEras: [
+        {
+          name: "jest-in-package",
+          until: "2023-01-01",
+          suiteCommand: "jest",
+          reportGlob: "jest-report.xml",
+          testFileGlob: "test/**/*.test.ts",
+          reportFormat: "junit",
+          reportBaseDir: "packages/server",
+        },
+      ],
+    };
+
+    const result = resolveSetup(repoWithEraBaseDir, "2022-12-31T23:59:59Z");
+
+    expect(result.suiteCommand).toBe("jest");
+    expect(result.reportBaseDir).toBe("packages/server");
+  });
+
+  test("returns undefined reportBaseDir for top-level config", () => {
+    const result = resolveSetup(baseConfig, "2023-05-01T10:00:00Z");
+
+    expect(result.reportBaseDir).toBeUndefined();
+  });
+
+  test("returns undefined reportBaseDir when commit date is after all eras", () => {
+    const repoWithEraBaseDir: RepoConfig = {
+      ...baseConfig,
+      priorEras: [
+        {
+          name: "jest-in-package",
+          until: "2023-01-01",
+          suiteCommand: "jest",
+          reportGlob: "jest-report.xml",
+          testFileGlob: "test/**/*.test.ts",
+          reportFormat: "junit",
+          reportBaseDir: "packages/server",
+        },
+      ],
+    };
+
+    const result = resolveSetup(repoWithEraBaseDir, "2023-05-01T10:00:00Z");
+
+    expect(result.suiteCommand).toBe("npm test");
+    expect(result.reportBaseDir).toBeUndefined();
+  });
 });
