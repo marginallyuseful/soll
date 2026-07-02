@@ -52,7 +52,7 @@ fix must yield `selected ⊇ {standalone.http2.test.ts}` (sound = true).
   …) to obtain red-CI probes uniformly. Also, trpc's test workflow is named `main`,
   which the miner's `/test|ci|check|unit|e2e/` name filter misses (operator-identified).
 
-## F-2 — Harness id scheme breaks on historical per-package test configs `harness-blocker`
+## F-2 — Harness id scheme breaks on historical per-package test configs `RESOLVED`
 
 Discovered attempting a full-history trpc backtest. Pre-consolidation trpc (early
 vitest era, ~2024) used **per-package vitest configs** (`packages/*/vitest.config.ts`),
@@ -68,9 +68,10 @@ names → clean, which is why the recent 106-change trpc run had no such artifac
 repo-relative. A full-history backtest across test-config restructures is invalid until
 fixed.
 
-**Fix (harness, before any historical backtest).** Normalize flip ids to repo-relative:
-suffix-match each package-relative JUnit path against the glob-enumerated repo-relative
-`testFiles` universe (unique-suffix resolution; error on ambiguity). Then re-run.
+**Fix (DONE, commit 914664f4).** `normalizeFlipIds(flips, testFiles)` in the replay
+driver suffix-matches package-relative JUnit paths against the glob-enumerated repo-relative
+`testFiles` universe (unique-suffix resolution; throws on ambiguity). This enabled the trpc
+full-history (vitest-era) backtest — 173 replay changes across 2024-03..2026-06.
 
 **Scope note.** Even after the fix, pre-2024-03 trpc predates vitest entirely (jest era)
 and needs a separate per-era harness config; and the vitest-era backtest is ~17 h of
