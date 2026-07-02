@@ -10,37 +10,37 @@
       "tag": "missing-deopt"
     }
   ],
-  "medianPruningMessy": 0.8002220593308037,
+  "medianPruningMessy": 0.7383177570093458,
   "perRepoPruning": [
     {
       "repo": "effect",
       "messy": true,
-      "median": 0.00631911532385466,
-      "n": 15
+      "median": 0.0062451248049922,
+      "n": 102
     },
     {
       "repo": "nest",
       "messy": true,
-      "median": 0.8071748878923767,
-      "n": 25
+      "median": 0.7971868342101831,
+      "n": 100
     },
     {
       "repo": "trpc",
       "messy": false,
-      "median": 0.9395323346729996,
-      "n": 26
+      "median": 0.9145636971723927,
+      "n": 106
     },
     {
       "repo": "vite",
       "messy": true,
-      "median": 0.08771929824561403,
-      "n": 27
+      "median": 0.0851063829787234,
+      "n": 102
     },
     {
       "repo": "vue",
       "messy": true,
-      "median": 0.8986486486486487,
-      "n": 25
+      "median": 0.8866666666666667,
+      "n": 103
     }
   ]
 }
