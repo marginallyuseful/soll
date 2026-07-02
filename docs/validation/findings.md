@@ -51,3 +51,27 @@ fix must yield `selected ⊇ {standalone.http2.test.ts}` (sound = true).
   A general harness would need a CI-provider abstraction (GH Actions + CircleCI +
   …) to obtain red-CI probes uniformly. Also, trpc's test workflow is named `main`,
   which the miner's `/test|ci|check|unit|e2e/` name filter misses (operator-identified).
+
+## F-2 — Harness id scheme breaks on historical per-package test configs `harness-blocker`
+
+Discovered attempting a full-history trpc backtest. Pre-consolidation trpc (early
+vitest era, ~2024) used **per-package vitest configs** (`packages/*/vitest.config.ts`),
+so JUnit `<testsuite>` carries a **package-relative** `name` (`server/methodOverride.test.ts`)
+and **no `file=` attribute**. `parseJUnit` falls back to that package-relative name, but
+soll's selected ids are repo-relative (`packages/tests/server/methodOverride.test.ts`),
+so `compareSelection` reports **false misses** for every such file (verified: soll *did*
+select `formData.test.tsx` when a commit changed it; the "miss" was only the missing
+`packages/tests/` prefix). The pinned era uses one root vitest config → repo-relative
+names → clean, which is why the recent 106-change trpc run had no such artifacts.
+
+**Impact.** The current harness produces valid soundness numbers only where JUnit ids are
+repo-relative. A full-history backtest across test-config restructures is invalid until
+fixed.
+
+**Fix (harness, before any historical backtest).** Normalize flip ids to repo-relative:
+suffix-match each package-relative JUnit path against the glob-enumerated repo-relative
+`testFiles` universe (unique-suffix resolution; error on ambiguity). Then re-run.
+
+**Scope note.** Even after the fix, pre-2024-03 trpc predates vitest entirely (jest era)
+and needs a separate per-era harness config; and the vitest-era backtest is ~17 h of
+compute (258 commits at ~4 min/change for legacy deps).
