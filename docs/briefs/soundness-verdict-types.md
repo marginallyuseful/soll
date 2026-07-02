@@ -84,6 +84,24 @@ pub enum Coverage {
   on (language gap, category filter) needs a verdict from *routing*, not from
   any collector — who claims coverage for unrouted files?
 
+## Enforcement
+
+Rule IDs feed the traceability matrix; rungs are defined in the enforcement
+ladder in [soundness-aggregate-guarantees.md](soundness-aggregate-guarantees.md).
+
+| ID | Rule | Enforcement |
+|----|------|-------------|
+| VT-1 | `Coverage` has no `Default`; construction is an explicit choice | Rung 2 (no impl); rung 3 trybuild: `coverage_default.rs` expects E0277 |
+| VT-2 | `FileFact`/`ParsedFile`/`CollectorOutput` constructors require a verdict | Rung 2 (signatures); rung 4 public-API snapshot blocks a defaulting constructor from sneaking in |
+| VT-3 | Merge is a lattice meet (commutative, associative, idempotent, order-respecting; `Partial` union) | Rung 7 (property tests over random verdict sets) |
+| VT-4 | Cache keys fingerprint parser + collector-set version | Rung 7 (fingerprint-change unit tests); rung 8 xtask: collector-registry change forces fingerprint bump — closes G2 |
+| VT-5 | Parser `Complete` claims are residue-checked | Rung 7 (SF-3 conservation identity — the residue detector cross-checks the claim) |
+| VT-6 | Collector `Complete` claims are oracle-sampled | Rung 8 (OC-4 CI oracle lane) |
+
+The reflexive-`Complete` trade-off above is contained by VT-5/VT-6: a lying
+parser verdict fails conservation; a lying collector verdict is the oracle
+lane's job. Neither is caught at the type level — that's why both rules exist.
+
 ## Open questions for brainstorming
 
 1. Verdict granularity: per-file only, or per-file with span-scoped deopt

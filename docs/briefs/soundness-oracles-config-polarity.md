@@ -91,6 +91,20 @@ hand-wiring:
   `vite.config.ts` change affects everything it governs) — sound but coarse;
   precision here is future work, not a gap in the guarantee.
 
+## Enforcement
+
+Rule IDs feed the traceability matrix; rungs are defined in the enforcement
+ladder in [soundness-aggregate-guarantees.md](soundness-aggregate-guarantees.md).
+
+| ID | Rule | Enforcement |
+|----|------|-------------|
+| OC-1 | Adapters cannot exist without a classification oracle | Rung 2 (required trait method — no impl, no compile) |
+| OC-2 | Provision defaults derive from declared polarity, mechanically | Rung 2 (polarity is an exhaustive-match `const fn` on the provision enum — a new provision without polarity doesn't compile); rung 7 (per-provision test: default == polarity-derived) |
+| OC-3 | Disabling an additive provision requires a waiver; waivers stamp the report | Rung 7 (config deserialization tests + report contract test asserting `waived: [...]`) |
+| OC-4 | Oracles run in CI over fixtures + pinned OSS repos | Rung 8 (oracle CI lane; runner-version matrix pinned) |
+| OC-5 | Adapters propagate `SoundnessReport.mode` across the FFI | Rung 8 (JS contract test per adapter package — the one seam Rust types can't reach) — closes G7 |
+| OC-6 | The fixture set covers every runner pattern-class | Rung 8 (xtask: fixture manifest vs. pattern-class list — the vitest `.tsx` bug class is caught by construction of the fixture matrix, not by luck) |
+
 ## Open questions for brainstorming
 
 1. Presence-gated defaults: is "config anchor absent ⇒ provision unneeded" a

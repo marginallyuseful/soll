@@ -82,6 +82,21 @@ impl Drop for Deopt {
 - **FFI boundary.** Tokens don't cross napi/jni; JS/Kotlin adapters get the
   report, not the mechanism.
 
+## Enforcement
+
+Rule IDs feed the traceability matrix; rungs are defined in the enforcement
+ladder in [soundness-aggregate-guarantees.md](soundness-aggregate-guarantees.md).
+
+| ID | Rule | Enforcement |
+|----|------|-------------|
+| DT-1 | `Deopt` fields private; `SoundnessLedger::record` is the sole discharge | Rungs 1–2 (`soll-soundness` crate seam + visibility); rung 3 trybuild: `discharge_deopt_outside_ledger.rs` expects E0616 |
+| DT-2 | Tokens cannot be silently ignored at call sites | Rung 2 (`#[must_use]` + workspace `unused_must_use` deny) |
+| DT-3 | The drop bomb fires on undischarged drop (debug/test) | Rung 7 (unit test via `catch_unwind`) |
+| DT-4 | Release-mode drop auto-records to the fallback ledger | Rung 7 in a `--release` CI test lane — untestable in debug lanes; lane costed in the aggregate brief |
+| DT-5 | `SoundnessReport` constructible only by `finalize` | Rungs 1–2 (private constructor); rung 4 public-API snapshot |
+| DT-6 | `DeoptReason` variants map 1:1 to shadow-validation miss tags | Rung 8 (xtask mapping-table check — adding a variant without a tag fails CI) |
+| DT-7 | Warm path replays persisted deopts (cold ≡ warm ledger) | Rung 7 (equivalence property test) — closes G4 |
+
 ## Open questions for brainstorming
 
 1. Ledger concurrency design: sharded-and-merge vs. lock — and how does the

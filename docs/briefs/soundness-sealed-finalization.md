@@ -93,6 +93,27 @@ without the accounting in hand.
   invisible to *any* syntactic detector (must be covered by verdicts/⊤ via
   the existing macro-use collector instead).
 
+## Enforcement
+
+Rule IDs feed the traceability matrix; rungs are defined in the enforcement
+ladder in [soundness-aggregate-guarantees.md](soundness-aggregate-guarantees.md).
+
+| ID | Rule | Enforcement |
+|----|------|-------------|
+| SF-1 | No public constructors on `ImportGraph`/`AffectedSet` | Rung 2 (visibility); rung 3 trybuild: `construct_import_graph_directly.rs` expects E0423; rung 4 public-API snapshot |
+| SF-2 | Every output path (cli, cli_inspect, napi, jni, watch) crosses a finalizer | Rung 1 (crate topology) + rung 2 (no alternative API exists); rung 6 belt: output crates/modules may not import construction internals |
+| SF-3 | Conservation identities hold on cold *and* warm paths | Rung 7 (property tests including cache round-trip — warm-path records come from `CachedFileFact`) |
+| SF-4 | The `#[cfg(test)]` constructor is used only in the sanctioned test-helper module | Rung 8 (xtask allowlist check — the backdoor is policed, not trusted) |
+| SF-5 | The residue detector shares only string/comment skipping with the lexer — no brace/regex logic | Rung 6 (rust_arkitect: detector module dependency allowlist — the correlation boundary is structural, not reviewed) |
+| SF-6 | `SoundnessReport` is non-optional in CLI/napi output | Rung 7 (JSON contract tests); rung 8 (adapter contract tests at the FFI edge) |
+| SF-7 | The detector is fuzzed and differentially tested vs oxc | Rung 8 (CI fuzz lane; lane costed in the aggregate brief) |
+
+SF-5 deserves emphasis: the detector-independence trade-off discussed above
+(independent-and-dumber vs. integrated-and-correlated) becomes an *enforced*
+boundary — whichever sharing level brainstorming picks, rust_arkitect pins it
+so later refactors can't silently correlate the detector with the lexer's
+desync sources.
+
 ## Open questions for brainstorming
 
 1. Deletion mechanism: previous-graph consult (needs graph-at-base from cache),

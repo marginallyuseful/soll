@@ -94,6 +94,26 @@ Migration inventory: nearly every existing graph reducer is additive
 - **JS boundary.** napi consumers can post-filter the affected set in
   JavaScript; Rust capabilities do not reach across the FFI.
 
+## Enforcement
+
+Rule IDs feed the traceability matrix; rungs are defined in the enforcement
+ladder in [soundness-aggregate-guarantees.md](soundness-aggregate-guarantees.md).
+
+| ID | Rule | Enforcement |
+|----|------|-------------|
+| PR-1 | `AdditiveCtx` exposes no removal/replacement methods | Rung 2 (API surface); rung 3 trybuild: `additive_ctx_remove_edge.rs` expects E0599 |
+| PR-2 | `PruningReducer` cannot be implemented outside sanctioned modules | Rung 2 (sealed supertrait token — third-party impls don't compile); rung 3 trybuild: external impl case |
+| PR-3 | Within `soll-graph`, only `pruning/` names `Prune`/`Justification` | Rung 6 (rust_arkitect import rule) |
+| PR-4 | Additive builtins never import graph-mutation internals | Rung 6 (rust_arkitect) |
+| PR-5 | Pruning-gating annotation keys require a `PruneWriteToken` only the pruning module can mint | Rung 2 (capability token) — closes G6 |
+| PR-6 | Every applied prune is ledger-recorded | Rung 2 (`apply_prunes(&mut SoundnessLedger, …)` is the sole applier); rung 7 property: applied prunes ⊆ ledger entries |
+| PR-7 | Shadow audit: full closure minus filtered set equals exactly the justified prunes | Rung 7 (differential property test; CI/OSS integration runs) |
+| PR-8 | The `PruningReducer` impl inventory is a reviewed, checked-in snapshot | Rung 8 (`xtask check-arch` snapshot diff) |
+
+Note PR-2 upgrades this brief's `grep impl PruningReducer` audit surface from
+a grep to a compiler guarantee: sealing makes third-party pruning impls
+impossible, and PR-8 makes first-party additions a reviewed diff.
+
 ## Open questions for brainstorming
 
 1. Where should barrel symbol-filtering live — stay inside `AffectedSet::compute`

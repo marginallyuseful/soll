@@ -76,6 +76,23 @@ unanalyzable import target is ⊤ (top) — "could be anything." Files that impo
   type/value ambiguity the concept doc flags. Default conservative (taint
   anyway) unless argued otherwise.
 
+## Enforcement
+
+Rule IDs feed the traceability matrix; rungs are defined in the enforcement
+ladder in [soundness-aggregate-guarantees.md](soundness-aggregate-guarantees.md).
+
+| ID | Rule | Enforcement |
+|----|------|-------------|
+| TN-1 | For any non-empty change set, affected ⊇ ⊤-importers ∪ their transitive dependents | Rung 7 (property test over random graphs with ⊤ edges) |
+| TN-2 | No prune severs a path from a ⊤-tainted node to a test | Rung 2 (the prune applier is the sole pruning entry point and checks taint); rung 7 (runtime applier check + reachability-preservation property test) — closes G1 |
+| TN-3 | Every `Opaque` / target-unknown `Partial` verdict yields a ⊤ edge | Rung 7 (finalize-time verdict/⊤-edge balance check — a fourth conservation identity) |
+| TN-4 | Scope-narrowed tops require a written, reviewed soundness argument | Rung 8 (xtask: scoped-top registry with doc links — an unregistered scoped ⊤ fails CI) |
+| TN-5 | Changed external packages mark ⊤ affected | Rung 7 (unit + property tests on `compute_with_deps`) |
+
+TN-3 is the load-bearing rule: it welds the producer side (verdicts) to the
+consumer side (⊤) so "recorded but toothless" deopts are structurally
+impossible, not just discouraged.
+
 ## Open questions for brainstorming
 
 1. Global ⊤ first, scoped tops later — or design the scope lattice now
