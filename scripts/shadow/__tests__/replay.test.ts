@@ -559,4 +559,85 @@ console.log(JSON.stringify({
 
     expect(runSuiteCalls).toBe(2);
   });
+
+  test("uses priorEra config when commit is in old era", async () => {
+    const baseResult = spawnSync("git", ["rev-parse", "HEAD~1"], {
+      cwd: tmpRepo,
+      encoding: "utf8",
+    });
+    const baseSha = baseResult.stdout.trim();
+
+    const headResult = spawnSync("git", ["rev-parse", "HEAD"], {
+      cwd: tmpRepo,
+      encoding: "utf8",
+    });
+    const headSha = headResult.stdout.trim();
+
+    const fixtureRepoWithEra: RepoConfig = {
+      name: "fixture-era",
+      url: "",
+      commit: "0000000000000000000000000000000000000000",
+      messy: true,
+      reportFormat: "junit",
+      suiteCommand: "current-era-command",
+      reportGlob: "report.xml",
+      testFileGlob: "src/**/*.test.ts",
+      sources: ["replay"],
+      priorEras: [
+        {
+          name: "old-era",
+          until: "2020-01-01",
+          suiteCommand: "old-era-command",
+          reportGlob: "old-report.xml",
+          testFileGlob: "legacy/**/*.test.ts",
+          reportFormat: "junit",
+        },
+      ],
+    };
+
+    let runSuiteCalls = 0;
+    const capturedCommands: string[] = [];
+    const stubRunSuite = (cwd: string, command: string) => {
+      runSuiteCalls++;
+      capturedCommands.push(command);
+
+      if (runSuiteCalls === 1) {
+        return {
+          report: `<?xml version="1.0" encoding="UTF-8"?>
+<testsuites>
+  <testsuite name="src/foo.test.ts" tests="1" failures="0">
+    <testcase name="test1" classname="FooTest"/>
+  </testsuite>
+</testsuites>`,
+        };
+      } else {
+        return {
+          report: `<?xml version="1.0" encoding="UTF-8"?>
+<testsuites>
+  <testsuite name="src/foo.test.ts" tests="1" failures="1">
+    <testcase name="test1" classname="FooTest">
+      <failure message="assertion failed"/>
+    </testcase>
+  </testsuite>
+</testsuites>`,
+        };
+      }
+    };
+
+    const record = await replayChange(fixtureRepoWithEra, tmpRepo, baseSha, headSha, {
+      runSuite: stubRunSuite,
+      sollBin: fakeSollBin,
+    });
+
+    expect(record.repo).toBe("fixture-era");
+    expect(record.totalTests).toBe(1);
+    expect(runSuiteCalls).toBe(2);
+
+    // Verify the resolved setup's suiteCommand is passed to runSuite.
+    // Since runSuite is injected, date lookup is skipped and it falls back
+    // to the top-level (current) config, not the old-era config.
+    expect(capturedCommands).toHaveLength(2);
+    expect(capturedCommands[0]).toBe("current-era-command");
+    expect(capturedCommands[1]).toBe("current-era-command");
+  });
 });

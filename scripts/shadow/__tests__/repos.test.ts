@@ -59,4 +59,27 @@ describe("REPOS registry", () => {
       expect(repo.testFileGlob.length).toBeGreaterThan(0);
     }
   });
+
+  test("priorEras have valid shape when present", () => {
+    for (const repo of REPOS) {
+      if (!repo.priorEras) continue;
+
+      for (const era of repo.priorEras) {
+        expect(era.until).toBeTruthy();
+        const parsed = Date.parse(era.until);
+        expect(isNaN(parsed)).toBe(false);
+
+        expect(["junit", "tap"]).toContain(era.reportFormat);
+
+        expect(era.suiteCommand).toBeTruthy();
+        expect(era.suiteCommand.length).toBeGreaterThan(0);
+
+        expect(era.reportGlob).toBeTruthy();
+        expect(era.reportGlob.length).toBeGreaterThan(0);
+
+        expect(era.testFileGlob).toBeTruthy();
+        expect(era.testFileGlob.length).toBeGreaterThan(0);
+      }
+    }
+  });
 });

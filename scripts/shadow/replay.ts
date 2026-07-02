@@ -17,6 +17,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ChangeRecord, TestResult } from "./types.ts";
 import type { RepoConfig } from "./repos.ts";
+import { resolveSetup } from "./repos.ts";
 import { parseJUnit, parseTap } from "./results.ts";
 import { computeFlips } from "./flip.ts";
 import { compareSelection } from "./compare.ts";
@@ -37,7 +38,7 @@ export interface ReplayDeps {
 }
 
 /**
- * Default runSuite implementation: checkout ref, spawn suite command, read report.
+ * Default runSuite implementation: spawn suite command, read report from reportGlob.
  *
  * Since replayChange manages the checkout lifecycle, this function doesn't
  * do its own git checkout - the ref to run is determined by replayChange
@@ -45,7 +46,7 @@ export interface ReplayDeps {
  */
 function defaultRunSuite(
   repoRoot: string,
-  repo: RepoConfig,
+  reportGlob: string,
 ): (cwd: string, command: string) => { report: string } {
   return (cwd: string, command: string) => {
     const result = spawnSync("sh", ["-lc", command], {
@@ -55,7 +56,7 @@ function defaultRunSuite(
       timeout: 300_000,
     });
 
-    const reportPath = join(repoRoot, repo.reportGlob);
+    const reportPath = join(repoRoot, reportGlob);
     try {
       const report = readFileSync(reportPath, "utf8");
       return { report };
@@ -200,6 +201,12 @@ export function normalizeFlipIds(flips: string[], testFiles: string[]): string[]
  * 7. Compare selection against flips
  * 8. Build and return ChangeRecord
  *
+ * Era resolution: If deps.runSuite is not provided, resolves the test-setup era
+ * from the HEAD commit's committer date via resolveSetup, allowing historical
+ * commits to replay with their era's suiteCommand/reportGlob/reportFormat. If the
+ * git date lookup fails or deps.runSuite is injected, headDateIso is empty and it
+ * falls back to the top-level (current) config.
+ *
  * Leaves the repo checked out at headRef on success; on failure the repo may be at
  * an intermediate ref — the operator should reset between changes.
  *
@@ -216,9 +223,6 @@ export async function replayChange(
   headRef: string,
   deps?: ReplayDeps,
 ): Promise<ChangeRecord> {
-  const runSuite = deps?.runSuite ?? defaultRunSuite(repoRoot, repo);
-  const parser = repo.reportFormat === "junit" ? parseJUnit : parseTap;
-
   const baseCheckout = spawnSync("git", ["-C", repoRoot, "checkout", "-f", baseRef], {
     stdio: ["ignore", "pipe", "pipe"],
     encoding: "utf8",
@@ -228,10 +232,6 @@ export async function replayChange(
       `git checkout -f ${baseRef} failed (exit ${baseCheckout.status}): ${baseCheckout.stderr}`,
     );
   }
-
-  const baseReport = runSuite(repoRoot, repo.suiteCommand);
-  const baseResults = parser(baseReport.report);
-  const baseFiles = reduceToFiles(baseResults, repoRoot, repo.reportFormat);
 
   const headCheckout = spawnSync("git", ["-C", repoRoot, "checkout", "-f", headRef], {
     stdio: ["ignore", "pipe", "pipe"],
@@ -243,13 +243,51 @@ export async function replayChange(
     );
   }
 
-  const headReport = runSuite(repoRoot, repo.suiteCommand);
+  let headDateIso = "";
+  // Skip era resolution when runSuite is injected (test fixtures don't need date lookup)
+  if (!deps?.runSuite) {
+    const dateResult = spawnSync("git", ["-C", repoRoot, "show", "-s", "--format=%cI", headRef], {
+      stdio: ["ignore", "pipe", "pipe"],
+      encoding: "utf8",
+    });
+    if (dateResult.status === 0) {
+      headDateIso = dateResult.stdout.trim();
+    }
+  }
+
+  const setup = headDateIso
+    ? resolveSetup(repo, headDateIso)
+    : {
+        suiteCommand: repo.suiteCommand,
+        reportGlob: repo.reportGlob,
+        testFileGlob: repo.testFileGlob,
+        reportFormat: repo.reportFormat,
+      };
+
+  const runSuite = deps?.runSuite ?? defaultRunSuite(repoRoot, setup.reportGlob);
+  const parser = setup.reportFormat === "junit" ? parseJUnit : parseTap;
+
+  spawnSync("git", ["-C", repoRoot, "checkout", "-f", baseRef], {
+    stdio: ["ignore", "pipe", "pipe"],
+    encoding: "utf8",
+  });
+
+  const baseReport = runSuite(repoRoot, setup.suiteCommand);
+  const baseResults = parser(baseReport.report);
+  const baseFiles = reduceToFiles(baseResults, repoRoot, setup.reportFormat);
+
+  spawnSync("git", ["-C", repoRoot, "checkout", "-f", headRef], {
+    stdio: ["ignore", "pipe", "pipe"],
+    encoding: "utf8",
+  });
+
+  const headReport = runSuite(repoRoot, setup.suiteCommand);
   const headResults = parser(headReport.report);
-  const headFiles = reduceToFiles(headResults, repoRoot, repo.reportFormat);
+  const headFiles = reduceToFiles(headResults, repoRoot, setup.reportFormat);
 
   const computedFlips = computeFlips(baseFiles, headFiles);
 
-  const testFileGlob = new Bun.Glob(repo.testFileGlob);
+  const testFileGlob = new Bun.Glob(setup.testFileGlob);
   const allTestFiles = Array.from(testFileGlob.scanSync({ cwd: repoRoot })).sort();
 
   const normalizedFlips = normalizeFlipIds(computedFlips, allTestFiles);

@@ -76,3 +76,19 @@ full-history (vitest-era) backtest — 173 replay changes across 2024-03..2026-0
 **Scope note.** Even after the fix, pre-2024-03 trpc predates vitest entirely (jest era)
 and needs a separate per-era harness config; and the vitest-era backtest is ~17 h of
 compute (258 commits at ~4 min/change for legacy deps).
+
+## Harness capability — per-era test setups (older frameworks)
+
+The registry now supports **`RepoConfig.priorEras`** (`TestSetupEra[]`): a repo can declare
+older test-framework eras, each with its own `suiteCommand`/`reportGlob`/`testFileGlob`/
+`reportFormat` (+ informational `nodeVersion`). `resolveSetup(repo, commitDate)` picks the era
+whose window contains a replayed commit (first era with `commitDate < until`, else the current
+top-level config); `replayChange` resolves it from the HEAD commit's committer date. This lets a
+single backtest span a repo's framework changes.
+
+**trpc `jest` era added** (until 2023-02-19): `pnpm --filter @trpc/server exec jest` + injected
+`jest-junit`, `packages/server/src/**/*.test.ts`. **Not runnable under Node 24** — old pnpm 7 hits
+`ERR_INVALID_THIS` and jest wants Node ^16, so executing the jest era requires an operator to
+activate an era-appropriate runtime (e.g. `mise`/`nvm` Node 16) before replaying pre-2023 commits.
+`nodeVersion` on the era documents this but is not enforced by the harness. The vitest era
+(2023-02 → pin) runs today and was backtested (173 changes; see report).

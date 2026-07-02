@@ -30,6 +30,26 @@
 
 import type { GroundTruthSource } from "./types.ts";
 
+/**
+ * A historical test-setup era for a repo. Commits whose committer date is
+ * strictly BEFORE `until` (ISO 8601 date) use this era's config instead of the
+ * repo's current top-level config. Eras are matched oldest-first.
+ */
+export interface TestSetupEra {
+  name: string;
+  until: string;
+  suiteCommand: string;
+  reportGlob: string;
+  testFileGlob: string;
+  reportFormat: "junit" | "tap";
+  /**
+   * Informational reference to the Node.js version required for this era.
+   * NOT enforced by the harness — the operator must ensure the correct Node
+   * version is active before replaying commits from this era.
+   */
+  nodeVersion?: string;
+}
+
 export interface RepoConfig {
   name: string;
   url: string;
@@ -40,6 +60,7 @@ export interface RepoConfig {
   reportGlob: string;
   testFileGlob: string;
   sources: GroundTruthSource[];
+  priorEras?: TestSetupEra[];
 }
 
 export const REPOS: RepoConfig[] = [
@@ -131,5 +152,98 @@ export const REPOS: RepoConfig[] = [
     // (selectRedCandidates' /test|ci|.../ pattern doesn't match it; operator
     // identified it by hand). One reproducible red commit found (undici bump).
     sources: ["replay", "red-ci"],
+    priorEras: [
+      {
+        name: "jest",
+        until: "2023-02-19",
+        suiteCommand:
+          "corepack pnpm install --frozen-lockfile > /dev/null 2>&1 && corepack pnpm --filter @trpc/server add -D jest-junit > /dev/null 2>&1 && JEST_JUNIT_OUTPUT=\"$PWD/shadow-report.xml\" corepack pnpm --filter @trpc/server exec jest --reporters=default --reporters=jest-junit",
+        reportGlob: "shadow-report.xml",
+        testFileGlob: "packages/server/src/**/*.test.ts",
+        reportFormat: "junit",
+        nodeVersion: "16",
+      },
+    ],
   },
 ];
+
+/**
+ * Resolved test-setup configuration for a specific commit.
+ *
+ * This is the shape returned by `resolveSetup` after selecting the appropriate
+ * era-specific or top-level config.
+ */
+export interface ResolvedSetup {
+  suiteCommand: string;
+  reportGlob: string;
+  testFileGlob: string;
+  reportFormat: "junit" | "tap";
+}
+
+/**
+ * Resolve the test-setup config to use for a commit given its committer date.
+ *
+ * Returns the first priorEra (ascending `until`) whose `until` is AFTER the
+ * commit date (i.e. commitDate < until); otherwise the repo's current top-level
+ * config. commitDateIso is ISO 8601 (e.g. "2022-10-01T11:12:40+02:00").
+ *
+ * Why this matters: repos evolve their test frameworks over time (e.g., trpc
+ * used jest 2020-2023, then vitest). To replay historical commits accurately,
+ * we need to use the test setup that was active at that point in time.
+ *
+ * Invalid-date fallback: If commitDateIso is unparseable or invalid, `new Date()`
+ * yields an Invalid Date whose `.getTime()` is NaN. All `commitDate < until`
+ * comparisons then evaluate to false (NaN < any number is false), so resolveSetup
+ * falls through to the top-level (current) config. This is the SAFE default: the
+ * current era's config is the most permissive/correct fallback when the commit
+ * date is unknown or malformed.
+ *
+ * Algorithm:
+ * 1. If repo has no priorEras or priorEras is empty, return top-level config.
+ * 2. Sort priorEras by `until` ascending (oldest first).
+ * 3. For each era, if commitDate < era.until, return that era's config.
+ * 4. If no era matches, return top-level config.
+ *
+ * Does not mutate the input RepoConfig.
+ */
+export function resolveSetup(
+  repo: RepoConfig,
+  commitDateIso: string,
+): ResolvedSetup {
+  if (!repo.priorEras || repo.priorEras.length === 0) {
+    return {
+      suiteCommand: repo.suiteCommand,
+      reportGlob: repo.reportGlob,
+      testFileGlob: repo.testFileGlob,
+      reportFormat: repo.reportFormat,
+    };
+  }
+
+  const commitDate = new Date(commitDateIso);
+  const commitTimestamp = commitDate.getTime();
+
+  const sortedEras = [...repo.priorEras].sort((a, b) => {
+    const aTime = new Date(a.until).getTime();
+    const bTime = new Date(b.until).getTime();
+    return aTime - bTime;
+  });
+
+  for (const era of sortedEras) {
+    const eraUntilTimestamp = new Date(era.until).getTime();
+    if (commitTimestamp < eraUntilTimestamp) {
+      return {
+        suiteCommand: era.suiteCommand,
+        reportGlob: era.reportGlob,
+        testFileGlob: era.testFileGlob,
+        reportFormat: era.reportFormat,
+      };
+    }
+  }
+
+  return {
+    suiteCommand: repo.suiteCommand,
+    reportGlob: repo.reportGlob,
+    testFileGlob: repo.testFileGlob,
+    reportFormat: repo.reportFormat,
+  };
+}
