@@ -120,8 +120,11 @@ export const REPOS: RepoConfig[] = [
     // which need their own build and pollute the vite-only flip universe). Scope
     // vitest to packages/vite so JUnit matches testFileGlob exactly (58 files).
     // `--filter vite build` per checkout is required (vitest dogfoods vite's dist).
+    // SHADOW-009 full-span: per-checkout install added so older vitest-era commits
+    // (2022-05+, pnpm 7/8, run under Node 16) resolve their own deps. Recent commits
+    // run under Node 24. jest era (2020-2022, Node 12) is below the toolchain floor.
     suiteCommand:
-      "corepack pnpm --filter vite build && corepack pnpm exec vitest run packages/vite --reporter=junit --outputFile=shadow-report.xml",
+      "corepack pnpm install --frozen-lockfile > /dev/null 2>&1 && corepack pnpm --filter vite build && corepack pnpm exec vitest run packages/vite --reporter=junit --outputFile=shadow-report.xml",
     reportGlob: "shadow-report.xml",
     testFileGlob: "packages/vite/src/**/__tests__/**/*.spec.ts",
     sources: ["replay", "red-ci"],
