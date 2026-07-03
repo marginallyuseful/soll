@@ -167,9 +167,13 @@ export const REPOS: RepoConfig[] = [
         name: "jest",
         until: "2023-02-19",
         suiteCommand:
-          "corepack pnpm install --frozen-lockfile > /dev/null 2>&1 && corepack pnpm --filter @trpc/server add -D jest-junit > /dev/null 2>&1 && JEST_JUNIT_OUTPUT=\"$PWD/shadow-report.xml\" corepack pnpm --filter @trpc/server exec jest --reporters=default --reporters=jest-junit",
-        reportGlob: "shadow-report.xml",
-        testFileGlob: "packages/server/src/**/*.test.ts",
+          "corepack pnpm install --frozen-lockfile > /dev/null 2>&1 && corepack pnpm --filter @trpc/server add -D jest-junit > /dev/null 2>&1 && JEST_JUNIT_ADD_FILE_ATTRIBUTE=true corepack pnpm --filter @trpc/server exec jest --reporters=default --reporters=jest-junit",
+        // jest-junit writes to packages/server/junit.xml (its default) with file=
+        // paths relative to packages/server (incl ../client escapes) -> reportBaseDir
+        // resolves them repo-relative. Requires Node 16 (see nodeVersion).
+        reportGlob: "packages/server/junit.xml",
+        reportBaseDir: "packages/server",
+        testFileGlob: "packages/{server,client}/**/*.test.{ts,tsx}",
         reportFormat: "junit",
         nodeVersion: "16",
       },

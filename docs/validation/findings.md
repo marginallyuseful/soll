@@ -91,4 +91,7 @@ single backtest span a repo's framework changes.
 `ERR_INVALID_THIS` and jest wants Node ^16, so executing the jest era requires an operator to
 activate an era-appropriate runtime (e.g. `mise`/`nvm` Node 16) before replaying pre-2023 commits.
 `nodeVersion` on the era documents this but is not enforced by the harness. The vitest era
-(2023-02 → pin) runs today and was backtested (173 changes; see report).
+(2023-02 → pin) runs today. The pnpm+jest era (2022-07 → 2023-02) is now ALSO backtested (35
+changes) via Node 16 (`mise exec node@16`) + `reportBaseDir` normalization + jest-junit
+`addFileAttribute`. Floor = pnpm adoption (2022-07); pre-2022-07 (yarn/npm, Node 12-14) is
+infeasible on this arch (Node 14 won't build). trpc corpus: 206 changes across both eras.
