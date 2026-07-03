@@ -146,6 +146,32 @@ export const REPOS: RepoConfig[] = [
     testFileGlob:
       "packages/{compiler-core,compiler-dom,compiler-sfc,compiler-ssr,reactivity,runtime-core,runtime-test,server-renderer,shared}/__tests__/**/*.spec.ts",
     sources: ["replay"],
+    // SHADOW-009 full-span eras (run under per-commit Node via picknode):
+    //  - current (top-level): vitest --project unit (2025-03+, vitest 3.x)
+    //  - vitest-config: vitest -c vitest.unit.config.ts (2023-01..2025-02, vitest 0.30-1.x)
+    //  - jest: jest --filter scripts/filter-unit.js + jest-junit (pre 2023-01, Node >=16.5)
+    priorEras: [
+      {
+        name: "jest",
+        until: "2023-01-26",
+        suiteCommand:
+          "corepack pnpm install --frozen-lockfile > /dev/null 2>&1 && corepack pnpm add -Dw jest-junit > /dev/null 2>&1 && JEST_JUNIT_ADD_FILE_ATTRIBUTE=true corepack pnpm exec jest --filter ./scripts/filter-unit.js --reporters=default --reporters=jest-junit",
+        reportGlob: "junit.xml",
+        testFileGlob: "packages/{compiler-core,compiler-dom,compiler-sfc,compiler-ssr,reactivity,runtime-core,runtime-test,server-renderer,shared}/__tests__/**/*.spec.ts",
+        reportFormat: "junit",
+        nodeVersion: "16",
+      },
+      {
+        name: "vitest-config",
+        until: "2025-03-01",
+        suiteCommand:
+          "corepack pnpm install --frozen-lockfile > /dev/null 2>&1 && corepack pnpm exec vitest -c vitest.unit.config.ts run --reporter=junit --outputFile=shadow-report.xml",
+        reportGlob: "shadow-report.xml",
+        testFileGlob: "packages/{compiler-core,compiler-dom,compiler-sfc,compiler-ssr,reactivity,runtime-core,runtime-test,server-renderer,shared}/__tests__/**/*.spec.ts",
+        reportFormat: "junit",
+        nodeVersion: "16",
+      },
+    ],
   },
   {
     name: "trpc",
