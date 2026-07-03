@@ -150,6 +150,10 @@ describe("replayChange integration", () => {
     spawnSync("git", ["init"], { cwd: tmpRepo });
     spawnSync("git", ["config", "user.email", "test@example.com"], { cwd: tmpRepo });
     spawnSync("git", ["config", "user.name", "Test User"], { cwd: tmpRepo });
+    // Hermetic: disable commit signing so tests don't invoke the user's global
+    // gpg/ssh signer (e.g. 1Password op-ssh-sign), which hangs in non-interactive
+    // spawnSync and made these fixtures appear "flaky under load".
+    spawnSync("git", ["config", "commit.gpgsign", "false"], { cwd: tmpRepo });
 
     await mkdir(join(tmpRepo, "src"), { recursive: true });
     await writeFile(join(tmpRepo, "src", "foo.ts"), "export const foo = 1;");
