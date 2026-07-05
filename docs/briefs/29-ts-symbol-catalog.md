@@ -69,6 +69,14 @@ Two additional forces shape this feature:
   retrofits, sealed finalization of the whole pipeline). This brief lands the
   core types and uses them for the symbol path; retrofitting old collectors is
   incremental follow-up work.
+- Snapshot files (jest `.snap`): there is no static import edge to a snapshot,
+  so snapshot-only changes are not modeled by the symbol graph. Known gap,
+  documented; adapters keep whatever snapshot heuristics they have today.
+- Fixing the pre-existing file-level gap for **non-literal dynamic imports**:
+  `import(expr)` with a non-literal specifier has *no file-level edge today*
+  (the existing collectors only capture literals). The catalog records the
+  deopt and makes the gap visible in the report, but closing it is a separate
+  parser/collector fix.
 - MCP server (brief 30, separate plan that consumes this catalog).
 
 ## Design
@@ -96,7 +104,8 @@ discharging it into the ledger is a `debug_assert` failure (release: auto-record
 + log, fail-open to over-selection). `DeoptReason` is a closed enum:
 `NonLiteralDynamicImport`, `NamespaceReexportAmbiguity`, `ComputedMemberAccess`,
 `EvalLikeConstruct`, `UnresolvedSpecifier`, `ParseDesync`, `DynamicTestName`,
-`TestBlockIndirection`, `MutableExportBinding`, `StaleCacheVerdict`.
+`TestBlockIndirection`, `MutableExportBinding`, `TestFrameworkMock`,
+`ReexportCycle`, `StaleCacheVerdict`.
 
 **`ledger.rs`** — `SoundnessLedger` (sharded per rayon worker, merged at the
 single graph sync point). `record(Deopt)` is the only discharge path.
@@ -109,8 +118,8 @@ whole-file selection it forced). The report rides the CLI JSON output.
 ```rust
 pub struct SymbolDecl {
     pub id: SymbolId,           // interned qualified name, e.g. "OrderService.create"
-    pub kind: DeclKind,         // Function | Class | Method | Const | Let | TypeAlias
-                                // | Interface | Enum | Namespace | TestBlock | SuiteBlock
+    pub kind: DeclKind,         // Function | Class | Method | Getter | Setter | Const | Let
+                                // | TypeAlias | Interface | Enum | Namespace | TestBlock | SuiteBlock
     pub span: Span,             // full declaration span (byte range)
     pub name_span: Span,        // identifier span for display
     pub exported: ExportStatus, // No | Named | Default
@@ -146,6 +155,22 @@ Design decisions:
 - **Attribution is syntactic.** A reference inside a nested closure attributes
   to the outermost enclosing declaration. Anything without a clear enclosing
   declaration attributes to module level (conservative).
+- **Class field initializers attribute to the class declaration**, and an
+  affected class declaration affects all of its member declarations
+  (containment propagation). Getters and setters of the same name are distinct
+  `DeclKind::Getter`/`DeclKind::Setter` declarations — no ID collision.
+- **Type-only imports propagate as value refs.** `import type` cannot be
+  pruned in v1: const enums inline values into consumers, and type changes
+  flip test outcomes under type-checking runners (ts-jest compile errors).
+  Over-selective for erased-type-only cases; sound. Precision refinement is
+  follow-up work.
+- **Test lifecycle hooks propagate to the whole suite.** References inside
+  `beforeEach`/`beforeAll`/`afterEach`/`afterAll` callbacks attribute to every
+  test block in the enclosing suite (file-level hooks: every test block in the
+  file).
+- **Module mocks deopt the file.** Any `jest.mock`/`jest.doMock`/`vi.mock`
+  call (they hoist and change module semantics) records
+  `Deopt(TestFrameworkMock)` → whole-file test selection for that file.
 - **`decl_hash` is span-slice hashing.** Whitespace-only movement above a
   declaration changes its span but not its slice, so hashes are stable under
   unrelated edits. Formatting changes inside a declaration do change the hash —
@@ -182,7 +207,9 @@ edge `SymbolFlow` (which names cross the file edge), resolver output (which
 file an import lands in, through re-export chains — already enumerated per
 concept.md), and the catalogs (which declaration exports the name, which
 declarations reference it). Product: declaration-level edges
-`(file_a, decl_x) -> (file_b, decl_y)`.
+`(file_a, decl_x) -> (file_b, decl_y)`. Re-export chain walks carry a visited
+set; revisiting a file records `Deopt(ReexportCycle)` and emits a conservative
+top edge instead of looping.
 
 Affected propagation (symbol granularity):
 
