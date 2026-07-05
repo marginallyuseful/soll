@@ -1,0 +1,512 @@
+{
+  "$schema": "../tasks.schema.json",
+  "tasks": [
+    {
+      "id": "SND-001",
+      "title": "Coverage verdict lattice",
+      "status": "pending",
+      "depends_on": [],
+      "objective": "Define the closed-world Coverage verdict in soll-core with lattice-meet merge semantics. Every analysis output that can bail must carry one; no Default impl so construction sites are forced to choose.",
+      "context_files": [
+        "docs/briefs/29-ts-symbol-catalog.md",
+        "docs/briefs/soundness-verdict-types.md",
+        "crates/core/src/error.rs",
+        "crates/core/src/lib.rs"
+      ],
+      "interface_contract": "// crates/core/src/coverage.rs\n// No Default impl. Serde: adjacently tagged for postcard stability.\n#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]\npub enum Coverage {\n    Complete,\n    Partial(Vec<DeoptReason>),  // invariant: non-empty, enforced by Coverage::partial()\n    Opaque(DeoptReason),\n}\nimpl Coverage {\n    /// Constructor enforcing the non-empty Partial invariant. Panics in debug if reasons is empty; returns Opaque(ParseDesync)-free fallback: use meet() for merging instead.\n    pub fn partial(reasons: Vec<DeoptReason>) -> Self; // debug_assert!(!reasons.is_empty())\n    /// Lattice meet: Complete > Partial > Opaque. Partial ∧ Partial unions reasons (deduped, stable order). X ∧ Opaque(r) = Opaque(r) keeping the first Opaque reason.\n    pub fn meet(self, other: Coverage) -> Coverage;\n    pub fn is_complete(&self) -> bool;\n    /// Slim wire form for JSON output: \"complete\" | \"partial\" | \"opaque\".\n    pub fn level(&self) -> CoverageLevel;\n}\n#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]\n#[serde(rename_all = \"lowercase\")]\npub enum CoverageLevel { Complete, Partial, Opaque }\n// DeoptReason lives in deopt.rs (SND-002) but is declared here as a forward-compatible closed enum for this task's tests:\n// crates/core/src/deopt.rs (created in this task with ONLY the enum; token machinery added in SND-002)\n#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]\n#[serde(rename_all = \"kebab-case\")]\npub enum DeoptReason {\n    NonLiteralDynamicImport,\n    NamespaceReexportAmbiguity,\n    ComputedMemberAccess,\n    EvalLikeConstruct,\n    UnresolvedSpecifier,\n    ParseDesync,\n    DynamicTestName,\n    TestBlockIndirection,\n    MutableExportBinding,\n    StaleCacheVerdict,\n}\n// Re-export both from crates/core/src/lib.rs.",
+      "test_file": "crates/core/tests/coverage_tests.rs",
+      "test_filter": "coverage",
+      "verify_command": "cargo xtask verify --filter coverage",
+      "deliverables": [
+        "crates/core/src/coverage.rs",
+        "crates/core/src/deopt.rs",
+        "crates/core/src/lib.rs",
+        "crates/core/tests/coverage_tests.rs"
+      ],
+      "smart": {
+        "specific": "crates/core/src/coverage.rs with Coverage, CoverageLevel; crates/core/src/deopt.rs with the DeoptReason enum only; lib.rs re-exports.",
+        "measurable": "cargo xtask verify --filter coverage exits 0: meet is commutative/associative/idempotent on samples, Complete is identity, Opaque absorbs, Partial∧Partial unions and dedupes reasons, level() maps correctly, serde round-trips.",
+        "actionable": "Pure types; brief and soundness-verdict-types.md fully specify semantics.",
+        "relevant": "Every extraction task (SYM-002..004), facts (SYM-005), store (SYM-006), and affected (SYM-008) carries Coverage.",
+        "timebound": "Yes - single session."
+      },
+      "notes": null,
+      "assignee": null,
+      "started_at": null,
+      "completed_at": null
+    },
+    {
+      "id": "SND-002",
+      "title": "Deopt drop-bomb token",
+      "status": "pending",
+      "depends_on": ["SND-001"],
+      "objective": "Add the forget-proof Deopt token: constructing one and failing to discharge it into a ledger is a debug assertion failure (release builds log and auto-record). Makes silent bails impossible by construction.",
+      "context_files": [
+        "docs/briefs/29-ts-symbol-catalog.md",
+        "docs/briefs/soundness-deopt-tokens.md",
+        "crates/core/src/deopt.rs",
+        "crates/core/src/error.rs",
+        "crates/core/src/ids.rs"
+      ],
+      "interface_contract": "// crates/core/src/deopt.rs (extend)\n#[must_use = \"a Deopt must be discharged into a SoundnessLedger\"]\npub struct Deopt {\n    reason: DeoptReason,\n    file: Option<FileId>,\n    span: Option<Span>,\n    discharged: bool, // private; only ledger discharge path sets it\n}\nimpl Deopt {\n    pub fn new(reason: DeoptReason) -> Self;\n    pub fn with_file(self, file: FileId) -> Self;\n    pub fn with_span(self, span: Span) -> Self;\n    pub fn reason(&self) -> DeoptReason;\n    pub fn file(&self) -> Option<FileId>;\n    pub fn span(&self) -> Option<Span>;\n    /// Crate-internal: consumes the token, marking it discharged. Only callable from ledger.rs (pub(crate)).\n    pub(crate) fn discharge(self) -> DeoptRecord;\n}\nimpl Drop for Deopt {\n    // if !self.discharged && !std::thread::panicking():\n    //   debug_assert!(false, \"undischarged deopt: {reason:?}\");\n    //   release: log via eprintln! (no logging dep) — fail-open, never silent.\n}\n/// Plain-data record after discharge; serializable, cloneable, no drop bomb.\n#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]\npub struct DeoptRecord {\n    pub reason: DeoptReason,\n    pub file: Option<FileId>,\n    pub span: Option<Span>,\n}",
+      "test_file": "crates/core/tests/deopt_tests.rs",
+      "test_filter": "deopt",
+      "verify_command": "cargo xtask verify --filter deopt",
+      "deliverables": [
+        "crates/core/src/deopt.rs",
+        "crates/core/src/lib.rs",
+        "crates/core/tests/deopt_tests.rs"
+      ],
+      "smart": {
+        "specific": "Deopt token with builder methods, Drop bomb, pub(crate) discharge, DeoptRecord.",
+        "measurable": "cargo xtask verify --filter deopt exits 0: builder round-trip of reason/file/span; discharge produces matching DeoptRecord; drop-without-discharge panics under debug_assertions (tested via catch_unwind in a #[should_panic]-style harness); drop during unwinding does not double-panic.",
+        "actionable": "soundness-deopt-tokens.md specifies drop-bomb semantics exactly, including the thread::panicking() guard.",
+        "relevant": "SND-003 ledger is the sole discharge path; all SYM extraction tasks construct these tokens.",
+        "timebound": "Yes - single session."
+      },
+      "notes": null,
+      "assignee": null,
+      "started_at": null,
+      "completed_at": null
+    },
+    {
+      "id": "SND-003",
+      "title": "SoundnessLedger and SoundnessReport",
+      "status": "pending",
+      "depends_on": ["SND-002"],
+      "objective": "Implement the concurrent ledger that is the only discharge path for Deopt tokens, and the sealed SoundnessReport it finalizes into. The report is the user-facing explanation of every conservative expansion.",
+      "context_files": [
+        "docs/briefs/29-ts-symbol-catalog.md",
+        "docs/briefs/soundness-deopt-tokens.md",
+        "docs/briefs/soundness-sealed-finalization.md",
+        "crates/core/src/deopt.rs",
+        "crates/core/src/coverage.rs"
+      ],
+      "interface_contract": "// crates/core/src/ledger.rs\n/// Sharded concurrent ledger. Cheap to clone a handle; shards merge at finalize.\npub struct SoundnessLedger { /* Mutex<Vec<DeoptRecord>> per shard or Mutex<Vec<_>> v1 — contention is low; keep simple: Arc<Mutex<Vec<DeoptRecord>>> */ }\nimpl SoundnessLedger {\n    pub fn new() -> Self;\n    /// The ONLY way to discharge a token.\n    pub fn record(&self, deopt: Deopt);\n    /// Number of records so far (test/introspection aid).\n    pub fn len(&self) -> usize;\n    pub fn is_empty(&self) -> bool;\n    /// Consumes the ledger; no further recording possible (sealed finalization).\n    pub fn finalize(self) -> SoundnessReport;\n}\nimpl Clone for SoundnessLedger { /* handle clone sharing the same storage */ }\n#[derive(Debug, Clone, serde::Serialize)]\n#[serde(rename_all = \"camelCase\")]\npub struct SoundnessReport {\n    pub deopts: Vec<DeoptRecord>,        // stable order: by file, then span offset, then reason\n    pub counts_by_reason: Vec<(DeoptReason, usize)>, // descending count\n}\nimpl SoundnessReport {\n    pub fn is_clean(&self) -> bool; // deopts.is_empty()\n    /// Meet of Complete with every deopt: clean -> Complete else Partial(unique reasons).\n    pub fn to_coverage(&self) -> Coverage;\n}",
+      "test_file": "crates/core/tests/ledger_tests.rs",
+      "test_filter": "ledger",
+      "verify_command": "cargo xtask verify --filter ledger",
+      "deliverables": [
+        "crates/core/src/ledger.rs",
+        "crates/core/src/lib.rs",
+        "crates/core/tests/ledger_tests.rs"
+      ],
+      "smart": {
+        "specific": "SoundnessLedger with record/finalize, SoundnessReport with deterministic ordering and to_coverage.",
+        "measurable": "cargo xtask verify --filter ledger exits 0: record consumes tokens without drop-bomb firing; finalize returns records in the documented stable order; concurrent recording from rayon scope threads loses nothing (spawn 8 threads x 100 records, assert 800); to_coverage maps clean->Complete, non-clean->Partial with deduped reasons.",
+        "actionable": "Deopt/DeoptRecord from SND-002; brief specifies ordering and sealing.",
+        "relevant": "Ledger threads through extraction (SYM-002..004) and affected finalize (SYM-008); report surfaces in CLI (SYM-010) and MCP (plan mcp-server).",
+        "timebound": "Yes - single session."
+      },
+      "notes": null,
+      "assignee": null,
+      "started_at": null,
+      "completed_at": null
+    },
+    {
+      "id": "SYM-001",
+      "title": "Symbol catalog types",
+      "status": "pending",
+      "depends_on": ["SND-001"],
+      "objective": "Define the FileCatalog data model in soll-core: declarations with spans/kinds/hashes, references with enclosing-declaration attribution, module-level references, and the file's Coverage verdict.",
+      "context_files": [
+        "docs/briefs/29-ts-symbol-catalog.md",
+        "crates/core/src/ids.rs",
+        "crates/core/src/error.rs",
+        "crates/core/src/coverage.rs",
+        "crates/core/src/symbol_flow.rs"
+      ],
+      "interface_contract": "// crates/core/src/catalog.rs\n#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]\n#[serde(rename_all = \"kebab-case\")]\npub enum DeclKind { Function, Class, Method, Const, Let, Var, TypeAlias, Interface, Enum, Namespace, TestBlock, SuiteBlock }\n#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]\n#[serde(rename_all = \"kebab-case\")]\npub enum ExportStatus { No, Named, Default }\n/// xxHash64 of the declaration's exact source slice. Stable under edits outside the slice.\n#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]\npub struct DeclHash(pub u64);\n#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]\npub struct SymbolDecl {\n    pub id: SymbolId,          // interned qualified name: \"OrderService.create\", \"test:adds\", \"suite:checkout/test:adds\"\n    pub kind: DeclKind,\n    pub span: Span,            // full declaration incl. body\n    pub name_span: Span,       // identifier only\n    pub exported: ExportStatus,\n    pub decl_hash: DeclHash,\n}\n#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]\npub enum RefTarget {\n    Local(SymbolId),\n    Imported { specifier: ModuleSpecifier, imported: SymbolId },\n}\n#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]\npub struct SymbolRef { pub from: SymbolId, pub to: RefTarget, pub span: Span }\n#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]\npub struct FileCatalog {\n    pub decls: Vec<SymbolDecl>,\n    pub refs: Vec<SymbolRef>,\n    pub module_level_refs: Vec<RefTarget>,\n    pub coverage: Coverage,\n}\nimpl FileCatalog {\n    /// Catalog for a file soll cannot analyze at symbol level. decls/refs empty.\n    pub fn opaque(reason: DeoptReason) -> Self;\n    pub fn decl(&self, id: SymbolId) -> Option<&SymbolDecl>;\n    /// Declarations whose ref set (directly) contains `target`.\n    pub fn referencing_decls(&self, target: &RefTarget) -> Vec<SymbolId>;\n    pub fn exported_decls(&self) -> impl Iterator<Item = &SymbolDecl>;\n}",
+      "test_file": "crates/core/tests/catalog_types_tests.rs",
+      "test_filter": "catalog_types",
+      "verify_command": "cargo xtask verify --filter catalog_types",
+      "deliverables": [
+        "crates/core/src/catalog.rs",
+        "crates/core/src/lib.rs",
+        "crates/core/tests/catalog_types_tests.rs"
+      ],
+      "smart": {
+        "specific": "crates/core/src/catalog.rs with the exact types above, re-exported from lib.rs.",
+        "measurable": "cargo xtask verify --filter catalog_types exits 0: opaque() yields empty decls/refs with Opaque coverage; decl()/referencing_decls()/exported_decls() behave on a hand-built catalog; postcard serde round-trip preserves equality.",
+        "actionable": "Pure data types; all semantics specified in the brief's Layer 1 section.",
+        "relevant": "Consumed by parser extraction (SYM-002..004), facts (SYM-005), store (SYM-006), graph (SYM-007..009).",
+        "timebound": "Yes - single session."
+      },
+      "notes": null,
+      "assignee": null,
+      "started_at": null,
+      "completed_at": null
+    },
+    {
+      "id": "SYM-002",
+      "title": "TS declaration extraction",
+      "status": "pending",
+      "depends_on": ["SYM-001", "SND-003"],
+      "objective": "Extract top-level declarations (functions, classes with methods, consts, types, interfaces, enums, namespaces) from the existing TS/TSX tree-sitter parse, with spans, export status, and decl hashes. Exhaustive node-kind handling: every unhandled construct produces a Deopt.",
+      "context_files": [
+        "docs/briefs/29-ts-symbol-catalog.md",
+        "crates/core/src/catalog.rs",
+        "crates/core/src/ledger.rs",
+        "crates/parser/src/ts_parser.rs",
+        "crates/parser/src/types.rs",
+        "crates/parser/src/traits.rs"
+      ],
+      "interface_contract": "// crates/parser/src/ts_catalog.rs\n/// Walks an already-parsed tree-sitter tree (shared with import extraction — NO second parse).\n/// Every top-level named declaration becomes a SymbolDecl. Class methods become Method decls\n/// with qualified ids (\"ClassName.method\"). Export status from export modifiers/clauses.\n/// decl_hash = xxhash64(&source[decl.span]). name_span = identifier node span.\n/// Deopt-producing constructs (recorded via ledger, coverage derived from them):\n///   - `export =` → DeoptReason::NamespaceReexportAmbiguity\n///   - `declare global { }` → DeoptReason::NamespaceReexportAmbiguity\n///   - exported `let`/`var` reassigned anywhere in file → DeoptReason::MutableExportBinding\n///   - tree-sitter ERROR/MISSING nodes overlapping a declaration → DeoptReason::ParseDesync\n/// The walk's match on node kinds has NO silent fallthrough: default arm records ParseDesync with the node span.\npub struct TsCatalogExtractor<'src> { /* source: &'src [u8], private state */ }\nimpl<'src> TsCatalogExtractor<'src> {\n    pub fn new(source: &'src [u8], file: FileId) -> Self;\n    /// Extracts declarations only (refs in SYM-003 extend this type). Coverage = meet of deopts recorded.\n    pub fn extract_decls(&mut self, tree: &tree_sitter::Tree, interner: &ConcurrentInterner, ledger: &SoundnessLedger) -> Vec<SymbolDecl>;\n    /// Coverage accumulated so far (Complete if no deopts recorded by this extractor).\n    pub fn coverage(&self) -> Coverage;\n}",
+      "test_file": "crates/parser/tests/ts_catalog_decl_tests.rs",
+      "test_filter": "ts_catalog_decl",
+      "verify_command": "cargo xtask verify --filter ts_catalog_decl",
+      "deliverables": [
+        "crates/parser/src/ts_catalog.rs",
+        "crates/parser/src/lib.rs",
+        "crates/parser/tests/ts_catalog_decl_tests.rs"
+      ],
+      "smart": {
+        "specific": "TsCatalogExtractor::extract_decls covering function/class/method/const/let/var/type/interface/enum/namespace declarations, TSX included.",
+        "measurable": "cargo xtask verify --filter ts_catalog_decl exits 0: fixture files yield expected decl lists (ids, kinds, export status); decl_hash stable when unrelated code above the decl changes and different when the body changes; `export =` and parse-error fixtures yield Partial coverage with the specified reasons; a file of only handled constructs yields Complete.",
+        "actionable": "ts_parser.rs shows tree walking + interning conventions; brief Layer 2 lists deopt constructs.",
+        "relevant": "SYM-003/004 extend the extractor; SYM-005 consumes decls for hashing/diffing.",
+        "timebound": "Yes - single session (declarations only; references are SYM-003)."
+      },
+      "notes": null,
+      "assignee": null,
+      "started_at": null,
+      "completed_at": null
+    },
+    {
+      "id": "SYM-003",
+      "title": "Reference extraction with attribution",
+      "status": "pending",
+      "depends_on": ["SYM-002"],
+      "objective": "Extract identifier references from declaration bodies and attribute each to its outermost enclosing declaration; references outside any declaration go to module_level_refs. Resolve references against the file's import bindings and local declarations; computed/eval-like access deopts.",
+      "context_files": [
+        "docs/briefs/29-ts-symbol-catalog.md",
+        "crates/parser/src/ts_catalog.rs",
+        "crates/parser/src/types.rs",
+        "crates/core/src/catalog.rs"
+      ],
+      "interface_contract": "// crates/parser/src/ts_catalog.rs (extend)\nimpl<'src> TsCatalogExtractor<'src> {\n    /// Full extraction: decls + refs + module_level_refs + coverage, as one FileCatalog.\n    /// Reference resolution, in order:\n    ///   1. identifier matches an import binding (ImportRecord names/default/namespace) → RefTarget::Imported { specifier, imported }\n    ///      - namespace import member access `ns.foo` (static) → Imported { specifier, imported: intern(\"foo\") }\n    ///      - namespace computed access `ns[expr]` → Deopt(ComputedMemberAccess), ref dropped (file-level edge already covers it)\n    ///   2. identifier matches a top-level decl in this file → RefTarget::Local(decl_id)\n    ///   3. otherwise (parameter, local variable, global) → no ref recorded (sound: cannot carry cross-file change)\n    /// Attribution: nearest top-level ancestor declaration; nested closures/methods attribute to the outermost decl.\n    /// eval / new Function anywhere → Deopt(EvalLikeConstruct) → coverage Opaque for this file.\n    /// Shadowing: a local binding (param/let/const/function inside a body) that shadows an import suppresses\n    /// Imported refs for that name within the shadowing scope — no deopt, this is exact. Scope tracking is a\n    /// per-function-body declared-name set (params, lexical declarations, destructuring patterns). If the scope\n    /// walk meets a pattern it cannot bind exactly (e.g. `with` blocks, computed destructuring keys), record\n    /// Deopt(ComputedMemberAccess) for that decl and keep all Imported refs (over-approximate, sound).\n    pub fn extract(mut self, tree: &tree_sitter::Tree, imports: &[ImportRecord], interner: &ConcurrentInterner, ledger: &SoundnessLedger) -> FileCatalog;\n}",
+      "test_file": "crates/parser/tests/ts_catalog_ref_tests.rs",
+      "test_filter": "ts_catalog_ref",
+      "verify_command": "cargo xtask verify --filter ts_catalog_ref",
+      "deliverables": [
+        "crates/parser/src/ts_catalog.rs",
+        "crates/parser/tests/ts_catalog_ref_tests.rs"
+      ],
+      "smart": {
+        "specific": "TsCatalogExtractor::extract producing complete FileCatalog with attributed refs.",
+        "measurable": "cargo xtask verify --filter ts_catalog_ref exits 0: named-import use inside a function attributes to that function; use in a nested arrow attributes to the outermost decl; top-level use lands in module_level_refs; local-decl-to-local-decl refs recorded; ns.member static access resolves to Imported; ns[computed] deopts; eval yields Opaque; shadowed import inside a function produces no Imported ref.",
+        "actionable": "Resolution order and shadowing rule fully specified above; import bindings come from the existing ImportRecord types.",
+        "relevant": "Refs are the edges SYM-007 joins into the symbol graph; attribution powers test-block selection (SYM-009).",
+        "timebound": "Yes - single session."
+      },
+      "notes": null,
+      "assignee": null,
+      "started_at": null,
+      "completed_at": null
+    },
+    {
+      "id": "SYM-004",
+      "title": "Test-block extraction",
+      "status": "pending",
+      "depends_on": ["SYM-003"],
+      "objective": "Recognize test()/it()/describe() call expressions as TestBlock/SuiteBlock declarations with qualified names, so affected-set output can select individual tests. Dynamic names and indirection deopt to whole-file test selection.",
+      "context_files": [
+        "docs/briefs/29-ts-symbol-catalog.md",
+        "crates/parser/src/ts_catalog.rs",
+        "crates/core/src/catalog.rs"
+      ],
+      "interface_contract": "// crates/parser/src/ts_catalog.rs (extend the same walk; no new public API)\n/// Recognition rules (callee identifier or member root): test, it, describe, plus .each/.only/.skip/.todo variants.\n/// - test(\"name\", cb) / it(\"name\", cb) → SymbolDecl { kind: TestBlock, id: intern(\"test:name\") }, span = full call expr, name_span = string literal span. Callback body refs attribute to this decl (overriding the outermost-decl rule — test blocks are attribution roots even though they are call expressions at module level).\n/// - describe(\"suite\", cb) → SuiteBlock decl \"suite:suite\"; nested test blocks get ids \"suite:suite/test:name\"; nesting joins with '/'.\n/// - Non-literal first arg (template with substitution, identifier, call) → Deopt(DynamicTestName) with the call span; no decl emitted.\n/// - test.each(table)(\"name %s\", cb) → Deopt(DynamicTestName) (parameterized names are runtime-formatted).\n/// - Aliased/imported test fns (const t = test; t(\"x\", cb)) → Deopt(TestBlockIndirection).\n/// - describe/test callbacks that are identifiers (not inline fn) → Deopt(TestBlockIndirection).\n/// Effect of these deopts is scoped: they add to the file's coverage as Partial — SYM-009 maps any test-related deopt to whole-file test selection for that file.",
+      "test_file": "crates/parser/tests/ts_catalog_test_block_tests.rs",
+      "test_filter": "ts_catalog_test_block",
+      "verify_command": "cargo xtask verify --filter ts_catalog_test_block",
+      "deliverables": [
+        "crates/parser/src/ts_catalog.rs",
+        "crates/parser/tests/ts_catalog_test_block_tests.rs"
+      ],
+      "smart": {
+        "specific": "TestBlock/SuiteBlock recognition inside TsCatalogExtractor::extract with the qualified-name scheme above.",
+        "measurable": "cargo xtask verify --filter ts_catalog_test_block exits 0: flat test file yields test:* decls with attributed refs; nested describe yields suite:a/test:b ids; template-literal name yields DynamicTestName deopt and no decl; test.each yields DynamicTestName; aliased test fn yields TestBlockIndirection; .only/.skip variants recognized.",
+        "actionable": "Recognition rules enumerated exhaustively above; extractor walk exists from SYM-002/003.",
+        "relevant": "TestBlock decls are what SYM-009 selects and what the jest/vitest -t filters address.",
+        "timebound": "Yes - single session."
+      },
+      "notes": null,
+      "assignee": null,
+      "started_at": null,
+      "completed_at": null
+    },
+    {
+      "id": "SYM-005",
+      "title": "Catalog on FileFact and changed-declaration diff",
+      "status": "pending",
+      "depends_on": ["SYM-004"],
+      "objective": "Carry the FileCatalog on FileFact, wire extraction into the facts pipeline for TS/TSX files, and implement the pure diff that turns old/new catalogs into the changed-declaration seed set. Non-Complete coverage on either side means all declarations changed.",
+      "context_files": [
+        "docs/briefs/29-ts-symbol-catalog.md",
+        "crates/facts/src/lib.rs",
+        "crates/parser/src/ts_catalog.rs",
+        "crates/core/src/catalog.rs",
+        "crates/core/src/ledger.rs"
+      ],
+      "interface_contract": "// crates/facts/src/catalog_diff.rs\n#[derive(Debug, Clone, PartialEq, Eq)]\npub struct ChangedDecls {\n    pub changed: Vec<SymbolId>,   // decl_hash differs, or new, or removed (removed ids included: their importers must see the change)\n    pub all_changed: bool,        // true when either side is not Complete → treat every decl (incl. future ones) as changed\n}\n/// Pure. Symmetric-difference on decl ids + hash comparison on the intersection.\n/// old=None (file is new) → all_changed=true (every decl is new).\n/// Either coverage not Complete → all_changed=true.\npub fn diff_catalogs(old: Option<&FileCatalog>, new: &FileCatalog) -> ChangedDecls;\n\n// crates/facts: FileFact gains `pub catalog: Option<FileCatalog>` (None for non-TS languages).\n// The TS extraction path calls TsCatalogExtractor::extract with the pipeline's ConcurrentInterner\n// and the pipeline SoundnessLedger, storing the result on FileFact. Existing FileFact construction\n// sites for non-TS languages pass None. Extraction reuses the tree from import parsing (single parse).",
+      "test_file": "crates/facts/tests/catalog_facts_tests.rs",
+      "test_filter": "catalog_facts",
+      "verify_command": "cargo xtask verify --filter catalog_facts",
+      "deliverables": [
+        "crates/facts/src/catalog_diff.rs",
+        "crates/facts/src/lib.rs",
+        "crates/facts/tests/catalog_facts_tests.rs"
+      ],
+      "smart": {
+        "specific": "FileFact.catalog field, extraction wiring for TS/TSX, catalog_diff.rs with diff_catalogs.",
+        "measurable": "cargo xtask verify --filter catalog_facts exits 0: facts for a TS fixture carry a Complete catalog; hash-stable decls not in changed; edited decl in changed; removed decl in changed; new file → all_changed; Partial old catalog → all_changed; non-TS file → catalog None.",
+        "actionable": "Extractor complete from SYM-004; facts pipeline wiring points listed in context files.",
+        "relevant": "ChangedDecls is the seed set for symbol-level affected (SYM-008); FileFact.catalog is what SYM-006 persists.",
+        "timebound": "Yes - single session."
+      },
+      "notes": null,
+      "assignee": null,
+      "started_at": null,
+      "completed_at": null
+    },
+    {
+      "id": "SYM-006",
+      "title": "Catalog persistence in store",
+      "status": "pending",
+      "depends_on": ["SYM-005"],
+      "objective": "Persist FileCatalog with CachedFileFact, bump the store schema version, and fingerprint the extractor version in the cache key so a Complete verdict from an older extractor can never be served as current.",
+      "context_files": [
+        "docs/briefs/29-ts-symbol-catalog.md",
+        "docs/briefs/soundness-verdict-types.md",
+        "crates/store/src/lib.rs",
+        "crates/facts/src/lib.rs"
+      ],
+      "interface_contract": "// crates/store: CachedFileFact gains `catalog: Option<Vec<u8>>` (postcard-serialized FileCatalog; store stays core-independent — it stores opaque bytes, ser/de happens in facts).\n// Schema/format version constant bumps by 1 (find the existing version const in crates/store and increment; old-version entries are treated as absent → cold rebuild, matching existing migration policy).\n// crates/parser/src/ts_catalog.rs adds:\npub const TS_CATALOG_EXTRACTOR_VERSION: u32 = 1;\n// crates/facts cache-key derivation mixes TS_CATALOG_EXTRACTOR_VERSION into the fact hash for TS files\n// (locate the existing FactHash computation and include the version for Language::TypeScript/Tsx),\n// so bumping the extractor version invalidates only TS facts.\n// Deserialization of a catalog that fails to decode → treat as absent + record Deopt(StaleCacheVerdict) at the facts layer when the pipeline ledger is available.",
+      "test_file": "crates/facts/tests/catalog_store_tests.rs",
+      "test_filter": "catalog_store",
+      "verify_command": "cargo xtask verify --filter catalog_store",
+      "deliverables": [
+        "crates/store/src/lib.rs",
+        "crates/facts/src/lib.rs",
+        "crates/parser/src/ts_catalog.rs",
+        "crates/facts/tests/catalog_store_tests.rs"
+      ],
+      "smart": {
+        "specific": "CachedFileFact catalog bytes field, schema version bump, TS_CATALOG_EXTRACTOR_VERSION mixed into TS fact hashes.",
+        "measurable": "cargo xtask verify --filter catalog_store exits 0: warm round-trip returns a catalog equal to the cold one; corrupt catalog bytes → catalog absent + StaleCacheVerdict recorded; changing the extractor version constant in a test double changes the TS fact hash but not a Rust file's hash.",
+        "actionable": "Store serialization patterns and version constants are in crates/store; fact hash derivation in crates/facts.",
+        "relevant": "Warm-path soundness (T8 in the aggregate brief); without this, cached Complete claims lie after extractor upgrades.",
+        "timebound": "Yes - single session."
+      },
+      "notes": null,
+      "assignee": null,
+      "started_at": null,
+      "completed_at": null
+    },
+    {
+      "id": "SYM-007",
+      "title": "Symbol graph construction",
+      "status": "pending",
+      "depends_on": ["SYM-005"],
+      "objective": "Build declaration-level edges by joining edge SymbolFlow, resolver results (re-export chains included), and file catalogs: (importer decl) -> (origin decl) for every attributed imported reference. Wildcard and file-level flows become explicit top edges.",
+      "context_files": [
+        "docs/briefs/29-ts-symbol-catalog.md",
+        "crates/graph/src/types.rs",
+        "crates/graph/src/reducer/pipeline.rs",
+        "crates/core/src/symbol_flow.rs",
+        "crates/core/src/catalog.rs"
+      ],
+      "interface_contract": "// crates/graph/src/symbol_graph.rs\n#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]\npub struct DeclNode { pub file: FileId, pub decl: SymbolId }\n#[derive(Debug, Clone, Copy, PartialEq, Eq)]\npub enum SymbolEdgeKind {\n    Reference,     // decl-to-decl via attributed imported/local ref\n    Top,           // conservative: importer decl (or whole file) depends on ALL of target file's decls\n}\n#[derive(Debug, Clone, Copy, PartialEq, Eq)]\npub struct SymbolEdge { pub from: DeclNode, pub to: DeclNode, pub kind: SymbolEdgeKind }\npub struct SymbolGraph { /* adjacency: FxHashMap<DeclNode, Vec<SymbolEdge>>; reverse adjacency for affected BFS */ }\nimpl SymbolGraph {\n    pub fn dependents_of(&self, node: DeclNode) -> &[SymbolEdge]; // reverse edges\n    pub fn node_count(&self) -> usize;\n    pub fn edge_count(&self) -> usize;\n}\n/// Enrichment-stage reducer: requires resolved file edges + catalogs on facts.\n/// Join, per file edge (importer -> resolved target) with its SymbolFlow:\n///   - named flow: for each name, origin decl = target catalog decl exporting that name,\n///     following re-export chains through intermediate files (resolver already enumerated chains;\n///     walk `reexports` on FileFact until a defining catalog decl is found; unresolved end → Top edge + Deopt(UnresolvedSpecifier)).\n///   - importer side: every importer decl whose refs contain Imported{specifier, imported=name} gets Reference edge;\n///     names imported but referenced only at module level → module-level: edges from EVERY importer decl (module ⊤ semantics).\n///   - wildcard flow or file_level flow or either catalog non-Complete → Top edges (importer file's decls × target file's decls represented sparsely: store one Top edge from a synthetic whole-file DeclNode { decl: SymbolId::WHOLE_FILE } — add pub const fn whole_file() -> SymbolId sentinel in core::catalog).\npub struct SymbolGraphReducer;\nimpl Reducer for SymbolGraphReducer { /* attaches SymbolGraph to ImportGraph metadata (add field or annotation slot per graph/types.rs conventions) */ }",
+      "test_file": "crates/graph/tests/symbol_graph_tests.rs",
+      "test_filter": "symbol_graph",
+      "verify_command": "cargo xtask verify --filter symbol_graph",
+      "deliverables": [
+        "crates/graph/src/symbol_graph.rs",
+        "crates/graph/src/lib.rs",
+        "crates/core/src/catalog.rs",
+        "crates/graph/tests/symbol_graph_tests.rs"
+      ],
+      "smart": {
+        "specific": "SymbolGraph + SymbolGraphReducer with the join semantics above, whole-file sentinel in core.",
+        "measurable": "cargo xtask verify --filter symbol_graph exits 0: two-file fixture yields Reference edge from consuming decl to origin decl; re-export chain resolves through the intermediate file; module-level import use yields edges from all importer decls; wildcard import yields Top edge; Partial-coverage target yields Top edge; node/edge counts match hand-computed fixture expectations.",
+        "actionable": "SymbolFlow semantics in core/src/symbol_flow.rs; reducer insertion pattern in pipeline.rs.",
+        "relevant": "The propagation substrate for SYM-008 and the reference edges served by the MCP plan's trace handler.",
+        "timebound": "Yes - single session (fixtures are in-memory graphs, no OSS repos)."
+      },
+      "notes": null,
+      "assignee": null,
+      "started_at": null,
+      "completed_at": null
+    },
+    {
+      "id": "SYM-008",
+      "title": "Symbol-level affected propagation",
+      "status": "pending",
+      "depends_on": ["SYM-007", "SND-003"],
+      "objective": "Propagate changed-declaration seeds over the symbol graph to produce a symbol-granularity affected set that is provably a subset of the file-granularity set, with every widening explained by a ledger deopt.",
+      "context_files": [
+        "docs/briefs/29-ts-symbol-catalog.md",
+        "crates/graph/src/affected.rs",
+        "crates/graph/src/symbol_graph.rs",
+        "crates/facts/src/catalog_diff.rs",
+        "crates/core/src/ledger.rs"
+      ],
+      "interface_contract": "// crates/graph/src/symbol_affected.rs\n#[derive(Debug, Clone, serde::Serialize)]\n#[serde(rename_all = \"camelCase\")]\npub struct SymbolAffectedSet {\n    pub affected_decls: Vec<(FileId, SymbolId)>,   // deterministic order: by file path, then decl name\n    pub affected_files: Vec<FileId>,               // files with ≥1 affected decl OR file-level affected\n    pub report: SoundnessReport,\n}\n/// Semantics:\n/// 1. Seeds: for each changed file, ChangedDecls.changed as DeclNodes; all_changed → whole-file sentinel seed\n///    (which expands to every decl of the file AND marks the file file-level affected).\n/// 2. Reverse BFS over SymbolGraph: Reference edges propagate decl→decl; Top edges propagate to the\n///    whole-file sentinel of the dependent file (expanding to all its decls).\n/// 3. Whenever a decl of file F is affected and F's catalog has module_level_refs reaching that decl's id,\n///    F becomes whole-file affected (module ⊤ rule).\n/// 4. Files that are affected in the file-granularity result but end up with zero affected decls and no\n///    file-level marking are EXCLUDED — that is the pruning. Every exclusion needs no justification;\n///    every INCLUSION beyond the seed set follows an edge. debug_assert: affected_files ⊆ file-level affected(changed).\npub fn symbol_affected(\n    graph: &ImportGraph,\n    symbol_graph: &SymbolGraph,\n    changed: &FxHashMap<FileId, ChangedDecls>,\n    ledger: SoundnessLedger,\n) -> SymbolAffectedSet;",
+      "test_file": "crates/graph/tests/symbol_affected_tests.rs",
+      "test_filter": "symbol_affected",
+      "verify_command": "cargo xtask verify --filter symbol_affected",
+      "deliverables": [
+        "crates/graph/src/symbol_affected.rs",
+        "crates/graph/src/lib.rs",
+        "crates/graph/tests/symbol_affected_tests.rs"
+      ],
+      "smart": {
+        "specific": "symbol_affected() with the four-rule semantics above, deterministic output ordering.",
+        "measurable": "cargo xtask verify --filter symbol_affected exits 0: brief scenario 1 (named-import pruning) selects only the importer of the changed export; scenario 3 (re-export chain) propagates; scenario 5 (module-level ref) marks whole file; all_changed seed reproduces file-level result for that subgraph; a file importing only the unchanged export is excluded; debug subset assertion holds on all fixtures.",
+        "actionable": "SymbolGraph API from SYM-007, ChangedDecls from SYM-005, existing file-level BFS in affected.rs for the subset check.",
+        "relevant": "The core deliverable; consumed by SYM-009 (test selection), SYM-010 (CLI), and the MCP affected handler.",
+        "timebound": "Yes - single session."
+      },
+      "notes": null,
+      "assignee": null,
+      "started_at": null,
+      "completed_at": null
+    },
+    {
+      "id": "SYM-009",
+      "title": "Test-block selection",
+      "status": "pending",
+      "depends_on": ["SYM-008"],
+      "objective": "Map the symbol-affected set to concrete test selections: affected TestBlock declarations with their qualified names and spans, and whole-file fallbacks wherever any test-related deopt touched the file.",
+      "context_files": [
+        "docs/briefs/29-ts-symbol-catalog.md",
+        "crates/graph/src/symbol_affected.rs",
+        "crates/graph/src/affected.rs",
+        "crates/core/src/catalog.rs"
+      ],
+      "interface_contract": "// crates/graph/src/test_selection.rs\n#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]\n#[serde(rename_all = \"camelCase\")]\npub enum TestSelection {\n    /// Run only these blocks. name_path is runner-facing: suite names then test name, outer-first,\n    /// derived from the qualified id (\"suite:a/test:b\" → [\"a\", \"b\"]).\n    Blocks { file: FileId, blocks: Vec<TestBlockSelection> },\n    /// Run the whole file; reason explains why block-level was not possible.\n    WholeFile { file: FileId, reason: DeoptReason },\n}\n#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]\n#[serde(rename_all = \"camelCase\")]\npub struct TestBlockSelection { pub name_path: Vec<String>, pub span: Span }\n/// For each affected test file (test-ness determined by the existing TestClassifier annotation):\/\n/// - file has any deopt with reason DynamicTestName or TestBlockIndirection, or catalog not Complete,\n///   or file is file-level affected → WholeFile with the dominant reason (first by ledger order; catalog\n///   non-Complete maps its first Partial reason; file-level affected with Complete catalog → cannot happen\n///   for test files whose decls are all TestBlocks — if it does, WholeFile with StaleCacheVerdict).\n/// - else → Blocks with exactly the affected TestBlock decls (SuiteBlocks are never selected directly;\n///   an affected SuiteBlock selects its contained TestBlocks).\npub fn select_tests(affected: &SymbolAffectedSet, graph: &ImportGraph, catalogs: &FxHashMap<FileId, FileCatalog>) -> Vec<TestSelection>;",
+      "test_file": "crates/graph/tests/test_block_selection_tests.rs",
+      "test_filter": "test_block_selection",
+      "verify_command": "cargo xtask verify --filter test_block_selection",
+      "deliverables": [
+        "crates/graph/src/test_selection.rs",
+        "crates/graph/src/lib.rs",
+        "crates/graph/tests/test_block_selection_tests.rs"
+      ],
+      "smart": {
+        "specific": "select_tests() with TestSelection/TestBlockSelection and the fallback rules above.",
+        "measurable": "cargo xtask verify --filter test_block_selection exits 0: brief scenario 2 selects exactly one of two blocks; scenario 6 (dynamic name) yields WholeFile(DynamicTestName); affected describe selects contained tests with correct name_path; unaffected test file absent from output.",
+        "actionable": "SymbolAffectedSet + catalogs provide everything; TestClassifier annotation identifies test files.",
+        "relevant": "Output consumed by CLI (SYM-010) and downstream jest/vitest adapters (-t filters).",
+        "timebound": "Yes - single session."
+      },
+      "notes": null,
+      "assignee": null,
+      "started_at": null,
+      "completed_at": null
+    },
+    {
+      "id": "SYM-010",
+      "title": "CLI surface: symbol granularity and soll symbols",
+      "status": "pending",
+      "depends_on": ["SYM-009"],
+      "objective": "Expose symbol granularity on the CLI: `soll affected --granularity symbol` (affectedSymbols, affectedTests, soundness in the JSON envelope) and `soll symbols <file>` (catalog dump). File granularity remains the default.",
+      "context_files": [
+        "docs/briefs/29-ts-symbol-catalog.md",
+        "crates/cli/src/main.rs",
+        "crates/graph/src/symbol_affected.rs",
+        "crates/graph/src/test_selection.rs",
+        "docs/context/data-flow.md"
+      ],
+      "interface_contract": "// crates/cli: clap additions\n// `soll affected [--base <ref> | --changed <files>...] --granularity <file|symbol>` (default file; value enum).\n// symbol granularity JSON adds to the existing data object:\n//   \"affectedSymbols\": [{ \"file\": \"src/a.ts\", \"symbol\": \"formatDate\" }, ...]  (root-relative paths, sorted)\n//   \"affectedTests\": [{ \"file\": \"src/a.test.ts\", \"selection\": \"blocks\", \"blocks\": [{ \"namePath\": [\"suite\",\"adds\"], \"span\": {..} }] } |\n//                     { \"file\": \"...\", \"selection\": \"whole-file\", \"reason\": \"dynamic-test-name\" }]\n//   \"soundness\": { \"coverage\": \"complete|partial|opaque\", \"deopts\": [{ \"reason\": \"...\", \"file\": \"...\", \"span\": {..} }], \"countsByReason\": {...} }\n// `soll symbols <file>` — new subcommand: prints the FileCatalog as JSON (decls with kinds/spans/export/hash-hex, refs, moduleLevelRefs, coverage). Errors with the standard diagnostic envelope for non-TS files (exit code consistent with existing unknown-input handling).\n// Both reuse the existing output-envelope helpers in the CLI (same {\"data\": ...} contract as affected/inspect).",
+      "test_file": "crates/cli/tests/symbol_cli_tests.rs",
+      "test_filter": "symbol_cli",
+      "verify_command": "cargo xtask verify --filter symbol_cli",
+      "deliverables": [
+        "crates/cli/src/main.rs",
+        "crates/cli/tests/symbol_cli_tests.rs"
+      ],
+      "smart": {
+        "specific": "clap wiring, JSON envelope extensions, and the soll symbols subcommand.",
+        "measurable": "cargo xtask verify --filter symbol_cli exits 0: fixture repo run with --granularity symbol emits affectedSymbols/affectedTests/soundness keys with expected content; default granularity output is byte-identical to pre-change contract; soll symbols on a TS fixture prints the catalog; on a .rs file returns the documented error.",
+        "actionable": "CLI command patterns and envelope helpers are in crates/cli; all engine calls exist from SYM-008/009.",
+        "relevant": "User-facing deliverable; also the contract the MCP affected handler mirrors.",
+        "timebound": "Yes - single session."
+      },
+      "notes": null,
+      "assignee": null,
+      "started_at": null,
+      "completed_at": null
+    },
+    {
+      "id": "SYM-011",
+      "title": "Soundness invariant property tests",
+      "status": "pending",
+      "depends_on": ["SYM-008"],
+      "objective": "Property-test the six soundness invariants from the brief over generated file/symbol graphs, so the guarantees hold for all inputs rather than hand-picked fixtures.",
+      "context_files": [
+        "docs/briefs/29-ts-symbol-catalog.md",
+        "crates/graph/src/symbol_affected.rs",
+        "crates/graph/src/symbol_graph.rs",
+        "crates/graph/tests/symbol_affected_tests.rs"
+      ],
+      "interface_contract": "// crates/graph/tests/symbol_properties_tests.rs (proptest; follow existing property-test patterns in crates/graph)\n// Generator: arbitrary DAG of files (≤12), each with ≤6 decls, random named/wildcard/file-level SymbolFlow edges,\n// random Coverage per file (biased 80% Complete), random changed-decl seeds.\n// Properties (numbering from the brief):\n// P1 subset: symbol_affected(...).affected_files ⊆ file-level affected for the same seeds.\n// P2 self-inclusion: every changed file ∈ affected_files.\n// P3 deopt monotonicity: downgrading any one file's coverage Complete→Opaque never shrinks affected_files or affected_decls.\n// P5 ledger conservation: every deopt implied by the generated coverage/wildcards appears in the report exactly once.\n// P6 fallback equivalence: all files Opaque → affected_files == file-level affected.\n// (P4 verdict honesty is enforced by construction in the extractor; covered by unit tests in SYM-002, not property-tested here.)",
+      "test_file": "crates/graph/tests/symbol_properties_tests.rs",
+      "test_filter": "symbol_properties",
+      "verify_command": "cargo xtask verify --filter symbol_properties",
+      "deliverables": [
+        "crates/graph/tests/symbol_properties_tests.rs"
+      ],
+      "smart": {
+        "specific": "proptest suite covering P1, P2, P3, P5, P6 with the generator described above.",
+        "measurable": "cargo xtask verify --filter symbol_properties exits 0 with default proptest case counts; no property is vacuous (generator stats asserted: ≥1 case with wildcard edge, ≥1 with Opaque file).",
+        "actionable": "Public APIs from SYM-007/008 suffice; existing proptest usage in crates/graph shows conventions.",
+        "relevant": "These properties ARE the soundness claim; they gate calling this feature sound.",
+        "timebound": "Yes - single session."
+      },
+      "notes": null,
+      "assignee": null,
+      "started_at": null,
+      "completed_at": null
+    },
+    {
+      "id": "SYM-012",
+      "title": "End-to-end integration test",
+      "status": "pending",
+      "depends_on": ["SYM-010", "SYM-011", "SYM-006"],
+      "objective": "Full-pipeline fixture test: a small TS workspace exercised cold and warm through discovery→facts→graph→symbol affected→test selection, covering the brief's eight test scenarios end to end.",
+      "context_files": [
+        "docs/briefs/29-ts-symbol-catalog.md",
+        "crates/integration-tests/tests/",
+        "crates/graph/src/symbol_affected.rs",
+        "crates/graph/src/test_selection.rs"
+      ],
+      "interface_contract": "// crates/integration-tests/tests/symbol_selection_test.rs\n// Fixture: crates/integration-tests/fixtures/symbol-selection/ — a 6-file TS package:\n//   utils.ts (exports formatDate, parseDate), barrel.ts (export * from './utils'),\n//   a.test.ts (imports {formatDate}, two test blocks referencing it and a local helper),\n//   b.test.ts (imports {parseDate} via barrel, one test block),\n//   dynamic.test.ts (template-literal test name importing {parseDate}),\n//   side-effect.ts (top-level call of formatDate + one export).\n// Scenarios asserted (per the brief's test scenario table):\n//   edit parseDate body → affected tests: b.test.ts (block-level), dynamic.test.ts (whole-file, dynamic-test-name); a.test.ts NOT selected.\n//   edit formatDate → a.test.ts blocks selected, side-effect.ts whole-file affected (module-level ref).\n//   warm run (second build over the store) produces identical output to cold (cold/warm equivalence).\n//   soundness report lists exactly the dynamic-test-name deopt for the first scenario.\n// Uses existing integration-test helpers for temp git repos and pipeline runs.",
+      "test_file": "crates/integration-tests/tests/symbol_selection_test.rs",
+      "test_filter": "symbol_selection",
+      "verify_command": "cargo xtask verify --filter symbol_selection",
+      "deliverables": [
+        "crates/integration-tests/tests/symbol_selection_test.rs",
+        "crates/integration-tests/fixtures/symbol-selection/"
+      ],
+      "smart": {
+        "specific": "One integration test file + one committed fixture package with the six files listed.",
+        "measurable": "cargo xtask verify --filter symbol_selection exits 0 asserting the four scenario outcomes including cold/warm equivalence.",
+        "actionable": "All pipeline pieces exist from prior tasks; helper patterns in crates/integration-tests.",
+        "relevant": "Proves the plan's headline scenario (brief Problem section) works through the real pipeline including the store.",
+        "timebound": "Yes - single session."
+      },
+      "notes": null,
+      "assignee": null,
+      "started_at": null,
+      "completed_at": null
+    }
+  ],
+  "phases": [
+    { "id": 1, "name": "Soundness Core", "task_ids": ["SND-001", "SND-002", "SND-003"] },
+    { "id": 2, "name": "Catalog Types & Extraction", "task_ids": ["SYM-001", "SYM-002", "SYM-003", "SYM-004"] },
+    { "id": 3, "name": "Facts & Store", "task_ids": ["SYM-005", "SYM-006"] },
+    { "id": 4, "name": "Symbol Graph & Affected", "task_ids": ["SYM-007", "SYM-008", "SYM-009"] },
+    { "id": 5, "name": "Surface & Validation", "task_ids": ["SYM-010", "SYM-011", "SYM-012"] }
+  ]
+}

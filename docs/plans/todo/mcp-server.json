@@ -1,0 +1,380 @@
+{
+  "$schema": "../tasks.schema.json",
+  "tasks": [
+    {
+      "id": "MCP-001",
+      "title": "Crate scaffold and JSON-RPC protocol layer",
+      "status": "pending",
+      "depends_on": [],
+      "objective": "Create the soll-mcp crate with a transport-agnostic JSON-RPC 2.0 loop implementing the MCP handshake (initialize, tools/list, tools/call) over reader/writer pairs, so the whole server is testable with in-memory pipes.",
+      "context_files": [
+        "docs/briefs/30-mcp-server.md",
+        "crates/watchman/src/lib.rs",
+        "Cargo.toml"
+      ],
+      "interface_contract": "// crates/mcp/Cargo.toml: name soll-mcp; deps: serde, serde_json, soll-core, soll-graph, soll-facts (workspace). No async runtime, no MCP SDK dep — the protocol subset is small.\n// crates/mcp/src/protocol.rs\n#[derive(Debug, serde::Deserialize)]\npub struct JsonRpcRequest { pub jsonrpc: String, pub id: Option<serde_json::Value>, pub method: String, #[serde(default)] pub params: serde_json::Value }\n#[derive(Debug, serde::Serialize)]\npub struct JsonRpcResponse { pub jsonrpc: &'static str, pub id: serde_json::Value, #[serde(skip_serializing_if = \"Option::is_none\")] pub result: Option<serde_json::Value>, #[serde(skip_serializing_if = \"Option::is_none\")] pub error: Option<JsonRpcError> }\n#[derive(Debug, serde::Serialize)]\npub struct JsonRpcError { pub code: i64, pub message: String }\n// Error codes: -32700 parse error, -32600 invalid request, -32601 method not found, -32602 invalid params.\n\n// crates/mcp/src/lib.rs\n/// Dispatch trait implemented by the tool layer (MCP-002); protocol layer knows nothing about tools.\npub trait ToolDispatcher {\n    /// Definitions served for tools/list: [{ name, description, inputSchema }] as serde_json::Value.\n    fn tool_definitions(&self) -> serde_json::Value;\n    /// Handle tools/call. Err(message) becomes an MCP tool error content block (isError: true), NOT a JSON-RPC error.\n    fn call(&mut self, name: &str, arguments: &serde_json::Value) -> Result<serde_json::Value, String>;\n}\npub struct McpServer<D: ToolDispatcher> { /* dispatcher */ }\nimpl<D: ToolDispatcher> McpServer<D> {\n    pub fn new(dispatcher: D) -> Self;\n    /// Line-delimited JSON-RPC loop: reads until EOF. initialize → protocolVersion \"2024-11-05\",\n    /// capabilities { tools: {} }, serverInfo { name: \"soll\", version: env!(\"CARGO_PKG_VERSION\") }.\n    /// notifications (id: None) are consumed without response. Malformed JSON → -32700 with id null; loop continues.\n    /// tools/call result shape: { content: [{ type: \"text\", text: <json-string of tool result> }], isError: bool }.\n    pub fn run(&mut self, reader: impl std::io::BufRead, writer: impl std::io::Write) -> std::io::Result<()>;\n}",
+      "test_file": "crates/mcp/tests/mcp_protocol_tests.rs",
+      "test_filter": "mcp_protocol",
+      "verify_command": "cargo xtask verify --filter mcp_protocol",
+      "deliverables": [
+        "crates/mcp/Cargo.toml",
+        "crates/mcp/src/lib.rs",
+        "crates/mcp/src/protocol.rs",
+        "crates/mcp/README.md",
+        "Cargo.toml",
+        "crates/mcp/tests/mcp_protocol_tests.rs"
+      ],
+      "smart": {
+        "specific": "New workspace crate soll-mcp with McpServer::run, ToolDispatcher trait, JSON-RPC types.",
+        "measurable": "cargo xtask verify --filter mcp_protocol exits 0: initialize/tools\\/list/tools\\/call round-trip against a stub dispatcher over Cursor<Vec<u8>>; malformed line yields -32700 and the loop survives; unknown method yields -32601; notification produces no output; dispatcher Err yields isError:true content, not a JSON-RPC error.",
+        "actionable": "Protocol subset fully specified above; brief scenario 1 defines the tests.",
+        "relevant": "Every handler task plugs into ToolDispatcher; MCP-010 serves this loop over real stdio.",
+        "timebound": "Yes - single session."
+      },
+      "notes": "This plan depends on the ts-symbol-catalog plan: MCP-004 onward consume FileCatalog, SymbolGraph, SymbolAffectedSet, and SoundnessReport. Do not start MCP-004+ before ts-symbol-catalog SYM-008 is done. MCP-001..003 are independent and may start immediately.",
+      "assignee": null,
+      "started_at": null,
+      "completed_at": null
+    },
+    {
+      "id": "MCP-002",
+      "title": "Envelope, request union, and caps",
+      "status": "pending",
+      "depends_on": ["MCP-001"],
+      "objective": "Define the ttsc-aligned tool envelope (question/draft/review/request), the seven-variant request union with per-type parameter defaults and caps, and the shared response scaffolding (next, guide, truncated, coverage).",
+      "context_files": [
+        "docs/briefs/30-mcp-server.md",
+        "crates/mcp/src/protocol.rs",
+        "crates/core/src/coverage.rs"
+      ],
+      "interface_contract": "// crates/mcp/src/envelope.rs\n#[derive(Debug, serde::Deserialize)]\npub struct InspectRequest { pub question: String, pub draft: Draft, pub review: String, pub request: RequestUnion }\n#[derive(Debug, serde::Deserialize)]\npub struct Draft { pub reason: String, pub r#type: String }\n#[derive(Debug, serde::Deserialize)]\n#[serde(tag = \"type\", rename_all = \"lowercase\")]\npub enum RequestUnion {\n    Entrypoints { query: String, #[serde(default = \"d_limit4\")] limit: usize, #[serde(default)] neighbors: usize },\n    Lookup { query: String, #[serde(default = \"d_limit5\")] limit: usize },\n    Trace { from: String, to: Option<String>, #[serde(default)] direction: Direction, #[serde(default)] focus: Focus, #[serde(rename = \"maxDepth\")] max_depth: Option<usize>, #[serde(rename = \"maxNodes\")] max_nodes: Option<usize> },\n    Details { handles: Vec<String>, #[serde(default)] neighbors: bool, #[serde(rename = \"neighborLimit\", default = \"d_limit2\")] neighbor_limit: usize, #[serde(rename = \"memberLimit\", default = \"d_limit6\")] member_limit: usize },\n    Overview { #[serde(default)] aspect: Aspect },\n    Affected { base: Option<String>, changed: Option<Vec<String>>, #[serde(default)] granularity: Granularity, #[serde(rename = \"maxNodes\", default = \"d_limit50\")] max_nodes: usize },\n    Escape { reason: String, #[serde(rename = \"nextStep\")] next_step: Option<String> },\n}\n#[derive(Debug, Default, Clone, Copy, PartialEq, serde::Deserialize)] #[serde(rename_all = \"lowercase\")]\npub enum Direction { #[default] Forward, Reverse, Impact }\n#[derive(Debug, Default, Clone, Copy, PartialEq, serde::Deserialize)] #[serde(rename_all = \"lowercase\")]\npub enum Focus { #[default] All, Execution, Types }\n#[derive(Debug, Default, Clone, Copy, PartialEq, serde::Deserialize)] #[serde(rename_all = \"lowercase\")]\npub enum Aspect { #[default] All, Layers, Hotspots, PublicApi }\n#[derive(Debug, Default, Clone, Copy, PartialEq, serde::Deserialize, serde::Serialize)] #[serde(rename_all = \"lowercase\")]\npub enum Granularity { #[default] Symbol, File }\n// Validation on deserialized values (fn validate(&self) -> Result<(), String>):\n//   Details: handles 1..=3. Affected: exactly one of base/changed. Trace path mode (to: Some): direction must be Forward.\n\n// crates/mcp/src/caps.rs\npub struct TraceCaps { pub max_depth: usize, pub max_nodes: usize }\n/// forward/reverse: depth 2 nodes 6 (nodes ceil 8); impact: depth 4 nodes 6 (ceil 16); path: depth 12, nodes usize::MAX.\n/// Requested values are clamped to the ceilings; None → defaults.\npub fn trace_caps(direction: Direction, path_mode: bool, req_depth: Option<usize>, req_nodes: Option<usize>) -> TraceCaps;\n\n// crates/mcp/src/response.rs\n#[derive(Debug, serde::Serialize)] #[serde(rename_all = \"lowercase\")]\npub enum NextAction { Answer, Inspect, Outside, Clarify }\n#[derive(Debug, serde::Serialize)] #[serde(rename_all = \"camelCase\")]\npub struct Next { pub action: NextAction, pub reason: String }\n/// Wraps every handler payload: { type, ...payload, coverage, next, guide, truncated? }.\npub fn respond(r#type: &str, payload: serde_json::Value, coverage: CoverageLevel, next: Next, guide: String, truncated: Option<bool>) -> serde_json::Value;",
+      "test_file": "crates/mcp/tests/mcp_envelope_tests.rs",
+      "test_filter": "mcp_envelope",
+      "verify_command": "cargo xtask verify --filter mcp_envelope",
+      "deliverables": [
+        "crates/mcp/src/envelope.rs",
+        "crates/mcp/src/caps.rs",
+        "crates/mcp/src/response.rs",
+        "crates/mcp/src/lib.rs",
+        "crates/mcp/tests/mcp_envelope_tests.rs"
+      ],
+      "smart": {
+        "specific": "envelope.rs, caps.rs, response.rs with the exact serde shapes and cap table above.",
+        "measurable": "cargo xtask verify --filter mcp_envelope exits 0: each request-type JSON fixture deserializes with correct defaults; missing draft/review fails with an error naming the field; Details with 4 handles rejected; Affected with both base and changed rejected; trace_caps clamps above-ceiling requests and applies impact/path defaults; respond() emits all envelope keys.",
+        "actionable": "All shapes and defaults are in this contract and the brief's request-type table.",
+        "relevant": "Every handler (MCP-004..009) consumes RequestUnion and produces via respond().",
+        "timebound": "Yes - single session."
+      },
+      "notes": null,
+      "assignee": null,
+      "started_at": null,
+      "completed_at": null
+    },
+    {
+      "id": "MCP-003",
+      "title": "Stable node IDs",
+      "status": "pending",
+      "depends_on": ["MCP-001"],
+      "objective": "Implement the position-invariant node ID codec `path#QualifiedName:kind` used in every response and accepted as a handle in every request, with escaping for '#' and ':' inside names (test names can contain both).",
+      "context_files": [
+        "docs/briefs/30-mcp-server.md",
+        "crates/core/src/catalog.rs"
+      ],
+      "interface_contract": "// crates/mcp/src/node_id.rs\n#[derive(Debug, Clone, PartialEq, Eq)]\npub enum NodeId {\n    File { path: String },                                    // \"src/a.ts\" (root-relative, no suffix)\n    Decl { path: String, qualified_name: String, kind: String }, // \"src/a.ts#OrderService.create:method\"\n}\nimpl NodeId {\n    /// Escaping: '\\\\' → \"\\\\\\\\\", '#' → \"\\\\#\", ':' → \"\\\\:\" inside qualified_name only. path never contains '#' (git path); kind is a closed lowercase token.\n    pub fn encode(&self) -> String;\n    /// Inverse of encode. Unescaped '#' splits path from name; LAST unescaped ':' splits name from kind. No '#' → File.\n    pub fn parse(s: &str) -> Result<NodeId, NodeIdError>;\n}\n#[derive(Debug, PartialEq, Eq, thiserror::Error)]\npub enum NodeIdError {\n    #[error(\"empty node id\")] Empty,\n    #[error(\"missing kind after ':' in {0}\")] MissingKind(String),\n    #[error(\"dangling escape in {0}\")] DanglingEscape(String),\n}\n// DeclKind → kind token mapping (kebab-case, matches core::catalog::DeclKind serde): function, class, method, const, let, var, type-alias, interface, enum, namespace, test-block, suite-block.\npub fn kind_token(kind: DeclKind) -> &'static str;",
+      "test_file": "crates/mcp/tests/mcp_node_id_tests.rs",
+      "test_filter": "mcp_node_id",
+      "verify_command": "cargo xtask verify --filter mcp_node_id",
+      "deliverables": [
+        "crates/mcp/src/node_id.rs",
+        "crates/mcp/src/lib.rs",
+        "crates/mcp/tests/mcp_node_id_tests.rs"
+      ],
+      "smart": {
+        "specific": "node_id.rs with encode/parse/kind_token and the escaping rules above.",
+        "measurable": "cargo xtask verify --filter mcp_node_id exits 0: parse(encode(x)) == x for file ids, dotted members, and a test name containing '#', ':', and '\\\\'; parse errors for empty input, trailing escape, and 'a.ts#name:' (missing kind); proptest round-trip over arbitrary name strings.",
+        "actionable": "Self-contained string codec; brief scenario 7 defines the exotic cases.",
+        "relevant": "All handlers encode nodes with this codec; lookup/trace/details parse incoming handles with it.",
+        "timebound": "Yes - single session."
+      },
+      "notes": null,
+      "assignee": null,
+      "started_at": null,
+      "completed_at": null
+    },
+    {
+      "id": "MCP-004",
+      "title": "GraphView facade",
+      "status": "pending",
+      "depends_on": ["MCP-002", "MCP-003"],
+      "objective": "Build the read-only facade over ImportGraph + catalogs + symbol graph that every handler queries, so handlers stay pure and testable against a fixture view. This is the single seam between soll-mcp and the engine.",
+      "context_files": [
+        "docs/briefs/30-mcp-server.md",
+        "crates/graph/src/types.rs",
+        "crates/graph/src/symbol_graph.rs",
+        "crates/graph/src/affected.rs",
+        "crates/core/src/catalog.rs",
+        "crates/cli_inspect/src/traverse.rs"
+      ],
+      "interface_contract": "// crates/mcp/src/view.rs\n/// One resolved node as handlers see it. All strings resolved from interners at construction; spans are 1-based line numbers.\n#[derive(Debug, Clone, serde::Serialize)] #[serde(rename_all = \"camelCase\")]\npub struct NodeView {\n    pub id: String,                 // NodeId::encode\n    pub name: String,\n    pub kind: String,               // kind_token or \"file\"\n    pub file: String,               // root-relative\n    #[serde(skip_serializing_if = \"Option::is_none\")] pub line: Option<u32>,\n    #[serde(skip_serializing_if = \"Option::is_none\")] pub signature: Option<String>, // decl head, ≤4 lines, no body\n    pub exported: bool,\n    pub granularity: &'static str,  // \"symbol\" | \"file\"\n}\n#[derive(Debug, Clone, serde::Serialize)] #[serde(rename_all = \"camelCase\")]\npub struct EdgeView { pub from: String, pub to: String, pub kind: String, pub depth: usize }\n// Edge kind tokens: imports, reexports, contains, exports, references, tests.\npub trait GraphView {\n    /// All candidate nodes for a name: exact decl-name match, dotted suffix match, file-stem match. Deterministic order.\n    fn resolve_handle(&self, handle: &str) -> Vec<NodeView>;\n    /// Substring/identifier search for entrypoints/lookup ranking (case-insensitive). Capped internally at 200 before ranking.\n    fn search(&self, query: &str) -> Vec<NodeView>;\n    fn node(&self, id: &NodeId) -> Option<NodeView>;\n    fn dependencies(&self, id: &NodeId) -> Vec<EdgeView>;   // outgoing, depth 1\n    fn dependents(&self, id: &NodeId) -> Vec<EdgeView>;     // incoming, depth 1\n    fn members(&self, id: &NodeId) -> Vec<NodeView>;        // file → decls; class → methods\n    fn is_test(&self, id: &NodeId) -> bool;                 // TestClassifier annotation / TestBlock kind\n    fn fan(&self, id: &NodeId) -> (usize, usize);           // (fan_in, fan_out), non-structural edges\n    fn coverage_of(&self, file: &str) -> CoverageLevel;     // Complete for non-TS files (file-level facts are complete by definition); catalog coverage for TS\n    fn all_files(&self) -> Vec<String>;\n    fn counts(&self) -> (usize, usize);                     // (nodes incl. decls, edges)\n}\n/// Production impl wrapping ImportGraph + SymbolGraph + FxHashMap<FileId, FileCatalog> + interner.\npub struct SollGraphView { /* built once per (re)build in MCP-010 */ }\nimpl SollGraphView { pub fn new(graph: ImportGraph, catalogs: FxHashMap<FileId, FileCatalog>, symbol_graph: SymbolGraph) -> Self; }\nimpl GraphView for SollGraphView { }\n// Test fixture impl lives in crates/mcp/tests/common/mod.rs: FixtureView built from literal node/edge tables (shared by all handler tests).",
+      "test_file": "crates/mcp/tests/mcp_view_tests.rs",
+      "test_filter": "mcp_view",
+      "verify_command": "cargo xtask verify --filter mcp_view",
+      "deliverables": [
+        "crates/mcp/src/view.rs",
+        "crates/mcp/src/lib.rs",
+        "crates/mcp/tests/common/mod.rs",
+        "crates/mcp/tests/mcp_view_tests.rs"
+      ],
+      "smart": {
+        "specific": "GraphView trait, NodeView/EdgeView, SollGraphView production impl, FixtureView test impl.",
+        "measurable": "cargo xtask verify --filter mcp_view exits 0: SollGraphView over a small in-memory ImportGraph+catalog resolves handles (exact, dotted, file-stem), returns 1-based lines, members of file and class, dependents via reverse edges, coverage per file; FixtureView passes the same assertions (shared test fn).",
+        "actionable": "Graph/catalog/symbol-graph public APIs from the ts-symbol-catalog plan; traverse.rs shows importedBy derivation.",
+        "relevant": "Every handler (MCP-005..009) takes &dyn GraphView; MCP-010 constructs SollGraphView.",
+        "timebound": "Yes - single session."
+      },
+      "notes": "Requires ts-symbol-catalog plan tasks SYM-007 (SymbolGraph) and SYM-001 (FileCatalog) to be done.",
+      "assignee": null,
+      "started_at": null,
+      "completed_at": null
+    },
+    {
+      "id": "MCP-005",
+      "title": "lookup and entrypoints handlers",
+      "status": "pending",
+      "depends_on": ["MCP-004"],
+      "objective": "Implement targeted symbol resolution (lookup) and first-pass discovery (entrypoints) with deterministic lexical ranking, candidates on ambiguity, and clarify steering.",
+      "context_files": [
+        "docs/briefs/30-mcp-server.md",
+        "crates/mcp/src/view.rs",
+        "crates/mcp/src/envelope.rs",
+        "crates/mcp/src/response.rs"
+      ],
+      "interface_contract": "// crates/mcp/src/handlers/lookup.rs\n/// Ranking (descending): exact name match=100, dotted-suffix match=80, identifier substring=60, file-stem match=40;\n/// +10 exported, +min(fan_in,10) tiebreak. Stable sort; truncate to limit; truncated=true if more existed.\n/// hits: NodeView + score. next: single strong hit (score gap ≥20 to #2) → Answer; multiple close hits → Clarify; zero hits → Outside with guide naming search() as exhausted.\npub fn handle_lookup(view: &dyn GraphView, query: &str, limit: usize) -> serde_json::Value;\n\n// crates/mcp/src/handlers/entrypoints.rs\n/// mentions: backtick/quoted tokens and CamelCase/dotted identifiers extracted from query via the token rule:\n///   whitespace-split tokens that match [A-Za-z_$][A-Za-z0-9_$.]* and contain an uppercase letter, a '.', or are ≥6 chars.\n/// Each mention resolved via resolve_handle: 1 node → resolved, >1 → candidates (≤3), 0 → omitted.\n/// hits: search(query) ranked as in lookup, truncated to limit.\n/// neighborhood: for each resolved mention plus the top hit (deduped, ≤3 nodes), dependsOn/dependedOnBy capped at `neighbors` each (neighbors=0 → empty arrays).\npub fn handle_entrypoints(view: &dyn GraphView, query: &str, limit: usize, neighbors: usize) -> serde_json::Value;",
+      "test_file": "crates/mcp/tests/mcp_lookup_tests.rs",
+      "test_filter": "mcp_lookup",
+      "verify_command": "cargo xtask verify --filter mcp_lookup",
+      "deliverables": [
+        "crates/mcp/src/handlers/mod.rs",
+        "crates/mcp/src/handlers/lookup.rs",
+        "crates/mcp/src/handlers/entrypoints.rs",
+        "crates/mcp/src/lib.rs",
+        "crates/mcp/tests/mcp_lookup_tests.rs"
+      ],
+      "smart": {
+        "specific": "handle_lookup and handle_entrypoints with the exact ranking formula and mention-token rule.",
+        "measurable": "cargo xtask verify --filter mcp_lookup exits 0 against FixtureView: exact beats substring; two same-name methods yield Clarify with both candidates (brief scenario 3); zero hits yield Outside; entrypoints extracts `OrderService.create` from a natural-language query and resolves it; neighbors=0 returns empty neighborhood arrays; limit truncation sets truncated.",
+        "actionable": "Pure functions over GraphView; ranking and token rules fully specified.",
+        "relevant": "Primary navigation operations; also the disambiguation front door for trace/details handles.",
+        "timebound": "Yes - single session."
+      },
+      "notes": null,
+      "assignee": null,
+      "started_at": null,
+      "completed_at": null
+    },
+    {
+      "id": "MCP-006",
+      "title": "details handler",
+      "status": "pending",
+      "depends_on": ["MCP-005"],
+      "objective": "Implement selected-symbol inspection: per-handle facts (signature, members, direct dependencies split by edge kind, optional neighbors) with unknown[] for unresolvable handles.",
+      "context_files": [
+        "docs/briefs/30-mcp-server.md",
+        "crates/mcp/src/view.rs",
+        "crates/mcp/src/handlers/lookup.rs"
+      ],
+      "interface_contract": "// crates/mcp/src/handlers/details.rs\n/// For each handle (validated 1..=3 upstream): resolve via NodeId::parse first, then resolve_handle;\n/// ambiguous (>1) or zero → handle string goes to unknown[] (ambiguous additionally emits candidates on the response root, ≤3).\n/// Per resolved node: NodeView fields + members (capped member_limit, files→decls, classes→methods) +\n/// references: dependencies() grouped by kind — `references`/`tests` edges under \"references\", `imports`/`reexports` under \"imports\" — each group capped at 4 with per-group truncated flag.\n/// neighbors=true adds dependsOn/dependedOnBy NodeView lists capped at neighbor_limit per side.\n/// next: all handles resolved → Answer; any unknown → Clarify with guide naming the unknown handles.\npub fn handle_details(view: &dyn GraphView, handles: &[String], neighbors: bool, neighbor_limit: usize, member_limit: usize) -> serde_json::Value;",
+      "test_file": "crates/mcp/tests/mcp_details_tests.rs",
+      "test_filter": "mcp_details",
+      "verify_command": "cargo xtask verify --filter mcp_details",
+      "deliverables": [
+        "crates/mcp/src/handlers/details.rs",
+        "crates/mcp/src/handlers/mod.rs",
+        "crates/mcp/tests/mcp_details_tests.rs"
+      ],
+      "smart": {
+        "specific": "handle_details with resolution order, grouping, caps, and unknown[] semantics above.",
+        "measurable": "cargo xtask verify --filter mcp_details exits 0 against FixtureView: node-id handle and dotted handle both resolve; bogus handle lands in unknown with Clarify; members capped with truncated flag; neighbors appear only when requested; reference groups split imports vs references.",
+        "actionable": "Pure function over GraphView; reuses lookup's resolution helper.",
+        "relevant": "The 'read the API without reading the file' operation; heaviest projected usage after lookup.",
+        "timebound": "Yes - single session."
+      },
+      "notes": null,
+      "assignee": null,
+      "started_at": null,
+      "completed_at": null
+    },
+    {
+      "id": "MCP-007",
+      "title": "trace handler",
+      "status": "pending",
+      "depends_on": ["MCP-005"],
+      "objective": "Implement dependency/caller/impact traversal and path mode over GraphView edges with the ttsc cap discipline: BFS with per-direction caps, hop evidence, roles on impact traces, and steps[] for paths.",
+      "context_files": [
+        "docs/briefs/30-mcp-server.md",
+        "crates/mcp/src/view.rs",
+        "crates/mcp/src/caps.rs",
+        "crates/mcp/src/handlers/lookup.rs"
+      ],
+      "interface_contract": "// crates/mcp/src/handlers/trace.rs\n/// Resolution: `from` (and `to`) via NodeId::parse then resolve_handle; ambiguous → candidates[] + Clarify, no traversal.\n/// focus filter: execution → edge kinds {references, tests}; types → {imports, reexports, contains, exports}; all → no filter.\n///   (soll has no execution/type split at parse level; this mapping is the documented v1 approximation and is stated in the tool description.)\n/// forward: BFS over dependencies(); reverse: over dependents(); impact: over dependents() with reached nodes annotated\n///   roles: [\"exported\"] if NodeView.exported, +\"test\" if view.is_test(). Caps from caps::trace_caps; truncated=true when cap hit.\n/// path mode (to: Some): BFS forward from `from` until `to`; path: ordered NodeViews from→to; steps: [\"a.ts#f:function -imports-> b.ts\"] strings ≤12;\n///   unreachable → empty path/steps + next: Outside.\n/// hops: EdgeView list in BFS order. next: reached non-empty → Answer; empty → Outside.\npub fn handle_trace(view: &dyn GraphView, from: &str, to: Option<&str>, direction: Direction, focus: Focus, caps: TraceCaps) -> serde_json::Value;",
+      "test_file": "crates/mcp/tests/mcp_trace_tests.rs",
+      "test_filter": "mcp_trace",
+      "verify_command": "cargo xtask verify --filter mcp_trace",
+      "deliverables": [
+        "crates/mcp/src/handlers/trace.rs",
+        "crates/mcp/src/handlers/mod.rs",
+        "crates/mcp/tests/mcp_trace_tests.rs"
+      ],
+      "smart": {
+        "specific": "handle_trace covering forward/reverse/impact/path with the focus mapping and caps above.",
+        "measurable": "cargo xtask verify --filter mcp_trace exits 0 against FixtureView: forward depth-2 stops at cap with truncated (brief scenario 4's cap check); impact trace marks test nodes with roles [\"test\"]; path mode returns ordered path and steps; unreachable pair yields Outside (scenario 5); ambiguous from yields candidates + Clarify; focus=execution excludes imports edges.",
+        "actionable": "BFS over the two adjacency methods; caps precomputed by caps.rs.",
+        "relevant": "Answers 'what breaks / what calls / why does A reach B' — the change-impact core of the MCP.",
+        "timebound": "Yes - single session."
+      },
+      "notes": null,
+      "assignee": null,
+      "started_at": null,
+      "completed_at": null
+    },
+    {
+      "id": "MCP-008",
+      "title": "overview handler",
+      "status": "pending",
+      "depends_on": ["MCP-004"],
+      "objective": "Implement the source-free project map: node/edge counts, folder layers, fan-in/fan-out hotspots, and the exported public API ranked by dependents.",
+      "context_files": [
+        "docs/briefs/30-mcp-server.md",
+        "crates/mcp/src/view.rs"
+      ],
+      "interface_contract": "// crates/mcp/src/handlers/overview.rs\n/// counts: view.counts() plus byKind map (count NodeViews per kind via members walk of all_files()).\n/// layers (aspect all|layers): group all_files() by top-two path segments (e.g. \"crates/graph\", \"packages/soll\");\n///   per dir: files count, exported decl count. Sorted by files desc, capped at 12.\n/// hotspots (all|hotspots): decls + files ranked by fan_in+fan_out desc, capped at 10, each with fanIn/fanOut fields.\n/// publicApi (all|publicapi): exported decls ranked by fan_in desc, capped at 15.\n/// next: always Answer (overview is terminal orientation); guide points to lookup/trace for follow-ups.\npub fn handle_overview(view: &dyn GraphView, aspect: Aspect) -> serde_json::Value;",
+      "test_file": "crates/mcp/tests/mcp_overview_tests.rs",
+      "test_filter": "mcp_overview",
+      "verify_command": "cargo xtask verify --filter mcp_overview",
+      "deliverables": [
+        "crates/mcp/src/handlers/overview.rs",
+        "crates/mcp/src/handlers/mod.rs",
+        "crates/mcp/tests/mcp_overview_tests.rs"
+      ],
+      "smart": {
+        "specific": "handle_overview with the aspect gating, grouping rule, and caps above.",
+        "measurable": "cargo xtask verify --filter mcp_overview exits 0 against FixtureView: aspect=layers returns only layers; dir grouping uses top-two segments; hotspot ordering matches hand-computed fan sums; publicApi contains only exported nodes; caps enforced.",
+        "actionable": "Pure aggregation over GraphView methods.",
+        "relevant": "First call an agent makes in an unfamiliar repo; feeds handle discovery for all other operations.",
+        "timebound": "Yes - single session."
+      },
+      "notes": null,
+      "assignee": null,
+      "started_at": null,
+      "completed_at": null
+    },
+    {
+      "id": "MCP-009",
+      "title": "affected handler",
+      "status": "pending",
+      "depends_on": ["MCP-004"],
+      "objective": "Implement soll's differentiator: diff-driven blast radius over the real affected pipeline (symbol or file granularity), with categorized files, test-block selections, and the soundness report embedded.",
+      "context_files": [
+        "docs/briefs/30-mcp-server.md",
+        "crates/mcp/src/view.rs",
+        "crates/graph/src/symbol_affected.rs",
+        "crates/graph/src/test_selection.rs",
+        "crates/cli/src/main.rs"
+      ],
+      "interface_contract": "// crates/mcp/src/handlers/affected.rs\n/// This handler needs more than GraphView: it drives the affected pipeline. Seam:\npub trait AffectedRunner {\n    /// base XOR changed validated upstream. Returns the same structures the CLI uses.\n    fn run(&mut self, base: Option<&str>, changed: Option<&[String]>, granularity: Granularity) -> Result<AffectedOutcome, String>;\n}\n#[derive(Debug, serde::Serialize)] #[serde(rename_all = \"camelCase\")]\npub struct AffectedOutcome {\n    pub files: Vec<CategorizedFile>,          // { path, category: \"test\"|\"source\"|\"config\"|\"other\" }\n    pub affected_symbols: Vec<(String, String)>, // (file, symbol) — empty at file granularity\n    pub tests: Vec<serde_json::Value>,        // TestSelection serialized (blocks | whole-file entries)\n    pub soundness: serde_json::Value,         // SoundnessReport serialized (deopts + countsByReason)\n}\n#[derive(Debug, serde::Serialize)] #[serde(rename_all = \"camelCase\")]\npub struct CategorizedFile { pub path: String, pub category: String }\n/// handle_affected: runs the runner, truncates files to max_nodes (truncated flag), computes coverage as the\n/// meet over affected files' coverage_of(), next: Answer when runner succeeds (even with deopts — they are data),\n/// Outside with the runner's error string when the diff cannot be computed (bad ref, not a git repo).\npub fn handle_affected(view: &dyn GraphView, runner: &mut dyn AffectedRunner, base: Option<&str>, changed: Option<&[String]>, granularity: Granularity, max_nodes: usize) -> serde_json::Value;\n// Production AffectedRunner impl (SollAffectedRunner) lives in MCP-010 next to server construction, wrapping the same\n// pipeline calls as `soll affected` (symbol_affected + select_tests at symbol granularity; existing AffectedSet at file granularity).",
+      "test_file": "crates/mcp/tests/mcp_affected_tests.rs",
+      "test_filter": "mcp_affected",
+      "verify_command": "cargo xtask verify --filter mcp_affected",
+      "deliverables": [
+        "crates/mcp/src/handlers/affected.rs",
+        "crates/mcp/src/handlers/mod.rs",
+        "crates/mcp/tests/mcp_affected_tests.rs"
+      ],
+      "smart": {
+        "specific": "AffectedRunner seam, AffectedOutcome shape, handle_affected with truncation and coverage meet.",
+        "measurable": "cargo xtask verify --filter mcp_affected exits 0 with a stub runner: outcome serialized with all four keys; max_nodes truncation flags; runner error surfaces as Outside; file-granularity outcome has empty affectedSymbols and granularity marks on nodes (brief scenario 8's shape).",
+        "actionable": "Stub-runner tests are self-contained; production runner deferred to MCP-010 where the pipeline is wired.",
+        "relevant": "The change-impact headline feature of the MCP server.",
+        "timebound": "Yes - single session."
+      },
+      "notes": null,
+      "assignee": null,
+      "started_at": null,
+      "completed_at": null
+    },
+    {
+      "id": "MCP-010",
+      "title": "Tool dispatcher, escape, and soll mcp subcommand",
+      "status": "pending",
+      "depends_on": ["MCP-006", "MCP-007", "MCP-008", "MCP-009"],
+      "objective": "Assemble everything: the inspect_code_graph ToolDispatcher (schema, envelope validation, escape handling, dispatch to handlers), the production SollGraphView/SollAffectedRunner construction with git-aware revalidation, and the `soll mcp` CLI subcommand serving stdio. End-to-end scripted-session test.",
+      "context_files": [
+        "docs/briefs/30-mcp-server.md",
+        "crates/mcp/src/lib.rs",
+        "crates/mcp/src/envelope.rs",
+        "crates/cli/src/main.rs",
+        "crates/graph/src/graph_cache.rs"
+      ],
+      "interface_contract": "// crates/mcp/src/dispatcher.rs\npub struct InspectCodeGraph<V: GraphView, R: AffectedRunner> { /* view, runner, rebuild hook */ }\nimpl<V: GraphView, R: AffectedRunner> InspectCodeGraph<V, R> {\n    pub fn new(view: V, runner: R) -> Self;\n}\nimpl<V: GraphView, R: AffectedRunner> ToolDispatcher for InspectCodeGraph<V, R> {\n    // tool_definitions: single tool \"inspect_code_graph\"; description covers: request types, edge-kind granularity\n    //   honesty (import-graph, not call-graph), coverage semantics (partial/opaque = sound over-approximation),\n    //   and cap philosophy (refine, don't raise). inputSchema: JSON Schema matching envelope.rs exactly.\n    // call: name != \"inspect_code_graph\" → Err; deserialize InspectRequest (serde error → Err with the message and a guide\n    //   to the schema); validate(); Escape → { skipped: true, reason, nextStep? } with next: Outside; else dispatch to handler.\n}\n// crates/cli: `soll mcp` subcommand:\n//   open store → build graph + catalogs + symbol graph (same pipeline entry as `soll affected`, warm from store) →\n//   SollGraphView::new + SollAffectedRunner → McpServer::new(InspectCodeGraph::new(..)).run(stdin.lock(), stdout.lock()).\n//   Pre-call revalidation: before each tools/call, check git index freshness (same mechanism the CLI uses per run);\n//   stale → rebuild view + runner before handling. Diagnostics from build attach to initialize result meta.instructions.\n// Build errors at startup → exit non-zero with the standard diagnostic envelope on stderr.",
+      "test_file": "crates/mcp/tests/mcp_serve_tests.rs",
+      "test_filter": "mcp_serve",
+      "verify_command": "cargo xtask verify --filter mcp_serve",
+      "deliverables": [
+        "crates/mcp/src/dispatcher.rs",
+        "crates/mcp/src/lib.rs",
+        "crates/cli/src/main.rs",
+        "crates/cli/Cargo.toml",
+        "crates/mcp/tests/mcp_serve_tests.rs"
+      ],
+      "smart": {
+        "specific": "dispatcher.rs with schema + dispatch, CLI subcommand wiring, revalidation hook.",
+        "measurable": "cargo xtask verify --filter mcp_serve exits 0: scripted session over in-memory pipes (initialize → tools/list shows one tool with full schema → lookup call → escape call → malformed envelope → valid call again) asserting every response including loop survival (brief scenarios 1, 2); escape returns skipped:true.",
+        "actionable": "All handlers and seams exist; CLI wiring follows existing subcommand patterns in main.rs.",
+        "relevant": "Ships the feature: `soll mcp` is what users add to their MCP client config.",
+        "timebound": "Yes - single session."
+      },
+      "notes": null,
+      "assignee": null,
+      "started_at": null,
+      "completed_at": null
+    },
+    {
+      "id": "MCP-011",
+      "title": "End-to-end integration test on fixture repos",
+      "status": "pending",
+      "depends_on": ["MCP-010"],
+      "objective": "Integration-test the real binary path: spawn the production pipeline against the symbol-selection TS fixture and a Rust-only fixture, asserting symbol-granularity answers, file-granularity degradation, and CLI/MCP affected-output equivalence.",
+      "context_files": [
+        "docs/briefs/30-mcp-server.md",
+        "crates/integration-tests/tests/symbol_selection_test.rs",
+        "crates/mcp/src/dispatcher.rs"
+      ],
+      "interface_contract": "// crates/integration-tests/tests/mcp_e2e_test.rs\n// Reuses crates/integration-tests/fixtures/symbol-selection/ (from ts-symbol-catalog SYM-012) plus a minimal\n// 3-file Rust fixture crates/integration-tests/fixtures/mcp-rust-only/.\n// Drives InspectCodeGraph directly (in-process, production SollGraphView built by the real pipeline):\n//   1. lookup \"formatDate\" on the TS fixture → one symbol-granularity hit with correct file/line.\n//   2. trace impact from utils.ts#parseDate:function → reached includes b.test.ts test block with roles [\"test\"].\n//   3. affected (changed=[utils.ts], symbol granularity) → equals `soll affected --granularity symbol` CLI JSON for the same change (field-by-field on files/tests/soundness; brief scenario 6).\n//   4. Rust fixture: lookup returns file nodes with granularity \"file\"; no decl nodes claimed (brief scenario 8).",
+      "test_file": "crates/integration-tests/tests/mcp_e2e_test.rs",
+      "test_filter": "mcp_e2e",
+      "verify_command": "cargo xtask verify --filter mcp_e2e",
+      "deliverables": [
+        "crates/integration-tests/tests/mcp_e2e_test.rs",
+        "crates/integration-tests/fixtures/mcp-rust-only/",
+        "crates/integration-tests/Cargo.toml"
+      ],
+      "smart": {
+        "specific": "One integration test with the four assertions above plus the Rust-only fixture.",
+        "measurable": "cargo xtask verify --filter mcp_e2e exits 0.",
+        "actionable": "TS fixture exists from the ts-symbol-catalog plan; assertions target public dispatcher + CLI JSON.",
+        "relevant": "Proves the MCP answers match the engine's ground truth end to end — the trust property agents rely on.",
+        "timebound": "Yes - single session."
+      },
+      "notes": "Requires ts-symbol-catalog plan fully done (fixture from SYM-012).",
+      "assignee": null,
+      "started_at": null,
+      "completed_at": null
+    }
+  ],
+  "phases": [
+    { "id": 1, "name": "Protocol & Types", "task_ids": ["MCP-001", "MCP-002", "MCP-003"] },
+    { "id": 2, "name": "Engine Seam", "task_ids": ["MCP-004"] },
+    { "id": 3, "name": "Handlers", "task_ids": ["MCP-005", "MCP-006", "MCP-007", "MCP-008", "MCP-009"] },
+    { "id": 4, "name": "Assembly & E2E", "task_ids": ["MCP-010", "MCP-011"] }
+  ]
+}
