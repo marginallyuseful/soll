@@ -71,6 +71,56 @@ fn run_soll(root: &Path, args: &[&str]) -> serde_json::Value {
     })
 }
 
+/// Initializes a git repo with two "packages", each with a committed
+/// `index.ts` and `package.json`, plus a root-level `pnpm-lock.yaml`.
+fn init_monorepo() -> TempDir {
+    let dir = TempDir::new().expect("create temp dir");
+    let root = dir.path();
+
+    git(root, &["init", "--initial-branch=main"]);
+    git(root, &["config", "user.email", "test@test.com"]);
+    git(root, &["config", "user.name", "Test"]);
+    git(root, &["config", "commit.gpgsign", "false"]);
+
+    std::fs::create_dir_all(root.join("packages/foo")).unwrap();
+    std::fs::create_dir_all(root.join("packages/bar")).unwrap();
+    std::fs::write(
+        root.join("packages/foo/index.ts"),
+        "export const foo = 1;\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("packages/foo/package.json"),
+        "{\"name\":\"foo\",\"dependencies\":{\"lodash\":\"4.17.20\"}}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("packages/bar/index.ts"),
+        "export const bar = 1;\n",
+    )
+    .unwrap();
+    git(root, &["add", "."]);
+    git(root, &["commit", "-m", "init"]);
+
+    dir
+}
+
+/// Extracts the sorted list of affected file paths from a `soll affected`
+/// JSON envelope.
+fn affected_paths(envelope: &serde_json::Value) -> Vec<String> {
+    envelope["data"]["files"]
+        .as_array()
+        .expect("files must be an array")
+        .iter()
+        .map(|f| {
+            f["path"]
+                .as_str()
+                .expect("path must be a string")
+                .to_string()
+        })
+        .collect()
+}
+
 #[test]
 fn f1_lockfile_deopt_auto_detects_lockfile_change_without_flag() {
     let dir = init_repo_with_lockfile();
@@ -90,5 +140,63 @@ fn f1_lockfile_deopt_auto_detects_lockfile_change_without_flag() {
     assert!(
         names.contains(&"lodash"),
         "expected auto-detected lockfile diff to report 'lodash' changed, got: {names:?}"
+    );
+}
+
+#[test]
+fn f1_lockfile_deopt_package_json_edit_deopts_to_package_scope_non_empty() {
+    let dir = init_monorepo();
+    let root = dir.path();
+
+    // Edit a dependency field in packages/foo/package.json, uncommitted.
+    std::fs::write(
+        root.join("packages/foo/package.json"),
+        "{\"name\":\"foo\",\"dependencies\":{\"lodash\":\"4.17.21\"}}\n",
+    )
+    .unwrap();
+
+    let envelope = run_soll(
+        root,
+        &["affected", "--changed", "packages/foo/package.json"],
+    );
+    let paths = affected_paths(&envelope);
+
+    assert!(
+        !paths.is_empty(),
+        "package.json dependency edit must never prune to an empty affected set"
+    );
+    assert!(
+        paths.iter().any(|p| p == "packages/foo/index.ts"),
+        "expected packages/foo/index.ts in the deopt-scoped affected set, got: {paths:?}"
+    );
+    assert!(
+        !paths.iter().any(|p| p == "packages/bar/index.ts"),
+        "package-scoped deopt must not over-select an unrelated package, got: {paths:?}"
+    );
+}
+
+#[test]
+fn f1_lockfile_deopt_lockfile_with_no_base_deopts_to_workspace_scope() {
+    let dir = init_monorepo();
+    let root = dir.path();
+
+    // A brand-new, never-committed lockfile: git has no base pre-image for
+    // it at all (`git show HEAD:pnpm-lock.yaml` fails).
+    std::fs::write(root.join("pnpm-lock.yaml"), pnpm_lock(NEW_LODASH)).unwrap();
+
+    let envelope = run_soll(root, &["affected", "--changed", "pnpm-lock.yaml"]);
+    let paths = affected_paths(&envelope);
+
+    assert!(
+        !paths.is_empty(),
+        "a lockfile change with no base pre-image must never prune to an empty affected set"
+    );
+    assert!(
+        paths.iter().any(|p| p == "packages/foo/index.ts"),
+        "expected workspace-scoped deopt to cover packages/foo/index.ts, got: {paths:?}"
+    );
+    assert!(
+        paths.iter().any(|p| p == "packages/bar/index.ts"),
+        "expected workspace-scoped deopt to cover packages/bar/index.ts, got: {paths:?}"
     );
 }

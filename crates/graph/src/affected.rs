@@ -296,4 +296,16 @@ impl AffectedSet {
     pub fn is_affected(&self, file_id: FileId) -> bool {
         self.files.contains(&file_id)
     }
+
+    /// Merges `extra` file ids into this affected set in place.
+    ///
+    /// Used by the conservative-deopt path (F-1): when a dependency-manifest
+    /// change cannot be diffed precisely, its package/workspace scope is
+    /// resolved to a set of file ids and unioned in here so the manifest
+    /// change is never left with an empty (silently pruned) affected set.
+    /// This bypasses BFS propagation entirely — the extra files are added
+    /// verbatim, since a deopt scope is already an over-selection by design.
+    pub fn union_extend(&mut self, extra: impl IntoIterator<Item = FileId>) {
+        self.files.extend(extra);
+    }
 }

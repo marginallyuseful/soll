@@ -64,7 +64,7 @@
     {
       "id": "DEOPT-003",
       "title": "Conservative deopt + never-prune guarantee",
-      "status": "pending",
+      "status": "done",
       "depends_on": [
         "DEOPT-001",
         "DEOPT-002"
@@ -90,7 +90,9 @@
         "actionable": "Reuses existing graph file enumeration; scope filtering is a path-prefix match.",
         "relevant": "This is the soundness guarantee — deopt-and-warn instead of silent prune.",
         "timebound": "Medium: scope model + run_affected integration + CLI fixture tests."
-      }
+      },
+      "started_at": "2026-07-06T09:14:27.536828Z",
+      "completed_at": "2026-07-06T09:29:04.539122Z"
     },
     {
       "id": "DEOPT-004",

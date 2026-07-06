@@ -424,7 +424,7 @@ fn main() {
 /// Returns `Err(msg)` on a hard failure that prevented graph construction.
 fn run_affected(args: AffectedArgs) -> Result<i32, String> {
     let cwd = std::env::current_dir().map_err(|e| format!("cannot determine cwd: {e}"))?;
-    let changed_packages = resolve_changed_packages(&args)?;
+    let (changed_packages, deopts) = resolve_changed_packages(&args)?;
 
     // Determine files_override from --files flag.
     let files_override = if args.files.is_empty() {
@@ -571,7 +571,32 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
 
     // Compute the affected set from changed files and changed packages — time it.
     let affected_start = Instant::now();
-    let affected = AffectedSet::compute_with_deps(&changed_ids, &changed_packages, graph);
+    let mut affected = AffectedSet::compute_with_deps(&changed_ids, &changed_packages, graph);
+
+    // Conservative-deopt safety net (F-1): a manifest change that could not
+    // be diffed precisely must never leave the affected set empty. Union in
+    // every file covered by each deopt's scope (workspace or package-prefix)
+    // on top of the BFS result, rather than pruning.
+    if !deopts.is_empty() {
+        let mut extra_ids: Vec<soll_core::FileId> = Vec::new();
+        for deopt in &deopts {
+            match &deopt.scope {
+                soll_cli::manifest::DeoptScope::Workspace => {
+                    extra_ids.extend(graph.nodes().map(|n| n.file_id));
+                }
+                soll_cli::manifest::DeoptScope::Package(prefix) => {
+                    let prefix_with_slash = format!("{prefix}/");
+                    extra_ids.extend(
+                        graph
+                            .nodes()
+                            .filter(|n| n.path.as_str().starts_with(&prefix_with_slash))
+                            .map(|n| n.file_id),
+                    );
+                }
+            }
+        }
+        affected.union_extend(extra_ids);
+    }
     let affected_ms = affected_start.elapsed().as_millis() as u64;
 
     // Plugin projection dispatch: when a plugin name is provided, delegate to
@@ -2113,8 +2138,11 @@ fn build_registry_from_flag(flag: Option<&str>) -> Option<FactCollectorRegistry>
 ///
 /// Returns an empty set if no lockfile flags are specified and no changed
 /// path is a manifest.
-fn resolve_changed_packages(args: &AffectedArgs) -> Result<HashSet<String>, String> {
+fn resolve_changed_packages(
+    args: &AffectedArgs,
+) -> Result<(HashSet<String>, Vec<soll_cli::manifest::Deopt>), String> {
     let mut changed_packages = HashSet::new();
+    let mut deopts: Vec<soll_cli::manifest::Deopt> = Vec::new();
 
     if let (Some(old_path), Some(new_path)) = (&args.lockfile_old, &args.lockfile_new) {
         // Explicit old/new lockfile pair.
@@ -2146,9 +2174,10 @@ fn resolve_changed_packages(args: &AffectedArgs) -> Result<HashSet<String>, Stri
         let resolution =
             soll_cli::manifest::resolve_manifest_changes(&args.changed, &read_base, &read_current);
         changed_packages.extend(resolution.changed_packages);
+        deopts.extend(resolution.deopts);
     }
 
-    Ok(changed_packages)
+    Ok((changed_packages, deopts))
 }
 
 /// Parses a lockfile at `path` from `content` and returns composite hashes.

@@ -69,20 +69,46 @@ pub fn classify(path: &Path) -> Option<ManifestKind> {
     }
 }
 
+/// The scope of files a conservative deopt covers.
+///
+/// A root-level manifest (e.g. `pnpm-lock.yaml` at the workspace root) can
+/// affect any package, so it deopts to the entire workspace. A manifest
+/// nested under a package directory (e.g. `packages/foo/package.json`)
+/// only deopts that package's own files.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DeoptScope {
+    /// Every file in the graph is covered.
+    Workspace,
+    /// Only files whose repo-relative path starts with this prefix (the
+    /// manifest's parent directory) are covered.
+    Package(String),
+}
+
 /// A conservative-deopt record: a manifest change soll could not diff
 /// precisely, so it was handled by over-selecting rather than pruning.
-///
-/// This is a minimal stub — DEOPT-003 adds the `scope` field (workspace vs.
-/// package) that `run_affected` unions into the affected file set.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Deopt {
     /// Human-readable reason the manifest could not be diffed precisely.
     pub reason: String,
     /// The repo-relative path of the manifest that triggered the deopt.
     pub path: String,
+    /// The set of files this deopt covers (see [`DeoptScope`]).
+    pub scope: DeoptScope,
     /// `true` iff the change was still handled precisely (never set here —
     /// a `Deopt` by construction represents an imprecise handling).
     pub precise: bool,
+}
+
+/// Derives the [`DeoptScope`] for a manifest at `path`: `Workspace` when the
+/// manifest sits at the repo root (no parent directory), otherwise
+/// `Package` scoped to the manifest's parent directory.
+fn deopt_scope_for(path: &Path) -> DeoptScope {
+    match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => {
+            DeoptScope::Package(parent.display().to_string())
+        }
+        _ => DeoptScope::Workspace,
+    }
 }
 
 /// The result of resolving a set of changed paths for manifest handling:
@@ -134,6 +160,7 @@ pub fn resolve_manifest_changes(
             resolution.deopts.push(Deopt {
                 reason: "precise diffing not supported for this manifest kind".to_string(),
                 path: path.display().to_string(),
+                scope: deopt_scope_for(path),
                 precise: false,
             });
             continue;
@@ -144,6 +171,7 @@ pub fn resolve_manifest_changes(
             resolution.deopts.push(Deopt {
                 reason: "no base pre-image available".to_string(),
                 path: path.display().to_string(),
+                scope: deopt_scope_for(path),
                 precise: false,
             });
             continue;
@@ -156,6 +184,7 @@ pub fn resolve_manifest_changes(
             resolution.deopts.push(Deopt {
                 reason: "failed to parse lockfile".to_string(),
                 path: path.display().to_string(),
+                scope: deopt_scope_for(path),
                 precise: false,
             });
             continue;
@@ -303,5 +332,28 @@ mod tests {
         assert_eq!(resolution.deopts.len(), 1);
         assert_eq!(resolution.deopts[0].path, "pnpm-lock.yaml");
         assert!(!resolution.deopts[0].precise);
+    }
+
+    #[test]
+    fn resolve_manifest_changes_package_json_deopts_to_package_scope() {
+        let changed = vec![std::path::PathBuf::from("packages/foo/package.json")];
+        let read_base = |_: &Path| Some("{}".to_string());
+        let read_current = |_: &Path| Some("{}".to_string());
+        let resolution = resolve_manifest_changes(&changed, &read_base, &read_current);
+        assert_eq!(resolution.deopts.len(), 1);
+        assert_eq!(
+            resolution.deopts[0].scope,
+            DeoptScope::Package("packages/foo".to_string())
+        );
+    }
+
+    #[test]
+    fn resolve_manifest_changes_root_manifest_deopts_to_workspace_scope() {
+        let changed = vec![std::path::PathBuf::from("pnpm-lock.yaml")];
+        let read_base = |_: &Path| None;
+        let read_current = |_: &Path| Some("lockfileVersion: '9.0'\npackages: {}\n".to_string());
+        let resolution = resolve_manifest_changes(&changed, &read_base, &read_current);
+        assert_eq!(resolution.deopts.len(), 1);
+        assert_eq!(resolution.deopts[0].scope, DeoptScope::Workspace);
     }
 }
