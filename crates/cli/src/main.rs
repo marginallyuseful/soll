@@ -35,7 +35,7 @@ use std::time::Instant;
 
 use clap::{Args, Parser, Subcommand};
 
-use soll_cli::affected::{AffectedData, AffectedFileEntry};
+use soll_cli::affected::{AffectedData, AffectedFileEntry, DeoptInfo};
 use soll_cli::diagnose::{generate_toml_recommendation, DiagnoseResult};
 use soll_cli::explain::{explain_affected, resolve_path};
 use soll_cli::graph_builder::{build_graph, build_graph_with_mode, GraphBuildOptions, GraphTiming};
@@ -726,12 +726,15 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
 
     let changed_package_strings: Vec<String> = changed_packages.iter().cloned().collect();
 
+    let deopt_infos: Vec<DeoptInfo> = deopts.iter().map(DeoptInfo::from).collect();
+
     let data = AffectedData {
         files,
         changed_files: changed_file_entries,
         changed_packages: changed_package_strings,
         node_count: graph.node_count(),
         edge_count: graph.edge_count(),
+        deopts: deopt_infos,
     };
 
     let has_errors = !errors.is_empty();

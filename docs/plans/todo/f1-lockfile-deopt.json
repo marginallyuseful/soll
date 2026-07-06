@@ -97,7 +97,7 @@
     {
       "id": "DEOPT-004",
       "title": "Surface deopts in the affected JSON envelope",
-      "status": "pending",
+      "status": "done",
       "depends_on": [
         "DEOPT-003"
       ],
@@ -122,7 +122,9 @@
         "actionable": "Additive struct field + serialization; no behavior change for non-manifest runs.",
         "relevant": "Makes the deopt observable to the shadow harness and other consumers.",
         "timebound": "Small: struct field + serde + one test."
-      }
+      },
+      "started_at": "2026-07-06T09:37:39.795842Z",
+      "completed_at": "2026-07-06T09:43:36.337285Z"
     },
     {
       "id": "DEOPT-005",

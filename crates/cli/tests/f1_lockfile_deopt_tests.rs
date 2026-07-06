@@ -200,3 +200,48 @@ fn f1_lockfile_deopt_lockfile_with_no_base_deopts_to_workspace_scope() {
         "expected workspace-scoped deopt to cover packages/bar/index.ts, got: {paths:?}"
     );
 }
+
+#[test]
+fn f1_lockfile_deopt_surfaces_deopt_record_in_json_envelope() {
+    let dir = init_monorepo();
+    let root = dir.path();
+
+    std::fs::write(
+        root.join("packages/foo/package.json"),
+        "{\"name\":\"foo\",\"dependencies\":{\"lodash\":\"4.17.21\"}}\n",
+    )
+    .unwrap();
+
+    let envelope = run_soll(
+        root,
+        &["affected", "--changed", "packages/foo/package.json"],
+    );
+    let deopts = envelope["data"]["deopts"]
+        .as_array()
+        .expect("deopts must be an array");
+    assert_eq!(
+        deopts.len(),
+        1,
+        "expected exactly one deopt record, got: {deopts:?}"
+    );
+    assert_eq!(deopts[0]["path"], "packages/foo/package.json");
+    assert_eq!(deopts[0]["scope"], "package:packages/foo");
+    assert_eq!(deopts[0]["precise"], false);
+}
+
+#[test]
+fn f1_lockfile_deopt_empty_deopts_array_for_precise_lockfile_diff() {
+    let dir = init_repo_with_lockfile();
+    let root = dir.path();
+
+    std::fs::write(root.join("pnpm-lock.yaml"), pnpm_lock(NEW_LODASH)).unwrap();
+
+    let envelope = run_soll(root, &["affected", "--changed", "pnpm-lock.yaml"]);
+    let deopts = envelope["data"]["deopts"]
+        .as_array()
+        .expect("deopts must be an array");
+    assert!(
+        deopts.is_empty(),
+        "a precisely-diffable lockfile change must not deopt, got: {deopts:?}"
+    );
+}
