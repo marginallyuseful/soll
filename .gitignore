@@ -11,3 +11,6 @@ mutants.out.old/
 docs/plans/.mutants-watermark
 .vercel
 .worktrees/
+
+# Local tdd-guard / secrets
+.env
