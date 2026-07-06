@@ -1,0 +1,156 @@
+{
+  "$schema": "../tasks.schema.json",
+  "phases": [
+    { "id": 1, "name": "Auto-detect manifests + precise lockfile diff", "task_ids": ["DEOPT-001", "DEOPT-002"] },
+    { "id": 2, "name": "Conservative deopt safety net + envelope surface", "task_ids": ["DEOPT-003", "DEOPT-004"] },
+    { "id": 3, "name": "Integration + empirical soundness gate", "task_ids": ["DEOPT-005"] }
+  ],
+  "tasks": [
+    {
+      "id": "DEOPT-001",
+      "title": "Dependency-manifest path classifier",
+      "status": "pending",
+      "depends_on": [],
+      "objective": "Add a pure classifier that recognizes dependency-manifest paths (JS lockfiles, package.json, Cargo.lock) so the affected path can treat them specially. This is the seam every later task keys off.",
+      "context_files": [
+        "crates/cli/src/main.rs",
+        "docs/briefs/f1-lockfile-deopt.md",
+        "crates/lockfile/src/parser.rs"
+      ],
+      "interface_contract": "New module crates/cli/src/manifest.rs. `pub enum ManifestKind { PnpmLock, NpmLock, YarnLock, BunLock, PackageJson, CargoLock }`; `pub fn classify(path: &std::path::Path) -> Option<ManifestKind>` matching on file_name (pnpm-lock.yaml, package-lock.json, yarn.lock, bun.lock, package.json, Cargo.lock); `impl ManifestKind { pub fn is_lockfile(self) -> bool }` (true for all lock variants, false for PackageJson) and `pub fn is_precise_diff_supported(self) -> bool` (true iff parser_for_path exists for it: the four JS lockfiles). Non-manifest paths return None. Pure, no I/O.",
+      "test_file": "crates/cli/src/manifest.rs",
+      "test_filter": "manifest::tests",
+      "verify_command": "cargo xtask verify --filter manifest::tests",
+      "deliverables": ["crates/cli/src/manifest.rs"],
+      "smart": {
+        "specific": "classify() maps the six manifest filenames to ManifestKind and everything else to None; is_lockfile / is_precise_diff_supported behave per contract.",
+        "measurable": "Inline #[cfg(test)] mod tests cover each filename, a nested path (packages/x/pnpm-lock.yaml), a non-manifest (src/a.ts -> None), is_lockfile for package.json = false, is_precise_diff_supported for Cargo.lock = false.",
+        "actionable": "Self-contained pure module; no dependencies on other F1 tasks.",
+        "relevant": "Every later task branches on whether a changed path is a manifest and whether precise diffing is possible.",
+        "timebound": "Small: one enum + two/three functions + unit tests."
+      },
+      "notes": null,
+      "assignee": null,
+      "started_at": null,
+      "completed_at": null
+    },
+    {
+      "id": "DEOPT-002",
+      "title": "Auto precise lockfile diff on the default affected path",
+      "status": "pending",
+      "depends_on": ["DEOPT-001"],
+      "objective": "Populate changed_packages automatically when a changed file is a supported lockfile, diffing it against the base pre-image (HEAD or --base) via the existing composite-hash machinery — no explicit --lockfile flag required. Closes F-1 precisely for supported lockfiles.",
+      "context_files": [
+        "crates/cli/src/main.rs",
+        "crates/cli/src/manifest.rs",
+        "crates/lockfile/src/diff.rs",
+        "crates/lockfile/src/composite.rs"
+      ],
+      "interface_contract": "In crates/cli/src/manifest.rs add `pub struct ManifestResolution { pub changed_packages: std::collections::HashSet<String>, pub deopts: Vec<Deopt> }` and `pub fn resolve_manifest_changes(changed: &[std::path::PathBuf], read_base: &dyn Fn(&std::path::Path) -> Option<String>, read_current: &dyn Fn(&std::path::Path) -> Option<String>) -> ManifestResolution` (Deopt from DEOPT-003; may start as a stub struct in this task). For each changed path where classify().is_precise_diff_supported(): if both base+current content are readable, parse_and_hash both and diff_lockfiles, extending changed_packages; else push a Deopt. In main.rs, extend `resolve_changed_packages` (line ~2105) to call resolve_manifest_changes over `args.changed` with git-backed readers (base = args.base.as_deref().unwrap_or(\"HEAD\") via git_show_base; current via std::fs::read_to_string) and UNION the result with any explicit-flag result. Existing --lockfile-old/new/diff behavior unchanged.",
+      "test_file": "crates/cli/src/manifest.rs",
+      "test_filter": "manifest::tests",
+      "verify_command": "cargo xtask verify --filter manifest::tests",
+      "deliverables": ["crates/cli/src/manifest.rs", "crates/cli/src/main.rs"],
+      "smart": {
+        "specific": "resolve_manifest_changes over a changed pnpm-lock.yaml with differing base/current content returns the changed package set (via injected in-memory readers), and resolve_changed_packages surfaces it without any --lockfile flag.",
+        "measurable": "Unit tests with in-memory readers: (a) supported lockfile with a package version bump -> that package in changed_packages, precise; (b) identical base/current -> empty; (c) reader returns None for base -> deopt recorded, not a panic.",
+        "actionable": "Pure resolver is unit-testable via injected closures; git wiring is a thin adapter in main.rs.",
+        "relevant": "This is the direct fix: the default `soll affected --changed <lockfile>` path now yields changed packages.",
+        "timebound": "Medium: pure resolver + main.rs adapter + tests."
+      },
+      "notes": null,
+      "assignee": null,
+      "started_at": null,
+      "completed_at": null
+    },
+    {
+      "id": "DEOPT-003",
+      "title": "Conservative deopt + never-prune guarantee",
+      "status": "pending",
+      "depends_on": ["DEOPT-001", "DEOPT-002"],
+      "objective": "When a manifest change cannot be diffed precisely (no base pre-image, unsupported/unparseable lockfile, or a package.json dependency edit), deopt to the manifest's package scope and record a warning — so a manifest-only change is never pruned to an empty affected set.",
+      "context_files": [
+        "crates/cli/src/main.rs",
+        "crates/cli/src/manifest.rs",
+        "crates/graph/src/affected.rs",
+        "crates/graph/src/types.rs"
+      ],
+      "interface_contract": "In crates/cli/src/manifest.rs: `pub enum DeoptScope { Workspace, Package(String) }` (Package holds the repo-relative package dir prefix; root manifest -> Workspace) and `pub struct Deopt { pub reason: String, pub path: String, pub scope: DeoptScope, pub precise: bool }`. resolve_manifest_changes (DEOPT-002) emits a Deopt for every manifest it could not diff precisely (package.json always deopts; unsupported/missing-base lockfile deopts). In run_affected (main.rs ~424-575), after computing the AffectedSet, union in the files covered by each deopt scope: Workspace = all graph file nodes; Package(prefix) = file nodes whose path starts with prefix. Assert/guarantee: if any changed path is a manifest, the resulting affected file set is non-empty. Package prefix derived from the manifest path's parent dir (root -> Workspace).",
+      "test_file": "crates/cli/tests/f1_lockfile_deopt_tests.rs",
+      "test_filter": "f1_lockfile_deopt",
+      "verify_command": "cargo xtask verify --filter f1_lockfile_deopt",
+      "deliverables": ["crates/cli/src/manifest.rs", "crates/cli/src/main.rs"],
+      "smart": {
+        "specific": "A `soll affected --changed package.json` (dep edit, no lockfile) and a `soll affected --changed pnpm-lock.yaml` with no base pre-image both return a non-empty affected set scoped to the manifest's package/workspace, plus a deopt record.",
+        "measurable": "CLI tests over a temp fixture repo: package.json-only change -> affected set covers that package's files (non-empty) and a deopt is present; a lockfile change with no git base -> workspace-scoped deopt, non-empty.",
+        "actionable": "Reuses existing graph file enumeration; scope filtering is a path-prefix match.",
+        "relevant": "This is the soundness guarantee — deopt-and-warn instead of silent prune.",
+        "timebound": "Medium: scope model + run_affected integration + CLI fixture tests."
+      },
+      "notes": null,
+      "assignee": null,
+      "started_at": null,
+      "completed_at": null
+    },
+    {
+      "id": "DEOPT-004",
+      "title": "Surface deopts in the affected JSON envelope",
+      "status": "pending",
+      "depends_on": ["DEOPT-003"],
+      "objective": "Expose deopt records in the `soll affected` JSON output so consumers can distinguish a conservative over-select from a precise propagation (upholds deopt-and-warn, never silently prune).",
+      "context_files": [
+        "crates/cli/src/affected.rs",
+        "crates/cli/src/output.rs",
+        "crates/cli/src/main.rs"
+      ],
+      "interface_contract": "Extend the affected output type in crates/cli/src/affected.rs with `pub deopts: Vec<DeoptInfo>` where `DeoptInfo { reason: String, path: String, scope: \"workspace\"|\"package:<prefix>\", precise: bool }` (serde-serialized). Populate it in run_affected from the Deopt list (DEOPT-003). Ensure output.rs serializes `data.deopts` in the JSON envelope (empty array when no manifest changed). Additive and backward compatible.",
+      "test_file": "crates/cli/tests/f1_lockfile_deopt_tests.rs",
+      "test_filter": "f1_lockfile_deopt",
+      "verify_command": "cargo xtask verify --filter f1_lockfile_deopt",
+      "deliverables": ["crates/cli/src/affected.rs", "crates/cli/src/output.rs", "crates/cli/src/main.rs"],
+      "smart": {
+        "specific": "`soll affected --changed pnpm-lock.yaml` JSON contains data.deopts with one entry describing the manifest change and whether it was handled precisely.",
+        "measurable": "CLI test parses the envelope and asserts deopts length/fields for a manifest change, and an empty deopts array for a source-only change.",
+        "actionable": "Additive struct field + serialization; no behavior change for non-manifest runs.",
+        "relevant": "Makes the deopt observable to the shadow harness and other consumers.",
+        "timebound": "Small: struct field + serde + one test."
+      },
+      "notes": null,
+      "assignee": null,
+      "started_at": null,
+      "completed_at": null
+    },
+    {
+      "id": "DEOPT-005",
+      "title": "Integration test + empirical red-CI soundness gate",
+      "status": "pending",
+      "depends_on": ["DEOPT-002", "DEOPT-003", "DEOPT-004"],
+      "objective": "Prove F-1 is closed end-to-end: a fixture lockfile bump selects the importing tests without explicit flags, and the previously-unsound trpc red-CI dependency bumps turn sound. Record the resolution in the validation findings.",
+      "context_files": [
+        "crates/integration-tests/tests/bun_config_deps_test.rs",
+        "scripts/shadow/docker/run-local.ts",
+        "docs/validation/red-ci/trpc-reproduced-sample.json",
+        "docs/validation/findings.md"
+      ],
+      "interface_contract": "Add crates/integration-tests/tests/lockfile_deopt_test.rs with a fixture workspace: file A imports external pkg P; bumping P in the committed lockfile and running the affected computation (base = pre-bump commit) yields A (and dependents) with no --lockfile flag; a package.json dep edit yields the package scope + a deopt. Then MANUALLY (documented in the task, not a cargo test) re-run the Linux red-CI reproduced sample via `bun scripts/shadow/docker/run-local.ts --shards 4 --candidates <the 7 F-1 shas>` and confirm all 7 (c257e87401, 227889ba0e, 1bd68a1577, 995f3519a3, 764251efe8, 1e975c46d1, fa191a4c19) now report sound=true (selected superset of flips). Update docs/validation/findings.md marking F-1 RESOLVED with the before/after.",
+      "test_file": "crates/integration-tests/tests/lockfile_deopt_test.rs",
+      "test_filter": "lockfile_deopt",
+      "verify_command": "cargo xtask verify --filter lockfile_deopt",
+      "deliverables": [
+        "crates/integration-tests/tests/lockfile_deopt_test.rs",
+        "docs/validation/findings.md"
+      ],
+      "smart": {
+        "specific": "Fixture test asserts lockfile-bump-selects-importer and package.json-deopts; the 7 trpc F-1 red-CI shas flip from unsound to sound after the fix.",
+        "measurable": "cargo test lockfile_deopt passes; the Docker red-CI rerun shows 7/7 previously-unsound dep bumps now sound; findings.md updated.",
+        "actionable": "Fixture is self-contained; the empirical rerun uses the existing scripts/shadow/docker runner.",
+        "relevant": "This is the acceptance bar from the brief — soundness demonstrated on the real failures that exposed F-1.",
+        "timebound": "Medium: one integration test + a documented empirical rerun + doc edit."
+      },
+      "notes": null,
+      "assignee": null,
+      "started_at": null,
+      "completed_at": null
+    }
+  ]
+}
