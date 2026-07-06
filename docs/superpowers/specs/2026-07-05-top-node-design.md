@@ -9,6 +9,10 @@
 > [deopt-tokens design](2026-07-02-deopt-tokens-design.md) (DT), and
 > [coverage-verdicts design](2026-07-05-verdict-types-design.md) (VT).
 
+## Revision (2026-07-05)
+
+The mode model shipped from day one is `mode: sound | unsound` + `expanded: bool`. The `degraded` mode never existed in committed code. When a taint entry fires, it sets `expanded: true` while keeping `mode: sound` — over-selection preserves the no-miss guarantee. Identity-4 violations (if the structural weld below were bypassed) yield `ConservationViolation` → `Global` taint → `expanded: true`, not a distinct mode.
+
 ## Scope
 
 This design defines the **consumer end** of soundness accounting: the
@@ -61,10 +65,10 @@ design ships the taint query API PR will consume).
 | 2 | Materialized or derived? | **Derived at seal time from verdicts + deopts, never persisted.** Same single-mint argument as VT decision 7: the graph cache stores evidence (deopts, origin bits), the seal derives taint; cold ≡ warm by construction |
 | 3 | Scope lattice now or later? | **Full lattice designed now** (`Global` ⊒ `Package` ⊒ `Subtree`; `Language` incomparable side-branch), **two subtree narrowings shipped**: (a) non-literal dynamic import with a static relative prefix, (b) unresolved relative specifier. Everything else defaults `Global`. Every narrowing requires a written soundness argument in the TN-4 registry |
 | 4 | Type-only taint | **No distinction.** A ⊤ edge from a type-only position taints like any other (brief's stated default). If measurement shows type-only taint dominates over-selection, a refinement enters through the TN-4 registry like any other narrowing |
-| 5 | What maps a deopt to taint? | **`DeoptReason::taint_effect()`** — a third exhaustive method beside `tag()` and `coverage_impact()`. Adding a `DeoptReason` variant without declaring its taint consequence is a compile error. Effects: `None` (recorded, reported, no widening) or `Taints(ScopeRule)` |
+| 5 | What maps a deopt to taint? | **`DeoptReason::taint_effect()`** — a third exhaustive method beside `tag()` and `coverage_impact()`. Adding a `DeoptReason` variant without declaring its taint consequence is a compile error. Effects: `None` (recorded, reported, no widening) or `Taints(ScopeRule)`. **Implementation structural weld:** `taint_effect()` is coded as `if self.coverage_impact() == Opacifying { Taints(Global) } else { per-variant match }`, making identity 4(b) violations (opacifying reason → no taint) unwritable in the code structure; the seal-time identity check remains as belt |
 | 6 | Taint seed propagation strength | **Taint seeds enter the BFS as `BarrelUnconditional`.** A ⊤-tainted file may have changed in any way, so no symbol trace can justify filtering its dependents — even when the tainted file is itself a barrel. This is TN-2 by construction: the only pruning code path (barrel symbol filtering) is structurally bypassed for taint |
 | 7 | External package changes | **Any non-empty `ChangeSet` fires `Global` taint — including purely lockfile/package changes** (TN-5). Scoped taints fire only on repo-path intersection; an external package can never be the target of a relative specifier, so not firing subtree scopes is sound |
-| 8 | Mode interplay | Taint that fires is a **selection-widening deopt**: SF property 5 (`degraded` ⟺ ≥1 widening deopt) becomes non-vacuous the moment TN lands. A taint entry that exists but did not fire (scoped, no intersection) does not degrade the query |
+| 8 | Mode interplay | Taint that fires is a **selection-widening deopt**: SF property 5 (`expanded` ⟺ ≥1 widening deopt) becomes non-vacuous the moment TN lands. A taint entry that exists but did not fire (scoped, no intersection) does not expand the query |
 
 ## The scope lattice
 
@@ -172,11 +176,10 @@ for (file, deopts) in per-file deopt map (fact-phase + graph-phase):
 Derivation reads the **full `DeoptReason`** — scope rules need the typed
 payload (N1's template prefix, N2's specifier), which `DeoptEntry`'s
 tag+location projection deliberately drops. This works cold and warm
-because persisted deopts round-trip their payloads — an inherited
-constraint on DT-7 (`CachedFileFact`) and SF decision 8
-(`GraphCacheFile`) that this design makes load-bearing and states
-explicitly: **a lossy deopt persistence would break scoped taint on the
-warm path** (the cold ≡ warm property test catches it).
+because **DT's `CachedFileFact` schema and SF's `GraphCacheFile` schema
+persist the full `DeoptReason` including typed payloads** (resolution A1,
+committed in those specs' revisions). Warm-path scope derivation reads
+them directly; the cold ≡ warm property test remains the regression net.
 
 Watch mode needs no new machinery: `apply_batch` re-seals, the taint set
 re-derives, and SF's retraction exactness (a re-analyzed file whose
@@ -197,7 +200,7 @@ Because derivation is the only constructor and runs in the same seal,
 the identity is checked by recomputing counts from the inputs and
 comparing — the same "guarantee by construction, verify anyway" pattern
 SF uses for node coverage (1b). A mismatch is a `ConservationViolation`
-→ `Global` taint → `mode: degraded` (the airbag direction: soll bugs
+→ `Global` taint → `expanded: true` (the airbag direction: soll bugs
 over-select, never under-select).
 
 ## BFS integration
@@ -235,6 +238,21 @@ classification and the BFS:
   `Subtree(src/locales)` taints.
 
 Empty change set → no firing, `affected(∅) = ∅` — unchanged.
+
+**Viral propagation through re-export chains:** The exemption for taint
+seeds propagates virally because `barrel_forward_symbols` (in
+`affected.rs`) treats any forward dependency reached with
+`BarrelUnconditional` as a wildcard (lines ~137-147): if a barrel's
+forward target was enqueued with `BarrelUnconditional`, the function
+returns `None` (unconditional propagation), causing the barrel itself to
+propagate unconditionally even if the barrel was reached with
+`FromNonBarrel`. This means a barrel re-exporting from a tainted file
+(whether that file is itself a barrel or not) will propagate to all its
+importers, not just those consuming symbols from the tainted portion. The
+check at line ~143 (`if matches!(target_constraint,
+BFSConstraint::BarrelUnconditional)`) and the resulting wildcard return
+(~147) implement this viral mechanism. The final enqueue of such barrels'
+importers is at lines ~221-223.
 
 ## Output contract
 
@@ -278,8 +296,8 @@ Empty change set → no firing, `affected(∅) = ∅` — unchanged.
 | ID | Rule | Enforcement |
 |----|------|-------------|
 | TN-1 | For any non-empty change set, affected ⊇ fired-taint files ∪ their transitive dependents | Rung 7 property test over random graphs + random taint sets |
-| TN-2 | No prune severs a path from a ⊤-tainted node to a dependent: taint seeds are structurally exempt from barrel symbol filtering; future pruners must consult `TaintSet::is_tainted` | Rung 2 (taint seeds enter as `BarrelUnconditional`; no filtering code path applies); rung 7 reachability-preservation property — closes G1 for the BFS; full closure rides PR |
-| TN-3 | Every `Opaque` verdict and every `Taints(_)` deopt yields exactly one taint entry (identity 4) | Rung 2 (`taint_effect()` exhaustive match — unclassified variant is a compile error); rung 7 (seal-time balance identity + property test); violation → `Global` taint + `degraded` |
+| TN-2 | No prune severs a path from a ⊤-tainted node to a dependent: taint seeds are structurally exempt from barrel symbol filtering; future pruners must consult `TaintSet::is_tainted` | By construction (taint seeds enter as `BarrelUnconditional`; the only filtering code path exempts them) + rung 7 reachability-preservation property — closes G1 for the BFS; full closure rides PR |
+| TN-3 | Every `Opaque` verdict and every `Taints(_)` deopt yields exactly one taint entry (identity 4) | Rung 2 (`taint_effect()` exhaustive match — unclassified variant is a compile error; structural weld: opacifying coverage → `Global` taint coded directly in the implementation); rung 7 (seal-time balance identity + property test); violation → `Global` taint + `expanded: true` |
 | TN-4 | Non-`Global` scope mappings require a registered, reviewed, committed soundness argument | Rung 8 (xtask: registry ↔ argument-doc existence check; append-only snapshot; unregistered narrowing fails CI) |
 | TN-5 | Changed external packages fire `Global` taint | Rung 7 (unit + property tests on the `compute_with_deps` path) |
 
@@ -399,7 +417,7 @@ consume `TaintSet::is_tainted` when it lands.
 - **Deopt tokens (DT):** `taint_effect()` joins `tag()`/`coverage_impact()`
   as the third exhaustive obligation on `DeoptReason`;
   `internal-accounting-loss` (the airbag) maps `Global`, completing DT
-  decision 3's "→ ⊤ → degraded" promise.
+  decision 3's "→ ⊤ → `expanded: true`" promise.
 - **Sealed finalization (SF):** identity 4 joins the seal; the report,
   mode derivation (property 5 becomes non-vacuous), retraction, and
   watch equivalence all extend without interface changes.

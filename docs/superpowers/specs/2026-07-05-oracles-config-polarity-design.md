@@ -10,8 +10,9 @@
 > [coverage-verdicts design](2026-07-05-verdict-types-design.md) (VT),
 > [top-node design](2026-07-05-top-node-design.md) (TN), and
 > [polarity-reducers design](2026-07-05-polarity-reducers-design.md) (PR).
-> **This spec takes the deliberate breaking change SF scheduled**: the
-> `SoundnessMode` value set is revised (see § The mode model).
+> **The two-axis mode model is built from SF day one** (revision applied to
+> SF/TN/DT specs in the same change); this spec's remaining delta is wiring
+> `ProvisionAudit` into the dormant `unsound` derivation (see § The mode model).
 
 ## Scope
 
@@ -34,10 +35,10 @@ Out of scope (see Non-goals): selection-correctness oracles (shadow
 validation's territory), forcing adapter behavior beyond the FFI,
 config-edge precision.
 
-## The mode model (the SF-scheduled debate, settled)
+## The mode model
 
-SF's binary `sound | degraded` conflated two different consumer
-questions. This design splits them into orthogonal axes:
+The two-axis model is built from SF onward (`degraded` never ships as a mode
+value). Two orthogonal axes for two different consumer questions:
 
 ```jsonc
 "soundness": {
@@ -62,10 +63,10 @@ questions. This design splits them into orthogonal axes:
 Consequences, stated sharply:
 
 - **⊤ taint, airbag losses, conservation violations are all `sound`.**
-  They over-select; the no-miss promise holds. What SF/TN/DT called
-  `mode: degraded` becomes `expanded: true` plus the existing detail
-  blocks. SF property 5 relocates verbatim (`expanded` ⟺ ≥1 widening
-  deopt); TN decision 8 and DT decision 3 are re-pointed at `expanded`.
+  They over-select; the no-miss promise holds. `expanded: true` captures
+  selection-widening deopts. SF property 5 defines `expanded` directly
+  (`expanded` ⟺ ≥1 widening deopt); TN decision 8 and DT decision 3 point at
+  `expanded`.
 - **`unsound` is reachable only through configuration** — never through
   soll internals. Every internal failure path over-selects (SF's
   failure-direction rule). The invariant this buys:
@@ -78,17 +79,17 @@ Consequences, stated sharply:
   nonzero, never refuses. It reports; each consumer applies policy
   (§ Consumer surfaces).
 
-This is a breaking change to the report schema and the G7 adapter
-contract (`degraded` disappears as a mode value). It is the change SF
-explicitly invited; the SF/TN/DT specs get revision markers, and the
-adapter contract tests are updated in the same change.
+SF's original spec text (same-day revision) already uses this two-axis model;
+OC's delta is wiring `ProvisionAudit` into the dormant `unsound` derivation.
+The report schema includes both axes from SF day one; the G7 adapter contract
+tests are updated to propagate `mode` + `unsoundCauses` in the same change.
 
 ## Decisions
 
 | # | Question | Decision |
 |---|----------|----------|
 | 1 | Waivers | **No waiver mechanism.** The two-axis model replaces it: disabling is plain config, the `unsound` stamp is automatic and unavoidable. No `unsound = true` confession flag — friction through visibility, not ceremony |
-| 2 | Additive tool-provision defaults | **Stay opt-in** (`bundler`, `browser-test` default off) — soll does not spend analysis cost uninvited. The founding "shipping dark" bug is fixed by light instead: anchor detection always runs, and default-off + anchor present ⇒ `mode: unsound` with `source: "default"` |
+| 2 | Additive tool-provision defaults | **Stay opt-in** (`bundler`, `browser-test` default off) — soll does not spend analysis cost uninvited. The founding bug is **silent underselection** (users unaware their config may miss affected files). The unconditional fix is **removing silence**: anchor detection + `unsound` stamp, defaults included. Whether to **spend analysis cost** on tool provisions remains a user decision by design (revising the brief's "default-on" position) |
 | 3 | Anchor detection | Cheap file-presence checks (`vite.config.*`, `webpack.config.*`, `playwright.config.*`), independent of the analysis they gate. Each anchor claim ("no anchor ⇒ this tool induces no edges") is a registered, argued document — the stamp's soundness rests on it |
 | 4 | Default derivation | **Mechanical, from declared provision class** (§ Config polarity). `default_true` hand-wiring on provision fields dies. Classes: additive-core (on; off + anchor ⇒ unsound), additive-tool (off; off + anchor ⇒ unsound), subtractive (off, unless containment exception). Core-vs-tool is a declared judgment (cheap/broadly-applicable vs costly/tool-specific); the *consequences* of the declaration are mechanical |
 | 5 | Subtractive exceptions | **Registered containment exceptions**: a subtractive provision may default on iff its underselection risk is contained by named, enforced mechanisms. `barrels` qualifies (TN-2 structural taint exemption + PR-7 shadow differential + PR-5 gated keys); `rust_test_filters` does not (stays off, unchanged today) |
@@ -130,6 +131,10 @@ pub enum Anchors {
     AnySource,
     /// Presence of any matching file activates the stamp.
     Files(&'static [&'static str]),   // e.g. ["tsconfig*.json"], ["vite.config.*"]
+    /// Cheap content predicates: package.json containing a workspaces field,
+    /// "imports" key, embedded vite/vitest config keys. Predicates read
+    /// already-parsed facts.
+    ContentPredicate(&'static str),   // e.g. "package.json[workspaces]", "package.json[imports]"
 }
 
 /// Why a subtractive provision may default on. Reviewed like TN's
@@ -145,11 +150,11 @@ Derived defaults after this measure (behavior deltas from today marked):
 | Provision | Class | Anchors | Default | Delta |
 |-----------|-------|---------|---------|-------|
 | `resolve.file-relative` | AdditiveCore | AnySource | on | none |
-| `resolve.tsconfig-paths` | AdditiveCore | `tsconfig*.json` | on | none |
-| `resolve.workspaces` | AdditiveCore | workspace manifests (`pnpm-workspace.yaml`, `package.json`, …) | on | none |
-| `resolve.package-manager` | AdditiveCore | lockfiles | on | none |
-| `resolve.package-imports` | AdditiveCore | `package.json` | on | none |
-| `analysis.bundler` | AdditiveTool | `vite.config.*`, `webpack.config.*` | off | none — but off+anchor now stamps unsound |
+| `resolve.tsconfig-paths` | AdditiveCore | `tsconfig*.json` | off → on | ⚠ deliberate flip: off → on (cheap resolution provision whose absence is silent underselection) |
+| `resolve.workspaces` | AdditiveCore | `pnpm-workspace.yaml` OR `package.json[workspaces]` | on | none |
+| `resolve.package-manager` | AdditiveCore | lockfiles (`package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `bun.lockb`) | off → on | ⚠ deliberate flip: off → on (cheap resolution provision whose absence is silent underselection) |
+| `resolve.package-imports` | AdditiveCore | `package.json[imports]` | on | none |
+| `analysis.bundler` | AdditiveTool | `vite.config.*`, `webpack.config.*`, `package.json[vite]`, `package.json[test]` | off | none — but off+anchor now stamps unsound |
 | `analysis.browser-test` | AdditiveTool | `playwright.config.*` | off | none — same stamp |
 | `analysis.barrels` | Subtractive + exception(TN-2, PR-7, PR-5) | — | on | none — now justified, not hand-wired |
 | `analysis.rust-test-filters` | Subtractive, no exception | — | off | none |
@@ -157,13 +162,16 @@ Derived defaults after this measure (behavior deltas from today marked):
 Anchored cores stamp only when their anchor exists: `tsconfig-paths =
 false` in a pure-Rust repo is sound (nothing to miss) and stamps
 nothing; the same line in a TS repo with a `tsconfig.json` stamps
-unsound. Anchor globs err wide (OC-8's arguments own the residual).
+unsound. Anchor globs err wide; content predicates are cheap (read
+already-parsed facts). OC-8's arguments own the residual.
 
-No user-visible default flips — the measure's teeth are the stamp and
-the death of hand-wired defaults, not behavior churn. `soll config
---effective` prints every provision with its class, derived default,
-current value, source (`default`/`soll.toml`/`--enable`), and anchor
-status, so "why is my output unsound" is one command away.
+Exactly **two deliberate default flips** (`resolve.tsconfig-paths` and
+`resolve.package-manager`, both off → on), listed in the changelog. Everything
+else unchanged. The measure's teeth are the stamp and the death of hand-wired
+defaults, not behavior churn. `soll config --effective` prints every provision
+with its class, derived default, current value, source
+(`default`/`soll.toml`/`--enable`), and anchor status, so "why is my output
+unsound" is one command away.
 
 The provision-state audit (`ProvisionAudit`) is computed at config load
 and passed into the seal as plain data (the SF `SeedFilters` pattern);
@@ -228,7 +236,7 @@ the same oracles over the pinned OSS repos (`RepoFixture` convention in
 | OC-5 | Adapters propagate `mode` + `unsoundCauses` across the FFI; JS packages expose `onUnsound` | Rung 8 (JS contract test per adapter package) — closes G7 |
 | OC-6 | The fixture matrix covers every pattern-class per runner | Rung 8 (xtask: manifest ↔ class list; each class ≥1 fixture) |
 | OC-7 | Subtractive default-on requires a registered `ContainmentException` with named mechanisms + argument doc | Rung 2 (exception is part of the class declaration); rung 8 (xtask: argument docs exist; exception snapshot) |
-| OC-8 | Anchor claims are registered argument docs | Rung 8 (xtask: every `AdditiveAnchored` lists anchors with an existing doc under `docs/soundness/anchors/`) |
+| OC-8 | Anchor claims are registered argument docs; docs enumerate known non-anchor configurations for their tool | Rung 8 (xtask: every `AdditiveAnchored` lists anchors with an existing doc under `docs/soundness/anchors/`; docs must enumerate known non-anchor configs) |
 
 ## Testing strategy
 
@@ -240,14 +248,18 @@ the regression test that guards its fix.
 **Unit/property** (`crates/core`, `crates/graph`):
 
 1. Per-provision: derived default == class rule (OC-2), all provisions.
-2. Mode derivation: `unsound` ⟺ audit contains an additive provision
+2. **Golden snapshot test**: each provision's class-derived default equals a
+   checked-in expected-defaults table — catching silent flips from
+   mechanical-derivation refactors. The two J1-a flips (`tsconfig-paths`,
+   `package-manager`) are encoded in that snapshot deliberately.
+3. Mode derivation: `unsound` ⟺ audit contains an additive provision
    that is off while its anchor matches (`AnySource` or file present);
    `source` correctly distinguishes default vs explicit; subtractive
    states never contribute; anchored-core off without anchor is sound.
-3. `expanded` ⟺ ≥1 widening deopt (SF property 5 relocated, unchanged
+4. `expanded` ⟺ ≥1 widening deopt (SF property 5 relocated, unchanged
    semantics).
-4. Anchor matcher: glob set per provision, including dotted variants
-   (`vite.config.mts` etc.).
+5. Anchor matcher: glob set per provision, including dotted variants
+   (`vite.config.mts` etc.); content predicates (package.json field presence).
 
 **Contract** (`crates/cli`, adapter packages): payload shape with new
 `mode` values + `unsoundCauses` on every pipeline command; stderr line
@@ -274,16 +286,21 @@ Each verifiable alone:
 2. `ProvisionClass` + exhaustive declarations + derived defaults +
    `ContainmentException` for barrels (+ argument doc) + kill hand-wired
    defaults + `soll config --effective` (OC-2, OC-7).
-3. Anchor registry + `ProvisionAudit` at config load + mode revaluation
-   in `finalize/` (`sound | unsound`, `unsoundCauses`, `expanded`) +
-   SF/TN/DT revision markers + CLI stderr + `--fail-unsound` (OC-3).
+3. Anchor registry + `ProvisionAudit` at config load + `unsound` derivation
+   wired in `finalize/` (`unsoundCauses` populated; `mode` + `expanded` already
+   present) + revision sections applied in SF/TN/DT + CLI stderr +
+   `--fail-unsound` (OC-3).
 4. G7 contract updates: napi/jni echo, JS `onUnsound` hooks + per-package
    contract tests (OC-5).
 5. Oracle conformance layer + vitest/jest oracles + `packages/oracle-fixtures`
    + pattern-class manifest + xtask checks + per-PR lane (OC-1, OC-4,
-   OC-6).
+   OC-6). **Verification substeps**: confirm `vitest --list` and
+   `jest --listTests` exist with parseable output for the pinned versions
+   BEFORE claiming their oracles (same rigor as bun's step-6 check).
 6. Bun/playwright oracles + nightly OSS lane + tsc resolution
-   differential revival (decision 10) + diagnose dead-disable detection.
+   differential revival + diagnose dead-disable detection. **Verification
+   substep** (decision 10): confirm plan `06-tsc-oracle`'s actual status in
+   `docs/plans/done/` before citing its revival.
 
 **Dependencies, stated:** step 3 needs SF's seal + report plumbing
 (mode derivation lives there); steps 1–2 and 5 are independent of every
@@ -332,9 +349,10 @@ land.
   `unsound` but users must still act; a team that ignores the stamp
   forever runs unsound forever — deliberately their call, per the
   down-the-stack philosophy.
-- **`expanded` loses its dedicated mode value.** Consumers that gated on
-  `degraded` must read `expanded` after this change — a one-time,
-  documented migration in the adapter changelogs.
+- **The `degraded` migration is moot.** Consumers that gated on
+  `degraded` would have had to migrate to `expanded`, but resolution B1
+  ships the final model from SF's first release — no consumer ever sees
+  a `degraded` value. Retained only for spec-history readers.
 
 ## Interactions with sibling briefs
 
@@ -361,10 +379,10 @@ land.
   of PR's capability polarity; `barrels`' containment exception cites
   PR-7/PR-5 by rule ID; `NEXTEST_FILTER` value correctness lands in this
   design's oracle scope when the rust-test oracle joins the matrix.
-- **Aggregate:** T6 ("explicit user waivers") rewrites to "explicit or
-  default-visible provision disables — never silent" (the row shrinks:
-  no waiver machinery to trust); G7 closes via OC-5; the claim-ladder P4
-  statement becomes: *"test classification is checked against the runner
-  itself; defaults derive mechanically from declared polarity; soundness
-  state is never silent — `unsound` is reachable only through visible
-  configuration, never through soll internals."*
+- **Aggregate:** T6 becomes **"explicit or default-visible provision disables —
+  never silent; no waiver machinery exists"** (the row shrinks: explicit
+  disables are stamped, not "waivers" in the SF-removed sense). G7 closes via
+  OC-5; the claim-ladder P4 statement becomes: *"test classification is checked
+  against the runner itself; defaults derive mechanically from declared
+  polarity; soundness state is never silent — `unsound` is reachable only
+  through visible configuration, never through soll internals."*

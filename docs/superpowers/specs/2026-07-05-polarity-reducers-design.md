@@ -82,9 +82,9 @@ barrel-filter extraction (TN anchored it in the BFS), resolution
 
 ```rust
 /// The only context handed to SpecifierReducer / GraphReducer /
-/// EnrichmentReducer. Physically incapable of shrinking selection:
-/// there is no removal, no replacement (except owner-scoped), and no
-/// raw &mut ImportGraph escape.
+/// EnrichmentReducer. Cannot remove or replace graph structure, by
+/// construction; annotation writes are bounded by the polarity fence
+/// (see Annotation polarity, incl. its stated limits).
 pub struct AdditiveCtx<'a> { /* graph: &'a mut ImportGraph — private */ }
 
 impl AdditiveCtx<'_> {
@@ -98,8 +98,13 @@ impl AdditiveCtx<'_> {
     /// Removes only nodes whose provenance == self.owner (set by the
     /// pipeline, not the reducer), then adds the replacement subgraph.
     /// Runtime-checked: attempting to remove an unowned or source node
-    /// is a ConservationViolation deopt → mode degraded (SF machinery;
-    /// ⊤ teeth attach when TN lands), never a silent removal.
+    /// is a ConservationViolation deopt → conservative → expanded: true
+    /// (SF machinery; ⊤ teeth attach when TN lands), never a silent removal.
+    /// Removing an owned node also removes its incident edges; if any
+    /// incident edge carries FOREIGN provenance (another reducer's assertion —
+    /// edges carry EdgeProvenance per SF), the operation records a
+    /// ConservationViolation deopt for each foreign incident edge, never
+    /// silent removal.
     pub fn replace_owned(&mut self, nodes: ..., edges: ...);
 
     // -- reads + facades --
@@ -109,7 +114,9 @@ impl AdditiveCtx<'_> {
 }
 ```
 
-`ReducerContext` (with its `pub graph: &mut ImportGraph`) is deleted.
+`ReducerContext` is renamed/narrowed into `AdditiveCtx`; the `ctx.deopt`
+facade DT wired in carries over unchanged, but the `pub graph: &mut ImportGraph`
+field dies (replaced by read-only `graph()` and capability-gated writes).
 The owner identity used by `replace_owned` and provenance stamping is
 assigned by the pipeline when it constructs the ctx for each reducer —
 a reducer cannot impersonate another because it never chooses its own
@@ -172,6 +179,10 @@ fn apply_prunes(prunes: Vec<Prune>, taint: &TaintSet, accounting: &mut PruneAcco
     //    discarded and counted (never applied) — TaintSet::is_tainted.
     // 2. Every applied prune is recorded in accounting (report-visible).
     // 3. In shadow mode: nothing is applied; the differential is computed.
+    //
+    // Mechanism: apply_prunes produces a query-local exclusion set (edge ids
+    // / (change,importer) pairs); the BFS consults it during traversal; the
+    // sealed graph is never mutated; the set dies with the query.
 }
 ```
 
@@ -212,7 +223,11 @@ public API — rung 2/4, a plugin cannot name it. **Internally**
 (first-party crates: `graph`'s barrel classifier, `facts`' test
 detector) any workspace code *could* call the hidden mint, so the
 internal fence is rung 6: a rust_arkitect rule pins the mint's callers
-to the sanctioned writer modules, and the `WriterId` enum makes every
+to the sanctioned writer modules, and the xtask grep backstop for
+`mint_prune_gate_write` callers ships WITH this measure (not contingent
+on the arkitect spike); the rust_arkitect fully-qualified-call
+due-diligence spike remains named in the SF plan; if arkitect misses FQ
+calls, the grep is the fence of record. The `WriterId` enum makes every
 addition a reviewed diff. This is weaker than a pure type fence and is
 stated as such — the alternative (per-crate sealed marker types) buys
 little against a first-party author who can edit the fence anyway.
@@ -289,11 +304,11 @@ every report rather than silent.
 | PR-2 | `PruningReducer` cannot be implemented outside `crates/graph/src/pruning/` | Rung 2 (sealed supertrait); rung 3 trybuild: external impl fails |
 | PR-3 | Only `pruning/` names `Prune`/`Justification`/`apply_prunes` | Rung 6 (rust_arkitect import rule) |
 | PR-4 | Reducer builtins and `soll-plugin` never import graph-mutation internals; `remove_node`/`remove_edge` are `pub(crate)`-confined to `finalize/`, `refine`, and `replace_owned`'s implementation | Rung 6 (rust_arkitect, extends SF-2's rule); rung 4 API snapshot |
-| PR-5 | `PruneGating` keys writable only via `PruneGateWrite`; mint absent from plugin API (external fence); mint callers pinned to sanctioned modules (internal fence); key inventory + duplicate-name scan + gating-read heuristic | Rung 2/4 (token + API snapshot, external); rung 6 (rust_arkitect caller pin, internal); rung 8 (xtask snapshots + greps) — closes G6 |
+| PR-5 | `PruneGating` keys writable only via `PruneGateWrite`; mint absent from plugin API (external fence); mint callers pinned to sanctioned modules (internal fence); key inventory + duplicate-name scan + gating-read heuristic; public-API snapshot of `soll-plugin` asserts the mint (and PruneGateWrite constructor) is absent from its public surface (current lib.rs exports only local modules; snapshot keeps it that way) | Rung 2/4 (token + API snapshot, external); rung 6 (rust_arkitect caller pin, internal); rung 8 (xtask snapshots + greps) — closes G6 |
 | PR-6 | Every applied prune is recorded; `apply_prunes` is the sole applier | Rung 2 (signature: accounting is not optional); rung 7 property: applied ⊆ recorded |
 | PR-7 | Shadow differential: `full closure − filtered closure = justified prunes`, and no ⊤-tainted reachability severed | Rung 7 (property + differential test); rung 8 (check-repo / OSS lanes run shadow mode) |
 | PR-8 | `PruningReducer` impl inventory and `Justification` variants are a reviewed, checked-in snapshot (empty today) | Rung 8 (`xtask check-arch` snapshot diff) |
-| PR-9 | `replace_owned` removes only caller-provenance nodes; violation → `ConservationViolation` deopt → `degraded` (⊤ once TN lands) | Rung 7 (property + adversarial unit test); runtime check in the one implementation |
+| PR-9 | `replace_owned` removes only caller-provenance nodes, and foreign-provenance incident edges trigger ConservationViolation deopts, never silent removal; violation → `ConservationViolation` deopt → conservative → expanded: true (⊤ once TN lands) | Rung 7 (property + adversarial unit test); runtime check in the one implementation |
 
 ## Testing strategy
 
@@ -331,7 +346,9 @@ Each verifiable alone:
 
 1. `AdditiveCtx` + read-only graph view; port `SpecifierReducer` /
    `GraphReducer` / `EnrichmentReducer` signatures; mechanical builtin
-   migration (~all reducers, additive already); delete `ReducerContext`;
+   migration (~all reducers, additive already); rename/narrow `ReducerContext`
+   into `AdditiveCtx` (the `ctx.deopt` facade DT wired in carries over
+   unchanged; the `pub graph: &mut ImportGraph` field is what dies);
    trybuild PR-1. The one compile failure — `BundlerReducer` — is
    temporarily stubbed on the old internal path.
 2. Provenance stamping on `add_node` + `replace_owned` + PR-9 property;
@@ -350,11 +367,9 @@ Each verifiable alone:
    `pub(crate)` confinement of `remove_node`/`remove_edge`, API snapshot,
    PR-8 empty-inventory snapshot.
 
-**Dependencies, stated:** step 1 needs DT's `CollectorContext`-style
-facade precedent but no DT code; step 4 needs TN's `TaintSet` and SF's
-`SealedGraph`/report; step 5 needs TN's BFS integration landed. Steps
-1–3 can land before TN if sequencing demands — only the applier and
-shadow lanes wait.
+**Dependencies, stated:** PR is sequenced strictly after DT completes
+(DT wires ctx.deopt into ReducerContext; PR renames it); steps 4–5
+additionally need TN's TaintSet and SF's SealedGraph.
 
 ## Non-goals (explicit)
 

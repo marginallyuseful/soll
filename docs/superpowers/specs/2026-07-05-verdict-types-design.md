@@ -8,6 +8,15 @@
 > [sealed-finalization design](2026-07-02-sealed-finalization-design.md) (SF)
 > and [deopt-tokens design](2026-07-02-deopt-tokens-design.md) (DT).
 
+## Revision (2026-07-05)
+
+Post-review resolutions (see [docs/superpowers/reviews/2026-07-05-resolutions.md](../../reviews/2026-07-05-resolutions.md)):
+
+- **Decision 8 replaced:** The whole-store source-hash fingerprint is superseded by granular per-analyzer versioning (see rewritten fingerprint section below). Each analyzer unit (parser per language, each collector) declares `const VERSION: u32`; CI enforces bump-or-bless discipline via per-analyzer source-hash snapshots. Cache validity is per-file: a warm `CachedFileFact` is valid iff (content hash matches) ∧ (routed analyzer set matches) ∧ (recorded analyzer versions match). Upgrades keep caches warm except for files whose analyzers actually changed — no whole-store cold start per release.
+- **Deopt persistence (resolution A1):** Caches store full `DeoptReason` payloads (with all fields). `DeoptEntry` is an output projection only for reports/coverage evidence/TN consumption. DT's `CachedFileFact` schema owns the persistence format.
+- **Graph-cache `AnalysisOrigin` bit (resolution C-i):** Owned by SF's `GraphCacheFile` schema change; VT consumes the bit for load-time re-derivation.
+- **Mode wording (resolution B1):** Mode is `sound|unsound` (per SF property 5); widening deopts set `expanded: true` but do not change mode. The term "degraded" never ships.
+
 ## Scope
 
 This design defines the **claim layer** of soundness accounting: a
@@ -74,14 +83,14 @@ premises:
 | # | Question | Decision |
 |---|----------|----------|
 | 1 | Declared vs derived verdicts | **Derived.** One function, `derive_coverage`, computes the verdict from routing outcome + the file's fact-phase deopts. Analysis sites cannot express a verdict at all |
-| 2 | Teeth in this measure | **None.** Verdicts are recorded, persisted, and surfaced; ⊤-tainting is TN's job. Mode derivation is untouched (SF property 5: `degraded` ⟺ ≥1 selection-widening deopt; pre-TN, coverage deopts do not widen) |
+| 2 | Teeth in this measure | **None.** Verdicts are recorded, persisted, and surfaced; ⊤-tainting is TN's job. Mode is `sound|unsound` per SF property 5; widening deopts set `expanded: true` (pre-TN, coverage deopts do not widen selection) |
 | 3 | Verdict for unanalyzed files | **Fourth class: `Inert`.** "No analyzer claims this file type produces import edges." A leaf: can be affected, declares no outgoing edges. Distinct from `Complete` (analyzed, empty) and from `Opaque` (would ⊤-taint every `.png` under TN). The universe is discovery's output — by default all git-tracked files (`DiscoveryOptions.extensions: None`, no filtering), so asset files get `Inert` nodes. When a discovery filter or exclude *is* configured, undiscovered paths are not VT's concern: a *changed* undiscovered path is SF seed conservation (`DeclaredIgnored` for declared filters, `Deopt` → ⊤ otherwise), which settles the brief's open question 3 |
 | 4 | Verdict granularity | **Per-file verdict, span-scoped evidence.** The class describes the file; each `DeoptEntry` carries exact span/line. TN can taint at edge granularity later by reading spans — no span-scoped verdict machinery now |
 | 5 | `Partial` vs `Opaque` boundary | **Deopt impact classes.** `DeoptReason::coverage_impact()` (exhaustive match, like `tag()`) classifies every reason `Degrading` or `Opacifying`. Any opacifying deopt → `Opaque`; else any deopt → `Partial`. This settles the brief's lexer-vs-oxc question: an oxc AST failure after a successful lightweight lex is `Degrading` (`ast-unavailable`) → `Partial` keeping the lexed imports; a primary-extraction failure (`source-unreadable`, `parse-desync`) is `Opacifying` → `Opaque` |
 | 6 | Coverage scope | **Fact-phase (extraction) only.** Resolution/graph-phase deopts (`UnresolvedSpecifier` etc.) never downgrade coverage — they are per-file deopts in SF's map and are reported independently; TN consumes both. Rationale: a verdict must be cacheable under the file's content hash; resolution outcomes depend on *other* files |
-| 7 | Persistence of the verdict | **Derive-on-load, never persist the verdict itself.** DT-7 already persists fact-phase deopts in `CachedFileFact` and replays them on warm hits; coverage re-derives through the same single function. The graph cache persists one `AnalysisOrigin` bit per node (`Complete` and `Inert` are otherwise indistinguishable at zero deopts). Cold ≡ warm holds by construction — there is no stored verdict to diverge |
-| 8 | Cache honesty across upgrades | **Build-time analyzer fingerprint, whole-store scope.** Each extraction-relevant crate self-hashes its source in its own build script; a downstream combiner folds them with grammar dependency versions and the store schema version into `ANALYZER_FINGERPRINT`. Manifest mismatch → full cold rebuild. Over-invalidates (a comment edit cold-starts the cache) but cannot be forgotten — a manually-bumped version constant is a convention, which is the failure mode this family exists to escape |
-| 9 | `NonEmpty` dependency | **No.** `Partial`'s non-emptiness is an invariant of the single mint site (private constructors), checked by one unit test and the derivation property suite — not a new dependency or hand-rolled type |
+| 7 | Persistence of the verdict | **Derive-on-load, never persist the verdict itself.** DT-7 persists fact-phase deopts in `CachedFileFact` (lands with DT's plan) and replays them on warm hits; coverage re-derives through the same single function. The graph cache persists one `AnalysisOrigin` bit per node (`Complete` and `Inert` are otherwise indistinguishable at zero deopts). Cold ≡ warm holds by construction — there is no stored verdict to diverge |
+| 8 | Cache honesty across upgrades | **Per-analyzer versioning with CI bump-or-bless discipline.** Every analyzer unit (parser per language, each collector) declares `const VERSION: u32`. CI holds per-analyzer source-hash snapshots; when a unit's source changes, the PR must either bump its `VERSION` (invalidating cached facts that recorded it) or re-bless the snapshot — an explicit, diff-visible "no behavioral change" assertion. Cache validity is per-file: a warm `CachedFileFact` is valid iff (content hash matches) ∧ (routed analyzer set matches recorded set) ∧ (each recorded analyzer version matches current). Adding a new collector changes the routed set for files it claims → those files re-extract; bumping the Vue collector re-extracts only files it routes to. Store manifest keeps only a plain store-format version (for layout changes). Long-term property: upgrades keep caches warm except for files whose analyzers actually changed |
+| 9 | `NonEmpty` dependency | **No.** `Partial`'s non-emptiness is an invariant of the single mint site (private constructors), checked by `debug_assert!(class ∈ {Partial,Opaque} ⇔ !deopts.is_empty())` at the mint and by property tests — not a new dependency or hand-rolled type |
 
 ## The type
 
@@ -129,11 +138,10 @@ impl Coverage {
 }
 
 /// Serializable projection of DT's crate-private `Deopt`: the stable
-/// kebab-case reason tag plus the mint-time-resolved location. This is
-/// what caches, reports, and TN read; the token type stays private.
-/// The tag is a validated string (mint-time it comes from
-/// `DeoptReason::tag()`; load-time it is checked against the closed
-/// taxonomy — see Impact classification).
+/// kebab-case reason tag plus the mint-time-resolved location. Caches
+/// store the FULL `DeoptReason` payload (DT's schema); `DeoptEntry` is
+/// the projection for reports, coverage evidence, and TN output. The tag
+/// is a validated string (mint-time it comes from `DeoptReason::tag()`).
 pub struct DeoptEntry {
     tag: DeoptTag,                       // validated, resolvable in the taxonomy
     pub location: Option<SourceLocation>,
@@ -195,10 +203,11 @@ Every graph node therefore carries a verdict, total by construction:
 is sound only if a *routed* file can never end up factless: a `.ts` file
 whose extraction crashed and produced nothing would silently derive
 `Inert` — an extraction failure masquerading as a harmless leaf.
-Therefore extraction must yield a `FileFact` for every routed file
-unconditionally; on failure the fact is empty except for the opacifying
-deopt (`source-unreadable` etc.), deriving `Opaque`. This is part of
-VT-7's routing-totality rule and gets its own fixture.
+Therefore `extract_fact` returns `FileFact` with an infallible signature
+(no `Option`/`Result` escape); failure paths construct a fact whose only
+content is the opacifying deopt (`source-unreadable` etc.), deriving
+`Opaque`. This is part of VT-7's routing-totality rule and gets its own
+fixture.
 
 The lattice-meet merge machinery the brief specified (parser verdict ⊓
 collector verdicts, `Partial` union) collapses: all contributors write
@@ -232,23 +241,26 @@ are `extract.rs` (fact sink) and `base_build.rs` (no sink at all). No
 runtime phase check exists because no code path can mix them.
 
 `DeoptEntry::impact()` resolves the stored tag through the taxonomy
-(`DeoptReason::impact_of_tag`). Under the analyzer fingerprint (below), a
-cache written by a different taxonomy is never warm-loaded, so lookup is
-total in practice. Defensively, an unresolvable tag classifies
-`Opacifying` — the over-selection direction, never the silent one.
+(`DeoptReason::impact_of_tag`). Under the per-analyzer versioning (below),
+a cache written with a different taxonomy is never warm-loaded (the
+recorded analyzer versions won't match), so lookup is total in practice.
+Defensively, an unresolvable tag classifies `Opacifying` — the
+over-selection direction, never the silent one.
 
 ## Persistence and the analyzer fingerprint
 
 ### What is stored
 
-Almost nothing new. `CachedFileFact` already gains persisted deopt
-entries in DT-7; coverage re-derives from them on load (decision 7). The
-graph cache (`GraphCacheFile`, SF decision 8) stores no verdicts either,
-but it must store one **`AnalysisOrigin` bit per node**: at zero deopts,
-`Complete` (analyzed) and `Inert` (unrouted) are indistinguishable, and
-the graph-cache load path does not consult the facts store. Load-time
-re-derivation runs `derive_coverage(origin_bit, persisted_deopts)` — the
-same single mint serving cold, warm-facts, and warm-graph paths.
+Almost nothing new. `CachedFileFact` persists full `DeoptReason` payloads
+with the fact (DT's `CachedFileFact` schema change owns this); coverage
+re-derives from them on load (decision 7). The graph cache
+(`GraphCacheFile`, SF's schema change) stores no verdicts either, but it
+stores one **`AnalysisOrigin` bit per node** (owned by SF's
+`GraphCacheFile` change): at zero deopts, `Complete` (analyzed) and
+`Inert` (unrouted) are indistinguishable, and the graph-cache load path
+does not consult the facts store. Load-time re-derivation runs
+`derive_coverage(origin_bit, persisted_deopts)` — the same single mint
+serving cold, warm-facts, and warm-graph paths.
 
 ### The fingerprint (closes G2)
 
@@ -257,51 +269,41 @@ is not `Complete` under v2 — a new collector would extract more, a new
 parser routes previously-`Inert` extensions. Content hash alone cannot see
 this.
 
-```
-cache validity today:   entry valid ⟺ content_hash matches
-with this design:       store valid ⟺ manifest.analyzer_fingerprint == ANALYZER_FINGERPRINT
-                        entry valid ⟺ store valid ∧ content_hash matches
-```
+**Mechanism:** Every analyzer unit — the parser per language (TypeScript,
+Rust, Kotlin, PHP) and each collector — declares `const VERSION: u32`. CI
+enforcement ('bump-or-bless'): `cargo xtask check-arch` holds a
+per-analyzer source-hash snapshot. The snapshot hash = xxh3 over the
+unit's source files (paths sorted, raw bytes, LF line endings enforced via
+`.gitattributes` — deterministic across platforms). When a unit's source
+changes, the PR must either:
 
-`ANALYZER_FINGERPRINT: u64` is assembled from **per-crate self-hashes**:
-each extraction-relevant crate (`crates/parser`, `crates/facts`,
-`crates/soundness`) hashes its own `src/` tree in its own build script
-(`cargo:rerun-if-changed` on its own files — no cross-crate path
-fragility) and exposes `pub const SOURCE_HASH: u64`. The facts crate
-combines them:
+1. **Bump its `VERSION`** (invalidating cached facts that recorded it), or
+2. **Re-bless the snapshot** — an explicit, diff-visible "no behavioral
+   change" assertion, a recorded T10-style waiver.
 
-```rust
-// crates/facts — the one combining site (VT-4's inventory). facts is
-// the only crate that depends on parser + soundness + store together;
-// store itself sits below facts and receives the value as plain data.
-pub fn analyzer_fingerprint() -> u64 {
-    xxh3(&[
-        soll_parser::SOURCE_HASH,
-        SOURCE_HASH,                    // facts' own build-script hash
-        soll_soundness::SOURCE_HASH,
-        GRAMMAR_VERSIONS_HASH,          // oxc, tree-sitter-* resolved versions
-        soll_store::FACTS_SCHEMA_VERSION as u64,
-    ])
-}
+**Per-file cache validity:** A warm `CachedFileFact` is valid iff:
+
+```
+(content hash matches) ∧
+(the analyzer set currently routed to that file == the set recorded on the fact) ∧
+(each recorded analyzer VERSION matches current)
 ```
 
-The store's manifest API takes the fingerprint as a parameter
-(`open(…, analyzer_fingerprint: u64)`); it is stored in the pack manifest; a mismatch at open time invalidates the
-**whole facts store** (cold rebuild), and the graph cache with it. Scope
-is whole-store rather than per-entry because analyzer changes are global
-by nature and a single `u64` comparison at open is free.
+Adding a new collector changes the routed set for files it claims → those
+files re-extract. Bumping the Vue collector's `VERSION` re-extracts only
+files it routes to (`.vue` files), leaving `.ts`/`.rs`/`.kt` caches warm.
 
-Trade-off, accepted deliberately (decision 8): source-hashing
-over-invalidates — a comment edit in `crates/facts` cold-starts every
-user's cache on upgrade. The alternative (per-collector `VERSION`
-constants) under-invalidates whenever a human forgets a bump, which is a
-silent stale-`Complete` — the exact lie this measure exists to kill.
-Over-invalidation is the sound direction and costs one cold run per
-affected release.
+The store manifest keeps only a **plain store-format version** (owned by
+DT's `CachedFileFact` schema bump) for layout changes — no phantom
+analyzer-fingerprint constant.
 
-Routing is covered transitively: the extension→parser map and collector
-file filters live in the fingerprinted crates, so a routing change (which
-would flip `Inert` verdicts) necessarily changes the fingerprint.
+**Long-term property, stated:** Upgrades keep caches warm except for files
+whose analyzers actually changed — no whole-store cold start per release.
+
+Routing is covered: the extension→parser map and collector file filters
+live in the versioned analyzer units, so a routing change (which would
+flip `Inert` verdicts) necessarily bumps a `VERSION` or changes the routed
+set.
 
 ## Output contract
 
@@ -357,10 +359,10 @@ not merely explicit); VT-5 is dropped with SF identity 3.
 | VT-1 | `Coverage` has no `Default` and no public constructor; `derive_coverage` is the only mint | Rung 2 (private fields/constructors); rung 3 trybuild: `coverage_construct.rs` expects E0603 on struct-literal and helper-constructor access |
 | VT-2 | `FileFact.coverage` and graph-node coverage are non-optional; only framework code assigns them | Rung 2 (signatures); rung 4 public-API snapshot blocks an `Option<Coverage>` or a public setter from sneaking in |
 | VT-3 | Derivation is deterministic and order-invariant; opacifying dominance; `deopts non-empty ⟺ class ∈ {Partial, Opaque}`; `Analyzed + ∅ → Complete`; `Unrouted → Inert` | Rung 7 property tests over random deopt multisets and permutations |
-| VT-4 | Facts/graph caches are valid only under the fingerprint that wrote them; fingerprint covers parser + facts source and grammar versions | Rung 7 (manifest-mismatch → cold-path unit test); rung 8 xtask: fingerprint input inventory snapshot — a new crate in the extraction path must be added to the build-script list or CI fails |
+| VT-4 | Facts valid only under recorded analyzer set + versions; CI bump-or-bless snapshot per analyzer; routed-set comparison on warm hits | Rung 7 (per-file validity unit tests: version mismatch → re-extract; routed-set change → re-extract); rung 8 (xtask per-analyzer snapshot check; bless requires explicit snapshot update in the PR) |
 | VT-5 | *Dropped* — SF identity 3 descoped; parser `Complete` is trusted-base T1/T2, checked offline | — |
 | VT-6 | Derived `Complete` claims are oracle-sampled | Rung 8 (OC-4 CI oracle lane, deferred to OC unchanged) |
-| VT-7 | Routing totality: every discovered file derives exactly one verdict (`Analyzed` xor `Unrouted`; no node without coverage), and **routed ⇒ fact exists** — an extraction failure yields an `Opaque` fact, never a missing one (no `Inert` masquerade) | Rung 7 property test (mirrors SF's seed-totality property) + failure-path fixture; rides identity 1b's conservation check |
+| VT-7 | Routing totality: every discovered file derives exactly one verdict (`Analyzed` xor `Unrouted`; no node without coverage), and **routed ⇒ fact exists** — an extraction failure yields an `Opaque` fact, never a missing one (no `Inert` masquerade) | Rung 2 (infallible `extract_fact` signature); rung 7 property test (mirrors SF's seed-totality property) + failure-path fixture; rides identity 1b's conservation check |
 
 ## Testing strategy
 
@@ -370,7 +372,8 @@ not merely explicit); VT-5 is dropped with SF identity 3.
 2. Opacifying dominance: any opacifying entry → `Opaque`, regardless of
    how many degrading entries surround it.
 3. Class/evidence coherence: `deopts().is_empty() ⟺ class ∈ {Complete,
-   Inert}`.
+   Inert}` and `class ∈ {Partial,Opaque} ⟺ !deopts.is_empty()` (the
+   honest-mint invariant from decision 9).
 4. Cold ≡ warm: derive → persist deopts → load → re-derive yields an
    identical verdict (extends SF property 1's identity-outcome equality
    to coverage).
@@ -399,9 +402,10 @@ contract tests).
 
 **Compile-fail**: trybuild `coverage_construct.rs` (VT-1).
 
-**Fingerprint**: unit test — same inputs → same fingerprint, perturbed
-source list → different; integration test — store written under
-fingerprint A refuses warm path under fingerprint B and rebuilds.
+**Fingerprint**: unit tests — same source → same snapshot-hash; version
+mismatch forces re-extract; new-collector routed-set invalidation.
+Integration test — warm store written under analyzer v1 re-extracts only
+affected files under v2 (not a whole-store cold start).
 
 ## Migration steps
 
@@ -412,23 +416,23 @@ Each verifiable alone:
    trybuild (VT-1/VT-3).
 2. Fact phase: derivation call in `extract.rs`, `FileFact.coverage`,
    class fixtures (VT-2).
-3. Fingerprint: per-crate self-hash build scripts (`parser`, `facts`,
-   `soundness`), the combiner in `facts`, manifest field +
-   cold-rebuild-on-mismatch in `store` (VT-4). Coordinate with DT step 5
-   so the `CachedFileFact` deopt persistence and the manifest change land
-   as one schema bump.
+3. Analyzer `VERSION` consts + xtask bump-or-bless snapshots + per-file
+   validity check in the warm path (VT-4). Rides DT's `CachedFileFact`
+   schema change (which records analyzer set+versions per fact and
+   persists full-payload deopts — DT's plan owns that bump).
 4. Graph: node coverage accessor, `Inert` at `base_build` for factless
-   nodes, per-node `AnalysisOrigin` bit in `GraphCacheFile` + load
-   re-derivation, node-totality property (VT-7).
+   nodes, per-node `AnalysisOrigin` bit (landed with SF's `GraphCacheFile`
+   change) consumed for load re-derivation, node-totality property (VT-7).
 5. Output: report `coverage` summary, `inspect`/`explain` fields,
    contract tests, FFI echo (rides SF-6/G7 suites).
 6. Enforcement closure: public-API snapshot update (VT-2), xtask
    fingerprint-inventory snapshot (VT-4).
 
 **Dependencies, stated:** steps 1–2 need DT's `DeoptSink`/`DeoptReason`
-landed (steps 1–3 of DT's migration); step 3 wants DT step 5 for the
-shared schema bump; step 5 needs SF's `Sealed<T>`/report plumbing.
-Nothing here waits on TN or OC.
+landed (steps 1–3 of DT's migration); step 3 rides DT's `CachedFileFact`
+schema bump (DT step 5); step 4 consumes SF's `GraphCacheFile`
+`AnalysisOrigin` bit (SF's plan owns that schema bump); step 5 needs SF's
+`Sealed<T>`/report plumbing. Nothing here waits on TN or OC.
 
 ## Non-goals (explicit)
 

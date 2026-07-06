@@ -27,18 +27,21 @@ The brief's claim survives with one strengthening (OC's invariant):
 The mode model changed underneath the brief: SF's binary
 `sound | degraded` became OC's two-axis `mode: sound | unsound` ×
 `expanded: bool`. G7's original wording (`sound | degraded | waived`) is
-superseded; there is no waiver machinery at all. SF, DT, and TN carry
-revision markers for this (SF property 5 relocated verbatim to
-`expanded`; DT decision 3 and TN decision 8 re-pointed).
+superseded; there is no waiver machinery at all. All six specs now carry
+applied revision sections (2026-07-05). The final mode model
+(`sound|unsound` × `expanded`) is built from SF's plan onward—`degraded`
+never ships. OC's remaining mode work is wiring `ProvisionAudit` into the
+dormant `unsound` derivation. SF property 5 relocated verbatim to
+`expanded`; DT decision 3 and TN decision 8 re-pointed.
 
 ## Interplay gaps G1–G10: dispositions
 
 | Gap | Disposition | Where |
 |-----|-------------|-------|
 | G1 ⊤ × pruning | **Closed, structurally + checked.** BFS half: taint seeds enter as `BarrelUnconditional` — no code path can symbol-filter them (TN decision 6). Reducer half: `apply_prunes` consults `TaintSet::is_tainted` and discards+counts (PR); vacuous until the first pruner, by design | TN §BFS, PR §applier |
-| G2 verdicts × cache | **Closed.** `ANALYZER_FINGERPRINT`: per-crate source self-hashes combined in `facts`, whole-store scope, manifest-checked at open; old packs (CI seeding included) cold-rebuild by construction (VT decision 8). **Residual, flagged to planning:** persistent *reducer resolution* caches (`CacheScope::Global`), if any survive on disk, must key under the same fingerprint — audit in VT migration step 3 | VT §fingerprint |
+| G2 verdicts × cache | **Closed.** Both caches (`CachedFileFact`, `GraphCacheFile`) persist full `DeoptReason` payloads (resolution A1); `DeoptEntry` is output-only; TN's warm-path scoped taint is thereby guaranteed. Per-analyzer `VERSION` consts (each parser/collector); CI holds per-analyzer source-hash snapshots: source change ⇒ PR must bump `VERSION` (invalidates) or re-bless the snapshot (recorded waiver, T10-style). Warm validity is per-file: hit valid iff the file's routed analyzer set + versions match what the fact recorded. Upgrades stay warm except files whose analyzers actually changed (resolution C-ii-b). **Residual, flagged to planning:** persistent *reducer resolution* caches (`CacheScope::Global`), if any survive on disk, must key under the same fingerprint — audit in VT migration step 3 | VT §fingerprint |
 | G3 deletion × cold/warm | **Closed at the classification level.** Seeds classify totally (SF identity 2); deletion precision is the named `DeletionHandler` sub-spec with a conservative default; cold ≡ warm is property 1, extended by VT (verdicts) and TN (taint) | SF §identity 2 |
-| G4 bombs × rayon × warm | **Closed, dissolved rather than solved.** No concurrent ledger exists (per-file sinks, sequential merge — DT decision 2); receipts replaced tokens so no bomb crosses threads; warm replay rides `CachedFileFact` (DT-7) | DT §decisions 1–3, 7 |
+| G4 bombs × rayon × warm | **Closed, dissolved rather than solved.** No concurrent ledger exists (per-file sinks, sequential merge — DT decision 2); receipts replaced tokens so no bomb crosses threads (DT decision 1); warm replay rides `CachedFileFact` (DT-7). Receipts are decision 1, persistence via decision 7 | DT decisions 1 + 2 + 3 + 7 |
 | G5 refinement | **Closed.** `refine(record_id, edge)` is a sealed atomic operation that discharges `ResolutionSucceeded` — narrowing is accounted, never silent (SF decision 11); PR confirms no reducer-level path exists | SF §decision 11, PR §non-goals |
 | G6 annotation side-channel | **Closed at the honest level.** `PruneGating` keys + `PruneGateWrite` capability + inventory + duplicate-name scan (PR decision 6). Stated limits: internal mint fence is rung 6; polarity *declarations* are review-trusted with a grep heuristic | PR §annotation polarity |
 | G7 FFI propagation | **Closed at the honest floor.** Adapters echo `mode` + `unsoundCauses` (contract test per package, OC-5); JS packages expose `onUnsound` policy. Downstream *obedience* remains unenforceable — named residual | OC §consumer surfaces |
@@ -60,7 +63,7 @@ the brief's):
 | T5 | Edges without syntax | Inventory reconciled — § below | Per-row |
 | T6 | Explicit provision disables | **Rewritten.** No waiver machinery; disables stamp `unsound` automatically, defaults included — "never silent" replaces "stamped waiver" | OC-3 stamp underivable outside the seal; `soll config --effective`; diagnose dead-disable detection |
 | T7 | Oracle fixture coverage | **Systematized.** Pattern-class manifest per runner (OC-6) replaces "sampled, hope fixtures suffice" | xtask manifest ↔ class-list check; allowlisted divergences carry linked issues |
-| T8 | Warm-path deserialization | Tightened | `ANALYZER_FINGERPRINT` (VT-4); sealed-outcome round-trip (SF decision 8); payload-lossless deopt persistence is load-bearing for scoped taint (TN) and property-checked |
+| T8 | Warm-path deserialization | Tightened | Per-analyzer `VERSION` consts + CI bump-or-bless source-hash snapshots (recorded waiver); per-file warm validity via recorded analyzer set + versions (VT-4); sealed-outcome round-trip (SF decision 8); payload-lossless deopt persistence is load-bearing for scoped taint (TN) and property-checked |
 | T9 | The arch-test suite itself | Unchanged | Compiler rungs preferred; rung-6 rules minimized (4); arch diffs reviewed like production code |
 | T10 | **New:** registered soundness arguments | Scope narrowings (TN-4), containment exceptions (OC-7), anchor claims (OC-8) — human-written arguments the machine checks the *existence and review* of, not the truth | Registries + argument docs + snapshot diffs; widening always legal |
 | T11 | **New:** JS/FFI downstream behavior | Adapters can ignore the report after echoing it | OC-5 contract tests verify propagation; obedience is the consumer's responsibility, by design (down-the-stack policy) |
@@ -154,21 +157,19 @@ Dependency-ordered, one plan per spec, with early independent slices:
 ```
 0. OC step 1 (vitest DEFAULT_INCLUDE fix + founding fixture) — ships immediately; a live bug
 1. SF   — seal, identities, ChangeSet, refine door, report plumbing (+ rust_arkitect spike)
+           Owns complete GraphCacheFile schema change: sealed outcomes + full-payload deopt map + per-node AnalysisOrigin bit
 2. DT   — soundness crate, sinks, obligations, taxonomy, airbag        (needs SF interfaces)
-3. VT   — coverage derivation, Inert, analyzer fingerprint             (needs DT sinks; shared schema bump with DT step 5)
+           Owns complete CachedFileFact schema change: full-payload deopts + recorded analyzer set/versions
+3. VT   — coverage derivation, Inert, analyzer fingerprint             (needs DT sinks; coordinates with DT on CachedFileFact bump, adds manifest fields)
 4. TN   — taint set, scope registry, BFS teeth, density measurement    (needs VT + SF)
-5. PR   — additive contexts, sealed pruning, annotation polarity       (steps 1–3 can overlap TN; applier needs TN)
-6. OC   — provision classes, mode revaluation, oracles, G7 contracts   (mode change lands here; earlier phases use SF's mode until re-pointed)
+5. PR   — additive contexts, sealed pruning, annotation polarity       (strictly after DT completes: ReducerContext → AdditiveCtx rename, resolution D1)
+6. OC   — provision classes, oracles, G7 contracts                     (needs all prior)
 ```
 
-One sequencing note the specs left implicit, made explicit here: the
-`degraded` → `expanded`/`unsound` revaluation happens **in the OC plan**;
-SF through PR implement and test against SF's original binary mode, and
-OC's step 3 performs the rename + G7 contract update in one change. The
-alternative (landing OC's mode first) would let earlier plans skip the
-rename churn — planning may reorder OC step 3 forward if the churn looks
-expensive; both orders are sound because the semantics of `expanded`
-are property-identical to old `degraded`.
+One sequencing note: the final mode model (`sound|unsound` × `expanded`) is
+implemented in SF's plan from day one (resolution B1). No cross-plan rename
+exists. OC step 3 shrinks accordingly (wiring `ProvisionAudit` into the dormant
+`unsound` derivation).
 
 ## Success criteria: checked
 
@@ -202,3 +203,19 @@ are property-identical to old `degraded`.
    never be silently off where they matter (OC).
 6. The trusted base grew two honest rows (T10 registered arguments, T11
    FFI downstream) and shrank two (T2, T3).
+
+## Post-review resolutions (2026-07-05)
+
+Seven adversarial reviews (SF, DT, VT, TN, PR, OC, Aggregate) surfaced 15
+blockers and 34 majors. All resolved via:
+
+- **Forks:** A1 (full-payload persistence), B1 (final mode model from SF day
+  one), C-i (two owned schema bumps), C-ii-b (granular cache invalidation), D1
+  (hard PR-after-DT ordering), J1-a (two deliberate default flips, named).
+- **Cluster fixes:** E1–E7 (SF), F1–F7 (DT), G1–G4 (VT), H1–H3 (TN), I1–I5
+  (PR), J2–J6 + AG5 (OC/Aggregate).
+
+Minors and nits (34 total) deferred to planning triage. Authoritative
+decisions recorded in
+[`docs/superpowers/reviews/2026-07-05-resolutions.md`](../reviews/2026-07-05-resolutions.md).
+Spec revisions applied in the same change.

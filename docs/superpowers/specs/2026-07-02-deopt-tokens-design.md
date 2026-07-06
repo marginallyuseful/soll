@@ -7,6 +7,16 @@
 > Binding interface constraints inherited from the approved
 > [sealed-finalization design](2026-07-02-sealed-finalization-design.md).
 
+## Revision (2026-07-05)
+
+Mode model revised per resolution B1: `mode: sound | unsound` + `expanded: bool`
+replace the never-shipped `degraded`. The airbag path (decision 3: failure
+containment) yields ⊤ → conservative selection → `expanded: true` while
+the mode stays `sound` — over-selection keeps the no-miss guarantee.
+`unsound` derivation is dormant until OC's `ProvisionAudit` lands. All
+`mode: degraded` references in this spec now read `expanded: true` with
+`mode: sound` retained.
+
 ## Scope
 
 This design defines the **write path** of soundness accounting: how deopts
@@ -126,7 +136,9 @@ impl DeoptSink {
   (mechanical churn across ~20 collectors; AST fields stay shared
   borrows).
 - `ReducerContext` gains the same method, backed by a per-file sink keyed
-  by the file being reduced.
+  by the file being reduced. PR later renames/narrows `ReducerContext`
+  into `AdditiveCtx`; the `ctx.deopt` facade carries over unchanged — PR
+  is sequenced strictly after DT.
 - Analysis sites see exactly the SF-approved surface — `ctx.deopt(reason,
   span)` — and nothing else.
 
@@ -145,12 +157,19 @@ impl ImportGraph {
 }
 ```
 
-Raw `add_edge` with `EdgeKind::Unresolved` becomes internal to
-`finalize/` + this constructor, matching SF-2's confinement rule. The
-central `Unresolved | Skip` arm in `reducer/pipeline.rs` mints
-`UnresolvedSpecifier` and threads the receipt — one site, uniform across
-languages (SF-8). VT's `Coverage::Partial` will demand the same receipt
-type when it lands; this crate just exports it.
+The fence is explicit and staged: **Stage 1 (DT ships):**
+`ImportGraph::add_edge` becomes `pub(crate)` to the graph crate;
+`EdgeKind::Unresolved` edges are constructible only via
+`add_unresolved_edge(receipt)` inside the graph crate; reducers cannot
+call `add_edge` directly. An interim `rust_arkitect` rule pins existing
+`add_edge` callers to prevent new call-sites before the full fence lands.
+**Stage 2 (PR lands):** reducers reach the graph only through PR's
+additive context (`AdditiveCtx` — cross-reference PR-1/PR-4), which
+exposes `add_unresolved_edge` but not `add_edge`. The central `Unresolved
+| Skip` arm in `reducer/pipeline.rs` mints `UnresolvedSpecifier` and
+threads the receipt — one site, uniform across languages (SF-8). VT's
+`Coverage::Partial` will demand the same receipt type when it lands; this
+crate just exports it.
 
 ## Obligations: deopt-by-default for unhandled constructs
 
@@ -204,11 +223,12 @@ exactly:** a claim span `C` matches obligation `O` when `C ⊆ O` (an
 extractor pointed inside the construct, e.g. a specifier literal inside
 its `ImportExpression`) or `O ⊆ C` (an action span covering the
 construct). Each claiming span discharges **at most one** obligation —
-the smallest matching one, ties broken by position; all remaining
-obligations deopt. This makes ambiguity err toward over-selection: a
-single action spanning two `import()` expressions discharges one and
-deopts the other, never silently absorbs both. The DT-8 property test
-asserts exactly these semantics.
+the smallest matching one, ties broken by the total order
+`(span_len, start_offset, obligation_index)`. **Zero-width claim spans
+discharge nothing** (a zero-width obligation can only auto-deopt). This
+makes ambiguity err toward over-selection: a single action spanning two
+`import()` expressions discharges one and deopts the other, never silently
+absorbs both. The DT-8 property test asserts this exact order.
 
 `ConfigFile` obligations reconcile at the pipeline level, with the two
 failure modes kept distinct: a file matching a registered
@@ -262,8 +282,8 @@ Payloads carry *what varies*; the tag carries *what groups*.
 | `MacroGeneratedCode` | `macro-generated-code` | File / `CachedFileFact` | `rust_macro_use` via `ctx.deopt` |
 | `KnownUnsupported { construct }` | `known-unsupported` (+ per-site `detail`) | File / `CachedFileFact` | stamped non-goals (aggregate T5): `EnvFile`, `BuildScriptOutput`, `IncludeMacro`, `AmbientDeclarationMerge` |
 | `UnresolvedSpecifier { specifier }` | `unresolved-specifier` | File / `GraphCacheFile` | central `Unresolved` arm, receipt-paired |
-| `ResolutionSucceeded { specifier }` | `resolution-succeeded` | File / `GraphCacheFile` | `refine()` retraction accounting (SF decision 11) |
-| `ConservationViolation { identity, detail }` | `conservation-violation` | File or query | the finalizer (SF identities) |
+| `ResolutionSucceeded { specifier }` | `resolution-succeeded` | File / `GraphCacheFile` | `refine()` retraction accounting (SF decision 11); mode-neutral accounting record — excluded from `expanded` derivation (does not widen selection), `taint_effect() = None` when TN lands; documents a retraction |
+| `ConservationViolation { identity, detail }` | `conservation-violation-record`, `conservation-violation-seed`, `conservation-violation-node`, `conservation-violation-taint` | File or query | the finalizer (SF identities) |
 | `DeletedFile` | `deleted-file` | Query / never persisted | `ConservativeDeletion` (SF) |
 
 `GlobalDeoptKind` (closed enum, one shared registry with TN-4):
@@ -315,13 +335,17 @@ the sequential merge phase folds sinks into the pipeline accounting that
 sealed spec's per-file binding invariant makes the file the natural shard;
 the brief's "sharded-merge vs lock" fork dissolves.
 
-**Persistence & warm path (G4/DT-7).** Fact-phase deopts serialize into
-**`CachedFileFact`** (store schema bump — coordinate to ride VT's verdict
-bump as one schema change if both land near-term). A cache hit replays
-them inside the rayon task exactly where `from_cached_concurrent` replays
+**Persistence & warm path (G4/DT-7).** Persisted deopts serialize the FULL
+`DeoptReason` including typed payloads — required by TN's scoped-taint
+derivation and by per-site `detail` rendering on warm paths.
+`DeoptEntry`-style projections (tag + location) are output-only, never a
+storage format. **Schema ownership:** DT's plan owns the complete
+`CachedFileFact` schema change (fact-phase deopts with full payloads);
+graph-phase deopt persistence is owned by SF's `GraphCacheFile` change
+(decision 8). VT adds manifest fields only. A cache hit replays them
+inside the rayon task exactly where `from_cached_concurrent` replays
 interned facts, so **cold ≡ warm is a property of the payload, not a
-replay mechanism**. Graph-phase deopts persist in `GraphCacheFile` per SF
-decision 8 (unchanged here).
+replay mechanism**.
 
 **Retraction stays exact.** A delta file's re-extraction produces a fresh
 sink that replaces the file's entry; `apply_batch` discharges the old
@@ -333,7 +357,10 @@ discharged.
 
 Analysis sites cannot leak tokens — recording precedes the receipt. The
 remaining hazard is soll's own plumbing losing a *recorded* deopt between
-sink and seal (a merge-phase bug, a forgotten early return). `Deopt::drop`
+sink and seal. **The bomb's habitat:** an undischarged `Deopt` exists when
+a `DeoptSink` is dropped without being folded — error/early-return paths
+in the merge plumbing, or a forgotten payload channel. Legal discharge =
+folded into the seal ∨ retracted (`retract_file`, `refine`). `Deopt::drop`
 guards it:
 
 **Legal discharges** (flag set before drop): folded into the sealed map by
@@ -357,19 +384,24 @@ eprintln!("soll: internal error: soundness accounting lost ({reason}, {scope}) \
            — this is a soll bug, please report it. Selection will be widened.");
 ```
 
-At the next seal, a nonzero counter delta mints
-`GlobalDeoptKind::InternalAccountingLoss`, with the drained detail buffer
-embedded in the report entry:
+The seal drains the counter via `swap(0, Ordering::SeqCst)`; additionally,
+the output-write path re-checks the counter once before serializing (last
+chance). **Happens-before argument:** single-shot CLI is race-free because
+the seal runs after all rayon tasks join. Watch mode worst case is a loss
+surfacing one batch late — documented explicitly. At seal, a nonzero
+counter delta mints `GlobalDeoptKind::InternalAccountingLoss`, with the
+drained detail buffer embedded in the report entry:
 
 ```json
 { "reason": "internal-accounting-loss", "scope": "global", "count": 1,
-  "lost": [ { "reason": "unhandled-dynamic-import", "file": "src/routes/lazy.tsx" } ] }
+  "lost": [ { "reason": "unhandled-dynamic-import", "file": "src/routes/lazy.tsx" } ],
+  "lostTruncated": false }
 ```
 
-→ ⊤ taint → conservative selection → `mode: degraded`. The detail buffer
-matters because stderr is best-effort by construction: nextest-soll and
-the napi/jni adapters consume stdout JSON, and JNI hosts have no
-meaningful process stderr — the report entry is the only artifact
+→ ⊤ taint → conservative selection → `expanded: true` (mode stays `sound`).
+The detail buffer matters because stderr is best-effort by construction:
+nextest-soll and the napi/jni adapters consume stdout JSON, and JNI hosts
+have no meaningful process stderr — the report entry is the only artifact
 guaranteed to survive, so the bug report must write itself there. No
 logging dependency is introduced; `eprintln!` is the codebase-native
 channel.
@@ -424,7 +456,7 @@ Inside SF's `SoundnessReport.deopts`, grouped by tag:
   `detail` per site; grouping payloads (`UnparseableConfig.kind`,
   `UnhandledOpaqueConstruct.construct`) split into separate summary
   entries via their tag.
-- Human rendering: `diagnose` and the degraded footer print `tag (count)`
+- Human rendering: `diagnose` and the expanded-selection footer print `tag (count)`
   + `file:line:col` lists — the top-node brief's "make your code
   analyzable" feedback loop with exact coordinates.
 
@@ -438,7 +470,7 @@ marked, not renumbered.
 | DT-1 | `Deopt` crate-private; `DeoptSink::deopt` sole public write; `DeoptReceipt` mintable only by sinks (private field, no `Clone`/`Copy`) | Rungs 1–2; rung 3 trybuild: `construct_receipt_directly.rs`, `name_deopt_type.rs`; rung 4 API snapshot (no reader type exported) |
 | DT-2 | Bails cannot be silently unrecorded where a bail-shaped value exists: `add_unresolved_edge` requires a receipt; `Coverage::Partial` will (VT) | Rung 2 signatures; rung 3 trybuild: `unresolved_edge_without_receipt.rs`; workspace `unused_must_use` deny |
 | DT-3 | Internal bomb fires on undischarged drop (debug/test); retraction paths are legal discharges | Rung 7 `catch_unwind` unit tests, incl. a retraction-is-legal case |
-| DT-4 | Release: airbag records loss (counter + detail buffer) → `internal-accounting-loss` → `degraded`, never silence | Rung 7 in the `--release` CI lane (aggregate lane 1) |
+| DT-4 | Release: airbag records loss (counter + detail buffer) → `internal-accounting-loss` → `expanded: true`, never silence | Rung 7 in the `--release` CI lane (aggregate lane 1) |
 | DT-5 | *Superseded by SF-1* — report constructibility is the seal's rule | — |
 | DT-6 | Enum-canonical tag inventory: unique, kebab-case, append-only vs snapshot; shadow tags ⊆ tags ∪ `{unclassified}`; `unclassified` fails CI | Rung 8 `check-arch` |
 | DT-7 | Fact-phase deopts round-trip `CachedFileFact`; cold ≡ warm deopt maps | Rung 7 property test (`crates/integration-tests`, crosses `store`) |

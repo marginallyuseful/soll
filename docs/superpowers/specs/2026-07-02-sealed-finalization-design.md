@@ -6,6 +6,17 @@
 > soundness-by-construction family; cross-measure review in
 > [soundness-aggregate-guarantees.md](../../briefs/soundness-aggregate-guarantees.md).
 
+## Revision (2026-07-05)
+
+The mode model is revised per the OC design and review resolutions.
+`SoundnessMode` is `sound | unsound` (never `degraded`). What property 5
+called `degraded` is now the report field `expanded: bool` with identical
+semantics: `expanded` holds iff ≥1 selection-widening deopt was recorded.
+`unsound` derivation is dormant until OC's `ProvisionAudit` lands (decision
+B1). All references to `mode: degraded` in the spec body have been
+re-pointed to `expanded: true` for widening semantics, with mode remaining
+`sound | unsound`.
+
 ## Scope
 
 **Isolated measure, siblings as given interfaces.** This spec designs the
@@ -51,10 +62,10 @@ once, at a boundary no output path can bypass.
 |---|----------|----------|
 | 1 | Scope | Isolated measure; siblings as interfaces; deletion handler as sub-spec |
 | 2 | One seal or two | **Two-stage type-state**: `finalize` → `SealedGraph` (identities 1a/1b); only a `SealedGraph` can compute affected sets (identity 2) |
-| 3 | Failure policy | **Finalize never fails.** Violations become `DeoptReason::ConservationViolation` → ⊤ → `mode: degraded`. Debug builds hard-assert on violations. Consumers are never failed; soll's own CI fails on violations and on *baseline deviations* (§ Failure policy) |
+| 3 | Failure policy | **Finalize never fails.** Violations become `DeoptReason::ConservationViolation` → ⊤ → conservative selection → `expanded: true`. Debug builds use `debug_assert!` on violations. Consumers are never failed; soll's own CI fails on violations and on *baseline deviations* (§ Failure policy) |
 | 4 | Residue detector (identity 3) | **Dropped.** The parser is a trust assumption; runtime double-parsing bounds bugs only by the intersection of two implementations. Extraction-miss coverage moves offline (CI differential/fuzz, out of scope) |
 | 5 | Watch mode | **Sealed transition**: `SealedGraph::apply_batch(delta) → SealedGraph`, re-checking identities over the delta only, with per-file deopt retraction. No unsealed graph exists in watch mode |
-| 6 | Waivers | **No waiver mode, ever.** `SoundnessMode` is binary `sound \| degraded`. There is no sanctioned path to underselection |
+| 6 | Waivers | **No waiver mode, ever.** `SoundnessMode` is binary `sound \| unsound`. There is no sanctioned path to underselection. `unsound` derivation is dormant until OC's `ProvisionAudit` lands; selection widening is tracked via the `expanded` field |
 | 7 | Ledger visibility | **Not public API.** The ledger is internal pipeline state; analysis sites see only a write-only facade (`ctx.deopt(reason, span)`); the read side exists only inside `finalize/` |
 | 8 | Graph-cache fast path | **Persist the sealed outcome, trust the hash.** The cache stores sealed state (identity outcomes + per-file deopt map); loading reconstitutes a `SealedGraph` without re-checking. Round-trip property test + cache-format version contain the trust extension |
 | 9 | `DeclaredIgnored` verification | **The seal re-runs the match itself** against filter rules passed as plain data, derived from the same `SollConfig` discovery used |
@@ -93,9 +104,11 @@ impl PipelineFinalizer {
 pub struct SealedGraph { /* private: ImportGraph + deopt map + outcomes */ }
 
 impl SealedGraph {
-    /// Watch mode's only mutation path. Retracts retained deopts for the
-    /// delta files, re-analyzes, re-checks identities over the delta only
-    /// (O(batch), not O(repo)).
+    /// Watch mode's only mutation path. Consumes self (old seal unusable
+    /// after batch). The new seal is built by deconstructing self: the
+    /// retained deopt map moves into the builder, delta files' entries are
+    /// retracted during the move, then re-analysis merges in. Re-checks
+    /// identities over the delta only (O(batch), not O(repo)).
     pub fn apply_batch(self, delta: GraphDelta) -> SealedGraph;
 
     /// Checks identity 2 (seed conservation). Per-query accounting is
@@ -139,11 +152,13 @@ the delta files' deopts before re-analysis), cache persistence per-file
 (guarded by the same content hash as the facts), and watch equivalence a
 pure function of per-file analysis state.
 
-Two classes deliberately live outside the per-file map:
+Three classes deliberately live outside the per-file map:
 
-1. **Query-scoped deopts** (seed conservation, `DeletedFile`) — bound to
-   changed *paths*, which may not be graph nodes at all. Minted fresh per
-   `affected()` call, never retained, never persisted.
+1. **Query-scoped deopts** (`DeoptScope::Query`): seed conservation,
+   `DeletedFile` — bound to changed *paths*, which may not be graph nodes
+   at all. Minted fresh per `affected()` call, **never persisted**.
+   Identity-2 cold≡warm holds because derivation is deterministic
+   recomputation per query, not persistence.
 2. **`Global` scope** — a closed, enumerated list (`GlobalDeoptKind`:
    cache-format mismatch, discovery-backend degradation, collector disabled
    wholesale, …). No producing file; their rule is *reproduce-or-vanish per
@@ -151,8 +166,9 @@ Two classes deliberately live outside the per-file map:
    equivalence holds. This scope maps 1:1 onto the scoped-⊤ registry the
    top-node brief plans (TN-4) — one shared scope taxonomy, not two.
 
-The key is `DeoptScope::File(FileId) | Global(GlobalDeoptKind)` — a deopt
-that cannot name its file must name its enumerated global kind.
+The key is `DeoptScope::File(FileId) | Query | Global(GlobalDeoptKind)` — a
+deopt that cannot name its file must name its query or enumerated global
+kind.
 
 ### Data flow (cold path)
 
@@ -181,7 +197,11 @@ Mechanics:
   the additive out-of-band class.
 - Checked per file in `finalize`/`apply_batch`:
   `records_produced == records_discharged_by_edges + records_discharged_by_deopts`,
-  and the `RecordId` set partitions (no record discharged twice).
+  and the `RecordId` set partitions (no record discharged twice). The
+  finalizer builds a `HashMap<RecordId, DischargeState>` as records are
+  produced/discharged during the run; the partition check compares counts
+  and flags double/zero discharges. RecordIds are minted by the
+  record-production path only.
 - Violation → `ConservationViolation { identity: RecordConservation, file, missing }`
   deopt.
 
@@ -274,35 +294,37 @@ A conservation violation **is a deopt** — the pipeline deopting on itself.
 One mechanism, no second error channel, and no `ConservationError` type in
 any API. The teeth differ by audience:
 
-**For consumers: informational, never fatal.** soll never exits non-zero
-because of `degraded` — a repo's dynamic imports are its own business, and
-the failure direction is safe (over-selection). Release builds record
-violations → ⊤ taint → conservative selection → `mode: degraded`. Never an
-outage, never silence.
+**For consumers: informational, never fatal.** Finalize has an infallible
+signature (no `Result`). In release builds, violations record
+`ConservationViolation` → ⊤ taint → conservative selection → `expanded:
+true` (selection widening). Mode remains `sound` (or `unsound` once
+`ProvisionAudit` lands). Never an outage, never silence.
 
 **For ourselves: two teeth, both rung 8.**
 
-1. `ConservationViolation` always fails: `debug_assertions` hard-asserts in
-   every test run, and any occurrence in `check_repo` fails CI regardless
-   of baseline — there is no "expected" violation.
+1. `ConservationViolation` always fails: in debug/CI builds, `debug_assert!`
+   panics — the panic is the bug-surfacing mechanism for developers, not a
+   user-facing error path. Any occurrence in `check_repo` fails CI
+   regardless of baseline — there is no "expected" violation.
 2. `check_repo` gains **per-repo soundness baselines**: each pinned OSS
    repo carries its expected deopt summary (counts per `DeoptReason`,
-   expected mode). CI fails on *deviation in either direction* — worse
-   means a soll regression (including honest-conservatism regressions,
-   e.g. previously-resolvable imports becoming unresolved); better means
-   the baseline must be deliberately updated (snapshot-test semantics).
-   "Degraded" is never the trigger; *unexpected* degradation is. The
-   baselines double as the longitudinal ⊤-density record the aggregate's
-   G8 measurement plan needs.
+   expected mode/expanded state). CI fails on *deviation in either
+   direction* — worse means a soll regression (including
+   honest-conservatism regressions, e.g. previously-resolvable imports
+   becoming unresolved); better means the baseline must be deliberately
+   updated (snapshot-test semantics). "Expanded" is never the trigger;
+   *unexpected* expansion is. The baselines double as the longitudinal
+   ⊤-density record the aggregate's G8 measurement plan needs.
 
 ## SoundnessReport & output contract
 
 ```rust
 #[serde(rename_all = "camelCase")]
 pub struct SoundnessReport {
-    /// sound    — identities held, no deopts affected selection
-    /// degraded — ≥1 deopt widened selection; selection is conservative
-    pub mode: SoundnessMode,               // binary; derived, never set
+    /// sound | unsound — binary mode; derived, never set
+    pub mode: SoundnessMode,
+    /// true iff ≥1 selection-widening deopt was recorded (conservative selection)
+    pub expanded: bool,
     /// Per-identity: Held | Violated(count) | NotApplicable
     pub identities: IdentityOutcomes,
     /// Per-class seed accounting (node/deleted/declaredIgnored/deopt + package classes)
@@ -313,8 +335,9 @@ pub struct SoundnessReport {
 }
 ```
 
-`mode` derivation lives in one private module inside the seal: `degraded`
-iff any selection-widening deopt was recorded, else `sound`.
+`mode` and `expanded` derivation lives in one private module inside the
+seal: `expanded` is true iff any selection-widening deopt was recorded;
+`mode` is `sound` (or `unsound` once `ProvisionAudit` integration lands).
 
 **Placement: pipeline-command payloads, not the envelope.** `SoundnessReport`
 has **no public constructor** — not even a "not run" escape hatch — so the
@@ -324,7 +347,11 @@ envelope cannot require it universally. Instead:
 /// Payload wrapper for pipeline commands. Constructing it requires a
 /// SoundnessReport, and reports only come from the seal — the natural way
 /// to build a pipeline payload is the correct way.
-pub struct Sealed<T> { pub data: T, pub soundness: SoundnessReport }
+pub struct Sealed<T> {
+    pub data: T,
+    pub soundness: SoundnessReport,
+    _seal: (),  // makes external construction impossible
+}
 ```
 
 Pipeline commands (`affected`, `inspect`, `explain`, `diagnose`) emit
@@ -337,9 +364,9 @@ tests (rung 7) asserting `data.soundness` presence and shape; adding a new
 pipeline command to that list is part of its definition of done. `CliResponse`
 itself is untouched — the breaking change shrinks to pipeline payloads.
 
-**Human-readable output:** a one-line footer only when `mode != sound`:
-`⚠ soundness: degraded — <reason summary> (run with --json for details)`.
-Silence stays reserved for the sound case.
+**Human-readable output:** a one-line footer only when `expanded == true`:
+`⚠ soundness: selection expanded — <reason summary> (run with --json for details)`.
+Silence stays reserved for the `!expanded` case.
 
 **napi/jni:** affected/graph return types gain the same non-optional report
 via the `Sealed<T>` shape. Per aggregate gap G7, the mechanism cannot cross
@@ -362,11 +389,17 @@ and tested, not trusted.
 ### The graph-cache fast path (decision 8)
 
 Warm no-change runs load a complete pre-reducer `ImportGraph` from disk
-(`graph_from_cached`) and skip facts collection — no records exist in
-memory on this path, so identities cannot be re-checked there. Instead,
-**the cache persists the sealed outcome**: `GraphCacheFile` gains the
-identity outcomes and the per-file deopt map (store schema bump,
-cache-format version). Loading reconstitutes a `SealedGraph` directly —
+(`graph_from_cached`) and skip facts collection. Identities are checked at
+seal time (cold build); warm load reconstitutes and **trusts** persisted
+outcomes under the content hash. The cold≡warm CI property (test 1/6) is
+the cross-check; warm load does not re-check identities.
+
+**The cache persists the sealed outcome:** SF's plan owns the complete
+`GraphCacheFile` schema change — sealed identity outcomes, the per-file
+deopt map with **FULL `DeoptReason` payloads** (resolution A1), and a
+per-node `AnalysisOrigin` bit (consumed by VT's coverage re-derivation;
+included here so the graph-cache format changes once). Store schema bump,
+cache-format version. Loading reconstitutes a `SealedGraph` directly —
 sealed when written, integrity carried by the existing content-hash
 validation.
 
@@ -407,7 +440,7 @@ pub trait DeletionHandler {
 ```
 
 Shipped default: `ConservativeDeletion` — every deleted source file →
-`DeoptReason::DeletedFile` (query-scoped) → ⊤ → `degraded`. Sound, visible,
+`DeoptReason::DeletedFile` (query-scoped) → ⊤ → `expanded: true`. Sound, visible,
 and deliberately coarse; the sub-spec (reverse specifier resolution /
 candidate-set keying) replaces the default without touching the seal. This
 design guarantees deletions are **classified**; the sub-spec makes them
@@ -446,14 +479,14 @@ finalizer with crafted inputs — new tests, not migrations.
 | 2 | **Watch equivalence:** `finalize(final_state)` ≡ `fold(apply_batch, finalize(initial), batches)` for arbitrary batch partitions — passes only if retraction is exact | `crates/graph` |
 | 3 | **Seed totality:** every seed classifies into exactly one class; class counts sum to `|change_set|` | `crates/graph` |
 | 4 | **Record partition:** every `RecordId` discharged exactly once, including across `refine()` | `crates/graph` |
-| 5 | **Mode derivation:** `degraded` ⟺ ≥1 selection-widening deopt | `crates/graph` |
+| 5 | **`expanded` derivation:** `expanded` ⟺ ≥1 selection-widening deopt | `crates/graph` |
 | 6 | **Cache round-trip:** `seal → write → load ≡ seal` (decision 8's containment) | `crates/integration-tests` |
 | 7 | **Non-vacuity per language:** fixture per language asserts `records_produced > 0` and discharge occurred | `crates/integration-tests` |
 
 **The founding regression test (integration):** create `a.ts → b.ts`,
 build, delete `b.ts`, query affected. Assert (a) the seed classifies
 `Deleted` — not silence; (b) with `ConservativeDeletion`, `a.ts` is
-affected and mode is `degraded`. First deletion coverage in the repo. The
+affected and `expanded: true`. First deletion coverage in the repo. The
 deletion sub-spec later tightens (b) without touching (a).
 
 **Debug/CI teeth:** unit test via `catch_unwind` that a
@@ -479,6 +512,7 @@ marked, not renumbered.
 | SF-7 | *Dropped* — with SF-5 | — |
 | SF-8 | Language import edges flow through the specifier-resolution path (identity 1a non-vacuous per language) | Rung 7 non-vacuity fixtures (property test 7) |
 | SF-9 | `check_repo` soundness baselines: violations always fail; deviations fail in either direction | Rung 8 (baseline files + snapshot-update workflow) |
+| SF-10 | Placeholder-edge removal exists only via the sealed refine door | Rung 2 (visibility: raw remove on record-carrying edges is private to finalize/); rung 3 trybuild (external call to remove a record edge fails); rung 6 (SF-2 arkitect rule extended) |
 
 ## Non-goals (explicit)
 
