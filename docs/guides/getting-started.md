@@ -99,13 +99,18 @@ soll affected --base main
 
 This diffs your current branch against `main` and computes the transitive affected set.
 
-### Include lockfile changes
+### Lockfile / manifest changes
 
-When dependencies change, the affected set expands:
+Dependency-manifest changes (`pnpm-lock.yaml`, `package-lock.json`,
+`yarn.lock`, `bun.lock`, `package.json`, `Cargo.lock`) among the changed
+files are auto-detected — no flag needed. The affected set expands to cover
+files importing a bumped dependency:
 
 ```bash
-soll affected --base main --lockfile-diff pnpm-lock.yaml
+soll affected --base main
 ```
+
+Disable this via `soll.toml` if needed: `[affected] manifest-deopt = false`.
 
 ### Understand why a file was included
 

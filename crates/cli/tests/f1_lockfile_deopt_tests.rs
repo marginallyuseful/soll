@@ -247,6 +247,65 @@ fn f1_lockfile_deopt_empty_deopts_array_for_precise_lockfile_diff() {
 }
 
 #[test]
+fn f1_lockfile_deopt_config_can_disable_manifest_detection() {
+    let dir = init_repo_with_lockfile();
+    let root = dir.path();
+
+    std::fs::write(
+        root.join("soll.toml"),
+        "[affected]\nmanifest-deopt = false\n",
+    )
+    .unwrap();
+    std::fs::write(root.join("pnpm-lock.yaml"), pnpm_lock(NEW_LODASH)).unwrap();
+
+    let envelope = run_soll(root, &["affected", "--changed", "pnpm-lock.yaml"]);
+    let changed_packages = envelope["data"]["changedPackages"]
+        .as_array()
+        .expect("changedPackages must be an array");
+    assert!(
+        changed_packages.is_empty(),
+        "manifest-deopt = false must disable auto-detection entirely, got: {changed_packages:?}"
+    );
+    let deopts = envelope["data"]["deopts"]
+        .as_array()
+        .expect("deopts must be an array");
+    assert!(
+        deopts.is_empty(),
+        "manifest-deopt = false must disable the deopt safety net too, got: {deopts:?}"
+    );
+}
+
+#[test]
+fn f1_lockfile_deopt_explicit_lockfile_flags_are_removed() {
+    let dir = init_repo_with_lockfile();
+    let root = dir.path();
+
+    let output = Command::new(env!("CARGO_BIN_EXE_soll"))
+        .args([
+            "affected",
+            "--changed",
+            "pnpm-lock.yaml",
+            "--lockfile-old",
+            "a",
+            "--lockfile-new",
+            "b",
+        ])
+        .current_dir(root)
+        .output()
+        .expect("spawn soll binary");
+
+    assert!(
+        !output.status.success(),
+        "--lockfile-old/--lockfile-new must no longer be recognised flags"
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("unexpected argument") || stderr.contains("lockfile-old"),
+        "expected a clap 'unexpected argument' error, got: {stderr}"
+    );
+}
+
+#[test]
 fn f1_lockfile_deopt_detects_fully_committed_bump_with_clean_working_tree() {
     // Mirrors the red-CI replay pattern: the harness checks out the bumped
     // commit as HEAD with NO uncommitted diff and invokes `soll affected

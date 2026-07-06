@@ -9,5 +9,4 @@ pub mod affected;
 pub mod diagnose;
 pub mod explain;
 pub mod graph_builder;
-pub mod manifest;
 pub mod output;

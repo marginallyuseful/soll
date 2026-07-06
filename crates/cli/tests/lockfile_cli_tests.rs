@@ -1,4 +1,6 @@
-//! Integration tests for the lockfile CLI flags.
+//! Integration tests for the lockfile parsing/hashing/diffing pipeline that
+//! backs soll's manifest auto-detection (see `crates/lockfile/src/manifest.rs`
+//! and `crates/cli/tests/f1_lockfile_deopt_tests.rs`).
 //!
 //! Tests use temporary fixtures to verify the full pipeline:
 //! parse lockfiles → compute composite hashes → diff → affected set.

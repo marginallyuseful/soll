@@ -17,8 +17,11 @@
 //! # Override: explicit source file list
 //! soll affected --files src/a.ts src/b.ts --base main
 //!
-//! # Include lockfile changes (diff against git HEAD):
-//! soll affected --changed a.ts --lockfile-diff pnpm-lock.yaml
+//! # Lockfile / manifest changes (pnpm-lock.yaml, package.json, ...) among
+//! # --changed paths are auto-detected — no flag needed. See
+//! # `soll_core::config::AffectedConfig` (soll.toml `[affected]
+//! # manifest-deopt`) to disable this behavior:
+//! soll affected --changed a.ts pnpm-lock.yaml
 //!
 //! # Fail with exit code 1 if any soft errors are present:
 //! soll affected --changed a.ts --strict
@@ -59,8 +62,6 @@ use soll_store::git_cache::GitCache;
 use soll_facts::types::FactsMap;
 
 use soll_lockfile::composite::compute_composite_hashes;
-use soll_lockfile::diff::diff_lockfiles;
-use soll_lockfile::parser::parser_for_path;
 
 use soll_plugin::builtins::generated::collector::{GeneratedHeaderAnnotation, GENERATED_HEADER};
 use soll_plugin::builtins::generated::comment_syntax::CommentSyntax;
@@ -207,27 +208,6 @@ struct AffectedArgs {
     /// to force full file discovery including untracked files.
     #[arg(long)]
     include_untracked: bool,
-
-    /// Path to the old lockfile for comparison.
-    ///
-    /// Must be used together with `--lockfile-new`. The two lockfiles are
-    /// parsed, composite-hashed, and diffed to produce a set of changed packages.
-    #[arg(long, requires = "lockfile_new")]
-    lockfile_old: Option<PathBuf>,
-
-    /// Path to the new lockfile for comparison.
-    ///
-    /// Must be used together with `--lockfile-old`.
-    #[arg(long, requires = "lockfile_old")]
-    lockfile_new: Option<PathBuf>,
-
-    /// Path to a lockfile to diff against its git HEAD version.
-    ///
-    /// Reads the current file from disk and the old version from
-    /// `git show HEAD:<path>`, then diffs them. Conflicts with
-    /// `--lockfile-old` / `--lockfile-new`.
-    #[arg(long, conflicts_with_all = ["lockfile_old", "lockfile_new"])]
-    lockfile_diff: Option<PathBuf>,
 
     /// Treat soft errors (unresolved imports, etc.) as hard failures.
     ///
@@ -424,7 +404,6 @@ fn main() {
 /// Returns `Err(msg)` on a hard failure that prevented graph construction.
 fn run_affected(args: AffectedArgs) -> Result<i32, String> {
     let cwd = std::env::current_dir().map_err(|e| format!("cannot determine cwd: {e}"))?;
-    let (changed_packages, deopts) = resolve_changed_packages(&args)?;
 
     // Determine files_override from --files flag.
     let files_override = if args.files.is_empty() {
@@ -469,6 +448,12 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
     for name in &args.enable {
         config.enable_provision(name)?;
     }
+
+    // Resolve changed packages / deopts now that config is loaded: manifest
+    // auto-detection (F-1) is gated solely by `[affected] manifest-deopt` in
+    // soll.toml — there is no CLI flag.
+    let (changed_packages, deopts) =
+        resolve_changed_packages(&args, config.affected.manifest_deopt);
 
     // Build the plugin registry with defaults and config-driven overrides.
     // Load generated plugin config from the raw TOML (if present) so the
@@ -576,27 +561,9 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
     // Conservative-deopt safety net (F-1): a manifest change that could not
     // be diffed precisely must never leave the affected set empty. Union in
     // every file covered by each deopt's scope (workspace or package-prefix)
-    // on top of the BFS result, rather than pruning.
-    if !deopts.is_empty() {
-        let mut extra_ids: Vec<soll_core::FileId> = Vec::new();
-        for deopt in &deopts {
-            match &deopt.scope {
-                soll_cli::manifest::DeoptScope::Workspace => {
-                    extra_ids.extend(graph.nodes().map(|n| n.file_id));
-                }
-                soll_cli::manifest::DeoptScope::Package(prefix) => {
-                    let prefix_with_slash = format!("{prefix}/");
-                    extra_ids.extend(
-                        graph
-                            .nodes()
-                            .filter(|n| n.path.as_str().starts_with(&prefix_with_slash))
-                            .map(|n| n.file_id),
-                    );
-                }
-            }
-        }
-        affected.union_extend(extra_ids);
-    }
+    // on top of the BFS result, rather than pruning. `apply_deopts` is shared
+    // with the napi bindings so both paths resolve deopt scopes identically.
+    affected.apply_deopts(graph, &deopts);
     let affected_ms = affected_start.elapsed().as_millis() as u64;
 
     // Plugin projection dispatch: when a plugin name is provided, delegate to
@@ -2127,50 +2094,29 @@ fn build_registry_from_flag(flag: Option<&str>) -> Option<FactCollectorRegistry>
     Some(registry)
 }
 
-/// Resolves the set of changed external packages from lockfile arguments.
+/// Resolves the set of changed external packages by auto-detecting
+/// dependency-manifest changes among `--changed` paths.
 ///
-/// Combines two sources, unioned together:
-/// 1. **Explicit lockfile flags** (`--lockfile-old`/`--lockfile-new` or
-///    `--lockfile-diff`) — unchanged from before F-1.
-/// 2. **Auto-detected manifests in `--changed`** — any changed path that
-///    classifies as a precisely-diffable lockfile ([`soll_cli::manifest`])
-///    is diffed against its base pre-image (`--base`, defaulting to `HEAD`)
-///    without requiring an explicit lockfile flag. This is what closes F-1
-///    for the default `soll affected --changed <lockfile>` / `--base <ref>`
-///    invocations.
+/// Any changed path that classifies as a precisely-diffable lockfile
+/// ([`soll_lockfile::manifest`]) is diffed against its base pre-image
+/// (`--base`, defaulting to `HEAD`) with no explicit lockfile flag needed —
+/// this is what closes F-1 for the default `soll affected --changed
+/// <lockfile>` / `--base <ref>` invocations. Manifests that cannot be
+/// diffed precisely are returned as [`Deopt`](soll_lockfile::manifest::Deopt)
+/// records instead.
 ///
-/// Returns an empty set if no lockfile flags are specified and no changed
-/// path is a manifest.
+/// Config (`[affected] manifest-deopt` in `soll.toml`) is the sole
+/// enable/disable mechanism for this behavior — there is no CLI flag.
+/// When `manifest_deopt_enabled` is `false`, returns empty results
+/// unconditionally (opting fully out of F-1 handling).
 fn resolve_changed_packages(
     args: &AffectedArgs,
-) -> Result<(HashSet<String>, Vec<soll_cli::manifest::Deopt>), String> {
+    manifest_deopt_enabled: bool,
+) -> (HashSet<String>, Vec<soll_lockfile::manifest::Deopt>) {
     let mut changed_packages = HashSet::new();
-    let mut deopts: Vec<soll_cli::manifest::Deopt> = Vec::new();
+    let mut deopts: Vec<soll_lockfile::manifest::Deopt> = Vec::new();
 
-    if let (Some(old_path), Some(new_path)) = (&args.lockfile_old, &args.lockfile_new) {
-        // Explicit old/new lockfile pair.
-        let old_content = std::fs::read_to_string(old_path)
-            .map_err(|e| format!("failed to read {}: {e}", old_path.display()))?;
-        let new_content = std::fs::read_to_string(new_path)
-            .map_err(|e| format!("failed to read {}: {e}", new_path.display()))?;
-
-        let old_hashes = parse_and_hash(old_path, &old_content)?;
-        let new_hashes = parse_and_hash(new_path, &new_content)?;
-        changed_packages.extend(diff_lockfiles(&old_hashes, &new_hashes));
-    } else if let Some(diff_path) = &args.lockfile_diff {
-        // Diff current file against git HEAD.
-        let new_content = std::fs::read_to_string(diff_path)
-            .map_err(|e| format!("failed to read {}: {e}", diff_path.display()))?;
-        let old_content = git_show_head(diff_path)?;
-
-        let old_hashes = parse_and_hash(diff_path, &old_content)?;
-        let new_hashes = parse_and_hash(diff_path, &new_content)?;
-        changed_packages.extend(diff_lockfiles(&old_hashes, &new_hashes));
-    }
-
-    // Auto-detect manifest changes among --changed paths, no explicit
-    // --lockfile-* flag required (F-1).
-    if !args.changed.is_empty() {
+    if manifest_deopt_enabled && !args.changed.is_empty() {
         let base_ref = args.base.as_deref().unwrap_or("HEAD");
         let base_explicit = args.base.is_some();
         let read_base = |p: &Path| {
@@ -2196,26 +2142,16 @@ fn resolve_changed_packages(
             candidate
         };
         let read_current = |p: &Path| std::fs::read_to_string(p).ok();
-        let resolution =
-            soll_cli::manifest::resolve_manifest_changes(&args.changed, &read_base, &read_current);
+        let resolution = soll_lockfile::manifest::resolve_manifest_changes(
+            &args.changed,
+            &read_base,
+            &read_current,
+        );
         changed_packages.extend(resolution.changed_packages);
         deopts.extend(resolution.deopts);
     }
 
-    Ok((changed_packages, deopts))
-}
-
-/// Parses a lockfile at `path` from `content` and returns composite hashes.
-fn parse_and_hash(
-    path: &std::path::Path,
-    content: &str,
-) -> Result<std::collections::HashMap<String, soll_lockfile::types::PackageCompositeHash>, String> {
-    let parser =
-        parser_for_path(path).ok_or_else(|| format!("unsupported lockfile: {}", path.display()))?;
-    let lockfile = parser
-        .parse(content)
-        .map_err(|e| format!("parse error: {e}"))?;
-    Ok(compute_composite_hashes(&lockfile))
+    (changed_packages, deopts)
 }
 
 /// Reads the old (base-ref) version of a file from git.
@@ -2361,25 +2297,4 @@ fn annotations_for_file(
 /// underlying store fails to initialize.
 fn open_git_cache(root: &std::path::Path) -> Option<Arc<GitCache>> {
     GitCache::open(root).map(Arc::new)
-}
-
-/// Reads the HEAD version of a file using `git show HEAD:<path>`.
-///
-/// Returns an error string if git is unavailable or the path has no HEAD version.
-fn git_show_head(path: &std::path::Path) -> Result<String, String> {
-    let path_str = path
-        .to_str()
-        .ok_or_else(|| format!("non-UTF-8 path: {}", path.display()))?;
-
-    let output = process::Command::new("git")
-        .args(["show", &format!("HEAD:{path_str}")])
-        .output()
-        .map_err(|e| format!("failed to run git: {e}"))?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("git show HEAD:{path_str} failed: {stderr}"));
-    }
-
-    String::from_utf8(output.stdout).map_err(|e| format!("git output is not UTF-8: {e}"))
 }

@@ -29,12 +29,18 @@ Output is JSON:
       { "path": "src/api/__tests__/client.test.ts" }
     ],
     "changedFiles": ["src/utils/helpers.ts", "src/api/client.ts"],
+    "changedPackages": [],
     "nodeCount": 142,
-    "edgeCount": 387
+    "edgeCount": 387,
+    "deopts": []
   },
   "errors": []
 }
 ```
+
+`changedPackages` lists external packages whose dependency-manifest change was
+diffed precisely; `deopts` lists manifest changes that were conservatively
+over-selected instead (see [Lockfile / manifest changes](#lockfile--manifest-changes) below). Both are empty for a source-file-only change.
 
 ## Change detection
 
@@ -70,19 +76,26 @@ soll affected --base main --include-untracked
 
 By default with `--base`, only git-tracked files are discovered. Use `--include-untracked` to also scan for new files not yet committed.
 
-## Lockfile changes
+## Lockfile / manifest changes
 
-When dependency versions change, files importing those dependencies are affected too.
+When a changed path is a dependency manifest (`pnpm-lock.yaml`,
+`package-lock.json`, `yarn.lock`, `bun.lock`, `package.json`, `Cargo.lock`),
+soll handles it automatically — there are no `--lockfile-*` flags.
 
 ```bash
-# Compare two lockfile versions
-soll affected --changed src/a.ts \
-  --lockfile-old pnpm-lock.yaml.bak \
-  --lockfile-new pnpm-lock.yaml
-
-# Diff a lockfile against its git HEAD version
-soll affected --base main --lockfile-diff pnpm-lock.yaml
+# Lockfile changes are auto-detected among --changed / --base paths
+soll affected --changed src/a.ts pnpm-lock.yaml
+soll affected --base main
 ```
+
+Supported JS lockfiles are diffed precisely against their base pre-image, so
+files importing a bumped dependency are included. Anything else (a bare
+`package.json` dependency edit, an unsupported lockfile, or no base
+pre-image) is conservatively over-selected (the manifest's package, or the
+whole workspace for a root manifest) and recorded in `data.deopts` — a
+manifest-only change is never silently pruned to an empty affected set.
+
+Disable this via `soll.toml`: `[affected] manifest-deopt = false`.
 
 ## Explain mode
 

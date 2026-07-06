@@ -8,7 +8,7 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use soll_lockfile::diff::diff_lockfiles;
+use crate::diff::diff_lockfiles;
 
 /// The kind of dependency manifest a changed path represents.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -127,12 +127,10 @@ pub struct ManifestResolution {
 fn hash_lockfile(
     path: &Path,
     content: &str,
-) -> Option<std::collections::HashMap<String, soll_lockfile::types::PackageCompositeHash>> {
-    let parser = soll_lockfile::parser::parser_for_path(path)?;
+) -> Option<std::collections::HashMap<String, crate::types::PackageCompositeHash>> {
+    let parser = crate::parser::parser_for_path(path)?;
     let lockfile = parser.parse(content).ok()?;
-    Some(soll_lockfile::composite::compute_composite_hashes(
-        &lockfile,
-    ))
+    Some(crate::composite::compute_composite_hashes(&lockfile))
 }
 
 /// Resolves manifest handling for every changed path: for each path that

@@ -32,4 +32,4 @@ serde_json = "1"
 tempfile = "3"
 
 [dev-dependencies]
-soll-cli = { path = "../cli" }
+soll-lockfile = { path = "../lockfile" }

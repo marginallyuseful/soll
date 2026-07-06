@@ -48,6 +48,9 @@ pub struct SollConfig {
     /// Plugin configuration.
     #[serde(default)]
     pub plugins: PluginConfig,
+    /// Settings for the `affected` sub-command's changed-file resolution.
+    #[serde(default)]
+    pub affected: AffectedConfig,
 }
 
 /// Known provision names that map to config fields.
@@ -94,6 +97,7 @@ impl SollConfig {
             },
             cache: CacheConfig::default(),
             plugins: PluginConfig::default(),
+            affected: AffectedConfig::default(),
         }
     }
 
@@ -118,6 +122,7 @@ impl SollConfig {
             },
             cache: CacheConfig::default(),
             plugins: PluginConfig::default(),
+            affected: AffectedConfig::default(),
         }
     }
 
@@ -298,6 +303,40 @@ impl Default for AnalysisConfig {
     }
 }
 
+/// Configuration for the `affected` sub-command's changed-file resolution.
+///
+/// Distinct from [`ResolveConfig`] / [`AnalysisConfig`], which govern the
+/// graph-building pipeline: these settings instead govern how `soll affected`
+/// turns a `--changed`/`--base` invocation into the seed set (changed files +
+/// changed packages) fed into `AffectedSet::compute_with_deps`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct AffectedConfig {
+    /// When `true`, dependency-manifest changes among `--changed` paths
+    /// (JS lockfiles, `package.json`, `Cargo.lock`) are auto-detected and
+    /// either precisely diffed against their base pre-image or
+    /// conservatively deopted to their package/workspace scope (F-1).
+    ///
+    /// This is the sole enable/disable mechanism for manifest-change
+    /// handling — there is no per-invocation CLI flag. Set to `false` to
+    /// fully opt out (a manifest-only change then behaves as an ordinary,
+    /// un-importable changed file, with no synthesized package diff or
+    /// deopt — this reintroduces the F-1 failure mode by design, for repos
+    /// that need the escape hatch).
+    ///
+    /// Default: `true`.
+    #[serde(default = "default_true")]
+    pub manifest_deopt: bool,
+}
+
+impl Default for AffectedConfig {
+    fn default() -> Self {
+        Self {
+            manifest_deopt: true,
+        }
+    }
+}
+
 /// Configuration for graph cache behavior.
 ///
 /// Controls how the graph cache is invalidated. By default the cache includes
@@ -359,5 +398,21 @@ file-relative = true
 "#;
         let config = SollConfig::from_toml(toml_str).unwrap();
         assert!(config.plugins.plugins.is_empty());
+    }
+
+    #[test]
+    fn affected_manifest_deopt_defaults_to_true() {
+        let config = SollConfig::default();
+        assert!(config.affected.manifest_deopt);
+    }
+
+    #[test]
+    fn affected_section_can_disable_manifest_deopt() {
+        let toml_str = r#"
+[affected]
+manifest-deopt = false
+"#;
+        let config = SollConfig::from_toml(toml_str).unwrap();
+        assert!(!config.affected.manifest_deopt);
     }
 }

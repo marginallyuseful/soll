@@ -22,7 +22,6 @@ use soll_core::vfs::Vfs;
 use soll_core::workspace::WorkspaceTopology;
 use soll_core::FileId;
 use soll_core::{Diagnostic, ErrorCode};
-#[cfg(not(test))]
 use soll_discovery::GitSourceDiscovery;
 use soll_discovery::SourceSnapshot;
 use soll_graph::facts_pipeline::{FactsPipelineBuilder, GraphBuildResult, PipelineInput};
@@ -219,7 +218,19 @@ impl SollInner {
             })
             .collect();
 
-        let affected = soll_graph::affected::AffectedSet::compute(&changed_ids, &self.result.graph);
+        // F-1: auto-detect dependency-manifest changes among changed_files
+        // (lockfiles, package.json, ...). This is the napi counterpart of
+        // the CLI's resolve_changed_packages -- the native binding is the
+        // path @soll/jest, @soll/vitest, @soll/bun, and @soll/playwright
+        // actually call, so it needs the same F-1 handling as the CLI.
+        let (changed_packages, deopts) = self.resolve_manifest_changes(changed_files);
+
+        let mut affected = soll_graph::affected::AffectedSet::compute_with_deps(
+            &changed_ids,
+            &changed_packages,
+            &self.result.graph,
+        );
+        affected.apply_deopts(&self.result.graph, &deopts);
 
         let affected_files: Vec<JsAffectedFile> = affected
             .all_files()
@@ -246,6 +257,56 @@ impl SollInner {
             affected_files,
             diagnostics: diagnostics_to_js(&self.result.diagnostics),
         }
+    }
+
+    /// Resolves changed external packages and conservative-deopt records by
+    /// auto-detecting dependency-manifest changes among `changed_files` (F-1).
+    ///
+    /// Gated by `self.config.affected.manifest_deopt` -- the same config
+    /// toggle the CLI honours, so there is a single enable/disable
+    /// mechanism across both entry points. When a manifest is found among
+    /// `changed_files`, its base pre-image is read at the merge-base with
+    /// the repo's default branch (matching the semantics `get_changed_files`
+    /// already uses to compute the changed-file set in the first place),
+    /// via [`GitSourceDiscovery::read_file_at_rev`] -- an in-process git
+    /// object database read, not a `git` subprocess, since this runs on the
+    /// `getAffectedFiles` hot path.
+    fn resolve_manifest_changes(
+        &self,
+        changed_files: &[String],
+    ) -> (HashSet<String>, Vec<soll_lockfile::manifest::Deopt>) {
+        if !self.config.affected.manifest_deopt {
+            return (HashSet::new(), Vec::new());
+        }
+
+        let manifest_paths: Vec<PathBuf> = changed_files
+            .iter()
+            .map(|p| PathBuf::from(to_root_relative(p, &self.root)))
+            .filter(|p| soll_lockfile::manifest::classify(p).is_some())
+            .collect();
+
+        if manifest_paths.is_empty() {
+            return (HashSet::new(), Vec::new());
+        }
+
+        let merge_base = GitSourceDiscovery::detect_default_branch(&self.root)
+            .ok()
+            .and_then(|branch| GitSourceDiscovery::compute_merge_base(&self.root, &branch).ok());
+
+        let read_base = |p: &Path| {
+            let rel = p.to_string_lossy().to_string();
+            merge_base
+                .as_deref()
+                .and_then(|base| GitSourceDiscovery::read_file_at_rev(&self.root, base, &rel))
+        };
+        let read_current = |p: &Path| std::fs::read_to_string(self.root.join(p)).ok();
+
+        let resolution = soll_lockfile::manifest::resolve_manifest_changes(
+            &manifest_paths,
+            &read_base,
+            &read_current,
+        );
+        (resolution.changed_packages, resolution.deopts)
     }
 
     /// Returns current graph build statistics.

@@ -6,7 +6,7 @@ The `soll` binary — Soll's command-line interface.
 
 ## Why this crate exists
 
-Provides the user-facing entry point for Soll's affected-set computation. The `soll affected` sub-command accepts changed source files and optional lockfile flags, then outputs the affected set as JSON.
+Provides the user-facing entry point for Soll's affected-set computation. The `soll affected` sub-command accepts changed source files and outputs the affected set as JSON. Dependency-manifest changes (lockfiles, `package.json`) among the changed files are auto-detected — see [Lockfile / manifest handling](#lockfile--manifest-handling) below.
 
 ## Architecture position
 
@@ -24,15 +24,39 @@ cli crate (soll binary)
 # Source-file-only affected set:
 soll affected --changed src/a.ts src/b.ts
 
-# Include lockfile changes (explicit old/new):
-soll affected --changed src/a.ts \
-  --lockfile-old pnpm-lock.yaml.bak \
-  --lockfile-new pnpm-lock.yaml
-
-# Diff lockfile against git HEAD:
-soll affected --changed src/a.ts \
-  --lockfile-diff pnpm-lock.yaml
+# Lockfile / manifest changes are auto-detected -- no flag needed:
+soll affected --changed src/a.ts pnpm-lock.yaml
+soll affected --base main
 ```
+
+## Lockfile / manifest handling
+
+When a changed path classifies as a dependency manifest (`pnpm-lock.yaml`,
+`package-lock.json`, `yarn.lock`, `bun.lock`, `package.json`, `Cargo.lock`),
+`soll affected` handles it automatically — there are no `--lockfile-*` flags:
+
+- **Supported JS lockfiles** are diffed precisely against their base
+  pre-image (`--base`, defaulting to `HEAD`): the changed packages feed into
+  `AffectedSet::compute_with_deps`, so files importing a bumped dependency
+  are correctly included.
+- **Everything else** (a bare `package.json` dependency edit, an
+  unparseable/unsupported lockfile, or no base pre-image available) is
+  conservatively **deopted**: the manifest's package (or the whole
+  workspace, for a root manifest) is unioned into the affected set and a
+  deopt record is surfaced in the JSON envelope's `data.deopts`. A
+  manifest-only change is never silently pruned to an empty affected set.
+
+The sole enable/disable mechanism is `soll.toml`:
+
+```toml
+[affected]
+manifest-deopt = false  # default: true
+```
+
+This is not CLI-only: the same logic (`soll_lockfile::manifest` +
+`AffectedSet::apply_deopts`) is shared with the napi and JNI bindings, so
+`@soll/jest`, `@soll/vitest`, `@soll/bun`, `@soll/playwright`, and the
+Kotlin/Gradle integration all get identical F-1 handling.
 
 ## How to develop
 

@@ -325,6 +325,7 @@ impl From<JsSollConfig> for soll_core::config::SollConfig {
             analysis,
             cache: defaults.cache,
             plugins: defaults.plugins,
+            affected: defaults.affected,
         }
     }
 }

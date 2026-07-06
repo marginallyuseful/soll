@@ -4,7 +4,7 @@
 //!
 //! Complements `crates/cli/tests/f1_lockfile_deopt_tests.rs` (which spawns
 //! the real `soll` binary against a git fixture) by exercising the pure
-//! `soll_cli::manifest::resolve_manifest_changes` resolver against a graph
+//! `soll_lockfile::manifest::resolve_manifest_changes` resolver against a graph
 //! built the same way as the other integration-tests scenarios
 //! (`FactsPipelineBuilder` + `MemoryFs`), so the external-edge resolution
 //! (`import lodash from 'lodash'` -> `ExternalNode("lodash")`) is the real
@@ -75,7 +75,7 @@ fn lockfile_bump_selects_importing_file_via_auto_detected_diff() {
     let read_base = |_: &Path| Some(old_lock.to_string());
     let read_current = |_: &Path| Some(new_lock.to_string());
     let resolution =
-        soll_cli::manifest::resolve_manifest_changes(&changed, &read_base, &read_current);
+        soll_lockfile::manifest::resolve_manifest_changes(&changed, &read_base, &read_current);
 
     assert!(
         resolution.deopts.is_empty(),
@@ -109,7 +109,7 @@ fn package_json_edit_deopts_to_package_scope() {
     let read_base = |_: &Path| Some("{}".to_string());
     let read_current = |_: &Path| Some("{}".to_string());
     let resolution =
-        soll_cli::manifest::resolve_manifest_changes(&changed, &read_base, &read_current);
+        soll_lockfile::manifest::resolve_manifest_changes(&changed, &read_base, &read_current);
 
     assert_eq!(
         resolution.deopts.len(),
@@ -118,13 +118,13 @@ fn package_json_edit_deopts_to_package_scope() {
     );
     assert_eq!(
         resolution.deopts[0].scope,
-        soll_cli::manifest::DeoptScope::Package("packages/foo".to_string())
+        soll_lockfile::manifest::DeoptScope::Package("packages/foo".to_string())
     );
 
     // Mirror run_affected's scope-union step (main.rs) against the real graph.
     let mut affected = AffectedSet::compute_with_deps(&[], &resolution.changed_packages, &graph);
     match &resolution.deopts[0].scope {
-        soll_cli::manifest::DeoptScope::Package(prefix) => {
+        soll_lockfile::manifest::DeoptScope::Package(prefix) => {
             let prefix_with_slash = format!("{prefix}/");
             let extra: Vec<FileId> = graph
                 .nodes()
@@ -133,7 +133,7 @@ fn package_json_edit_deopts_to_package_scope() {
                 .collect();
             affected.union_extend(extra);
         }
-        soll_cli::manifest::DeoptScope::Workspace => {
+        soll_lockfile::manifest::DeoptScope::Workspace => {
             unreachable!("expected a package-scoped deopt")
         }
     }

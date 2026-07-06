@@ -36,18 +36,18 @@ strict-zero bar: un-coverable constructs deopt-and-warn rather than prune.
 fix must yield `selected ⊇ {standalone.http2.test.ts}` (sound = true).
 
 **Fix (DONE, F-1 plan `docs/plans/done/f1-lockfile-deopt.json`, DEOPT-001..005).**
-A pure manifest classifier (`soll_cli::manifest::classify`) recognizes JS
+A pure manifest classifier (`soll_lockfile::manifest::classify`) recognizes JS
 lockfiles, `package.json`, and `Cargo.lock`. `resolve_manifest_changes` diffs a
 changed lockfile's base-vs-current composite hashes (reusing the existing
 `crates/lockfile` machinery) and feeds the result into `changed_packages` —
 automatically, for the default `soll affected --changed <lockfile>` /
-`--base <ref>` paths, no `--lockfile-*` flag required. When a manifest change
-can't be diffed precisely (no base pre-image, `package.json` dependency edit,
-unsupported/unparseable lockfile) it now **deopts**: the manifest's package
-scope (or the whole workspace for a root manifest) is unioned into the
-affected set and a `Deopt` record (`reason`, `path`, `scope`, `precise`) is
-surfaced in the JSON envelope's `data.deopts` — the affected set for a
-manifest-only change can no longer be empty.
+`--base <ref>` paths. When a manifest change can't be diffed precisely (no
+base pre-image, `package.json` dependency edit, unsupported/unparseable
+lockfile) it now **deopts**: the manifest's package scope (or the whole
+workspace for a root manifest) is unioned into the affected set
+(`AffectedSet::apply_deopts`) and a `Deopt` record (`reason`, `path`,
+`scope`, `precise`) is surfaced in the JSON envelope's `data.deopts` — the
+affected set for a manifest-only change can no longer be empty.
 
 A secondary gap surfaced during the empirical rerun: soll's "no explicit
 `--base`" default compares the manifest at `HEAD` against the working-tree
@@ -58,6 +58,25 @@ CI/replay callers) instead checks out the changed commit as `HEAD` with a
 degenerated to comparing identical content — a false "nothing changed".
 Fixed by falling back to `HEAD`'s parent when the default base and the
 current file are byte-identical and no explicit `--base` was given.
+
+**Follow-up hardening (same PR, post-review): config-only + napi/JNI parity.**
+The explicit `--lockfile-old`/`--lockfile-new`/`--lockfile-diff` CLI flags
+were removed entirely — auto-detection is now the *only* mechanism, gated
+solely by `[affected] manifest-deopt` in `soll.toml` (default `true`), no
+CLI flag. More importantly: a review caught that the initial fix lived
+entirely in `crates/cli`, but `@soll/jest`, `@soll/vitest`, `@soll/bun`, and
+`@soll/playwright` all call the native `Soll.getAffectedFiles()` napi
+binding directly (`packages/*/src/index.ts`) — never the `soll` CLI binary
+— so the actual production path remained fully exposed to F-1, as did the
+JNI (Kotlin/Gradle) binding. Fixed by relocating the manifest
+classifier/resolver into `soll-lockfile` and the deopt-scope-to-file-set
+logic into `soll-graph` (`AffectedSet::apply_deopts`), shared by all three
+consumption surfaces (CLI, napi, JNI) instead of living only in the CLI
+binary; added `GitSourceDiscovery::read_file_at_rev` (in-process git object
+database read, no subprocess) so the napi/JNI hot path doesn't pay a
+subprocess-per-manifest-diff cost. Regression tests:
+`crates/napi/tests/manifest_deopt_tests.rs`,
+`crates/jni/tests/manifest_deopt_tests.rs`.
 
 **Before/after (Linux, `scripts/shadow/docker/run-local.ts`, trpc red-ci
 reproduced sample; evidence: `docs/validation/red-ci/f1-resolution-sample.json`):**

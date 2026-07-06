@@ -63,9 +63,9 @@ pub struct AffectedData {
 
 /// A JSON-serializable conservative-deopt record.
 ///
-/// Mirrors [`soll_cli::manifest::Deopt`](crate::manifest::Deopt), flattening
-/// `DeoptScope` into a plain string (`"workspace"` or `"package:<prefix>"`)
-/// so consumers don't need a tagged-enum deserializer.
+/// Mirrors [`soll_lockfile::manifest::Deopt`], flattening `DeoptScope` into
+/// a plain string (`"workspace"` or `"package:<prefix>"`) so consumers
+/// don't need a tagged-enum deserializer.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeoptInfo {
@@ -76,15 +76,15 @@ pub struct DeoptInfo {
     /// `"workspace"` or `"package:<prefix>"`.
     pub scope: String,
     /// `true` iff the change was still handled precisely (always `false` for
-    /// records constructed from a [`Deopt`](crate::manifest::Deopt)).
+    /// records constructed from a [`Deopt`](soll_lockfile::manifest::Deopt)).
     pub precise: bool,
 }
 
-impl From<&crate::manifest::Deopt> for DeoptInfo {
-    fn from(deopt: &crate::manifest::Deopt) -> Self {
+impl From<&soll_lockfile::manifest::Deopt> for DeoptInfo {
+    fn from(deopt: &soll_lockfile::manifest::Deopt) -> Self {
         let scope = match &deopt.scope {
-            crate::manifest::DeoptScope::Workspace => "workspace".to_string(),
-            crate::manifest::DeoptScope::Package(prefix) => format!("package:{prefix}"),
+            soll_lockfile::manifest::DeoptScope::Workspace => "workspace".to_string(),
+            soll_lockfile::manifest::DeoptScope::Package(prefix) => format!("package:{prefix}"),
         };
         DeoptInfo {
             reason: deopt.reason.clone(),
