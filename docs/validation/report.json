@@ -10,13 +10,13 @@
       "tag": "missing-deopt"
     }
   ],
-  "medianPruningMessy": 0.7383177570093458,
+  "medianPruningMessy": 0.7342995169082126,
   "perRepoPruning": [
     {
       "repo": "effect",
       "messy": true,
-      "median": 0.0062451248049922,
-      "n": 102
+      "median": 0.008710801393728223,
+      "n": 145
     },
     {
       "repo": "nest",
@@ -27,20 +27,20 @@
     {
       "repo": "trpc",
       "messy": false,
-      "median": 0.9018471472425109,
-      "n": 206
+      "median": 0.8695652173913043,
+      "n": 247
     },
     {
       "repo": "vite",
       "messy": true,
-      "median": 0.0851063829787234,
-      "n": 102
+      "median": 0.058823529411764705,
+      "n": 178
     },
     {
       "repo": "vue",
       "messy": true,
-      "median": 0.8866666666666667,
-      "n": 103
+      "median": 0.8791208791208791,
+      "n": 187
     }
   ]
 }

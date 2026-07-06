@@ -16,14 +16,14 @@
 
 - trpc:c257e87401 — **missing-deopt** (1 test(s))
 
-### (b) Median Pruning (Messy Repos): 73.8%
+### (b) Median Pruning (Messy Repos): 73.4%
 
 ## Per-Repo Pruning Distribution
 
 | Repo | Messy | Median Pruning | Sample Size |
 |------|-------|----------------|-------------|
-| effect | yes | 0.6% | 102 |
+| effect | yes | 0.9% | 145 |
 | nest | yes | 79.7% | 100 |
-| trpc | no | 90.2% | 206 |
-| vite | yes | 8.5% | 102 |
-| vue | yes | 88.7% | 103 |
+| trpc | no | 87.0% | 247 |
+| vite | yes | 5.9% | 178 |
+| vue | yes | 87.9% | 187 |

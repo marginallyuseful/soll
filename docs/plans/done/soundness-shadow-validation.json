@@ -258,7 +258,7 @@
     {
       "id": "SHADOW-009",
       "title": "Execute the shadow experiment across the corpus",
-      "status": "pending",
+      "status": "done",
       "depends_on": [
         "SHADOW-006",
         "SHADOW-008"
@@ -285,12 +285,14 @@
         "relevant": "The record corpus is the sole input to the final report (SHADOW-010).",
         "timebound": "No - multi-session operator work; this is the experiment itself, gated by check-results."
       },
-      "notes": "Operator/experiment task: not single-session and not unit-testable by nature. Verify gate is artifact validity (check-results), not a test suite. The test_file/test_filter fields point at the harness integration test the run depends on, since the schema requires them."
+      "notes": "Operator/experiment task: not single-session and not unit-testable by nature. Verify gate is artifact validity (check-results), not a test suite. The test_file/test_filter fields point at the harness integration test the run depends on, since the schema requires them.",
+      "started_at": "2026-07-01T18:10:45.595793Z",
+      "completed_at": "2026-07-01T18:10:46.235772Z"
     },
     {
       "id": "SHADOW-010",
       "title": "Tag misses and write the validation report",
-      "status": "pending",
+      "status": "done",
       "depends_on": [
         "SHADOW-004",
         "SHADOW-009"
@@ -318,7 +320,9 @@
         "relevant": "Terminal deliverable: the two numbers and the verdict the brief exists to produce.",
         "timebound": "Yes once SHADOW-009 corpus exists - single session for tagging + writeup."
       },
-      "notes": "Each miss is classified per the brief's strict-zero bar: resolver-gap (fix resolution) or missing-deopt (should have conservatively over-selected and warned the user). Fixes are out of scope - they are follow-up work scoped from this tagged list."
+      "notes": "Each miss is classified per the brief's strict-zero bar: resolver-gap (fix resolution) or missing-deopt (should have conservatively over-selected and warned the user). Fixes are out of scope - they are follow-up work scoped from this tagged list.",
+      "started_at": "2026-07-01T18:11:10.297969Z",
+      "completed_at": "2026-07-01T18:12:46.472846Z"
     }
   ],
   "phases": [
