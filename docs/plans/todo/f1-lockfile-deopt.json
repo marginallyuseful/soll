@@ -32,7 +32,7 @@
     {
       "id": "DEOPT-002",
       "title": "Auto precise lockfile diff on the default affected path",
-      "status": "pending",
+      "status": "done",
       "depends_on": [
         "DEOPT-001"
       ],
@@ -57,7 +57,9 @@
         "actionable": "Pure resolver is unit-testable via injected closures; git wiring is a thin adapter in main.rs.",
         "relevant": "This is the direct fix: the default `soll affected --changed <lockfile>` path now yields changed packages.",
         "timebound": "Medium: pure resolver + main.rs adapter + tests."
-      }
+      },
+      "started_at": "2026-07-06T08:52:00.078129Z",
+      "completed_at": "2026-07-06T09:14:12.110985Z"
     },
     {
       "id": "DEOPT-003",

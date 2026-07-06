@@ -2101,8 +2101,21 @@ fn build_registry_from_flag(flag: Option<&str>) -> Option<FactCollectorRegistry>
 
 /// Resolves the set of changed external packages from lockfile arguments.
 ///
-/// Returns an empty set if no lockfile flags are specified (source-file-only mode).
+/// Combines two sources, unioned together:
+/// 1. **Explicit lockfile flags** (`--lockfile-old`/`--lockfile-new` or
+///    `--lockfile-diff`) — unchanged from before F-1.
+/// 2. **Auto-detected manifests in `--changed`** — any changed path that
+///    classifies as a precisely-diffable lockfile ([`soll_cli::manifest`])
+///    is diffed against its base pre-image (`--base`, defaulting to `HEAD`)
+///    without requiring an explicit lockfile flag. This is what closes F-1
+///    for the default `soll affected --changed <lockfile>` / `--base <ref>`
+///    invocations.
+///
+/// Returns an empty set if no lockfile flags are specified and no changed
+/// path is a manifest.
 fn resolve_changed_packages(args: &AffectedArgs) -> Result<HashSet<String>, String> {
+    let mut changed_packages = HashSet::new();
+
     if let (Some(old_path), Some(new_path)) = (&args.lockfile_old, &args.lockfile_new) {
         // Explicit old/new lockfile pair.
         let old_content = std::fs::read_to_string(old_path)
@@ -2112,10 +2125,8 @@ fn resolve_changed_packages(args: &AffectedArgs) -> Result<HashSet<String>, Stri
 
         let old_hashes = parse_and_hash(old_path, &old_content)?;
         let new_hashes = parse_and_hash(new_path, &new_content)?;
-        return Ok(diff_lockfiles(&old_hashes, &new_hashes));
-    }
-
-    if let Some(diff_path) = &args.lockfile_diff {
+        changed_packages.extend(diff_lockfiles(&old_hashes, &new_hashes));
+    } else if let Some(diff_path) = &args.lockfile_diff {
         // Diff current file against git HEAD.
         let new_content = std::fs::read_to_string(diff_path)
             .map_err(|e| format!("failed to read {}: {e}", diff_path.display()))?;
@@ -2123,10 +2134,21 @@ fn resolve_changed_packages(args: &AffectedArgs) -> Result<HashSet<String>, Stri
 
         let old_hashes = parse_and_hash(diff_path, &old_content)?;
         let new_hashes = parse_and_hash(diff_path, &new_content)?;
-        return Ok(diff_lockfiles(&old_hashes, &new_hashes));
+        changed_packages.extend(diff_lockfiles(&old_hashes, &new_hashes));
     }
 
-    Ok(HashSet::new())
+    // Auto-detect manifest changes among --changed paths, no explicit
+    // --lockfile-* flag required (F-1).
+    if !args.changed.is_empty() {
+        let base_ref = args.base.as_deref().unwrap_or("HEAD");
+        let read_base = |p: &Path| git_show_base(base_ref, &p.display().to_string());
+        let read_current = |p: &Path| std::fs::read_to_string(p).ok();
+        let resolution =
+            soll_cli::manifest::resolve_manifest_changes(&args.changed, &read_base, &read_current);
+        changed_packages.extend(resolution.changed_packages);
+    }
+
+    Ok(changed_packages)
 }
 
 /// Parses a lockfile at `path` from `content` and returns composite hashes.
