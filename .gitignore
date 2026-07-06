@@ -4,8 +4,11 @@
 /.repo-cache/
 packages/tests/.oss-cache/
 /.claude/worktrees/
-node_modules/
-**/node_modules/
+# No trailing slash: also matches the symlinked node_modules used by the
+# worktree bootstrap (a symlink, not a directory, so `node_modules/` alone
+# would not match it and `git add -A` could accidentally commit it).
+node_modules
+**/node_modules
 packages/*/dist/
 mutants.out.old/
 docs/plans/.mutants-watermark
