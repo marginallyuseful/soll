@@ -1009,6 +1009,7 @@ dependencies = [
  "oxc_span",
  "rustc-hash",
  "serde_json",
+ "soll-cli",
  "soll-core",
  "soll-discovery",
  "soll-facts",
@@ -2451,6 +2452,7 @@ version = "0.1.0"
 dependencies = [
  "heed",
  "postcard",
+ "rayon",
  "rustc-hash",
  "serde",
  "soll-core",

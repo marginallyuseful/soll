@@ -10,7 +10,7 @@ instead silently pruned).
 
 ---
 
-## F-1 — Lockfile/manifest changes are pruned instead of deopted `missing-deopt`
+## F-1 — Lockfile/manifest changes are pruned instead of deopted `missing-deopt` `RESOLVED`
 
 **Repo:** trpc · **Change:** `c257e87401` — `chore(deps): bump undici 8.0.1 → 8.5.0`
 · **Source:** red-ci (trpc `main` test workflow, reproduced 3/3 locally)
@@ -34,6 +34,52 @@ strict-zero bar: un-coverable constructs deopt-and-warn rather than prune.
 
 **Verification hook.** Re-running the trpc red-ci probe (`c257e87401`) after the
 fix must yield `selected ⊇ {standalone.http2.test.ts}` (sound = true).
+
+**Fix (DONE, F-1 plan `docs/plans/done/f1-lockfile-deopt.json`, DEOPT-001..005).**
+A pure manifest classifier (`soll_cli::manifest::classify`) recognizes JS
+lockfiles, `package.json`, and `Cargo.lock`. `resolve_manifest_changes` diffs a
+changed lockfile's base-vs-current composite hashes (reusing the existing
+`crates/lockfile` machinery) and feeds the result into `changed_packages` —
+automatically, for the default `soll affected --changed <lockfile>` /
+`--base <ref>` paths, no `--lockfile-*` flag required. When a manifest change
+can't be diffed precisely (no base pre-image, `package.json` dependency edit,
+unsupported/unparseable lockfile) it now **deopts**: the manifest's package
+scope (or the whole workspace for a root manifest) is unioned into the
+affected set and a `Deopt` record (`reason`, `path`, `scope`, `precise`) is
+surfaced in the JSON envelope's `data.deopts` — the affected set for a
+manifest-only change can no longer be empty.
+
+A secondary gap surfaced during the empirical rerun: soll's "no explicit
+`--base`" default compares the manifest at `HEAD` against the working-tree
+file, which only has a diff to see when the caller has an *uncommitted*
+edit (the interactive case). The soundness-shadow harness (like most
+CI/replay callers) instead checks out the changed commit as `HEAD` with a
+**clean** working tree and never passes `--base`, so `HEAD` vs. disk
+degenerated to comparing identical content — a false "nothing changed".
+Fixed by falling back to `HEAD`'s parent when the default base and the
+current file are byte-identical and no explicit `--base` was given.
+
+**Before/after (Linux, `scripts/shadow/docker/run-local.ts`, trpc red-ci
+reproduced sample; evidence: `docs/validation/red-ci/f1-resolution-sample.json`):**
+
+| changeId | before (pre-fix) | after (post-fix) |
+|---|---|---|
+| `c257e87401` (undici bump) | sound=false, 0 selected, missed `standalone.http2.test.ts` + `httpSubscriptionLink.test.ts` | sound=true, `standalone.http2.test.ts` selected |
+| `227889ba0e` | sound=false, 84 flips, 31 tests pruned | sound=true, all 84 flips selected |
+| `1bd68a1577` | sound=false, 36 flips pruned | sound=true, all 84 flips selected |
+| `995f3519a3` | sound=false (pruned) | sound=true, flips=0 |
+| `764251efe8` | sound=false (pruned) | sound=true, flips=1 selected |
+| `1e975c46d1` | sound=false (pruned) | sound=true, flips=1 selected |
+| `fa191a4c19` | sound=false, missed `websockets.encoder` | sound=true, flips=1 selected |
+
+**All 7 of 7 previously-unsound F-1 dependency bumps are now sound** (`selected
+⊇ flips` for every candidate), confirmed over 3 of 4 repeated full-batch Docker
+reruns. One rerun showed a single extra flip on `packages/openapi/test/cli.test.ts`
+for `c257e87401` (unrelated to undici/http2) that did not reproduce when that
+candidate was rerun alone or paired with `995f3519a3` in isolation — consistent
+with this suite's already-documented order/environment-induced flakiness (see
+the OpenSSL/ALPN and quarantined-file notes below), not a soll selection
+regression.
 
 ---
 

@@ -2172,7 +2172,29 @@ fn resolve_changed_packages(
     // --lockfile-* flag required (F-1).
     if !args.changed.is_empty() {
         let base_ref = args.base.as_deref().unwrap_or("HEAD");
-        let read_base = |p: &Path| git_show_base(base_ref, &p.display().to_string());
+        let base_explicit = args.base.is_some();
+        let read_base = |p: &Path| {
+            let rel = p.display().to_string();
+            let candidate = git_show_base(base_ref, &rel);
+            // When the caller didn't pin an explicit --base, "HEAD" is only a
+            // useful pre-image for the interactive case (uncommitted working-
+            // tree edit). CI/replay callers check out the changed commit as
+            // HEAD with a clean working tree, so HEAD and disk are identical
+            // and this degenerates to a no-op diff. Detect that and fall back
+            // to HEAD's parent, which is the actual pre-image for a fully
+            // committed change — otherwise a real bump silently looks like no
+            // change at all (F-1 again, one level up).
+            if !base_explicit {
+                if let Some(ref current) = candidate {
+                    if std::fs::read_to_string(p).ok().as_ref() == Some(current) {
+                        if let Some(parent) = git_show_base(&format!("{base_ref}~1"), &rel) {
+                            return Some(parent);
+                        }
+                    }
+                }
+            }
+            candidate
+        };
         let read_current = |p: &Path| std::fs::read_to_string(p).ok();
         let resolution =
             soll_cli::manifest::resolve_manifest_changes(&args.changed, &read_base, &read_current);

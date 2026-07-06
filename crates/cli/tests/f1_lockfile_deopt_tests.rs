@@ -245,3 +245,31 @@ fn f1_lockfile_deopt_empty_deopts_array_for_precise_lockfile_diff() {
         "a precisely-diffable lockfile change must not deopt, got: {deopts:?}"
     );
 }
+
+#[test]
+fn f1_lockfile_deopt_detects_fully_committed_bump_with_clean_working_tree() {
+    // Mirrors the red-CI replay pattern: the harness checks out the bumped
+    // commit as HEAD with NO uncommitted diff and invokes `soll affected
+    // --changed <lockfile>` with no --base flag at all. Diffing "HEAD vs
+    // disk" degenerates to comparing identical content in this case; soll
+    // must still detect the bump by walking back to HEAD's parent.
+    let dir = init_repo_with_lockfile();
+    let root = dir.path();
+
+    std::fs::write(root.join("pnpm-lock.yaml"), pnpm_lock(NEW_LODASH)).unwrap();
+    git(root, &["add", "."]);
+    git(root, &["commit", "-m", "bump lodash"]);
+
+    let envelope = run_soll(root, &["affected", "--changed", "pnpm-lock.yaml"]);
+    let changed_packages = envelope["data"]["changedPackages"]
+        .as_array()
+        .expect("changedPackages must be an array");
+    let names: Vec<&str> = changed_packages
+        .iter()
+        .map(|v| v.as_str().expect("package name must be a string"))
+        .collect();
+    assert!(
+        names.contains(&"lodash"),
+        "expected the fully-committed bump to be detected via HEAD's parent, got: {names:?}"
+    );
+}

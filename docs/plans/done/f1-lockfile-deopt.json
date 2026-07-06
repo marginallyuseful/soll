@@ -129,7 +129,7 @@
     {
       "id": "DEOPT-005",
       "title": "Integration test + empirical red-CI soundness gate",
-      "status": "pending",
+      "status": "done",
       "depends_on": [
         "DEOPT-002",
         "DEOPT-003",
@@ -156,7 +156,9 @@
         "actionable": "Fixture is self-contained; the empirical rerun uses the existing scripts/shadow/docker runner.",
         "relevant": "This is the acceptance bar from the brief — soundness demonstrated on the real failures that exposed F-1.",
         "timebound": "Medium: one integration test + a documented empirical rerun + doc edit."
-      }
+      },
+      "started_at": "2026-07-06T09:43:51.634378Z",
+      "completed_at": "2026-07-06T11:57:39.017052Z"
     }
   ],
   "phases": [
