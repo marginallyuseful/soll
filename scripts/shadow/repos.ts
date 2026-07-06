@@ -71,6 +71,15 @@ export interface RepoConfig {
   testFileGlob: string;
   sources: GroundTruthSource[];
   priorEras?: TestSetupEra[];
+  /**
+   * Exact name (case-insensitive) of the GitHub Actions workflow that runs this
+   * repo's unit-test suite, for red-CI mining via `selectRedCandidates`. Set it
+   * when the workflow name doesn't match the default `/test|ci|check|unit|e2e/`
+   * heuristic, or when that heuristic over-matches a sibling workflow. trpc's
+   * test suite runs in a workflow literally named "main" (its lint workflow
+   * "autofix.ci" spuriously matches /ci/), so the miner needs the exact name.
+   */
+  testWorkflow?: string;
 }
 
 export const REPOS: RepoConfig[] = [
@@ -84,6 +93,23 @@ export const REPOS: RepoConfig[] = [
       'node --loader ts-node/esm ./node_modules/mocha/bin/mocha.js --reporter mocha-junit-reporter --reporter-options mochaFile=shadow-report.xml "packages/**/*.spec.ts"',
     reportGlob: "shadow-report.xml",
     testFileGlob: "packages/**/*.spec.ts",
+    // SHADOW-009 full-span: nest is mocha throughout (since 2017). The pin uses the
+    // ts-node/esm loader (works ~2024+); older commits use the repo's native mocha
+    // (.mocharc + ts-node/register + tsconfig-paths). This priorEra runs the native
+    // mocha under Node 16 with per-checkout npm ci. Node-16 install works back to
+    // ~2021; older (node 8-12) is below the toolchain floor.
+    priorEras: [
+      {
+        name: "mocha-native",
+        until: "2024-01-01",
+        suiteCommand:
+          'npm ci --legacy-peer-deps > /dev/null 2>&1 && npm i -D mocha-junit-reporter --legacy-peer-deps > /dev/null 2>&1 && ./node_modules/.bin/mocha --reporter mocha-junit-reporter --reporter-options mochaFile=shadow-report.xml "packages/**/*.spec.ts"',
+        reportGlob: "shadow-report.xml",
+        testFileGlob: "packages/**/*.spec.ts",
+        reportFormat: "junit",
+        nodeVersion: "16",
+      },
+    ],
     // SHADOW-009: red-ci dropped for nest. Its test suite runs on CircleCI
     // (.circleci/config.yml: `npm run test`), not GitHub Actions — GH only hosts
     // CodeQL/Dependabot/Copilot. The gh-based selectRedCandidates miner cannot
@@ -157,7 +183,8 @@ export const REPOS: RepoConfig[] = [
         suiteCommand:
           "corepack pnpm install --frozen-lockfile > /dev/null 2>&1 && corepack pnpm add -Dw jest-junit > /dev/null 2>&1 && JEST_JUNIT_ADD_FILE_ATTRIBUTE=true corepack pnpm exec jest --filter ./scripts/filter-unit.js --reporters=default --reporters=jest-junit",
         reportGlob: "junit.xml",
-        testFileGlob: "packages/{compiler-core,compiler-dom,compiler-sfc,compiler-ssr,reactivity,runtime-core,runtime-test,server-renderer,shared}/__tests__/**/*.spec.ts",
+        testFileGlob:
+          "packages/{compiler-core,compiler-dom,compiler-sfc,compiler-ssr,reactivity,runtime-core,runtime-test,server-renderer,shared}/__tests__/**/*.spec.ts",
         reportFormat: "junit",
         nodeVersion: "16",
       },
@@ -167,7 +194,8 @@ export const REPOS: RepoConfig[] = [
         suiteCommand:
           "corepack pnpm install --frozen-lockfile > /dev/null 2>&1 && corepack pnpm exec vitest -c vitest.unit.config.ts run --reporter=junit --outputFile=shadow-report.xml",
         reportGlob: "shadow-report.xml",
-        testFileGlob: "packages/{compiler-core,compiler-dom,compiler-sfc,compiler-ssr,reactivity,runtime-core,runtime-test,server-renderer,shared}/__tests__/**/*.spec.ts",
+        testFileGlob:
+          "packages/{compiler-core,compiler-dom,compiler-sfc,compiler-ssr,reactivity,runtime-core,runtime-test,server-renderer,shared}/__tests__/**/*.spec.ts",
         reportFormat: "junit",
         nodeVersion: "16",
       },
@@ -188,10 +216,54 @@ export const REPOS: RepoConfig[] = [
     // set and the selected set are drawn from the same file namespace.
     testFileGlob: "packages/**/*.test.{ts,tsx}",
     // red-ci added during SHADOW-009: trpc's test workflow is named "main"
-    // (selectRedCandidates' /test|ci|.../ pattern doesn't match it; operator
-    // identified it by hand). One reproducible red commit found (undici bump).
+    // (the default /test|ci|.../ pattern doesn't match it and over-matches the
+    // "autofix.ci" lint workflow). testWorkflow pins it so selectRedCandidates
+    // mines the right workflow (F-1 harness follow-up, now implemented).
     sources: ["replay", "red-ci"],
+    testWorkflow: "main",
+    // SHADOW-009 full-span: trpc spans THREE tooling eras. Oldest-first,
+    // resolveSetup picks the first era whose `until` postdates the commit:
+    //  - yarn-jest   (repo birth 2020-07 .. 2022-09-24): yarn 1 workspace +
+    //    jest 26 run from packages/server. Contradicts the earlier "pre-2022
+    //    infeasible" note — jest 26 + yarn 1 install cleanly under Node 16
+    //    with `--ignore-engines` (the Node-14 build wall only bites native
+    //    addons we don't need). This is the deepest feasible floor.
+    //  - jest        (2022-09-24 .. 2023-02-19): pnpm workspace + jest.
+    //  - vitest      (2023-02-19 .. pin): top-level config below.
     priorEras: [
+      {
+        name: "yarn-jest",
+        // yarn.lock was replaced by pnpm-lock.yaml on 2022-09-24; commits before
+        // this used the yarn-1 workspace, so pnpm install would fail on them.
+        until: "2022-09-24",
+        // yarn 1 classic install of the whole workspace. Several env hacks make
+        // legacy trpc build on this arch/runtime:
+        //  - `PATH=$(mise where node@16)/bin:$PATH`: the harness runs suites in a
+        //    LOGIN shell (`sh -lc`) which re-sources the profile and resets Node
+        //    to the machine default (e.g. v25). 2022 trpc pins `engines.node
+        //    ^14.0.0` and its nested preconstruct `yarn build` re-checks engines
+        //    WITHOUT --ignore-engines, so a non-14 default aborts the install.
+        //    Forcing Node 16 (the era runtime) onto PATH inside the command wins
+        //    regardless of the login-shell reset. Requires mise (repo standard).
+        //  - `YARN_IGNORE_ENGINES=1`: belt-and-suspenders so EVERY nested `yarn`
+        //    (incl. the build postinstall) ignores the ^14 constraint under 16.
+        //  - `--ignore-engines`: same, for the top-level install.
+        //  - PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD / PUPPETEER_SKIP_DOWNLOAD: examples/
+        //    run browser-download postinstalls that fail on this arch and abort
+        //    the whole install (→ no node_modules → no junit); no-op them while
+        //    keeping the preconstruct/lerna build that @trpc/* linking needs.
+        // jest-junit is added into packages/server, then jest runs from there
+        // (jest.config rootDir '../').
+        suiteCommand:
+          'export PATH="$(mise where node@16)/bin:$PATH" YARN_IGNORE_ENGINES=1 PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 PUPPETEER_SKIP_DOWNLOAD=1 && yarn install --frozen-lockfile --ignore-engines --network-timeout 600000 > /dev/null 2>&1 && yarn --cwd packages/server add -D jest-junit --ignore-engines > /dev/null 2>&1 && cd packages/server && JEST_JUNIT_ADD_FILE_ATTRIBUTE=true yarn jest --reporters=default --reporters=jest-junit',
+        // jest-junit writes packages/server/junit.xml with file= paths relative to
+        // packages/server (test/…, src/…) -> reportBaseDir maps them repo-relative.
+        reportGlob: "packages/server/junit.xml",
+        reportBaseDir: "packages/server",
+        testFileGlob: "packages/{server,client}/**/*.test.{ts,tsx}",
+        reportFormat: "junit",
+        nodeVersion: "16",
+      },
       {
         name: "jest",
         until: "2023-02-19",
@@ -250,10 +322,7 @@ export interface ResolvedSetup {
  *
  * Does not mutate the input RepoConfig.
  */
-export function resolveSetup(
-  repo: RepoConfig,
-  commitDateIso: string,
-): ResolvedSetup {
+export function resolveSetup(repo: RepoConfig, commitDateIso: string): ResolvedSetup {
   if (!repo.priorEras || repo.priorEras.length === 0) {
     return {
       suiteCommand: repo.suiteCommand,

@@ -6,7 +6,7 @@
  * (reads/writes files) but parameterized so tests can inject paths and deps.
  */
 
-import { readFileSync, writeFileSync, existsSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { ChangeRecord, MissTag } from "./types.ts";
 import type { RepoConfig } from "./repos.ts";
@@ -50,15 +50,18 @@ export async function runRepo(
 
   const records: ChangeRecord[] = [];
   for (const change of changes) {
-    const mergedDeps: ReplayDeps | undefined = deps || quarantine
-      ? { ...deps, quarantine: quarantine ?? deps?.quarantine }
-      : undefined;
+    const mergedDeps: ReplayDeps | undefined =
+      deps || quarantine ? { ...deps, quarantine: quarantine ?? deps?.quarantine } : undefined;
     const record = await replayChange(repo, repoRoot, change.base, change.head, mergedDeps);
     record.changeId = change.changeId;
     record.source = change.source;
     records.push(record);
   }
 
+  // Ensure the output directory exists before writing. Without this, a missing
+  // --out dir crashes writeFileSync with ENOENT only AFTER every (expensive)
+  // replay has run — losing all results.
+  mkdirSync(outDir, { recursive: true });
   const outPath = join(outDir, `${repoName}.json`);
   writeFileSync(outPath, JSON.stringify(records, null, 2) + "\n");
 }

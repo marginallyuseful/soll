@@ -191,6 +191,40 @@ describe("selectRedCandidates", () => {
     ]);
   });
 
+  test("explicit workflow name matches ONLY that workflow (trpc's 'main')", () => {
+    // trpc's test suite runs in a workflow literally named "main", which the
+    // default /test|ci|check|unit|e2e/ pattern misses. Worse, its lint workflow
+    // "autofix.ci" spuriously matches /ci/. An explicit per-repo workflow name
+    // must select exactly that workflow (case-insensitive) and nothing else.
+    const runs: GhRun[] = [
+      {
+        databaseId: 1,
+        headSha: "aaa",
+        conclusion: "failure",
+        workflowName: "main",
+        displayTitle: "",
+      },
+      {
+        databaseId: 2,
+        headSha: "bbb",
+        conclusion: "failure",
+        workflowName: "autofix.ci",
+        displayTitle: "",
+      },
+      {
+        databaseId: 3,
+        headSha: "ccc",
+        conclusion: "failure",
+        workflowName: "CodeQL",
+        displayTitle: "",
+      },
+    ];
+
+    const result = selectRedCandidates(runs, { workflow: "main" });
+
+    expect(result).toEqual([{ runId: 1, headSha: "aaa", workflow: "main" }]);
+  });
+
   test("returns empty array for empty input", () => {
     const runs: GhRun[] = [];
     const result = selectRedCandidates(runs);

@@ -2,8 +2,36 @@ import { describe, test, expect, beforeEach, afterEach } from "bun:test";
 import { mkdtemp, rm, writeFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { generateReport, checkReport } from "../cli.ts";
+import { readFile } from "node:fs/promises";
+import { generateReport, checkReport, runRepo } from "../cli.ts";
 import type { ChangeRecord, MissTag } from "../types.ts";
+
+describe("runRepo", () => {
+  let tmpDir: string;
+
+  beforeEach(async () => {
+    tmpDir = await mkdtemp(join(tmpdir(), "shadow-runrepo-test-"));
+  });
+
+  afterEach(async () => {
+    await rm(tmpDir, { recursive: true, force: true });
+  });
+
+  test("creates the output directory if it does not exist", async () => {
+    // Regression: runRepo used to call writeFileSync into a missing --out dir,
+    // crashing with ENOENT after all (expensive) replays had already run. It
+    // must create the directory tree first. An empty changes list exercises the
+    // write path without needing a git repo or soll.
+    const changesPath = join(tmpDir, "changes.json");
+    await writeFile(changesPath, JSON.stringify([]));
+    const outDir = join(tmpDir, "nested", "results");
+
+    await runRepo("trpc", tmpDir, changesPath, outDir);
+
+    const written = await readFile(join(outDir, "trpc.json"), "utf8");
+    expect(JSON.parse(written)).toEqual([]);
+  });
+});
 
 describe("generateReport + checkReport", () => {
   let tmpDir: string;

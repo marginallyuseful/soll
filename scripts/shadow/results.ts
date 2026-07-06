@@ -109,6 +109,14 @@ export function parseJUnit(xml: string): TestResult[] {
 
     const id = classname && classname.trim().length > 0 ? `${classname}#${name}` : name;
 
+    // Prefer the testcase's own file= over the inherited testsuite file. jest-junit
+    // (JEST_JUNIT_ADD_FILE_ATTRIBUTE=true) names the <testsuite> after the top-level
+    // describe block and puts the real path on each <testcase file=...>, so the
+    // testsuite name is NOT a path. Falling back to currentFile only when the
+    // testcase has no file= keeps vitest/mocha (testsuite-level file) working.
+    const testcaseFile = extractAttribute(openingTag, "file");
+    const resolvedFile = testcaseFile ?? currentFile;
+
     const isSelfClosing = /\/>\s*$/.test(openingTag);
     let testcaseContent: string;
 
@@ -129,7 +137,7 @@ export function parseJUnit(xml: string): TestResult[] {
       status = "skip";
     }
 
-    results.push({ id, status, file: currentFile });
+    results.push({ id, status, file: resolvedFile });
   }
 
   return results;

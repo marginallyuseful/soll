@@ -45,8 +45,16 @@ export interface RedCandidate {
  * @param runs - List of GitHub Actions workflow runs
  * @returns Red candidates, sorted by headSha
  */
-export function selectRedCandidates(runs: GhRun[]): RedCandidate[] {
+export function selectRedCandidates(runs: GhRun[], opts?: { workflow?: string }): RedCandidate[] {
   const testWorkflowPattern = /test|ci|check|unit|e2e/i;
+  // A repo can pin its test workflow by exact name (case-insensitive) via
+  // RepoConfig.testWorkflow. This is REQUIRED when the workflow name doesn't
+  // match the default heuristic (trpc's is literally "main") and/or when the
+  // heuristic would over-match a sibling (trpc's lint workflow "autofix.ci"
+  // matches /ci/). When set, ONLY that workflow is mined.
+  const explicit = opts?.workflow?.toLowerCase();
+  const matchesWorkflow = (name: string): boolean =>
+    explicit !== undefined ? name.toLowerCase() === explicit : testWorkflowPattern.test(name);
   const seen = new Set<string>();
   const candidates: RedCandidate[] = [];
 
@@ -56,8 +64,8 @@ export function selectRedCandidates(runs: GhRun[]): RedCandidate[] {
       continue;
     }
 
-    // Filter 2: Only test/CI workflows
-    if (!testWorkflowPattern.test(run.workflowName)) {
+    // Filter 2: Only the repo's test workflow (explicit name or default pattern)
+    if (!matchesWorkflow(run.workflowName)) {
       continue;
     }
 

@@ -176,6 +176,29 @@ describe("parseJUnit file attribution", () => {
     ]);
   });
 
+  test("jest-junit shape: testcase file attribute wins over describe-label suite name", () => {
+    // jest-junit with JEST_JUNIT_ADD_FILE_ATTRIBUTE=true names the <testsuite>
+    // after the top-level describe block (e.g. "useQuery()") and puts the real
+    // path on each <testcase file=...>. The testcase file must win, otherwise a
+    // failing test in such a suite gets a bogus file id (the describe label),
+    // which soll can never select — a false soundness miss.
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<testsuites>
+  <testsuite name="useQuery()" tests="2">
+    <testcase name="with input" classname="useQuery() with input" file="test/react.test.tsx" time="0.1" />
+    <testcase name="no input" classname="useQuery() no input" file="test/react.test.tsx" time="0.2">
+      <failure message="boom" />
+    </testcase>
+  </testsuite>
+</testsuites>`;
+
+    const results = parseJUnit(xml);
+    expect(results).toEqual([
+      { id: "useQuery() with input#with input", status: "pass", file: "test/react.test.tsx" },
+      { id: "useQuery() no input#no input", status: "fail", file: "test/react.test.tsx" },
+    ]);
+  });
+
   test("mocha shape: testsuite file attribute (absolute path)", () => {
     const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <testsuites>

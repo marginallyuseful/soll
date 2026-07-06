@@ -1,0 +1,136 @@
+# Red-CI backtest — reproduce mined red-CI builds on the CI's own OS (ubuntu).
+#
+# WHY THIS EXISTS: the soundness-shadow red-CI probes only reproduce faithfully on
+# Linux. On macOS the trpc suite fails at both base and head for environment
+# reasons (OpenSSL/ALPN in http2 tests, etc.), so no status *change* is observable
+# and no flips appear. This workflow runs the reproduction on ubuntu-latest —
+# matching trpc's own CI — where a dependency bump that breaks a test produces a
+# real base→head flip that soll's selection must contain.
+#
+# It reads the committed candidate set (docs/validation/red-ci/<repo>-candidates.json,
+# produced by mining the repo's test workflow), shards it across a matrix, and for
+# each red commit runs the suite at base+head, computes flips, runs soll over the
+# diff, and records soundness. Results are uploaded as artifacts (not committed
+# automatically — the operator reviews, then merges into docs/validation/results).
+#
+# Manual only (expensive). Dispatch with the repo and shard count.
+name: Red-CI Backtest
+
+on:
+  workflow_dispatch:
+    inputs:
+      repo:
+        description: "Repo key from scripts/shadow/repos.ts"
+        type: string
+        default: trpc
+      shards:
+        description: "Number of parallel shards"
+        type: string
+        default: "12"
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.gen.outputs.matrix }}
+    steps:
+      - id: gen
+        # Emit [0,1,...,shards-1] for the matrix.
+        run: |
+          n="${{ inputs.shards }}"
+          echo "matrix=$(seq 0 $((n-1)) | jq -R . | jq -cs .)" >> "$GITHUB_OUTPUT"
+
+  backtest:
+    needs: prepare
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJson(needs.prepare.outputs.matrix) }}
+    steps:
+      - name: Checkout soll
+        uses: actions/checkout@v4
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+      - name: Build soll
+        run: cargo build --release --bin soll
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+      - name: Setup Node 24 + corepack
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: corepack enable
+
+      - name: Install shadow harness deps
+        run: bun install --frozen-lockfile
+
+      - name: Clone target repo (full history)
+        run: |
+          url=$(bun -e "const {REPOS}=await import('./scripts/shadow/repos.ts'); const r=REPOS.find(r=>r.name===process.argv[1]); if(!r){process.exit(2)}; console.log(r.url)" "${{ inputs.repo }}")
+          git clone --filter=blob:none "$url" /tmp/target
+          git -C /tmp/target config uploadpack.allowReachableSHA1InWant true || true
+
+      - name: Reproduce red-CI shard ${{ matrix.shard }}
+        env:
+          SOLL_BIN: ${{ github.workspace }}/target/release/soll
+        run: |
+          bun scripts/shadow/red-ci.ts \
+            "${{ inputs.repo }}" \
+            /tmp/target \
+            "docs/validation/red-ci/${{ inputs.repo }}-candidates.json" \
+            "${{ matrix.shard }}" \
+            "${{ inputs.shards }}" \
+            "/tmp/red-out-${{ matrix.shard }}.json" \
+            "docs/validation/quarantine/${{ inputs.repo }}.json" \
+            "origin/main"
+
+      - name: Upload shard results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: red-ci-${{ inputs.repo }}-shard-${{ matrix.shard }}
+          path: /tmp/red-out-${{ matrix.shard }}*.json
+          if-no-files-found: warn
+
+  aggregate:
+    needs: backtest
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - name: Download all shard artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: /tmp/shards
+          pattern: red-ci-${{ inputs.repo }}-shard-*
+          merge-multiple: true
+      - name: Merge + summarize
+        run: |
+          # shellcheck disable=SC2016  # single-quoted JS is intentional (no shell expansion)
+          bun -e '
+            const fs=require("fs");
+            const dir="/tmp/shards";
+            const files=fs.existsSync(dir)?fs.readdirSync(dir).filter(f=>/red-out-\d+\.json$/.test(f)):[];
+            const recs=[]; for(const f of files) recs.push(...JSON.parse(fs.readFileSync(dir+"/"+f,"utf8")));
+            const sound=recs.filter(r=>r.sound).length;
+            const repro=recs.filter(r=>r.flips.length>0);
+            const unsound=recs.filter(r=>!r.sound);
+            fs.writeFileSync("/tmp/red-merged.json", JSON.stringify(recs,null,2)+"\n");
+            console.log(`records=${recs.length} sound=${sound}/${recs.length} reproduced(flips>0)=${repro.length}`);
+            console.log("UNSOUND:", JSON.stringify(unsound.map(r=>({id:r.changeId,misses:r.misses})),null,2));
+          '
+      - name: Upload merged results
+        uses: actions/upload-artifact@v4
+        with:
+          name: red-ci-${{ inputs.repo }}-merged
+          path: /tmp/red-merged.json
+          if-no-files-found: warn

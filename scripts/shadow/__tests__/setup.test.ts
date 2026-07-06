@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { resolveSetup } from "../repos.ts";
+import { resolveSetup, REPOS } from "../repos.ts";
 import type { RepoConfig, TestSetupEra } from "../repos.ts";
 
 describe("resolveSetup", () => {
@@ -205,6 +205,35 @@ describe("resolveSetup", () => {
     const result = resolveSetup(baseConfig, "2023-05-01T10:00:00Z");
 
     expect(result.reportBaseDir).toBeUndefined();
+  });
+
+  describe("trpc registry: three tooling eras", () => {
+    const trpc = REPOS.find((r) => r.name === "trpc")!;
+
+    test("pre-pnpm commits (2021) resolve to the yarn-jest era, NOT a pnpm command", () => {
+      // trpc used yarn.lock until 2022-09-24; running pnpm install against a
+      // yarn workspace would fail. A 2021 commit must resolve to the yarn era.
+      const result = resolveSetup(trpc, "2021-09-01T00:44:53+02:00");
+      expect(result.suiteCommand).toContain("yarn");
+      expect(result.suiteCommand).not.toContain("pnpm");
+      // jest emits paths relative to packages/server (jest.config rootDir '../').
+      expect(result.reportBaseDir).toBe("packages/server");
+      expect(result.reportFormat).toBe("junit");
+    });
+
+    test("pnpm+jest commits (late 2022) resolve to the pnpm-jest era", () => {
+      const result = resolveSetup(trpc, "2022-11-04T10:11:39+01:00");
+      expect(result.suiteCommand).toContain("pnpm");
+      expect(result.suiteCommand).toContain("jest");
+      expect(result.suiteCommand).not.toContain("vitest");
+      expect(result.reportBaseDir).toBe("packages/server");
+    });
+
+    test("vitest-era commits (2025) resolve to the top-level vitest config", () => {
+      const result = resolveSetup(trpc, "2025-06-01T00:00:00Z");
+      expect(result.suiteCommand).toContain("vitest");
+      expect(result.reportBaseDir).toBeUndefined();
+    });
   });
 
   test("returns undefined reportBaseDir when commit date is after all eras", () => {
