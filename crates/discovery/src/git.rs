@@ -740,6 +740,10 @@ fn resolve_git_dir(root: &Path) -> Option<PathBuf> {
 /// `~N` suffix (first-parent ancestor walk), e.g. `"HEAD~1"`. Falls back
 /// to [`resolve_ref_to_oid`] (direct ref, hex SHA, branch, or tag name)
 /// when there is no `~` suffix.
+///
+/// For `~N` syntax: returns the Nth first-parent ancestor ONLY if exactly
+/// N ancestors exist in the history. Returns `None` if the commit chain is
+/// shorter than N (e.g. `HEAD~5` in a 2-commit repo returns `None`).
 fn resolve_rev_to_oid(odb: &GitOdb, rev: &str) -> Option<[u8; 20]> {
     if let Some((base, n_str)) = rev.split_once('~') {
         let n: u32 = n_str.parse().ok()?;
@@ -747,9 +751,15 @@ fn resolve_rev_to_oid(odb: &GitOdb, rev: &str) -> Option<[u8; 20]> {
         if n == 0 {
             return Some(base_oid);
         }
-        return odb.walk_ancestors(&base_oid, n).into_iter().last();
+        let ancestors = odb.walk_ancestors(&base_oid, n);
+        if ancestors.len() == n as usize {
+            ancestors.last().copied()
+        } else {
+            None
+        }
+    } else {
+        resolve_ref_to_oid(odb, Path::new(""), rev)
     }
-    resolve_ref_to_oid(odb, Path::new(""), rev)
 }
 
 fn resolve_ref_to_oid(odb: &GitOdb, _root: &Path, refname: &str) -> Option<[u8; 20]> {
