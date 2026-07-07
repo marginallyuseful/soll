@@ -870,7 +870,21 @@ jobs:
           path: ~/.cache/ms-playwright
 
       - name: Install Playwright browsers
-        run: bunx playwright install chromium
+        # Must run from sites/landing: `bunx playwright` resolves whatever
+        # `playwright` version is reachable from the CURRENT working directory
+        # (a floating/latest version at the repo root, since nothing there
+        # depends on `playwright`), not the version actually used by `bun run
+        # test:e2e` below (which resolves sites/landing's pinned
+        # `@playwright/test`). A root-run install can therefore download a
+        # browser revision that doesn't match the pinned CLI's expected
+        # revision, producing "Executable doesn't exist" at test time even
+        # though a browser WAS installed -- just the wrong one. Running from
+        # sites/landing resolves the same pinned version the tests use.
+        # --force additionally guards against a stale/partial sticky-disk
+        # cache (see .github/actions/stickydisk: the post-job commit is
+        # skipped on failure, so a bad cache can otherwise persist across
+        # retries) by always re-materializing the browser binary.
+        run: cd sites/landing && bunx playwright install --force chromium
 
       - name: Run Playwright tests
         run: cd sites/landing && bun run test:e2e
