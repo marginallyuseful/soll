@@ -165,3 +165,30 @@ fn napi_get_affected_files_honours_manifest_deopt_config_toggle() {
         result.affected_files
     );
 }
+
+#[test]
+fn napi_get_affected_files_detects_committed_bump_on_default_branch() {
+    let dir = init_repo_with_lockfile();
+    let root = dir.path();
+
+    // Bump the lockfile to 4.17.21 AND COMMIT it (clean working tree, still on main).
+    // This makes merge-base(main) == HEAD, so without the ~1 fallback,
+    // base content == disk content → no diff → empty affected set.
+    fs::write(root.join("pnpm-lock.yaml"), pnpm_lock("4.17.21")).unwrap();
+    git(root, &["add", "pnpm-lock.yaml"]);
+    git(root, &["commit", "-m", "bump lodash to 4.17.21"]);
+
+    let scope = build(root);
+    let result = scope.get_affected_files(&["pnpm-lock.yaml".to_string()]);
+
+    let paths: Vec<&str> = result
+        .affected_files
+        .iter()
+        .map(|f| f.path.as_str())
+        .collect();
+    assert!(
+        paths.contains(&"a.ts"),
+        "a.ts imports lodash, so it must be affected by the committed lockfile bump \
+         via the ~1 degenerate-base fallback, got: {paths:?}"
+    );
+}

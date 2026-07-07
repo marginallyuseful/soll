@@ -295,9 +295,25 @@ impl SollInner {
 
         let read_base = |p: &Path| {
             let rel = p.to_string_lossy().to_string();
-            merge_base
-                .as_deref()
-                .and_then(|base| GitSourceDiscovery::read_file_at_rev(&self.root, base, &rel))
+            let base = merge_base.as_deref()?;
+            let candidate = GitSourceDiscovery::read_file_at_rev(&self.root, base, &rel);
+            // Degenerate-base fallback (mirrors the CLI's HEAD~1 recovery): running on
+            // the default branch itself makes the merge-base == HEAD, so a committed
+            // manifest bump reads identical content at base and on disk — a false
+            // "nothing changed". Fall back to the merge-base's first parent, the real
+            // pre-image for the just-merged change. Only fires when base == disk, which
+            // for a manifest the caller reported as changed is precisely the on-default-
+            // branch case.
+            if let Some(ref current) = candidate {
+                if std::fs::read_to_string(self.root.join(p)).ok().as_ref() == Some(current) {
+                    if let Some(parent) =
+                        GitSourceDiscovery::read_file_at_rev(&self.root, &format!("{base}~1"), &rel)
+                    {
+                        return Some(parent);
+                    }
+                }
+            }
+            candidate
         };
         let read_current = |p: &Path| std::fs::read_to_string(self.root.join(p)).ok();
 

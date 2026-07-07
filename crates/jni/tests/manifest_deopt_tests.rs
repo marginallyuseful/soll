@@ -75,3 +75,33 @@ fn jni_get_affected_files_selects_importer_of_bumped_lockfile_package() {
         "a.ts imports lodash, so it must be affected by the lockfile bump via the JNI path, got: {paths:?}"
     );
 }
+
+#[test]
+fn jni_get_affected_files_detects_committed_bump_on_default_branch() {
+    let dir = init_repo_with_lockfile();
+    let root = dir.path();
+
+    // Bump the lockfile to 4.17.21 AND COMMIT it (clean working tree, still on main).
+    // This makes merge-base(main) == HEAD, so without the ~1 fallback,
+    // base content == disk content → no diff → empty affected set.
+    fs::write(root.join("pnpm-lock.yaml"), pnpm_lock("4.17.21")).unwrap();
+    git(root, &["add", "pnpm-lock.yaml"]);
+    git(root, &["commit", "-m", "bump lodash to 4.17.21"]);
+
+    let root_str = root.to_string_lossy().to_string();
+    let files = vec![root.join("a.ts").to_string_lossy().to_string()];
+    let (scope, _result) = SollJni::build(&root_str, &files, &OsFs);
+
+    let result = scope.get_affected_files(&["pnpm-lock.yaml".to_string()]);
+    let paths: Vec<&str> = result
+        .affected_files
+        .iter()
+        .map(|f| f.path.as_str())
+        .collect();
+
+    assert!(
+        paths.contains(&"a.ts"),
+        "a.ts imports lodash, so it must be affected by the committed lockfile bump \
+         via the ~1 degenerate-base fallback, got: {paths:?}"
+    );
+}
