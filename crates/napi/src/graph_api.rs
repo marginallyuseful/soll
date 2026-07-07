@@ -270,7 +270,12 @@ impl SollInner {
     /// already uses to compute the changed-file set in the first place),
     /// via [`GitSourceDiscovery::read_file_at_rev`] -- an in-process git
     /// object database read, not a `git` subprocess, since this runs on the
-    /// `getAffectedFiles` hot path.
+    /// `getAffectedFiles` hot path. When running on the default branch itself
+    /// the merge-base is HEAD, so a committed bump would read identical
+    /// content at base and on disk; a degenerate-base fallback then re-reads
+    /// at the merge-base's first parent (`{base}~1`) to recover the real
+    /// pre-image. Deopt-scope resolution is shared with the CLI/jni paths via
+    /// [`AffectedSet::apply_deopts`], but this base selection is napi/jni-specific.
     fn resolve_manifest_changes(
         &self,
         changed_files: &[String],

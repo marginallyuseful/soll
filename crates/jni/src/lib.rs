@@ -214,9 +214,14 @@ impl SollJni {
     ///
     /// F-1: also auto-detects dependency-manifest changes among
     /// `changed_files` (lockfiles, package.json, ...), diffing or
-    /// conservatively deopting them the same way the CLI and napi paths do
-    /// -- `AffectedSet::apply_deopts` centralises deopt-scope resolution so
-    /// all three consumption surfaces behave identically.
+    /// conservatively deopting them. The manifest resolver
+    /// (`soll_lockfile::manifest::resolve_manifest_changes`) and deopt-SCOPE
+    /// resolution (`AffectedSet::apply_deopts`) are shared verbatim with the
+    /// CLI and napi paths, so all three select the same files for a given
+    /// diff/deopt. Base pre-image SELECTION, however, is context-specific:
+    /// the CLI reads `--base`/`HEAD` (with a `~1` degenerate fallback), while
+    /// napi and jni read the merge-base with the default branch (also with a
+    /// `~1` degenerate fallback) -- see `resolve_manifest_changes`.
     fn compute_affected(&self, changed_files: &[String]) -> AffectedSet {
         let changed_ids: Vec<FileId> = changed_files
             .iter()
