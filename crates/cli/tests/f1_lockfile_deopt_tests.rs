@@ -362,3 +362,102 @@ fn f1_lockfile_deopt_base_flag_only_detects_committed_lockfile_bump() {
         "--base-only invocation must detect the committed lockfile bump, got: {names:?}"
     );
 }
+
+#[test]
+fn f1_lockfile_deopt_base_mode_package_json_edit_deopts_to_correct_package_scope() {
+    let dir = init_monorepo();
+    let root = dir.path();
+
+    // Tag the initial commit for a stable base ref (use a different name
+    // from the branch to avoid git ref ambiguity).
+    git(root, &["tag", "baseline"]);
+
+    // Edit packages/foo/package.json dependency field and commit it.
+    std::fs::write(
+        root.join("packages/foo/package.json"),
+        "{\"name\":\"foo\",\"dependencies\":{\"lodash\":\"4.17.21\"}}\n",
+    )
+    .unwrap();
+    git(root, &["add", "."]);
+    git(root, &["commit", "-m", "edit foo package.json"]);
+
+    // Invoke with --base baseline (NO --changed) so changed files come from git.
+    let envelope = run_soll(root, &["affected", "--base", "baseline"]);
+    let paths = affected_paths(&envelope);
+
+    // Check deopt scope is root-relative (NOT absolute).
+    let deopts = envelope["data"]["deopts"]
+        .as_array()
+        .expect("deopts must be an array");
+    assert_eq!(
+        deopts.len(),
+        1,
+        "expected exactly one deopt record, got: {deopts:?}"
+    );
+    let scope = deopts[0]["scope"].as_str().expect("scope must be a string");
+    assert_eq!(
+        scope, "package:packages/foo",
+        "deopt scope must be root-relative, not absolute, got: {scope}"
+    );
+
+    // Verify the affected set is scoped to packages/foo (not empty, not over-selected).
+    assert!(
+        !paths.is_empty(),
+        "package.json dependency edit must never prune to an empty affected set"
+    );
+    assert!(
+        paths.iter().any(|p| p == "packages/foo/index.ts"),
+        "expected packages/foo/index.ts in the deopt-scoped affected set, got: {paths:?}"
+    );
+    assert!(
+        !paths.iter().any(|p| p == "packages/bar/index.ts"),
+        "package-scoped deopt must not over-select an unrelated package, got: {paths:?}"
+    );
+}
+
+#[test]
+fn f1_lockfile_deopt_base_mode_new_lockfile_no_base_deopts_to_workspace() {
+    let dir = init_monorepo();
+    let root = dir.path();
+
+    // Tag the initial commit for a stable base ref.
+    git(root, &["tag", "baseline"]);
+
+    // Add a brand-new root lockfile (no base pre-image) and commit it.
+    std::fs::write(root.join("pnpm-lock.yaml"), pnpm_lock(NEW_LODASH)).unwrap();
+    git(root, &["add", "."]);
+    git(root, &["commit", "-m", "add pnpm-lock.yaml"]);
+
+    // Invoke with --base baseline (NO --changed) so changed files come from git.
+    let envelope = run_soll(root, &["affected", "--base", "baseline"]);
+    let paths = affected_paths(&envelope);
+
+    // Check deopt scope is root-relative (NOT absolute) and covers workspace.
+    let deopts = envelope["data"]["deopts"]
+        .as_array()
+        .expect("deopts must be an array");
+    assert_eq!(
+        deopts.len(),
+        1,
+        "expected exactly one deopt record, got: {deopts:?}"
+    );
+    let scope = deopts[0]["scope"].as_str().expect("scope must be a string");
+    assert!(
+        !scope.starts_with('/'),
+        "deopt scope must be root-relative, not absolute, got: {scope}"
+    );
+
+    // Verify the affected set is non-empty and covers workspace files.
+    assert!(
+        !paths.is_empty(),
+        "a lockfile change with no base pre-image must never prune to an empty affected set"
+    );
+    assert!(
+        paths.iter().any(|p| p == "packages/foo/index.ts"),
+        "expected workspace-scoped deopt to cover packages/foo/index.ts, got: {paths:?}"
+    );
+    assert!(
+        paths.iter().any(|p| p == "packages/bar/index.ts"),
+        "expected workspace-scoped deopt to cover packages/bar/index.ts, got: {paths:?}"
+    );
+}

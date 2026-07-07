@@ -2129,19 +2129,39 @@ fn resolve_changed_packages(
     let mut deopts: Vec<soll_lockfile::manifest::Deopt> = Vec::new();
 
     if manifest_deopt_enabled && !changed.is_empty() {
+        // Normalize changed paths to root-relative before passing to
+        // resolve_manifest_changes. The input `changed` may contain:
+        // - Explicit `--changed` paths (as-typed, usually root-relative but
+        //   could be absolute if the user passed absolute paths), OR
+        // - `snapshot.changed_files` from `--base` mode, which are ABSOLUTE
+        //   paths (see `crates/discovery/src/git.rs`: `compute_changed`).
+        // We must normalize to root-relative so `deopt_scope_for` in
+        // `manifest.rs` produces root-relative scopes that match graph node
+        // paths in `apply_deopts`.
+        let normalized: Vec<PathBuf> = changed
+            .iter()
+            .filter_map(|p| {
+                let abs = if p.is_absolute() {
+                    p.to_path_buf()
+                } else {
+                    cwd.join(p)
+                };
+                soll_core::path::RootRelativePath::from_absolute(&abs, root)
+                    .map(|rel| PathBuf::from(rel.as_str()))
+            })
+            .collect();
+
+        if normalized.is_empty() {
+            return (changed_packages, deopts);
+        }
+
         let base_ref = base.unwrap_or("HEAD");
         let base_explicit = base.is_some();
         let read_base = |p: &Path| {
-            // Bug 1 fix: snapshot.changed_files contains absolute paths, but
-            // git_show_base requires root-relative paths. Convert via
-            // RootRelativePath to match what git show expects.
-            let abs = if p.is_absolute() {
-                p.to_path_buf()
-            } else {
-                cwd.join(p)
-            };
-            let rel = soll_core::path::RootRelativePath::from_absolute(&abs, root)?;
-            let candidate = git_show_base(base_ref, rel.as_str());
+            // The input `p` is now root-relative (from the normalized vec).
+            // Pass it directly to git_show_base, which expects root-relative paths.
+            let p_str = p.to_string_lossy();
+            let candidate = git_show_base(base_ref, &p_str);
 
             // When the caller didn't pin an explicit --base, "HEAD" is only a
             // useful pre-image for the interactive case (uncommitted working-
@@ -2153,9 +2173,9 @@ fn resolve_changed_packages(
             // change at all (F-1 again, one level up).
             if !base_explicit {
                 if let Some(ref current) = candidate {
-                    if std::fs::read_to_string(p).ok().as_ref() == Some(current) {
-                        if let Some(parent) = git_show_base(&format!("{base_ref}~1"), rel.as_str())
-                        {
+                    let disk_path = root.join(p);
+                    if std::fs::read_to_string(&disk_path).ok().as_ref() == Some(current) {
+                        if let Some(parent) = git_show_base(&format!("{base_ref}~1"), &p_str) {
                             return Some(parent);
                         }
                     }
@@ -2163,9 +2183,15 @@ fn resolve_changed_packages(
             }
             candidate
         };
-        let read_current = |p: &Path| std::fs::read_to_string(p).ok();
-        let resolution =
-            soll_lockfile::manifest::resolve_manifest_changes(changed, &read_base, &read_current);
+        let read_current = |p: &Path| {
+            // The input `p` is root-relative; join with root to read from disk.
+            std::fs::read_to_string(root.join(p)).ok()
+        };
+        let resolution = soll_lockfile::manifest::resolve_manifest_changes(
+            &normalized,
+            &read_base,
+            &read_current,
+        );
         changed_packages.extend(resolution.changed_packages);
         deopts.extend(resolution.deopts);
     }
