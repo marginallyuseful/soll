@@ -1,0 +1,15 @@
+{
+  "session_id": "pi-ephemeral-24775-aWxlLWRlb3B0",
+  "transcript_path": "/Users/mario.nebl/Development/personal/soll/.worktrees/f1-lockfile-deopt",
+  "hook_event_name": "PreToolUse",
+  "tool_name": "MultiEdit",
+  "tool_input": {
+    "file_path": "crates/integration-tests/tests/lockfile_deopt_test.rs",
+    "edits": [
+      {
+        "old_string": "    assert!(\n        !affected.is_affected(bar_id),\n        \"a package-scoped deopt must not over-select an unrelated package\"\n    );\n}",
+        "new_string": "    assert!(\n        !affected.is_affected(bar_id),\n        \"a package-scoped deopt must not over-select an unrelated package\"\n    );\n}\n\n#[test]\nfn package_json_edit_propagates_to_cross_package_importers() {\n    let root = Path::new(\"/project\");\n    let mut fs = MemoryFs::new();\n    fs.add_file(\"/project/packages/foo/index.ts\", \"export const foo = 1;\\n\");\n    fs.add_file(\n        \"/project/packages/bar/consumer.ts\",\n        \"import { foo } from '../foo/index';\\nexport const useFoo = () => foo;\\n\",\n    );\n\n    let files: Vec<PathBuf> = vec![\n        \"/project/packages/foo/index.ts\".into(),\n        \"/project/packages/bar/consumer.ts\".into(),\n    ];\n    let (graph, interner) = build_graph(root, &fs, &files);\n\n    let changed = vec![PathBuf::from(\"packages/foo/package.json\")];\n    let read_base = |_: &Path| Some(\"{}\".to_string());\n    let read_current = |_: &Path| Some(\"{}\".to_string());\n    let resolution =\n        soll_lockfile::manifest::resolve_manifest_changes(&changed, &read_base, &read_current);\n\n    assert_eq!(\n        resolution.deopts.len(),\n        1,\n        \"package.json edits always deopt\"\n    );\n    assert_eq!(\n        resolution.deopts[0].scope,\n        soll_lockfile::manifest::DeoptScope::Package(\"packages/foo\".to_string())\n    );\n\n    // Apply deopts using the production code path.\n    let mut affected = AffectedSet::compute_with_deps(&[], &resolution.changed_packages, &graph);\n    affected.apply_deopts(&graph, &resolution.deopts);\n\n    let foo_id = file_id(&interner, \"packages/foo/index.ts\");\n    let bar_id = file_id(&interner, \"packages/bar/consumer.ts\");\n    assert!(\n        affected.is_affected(foo_id),\n        \"package.json edit must cover its own package's files\"\n    );\n    assert!(\n        affected.is_affected(bar_id),\n        \"bar imports foo, so a package.json change in foo must propagate to bar (F-1 soundness)\"\n    );\n}"
+      }
+    ]
+  }
+}

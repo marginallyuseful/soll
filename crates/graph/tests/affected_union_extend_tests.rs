@@ -82,3 +82,43 @@ fn apply_deopts_package_scope_only_covers_that_package() {
     assert!(affected.is_affected(id_foo));
     assert!(!affected.is_affected(id_bar));
 }
+
+#[test]
+fn apply_deopts_package_scope_propagates_to_external_importers() {
+    use soll_graph::types::{EdgeKind, FileEdge};
+
+    let mut interner = Interner::new();
+    let mut graph = ImportGraph::new();
+
+    let id_foo = add_file(&mut graph, &mut interner, "packages/foo/index.ts");
+    let id_bar = add_file(&mut graph, &mut interner, "packages/bar/consumer.ts");
+
+    // bar imports foo — bar is an external importer of foo.
+    graph.add_edge(FileEdge {
+        from: id_bar,
+        to: id_foo,
+        kind: EdgeKind::Resolved,
+        is_type_only: false,
+        symbol_flow: None,
+        raw_specifier: None,
+    });
+
+    let mut affected = AffectedSet::compute(&[], &graph);
+    let deopts = vec![soll_lockfile::manifest::Deopt {
+        reason: "package.json change affects runtime behavior".to_string(),
+        path: "packages/foo/package.json".to_string(),
+        scope: soll_lockfile::manifest::DeoptScope::Package("packages/foo".to_string()),
+        precise: false,
+    }];
+
+    affected.apply_deopts(&graph, &deopts);
+
+    assert!(
+        affected.is_affected(id_foo),
+        "foo must be affected by its own package.json deopt"
+    );
+    assert!(
+        affected.is_affected(id_bar),
+        "bar imports foo, so a package.json change in foo must propagate to bar (F-1 soundness)"
+    );
+}

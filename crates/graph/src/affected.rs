@@ -303,35 +303,45 @@ impl AffectedSet {
     /// change cannot be diffed precisely, its package/workspace scope is
     /// resolved to a set of file ids and unioned in here so the manifest
     /// change is never left with an empty (silently pruned) affected set.
-    /// This bypasses BFS propagation entirely — the extra files are added
-    /// verbatim, since a deopt scope is already an over-selection by design.
     pub fn union_extend(&mut self, extra: impl IntoIterator<Item = FileId>) {
         self.files.extend(extra);
     }
 
     /// Applies conservative-deopt records to this affected set.
     ///
-    /// For each Deopt, unions in every graph file covered by its scope: all
-    /// files for Workspace scope, or files whose path starts with the
-    /// package prefix for Package scope. Centralizes deopt-scope resolution
-    /// so every caller (CLI, napi) applies deopts identically.
+    /// For each Deopt, resolves its scope to a set of seed file ids (all files
+    /// for Workspace scope, or files whose path starts with the package prefix
+    /// for Package scope), propagates those seeds through the reverse-dependency
+    /// graph via BFS (using [`compute`](AffectedSet::compute)), and unions the
+    /// full closure into this set. This ensures that package-scope deopts correctly
+    /// propagate to external importers — a dependency-manifest change in
+    /// `packages/foo/package.json` affects not just foo's files, but also any file
+    /// outside foo that imports foo (e.g. `packages/bar/consumer.ts`). Without
+    /// propagation, cross-package dependents would be incorrectly pruned,
+    /// reintroducing the false-negative F-1 forbids.
+    ///
+    /// For Workspace scope, seeding all nodes and running BFS yields all files
+    /// (same result as verbatim union), so behavior there is unchanged.
+    ///
+    /// Centralizes deopt-scope resolution so every caller (CLI, napi) applies
+    /// deopts identically.
     pub fn apply_deopts(&mut self, graph: &ImportGraph, deopts: &[soll_lockfile::manifest::Deopt]) {
         for deopt in deopts {
-            match &deopt.scope {
+            let seeds: Vec<FileId> = match &deopt.scope {
                 soll_lockfile::manifest::DeoptScope::Workspace => {
-                    let extra: Vec<FileId> = graph.nodes().map(|n| n.file_id).collect();
-                    self.union_extend(extra);
+                    graph.nodes().map(|n| n.file_id).collect()
                 }
                 soll_lockfile::manifest::DeoptScope::Package(prefix) => {
                     let prefix_with_slash = format!("{prefix}/");
-                    let extra: Vec<FileId> = graph
+                    graph
                         .nodes()
                         .filter(|n| n.path.as_str().starts_with(&prefix_with_slash))
                         .map(|n| n.file_id)
-                        .collect();
-                    self.union_extend(extra);
+                        .collect()
                 }
-            }
+            };
+            let closure = Self::compute(&seeds, graph);
+            self.union_extend(closure.all_files().iter().copied());
         }
     }
 }

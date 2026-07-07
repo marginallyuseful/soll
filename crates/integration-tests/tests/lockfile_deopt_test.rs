@@ -121,22 +121,9 @@ fn package_json_edit_deopts_to_package_scope() {
         soll_lockfile::manifest::DeoptScope::Package("packages/foo".to_string())
     );
 
-    // Mirror run_affected's scope-union step (main.rs) against the real graph.
+    // Apply deopts using the production code path.
     let mut affected = AffectedSet::compute_with_deps(&[], &resolution.changed_packages, &graph);
-    match &resolution.deopts[0].scope {
-        soll_lockfile::manifest::DeoptScope::Package(prefix) => {
-            let prefix_with_slash = format!("{prefix}/");
-            let extra: Vec<FileId> = graph
-                .nodes()
-                .filter(|n| n.path.as_str().starts_with(&prefix_with_slash))
-                .map(|n| n.file_id)
-                .collect();
-            affected.union_extend(extra);
-        }
-        soll_lockfile::manifest::DeoptScope::Workspace => {
-            unreachable!("expected a package-scoped deopt")
-        }
-    }
+    affected.apply_deopts(&graph, &resolution.deopts);
 
     let foo_id = file_id(&interner, "packages/foo/index.ts");
     let bar_id = file_id(&interner, "packages/bar/index.ts");
@@ -147,5 +134,53 @@ fn package_json_edit_deopts_to_package_scope() {
     assert!(
         !affected.is_affected(bar_id),
         "a package-scoped deopt must not over-select an unrelated package"
+    );
+}
+
+#[test]
+fn package_json_edit_propagates_to_cross_package_importers() {
+    let root = Path::new("/project");
+    let mut fs = MemoryFs::new();
+    fs.add_file("/project/packages/foo/index.ts", "export const foo = 1;\n");
+    fs.add_file(
+        "/project/packages/bar/consumer.ts",
+        "import { foo } from '../foo/index';\nexport const useFoo = () => foo;\n",
+    );
+
+    let files: Vec<PathBuf> = vec![
+        "/project/packages/foo/index.ts".into(),
+        "/project/packages/bar/consumer.ts".into(),
+    ];
+    let (graph, interner) = build_graph(root, &fs, &files);
+
+    let changed = vec![PathBuf::from("packages/foo/package.json")];
+    let read_base = |_: &Path| Some("{}".to_string());
+    let read_current = |_: &Path| Some("{}".to_string());
+    let resolution =
+        soll_lockfile::manifest::resolve_manifest_changes(&changed, &read_base, &read_current);
+
+    assert_eq!(
+        resolution.deopts.len(),
+        1,
+        "package.json edits always deopt"
+    );
+    assert_eq!(
+        resolution.deopts[0].scope,
+        soll_lockfile::manifest::DeoptScope::Package("packages/foo".to_string())
+    );
+
+    // Apply deopts using the production code path.
+    let mut affected = AffectedSet::compute_with_deps(&[], &resolution.changed_packages, &graph);
+    affected.apply_deopts(&graph, &resolution.deopts);
+
+    let foo_id = file_id(&interner, "packages/foo/index.ts");
+    let bar_id = file_id(&interner, "packages/bar/consumer.ts");
+    assert!(
+        affected.is_affected(foo_id),
+        "package.json edit must cover its own package's files"
+    );
+    assert!(
+        affected.is_affected(bar_id),
+        "bar imports foo, so a package.json change in foo must propagate to bar (F-1 soundness)"
     );
 }
