@@ -188,9 +188,22 @@ pub fn resolve_manifest_changes(
             continue;
         };
 
-        resolution
-            .changed_packages
-            .extend(diff_lockfiles(&old_hashes, &new_hashes));
+        let diff = diff_lockfiles(&old_hashes, &new_hashes);
+
+        // Bug 2 fix: when lockfile content differs but produces no precise diff
+        // (e.g., formatting-only change), emit a conservative deopt rather than
+        // silently dropping the change. Only skip the deopt when content is
+        // byte-identical (genuinely unchanged).
+        if diff.is_empty() && base_content != current_content {
+            resolution.deopts.push(Deopt {
+                reason: "lockfile changed but no package-level diff detected".to_string(),
+                path: path.display().to_string(),
+                scope: deopt_scope_for(path),
+                precise: false,
+            });
+        } else {
+            resolution.changed_packages.extend(diff);
+        }
     }
 
     resolution
@@ -353,5 +366,31 @@ mod tests {
         let resolution = resolve_manifest_changes(&changed, &read_base, &read_current);
         assert_eq!(resolution.deopts.len(), 1);
         assert_eq!(resolution.deopts[0].scope, DeoptScope::Workspace);
+    }
+
+    #[test]
+    fn resolve_manifest_changes_byte_differs_but_empty_diff_deopts() {
+        // Bug 2 test: lockfile content changed but composite hash diff is empty
+        // (e.g., formatting-only change). Must emit a deopt, not silently drop.
+        let changed = vec![std::path::PathBuf::from("pnpm-lock.yaml")];
+        let base_content = "lockfileVersion: '9.0'\npackages:\n  lodash@4.17.21:\n    resolution: {integrity: sha512-same==}\n";
+        let current_content = "lockfileVersion: '9.0'\npackages:\n  lodash@4.17.21: {resolution: {integrity: sha512-same==}}\n"; // Same package, different formatting
+        let read_base = |_: &Path| Some(base_content.to_string());
+        let read_current = |_: &Path| Some(current_content.to_string());
+        let resolution = resolve_manifest_changes(&changed, &read_base, &read_current);
+
+        // Should produce neither precise packages (diff is empty) nor be silent:
+        // must emit a deopt for the manifest change that couldn't be attributed.
+        assert!(
+            resolution.changed_packages.is_empty(),
+            "expected no precise packages for formatting-only change"
+        );
+        assert_eq!(
+            resolution.deopts.len(),
+            1,
+            "expected exactly one deopt for byte-diff with empty precise diff"
+        );
+        assert_eq!(resolution.deopts[0].path, "pnpm-lock.yaml");
+        assert!(!resolution.deopts[0].precise);
     }
 }

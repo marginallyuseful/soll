@@ -449,11 +449,8 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
         config.enable_provision(name)?;
     }
 
-    // Resolve changed packages / deopts now that config is loaded: manifest
-    // auto-detection (F-1) is gated solely by `[affected] manifest-deopt` in
-    // soll.toml — there is no CLI flag.
-    let (changed_packages, deopts) =
-        resolve_changed_packages(&args, config.affected.manifest_deopt);
+    // Capture manifest-deopt config before config is moved into build_graph.
+    let manifest_deopt_enabled = config.affected.manifest_deopt;
 
     // Build the plugin registry with defaults and config-driven overrides.
     // Load generated plugin config from the raw TOML (if present) so the
@@ -501,6 +498,18 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
     } else {
         snapshot.changed_files.unwrap_or_default()
     };
+
+    // Resolve changed packages / deopts from the authoritative changed-file
+    // set (either explicit --changed paths or git-discovered files from --base).
+    // Manifest auto-detection (F-1) is gated solely by `[affected] manifest-deopt`
+    // in soll.toml — there is no CLI flag.
+    let (changed_packages, deopts) = resolve_changed_packages(
+        &changed_file_paths,
+        args.base.as_deref(),
+        manifest_deopt_enabled,
+        &graph_input.root,
+        &cwd,
+    );
 
     // Collect soft errors from the graph build diagnostics.
     let mut errors: Vec<CliError> = build_result
@@ -2099,7 +2108,7 @@ fn build_registry_from_flag(flag: Option<&str>) -> Option<FactCollectorRegistry>
 ///
 /// Any changed path that classifies as a precisely-diffable lockfile
 /// ([`soll_lockfile::manifest`]) is diffed against its base pre-image
-/// (`--base`, defaulting to `HEAD`) with no explicit lockfile flag needed —
+/// (from `base`, defaulting to `HEAD`) with no explicit lockfile flag needed —
 /// this is what closes F-1 for the default `soll affected --changed
 /// <lockfile>` / `--base <ref>` invocations. Manifests that cannot be
 /// diffed precisely are returned as [`Deopt`](soll_lockfile::manifest::Deopt)
@@ -2110,18 +2119,30 @@ fn build_registry_from_flag(flag: Option<&str>) -> Option<FactCollectorRegistry>
 /// When `manifest_deopt_enabled` is `false`, returns empty results
 /// unconditionally (opting fully out of F-1 handling).
 fn resolve_changed_packages(
-    args: &AffectedArgs,
+    changed: &[PathBuf],
+    base: Option<&str>,
     manifest_deopt_enabled: bool,
+    root: &Path,
+    cwd: &Path,
 ) -> (HashSet<String>, Vec<soll_lockfile::manifest::Deopt>) {
     let mut changed_packages = HashSet::new();
     let mut deopts: Vec<soll_lockfile::manifest::Deopt> = Vec::new();
 
-    if manifest_deopt_enabled && !args.changed.is_empty() {
-        let base_ref = args.base.as_deref().unwrap_or("HEAD");
-        let base_explicit = args.base.is_some();
+    if manifest_deopt_enabled && !changed.is_empty() {
+        let base_ref = base.unwrap_or("HEAD");
+        let base_explicit = base.is_some();
         let read_base = |p: &Path| {
-            let rel = p.display().to_string();
-            let candidate = git_show_base(base_ref, &rel);
+            // Bug 1 fix: snapshot.changed_files contains absolute paths, but
+            // git_show_base requires root-relative paths. Convert via
+            // RootRelativePath to match what git show expects.
+            let abs = if p.is_absolute() {
+                p.to_path_buf()
+            } else {
+                cwd.join(p)
+            };
+            let rel = soll_core::path::RootRelativePath::from_absolute(&abs, root)?;
+            let candidate = git_show_base(base_ref, rel.as_str());
+
             // When the caller didn't pin an explicit --base, "HEAD" is only a
             // useful pre-image for the interactive case (uncommitted working-
             // tree edit). CI/replay callers check out the changed commit as
@@ -2133,7 +2154,8 @@ fn resolve_changed_packages(
             if !base_explicit {
                 if let Some(ref current) = candidate {
                     if std::fs::read_to_string(p).ok().as_ref() == Some(current) {
-                        if let Some(parent) = git_show_base(&format!("{base_ref}~1"), &rel) {
+                        if let Some(parent) = git_show_base(&format!("{base_ref}~1"), rel.as_str())
+                        {
                             return Some(parent);
                         }
                     }
@@ -2142,11 +2164,8 @@ fn resolve_changed_packages(
             candidate
         };
         let read_current = |p: &Path| std::fs::read_to_string(p).ok();
-        let resolution = soll_lockfile::manifest::resolve_manifest_changes(
-            &args.changed,
-            &read_base,
-            &read_current,
-        );
+        let resolution =
+            soll_lockfile::manifest::resolve_manifest_changes(changed, &read_base, &read_current);
         changed_packages.extend(resolution.changed_packages);
         deopts.extend(resolution.deopts);
     }

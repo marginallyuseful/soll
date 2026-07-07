@@ -332,3 +332,33 @@ fn f1_lockfile_deopt_detects_fully_committed_bump_with_clean_working_tree() {
         "expected the fully-committed bump to be detected via HEAD's parent, got: {names:?}"
     );
 }
+
+#[test]
+fn f1_lockfile_deopt_base_flag_only_detects_committed_lockfile_bump() {
+    // Bug 1: --base-only invocations (no --changed) must run manifest
+    // resolution on the git-discovered changed files. Currently manifest
+    // resolution only inspects args.changed, so it never fires.
+    let dir = init_repo_with_lockfile();
+    let root = dir.path();
+
+    // Tag the initial commit, then commit a lockfile bump.
+    git(root, &["tag", "before-bump"]);
+    std::fs::write(root.join("pnpm-lock.yaml"), pnpm_lock(NEW_LODASH)).unwrap();
+    git(root, &["add", "."]);
+    git(root, &["commit", "-m", "bump lodash"]);
+
+    // Invoke with --base before-bump and NO --changed: the changed-file set
+    // comes from snapshot.changed_files.
+    let envelope = run_soll(root, &["affected", "--base", "before-bump"]);
+    let changed_packages = envelope["data"]["changedPackages"]
+        .as_array()
+        .expect("changedPackages must be an array");
+    let names: Vec<&str> = changed_packages
+        .iter()
+        .map(|v| v.as_str().expect("package name must be a string"))
+        .collect();
+    assert!(
+        names.contains(&"lodash"),
+        "--base-only invocation must detect the committed lockfile bump, got: {names:?}"
+    );
+}
