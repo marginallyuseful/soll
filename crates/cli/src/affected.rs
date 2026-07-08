@@ -55,4 +55,42 @@ pub struct AffectedData {
     pub node_count: usize,
     /// Total number of directed edges in the import graph.
     pub edge_count: usize,
+    /// Conservative-deopt records for manifest changes that could not be
+    /// diffed precisely (F-1). Empty when no changed path was a manifest,
+    /// or every manifest change was diffed precisely.
+    pub deopts: Vec<DeoptInfo>,
+}
+
+/// A JSON-serializable conservative-deopt record.
+///
+/// Mirrors [`soll_lockfile::manifest::Deopt`], flattening `DeoptScope` into
+/// a plain string (`"workspace"` or `"package:<prefix>"`) so consumers
+/// don't need a tagged-enum deserializer.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeoptInfo {
+    /// Human-readable reason the manifest could not be diffed precisely.
+    pub reason: String,
+    /// The repo-relative path of the manifest that triggered the deopt.
+    pub path: String,
+    /// `"workspace"` or `"package:<prefix>"`.
+    pub scope: String,
+    /// `true` iff the change was still handled precisely (always `false` for
+    /// records constructed from a [`Deopt`](soll_lockfile::manifest::Deopt)).
+    pub precise: bool,
+}
+
+impl From<&soll_lockfile::manifest::Deopt> for DeoptInfo {
+    fn from(deopt: &soll_lockfile::manifest::Deopt) -> Self {
+        let scope = match &deopt.scope {
+            soll_lockfile::manifest::DeoptScope::Workspace => "workspace".to_string(),
+            soll_lockfile::manifest::DeoptScope::Package(prefix) => format!("package:{prefix}"),
+        };
+        DeoptInfo {
+            reason: deopt.reason.clone(),
+            path: deopt.path.clone(),
+            scope,
+            precise: deopt.precise,
+        }
+    }
 }

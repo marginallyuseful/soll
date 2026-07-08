@@ -1,0 +1,15 @@
+{
+  "session_id": "2026-07-07T13-12-28-533Z_019f3cb5-6475-7930-ad36-c9f5a37db121.jsonl",
+  "transcript_path": "/Users/mario.nebl/.pi/agent/sessions/--Users-mario.nebl-Development-personal-soll-.worktrees-f1-lockfile-deopt--/2026-07-07T13-12-28-533Z_019f3cb5-6475-7930-ad36-c9f5a37db121.jsonl",
+  "hook_event_name": "PreToolUse",
+  "tool_name": "MultiEdit",
+  "tool_input": {
+    "file_path": "crates/napi/src/graph_api.rs",
+    "edits": [
+      {
+        "old_string": "    /// `changed_files`, its base pre-image is read at the merge-base with\n    /// the repo's default branch (matching the semantics `get_changed_files`\n    /// already uses to compute the changed-file set in the first place),\n    /// via [`GitSourceDiscovery::read_file_at_rev`] -- an in-process git\n    /// object database read, not a `git` subprocess, since this runs on the\n    /// `getAffectedFiles` hot path.",
+        "new_string": "    /// `changed_files`, its base pre-image is read at the merge-base with\n    /// the repo's default branch (matching the semantics `get_changed_files`\n    /// already uses to compute the changed-file set in the first place),\n    /// via [`GitSourceDiscovery::read_file_at_rev`] -- an in-process git\n    /// object database read, not a `git` subprocess, since this runs on the\n    /// `getAffectedFiles` hot path. When running on the default branch itself\n    /// the merge-base is HEAD, so a committed bump would read identical\n    /// content at base and on disk; a degenerate-base fallback then re-reads\n    /// at the merge-base's first parent (`{base}~1`) to recover the real\n    /// pre-image. Deopt-scope resolution is shared with the CLI/jni paths via\n    /// [`AffectedSet::apply_deopts`], but this base selection is napi/jni-specific."
+      }
+    ]
+  }
+}

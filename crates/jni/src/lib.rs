@@ -25,11 +25,13 @@
 
 use rustc_hash::FxHashSet;
 use serde::Serialize;
+use soll_core::config::SollConfig;
 use soll_core::path::{normalize_path, RootRelativePath};
 #[cfg(not(test))]
 use soll_core::vfs::OsFs;
 use soll_core::vfs::Vfs;
 use soll_core::FileId;
+use soll_discovery::GitSourceDiscovery;
 use soll_graph::affected::AffectedSet;
 use soll_graph::facts_pipeline::{FactsPipelineBuilder, GraphBuildResult, PipelineInput};
 use soll_graph::reducer::cache::ReducerCache;
@@ -98,6 +100,9 @@ pub struct SollJni {
     result: GraphBuildResult,
     /// Absolute path to the workspace root.
     root: PathBuf,
+    /// Resolved `soll.toml` configuration, used to gate F-1 manifest-deopt
+    /// auto-detection (`config.affected.manifest_deopt`).
+    config: SollConfig,
 }
 
 impl SollJni {
@@ -149,10 +154,12 @@ impl SollJni {
         let (result, _timing) = builder.build(&input, &mut reducer_cache);
 
         let graph_result = to_graph_result(&result);
+        let config = SollConfig::load_or_default(&root_path, vfs);
 
         let inner = Self {
             result,
             root: root_path,
+            config,
         };
         (inner, graph_result)
     }
@@ -204,6 +211,17 @@ impl SollJni {
     }
 
     /// Computes the affected set from changed file paths.
+    ///
+    /// F-1: also auto-detects dependency-manifest changes among
+    /// `changed_files` (lockfiles, package.json, ...), diffing or
+    /// conservatively deopting them. The manifest resolver
+    /// (`soll_lockfile::manifest::resolve_manifest_changes`) and deopt-SCOPE
+    /// resolution (`AffectedSet::apply_deopts`) are shared verbatim with the
+    /// CLI and napi paths, so all three select the same files for a given
+    /// diff/deopt. Base pre-image SELECTION, however, is context-specific:
+    /// the CLI reads `--base`/`HEAD` (with a `~1` degenerate fallback), while
+    /// napi and jni read the merge-base with the default branch (also with a
+    /// `~1` degenerate fallback) -- see `resolve_manifest_changes`.
     fn compute_affected(&self, changed_files: &[String]) -> AffectedSet {
         let changed_ids: Vec<FileId> = changed_files
             .iter()
@@ -216,7 +234,71 @@ impl SollJni {
             })
             .collect();
 
-        AffectedSet::compute(&changed_ids, &self.result.graph)
+        let (changed_packages, deopts) = self.resolve_manifest_changes(changed_files);
+        let mut affected =
+            AffectedSet::compute_with_deps(&changed_ids, &changed_packages, &self.result.graph);
+        affected.apply_deopts(&self.result.graph, &deopts);
+        affected
+    }
+
+    /// Resolves changed external packages and conservative-deopt records by
+    /// auto-detecting dependency-manifest changes among `changed_files`.
+    /// Mirrors `SollInner::resolve_manifest_changes` in `crates/napi/`.
+    fn resolve_manifest_changes(
+        &self,
+        changed_files: &[String],
+    ) -> (
+        std::collections::HashSet<String>,
+        Vec<soll_lockfile::manifest::Deopt>,
+    ) {
+        if !self.config.affected.manifest_deopt {
+            return (std::collections::HashSet::new(), Vec::new());
+        }
+
+        let manifest_paths: Vec<PathBuf> = changed_files
+            .iter()
+            .map(|p| PathBuf::from(to_root_relative(p, &self.root)))
+            .filter(|p| soll_lockfile::manifest::classify(p).is_some())
+            .collect();
+
+        if manifest_paths.is_empty() {
+            return (std::collections::HashSet::new(), Vec::new());
+        }
+
+        let merge_base = GitSourceDiscovery::detect_default_branch(&self.root)
+            .ok()
+            .and_then(|branch| GitSourceDiscovery::compute_merge_base(&self.root, &branch).ok());
+
+        let read_base = |p: &Path| {
+            let rel = p.to_string_lossy().to_string();
+            let base = merge_base.as_deref()?;
+            let candidate = GitSourceDiscovery::read_file_at_rev(&self.root, base, &rel);
+            // Degenerate-base fallback (mirrors the CLI's HEAD~1 recovery): running on
+            // the default branch itself makes the merge-base == HEAD, so a committed
+            // manifest bump reads identical content at base and on disk — a false
+            // "nothing changed". Fall back to the merge-base's first parent, the real
+            // pre-image for the just-merged change. Only fires when base == disk, which
+            // for a manifest the caller reported as changed is precisely the on-default-
+            // branch case.
+            if let Some(ref current) = candidate {
+                if std::fs::read_to_string(self.root.join(p)).ok().as_ref() == Some(current) {
+                    if let Some(parent) =
+                        GitSourceDiscovery::read_file_at_rev(&self.root, &format!("{base}~1"), &rel)
+                    {
+                        return Some(parent);
+                    }
+                }
+            }
+            candidate
+        };
+        let read_current = |p: &Path| std::fs::read_to_string(self.root.join(p)).ok();
+
+        let resolution = soll_lockfile::manifest::resolve_manifest_changes(
+            &manifest_paths,
+            &read_base,
+            &read_current,
+        );
+        (resolution.changed_packages, resolution.deopts)
     }
 }
 

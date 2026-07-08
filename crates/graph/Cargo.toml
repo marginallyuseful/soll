@@ -11,6 +11,7 @@ workspace = true
 soll-core = { path = "../core" }
 soll-discovery = { path = "../discovery" }
 soll-git-index = { path = "../git-index" }
+soll-lockfile = { path = "../lockfile" }
 soll-parser = { path = "../parser" }
 soll-facts = { path = "../facts" }
 soll-resolver = { path = "../resolver" }

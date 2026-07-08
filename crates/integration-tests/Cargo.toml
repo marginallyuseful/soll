@@ -30,3 +30,6 @@ oxc_parser = "=0.123.0"
 oxc_span = "=0.123.0"
 serde_json = "1"
 tempfile = "3"
+
+[dev-dependencies]
+soll-lockfile = { path = "../lockfile" }

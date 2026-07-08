@@ -1,18 +1,27 @@
-
-| Name | Role | Value | Connection |
-| --- | --- | --- | --- |
-| Holger Blank | Managing director OH-SO | Inside/outside view on clients, agent native, buyer/advisor position | direct - needs rewarming - former boss |
-| Radek Dabrowski | Principal Engineer Samsara | DevTooling, Samsara pain | direct - needs deepening - former colleague at Personio |
-| Paul Mölders | Head of Software at Dance | Inside view on Dance, buyer position | indirect via Tim Sebastian  |
-| Ferdinand Eisenkeil | Softwareentwickler bei Airbus Defence and Space | Inside view on Airbus | accquaintance |
-| Patrick Lannigan | Staff Software Engineer at Horizon3.ai | Inside view on Horizon3.ai | former colleague at Personio |
-| Tobias Wandersleb | Co-Founder at VOIDS | Inside view on VOIDS (Startup) | accquaintance; one meeting so far |
-| Alex Spence | Co-Founder on RenewMap | Inside view on RenewMap (Startup) | former close colleague at Atlassian |
-| Jack Liu | Senior Lead Platform Engineer | Inside View on JPMorganChase | colleague at Personio |
-| Daniel McCain | Senior Staff Engineer | Inside View on Uber | close colleague at Personio |
-| Daniel Elsner | Software Engineer | Inside View on Peregrine | close colleague at Personio |
-| Malte Ubl | CTO at Vercel | 🤯 | indirect via Holger Blank / Meno Abels - never met in person |
-| Joshua Görner | Product Engineer | Inside View on Qualio | colleague at Personio |
-| Leonard Osang | Senior Engineering Manager | Inside View in Canva | colleague at Personio |
-| Björn Brauer | Software Engineer | JetStream Security Inc. | friend, hacker buddy, colleague at SinnerSchrader |
-| Robert Bartel | Staff Software Engineer | Airbnb | friend, former SinnerSchrader colleague, has Meta experience |
+| Name                    | Role                                                | Value                                                                                                    | Connection                                                       |
+| ----------------------- | --------------------------------------------------- | -------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| Holger Blank            | Managing director OH-SO                             | Inside/outside view on clients, agent native, buyer/advisor position                                     | direct - needs rewarming - former boss                           |
+| Radek Dabrowski         | Principal Engineer Samsara                          | DevTooling, Samsara pain                                                                                 | direct - needs deepening - former colleague at Personio          |
+| Paul Mölders            | Head of Software at Dance                           | Inside view on Dance, buyer position                                                                     | indirect via Tim Sebastian                                       |
+| Ferdinand Eisenkeil     | Softwareentwickler bei Airbus Defence and Space     | Inside view on Airbus                                                                                    | accquaintance                                                    |
+| Patrick Lannigan        | Staff Software Engineer at Horizon3.ai              | Inside view on Horizon3.ai                                                                               | former colleague at Personio                                     |
+| Tobias Wandersleb       | Co-Founder at VOIDS                                 | Inside view on VOIDS (Startup)                                                                           | accquaintance; one meeting so far                                |
+| Alex Spence             | Co-Founder on RenewMap                              | Inside view on RenewMap (Startup)                                                                        | former close colleague at Atlassian                              |
+| Jack Liu                | Senior Lead Platform Engineer                       | Inside View on JPMorganChase                                                                             | colleague at Personio                                            |
+| Daniel McCain           | Senior Staff Engineer                               | Inside View on Uber                                                                                      | close colleague at Personio                                      |
+| Daniel Elsner           | Software Engineer                                   | Inside View on Peregrine                                                                                 | close colleague at Personio                                      |
+| Malte Ubl               | CTO at Vercel                                       | 🤯                                                                                                       | indirect via Holger Blank / Meno Abels - never met in person     |
+| Joshua Görner           | Product Engineer                                    | Inside View on Qualio                                                                                    | colleague at Personio                                            |
+| Leonard Osang           | Senior Engineering Manager                          | Inside View in Canva                                                                                     | colleague at Personio                                            |
+| Björn Brauer            | Software Engineer                                   | JetStream Security Inc.                                                                                  | friend, hacker buddy, colleague at SinnerSchrader                |
+| Carl Pritchett          | Software Engineering Manager at Canva               | Inside view on Canva (~2k eng, large monorepo → build speed / test selection); EM near tooling decisions | LinkedIn 1st-degree — linkedin.com/in/carl-pritchett             |
+| Tell Mueller-Pettenpohl | Engineering Manager at Canva (Video AI)             | Inside view on Canva; EM, AI/agent-adjacent surface                                                      | LinkedIn 1st-degree — linkedin.com/in/tellmp                     |
+| Sean Chamberlain        | Eng Lead at Canva                                   | Inside view on Canva; lead near delivery tooling                                                         | LinkedIn 1st-degree — linkedin.com/in/sean-chamberlain-27b73411b |
+| Robert Bartel           | Staff Software Engineer at Airbnb                   | Inside view on Airbnb (~2.5k eng monorepo; classic CI / test-selection pain)                             | friend, former SinnerSchrader colleague, ex-Meta                 |
+| Vijay Sutrave           | Senior Engineering Manager at Miro                  | Inside view on Miro (scaleup, large eng org); EM near decisions                                          | LinkedIn 1st-degree — linkedin.com/in/vijaysutrave               |
+| Volker Kahl             | VP Software Development at CompuGroup Medical (CGM) | Buyer position; healthcare software, ~2k eng                                                             | LinkedIn 1st-degree — linkedin.com/in/volker-kahl-833a40a2       |
+| Lars Schüttemeyer       | VP Development at 1KOMMA5°                          | Buyer position; energy scaleup with fast-growing eng org                                                 | LinkedIn 1st-degree — linkedin.com/in/schuettemeyer              |
+| Markus Wolf             | Chief Architect at Statista                         | Architect near build/test tooling decisions; Hamburg                                                     | LinkedIn 1st-degree — linkedin.com/in/markuswolf1                |
+| Lukas Maczejka          | Distinguished Software Engineer at Appfire          | Inside view on Appfire (~300 eng; Atlassian-app vendor, separate company)                                | LinkedIn 1st-degree — linkedin.com/in/lukas-maczejka             |
+| Mathis Wiehl            | Staff Engineer at Jimdo                             | Inside view on Jimdo (Hamburg, ~150–200 eng)                                                             | LinkedIn 1st-degree — linkedin.com/in/mathis-wiehl-a3a844131     |
+| Johannes Brück          | Staff Engineer at Parloa                            | Inside view on Parloa (Berlin AI scaleup) — ⚠ verify eng count crosses ~100                              | LinkedIn 1st-degree — linkedin.com/in/bruecktech                 |

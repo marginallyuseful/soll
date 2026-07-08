@@ -206,6 +206,7 @@ fn affected_cli_affected_data_serialises_to_expected_shape() {
         changed_packages: vec![],
         node_count: 3,
         edge_count: 2,
+        deopts: vec![],
     };
 
     let json = serde_json::to_value(&data).expect("must serialize");
@@ -261,6 +262,7 @@ fn affected_cli_cli_response_envelope_has_required_keys() {
         changed_packages: vec![],
         node_count: 0,
         edge_count: 0,
+        deopts: vec![],
     };
 
     let response = CliResponse {

@@ -1,0 +1,17 @@
+# BuildKit reads <dockerfile>.dockerignore. Keep the soll-build context small:
+# exclude everything the soll binary + shadow harness don't need.
+**/node_modules
+**/target
+.git
+.worktrees
+.github
+sites
+packages
+docs/briefs
+docs/plans
+docs/context
+docs/superpowers
+docs/validation/results
+docs/validation/report.json
+docs/validation/*.md
+**/*.tsbuildinfo

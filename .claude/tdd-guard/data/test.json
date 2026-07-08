@@ -1,0 +1,100 @@
+{
+  "testModules": [
+    {
+      "moduleId": "soll-jni::jni_api_tests",
+      "tests": [
+        {
+          "name": "jni_api::build_supports_kotlin",
+          "fullName": "soll-jni::jni_api_tests::jni_api::build_supports_kotlin",
+          "state": "passed"
+        },
+        {
+          "name": "jni_api::affected_files_includes_dependents",
+          "fullName": "soll-jni::jni_api_tests::jni_api::affected_files_includes_dependents",
+          "state": "passed"
+        },
+        {
+          "name": "jni_api::affected_files_json_wrapper",
+          "fullName": "soll-jni::jni_api_tests::jni_api::affected_files_json_wrapper",
+          "state": "passed"
+        },
+        {
+          "name": "jni_api::affected_files_excludes_unrelated",
+          "fullName": "soll-jni::jni_api_tests::jni_api::affected_files_excludes_unrelated",
+          "state": "passed"
+        },
+        {
+          "name": "jni_api::affected_tests_excludes_non_test_affected_files",
+          "fullName": "soll-jni::jni_api_tests::jni_api::affected_tests_excludes_non_test_affected_files",
+          "state": "passed"
+        },
+        {
+          "name": "jni_api::affected_tests_filters_test_files",
+          "fullName": "soll-jni::jni_api_tests::jni_api::affected_tests_filters_test_files",
+          "state": "passed"
+        },
+        {
+          "name": "jni_api::build_returns_file_count",
+          "fullName": "soll-jni::jni_api_tests::jni_api::build_returns_file_count",
+          "state": "passed"
+        },
+        {
+          "name": "jni_api::build_graph_inner_returns_valid_json",
+          "fullName": "soll-jni::jni_api_tests::jni_api::build_graph_inner_returns_valid_json",
+          "state": "passed"
+        },
+        {
+          "name": "jni_api::build_returns_edge_count",
+          "fullName": "soll-jni::jni_api_tests::jni_api::build_returns_edge_count",
+          "state": "passed"
+        }
+      ]
+    },
+    {
+      "moduleId": "soll-jni::junit_filter_tests",
+      "tests": [
+        {
+          "name": "junit_filter::affected_tests_json_has_expected_structure",
+          "fullName": "soll-jni::junit_filter_tests::junit_filter::affected_tests_json_has_expected_structure",
+          "state": "passed"
+        },
+        {
+          "name": "junit_filter::change_to_leaf_service_affects_transitive_test",
+          "fullName": "soll-jni::junit_filter_tests::junit_filter::change_to_leaf_service_affects_transitive_test",
+          "state": "passed"
+        },
+        {
+          "name": "junit_filter::change_to_leaf_service_does_not_affect_unrelated_test",
+          "fullName": "soll-jni::junit_filter_tests::junit_filter::change_to_leaf_service_does_not_affect_unrelated_test",
+          "state": "passed"
+        },
+        {
+          "name": "junit_filter::no_test_files_returns_empty_affected_tests",
+          "fullName": "soll-jni::junit_filter_tests::junit_filter::no_test_files_returns_empty_affected_tests",
+          "state": "passed"
+        },
+        {
+          "name": "junit_filter::change_to_leaf_service_affects_direct_test",
+          "fullName": "soll-jni::junit_filter_tests::junit_filter::change_to_leaf_service_affects_direct_test",
+          "state": "passed"
+        },
+        {
+          "name": "junit_filter::no_changed_files_returns_empty_affected_tests",
+          "fullName": "soll-jni::junit_filter_tests::junit_filter::no_changed_files_returns_empty_affected_tests",
+          "state": "passed"
+        }
+      ]
+    },
+    {
+      "moduleId": "soll-jni::manifest_deopt_tests",
+      "tests": [
+        {
+          "name": "jni_get_affected_files_selects_importer_of_bumped_lockfile_package",
+          "fullName": "soll-jni::manifest_deopt_tests::jni_get_affected_files_selects_importer_of_bumped_lockfile_package",
+          "state": "passed"
+        }
+      ]
+    }
+  ],
+  "reason": "passed"
+}

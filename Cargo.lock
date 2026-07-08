@@ -1015,6 +1015,7 @@ dependencies = [
  "soll-graph",
  "soll-jest-config",
  "soll-jni",
+ "soll-lockfile",
  "soll-parser",
  "soll-plugin",
  "soll-resolver",
@@ -2319,6 +2320,7 @@ dependencies = [
  "soll-facts",
  "soll-git-index",
  "soll-jest-config",
+ "soll-lockfile",
  "soll-parser",
  "soll-resolver",
  "soll-store",
@@ -2351,9 +2353,11 @@ dependencies = [
  "soll-core",
  "soll-discovery",
  "soll-graph",
+ "soll-lockfile",
  "soll-plugin",
  "soll-resolver",
  "soll-store",
+ "tempfile",
 ]
 
 [[package]]
@@ -2451,6 +2455,7 @@ version = "0.1.0"
 dependencies = [
  "heed",
  "postcard",
+ "rayon",
  "rustc-hash",
  "serde",
  "soll-core",

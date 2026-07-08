@@ -65,6 +65,7 @@ mod napi_config {
             },
             cache: soll_core::config::CacheConfig::default(),
             plugins: soll_core::plugin_config::PluginConfig::default(),
+            affected: soll_core::config::AffectedConfig::default(),
         };
 
         let input = BuildGraphInput {

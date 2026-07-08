@@ -478,6 +478,25 @@ impl GitSourceDiscovery {
         Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
     }
 
+    /// Reads a file's content at an arbitrary git revision, in-process via
+    /// [`GitOdb`] (no `git` subprocess on the common path — this is called
+    /// from the napi bindings' `getAffectedFiles` hot path, so a subprocess
+    /// per manifest diff would be a real perf regression there).
+    ///
+    /// `rev` accepts "HEAD", a full 40-char hex SHA, a branch/tag name, or
+    /// any of those with a trailing `~N` (first-parent ancestor walk).
+    /// `rel_path` is relative to `root` using forward slashes. Returns
+    /// `None` if `root` is not a git repo, `rev` cannot be resolved, or
+    /// the path has no blob at that revision.
+    pub fn read_file_at_rev(root: &Path, rev: &str, rel_path: &str) -> Option<String> {
+        let odb = GitOdb::open(root)?;
+        let commit_oid = resolve_rev_to_oid(&odb, rev)?;
+        let tree = odb.collect_tree_oids(&commit_oid)?;
+        let blob_oid = tree.get(rel_path)?;
+        let obj = odb.read_object(blob_oid)?;
+        String::from_utf8(obj.data).ok()
+    }
+
     /// Collects uncommitted changes (staged + unstaged) relative to HEAD.
     ///
     /// Runs `git diff --name-only HEAD` subprocess and returns absolute paths.
@@ -717,6 +736,32 @@ fn resolve_git_dir(root: &Path) -> Option<PathBuf> {
 ///
 /// Handles both direct SHA refs and short branch names like `"main"` by
 /// trying `refs/heads/<name>` as a fallback.
+/// Resolves `rev` to a commit OID, additionally supporting a trailing
+/// `~N` suffix (first-parent ancestor walk), e.g. `"HEAD~1"`. Falls back
+/// to [`resolve_ref_to_oid`] (direct ref, hex SHA, branch, or tag name)
+/// when there is no `~` suffix.
+///
+/// For `~N` syntax: returns the Nth first-parent ancestor ONLY if exactly
+/// N ancestors exist in the history. Returns `None` if the commit chain is
+/// shorter than N (e.g. `HEAD~5` in a 2-commit repo returns `None`).
+fn resolve_rev_to_oid(odb: &GitOdb, rev: &str) -> Option<[u8; 20]> {
+    if let Some((base, n_str)) = rev.split_once('~') {
+        let n: u32 = n_str.parse().ok()?;
+        let base_oid = resolve_rev_to_oid(odb, base)?;
+        if n == 0 {
+            return Some(base_oid);
+        }
+        let ancestors = odb.walk_ancestors(&base_oid, n);
+        if ancestors.len() == n as usize {
+            ancestors.last().copied()
+        } else {
+            None
+        }
+    } else {
+        resolve_ref_to_oid(odb, Path::new(""), rev)
+    }
+}
+
 fn resolve_ref_to_oid(odb: &GitOdb, _root: &Path, refname: &str) -> Option<[u8; 20]> {
     // Try as a direct ref first (e.g. "HEAD", "refs/heads/main", or a full hex SHA).
     if let Some(oid) = odb.resolve_ref(refname) {

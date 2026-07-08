@@ -7,6 +7,14 @@ fn run(dir: &std::path::Path, args: &[&str]) -> String {
     let output = std::process::Command::new(args[0])
         .args(&args[1..])
         .current_dir(dir)
+        // Force-disable commit signing: these are disposable fixture repos, and
+        // a developer machine with `commit.gpgsign = true` (e.g. SSH signing via
+        // 1Password) would otherwise hang every `git commit` here waiting for
+        // out-of-band signer approval, well past nextest's default slow-test
+        // threshold.
+        .env("GIT_CONFIG_COUNT", "1")
+        .env("GIT_CONFIG_KEY_0", "commit.gpgsign")
+        .env("GIT_CONFIG_VALUE_0", "false")
         .env("GIT_AUTHOR_NAME", "Test")
         .env("GIT_AUTHOR_EMAIL", "test@test.com")
         .env("GIT_COMMITTER_NAME", "Test")

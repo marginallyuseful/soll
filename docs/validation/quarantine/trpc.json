@@ -1,0 +1,13 @@
+[
+  "packages/react-query/test/octetStreams.test.tsx",
+  "packages/tests/server/adapters/standalone.test.ts",
+  "packages/tests/server/httpSubscriptionLink.memory.test.ts",
+  "packages/tests/server/methodOverride.test.ts",
+  "packages/tests/server/react/abortOnUnmount.test.tsx",
+  "packages/tests/server/react/getQueryKey.test.tsx",
+  "packages/tests/server/react/mutationkey.test.tsx",
+  "packages/tests/server/websockets.test.ts",
+  "packages/upgrade/test/transforms.test.ts",
+  "packages/server/test/websockets.test.ts",
+  "packages/server/test/bigRouter.test.tsx"
+]

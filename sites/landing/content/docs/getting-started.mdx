@@ -90,8 +90,8 @@ soll affected --base main
 # From explicit files
 soll affected --changed src/utils/classnames.ts
 
-# Including lockfile changes
-soll affected --base main --lockfile-diff pnpm-lock.yaml
+# Lockfile / manifest changes are auto-detected -- no flag needed
+soll affected --base main
 ```
 
 ### Understand why a file was included
