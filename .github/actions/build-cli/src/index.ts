@@ -54,13 +54,18 @@ async function run(): Promise<void> {
     const { writeFileSync } = await import("fs");
     writeFileSync(join(stagingDir, "sha256.txt"), `${checksum}  soll${ext}\n`);
 
-    // Upload as artifact
+    // Upload as artifact. This binary is only ever consumed by later jobs
+    // in the same workflow run (publish-npm-cli, publish-homebrew, etc.), so
+    // retain it for the minimum GitHub allows rather than the 90-day
+    // default — otherwise these intra-run artifacts accumulate indefinitely
+    // and eat into the org's Actions storage quota.
     const artifact = await import("@actions/artifact");
     const artifactClient = new artifact.DefaultArtifactClient();
     await artifactClient.uploadArtifact(
       name,
       [destBin, join(stagingDir, "sha256.txt")],
       stagingDir,
+      { retentionDays: 1 },
     );
 
     core.setOutput("artifact-name", name);

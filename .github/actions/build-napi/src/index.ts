@@ -43,9 +43,12 @@ async function run(): Promise<void> {
     const destNode = join(stagingDir, nodeFileName);
     await io.cp(srcLib, destNode);
 
+    // Same rationale as build-cli: this .node binary is only consumed by
+    // later jobs in the same workflow run, so use the minimum retention
+    // instead of the 90-day default to avoid accumulating Actions storage.
     const artifact = await import("@actions/artifact");
     const client = new artifact.DefaultArtifactClient();
-    await client.uploadArtifact(artifactNameStr, [destNode], stagingDir);
+    await client.uploadArtifact(artifactNameStr, [destNode], stagingDir, { retentionDays: 1 });
 
     core.setOutput("artifact-name", artifactNameStr);
     core.setOutput("node-file", nodeFileName);
