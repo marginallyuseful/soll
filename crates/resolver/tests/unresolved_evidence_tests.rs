@@ -36,8 +36,14 @@ fn synthetic_files() -> MemoryFs {
             "exports": { ".": "./src/index.ts", "./extra": "./src/extra.ts" }
         }"#,
     );
-    fs.add_file("project/packages/ui/src/index.ts", "export const Button = 1;");
-    fs.add_file("project/packages/ui/src/extra.ts", "export const extra = 2;");
+    fs.add_file(
+        "project/packages/ui/src/index.ts",
+        "export const Button = 1;",
+    );
+    fs.add_file(
+        "project/packages/ui/src/extra.ts",
+        "export const extra = 2;",
+    );
     fs.add_file(
         "project/packages/ui/src/internal/deep.ts",
         "export const deep = 3;",
@@ -84,7 +90,9 @@ fn main_site(specifier: &str) -> ImportSite<'_> {
     let at = MAIN_SOURCE
         .find(&quoted)
         .expect("the fixture source imports the specifier");
-    let start = MAIN_SOURCE[..at].rfind('\n').map_or(0, |newline| newline + 1);
+    let start = MAIN_SOURCE[..at]
+        .rfind('\n')
+        .map_or(0, |newline| newline + 1);
     let end = MAIN_SOURCE[at..]
         .find('\n')
         .map_or(MAIN_SOURCE.len(), |newline| at + newline);
@@ -235,7 +243,12 @@ fn unresolved_evidence_real_external_imports_stay_external() {
     let (fs, resolver) = synthetic_workspace();
     let mut interner = Interner::new();
 
-    for specifier in ["react", "lodash/merge", "@scope/unknown/sub", "@acme/ui-kit"] {
+    for specifier in [
+        "react",
+        "lodash/merge",
+        "@scope/unknown/sub",
+        "@acme/ui-kit",
+    ] {
         assert_eq!(
             resolver.trace(&site_without_span(specifier), &mut interner, &fs),
             ImportTrace::External {
