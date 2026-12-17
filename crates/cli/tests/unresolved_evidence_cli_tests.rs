@@ -161,16 +161,17 @@ fn unresolved_evidence_cli_affected_reports_each_unresolved_import_with_its_loca
 }
 
 #[test]
-fn unresolved_evidence_cli_strict_run_fails_on_unresolved_imports() {
+fn unresolved_evidence_cli_strict_run_fails_on_a_cold_and_on_a_warm_cache() {
     let repository = synthetic_repository();
+    let strict = ["affected", "--changed", MAIN_TS, "--strict"];
 
-    let run = soll(
-        repository.path(),
-        &["affected", "--changed", MAIN_TS, "--strict"],
-    );
+    let cold = soll(repository.path(), &strict);
+    let warm = soll(repository.path(), &strict);
 
-    assert_eq!(run.errors(), UNRESOLVED_IMPORTS);
-    assert_eq!(run.exit_code, Some(1));
+    assert_eq!(cold.errors(), UNRESOLVED_IMPORTS);
+    assert_eq!(cold.exit_code, Some(1));
+    assert_eq!(warm.errors(), UNRESOLVED_IMPORTS);
+    assert_eq!(warm.exit_code, Some(1));
 }
 
 #[test]
