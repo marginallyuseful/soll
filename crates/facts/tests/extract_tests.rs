@@ -202,7 +202,6 @@ fn extract_oversized_file_returns_fact_with_diagnostic() {
     let mut fs = MemoryFs::new();
     let root = Path::new("/project");
     let file_path = Path::new("/project/dist/bundle.js");
-    // Create content exceeding the JavaScript and TypeScript parse bound.
     let content = "x".repeat(OVERSIZED_TYPESCRIPT_BYTES);
     fs.add_file("/project/dist/bundle.js", &content);
 
