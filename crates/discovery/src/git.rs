@@ -456,7 +456,7 @@ impl GitSourceDiscovery {
         // Try in-process merge-base first.
         if let Some(odb) = GitOdb::open(root) {
             if let Some(head_oid) = odb.resolve_ref("HEAD") {
-                if let Some(branch_oid) = odb.resolve_rev(branch).ok() {
+                if let Ok(branch_oid) = odb.resolve_rev(branch) {
                     if let Some(base_oid) = odb.merge_base(&head_oid, &branch_oid) {
                         return Ok(soll_git_odb::bytes_to_hex(&base_oid));
                     }
