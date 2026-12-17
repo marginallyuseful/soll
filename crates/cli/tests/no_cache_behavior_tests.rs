@@ -188,3 +188,19 @@ fn inspect_no_cache_does_not_create_cache_directory() {
         "--no-cache must not write the cache"
     );
 }
+
+#[test]
+fn inspect_no_cache_reads_uncommitted_edit_of_tracked_file() {
+    let repo = fixture_with_untracked_file();
+    let root = repo.path();
+    std::fs::write(root.join("t.ts"), UNTRACKED_BEFORE).unwrap();
+    git(root, &["add", "t.ts"]);
+    git(root, &["commit", "-m", "add t"]);
+    std::fs::write(root.join("t.ts"), UNTRACKED_AFTER).unwrap();
+
+    let fresh = run_soll(root, &["inspect", "t.ts", "--no-cache"]);
+    assert_eq!(
+        inspect_edges(&fresh),
+        vec![("t.ts".to_owned(), "c.ts".to_owned())]
+    );
+}
