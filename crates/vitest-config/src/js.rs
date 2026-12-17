@@ -434,7 +434,7 @@ fn extract_test_options(
                             if let Some(specifier) = map_environment(&s) {
                                 file_refs.push(ConfigFileRef {
                                     option: ConfigOption::Environment,
-                                    specifier: specifier.to_string(),
+                                    specifier,
                                 });
                             }
                             // "node" -> None, no ref emitted
