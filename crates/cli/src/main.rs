@@ -1163,8 +1163,8 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
             code: "DIAGNOSTIC".to_string(),
             message: d.message.clone(),
             file: d.file.clone(),
-            line: None,
-            column: None,
+            line: d.location.map(|l| l.line),
+            column: d.location.map(|l| l.column),
             help: None,
         });
     }

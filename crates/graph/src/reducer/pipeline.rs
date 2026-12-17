@@ -12,12 +12,28 @@ use rustc_hash::FxHashMap;
 
 use super::traits::{EnrichmentReducer, GraphReducer, SpecifierReducer};
 use super::types::{CacheScope, ReducerContext, SpecifierResolution};
-use crate::reducer::builtins::resolve_utils::is_relative_specifier;
+use crate::reducer::builtins::resolve_utils::{bare_package_name, is_relative_specifier};
 use crate::types::{EdgeKind, FileEdge};
 use soll_core::error::{Diagnostic, ErrorCode};
 use soll_core::symbol_flow::SymbolFlow;
-use soll_core::FileId;
+use soll_core::{FileId, WorkspaceTopology};
 use soll_parser::types::ExportKind;
+use soll_resolver::import_trace::{ImportSite, UnresolvedImport, UnresolvedReason};
+
+fn unresolved_reason(specifier: &str, topology: &WorkspaceTopology) -> Option<UnresolvedReason> {
+    if is_relative_specifier(specifier) {
+        return Some(UnresolvedReason::RelativeTargetMissing);
+    }
+    let package = topology
+        .find_by_name(bare_package_name(specifier))?
+        .name
+        .clone();
+    Some(if specifier == package {
+        UnresolvedReason::WorkspaceEntryMissing { package }
+    } else {
+        UnresolvedReason::WorkspaceSubpathMissing { package }
+    })
+}
 
 /// Tracks which reducer resolved each specifier during pipeline execution.
 ///
@@ -394,7 +410,9 @@ impl Pipeline {
             // Record attribution if tracking.
             if let Some(ref mut attr) = attribution {
                 if let Some(winner_name) = &winner_name {
-                    attr.record(winner_name, from_str, &specifier);
+                    if resolution != SpecifierResolution::Unresolved {
+                        attr.record(winner_name, from_str, &specifier);
+                    }
                 }
             }
 
@@ -434,30 +452,42 @@ impl Pipeline {
                         raw_specifier: Some(spec_id),
                     });
 
-                    if let Some(config) = ctx.config {
-                        if is_relative_specifier(&specifier) && !config.resolve.file_relative {
-                            let mut diag = Diagnostic::new(
-                                ErrorCode::ProvisionAvailable,
-                                format!(
-                                    "unresolved relative specifier '{}' — enable file-relative resolution to resolve this import",
-                                    specifier
-                                ),
-                            )
-                            .with_file(from_path.to_string_lossy().into_owned())
-                            .with_span(span)
-                            .with_help(
-                                "set `resolve.file-relative = true` in soll.toml"
-                                    .to_string(),
-                            );
+                    let provision_is_off = ctx.config.is_some_and(|config| {
+                        is_relative_specifier(&specifier) && !config.resolve.file_relative
+                    });
+                    if provision_is_off {
+                        let mut diag = Diagnostic::new(
+                            ErrorCode::ProvisionAvailable,
+                            format!(
+                                "unresolved relative specifier '{}' — enable file-relative resolution to resolve this import",
+                                specifier
+                            ),
+                        )
+                        .with_file(from_path.to_string_lossy().into_owned())
+                        .with_span(span)
+                        .with_help(
+                            "set `resolve.file-relative = true` in soll.toml"
+                                .to_string(),
+                        );
 
-                            // Compute 1-based line/column from byte offset if the
-                            // source is still readable (OS page cache makes this cheap).
-                            if let Ok(source) = ctx.vfs.read_to_string(&ctx.root.join(&from_path)) {
-                                diag = diag.with_location(span.start_line_column(&source));
-                            }
-
-                            ctx.diagnostics.push(diag);
+                        // Compute 1-based line/column from byte offset if the
+                        // source is still readable (OS page cache makes this cheap).
+                        if let Ok(source) = ctx.vfs.read_to_string(&ctx.root.join(&from_path)) {
+                            diag = diag.with_location(span.start_line_column(&source));
                         }
+
+                        ctx.diagnostics.push(diag);
+                    } else if let Some(reason) = unresolved_reason(&specifier, ctx.topology) {
+                        let site = ImportSite {
+                            file: &from_path,
+                            specifier: &specifier,
+                            span: Some(span),
+                        };
+                        let source = ctx.vfs.read_to_string(&ctx.root.join(&from_path)).ok();
+                        ctx.diagnostics.push(
+                            UnresolvedImport::at_site(&site, source.as_deref(), reason)
+                                .to_diagnostic(),
+                        );
                     }
                 }
             }

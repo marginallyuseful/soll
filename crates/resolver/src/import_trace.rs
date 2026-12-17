@@ -35,18 +35,65 @@ pub struct UnresolvedImport {
 }
 
 impl UnresolvedImport {
+    pub fn at_site(site: &ImportSite<'_>, source: Option<&str>, reason: UnresolvedReason) -> Self {
+        Self {
+            file: site.file.display().to_string(),
+            specifier: site.specifier.to_string(),
+            span: site.span,
+            location: site
+                .span
+                .zip(source)
+                .map(|(span, source)| span.start_line_column(source)),
+            reason,
+        }
+    }
+
     pub fn to_diagnostic(&self) -> Diagnostic {
-        Diagnostic::new(
+        let diagnostic = Diagnostic::new(
             ErrorCode::UnresolvedImport,
-            format!("cannot resolve '{}' from '{}'", self.specifier, self.file),
+            format!(
+                "cannot resolve '{}' from '{}': {}",
+                self.specifier,
+                self.file,
+                self.reason.describe()
+            ),
         )
         .with_file(self.file.as_str())
+        .with_help(UNTRACED_IMPORT_HELP);
+        let diagnostic = match self.span {
+            Some(span) => diagnostic.with_span(span),
+            None => diagnostic,
+        };
+        match self.location {
+            Some(location) => diagnostic.with_location(location),
+            None => diagnostic,
+        }
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
+const UNTRACED_IMPORT_HELP: &str =
+    "the import graph has no edge for this import, so the affected set is incomplete; \
+     run the full suite, or create the target file before the analysis";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UnresolvedReason {
     RelativeTargetMissing,
     WorkspaceSubpathMissing { package: String },
     WorkspaceEntryMissing { package: String },
+}
+
+impl UnresolvedReason {
+    pub fn describe(&self) -> String {
+        match self {
+            UnresolvedReason::RelativeTargetMissing => {
+                "no discovered source file matches the relative path".to_string()
+            }
+            UnresolvedReason::WorkspaceSubpathMissing { package } => {
+                format!("workspace package '{package}' has no source file for this subpath")
+            }
+            UnresolvedReason::WorkspaceEntryMissing { package } => {
+                format!("workspace package '{package}' has no source entry file")
+            }
+        }
+    }
 }

@@ -274,19 +274,18 @@ fn source_entry_resolve_falls_back_to_main() {
 }
 
 #[test]
-fn source_entry_resolve_falls_back_to_package_dir() {
+fn source_entry_resolve_without_entry_file_resolves_to_no_file() {
     let fs = MemoryFs::new();
 
-    let pkg_dir = PathBuf::from("project/packages/server");
     let packages = vec![WorkspacePackage {
         name: "@trpc/server".to_string(),
-        path: pkg_dir.clone(),
+        path: PathBuf::from("project/packages/server"),
         main_entry: None,
         source_entry: None,
     }];
     let topology = WorkspaceTopology::new(PathBuf::from("project"), packages);
     let result = resolve_workspace_package("@trpc/server", &topology, &fs);
-    assert_eq!(result, Some(pkg_dir));
+    assert_eq!(result, None);
 }
 
 // -- DAR-002: Nested conditional exports in resolve_types_condition --
