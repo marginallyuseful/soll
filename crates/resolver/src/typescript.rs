@@ -14,8 +14,34 @@ use soll_core::vfs::Vfs;
 use soll_core::workspace::WorkspaceTopology;
 
 use crate::extension_probing::probe_extensions;
+use crate::import_trace::{ImportSite, ImportTrace, UnresolvedImport, UnresolvedReason};
 use crate::tsconfig::TsconfigStore;
 use crate::types::{PackageJson, Resolve, ResolvedModule};
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum WorkspaceImport {
+    Source { file_id: FileId, path: PathBuf },
+    Missing(UnresolvedReason),
+}
+
+pub fn resolve_workspace_import(
+    specifier: &str,
+    topology: &WorkspaceTopology,
+    root: &Path,
+    interner: &mut Interner,
+    vfs: &dyn Vfs,
+) -> Option<WorkspaceImport> {
+    if let Some(path) = resolve_workspace_package(specifier, topology, vfs) {
+        let rel =
+            RootRelativePath::from_absolute(&path, root).expect("resolved path must be under root");
+        let file_id = FileId::from_root_relative(&rel, interner);
+        return Some(WorkspaceImport::Source { file_id, path });
+    }
+    match resolve_workspace_subpath(specifier, topology, root, interner, vfs)? {
+        ResolvedModule::Source { file_id, path } => Some(WorkspaceImport::Source { file_id, path }),
+        ResolvedModule::External { .. } => None,
+    }
+}
 
 /// Strips the `./` prefix from an entry point path if present.
 ///
@@ -134,6 +160,25 @@ impl TypeScriptResolver {
             topology,
             root,
             tsconfig_store: Some(tsconfig_store),
+        }
+    }
+
+    pub fn trace(
+        &self,
+        site: &ImportSite<'_>,
+        interner: &mut Interner,
+        vfs: &dyn Vfs,
+    ) -> ImportTrace {
+        match self.resolve(site.specifier, site.file, interner, vfs) {
+            Ok(ResolvedModule::Source { file_id, path }) => ImportTrace::Traced { file_id, path },
+            Ok(ResolvedModule::External { package_name }) => ImportTrace::External { package_name },
+            Err(_) => ImportTrace::Untraced(UnresolvedImport {
+                file: site.file.display().to_string(),
+                specifier: site.specifier.to_string(),
+                span: None,
+                location: None,
+                reason: UnresolvedReason::RelativeTargetMissing,
+            }),
         }
     }
 }
