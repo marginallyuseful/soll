@@ -34,7 +34,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use soll_core::ids::{FileId, ModuleSpecifier, SymbolId};
 use soll_core::interner::InternId;
 use soll_core::path::RootRelativePath;
-use soll_core::{ConcurrentInterner, DiagnosticBag, Interner, Vfs};
+use soll_core::{ConcurrentInterner, DiagnosticBag, FileCategory, Interner, Vfs};
 use soll_git_index::CacheValidator;
 use soll_parser::types::{
     ExportKind, ExportRecord, ExportedName, ImportRecord, ImportedName, ParsedFile,
@@ -44,7 +44,7 @@ use soll_store::types::{CachedFileFact, ResolvedManifest};
 
 use crate::cache_convert::{from_cached_concurrent, to_cached};
 use crate::custom::registry::FactCollectorRegistry;
-use crate::extract::extract_file_fact;
+use crate::extract::{extract_file_fact, report_oversized_file};
 use crate::types::{FactsMap, FileFact};
 
 /// Shared immutable context for a single [`collect_facts`] invocation.
@@ -209,6 +209,7 @@ pub fn collect_facts(
 ) -> (FactsMap, ParseTimingProfile, CollectFactsTiming) {
     let root_prefix = format!("{}/", ctx.root.display());
     let collector_fp = effective_fingerprint(&ctx.registry.fingerprint(), ctx.source_hash);
+    let blob_fp = blob_fingerprint(&collector_fp);
 
     // Build lookup structures from the resolved manifest (if available).
     //
@@ -319,13 +320,14 @@ pub fn collect_facts(
                             cache_read_us += read_start.elapsed().as_micros() as u64;
 
                             if let Some(mut cached) =
-                                cached.filter(|c| c.collector_fingerprint == collector_fp)
+                                cached.filter(|c| c.collector_fingerprint == blob_fp)
                             {
                                 // Override path — blob store is content-addressed,
                                 // so the stored path is meaningless.
                                 cached.path = rp.as_str().to_owned();
                                 tier1_hits = 1;
                                 let fact = from_cached_concurrent(&cached, &concurrent);
+                                report_skipped_parse(&fact, path, ctx, &mut local_diagnostics);
                                 return (
                                     ExtractPayload::Parsed(fact),
                                     local_diagnostics,
@@ -389,8 +391,7 @@ pub fn collect_facts(
                     let cached = bc.get(&fact.content_hash.0);
                     cache_read_us += read_start.elapsed().as_micros() as u64;
 
-                    if let Some(mut cached) =
-                        cached.filter(|c| c.collector_fingerprint == collector_fp)
+                    if let Some(mut cached) = cached.filter(|c| c.collector_fingerprint == blob_fp)
                     {
                         // Override path — blob store is content-addressed.
                         cached.path = rp.as_str().to_owned();
@@ -415,7 +416,7 @@ pub fn collect_facts(
                 // Buffer for blob cache when available.
                 let needs_cache_write = ctx.blob_cache.is_some();
                 if let (Some(ref fact), true) = (&fact, needs_cache_write) {
-                    let cf = to_cached(fact, &local_interner, &collector_fp);
+                    let cf = to_cached(fact, &local_interner, &blob_fp);
                     cached_for_write = Some(cf);
                     misses = 1;
                 }
@@ -515,6 +516,38 @@ pub fn collect_facts(
         cache_write_us: total_write_us,
     };
     (map, profile, sub_timing)
+}
+
+/// Bump when extraction yields different facts for unchanged content.
+///
+/// Blobs are keyed by content hash. The source hash that protects them is absent
+/// when `source-versioned = false`.
+const FACTS_EXTRACTION_VERSION: u32 = 1;
+
+/// Mixes [`FACTS_EXTRACTION_VERSION`] into the fingerprint stored with each blob.
+fn blob_fingerprint(collector_fp: &[u8; 8]) -> [u8; 8] {
+    let mut input = [0u8; 12];
+    input[..8].copy_from_slice(collector_fp);
+    input[8..].copy_from_slice(&FACTS_EXTRACTION_VERSION.to_le_bytes());
+    xxhash_rust::xxh3::xxh3_64(&input).to_le_bytes()
+}
+
+/// Reports a cached leaf fact whose file is above its parse limit, as a fresh extraction does.
+fn report_skipped_parse(
+    fact: &FileFact,
+    path: &Path,
+    ctx: &CollectFactsContext<'_>,
+    diagnostics: &mut DiagnosticBag,
+) {
+    let FileCategory::Source(language) = fact.category else {
+        return;
+    };
+    if !fact.parsed.imports.is_empty() || !fact.parsed.exports.is_empty() {
+        return;
+    }
+    if let Ok(size) = ctx.vfs.file_size(path) {
+        report_oversized_file(language, &fact.path, size, ctx.registry, diagnostics);
+    }
 }
 
 /// Computes the effective cache fingerprint by mixing the collector fingerprint

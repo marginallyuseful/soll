@@ -19,6 +19,9 @@ use soll_facts::custom::traits::{
 use soll_facts::extract::extract_file_fact;
 use soll_facts::types::ContentHash;
 
+/// Smallest size in bytes at which a JavaScript or TypeScript file is no longer parsed.
+const OVERSIZED_TYPESCRIPT_BYTES: usize = 2 * 1024 * 1024 + 1;
+
 /// Builds a `FileId` by interning the given path string.
 fn make_file_id(path: &str, interner: &mut Interner) -> FileId {
     FileId::new(interner.intern(path))
@@ -199,8 +202,7 @@ fn extract_oversized_file_returns_fact_with_diagnostic() {
     let mut fs = MemoryFs::new();
     let root = Path::new("/project");
     let file_path = Path::new("/project/dist/bundle.js");
-    // Create content exceeding the 100 KiB parse threshold.
-    let content = "x".repeat(101 * 1024);
+    let content = "x".repeat(OVERSIZED_TYPESCRIPT_BYTES);
     fs.add_file("/project/dist/bundle.js", &content);
 
     let mut interner = Interner::new();
@@ -240,7 +242,7 @@ fn extract_oversized_file_returns_fact_with_hash_only() {
     let root = Path::new("/project");
     let file_path = Path::new("/project/dist/index.js");
     // Create a large bundle that exceeds the parse threshold.
-    let content = "var x = 1;\n".repeat(10 * 1024); // ~110 KiB
+    let content = "var x = 1;\n".repeat(200 * 1024); // ~2.2 MiB
     fs.add_file("/project/dist/index.js", &content);
 
     let mut interner = Interner::new();
