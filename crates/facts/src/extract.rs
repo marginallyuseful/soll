@@ -33,10 +33,35 @@ use crate::types::{ContentHash, FileFact};
 /// cost of parsing bundled output files (e.g. `dist/index.js`) that will
 /// never have meaningful import edges.
 ///
-/// 100 KiB is chosen to include all hand-written source and test files
-/// (the largest observed test file is ~81 KiB) while still skipping the
-/// parse phase for bundled output which is typically hundreds of KiB or more.
+/// JavaScript and TypeScript sources use [`MAX_TYPESCRIPT_PARSE_SIZE`] instead,
+/// unless a collector claims the file as bundled output. Data files, Rust,
+/// Kotlin, PHP and GitHub Actions files always use this limit.
 pub(crate) const MAX_PARSE_SIZE: usize = 100 * 1024;
+
+/// Maximum size in bytes of a JavaScript or TypeScript source file that is parsed.
+///
+/// Hand-written test and source files exceed [`MAX_PARSE_SIZE`] in real
+/// repositories (26 tracked files, up to 1.4 MB, in one monorepo). A leaf node
+/// for such a file loses its import edges, so a changed source no longer
+/// selects the large test that imports it. Files above this bound are still
+/// included as leaf nodes with an [`ErrorCode::OversizedFile`] diagnostic.
+pub const MAX_TYPESCRIPT_PARSE_SIZE: usize = 2 * 1024 * 1024;
+
+/// Returns the size limit above which `rel_path` is included without parsing.
+///
+/// A file that a collector claims through `oversized_file_filter` is bundled
+/// output and keeps the [`MAX_PARSE_SIZE`] limit.
+fn source_parse_limit(
+    language: Language,
+    rel_path: &RootRelativePath,
+    registry: &FactCollectorRegistry,
+) -> usize {
+    if language.is_typescript_family() && !registry.needs_oversized_file_collect(rel_path) {
+        MAX_TYPESCRIPT_PARSE_SIZE
+    } else {
+        MAX_PARSE_SIZE
+    }
+}
 
 /// Extracts a [`FileFact`] from a single file.
 ///
@@ -45,8 +70,10 @@ pub(crate) const MAX_PARSE_SIZE: usize = 100 * 1024;
 /// is outside the project root, or the VFS cannot read it (in the last case an
 /// [`ErrorCode::IoError`] diagnostic is also pushed).
 ///
-/// Files exceeding [`MAX_PARSE_SIZE`] are included as leaf nodes: they get a
-/// content hash for change detection but have empty `imports` and `exports`.
+/// Files exceeding their parse limit ([`MAX_PARSE_SIZE`], or
+/// [`MAX_TYPESCRIPT_PARSE_SIZE`] for JavaScript and TypeScript sources) are
+/// included as leaf nodes: they get a content hash for change detection but
+/// have empty `imports` and `exports`.
 /// An [`ErrorCode::OversizedFile`] diagnostic is pushed and `Some(FileFact)`
 /// is returned.
 ///
@@ -139,7 +166,11 @@ pub fn extract_file_fact(
     // are not parsed for imports. This lets them participate in change detection
     // (their hash changes when the file changes) without spending CPU on parsing.
     match vfs.file_size(path) {
-        Ok(size) if size > MAX_PARSE_SIZE as u64 => {
+        Ok(size)
+            if size > MAX_PARSE_SIZE as u64
+                && size > source_parse_limit(language, &rel_path, registry) as u64 =>
+        {
+            let parse_limit = source_parse_limit(language, &rel_path, registry);
             let rel_str = rel_path.as_str();
             // Suppress the diagnostic for files that a collector explicitly
             // opted into via oversized_file_filter (e.g. generated dist files).
@@ -151,7 +182,7 @@ pub fn extract_file_fact(
                         ErrorCode::OversizedFile,
                         format!(
                             "included {} without parsing ({} bytes exceeds {} byte parse threshold)",
-                            rel_str, size, MAX_PARSE_SIZE,
+                            rel_str, size, parse_limit,
                         ),
                     )
                     .with_file(rel_str.to_owned()),

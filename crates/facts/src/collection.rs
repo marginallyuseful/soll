@@ -209,6 +209,7 @@ pub fn collect_facts(
 ) -> (FactsMap, ParseTimingProfile, CollectFactsTiming) {
     let root_prefix = format!("{}/", ctx.root.display());
     let collector_fp = effective_fingerprint(&ctx.registry.fingerprint(), ctx.source_hash);
+    let blob_fp = blob_fingerprint(&collector_fp);
 
     // Build lookup structures from the resolved manifest (if available).
     //
@@ -319,7 +320,7 @@ pub fn collect_facts(
                             cache_read_us += read_start.elapsed().as_micros() as u64;
 
                             if let Some(mut cached) =
-                                cached.filter(|c| c.collector_fingerprint == collector_fp)
+                                cached.filter(|c| c.collector_fingerprint == blob_fp)
                             {
                                 // Override path — blob store is content-addressed,
                                 // so the stored path is meaningless.
@@ -389,8 +390,7 @@ pub fn collect_facts(
                     let cached = bc.get(&fact.content_hash.0);
                     cache_read_us += read_start.elapsed().as_micros() as u64;
 
-                    if let Some(mut cached) =
-                        cached.filter(|c| c.collector_fingerprint == collector_fp)
+                    if let Some(mut cached) = cached.filter(|c| c.collector_fingerprint == blob_fp)
                     {
                         // Override path — blob store is content-addressed.
                         cached.path = rp.as_str().to_owned();
@@ -415,7 +415,7 @@ pub fn collect_facts(
                 // Buffer for blob cache when available.
                 let needs_cache_write = ctx.blob_cache.is_some();
                 if let (Some(ref fact), true) = (&fact, needs_cache_write) {
-                    let cf = to_cached(fact, &local_interner, &collector_fp);
+                    let cf = to_cached(fact, &local_interner, &blob_fp);
                     cached_for_write = Some(cf);
                     misses = 1;
                 }
@@ -515,6 +515,29 @@ pub fn collect_facts(
         cache_write_us: total_write_us,
     };
     (map, profile, sub_timing)
+}
+
+/// Version of the extraction output stored in blobs.
+///
+/// Blobs are keyed by content hash, so a blob written by an older binary has
+/// the same key as the current file. Bump this when extraction yields different
+/// facts for unchanged content. The soll source hash already invalidates blobs
+/// when it is mixed in, but `source-versioned = false` and `soll diagnose` run
+/// without it.
+///
+/// - 1: JavaScript and TypeScript files up to 2 MiB are parsed. Older binaries
+///   stored an import-less leaf fact for files above 100 KiB.
+const FACTS_EXTRACTION_VERSION: u32 = 1;
+
+/// Mixes [`FACTS_EXTRACTION_VERSION`] into the fingerprint stored with each blob.
+///
+/// The manifest comparison keeps using the unversioned fingerprint because
+/// manifests are written with the collector fingerprint alone.
+fn blob_fingerprint(collector_fp: &[u8; 8]) -> [u8; 8] {
+    let mut input = [0u8; 12];
+    input[..8].copy_from_slice(collector_fp);
+    input[8..].copy_from_slice(&FACTS_EXTRACTION_VERSION.to_le_bytes());
+    xxhash_rust::xxh3::xxh3_64(&input).to_le_bytes()
 }
 
 /// Computes the effective cache fingerprint by mixing the collector fingerprint
