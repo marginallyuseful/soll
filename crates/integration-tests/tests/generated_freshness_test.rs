@@ -19,38 +19,18 @@ use tempfile::TempDir;
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
-/// Locates the compiled `soll` binary.
-///
-/// The binary lives in the same directory as the integration test executable
-/// because cargo puts all binaries and test binaries under the same
-/// `target/<profile>/deps` (or `target/<profile>/`) directory tree.  We walk
-/// up from the test executable path until we find the `soll` binary.
 fn soll_bin() -> PathBuf {
-    // The test executable is somewhere under `target/debug/deps/` (or
-    // `target/release/deps/`).  The `soll` binary is in `target/debug/`
-    // (one level up from `deps/`).
     let test_exe = std::env::current_exe().expect("cannot determine test executable path");
-    let mut dir = test_exe
-        .parent()
-        .expect("test executable has no parent directory")
-        .to_path_buf();
-
-    // Walk up at most 3 levels looking for the `soll` binary.
-    for _ in 0..3 {
-        let candidate = dir.join("soll");
-        if candidate.is_file() {
-            return candidate;
-        }
-        dir = match dir.parent() {
-            Some(p) => p.to_path_buf(),
-            None => break,
-        };
-    }
-
-    panic!(
-        "could not find `soll` binary near test executable {}",
-        test_exe.display()
-    );
+    test_exe
+        .ancestors()
+        .map(|dir| dir.join("soll"))
+        .find(|candidate| candidate.is_file())
+        .unwrap_or_else(|| {
+            panic!(
+                "could not find `soll` binary near test executable {}",
+                test_exe.display()
+            )
+        })
 }
 
 /// Runs a git command in the given directory, panicking on failure.
