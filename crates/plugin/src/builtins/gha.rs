@@ -98,7 +98,7 @@ impl Plugin for GhaPlugin {
                 if let Some(info) = node.annotations.get(&GHA_JOB) {
                     jobs.push(GhaAffectedJob {
                         workflow: info.workflow.clone(),
-                        job: info.job_key.clone(),
+                        job: info.job_key,
                     });
                 }
             }
@@ -133,7 +133,7 @@ impl Plugin for GhaPlugin {
                 jobs.push(GhaInspectJob {
                     workflow: info.workflow.clone(),
                     job: info.job_key.clone(),
-                    needs: info.needs.clone(),
+                    needs: info.needs,
                     actions,
                 });
             }
