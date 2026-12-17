@@ -192,3 +192,84 @@ fn napi_get_affected_files_detects_committed_bump_on_default_branch() {
          via the ~1 degenerate-base fallback, got: {paths:?}"
     );
 }
+
+fn affected_paths_of(scope: &SollInner, changed: &str) -> Vec<String> {
+    let result = scope.get_affected_files(&[changed.to_string()]);
+    let mut paths: Vec<String> = result
+        .affected_files
+        .iter()
+        .map(|f| f.path.clone())
+        .collect();
+    paths.sort();
+    paths
+}
+
+fn init_bazel_repo() -> TempDir {
+    let dir = TempDir::new().expect("create temp dir");
+    let root = dir.path();
+
+    git(root, &["init", "--initial-branch=main"]);
+    git(root, &["config", "user.email", "test@test.com"]);
+    git(root, &["config", "user.name", "Test"]);
+    git(root, &["config", "commit.gpgsign", "false"]);
+
+    for (relative, content) in [
+        ("pkg/BUILD.bazel", "# targets\n"),
+        ("pkg/a.ts", "export const a = 1;\n"),
+        ("pkg/nested/BUILD", "# nested\n"),
+        ("pkg/nested/b.ts", "export const b = 1;\n"),
+        ("other/c.ts", "export const c = 1;\n"),
+        ("MODULE.bazel", "module(name = \"repo\")\n"),
+    ] {
+        let path = root.join(relative);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, content).unwrap();
+    }
+    git(root, &["add", "."]);
+    git(root, &["commit", "-m", "init"]);
+
+    dir
+}
+
+fn build_bazel_scope(root: &Path) -> SollInner {
+    let files = [
+        "pkg/BUILD.bazel",
+        "pkg/a.ts",
+        "pkg/nested/BUILD",
+        "pkg/nested/b.ts",
+        "other/c.ts",
+        "MODULE.bazel",
+    ];
+    let input = BuildGraphInput {
+        root: root.to_string_lossy().to_string(),
+        files: files
+            .iter()
+            .map(|f| root.join(f).to_string_lossy().to_string())
+            .collect(),
+        base_ref: None,
+        config: None,
+    };
+    SollInner::build(input, &OsFs).0
+}
+
+#[test]
+fn napi_get_affected_files_widens_a_changed_build_file_to_its_package() {
+    let dir = init_bazel_repo();
+    let root = dir.path();
+    fs::write(root.join("pkg/BUILD.bazel"), "# changed\n").unwrap();
+
+    let paths = affected_paths_of(&build_bazel_scope(root), "pkg/BUILD.bazel");
+
+    assert_eq!(paths, vec!["pkg/BUILD.bazel", "pkg/a.ts"]);
+}
+
+#[test]
+fn napi_get_affected_files_deopts_to_workspace_for_module_bazel() {
+    let dir = init_bazel_repo();
+    let root = dir.path();
+    fs::write(root.join("MODULE.bazel"), "module(name = \"renamed\")\n").unwrap();
+
+    let paths = affected_paths_of(&build_bazel_scope(root), "MODULE.bazel");
+
+    assert_eq!(paths.len(), 6, "{paths:?}");
+}
