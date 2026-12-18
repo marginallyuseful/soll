@@ -600,3 +600,89 @@ mod python_path_and_hook_edits {
         assert!(parse(source).sites().is_empty());
     }
 }
+
+mod python_binding_visibility {
+    use super::*;
+
+    fn dynamic(source: &str) -> Vec<String> {
+        parse(source)
+            .imports()
+            .into_iter()
+            .filter(|import| import.is_dynamic)
+            .map(|import| import.specifier)
+            .collect()
+    }
+
+    fn assert_unbounded_site(source: &str) {
+        let parsed = parse(source);
+        assert!(dynamic(source).is_empty(), "{source}");
+        assert_eq!(
+            parsed.site_class(PythonSiteKind::ComputedImport),
+            Some(PythonSiteClass::Unbounded),
+            "{source}"
+        );
+    }
+
+    #[test]
+    fn walrus_in_a_condition_hides_the_constant() {
+        assert_unbounded_site(
+            "import os\nNAME = \"x.a\"\nif (NAME := os.environ[\"X\"]):\n    import_module(NAME)\n",
+        );
+    }
+
+    #[test]
+    fn walrus_in_a_call_argument_hides_the_constant() {
+        assert_unbounded_site("NAME = \"x.a\"\nprint(NAME := get())\nimport_module(NAME)\n");
+    }
+
+    #[test]
+    fn walrus_in_a_comprehension_hides_the_constant_of_the_enclosing_scope() {
+        assert_unbounded_site(
+            "NAME = \"x.a\"\nitems = [NAME := v for v in values]\nimport_module(NAME)\n",
+        );
+    }
+
+    #[test]
+    fn walrus_in_a_function_hides_the_local_constant() {
+        assert_unbounded_site(
+            "def f():\n    name = \"x.a\"\n    if (name := lookup()):\n        import_module(name)\n",
+        );
+    }
+
+    #[test]
+    fn walrus_inside_a_nested_function_does_not_hide_the_outer_constant() {
+        let source = "NAME = \"x.a\"\ndef f():\n    if (NAME := lookup()):\n        pass\nimport_module(NAME)\n";
+        assert_eq!(dynamic(source), vec!["x.a"]);
+    }
+
+    #[test]
+    fn match_capture_hides_the_constant() {
+        let sources = [
+            "NAME = \"x.a\"\nmatch cmd:\n    case {\"mod\": NAME}:\n        import_module(NAME)\n",
+            "NAME = \"x.a\"\nmatch cmd:\n    case [NAME]:\n        import_module(NAME)\n",
+            "NAME = \"x.a\"\nmatch cmd:\n    case str() as NAME:\n        import_module(NAME)\n",
+            "NAME = \"x.a\"\nmatch cmd:\n    case NAME:\n        import_module(NAME)\n",
+        ];
+        for source in sources {
+            assert_unbounded_site(source);
+        }
+    }
+
+    #[test]
+    fn first_iterable_of_a_comprehension_is_read_in_the_class_scope() {
+        let source = "MODS = [\"a.b\"]\nclass C:\n    MODS = [\"a.m\"]\n    loaded = [import_module(x) for x in MODS]\n";
+        assert_eq!(
+            parse(source).site_class(PythonSiteKind::ComputedImport),
+            Some(PythonSiteClass::Unbounded)
+        );
+    }
+
+    #[test]
+    fn comprehension_over_a_module_table_keeps_the_table_bound() {
+        let source = "MODS = [\"a.b\"]\nloaded = [import_module(x) for x in MODS]\n";
+        assert_eq!(
+            parse(source).site_class(PythonSiteKind::ComputedImport),
+            bounded_table(&["a.b"])
+        );
+    }
+}
