@@ -122,6 +122,42 @@ const SETUP_CFG_WHERE_OUTSIDE_THE_PACKAGES_FIND_SECTION: &str = "
 where = lib
 ";
 
+const SETUP_CFG_PACKAGE_DIR_WITH_A_DASH: &str = "
+[options]
+package-dir =
+    =lib
+packages = pkg
+";
+
+const SETUP_CFG_WITH_AN_INDENTED_FIRST_KEY: [&str; 3] = [
+    "
+[options]
+packages = find:
+[options.packages.find]
+  where = lib
+",
+    "
+[options]
+packages = find:
+
+[options.packages.find]
+  exclude = tests
+  where = lib
+",
+    "
+[options]
+  package_dir =
+      =lib
+  packages = pkg
+",
+];
+
+const SETUP_CFG_WITH_A_LINE_THAT_CONTINUES_ANOTHER_KEY: &str = "
+[options.packages.find]
+exclude = tests
+  where = lib
+";
+
 const POETRY_PACKAGES: &str = r#"
 [tool.poetry]
 name = "example"
@@ -206,6 +242,11 @@ const HATCH_SOURCES_TABLE_WITH_THE_PACKAGE_NAME: &str = r#"
 [tool.hatch.build.targets.wheel.sources]
 "lib/pkg" = "pkg"
 "#;
+
+const HATCH_TABLE_PATHS: [&str; 2] = ["tool.hatch.build", "tool.hatch.build.targets.wheel"];
+
+const HATCH_SOURCES_WITH_A_NORMALIZED_PREFIX: [(&str, &str); 3] =
+    [("lib", "."), ("lib/pkg", "pkg/"), ("lib/pkg", "./pkg")];
 
 const BUILD_BACKEND_THAT_SOLL_DOES_NOT_READ: &str = r#"
 [build-system]
@@ -487,6 +528,56 @@ mod python_roots {
             layout.resolve("app/main.py", "pkg.mod"),
             files(&["proj/lib/pkg/__init__.py", "proj/lib/pkg/mod.py"])
         );
+    }
+
+    #[test]
+    fn setup_cfg_package_dir_with_a_dash_adds_the_directory() {
+        let layout = discover(
+            &[
+                ("setup.cfg", SETUP_CFG_PACKAGE_DIR_WITH_A_DASH),
+                ("lib/pkg/__init__.py", ""),
+            ],
+            NO_EXTRA_ROOTS,
+        );
+
+        assert_eq!(layout.roots(), ["", "lib"]);
+        assert_eq!(
+            layout.resolve("tests/t.py", "pkg"),
+            files(&["lib/pkg/__init__.py"])
+        );
+        assert!(layout.discovered.diagnostics.is_empty());
+    }
+
+    #[test]
+    fn setup_cfg_indented_first_key_is_read() {
+        for setup_cfg in SETUP_CFG_WITH_AN_INDENTED_FIRST_KEY {
+            let layout = discover(
+                &[("setup.cfg", setup_cfg), ("lib/pkg/__init__.py", "")],
+                NO_EXTRA_ROOTS,
+            );
+
+            assert_eq!(layout.roots(), ["", "lib"], "{setup_cfg}");
+            assert_eq!(
+                layout.resolve("tests/t.py", "pkg"),
+                files(&["lib/pkg/__init__.py"])
+            );
+        }
+    }
+
+    #[test]
+    fn setup_cfg_line_with_more_indentation_than_its_key_is_a_continuation() {
+        let layout = discover(
+            &[
+                (
+                    "setup.cfg",
+                    SETUP_CFG_WITH_A_LINE_THAT_CONTINUES_ANOTHER_KEY,
+                ),
+                ("lib/pkg/__init__.py", ""),
+            ],
+            NO_EXTRA_ROOTS,
+        );
+
+        assert_eq!(layout.roots(), [""]);
     }
 
     #[test]
@@ -808,6 +899,7 @@ mod python_roots {
         assert_eq!(diagnostic.file.as_deref(), Some("pyproject.toml"));
         assert!(diagnostic.message.contains("renamed"));
         assert!(diagnostic.message.contains("lib"));
+        assert!(diagnostic.message.contains("different name"));
     }
 
     #[test]
@@ -822,6 +914,125 @@ mod python_roots {
 
         assert_eq!(layout.roots(), ["", "lib"]);
         assert!(layout.discovered.diagnostics.is_empty());
+    }
+
+    #[test]
+    fn hatch_force_include_directory_adds_the_parent() {
+        for table in HATCH_TABLE_PATHS {
+            let pyproject = format!("[{table}.force-include]\n\"lib/pkg\" = \"pkg\"\n");
+            let layout = discover(
+                &[
+                    ("pyproject.toml", &pyproject),
+                    ("lib/pkg/__init__.py", ""),
+                    ("lib/pkg/m.py", ""),
+                ],
+                NO_EXTRA_ROOTS,
+            );
+
+            assert_eq!(layout.roots(), ["", "lib"], "{pyproject}");
+            assert_eq!(
+                layout.resolve("tests/t.py", "pkg.m"),
+                files(&["lib/pkg/__init__.py", "lib/pkg/m.py"])
+            );
+            assert!(layout.discovered.diagnostics.is_empty());
+        }
+    }
+
+    #[test]
+    fn hatch_force_include_directory_with_another_name_gets_a_diagnostic() {
+        for table in HATCH_TABLE_PATHS {
+            let pyproject = format!("[{table}.force-include]\n\"lib/pkg\" = \"other\"\n");
+            let layout = discover(
+                &[("pyproject.toml", &pyproject), ("lib/pkg/__init__.py", "")],
+                NO_EXTRA_ROOTS,
+            );
+
+            assert_eq!(layout.roots(), [""], "{pyproject}");
+            assert_eq!(layout.discovered.diagnostics.len(), 1);
+            let message = layout.diagnostic_messages()[0];
+            assert!(message.contains("other"));
+            assert!(message.contains("lib/pkg"));
+            assert!(message.contains("different name"));
+        }
+    }
+
+    #[test]
+    fn hatch_force_include_file_with_the_same_name_adds_the_parent() {
+        for table in HATCH_TABLE_PATHS {
+            let pyproject = format!("[{table}.force-include]\n\"lib/m.py\" = \"m.py\"\n");
+            let layout = discover(
+                &[("pyproject.toml", &pyproject), ("lib/m.py", "")],
+                NO_EXTRA_ROOTS,
+            );
+
+            assert_eq!(layout.roots(), ["", "lib"], "{pyproject}");
+            assert_eq!(layout.resolve("tests/t.py", "m"), files(&["lib/m.py"]));
+            assert!(layout.discovered.diagnostics.is_empty());
+        }
+    }
+
+    #[test]
+    fn hatch_force_include_of_a_data_file_adds_no_root_and_no_diagnostic() {
+        let layout = discover(
+            &[
+                (
+                    "pyproject.toml",
+                    "[tool.hatch.build.force-include]\n\"LICENSE\" = \"pkg/LICENSE\"\n",
+                ),
+                ("LICENSE", ""),
+            ],
+            NO_EXTRA_ROOTS,
+        );
+
+        assert_eq!(layout.roots(), [""]);
+        assert!(layout.discovered.diagnostics.is_empty());
+    }
+
+    #[test]
+    fn hatch_dev_mode_dirs_add_each_directory() {
+        for table in HATCH_TABLE_PATHS {
+            let pyproject = format!("[{table}]\ndev-mode-dirs = [\"lib\", \"./other/\"]\n");
+            let layout = discover(
+                &[
+                    ("pyproject.toml", &pyproject),
+                    ("lib/pkg/__init__.py", ""),
+                    ("other/second/__init__.py", ""),
+                ],
+                NO_EXTRA_ROOTS,
+            );
+
+            assert_eq!(layout.roots(), ["", "lib", "other"], "{pyproject}");
+            assert_eq!(
+                layout.resolve("tests/t.py", "pkg"),
+                files(&["lib/pkg/__init__.py"])
+            );
+            assert!(layout.discovered.diagnostics.is_empty());
+        }
+    }
+
+    #[test]
+    fn hatch_sources_table_normalizes_the_prefix() {
+        for table in HATCH_TABLE_PATHS {
+            for (source, prefix) in HATCH_SOURCES_WITH_A_NORMALIZED_PREFIX {
+                let pyproject = format!("[{table}.sources]\n\"{source}\" = \"{prefix}\"\n");
+                let layout = discover(
+                    &[
+                        ("pyproject.toml", &pyproject),
+                        ("lib/pkg/__init__.py", ""),
+                        ("lib/pkg/m.py", ""),
+                    ],
+                    NO_EXTRA_ROOTS,
+                );
+
+                assert_eq!(layout.roots(), ["", "lib"], "{pyproject}");
+                assert_eq!(
+                    layout.resolve("tests/t.py", "pkg.m"),
+                    files(&["lib/pkg/__init__.py", "lib/pkg/m.py"]),
+                    "{pyproject}"
+                );
+                assert!(layout.discovered.diagnostics.is_empty(), "{pyproject}");
+            }
+        }
     }
 
     #[test]
