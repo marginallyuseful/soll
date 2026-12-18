@@ -26,7 +26,7 @@ const EXPECTED_PATH = join(FIXTURE_DIR, "expected.json");
 
 const KINDS = ["raise-at-import", "break-return", "rename-symbol", "corrupt-data", "syntax-error"];
 
-interface Mutation {
+export interface Mutation {
   id: string;
   file: string;
   kind: string;
@@ -37,23 +37,23 @@ interface Mutation {
   expect?: string;
 }
 
-type Outcome = "failed" | "startup-failure" | "no-failure";
+export type Outcome = "failed" | "startup-failure" | "no-failure";
 
-interface MutationResult {
+export interface MutationResult {
   outcome: Outcome;
   failing_test_files: string[];
   gap?: string;
   expect?: string;
 }
 
-interface Expected {
+export interface Expected {
   pytest: string;
   baseline_test_files: string[];
   mutations: Record<string, MutationResult>;
 }
 
 /** Read argv into flags. Unknown flags stop the run. */
-function parseArgs(argv: string[]) {
+export function parseArgs(argv: string[]) {
   const args = { write: false, check: false, jobs: 2, only: null as string[] | null };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -68,7 +68,7 @@ function parseArgs(argv: string[]) {
 }
 
 /** Return every `test_*.py` under `<repo>/tests`, as sorted repo-relative POSIX paths. */
-function listTestFiles(repo: string): string[] {
+export function listTestFiles(repo: string): string[] {
   const out: string[] = [];
   for (const rel of readdirSync(join(repo, "tests"), { recursive: true }) as string[]) {
     const posix = rel.split("\\").join("/");
@@ -78,8 +78,8 @@ function listTestFiles(repo: string): string[] {
 }
 
 /** Load and validate mutations.json. Fails on a malformed entry or a duplicate id. */
-function loadMutations(): Mutation[] {
-  const list = JSON.parse(readFileSync(MUTATIONS_PATH, "utf8")) as Mutation[];
+export function loadMutations(path = MUTATIONS_PATH): Mutation[] {
+  const list = JSON.parse(readFileSync(path, "utf8")) as Mutation[];
   const seen = new Set<string>();
   for (const m of list) {
     for (const key of ["id", "file", "kind", "find", "replace"] as const) {
@@ -94,7 +94,7 @@ function loadMutations(): Mutation[] {
 }
 
 /** Apply one edit in place. The `find` text must occur exactly once. */
-function applyEdit(root: string, m: Mutation): void {
+export function applyEdit(root: string, m: Mutation): void {
   const path = join(root, m.file);
   if (!existsSync(path)) throw new Error(`mutation ${m.id}: file not found: ${m.file}`);
   const text = readFileSync(path, "utf8");
@@ -103,7 +103,7 @@ function applyEdit(root: string, m: Mutation): void {
   writeFileSync(path, text.replace(m.find, () => m.replace));
 }
 
-function xmlDecode(s: string): string {
+export function xmlDecode(s: string): string {
   return s
     .replace(/&quot;/g, '"')
     .replace(/&apos;/g, "'")
@@ -112,14 +112,14 @@ function xmlDecode(s: string): string {
     .replace(/&amp;/g, "&");
 }
 
-interface Case {
+export interface Case {
   classname: string;
   name: string;
   bad: boolean;
 }
 
 /** Parse the `<testcase>` elements of a junit XML report. `bad` means failure or error. */
-function parseJunit(xml: string): Case[] {
+export function parseJunit(xml: string): Case[] {
   const cases: Case[] = [];
   const re = /<testcase\b([^>]*?)(?:\/>|>([\s\S]*?)<\/testcase>)/g;
   for (const match of xml.matchAll(re)) {
@@ -141,7 +141,7 @@ function parseJunit(xml: string): Case[] {
  * `classname`, maybe followed by a class name. A directory id maps to every
  * test file under it.
  */
-function casePaths(c: Case, testFiles: string[]): string[] {
+export function casePaths(c: Case, testFiles: string[]): string[] {
   const parts = (c.classname || c.name).split(".");
   for (let i = parts.length; i >= 1; i--) {
     const cand = parts.slice(0, i).join("/");
@@ -152,16 +152,14 @@ function casePaths(c: Case, testFiles: string[]): string[] {
   throw new Error(`cannot map testcase to a test file: classname=${c.classname} name=${c.name}`);
 }
 
-interface RunOutput {
+export interface RunOutput {
   exitCode: number;
   xml: string | null;
   log: string;
 }
 
-/** Run the full suite in `cwd`. Returns the exit code, the junit XML (or null), and the log. */
-async function runPytest(cwd: string): Promise<RunOutput> {
-  const xmlPath = join(cwd, "..", `${cwd.split("/").pop()}.junit.xml`);
-  const cmd = [
+export function pytestCommand(xmlPath: string): string[] {
+  return [
     "uv",
     "run",
     "--with",
@@ -173,17 +171,26 @@ async function runPytest(cwd: string): Promise<RunOutput> {
     "--continue-on-collection-errors",
     `--junitxml=${xmlPath}`,
   ];
-  const proc = Bun.spawn(cmd, {
-    cwd,
-    env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1", PYTEST_ADDOPTS: "", PYTHONPATH: "" },
-    stdout: "pipe",
-    stderr: "pipe",
-  });
+}
+
+export function childEnv(env: Record<string, string | undefined>): Record<string, string | undefined> {
+  return { ...env, PYTHONDONTWRITEBYTECODE: "1", PYTEST_ADDOPTS: "", PYTHONPATH: "" };
+}
+
+export async function runCommand(cmd: string[], cwd: string, env: Record<string, string | undefined>) {
+  const proc = Bun.spawn(cmd, { cwd, env, stdout: "pipe", stderr: "pipe" });
   const [out, err] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
   const exitCode = await proc.exited;
+  return { exitCode, log: out + err };
+}
+
+/** Run the full suite in `cwd`. Returns the exit code, the junit XML (or null), and the log. */
+async function runPytest(cwd: string): Promise<RunOutput> {
+  const xmlPath = join(cwd, "..", `${cwd.split("/").pop()}.junit.xml`);
+  const { exitCode, log } = await runCommand(pytestCommand(xmlPath), cwd, childEnv(process.env));
   const xml = existsSync(xmlPath) ? readFileSync(xmlPath, "utf8") : null;
   rmSync(xmlPath, { force: true });
-  return { exitCode, xml, log: out + err };
+  return { exitCode, xml, log };
 }
 
 /** Run one mutation (or the baseline when `m` is null) in a fresh copy of repo/. */
@@ -193,7 +200,19 @@ async function runOne(m: Mutation | null, testFiles: string[]): Promise<Mutation
   try {
     cpSync(REPO_DIR, root, { recursive: true });
     if (m) applyEdit(root, m);
-    const run = await runPytest(root);
+    return classifyRun(m, await runPytest(root), testFiles).result;
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+export interface RunReport {
+  result: MutationResult;
+  errors: string[];
+}
+
+export function classifyRun(m: Mutation | null, run: RunOutput, testFiles: string[]): RunReport {
+  {
     let failing: string[];
     let outcome: Outcome;
     if (run.xml === null) {
@@ -220,9 +239,7 @@ async function runOne(m: Mutation | null, testFiles: string[]): Promise<Mutation
     const result: MutationResult = { outcome, failing_test_files: failing };
     if (m?.gap) result.gap = m.gap;
     if (m?.expect) result.expect = m.expect;
-    return result;
-  } finally {
-    rmSync(tmp, { recursive: true, force: true });
+    return { result, errors: [] };
   }
 }
 
@@ -238,6 +255,33 @@ async function pool<T, R>(items: T[], jobs: number, fn: (item: T) => Promise<R>)
   };
   await Promise.all(Array.from({ length: Math.min(jobs, items.length) }, worker));
   return results;
+}
+
+export function findProblems(mutations: Mutation[], results: MutationResult[]): string[] {
+  const problems: string[] = [];
+  mutations.forEach((m, i) => {
+    const r = results[i];
+    if (m.expect === "no-failure" && r.outcome !== "no-failure") problems.push(`${m.id}: control failed tests: ${r.failing_test_files.join(", ")}`);
+    if (m.expect !== "no-failure" && r.outcome === "no-failure") problems.push(`${m.id}: mutation broke no test and is not a control`);
+  });
+  return problems;
+}
+
+export function selectMutations(all: Mutation[], only: string[] | null): Mutation[] {
+  return only ? all.filter((m) => only.includes(m.id)) : all;
+}
+
+export function diffExpected(expected: Expected, actual: Expected, partial: boolean): string[] {
+  const diffs: string[] = [];
+  if (expected.pytest !== actual.pytest) diffs.push(`pytest pin: expected ${expected.pytest}, got ${actual.pytest}`);
+  if (JSON.stringify(expected.baseline_test_files) !== JSON.stringify(actual.baseline_test_files)) diffs.push("baseline_test_files differ");
+  const ids = partial ? Object.keys(actual.mutations) : [...new Set([...Object.keys(expected.mutations), ...Object.keys(actual.mutations)])].sort();
+  for (const id of ids) {
+    const a = JSON.stringify(actual.mutations[id] ?? null);
+    const e = JSON.stringify(expected.mutations[id] ?? null);
+    if (a !== e) diffs.push(`${id}:\n  expected ${e}\n  actual   ${a}`);
+  }
+  return diffs;
 }
 
 /** Serialize with sorted mutation ids so two runs give the same bytes. */
@@ -256,8 +300,7 @@ async function main() {
   if (Bun.spawnSync(["uv", "--version"]).exitCode !== 0) throw new Error("uv is not installed or not on PATH");
 
   const testFiles = listTestFiles(REPO_DIR);
-  let mutations = loadMutations();
-  if (args.only) mutations = mutations.filter((m) => args.only!.includes(m.id));
+  const mutations = selectMutations(loadMutations(), args.only);
 
   console.error(`baseline: ${testFiles.length} test files, pytest ${PYTEST_VERSION}`);
   await runOne(null, testFiles);
@@ -270,13 +313,10 @@ async function main() {
     return r;
   });
   const actual: Expected = { pytest: PYTEST_VERSION, baseline_test_files: testFiles, mutations: {} };
-  const problems: string[] = [];
   mutations.forEach((m, i) => {
     actual.mutations[m.id] = results[i];
-    const r = results[i];
-    if (m.expect === "no-failure" && r.outcome !== "no-failure") problems.push(`${m.id}: control failed tests: ${r.failing_test_files.join(", ")}`);
-    if (m.expect !== "no-failure" && r.outcome === "no-failure") problems.push(`${m.id}: mutation broke no test and is not a control`);
   });
+  const problems = findProblems(mutations, results);
 
   const failed = mutations.filter((_, i) => results[i].outcome !== "no-failure").length;
   const startup = mutations.filter((_, i) => results[i].outcome === "startup-failure").length;
@@ -298,15 +338,7 @@ async function main() {
   }
 
   const expected = JSON.parse(readFileSync(EXPECTED_PATH, "utf8")) as Expected;
-  const diffs: string[] = [];
-  if (expected.pytest !== actual.pytest) diffs.push(`pytest pin: expected ${expected.pytest}, got ${actual.pytest}`);
-  if (JSON.stringify(expected.baseline_test_files) !== JSON.stringify(actual.baseline_test_files)) diffs.push("baseline_test_files differ");
-  const ids = args.only ? Object.keys(actual.mutations) : [...new Set([...Object.keys(expected.mutations), ...Object.keys(actual.mutations)])].sort();
-  for (const id of ids) {
-    const a = JSON.stringify(actual.mutations[id] ?? null);
-    const e = JSON.stringify(expected.mutations[id] ?? null);
-    if (a !== e) diffs.push(`${id}:\n  expected ${e}\n  actual   ${a}`);
-  }
+  const diffs = diffExpected(expected, actual, args.only !== null);
   if (diffs.length > 0) {
     console.error(`FAIL: result differs from expected.json:\n${diffs.join("\n")}`);
     process.exit(1);
@@ -314,7 +346,9 @@ async function main() {
   console.log("check: result matches expected.json");
 }
 
-main().catch((e) => {
-  console.error(`FAIL: ${e instanceof Error ? e.message : e}`);
-  process.exit(1);
-});
+if (import.meta.main) {
+  main().catch((e) => {
+    console.error(`FAIL: ${e instanceof Error ? e.message : e}`);
+    process.exit(1);
+  });
+}
