@@ -625,3 +625,195 @@ mod python_dunder_import_fromlist {
         );
     }
 }
+
+mod python_subprocess_command_scan {
+    use super::*;
+    use soll_parser::python::{PythonPathAnchor, PythonPathKind};
+
+    fn dynamic(source: &str) -> Vec<String> {
+        parse(source)
+            .imports()
+            .into_iter()
+            .filter(|import| import.is_dynamic)
+            .map(|import| import.specifier)
+            .collect()
+    }
+
+    fn subprocess_sites(source: &str) -> usize {
+        parse(source)
+            .site_kinds()
+            .into_iter()
+            .filter(|kind| *kind == PythonSiteKind::SubprocessUnresolved)
+            .count()
+    }
+
+    #[test]
+    fn combined_and_attached_option_letters_before_the_module_are_read() {
+        let sources = [
+            "import subprocess, sys\nsubprocess.run([sys.executable, \"-Bm\", \"a.b.c\"])\n",
+            "import os\nos.system(\"python3 -ma.b.c\")\n",
+            "import os\nos.system(\"python3 -uBma.b.c\")\n",
+            "import os\nos.system(\"python -Wignore -m a.b.c\")\n",
+            "import os\nos.system(\"python -BW error -m a.b.c\")\n",
+        ];
+        for source in sources {
+            assert_eq!(dynamic(source), vec!["a.b.c"], "{source}");
+        }
+    }
+
+    #[test]
+    fn combined_option_letters_before_a_script_are_skipped() {
+        let parsed = parse("import os\nos.system(\"python -BW error tool.py\")\n");
+        assert_eq!(
+            parsed.path_refs(),
+            vec![(
+                PythonPathKind::Subprocess,
+                PythonPathAnchor::Cwd,
+                "tool.py".to_string()
+            )]
+        );
+    }
+
+    #[test]
+    fn f_string_that_starts_with_the_interpreter_is_read() {
+        let source = "import os, sys\nos.system(f\"{sys.executable} -m a.b.c\")\n";
+        assert_eq!(dynamic(source), vec!["a.b.c"]);
+    }
+
+    #[test]
+    fn f_string_script_after_the_interpreter_is_a_reference() {
+        let source = "import os, sys\nos.system(f\"{sys.executable} tool.py --x\")\n";
+        let parsed = parse(source);
+        assert_eq!(
+            parsed.path_refs(),
+            vec![(
+                PythonPathKind::Subprocess,
+                PythonPathAnchor::Cwd,
+                "tool.py".to_string()
+            )]
+        );
+    }
+
+    #[test]
+    fn f_string_with_a_versioned_interpreter_name_is_read() {
+        let source = "import os\nos.system(f\"python{version} -m a.b.c\")\n";
+        assert_eq!(dynamic(source), vec!["a.b.c"]);
+    }
+
+    #[test]
+    fn f_string_with_a_parameter_as_the_program_is_a_site() {
+        let source = "import os\ndef f(python):\n    os.system(f\"{python} -m a.b.c\")\n";
+        assert_eq!(subprocess_sites(source), 1);
+    }
+
+    #[test]
+    fn other_process_calls_with_a_command_string_are_read() {
+        let calls = [
+            "os.popen(\"python3 -m a.b.c\")",
+            "subprocess.getoutput(\"python -m a.b.c\")",
+            "subprocess.getstatusoutput(\"python -m a.b.c\")",
+            "asyncio.create_subprocess_shell(\"python -m a.b.c\")",
+        ];
+        for call in calls {
+            let source = format!("import asyncio, os, subprocess\n{call}\n");
+            assert_eq!(dynamic(&source), vec!["a.b.c"], "{call}");
+        }
+    }
+
+    #[test]
+    fn other_process_calls_with_an_argument_list_are_read() {
+        let calls = [
+            "asyncio.create_subprocess_exec(sys.executable, \"-m\", \"a.b.c\")",
+            "os.execv(sys.executable, [sys.executable, \"-m\", \"a.b.c\"])",
+            "os.execvp(\"python\", [\"python\", \"-m\", \"a.b.c\"])",
+            "os.execve(sys.executable, [sys.executable, \"-m\", \"a.b.c\"], os.environ)",
+            "os.execl(sys.executable, sys.executable, \"-m\", \"a.b.c\")",
+            "os.execlp(\"python\", \"python\", \"-m\", \"a.b.c\")",
+            "os.spawnv(os.P_WAIT, sys.executable, [sys.executable, \"-m\", \"a.b.c\"])",
+            "os.spawnl(os.P_WAIT, sys.executable, sys.executable, \"-m\", \"a.b.c\")",
+            "os.posix_spawn(sys.executable, [sys.executable, \"-m\", \"a.b.c\"], os.environ)",
+        ];
+        for call in calls {
+            let source = format!("import asyncio, os, sys\n{call}\n");
+            assert_eq!(dynamic(&source), vec!["a.b.c"], "{call}");
+        }
+    }
+
+    #[test]
+    fn other_process_calls_with_an_opaque_command_are_sites() {
+        let calls = [
+            "os.popen(cmd)",
+            "subprocess.getoutput(cmd)",
+            "asyncio.create_subprocess_shell(cmd)",
+            "os.execv(sys.executable, cmd)",
+            "os.spawnv(os.P_WAIT, sys.executable, cmd)",
+        ];
+        for call in calls {
+            let source = format!("import asyncio, os, subprocess, sys\ndef f(cmd):\n    {call}\n");
+            assert_eq!(subprocess_sites(&source), 1, "{call}");
+        }
+    }
+
+    #[test]
+    fn process_calls_without_python_have_no_record() {
+        let calls = [
+            "os.popen(\"git status\")",
+            "os.execv(\"/bin/ls\", [\"ls\", \"-l\"])",
+            "os.execl(\"/bin/ls\", \"ls\", \"-l\")",
+            "asyncio.create_subprocess_exec(\"git\", \"status\")",
+        ];
+        for call in calls {
+            let source = format!("import asyncio, os\n{call}\n");
+            let parsed = parse(&source);
+            assert!(parsed.sites().is_empty(), "{call}");
+            assert!(parsed.path_refs().is_empty(), "{call}");
+        }
+    }
+
+    #[test]
+    fn every_python_command_of_a_shell_string_is_read() {
+        let source = "import os\nos.system(\"python -m a; python -m b && python -m c | tee x\")\n";
+        assert_eq!(dynamic(source), vec!["a", "b", "c"]);
+    }
+
+    #[test]
+    fn shell_string_with_a_module_and_a_script_gives_both() {
+        let source = "import os\nos.system(\"python -m a && python tool.py\")\n";
+        let parsed = parse(source);
+        assert_eq!(dynamic(source), vec!["a"]);
+        assert_eq!(parsed.path_refs().len(), 1);
+    }
+
+    #[test]
+    fn quoted_module_name_loses_its_quotes() {
+        let source = "import os\nos.system(\"python -m 'a.b' && python -m \\\"c\\\"\")\n";
+        assert_eq!(dynamic(source), vec!["a.b", "c"]);
+    }
+
+    #[test]
+    fn shell_with_a_command_string_is_scanned() {
+        let sources = [
+            "import subprocess\nsubprocess.run([\"sh\", \"-c\", \"python -m a.b.c\"])\n",
+            "import subprocess\nsubprocess.run([\"/bin/bash\", \"-c\", \"cd x && python3 -m a.b.c\"])\n",
+            "import subprocess\nsubprocess.run([\"bash\", \"-lc\", \"python -m a.b.c\"])\n",
+            "import os\nos.system(\"sh -c 'python -m a.b.c'\")\n",
+        ];
+        for source in sources {
+            assert_eq!(dynamic(source), vec!["a.b.c"], "{source}");
+        }
+    }
+
+    #[test]
+    fn shell_with_a_computed_command_string_is_a_site() {
+        let source = "import subprocess\ndef f(cmd):\n    subprocess.run([\"sh\", \"-c\", cmd])\n";
+        assert_eq!(subprocess_sites(source), 1);
+    }
+
+    #[test]
+    fn shell_with_a_command_string_without_python_has_no_record() {
+        let source = "import subprocess\nsubprocess.run([\"sh\", \"-c\", \"echo hi\"])\nsubprocess.run(\"git status; make\", shell=True)\n";
+        let parsed = parse(source);
+        assert!(parsed.sites().is_empty());
+        assert!(parsed.path_refs().is_empty());
+    }
+}
