@@ -3,8 +3,9 @@ use soll_core::{ModuleSpecifier, Span, SymbolId};
 use tree_sitter::Node;
 
 use super::analysis::{ScopeKind, ScopeRef};
+use super::imports::{import_shapes, ImportShape};
 use super::paths::PathValue;
-use super::syntax::{field_children, is_comprehension, named_children, text, unwrap_parentheses};
+use super::syntax::{is_comprehension, text, unwrap_parentheses};
 use super::{
     Extractor, PythonPathKind, PythonPathRef, PythonSite, PythonSiteClass, PythonSiteKind,
 };
@@ -123,84 +124,32 @@ impl<'t> Extractor<'_, 't> {
     }
 
     fn static_import(&mut self, statement: Node<'t>, type_only: bool) {
-        let source = self.analysis.source;
-        let names = field_children(statement, "name");
-        if statement.kind() == "import_statement" {
-            for name in names {
-                let (module, bound) = match name.kind() {
-                    "dotted_name" => {
-                        let module = compact(text(name, source));
-                        let first = module.split('.').next().unwrap_or("").to_string();
-                        (module, first)
-                    }
-                    "aliased_import" => match (
-                        name.child_by_field_name("name"),
-                        name.child_by_field_name("alias"),
-                    ) {
-                        (Some(module), Some(alias)) => (
-                            compact(text(module, source)),
-                            text(alias, source).to_string(),
-                        ),
-                        _ => continue,
-                    },
-                    _ => continue,
-                };
-                self.push_import(&module, &[], Some(&bound), type_only, statement);
-            }
-            return;
+        let span = span_of(statement);
+        for shape in import_shapes(statement, self.analysis.source) {
+            self.push_import(&shape, type_only, false, span);
         }
-        let module = match statement.kind() {
-            "future_import_statement" => "__future__".to_string(),
-            _ => match statement.child_by_field_name("module_name") {
-                Some(module) => compact(text(module, source)),
-                None => return,
-            },
-        };
-        let mut bindings: Vec<(String, String)> = Vec::new();
-        for name in names {
-            match name.kind() {
-                "dotted_name" => {
-                    let imported = compact(text(name, source));
-                    bindings.push((imported.clone(), imported));
-                }
-                "aliased_import" => {
-                    if let (Some(imported), Some(alias)) = (
-                        name.child_by_field_name("name"),
-                        name.child_by_field_name("alias"),
-                    ) {
-                        bindings.push((
-                            compact(text(imported, source)),
-                            text(alias, source).to_string(),
-                        ));
-                    }
-                }
-                _ => {}
-            }
-        }
-        let has_wildcard = named_children(statement)
-            .iter()
-            .any(|child| child.kind() == "wildcard_import");
-        let namespace = has_wildcard.then_some("*");
-        self.push_import(&module, &bindings, namespace, type_only, statement);
     }
 
-    fn push_import(
+    pub(super) fn push_import(
         &mut self,
-        specifier: &str,
-        names: &[(String, String)],
-        namespace: Option<&str>,
+        shape: &ImportShape,
         type_only: bool,
-        node: Node<'t>,
+        is_dynamic: bool,
+        span: Span,
     ) {
-        let specifier = ModuleSpecifier::new(self.interner.intern(specifier));
-        let names = names
+        let specifier = ModuleSpecifier::new(self.interner.intern(&shape.module));
+        let names = shape
+            .names
             .iter()
             .map(|(imported, local)| ImportedName {
                 local: SymbolId::new(self.interner.intern(local)),
                 imported: SymbolId::new(self.interner.intern(imported)),
             })
             .collect();
-        let namespace = namespace.map(|name| SymbolId::new(self.interner.intern(name)));
+        let namespace = shape
+            .namespace
+            .as_deref()
+            .map(|name| SymbolId::new(self.interner.intern(name)));
         self.imports.push(ImportRecord {
             specifier,
             names,
@@ -208,8 +157,8 @@ impl<'t> Extractor<'_, 't> {
             namespace,
             is_type_only: type_only,
             is_side_effect: false,
-            is_dynamic: false,
-            span: span_of(node),
+            is_dynamic,
+            span,
         });
     }
 
@@ -286,8 +235,4 @@ pub(super) fn span_of(node: Node<'_>) -> Span {
         start: node.start_byte() as u32,
         end: node.end_byte() as u32,
     }
-}
-
-fn compact(raw: &str) -> String {
-    raw.split_whitespace().collect()
 }

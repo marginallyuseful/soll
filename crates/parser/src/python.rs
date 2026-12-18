@@ -6,6 +6,7 @@
 mod analysis;
 mod calls;
 mod extract;
+mod imports;
 mod paths;
 mod syntax;
 mod values;

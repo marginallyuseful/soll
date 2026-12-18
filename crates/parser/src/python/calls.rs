@@ -2,6 +2,7 @@ use tree_sitter::Node;
 
 use super::analysis::{ends_with, is_exactly, ScopeRef};
 use super::extract::span_of;
+use super::imports::embedded_imports;
 use super::paths::{literal_path, PathEval};
 use super::syntax::{named_children, text, unwrap_parentheses, Args};
 use super::{
@@ -696,7 +697,19 @@ impl<'t> Extractor<'_, 't> {
                 return;
             }
         }
-        if self.analysis.const_string(argument, chain, 0).is_none() {
+        match self.analysis.const_string(argument, chain, 0) {
+            Some(code) => self.exec_literal(call, &code),
+            None => self.push_site(call, PythonSiteKind::ExecOrEval, None),
+        }
+    }
+
+    fn exec_literal(&mut self, call: Node<'t>, code: &str) {
+        let embedded = embedded_imports(code);
+        let span = span_of(call);
+        for shape in &embedded.shapes {
+            self.push_import(shape, false, true, span);
+        }
+        if !embedded.parses_cleanly {
             self.push_site(call, PythonSiteKind::ExecOrEval, None);
         }
     }
