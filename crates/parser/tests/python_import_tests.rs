@@ -411,3 +411,99 @@ mod python_dynamic_imports {
         assert!(!record.is_side_effect);
     }
 }
+
+mod python_exec_string_imports {
+    use super::*;
+
+    #[test]
+    fn exec_of_a_literal_import_is_a_dynamic_record_with_the_span_of_the_call() {
+        let parsed = parse("exec(\"import a.b\")\n");
+        assert_eq!(
+            parsed.imports(),
+            vec![ImportView::new("a.b", "exec(\"import a.b\")")
+                .namespace("a")
+                .dynamic()]
+        );
+        assert!(parsed.sites().is_empty());
+    }
+
+    #[test]
+    fn from_import_in_the_literal_keeps_the_imported_names() {
+        let parsed = parse("exec(\"from a import b, c as d\")\n");
+        assert_eq!(
+            parsed.imports(),
+            vec![ImportView::new("a", "exec(\"from a import b, c as d\")")
+                .names(&[("b", "b"), ("c", "d")])
+                .dynamic()]
+        );
+    }
+
+    #[test]
+    fn star_import_in_the_literal_keeps_the_wildcard() {
+        let parsed = parse("exec(\"from a import *\")\n");
+        assert_eq!(
+            parsed.imports(),
+            vec![ImportView::new("a", "exec(\"from a import *\")")
+                .namespace("*")
+                .dynamic()]
+        );
+    }
+
+    #[test]
+    fn each_import_statement_in_the_literal_gives_a_record() {
+        let parsed = parse("exec(\"import a\\nimport b.c\\n\")\n");
+        let specifiers: Vec<_> = parsed.imports().into_iter().map(|i| i.specifier).collect();
+        assert_eq!(specifiers, vec!["a", "b.c"]);
+        assert!(parsed.imports().iter().all(|i| i.is_dynamic));
+    }
+
+    #[test]
+    fn import_nested_in_a_definition_inside_the_literal_is_a_record() {
+        let parsed = parse("exec(\"def f():\\n    import a\\n\")\n");
+        let specifiers: Vec<_> = parsed.imports().into_iter().map(|i| i.specifier).collect();
+        assert_eq!(specifiers, vec!["a"]);
+    }
+
+    #[test]
+    fn compile_and_builtins_exec_with_a_literal_import_give_records() {
+        let source = "import builtins\ncompile(\"import a\", \"<s>\", \"exec\")\nbuiltins.exec(\"import b\")\n";
+        let parsed = parse(source);
+        let dynamic: Vec<_> = parsed
+            .imports()
+            .into_iter()
+            .filter(|i| i.is_dynamic)
+            .map(|i| i.specifier)
+            .collect();
+        assert_eq!(dynamic, vec!["a", "b"]);
+    }
+
+    #[test]
+    fn literal_held_in_a_constant_is_parsed() {
+        let parsed = parse("CODE = \"import a\"\nexec(CODE)\n");
+        let record = &parsed.imports()[0];
+        assert_eq!(record.specifier, "a");
+        assert!(record.is_dynamic);
+        assert_eq!(record.span_text, "exec(CODE)");
+    }
+
+    #[test]
+    fn text_that_only_looks_like_an_import_is_not_a_record() {
+        let parsed = parse("exec(\"print('import a')\")\n");
+        assert!(parsed.imports().is_empty());
+        assert!(parsed.sites().is_empty());
+    }
+
+    #[test]
+    fn literal_without_an_import_has_no_record_and_no_site() {
+        let parsed = parse("exec(\"x = 1\")\neval(\"1 + 1\")\n");
+        assert!(parsed.imports().is_empty());
+        assert!(parsed.sites().is_empty());
+    }
+
+    #[test]
+    fn literal_that_is_not_python_is_an_exec_site() {
+        let parsed = parse("exec(\"import (\")\n");
+        assert_eq!(parsed.site_kinds(), vec![PythonSiteKind::ExecOrEval]);
+        assert_eq!(parsed.error_count(), 0);
+    }
+}
