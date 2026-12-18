@@ -367,6 +367,14 @@ impl Pipeline {
             key_buf.push_str(&from_str[..dir_end]);
             key_buf.push('\0');
             key_buf.push_str(&specifier);
+            if self
+                .specifier_reducers
+                .iter()
+                .any(|reducer| reducer.resolves_per_importing_file(&from_path))
+            {
+                key_buf.push('\0');
+                key_buf.push_str(from_str[dir_end..].trim_start_matches('/'));
+            }
 
             let (resolution, winner_name) =
                 if let Some(cached) = resolution_cache.get(key_buf.as_str()) {
