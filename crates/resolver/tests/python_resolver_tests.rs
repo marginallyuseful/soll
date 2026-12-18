@@ -775,12 +775,12 @@ mod python_resolver {
         }
 
         #[test]
-        fn from_namespace_package_reports_each_missing_name() {
+        fn from_namespace_package_reports_the_first_missing_name() {
             let repository = repository(&["a/__init__.py", "a/ns/x.py"], REPOSITORY_ROOT);
 
             assert_eq!(
-                repository.resolve("m.py", "a.ns", &["x", "missing"]),
-                missing_module("a.ns.missing", &["a/__init__.py", "a/ns/x.py"])
+                repository.resolve("m.py", "a.ns", &["x", "m1", "m2"]),
+                missing_module("a.ns.m1", &["a/__init__.py", "a/ns/x.py"])
             );
         }
 
