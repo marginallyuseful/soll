@@ -1,0 +1,4 @@
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "plugins_root", "."]
+addopts = "-p tests_support.early"
