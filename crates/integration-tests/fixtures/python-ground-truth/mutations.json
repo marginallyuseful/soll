@@ -141,7 +141,7 @@
     "kind": "raise-at-import",
     "find": "\"\"\"conftest.py module.\"\"\"",
     "replace": "\"\"\"conftest.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
-    "pattern": 9
+    "pattern": 7
   },
   {
     "id": "raise-tests-support---init--",
@@ -316,8 +316,8 @@
     "id": "raise-src-typed-service",
     "file": "src/typed/service.py",
     "kind": "raise-at-import",
-    "find": "\"\"\"src/typed/service.py module.\"\"\"",
-    "replace": "\"\"\"src/typed/service.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "find": "from __future__ import annotations",
+    "replace": "from __future__ import annotations\nraise RuntimeError(\"mutation: import-time failure\")",
     "pattern": 18
   },
   {
@@ -566,8 +566,7 @@
     "kind": "corrupt-data",
     "find": "\"retries\": 3}",
     "replace": "\"retries\": 3",
-    "pattern": 14,
-    "gap": "production-read"
+    "pattern": 14
   },
   {
     "id": "corrupt-prod-rates",
@@ -575,8 +574,7 @@
     "kind": "corrupt-data",
     "find": "\"usd\": 1.0",
     "replace": "\"usd\": 2.0",
-    "pattern": 14,
-    "gap": "production-read"
+    "pattern": 14
   },
   {
     "id": "break-script-tool",
@@ -884,5 +882,680 @@
     "replace": "\"aliaspkg.real_missing\"",
     "pattern": 26,
     "gap": "sys-modules-alias"
+  },
+  {
+    "id": "raise-src-prodenv---init--",
+    "file": "src/prodenv/__init__.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"src/prodenv/__init__.py module.\"\"\"",
+    "replace": "\"\"\"src/prodenv/__init__.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 14
+  },
+  {
+    "id": "raise-src-prodenv-settings",
+    "file": "src/prodenv/settings.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"src/prodenv/settings.py module.\"\"\"",
+    "replace": "\"\"\"src/prodenv/settings.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 14
+  },
+  {
+    "id": "raise-src-prodenv-reader",
+    "file": "src/prodenv/reader.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"src/prodenv/reader.py module.\"\"\"",
+    "replace": "\"\"\"src/prodenv/reader.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 14
+  },
+  {
+    "id": "rename-prodenv-data-dir",
+    "file": "src/prodenv/settings.py",
+    "kind": "rename-symbol",
+    "find": "/ \"data\"",
+    "replace": "/ \"data_missing\"",
+    "pattern": 14
+  },
+  {
+    "id": "corrupt-prod-limits",
+    "file": "data/limits.json",
+    "kind": "corrupt-data",
+    "find": "\"min\": 1}",
+    "replace": "\"min\": 1",
+    "pattern": 14,
+    "gap": "production-read"
+  },
+  {
+    "id": "raise-src-cyc-c",
+    "file": "src/cyc/c.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"src/cyc/c.py module.\"\"\"",
+    "replace": "\"\"\"src/cyc/c.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 19
+  },
+  {
+    "id": "raise-src-cyc-d",
+    "file": "src/cyc/d.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"src/cyc/d.py module.\"\"\"",
+    "replace": "\"\"\"src/cyc/d.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 19
+  },
+  {
+    "id": "break-cyc-d",
+    "file": "src/cyc/d.py",
+    "kind": "break-return",
+    "find": "return c.leaf_c()",
+    "replace": "return c.leaf_c() + \"!\"",
+    "pattern": 19
+  },
+  {
+    "id": "rename-cyc-c-leaf-c",
+    "file": "src/cyc/c.py",
+    "kind": "rename-symbol",
+    "find": "def leaf_c():",
+    "replace": "def leaf_c_renamed():",
+    "pattern": 19
+  },
+  {
+    "id": "raise-tests-support-fx",
+    "file": "tests_support/fx.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"tests_support/fx.py module.\"\"\"",
+    "replace": "\"\"\"tests_support/fx.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 27
+  },
+  {
+    "id": "rename-fx-db",
+    "file": "tests_support/fx.py",
+    "kind": "rename-symbol",
+    "find": "def db(",
+    "replace": "def db_renamed(",
+    "pattern": 27
+  },
+  {
+    "id": "break-fx-db",
+    "file": "tests_support/fx.py",
+    "kind": "break-return",
+    "find": "return \"db\"",
+    "replace": "return \"changed\"",
+    "pattern": 27
+  },
+  {
+    "id": "raise-tests-support-fx-star",
+    "file": "tests_support/fx_star.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"tests_support/fx_star.py module.\"\"\"",
+    "replace": "\"\"\"tests_support/fx_star.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 27
+  },
+  {
+    "id": "rename-fx-star-value",
+    "file": "tests_support/fx_star.py",
+    "kind": "rename-symbol",
+    "find": "def star_value(",
+    "replace": "def star_value_renamed(",
+    "pattern": 27
+  },
+  {
+    "id": "raise-tests-star-tests-conftest",
+    "file": "tests/star_tests/conftest.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"tests/star_tests/conftest.py module.\"\"\"",
+    "replace": "\"\"\"tests/star_tests/conftest.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 27
+  },
+  {
+    "id": "raise-src-jsoncodec---init--",
+    "file": "src/jsoncodec/__init__.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"src/jsoncodec/__init__.py module.\"\"\"",
+    "replace": "\"\"\"src/jsoncodec/__init__.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 28
+  },
+  {
+    "id": "raise-src-jsoncodec-codec",
+    "file": "src/jsoncodec/codec.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"src/jsoncodec/codec.py module.\"\"\"",
+    "replace": "\"\"\"src/jsoncodec/codec.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 28
+  },
+  {
+    "id": "break-jsoncodec-dec",
+    "file": "src/jsoncodec/codec.py",
+    "kind": "break-return",
+    "find": "return json.loads(text)",
+    "replace": "return json.loads(text) + 1",
+    "pattern": 28
+  },
+  {
+    "id": "raise-tests-codec-base",
+    "file": "tests/codec_base.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"tests/codec_base.py module.\"\"\"",
+    "replace": "\"\"\"tests/codec_base.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 28
+  },
+  {
+    "id": "break-codec-base",
+    "file": "tests/codec_base.py",
+    "kind": "break-return",
+    "find": "== 1",
+    "replace": "== 2",
+    "pattern": 28
+  },
+  {
+    "id": "raise-tests-hook-tests-conftest",
+    "file": "tests/hook_tests/conftest.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"tests/hook_tests/conftest.py module.\"\"\"",
+    "replace": "\"\"\"tests/hook_tests/conftest.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 29
+  },
+  {
+    "id": "break-hook-xfail-all",
+    "file": "tests/hook_tests/conftest.py",
+    "kind": "break-return",
+    "find": "pytest.mark.skipif(False, reason=\"never skipped\")",
+    "replace": "pytest.mark.xfail(strict=True)",
+    "pattern": 29
+  },
+  {
+    "id": "raise-sidefx-side-mod",
+    "file": "sidefx/side_mod.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"sidefx/side_mod.py module.\"\"\"",
+    "replace": "\"\"\"sidefx/side_mod.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 29,
+    "gap": "test-order"
+  },
+  {
+    "id": "break-sidefx-side-mod",
+    "file": "sidefx/side_mod.py",
+    "kind": "break-return",
+    "find": "return \"side\"",
+    "replace": "return \"changed\"",
+    "pattern": 29,
+    "gap": "test-order"
+  },
+  {
+    "id": "raise-tests-side-a-tests-conftest",
+    "file": "tests/side_a_tests/conftest.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"tests/side_a_tests/conftest.py module.\"\"\"",
+    "replace": "\"\"\"tests/side_a_tests/conftest.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 29,
+    "gap": "test-order"
+  },
+  {
+    "id": "rename-side-path",
+    "file": "tests/side_a_tests/conftest.py",
+    "kind": "rename-symbol",
+    "find": "/ \"sidefx\"",
+    "replace": "/ \"sidefx_missing\"",
+    "pattern": 29,
+    "gap": "test-order"
+  },
+  {
+    "id": "corrupt-docs-usage",
+    "file": "docs/usage.rst",
+    "kind": "corrupt-data",
+    "find": ">>> add(2, 3)\n5\n",
+    "replace": ">>> add(2, 3)\n6\n",
+    "pattern": 30
+  },
+  {
+    "id": "raise-src-apiinit---init--",
+    "file": "src/apiinit/__init__.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"src/apiinit/__init__.py module.\"\"\"",
+    "replace": "\"\"\"src/apiinit/__init__.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 31
+  },
+  {
+    "id": "raise-src-apiinit-core",
+    "file": "src/apiinit/core.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"src/apiinit/core.py module.\"\"\"",
+    "replace": "\"\"\"src/apiinit/core.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 31
+  },
+  {
+    "id": "break-apiinit-core",
+    "file": "src/apiinit/core.py",
+    "kind": "break-return",
+    "find": "return \"1\"",
+    "replace": "return \"2\"",
+    "pattern": 31
+  },
+  {
+    "id": "raise-tests-api-tests---init--",
+    "file": "tests/api_tests/__init__.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"tests/api_tests/__init__.py module.\"\"\"",
+    "replace": "\"\"\"tests/api_tests/__init__.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 31
+  },
+  {
+    "id": "corrupt-tests-data-cases",
+    "file": "tests/data/cases.json",
+    "kind": "corrupt-data",
+    "find": "[1, 2, 3]",
+    "replace": "[1, 2, 3",
+    "pattern": 32
+  },
+  {
+    "id": "raise-tests-support-paths",
+    "file": "tests_support/paths.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"tests_support/paths.py module.\"\"\"",
+    "replace": "\"\"\"tests_support/paths.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 32
+  },
+  {
+    "id": "rename-tests-support-paths",
+    "file": "tests_support/paths.py",
+    "kind": "rename-symbol",
+    "find": "/ name",
+    "replace": "/ \"missing\" / name",
+    "pattern": 32
+  },
+  {
+    "id": "corrupt-tests-support-rows",
+    "file": "tests_support/rows.json",
+    "kind": "corrupt-data",
+    "find": "[10, 20]",
+    "replace": "[10, 20",
+    "pattern": 32
+  },
+  {
+    "id": "raise-src-resread---init--",
+    "file": "src/resread/__init__.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"src/resread/__init__.py module.\"\"\"",
+    "replace": "\"\"\"src/resread/__init__.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 33
+  },
+  {
+    "id": "raise-src-resread-res",
+    "file": "src/resread/res.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"src/resread/res.py module.\"\"\"",
+    "replace": "\"\"\"src/resread/res.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 33
+  },
+  {
+    "id": "corrupt-resread-rates",
+    "file": "src/resread/rates.json",
+    "kind": "corrupt-data",
+    "find": "{\"usd\": 1.0}",
+    "replace": "{\"usd\": 1.0",
+    "pattern": 33
+  },
+  {
+    "id": "corrupt-resread-limits",
+    "file": "src/resread/limits.json",
+    "kind": "corrupt-data",
+    "find": "{\"max\": 9}",
+    "replace": "{\"max\": 9",
+    "pattern": 33
+  },
+  {
+    "id": "raise-src-scanpkg---init--",
+    "file": "src/scanpkg/__init__.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"src/scanpkg/__init__.py module.\"\"\"",
+    "replace": "\"\"\"src/scanpkg/__init__.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 34
+  },
+  {
+    "id": "raise-src-scanpkg-plugins---init--",
+    "file": "src/scanpkg/plugins/__init__.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"src/scanpkg/plugins/__init__.py module.\"\"\"",
+    "replace": "\"\"\"src/scanpkg/plugins/__init__.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 34
+  },
+  {
+    "id": "raise-src-scanpkg-plugins-p-a",
+    "file": "src/scanpkg/plugins/p_a.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"src/scanpkg/plugins/p_a.py module.\"\"\"",
+    "replace": "\"\"\"src/scanpkg/plugins/p_a.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 34
+  },
+  {
+    "id": "break-scanpkg-p-b",
+    "file": "src/scanpkg/plugins/p_b.py",
+    "kind": "break-return",
+    "find": "NAME = \"b\"",
+    "replace": "NAME = \"changed\"",
+    "pattern": 34
+  },
+  {
+    "id": "raise-src-scanpkg-discovery",
+    "file": "src/scanpkg/discovery.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"src/scanpkg/discovery.py module.\"\"\"",
+    "replace": "\"\"\"src/scanpkg/discovery.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 34
+  },
+  {
+    "id": "add-scanpkg-plugin-syntax",
+    "file": "src/scanpkg/plugins/p_c.py",
+    "kind": "add-file",
+    "content": "\"\"\"src/scanpkg/plugins/p_c.py module.\"\"\"\n\nNAME = \"c\n",
+    "pattern": 34
+  },
+  {
+    "id": "raise-src-lazy---init--",
+    "file": "src/lazy/__init__.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"src/lazy/__init__.py module.\"\"\"",
+    "replace": "\"\"\"src/lazy/__init__.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 35
+  },
+  {
+    "id": "raise-src-lazy-fast",
+    "file": "src/lazy/_fast.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"src/lazy/_fast.py module.\"\"\"",
+    "replace": "\"\"\"src/lazy/_fast.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 35
+  },
+  {
+    "id": "break-lazy-fast",
+    "file": "src/lazy/_fast.py",
+    "kind": "break-return",
+    "find": "return \"fast\"",
+    "replace": "return \"slow\"",
+    "pattern": 35
+  },
+  {
+    "id": "rename-lazy-map",
+    "file": "src/lazy/__init__.py",
+    "kind": "rename-symbol",
+    "find": "\"_fast\"",
+    "replace": "\"_slow\"",
+    "pattern": 35
+  },
+  {
+    "id": "raise-src-nsrel-pkg---init--",
+    "file": "src/nsrel/pkg/__init__.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"src/nsrel/pkg/__init__.py module.\"\"\"",
+    "replace": "\"\"\"src/nsrel/pkg/__init__.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 36
+  },
+  {
+    "id": "raise-src-nsrel-pkg-mod",
+    "file": "src/nsrel/pkg/mod.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"src/nsrel/pkg/mod.py module.\"\"\"",
+    "replace": "\"\"\"src/nsrel/pkg/mod.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 36
+  },
+  {
+    "id": "raise-src-nsrel-shared",
+    "file": "src/nsrel/shared.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"src/nsrel/shared.py module.\"\"\"",
+    "replace": "\"\"\"src/nsrel/shared.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 36
+  },
+  {
+    "id": "break-nsrel-shared",
+    "file": "src/nsrel/shared.py",
+    "kind": "break-return",
+    "find": "VALUE = 1",
+    "replace": "VALUE = 2",
+    "pattern": 36
+  },
+  {
+    "id": "raise-tests-support-extra",
+    "file": "tests_support/extra.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"tests_support/extra.py module.\"\"\"",
+    "replace": "\"\"\"tests_support/extra.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 37,
+    "gap": "test-order"
+  },
+  {
+    "id": "rename-extra-fixture",
+    "file": "tests_support/extra.py",
+    "kind": "rename-symbol",
+    "find": "def extra_value(",
+    "replace": "def extra_value_renamed(",
+    "pattern": 37,
+    "gap": "test-order"
+  },
+  {
+    "id": "rename-plugins-a-list",
+    "file": "tests/test_plugins_a.py",
+    "kind": "rename-symbol",
+    "find": "\"tests_support.extra\"",
+    "replace": "\"tests_support.missing\"",
+    "pattern": 37,
+    "gap": "test-order"
+  },
+  {
+    "id": "raise-src-sharedstate---init--",
+    "file": "src/sharedstate/__init__.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"src/sharedstate/__init__.py module.\"\"\"",
+    "replace": "\"\"\"src/sharedstate/__init__.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 38
+  },
+  {
+    "id": "raise-src-sharedstate-state",
+    "file": "src/sharedstate/state.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"src/sharedstate/state.py module.\"\"\"",
+    "replace": "\"\"\"src/sharedstate/state.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 38
+  },
+  {
+    "id": "edit-state-a-value",
+    "file": "tests/test_state_a.py",
+    "kind": "break-return",
+    "find": "state.COUNTER = 2",
+    "replace": "state.COUNTER = 5",
+    "pattern": 38,
+    "gap": "test-order"
+  },
+  {
+    "id": "raise-tests-test-state-a",
+    "file": "tests/test_state_a.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"tests/test_state_a.py module.\"\"\"",
+    "replace": "\"\"\"tests/test_state_a.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 38,
+    "gap": "test-order"
+  },
+  {
+    "id": "raise-src-warnpkg---init--",
+    "file": "src/warnpkg/__init__.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"src/warnpkg/__init__.py module.\"\"\"",
+    "replace": "\"\"\"src/warnpkg/__init__.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 39
+  },
+  {
+    "id": "raise-src-warnpkg-legacy",
+    "file": "src/warnpkg/legacy.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"src/warnpkg/legacy.py module.\"\"\"",
+    "replace": "\"\"\"src/warnpkg/legacy.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 39
+  },
+  {
+    "id": "break-warnpkg-legacy",
+    "file": "src/warnpkg/legacy.py",
+    "kind": "break-return",
+    "find": "return 1",
+    "replace": "return 2",
+    "pattern": 39
+  },
+  {
+    "id": "config-filterwarnings-error",
+    "file": "pyproject.toml",
+    "kind": "break-return",
+    "find": "pythonpath = [\"src\", \"plugins_root\", \".\"]",
+    "replace": "pythonpath = [\"src\", \"plugins_root\", \".\"]\nfilterwarnings = [\"error\"]",
+    "pattern": 39,
+    "gap": "config-change"
+  },
+  {
+    "id": "config-strict-markers",
+    "file": "pyproject.toml",
+    "kind": "break-return",
+    "find": "--doctest-glob=*.rst\"",
+    "replace": "--doctest-glob=*.rst --strict-markers\"",
+    "pattern": 39,
+    "gap": "config-change"
+  },
+  {
+    "id": "raise-src-modrun---init--",
+    "file": "src/modrun/__init__.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"src/modrun/__init__.py module.\"\"\"",
+    "replace": "\"\"\"src/modrun/__init__.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 40
+  },
+  {
+    "id": "raise-src-modrun-cli",
+    "file": "src/modrun/cli.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"src/modrun/cli.py module.\"\"\"",
+    "replace": "\"\"\"src/modrun/cli.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 40
+  },
+  {
+    "id": "break-modrun-cli",
+    "file": "src/modrun/cli.py",
+    "kind": "break-return",
+    "find": "\"product\": 6",
+    "replace": "\"product\": 7",
+    "pattern": 40
+  },
+  {
+    "id": "syntax-modrun-cli",
+    "file": "src/modrun/cli.py",
+    "kind": "syntax-error",
+    "find": "print(json.dumps({\"product\": 6}))",
+    "replace": "print(json.dumps({\"product\": 6})",
+    "pattern": 40
+  },
+  {
+    "id": "raise-loadable-greeter",
+    "file": "loadable/greeter.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"loadable/greeter.py module.\"\"\"",
+    "replace": "\"\"\"loadable/greeter.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 41
+  },
+  {
+    "id": "break-loadable-greeter",
+    "file": "loadable/greeter.py",
+    "kind": "break-return",
+    "find": "hello {name}",
+    "replace": "bye {name}",
+    "pattern": 41
+  },
+  {
+    "id": "syntax-loadable-greeter",
+    "file": "loadable/greeter.py",
+    "kind": "syntax-error",
+    "find": "return f\"hello {name}\"",
+    "replace": "return f\"hello {name}",
+    "pattern": 41
+  },
+  {
+    "id": "raise-src-relimp---init--",
+    "file": "src/relimp/__init__.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"src/relimp/__init__.py module.\"\"\"",
+    "replace": "\"\"\"src/relimp/__init__.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 42
+  },
+  {
+    "id": "raise-src-relimp-sub---init--",
+    "file": "src/relimp/sub/__init__.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"src/relimp/sub/__init__.py module.\"\"\"",
+    "replace": "\"\"\"src/relimp/sub/__init__.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 42
+  },
+  {
+    "id": "raise-src-relimp-sub-target",
+    "file": "src/relimp/sub/target.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"src/relimp/sub/target.py module.\"\"\"",
+    "replace": "\"\"\"src/relimp/sub/target.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 42
+  },
+  {
+    "id": "raise-src-relimp-loader",
+    "file": "src/relimp/loader.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"src/relimp/loader.py module.\"\"\"",
+    "replace": "\"\"\"src/relimp/loader.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 42
+  },
+  {
+    "id": "syntax-relimp-sub-target",
+    "file": "src/relimp/sub/target.py",
+    "kind": "syntax-error",
+    "find": "NAME = \"target\"",
+    "replace": "NAME = \"target",
+    "pattern": 42
+  },
+  {
+    "id": "rename-relimp-loader-name",
+    "file": "src/relimp/loader.py",
+    "kind": "rename-symbol",
+    "find": "\".target\"",
+    "replace": "\".missing\"",
+    "pattern": 42
+  },
+  {
+    "id": "raise-src-skippkg---init--",
+    "file": "src/skippkg/__init__.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"src/skippkg/__init__.py module.\"\"\"",
+    "replace": "\"\"\"src/skippkg/__init__.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 43
+  },
+  {
+    "id": "raise-src-skippkg-ops",
+    "file": "src/skippkg/ops.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"src/skippkg/ops.py module.\"\"\"",
+    "replace": "\"\"\"src/skippkg/ops.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 43
+  },
+  {
+    "id": "rename-skippkg-ops",
+    "file": "src/skippkg/ops.py",
+    "kind": "rename-symbol",
+    "find": "def double(",
+    "replace": "def double_renamed(",
+    "pattern": 43
+  },
+  {
+    "id": "syntax-skippkg-ops",
+    "file": "src/skippkg/ops.py",
+    "kind": "syntax-error",
+    "find": "return x * 2",
+    "replace": "return x * 2 +",
+    "pattern": 43
+  },
+  {
+    "id": "missing-dep-skippkg-ops",
+    "file": "src/skippkg/ops.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"src/skippkg/ops.py module.\"\"\"",
+    "replace": "\"\"\"src/skippkg/ops.py module.\"\"\"\nimport skippkg_missing_dependency",
+    "pattern": 43
   }
 ]
