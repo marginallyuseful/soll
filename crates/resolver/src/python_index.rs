@@ -13,6 +13,31 @@ const SOURCE_SUFFIX: &str = ".py";
 const COMPILED_SUFFIXES: [&str; 3] = [".pyx", ".so", ".pyd"];
 const PROJECT_FILES: [&str; 3] = ["pyproject.toml", "setup.cfg", "setup.py"];
 
+const ROOT_DIRECTORY_KEYS: [&[&str]; 3] = [
+    &["tool", "maturin", "python-source"],
+    &["tool", "uv", "build-backend", "module-root"],
+    &["tool", "pdm", "build", "package-dir"],
+];
+const ROOT_DIRECTORY_LIST_KEYS: [&[&str]; 2] = [
+    &["tool", "setuptools", "packages", "find", "where"],
+    &["tool", "hatch", "build", "targets", "wheel", "sources"],
+];
+const PACKAGE_DIRECTORY_LIST_KEYS: [&[&str]; 2] = [
+    &["tool", "hatch", "build", "targets", "wheel", "packages"],
+    &["tool", "scikit-build", "wheel", "packages"],
+];
+const BUILD_BACKENDS_THAT_SOLL_READS: [&str; 9] = [
+    "setuptools.build_meta",
+    "setuptools.build_meta:__legacy__",
+    "poetry.core.masonry.api",
+    "hatchling.build",
+    "maturin",
+    "uv_build",
+    "pdm.backend",
+    "scikit_build_core.build",
+    "flit_core.buildapi",
+];
+
 /// The files and the directory that one module name has in one directory.
 ///
 /// Python can load each of them for that name. The resolver returns each one.
@@ -232,11 +257,15 @@ impl RootDiscovery<'_> {
             self.add_package_directory(project, project_file, package, directory);
         }
 
-        for directory in strings_at(
-            &manifest,
-            &["tool", "setuptools", "packages", "find", "where"],
-        ) {
-            self.add_directory(project, directory);
+        for key in ROOT_DIRECTORY_KEYS {
+            if let Some(directory) = string_at(&manifest, key) {
+                self.add_directory(project, directory);
+            }
+        }
+        for key in ROOT_DIRECTORY_LIST_KEYS {
+            for directory in strings_at(&manifest, key) {
+                self.add_directory(project, directory);
+            }
         }
 
         for package in values_at(&manifest, &["tool", "poetry", "packages"]) {
@@ -245,17 +274,29 @@ impl RootDiscovery<'_> {
             }
         }
 
-        for package in strings_at(
-            &manifest,
-            &["tool", "hatch", "build", "targets", "wheel", "packages"],
-        ) {
-            if let Some(package_directory) = join(project, package) {
-                self.add_root(split_parent(&package_directory).0.to_string());
+        for key in PACKAGE_DIRECTORY_LIST_KEYS {
+            for package in strings_at(&manifest, key) {
+                if let Some(package_directory) = join(project, package) {
+                    self.add_root(split_parent(&package_directory).0.to_string());
+                }
             }
         }
 
         for pattern in strings_at(&manifest, &["tool", "uv", "workspace", "members"]) {
             self.add_workspace_members(project, project_file, pattern);
+        }
+
+        let backend = string_at(&manifest, &["build-system", "build-backend"]);
+        if let Some(backend) = backend.filter(|name| !BUILD_BACKENDS_THAT_SOLL_READS.contains(name))
+        {
+            self.report(
+                ErrorCode::WorkspaceDiscoveryFailed,
+                project_file,
+                format!(
+                    "the build backend `{backend}` is not one that soll reads. \
+                     Give the source directories to soll as extra roots."
+                ),
+            );
         }
     }
 
@@ -406,6 +447,11 @@ fn root_of_package_directory(package: &str, directory: &str) -> Option<String> {
 fn table_at<'t>(manifest: &'t toml::Table, path: &[&str]) -> Option<&'t toml::Table> {
     path.iter()
         .try_fold(manifest, |table, key| table.get(*key)?.as_table())
+}
+
+fn string_at<'t>(manifest: &'t toml::Table, path: &[&str]) -> Option<&'t str> {
+    let (key, parents) = path.split_last()?;
+    table_at(manifest, parents)?.get(*key)?.as_str()
 }
 
 fn values_at<'t>(manifest: &'t toml::Table, path: &[&str]) -> &'t [toml::Value] {
