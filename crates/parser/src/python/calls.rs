@@ -469,6 +469,13 @@ impl<'t> Extractor<'_, 't> {
             return;
         }
         let Some(command) = args.get(0, "args").or_else(|| args.get(0, "command")) else {
+            if args.opaque {
+                self.push_site(
+                    call,
+                    PythonSiteKind::SubprocessUnresolved,
+                    Some(PythonSiteClass::Unbounded),
+                );
+            }
             return;
         };
         match self.command(command, chain, 0) {
@@ -481,7 +488,10 @@ impl<'t> Extractor<'_, 't> {
                     self.push_site(call, PythonSiteKind::SubprocessUnresolved, Some(class));
                 }
             }
-            Command::Unknown => {}
+            Command::Unknown => {
+                let class = self.param_class(command, chain);
+                self.push_site(call, PythonSiteKind::SubprocessUnresolved, Some(class));
+            }
         }
     }
 
@@ -580,6 +590,10 @@ impl<'t> Extractor<'_, 't> {
         chain: &[ScopeRef<'t>],
     ) {
         let Some(interpreter) = tokens.iter().position(|token| self.is_interpreter(token)) else {
+            if let Some(Token::Expression(program)) = tokens.first() {
+                let class = self.param_class(*program, chain);
+                self.push_site(call, PythonSiteKind::SubprocessUnresolved, Some(class));
+            }
             return;
         };
         let mut index = interpreter + 1;
