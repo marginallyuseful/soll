@@ -58,6 +58,17 @@ impl fmt::Display for UnresolvedReason {
     }
 }
 
+/// What a dotted string names.
+///
+/// Each name of a module target is a module. The tail of an attribute target is attributes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StringTargetKind {
+    /// A module, as in `importlib.import_module` and `__import__`.
+    Module,
+    /// A module and then attributes, as in `mock.patch`.
+    Attribute,
+}
+
 /// Resolves Python imports against a [`PythonModuleIndex`] and a list of roots.
 ///
 /// A missed file is a missed test, so the resolver searches each root and keeps each match.
@@ -151,9 +162,21 @@ impl<'a> PythonResolver<'a> {
 
     /// Resolves a dotted string such as the target of `mock.patch` or `importlib.import_module`.
     ///
-    /// It adds the files of each prefix that is a module. The names after the last module are
-    /// attributes.
-    pub fn resolve_string_target(&self, importer: &str, dotted: &str) -> PythonResolution {
+    /// A module target resolves like an `import` statement. For an attribute target, the names
+    /// after the last module are attributes, and the files of each prefix that is a module are added.
+    pub fn resolve_string_target(
+        &self,
+        importer: &str,
+        dotted: &str,
+        kind: StringTargetKind,
+    ) -> PythonResolution {
+        match kind {
+            StringTargetKind::Module => self.resolve(importer, dotted, &[]),
+            StringTargetKind::Attribute => self.resolve_longest_module_prefix(importer, dotted),
+        }
+    }
+
+    fn resolve_longest_module_prefix(&self, importer: &str, dotted: &str) -> PythonResolution {
         let segments: Vec<&str> = dotted.split('.').collect();
         let top_level = segments[0];
         let mut search = Search::from_roots(self.index, self.roots);
