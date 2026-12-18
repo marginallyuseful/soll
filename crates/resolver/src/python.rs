@@ -3,8 +3,11 @@
 //! It maps one import to the tracked files that Python runs for that import.
 //! When more than one file can match, it returns each candidate.
 
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::fmt;
+
+use icu_normalizer::ComposingNormalizerBorrowed;
 
 use crate::python_index::{module_name, split_parent, ModuleCandidates, PythonModuleIndex};
 
@@ -90,12 +93,18 @@ impl<'a> PythonResolver<'a> {
         Self { index, roots }
     }
 
-    /// Resolves an import statement in `importer`.
+    /// Resolves an import statement in `importer`, with NFKC applied to the names as Python does.
     ///
     /// `specifier` is the dotted module path with its leading dots. `names` are the names after
     /// `import` in a `from` import. A name that is a submodule adds the file of that submodule.
     /// A namespace package has no attributes, so a name that is not a submodule is a miss.
     pub fn resolve(&self, importer: &str, specifier: &str, names: &[&str]) -> PythonResolution {
+        let names: Vec<Cow<'_, str>> = names.iter().map(|name| nfkc(name)).collect();
+        let names: Vec<&str> = names.iter().map(AsRef::as_ref).collect();
+        self.resolve_exact(importer, &nfkc(specifier), &names)
+    }
+
+    fn resolve_exact(&self, importer: &str, specifier: &str, names: &[&str]) -> PythonResolution {
         let mut search = match self.search_module(importer, specifier) {
             Ok(search) => search,
             Err(resolution) => return resolution,
@@ -116,19 +125,20 @@ impl<'a> PythonResolver<'a> {
         }
     }
 
-    /// Resolves `from <specifier> import *` in `importer`.
+    /// Resolves `from <specifier> import *` in `importer`, with NFKC applied to the specifier.
     ///
     /// `__all__` of a package can name each of its submodules, and soll does not read `__all__`.
     /// So the result also has each direct submodule of the package.
     pub fn resolve_star(&self, importer: &str, specifier: &str) -> PythonResolution {
-        let mut search = match self.search_module(importer, specifier) {
+        let specifier = nfkc(specifier);
+        let mut search = match self.search_module(importer, &specifier) {
             Ok(search) => search,
             Err(resolution) => return resolution,
         };
         if search.target_has_code {
             search.add_each_submodule();
         }
-        search.finish(importer, top_level_name(specifier))
+        search.finish(importer, top_level_name(&specifier))
     }
 
     fn search_module<'s>(
@@ -178,7 +188,7 @@ impl<'a> PythonResolver<'a> {
     ///
     /// A module target resolves like an `import` statement, and a leading dot makes it relative.
     /// An attribute target adds each prefix that is a module. The names after it are attributes.
-    /// The part before a colon is the module.
+    /// The part before a colon is the module. A string is not normalized with NFKC.
     pub fn resolve_string_target(
         &self,
         importer: &str,
@@ -186,7 +196,7 @@ impl<'a> PythonResolver<'a> {
         kind: StringTargetKind,
     ) -> PythonResolution {
         match kind {
-            StringTargetKind::Module => self.resolve(importer, dotted, &[]),
+            StringTargetKind::Module => self.resolve_exact(importer, dotted, &[]),
             StringTargetKind::Attribute => self.resolve_attribute_target(importer, dotted),
         }
     }
@@ -205,10 +215,10 @@ impl<'a> PythonResolver<'a> {
 
     fn resolve_attribute_target(&self, importer: &str, dotted: &str) -> PythonResolution {
         if dotted.is_empty() || dotted.starts_with('.') {
-            return self.resolve(importer, dotted, &[]);
+            return self.resolve_exact(importer, dotted, &[]);
         }
         if let Some((module, _attributes)) = dotted.split_once(':') {
-            return self.resolve(importer, module, &[]);
+            return self.resolve_exact(importer, module, &[]);
         }
         let segments: Vec<&str> = dotted.split('.').collect();
         let top_level = segments[0];
@@ -443,6 +453,10 @@ fn directories_named<'s>(
 
 fn parent_directory(path: &str) -> Option<&str> {
     (!path.is_empty()).then(|| split_parent(path).0)
+}
+
+fn nfkc(text: &str) -> Cow<'_, str> {
+    ComposingNormalizerBorrowed::new_nfkc().normalize(text)
 }
 
 fn top_level_name(specifier: &str) -> &str {
