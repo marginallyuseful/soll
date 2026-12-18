@@ -123,6 +123,37 @@ mod python_resolver {
         }
 
         #[test]
+        fn from_a_directory_without_an_init_keeps_the_init_of_the_package_above() {
+            let repository = repository(
+                &["a/__init__.py", "a/b.py", "a/tests/test_b.py"],
+                REPOSITORY_ROOT,
+            );
+
+            assert_eq!(
+                repository.resolve("a/tests/test_b.py", "a.b", &[]),
+                files(&["a/__init__.py", "a/b.py"])
+            );
+        }
+
+        #[test]
+        fn skips_only_the_inits_below_a_directory_without_an_init() {
+            let repository = repository(
+                &[
+                    "a/__init__.py",
+                    "a/ns/sub/__init__.py",
+                    "a/ns/sub/mod.py",
+                    "a/ns/sub/other.py",
+                ],
+                REPOSITORY_ROOT,
+            );
+
+            assert_eq!(
+                repository.resolve("a/ns/sub/mod.py", "a.ns.sub.other", &[]),
+                files(&["a/__init__.py", "a/ns/sub/other.py"])
+            );
+        }
+
+        #[test]
         fn of_a_package_returns_the_init_of_that_package() {
             let repository = repository(
                 &["a/__init__.py", "a/b/__init__.py", "a/b/c/__init__.py"],
@@ -830,6 +861,19 @@ mod python_resolver {
             assert_eq!(
                 repository.resolve_string_target("tests/test_a.py", "tests.test_a.helper"),
                 files(&[])
+            );
+        }
+
+        #[test]
+        fn from_a_directory_without_an_init_keeps_the_init_of_the_package_above() {
+            let repository = repository(
+                &["a/__init__.py", "a/b.py", "a/tests/test_b.py"],
+                REPOSITORY_ROOT,
+            );
+
+            assert_eq!(
+                repository.resolve_string_target("a/tests/test_b.py", "a.b.run"),
+                files(&["a/__init__.py", "a/b.py"])
             );
         }
 
