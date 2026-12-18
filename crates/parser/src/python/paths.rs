@@ -23,6 +23,15 @@ pub(super) enum PathEval {
     Unknown,
 }
 
+impl PathEval {
+    pub(super) fn without_wildcards(self) -> Self {
+        match self {
+            PathEval::Repo(value) => PathEval::Repo(value.without_wildcards()),
+            other => other,
+        }
+    }
+}
+
 impl PathValue {
     fn new(anchor: PythonPathAnchor) -> Self {
         Self {
@@ -50,6 +59,17 @@ impl PathValue {
                 }
                 _ => self.segments.push("..".to_string()),
             }
+        }
+        self
+    }
+
+    fn without_wildcards(mut self) -> Self {
+        if let Some(position) = self
+            .segments
+            .iter()
+            .position(|segment| segment.contains(['*', '?', '[']))
+        {
+            self.segments.truncate(position);
         }
         self
     }

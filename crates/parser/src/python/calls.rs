@@ -3,12 +3,21 @@ use tree_sitter::Node;
 use super::analysis::{ends_with, is_exactly, ScopeRef};
 use super::extract::span_of;
 use super::imports::embedded_imports;
-use super::paths::PathEval;
+use super::paths::{literal_path, PathEval};
 use super::syntax::{named_children, text, unwrap_parentheses, Args};
 use super::{
     Extractor, PythonBound, PythonPathKind, PythonSiteClass, PythonSiteKind, PythonStringTarget,
 };
 
+const OPENER_FUNCTIONS: &[(&[&str], &str)] = &[
+    (&["gzip", "open"], "filename"),
+    (&["bz2", "open"], "filename"),
+    (&["lzma", "open"], "filename"),
+    (&["codecs", "open"], "filename"),
+    (&["tarfile", "open"], "name"),
+    (&["zipfile", "ZipFile"], "file"),
+    (&["Image", "open"], "fp"),
+];
 const MOCKER_FIXTURES: &[&str] = &[
     "mocker",
     "class_mocker",
@@ -60,6 +69,7 @@ impl<'t> Extractor<'_, 't> {
         self.named_import_call(call, names.as_deref(), &args, chain);
         self.string_target_call(call, function, names.as_deref(), &args, chain);
         self.reader_call(call, function, names.as_deref(), &args, chain);
+        self.directory_scan_call(call, names.as_deref(), &args, chain);
         self.subprocess_call(call, names.as_deref(), &args, chain);
         self.exec_call(call, names.as_deref(), &args, chain);
         self.module_scan_call(call, function, names.as_deref(), chain);
@@ -565,6 +575,12 @@ impl<'t> Extractor<'_, 't> {
             if ends_with(names, &["pandas", "read_csv"]) {
                 return read(self, args.get(0, "filepath_or_buffer"));
             }
+            if let Some((_, keyword)) = OPENER_FUNCTIONS
+                .iter()
+                .find(|(suffix, _)| ends_with(names, suffix))
+            {
+                return read(self, args.get(0, keyword));
+            }
         }
         if function.kind() != "attribute" {
             return;
@@ -577,7 +593,7 @@ impl<'t> Extractor<'_, 't> {
         };
         match text(method, self.analysis.source) {
             "read_text" | "read_bytes" => read(self, Some(receiver)),
-            "open" => {
+            "open" | "glob" | "rglob" | "iterdir" | "walk" => {
                 let evaluated = self.analysis.eval_path(receiver, chain, 0);
                 let is_unknown_object = evaluated == PathEval::Unknown
                     && !self.analysis.is_path_like(receiver, chain, 0);
@@ -594,6 +610,46 @@ impl<'t> Extractor<'_, 't> {
             }
             _ => {}
         }
+    }
+
+    fn directory_scan_call(
+        &mut self,
+        call: Node<'t>,
+        names: Option<&[String]>,
+        args: &Args<'t>,
+        chain: &[ScopeRef<'t>],
+    ) {
+        let Some(names) = names else {
+            return;
+        };
+        let is_pattern =
+            ends_with(names, &["glob", "glob"]) || ends_with(names, &["glob", "iglob"]);
+        let argument = if is_pattern {
+            args.keyword("root_dir").or_else(|| args.get(0, "pathname"))
+        } else if ends_with(names, &["os", "listdir"]) || ends_with(names, &["os", "scandir"]) {
+            args.get(0, "path")
+        } else if ends_with(names, &["os", "walk"]) {
+            args.get(0, "top")
+        } else {
+            return;
+        };
+        let evaluated = argument.map_or_else(
+            || literal_path("."),
+            |node| self.analysis.eval_path(node, chain, 0),
+        );
+        let evaluated = if is_pattern && args.keyword("root_dir").is_none() {
+            evaluated.without_wildcards()
+        } else {
+            evaluated
+        };
+        self.record_path(
+            call,
+            evaluated,
+            PythonPathKind::FileRead,
+            PythonSiteKind::ReaderUnresolved,
+            argument,
+            chain,
+        );
     }
 
     fn path_loader_call(
