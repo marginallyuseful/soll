@@ -1,0 +1,413 @@
+//! Import extraction contract for the Python parser.
+
+mod python_support;
+
+use python_support::{parse, parse_at, ImportView};
+use soll_parser::python::{PythonSiteClass, PythonSiteKind};
+
+mod python_static_imports {
+    use super::*;
+
+    #[test]
+    fn dotted_import_binds_the_first_segment() {
+        let parsed = parse("import a.b.c\n");
+        assert_eq!(
+            parsed.imports(),
+            vec![ImportView::new("a.b.c", "import a.b.c").namespace("a")]
+        );
+    }
+
+    #[test]
+    fn aliased_import_binds_the_alias() {
+        let parsed = parse("import a.b as x\n");
+        assert_eq!(
+            parsed.imports(),
+            vec![ImportView::new("a.b", "import a.b as x").namespace("x")]
+        );
+    }
+
+    #[test]
+    fn one_import_statement_with_two_modules_gives_two_records_with_one_span() {
+        let parsed = parse("import os, a.b as x\n");
+        assert_eq!(
+            parsed.imports(),
+            vec![
+                ImportView::new("os", "import os, a.b as x").namespace("os"),
+                ImportView::new("a.b", "import os, a.b as x").namespace("x"),
+            ]
+        );
+    }
+
+    #[test]
+    fn from_import_lists_imported_and_local_names() {
+        let parsed = parse("from a.b import c, d as e\n");
+        assert_eq!(
+            parsed.imports(),
+            vec![ImportView::new("a.b", "from a.b import c, d as e")
+                .names(&[("c", "c"), ("d", "e")])]
+        );
+    }
+
+    #[test]
+    fn from_import_wildcard_sets_star_namespace() {
+        let parsed = parse("from a import *\n");
+        assert_eq!(
+            parsed.imports(),
+            vec![ImportView::new("a", "from a import *").namespace("*")]
+        );
+    }
+
+    #[test]
+    fn from_dot_import_keeps_the_bare_dot() {
+        let parsed = parse("from . import x\n");
+        assert_eq!(
+            parsed.imports(),
+            vec![ImportView::new(".", "from . import x").names(&[("x", "x")])]
+        );
+    }
+
+    #[test]
+    fn from_double_dot_package_keeps_the_leading_dots() {
+        let parsed = parse("from ..p import y\n");
+        assert_eq!(
+            parsed.imports(),
+            vec![ImportView::new("..p", "from ..p import y").names(&[("y", "y")])]
+        );
+    }
+
+    #[test]
+    fn from_single_dot_module_keeps_the_dot_before_the_module() {
+        let parsed = parse("from .a.b import c\n");
+        assert_eq!(
+            parsed.imports(),
+            vec![ImportView::new(".a.b", "from .a.b import c").names(&[("c", "c")])]
+        );
+    }
+
+    #[test]
+    fn parenthesised_multi_line_from_import_is_one_record() {
+        let source = "from a import (\n    b,\n    c as d,\n)\n";
+        let parsed = parse(source);
+        assert_eq!(
+            parsed.imports(),
+            vec![ImportView::new("a", source.trim_end()).names(&[("b", "b"), ("c", "d")])]
+        );
+    }
+
+    #[test]
+    fn future_import_is_a_record() {
+        let parsed = parse("from __future__ import annotations\n");
+        assert_eq!(
+            parsed.imports(),
+            vec![
+                ImportView::new("__future__", "from __future__ import annotations")
+                    .names(&[("annotations", "annotations")])
+            ]
+        );
+    }
+}
+
+mod python_nested_imports {
+    use super::*;
+
+    #[test]
+    fn import_inside_function_is_a_record() {
+        let parsed = parse("def f():\n    import a\n");
+        assert_eq!(
+            parsed.imports(),
+            vec![ImportView::new("a", "import a").namespace("a")]
+        );
+    }
+
+    #[test]
+    fn import_inside_class_body_is_a_record() {
+        let parsed = parse("class C:\n    from a import b\n");
+        assert_eq!(
+            parsed.imports(),
+            vec![ImportView::new("a", "from a import b").names(&[("b", "b")])]
+        );
+    }
+
+    #[test]
+    fn imports_in_try_and_except_import_error_are_records() {
+        let source = "try:\n    import fast\nexcept ImportError:\n    import slow\n";
+        let parsed = parse(source);
+        assert_eq!(
+            parsed.imports(),
+            vec![
+                ImportView::new("fast", "import fast").namespace("fast"),
+                ImportView::new("slow", "import slow").namespace("slow"),
+            ]
+        );
+    }
+
+    #[test]
+    fn imports_in_both_branches_of_if_else_are_records() {
+        let source = "import sys\nif sys.version_info >= (3, 11):\n    import tomllib\nelse:\n    import tomli\n";
+        let parsed = parse(source);
+        let specifiers: Vec<_> = parsed.imports().into_iter().map(|i| i.specifier).collect();
+        assert_eq!(specifiers, vec!["sys", "tomllib", "tomli"]);
+        assert!(parsed.imports().iter().all(|i| !i.is_type_only));
+    }
+
+    #[test]
+    fn import_under_type_checking_is_type_only() {
+        let source = "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    from a import B\n";
+        let parsed = parse(source);
+        assert_eq!(
+            parsed.imports(),
+            vec![
+                ImportView::new("typing", "from typing import TYPE_CHECKING")
+                    .names(&[("TYPE_CHECKING", "TYPE_CHECKING")]),
+                ImportView::new("a", "from a import B")
+                    .names(&[("B", "B")])
+                    .type_only(),
+            ]
+        );
+    }
+
+    #[test]
+    fn import_under_typing_dot_type_checking_is_type_only() {
+        let parsed = parse("import typing\nif typing.TYPE_CHECKING:\n    import a\n");
+        let imports = parsed.imports();
+        assert!(!imports[0].is_type_only);
+        assert!(imports[1].is_type_only);
+    }
+
+    #[test]
+    fn nested_import_inside_type_checking_function_is_type_only() {
+        let parsed = parse("if TYPE_CHECKING:\n    def f():\n        import a\n");
+        assert!(parsed.imports()[0].is_type_only);
+    }
+
+    #[test]
+    fn else_branch_of_type_checking_is_a_runtime_import() {
+        let source = "if TYPE_CHECKING:\n    import typed\nelse:\n    import runtime\n";
+        let parsed = parse(source);
+        let imports = parsed.imports();
+        assert!(imports[0].is_type_only);
+        assert!(!imports[1].is_type_only);
+    }
+
+    #[test]
+    fn negated_type_checking_branch_is_a_runtime_import() {
+        let parsed = parse("if not TYPE_CHECKING:\n    import a\n");
+        assert!(!parsed.imports()[0].is_type_only);
+    }
+}
+
+mod python_dynamic_imports {
+    use super::*;
+
+    #[test]
+    fn import_module_with_literal_name_is_a_dynamic_record() {
+        let parsed = parse("import importlib\nimportlib.import_module(\"a.b\")\n");
+        assert_eq!(
+            parsed.imports()[1],
+            ImportView::new("a.b", "importlib.import_module(\"a.b\")").dynamic()
+        );
+        assert!(parsed.sites().is_empty());
+    }
+
+    #[test]
+    fn bare_import_module_with_literal_name_is_a_dynamic_record() {
+        let parsed = parse("from importlib import import_module\nimport_module(\"a.b\")\n");
+        assert_eq!(
+            parsed.imports()[1],
+            ImportView::new("a.b", "import_module(\"a.b\")").dynamic()
+        );
+    }
+
+    #[test]
+    fn import_module_with_dash_in_the_name_keeps_the_dash() {
+        let parsed = parse("import_module(\"my-pkg.mod\")\n");
+        assert_eq!(
+            parsed.imports(),
+            vec![ImportView::new("my-pkg.mod", "import_module(\"my-pkg.mod\")").dynamic()]
+        );
+    }
+
+    #[test]
+    fn relative_import_module_with_dunder_package_keeps_the_relative_name() {
+        let parsed = parse("import_module(\".c\", package=__package__)\n");
+        assert_eq!(
+            parsed.imports(),
+            vec![ImportView::new(".c", "import_module(\".c\", package=__package__)").dynamic()]
+        );
+        assert!(parsed.sites().is_empty());
+    }
+
+    #[test]
+    fn relative_import_module_with_positional_dunder_package_is_a_record() {
+        let parsed = parse("import_module(\".c\", __package__)\n");
+        assert_eq!(parsed.imports()[0].specifier, ".c");
+        assert!(parsed.sites().is_empty());
+    }
+
+    #[test]
+    fn relative_import_module_with_dunder_name_in_init_file_is_a_record() {
+        let parsed = parse_at(
+            "pkg/__init__.py",
+            "import_module(\".c\", package=__name__)\n",
+        );
+        assert_eq!(
+            parsed.imports(),
+            vec![ImportView::new(".c", "import_module(\".c\", package=__name__)").dynamic()]
+        );
+        assert!(parsed.sites().is_empty());
+    }
+
+    #[test]
+    fn relative_import_module_with_dunder_name_in_plain_module_is_a_site() {
+        let parsed = parse_at("pkg/mod.py", "import_module(\".c\", package=__name__)\n");
+        assert!(parsed.imports().is_empty());
+        assert_eq!(parsed.site_kinds(), vec![PythonSiteKind::ComputedImport]);
+        assert_eq!(
+            parsed.site_class(PythonSiteKind::ComputedImport),
+            Some(PythonSiteClass::Unbounded)
+        );
+    }
+
+    #[test]
+    fn relative_import_module_with_literal_package_resolves_to_an_absolute_name() {
+        let parsed = parse("import_module(\".c\", package=\"a.b\")\n");
+        assert_eq!(parsed.imports()[0].specifier, "a.b.c");
+        assert!(parsed.imports()[0].is_dynamic);
+        assert!(parsed.sites().is_empty());
+    }
+
+    #[test]
+    fn relative_import_module_with_other_package_is_a_site() {
+        let parsed = parse("import_module(\".c\", package=pkg_name)\n");
+        assert!(parsed.imports().is_empty());
+        assert_eq!(parsed.site_kinds(), vec![PythonSiteKind::ComputedImport]);
+    }
+
+    #[test]
+    fn dunder_import_with_literal_name_is_a_dynamic_record() {
+        let parsed = parse("__import__(\"a.b\")\n");
+        assert_eq!(
+            parsed.imports(),
+            vec![ImportView::new("a.b", "__import__(\"a.b\")").dynamic()]
+        );
+        assert!(parsed.sites().is_empty());
+    }
+
+    #[test]
+    fn importorskip_with_literal_name_is_a_dynamic_record() {
+        let parsed = parse("import pytest\npytest.importorskip(\"a\")\n");
+        assert_eq!(
+            parsed.imports()[1],
+            ImportView::new("a", "pytest.importorskip(\"a\")").dynamic()
+        );
+        assert!(parsed.sites().is_empty());
+    }
+
+    #[test]
+    fn renamed_from_import_of_import_module_is_a_dynamic_record() {
+        let parsed = parse("from importlib import import_module as load\nload(\"a.b\")\n");
+        assert_eq!(parsed.imports()[1].specifier, "a.b");
+        assert!(parsed.imports()[1].is_dynamic);
+    }
+
+    #[test]
+    fn renamed_importlib_module_is_matched() {
+        let parsed = parse("import importlib as il\nil.import_module(\"a.b\")\n");
+        assert_eq!(parsed.imports()[1].specifier, "a.b");
+        assert!(parsed.imports()[1].is_dynamic);
+    }
+
+    #[test]
+    fn renamed_importorskip_is_a_dynamic_record() {
+        let parsed = parse("from pytest import importorskip as skip\nskip(\"a\")\n");
+        assert_eq!(parsed.imports()[1].specifier, "a");
+        assert!(parsed.imports()[1].is_dynamic);
+    }
+
+    #[test]
+    fn module_name_held_in_a_constant_is_a_literal_name() {
+        let parsed = parse("PLUGIN = \"a.b\"\nimport_module(PLUGIN)\n");
+        assert_eq!(parsed.imports()[0].specifier, "a.b");
+        assert!(parsed.sites().is_empty());
+    }
+
+    #[test]
+    fn pytest_plugins_string_is_a_dynamic_record() {
+        let parsed = parse("pytest_plugins = \"a\"\n");
+        assert_eq!(
+            parsed.imports(),
+            vec![ImportView::new("a", "pytest_plugins = \"a\"").dynamic()]
+        );
+    }
+
+    #[test]
+    fn pytest_plugins_list_gives_one_record_per_string() {
+        let parsed = parse("pytest_plugins = [\"a\", \"b.c\"]\n");
+        let specifiers: Vec<_> = parsed.imports().into_iter().map(|i| i.specifier).collect();
+        assert_eq!(specifiers, vec!["a", "b.c"]);
+        assert!(parsed.imports().iter().all(|i| i.is_dynamic));
+    }
+
+    #[test]
+    fn pytest_plugins_tuple_gives_one_record_per_string() {
+        let parsed = parse("pytest_plugins = (\"a\", \"b\")\n");
+        let specifiers: Vec<_> = parsed.imports().into_iter().map(|i| i.specifier).collect();
+        assert_eq!(specifiers, vec!["a", "b"]);
+    }
+
+    #[test]
+    fn pytest_plugins_inside_a_function_is_not_a_plugin_declaration() {
+        let parsed = parse("def f():\n    pytest_plugins = \"a\"\n");
+        assert!(parsed.imports().is_empty());
+    }
+
+    #[test]
+    fn other_module_level_assignment_is_not_a_plugin_declaration() {
+        let parsed = parse("plugins = [\"a\"]\n");
+        assert!(parsed.imports().is_empty());
+    }
+
+    #[test]
+    fn pytest_plugins_with_a_computed_entry_is_a_site() {
+        let parsed = parse("pytest_plugins = [\"a\", name]\n");
+        assert_eq!(parsed.imports().len(), 1);
+        assert_eq!(parsed.site_kinds(), vec![PythonSiteKind::ComputedImport]);
+    }
+
+    #[test]
+    fn subprocess_python_dash_m_with_literal_module_is_a_dynamic_record() {
+        let source = "import subprocess, sys\nsubprocess.run([sys.executable, \"-m\", \"a.b\"])\n";
+        let parsed = parse(source);
+        assert_eq!(
+            parsed.imports()[2],
+            ImportView::new("a.b", "subprocess.run([sys.executable, \"-m\", \"a.b\"])").dynamic()
+        );
+        assert!(parsed.sites().is_empty());
+    }
+
+    #[test]
+    fn os_system_python_dash_m_with_literal_module_is_a_dynamic_record() {
+        let parsed = parse("import os\nos.system(\"python -m a.b --flag\")\n");
+        assert_eq!(parsed.imports()[1].specifier, "a.b");
+        assert!(parsed.imports()[1].is_dynamic);
+    }
+
+    #[test]
+    fn run_module_with_literal_name_is_a_dynamic_record() {
+        let parsed = parse("import runpy\nrunpy.run_module(\"a.b\")\n");
+        assert_eq!(parsed.imports()[1].specifier, "a.b");
+        assert!(parsed.imports()[1].is_dynamic);
+        assert!(parsed.sites().is_empty());
+    }
+
+    #[test]
+    fn dynamic_record_has_no_bindings_and_no_type_only_flag() {
+        let parsed = parse("if TYPE_CHECKING:\n    import_module(\"a\")\n");
+        let record = &parsed.imports()[0];
+        assert!(record.names.is_empty());
+        assert_eq!(record.default, None);
+        assert_eq!(record.namespace, None);
+        assert!(!record.is_type_only);
+        assert!(!record.is_side_effect);
+    }
+}

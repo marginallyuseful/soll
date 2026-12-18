@@ -7,12 +7,16 @@ use soll_core::path::RootRelativePath;
 use soll_core::{FileId, ModuleSpecifier, Span, SymbolId};
 use soll_facts::cache_convert::{from_cached, to_cached};
 use soll_facts::types::{ContentHash, FileFact};
+use soll_parser::python::{
+    PythonBound, PythonPathAnchor, PythonPathKind, PythonPathRef, PythonSite, PythonSiteClass,
+    PythonSiteKind, PythonStringTarget, PYTHON_PATH_REFS, PYTHON_SITES, PYTHON_STRING_TARGETS,
+};
 use soll_parser::types::{ImportRecord, ImportedName, ParsedFile};
 use soll_store::types::{CachedFileCategory, CachedLanguage};
 
 const FINGERPRINT: [u8; 8] = [0; 8];
 
-fn python_fact(interner: &mut Interner) -> FileFact {
+fn python_fact(interner: &mut Interner, annotations: Annotations) -> FileFact {
     let path = "pkg/mod.py";
     let file_id = FileId::new(interner.intern(path));
     FileFact {
@@ -38,14 +42,51 @@ fn python_fact(interner: &mut Interner) -> FileFact {
             exports: vec![],
             annotations: Annotations::new(),
         },
-        annotations: Annotations::new(),
+        annotations,
     }
+}
+
+fn python_annotations() -> Annotations {
+    let mut annotations = Annotations::new();
+    annotations.set(
+        &PYTHON_STRING_TARGETS,
+        &vec![PythonStringTarget {
+            target: "a.b.f".to_string(),
+            start: 3,
+            end: 10,
+        }],
+    );
+    annotations.set(
+        &PYTHON_PATH_REFS,
+        &vec![PythonPathRef {
+            kind: PythonPathKind::FileRead,
+            anchor: PythonPathAnchor::FileDir,
+            path: "data/a.json".to_string(),
+            start: 1,
+            end: 2,
+        }],
+    );
+    annotations.set(
+        &PYTHON_SITES,
+        &vec![PythonSite {
+            kind: PythonSiteKind::ComputedImport,
+            class: Some(PythonSiteClass::Bounded(PythonBound::Table(vec![
+                "x.a".to_string(),
+                "x.b".to_string(),
+            ]))),
+            start: 5,
+            end: 9,
+            line: 2,
+            column: 3,
+        }],
+    );
+    annotations
 }
 
 #[test]
 fn python_category_converts_to_the_cached_python_language() {
     let mut interner = Interner::new();
-    let fact = python_fact(&mut interner);
+    let fact = python_fact(&mut interner, Annotations::new());
     let cached = to_cached(&fact, &interner, &FINGERPRINT);
     assert_eq!(
         cached.category,
@@ -56,9 +97,31 @@ fn python_category_converts_to_the_cached_python_language() {
 #[test]
 fn cached_python_language_converts_back_to_python() {
     let mut interner = Interner::new();
-    let fact = python_fact(&mut interner);
+    let fact = python_fact(&mut interner, Annotations::new());
     let cached = to_cached(&fact, &interner, &FINGERPRINT);
     let restored = from_cached(&cached, &mut Interner::new());
     assert_eq!(restored.category, FileCategory::Source(Language::Python));
     assert_eq!(restored.parsed.imports.len(), 1);
+}
+
+#[test]
+fn python_annotations_survive_the_cache_round_trip() {
+    let mut interner = Interner::new();
+    let fact = python_fact(&mut interner, python_annotations());
+    let cached = to_cached(&fact, &interner, &FINGERPRINT);
+    let restored = from_cached(&cached, &mut Interner::new());
+    let expected = python_annotations();
+    assert_eq!(
+        restored.annotations.get(&PYTHON_STRING_TARGETS),
+        expected.get(&PYTHON_STRING_TARGETS)
+    );
+    assert_eq!(
+        restored.annotations.get(&PYTHON_PATH_REFS),
+        expected.get(&PYTHON_PATH_REFS)
+    );
+    assert_eq!(
+        restored.annotations.get(&PYTHON_SITES),
+        expected.get(&PYTHON_SITES)
+    );
+    assert!(restored.annotations.get(&PYTHON_SITES).is_some());
 }

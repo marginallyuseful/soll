@@ -1,0 +1,303 @@
+//! Python source parser using tree-sitter-python.
+//!
+//! Extracts every import and every site where a file reaches code or data that
+//! static analysis cannot follow. Unanalysable sites are recorded, never skipped.
+
+mod analysis;
+mod calls;
+mod extract;
+mod paths;
+mod syntax;
+mod values;
+
+use std::collections::HashSet;
+
+use serde::{Deserialize, Serialize};
+use soll_core::annotations::{AnnotationKey, TypeTag};
+use soll_core::category::Language;
+use soll_core::error::{Diagnostic, ErrorCode};
+use soll_core::path::RootRelativePath;
+use soll_core::{Annotations, DiagnosticBag, FileId, Interner};
+use tree_sitter::Node;
+
+use crate::traits::LanguageParser;
+use crate::types::{ImportRecord, ParsedFile};
+
+use analysis::Analysis;
+use syntax::{named_children, text};
+
+static PYTHON_LANGUAGES: &[Language] = &[Language::Python];
+
+/// A dotted string passed to `mock.patch` or `monkeypatch.setattr`, with the byte span of its argument.
+///
+/// The target names a module that runs without an import statement.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PythonStringTarget {
+    pub target: String,
+    pub start: u32,
+    pub end: u32,
+}
+
+/// The call that reads a repository path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PythonPathKind {
+    FileRead,
+    Subprocess,
+    SpecFromFileLocation,
+    Runpy,
+    SysPathInsert,
+}
+
+/// The base of a path reference: the directory of the file or the working directory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PythonPathAnchor {
+    FileDir,
+    Cwd,
+}
+
+/// A repository path that the parser evaluated statically, normalised and relative to its anchor.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PythonPathRef {
+    pub kind: PythonPathKind,
+    pub anchor: PythonPathAnchor,
+    pub path: String,
+    pub start: u32,
+    pub end: u32,
+}
+
+/// The kind of code that static analysis cannot follow.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PythonSiteKind {
+    ComputedImport,
+    ComputedTarget,
+    ComputedPath,
+    ExecOrEval,
+    ModuleScan,
+    SysPathEdit,
+    SysModulesWrite,
+    ReaderUnresolved,
+    SubprocessUnresolved,
+}
+
+/// What limits the set of modules or paths that a site can reach.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PythonBound {
+    Prefix(String),
+    Anchor(String),
+    Table(Vec<String>),
+}
+
+/// How far a site reaches: a known bound, a function parameter, or anything.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PythonSiteClass {
+    Bounded(PythonBound),
+    Param { function: String, parameter: String },
+    Unbounded,
+}
+
+/// One unanalysable site with its span and 1-based line and column.
+///
+/// `class` is set for computed imports and for unresolved reads, paths and subprocess calls.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PythonSite {
+    pub kind: PythonSiteKind,
+    pub class: Option<PythonSiteClass>,
+    pub start: u32,
+    pub end: u32,
+    pub line: u32,
+    pub column: u32,
+}
+
+/// Annotation key for the string targets of mock and monkeypatch calls.
+pub const PYTHON_STRING_TARGETS: AnnotationKey<Vec<PythonStringTarget>> =
+    AnnotationKey::new("python.string_targets", TypeTag::VecPythonStringTarget);
+
+/// Annotation key for the statically evaluated repository paths.
+pub const PYTHON_PATH_REFS: AnnotationKey<Vec<PythonPathRef>> =
+    AnnotationKey::new("python.path_refs", TypeTag::VecPythonPathRef);
+
+/// Annotation key for the unanalysable sites. Absent when the file has none.
+pub const PYTHON_SITES: AnnotationKey<Vec<PythonSite>> =
+    AnnotationKey::new("python.sites", TypeTag::VecPythonSite);
+
+/// Annotation key for the module-level `pytest_*` function names. Absent when the file has none.
+pub const PYTHON_HOOKS: AnnotationKey<Vec<String>> =
+    AnnotationKey::new("python.hooks", TypeTag::VecString);
+
+/// Annotation key set to `true` when the module has a top-level `if __name__ == "__main__":` block.
+pub const PYTHON_SCRIPT: AnnotationKey<bool> = AnnotationKey::new("python.script", TypeTag::Bool);
+
+/// The built-in Python parser.
+///
+/// Records imports as [`ImportRecord`] entries and the other findings as typed annotations.
+/// A syntax error adds a `ParseError` diagnostic and keeps every record found.
+#[derive(Debug)]
+pub struct PythonParser;
+
+impl PythonParser {
+    /// Creates a new `PythonParser`. The parser is stateless.
+    pub fn new() -> Self {
+        Self
+    }
+}
+
+impl Default for PythonParser {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl LanguageParser for PythonParser {
+    fn languages(&self) -> &[Language] {
+        PYTHON_LANGUAGES
+    }
+
+    fn parse(
+        &self,
+        source: &str,
+        path: &RootRelativePath,
+        file_id: FileId,
+        interner: &mut Interner,
+        diagnostics: &mut DiagnosticBag,
+    ) -> ParsedFile {
+        let mut parsed = ParsedFile {
+            file_id,
+            imports: Vec::new(),
+            exports: Vec::new(),
+            annotations: Annotations::new(),
+        };
+        let mut parser = tree_sitter::Parser::new();
+        let tree = parser
+            .set_language(&tree_sitter_python::LANGUAGE.into())
+            .ok()
+            .and_then(|()| parser.parse(source, None));
+        let Some(tree) = tree else {
+            diagnostics.push(
+                Diagnostic::new(
+                    ErrorCode::ParseError,
+                    "tree-sitter could not parse the file",
+                )
+                .with_file(path.as_str()),
+            );
+            return parsed;
+        };
+        let root = tree.root_node();
+        let file_name = path.as_str().rsplit('/').next().unwrap_or("");
+        let mut extractor = Extractor {
+            analysis: Analysis::build(root, source, file_name),
+            interner,
+            diagnostics,
+            path: path.as_str(),
+            imports: Vec::new(),
+            string_targets: Vec::new(),
+            path_refs: Vec::new(),
+            sites: Vec::new(),
+            suppressed: HashSet::new(),
+        };
+        extractor.run(root);
+
+        let hooks = pytest_hooks(root, source);
+        let is_script = has_main_guard(root, source);
+        parsed.imports = extractor.imports;
+        set_if_not_empty(
+            &mut parsed.annotations,
+            &PYTHON_STRING_TARGETS,
+            extractor.string_targets,
+        );
+        set_if_not_empty(
+            &mut parsed.annotations,
+            &PYTHON_PATH_REFS,
+            extractor.path_refs,
+        );
+        set_if_not_empty(&mut parsed.annotations, &PYTHON_SITES, extractor.sites);
+        set_if_not_empty(&mut parsed.annotations, &PYTHON_HOOKS, hooks);
+        if is_script {
+            parsed.annotations.set(&PYTHON_SCRIPT, &true);
+        }
+        parsed
+    }
+}
+
+struct Extractor<'a, 't> {
+    analysis: Analysis<'t>,
+    interner: &'a mut Interner,
+    diagnostics: &'a mut DiagnosticBag,
+    path: &'a str,
+    imports: Vec<ImportRecord>,
+    string_targets: Vec<PythonStringTarget>,
+    path_refs: Vec<PythonPathRef>,
+    sites: Vec<PythonSite>,
+    suppressed: HashSet<usize>,
+}
+
+fn set_if_not_empty<T: Serialize>(
+    annotations: &mut Annotations,
+    key: &AnnotationKey<Vec<T>>,
+    values: Vec<T>,
+) {
+    if !values.is_empty() {
+        annotations.set(key, &values);
+    }
+}
+
+fn module_level_statements(root: Node<'_>) -> Vec<Node<'_>> {
+    let mut statements = Vec::new();
+    let mut pending = named_children(root);
+    pending.reverse();
+    while let Some(statement) = pending.pop() {
+        match statement.kind() {
+            "if_statement" | "elif_clause" | "else_clause" | "try_statement" | "except_clause"
+            | "finally_clause" | "with_statement" | "for_statement" | "while_statement"
+            | "block" => {
+                let mut children = named_children(statement);
+                children.reverse();
+                pending.extend(children);
+            }
+            _ => statements.push(statement),
+        }
+    }
+    statements
+}
+
+fn pytest_hooks(root: Node<'_>, source: &str) -> Vec<String> {
+    module_level_statements(root)
+        .into_iter()
+        .filter_map(|statement| match statement.kind() {
+            "function_definition" => Some(statement),
+            "decorated_definition" => statement.child_by_field_name("definition"),
+            _ => None,
+        })
+        .filter(|definition| definition.kind() == "function_definition")
+        .filter_map(|definition| definition.child_by_field_name("name"))
+        .map(|name| text(name, source))
+        .filter(|name| name.starts_with("pytest_"))
+        .map(str::to_string)
+        .collect()
+}
+
+fn has_main_guard(root: Node<'_>, source: &str) -> bool {
+    named_children(root)
+        .into_iter()
+        .filter(|statement| statement.kind() == "if_statement")
+        .filter_map(|statement| statement.child_by_field_name("condition"))
+        .any(|condition| is_main_comparison(condition, source))
+}
+
+fn is_main_comparison(condition: Node<'_>, source: &str) -> bool {
+    if condition.kind() != "comparison_operator" {
+        return false;
+    }
+    let operands = named_children(condition);
+    let [left, right] = operands.as_slice() else {
+        return false;
+    };
+    if !text(condition, source).contains("==") {
+        return false;
+    }
+    let is_name =
+        |node: &Node<'_>| node.kind() == "identifier" && text(*node, source) == "__name__";
+    let is_main = |node: &Node<'_>| {
+        node.kind() == "string" && matches!(text(*node, source), "\"__main__\"" | "'__main__'")
+    };
+    (is_name(left) && is_main(right)) || (is_main(left) && is_name(right))
+}

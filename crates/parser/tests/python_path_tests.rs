@@ -1,0 +1,661 @@
+//! Path references and unresolved path sites in the Python parser.
+
+mod python_support;
+
+use python_support::parse;
+use soll_parser::python::{PythonPathAnchor, PythonPathKind, PythonSiteClass, PythonSiteKind};
+
+use PythonPathAnchor::{Cwd, FileDir};
+use PythonPathKind::{FileRead, Runpy, SpecFromFileLocation, Subprocess, SysPathInsert};
+
+fn reference(
+    kind: PythonPathKind,
+    anchor: PythonPathAnchor,
+    path: &str,
+) -> (PythonPathKind, PythonPathAnchor, String) {
+    (kind, anchor, path.to_string())
+}
+
+mod python_path_evaluation {
+    use super::*;
+
+    #[test]
+    fn plain_literal_is_relative_to_the_working_directory() {
+        let parsed = parse("open(\"data/x.json\")\n");
+        assert_eq!(
+            parsed.path_refs(),
+            vec![reference(FileRead, Cwd, "data/x.json")]
+        );
+        assert!(parsed.sites().is_empty());
+    }
+
+    #[test]
+    fn literal_path_is_normalised() {
+        let parsed = parse("open(\"./data//x/../y.json\")\n");
+        assert_eq!(
+            parsed.path_refs(),
+            vec![reference(FileRead, Cwd, "data/y.json")]
+        );
+    }
+
+    #[test]
+    fn path_dunder_file_parent_join_is_relative_to_the_file_directory() {
+        let parsed = parse(
+            "from pathlib import Path\nopen(Path(__file__).parent / \"data\" / \"a.json\")\n",
+        );
+        assert_eq!(
+            parsed.path_refs(),
+            vec![reference(FileRead, FileDir, "data/a.json")]
+        );
+    }
+
+    #[test]
+    fn os_path_join_of_dirname_is_relative_to_the_file_directory() {
+        let source =
+            "import os\nopen(os.path.join(os.path.dirname(__file__), \"data\", \"a.json\"))\n";
+        let parsed = parse(source);
+        assert_eq!(
+            parsed.path_refs(),
+            vec![reference(FileRead, FileDir, "data/a.json")]
+        );
+    }
+
+    #[test]
+    fn os_path_dirname_of_abspath_is_the_file_directory() {
+        let source = "import os\nHERE = os.path.dirname(os.path.abspath(__file__))\nopen(os.path.join(HERE, \"a.json\"))\n";
+        let parsed = parse(source);
+        assert_eq!(
+            parsed.path_refs(),
+            vec![reference(FileRead, FileDir, "a.json")]
+        );
+    }
+
+    #[test]
+    fn resolve_keeps_the_path() {
+        let parsed = parse("open(Path(__file__).resolve().parent / \"a.json\")\n");
+        assert_eq!(
+            parsed.path_refs(),
+            vec![reference(FileRead, FileDir, "a.json")]
+        );
+    }
+
+    #[test]
+    fn parents_index_goes_up_the_directory_chain() {
+        let parsed = parse("open(Path(__file__).parents[1] / \"data\")\n");
+        assert_eq!(
+            parsed.path_refs(),
+            vec![reference(FileRead, FileDir, "../data")]
+        );
+    }
+
+    #[test]
+    fn parent_of_parent_goes_up_one_directory() {
+        let parsed = parse("open(Path(__file__).parent.parent / \"data\")\n");
+        assert_eq!(
+            parsed.path_refs(),
+            vec![reference(FileRead, FileDir, "../data")]
+        );
+    }
+
+    #[test]
+    fn joinpath_with_literal_parts_is_evaluable() {
+        let parsed = parse("open(Path(__file__).parent.joinpath(\"data\", \"a.json\"))\n");
+        assert_eq!(
+            parsed.path_refs(),
+            vec![reference(FileRead, FileDir, "data/a.json")]
+        );
+    }
+
+    #[test]
+    fn path_constructor_with_literal_parts_is_evaluable() {
+        let parsed = parse("open(Path(\"tests\", \"data\") / \"a.json\")\n");
+        assert_eq!(
+            parsed.path_refs(),
+            vec![reference(FileRead, Cwd, "tests/data/a.json")]
+        );
+    }
+
+    #[test]
+    fn dunder_file_alone_is_the_file_itself() {
+        let parsed = parse("open(__file__)\n");
+        assert_eq!(
+            parsed.path_refs(),
+            vec![reference(FileRead, FileDir, "mod.py")]
+        );
+    }
+
+    #[test]
+    fn str_wrapper_keeps_the_path() {
+        let parsed = parse("open(str(Path(__file__).parent / \"a.json\"))\n");
+        assert_eq!(
+            parsed.path_refs(),
+            vec![reference(FileRead, FileDir, "a.json")]
+        );
+    }
+
+    #[test]
+    fn module_level_constant_is_evaluable() {
+        let source = "DATA = Path(__file__).parent / \"data\"\n\ndef load():\n    return open(DATA / \"a.json\")\n";
+        let parsed = parse(source);
+        assert_eq!(
+            parsed.path_refs(),
+            vec![reference(FileRead, FileDir, "data/a.json")]
+        );
+        assert!(parsed.sites().is_empty());
+    }
+
+    #[test]
+    fn function_local_assignment_is_evaluable() {
+        let source =
+            "def load():\n    base = Path(__file__).parent\n    return open(base / \"a.json\")\n";
+        let parsed = parse(source);
+        assert_eq!(
+            parsed.path_refs(),
+            vec![reference(FileRead, FileDir, "a.json")]
+        );
+        assert!(parsed.sites().is_empty());
+    }
+
+    #[test]
+    fn chain_of_single_assignments_is_evaluable() {
+        let source =
+            "BASE = Path(__file__).parent\nDATA = BASE / \"data\"\nopen(DATA / \"a.json\")\n";
+        let parsed = parse(source);
+        assert_eq!(
+            parsed.path_refs(),
+            vec![reference(FileRead, FileDir, "data/a.json")]
+        );
+    }
+
+    #[test]
+    fn name_with_two_assignments_is_not_evaluable() {
+        let source = "p = \"a.json\"\np = \"b.json\"\nopen(p)\n";
+        let parsed = parse(source);
+        assert!(parsed.path_refs().is_empty());
+        assert_eq!(parsed.site_kinds(), vec![PythonSiteKind::ReaderUnresolved]);
+    }
+
+    #[test]
+    fn name_rebound_by_a_global_statement_is_not_evaluable() {
+        let source =
+            "p = \"a.json\"\n\ndef set_it():\n    global p\n    p = \"b.json\"\n\nopen(p)\n";
+        let parsed = parse(source);
+        assert!(parsed.path_refs().is_empty());
+        assert_eq!(parsed.site_kinds(), vec![PythonSiteKind::ReaderUnresolved]);
+    }
+
+    #[test]
+    fn local_binding_shadows_the_module_constant() {
+        let source = "DATA = \"a.json\"\n\ndef load(DATA):\n    return open(DATA)\n";
+        let parsed = parse(source);
+        assert!(parsed.path_refs().is_empty());
+        assert_eq!(parsed.site_kinds(), vec![PythonSiteKind::ReaderUnresolved]);
+    }
+
+    #[test]
+    fn absolute_literal_is_not_a_repository_path() {
+        let parsed = parse("open(\"/etc/hosts\")\n");
+        assert!(parsed.path_refs().is_empty());
+        assert!(parsed.sites().is_empty());
+    }
+}
+
+mod python_temporary_paths {
+    use super::*;
+
+    #[test]
+    fn tmp_path_derived_path_is_neither_reference_nor_site() {
+        let source = "def test_x(tmp_path):\n    f = tmp_path / \"a.txt\"\n    f.write_text(\"x\")\n    open(f)\n    f.read_text()\n";
+        let parsed = parse(source);
+        assert!(parsed.path_refs().is_empty());
+        assert!(parsed.sites().is_empty());
+    }
+
+    #[test]
+    fn tmpdir_derived_path_is_neither_reference_nor_site() {
+        let parsed = parse("def test_x(tmpdir):\n    open(os.path.join(str(tmpdir), \"a.txt\"))\n");
+        assert!(parsed.path_refs().is_empty());
+        assert!(parsed.sites().is_empty());
+    }
+
+    #[test]
+    fn tmp_path_factory_derived_path_is_neither_reference_nor_site() {
+        let source = "def test_x(tmp_path_factory):\n    d = tmp_path_factory.mktemp(\"d\")\n    open(d / \"a\")\n";
+        let parsed = parse(source);
+        assert!(parsed.path_refs().is_empty());
+        assert!(parsed.sites().is_empty());
+    }
+
+    #[test]
+    fn tmpdir_factory_derived_path_is_neither_reference_nor_site() {
+        let source = "def test_x(tmpdir_factory):\n    d = tmpdir_factory.mktemp(\"d\")\n    open(str(d.join(\"a\")))\n";
+        let parsed = parse(source);
+        assert!(parsed.path_refs().is_empty());
+        assert!(parsed.sites().is_empty());
+    }
+
+    #[test]
+    fn tempfile_derived_path_is_neither_reference_nor_site() {
+        let source = "import tempfile\ndef f():\n    d = tempfile.mkdtemp()\n    open(os.path.join(d, \"a\"))\n";
+        let parsed = parse(source);
+        assert!(parsed.path_refs().is_empty());
+        assert!(parsed.sites().is_empty());
+    }
+
+    #[test]
+    fn with_temporary_directory_target_is_neither_reference_nor_site() {
+        let source = "import tempfile\nwith tempfile.TemporaryDirectory() as d:\n    open(Path(d) / \"a\")\n";
+        let parsed = parse(source);
+        assert!(parsed.path_refs().is_empty());
+        assert!(parsed.sites().is_empty());
+    }
+
+    #[test]
+    fn sys_path_insert_of_a_tmp_path_is_neither_reference_nor_site() {
+        let parsed = parse("def test_x(tmp_path):\n    sys.path.insert(0, str(tmp_path))\n");
+        assert!(parsed.path_refs().is_empty());
+        assert!(parsed.sites().is_empty());
+    }
+
+    #[test]
+    fn plain_parameter_is_not_a_temporary_path() {
+        let parsed = parse("def read(path):\n    return open(path)\n");
+        assert_eq!(parsed.site_kinds(), vec![PythonSiteKind::ReaderUnresolved]);
+    }
+}
+
+mod python_reader_calls {
+    use super::*;
+
+    #[test]
+    fn io_open_and_os_open_are_readers() {
+        let source = "import io, os\nio.open(\"a.txt\")\nos.open(\"b.txt\", os.O_RDONLY)\n";
+        let parsed = parse(source);
+        assert_eq!(
+            parsed.path_refs(),
+            vec![
+                reference(FileRead, Cwd, "a.txt"),
+                reference(FileRead, Cwd, "b.txt")
+            ]
+        );
+    }
+
+    #[test]
+    fn path_open_read_text_and_read_bytes_are_readers() {
+        let source = "Path(\"a\").open()\nPath(\"b\").read_text()\n(Path(__file__).parent / \"c\").read_bytes()\n";
+        let parsed = parse(source);
+        assert_eq!(
+            parsed.path_refs(),
+            vec![
+                reference(FileRead, Cwd, "a"),
+                reference(FileRead, Cwd, "b"),
+                reference(FileRead, FileDir, "c"),
+            ]
+        );
+    }
+
+    #[test]
+    fn json_load_of_open_records_the_open_path_once() {
+        let parsed = parse("import json\njson.load(open(\"a.json\"))\n");
+        assert_eq!(parsed.path_refs(), vec![reference(FileRead, Cwd, "a.json")]);
+    }
+
+    #[test]
+    fn yaml_safe_load_of_open_records_the_open_path_once() {
+        let parsed = parse("import yaml\nyaml.safe_load(open(\"a.yaml\"))\n");
+        assert_eq!(parsed.path_refs(), vec![reference(FileRead, Cwd, "a.yaml")]);
+    }
+
+    #[test]
+    fn numpy_load_and_pandas_read_csv_are_readers() {
+        let source =
+            "import numpy as np\nimport pandas as pd\nnp.load(\"a.npy\")\npd.read_csv(\"b.csv\")\n";
+        let parsed = parse(source);
+        assert_eq!(
+            parsed.path_refs(),
+            vec![
+                reference(FileRead, Cwd, "a.npy"),
+                reference(FileRead, Cwd, "b.csv")
+            ]
+        );
+    }
+
+    #[test]
+    fn other_load_calls_are_not_readers() {
+        let parsed = parse("import json\njson.load(fp)\nmodel.load(path)\n");
+        assert!(parsed.path_refs().is_empty());
+        assert!(parsed.sites().is_empty());
+    }
+
+    #[test]
+    fn open_method_on_an_unknown_receiver_is_not_a_reader() {
+        let parsed = parse("def f(archive, name):\n    return archive.open(name)\n");
+        assert!(parsed.sites().is_empty());
+    }
+
+    #[test]
+    fn unresolved_open_is_a_reader_unresolved_site_with_a_param_class() {
+        let parsed = parse("def read(path):\n    return open(path)\n");
+        assert_eq!(
+            parsed.site_class(PythonSiteKind::ReaderUnresolved),
+            Some(PythonSiteClass::Param {
+                function: "read".to_string(),
+                parameter: "path".to_string()
+            })
+        );
+    }
+
+    #[test]
+    fn unresolved_open_without_a_parameter_is_unbounded() {
+        let parsed = parse("import os\nopen(os.environ[\"CONFIG\"])\n");
+        assert_eq!(
+            parsed.site_class(PythonSiteKind::ReaderUnresolved),
+            Some(PythonSiteClass::Unbounded)
+        );
+    }
+
+    #[test]
+    fn parameter_is_found_through_a_local_assignment_and_a_path_operator() {
+        let source =
+            "def read(name):\n    p = Path(__file__).parent / name\n    return p.read_text()\n";
+        let parsed = parse(source);
+        assert_eq!(
+            parsed.site_class(PythonSiteKind::ReaderUnresolved),
+            Some(PythonSiteClass::Param {
+                function: "read".to_string(),
+                parameter: "name".to_string()
+            })
+        );
+    }
+
+    #[test]
+    fn unresolved_path_open_read_text_and_read_bytes_are_sites() {
+        let source = "def f(p):\n    Path(p).open()\n    Path(p).read_text()\n    (Path(p) / \"x\").read_bytes()\n";
+        let parsed = parse(source);
+        assert_eq!(
+            parsed.site_kinds(),
+            vec![PythonSiteKind::ReaderUnresolved; 3]
+        );
+    }
+
+    #[test]
+    fn unresolved_io_open_and_os_open_are_sites() {
+        let source = "import io, os\ndef f(p):\n    io.open(p)\n    os.open(p, 0)\n";
+        let parsed = parse(source);
+        assert_eq!(
+            parsed.site_kinds(),
+            vec![PythonSiteKind::ReaderUnresolved; 2]
+        );
+    }
+
+    #[test]
+    fn unresolved_numpy_load_is_a_site() {
+        let parsed = parse("import numpy as np\ndef f(p):\n    np.load(p)\n");
+        assert_eq!(parsed.site_kinds(), vec![PythonSiteKind::ReaderUnresolved]);
+    }
+
+    #[test]
+    fn reader_site_has_the_span_of_the_call() {
+        let parsed = parse("def f(p):\n    return open(p)\n");
+        let sites = parsed
+            .file
+            .annotations
+            .get(&soll_parser::python::PYTHON_SITES)
+            .unwrap();
+        assert_eq!(parsed.text(sites[0].start, sites[0].end), "open(p)");
+        assert_eq!((sites[0].line, sites[0].column), (2, 12));
+    }
+}
+
+mod python_script_and_loader_paths {
+    use super::*;
+
+    #[test]
+    fn spec_from_file_location_with_evaluable_path_is_a_reference() {
+        let source = "import importlib.util\nspec = importlib.util.spec_from_file_location(\"m\", Path(__file__).parent / \"m.py\")\n";
+        let parsed = parse(source);
+        assert_eq!(
+            parsed.path_refs(),
+            vec![reference(SpecFromFileLocation, FileDir, "m.py")]
+        );
+        assert!(parsed.sites().is_empty());
+    }
+
+    #[test]
+    fn spec_from_file_location_with_computed_path_is_a_computed_path_site() {
+        let source = "def load(path):\n    return spec_from_file_location(\"m\", path)\n";
+        let parsed = parse(source);
+        assert_eq!(
+            parsed.site_class(PythonSiteKind::ComputedPath),
+            Some(PythonSiteClass::Param {
+                function: "load".to_string(),
+                parameter: "path".to_string()
+            })
+        );
+    }
+
+    #[test]
+    fn run_path_with_evaluable_path_is_a_runpy_reference() {
+        let parsed = parse("import runpy\nrunpy.run_path(\"scripts/tool.py\")\n");
+        assert_eq!(
+            parsed.path_refs(),
+            vec![reference(Runpy, Cwd, "scripts/tool.py")]
+        );
+        assert!(parsed.sites().is_empty());
+    }
+
+    #[test]
+    fn renamed_run_path_is_matched() {
+        let parsed =
+            parse("from runpy import run_path as run_script\nrun_script(\"scripts/tool.py\")\n");
+        assert_eq!(
+            parsed.path_refs(),
+            vec![reference(Runpy, Cwd, "scripts/tool.py")]
+        );
+    }
+
+    #[test]
+    fn renamed_pathlib_path_is_evaluable() {
+        let parsed =
+            parse("from pathlib import Path as P\nopen(P(__file__).parent / \"a.json\")\n");
+        assert_eq!(
+            parsed.path_refs(),
+            vec![reference(FileRead, FileDir, "a.json")]
+        );
+    }
+
+    #[test]
+    fn run_path_with_computed_path_is_a_computed_path_site() {
+        let parsed = parse("import runpy, os\nrunpy.run_path(os.environ[\"X\"])\n");
+        assert_eq!(parsed.site_kinds(), vec![PythonSiteKind::ComputedPath]);
+        assert_eq!(
+            parsed.site_class(PythonSiteKind::ComputedPath),
+            Some(PythonSiteClass::Unbounded)
+        );
+    }
+
+    #[test]
+    fn run_module_with_computed_name_is_a_computed_path_site() {
+        let parsed = parse("import runpy\ndef f(name):\n    runpy.run_module(name)\n");
+        assert_eq!(parsed.site_kinds(), vec![PythonSiteKind::ComputedPath]);
+    }
+
+    #[test]
+    fn exec_of_an_evaluable_file_read_is_a_file_read_reference_only() {
+        let parsed = parse("exec(open(\"setup_env.py\").read())\n");
+        assert_eq!(
+            parsed.path_refs(),
+            vec![reference(FileRead, Cwd, "setup_env.py")]
+        );
+        assert!(parsed.sites().is_empty());
+    }
+
+    #[test]
+    fn exec_of_a_computed_file_read_is_one_computed_path_site() {
+        let parsed = parse("def f(path):\n    exec(open(path).read())\n");
+        assert_eq!(parsed.site_kinds(), vec![PythonSiteKind::ComputedPath]);
+        assert_eq!(
+            parsed.site_class(PythonSiteKind::ComputedPath),
+            Some(PythonSiteClass::Param {
+                function: "f".to_string(),
+                parameter: "path".to_string()
+            })
+        );
+    }
+
+    #[test]
+    fn sys_path_insert_with_evaluable_value_is_a_reference() {
+        let source = "import sys, os\nsys.path.insert(0, os.path.join(os.path.dirname(__file__), \"..\", \"devtools\"))\n";
+        let parsed = parse(source);
+        assert_eq!(
+            parsed.path_refs(),
+            vec![reference(SysPathInsert, FileDir, "../devtools")]
+        );
+        assert!(parsed.sites().is_empty());
+    }
+
+    #[test]
+    fn sys_path_append_with_evaluable_value_is_a_reference() {
+        let parsed = parse("import sys\nsys.path.append(str(Path(__file__).parent))\n");
+        assert_eq!(
+            parsed.path_refs(),
+            vec![reference(SysPathInsert, FileDir, ".")]
+        );
+    }
+
+    #[test]
+    fn subprocess_script_with_evaluable_path_is_a_subprocess_reference() {
+        let source = "import subprocess, sys\nsubprocess.run([sys.executable, str(Path(__file__).parent / \"tool.py\"), \"--x\"])\n";
+        let parsed = parse(source);
+        assert_eq!(
+            parsed.path_refs(),
+            vec![reference(Subprocess, FileDir, "tool.py")]
+        );
+        assert!(parsed.sites().is_empty());
+    }
+
+    #[test]
+    fn subprocess_with_a_literal_python_command_string_is_a_subprocess_reference() {
+        let parsed = parse("import os\nos.system(\"python scripts/tool.py --x\")\n");
+        assert_eq!(
+            parsed.path_refs(),
+            vec![reference(Subprocess, Cwd, "scripts/tool.py")]
+        );
+    }
+
+    #[test]
+    fn subprocess_script_held_in_a_constant_is_a_reference() {
+        let source = "import subprocess, sys\nSCRIPT = Path(__file__).parent / \"tool.py\"\nsubprocess.check_output([sys.executable, str(SCRIPT)])\n";
+        let parsed = parse(source);
+        assert_eq!(
+            parsed.path_refs(),
+            vec![reference(Subprocess, FileDir, "tool.py")]
+        );
+    }
+
+    #[test]
+    fn subprocess_with_a_command_held_in_a_variable_is_followed() {
+        let source =
+            "import subprocess, sys\ncmd = [sys.executable, \"tool.py\"]\nsubprocess.call(cmd)\n";
+        let parsed = parse(source);
+        assert_eq!(
+            parsed.path_refs(),
+            vec![reference(Subprocess, Cwd, "tool.py")]
+        );
+    }
+
+    #[test]
+    fn subprocess_python_option_before_the_script_is_skipped() {
+        let source = "import subprocess\nsubprocess.Popen([\"python\", \"-u\", \"-W\", \"error\", \"tool.py\"])\n";
+        let parsed = parse(source);
+        assert_eq!(
+            parsed.path_refs(),
+            vec![reference(Subprocess, Cwd, "tool.py")]
+        );
+    }
+
+    #[test]
+    fn subprocess_via_a_module_alias_is_matched() {
+        let source = "import subprocess as sp\nimport sys\nsp.run([sys.executable, \"tool.py\"])\n";
+        let parsed = parse(source);
+        assert_eq!(
+            parsed.path_refs(),
+            vec![reference(Subprocess, Cwd, "tool.py")]
+        );
+    }
+
+    #[test]
+    fn subprocess_via_a_from_import_is_matched() {
+        let source = "from subprocess import run\nimport sys\nrun([sys.executable, \"tool.py\"])\n";
+        let parsed = parse(source);
+        assert_eq!(
+            parsed.path_refs(),
+            vec![reference(Subprocess, Cwd, "tool.py")]
+        );
+    }
+
+    #[test]
+    fn subprocess_without_python_in_the_command_is_not_recorded() {
+        let parsed = parse(
+            "import subprocess\nsubprocess.run([\"git\", \"status\"])\nsubprocess.run(cmd)\n",
+        );
+        assert!(parsed.path_refs().is_empty());
+        assert!(parsed.sites().is_empty());
+    }
+
+    #[test]
+    fn subprocess_with_a_computed_script_is_a_site_with_a_param_class() {
+        let source = "import subprocess, sys\ndef run_tool(script):\n    subprocess.run([sys.executable, script])\n";
+        let parsed = parse(source);
+        assert_eq!(
+            parsed.site_class(PythonSiteKind::SubprocessUnresolved),
+            Some(PythonSiteClass::Param {
+                function: "run_tool".to_string(),
+                parameter: "script".to_string()
+            })
+        );
+    }
+
+    #[test]
+    fn subprocess_with_an_unbounded_script_is_an_unbounded_site() {
+        let source =
+            "import subprocess, sys, os\nsubprocess.run([sys.executable, os.environ[\"TOOL\"]])\n";
+        let parsed = parse(source);
+        assert_eq!(
+            parsed.site_class(PythonSiteKind::SubprocessUnresolved),
+            Some(PythonSiteClass::Unbounded)
+        );
+    }
+
+    #[test]
+    fn subprocess_with_an_f_string_python_command_is_a_site() {
+        let source = "import os\ndef f(script):\n    os.system(f\"python {script}\")\n";
+        let parsed = parse(source);
+        assert_eq!(
+            parsed.site_kinds(),
+            vec![PythonSiteKind::SubprocessUnresolved]
+        );
+    }
+
+    #[test]
+    fn subprocess_python_dash_c_is_a_subprocess_unresolved_site() {
+        let source =
+            "import subprocess, sys\nsubprocess.run([sys.executable, \"-c\", \"import a\"])\n";
+        let parsed = parse(source);
+        assert_eq!(
+            parsed.site_kinds(),
+            vec![PythonSiteKind::SubprocessUnresolved]
+        );
+    }
+
+    #[test]
+    fn subprocess_python_dash_m_with_computed_module_is_a_site() {
+        let source = "import subprocess, sys\ndef f(mod):\n    subprocess.run([sys.executable, \"-m\", mod])\n";
+        let parsed = parse(source);
+        assert!(parsed.imports().iter().all(|i| !i.is_dynamic));
+        assert_eq!(
+            parsed.site_kinds(),
+            vec![PythonSiteKind::SubprocessUnresolved]
+        );
+    }
+}
