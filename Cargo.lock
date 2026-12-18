@@ -2369,6 +2369,7 @@ dependencies = [
  "serde_json",
  "serde_yaml",
  "soll-core",
+ "tempfile",
  "thiserror 1.0.69",
 ]
 
