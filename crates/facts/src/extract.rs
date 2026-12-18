@@ -21,6 +21,7 @@ use soll_core::{
 
 use std::collections::HashMap;
 
+use crate::custom::non_literal::report_non_literal_specifiers;
 use crate::custom::registry::FactCollectorRegistry;
 use crate::custom::traits::{AstContext, CollectorContext, ImportAction};
 use crate::types::{ContentHash, FileFact};
@@ -570,6 +571,7 @@ pub fn extract_file_fact(
                 }
             }
         }
+        report_non_literal_specifiers(&annotations, rel_path.as_str(), diagnostics);
     }
 
     // Step 9: run collectors whose data_file_filter matches this source file.
