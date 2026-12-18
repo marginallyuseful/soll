@@ -2430,6 +2430,7 @@ name = "soll-plugin"
 version = "0.1.0"
 dependencies = [
  "erased-serde",
+ "rustc-hash",
  "serde",
  "serde_json",
  "soll-core",
@@ -2437,6 +2438,7 @@ dependencies = [
  "soll-graph",
  "soll-lockfile",
  "soll-parser",
+ "soll-resolver",
  "toml 0.8.23",
  "xxhash-rust",
 ]

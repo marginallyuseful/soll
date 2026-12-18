@@ -246,13 +246,17 @@ fn generated_sources_cli_selection_is_the_same_when_the_ignored_output_is_on_dis
         "export const File = \"generated at install time\";\n",
     );
 
-    let run = affected(repository.path(), FILE_PROTO);
+    let selection = [UPLOAD_TEST_TS, UPLOAD_TS, FILE_OUTPUT, FILE_PROTO];
+    for arguments in [
+        vec!["affected", "--changed", FILE_PROTO],
+        vec!["affected", "--changed", FILE_PROTO, "--no-cache"],
+        vec!["affected", "--changed", FILE_PROTO, "--include-untracked"],
+    ] {
+        let run = soll(repository.path(), &arguments);
 
-    assert_eq!(run.errors(), Vec::<String>::new());
-    assert_eq!(
-        run.files(),
-        [UPLOAD_TEST_TS, UPLOAD_TS, FILE_OUTPUT, FILE_PROTO]
-    );
+        assert_eq!(run.errors(), Vec::<String>::new(), "{arguments:?}");
+        assert_eq!(run.files(), selection, "{arguments:?}");
+    }
 }
 
 #[test]

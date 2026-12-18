@@ -11,6 +11,8 @@ use soll_facts::custom::registry::FactCollectorRegistry;
 use soll_graph::compose::PluginReducers;
 use soll_graph::reducer::traits::{EnrichmentReducer, GraphReducer, SpecifierReducer};
 
+use crate::builtins::generated_sources::config::GeneratedSourcesConfig;
+use crate::builtins::generated_sources::GeneratedSourcesPlugin;
 use crate::traits::Plugin;
 
 /// Owns all registered plugins and assembles pipelines from them.
@@ -106,7 +108,11 @@ impl PluginRegistry {
                 self.overrides.insert(name.clone(), overrides.clone());
             }
         }
-        self
+        match GeneratedSourcesConfig::from_plugin_config(config) {
+            Ok(Some(rules)) => self.replace(GeneratedSourcesPlugin::new().with_config(rules)),
+            Ok(None) => self,
+            Err(error) => panic!("invalid [plugins.generated-sources] in soll.toml: {error}"),
+        }
     }
 
     /// Returns the names of all registered plugins in insertion order.
@@ -383,5 +389,42 @@ mod tests {
             .with_config(&config);
         let names = reg.enabled_names();
         assert_eq!(names, vec!["beta"]);
+    }
+
+    fn generated_sources_plugins(rule: &str) -> PluginConfig {
+        toml::from_str(&format!("[generated-sources]\nrules = [{rule}]")).expect("a plugins table")
+    }
+
+    #[test]
+    fn generated_sources_registry_adds_the_reducers_of_a_configured_rule() {
+        let config = generated_sources_plugins(
+            r#"{ output = "generated/{path}_pb.ts", sources = ["proto/{path}.proto"] }"#,
+        );
+
+        let configured = PluginRegistry::new().with_defaults().with_config(&config);
+        let plain = PluginRegistry::new()
+            .with_defaults()
+            .with_config(&PluginConfig::default());
+
+        assert_eq!(
+            configured.early_specifier_reducers().len(),
+            plain.early_specifier_reducers().len() + 1
+        );
+        assert_eq!(
+            configured.graph_reducers().len(),
+            plain.graph_reducers().len() + 1
+        );
+    }
+
+    #[test]
+    #[should_panic(
+        expected = "invalid [plugins.generated-sources] in soll.toml: source 'proto/{name}.proto': placeholder '{name}' is not in output 'generated/{path}_pb.ts'"
+    )]
+    fn generated_sources_registry_stops_on_an_invalid_rule() {
+        let config = generated_sources_plugins(
+            r#"{ output = "generated/{path}_pb.ts", sources = ["proto/{name}.proto"] }"#,
+        );
+
+        let _ = PluginRegistry::new().with_defaults().with_config(&config);
     }
 }
