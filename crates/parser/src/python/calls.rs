@@ -25,6 +25,7 @@ const MOCKER_FIXTURES: &[&str] = &[
     "package_mocker",
     "session_mocker",
 ];
+const HOOK_LIST_MUTATORS: &[&str] = &["insert", "append", "extend", "remove", "pop", "clear"];
 const SYS_MODULES_WRITERS: &[&str] = &["update", "setdefault", "pop"];
 
 enum TargetCall {
@@ -75,6 +76,8 @@ impl<'t> Extractor<'_, 't> {
         self.module_scan_call(call, function, names.as_deref(), chain);
         self.path_loader_call(call, method.as_deref(), &args, chain);
         self.sys_path_call(call, function, &args, chain);
+        self.path_function_call(call, function, names.as_deref(), &args, chain);
+        self.import_hook_call(call, function);
         self.sys_modules_call(call, function, &args);
     }
 
@@ -90,6 +93,9 @@ impl<'t> Extractor<'_, 't> {
         }
         if self.is_sys_modules_target(left) {
             self.push_site(node, PythonSiteKind::SysModulesWrite, None);
+        }
+        if self.is_import_hook_target(left) {
+            self.push_site(node, PythonSiteKind::SysPathEdit, None);
         }
         let declares_plugins = left.kind() == "identifier"
             && text(left, self.analysis.source) == "pytest_plugins"
@@ -108,6 +114,9 @@ impl<'t> Extractor<'_, 't> {
             for target in targets {
                 if self.is_sys_modules_target(target) {
                     self.push_site(node, PythonSiteKind::SysModulesWrite, None);
+                }
+                if self.is_import_hook_target(target) {
+                    self.push_site(node, PythonSiteKind::SysPathEdit, None);
                 }
             }
         }
@@ -774,6 +783,54 @@ impl<'t> Extractor<'_, 't> {
             Some(value) => self.sys_path_edit(call, value, is_collection, chain),
             None => self.push_site(call, PythonSiteKind::SysPathEdit, None),
         }
+    }
+
+    fn path_function_call(
+        &mut self,
+        call: Node<'t>,
+        function: Node<'t>,
+        names: Option<&[String]>,
+        args: &Args<'t>,
+        chain: &[ScopeRef<'t>],
+    ) {
+        let value = if names.is_some_and(|names| ends_with(names, &["site", "addsitedir"])) {
+            args.get(0, "sitedir")
+        } else if function.kind() == "attribute"
+            && self.method_name(function).as_deref() == Some("syspath_prepend")
+        {
+            args.get(0, "path")
+        } else {
+            return;
+        };
+        match value {
+            Some(value) => self.sys_path_edit(call, value, false, chain),
+            None => self.push_site(call, PythonSiteKind::SysPathEdit, None),
+        }
+    }
+
+    fn import_hook_call(&mut self, call: Node<'t>, function: Node<'t>) {
+        let edits_hooks = function.kind() == "attribute"
+            && self
+                .method_name(function)
+                .is_some_and(|method| HOOK_LIST_MUTATORS.contains(&method.as_str()))
+            && function
+                .child_by_field_name("object")
+                .is_some_and(|object| self.is_import_hook_list(object));
+        if edits_hooks {
+            self.push_site(call, PythonSiteKind::SysPathEdit, None);
+        }
+    }
+
+    fn is_import_hook_list(&self, node: Node<'t>) -> bool {
+        self.is_dotted(node, &["sys", "meta_path"]) || self.is_dotted(node, &["sys", "path_hooks"])
+    }
+
+    fn is_import_hook_target(&self, node: Node<'t>) -> bool {
+        self.is_import_hook_list(node)
+            || (node.kind() == "subscript"
+                && node
+                    .child_by_field_name("value")
+                    .is_some_and(|value| self.is_import_hook_list(value)))
     }
 
     fn sys_path_edit(
