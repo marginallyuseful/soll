@@ -12,6 +12,7 @@ soll-core = { path = "../core" }
 memchr = "2"
 tree-sitter = "0.25"
 tree-sitter-kotlin-ng = "1.1.0"
+tree-sitter-python = "0.25"
 tree-sitter-rust = "0.24"
 serde_yaml = "0.9"
 serde = { version = "1", features = ["derive"] }

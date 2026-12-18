@@ -31,6 +31,10 @@ mod annotation_typetag {
             (20, TypeTag::VecSpringRoute),
             (21, TypeTag::VecKotlinDeclaration),
             (22, TypeTag::ContentHash8),
+            (26, TypeTag::VecPythonStringTarget),
+            (27, TypeTag::VecPythonPathRef),
+            (28, TypeTag::VecPythonSite),
+            (29, TypeTag::VecPythonTestLiteral),
         ];
         for (byte, expected) in variants {
             let tag = TypeTag::from_u8(byte);
@@ -46,8 +50,15 @@ mod annotation_typetag {
     #[test]
     fn typetag_from_u8_returns_none_for_invalid_byte() {
         assert_eq!(TypeTag::from_u8(255), None);
-        assert_eq!(TypeTag::from_u8(23), None);
+        assert_eq!(TypeTag::from_u8(30), None);
         assert_eq!(TypeTag::from_u8(100), None);
+    }
+
+    #[test]
+    fn typetag_from_u8_returns_none_for_bytes_reserved_by_other_branches() {
+        for byte in 23..=25 {
+            assert_eq!(TypeTag::from_u8(byte), None, "byte {byte} is reserved");
+        }
     }
 
     #[test]

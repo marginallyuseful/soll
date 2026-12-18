@@ -12,6 +12,7 @@ soll-core = { path = "../core" }
 soll-facts = { path = "../facts" }
 soll-graph = { path = "../graph" }
 soll-jest-config = { path = "../jest-config" }
+soll-parser = { path = "../parser" }
 soll-plugin = { path = "../plugin" }
 soll-resolver = { path = "../resolver" }
 soll-vitest-config = { path = "../vitest-config" }

@@ -7,6 +7,7 @@ use soll_facts::custom::kotlin_spring_route::SpringRoute;
 use soll_facts::custom::php_exports::PhpDeclaration;
 use soll_graph::reducer::builtins::barrel_classifier::BarrelInfo;
 use soll_jest_config::types::JestConfig;
+use soll_parser::python::{PythonPathRef, PythonSite, PythonStringTarget, PythonTestLiteral};
 use soll_plugin::builtins::generated::collector::GeneratedHeaderAnnotation;
 use soll_plugin::builtins::generated::reducer::GeneratedAnnotation;
 use soll_resolver::dependency_index::ExternalDependency;
@@ -78,6 +79,10 @@ fn deserialize_by_tag(tag: TypeTag, bytes: &[u8]) -> Option<serde_json::Value> {
             let hex: String = v.iter().map(|b| format!("{b:02x}")).collect();
             serde_json::to_value(hex).ok()
         }
+        TypeTag::VecPythonStringTarget => try_deser::<Vec<PythonStringTarget>>(bytes),
+        TypeTag::VecPythonPathRef => try_deser::<Vec<PythonPathRef>>(bytes),
+        TypeTag::VecPythonSite => try_deser::<Vec<PythonSite>>(bytes),
+        TypeTag::VecPythonTestLiteral => try_deser::<Vec<PythonTestLiteral>>(bytes),
     }
 }
 
