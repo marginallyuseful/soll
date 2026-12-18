@@ -337,22 +337,8 @@ fn many_flushes_do_not_unboundedly_grow_file() {
 // Suspicion F — the headline feature. Two PROCESSES sharing the env.
 // ───────────────────────────────────────────────────────────────────────────
 
-/// Locate the torture-helper binary built by Cargo for this test.
 fn helper_bin() -> PathBuf {
-    let exe = std::env::current_exe().expect("current_exe");
-    let mut p = exe.clone();
-    while p.file_name().and_then(|n| n.to_str()) != Some("deps") {
-        if !p.pop() {
-            panic!("could not locate target/deps from {exe:?}");
-        }
-    }
-    p.pop(); // target/<profile>/
-    p.push("blob_store_torture_helper");
-    if cfg!(windows) {
-        p.set_extension("exe");
-    }
-    assert!(p.exists(), "helper binary not built at {p:?}");
-    p
+    PathBuf::from(env!("CARGO_BIN_EXE_blob_store_torture_helper"))
 }
 
 #[test]
