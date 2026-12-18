@@ -169,7 +169,7 @@ mod python_computed_imports {
         let parsed = parse(source);
         assert_eq!(
             parsed.site_class(PythonSiteKind::ComputedImport),
-            param("f", "key")
+            Some(PythonSiteClass::Unbounded)
         );
     }
 
@@ -179,7 +179,7 @@ mod python_computed_imports {
         let parsed = parse(source);
         assert_eq!(
             parsed.site_class(PythonSiteKind::ComputedImport),
-            param("f", "key")
+            Some(PythonSiteClass::Unbounded)
         );
     }
 
@@ -189,7 +189,7 @@ mod python_computed_imports {
         let parsed = parse(source);
         assert_eq!(
             parsed.site_class(PythonSiteKind::ComputedImport),
-            param("f", "key")
+            Some(PythonSiteClass::Unbounded)
         );
     }
 
@@ -436,5 +436,93 @@ mod python_sys_modules_sites {
     fn other_mapping_assignment_is_not_a_site() {
         let parsed = parse("cache[\"a\"] = 1\ndel cache[\"a\"]\n");
         assert!(parsed.sites().is_empty());
+    }
+}
+
+mod python_param_class {
+    use super::*;
+
+    fn computed_import_class(source: &str) -> Option<PythonSiteClass> {
+        parse(source).site_class(PythonSiteKind::ComputedImport)
+    }
+
+    const UNBOUNDED: Option<PythonSiteClass> = Some(PythonSiteClass::Unbounded);
+
+    #[test]
+    fn environment_value_selected_by_a_parameter_is_unbounded() {
+        let source = "import os\ndef load(key):\n    return import_module(os.environ[key])\n";
+        assert_eq!(computed_import_class(source), UNBOUNDED);
+    }
+
+    #[test]
+    fn registry_value_selected_by_a_parameter_is_unbounded() {
+        let source = "def load(name):\n    return import_module(REGISTRY[name])\n";
+        assert_eq!(computed_import_class(source), UNBOUNDED);
+    }
+
+    #[test]
+    fn instance_table_value_selected_by_a_parameter_is_unbounded() {
+        let source =
+            "class C:\n    def load(self, name):\n        return import_module(self.mods[name])\n";
+        assert_eq!(computed_import_class(source), UNBOUNDED);
+    }
+
+    #[test]
+    fn attribute_of_a_parameter_is_unbounded() {
+        let source = "def load(spec):\n    return import_module(spec.module)\n";
+        assert_eq!(computed_import_class(source), UNBOUNDED);
+    }
+
+    #[test]
+    fn call_result_with_a_parameter_argument_is_unbounded() {
+        let source = "def load(name):\n    return import_module(lookup(name))\n";
+        assert_eq!(computed_import_class(source), UNBOUNDED);
+    }
+
+    #[test]
+    fn parameter_that_the_function_reassigns_from_the_environment_is_unbounded() {
+        let source = "import os\ndef load(name):\n    name = os.environ[name]\n    return import_module(name)\n";
+        assert_eq!(computed_import_class(source), UNBOUNDED);
+    }
+
+    #[test]
+    fn path_with_an_environment_directory_and_a_parameter_is_unbounded() {
+        let source =
+            "import os\ndef read(name):\n    return open(os.path.join(os.environ[\"D\"], name))\n";
+        assert_eq!(
+            parse(source).site_class(PythonSiteKind::ReaderUnresolved),
+            UNBOUNDED
+        );
+    }
+
+    #[test]
+    fn name_that_a_conversion_or_format_keeps_is_still_the_parameter() {
+        let sources = [
+            "def load(name):\n    return import_module(str(name))\n",
+            "def load(name):\n    return import_module(\"pkg.{}\".format(name))\n",
+            "def load(name):\n    target = name\n    return import_module(target)\n",
+        ];
+        for source in sources {
+            assert_eq!(
+                computed_import_class(source),
+                param("load", "name"),
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn path_joined_from_a_literal_directory_and_a_parameter_is_the_parameter() {
+        let source = "import os\ndef read(name):\n    return open(os.path.join(\"data\", name))\n";
+        assert_eq!(
+            parse(source).site_class(PythonSiteKind::ReaderUnresolved),
+            param("read", "name")
+        );
+    }
+
+    #[test]
+    fn loop_over_a_parameter_is_the_parameter() {
+        let source = "def load(names):\n    for name in names:\n        import_module(name)\n";
+        assert_eq!(computed_import_class(source), param("load", "names"));
     }
 }
