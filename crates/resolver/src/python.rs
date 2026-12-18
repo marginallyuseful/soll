@@ -12,8 +12,8 @@ const PACKAGE_INIT: &str = "__init__";
 
 /// The result of one Python import.
 ///
-/// Each list is sorted. A list never has the importer or the `__init__` of a package that contains
-/// the importer, because Python ran those files before the importer.
+/// Each list is sorted. A list has no importer and no `__init__` of the package chain of the
+/// importer, because Python ran those files before the importer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PythonResolution {
     /// The tracked `.py` files that Python runs, with the `__init__.py` of each package on the way.
@@ -172,9 +172,7 @@ impl<'s> Search<'s> {
             files: BTreeSet::new(),
             compiled: BTreeSet::new(),
             is_first_party: true,
-            target_has_code: index
-                .lookup(package, PACKAGE_INIT)
-                .is_some_and(ModuleCandidates::has_code),
+            target_has_code: is_regular_package(index, package),
         }
     }
 
@@ -225,8 +223,9 @@ impl<'s> Search<'s> {
         if !self.is_first_party {
             return external(top_level);
         }
-        let files = after_importer(importer, self.files);
-        let paths = after_importer(importer, self.compiled);
+        let importer_packages = package_chain(self.index, importer);
+        let files = after_importer(importer, &importer_packages, self.files);
+        let paths = after_importer(importer, &importer_packages, self.compiled);
         if paths.is_empty() {
             PythonResolution::Files(files)
         } else {
@@ -235,17 +234,36 @@ impl<'s> Search<'s> {
     }
 }
 
-fn after_importer(importer: &str, paths: BTreeSet<&str>) -> Vec<String> {
+fn after_importer(
+    importer: &str,
+    importer_packages: &[&str],
+    paths: BTreeSet<&str>,
+) -> Vec<String> {
     paths
         .into_iter()
-        .filter(|path| !runs_before(importer, path))
+        .filter(|path| !runs_before(importer, importer_packages, path))
         .map(str::to_string)
         .collect()
 }
 
-fn runs_before(importer: &str, path: &str) -> bool {
+fn runs_before(importer: &str, importer_packages: &[&str], path: &str) -> bool {
     let (package, file_name) = split_parent(path);
-    path == importer || (module_name(file_name) == PACKAGE_INIT && is_below(importer, package))
+    path == importer
+        || (module_name(file_name) == PACKAGE_INIT && importer_packages.contains(&package))
+}
+
+fn package_chain<'i>(index: &PythonModuleIndex, importer: &'i str) -> Vec<&'i str> {
+    std::iter::successors(parent_directory(importer), |&directory| {
+        parent_directory(directory)
+    })
+    .take_while(|directory| is_regular_package(index, directory))
+    .collect()
+}
+
+fn is_regular_package(index: &PythonModuleIndex, directory: &str) -> bool {
+    index
+        .lookup(directory, PACKAGE_INIT)
+        .is_some_and(ModuleCandidates::has_code)
 }
 
 fn is_below(path: &str, directory: &str) -> bool {
