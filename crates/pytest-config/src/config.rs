@@ -20,12 +20,14 @@ pub enum ConfigKind {
 
 /// One pytest config file with its directory and parsed settings.
 /// Paths are root-relative with forward slashes; the root directory is the empty string.
+/// A file that does not parse has `parsed` false and default settings. Soll then treats every file as a test.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConfigFile {
     pub path: String,
     pub dir: String,
     pub kind: ConfigKind,
     pub settings: Settings,
+    pub parsed: bool,
 }
 
 /// A problem soll found while reading a file. A config file that fails to parse always gets one.
@@ -96,7 +98,14 @@ impl Loader<'_> {
             dir: self.dir.to_string(),
             kind,
             settings,
+            parsed: true,
         })
+    }
+
+    fn unparsed(&mut self, kind: ConfigKind) -> Option<ConfigFile> {
+        let mut config = self.config(kind, &[])?;
+        config.parsed = false;
+        Some(config)
     }
 
     fn dedicated_ini(&mut self, kind: ConfigKind, text: &str) -> Option<ConfigFile> {
@@ -110,7 +119,7 @@ impl Loader<'_> {
             }
             Err(reason) => {
                 self.report(reason);
-                self.config(kind, &[])
+                self.unparsed(kind)
             }
         }
     }
@@ -129,7 +138,7 @@ impl Loader<'_> {
             Err(reason) => {
                 self.report(reason);
                 if text.contains(&format!("[{section}]")) {
-                    self.config(kind, &[])
+                    self.unparsed(kind)
                 } else {
                     None
                 }
@@ -150,7 +159,7 @@ impl Loader<'_> {
             },
             Err(error) => {
                 self.report(error.message().to_string());
-                self.config(kind, &[])
+                self.unparsed(kind)
             }
         }
     }
@@ -168,7 +177,7 @@ impl Loader<'_> {
                 } else {
                     ConfigKind::PyprojectNative
                 };
-                return self.config(kind, &[]);
+                return self.unparsed(kind);
             }
         };
         let tool_pytest = document
