@@ -51,6 +51,9 @@ fn source_checker_flags() {
         "--isort",
         "--pycodestyle",
         "--flakes",
+        "--pydocstyle",
+        "--mccabe",
+        "--pep8",
         "--mypy-ignore-missing-imports",
         "--mypy-no-status-check",
         "--mypy-xfail",
@@ -101,4 +104,15 @@ fn toml_list_addopts_are_already_split() {
     let o = &p.config_for("x.py").unwrap().settings.addopts;
     assert_eq!(o.plugins, vec!["alpha"]);
     assert!(o.doctest_modules);
+}
+
+#[test]
+fn an_unknown_long_option_gives_a_diagnostic() {
+    let p = ini(
+        "addopts = --strict-markers --tb=short -ra -p x --doctest-modules --mypy --frobnicate=1\n",
+    );
+    let reasons: Vec<&str> = p.diagnostics().iter().map(|d| d.reason.as_str()).collect();
+    assert_eq!(reasons.len(), 1, "{reasons:?}");
+    assert!(reasons[0].contains("--frobnicate"), "{reasons:?}");
+    assert_eq!(p.diagnostics()[0].file, "pytest.ini");
 }

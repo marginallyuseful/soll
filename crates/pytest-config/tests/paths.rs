@@ -41,12 +41,12 @@ fn prepend_and_append_use_the_first_directory_without_init() {
     ]);
     assert_eq!(p.sys_path_roots("pkg/sub/test_x.py"), vec!["."]);
     let p = projects(&[("pytest.ini", "[pytest]\n"), ("loose/test_y.py", "")]);
-    assert_eq!(p.sys_path_roots("loose/test_y.py"), vec!["loose"]);
+    assert_eq!(p.sys_path_roots("loose/test_y.py"), vec!["loose", "."]);
     let p = projects(&[
         ("pytest.ini", "[pytest]\naddopts = --import-mode=append\n"),
         ("loose/test_y.py", ""),
     ]);
-    assert_eq!(p.sys_path_roots("loose/test_y.py"), vec!["loose"]);
+    assert_eq!(p.sys_path_roots("loose/test_y.py"), vec!["loose", "."]);
 }
 
 #[test]
@@ -82,11 +82,11 @@ fn sys_path_roots_skip_directories_that_pytest_does_not_enter() {
         ("node_modules/pkg/test_n.py", ""),
         ("tests/test_z.py", ""),
     ]);
-    assert_eq!(p.sys_path_roots("tests/test_z.py"), vec!["tests"]);
+    assert_eq!(p.sys_path_roots("tests/test_z.py"), vec!["tests", "."]);
 }
 
 #[test]
-fn importlib_mode_adds_no_collected_directories() {
+fn importlib_mode_adds_only_the_run_directory() {
     let p = projects(&[
         (
             "pytest.ini",
@@ -96,7 +96,7 @@ fn importlib_mode_adds_no_collected_directories() {
         ("other/test_o.py", ""),
         ("tests/test_a.py", ""),
     ]);
-    assert!(p.sys_path_roots("tests/test_a.py").is_empty());
+    assert_eq!(p.sys_path_roots("tests/test_a.py"), vec!["."]);
 }
 
 #[test]
@@ -148,7 +148,7 @@ fn pythonpath_entries_are_relative_to_the_config_directory() {
     ]);
     assert_eq!(
         p.sys_path_roots("proj/tests/test_x.py"),
-        vec!["proj/tests", "proj/src", "shared"]
+        vec!["proj/tests", ".", "proj", "proj/src", "shared"]
     );
 }
 
@@ -159,12 +159,12 @@ fn pythonpath_entries_outside_the_repository_are_dropped() {
 }
 
 #[test]
-fn importlib_mode_uses_only_pythonpath() {
+fn importlib_mode_uses_only_pythonpath_and_the_run_directory() {
     let p = projects(&[(
         "pytest.ini",
         "[pytest]\naddopts = --import-mode=importlib\npythonpath = src\n",
     )]);
-    assert_eq!(p.sys_path_roots("tests/test_x.py"), vec!["src"]);
+    assert_eq!(p.sys_path_roots("tests/test_x.py"), vec![".", "src"]);
 }
 
 #[test]
@@ -250,4 +250,91 @@ fn plugin_modules_are_empty_without_plugins() {
 fn invalid_entry_point_table_gives_a_diagnostic() {
     let p = projects(&[("pyproject.toml", "[project.entry-points.pytest11]\nx = 3\n")]);
     assert_eq!(p.diagnostics()[0].file, "pyproject.toml");
+}
+
+#[test]
+fn sys_path_roots_include_the_directory_of_a_run_next_to_a_config_named_file() {
+    let p = projects(&[
+        ("packages/foo/pyproject.toml", "[project]\nname = \"foo\"\n"),
+        ("packages/foo/helper.py", ""),
+        ("packages/foo/tests/test_a.py", ""),
+    ]);
+    let roots = p.sys_path_roots("packages/foo/tests/test_a.py");
+    assert!(roots.contains(&"packages/foo".to_string()), "{roots:?}");
+}
+
+#[test]
+fn session_conftests_include_a_test_directory_that_norecursedirs_skips() {
+    let p = projects(&[
+        ("pytest.ini", "[pytest]\nnorecursedirs = testdata data\n"),
+        ("testdata/conftest.py", ""),
+        ("data/conftest.py", ""),
+        ("pkg/testdata/conftest.py", ""),
+        ("pkg/test_p.py", ""),
+        ("tests/test_a.py", ""),
+    ]);
+    assert_eq!(
+        p.session_conftests("tests/test_a.py"),
+        vec!["testdata/conftest.py"]
+    );
+    let roots = p.sys_path_roots("tests/test_a.py");
+    assert!(roots.contains(&"testdata".to_string()), "{roots:?}");
+    assert!(!roots.contains(&"data".to_string()), "{roots:?}");
+    assert!(!roots.contains(&"pkg/testdata".to_string()), "{roots:?}");
+}
+
+#[test]
+fn session_conftests_include_a_test_directory_below_a_testpaths_entry() {
+    let p = projects(&[
+        (
+            "pytest.ini",
+            "[pytest]\nnorecursedirs = testdata data\ntestpaths = tests\n",
+        ),
+        ("testdata/conftest.py", ""),
+        ("data/conftest.py", ""),
+        ("tests/testdata/conftest.py", ""),
+        ("tests/data/conftest.py", ""),
+        ("tests/test_a.py", ""),
+    ]);
+    assert_eq!(
+        p.session_conftests("tests/test_a.py"),
+        vec!["tests/testdata/conftest.py"]
+    );
+}
+
+#[test]
+fn pythonpath_can_be_overridden_in_addopts() {
+    let p = projects(&[(
+        "pytest.ini",
+        "[pytest]\naddopts = -o pythonpath=lib\npythonpath = src\n",
+    )]);
+    let roots = p.sys_path_roots("tests/test_x.py");
+    assert!(roots.contains(&"lib".to_string()), "{roots:?}");
+    assert!(roots.contains(&"src".to_string()), "{roots:?}");
+}
+
+#[test]
+fn config_files_list_an_option_file_named_in_addopts() {
+    let p = projects(&[
+        ("pytest.ini", "[pytest]\naddopts = @pytest-args.txt\n"),
+        ("pytest-args.txt", "--doctest-modules\n"),
+        ("pkg/lib.py", ""),
+    ]);
+    assert_eq!(
+        p.config_files("pkg/lib.py"),
+        vec!["pytest.ini", "pytest-args.txt"]
+    );
+}
+
+#[test]
+fn an_option_file_is_read_from_the_directory_of_the_run() {
+    let p = projects(&[
+        ("a/pytest.ini", "[pytest]\naddopts = @args.txt\n"),
+        ("a/b/tox.ini", "[tox]\n"),
+        ("a/b/args.txt", ""),
+        ("a/b/test_x.py", ""),
+    ]);
+    assert!(p
+        .config_files("a/b/test_x.py")
+        .contains(&"a/b/args.txt".to_string()));
 }

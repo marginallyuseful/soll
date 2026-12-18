@@ -277,6 +277,9 @@ fn checker_flags_make_every_python_file_a_test_file() {
         "--isort",
         "--pycodestyle",
         "--flakes",
+        "--pydocstyle",
+        "--mccabe",
+        "--pep8",
         "--mypy-ignore-missing-imports",
         "--mypy-no-status-check",
         "--mypy-xfail",
@@ -299,4 +302,145 @@ fn checker_flags_make_stub_files_test_files() {
         assert!(p.is_test_file("pkg/types.pyi"), "{flag}");
     }
     assert!(!ini("").is_test_file("pkg/types.pyi"));
+}
+
+#[test]
+fn flake8_collects_the_suffixes_of_flake8_extensions() {
+    let p = ini("addopts = --flake8\nflake8-extensions = .py .pyx\n");
+    assert!(p.is_test_file("pkg/mod.pyx"));
+    assert!(p.is_test_file("pkg/mod.py"));
+    assert!(!p.is_test_file("pkg/data.json"));
+    let without_flag = ini("flake8-extensions = .py .pyx\n");
+    assert!(!without_flag.is_test_file("pkg/mod.pyx"));
+}
+
+#[test]
+fn an_override_in_addopts_replaces_python_files_and_keeps_the_base_value() {
+    for flag in [
+        "-o python_files=check_*.py",
+        "-opython_files=check_*.py",
+        "-o=python_files=check_*.py",
+        "--override-ini python_files=check_*.py",
+        "--override-ini=python_files=check_*.py",
+    ] {
+        let p = ini_with_files(
+            &format!("addopts = {flag}\n"),
+            &["pkg/check_a.py", "pkg/test_b.py", "pkg/other.py"],
+        );
+        assert!(p.is_test_file("pkg/check_a.py"), "{flag}");
+        assert!(p.is_test_file("pkg/test_b.py"), "{flag}");
+        assert!(!p.is_test_file("pkg/other.py"), "{flag}");
+    }
+}
+
+#[test]
+fn the_last_override_of_a_key_wins() {
+    let p = ini_with_files(
+        "addopts = -o python_files=a_*.py -o python_files=b_*.py\n",
+        &["pkg/a_x.py", "pkg/b_x.py"],
+    );
+    assert!(p.is_test_file("pkg/b_x.py"));
+    assert!(!p.is_test_file("pkg/a_x.py"));
+}
+
+#[test]
+fn an_override_of_testpaths_in_addopts_adds_its_directory() {
+    let p = projects(&[
+        (
+            "pyproject.toml",
+            "[tool.pytest.ini_options]\naddopts = [\"--override-ini=testpaths=other\"]\ntestpaths = [\"tests\"]\n",
+        ),
+        ("other/test_o.py", ""),
+        ("tests/test_t.py", ""),
+        ("src/test_s.py", ""),
+    ]);
+    assert!(p.is_test_file("other/test_o.py"));
+    assert!(p.is_test_file("tests/test_t.py"));
+    assert!(!p.is_test_file("src/test_s.py"));
+}
+
+#[test]
+fn an_override_of_norecursedirs_in_addopts_replaces_the_default_exclusions() {
+    let p = ini_with_files(
+        "addopts = -o norecursedirs=skipme\n",
+        &["build/test_a.py", "skipme/test_b.py"],
+    );
+    assert!(p.is_test_file("build/test_a.py"));
+}
+
+#[test]
+fn an_override_of_addopts_in_addopts_has_no_effect() {
+    let p = ini_with_files(
+        "addopts = -o addopts=--doctest-modules -o python_files=lib.py\n",
+        &["pkg/lib.py", "pkg/other.py"],
+    );
+    assert!(p.is_test_file("pkg/lib.py"));
+    assert!(!p.is_test_file("pkg/other.py"));
+}
+
+#[test]
+fn pyargs_resolves_testpaths_as_module_names() {
+    let p = ini_with_files(
+        "addopts = --pyargs\npythonpath = src\ntestpaths = tests mypkg\n",
+        &[
+            "tests/test_a.py",
+            "src/mypkg/__init__.py",
+            "src/mypkg/test_inner.py",
+        ],
+    );
+    assert!(p.is_test_file("src/mypkg/test_inner.py"));
+}
+
+#[test]
+fn an_option_file_in_addopts_makes_every_file_a_test() {
+    let p = projects(&[
+        ("pytest.ini", "[pytest]\naddopts = @pytest-args.txt\n"),
+        ("pytest-args.txt", "--doctest-modules\n"),
+        ("pkg/lib.py", ""),
+    ]);
+    assert!(p.is_test_file("pkg/lib.py"));
+    assert!(!p.config_for("pkg/lib.py").unwrap().parsed);
+    assert!(p.diagnostics()[0].reason.contains("@pytest-args.txt"));
+}
+
+#[test]
+fn collect_in_virtualenv_walks_virtualenv_directories() {
+    let p = ini_with_files(
+        "addopts = --collect-in-virtualenv\n",
+        &[
+            "env1/pyvenv.cfg",
+            "env1/test_v.py",
+            "env2/conda-meta/history",
+            "env2/test_w.py",
+            "venv/test_x.py",
+        ],
+    );
+    assert!(p.is_test_file("env1/test_v.py"));
+    assert!(p.is_test_file("env2/test_w.py"));
+    assert!(!p.is_test_file("venv/test_x.py"));
+}
+
+#[test]
+fn question_mark_can_match_the_slash_before_the_relative_path() {
+    let p = ini("python_files = */unit?check.py\n");
+    assert!(p.is_test_file("check.py"));
+}
+
+#[test]
+fn a_bracket_expression_can_match_the_slash_before_the_relative_path() {
+    assert!(ini("python_files = */unit[/x]check.py\n").is_test_file("check.py"));
+    assert!(ini("python_files = */unit[!a]check.py\n").is_test_file("check.py"));
+    assert!(!ini("python_files = */unit[a]check.py\n").is_test_file("check.py"));
+}
+
+#[test]
+fn a_config_directory_with_glob_characters_is_a_literal_prefix_of_testpaths() {
+    let p = projects(&[
+        ("pytest.ini", "[pytest]\npython_files = check_*.py\n"),
+        ("pkg[1]/pytest.ini", "[pytest]\ntestpaths = tests\n"),
+        ("pkg[1]/tests/test_a.py", ""),
+        ("pkg1/tests/test_c.py", ""),
+    ]);
+    assert!(p.is_test_file("pkg[1]/tests/test_a.py"));
+    assert!(!p.is_test_file("pkg1/tests/test_c.py"));
 }
