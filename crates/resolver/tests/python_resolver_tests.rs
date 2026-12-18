@@ -18,6 +18,10 @@ impl Repository {
         PythonResolver::new(&self.index, &self.roots).resolve(importer, specifier, names)
     }
 
+    fn resolve_star(&self, importer: &str, specifier: &str) -> PythonResolution {
+        PythonResolver::new(&self.index, &self.roots).resolve_star(importer, specifier)
+    }
+
     fn resolve_string_target(&self, importer: &str, dotted: &str) -> PythonResolution {
         PythonResolver::new(&self.index, &self.roots).resolve_string_target(importer, dotted)
     }
@@ -402,6 +406,167 @@ mod python_resolver {
             assert_eq!(
                 repository.resolve("a/b/d.py", "a.b", &["c"]),
                 files(&["a/b/c.py"])
+            );
+        }
+    }
+
+    mod star_import {
+        use super::*;
+
+        const PACKAGE_WITH_SUBMODULES: &[&str] = &[
+            "a/__init__.py",
+            "a/other.py",
+            "a/b/__init__.py",
+            "a/b/c.py",
+            "a/b/d.py",
+            "a/b/sub/__init__.py",
+            "a/b/sub/leaf.py",
+        ];
+
+        #[test]
+        fn of_a_package_returns_the_chain_and_each_direct_submodule() {
+            let repository = repository(PACKAGE_WITH_SUBMODULES, REPOSITORY_ROOT);
+
+            assert_eq!(
+                repository.resolve_star("x/main.py", "a.b"),
+                files(&[
+                    "a/__init__.py",
+                    "a/b/__init__.py",
+                    "a/b/c.py",
+                    "a/b/d.py",
+                    "a/b/sub/__init__.py"
+                ])
+            );
+        }
+
+        #[test]
+        fn of_a_module_file_returns_the_chain_and_the_module() {
+            let repository = repository(PACKAGE_WITH_SUBMODULES, REPOSITORY_ROOT);
+
+            assert_eq!(
+                repository.resolve_star("x/main.py", "a.other"),
+                files(&["a/__init__.py", "a/other.py"])
+            );
+        }
+
+        #[test]
+        fn from_inside_the_package_skips_the_importer_and_its_package_chain() {
+            let repository = repository(PACKAGE_WITH_SUBMODULES, REPOSITORY_ROOT);
+
+            assert_eq!(
+                repository.resolve_star("a/b/c.py", "a.b"),
+                files(&["a/b/d.py", "a/b/sub/__init__.py"])
+            );
+        }
+
+        #[test]
+        fn with_a_relative_specifier_returns_each_direct_submodule_of_that_package() {
+            let repository = repository(PACKAGE_WITH_SUBMODULES, REPOSITORY_ROOT);
+
+            assert_eq!(
+                repository.resolve_star("a/b/c.py", "."),
+                files(&["a/b/d.py", "a/b/sub/__init__.py"])
+            );
+            assert_eq!(
+                repository.resolve_star("a/b/c.py", ".sub"),
+                files(&["a/b/sub/__init__.py", "a/b/sub/leaf.py"])
+            );
+        }
+
+        #[test]
+        fn adds_no_file_for_a_subdirectory_without_an_init() {
+            let repository =
+                repository(&["a/__init__.py", "a/mod.py", "a/ns/x.py"], REPOSITORY_ROOT);
+
+            assert_eq!(
+                repository.resolve_star("x/main.py", "a"),
+                files(&["a/__init__.py", "a/mod.py"])
+            );
+        }
+
+        #[test]
+        fn returns_the_submodules_of_each_root_that_has_the_package() {
+            let repository = repository(
+                &[
+                    "first/pkg/__init__.py",
+                    "first/pkg/one.py",
+                    "second/pkg/__init__.py",
+                    "second/pkg/two.py",
+                ],
+                &["", "first", "second"],
+            );
+
+            assert_eq!(
+                repository.resolve_star("app/main.py", "pkg"),
+                files(&[
+                    "first/pkg/__init__.py",
+                    "first/pkg/one.py",
+                    "second/pkg/__init__.py",
+                    "second/pkg/two.py"
+                ])
+            );
+        }
+
+        #[test]
+        fn reports_each_compiled_submodule() {
+            let repository = repository(
+                &["a/__init__.py", "a/fast.pyx", "a/slow.py"],
+                REPOSITORY_ROOT,
+            );
+
+            assert_eq!(
+                repository.resolve_star("x/main.py", "a"),
+                compiled(&["a/fast.pyx"], &["a/__init__.py", "a/slow.py"])
+            );
+        }
+
+        #[test]
+        fn of_a_namespace_directory_adds_no_submodule() {
+            let repository = repository(&["a/__init__.py", "a/ns/x.py"], REPOSITORY_ROOT);
+
+            assert_eq!(
+                repository.resolve_star("x/main.py", "a.ns"),
+                files(&["a/__init__.py"])
+            );
+        }
+
+        #[test]
+        fn of_only_a_top_level_namespace_directory_is_external() {
+            let repository = repository(&["docker/entrypoint.py"], REPOSITORY_ROOT);
+
+            assert_eq!(
+                repository.resolve_star("x/main.py", "docker"),
+                external("docker")
+            );
+        }
+
+        #[test]
+        fn of_a_third_party_package_is_external() {
+            let repository = repository(PACKAGE_WITH_SUBMODULES, REPOSITORY_ROOT);
+
+            assert_eq!(
+                repository.resolve_star("x/main.py", "requests"),
+                external("requests")
+            );
+        }
+
+        #[test]
+        fn of_a_missing_module_is_unresolved_with_the_files_of_the_matched_prefix() {
+            let repository = repository(PACKAGE_WITH_SUBMODULES, REPOSITORY_ROOT);
+
+            assert_eq!(
+                repository.resolve_star("x/main.py", "a.missing"),
+                missing_module("a.missing", &["a/__init__.py"])
+            );
+        }
+
+        #[test]
+        fn above_the_top_level_package_is_unresolved() {
+            let repository = repository(PACKAGE_WITH_SUBMODULES, REPOSITORY_ROOT);
+
+            assert_eq!(
+                repository.resolve_star("a/b/c.py", "...."),
+                beyond_top_level_package()
             );
         }
     }
