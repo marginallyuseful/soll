@@ -972,3 +972,45 @@ mod python_other_importing_calls {
         }
     }
 }
+
+mod python_pytest_plugins_string {
+    use super::*;
+
+    fn dynamic(source: &str) -> Vec<String> {
+        parse(source)
+            .imports()
+            .into_iter()
+            .filter(|import| import.is_dynamic)
+            .map(|import| import.specifier)
+            .collect()
+    }
+
+    #[test]
+    fn comma_separated_string_names_each_plugin() {
+        let source = "pytest_plugins = \"a.p1,b.p2\"\n";
+        assert_eq!(dynamic(source), vec!["a.p1", "b.p2"]);
+        assert!(parse(source)
+            .imports()
+            .iter()
+            .all(|import| import.span_text == "pytest_plugins = \"a.p1,b.p2\""));
+    }
+
+    #[test]
+    fn empty_entries_of_the_string_are_skipped() {
+        assert_eq!(
+            dynamic("pytest_plugins = \"a.p1,,b.p2,\"\n"),
+            vec!["a.p1", "b.p2"]
+        );
+    }
+
+    #[test]
+    fn string_without_a_comma_is_one_plugin() {
+        assert_eq!(dynamic("pytest_plugins = \"a.p1\"\n"), vec!["a.p1"]);
+    }
+
+    #[test]
+    fn entries_of_a_list_are_not_split() {
+        let source = "pytest_plugins = [\"a.p1\", \"b.p2,c.p3\"]\n";
+        assert_eq!(dynamic(source), vec!["a.p1", "b.p2,c.p3"]);
+    }
+}
