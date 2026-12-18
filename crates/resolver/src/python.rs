@@ -9,6 +9,7 @@ use std::fmt;
 use crate::python_index::{module_name, split_parent, ModuleCandidates, PythonModuleIndex};
 
 const PACKAGE_INIT: &str = "__init__";
+const MAIN_MODULE: &str = "__main__";
 
 /// The result of one Python import.
 ///
@@ -175,6 +176,18 @@ impl<'a> PythonResolver<'a> {
             StringTargetKind::Module => self.resolve(importer, dotted, &[]),
             StringTargetKind::Attribute => self.resolve_attribute_target(importer, dotted),
         }
+    }
+
+    /// Resolves the target of `python -m <dotted>`.
+    ///
+    /// `python -m` runs the `__main__` module of a package, and an import does not.
+    pub fn resolve_main_module(&self, importer: &str, dotted: &str) -> PythonResolution {
+        let mut search = match self.search_module(importer, dotted) {
+            Ok(search) => search,
+            Err(resolution) => return resolution,
+        };
+        search.probe(MAIN_MODULE);
+        search.finish(importer, top_level_name(dotted))
     }
 
     fn resolve_attribute_target(&self, importer: &str, dotted: &str) -> PythonResolution {
