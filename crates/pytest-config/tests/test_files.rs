@@ -33,6 +33,13 @@ fn pattern_with_slash_can_match_through_the_checkout_path() {
 }
 
 #[test]
+fn star_inside_a_path_segment_can_match_through_the_checkout_path() {
+    let p = ini("python_files = tests/a*b.py\n");
+    assert!(p.is_test_file("yy/zb.py"));
+    assert!(!p.is_test_file("yy/zb.txt"));
+}
+
+#[test]
 fn python_files_apply_only_to_python_sources() {
     let p = ini("python_files = test_*\n");
     assert!(p.is_test_file("test_a.py"));

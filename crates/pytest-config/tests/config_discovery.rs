@@ -134,6 +134,25 @@ fn a_run_from_the_root_applies_the_root_config_to_nested_directories() {
 }
 
 #[test]
+fn a_run_inside_a_directory_with_a_pyproject_uses_the_config_above_without_testpaths() {
+    let p = projects(&[
+        (
+            "pytest.ini",
+            "[pytest]\ntestpaths = tests\npython_files = check_*.py\n",
+        ),
+        ("packages/foo/pyproject.toml", "[project]\nname = \"foo\"\n"),
+        ("packages/foo/check_a.py", ""),
+        ("packages/foo/test_a.py", ""),
+        ("tests/check_t.py", ""),
+        ("src/check_s.py", ""),
+    ]);
+    assert!(p.is_test_file("packages/foo/check_a.py"));
+    assert!(!p.is_test_file("packages/foo/test_a.py"));
+    assert!(p.is_test_file("tests/check_t.py"));
+    assert!(!p.is_test_file("src/check_s.py"));
+}
+
+#[test]
 fn a_run_from_a_root_without_config_applies_the_defaults_to_nested_directories() {
     let p = projects(&[("a/pytest.ini", "[pytest]\npython_files = inner_*.py\n")]);
     assert!(p.is_test_file("a/test_x.py"));

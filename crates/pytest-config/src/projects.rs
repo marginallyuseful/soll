@@ -63,6 +63,7 @@ impl Scope<'_> {
 
     fn is_same(&self, other: &Scope) -> bool {
         self.dir == other.dir
+            && self.roots == other.roots
             && self.config.map(|config| &config.path) == other.config.map(|config| &config.path)
     }
 }
@@ -238,11 +239,16 @@ impl PytestProjects {
             .find(|config| governs(config.kind, major))
     }
 
-    fn scope<'a>(&'a self, dir: &str, config: Option<&'a ConfigFile>) -> Scope<'a> {
-        let roots = config
-            .and_then(|config| self.testpath_roots.get(&config.path))
-            .cloned()
-            .unwrap_or_else(|| vec![dir.to_string()]);
+    fn scope<'a>(&'a self, config: Option<&'a ConfigFile>, invocation: &str) -> Scope<'a> {
+        let dir = config.map_or(invocation, |config| config.dir.as_str());
+        let roots = match config {
+            Some(config) if config.dir == invocation => self
+                .testpath_roots
+                .get(&config.path)
+                .cloned()
+                .unwrap_or_else(|| vec![invocation.to_string()]),
+            _ => vec![invocation.to_string()],
+        };
         Scope {
             dir: dir.to_string(),
             settings: config.map_or(&self.defaults, |config| &config.settings),
@@ -251,21 +257,25 @@ impl PytestProjects {
         }
     }
 
+    fn has_config_file(&self, dir: &str) -> bool {
+        CONFIG_NAMES
+            .iter()
+            .any(|name| self.tracked.contains(&join(dir, name)))
+    }
+
     fn scopes_of(&self, path: &str) -> Vec<Scope<'_>> {
         let dirs = directories_of(path);
         let mut scopes: Vec<Scope> = Vec::new();
         for major in [PytestMajor::Nine, PytestMajor::Eight] {
-            let mut configured = false;
-            for dir in &dirs {
-                let config = self.governing(dir, major);
-                let marks_rootdir = config.is_none()
-                    && (dir.is_empty()
-                        || (!configured && self.tracked.contains(&join(dir, "pyproject.toml"))));
-                configured |= config.is_some();
-                if config.is_none() && !marks_rootdir {
+            for (index, invocation) in dirs.iter().enumerate() {
+                if !invocation.is_empty() && !self.has_config_file(invocation) {
                     continue;
                 }
-                let scope = self.scope(dir, config);
+                let config = dirs[..=index]
+                    .iter()
+                    .rev()
+                    .find_map(|dir| self.governing(dir, major));
+                let scope = self.scope(config, invocation);
                 if !scopes.iter().any(|known| known.is_same(&scope)) {
                     scopes.push(scope);
                 }
