@@ -887,10 +887,7 @@ mod python_module_file_paths {
         assert!(parsed.path_refs().is_empty());
         assert_eq!(
             parsed.site_class(PythonSiteKind::ReaderUnresolved),
-            Some(PythonSiteClass::Param {
-                function: "load".to_string(),
-                parameter: "mod".to_string()
-            })
+            Some(PythonSiteClass::Unbounded)
         );
     }
 

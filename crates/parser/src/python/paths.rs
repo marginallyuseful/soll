@@ -288,7 +288,7 @@ impl<'t> Analysis<'t> {
         }
     }
 
-    fn is_path_constructor(&self, names: &[String]) -> bool {
+    pub(super) fn is_path_constructor(&self, names: &[String]) -> bool {
         let Some(last) = names.last() else {
             return false;
         };

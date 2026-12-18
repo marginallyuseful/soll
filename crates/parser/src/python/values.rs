@@ -6,8 +6,6 @@ use super::{PythonBound, PythonSiteClass};
 
 const MAX_DEPTH: usize = 64;
 
-const INSTANCE_NAMES: &[&str] = &["self", "cls"];
-
 const COLLECTION_WRAPPERS: &[&str] = &["sorted", "list", "tuple", "set", "frozenset", "reversed"];
 
 impl<'t> Analysis<'t> {
@@ -160,64 +158,6 @@ impl<'t> Analysis<'t> {
             return PythonSiteClass::Bounded(PythonBound::Table(strings));
         }
         self.param_class(&[node], chain)
-    }
-
-    pub(super) fn param_class(
-        &self,
-        nodes: &[Node<'t>],
-        chain: &[ScopeRef<'t>],
-    ) -> PythonSiteClass {
-        nodes
-            .iter()
-            .find_map(|node| self.find_param(*node, chain, 0))
-            .map_or(PythonSiteClass::Unbounded, |(function, parameter)| {
-                PythonSiteClass::Param {
-                    function,
-                    parameter,
-                }
-            })
-    }
-
-    fn find_param(
-        &self,
-        node: Node<'t>,
-        chain: &[ScopeRef<'t>],
-        depth: usize,
-    ) -> Option<(String, String)> {
-        if depth > MAX_DEPTH {
-            return None;
-        }
-        match node.kind() {
-            "identifier" => self.param_of_identifier(node, chain, depth),
-            "attribute" => self.find_param(node.child_by_field_name("object")?, chain, depth + 1),
-            "keyword_argument" => {
-                self.find_param(node.child_by_field_name("value")?, chain, depth + 1)
-            }
-            _ => named_children(node)
-                .into_iter()
-                .find_map(|child| self.find_param(child, chain, depth + 1)),
-        }
-    }
-
-    fn param_of_identifier(
-        &self,
-        identifier: Node<'t>,
-        chain: &[ScopeRef<'t>],
-        depth: usize,
-    ) -> Option<(String, String)> {
-        let name = text(identifier, self.source);
-        if INSTANCE_NAMES.contains(&name) {
-            return None;
-        }
-        let (found_at, bindings) = self.lookup(name, chain)?;
-        let scope = &chain[..=found_at];
-        bindings.iter().find_map(|binding| match binding {
-            Binding::Param { function } => Some((function.clone(), name.to_string())),
-            Binding::Assign(source) | Binding::Loop(source) | Binding::With(source) => {
-                self.find_param(*source, scope, depth + 1)
-            }
-            Binding::Other | Binding::Import { .. } => None,
-        })
     }
 
     pub(super) fn table_strings(
