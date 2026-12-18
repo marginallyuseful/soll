@@ -29,15 +29,7 @@ pub fn parse_typescript(
     interner: &mut Interner,
     _diagnostics: &mut DiagnosticBag,
 ) -> ParsedFile {
-    // Skip hashbang line if present (e.g. `#!/usr/bin/env node`).
-    let effective_source = if source.starts_with("#!") {
-        match source.find('\n') {
-            Some(pos) => &source[pos + 1..],
-            None => "",
-        }
-    } else {
-        source
-    };
+    let effective_source = strip_hashbang(source);
 
     let mut lexer = Lexer::new(effective_source);
     let mut imports: Vec<ImportRecord> = Vec::new();
@@ -112,6 +104,90 @@ pub fn parse_typescript(
         exports,
         annotations: soll_core::annotations::Annotations::new(),
     }
+}
+
+/// Skip hashbang line if present (e.g. `#!/usr/bin/env node`).
+fn strip_hashbang(source: &str) -> &str {
+    if source.starts_with("#!") {
+        match source.find('\n') {
+            Some(pos) => &source[pos + 1..],
+            None => "",
+        }
+    } else {
+        source
+    }
+}
+
+/// Reports whether `source` has a line that starts like a static `import`
+/// or a re-export and that [`parse_typescript`] did not read into `parsed`.
+///
+/// The scanner skips such a line for a valid reason (the text is inside a
+/// template literal, a comment, or a nested block) or because it lost its
+/// position, for example after a construct it read as a string start. This
+/// check cannot tell the two apart; it is a cheap trigger for a second pass
+/// with a full parser, which can. `parsed` must be the direct result of
+/// [`parse_typescript`] for the same `source`.
+pub fn has_unscanned_module_statement(source: &str, parsed: &ParsedFile) -> bool {
+    let source = strip_hashbang(source).as_bytes();
+    let mut scanned: Vec<u32> = parsed
+        .imports
+        .iter()
+        .map(|import| import.span.start)
+        .chain(parsed.exports.iter().map(|export| export.span.start))
+        .collect();
+    scanned.sort_unstable();
+    let is_unscanned = |keyword: usize, opens_statement: fn(&[u8]) -> bool| {
+        starts_line(source, keyword)
+            && opens_statement(&source[keyword + 6..])
+            && scanned.binary_search(&(keyword as u32)).is_err()
+    };
+    memchr::memmem::find_iter(source, b"import")
+        .any(|keyword| is_unscanned(keyword, opens_static_import))
+        || memchr::memmem::find_iter(source, b"export")
+            .any(|keyword| is_unscanned(keyword, opens_export_clause))
+}
+
+/// Returns `true` when only spaces and tabs come before `pos` on its line.
+fn starts_line(source: &[u8], pos: usize) -> bool {
+    source[..pos]
+        .iter()
+        .rev()
+        .take_while(|&&byte| byte != b'\n')
+        .all(|&byte| byte == b' ' || byte == b'\t')
+}
+
+/// Returns `true` when the text after an `import` keyword can open a static
+/// import: a binding, a `{`, a `*`, or a specifier string on the same line.
+fn opens_static_import(rest: &[u8]) -> bool {
+    match rest.first() {
+        Some(b'{' | b'*' | b'"' | b'\'') => true,
+        Some(b' ' | b'\t') => skip_blanks(rest).first().is_some_and(|&byte| {
+            byte.is_ascii_alphabetic() || matches!(byte, b'{' | b'*' | b'"' | b'\'' | b'_' | b'$')
+        }),
+        _ => false,
+    }
+}
+
+/// Returns `true` when the text after an `export` keyword opens an export
+/// clause that can name a source module: `{`, `*`, `type {` or `type *`.
+fn opens_export_clause(rest: &[u8]) -> bool {
+    let rest = skip_blanks(rest);
+    match rest.first() {
+        Some(b'{' | b'*') => true,
+        Some(b't') if rest.starts_with(b"type") => {
+            matches!(skip_blanks(&rest[4..]).first(), Some(b'{' | b'*'))
+        }
+        _ => false,
+    }
+}
+
+/// Returns `text` without its leading spaces and tabs.
+fn skip_blanks(text: &[u8]) -> &[u8] {
+    let blanks = text
+        .iter()
+        .take_while(|&&byte| byte == b' ' || byte == b'\t')
+        .count();
+    &text[blanks..]
 }
 
 /// Skip a decorator expression: `@ident.chain(args)`.
