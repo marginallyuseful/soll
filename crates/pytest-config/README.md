@@ -20,7 +20,7 @@ This crate finds them, so a later slice can add the missing graph edges.
 | `session_conftests(path)` | Each conftest.py that a full run loads, also in other directories. |
 | `plugin_modules()` | Modules from `-p` in addopts and from `pytest11` entry points. |
 | `sys_path_roots(path)` | Directories that pytest can put on `sys.path`. |
-| `config_files(path)` | Files with a config name in the directory of the path and each ancestor, and the option files that addopts names with `@`. |
+| `config_files(path)` | Files with a config name in the directory of the path and each ancestor, the option files that addopts names with `@`, and the config files of the checkers that addopts enables. |
 | `diagnostics()` | Config files that do not parse, and other read problems. |
 
 Paths are root-relative strings with forward slashes. The root directory is the empty string.
@@ -46,10 +46,21 @@ Paths are root-relative strings with forward slashes. The root directory is the 
 - `norecursedirs` and virtualenv markers apply below a `testpaths` entry or the invocation directory, not to it.
 - `--collect-in-virtualenv` in addopts switches the virtualenv markers off. `norecursedirs` still applies.
 - The config directory is a literal prefix of each `testpaths` entry. Glob characters in its name do not act as a pattern.
-- `--pyargs` in addopts makes pytest resolve each `testpaths` entry as a module name first.
-  Soll then ignores `testpaths` and uses the whole invocation directory.
+- `testpaths` entries and initial paths can point outside the config directory. Soll adds a session for the config
+  to each file below such a root.
+- A word in addopts that is no option and no option value is an initial path. It replaces `testpaths`.
+  Soll resolves it like a `testpaths` entry without a glob. A word that names no tracked path is dropped.
+  Soll knows which core options take a value, so `--ignore src` and `-k src` give no path.
+  A word after an unknown option can be a value or a path, so soll reads both and also keeps `testpaths`.
+- `--pyargs` in addopts makes pytest resolve each `testpaths` entry and each initial path as a module name first.
+  For the entry `a.b`, soll looks for `a/b/__init__.py` and `a/b.py` below the config directory and below each
+  `pythonpath` entry. A path that exists stays a root. An entry that resolves to nothing gives a diagnostic,
+  and soll then adds the whole config directory.
 - An initial `.py`, `.txt` or `.rst` file is collected without `python_files` or a doctest glob.
 - `python_files` applies to `.py` files only.
+- `python_files`, doctest globs and `testpaths` ignore ASCII case in addition to the exact match, because `fnmatch` folds case on Windows.
+  The result is a superset on Linux and macOS. `norecursedirs` keeps the exact match, so it excludes fewer directories.
+- A bracket expression with a reversed range follows CPython: it drops the range and joins the characters around it.
 - A pattern with a slash matches the absolute path, so the checkout path is part of the match.
   Soll does not know that path. A `python_files` or doctest glob pattern therefore also matches
   each suffix that follows a star, a slash, a question mark, or a bracket expression that matches a slash.
@@ -71,11 +82,14 @@ Paths are root-relative strings with forward slashes. The root directory is the 
   Pytest 8.4 ignores these overrides. Each config therefore has a base variant and an override variant, and soll takes the union.
 - A word that starts with `@` in addopts reads more options from a file in the invocation directory.
   Soll does not read that file. The config gets `parsed` false, a diagnostic names the file, and `config_files` lists it.
+  Pytest 8.4.2 and 9.2.0 do not load a `-p` plugin that the file names, so the file adds no plugin module.
 - `plugin_modules` reads `-p`, `[project.entry-points]`, `[tool.poetry.plugins]` and `[options.entry_points]` in setup.cfg.
   A `setup.py` that names `pytest11` gives a diagnostic, because soll does not parse Python.
 - The checker flags `--mypy*`, `--ruff`, `--flake8`, `--pylint`, `--black`, `--isort`, `--pycodestyle`, `--flakes`,
   `--pydocstyle`, `--mccabe` and `--pep8` make `.py` and `.pyi` files test items.
   `--flake8` also makes each file with a suffix of the `flake8-extensions` key a test item.
+  `config_files` lists `.flake8` for `--flake8`, `mypy.ini` and `.mypy.ini` for the `--mypy*` options,
+  `ruff.toml` and `.ruff.toml` for `--ruff`, `.pylintrc` for `--pylint` and `.isort.cfg` for `--isort`.
 - An unknown long option in addopts gives a diagnostic. The known options are the core options of pytest 8.4 and 9.2
   and the checker flags above. A plugin option can add a collector that soll does not know.
 
@@ -92,7 +106,9 @@ Soll does not see these inputs:
 - plugins that collect files without a flag, for example pytest-mypy-plugins with `test-*.yml`, `test_*.yml`,
   `test-*.yaml` and `test_*.yaml` files
 - runs that start in a directory without a config-named file
-- `testpaths` that point outside the directory of their config
+- initial paths and `--pyargs` modules for a run that starts below the config directory
+- a checker config file that an option names, such as `--mypy-config-file`
+- the `test*` directories of the invocation directory as conftest anchors, when `--pyargs` names only modules
 
 ## Architecture position
 

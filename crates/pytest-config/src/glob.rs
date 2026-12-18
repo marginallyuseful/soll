@@ -1,4 +1,4 @@
-use crate::fnmatch::fnmatch;
+use crate::fnmatch::fnmatch_ignoring_case;
 
 fn is_hidden(name: &str) -> bool {
     name.starts_with('.')
@@ -6,9 +6,9 @@ fn is_hidden(name: &str) -> bool {
 
 fn segment_matches(pattern: &str, name: &str) -> bool {
     if !pattern.contains(['*', '?', '[']) {
-        return pattern == name;
+        return pattern.eq_ignore_ascii_case(name);
     }
-    (pattern.starts_with('.') || !is_hidden(name)) && fnmatch(pattern, name)
+    (pattern.starts_with('.') || !is_hidden(name)) && fnmatch_ignoring_case(pattern, name)
 }
 
 fn segments_match(pattern: &[&str], path: &[&str]) -> bool {
