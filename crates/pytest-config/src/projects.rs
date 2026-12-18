@@ -3,7 +3,7 @@ use crate::config::{
     entry_point_modules, load, setup_cfg_entry_point_modules, ConfigFile, ConfigKind, Diagnostic,
     CONFIG_NAMES,
 };
-use crate::fnmatch::{path_may_match, path_surely_matches};
+use crate::fnmatch::{fnmatch, path_may_match, path_surely_matches};
 use crate::glob;
 use crate::paths::{
     directories_of, display_dir, file_name, is_below, join, join_normalized, parent,
@@ -49,8 +49,24 @@ fn governs(kind: ConfigKind, major: PytestMajor) -> bool {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Variant {
+    Base,
+    Overridden,
+}
+
+fn variants_of(config: &ConfigFile) -> Vec<(Variant, &Settings)> {
+    let mut variants = vec![(Variant::Base, &config.settings)];
+    if let Some(overridden) = config.settings.override_variant.as_deref() {
+        variants.push((Variant::Overridden, overridden));
+    }
+    variants
+}
+
 struct Scope<'a> {
     dir: String,
+    invocation: String,
+    variant: Variant,
     settings: &'a Settings,
     config: Option<&'a ConfigFile>,
     roots: Vec<String>,
@@ -63,6 +79,8 @@ impl Scope<'_> {
 
     fn is_same(&self, other: &Scope) -> bool {
         self.dir == other.dir
+            && self.invocation == other.invocation
+            && self.variant == other.variant
             && self.roots == other.roots
             && self.config.map(|config| &config.path) == other.config.map(|config| &config.path)
     }
@@ -77,7 +95,7 @@ pub struct PytestProjects {
     doctest_skipped: HashSet<String>,
     defaults: Settings,
     diagnostics: Vec<Diagnostic>,
-    testpath_roots: HashMap<String, Vec<String>>,
+    testpath_roots: HashMap<(String, Variant), Vec<String>>,
     session_files: HashMap<String, SessionFiles>,
 }
 
@@ -239,22 +257,30 @@ impl PytestProjects {
             .find(|config| governs(config.kind, major))
     }
 
-    fn scope<'a>(&'a self, config: Option<&'a ConfigFile>, invocation: &str) -> Scope<'a> {
+    fn scopes<'a>(&'a self, config: Option<&'a ConfigFile>, invocation: &str) -> Vec<Scope<'a>> {
         let dir = config.map_or(invocation, |config| config.dir.as_str());
-        let roots = match config {
-            Some(config) if config.dir == invocation => self
-                .testpath_roots
-                .get(&config.path)
-                .cloned()
-                .unwrap_or_else(|| vec![invocation.to_string()]),
-            _ => vec![invocation.to_string()],
-        };
-        Scope {
-            dir: dir.to_string(),
-            settings: config.map_or(&self.defaults, |config| &config.settings),
-            config,
-            roots,
-        }
+        let variants = config.map_or_else(|| vec![(Variant::Base, &self.defaults)], variants_of);
+        variants
+            .into_iter()
+            .map(|(variant, settings)| {
+                let roots = match config {
+                    Some(config) if config.dir == invocation => self
+                        .testpath_roots
+                        .get(&(config.path.clone(), variant))
+                        .cloned()
+                        .unwrap_or_else(|| vec![invocation.to_string()]),
+                    _ => vec![invocation.to_string()],
+                };
+                Scope {
+                    dir: dir.to_string(),
+                    invocation: invocation.to_string(),
+                    variant,
+                    settings,
+                    config,
+                    roots,
+                }
+            })
+            .collect()
     }
 
     fn has_config_file(&self, dir: &str) -> bool {
@@ -275,9 +301,10 @@ impl PytestProjects {
                     .iter()
                     .rev()
                     .find_map(|dir| self.governing(dir, major));
-                let scope = self.scope(config, invocation);
-                if !scopes.iter().any(|known| known.is_same(&scope)) {
-                    scopes.push(scope);
+                for scope in self.scopes(config, invocation) {
+                    if !scopes.iter().any(|known| known.is_same(&scope)) {
+                        scopes.push(scope);
+                    }
                 }
             }
         }
@@ -293,20 +320,25 @@ impl PytestProjects {
         existing
     }
 
-    fn resolve_testpaths(&self) -> HashMap<String, Vec<String>> {
-        let configured: Vec<&ConfigFile> = self
+    fn resolve_testpaths(&self) -> HashMap<(String, Variant), Vec<String>> {
+        let configured: Vec<(&ConfigFile, Variant, &Settings)> = self
             .configs()
-            .filter(|config| !config.settings.testpaths.is_empty())
+            .flat_map(|config| {
+                variants_of(config)
+                    .into_iter()
+                    .map(move |(variant, settings)| (config, variant, settings))
+            })
+            .filter(|(_, _, settings)| !settings.testpaths.is_empty() && !settings.addopts.pyargs)
             .collect();
         if configured.is_empty() {
             return HashMap::new();
         }
         let existing = self.existing_paths();
         let mut resolved = HashMap::new();
-        for config in configured {
+        for (config, variant, settings) in configured {
             let mut matched = BTreeSet::new();
-            for entry in &config.settings.testpaths {
-                if let Some(pattern) = join_normalized(&config.dir, entry) {
+            for entry in &settings.testpaths {
+                if let Some(pattern) = join_normalized(&glob::escape(&config.dir), entry) {
                     matched.extend(
                         existing
                             .iter()
@@ -316,7 +348,10 @@ impl PytestProjects {
                 }
             }
             if !matched.is_empty() {
-                resolved.insert(config.path.clone(), matched.into_iter().collect());
+                resolved.insert(
+                    (config.path.clone(), variant),
+                    matched.into_iter().collect(),
+                );
             }
         }
         resolved
@@ -327,8 +362,9 @@ impl PytestProjects {
             .norecursedirs
             .iter()
             .any(|pattern| path_surely_matches(pattern, dir));
-        let virtualenv = self.tracked.contains(&join(dir, "pyvenv.cfg"))
-            || self.tracked.contains(&join(dir, "conda-meta/history"));
+        let virtualenv = !settings.addopts.collect_in_virtualenv
+            && (self.tracked.contains(&join(dir, "pyvenv.cfg"))
+                || self.tracked.contains(&join(dir, "conda-meta/history")));
         !excluded && !virtualenv
     }
 
@@ -349,6 +385,10 @@ impl PytestProjects {
                 && self.is_item_file(path, scope.settings, scope.roots.iter().any(|r| r == path)))
     }
 
+    fn is_initial_test_directory(scope: &Scope, dir: &str) -> bool {
+        fnmatch("test*", file_name(dir)) && scope.roots.iter().any(|root| root == parent(dir))
+    }
+
     fn loads_conftest(&self, scope: &Scope, conftest: &str) -> bool {
         let dir = parent(conftest);
         scope.is_unparsed()
@@ -356,6 +396,7 @@ impl PytestProjects {
                 .roots
                 .iter()
                 .any(|root| root == dir || is_below(root, dir))
+            || Self::is_initial_test_directory(scope, dir)
             || self.is_collected(scope, conftest)
     }
 
@@ -369,6 +410,11 @@ impl PytestProjects {
 
     fn is_item_file(&self, path: &str, settings: &Settings, initial: bool) -> bool {
         let is_python = path.ends_with(".py");
+        let flake8_item = settings.addopts.flake8
+            && settings
+                .flake8_extensions
+                .iter()
+                .any(|extension| path.ends_with(extension.as_str()));
         let python_file = is_python
             && (initial
                 || settings
@@ -388,7 +434,7 @@ impl PytestProjects {
         };
         let doctest_file = (initial && (path.ends_with(".txt") || path.ends_with(".rst")))
             || globs.iter().any(|glob| path_may_match(glob, path));
-        python_file || checked || doctest_source || doctest_file
+        python_file || checked || flake8_item || doctest_source || doctest_file
     }
 
     fn index_session_files(&self) -> HashMap<String, SessionFiles> {
@@ -442,7 +488,8 @@ impl PytestProjects {
     }
 
     /// Returns each conftest.py that a full run loads in the session of `path`, ordered by path.
-    /// Its session hooks can act on `path` from another directory. It includes the `conftest_chain`.
+    /// Its session hooks can act on `path` from another directory. It includes the `conftest_chain`
+    /// and the conftest.py of each `test*` directory below an initial path, even when norecursedirs skips it.
     pub fn session_conftests(&self, path: &str) -> Vec<String> {
         let mut found: BTreeSet<String> = self.conftest_chain(path).into_iter().collect();
         for scope in self.scopes_of(path) {
@@ -461,6 +508,7 @@ impl PytestProjects {
 
     /// Returns the directories pytest can put on `sys.path` for a test at `path`.
     /// Prepend and append add the basedir of each loaded conftest and of each file collected in the session.
+    /// Every mode adds the invocation directory of each session, because `python -m pytest` puts it on `sys.path`.
     pub fn sys_path_roots(&self, path: &str) -> Vec<String> {
         let mut roots = Vec::new();
         for scope in self.scopes_of(path) {
@@ -475,6 +523,7 @@ impl PytestProjects {
                     roots.extend(files.basedirs.iter().cloned());
                 }
             }
+            roots.push(scope.invocation.clone());
             roots.extend(
                 scope
                     .settings
@@ -497,12 +546,26 @@ impl PytestProjects {
     }
 
     /// Returns the tracked files named like a config file in the directory of `path` and each ancestor.
-    /// It includes files that do not govern now, because an edit can make them govern.
+    /// It includes files that do not govern now, and the option files that addopts names with `@`.
     pub fn config_files(&self, path: &str) -> Vec<String> {
-        directories_of(path)
+        let dirs = directories_of(path);
+        let mut files: Vec<String> = dirs
             .iter()
             .flat_map(|dir| CONFIG_NAMES.iter().map(move |name| join(dir, name)))
             .filter(|config| self.tracked.contains(config))
-            .collect()
+            .collect();
+        let option_files: BTreeSet<String> = dirs
+            .iter()
+            .filter_map(|dir| self.configs.get(dir))
+            .flatten()
+            .flat_map(|config| &config.settings.addopts.argument_files)
+            .flat_map(|name| {
+                dirs.iter()
+                    .filter_map(move |dir| join_normalized(dir, name))
+            })
+            .filter(|file| self.tracked.contains(file))
+            .collect();
+        files.extend(option_files);
+        files
     }
 }

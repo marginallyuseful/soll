@@ -89,13 +89,30 @@ pub(crate) fn path_may_match(pattern: &str, path: &str) -> bool {
         format!("*/{pattern}")
     };
     fnmatch(&anchored, &format!("/{path}"))
-        || suffix_starts(&anchored).any(|start| fnmatch(&anchored[start..], path))
+        || candidate_suffixes(&anchored.chars().collect::<Vec<_>>())
+            .iter()
+            .any(|suffix| fnmatch(suffix, path))
 }
 
-fn suffix_starts(pattern: &str) -> impl Iterator<Item = usize> + '_ {
-    pattern.char_indices().filter_map(|(index, c)| match c {
-        '*' => Some(index),
-        '/' => Some(index + 1),
-        _ => None,
-    })
+fn candidate_suffixes(pattern: &[char]) -> Vec<String> {
+    let mut starts = Vec::new();
+    let mut at = 0;
+    while at < pattern.len() {
+        match pattern[at] {
+            '*' => starts.push(at),
+            '/' | '?' => starts.push(at + 1),
+            '[' => {
+                if let Some((matches_slash, next)) = bracket(pattern, at, '/') {
+                    starts.extend(matches_slash.then_some(next));
+                    at = next - 1;
+                }
+            }
+            _ => {}
+        }
+        at += 1;
+    }
+    starts
+        .into_iter()
+        .map(|start| pattern[start..].iter().collect())
+        .collect()
 }

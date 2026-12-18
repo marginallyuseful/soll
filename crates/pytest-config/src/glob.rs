@@ -37,3 +37,12 @@ pub(crate) fn matches(pattern: &str, path: &str) -> bool {
     let path: Vec<&str> = path.iter().map(String::as_str).collect();
     segments_match(&pattern, &path)
 }
+
+pub(crate) fn escape(text: &str) -> String {
+    text.chars()
+        .map(|c| match c {
+            '*' | '?' | '[' => format!("[{c}]"),
+            other => other.to_string(),
+        })
+        .collect()
+}

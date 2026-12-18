@@ -20,7 +20,7 @@ pub enum ConfigKind {
 
 /// One pytest config file with its directory and parsed settings.
 /// Paths are root-relative with forward slashes; the root directory is the empty string.
-/// A file that does not parse has `parsed` false and default settings. Soll then treats every file as a test.
+/// `parsed` is false when the file does not parse or its addopts name an option file. Soll then treats every file as a test.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConfigFile {
     pub path: String,
@@ -93,12 +93,23 @@ impl Loader<'_> {
 
     fn config(&mut self, kind: ConfigKind, entries: &[(String, RawValue)]) -> Option<ConfigFile> {
         let settings = Settings::from_entries(entries, &self.path, self.diagnostics);
+        for name in &settings.addopts.unknown_options {
+            self.report(format!(
+                "addopts: soll does not know the option {name}, a plugin can make it collect more files"
+            ));
+        }
+        for name in &settings.addopts.argument_files {
+            self.report(format!(
+                "addopts: soll does not read the option file @{name}"
+            ));
+        }
+        let parsed = settings.addopts.argument_files.is_empty();
         Some(ConfigFile {
             path: self.path.clone(),
             dir: self.dir.to_string(),
             kind,
             settings,
-            parsed: true,
+            parsed,
         })
     }
 

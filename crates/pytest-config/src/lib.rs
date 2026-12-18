@@ -8,6 +8,7 @@ mod config;
 mod fnmatch;
 mod glob;
 mod ini;
+mod options;
 mod paths;
 mod projects;
 mod settings;
