@@ -507,3 +507,121 @@ mod python_exec_string_imports {
         assert_eq!(parsed.error_count(), 0);
     }
 }
+
+mod python_dunder_import_fromlist {
+    use super::*;
+    use soll_parser::python::PythonBound;
+
+    fn dynamic_specifiers(source: &str) -> Vec<String> {
+        parse(source)
+            .imports()
+            .into_iter()
+            .filter(|import| import.is_dynamic)
+            .map(|import| import.specifier)
+            .collect()
+    }
+
+    fn prefix(prefix: &str) -> Option<PythonSiteClass> {
+        Some(PythonSiteClass::Bounded(PythonBound::Prefix(
+            prefix.to_string(),
+        )))
+    }
+
+    #[test]
+    fn literal_fromlist_keyword_imports_each_submodule() {
+        let parsed = parse("__import__(\"a.b\", fromlist=[\"c\"])\n");
+        assert_eq!(
+            parsed.imports(),
+            vec![
+                ImportView::new("a.b", "__import__(\"a.b\", fromlist=[\"c\"])").dynamic(),
+                ImportView::new("a.b.c", "__import__(\"a.b\", fromlist=[\"c\"])").dynamic(),
+            ]
+        );
+        assert!(parsed.sites().is_empty());
+    }
+
+    #[test]
+    fn positional_fromlist_imports_each_submodule() {
+        let source = "__import__(\"a.b\", globals(), locals(), [\"c\", \"d\"])\n";
+        assert_eq!(dynamic_specifiers(source), vec!["a.b", "a.b.c", "a.b.d"]);
+    }
+
+    #[test]
+    fn tuple_and_constant_fromlists_are_followed() {
+        let tuple = "__import__(\"a\", fromlist=(\"c\",))\n";
+        assert_eq!(dynamic_specifiers(tuple), vec!["a", "a.c"]);
+        let constant = "NAMES = [\"c\"]\n__import__(\"a\", fromlist=NAMES)\n";
+        assert_eq!(dynamic_specifiers(constant), vec!["a", "a.c"]);
+    }
+
+    #[test]
+    fn empty_or_none_fromlist_imports_only_the_module() {
+        for fromlist in ["[]", "()", "None"] {
+            let source = format!("__import__(\"a.b\", fromlist={fromlist})\n");
+            assert_eq!(dynamic_specifiers(&source), vec!["a.b"], "{fromlist}");
+            assert!(parse(&source).sites().is_empty(), "{fromlist}");
+        }
+    }
+
+    #[test]
+    fn computed_fromlist_is_a_site_bounded_by_the_module_prefix() {
+        let parsed = parse("def f(names):\n    __import__(\"a.b\", fromlist=names)\n");
+        assert_eq!(
+            dynamic_specifiers("__import__(\"a.b\", fromlist=names)\n"),
+            vec!["a.b"]
+        );
+        assert_eq!(
+            parsed.site_class(PythonSiteKind::ComputedImport),
+            prefix("a.b.")
+        );
+    }
+
+    #[test]
+    fn computed_entry_in_a_literal_fromlist_is_a_site() {
+        let parsed = parse("__import__(\"a.b\", fromlist=[\"c\", other])\n");
+        assert_eq!(
+            dynamic_specifiers("__import__(\"a.b\", fromlist=[\"c\", other])\n"),
+            vec!["a.b", "a.b.c"]
+        );
+        assert_eq!(
+            parsed.site_class(PythonSiteKind::ComputedImport),
+            prefix("a.b.")
+        );
+    }
+
+    #[test]
+    fn star_in_the_fromlist_is_a_site_bounded_by_the_module_prefix() {
+        let parsed = parse("__import__(\"a.b\", fromlist=[\"*\"])\n");
+        assert_eq!(
+            parsed.site_class(PythonSiteKind::ComputedImport),
+            prefix("a.b.")
+        );
+        assert!(!parsed.imports().iter().any(|i| i.specifier == "a.b.*"));
+    }
+
+    #[test]
+    fn computed_name_with_a_fromlist_is_unbounded_unless_a_prefix_bounds_it() {
+        let param = "def f(name):\n    __import__(name, fromlist=[\"c\"])\n";
+        assert_eq!(
+            parse(param).site_class(PythonSiteKind::ComputedImport),
+            Some(PythonSiteClass::Unbounded)
+        );
+        let bounded = "def f(name):\n    __import__(\"a.\" + name, fromlist=[\"c\"])\n";
+        assert_eq!(
+            parse(bounded).site_class(PythonSiteKind::ComputedImport),
+            prefix("a.")
+        );
+    }
+
+    #[test]
+    fn computed_name_without_a_fromlist_keeps_the_param_class() {
+        let source = "def f(name):\n    __import__(name)\n";
+        assert_eq!(
+            parse(source).site_class(PythonSiteKind::ComputedImport),
+            Some(PythonSiteClass::Param {
+                function: "f".to_string(),
+                parameter: "name".to_string()
+            })
+        );
+    }
+}
