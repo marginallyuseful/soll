@@ -58,6 +58,13 @@ impl PythonModuleIndex {
         self.directories.get(directory)?.get(name)
     }
 
+    pub(crate) fn module_names(&self, directory: &str) -> impl Iterator<Item = &str> {
+        self.directories
+            .get(directory)
+            .into_iter()
+            .flat_map(|modules| modules.keys().map(String::as_str))
+    }
+
     fn add(&mut self, path: &str) {
         let (directory, file_name) = split_parent(path);
         if let Some(name) = file_name.strip_suffix(SOURCE_SUFFIX) {

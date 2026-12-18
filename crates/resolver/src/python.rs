@@ -75,6 +75,45 @@ impl<'a> PythonResolver<'a> {
     /// `specifier` is the dotted module path with its leading dots. `names` are the names after
     /// `import` in a `from` import. A name that is a submodule adds the file of that submodule.
     pub fn resolve(&self, importer: &str, specifier: &str, names: &[&str]) -> PythonResolution {
+        let mut search = match self.search_module(importer, specifier) {
+            Ok(search) => search,
+            Err(resolution) => return resolution,
+        };
+        let target_has_code = search.target_has_code;
+        let mut found_submodule = false;
+        for name in names {
+            found_submodule |= search.probe(name).is_some();
+        }
+        match names.first() {
+            Some(name) if !found_submodule && !target_has_code => search.miss(
+                importer,
+                qualify(specifier, name),
+                top_level_name(specifier),
+            ),
+            _ => search.finish(importer, top_level_name(specifier)),
+        }
+    }
+
+    /// Resolves `from <specifier> import *` in `importer`.
+    ///
+    /// `__all__` of a package can name each of its submodules, and soll does not read `__all__`.
+    /// So the result also has each direct submodule of the package.
+    pub fn resolve_star(&self, importer: &str, specifier: &str) -> PythonResolution {
+        let mut search = match self.search_module(importer, specifier) {
+            Ok(search) => search,
+            Err(resolution) => return resolution,
+        };
+        if search.target_has_code {
+            search.add_each_submodule();
+        }
+        search.finish(importer, top_level_name(specifier))
+    }
+
+    fn search_module<'s>(
+        &'s self,
+        importer: &'s str,
+        specifier: &str,
+    ) -> Result<Search<'s>, PythonResolution> {
         let module_path = specifier.trim_start_matches('.');
         let level = specifier.len() - module_path.len();
         let mut search = if level == 0 {
@@ -82,7 +121,12 @@ impl<'a> PythonResolver<'a> {
         } else {
             match self.relative_base(importer, level) {
                 Some(base) => Search::from_package(self.index, base),
-                None => return unresolved(UnresolvedReason::BeyondTopLevelPackage, Vec::new()),
+                None => {
+                    return Err(unresolved(
+                        UnresolvedReason::BeyondTopLevelPackage,
+                        Vec::new(),
+                    ))
+                }
             }
         };
 
@@ -90,26 +134,14 @@ impl<'a> PythonResolver<'a> {
             "" => Vec::new(),
             path => path.split('.').collect(),
         };
-        let top_level = segments.first().copied().unwrap_or_default();
         for (position, segment) in segments.iter().enumerate() {
             if !search.descend(segment) {
                 let dots = &specifier[..level];
                 let module = format!("{dots}{}", segments[..=position].join("."));
-                return search.miss(importer, module, top_level);
+                return Err(search.miss(importer, module, top_level_name(specifier)));
             }
         }
-
-        let target_has_code = search.target_has_code;
-        let mut found_submodule = false;
-        for name in names {
-            found_submodule |= search.probe(name).is_some();
-        }
-        match names.first() {
-            Some(name) if !found_submodule && !target_has_code => {
-                search.miss(importer, qualify(specifier, name), top_level)
-            }
-            _ => search.finish(importer, top_level),
-        }
+        Ok(search)
     }
 
     /// Resolves a dotted string such as the target of `mock.patch` or `importlib.import_module`.
@@ -215,6 +247,19 @@ impl<'s> Search<'s> {
         matched
     }
 
+    fn add_each_submodule(&mut self) {
+        let index = self.index;
+        let names: Vec<&'s str> = self
+            .packages
+            .iter()
+            .flat_map(|package| index.module_names(package))
+            .filter(|name| *name != PACKAGE_INIT)
+            .collect();
+        for name in names {
+            self.probe(name);
+        }
+    }
+
     fn miss(self, importer: &str, module: String, top_level: &str) -> PythonResolution {
         if !self.is_first_party {
             return external(top_level);
@@ -281,6 +326,13 @@ fn is_below(path: &str, directory: &str) -> bool {
 
 fn parent_directory(path: &str) -> Option<&str> {
     (!path.is_empty()).then(|| split_parent(path).0)
+}
+
+fn top_level_name(specifier: &str) -> &str {
+    let module_path = specifier.trim_start_matches('.');
+    module_path
+        .split_once('.')
+        .map_or(module_path, |(first, _)| first)
 }
 
 fn qualify(specifier: &str, name: &str) -> String {
