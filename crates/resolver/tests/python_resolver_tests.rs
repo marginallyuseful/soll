@@ -49,11 +49,20 @@ fn external(top_level: &str) -> PythonResolution {
 }
 
 fn missing_module(module: &str, files: &[&str]) -> PythonResolution {
+    missing_module_with_compiled(module, files, &[])
+}
+
+fn missing_module_with_compiled(
+    module: &str,
+    files: &[&str],
+    compiled: &[&str],
+) -> PythonResolution {
     PythonResolution::Unresolved {
         reason: UnresolvedReason::MissingModule {
             module: module.to_string(),
         },
         files: owned(files),
+        compiled: owned(compiled),
     }
 }
 
@@ -61,6 +70,7 @@ fn beyond_top_level_package() -> PythonResolution {
     PythonResolution::Unresolved {
         reason: UnresolvedReason::BeyondTopLevelPackage,
         files: Vec::new(),
+        compiled: Vec::new(),
     }
 }
 
@@ -1057,7 +1067,17 @@ mod python_resolver {
 
             assert_eq!(
                 repository.resolve("x/main.py", "a.fast.inner", &[]),
-                missing_module("a.fast.inner", &["a/__init__.py"])
+                missing_module_with_compiled("a.fast.inner", &["a/__init__.py"], &["a/fast.pyx"])
+            );
+        }
+
+        #[test]
+        fn miss_below_a_compiled_init_keeps_the_compiled_candidate() {
+            let repository = repository(&["a/__init__.pyx"], REPOSITORY_ROOT);
+
+            assert_eq!(
+                repository.resolve("x/main.py", "a.missing", &[]),
+                missing_module_with_compiled("a.missing", &[], &["a/__init__.pyx"])
             );
         }
 
