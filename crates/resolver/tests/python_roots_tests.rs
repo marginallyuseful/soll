@@ -129,6 +129,24 @@ const SCIKIT_BUILD_WHEEL_PACKAGES: &str = r#"
 wheel.packages = ["python/pkg", "flat"]
 "#;
 
+const SCIKIT_BUILD_WITHOUT_WHEEL_PACKAGES: &str = r#"
+[build-system]
+build-backend = "scikit_build_core.build"
+"#;
+
+const SCIKIT_BUILD_WITH_WHEEL_PACKAGES: &str = r#"
+[build-system]
+build-backend = "scikit_build_core.build"
+
+[tool.scikit-build]
+wheel.packages = ["lib/pkg"]
+"#;
+
+const SCIKIT_BUILD_WHEEL_PACKAGES_TABLE: &str = r#"
+[tool.scikit-build]
+wheel.packages = { pkg = "lib/pkg" }
+"#;
+
 const HATCH_WHEEL_SOURCES: &str = r#"
 [tool.hatch.build.targets.wheel]
 sources = ["lib"]
@@ -536,6 +554,71 @@ mod python_roots {
         );
 
         assert_eq!(layout.roots(), ["", "proj", "proj/python"]);
+    }
+
+    #[test]
+    fn scikit_build_default_python_directory_adds_a_root() {
+        let layout = discover(
+            &[
+                ("pyproject.toml", SCIKIT_BUILD_WITHOUT_WHEEL_PACKAGES),
+                ("python/pkg/__init__.py", ""),
+                ("python/pkg/m.py", ""),
+            ],
+            NO_EXTRA_ROOTS,
+        );
+
+        assert_eq!(layout.roots(), ["", "python"]);
+        assert_eq!(
+            layout.resolve("tests/test_m.py", "pkg.m"),
+            files(&["python/pkg/__init__.py", "python/pkg/m.py"])
+        );
+        assert!(layout.discovered.diagnostics.is_empty());
+    }
+
+    #[test]
+    fn scikit_build_default_python_directory_is_relative_to_the_project() {
+        let layout = discover(
+            &[
+                ("proj/pyproject.toml", SCIKIT_BUILD_WITHOUT_WHEEL_PACKAGES),
+                ("proj/python/pkg/__init__.py", ""),
+            ],
+            NO_EXTRA_ROOTS,
+        );
+
+        assert_eq!(layout.roots(), ["", "proj", "proj/python"]);
+    }
+
+    #[test]
+    fn scikit_build_wheel_packages_replace_the_default_python_directory() {
+        let layout = discover(
+            &[
+                ("pyproject.toml", SCIKIT_BUILD_WITH_WHEEL_PACKAGES),
+                ("lib/pkg/__init__.py", ""),
+                ("python/other/__init__.py", ""),
+            ],
+            NO_EXTRA_ROOTS,
+        );
+
+        assert_eq!(layout.roots(), ["", "lib"]);
+    }
+
+    #[test]
+    fn scikit_build_wheel_packages_table_adds_the_directory_of_each_package() {
+        let layout = discover(
+            &[
+                ("pyproject.toml", SCIKIT_BUILD_WHEEL_PACKAGES_TABLE),
+                ("lib/pkg/__init__.py", ""),
+                ("lib/pkg/m.py", ""),
+            ],
+            NO_EXTRA_ROOTS,
+        );
+
+        assert_eq!(layout.roots(), ["", "lib"]);
+        assert_eq!(
+            layout.resolve("tests/test_m.py", "pkg.m"),
+            files(&["lib/pkg/__init__.py", "lib/pkg/m.py"])
+        );
+        assert!(layout.discovered.diagnostics.is_empty());
     }
 
     #[test]
