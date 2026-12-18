@@ -152,6 +152,37 @@ const HATCH_WHEEL_SOURCES: &str = r#"
 sources = ["lib"]
 "#;
 
+const HATCH_BUILD_PACKAGES: &str = r#"
+[tool.hatch.build]
+packages = ["lib/pkg"]
+"#;
+
+const HATCH_BUILD_SOURCES: &str = r#"
+[tool.hatch.build]
+sources = ["lib"]
+"#;
+
+const HATCH_SOURCES_TABLES_WITH_AN_EMPTY_PREFIX: [&str; 2] = [
+    r#"
+[tool.hatch.build.sources]
+"lib" = ""
+"#,
+    r#"
+[tool.hatch.build.targets.wheel.sources]
+"lib" = ""
+"#,
+];
+
+const HATCH_SOURCES_TABLE_WITH_A_PREFIX: &str = r#"
+[tool.hatch.build.targets.wheel.sources]
+"lib" = "renamed"
+"#;
+
+const HATCH_SOURCES_TABLE_WITH_THE_PACKAGE_NAME: &str = r#"
+[tool.hatch.build.targets.wheel.sources]
+"lib/pkg" = "pkg"
+"#;
+
 const BUILD_BACKEND_THAT_SOLL_DOES_NOT_READ: &str = r#"
 [build-system]
 requires = ["meson-python"]
@@ -632,6 +663,91 @@ mod python_roots {
         );
 
         assert_eq!(layout.roots(), ["", "proj", "proj/lib"]);
+    }
+
+    #[test]
+    fn hatch_build_packages_add_the_parent_of_each_package() {
+        let layout = discover(
+            &[
+                ("pyproject.toml", HATCH_BUILD_PACKAGES),
+                ("lib/pkg/__init__.py", ""),
+                ("lib/pkg/m.py", ""),
+            ],
+            NO_EXTRA_ROOTS,
+        );
+
+        assert_eq!(layout.roots(), ["", "lib"]);
+        assert_eq!(
+            layout.resolve("tests/test_m.py", "pkg.m"),
+            files(&["lib/pkg/__init__.py", "lib/pkg/m.py"])
+        );
+    }
+
+    #[test]
+    fn hatch_build_sources_add_each_directory() {
+        let layout = discover(
+            &[
+                ("pyproject.toml", HATCH_BUILD_SOURCES),
+                ("lib/pkg/__init__.py", ""),
+            ],
+            NO_EXTRA_ROOTS,
+        );
+
+        assert_eq!(layout.roots(), ["", "lib"]);
+    }
+
+    #[test]
+    fn hatch_sources_table_with_an_empty_prefix_adds_that_directory() {
+        for pyproject in HATCH_SOURCES_TABLES_WITH_AN_EMPTY_PREFIX {
+            let layout = discover(
+                &[
+                    ("pyproject.toml", pyproject),
+                    ("lib/pkg/__init__.py", ""),
+                    ("lib/pkg/m.py", ""),
+                ],
+                NO_EXTRA_ROOTS,
+            );
+
+            assert_eq!(layout.roots(), ["", "lib"], "{pyproject}");
+            assert_eq!(
+                layout.resolve("tests/test_m.py", "pkg.m"),
+                files(&["lib/pkg/__init__.py", "lib/pkg/m.py"])
+            );
+            assert!(layout.discovered.diagnostics.is_empty());
+        }
+    }
+
+    #[test]
+    fn hatch_sources_table_with_a_prefix_gets_a_diagnostic() {
+        let layout = discover(
+            &[
+                ("pyproject.toml", HATCH_SOURCES_TABLE_WITH_A_PREFIX),
+                ("lib/pkg/__init__.py", ""),
+            ],
+            NO_EXTRA_ROOTS,
+        );
+
+        assert_eq!(layout.roots(), [""]);
+        assert_eq!(layout.discovered.diagnostics.len(), 1);
+        let diagnostic = &layout.discovered.diagnostics[0];
+        assert_eq!(diagnostic.code, ErrorCode::WorkspaceDiscoveryFailed);
+        assert_eq!(diagnostic.file.as_deref(), Some("pyproject.toml"));
+        assert!(diagnostic.message.contains("renamed"));
+        assert!(diagnostic.message.contains("lib"));
+    }
+
+    #[test]
+    fn hatch_sources_table_with_the_package_name_adds_the_parent_directory() {
+        let layout = discover(
+            &[
+                ("pyproject.toml", HATCH_SOURCES_TABLE_WITH_THE_PACKAGE_NAME),
+                ("lib/pkg/__init__.py", ""),
+            ],
+            NO_EXTRA_ROOTS,
+        );
+
+        assert_eq!(layout.roots(), ["", "lib"]);
+        assert!(layout.discovered.diagnostics.is_empty());
     }
 
     #[test]
