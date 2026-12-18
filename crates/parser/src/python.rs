@@ -5,6 +5,7 @@
 
 mod analysis;
 mod calls;
+mod commands;
 mod derivation;
 mod extract;
 mod imports;

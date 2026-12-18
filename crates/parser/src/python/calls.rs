@@ -3,13 +3,12 @@ use tree_sitter::Node;
 use super::analysis::{ends_with, is_exactly, ScopeRef};
 use super::extract::span_of;
 use super::imports::embedded_imports;
-use super::paths::{literal_path, PathEval};
+use super::paths::PathEval;
 use super::syntax::{named_children, text, unwrap_parentheses, Args};
 use super::{
     Extractor, PythonBound, PythonPathKind, PythonSiteClass, PythonSiteKind, PythonStringTarget,
 };
 
-const SUBPROCESS_FUNCTIONS: &[&str] = &["run", "call", "check_call", "check_output", "Popen"];
 const MOCKER_FIXTURES: &[&str] = &[
     "mocker",
     "class_mocker",
@@ -36,23 +35,6 @@ impl FromList {
     fn is_empty(&self) -> bool {
         self.names.is_empty() && !self.computed
     }
-}
-
-enum Token<'t> {
-    Literal(String),
-    Expression(Node<'t>),
-}
-
-enum Command<'t> {
-    Tokens {
-        tokens: Vec<Token<'t>>,
-        opaque: bool,
-    },
-    Interpolated {
-        whole: Node<'t>,
-        prefix: String,
-    },
-    Unknown,
 }
 
 enum PathItem<'t> {
@@ -129,7 +111,7 @@ impl<'t> Extractor<'_, 't> {
         name.map(|name| text(name, self.analysis.source).to_string())
     }
 
-    fn param_class(&self, node: Node<'t>, chain: &[ScopeRef<'t>]) -> PythonSiteClass {
+    pub(super) fn param_class(&self, node: Node<'t>, chain: &[ScopeRef<'t>]) -> PythonSiteClass {
         self.analysis.param_class(&[node], chain)
     }
 
@@ -152,7 +134,7 @@ impl<'t> Extractor<'_, 't> {
                     );
                     return;
                 }
-                let from_list = self.from_list(args.get(3, "fromlist"), chain);
+                let from_list = self.fromlist_of(args.get(3, "fromlist"), chain);
                 self.dunder_import(call, args.get(0, "name"), &from_list, chain);
             }
             Some("importorskip") => self.module_or_site(call, args.get(0, "modname"), chain),
@@ -174,7 +156,7 @@ impl<'t> Extractor<'_, 't> {
         }
     }
 
-    fn from_list(&self, node: Option<Node<'t>>, chain: &[ScopeRef<'t>]) -> FromList {
+    fn fromlist_of(&self, node: Option<Node<'t>>, chain: &[ScopeRef<'t>]) -> FromList {
         let Some(node) = node.map(unwrap_parentheses) else {
             return FromList::default();
         };
@@ -440,7 +422,7 @@ impl<'t> Extractor<'_, 't> {
         }
     }
 
-    fn record_path(
+    pub(super) fn record_path(
         &mut self,
         call: Node<'t>,
         evaluated: PathEval,
@@ -461,7 +443,7 @@ impl<'t> Extractor<'_, 't> {
         }
     }
 
-    fn path_argument(
+    pub(super) fn path_argument(
         &mut self,
         call: Node<'t>,
         argument: Option<Node<'t>>,
@@ -552,216 +534,6 @@ impl<'t> Extractor<'_, 't> {
             _ => return,
         };
         self.path_argument(call, argument, kind, PythonSiteKind::ComputedPath, chain);
-    }
-
-    fn subprocess_call(
-        &mut self,
-        call: Node<'t>,
-        names: Option<&[String]>,
-        args: &Args<'t>,
-        chain: &[ScopeRef<'t>],
-    ) {
-        let Some(names) = names else {
-            return;
-        };
-        let is_subprocess = SUBPROCESS_FUNCTIONS
-            .iter()
-            .any(|function| ends_with(names, &["subprocess", function]))
-            || ends_with(names, &["os", "system"]);
-        if !is_subprocess {
-            return;
-        }
-        let Some(command) = args.get(0, "args").or_else(|| args.get(0, "command")) else {
-            if args.opaque {
-                self.push_site(
-                    call,
-                    PythonSiteKind::SubprocessUnresolved,
-                    Some(PythonSiteClass::Unbounded),
-                );
-            }
-            return;
-        };
-        match self.command(command, chain, 0) {
-            Command::Tokens { tokens, opaque } => {
-                self.scan_python_command(call, &tokens, opaque, chain)
-            }
-            Command::Interpolated { whole, prefix } => {
-                if prefix.split_whitespace().any(is_python_name) {
-                    let class = self.param_class(whole, chain);
-                    self.push_site(call, PythonSiteKind::SubprocessUnresolved, Some(class));
-                }
-            }
-            Command::Unknown => {
-                let class = self.param_class(command, chain);
-                self.push_site(call, PythonSiteKind::SubprocessUnresolved, Some(class));
-            }
-        }
-    }
-
-    fn command(&self, node: Node<'t>, chain: &[ScopeRef<'t>], depth: usize) -> Command<'t> {
-        if depth > 8 {
-            return Command::Unknown;
-        }
-        let node = unwrap_parentheses(node);
-        if let Some(literal) = self.analysis.const_string(node, chain, 0) {
-            let tokens = literal
-                .split_whitespace()
-                .map(|word| Token::Literal(word.to_string()))
-                .collect();
-            return Command::Tokens {
-                tokens,
-                opaque: false,
-            };
-        }
-        match node.kind() {
-            "list" | "tuple" => {
-                let tokens = named_children(node)
-                    .into_iter()
-                    .map(
-                        |element| match self.analysis.const_string(element, chain, 0) {
-                            Some(literal) => Token::Literal(literal),
-                            None => Token::Expression(element),
-                        },
-                    )
-                    .collect();
-                Command::Tokens {
-                    tokens,
-                    opaque: false,
-                }
-            }
-            "string" => match self.analysis.string_prefix(node, chain, 0) {
-                Some(prefix) => Command::Interpolated {
-                    whole: node,
-                    prefix,
-                },
-                None => Command::Unknown,
-            },
-            "identifier" => match self.analysis.single_assignment(node, chain) {
-                Some((found_at, value)) => self.command(value, &chain[..=found_at], depth + 1),
-                None => Command::Unknown,
-            },
-            "binary_operator" if self.analysis.operator_is(node, "+") => {
-                let (Some(left), Some(right)) = (
-                    node.child_by_field_name("left"),
-                    node.child_by_field_name("right"),
-                ) else {
-                    return Command::Unknown;
-                };
-                match (
-                    self.command(left, chain, depth + 1),
-                    self.command(right, chain, depth + 1),
-                ) {
-                    (
-                        Command::Tokens { mut tokens, opaque },
-                        Command::Tokens {
-                            tokens: more,
-                            opaque: more_opaque,
-                        },
-                    ) => {
-                        tokens.extend(more);
-                        Command::Tokens {
-                            tokens,
-                            opaque: opaque || more_opaque,
-                        }
-                    }
-                    (Command::Tokens { tokens, .. }, _) => Command::Tokens {
-                        tokens,
-                        opaque: true,
-                    },
-                    _ => Command::Unknown,
-                }
-            }
-            _ => Command::Unknown,
-        }
-    }
-
-    fn is_interpreter(&self, token: &Token<'t>) -> bool {
-        match token {
-            Token::Literal(word) => is_python_name(word),
-            Token::Expression(node) => self
-                .analysis
-                .dotted_names(*node)
-                .is_some_and(|names| is_exactly(&names, &["sys", "executable"])),
-        }
-    }
-
-    fn scan_python_command(
-        &mut self,
-        call: Node<'t>,
-        tokens: &[Token<'t>],
-        opaque: bool,
-        chain: &[ScopeRef<'t>],
-    ) {
-        let Some(interpreter) = tokens.iter().position(|token| self.is_interpreter(token)) else {
-            if let Some(Token::Expression(program)) = tokens.first() {
-                let class = self.param_class(*program, chain);
-                self.push_site(call, PythonSiteKind::SubprocessUnresolved, Some(class));
-            }
-            return;
-        };
-        let mut index = interpreter + 1;
-        while let Some(token) = tokens.get(index) {
-            match token {
-                Token::Literal(option) if option.starts_with('-') && option.len() > 1 => {
-                    match option.as_str() {
-                        "-m" => {
-                            return self.python_module_option(call, tokens.get(index + 1), chain)
-                        }
-                        "-c" => {
-                            return self.push_site(
-                                call,
-                                PythonSiteKind::SubprocessUnresolved,
-                                Some(PythonSiteClass::Unbounded),
-                            )
-                        }
-                        "-W" | "-X" => index += 2,
-                        _ => index += 1,
-                    }
-                }
-                Token::Literal(script) => {
-                    return self.record_path(
-                        call,
-                        literal_path(script),
-                        PythonPathKind::Subprocess,
-                        PythonSiteKind::SubprocessUnresolved,
-                        None,
-                        chain,
-                    )
-                }
-                Token::Expression(script) => {
-                    return self.path_argument(
-                        call,
-                        Some(*script),
-                        PythonPathKind::Subprocess,
-                        PythonSiteKind::SubprocessUnresolved,
-                        chain,
-                    )
-                }
-            }
-        }
-        if opaque {
-            self.push_site(
-                call,
-                PythonSiteKind::SubprocessUnresolved,
-                Some(PythonSiteClass::Unbounded),
-            );
-        }
-    }
-
-    fn python_module_option(
-        &mut self,
-        call: Node<'t>,
-        module: Option<&Token<'t>>,
-        chain: &[ScopeRef<'t>],
-    ) {
-        match module {
-            Some(Token::Literal(module)) => self.push_dynamic(module, call),
-            Some(Token::Expression(node)) => {
-                let class = self.param_class(*node, chain);
-                self.push_site(call, PythonSiteKind::SubprocessUnresolved, Some(class));
-            }
-            None => {}
-        }
     }
 
     fn exec_call(
@@ -973,12 +745,6 @@ impl<'t> Extractor<'_, 't> {
     fn is_sys_modules_target(&self, node: Node<'t>) -> bool {
         self.is_sys_modules(node) || self.is_subscript_of(node, &["sys", "modules"])
     }
-}
-
-fn is_python_name(word: &str) -> bool {
-    let name = word.rsplit('/').next().unwrap_or(word);
-    name.strip_prefix("python")
-        .is_some_and(|rest| rest.chars().all(|c| c.is_ascii_digit() || c == '.'))
 }
 
 fn resolve_relative(module: &str, package: &str) -> Option<String> {
