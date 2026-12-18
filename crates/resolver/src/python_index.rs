@@ -22,8 +22,29 @@ const HATCH_SOURCES_KEYS: [&[&str]; 2] = [
     &["tool", "hatch", "build", "sources"],
     &["tool", "hatch", "build", "targets", "wheel", "sources"],
 ];
-const ROOT_DIRECTORY_LIST_KEYS: [&[&str]; 1] =
-    [&["tool", "setuptools", "packages", "find", "where"]];
+const HATCH_FORCE_INCLUDE_KEYS: [&[&str]; 2] = [
+    &["tool", "hatch", "build", "force-include"],
+    &[
+        "tool",
+        "hatch",
+        "build",
+        "targets",
+        "wheel",
+        "force-include",
+    ],
+];
+const ROOT_DIRECTORY_LIST_KEYS: [&[&str]; 3] = [
+    &["tool", "setuptools", "packages", "find", "where"],
+    &["tool", "hatch", "build", "dev-mode-dirs"],
+    &[
+        "tool",
+        "hatch",
+        "build",
+        "targets",
+        "wheel",
+        "dev-mode-dirs",
+    ],
+];
 const PACKAGE_DIRECTORY_LIST_KEYS: [&[&str]; 3] = [
     &["tool", "hatch", "build", "packages"],
     &["tool", "hatch", "build", "targets", "wheel", "packages"],
@@ -276,7 +297,12 @@ impl RootDiscovery<'_> {
         }
         for key in HATCH_SOURCES_KEYS {
             for (directory, prefix) in string_entries_at(&manifest, key) {
-                self.add_package_directory(project, project_file, prefix, directory);
+                self.add_hatch_path(project, project_file, prefix, directory);
+            }
+        }
+        for key in HATCH_FORCE_INCLUDE_KEYS {
+            for (source, target) in string_entries_at(&manifest, key) {
+                self.add_forced_path(project, project_file, target, source);
             }
         }
 
@@ -353,6 +379,23 @@ impl RootDiscovery<'_> {
                      soll cannot follow a package directory that has a different name."
                 ),
             ),
+        }
+    }
+
+    fn add_forced_path(&mut self, project: &str, project_file: &str, target: &str, source: &str) {
+        if let (Some(source_module), Some(target_module)) = (
+            source.strip_suffix(SOURCE_SUFFIX),
+            target.strip_suffix(SOURCE_SUFFIX),
+        ) {
+            self.add_hatch_path(project, project_file, target_module, source_module);
+        } else if join(project, source).is_some_and(|path| self.directories.contains(&path)) {
+            self.add_hatch_path(project, project_file, target, source);
+        }
+    }
+
+    fn add_hatch_path(&mut self, project: &str, project_file: &str, prefix: &str, directory: &str) {
+        if let Some(prefix) = join("", prefix) {
+            self.add_package_directory(project, project_file, &prefix, directory);
         }
     }
 
@@ -525,28 +568,40 @@ fn setup_cfg_find_where(content: &str) -> Vec<&str> {
 
 fn setup_cfg_values<'c>(content: &'c str, section: &str, key: &str) -> Vec<&'c str> {
     let mut in_section = false;
-    let mut in_key = false;
+    let mut open_key: Option<OpenKey> = None;
     let mut values = Vec::new();
     for line in content.lines() {
         let text = line.trim();
         if text.is_empty() || text.starts_with(['#', ';']) {
             continue;
         }
-        if line.starts_with([' ', '\t']) {
-            if in_key {
-                values.push(text);
+        let indentation = line.chars().take_while(|c| c.is_whitespace()).count();
+        if let Some(open) = &open_key {
+            if indentation > open.indentation {
+                if open.is_wanted {
+                    values.push(text);
+                }
+                continue;
             }
-            continue;
         }
-        in_key = false;
+        open_key = None;
         if let Some(name) = text.strip_prefix('[') {
             in_section = name.trim_end_matches(']').trim() == section;
         } else if let Some((name, value)) = text.split_once(['=', ':']) {
-            in_key = in_section && name.trim() == key;
-            if in_key {
+            let is_wanted = in_section && name.trim().replace('-', "_") == key;
+            if is_wanted {
                 values.push(value.trim());
             }
+            open_key = Some(OpenKey {
+                indentation,
+                is_wanted,
+            });
         }
     }
     values
+}
+
+struct OpenKey {
+    indentation: usize,
+    is_wanted: bool,
 }
