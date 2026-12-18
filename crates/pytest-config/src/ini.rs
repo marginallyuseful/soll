@@ -3,6 +3,15 @@ pub(crate) struct Section {
     pub entries: Vec<(String, String)>,
 }
 
+impl Section {
+    pub fn value(&self, name: &str) -> Option<&str> {
+        self.entries
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value.as_str())
+    }
+}
+
 pub(crate) struct Ini {
     pub sections: Vec<Section>,
 }

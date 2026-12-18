@@ -17,14 +17,23 @@ pub struct AddOpts {
     pub doctest_modules: bool,
     pub doctest_globs: Vec<String>,
     pub source_checkers: bool,
-    pub confcutdir: Option<String>,
-    pub rootdir: Option<String>,
-    pub config_file: Option<String>,
 }
 
-const SOURCE_CHECKER_FLAGS: [&str; 6] = [
-    "--mypy", "--ruff", "--flake8", "--pylint", "--black", "--isort",
+const SOURCE_CHECKER_FLAGS: [&str; 11] = [
+    "--mypy",
+    "--ruff",
+    "--flake8",
+    "--pylint",
+    "--black",
+    "--isort",
+    "--pycodestyle",
+    "--flakes",
+    "--mypy-ignore-missing-imports",
+    "--mypy-no-status-check",
+    "--mypy-xfail",
 ];
+
+const SOURCE_CHECKER_VALUE_OPTIONS: [&str; 2] = ["--mypy-config-file", "--mypy-report-style"];
 
 fn long_value(arg: &str, name: &str, next: Option<&String>) -> Option<(String, usize)> {
     if arg == name {
@@ -44,6 +53,13 @@ fn short_value(arg: &str, flag: &str, next: Option<&String>) -> Option<(String, 
         .map(|value| (value.to_string(), 0))
 }
 
+fn source_checker_value(arg: &str, next: Option<&String>) -> Option<usize> {
+    SOURCE_CHECKER_VALUE_OPTIONS
+        .iter()
+        .find_map(|name| long_value(arg, name, next))
+        .map(|(_, used)| used)
+}
+
 impl AddOpts {
     pub(crate) fn from_args(args: &[String]) -> Self {
         let mut opts = AddOpts::default();
@@ -54,13 +70,11 @@ impl AddOpts {
             index += 1;
             if let Some((value, used)) = short_value(arg, "-p", next) {
                 index += used;
+                let value = value.trim();
                 match value.strip_prefix("no:") {
                     Some(name) => opts.disabled_plugins.push(name.to_string()),
-                    None => opts.plugins.push(value),
+                    None => opts.plugins.push(value.to_string()),
                 }
-            } else if let Some((value, used)) = short_value(arg, "-c", next) {
-                index += used;
-                opts.config_file = Some(value);
             } else if let Some((value, used)) = long_value(arg, "--import-mode", next) {
                 index += used;
                 opts.import_mode = match value.as_str() {
@@ -71,14 +85,11 @@ impl AddOpts {
             } else if let Some((value, used)) = long_value(arg, "--doctest-glob", next) {
                 index += used;
                 opts.doctest_globs.push(value);
-            } else if let Some((value, used)) = long_value(arg, "--confcutdir", next) {
-                index += used;
-                opts.confcutdir = Some(value);
-            } else if let Some((value, used)) = long_value(arg, "--rootdir", next) {
-                index += used;
-                opts.rootdir = Some(value);
             } else if arg == "--doctest-modules" {
                 opts.doctest_modules = true;
+            } else if let Some(used) = source_checker_value(arg, next) {
+                index += used;
+                opts.source_checkers = true;
             } else if SOURCE_CHECKER_FLAGS.contains(&arg) {
                 opts.source_checkers = true;
             }

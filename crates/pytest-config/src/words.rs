@@ -5,7 +5,7 @@ pub(crate) fn split(input: &str) -> Result<Vec<String>, String> {
     let mut chars = input.chars();
     while let Some(c) = chars.next() {
         match c {
-            c if c.is_whitespace() => {
+            ' ' | '\t' | '\r' | '\n' => {
                 if in_word {
                     words.push(std::mem::take(&mut current));
                     in_word = false;

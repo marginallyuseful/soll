@@ -15,7 +15,6 @@ pub struct Settings {
     pub python_files: Vec<String>,
     pub norecursedirs: Vec<String>,
     pub pythonpath: Vec<String>,
-    pub confcutdir: Option<String>,
     pub addopts: AddOpts,
 }
 
@@ -37,7 +36,6 @@ impl Default for Settings {
                 "{arch}",
             ]),
             pythonpath: Vec::new(),
-            confcutdir: None,
             addopts: AddOpts::default(),
         }
     }
@@ -81,9 +79,6 @@ impl Settings {
         }
         if let Some(words) = read("pythonpath") {
             settings.pythonpath = words;
-        }
-        if let Some(words) = read("confcutdir") {
-            settings.confcutdir = words.into_iter().next();
         }
         if let Some(words) = read("addopts") {
             settings.addopts = AddOpts::from_args(&words);
