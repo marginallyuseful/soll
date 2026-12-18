@@ -416,8 +416,10 @@ impl<'t> Extractor<'_, 't> {
     }
 
     fn pytest_plugins(&mut self, statement: Node<'t>, value: Node<'t>, chain: &[ScopeRef<'t>]) {
-        if let Some(module) = self.analysis.const_string(value, chain, 0) {
-            self.push_dynamic(&module, statement);
+        if let Some(modules) = self.analysis.const_string(value, chain, 0) {
+            for module in modules.split(',').filter(|module| !module.is_empty()) {
+                self.push_dynamic(module, statement);
+            }
             return;
         }
         let items = self
