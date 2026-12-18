@@ -431,7 +431,9 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
     // the untracked-file subprocess saves ~50-100ms.
     // The --include-untracked flag overrides this, forcing full discovery
     // even in CI-like mode (useful when local untracked files must be included).
-    let mode = if (args.base.is_some() || !args.changed.is_empty()) && !args.include_untracked {
+    let mode = if args.include_untracked {
+        soll_discovery::types::DiscoveryMode::GitAll
+    } else if args.base.is_some() || !args.changed.is_empty() {
         soll_discovery::types::DiscoveryMode::GitTracked
     } else {
         soll_discovery::types::DiscoveryMode::Auto
@@ -1059,10 +1061,16 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
         Some(pv) => pv,
         None => &OsFs,
     };
-    let graph_input = build_graph(
+    let mode = if args.include_untracked {
+        soll_discovery::types::DiscoveryMode::GitAll
+    } else {
+        soll_discovery::types::DiscoveryMode::Auto
+    };
+    let graph_input = build_graph_with_mode(
         &cwd,
         None,
         None,
+        mode,
         GraphBuildOptions {
             vfs,
             plugin_registry: &plugin_registry,

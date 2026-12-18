@@ -42,12 +42,26 @@ fn fixture_with_untracked_file() -> TempDir {
     dir
 }
 
+fn soll_command(root: &Path, args: &[&str]) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_soll"));
+    command.args(args).current_dir(root);
+    command
+}
+
 fn run_soll(root: &Path, args: &[&str]) -> Value {
-    let output = Command::new(env!("CARGO_BIN_EXE_soll"))
-        .args(args)
-        .current_dir(root)
-        .output()
-        .expect("spawn soll binary");
+    envelope(soll_command(root, args))
+}
+
+fn run_soll_outside_ci(root: &Path, args: &[&str]) -> Value {
+    let mut command = soll_command(root, args);
+    for variable in soll_discovery::ci::CI_VARIABLES {
+        command.env_remove(variable);
+    }
+    envelope(command)
+}
+
+fn envelope(mut command: Command) -> Value {
+    let output = command.output().expect("spawn soll binary");
     let stdout = String::from_utf8_lossy(&output.stdout);
     serde_json::from_str(&stdout).unwrap_or_else(|e| {
         panic!(
@@ -125,7 +139,7 @@ fn inspect_default_run_serves_stale_graph_after_untracked_edit() {
     let repo = fixture_with_untracked_file();
     let root = repo.path();
 
-    let warm = run_soll(root, &["inspect", "u.ts"]);
+    let warm = run_soll_outside_ci(root, &["inspect", "u.ts"]);
     assert_eq!(
         inspect_edges(&warm),
         vec![("u.ts".to_owned(), "b.ts".to_owned())]
@@ -133,7 +147,7 @@ fn inspect_default_run_serves_stale_graph_after_untracked_edit() {
 
     std::fs::write(root.join("u.ts"), UNTRACKED_AFTER).unwrap();
 
-    let cached = run_soll(root, &["inspect", "u.ts"]);
+    let cached = run_soll_outside_ci(root, &["inspect", "u.ts"]);
     assert_eq!(
         inspect_edges(&cached),
         vec![("u.ts".to_owned(), "b.ts".to_owned())],
@@ -146,7 +160,7 @@ fn inspect_no_cache_computes_from_working_tree() {
     let repo = fixture_with_untracked_file();
     let root = repo.path();
 
-    let warm = run_soll(root, &["inspect", "u.ts"]);
+    let warm = run_soll_outside_ci(root, &["inspect", "u.ts"]);
     assert_eq!(
         inspect_edges(&warm),
         vec![("u.ts".to_owned(), "b.ts".to_owned())]
@@ -154,7 +168,7 @@ fn inspect_no_cache_computes_from_working_tree() {
 
     std::fs::write(root.join("u.ts"), UNTRACKED_AFTER).unwrap();
 
-    let fresh = run_soll(root, &["inspect", "u.ts", "--no-cache"]);
+    let fresh = run_soll_outside_ci(root, &["inspect", "u.ts", "--no-cache"]);
     assert_eq!(
         inspect_edges(&fresh),
         vec![("u.ts".to_owned(), "c.ts".to_owned())]
@@ -181,7 +195,7 @@ fn inspect_no_cache_does_not_create_cache_directory() {
     let repo = fixture_with_untracked_file();
     let root = repo.path();
 
-    run_soll(root, &["inspect", "u.ts", "--no-cache"]);
+    run_soll_outside_ci(root, &["inspect", "u.ts", "--no-cache"]);
 
     assert!(
         !root.join(".git/soll").exists(),
