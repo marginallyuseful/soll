@@ -212,9 +212,19 @@ impl Default for RustReducer {
     }
 }
 
+fn is_rust_source(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e == "rs")
+}
+
 impl SpecifierReducer for RustReducer {
     fn name(&self) -> &str {
         "Rust"
+    }
+
+    fn resolves_per_importing_file(&self, from_file: &Path) -> bool {
+        is_rust_source(from_file)
     }
 
     /// Resolve a Rust module specifier to a workspace file or external crate.
@@ -240,11 +250,7 @@ impl SpecifierReducer for RustReducer {
         ctx: &mut ReducerContext<'_>,
     ) -> SpecifierResolution {
         // 1. Only handle imports originating from Rust source files.
-        let is_rust = from_file
-            .extension()
-            .and_then(|e| e.to_str())
-            .is_some_and(|e| e == "rs");
-        if !is_rust {
+        if !is_rust_source(from_file) {
             return SpecifierResolution::Skip;
         }
 
