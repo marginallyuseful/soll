@@ -690,5 +690,199 @@
     "find": "\"shared\"",
     "replace": "\"changed\"",
     "pattern": 21
+  },
+  {
+    "id": "raise-src-params---init--",
+    "file": "src/params/__init__.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"src/params/__init__.py module.\"\"\"",
+    "replace": "\"\"\"src/params/__init__.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 22
+  },
+  {
+    "id": "raise-src-params-loader",
+    "file": "src/params/loader.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"src/params/loader.py module.\"\"\"",
+    "replace": "\"\"\"src/params/loader.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 22
+  },
+  {
+    "id": "raise-src-params-target-a",
+    "file": "src/params/target_a.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"src/params/target_a.py module.\"\"\"",
+    "replace": "\"\"\"src/params/target_a.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 22
+  },
+  {
+    "id": "break-params-loader",
+    "file": "src/params/loader.py",
+    "kind": "break-return",
+    "find": "return importlib.import_module(name)",
+    "replace": "return None",
+    "pattern": 22
+  },
+  {
+    "id": "break-params-target-a",
+    "file": "src/params/target_a.py",
+    "kind": "break-return",
+    "find": "return \"a\"",
+    "replace": "return \"changed\"",
+    "pattern": 22
+  },
+  {
+    "id": "raise-src-params-target-b",
+    "file": "src/params/target_b.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"src/params/target_b.py module.\"\"\"",
+    "replace": "\"\"\"src/params/target_b.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 23,
+    "gap": "param-computed-caller"
+  },
+  {
+    "id": "break-params-target-b",
+    "file": "src/params/target_b.py",
+    "kind": "break-return",
+    "find": "return \"b\"",
+    "replace": "return \"changed\"",
+    "pattern": 23,
+    "gap": "param-computed-caller"
+  },
+  {
+    "id": "raise-tests-support-targets",
+    "file": "tests_support/targets.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"tests_support/targets.py module.\"\"\"",
+    "replace": "\"\"\"tests_support/targets.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 23
+  },
+  {
+    "id": "rename-targets-default",
+    "file": "tests_support/targets.py",
+    "kind": "rename-symbol",
+    "find": "\"params.target_b\"",
+    "replace": "\"params.target_missing\"",
+    "pattern": 23
+  },
+  {
+    "id": "raise-src-params-reader",
+    "file": "src/params/reader.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"src/params/reader.py module.\"\"\"",
+    "replace": "\"\"\"src/params/reader.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 24
+  },
+  {
+    "id": "break-params-reader",
+    "file": "src/params/reader.py",
+    "kind": "break-return",
+    "find": "return open(path).read()",
+    "replace": "return \"changed\"",
+    "pattern": 24
+  },
+  {
+    "id": "corrupt-params-settings",
+    "file": "data/settings.json",
+    "kind": "corrupt-data",
+    "find": "\"settings\"}",
+    "replace": "\"settings\"",
+    "pattern": 24
+  },
+  {
+    "id": "corrupt-params-extra",
+    "file": "data/extra.json",
+    "kind": "corrupt-data",
+    "find": "\"extra\"}",
+    "replace": "\"extra\"",
+    "pattern": 24,
+    "gap": "param-computed-caller"
+  },
+  {
+    "id": "raise-src-hiddenpkg---init--",
+    "file": "src/hiddenpkg/__init__.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"src/hiddenpkg/__init__.py module.\"\"\"",
+    "replace": "\"\"\"src/hiddenpkg/__init__.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 25,
+    "gap": "exec-import"
+  },
+  {
+    "id": "raise-src-hiddenpkg-hidden-mod",
+    "file": "src/hiddenpkg/hidden_mod.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"src/hiddenpkg/hidden_mod.py module.\"\"\"",
+    "replace": "\"\"\"src/hiddenpkg/hidden_mod.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 25,
+    "gap": "exec-import"
+  },
+  {
+    "id": "raise-src-hiddenpkg-runner",
+    "file": "src/hiddenpkg/runner.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"src/hiddenpkg/runner.py module.\"\"\"",
+    "replace": "\"\"\"src/hiddenpkg/runner.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 25
+  },
+  {
+    "id": "break-hiddenpkg-hidden-mod",
+    "file": "src/hiddenpkg/hidden_mod.py",
+    "kind": "break-return",
+    "find": "VALUE = \"hidden\"",
+    "replace": "VALUE = \"changed\"",
+    "pattern": 25,
+    "gap": "exec-import"
+  },
+  {
+    "id": "break-hiddenpkg-runner",
+    "file": "src/hiddenpkg/runner.py",
+    "kind": "break-return",
+    "find": "return ns[\"VALUE\"]",
+    "replace": "return \"changed\"",
+    "pattern": 25
+  },
+  {
+    "id": "raise-src-aliaspkg---init--",
+    "file": "src/aliaspkg/__init__.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"src/aliaspkg/__init__.py module.\"\"\"",
+    "replace": "\"\"\"src/aliaspkg/__init__.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 26
+  },
+  {
+    "id": "raise-src-aliaspkg-real-impl",
+    "file": "src/aliaspkg/real_impl.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"src/aliaspkg/real_impl.py module.\"\"\"",
+    "replace": "\"\"\"src/aliaspkg/real_impl.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 26,
+    "gap": "sys-modules-alias"
+  },
+  {
+    "id": "raise-src-aliaspkg-installer",
+    "file": "src/aliaspkg/installer.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"src/aliaspkg/installer.py module.\"\"\"",
+    "replace": "\"\"\"src/aliaspkg/installer.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 26,
+    "gap": "sys-modules-alias"
+  },
+  {
+    "id": "break-aliaspkg-real-impl",
+    "file": "src/aliaspkg/real_impl.py",
+    "kind": "break-return",
+    "find": "return 42",
+    "replace": "return 43",
+    "pattern": 26,
+    "gap": "sys-modules-alias"
+  },
+  {
+    "id": "rename-aliaspkg-installer",
+    "file": "src/aliaspkg/installer.py",
+    "kind": "rename-symbol",
+    "find": "\"aliaspkg.real_impl\"",
+    "replace": "\"aliaspkg.real_missing\"",
+    "pattern": 26,
+    "gap": "sys-modules-alias"
   }
 ]

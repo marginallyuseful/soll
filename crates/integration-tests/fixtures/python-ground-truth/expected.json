@@ -7,6 +7,8 @@
     "tests/chain_tests/test_conftest_override.py",
     "tests/devtools_tests/test_devtools_calc.py",
     "tests/pkg_tests/test_in_pkg.py",
+    "tests/test_alias_a_installs.py",
+    "tests/test_alias_b_only.py",
     "tests/test_basic_math.py",
     "tests/test_chain_a.py",
     "tests/test_chain_b.py",
@@ -14,11 +16,16 @@
     "tests/test_cycle.py",
     "tests/test_data_file.py",
     "tests/test_early_plugin.py",
+    "tests/test_exec_import.py",
     "tests/test_importlib_computed.py",
     "tests/test_importlib_literal.py",
     "tests/test_monkeypatch_string.py",
     "tests/test_ns_plugins.py",
     "tests/test_ns_src.py",
+    "tests/test_params_computed.py",
+    "tests/test_params_literal.py",
+    "tests/test_params_path_computed.py",
+    "tests/test_params_path_literal.py",
     "tests/test_patch_string.py",
     "tests/test_plugin_fixture.py",
     "tests/test_prod_read_config.py",
@@ -31,6 +38,14 @@
     "tests/test_type_checking.py"
   ],
   "mutations": {
+    "break-aliaspkg-real-impl": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_alias_a_installs.py",
+        "tests/test_alias_b_only.py"
+      ],
+      "gap": "sys-modules-alias"
+    },
     "break-basic-add": {
       "outcome": "failed",
       "failing_test_files": [
@@ -93,6 +108,19 @@
         "tests/test_early_plugin.py"
       ]
     },
+    "break-hiddenpkg-hidden-mod": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_exec_import.py"
+      ],
+      "gap": "exec-import"
+    },
+    "break-hiddenpkg-runner": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_exec_import.py"
+      ]
+    },
     "break-nsp-alpha": {
       "outcome": "failed",
       "failing_test_files": [
@@ -104,6 +132,33 @@
       "failing_test_files": [
         "tests/test_ns_plugins.py"
       ]
+    },
+    "break-params-loader": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_params_computed.py",
+        "tests/test_params_literal.py"
+      ]
+    },
+    "break-params-reader": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_params_path_computed.py",
+        "tests/test_params_path_literal.py"
+      ]
+    },
+    "break-params-target-a": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_params_literal.py"
+      ]
+    },
+    "break-params-target-b": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_params_computed.py"
+      ],
+      "gap": "param-computed-caller"
     },
     "break-pkg-tests-init": {
       "outcome": "failed",
@@ -136,6 +191,19 @@
         "tests/test_type_checking.py"
       ]
     },
+    "corrupt-params-extra": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_params_path_computed.py"
+      ],
+      "gap": "param-computed-caller"
+    },
+    "corrupt-params-settings": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_params_path_literal.py"
+      ]
+    },
     "corrupt-prod-config": {
       "outcome": "failed",
       "failing_test_files": [
@@ -165,6 +233,8 @@
         "tests/chain_tests/test_conftest_override.py",
         "tests/devtools_tests/test_devtools_calc.py",
         "tests/pkg_tests/test_in_pkg.py",
+        "tests/test_alias_a_installs.py",
+        "tests/test_alias_b_only.py",
         "tests/test_basic_math.py",
         "tests/test_chain_a.py",
         "tests/test_chain_b.py",
@@ -172,11 +242,16 @@
         "tests/test_cycle.py",
         "tests/test_data_file.py",
         "tests/test_early_plugin.py",
+        "tests/test_exec_import.py",
         "tests/test_importlib_computed.py",
         "tests/test_importlib_literal.py",
         "tests/test_monkeypatch_string.py",
         "tests/test_ns_plugins.py",
         "tests/test_ns_src.py",
+        "tests/test_params_computed.py",
+        "tests/test_params_literal.py",
+        "tests/test_params_path_computed.py",
+        "tests/test_params_path_literal.py",
         "tests/test_patch_string.py",
         "tests/test_plugin_fixture.py",
         "tests/test_prod_read_config.py",
@@ -206,6 +281,29 @@
       "failing_test_files": [
         "tests/test_script_subprocess.py"
       ]
+    },
+    "raise-src-aliaspkg---init--": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_alias_a_installs.py",
+        "tests/test_alias_b_only.py"
+      ]
+    },
+    "raise-src-aliaspkg-installer": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_alias_a_installs.py",
+        "tests/test_alias_b_only.py"
+      ],
+      "gap": "sys-modules-alias"
+    },
+    "raise-src-aliaspkg-real-impl": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_alias_a_installs.py",
+        "tests/test_alias_b_only.py"
+      ],
+      "gap": "sys-modules-alias"
     },
     "raise-src-basic---init--": {
       "outcome": "failed",
@@ -318,11 +416,67 @@
         "tests/test_importlib_computed.py"
       ]
     },
+    "raise-src-hiddenpkg---init--": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_exec_import.py"
+      ],
+      "gap": "exec-import"
+    },
+    "raise-src-hiddenpkg-hidden-mod": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_exec_import.py"
+      ],
+      "gap": "exec-import"
+    },
+    "raise-src-hiddenpkg-runner": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_exec_import.py"
+      ]
+    },
     "raise-src-nsp-alpha": {
       "outcome": "failed",
       "failing_test_files": [
         "tests/test_ns_src.py"
       ]
+    },
+    "raise-src-params---init--": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_params_computed.py",
+        "tests/test_params_literal.py",
+        "tests/test_params_path_computed.py",
+        "tests/test_params_path_literal.py"
+      ]
+    },
+    "raise-src-params-loader": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_params_computed.py",
+        "tests/test_params_literal.py"
+      ]
+    },
+    "raise-src-params-reader": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_params_path_computed.py",
+        "tests/test_params_path_literal.py"
+      ]
+    },
+    "raise-src-params-target-a": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_params_literal.py"
+      ]
+    },
+    "raise-src-params-target-b": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_params_computed.py"
+      ],
+      "gap": "param-computed-caller"
     },
     "raise-src-patchpkg---init--": {
       "outcome": "failed",
@@ -461,6 +615,8 @@
         "tests/chain_tests/test_conftest_override.py",
         "tests/devtools_tests/test_devtools_calc.py",
         "tests/pkg_tests/test_in_pkg.py",
+        "tests/test_alias_a_installs.py",
+        "tests/test_alias_b_only.py",
         "tests/test_basic_math.py",
         "tests/test_chain_a.py",
         "tests/test_chain_b.py",
@@ -468,11 +624,16 @@
         "tests/test_cycle.py",
         "tests/test_data_file.py",
         "tests/test_early_plugin.py",
+        "tests/test_exec_import.py",
         "tests/test_importlib_computed.py",
         "tests/test_importlib_literal.py",
         "tests/test_monkeypatch_string.py",
         "tests/test_ns_plugins.py",
         "tests/test_ns_src.py",
+        "tests/test_params_computed.py",
+        "tests/test_params_literal.py",
+        "tests/test_params_path_computed.py",
+        "tests/test_params_path_literal.py",
         "tests/test_patch_string.py",
         "tests/test_plugin_fixture.py",
         "tests/test_prod_read_config.py",
@@ -494,6 +655,8 @@
         "tests/chain_tests/test_conftest_override.py",
         "tests/devtools_tests/test_devtools_calc.py",
         "tests/pkg_tests/test_in_pkg.py",
+        "tests/test_alias_a_installs.py",
+        "tests/test_alias_b_only.py",
         "tests/test_basic_math.py",
         "tests/test_chain_a.py",
         "tests/test_chain_b.py",
@@ -501,11 +664,16 @@
         "tests/test_cycle.py",
         "tests/test_data_file.py",
         "tests/test_early_plugin.py",
+        "tests/test_exec_import.py",
         "tests/test_importlib_computed.py",
         "tests/test_importlib_literal.py",
         "tests/test_monkeypatch_string.py",
         "tests/test_ns_plugins.py",
         "tests/test_ns_src.py",
+        "tests/test_params_computed.py",
+        "tests/test_params_literal.py",
+        "tests/test_params_path_computed.py",
+        "tests/test_params_path_literal.py",
         "tests/test_patch_string.py",
         "tests/test_plugin_fixture.py",
         "tests/test_prod_read_config.py",
@@ -527,6 +695,8 @@
         "tests/chain_tests/test_conftest_override.py",
         "tests/devtools_tests/test_devtools_calc.py",
         "tests/pkg_tests/test_in_pkg.py",
+        "tests/test_alias_a_installs.py",
+        "tests/test_alias_b_only.py",
         "tests/test_basic_math.py",
         "tests/test_chain_a.py",
         "tests/test_chain_b.py",
@@ -534,11 +704,16 @@
         "tests/test_cycle.py",
         "tests/test_data_file.py",
         "tests/test_early_plugin.py",
+        "tests/test_exec_import.py",
         "tests/test_importlib_computed.py",
         "tests/test_importlib_literal.py",
         "tests/test_monkeypatch_string.py",
         "tests/test_ns_plugins.py",
         "tests/test_ns_src.py",
+        "tests/test_params_computed.py",
+        "tests/test_params_literal.py",
+        "tests/test_params_path_computed.py",
+        "tests/test_params_path_literal.py",
         "tests/test_patch_string.py",
         "tests/test_plugin_fixture.py",
         "tests/test_prod_read_config.py",
@@ -550,6 +725,20 @@
         "tests/test_script_subprocess.py",
         "tests/test_type_checking.py"
       ]
+    },
+    "raise-tests-support-targets": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_params_computed.py"
+      ]
+    },
+    "rename-aliaspkg-installer": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_alias_a_installs.py",
+        "tests/test_alias_b_only.py"
+      ],
+      "gap": "sys-modules-alias"
     },
     "rename-basic-add": {
       "outcome": "failed",
@@ -646,6 +835,8 @@
         "tests/chain_tests/test_conftest_override.py",
         "tests/devtools_tests/test_devtools_calc.py",
         "tests/pkg_tests/test_in_pkg.py",
+        "tests/test_alias_a_installs.py",
+        "tests/test_alias_b_only.py",
         "tests/test_basic_math.py",
         "tests/test_chain_a.py",
         "tests/test_chain_b.py",
@@ -653,11 +844,16 @@
         "tests/test_cycle.py",
         "tests/test_data_file.py",
         "tests/test_early_plugin.py",
+        "tests/test_exec_import.py",
         "tests/test_importlib_computed.py",
         "tests/test_importlib_literal.py",
         "tests/test_monkeypatch_string.py",
         "tests/test_ns_plugins.py",
         "tests/test_ns_src.py",
+        "tests/test_params_computed.py",
+        "tests/test_params_literal.py",
+        "tests/test_params_path_computed.py",
+        "tests/test_params_path_literal.py",
         "tests/test_patch_string.py",
         "tests/test_plugin_fixture.py",
         "tests/test_prod_read_config.py",
@@ -668,6 +864,12 @@
         "tests/test_rel_sibling.py",
         "tests/test_script_subprocess.py",
         "tests/test_type_checking.py"
+      ]
+    },
+    "rename-targets-default": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_params_computed.py"
       ]
     },
     "syntax-chain-mod": {

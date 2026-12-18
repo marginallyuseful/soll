@@ -36,6 +36,11 @@ All code here is synthetic.
 | 19 | Import cycle through a function-level import | `cyc/` |
 | 20 | `sys.path.insert` in a conftest for a non-package directory | `devtools/`, `tests/devtools_tests/conftest.py` |
 | 21 | Test module in a test package that depends on its `__init__.py` | `tests/pkg_tests/` |
+| 22 | Class 2, literal caller: `load("params.target_a")` passes a literal to `importlib.import_module(name)` | `params/loader.py`, `params/target_a.py` |
+| 23 | Class 2, computed caller: the name comes from `os.environ.get` with a default in `tests_support/targets.py` (gap, `"gap": "param-computed-caller"`) | `params/target_b.py` |
+| 24 | Class 2, path parameter: `read_config(path)` calls `open(path)`. One test passes a literal path. The other builds the path from a variable (gap, `"gap": "param-computed-caller"`) | `params/reader.py`, `data/settings.json`, `data/extra.json` |
+| 25 | Class 3, `exec` of a string built from parts. The string imports a module (gap, `"gap": "exec-import"`) | `hiddenpkg/` |
+| 26 | Class 3, `sys.modules` alias. `aliaspkg/installer.py` installs `aliaspkg.alias`. Mutations of `real_impl.py` and `installer.py` carry `"gap": "sys-modules-alias"` | `aliaspkg/` |
 
 ## How the driver counts failures
 
@@ -57,3 +62,9 @@ bun scripts/python-ground-truth.ts --check   # exit 1 when the result differs
 Options: `--jobs N` (default 2), `--only <id>[,<id>]` with `--check` for a debug subset.
 
 The driver fails when the baseline fails, when a control mutation fails a test, or when a non-control mutation fails no test.
+
+## Order dependence of pattern 26
+
+`tests/test_alias_b_only.py` imports `aliaspkg.alias` and does not import `aliaspkg.installer`. It passes only when `tests/test_alias_a_installs.py` ran first in the same pytest session, because that file imports the installer and so writes the `sys.modules` entry. Pytest runs the files in name order, so the A file runs first in a full run. A run of the B file alone fails at collection.
+
+The gap marker on pattern 26 means: the B file fails, and a static import graph has no edge from the B file to `real_impl.py` or `installer.py`. The `__init__.py` mutation of `aliaspkg` has no marker, because the B file imports that package.
