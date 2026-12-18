@@ -162,8 +162,9 @@ impl<'a> PythonResolver<'a> {
 
     /// Resolves a dotted string such as the target of `mock.patch` or `importlib.import_module`.
     ///
-    /// A module target resolves like an `import` statement. For an attribute target, the names
-    /// after the last module are attributes, and the files of each prefix that is a module are added.
+    /// A module target resolves like an `import` statement, and a leading dot makes it relative.
+    /// An attribute target adds each prefix that is a module. The names after it are attributes.
+    /// The part before a colon is the module.
     pub fn resolve_string_target(
         &self,
         importer: &str,
@@ -172,11 +173,17 @@ impl<'a> PythonResolver<'a> {
     ) -> PythonResolution {
         match kind {
             StringTargetKind::Module => self.resolve(importer, dotted, &[]),
-            StringTargetKind::Attribute => self.resolve_longest_module_prefix(importer, dotted),
+            StringTargetKind::Attribute => self.resolve_attribute_target(importer, dotted),
         }
     }
 
-    fn resolve_longest_module_prefix(&self, importer: &str, dotted: &str) -> PythonResolution {
+    fn resolve_attribute_target(&self, importer: &str, dotted: &str) -> PythonResolution {
+        if dotted.starts_with('.') {
+            return self.resolve(importer, dotted, &[]);
+        }
+        if let Some((module, _attributes)) = dotted.split_once(':') {
+            return self.resolve(importer, module, &[]);
+        }
         let segments: Vec<&str> = dotted.split('.').collect();
         let top_level = segments[0];
         let mut search = Search::from_roots(self.index, self.roots);
