@@ -91,6 +91,14 @@ fn beyond_top_level_package() -> PythonResolution {
     }
 }
 
+fn empty_module_name() -> PythonResolution {
+    PythonResolution::Unresolved {
+        reason: UnresolvedReason::EmptyModuleName,
+        files: Vec::new(),
+        compiled: Vec::new(),
+    }
+}
+
 const REPOSITORY_ROOT: &[&str] = &[""];
 
 mod python_resolver {
@@ -1296,6 +1304,31 @@ mod python_resolver {
         }
 
         #[test]
+        fn colon_target_with_an_empty_module_is_not_external() {
+            let repository = repository(&["a/__init__.py"], REPOSITORY_ROOT);
+
+            for target in [":C", ":C.f"] {
+                assert_eq!(
+                    repository.resolve_string_target("tests/t.py", target),
+                    empty_module_name(),
+                    "{target}"
+                );
+            }
+        }
+
+        #[test]
+        fn empty_target_is_not_external() {
+            let repository = repository(&["a/__init__.py"], REPOSITORY_ROOT);
+
+            for kind in [StringTargetKind::Module, StringTargetKind::Attribute] {
+                assert_eq!(
+                    repository.resolve_target("tests/t.py", "", kind),
+                    empty_module_name()
+                );
+            }
+        }
+
+        #[test]
         fn reports_a_compiled_module_and_keeps_the_python_files() {
             let repository = repository(&["a/__init__.py", "a/fast.pyx"], REPOSITORY_ROOT);
 
@@ -1394,6 +1427,14 @@ mod python_resolver {
             assert_eq!(
                 reason.to_string(),
                 "the repository has no module `a.missing`"
+            );
+        }
+
+        #[test]
+        fn names_the_empty_module_name() {
+            assert_eq!(
+                UnresolvedReason::EmptyModuleName.to_string(),
+                "the module name is empty"
             );
         }
 

@@ -42,6 +42,8 @@ pub enum PythonResolution {
 pub enum UnresolvedReason {
     /// `module` is the first dotted name that has no tracked file or directory.
     MissingModule { module: String },
+    /// The dotted name has no module part, as in `:C` or in an empty string.
+    EmptyModuleName,
     /// The dots of a relative import go above each root that contains the importer.
     BeyondTopLevelPackage,
 }
@@ -52,6 +54,7 @@ impl fmt::Display for UnresolvedReason {
             Self::MissingModule { module } => {
                 write!(formatter, "the repository has no module `{module}`")
             }
+            Self::EmptyModuleName => formatter.write_str("the module name is empty"),
             Self::BeyondTopLevelPackage => {
                 formatter.write_str("the relative import goes above the top-level package")
             }
