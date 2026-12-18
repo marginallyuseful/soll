@@ -817,3 +817,158 @@ mod python_subprocess_command_scan {
         assert!(parsed.path_refs().is_empty());
     }
 }
+
+mod python_other_importing_calls {
+    use super::*;
+    use soll_parser::python::{PythonBound, PythonPathAnchor, PythonPathKind};
+
+    fn dynamic(source: &str) -> Vec<String> {
+        parse(source)
+            .imports()
+            .into_iter()
+            .filter(|import| import.is_dynamic)
+            .map(|import| import.specifier)
+            .collect()
+    }
+
+    fn computed_import_class(source: &str) -> Option<PythonSiteClass> {
+        parse(source).site_class(PythonSiteKind::ComputedImport)
+    }
+
+    fn param(function: &str, parameter: &str) -> Option<PythonSiteClass> {
+        Some(PythonSiteClass::Param {
+            function: function.to_string(),
+            parameter: parameter.to_string(),
+        })
+    }
+
+    #[test]
+    fn find_spec_with_a_literal_name_is_a_dynamic_record() {
+        let sources = [
+            "import importlib.util\nimportlib.util.find_spec(\"a.b.c\")\n",
+            "from importlib.util import find_spec\nfind_spec(\"a.b.c\")\n",
+            "from importlib import util\nutil.find_spec(\"a.b.c\")\n",
+        ];
+        for source in sources {
+            assert_eq!(dynamic(source), vec!["a.b.c"], "{source}");
+        }
+    }
+
+    #[test]
+    fn find_spec_with_a_relative_name_uses_the_package() {
+        let source = "import importlib.util\nimportlib.util.find_spec(\".c\", package=\"a.b\")\n";
+        assert_eq!(dynamic(source), vec!["a.b.c"]);
+    }
+
+    #[test]
+    fn find_spec_with_a_computed_name_is_a_site() {
+        let source =
+            "import importlib.util\ndef f(name):\n    return importlib.util.find_spec(name)\n";
+        assert_eq!(computed_import_class(source), param("f", "name"));
+    }
+
+    #[test]
+    fn find_spec_of_another_object_is_not_an_import() {
+        let parsed = parse("finder.find_spec(\"a.b\", None)\n");
+        assert!(parsed.imports().is_empty());
+        assert!(parsed.sites().is_empty());
+    }
+
+    #[test]
+    fn resolve_name_with_a_colon_imports_the_module_before_it() {
+        let source = "import pkgutil\npkgutil.resolve_name(\"a.b.c:f\")\n";
+        assert_eq!(dynamic(source), vec!["a.b.c"]);
+    }
+
+    #[test]
+    fn resolve_name_without_a_colon_imports_each_prefix() {
+        let source = "from pkgutil import resolve_name\nresolve_name(\"a.b.c.f\")\n";
+        assert_eq!(dynamic(source), vec!["a", "a.b", "a.b.c", "a.b.c.f"]);
+    }
+
+    #[test]
+    fn resolve_name_with_a_computed_name_is_a_site() {
+        let source =
+            "import pkgutil\ndef f(name):\n    return pkgutil.resolve_name(\"a.\" + name)\n";
+        assert_eq!(
+            computed_import_class(source),
+            Some(PythonSiteClass::Bounded(PythonBound::Prefix(
+                "a.".to_string()
+            )))
+        );
+    }
+
+    #[test]
+    fn resources_files_with_a_literal_package_is_a_dynamic_record() {
+        let sources = [
+            "import importlib.resources\nimportlib.resources.files(\"a.b\").joinpath(\"d.txt\").read_text()\n",
+            "from importlib.resources import files\nfiles(\"a.b\")\n",
+            "import importlib_resources\nimportlib_resources.files(\"a.b\")\n",
+        ];
+        for source in sources {
+            assert_eq!(dynamic(source), vec!["a.b"], "{source}");
+        }
+    }
+
+    #[test]
+    fn resources_files_with_an_imported_module_needs_no_extra_record() {
+        let source =
+            "import pkg\nfrom importlib.resources import files\nfiles(pkg)\nfiles(__name__)\n";
+        let parsed = parse(source);
+        assert!(parsed.imports().iter().all(|i| !i.is_dynamic));
+        assert!(parsed.sites().is_empty());
+    }
+
+    #[test]
+    fn resources_files_with_a_computed_package_is_a_site() {
+        let source =
+            "from importlib.resources import files\ndef f(package):\n    return files(package)\n";
+        assert_eq!(computed_import_class(source), param("f", "package"));
+    }
+
+    #[test]
+    fn local_function_named_files_is_not_an_import() {
+        let parsed = parse("files(\"a.b\")\n");
+        assert!(parsed.imports().is_empty());
+        assert!(parsed.sites().is_empty());
+    }
+
+    #[test]
+    fn source_file_loader_with_a_literal_path_is_a_reference() {
+        let source = "from importlib.machinery import SourceFileLoader\nSourceFileLoader(\"m\", \"plugins/m.py\").load_module()\n";
+        assert_eq!(
+            parse(source).path_refs(),
+            vec![(
+                PythonPathKind::SpecFromFileLocation,
+                PythonPathAnchor::Cwd,
+                "plugins/m.py".to_string()
+            )]
+        );
+    }
+
+    #[test]
+    fn source_file_loader_with_a_computed_path_is_a_computed_path_site() {
+        let source = "import importlib.machinery\ndef f(path):\n    return importlib.machinery.SourceFileLoader(\"m\", path)\n";
+        assert_eq!(
+            parse(source).site_class(PythonSiteKind::ComputedPath),
+            param("f", "path")
+        );
+    }
+
+    #[test]
+    fn entry_point_lookup_is_an_unbounded_computed_import_site() {
+        let sources = [
+            "from importlib.metadata import entry_points\nentry_points(group=\"g\")\n",
+            "import importlib.metadata\nimportlib.metadata.entry_points()\n",
+            "import importlib_metadata\nimportlib_metadata.entry_points(group=\"g\")\n",
+            "import pkg_resources\npkg_resources.iter_entry_points(\"g\")\n",
+        ];
+        for source in sources {
+            assert_eq!(
+                computed_import_class(source),
+                Some(PythonSiteClass::Unbounded),
+                "{source}"
+            );
+        }
+    }
+}
