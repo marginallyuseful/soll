@@ -25,6 +25,11 @@ pub enum ManifestKind {
     PackageJson,
     /// `Cargo.lock` — recognised for deopt, not precisely diffed (yet).
     CargoLock,
+    /// `BUILD` or `BUILD.bazel` — changes every file of its Bazel package.
+    BazelBuild,
+    /// `MODULE.bazel`, `WORKSPACE`, `.bazelrc`, `*.bzl` and similar files that
+    /// can change any Bazel target.
+    BazelWorkspace,
 }
 
 impl ManifestKind {
@@ -36,7 +41,14 @@ impl ManifestKind {
     /// dependency-field edits this module does not diff precisely (see
     /// [`ManifestKind::is_precise_diff_supported`]).
     pub fn is_lockfile(self) -> bool {
-        !matches!(self, ManifestKind::PackageJson)
+        matches!(
+            self,
+            ManifestKind::PnpmLock
+                | ManifestKind::NpmLock
+                | ManifestKind::YarnLock
+                | ManifestKind::BunLock
+                | ManifestKind::CargoLock
+        )
     }
 
     /// Returns `true` iff `soll_lockfile::parser::parser_for_path` has an
@@ -65,6 +77,10 @@ pub fn classify(path: &Path) -> Option<ManifestKind> {
         "bun.lock" => Some(ManifestKind::BunLock),
         "package.json" => Some(ManifestKind::PackageJson),
         "Cargo.lock" => Some(ManifestKind::CargoLock),
+        "BUILD" | "BUILD.bazel" => Some(ManifestKind::BazelBuild),
+        "MODULE.bazel" | "MODULE.bazel.lock" | "WORKSPACE" | "WORKSPACE.bazel" | ".bazelrc"
+        | ".bazelversion" => Some(ManifestKind::BazelWorkspace),
+        name if name.ends_with(".bzl") => Some(ManifestKind::BazelWorkspace),
         _ => None,
     }
 }
@@ -82,6 +98,10 @@ pub enum DeoptScope {
     /// Only files whose repo-relative path starts with this prefix (the
     /// manifest's parent directory) are covered.
     Package(String),
+    /// Files of the Bazel package rooted at this directory: the directory
+    /// and its subdirectories, excluding subdirectories that have their own
+    /// `BUILD` or `BUILD.bazel`. The empty string is the repository root.
+    BazelPackage(String),
 }
 
 /// A conservative-deopt record: a manifest change soll could not diff
@@ -109,6 +129,19 @@ fn deopt_scope_for(path: &Path) -> DeoptScope {
         }
         _ => DeoptScope::Workspace,
     }
+}
+
+/// Returns `true` iff the root-relative directory `dir` under `root` has a
+/// `BUILD` or `BUILD.bazel` file, i.e. it is the root of a Bazel package.
+pub fn is_bazel_package_dir(root: &Path, dir: &str) -> bool {
+    let directory = root.join(dir);
+    directory.join("BUILD.bazel").is_file() || directory.join("BUILD").is_file()
+}
+
+fn parent_dir(path: &Path) -> String {
+    path.parent()
+        .map(|parent| parent.display().to_string())
+        .unwrap_or_default()
 }
 
 /// The result of resolving a set of changed paths for manifest handling:
@@ -154,6 +187,27 @@ pub fn resolve_manifest_changes(
         let Some(kind) = classify(path) else {
             continue;
         };
+        match kind {
+            ManifestKind::BazelBuild => {
+                resolution.deopts.push(Deopt {
+                    reason: "bazel BUILD file changed".to_string(),
+                    path: path.display().to_string(),
+                    scope: DeoptScope::BazelPackage(parent_dir(path)),
+                    precise: false,
+                });
+                continue;
+            }
+            ManifestKind::BazelWorkspace => {
+                resolution.deopts.push(Deopt {
+                    reason: "bazel workspace configuration changed".to_string(),
+                    path: path.display().to_string(),
+                    scope: DeoptScope::Workspace,
+                    precise: false,
+                });
+                continue;
+            }
+            _ => {}
+        }
         if !kind.is_precise_diff_supported() {
             resolution.deopts.push(Deopt {
                 reason: "precise diffing not supported for this manifest kind".to_string(),
@@ -270,6 +324,91 @@ mod tests {
     #[test]
     fn classify_returns_none_for_non_manifest_path() {
         assert_eq!(classify(Path::new("src/a.ts")), None);
+    }
+
+    #[test]
+    fn classify_recognises_bazel_build_files() {
+        assert_eq!(
+            classify(Path::new("pkg/BUILD")),
+            Some(ManifestKind::BazelBuild)
+        );
+        assert_eq!(
+            classify(Path::new("pkg/BUILD.bazel")),
+            Some(ManifestKind::BazelBuild)
+        );
+    }
+
+    #[test]
+    fn classify_recognises_bazel_workspace_files() {
+        for name in [
+            "MODULE.bazel",
+            "MODULE.bazel.lock",
+            "WORKSPACE",
+            "WORKSPACE.bazel",
+            ".bazelrc",
+            ".bazelversion",
+            "tools/defs.bzl",
+        ] {
+            assert_eq!(
+                classify(Path::new(name)),
+                Some(ManifestKind::BazelWorkspace),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn classify_ignores_files_that_only_resemble_bazel_files() {
+        assert_eq!(classify(Path::new("BUILD.md")), None);
+        assert_eq!(classify(Path::new("defs.bzl.ts")), None);
+    }
+
+    #[test]
+    fn bazel_files_are_not_lockfiles() {
+        assert!(!ManifestKind::BazelBuild.is_lockfile());
+        assert!(!ManifestKind::BazelWorkspace.is_lockfile());
+    }
+
+    #[test]
+    fn resolve_manifest_changes_build_file_deopts_to_its_bazel_package() {
+        let changed = vec![PathBuf::from("pkg/foo/BUILD.bazel")];
+        let resolution = resolve_manifest_changes(&changed, &|_| None, &|_| None);
+        assert_eq!(resolution.deopts.len(), 1);
+        assert_eq!(
+            resolution.deopts[0].scope,
+            DeoptScope::BazelPackage("pkg/foo".to_string())
+        );
+    }
+
+    #[test]
+    fn resolve_manifest_changes_root_build_file_deopts_to_the_root_package() {
+        let changed = vec![PathBuf::from("BUILD")];
+        let resolution = resolve_manifest_changes(&changed, &|_| None, &|_| None);
+        assert_eq!(
+            resolution.deopts[0].scope,
+            DeoptScope::BazelPackage(String::new())
+        );
+    }
+
+    #[test]
+    fn resolve_manifest_changes_nested_bzl_file_deopts_to_workspace_with_reason() {
+        let changed = vec![PathBuf::from("pkg/foo/rules.bzl")];
+        let resolution = resolve_manifest_changes(&changed, &|_| None, &|_| None);
+        assert_eq!(resolution.deopts.len(), 1);
+        assert_eq!(resolution.deopts[0].scope, DeoptScope::Workspace);
+        assert!(!resolution.deopts[0].reason.is_empty());
+    }
+
+    #[test]
+    fn is_bazel_package_dir_detects_build_files() {
+        let dir = tempfile::TempDir::new().unwrap();
+        std::fs::create_dir_all(dir.path().join("a/b")).unwrap();
+        std::fs::create_dir_all(dir.path().join("c")).unwrap();
+        std::fs::write(dir.path().join("a/BUILD"), "").unwrap();
+        std::fs::write(dir.path().join("c/BUILD.bazel"), "").unwrap();
+        assert!(is_bazel_package_dir(dir.path(), "a"));
+        assert!(is_bazel_package_dir(dir.path(), "c"));
+        assert!(!is_bazel_package_dir(dir.path(), "a/b"));
     }
 
     #[test]

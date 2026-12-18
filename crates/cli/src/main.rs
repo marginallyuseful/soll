@@ -572,7 +572,9 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
     // every file covered by each deopt's scope (workspace or package-prefix)
     // on top of the BFS result, rather than pruning. `apply_deopts` is shared
     // with the napi bindings so both paths resolve deopt scopes identically.
-    affected.apply_deopts(graph, &deopts);
+    affected.apply_deopts_with_packages(graph, &deopts, &|dir| {
+        soll_lockfile::manifest::is_bazel_package_dir(&graph_input.root, dir)
+    });
     let affected_ms = affected_start.elapsed().as_millis() as u64;
 
     // Plugin projection dispatch: when a plugin name is provided, delegate to

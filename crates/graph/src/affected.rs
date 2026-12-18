@@ -54,6 +54,24 @@ pub struct AffectedSet {
     files: HashSet<FileId>,
 }
 
+fn in_bazel_package(
+    path: &str,
+    package_dir: &str,
+    is_package_root: &mut dyn FnMut(&str) -> bool,
+) -> bool {
+    if !package_dir.is_empty() && !path.starts_with(&format!("{package_dir}/")) {
+        return false;
+    }
+    let mut directory = path.rsplit_once('/').map_or("", |(parent, _)| parent);
+    while directory != package_dir {
+        if is_package_root(directory) {
+            return false;
+        }
+        directory = directory.rsplit_once('/').map_or("", |(parent, _)| parent);
+    }
+    true
+}
+
 impl AffectedSet {
     /// Computes the affected set from both changed source files and changed external packages.
     ///
@@ -326,8 +344,39 @@ impl AffectedSet {
     /// Centralizes deopt-scope resolution so every caller (CLI, napi) applies
     /// deopts identically.
     pub fn apply_deopts(&mut self, graph: &ImportGraph, deopts: &[soll_lockfile::manifest::Deopt]) {
+        self.apply_deopts_with_packages(graph, deopts, &|_| false);
+    }
+
+    /// Like [`apply_deopts`](AffectedSet::apply_deopts), and resolves
+    /// `BazelPackage` scopes exactly.
+    ///
+    /// `is_package_root` receives a root-relative directory and returns
+    /// `true` iff it has its own `BUILD` or `BUILD.bazel`. A file belongs to
+    /// the changed Bazel package only when no directory between the package
+    /// root (exclusive) and the file is itself a package root. The graph has
+    /// no knowledge of build files on disk, so the caller supplies this
+    /// predicate; `apply_deopts` passes one that never matches, which
+    /// over-selects nested packages and stays sound.
+    pub fn apply_deopts_with_packages(
+        &mut self,
+        graph: &ImportGraph,
+        deopts: &[soll_lockfile::manifest::Deopt],
+        is_package_root: &dyn Fn(&str) -> bool,
+    ) {
+        let mut package_root_cache: HashMap<String, bool> = HashMap::new();
         for deopt in deopts {
             let seeds: Vec<FileId> = match &deopt.scope {
+                soll_lockfile::manifest::DeoptScope::BazelPackage(dir) => graph
+                    .nodes()
+                    .filter(|n| {
+                        in_bazel_package(n.path.as_str(), dir, &mut |candidate| {
+                            *package_root_cache
+                                .entry(candidate.to_string())
+                                .or_insert_with(|| is_package_root(candidate))
+                        })
+                    })
+                    .map(|n| n.file_id)
+                    .collect(),
                 soll_lockfile::manifest::DeoptScope::Workspace => {
                     graph.nodes().map(|n| n.file_id).collect()
                 }
