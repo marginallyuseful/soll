@@ -191,9 +191,9 @@ impl<'a> PythonResolver<'a> {
         }
     }
 
-    /// Resolves the target of `python -m <dotted>`.
+    /// Resolves the target of `python -m <dotted>` or `runpy.run_module(<dotted>)`.
     ///
-    /// `python -m` runs the `__main__` module of a package, and an import does not.
+    /// Both run the `__main__` module of a package, and an import does not.
     pub fn resolve_main_module(&self, importer: &str, dotted: &str) -> PythonResolution {
         let mut search = match self.search_module(importer, dotted) {
             Ok(search) => search,
