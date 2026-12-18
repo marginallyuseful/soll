@@ -278,10 +278,11 @@ impl RootDiscovery<'_> {
         package: &str,
         directory: &str,
     ) {
-        let root = join("", directory)
-            .and_then(|directory| root_of_package_directory(package, &directory));
-        match root {
-            Some(root) => self.add_directory(project, &root),
+        let Some(package_directory) = join(project, directory) else {
+            return;
+        };
+        match root_of_package_directory(package, &package_directory) {
+            Some(root) => self.add_root(root),
             None => self.report(
                 ErrorCode::WorkspaceDiscoveryFailed,
                 project_file,
