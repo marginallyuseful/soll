@@ -234,6 +234,9 @@ impl RootDiscovery<'_> {
                 for (package, directory) in setup_cfg_package_dir(&content) {
                     self.add_package_directory(project, project_file, package, directory);
                 }
+                for directory in setup_cfg_find_where(&content) {
+                    self.add_directory(project, directory);
+                }
             }
             _ => self.visit_setup_py(project_file, &content),
         }
@@ -503,8 +506,26 @@ fn strings_at<'t>(manifest: &'t toml::Table, path: &[&str]) -> impl Iterator<Ite
 }
 
 fn setup_cfg_package_dir(content: &str) -> Vec<(&str, &str)> {
-    let mut in_options = false;
-    let mut in_package_dir = false;
+    setup_cfg_values(content, "options", "package_dir")
+        .into_iter()
+        .flat_map(|value| value.split(','))
+        .filter_map(|entry| entry.split_once('='))
+        .map(|(package, directory)| (package.trim(), directory.trim()))
+        .collect()
+}
+
+fn setup_cfg_find_where(content: &str) -> Vec<&str> {
+    setup_cfg_values(content, "options.packages.find", "where")
+        .into_iter()
+        .flat_map(|value| value.split(','))
+        .map(str::trim)
+        .filter(|directory| !directory.is_empty())
+        .collect()
+}
+
+fn setup_cfg_values<'c>(content: &'c str, section: &str, key: &str) -> Vec<&'c str> {
+    let mut in_section = false;
+    let mut in_key = false;
     let mut values = Vec::new();
     for line in content.lines() {
         let text = line.trim();
@@ -512,25 +533,20 @@ fn setup_cfg_package_dir(content: &str) -> Vec<(&str, &str)> {
             continue;
         }
         if line.starts_with([' ', '\t']) {
-            if in_package_dir {
+            if in_key {
                 values.push(text);
             }
             continue;
         }
-        in_package_dir = false;
-        if let Some(section) = text.strip_prefix('[') {
-            in_options = section.trim_end_matches(']').trim() == "options";
-        } else if let Some((key, value)) = text.split_once(['=', ':']) {
-            in_package_dir = in_options && key.trim() == "package_dir";
-            if in_package_dir {
+        in_key = false;
+        if let Some(name) = text.strip_prefix('[') {
+            in_section = name.trim_end_matches(']').trim() == section;
+        } else if let Some((name, value)) = text.split_once(['=', ':']) {
+            in_key = in_section && name.trim() == key;
+            if in_key {
                 values.push(value.trim());
             }
         }
     }
     values
-        .into_iter()
-        .flat_map(|value| value.split(','))
-        .filter_map(|entry| entry.split_once('='))
-        .map(|(package, directory)| (package.trim(), directory.trim()))
-        .collect()
 }

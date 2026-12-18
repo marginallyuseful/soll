@@ -546,7 +546,7 @@ mod python_roots {
             NO_EXTRA_ROOTS,
         );
 
-        assert_eq!(layout.roots(), ["", "proj", "proj/lib"]);
+        assert_eq!(layout.roots(), ["", "proj", "proj/lib", "proj/other"]);
     }
 
     #[test]
