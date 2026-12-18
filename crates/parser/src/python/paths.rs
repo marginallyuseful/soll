@@ -142,6 +142,11 @@ impl<'t> Analysis<'t> {
         ) else {
             return PathEval::Unknown;
         };
+        if text(attribute, self.source) == "__file__" {
+            if let Some(module) = self.imported_module(object, chain) {
+                return PathEval::Repo(PathValue::new(PythonPathAnchor::ModuleFile(module)));
+            }
+        }
         match self.eval_path(object, chain, depth + 1) {
             PathEval::External => PathEval::External,
             PathEval::Repo(value) if text(attribute, self.source) == "parent" => {

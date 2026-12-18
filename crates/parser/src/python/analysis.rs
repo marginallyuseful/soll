@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use tree_sitter::Node;
 
+use super::imports::compact;
 use super::syntax::{field_children, named_children, text};
 
 const TABLE_MUTATORS: &[&str] = &[
@@ -52,6 +53,7 @@ pub(super) struct ScopeRef<'t> {
 pub(super) enum Binding<'t> {
     Assign(Node<'t>),
     Param { function: String },
+    Import { module: String },
     Loop(Node<'t>),
     With(Node<'t>),
     Other,
@@ -131,6 +133,33 @@ impl<'t> Analysis<'t> {
             }
         }
         None
+    }
+
+    pub(super) fn imported_module(&self, node: Node<'t>, chain: &[ScopeRef<'t>]) -> Option<String> {
+        let mut attributes = Vec::new();
+        let mut root = node;
+        while root.kind() == "attribute" {
+            attributes.push(text(root.child_by_field_name("attribute")?, self.source));
+            root = root.child_by_field_name("object")?;
+        }
+        if root.kind() != "identifier" || self.is_reassigned(text(root, self.source)) {
+            return None;
+        }
+        let (_, bindings) = self.lookup(text(root, self.source), chain)?;
+        let Some(Binding::Import { module }) = bindings.first() else {
+            return None;
+        };
+        let same_module = bindings
+            .iter()
+            .all(|binding| matches!(binding, Binding::Import { module: other } if other == module));
+        same_module.then(|| {
+            attributes
+                .iter()
+                .rev()
+                .fold(module.clone(), |path, attribute| {
+                    format!("{path}.{attribute}")
+                })
+        })
     }
 
     pub(super) fn dotted_names(&self, node: Node<'t>) -> Option<Vec<String>> {
@@ -402,17 +431,42 @@ impl<'t> Analysis<'t> {
     }
 
     fn bind_imports(&self, statement: Node<'t>, index: &mut ScopeIndex<'t>) {
+        let from_module = match statement.kind() {
+            "import_statement" => None,
+            "future_import_statement" => Some("__future__".to_string()),
+            _ => match statement.child_by_field_name("module_name") {
+                Some(module) => Some(compact(text(module, self.source))),
+                None => return,
+            },
+        };
         for name in field_children(statement, "name") {
-            let bound = match name.kind() {
-                "aliased_import" => name.child_by_field_name("alias"),
-                "dotted_name" if statement.kind() == "import_statement" => {
-                    named_children(name).into_iter().next()
+            let imported =
+                |node: Option<Node<'t>>| node.map(|node| compact(text(node, self.source)));
+            let (bound, module) = match (name.kind(), &from_module) {
+                ("aliased_import", None) => (
+                    name.child_by_field_name("alias"),
+                    imported(name.child_by_field_name("name")),
+                ),
+                ("aliased_import", Some(from)) => (
+                    name.child_by_field_name("alias"),
+                    imported(name.child_by_field_name("name"))
+                        .map(|module| join_module(from, &module)),
+                ),
+                ("dotted_name", None) => {
+                    let first = named_children(name).into_iter().next();
+                    (
+                        first,
+                        first.map(|first| text(first, self.source).to_string()),
+                    )
                 }
-                "dotted_name" => Some(name),
-                _ => None,
+                ("dotted_name", Some(from)) => (
+                    Some(name),
+                    imported(Some(name)).map(|module| join_module(from, &module)),
+                ),
+                _ => continue,
             };
-            if let Some(bound) = bound {
-                self.bind(index, bound, Binding::Other);
+            if let (Some(bound), Some(module)) = (bound, module) {
+                self.bind(index, bound, Binding::Import { module });
             }
         }
     }
@@ -513,6 +567,14 @@ impl<'t> Analysis<'t> {
                 }
             }
         }
+    }
+}
+
+fn join_module(from: &str, imported: &str) -> String {
+    if from.ends_with('.') {
+        format!("{from}{imported}")
+    } else {
+        format!("{from}.{imported}")
     }
 }
 

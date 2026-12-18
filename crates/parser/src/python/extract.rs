@@ -198,7 +198,7 @@ impl<'t> Extractor<'_, 't> {
         let span = span_of(node);
         self.path_refs.push(PythonPathRef {
             kind,
-            anchor: path.anchor,
+            anchor: path.anchor.clone(),
             path: path.relative_path(),
             start: span.start,
             end: span.end,

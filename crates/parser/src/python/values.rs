@@ -216,7 +216,7 @@ impl<'t> Analysis<'t> {
             Binding::Assign(source) | Binding::Loop(source) | Binding::With(source) => {
                 self.find_param(*source, scope, depth + 1)
             }
-            Binding::Other => None,
+            Binding::Other | Binding::Import { .. } => None,
         })
     }
 

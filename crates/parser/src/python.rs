@@ -49,11 +49,14 @@ pub enum PythonPathKind {
     SysPathInsert,
 }
 
-/// The base of a path reference: the directory of the file or the working directory.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// The base of a path reference: the directory of the file, the working directory or the file of an imported module.
+///
+/// `ModuleFile` has the dotted module name. Its path is relative to that file: `.` is the file and `..` is its directory.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PythonPathAnchor {
     FileDir,
     Cwd,
+    ModuleFile(String),
 }
 
 /// A repository path that the parser evaluated statically, normalised and relative to its anchor.

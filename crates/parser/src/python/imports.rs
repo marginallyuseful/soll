@@ -109,6 +109,6 @@ fn from_import_binding(name: Node<'_>, source: &str) -> Option<(String, String)>
     }
 }
 
-fn compact(raw: &str) -> String {
+pub(super) fn compact(raw: &str) -> String {
     raw.split_whitespace().collect()
 }
