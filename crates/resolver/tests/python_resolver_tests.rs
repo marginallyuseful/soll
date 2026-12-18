@@ -474,6 +474,23 @@ mod python_resolver {
         }
 
         #[test]
+        fn with_a_relative_specifier_adds_no_init_of_the_package_that_the_dots_name() {
+            let repository = repository(
+                &["a/__init__.py", "a/mod.py", "a/ns/inner.py"],
+                REPOSITORY_ROOT,
+            );
+
+            assert_eq!(
+                repository.resolve_star("a/ns/inner.py", ".."),
+                files(&["a/mod.py"])
+            );
+            assert_eq!(
+                repository.resolve("a/ns/inner.py", "..", &["mod"]),
+                files(&["a/mod.py"])
+            );
+        }
+
+        #[test]
         fn adds_no_file_for_a_subdirectory_without_an_init() {
             let repository =
                 repository(&["a/__init__.py", "a/mod.py", "a/ns/x.py"], REPOSITORY_ROOT);
