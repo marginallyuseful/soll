@@ -1415,6 +1415,95 @@ mod python_resolver {
         }
     }
 
+    mod identifier_normalization {
+        use super::*;
+
+        const FULLWIDTH_FOO: &str = "ｆｏｏ";
+        const FULLWIDTH_PKG: &str = "ｐkg";
+        const FULLWIDTH_MOD: &str = "ｍod";
+        const FULLWIDTH_NUMPY: &str = "ｎｕｍｐｙ";
+
+        fn repository_with_foo_and_pkg() -> Repository {
+            repository(
+                &["foo.py", "pkg/__init__.py", "pkg/mod.py"],
+                REPOSITORY_ROOT,
+            )
+        }
+
+        #[test]
+        fn statement_names_use_nfkc_and_string_targets_do_not() {
+            let repository = repository_with_foo_and_pkg();
+
+            assert_eq!(
+                repository.resolve("m.py", FULLWIDTH_FOO, &[]),
+                files(&["foo.py"])
+            );
+            assert_eq!(
+                repository.resolve("m.py", FULLWIDTH_PKG, &[FULLWIDTH_MOD]),
+                files(&["pkg/__init__.py", "pkg/mod.py"])
+            );
+            assert_eq!(
+                repository.resolve_module_target("m.py", FULLWIDTH_FOO),
+                external(FULLWIDTH_FOO)
+            );
+        }
+
+        #[test]
+        fn string_targets_of_each_kind_keep_the_name_unchanged() {
+            let repository = repository_with_foo_and_pkg();
+            let colon_target = format!("{FULLWIDTH_FOO}:C");
+            let dotted_target = format!("{FULLWIDTH_PKG}.mod.C");
+
+            assert_eq!(
+                repository.resolve_string_target("m.py", FULLWIDTH_FOO),
+                external(FULLWIDTH_FOO)
+            );
+            assert_eq!(
+                repository.resolve_string_target("m.py", &colon_target),
+                external(FULLWIDTH_FOO)
+            );
+            assert_eq!(
+                repository.resolve_string_target("m.py", &dotted_target),
+                external(FULLWIDTH_PKG)
+            );
+            assert_eq!(
+                repository.resolve_main_module("m.py", FULLWIDTH_FOO),
+                external(FULLWIDTH_FOO)
+            );
+        }
+
+        #[test]
+        fn star_import_uses_nfkc() {
+            let repository = repository_with_foo_and_pkg();
+
+            assert_eq!(
+                repository.resolve_star("m.py", FULLWIDTH_PKG),
+                files(&["pkg/__init__.py", "pkg/mod.py"])
+            );
+        }
+
+        #[test]
+        fn relative_import_uses_nfkc() {
+            let repository = repository_with_foo_and_pkg();
+            let specifier = format!(".{FULLWIDTH_MOD}");
+
+            assert_eq!(
+                repository.resolve("pkg/__init__.py", &specifier, &[]),
+                files(&["pkg/mod.py"])
+            );
+        }
+
+        #[test]
+        fn external_import_reports_the_normalized_top_level_name() {
+            let repository = repository_with_foo_and_pkg();
+
+            assert_eq!(
+                repository.resolve("m.py", FULLWIDTH_NUMPY, &[]),
+                external("numpy")
+            );
+        }
+    }
+
     mod unresolved_reason {
         use super::*;
 
