@@ -1,3 +1,5 @@
+#![allow(dead_code)]
+
 use soll_core::vfs::MemoryFs;
 use soll_pytest_config::PytestProjects;
 use std::path::Path;

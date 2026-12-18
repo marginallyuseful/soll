@@ -64,7 +64,7 @@ fn pythonpath_entries_are_relative_to_the_config_directory() {
 #[test]
 fn pythonpath_entries_outside_the_repository_are_dropped() {
     let p = projects(&[("pytest.ini", "[pytest]\npythonpath = ../outside .\n")]);
-    assert_eq!(p.sys_path_roots("test_x.py"), vec![".", "."][..1].to_vec());
+    assert_eq!(p.sys_path_roots("test_x.py"), vec!["."]);
 }
 
 #[test]
