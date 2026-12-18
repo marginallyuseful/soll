@@ -80,6 +80,9 @@ pub struct PythonResolver<'a> {
 
 impl<'a> PythonResolver<'a> {
     /// Creates a resolver. `roots` are root-relative directories. `""` is the repository root.
+    ///
+    /// Python puts the directory of a script first on `sys.path`. For a script, the caller adds
+    /// that directory to `roots`.
     pub fn new(index: &'a PythonModuleIndex, roots: &'a [String]) -> Self {
         Self { index, roots }
     }
