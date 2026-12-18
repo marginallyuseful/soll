@@ -258,10 +258,8 @@ function moduleId(testFile: string): string {
 }
 
 /**
- * Map a testcase to its test file. A normal case has the dotted file path in
- * `classname`, maybe followed by class names. A collection error has an empty
- * `classname` and the dotted id of a file or a directory in `name`. Only the
- * directory id of a collection error maps to many files. No match gives [].
+ * Map a testcase to its test file with the dotted id in `classname`, or in `name` for a collection error.
+ * Only the directory id of a collection error maps to many files. No match gives [].
  */
 export function casePaths(c: Case, testFiles: string[]): string[] {
   if (c.classname === "") {
