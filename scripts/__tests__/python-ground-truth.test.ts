@@ -1,0 +1,635 @@
+import { describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import * as driver from "../python-ground-truth";
+import type { Expected, Mutation, MutationResult, RunOutput } from "../python-ground-truth";
+
+const TEST_FILES = ["tests/test_a.py", "tests/test_b.py", "tests/sub/test_c.py"];
+
+function tempDir(): string {
+  return mkdtempSync(join(tmpdir(), "pygt-unit-"));
+}
+
+function writeTree(root: string, files: Record<string, string>): void {
+  for (const [rel, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, rel)), { recursive: true });
+    writeFileSync(join(root, rel), text);
+  }
+}
+
+function junit(cases: string[]): string {
+  return `<?xml version="1.0" encoding="utf-8"?><testsuites><testsuite name="pytest">${cases.join("")}</testsuite></testsuites>`;
+}
+
+function passed(classname: string, name = "test_x"): string {
+  return `<testcase classname="${classname}" name="${name}" time="0.001" />`;
+}
+
+function failed(classname: string, name = "test_x"): string {
+  return `<testcase classname="${classname}" name="${name}" time="0.001"><failure message="boom">trace</failure></testcase>`;
+}
+
+function skipped(classname: string, name = "test_x"): string {
+  return `<testcase classname="${classname}" name="${name}" time="0.001"><skipped type="pytest.skip" message="why">skip</skipped></testcase>`;
+}
+
+function run(overrides: Partial<RunOutput>): RunOutput {
+  return { exitCode: 0, xml: null, log: "", ...overrides };
+}
+
+function mutation(overrides: Partial<Mutation>): Mutation {
+  return {
+    id: "m",
+    file: "src/a.py",
+    kind: "break-return",
+    find: "x",
+    replace: "y",
+    pattern: 1,
+    ...overrides,
+  };
+}
+
+const ALL_PASS = junit([
+  passed("tests.test_a"),
+  passed("tests.test_b"),
+  passed("tests.sub.test_c"),
+]);
+
+describe("parseArgs", () => {
+  test("rejects a jobs value that is not a number", () => {
+    expect(() => driver.parseArgs(["--check", "--jobs", "abc"])).toThrow(/--jobs/);
+  });
+
+  test("rejects a jobs value of zero", () => {
+    expect(() => driver.parseArgs(["--check", "--jobs", "0"])).toThrow(/--jobs/);
+  });
+
+  test("rejects --only without a value", () => {
+    expect(() => driver.parseArgs(["--check", "--only"])).toThrow(/--only needs a value/);
+  });
+
+  test("rejects --write together with --only", () => {
+    expect(() => driver.parseArgs(["--write", "--only", "a"])).toThrow(
+      /--write cannot be combined with --only/,
+    );
+  });
+
+  test("uses a timeout of 120 seconds by default", () => {
+    expect((driver.parseArgs(["--check"]) as { timeout?: number }).timeout).toBe(120);
+  });
+
+  test("reads --timeout", () => {
+    expect((driver.parseArgs(["--check", "--timeout", "5"]) as { timeout?: number }).timeout).toBe(
+      5,
+    );
+  });
+
+  test("rejects a timeout that is not a positive integer", () => {
+    expect(() => driver.parseArgs(["--check", "--timeout", "0"])).toThrow(/--timeout/);
+    expect(() => driver.parseArgs(["--check", "--timeout", "x"])).toThrow(/--timeout/);
+  });
+});
+
+describe("selectMutations", () => {
+  test("names an unknown id from --only", () => {
+    const all = [mutation({ id: "a" }), mutation({ id: "b" })];
+    expect(() => driver.selectMutations(all, ["a", "nope"])).toThrow(/unknown mutation id: nope/);
+  });
+
+  test("keeps the known ids", () => {
+    const all = [mutation({ id: "a" }), mutation({ id: "b" })];
+    expect(driver.selectMutations(all, ["b"]).map((m) => m.id)).toEqual(["b"]);
+  });
+});
+
+describe("listTestFiles", () => {
+  test("lists test_*.py and *_test.py, and skips helpers", () => {
+    const repo = tempDir();
+    writeTree(repo, {
+      "tests/test_a.py": "",
+      "tests/b_test.py": "",
+      "tests/helpers.py": "",
+      "tests/conftest.py": "",
+      "tests/sub/test_c.py": "",
+      "tests/sub/c_helper.py": "",
+    });
+    expect(driver.listTestFiles(repo)).toEqual([
+      "tests/b_test.py",
+      "tests/sub/test_c.py",
+      "tests/test_a.py",
+    ]);
+  });
+
+  test("lists doctest text files under docs", () => {
+    const repo = tempDir();
+    writeTree(repo, {
+      "tests/test_a.py": "",
+      "docs/usage.rst": "",
+      "docs/nested/more.rst": "",
+      "docs/notes.txt": "",
+    });
+    expect(driver.listTestFiles(repo)).toEqual([
+      "docs/nested/more.rst",
+      "docs/usage.rst",
+      "tests/test_a.py",
+    ]);
+  });
+});
+
+describe("casePaths", () => {
+  test("does not map a testcase of an unlisted module to every file under its directory", () => {
+    expect(
+      driver.casePaths(
+        { classname: "tests.helpers_test", name: "test_x", status: "failed" },
+        TEST_FILES,
+      ),
+    ).toEqual([]);
+  });
+
+  test("maps a class based testcase to its file", () => {
+    expect(
+      driver.casePaths(
+        { classname: "tests.test_a.TestOuter.TestInner", name: "test_x", status: "passed" },
+        TEST_FILES,
+      ),
+    ).toEqual(["tests/test_a.py"]);
+  });
+
+  test("maps a testcase in a subdirectory", () => {
+    expect(
+      driver.casePaths(
+        { classname: "tests.sub.test_c", name: "test_x", status: "passed" },
+        TEST_FILES,
+      ),
+    ).toEqual(["tests/sub/test_c.py"]);
+  });
+
+  test("maps a collection error of a file", () => {
+    expect(
+      driver.casePaths({ classname: "", name: "tests.test_a", status: "failed" }, TEST_FILES),
+    ).toEqual(["tests/test_a.py"]);
+  });
+
+  test("maps a collection error of a directory to the files under it", () => {
+    expect(
+      driver.casePaths({ classname: "", name: "tests.sub", status: "failed" }, TEST_FILES),
+    ).toEqual(["tests/sub/test_c.py"]);
+  });
+
+  test("maps a doctest text file", () => {
+    const files = [...TEST_FILES, "docs/usage.rst"];
+    expect(
+      driver.casePaths({ classname: "docs.usage.rst", name: "usage.rst", status: "failed" }, files),
+    ).toEqual(["docs/usage.rst"]);
+  });
+
+  test("returns no file for a testcase without an id", () => {
+    expect(driver.casePaths({ classname: "", name: "", status: "failed" }, TEST_FILES)).toEqual([]);
+  });
+
+  test("returns no file for a directory prefix of a non-empty classname", () => {
+    expect(
+      driver.casePaths({ classname: "tests.sub", name: "test_x", status: "failed" }, TEST_FILES),
+    ).toEqual([]);
+  });
+});
+
+describe("xmlDecode", () => {
+  test("decodes numeric entities", () => {
+    expect(driver.xmlDecode("a&#46;b&#x2E;c&#10;d")).toBe("a.b.c\nd");
+  });
+
+  test("does not decode twice", () => {
+    expect(driver.xmlDecode("&amp;#46;")).toBe("&#46;");
+  });
+});
+
+describe("parseJunit", () => {
+  test("reads the status of each testcase", () => {
+    const cases = driver.parseJunit(
+      junit([passed("tests.test_a"), failed("tests.test_b"), skipped("tests.sub.test_c")]),
+    );
+    expect(cases.map((c) => c.status)).toEqual(["passed", "failed", "skipped"]);
+  });
+
+  test("reads an error element as failed", () => {
+    const xml = junit([
+      '<testcase classname="" name="tests.test_a" time="0"><error message="x">t</error></testcase>',
+    ]);
+    expect(driver.parseJunit(xml).map((c) => c.status)).toEqual(["failed"]);
+  });
+});
+
+describe("classifyRun: unmapped testcases", () => {
+  test("records an unmapped testcase as an error of the run", () => {
+    const xml = junit([
+      passed("tests.test_a"),
+      passed("tests.test_b"),
+      passed("tests.sub.test_c"),
+      failed("tests.helpers_test"),
+    ]);
+    const report = driver.classifyRun(mutation({}), run({ exitCode: 1, xml }), TEST_FILES);
+    expect(report.errors).toHaveLength(1);
+    expect(report.errors[0]).toMatch(/cannot map testcase/);
+    expect(report.errors[0]).toMatch(/tests\.helpers_test/);
+  });
+
+  test("records an unmapped testcase of the baseline as an error", () => {
+    const xml = junit([
+      passed("tests.test_a"),
+      passed("tests.test_b"),
+      passed("tests.sub.test_c"),
+      passed("tests.other"),
+    ]);
+    const report = driver.classifyRun(null, run({ xml }), TEST_FILES);
+    expect(report.errors.join("\n")).toMatch(/cannot map testcase/);
+  });
+
+  test("a failure in an unlisted module does not fail the other test files", () => {
+    const xml = junit([
+      passed("tests.test_a"),
+      passed("tests.test_b"),
+      passed("tests.sub.test_c"),
+      failed("tests.helpers_test"),
+    ]);
+    const report = driver.classifyRun(mutation({}), run({ exitCode: 1, xml }), TEST_FILES);
+    expect(report.result.failing_test_files).toEqual([]);
+  });
+});
+
+describe("classifyRun: startup failures and infra errors", () => {
+  const conftestLog =
+    "ImportError while loading conftest '/x/conftest.py'.\nE   RuntimeError: boom";
+  const pluginLog = 'ImportError: Error importing plugin "tests_support.early": boom';
+
+  test("a conftest error with exit code 4 is a startup failure of all files", () => {
+    const report = driver.classifyRun(
+      mutation({}),
+      run({ exitCode: 4, log: conftestLog }),
+      TEST_FILES,
+    );
+    expect(report.result.outcome).toBe("startup-failure");
+    expect(report.result.failing_test_files).toEqual([...TEST_FILES]);
+    expect(report.errors).toEqual([]);
+  });
+
+  test("a plugin error with exit code 1 is a startup failure", () => {
+    const report = driver.classifyRun(
+      mutation({}),
+      run({ exitCode: 1, log: pluginLog }),
+      TEST_FILES,
+    );
+    expect(report.result.outcome).toBe("startup-failure");
+  });
+
+  test("a usage error with exit code 4 is a startup failure", () => {
+    const report = driver.classifyRun(
+      mutation({}),
+      run({ exitCode: 4, log: "ERROR: file or directory not found: docs\n" }),
+      TEST_FILES,
+    );
+    expect(report.result.outcome).toBe("startup-failure");
+  });
+
+  test("a killed process without a report is an infra error", () => {
+    const report = driver.classifyRun(mutation({}), run({ exitCode: 137, log: "" }), TEST_FILES);
+    expect(report.result.outcome).toBe("infra-error");
+    expect(report.errors).toHaveLength(1);
+  });
+
+  test("a resolver failure with exit code 1 is an infra error", () => {
+    const log = "error: Failed to resolve requirements: no matching version of pytest";
+    const report = driver.classifyRun(mutation({}), run({ exitCode: 1, log }), TEST_FILES);
+    expect(report.result.outcome).toBe("infra-error");
+  });
+
+  test("a conftest error with an exit code outside 1 to 4 is an infra error", () => {
+    const report = driver.classifyRun(
+      mutation({}),
+      run({ exitCode: 137, log: conftestLog }),
+      TEST_FILES,
+    );
+    expect(report.result.outcome).toBe("infra-error");
+  });
+
+  test("a timed out run is an infra error that names the timeout", () => {
+    const report = driver.classifyRun(
+      mutation({}),
+      run({ exitCode: 137, log: conftestLog, timedOut: true }),
+      TEST_FILES,
+    );
+    expect(report.result.outcome).toBe("infra-error");
+    expect(report.errors.join("\n")).toMatch(/timed out/);
+  });
+
+  test("a baseline startup failure is an error", () => {
+    const report = driver.classifyRun(null, run({ exitCode: 4, log: conftestLog }), TEST_FILES);
+    expect(report.errors).toHaveLength(1);
+  });
+});
+
+describe("classifyRun: exit codes with a report", () => {
+  test.each([2, 3, 4])("exit code %i with a report is an error of the run", (exitCode) => {
+    const report = driver.classifyRun(mutation({}), run({ exitCode, xml: ALL_PASS }), TEST_FILES);
+    expect(report.errors.join("\n")).toMatch(new RegExp(`exit code ${exitCode}`));
+  });
+
+  test("exit code 1 with a failing testcase has no error", () => {
+    const xml = junit([passed("tests.test_a"), failed("tests.test_b"), passed("tests.sub.test_c")]);
+    const report = driver.classifyRun(mutation({}), run({ exitCode: 1, xml }), TEST_FILES);
+    expect(report.errors).toEqual([]);
+    expect(report.result.failing_test_files).toEqual(["tests/test_b.py"]);
+    expect(report.result.outcome).toBe("failed");
+  });
+
+  test("a baseline with a failure is an error", () => {
+    const xml = junit([passed("tests.test_a"), failed("tests.test_b"), passed("tests.sub.test_c")]);
+    const report = driver.classifyRun(null, run({ exitCode: 1, xml }), TEST_FILES);
+    expect(report.errors.length).toBeGreaterThan(0);
+  });
+
+  test("a test file without a testcase counts as failed", () => {
+    const xml = junit([passed("tests.test_a"), passed("tests.sub.test_c")]);
+    const report = driver.classifyRun(mutation({}), run({ exitCode: 0, xml }), TEST_FILES);
+    expect(report.result.failing_test_files).toEqual(["tests/test_b.py"]);
+  });
+});
+
+describe("classifyRun: skips", () => {
+  test("a skipped testcase is not a failure and its file is recorded", () => {
+    const xml = junit([
+      passed("tests.test_a"),
+      skipped("tests.test_b"),
+      passed("tests.sub.test_c"),
+    ]);
+    const report = driver.classifyRun(mutation({}), run({ exitCode: 0, xml }), TEST_FILES);
+    expect(report.result.outcome).toBe("no-failure");
+    expect(report.result.failing_test_files).toEqual([]);
+    expect(report.result.skipped_test_files).toEqual(["tests/test_b.py"]);
+  });
+
+  test("a module level skip with an empty classname is recorded", () => {
+    const xml = junit([
+      passed("tests.test_a"),
+      '<testcase classname="" name="tests.test_b" time="0"><skipped type="pytest.skip" message="m">s</skipped></testcase>',
+      passed("tests.sub.test_c"),
+    ]);
+    const report = driver.classifyRun(mutation({}), run({ exitCode: 0, xml }), TEST_FILES);
+    expect(report.result.skipped_test_files).toEqual(["tests/test_b.py"]);
+    expect(report.result.failing_test_files).toEqual([]);
+  });
+
+  test("a file with a failure and a skip is only in the failing list", () => {
+    const xml = junit([
+      failed("tests.test_a"),
+      skipped("tests.test_a", "test_y"),
+      passed("tests.test_b"),
+      passed("tests.sub.test_c"),
+    ]);
+    const report = driver.classifyRun(mutation({}), run({ exitCode: 1, xml }), TEST_FILES);
+    expect(report.result.failing_test_files).toEqual(["tests/test_a.py"]);
+    expect(report.result.skipped_test_files ?? []).toEqual([]);
+  });
+
+  test("a run without a skip has no skipped field", () => {
+    const report = driver.classifyRun(
+      mutation({}),
+      run({ exitCode: 0, xml: ALL_PASS }),
+      TEST_FILES,
+    );
+    expect("skipped_test_files" in report.result).toBe(false);
+  });
+
+  test("a baseline with a skip is an error", () => {
+    const xml = junit([
+      passed("tests.test_a"),
+      skipped("tests.test_b"),
+      passed("tests.sub.test_c"),
+    ]);
+    const report = driver.classifyRun(null, run({ exitCode: 0, xml }), TEST_FILES);
+    expect(report.errors.length).toBeGreaterThan(0);
+  });
+});
+
+describe("findProblems", () => {
+  const failedResult: MutationResult = {
+    outcome: "failed",
+    failing_test_files: ["tests/test_a.py"],
+  };
+  const noFailure: MutationResult = { outcome: "no-failure", failing_test_files: [] };
+
+  test("flags an infra error", () => {
+    const infra: MutationResult = { outcome: "infra-error", failing_test_files: [] };
+    expect(driver.findProblems([mutation({ id: "m1" })], [infra]).join("\n")).toMatch(
+      /m1: infra error/,
+    );
+  });
+
+  test("flags a mutation that breaks and skips nothing", () => {
+    expect(driver.findProblems([mutation({ id: "m1" })], [noFailure]).join("\n")).toMatch(
+      /m1: mutation broke no test/,
+    );
+  });
+
+  test("accepts a mutation that only skips a test file", () => {
+    const onlySkip: MutationResult = {
+      outcome: "no-failure",
+      failing_test_files: [],
+      skipped_test_files: ["tests/test_a.py"],
+    };
+    expect(driver.findProblems([mutation({ id: "m1" })], [onlySkip])).toEqual([]);
+  });
+
+  test("flags a control that fails a test", () => {
+    const control = mutation({ id: "c1", expect: "no-failure" });
+    expect(driver.findProblems([control], [failedResult]).join("\n")).toMatch(
+      /c1: control failed tests/,
+    );
+  });
+
+  test("accepts a failing mutation and a passing control", () => {
+    const control = mutation({ id: "c1", expect: "no-failure" });
+    expect(
+      driver.findProblems([mutation({ id: "m1" }), control], [failedResult, noFailure]),
+    ).toEqual([]);
+  });
+});
+
+describe("runCommand", () => {
+  test("kills a command that exceeds the timeout", async () => {
+    const started = Date.now();
+    const out = await driver.runCommand(["sh", "-c", "sleep 5; echo late"], tmpdir(), {}, 300);
+    expect(out.timedOut).toBe(true);
+    expect(Date.now() - started).toBeLessThan(3000);
+  });
+
+  test("returns the exit code and the log of a command within the timeout", async () => {
+    const out = await driver.runCommand(
+      ["sh", "-c", "echo out; echo err 1>&2; exit 3"],
+      tmpdir(),
+      {},
+      5000,
+    );
+    expect(out.timedOut).toBe(false);
+    expect(out.exitCode).toBe(3);
+    expect(out.log).toContain("out");
+    expect(out.log).toContain("err");
+  });
+});
+
+describe("childEnv", () => {
+  const host = {
+    PATH: "/bin",
+    HOME: "/home/x",
+    PYTEST_PLUGINS: "p",
+    PYTEST_DISABLE_PLUGIN_AUTOLOAD: "1",
+    PYTEST_ADDOPTS: "-x",
+    VIRTUAL_ENV: "/v",
+    UV_CACHE_DIR: "/c",
+    UV_PYTHON: "3.9",
+    PYTHONPATH: "/p",
+  };
+
+  test("removes PYTEST_*, VIRTUAL_ENV and UV_* from the host environment", () => {
+    const env = driver.childEnv(host);
+    expect(Object.keys(env).filter((k) => /^(PYTEST_|UV_)/.test(k))).toEqual([]);
+    expect(env.VIRTUAL_ENV).toBeUndefined();
+  });
+
+  test("keeps the other variables and clears PYTHONPATH", () => {
+    const env = driver.childEnv(host);
+    expect(env.PATH).toBe("/bin");
+    expect(env.HOME).toBe("/home/x");
+    expect(env.PYTHONPATH).toBe("");
+    expect(env.PYTHONDONTWRITEBYTECODE).toBe("1");
+  });
+});
+
+describe("pytestCommand", () => {
+  test("pins the Python version right after uv run", () => {
+    const cmd = driver.pytestCommand("/x.xml");
+    expect(cmd.slice(0, 4)).toEqual([
+      "uv",
+      "run",
+      "--python",
+      (driver as { PYTHON_VERSION?: string }).PYTHON_VERSION as string,
+    ]);
+    expect((driver as { PYTHON_VERSION?: string }).PYTHON_VERSION).toBe("3.12");
+  });
+});
+
+describe("applyEdit", () => {
+  test("replaces text that occurs once", () => {
+    const root = tempDir();
+    writeTree(root, { "src/a.py": "VALUE = 1\n" });
+    driver.applyEdit(root, mutation({ file: "src/a.py", find: "1", replace: "2" }));
+    expect(readFileSync(join(root, "src/a.py"), "utf8")).toBe("VALUE = 2\n");
+  });
+
+  test("add-file creates a file and its parent directories", () => {
+    const root = tempDir();
+    const m = {
+      id: "add",
+      file: "src/pkg/new.py",
+      kind: "add-file",
+      content: "VALUE = 1\n",
+      pattern: 1,
+    } as unknown as Mutation;
+    driver.applyEdit(root, m);
+    expect(readFileSync(join(root, "src/pkg/new.py"), "utf8")).toBe("VALUE = 1\n");
+  });
+
+  test("add-file refuses to overwrite an existing file", () => {
+    const root = tempDir();
+    writeTree(root, { "src/a.py": "x" });
+    const m = {
+      id: "add",
+      file: "src/a.py",
+      kind: "add-file",
+      content: "y",
+      pattern: 1,
+    } as unknown as Mutation;
+    expect(() => driver.applyEdit(root, m)).toThrow(/already exists/);
+    expect(existsSync(join(root, "src/a.py"))).toBe(true);
+  });
+});
+
+describe("loadMutations", () => {
+  function load(entries: unknown[]): Mutation[] {
+    const dir = tempDir();
+    const path = join(dir, "mutations.json");
+    writeFileSync(path, JSON.stringify(entries));
+    return driver.loadMutations(path);
+  }
+
+  test("accepts an add-file entry with path and content", () => {
+    const list = load([
+      { id: "add", file: "src/new.py", kind: "add-file", content: "X = 1\n", pattern: 3 },
+    ]);
+    expect(list).toHaveLength(1);
+  });
+
+  test("rejects an add-file entry without content", () => {
+    expect(() => load([{ id: "add", file: "src/new.py", kind: "add-file", pattern: 3 }])).toThrow(
+      /bad field content/,
+    );
+  });
+
+  test("rejects an edit entry without find", () => {
+    expect(() =>
+      load([{ id: "e", file: "src/a.py", kind: "break-return", replace: "y", pattern: 3 }]),
+    ).toThrow(/bad field find/);
+  });
+
+  test("rejects a duplicate id", () => {
+    const entry = {
+      id: "e",
+      file: "src/a.py",
+      kind: "break-return",
+      find: "x",
+      replace: "y",
+      pattern: 3,
+    };
+    expect(() => load([entry, entry])).toThrow(/duplicate mutation id/);
+  });
+});
+
+describe("diffExpected", () => {
+  const base: Expected = {
+    pytest: "8.4.2",
+    python: "3.12",
+    baseline_test_files: ["tests/test_a.py"],
+    mutations: { m1: { outcome: "failed", failing_test_files: ["tests/test_a.py"], gap: "g" } },
+  } as Expected;
+
+  test("ignores the key order of a mutation record", () => {
+    const reordered = {
+      ...base,
+      mutations: { m1: { gap: "g", failing_test_files: ["tests/test_a.py"], outcome: "failed" } },
+    } as Expected;
+    expect(driver.diffExpected(reordered, base, false)).toEqual([]);
+  });
+
+  test("reports a changed failing list", () => {
+    const changed = {
+      ...base,
+      mutations: { m1: { outcome: "failed", failing_test_files: [], gap: "g" } },
+    } as Expected;
+    expect(driver.diffExpected(base, changed, false)).toHaveLength(1);
+  });
+
+  test("reports a changed python pin", () => {
+    expect(
+      driver.diffExpected(base, { ...base, python: "3.13" } as Expected, false).join("\n"),
+    ).toMatch(/python pin/);
+  });
+
+  test("reports a mutation that exists on one side only", () => {
+    expect(driver.diffExpected(base, { ...base, mutations: {} }, false)).toHaveLength(1);
+  });
+
+  test("a partial run compares only the ids it ran", () => {
+    expect(driver.diffExpected(base, { ...base, mutations: {} }, true)).toEqual([]);
+  });
+});

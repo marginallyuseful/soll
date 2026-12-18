@@ -8,71 +8,158 @@
  *   bun scripts/python-ground-truth.ts --check            # exit 1 when the result differs
  *   bun scripts/python-ground-truth.ts --check --only <id>[,<id>]
  *   bun scripts/python-ground-truth.ts --check --jobs 2   # parallel runs (default 2)
+ *   bun scripts/python-ground-truth.ts --check --timeout 120   # seconds per pytest run (default 120)
  *
  * Requires uv on PATH.
  */
 
-import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 /** Latest pytest 8.x at the time of writing. Pin it so results are stable. */
-const PYTEST_VERSION = "8.4.2";
+export const PYTEST_VERSION = "8.4.2";
 
-const FIXTURE_DIR = resolve(import.meta.dir, "../crates/integration-tests/fixtures/python-ground-truth");
+/** The interpreter version passed to `uv run --python`. A newer default would change the results. */
+export const PYTHON_VERSION = "3.12";
+
+const DEFAULT_TIMEOUT_SECONDS = 120;
+const FIXTURE_DIR = resolve(
+  import.meta.dir,
+  "../crates/integration-tests/fixtures/python-ground-truth",
+);
 const REPO_DIR = join(FIXTURE_DIR, "repo");
 const MUTATIONS_PATH = join(FIXTURE_DIR, "mutations.json");
 const EXPECTED_PATH = join(FIXTURE_DIR, "expected.json");
 
-const KINDS = ["raise-at-import", "break-return", "rename-symbol", "corrupt-data", "syntax-error"];
+const KINDS = [
+  "raise-at-import",
+  "break-return",
+  "rename-symbol",
+  "corrupt-data",
+  "syntax-error",
+  "add-file",
+];
+const PYTEST_FILE = /(^|\/)(test_[^/]*|[^/]*_test)\.py$/;
+const STARTUP_LOG =
+  /ImportError while loading conftest|Error importing plugin|_pytest[\\/]config[\\/]__init__\.py", line \d+, in (consider_\w+|import_plugin|_import_plugin_specs|_preparse|_prepareconfig)|^ERROR: |^usage: /m;
 
 export interface Mutation {
   id: string;
   file: string;
   kind: string;
-  find: string;
-  replace: string;
+  find?: string;
+  replace?: string;
+  content?: string;
   pattern: number;
   gap?: string;
   expect?: string;
 }
 
-export type Outcome = "failed" | "startup-failure" | "no-failure";
+export type Outcome = "failed" | "startup-failure" | "no-failure" | "infra-error";
 
 export interface MutationResult {
   outcome: Outcome;
   failing_test_files: string[];
+  skipped_test_files?: string[];
   gap?: string;
   expect?: string;
 }
 
 export interface Expected {
   pytest: string;
+  python: string;
   baseline_test_files: string[];
   mutations: Record<string, MutationResult>;
 }
 
-/** Read argv into flags. Unknown flags stop the run. */
-export function parseArgs(argv: string[]) {
-  const args = { write: false, check: false, jobs: 2, only: null as string[] | null };
+export type CaseStatus = "passed" | "failed" | "skipped";
+
+export interface Case {
+  classname: string;
+  name: string;
+  status: CaseStatus;
+}
+
+export interface RunOutput {
+  exitCode: number;
+  xml: string | null;
+  log: string;
+  timedOut?: boolean;
+}
+
+export interface RunReport {
+  result: MutationResult;
+  errors: string[];
+}
+
+interface Args {
+  write: boolean;
+  check: boolean;
+  jobs: number;
+  timeout: number;
+  only: string[] | null;
+}
+
+function positiveInteger(flag: string, text: string): number {
+  if (!/^[1-9]\d*$/.test(text))
+    throw new Error(`${flag} must be a positive integer, got "${text}"`);
+  return Number(text);
+}
+
+/** Read argv into flags. A bad flag or value stops the run before any pytest run starts. */
+export function parseArgs(argv: string[]): Args {
+  const args: Args = {
+    write: false,
+    check: false,
+    jobs: 2,
+    timeout: DEFAULT_TIMEOUT_SECONDS,
+    only: null,
+  };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
+    const value = () => {
+      const v = argv[++i];
+      if (v === undefined || v.startsWith("--")) throw new Error(`${a} needs a value`);
+      return v;
+    };
     if (a === "--write") args.write = true;
     else if (a === "--check") args.check = true;
-    else if (a === "--jobs") args.jobs = Math.max(1, Number(argv[++i]));
-    else if (a === "--only") args.only = argv[++i].split(",");
+    else if (a === "--jobs") args.jobs = positiveInteger(a, value());
+    else if (a === "--timeout") args.timeout = positiveInteger(a, value());
+    else if (a === "--only") args.only = value().split(",");
     else throw new Error(`unknown argument: ${a}`);
   }
   if (args.write === args.check) throw new Error("pass exactly one of --write or --check");
+  if (args.write && args.only) throw new Error("--write cannot be combined with --only");
   return args;
 }
 
-/** Return every `test_*.py` under `<repo>/tests`, as sorted repo-relative POSIX paths. */
+/**
+ * Return the files that pytest runs, as sorted repo-relative POSIX paths:
+ * `test_*.py` and `*_test.py` under `tests`, and doctest `*.rst` files under `docs`.
+ */
 export function listTestFiles(repo: string): string[] {
   const out: string[] = [];
-  for (const rel of readdirSync(join(repo, "tests"), { recursive: true }) as string[]) {
-    const posix = rel.split("\\").join("/");
-    if (/(^|\/)test_[^/]*\.py$/.test(posix)) out.push(`tests/${posix}`);
+  const roots: [string, (posix: string) => boolean][] = [
+    ["tests", (posix) => PYTEST_FILE.test(posix)],
+    ["docs", (posix) => posix.endsWith(".rst")],
+  ];
+  for (const [root, isTestFile] of roots) {
+    if (!existsSync(join(repo, root))) continue;
+    for (const rel of readdirSync(join(repo, root), { recursive: true }) as string[]) {
+      const posix = rel.split("\\").join("/");
+      if (isTestFile(posix)) out.push(`${root}/${posix}`);
+    }
   }
   return out.sort();
 }
@@ -81,44 +168,74 @@ export function listTestFiles(repo: string): string[] {
 export function loadMutations(path = MUTATIONS_PATH): Mutation[] {
   const list = JSON.parse(readFileSync(path, "utf8")) as Mutation[];
   const seen = new Set<string>();
+  const requireText = (
+    m: Mutation,
+    key: "id" | "file" | "kind" | "find" | "replace" | "content",
+  ) => {
+    if (typeof m[key] !== "string" || m[key] === "")
+      throw new Error(`mutation ${m.id}: bad field ${key}`);
+  };
   for (const m of list) {
-    for (const key of ["id", "file", "kind", "find", "replace"] as const) {
-      if (typeof m[key] !== "string" || m[key] === "") throw new Error(`mutation ${m.id}: bad field ${key}`);
-    }
+    for (const key of ["id", "file", "kind"] as const) requireText(m, key);
     if (!KINDS.includes(m.kind)) throw new Error(`mutation ${m.id}: unknown kind ${m.kind}`);
-    if (!Number.isInteger(m.pattern)) throw new Error(`mutation ${m.id}: pattern must be an integer`);
+    for (const key of m.kind === "add-file"
+      ? (["content"] as const)
+      : (["find", "replace"] as const))
+      requireText(m, key);
+    if (!Number.isInteger(m.pattern))
+      throw new Error(`mutation ${m.id}: pattern must be an integer`);
     if (seen.has(m.id)) throw new Error(`duplicate mutation id: ${m.id}`);
     seen.add(m.id);
   }
   return list;
 }
 
-/** Apply one edit in place. The `find` text must occur exactly once. */
+/** Return the mutations named by --only, or all of them. An unknown id stops the run. */
+export function selectMutations(all: Mutation[], only: string[] | null): Mutation[] {
+  if (!only) return all;
+  const known = new Set(all.map((m) => m.id));
+  for (const id of only) if (!known.has(id)) throw new Error(`unknown mutation id: ${id}`);
+  return all.filter((m) => only.includes(m.id));
+}
+
+/**
+ * Apply one mutation in place. An edit needs `find` to occur exactly once.
+ * An add-file mutation creates a new file and refuses to overwrite one.
+ */
 export function applyEdit(root: string, m: Mutation): void {
   const path = join(root, m.file);
+  if (m.kind === "add-file") {
+    if (existsSync(path)) throw new Error(`mutation ${m.id}: file already exists: ${m.file}`);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, m.content ?? "");
+    return;
+  }
   if (!existsSync(path)) throw new Error(`mutation ${m.id}: file not found: ${m.file}`);
+  const { find, replace } = m;
+  if (find === undefined || replace === undefined)
+    throw new Error(`mutation ${m.id}: find and replace are required`);
   const text = readFileSync(path, "utf8");
-  const count = text.split(m.find).length - 1;
-  if (count !== 1) throw new Error(`mutation ${m.id}: find text occurs ${count} times in ${m.file}, expected 1`);
-  writeFileSync(path, text.replace(m.find, () => m.replace));
+  const count = text.split(find).length - 1;
+  if (count !== 1)
+    throw new Error(`mutation ${m.id}: find text occurs ${count} times in ${m.file}, expected 1`);
+  writeFileSync(
+    path,
+    text.replace(find, () => replace),
+  );
 }
 
+const NAMED_ENTITIES: Record<string, string> = { quot: '"', apos: "'", lt: "<", gt: ">", amp: "&" };
+
+/** Decode the named and numeric XML entities in one pass, so `&amp;#46;` stays `&#46;`. */
 export function xmlDecode(s: string): string {
-  return s
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&amp;/g, "&");
+  return s.replace(/&(#x[0-9a-fA-F]+|#\d+|quot|apos|lt|gt|amp);/g, (match, entity: string) => {
+    if (entity in NAMED_ENTITIES) return NAMED_ENTITIES[entity];
+    const code = entity[1] === "x" ? parseInt(entity.slice(2), 16) : parseInt(entity.slice(1), 10);
+    return code <= 0x10ffff ? String.fromCodePoint(code) : match;
+  });
 }
 
-export interface Case {
-  classname: string;
-  name: string;
-  bad: boolean;
-}
-
-/** Parse the `<testcase>` elements of a junit XML report. `bad` means failure or error. */
+/** Parse the `<testcase>` elements of a junit XML report. A failure or error element means failed. */
 export function parseJunit(xml: string): Case[] {
   const cases: Case[] = [];
   const re = /<testcase\b([^>]*?)(?:\/>|>([\s\S]*?)<\/testcase>)/g;
@@ -126,42 +243,123 @@ export function parseJunit(xml: string): Case[] {
     const attrs: Record<string, string> = {};
     for (const a of match[1].matchAll(/([\w:-]+)="([^"]*)"/g)) attrs[a[1]] = xmlDecode(a[2]);
     const inner = match[2] ?? "";
-    cases.push({
-      classname: attrs.classname ?? "",
-      name: attrs.name ?? "",
-      bad: /<(failure|error)\b/.test(inner),
-    });
+    const status: CaseStatus = /<(failure|error)\b/.test(inner)
+      ? "failed"
+      : /<skipped\b/.test(inner)
+        ? "skipped"
+        : "passed";
+    cases.push({ classname: attrs.classname ?? "", name: attrs.name ?? "", status });
   }
   return cases;
 }
 
-/**
- * Map a testcase id to test files. A collection error has an empty classname
- * and a dotted path in `name`. A normal case has the dotted module path in
- * `classname`, maybe followed by a class name. A directory id maps to every
- * test file under it.
- */
-export function casePaths(c: Case, testFiles: string[]): string[] {
-  const parts = (c.classname || c.name).split(".");
-  for (let i = parts.length; i >= 1; i--) {
-    const cand = parts.slice(0, i).join("/");
-    if (testFiles.includes(`${cand}.py`)) return [`${cand}.py`];
-    const under = testFiles.filter((f) => f.startsWith(`${cand}/`));
-    if (under.length > 0) return under;
-  }
-  throw new Error(`cannot map testcase to a test file: classname=${c.classname} name=${c.name}`);
+function moduleId(testFile: string): string {
+  return testFile.replace(/\.py$/, "").split("/").join(".");
 }
 
-export interface RunOutput {
-  exitCode: number;
-  xml: string | null;
-  log: string;
+/**
+ * Map a testcase to its test file. A normal case has the dotted file path in
+ * `classname`, maybe followed by class names. A collection error has an empty
+ * `classname` and the dotted id of a file or a directory in `name`. Only the
+ * directory id of a collection error maps to many files. No match gives [].
+ */
+export function casePaths(c: Case, testFiles: string[]): string[] {
+  if (c.classname === "") {
+    if (c.name === "") return [];
+    const exact = testFiles.filter((f) => moduleId(f) === c.name);
+    return exact.length > 0 ? exact : testFiles.filter((f) => moduleId(f).startsWith(`${c.name}.`));
+  }
+  const matches = testFiles.filter(
+    (f) => c.classname === moduleId(f) || c.classname.startsWith(`${moduleId(f)}.`),
+  );
+  matches.sort((a, b) => moduleId(b).length - moduleId(a).length);
+  return matches.slice(0, 1);
+}
+
+function isStartupFailure(run: RunOutput): boolean {
+  return run.exitCode >= 1 && run.exitCode <= 4 && STARTUP_LOG.test(run.log);
+}
+
+/**
+ * Turn one pytest run into a result and a list of run errors. A run without a
+ * report is a startup failure only with exit code 1 to 4 and a conftest, plugin
+ * or usage error in the log. Any other run without a report is an infra error.
+ */
+export function classifyRun(m: Mutation | null, run: RunOutput, testFiles: string[]): RunReport {
+  const errors: string[] = [];
+  let outcome: Outcome;
+  let failing: string[] = [];
+  let skipped: string[] = [];
+  if (run.timedOut) {
+    outcome = "infra-error";
+    errors.push("pytest run timed out");
+  } else if (run.xml === null) {
+    if (isStartupFailure(run)) {
+      outcome = "startup-failure";
+      failing = [...testFiles];
+      if (!m) errors.push(`baseline failed at startup (exit ${run.exitCode})`);
+    } else {
+      outcome = "infra-error";
+      errors.push(
+        `no junit XML and no conftest, plugin or usage error in the log (exit ${run.exitCode})`,
+      );
+    }
+  } else {
+    if (run.exitCode !== 0 && run.exitCode !== 1)
+      errors.push(`pytest exit code ${run.exitCode} with a junit report`);
+    const failed = new Set<string>();
+    const skippedSet = new Set<string>();
+    const seen = new Set<string>();
+    const unmapped = new Set<string>();
+    for (const c of parseJunit(run.xml)) {
+      const files = casePaths(c, testFiles);
+      if (files.length === 0)
+        unmapped.add(`cannot map testcase to a test file: classname=${c.classname} name=${c.name}`);
+      for (const f of files) {
+        seen.add(f);
+        if (c.status === "failed") failed.add(f);
+        if (c.status === "skipped") skippedSet.add(f);
+      }
+    }
+    errors.push(...unmapped);
+    for (const f of testFiles) if (!seen.has(f)) failed.add(f);
+    failing = [...failed].sort();
+    skipped = [...skippedSet].filter((f) => !failed.has(f)).sort();
+    outcome = failing.length > 0 ? "failed" : "no-failure";
+  }
+  if (!m && run.xml !== null) {
+    if (outcome !== "no-failure" || run.exitCode !== 0)
+      errors.push(`baseline must pass (exit ${run.exitCode})`);
+    if (skipped.length > 0)
+      errors.push(`baseline must not skip a test file: ${skipped.join(", ")}`);
+  }
+  const result: MutationResult = { outcome, failing_test_files: failing };
+  if (skipped.length > 0) result.skipped_test_files = skipped;
+  if (m?.gap) result.gap = m.gap;
+  if (m?.expect) result.expect = m.expect;
+  return { result, errors };
+}
+
+/** Return one problem line for each infra error, failing control, and mutation that breaks and skips nothing. */
+export function findProblems(mutations: Mutation[], results: MutationResult[]): string[] {
+  const problems: string[] = [];
+  mutations.forEach((m, i) => {
+    const r = results[i];
+    if (r.outcome === "infra-error") problems.push(`${m.id}: infra error, no usable result`);
+    else if (m.expect === "no-failure" && r.outcome !== "no-failure")
+      problems.push(`${m.id}: control failed tests: ${r.failing_test_files.join(", ")}`);
+    else if (m.expect !== "no-failure" && r.outcome === "no-failure" && !r.skipped_test_files)
+      problems.push(`${m.id}: mutation broke no test, skipped none, and is not a control`);
+  });
+  return problems;
 }
 
 export function pytestCommand(xmlPath: string): string[] {
   return [
     "uv",
     "run",
+    "--python",
+    PYTHON_VERSION,
     "--with",
     `pytest==${PYTEST_VERSION}`,
     "pytest",
@@ -173,73 +371,96 @@ export function pytestCommand(xmlPath: string): string[] {
   ];
 }
 
-export function childEnv(env: Record<string, string | undefined>): Record<string, string | undefined> {
-  return { ...env, PYTHONDONTWRITEBYTECODE: "1", PYTEST_ADDOPTS: "", PYTHONPATH: "" };
+/** Drop the host pytest, virtualenv and uv settings so that the host cannot change a result. */
+export function childEnv(
+  env: Record<string, string | undefined>,
+): Record<string, string | undefined> {
+  const kept = Object.entries(env).filter(
+    ([key]) => !/^(PYTEST_|UV_)/.test(key) && key !== "VIRTUAL_ENV",
+  );
+  return { ...Object.fromEntries(kept), PYTHONDONTWRITEBYTECODE: "1", PYTHONPATH: "" };
 }
 
-export async function runCommand(cmd: string[], cwd: string, env: Record<string, string | undefined>) {
+function descendants(pid: number): number[] {
+  const children = Bun.spawnSync(["pgrep", "-P", String(pid)])
+    .stdout.toString()
+    .split("\n")
+    .filter(Boolean)
+    .map(Number);
+  return children.flatMap((child) => [...descendants(child), child]);
+}
+
+function tryKill(pid: number): boolean {
+  try {
+    return process.kill(pid, "SIGKILL");
+  } catch {
+    return false;
+  }
+}
+
+function killTree(pid: number): void {
+  for (const target of [...descendants(pid), pid]) tryKill(target);
+}
+
+/** Run a command and kill its whole process tree after `timeoutMs`. A killed child of uv would keep the pipes open. */
+export async function runCommand(
+  cmd: string[],
+  cwd: string,
+  env: Record<string, string | undefined>,
+  timeoutMs: number,
+) {
   const proc = Bun.spawn(cmd, { cwd, env, stdout: "pipe", stderr: "pipe" });
-  const [out, err] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    killTree(proc.pid);
+  }, timeoutMs);
+  const [out, err] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+  ]);
   const exitCode = await proc.exited;
-  return { exitCode, log: out + err };
+  clearTimeout(timer);
+  return { exitCode, log: out + err, timedOut };
 }
 
-/** Run the full suite in `cwd`. Returns the exit code, the junit XML (or null), and the log. */
-async function runPytest(cwd: string): Promise<RunOutput> {
+async function runPytest(cwd: string, timeoutMs: number): Promise<RunOutput> {
   const xmlPath = join(cwd, "..", `${cwd.split("/").pop()}.junit.xml`);
-  const { exitCode, log } = await runCommand(pytestCommand(xmlPath), cwd, childEnv(process.env));
+  const { exitCode, log, timedOut } = await runCommand(
+    pytestCommand(xmlPath),
+    cwd,
+    childEnv(process.env),
+    timeoutMs,
+  );
   const xml = existsSync(xmlPath) ? readFileSync(xmlPath, "utf8") : null;
   rmSync(xmlPath, { force: true });
-  return { exitCode, xml, log };
+  return { exitCode, xml, log, timedOut };
 }
 
-/** Run one mutation (or the baseline when `m` is null) in a fresh copy of repo/. */
-async function runOne(m: Mutation | null, testFiles: string[]): Promise<MutationResult> {
+interface RunOptions {
+  timeoutMs: number;
+  logDir: string;
+}
+
+/** Run one mutation (or the baseline when `m` is null) in a fresh copy of repo/. Keeps the log in `logDir`. */
+async function runOne(
+  m: Mutation | null,
+  testFiles: string[],
+  options: RunOptions,
+): Promise<RunReport> {
   const tmp = mkdtempSync(join(tmpdir(), "soll-pygt-"));
   const root = join(tmp, "repo");
   try {
     cpSync(REPO_DIR, root, { recursive: true });
     if (m) applyEdit(root, m);
-    return classifyRun(m, await runPytest(root), testFiles).result;
+    const run = await runPytest(root, options.timeoutMs);
+    writeFileSync(
+      join(options.logDir, `${m?.id ?? "baseline"}.log`),
+      `exit ${run.exitCode}${run.timedOut ? " (timed out)" : ""}\n${run.log}`,
+    );
+    return classifyRun(m, run, testFiles);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
-  }
-}
-
-export interface RunReport {
-  result: MutationResult;
-  errors: string[];
-}
-
-export function classifyRun(m: Mutation | null, run: RunOutput, testFiles: string[]): RunReport {
-  {
-    let failing: string[];
-    let outcome: Outcome;
-    if (run.xml === null) {
-      if (!m) throw new Error(`baseline wrote no junit XML (exit ${run.exitCode}):\n${run.log}`);
-      failing = [...testFiles];
-      outcome = "startup-failure";
-    } else {
-      const cases = parseJunit(run.xml);
-      const set = new Set<string>();
-      const seen = new Set<string>();
-      for (const c of cases) {
-        for (const f of casePaths(c, testFiles)) {
-          seen.add(f);
-          if (c.bad) set.add(f);
-        }
-      }
-      for (const f of testFiles) if (!seen.has(f)) set.add(f);
-      failing = [...set].sort();
-      outcome = failing.length > 0 ? "failed" : "no-failure";
-      if (!m && (outcome !== "no-failure" || run.exitCode !== 0)) {
-        throw new Error(`baseline must pass (exit ${run.exitCode}):\n${run.log}`);
-      }
-    }
-    const result: MutationResult = { outcome, failing_test_files: failing };
-    if (m?.gap) result.gap = m.gap;
-    if (m?.expect) result.expect = m.expect;
-    return { result, errors: [] };
   }
 }
 
@@ -257,28 +478,29 @@ async function pool<T, R>(items: T[], jobs: number, fn: (item: T) => Promise<R>)
   return results;
 }
 
-export function findProblems(mutations: Mutation[], results: MutationResult[]): string[] {
-  const problems: string[] = [];
-  mutations.forEach((m, i) => {
-    const r = results[i];
-    if (m.expect === "no-failure" && r.outcome !== "no-failure") problems.push(`${m.id}: control failed tests: ${r.failing_test_files.join(", ")}`);
-    if (m.expect !== "no-failure" && r.outcome === "no-failure") problems.push(`${m.id}: mutation broke no test and is not a control`);
-  });
-  return problems;
+function canonicalJson(value: unknown): string {
+  const sortKeys = (_key: string, v: unknown) =>
+    v && typeof v === "object" && !Array.isArray(v)
+      ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1)))
+      : v;
+  return JSON.stringify(value, sortKeys);
 }
 
-export function selectMutations(all: Mutation[], only: string[] | null): Mutation[] {
-  return only ? all.filter((m) => only.includes(m.id)) : all;
-}
-
+/** Compare two results. Object key order does not count. A partial run compares only the ids it ran. */
 export function diffExpected(expected: Expected, actual: Expected, partial: boolean): string[] {
   const diffs: string[] = [];
-  if (expected.pytest !== actual.pytest) diffs.push(`pytest pin: expected ${expected.pytest}, got ${actual.pytest}`);
-  if (JSON.stringify(expected.baseline_test_files) !== JSON.stringify(actual.baseline_test_files)) diffs.push("baseline_test_files differ");
-  const ids = partial ? Object.keys(actual.mutations) : [...new Set([...Object.keys(expected.mutations), ...Object.keys(actual.mutations)])].sort();
+  if (expected.pytest !== actual.pytest)
+    diffs.push(`pytest pin: expected ${expected.pytest}, got ${actual.pytest}`);
+  if (expected.python !== actual.python)
+    diffs.push(`python pin: expected ${expected.python}, got ${actual.python}`);
+  if (canonicalJson(expected.baseline_test_files) !== canonicalJson(actual.baseline_test_files))
+    diffs.push("baseline_test_files differ");
+  const ids = partial
+    ? Object.keys(actual.mutations)
+    : [...new Set([...Object.keys(expected.mutations), ...Object.keys(actual.mutations)])].sort();
   for (const id of ids) {
-    const a = JSON.stringify(actual.mutations[id] ?? null);
-    const e = JSON.stringify(expected.mutations[id] ?? null);
+    const a = canonicalJson(actual.mutations[id] ?? null);
+    const e = canonicalJson(expected.mutations[id] ?? null);
     if (a !== e) diffs.push(`${id}:\n  expected ${e}\n  actual   ${a}`);
   }
   return diffs;
@@ -297,53 +519,81 @@ async function main() {
     console.error(`FAIL: ${EXPECTED_PATH} does not exist. Run with --write to create it.`);
     process.exit(1);
   }
-  if (Bun.spawnSync(["uv", "--version"]).exitCode !== 0) throw new Error("uv is not installed or not on PATH");
+  if (Bun.spawnSync(["uv", "--version"]).exitCode !== 0)
+    throw new Error("uv is not installed or not on PATH");
 
   const testFiles = listTestFiles(REPO_DIR);
   const mutations = selectMutations(loadMutations(), args.only);
+  const logDir = mkdtempSync(join(tmpdir(), "soll-pygt-logs-"));
+  const options: RunOptions = { timeoutMs: args.timeout * 1000, logDir };
+  const stop = (message: string): never => {
+    console.error(`FAIL: ${message}\nlogs: ${logDir}`);
+    process.exit(1);
+  };
 
-  console.error(`baseline: ${testFiles.length} test files, pytest ${PYTEST_VERSION}`);
-  await runOne(null, testFiles);
+  console.error(
+    `baseline: ${testFiles.length} test files, pytest ${PYTEST_VERSION}, python ${PYTHON_VERSION}`,
+  );
+  const baseline = await runOne(null, testFiles, options);
+  if (baseline.errors.length > 0)
+    stop(`baseline has ${baseline.errors.length} error(s):\n${baseline.errors.join("\n")}`);
   console.error("baseline: pass");
 
   let done = 0;
-  const results = await pool(mutations, args.jobs, async (m) => {
-    const r = await runOne(m, testFiles);
-    console.error(`[${++done}/${mutations.length}] ${m.id}: ${r.outcome} (${r.failing_test_files.length} files)`);
-    return r;
+  const reports = await pool(mutations, args.jobs, async (m) => {
+    const report = await runOne(m, testFiles, options);
+    console.error(
+      `[${++done}/${mutations.length}] ${m.id}: ${report.result.outcome} (${report.result.failing_test_files.length} files)`,
+    );
+    return report;
   });
-  const actual: Expected = { pytest: PYTEST_VERSION, baseline_test_files: testFiles, mutations: {} };
+  const results = reports.map((r) => r.result);
+  const actual: Expected = {
+    pytest: PYTEST_VERSION,
+    python: PYTHON_VERSION,
+    baseline_test_files: testFiles,
+    mutations: {},
+  };
   mutations.forEach((m, i) => {
     actual.mutations[m.id] = results[i];
   });
-  const problems = findProblems(mutations, results);
+  const problems = [
+    ...mutations.flatMap((m, i) => reports[i].errors.map((error) => `${m.id}: ${error}`)),
+    ...findProblems(mutations, results),
+  ];
 
-  const failed = mutations.filter((_, i) => results[i].outcome !== "no-failure").length;
-  const startup = mutations.filter((_, i) => results[i].outcome === "startup-failure").length;
-  const controls = mutations.filter((m) => m.expect === "no-failure");
-  const gaps = mutations.filter((m) => m.gap);
-  console.log(`summary: mutations=${mutations.length} with-failures=${failed} startup-failures=${startup}`);
-  for (const m of controls) console.log(`control ${m.id}: ${results[mutations.indexOf(m)].outcome}`);
-  for (const m of gaps) console.log(`gap ${m.id} (${m.gap}): ${results[mutations.indexOf(m)].failing_test_files.join(", ")}`);
-  if (problems.length > 0) {
-    console.error(`FAIL: ${problems.length} problem(s):\n${problems.join("\n")}`);
-    process.exit(1);
+  const failed = results.filter(
+    (r) => r.outcome === "failed" || r.outcome === "startup-failure",
+  ).length;
+  const startup = results.filter((r) => r.outcome === "startup-failure").length;
+  const skipOnly = results.filter((r) => r.skipped_test_files && r.outcome === "no-failure").length;
+  console.log(
+    `summary: mutations=${mutations.length} with-failures=${failed} startup-failures=${startup} skip-only=${skipOnly}`,
+  );
+  for (const [i, m] of mutations.entries()) {
+    if (m.expect === "no-failure") console.log(`control ${m.id}: ${results[i].outcome}`);
   }
+  for (const [i, m] of mutations.entries()) {
+    if (m.gap) console.log(`gap ${m.id} (${m.gap}): ${results[i].failing_test_files.join(", ")}`);
+  }
+  for (const [i, m] of mutations.entries()) {
+    const skippedFiles = results[i].skipped_test_files;
+    if (skippedFiles) console.log(`skip ${m.id}: ${skippedFiles.join(", ")}`);
+  }
+  if (problems.length > 0) stop(`${problems.length} problem(s):\n${problems.join("\n")}`);
 
   if (args.write) {
-    if (args.only) throw new Error("--write cannot be combined with --only");
     writeFileSync(EXPECTED_PATH, serialize(actual));
     console.log(`wrote ${EXPECTED_PATH}`);
+    rmSync(logDir, { recursive: true, force: true });
     return;
   }
 
   const expected = JSON.parse(readFileSync(EXPECTED_PATH, "utf8")) as Expected;
   const diffs = diffExpected(expected, actual, args.only !== null);
-  if (diffs.length > 0) {
-    console.error(`FAIL: result differs from expected.json:\n${diffs.join("\n")}`);
-    process.exit(1);
-  }
+  if (diffs.length > 0) stop(`result differs from expected.json:\n${diffs.join("\n")}`);
   console.log("check: result matches expected.json");
+  rmSync(logDir, { recursive: true, force: true });
 }
 
 if (import.meta.main) {
