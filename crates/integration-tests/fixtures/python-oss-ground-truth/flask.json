@@ -1,0 +1,1395 @@
+{
+  "repo": "pallets/flask",
+  "sha": "49943b5a94413a530761350f04e896f76e8d620e",
+  "python": "3.12.3",
+  "pytest": "9.2.0",
+  "install": [
+    "uv pip install -q -p /tmp/gtw/flask/venv -e <clean> asgiref pytest python-dotenv"
+  ],
+  "baseline_test_files": [
+    "tests/test_appctx.py",
+    "tests/test_async.py",
+    "tests/test_basic.py",
+    "tests/test_blueprints.py",
+    "tests/test_cli.py",
+    "tests/test_config.py",
+    "tests/test_converters.py",
+    "tests/test_helpers.py",
+    "tests/test_instance_config.py",
+    "tests/test_json.py",
+    "tests/test_json_tag.py",
+    "tests/test_logging.py",
+    "tests/test_regression.py",
+    "tests/test_reqctx.py",
+    "tests/test_request.py",
+    "tests/test_session_interface.py",
+    "tests/test_signals.py",
+    "tests/test_subclassing.py",
+    "tests/test_templating.py",
+    "tests/test_testing.py",
+    "tests/test_user_error_handler.py",
+    "tests/test_views.py"
+  ],
+  "baseline_runs": [
+    {
+      "exit_code": 0,
+      "tests": 494,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "failing_files": []
+    },
+    {
+      "exit_code": 0,
+      "tests": 494,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "failing_files": []
+    }
+  ],
+  "flaky_files": [],
+  "baseline_failures": [],
+  "budget_minutes": 60,
+  "elapsed_seconds": 193,
+  "mutations": [
+    {
+      "id": "raise-at-import:src/flask/__init__.py",
+      "file": "src/flask/__init__.py",
+      "kind": "raise-at-import",
+      "outcome": "startup-failure",
+      "failing_test_files": [
+        "tests/test_appctx.py",
+        "tests/test_async.py",
+        "tests/test_basic.py",
+        "tests/test_blueprints.py",
+        "tests/test_cli.py",
+        "tests/test_config.py",
+        "tests/test_converters.py",
+        "tests/test_helpers.py",
+        "tests/test_instance_config.py",
+        "tests/test_json.py",
+        "tests/test_json_tag.py",
+        "tests/test_logging.py",
+        "tests/test_regression.py",
+        "tests/test_reqctx.py",
+        "tests/test_request.py",
+        "tests/test_session_interface.py",
+        "tests/test_signals.py",
+        "tests/test_subclassing.py",
+        "tests/test_templating.py",
+        "tests/test_testing.py",
+        "tests/test_user_error_handler.py",
+        "tests/test_views.py"
+      ]
+    },
+    {
+      "id": "raise-at-import:src/flask/__main__.py",
+      "file": "src/flask/__main__.py",
+      "kind": "raise-at-import",
+      "outcome": "no-failure",
+      "failing_test_files": []
+    },
+    {
+      "id": "raise-at-import:src/flask/app.py",
+      "file": "src/flask/app.py",
+      "kind": "raise-at-import",
+      "outcome": "startup-failure",
+      "failing_test_files": [
+        "tests/test_appctx.py",
+        "tests/test_async.py",
+        "tests/test_basic.py",
+        "tests/test_blueprints.py",
+        "tests/test_cli.py",
+        "tests/test_config.py",
+        "tests/test_converters.py",
+        "tests/test_helpers.py",
+        "tests/test_instance_config.py",
+        "tests/test_json.py",
+        "tests/test_json_tag.py",
+        "tests/test_logging.py",
+        "tests/test_regression.py",
+        "tests/test_reqctx.py",
+        "tests/test_request.py",
+        "tests/test_session_interface.py",
+        "tests/test_signals.py",
+        "tests/test_subclassing.py",
+        "tests/test_templating.py",
+        "tests/test_testing.py",
+        "tests/test_user_error_handler.py",
+        "tests/test_views.py"
+      ]
+    },
+    {
+      "id": "raise-at-import:src/flask/blueprints.py",
+      "file": "src/flask/blueprints.py",
+      "kind": "raise-at-import",
+      "outcome": "startup-failure",
+      "failing_test_files": [
+        "tests/test_appctx.py",
+        "tests/test_async.py",
+        "tests/test_basic.py",
+        "tests/test_blueprints.py",
+        "tests/test_cli.py",
+        "tests/test_config.py",
+        "tests/test_converters.py",
+        "tests/test_helpers.py",
+        "tests/test_instance_config.py",
+        "tests/test_json.py",
+        "tests/test_json_tag.py",
+        "tests/test_logging.py",
+        "tests/test_regression.py",
+        "tests/test_reqctx.py",
+        "tests/test_request.py",
+        "tests/test_session_interface.py",
+        "tests/test_signals.py",
+        "tests/test_subclassing.py",
+        "tests/test_templating.py",
+        "tests/test_testing.py",
+        "tests/test_user_error_handler.py",
+        "tests/test_views.py"
+      ]
+    },
+    {
+      "id": "raise-at-import:src/flask/cli.py",
+      "file": "src/flask/cli.py",
+      "kind": "raise-at-import",
+      "outcome": "startup-failure",
+      "failing_test_files": [
+        "tests/test_appctx.py",
+        "tests/test_async.py",
+        "tests/test_basic.py",
+        "tests/test_blueprints.py",
+        "tests/test_cli.py",
+        "tests/test_config.py",
+        "tests/test_converters.py",
+        "tests/test_helpers.py",
+        "tests/test_instance_config.py",
+        "tests/test_json.py",
+        "tests/test_json_tag.py",
+        "tests/test_logging.py",
+        "tests/test_regression.py",
+        "tests/test_reqctx.py",
+        "tests/test_request.py",
+        "tests/test_session_interface.py",
+        "tests/test_signals.py",
+        "tests/test_subclassing.py",
+        "tests/test_templating.py",
+        "tests/test_testing.py",
+        "tests/test_user_error_handler.py",
+        "tests/test_views.py"
+      ]
+    },
+    {
+      "id": "raise-at-import:src/flask/config.py",
+      "file": "src/flask/config.py",
+      "kind": "raise-at-import",
+      "outcome": "startup-failure",
+      "failing_test_files": [
+        "tests/test_appctx.py",
+        "tests/test_async.py",
+        "tests/test_basic.py",
+        "tests/test_blueprints.py",
+        "tests/test_cli.py",
+        "tests/test_config.py",
+        "tests/test_converters.py",
+        "tests/test_helpers.py",
+        "tests/test_instance_config.py",
+        "tests/test_json.py",
+        "tests/test_json_tag.py",
+        "tests/test_logging.py",
+        "tests/test_regression.py",
+        "tests/test_reqctx.py",
+        "tests/test_request.py",
+        "tests/test_session_interface.py",
+        "tests/test_signals.py",
+        "tests/test_subclassing.py",
+        "tests/test_templating.py",
+        "tests/test_testing.py",
+        "tests/test_user_error_handler.py",
+        "tests/test_views.py"
+      ]
+    },
+    {
+      "id": "raise-at-import:src/flask/ctx.py",
+      "file": "src/flask/ctx.py",
+      "kind": "raise-at-import",
+      "outcome": "startup-failure",
+      "failing_test_files": [
+        "tests/test_appctx.py",
+        "tests/test_async.py",
+        "tests/test_basic.py",
+        "tests/test_blueprints.py",
+        "tests/test_cli.py",
+        "tests/test_config.py",
+        "tests/test_converters.py",
+        "tests/test_helpers.py",
+        "tests/test_instance_config.py",
+        "tests/test_json.py",
+        "tests/test_json_tag.py",
+        "tests/test_logging.py",
+        "tests/test_regression.py",
+        "tests/test_reqctx.py",
+        "tests/test_request.py",
+        "tests/test_session_interface.py",
+        "tests/test_signals.py",
+        "tests/test_subclassing.py",
+        "tests/test_templating.py",
+        "tests/test_testing.py",
+        "tests/test_user_error_handler.py",
+        "tests/test_views.py"
+      ]
+    },
+    {
+      "id": "raise-at-import:src/flask/debughelpers.py",
+      "file": "src/flask/debughelpers.py",
+      "kind": "raise-at-import",
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_basic.py",
+        "tests/test_templating.py"
+      ]
+    },
+    {
+      "id": "raise-at-import:src/flask/globals.py",
+      "file": "src/flask/globals.py",
+      "kind": "raise-at-import",
+      "outcome": "startup-failure",
+      "failing_test_files": [
+        "tests/test_appctx.py",
+        "tests/test_async.py",
+        "tests/test_basic.py",
+        "tests/test_blueprints.py",
+        "tests/test_cli.py",
+        "tests/test_config.py",
+        "tests/test_converters.py",
+        "tests/test_helpers.py",
+        "tests/test_instance_config.py",
+        "tests/test_json.py",
+        "tests/test_json_tag.py",
+        "tests/test_logging.py",
+        "tests/test_regression.py",
+        "tests/test_reqctx.py",
+        "tests/test_request.py",
+        "tests/test_session_interface.py",
+        "tests/test_signals.py",
+        "tests/test_subclassing.py",
+        "tests/test_templating.py",
+        "tests/test_testing.py",
+        "tests/test_user_error_handler.py",
+        "tests/test_views.py"
+      ]
+    },
+    {
+      "id": "raise-at-import:src/flask/helpers.py",
+      "file": "src/flask/helpers.py",
+      "kind": "raise-at-import",
+      "outcome": "startup-failure",
+      "failing_test_files": [
+        "tests/test_appctx.py",
+        "tests/test_async.py",
+        "tests/test_basic.py",
+        "tests/test_blueprints.py",
+        "tests/test_cli.py",
+        "tests/test_config.py",
+        "tests/test_converters.py",
+        "tests/test_helpers.py",
+        "tests/test_instance_config.py",
+        "tests/test_json.py",
+        "tests/test_json_tag.py",
+        "tests/test_logging.py",
+        "tests/test_regression.py",
+        "tests/test_reqctx.py",
+        "tests/test_request.py",
+        "tests/test_session_interface.py",
+        "tests/test_signals.py",
+        "tests/test_subclassing.py",
+        "tests/test_templating.py",
+        "tests/test_testing.py",
+        "tests/test_user_error_handler.py",
+        "tests/test_views.py"
+      ]
+    },
+    {
+      "id": "raise-at-import:src/flask/json/__init__.py",
+      "file": "src/flask/json/__init__.py",
+      "kind": "raise-at-import",
+      "outcome": "startup-failure",
+      "failing_test_files": [
+        "tests/test_appctx.py",
+        "tests/test_async.py",
+        "tests/test_basic.py",
+        "tests/test_blueprints.py",
+        "tests/test_cli.py",
+        "tests/test_config.py",
+        "tests/test_converters.py",
+        "tests/test_helpers.py",
+        "tests/test_instance_config.py",
+        "tests/test_json.py",
+        "tests/test_json_tag.py",
+        "tests/test_logging.py",
+        "tests/test_regression.py",
+        "tests/test_reqctx.py",
+        "tests/test_request.py",
+        "tests/test_session_interface.py",
+        "tests/test_signals.py",
+        "tests/test_subclassing.py",
+        "tests/test_templating.py",
+        "tests/test_testing.py",
+        "tests/test_user_error_handler.py",
+        "tests/test_views.py"
+      ]
+    },
+    {
+      "id": "raise-at-import:src/flask/json/provider.py",
+      "file": "src/flask/json/provider.py",
+      "kind": "raise-at-import",
+      "outcome": "startup-failure",
+      "failing_test_files": [
+        "tests/test_appctx.py",
+        "tests/test_async.py",
+        "tests/test_basic.py",
+        "tests/test_blueprints.py",
+        "tests/test_cli.py",
+        "tests/test_config.py",
+        "tests/test_converters.py",
+        "tests/test_helpers.py",
+        "tests/test_instance_config.py",
+        "tests/test_json.py",
+        "tests/test_json_tag.py",
+        "tests/test_logging.py",
+        "tests/test_regression.py",
+        "tests/test_reqctx.py",
+        "tests/test_request.py",
+        "tests/test_session_interface.py",
+        "tests/test_signals.py",
+        "tests/test_subclassing.py",
+        "tests/test_templating.py",
+        "tests/test_testing.py",
+        "tests/test_user_error_handler.py",
+        "tests/test_views.py"
+      ]
+    },
+    {
+      "id": "raise-at-import:src/flask/json/tag.py",
+      "file": "src/flask/json/tag.py",
+      "kind": "raise-at-import",
+      "outcome": "startup-failure",
+      "failing_test_files": [
+        "tests/test_appctx.py",
+        "tests/test_async.py",
+        "tests/test_basic.py",
+        "tests/test_blueprints.py",
+        "tests/test_cli.py",
+        "tests/test_config.py",
+        "tests/test_converters.py",
+        "tests/test_helpers.py",
+        "tests/test_instance_config.py",
+        "tests/test_json.py",
+        "tests/test_json_tag.py",
+        "tests/test_logging.py",
+        "tests/test_regression.py",
+        "tests/test_reqctx.py",
+        "tests/test_request.py",
+        "tests/test_session_interface.py",
+        "tests/test_signals.py",
+        "tests/test_subclassing.py",
+        "tests/test_templating.py",
+        "tests/test_testing.py",
+        "tests/test_user_error_handler.py",
+        "tests/test_views.py"
+      ]
+    },
+    {
+      "id": "raise-at-import:src/flask/logging.py",
+      "file": "src/flask/logging.py",
+      "kind": "raise-at-import",
+      "outcome": "startup-failure",
+      "failing_test_files": [
+        "tests/test_appctx.py",
+        "tests/test_async.py",
+        "tests/test_basic.py",
+        "tests/test_blueprints.py",
+        "tests/test_cli.py",
+        "tests/test_config.py",
+        "tests/test_converters.py",
+        "tests/test_helpers.py",
+        "tests/test_instance_config.py",
+        "tests/test_json.py",
+        "tests/test_json_tag.py",
+        "tests/test_logging.py",
+        "tests/test_regression.py",
+        "tests/test_reqctx.py",
+        "tests/test_request.py",
+        "tests/test_session_interface.py",
+        "tests/test_signals.py",
+        "tests/test_subclassing.py",
+        "tests/test_templating.py",
+        "tests/test_testing.py",
+        "tests/test_user_error_handler.py",
+        "tests/test_views.py"
+      ]
+    },
+    {
+      "id": "raise-at-import:src/flask/sansio/app.py",
+      "file": "src/flask/sansio/app.py",
+      "kind": "raise-at-import",
+      "outcome": "startup-failure",
+      "failing_test_files": [
+        "tests/test_appctx.py",
+        "tests/test_async.py",
+        "tests/test_basic.py",
+        "tests/test_blueprints.py",
+        "tests/test_cli.py",
+        "tests/test_config.py",
+        "tests/test_converters.py",
+        "tests/test_helpers.py",
+        "tests/test_instance_config.py",
+        "tests/test_json.py",
+        "tests/test_json_tag.py",
+        "tests/test_logging.py",
+        "tests/test_regression.py",
+        "tests/test_reqctx.py",
+        "tests/test_request.py",
+        "tests/test_session_interface.py",
+        "tests/test_signals.py",
+        "tests/test_subclassing.py",
+        "tests/test_templating.py",
+        "tests/test_testing.py",
+        "tests/test_user_error_handler.py",
+        "tests/test_views.py"
+      ]
+    },
+    {
+      "id": "raise-at-import:src/flask/sansio/blueprints.py",
+      "file": "src/flask/sansio/blueprints.py",
+      "kind": "raise-at-import",
+      "outcome": "startup-failure",
+      "failing_test_files": [
+        "tests/test_appctx.py",
+        "tests/test_async.py",
+        "tests/test_basic.py",
+        "tests/test_blueprints.py",
+        "tests/test_cli.py",
+        "tests/test_config.py",
+        "tests/test_converters.py",
+        "tests/test_helpers.py",
+        "tests/test_instance_config.py",
+        "tests/test_json.py",
+        "tests/test_json_tag.py",
+        "tests/test_logging.py",
+        "tests/test_regression.py",
+        "tests/test_reqctx.py",
+        "tests/test_request.py",
+        "tests/test_session_interface.py",
+        "tests/test_signals.py",
+        "tests/test_subclassing.py",
+        "tests/test_templating.py",
+        "tests/test_testing.py",
+        "tests/test_user_error_handler.py",
+        "tests/test_views.py"
+      ]
+    },
+    {
+      "id": "raise-at-import:src/flask/sansio/scaffold.py",
+      "file": "src/flask/sansio/scaffold.py",
+      "kind": "raise-at-import",
+      "outcome": "startup-failure",
+      "failing_test_files": [
+        "tests/test_appctx.py",
+        "tests/test_async.py",
+        "tests/test_basic.py",
+        "tests/test_blueprints.py",
+        "tests/test_cli.py",
+        "tests/test_config.py",
+        "tests/test_converters.py",
+        "tests/test_helpers.py",
+        "tests/test_instance_config.py",
+        "tests/test_json.py",
+        "tests/test_json_tag.py",
+        "tests/test_logging.py",
+        "tests/test_regression.py",
+        "tests/test_reqctx.py",
+        "tests/test_request.py",
+        "tests/test_session_interface.py",
+        "tests/test_signals.py",
+        "tests/test_subclassing.py",
+        "tests/test_templating.py",
+        "tests/test_testing.py",
+        "tests/test_user_error_handler.py",
+        "tests/test_views.py"
+      ]
+    },
+    {
+      "id": "raise-at-import:src/flask/sessions.py",
+      "file": "src/flask/sessions.py",
+      "kind": "raise-at-import",
+      "outcome": "startup-failure",
+      "failing_test_files": [
+        "tests/test_appctx.py",
+        "tests/test_async.py",
+        "tests/test_basic.py",
+        "tests/test_blueprints.py",
+        "tests/test_cli.py",
+        "tests/test_config.py",
+        "tests/test_converters.py",
+        "tests/test_helpers.py",
+        "tests/test_instance_config.py",
+        "tests/test_json.py",
+        "tests/test_json_tag.py",
+        "tests/test_logging.py",
+        "tests/test_regression.py",
+        "tests/test_reqctx.py",
+        "tests/test_request.py",
+        "tests/test_session_interface.py",
+        "tests/test_signals.py",
+        "tests/test_subclassing.py",
+        "tests/test_templating.py",
+        "tests/test_testing.py",
+        "tests/test_user_error_handler.py",
+        "tests/test_views.py"
+      ]
+    },
+    {
+      "id": "raise-at-import:src/flask/signals.py",
+      "file": "src/flask/signals.py",
+      "kind": "raise-at-import",
+      "outcome": "startup-failure",
+      "failing_test_files": [
+        "tests/test_appctx.py",
+        "tests/test_async.py",
+        "tests/test_basic.py",
+        "tests/test_blueprints.py",
+        "tests/test_cli.py",
+        "tests/test_config.py",
+        "tests/test_converters.py",
+        "tests/test_helpers.py",
+        "tests/test_instance_config.py",
+        "tests/test_json.py",
+        "tests/test_json_tag.py",
+        "tests/test_logging.py",
+        "tests/test_regression.py",
+        "tests/test_reqctx.py",
+        "tests/test_request.py",
+        "tests/test_session_interface.py",
+        "tests/test_signals.py",
+        "tests/test_subclassing.py",
+        "tests/test_templating.py",
+        "tests/test_testing.py",
+        "tests/test_user_error_handler.py",
+        "tests/test_views.py"
+      ]
+    },
+    {
+      "id": "raise-at-import:src/flask/templating.py",
+      "file": "src/flask/templating.py",
+      "kind": "raise-at-import",
+      "outcome": "startup-failure",
+      "failing_test_files": [
+        "tests/test_appctx.py",
+        "tests/test_async.py",
+        "tests/test_basic.py",
+        "tests/test_blueprints.py",
+        "tests/test_cli.py",
+        "tests/test_config.py",
+        "tests/test_converters.py",
+        "tests/test_helpers.py",
+        "tests/test_instance_config.py",
+        "tests/test_json.py",
+        "tests/test_json_tag.py",
+        "tests/test_logging.py",
+        "tests/test_regression.py",
+        "tests/test_reqctx.py",
+        "tests/test_request.py",
+        "tests/test_session_interface.py",
+        "tests/test_signals.py",
+        "tests/test_subclassing.py",
+        "tests/test_templating.py",
+        "tests/test_testing.py",
+        "tests/test_user_error_handler.py",
+        "tests/test_views.py"
+      ]
+    },
+    {
+      "id": "raise-at-import:src/flask/testing.py",
+      "file": "src/flask/testing.py",
+      "kind": "raise-at-import",
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_appctx.py",
+        "tests/test_async.py",
+        "tests/test_basic.py",
+        "tests/test_blueprints.py",
+        "tests/test_cli.py",
+        "tests/test_converters.py",
+        "tests/test_helpers.py",
+        "tests/test_json.py",
+        "tests/test_logging.py",
+        "tests/test_regression.py",
+        "tests/test_reqctx.py",
+        "tests/test_request.py",
+        "tests/test_session_interface.py",
+        "tests/test_signals.py",
+        "tests/test_subclassing.py",
+        "tests/test_templating.py",
+        "tests/test_testing.py",
+        "tests/test_user_error_handler.py",
+        "tests/test_views.py"
+      ]
+    },
+    {
+      "id": "raise-at-import:src/flask/typing.py",
+      "file": "src/flask/typing.py",
+      "kind": "raise-at-import",
+      "outcome": "startup-failure",
+      "failing_test_files": [
+        "tests/test_appctx.py",
+        "tests/test_async.py",
+        "tests/test_basic.py",
+        "tests/test_blueprints.py",
+        "tests/test_cli.py",
+        "tests/test_config.py",
+        "tests/test_converters.py",
+        "tests/test_helpers.py",
+        "tests/test_instance_config.py",
+        "tests/test_json.py",
+        "tests/test_json_tag.py",
+        "tests/test_logging.py",
+        "tests/test_regression.py",
+        "tests/test_reqctx.py",
+        "tests/test_request.py",
+        "tests/test_session_interface.py",
+        "tests/test_signals.py",
+        "tests/test_subclassing.py",
+        "tests/test_templating.py",
+        "tests/test_testing.py",
+        "tests/test_user_error_handler.py",
+        "tests/test_views.py"
+      ]
+    },
+    {
+      "id": "raise-at-import:src/flask/views.py",
+      "file": "src/flask/views.py",
+      "kind": "raise-at-import",
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_async.py",
+        "tests/test_helpers.py",
+        "tests/test_views.py"
+      ]
+    },
+    {
+      "id": "raise-at-import:src/flask/wrappers.py",
+      "file": "src/flask/wrappers.py",
+      "kind": "raise-at-import",
+      "outcome": "startup-failure",
+      "failing_test_files": [
+        "tests/test_appctx.py",
+        "tests/test_async.py",
+        "tests/test_basic.py",
+        "tests/test_blueprints.py",
+        "tests/test_cli.py",
+        "tests/test_config.py",
+        "tests/test_converters.py",
+        "tests/test_helpers.py",
+        "tests/test_instance_config.py",
+        "tests/test_json.py",
+        "tests/test_json_tag.py",
+        "tests/test_logging.py",
+        "tests/test_regression.py",
+        "tests/test_reqctx.py",
+        "tests/test_request.py",
+        "tests/test_session_interface.py",
+        "tests/test_signals.py",
+        "tests/test_subclassing.py",
+        "tests/test_templating.py",
+        "tests/test_testing.py",
+        "tests/test_user_error_handler.py",
+        "tests/test_views.py"
+      ]
+    },
+    {
+      "id": "raise-at-import:examples/javascript/tests/conftest.py",
+      "file": "examples/javascript/tests/conftest.py",
+      "kind": "raise-at-import",
+      "outcome": "no-failure",
+      "failing_test_files": []
+    },
+    {
+      "id": "raise-at-import:examples/tutorial/tests/conftest.py",
+      "file": "examples/tutorial/tests/conftest.py",
+      "kind": "raise-at-import",
+      "outcome": "no-failure",
+      "failing_test_files": []
+    },
+    {
+      "id": "raise-at-import:tests/conftest.py",
+      "file": "tests/conftest.py",
+      "kind": "raise-at-import",
+      "outcome": "startup-failure",
+      "failing_test_files": [
+        "tests/test_appctx.py",
+        "tests/test_async.py",
+        "tests/test_basic.py",
+        "tests/test_blueprints.py",
+        "tests/test_cli.py",
+        "tests/test_config.py",
+        "tests/test_converters.py",
+        "tests/test_helpers.py",
+        "tests/test_instance_config.py",
+        "tests/test_json.py",
+        "tests/test_json_tag.py",
+        "tests/test_logging.py",
+        "tests/test_regression.py",
+        "tests/test_reqctx.py",
+        "tests/test_request.py",
+        "tests/test_session_interface.py",
+        "tests/test_signals.py",
+        "tests/test_subclassing.py",
+        "tests/test_templating.py",
+        "tests/test_testing.py",
+        "tests/test_user_error_handler.py",
+        "tests/test_views.py"
+      ]
+    },
+    {
+      "id": "break-function:src/flask/app.py::_make_timedelta",
+      "file": "src/flask/app.py",
+      "kind": "break-function",
+      "outcome": "no-failure",
+      "failing_test_files": []
+    },
+    {
+      "id": "break-function:src/flask/app.py::remove_ctx",
+      "file": "src/flask/app.py",
+      "kind": "break-function",
+      "outcome": "no-failure",
+      "failing_test_files": []
+    },
+    {
+      "id": "break-function:src/flask/app.py::add_ctx",
+      "file": "src/flask/app.py",
+      "kind": "break-function",
+      "outcome": "no-failure",
+      "failing_test_files": []
+    },
+    {
+      "id": "break-function:src/flask/cli.py::find_best_app",
+      "file": "src/flask/cli.py",
+      "kind": "break-function",
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_cli.py"
+      ]
+    },
+    {
+      "id": "break-function:src/flask/cli.py::_called_with_wrong_args",
+      "file": "src/flask/cli.py",
+      "kind": "break-function",
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_cli.py"
+      ]
+    },
+    {
+      "id": "break-function:src/flask/cli.py::find_app_by_string",
+      "file": "src/flask/cli.py",
+      "kind": "break-function",
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_cli.py"
+      ]
+    },
+    {
+      "id": "break-function:src/flask/ctx.py::after_this_request",
+      "file": "src/flask/ctx.py",
+      "kind": "break-function",
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_basic.py"
+      ]
+    },
+    {
+      "id": "break-function:src/flask/ctx.py::copy_current_request_context",
+      "file": "src/flask/ctx.py",
+      "kind": "break-function",
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_reqctx.py"
+      ]
+    },
+    {
+      "id": "break-function:src/flask/ctx.py::has_request_context",
+      "file": "src/flask/ctx.py",
+      "kind": "break-function",
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_reqctx.py"
+      ]
+    },
+    {
+      "id": "break-function:src/flask/debughelpers.py::attach_enctype_error_multidict",
+      "file": "src/flask/debughelpers.py",
+      "kind": "break-function",
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_basic.py"
+      ]
+    },
+    {
+      "id": "break-function:src/flask/debughelpers.py::_dump_loader_info",
+      "file": "src/flask/debughelpers.py",
+      "kind": "break-function",
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_templating.py"
+      ]
+    },
+    {
+      "id": "break-function:src/flask/debughelpers.py::explain_template_loading_attempts",
+      "file": "src/flask/debughelpers.py",
+      "kind": "break-function",
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_templating.py"
+      ]
+    },
+    {
+      "id": "break-function:src/flask/globals.py::__getattr__",
+      "file": "src/flask/globals.py",
+      "kind": "break-function",
+      "outcome": "startup-failure",
+      "failing_test_files": [
+        "tests/test_appctx.py",
+        "tests/test_async.py",
+        "tests/test_basic.py",
+        "tests/test_blueprints.py",
+        "tests/test_cli.py",
+        "tests/test_config.py",
+        "tests/test_converters.py",
+        "tests/test_helpers.py",
+        "tests/test_instance_config.py",
+        "tests/test_json.py",
+        "tests/test_json_tag.py",
+        "tests/test_logging.py",
+        "tests/test_regression.py",
+        "tests/test_reqctx.py",
+        "tests/test_request.py",
+        "tests/test_session_interface.py",
+        "tests/test_signals.py",
+        "tests/test_subclassing.py",
+        "tests/test_templating.py",
+        "tests/test_testing.py",
+        "tests/test_user_error_handler.py",
+        "tests/test_views.py"
+      ]
+    },
+    {
+      "id": "break-function:src/flask/helpers.py::get_debug_flag",
+      "file": "src/flask/helpers.py",
+      "kind": "break-function",
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_appctx.py",
+        "tests/test_async.py",
+        "tests/test_basic.py",
+        "tests/test_blueprints.py",
+        "tests/test_cli.py",
+        "tests/test_config.py",
+        "tests/test_converters.py",
+        "tests/test_helpers.py",
+        "tests/test_instance_config.py",
+        "tests/test_json.py",
+        "tests/test_logging.py",
+        "tests/test_regression.py",
+        "tests/test_reqctx.py",
+        "tests/test_request.py",
+        "tests/test_session_interface.py",
+        "tests/test_signals.py",
+        "tests/test_subclassing.py",
+        "tests/test_templating.py",
+        "tests/test_testing.py",
+        "tests/test_user_error_handler.py",
+        "tests/test_views.py"
+      ]
+    },
+    {
+      "id": "break-function:src/flask/helpers.py::get_load_dotenv",
+      "file": "src/flask/helpers.py",
+      "kind": "break-function",
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_basic.py",
+        "tests/test_cli.py",
+        "tests/test_templating.py",
+        "tests/test_testing.py"
+      ]
+    },
+    {
+      "id": "break-function:src/flask/helpers.py::stream_with_context",
+      "file": "src/flask/helpers.py",
+      "kind": "break-function",
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_helpers.py",
+        "tests/test_templating.py",
+        "tests/test_testing.py"
+      ]
+    },
+    {
+      "id": "break-function:src/flask/json/__init__.py::dumps",
+      "file": "src/flask/json/__init__.py",
+      "kind": "break-function",
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_appctx.py",
+        "tests/test_basic.py",
+        "tests/test_blueprints.py",
+        "tests/test_converters.py",
+        "tests/test_helpers.py",
+        "tests/test_json.py",
+        "tests/test_json_tag.py",
+        "tests/test_logging.py",
+        "tests/test_regression.py",
+        "tests/test_reqctx.py",
+        "tests/test_request.py",
+        "tests/test_signals.py",
+        "tests/test_templating.py",
+        "tests/test_testing.py",
+        "tests/test_user_error_handler.py",
+        "tests/test_views.py"
+      ]
+    },
+    {
+      "id": "break-function:src/flask/json/__init__.py::dump",
+      "file": "src/flask/json/__init__.py",
+      "kind": "break-function",
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_json.py"
+      ]
+    },
+    {
+      "id": "break-function:src/flask/json/__init__.py::loads",
+      "file": "src/flask/json/__init__.py",
+      "kind": "break-function",
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_basic.py",
+        "tests/test_helpers.py",
+        "tests/test_json.py",
+        "tests/test_json_tag.py",
+        "tests/test_reqctx.py",
+        "tests/test_testing.py"
+      ]
+    },
+    {
+      "id": "break-function:src/flask/json/provider.py::_default",
+      "file": "src/flask/json/provider.py",
+      "kind": "break-function",
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_basic.py",
+        "tests/test_json.py"
+      ]
+    },
+    {
+      "id": "break-function:src/flask/logging.py::wsgi_errors_stream",
+      "file": "src/flask/logging.py",
+      "kind": "break-function",
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_logging.py"
+      ]
+    },
+    {
+      "id": "break-function:src/flask/logging.py::has_level_handler",
+      "file": "src/flask/logging.py",
+      "kind": "break-function",
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_basic.py",
+        "tests/test_logging.py",
+        "tests/test_reqctx.py",
+        "tests/test_signals.py",
+        "tests/test_templating.py",
+        "tests/test_testing.py",
+        "tests/test_user_error_handler.py"
+      ]
+    },
+    {
+      "id": "break-function:src/flask/logging.py::create_logger",
+      "file": "src/flask/logging.py",
+      "kind": "break-function",
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_basic.py",
+        "tests/test_logging.py",
+        "tests/test_reqctx.py",
+        "tests/test_signals.py",
+        "tests/test_templating.py",
+        "tests/test_testing.py",
+        "tests/test_user_error_handler.py"
+      ]
+    },
+    {
+      "id": "break-function:src/flask/sansio/app.py::_make_timedelta",
+      "file": "src/flask/sansio/app.py",
+      "kind": "break-function",
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_basic.py",
+        "tests/test_config.py",
+        "tests/test_helpers.py",
+        "tests/test_reqctx.py",
+        "tests/test_testing.py"
+      ]
+    },
+    {
+      "id": "break-function:src/flask/sansio/scaffold.py::setupmethod",
+      "file": "src/flask/sansio/scaffold.py",
+      "kind": "break-function",
+      "outcome": "startup-failure",
+      "failing_test_files": [
+        "tests/test_appctx.py",
+        "tests/test_async.py",
+        "tests/test_basic.py",
+        "tests/test_blueprints.py",
+        "tests/test_cli.py",
+        "tests/test_config.py",
+        "tests/test_converters.py",
+        "tests/test_helpers.py",
+        "tests/test_instance_config.py",
+        "tests/test_json.py",
+        "tests/test_json_tag.py",
+        "tests/test_logging.py",
+        "tests/test_regression.py",
+        "tests/test_reqctx.py",
+        "tests/test_request.py",
+        "tests/test_session_interface.py",
+        "tests/test_signals.py",
+        "tests/test_subclassing.py",
+        "tests/test_templating.py",
+        "tests/test_testing.py",
+        "tests/test_user_error_handler.py",
+        "tests/test_views.py"
+      ]
+    },
+    {
+      "id": "break-function:src/flask/sansio/scaffold.py::_endpoint_from_view_func",
+      "file": "src/flask/sansio/scaffold.py",
+      "kind": "break-function",
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_appctx.py",
+        "tests/test_async.py",
+        "tests/test_basic.py",
+        "tests/test_blueprints.py",
+        "tests/test_cli.py",
+        "tests/test_converters.py",
+        "tests/test_helpers.py",
+        "tests/test_json.py",
+        "tests/test_logging.py",
+        "tests/test_regression.py",
+        "tests/test_reqctx.py",
+        "tests/test_request.py",
+        "tests/test_session_interface.py",
+        "tests/test_signals.py",
+        "tests/test_subclassing.py",
+        "tests/test_templating.py",
+        "tests/test_testing.py",
+        "tests/test_user_error_handler.py",
+        "tests/test_views.py"
+      ]
+    },
+    {
+      "id": "break-function:src/flask/sansio/scaffold.py::_find_package_path",
+      "file": "src/flask/sansio/scaffold.py",
+      "kind": "break-function",
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_appctx.py",
+        "tests/test_async.py",
+        "tests/test_basic.py",
+        "tests/test_blueprints.py",
+        "tests/test_cli.py",
+        "tests/test_config.py",
+        "tests/test_converters.py",
+        "tests/test_helpers.py",
+        "tests/test_instance_config.py",
+        "tests/test_json.py",
+        "tests/test_logging.py",
+        "tests/test_regression.py",
+        "tests/test_reqctx.py",
+        "tests/test_request.py",
+        "tests/test_session_interface.py",
+        "tests/test_signals.py",
+        "tests/test_subclassing.py",
+        "tests/test_templating.py",
+        "tests/test_testing.py",
+        "tests/test_user_error_handler.py",
+        "tests/test_views.py"
+      ]
+    },
+    {
+      "id": "break-function:src/flask/sessions.py::_lazy_sha1",
+      "file": "src/flask/sessions.py",
+      "kind": "break-function",
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_basic.py",
+        "tests/test_helpers.py",
+        "tests/test_reqctx.py",
+        "tests/test_signals.py",
+        "tests/test_templating.py",
+        "tests/test_testing.py"
+      ]
+    },
+    {
+      "id": "break-function:src/flask/templating.py::_default_template_ctx_processor",
+      "file": "src/flask/templating.py",
+      "kind": "break-function",
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_appctx.py",
+        "tests/test_blueprints.py",
+        "tests/test_json.py",
+        "tests/test_signals.py",
+        "tests/test_templating.py"
+      ]
+    },
+    {
+      "id": "break-function:src/flask/templating.py::_render",
+      "file": "src/flask/templating.py",
+      "kind": "break-function",
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_appctx.py",
+        "tests/test_blueprints.py",
+        "tests/test_json.py",
+        "tests/test_signals.py",
+        "tests/test_templating.py"
+      ]
+    },
+    {
+      "id": "break-function:src/flask/templating.py::render_template",
+      "file": "src/flask/templating.py",
+      "kind": "break-function",
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_blueprints.py",
+        "tests/test_signals.py",
+        "tests/test_templating.py"
+      ]
+    },
+    {
+      "id": "break-function:src/flask/testing.py::_get_werkzeug_version",
+      "file": "src/flask/testing.py",
+      "kind": "break-function",
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_appctx.py",
+        "tests/test_async.py",
+        "tests/test_basic.py",
+        "tests/test_blueprints.py",
+        "tests/test_converters.py",
+        "tests/test_helpers.py",
+        "tests/test_json.py",
+        "tests/test_logging.py",
+        "tests/test_regression.py",
+        "tests/test_reqctx.py",
+        "tests/test_request.py",
+        "tests/test_session_interface.py",
+        "tests/test_signals.py",
+        "tests/test_subclassing.py",
+        "tests/test_templating.py",
+        "tests/test_testing.py",
+        "tests/test_user_error_handler.py",
+        "tests/test_views.py"
+      ]
+    },
+    {
+      "id": "corrupt-data:tests/static/config.json",
+      "file": "tests/static/config.json",
+      "kind": "corrupt-data",
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_config.py"
+      ]
+    },
+    {
+      "id": "corrupt-data:tests/static/config.toml",
+      "file": "tests/static/config.toml",
+      "kind": "corrupt-data",
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_config.py"
+      ]
+    },
+    {
+      "id": "corrupt-data:tests/static/index.html",
+      "file": "tests/static/index.html",
+      "kind": "corrupt-data",
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_basic.py",
+        "tests/test_helpers.py"
+      ]
+    },
+    {
+      "id": "corrupt-data:tests/templates/_macro.html",
+      "file": "tests/templates/_macro.html",
+      "kind": "corrupt-data",
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_templating.py"
+      ]
+    },
+    {
+      "id": "corrupt-data:tests/templates/context_template.html",
+      "file": "tests/templates/context_template.html",
+      "kind": "corrupt-data",
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_templating.py"
+      ]
+    },
+    {
+      "id": "corrupt-data:tests/templates/escaping_template.html",
+      "file": "tests/templates/escaping_template.html",
+      "kind": "corrupt-data",
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_templating.py"
+      ]
+    },
+    {
+      "id": "corrupt-data:tests/templates/mail.txt",
+      "file": "tests/templates/mail.txt",
+      "kind": "corrupt-data",
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_templating.py"
+      ]
+    },
+    {
+      "id": "corrupt-data:tests/templates/nested/nested.txt",
+      "file": "tests/templates/nested/nested.txt",
+      "kind": "corrupt-data",
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_blueprints.py"
+      ]
+    },
+    {
+      "id": "corrupt-data:tests/templates/non_escaping_template.txt",
+      "file": "tests/templates/non_escaping_template.txt",
+      "kind": "corrupt-data",
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_templating.py"
+      ]
+    },
+    {
+      "id": "corrupt-data:tests/templates/simple_template.html",
+      "file": "tests/templates/simple_template.html",
+      "kind": "corrupt-data",
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_signals.py",
+        "tests/test_templating.py"
+      ]
+    },
+    {
+      "id": "corrupt-data:tests/templates/template_filter.html",
+      "file": "tests/templates/template_filter.html",
+      "kind": "corrupt-data",
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_blueprints.py",
+        "tests/test_templating.py"
+      ]
+    },
+    {
+      "id": "corrupt-data:tests/templates/template_test.html",
+      "file": "tests/templates/template_test.html",
+      "kind": "corrupt-data",
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_blueprints.py",
+        "tests/test_templating.py"
+      ]
+    },
+    {
+      "id": "corrupt-data:tests/test_apps/.env",
+      "file": "tests/test_apps/.env",
+      "kind": "corrupt-data",
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_cli.py"
+      ]
+    },
+    {
+      "id": "corrupt-data:tests/test_apps/.flaskenv",
+      "file": "tests/test_apps/.flaskenv",
+      "kind": "corrupt-data",
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_cli.py"
+      ]
+    },
+    {
+      "id": "corrupt-data:tests/test_apps/blueprintapp/apps/admin/static/css/test.css",
+      "file": "tests/test_apps/blueprintapp/apps/admin/static/css/test.css",
+      "kind": "corrupt-data",
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_blueprints.py"
+      ]
+    },
+    {
+      "id": "corrupt-data:tests/test_apps/blueprintapp/apps/admin/static/test.txt",
+      "file": "tests/test_apps/blueprintapp/apps/admin/static/test.txt",
+      "kind": "corrupt-data",
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_blueprints.py"
+      ]
+    },
+    {
+      "id": "corrupt-data:tests/test_apps/blueprintapp/apps/admin/templates/admin/index.html",
+      "file": "tests/test_apps/blueprintapp/apps/admin/templates/admin/index.html",
+      "kind": "corrupt-data",
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_blueprints.py"
+      ]
+    },
+    {
+      "id": "corrupt-data:tests/test_apps/blueprintapp/apps/frontend/templates/frontend/index.html",
+      "file": "tests/test_apps/blueprintapp/apps/frontend/templates/frontend/index.html",
+      "kind": "corrupt-data",
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_blueprints.py"
+      ]
+    },
+    {
+      "id": "corrupt-data:tests/test_apps/cliapp/message.txt",
+      "file": "tests/test_apps/cliapp/message.txt",
+      "kind": "corrupt-data",
+      "outcome": "no-failure",
+      "failing_test_files": []
+    },
+    {
+      "id": "corrupt-data:tests/test_apps/subdomaintestmodule/static/hello.txt",
+      "file": "tests/test_apps/subdomaintestmodule/static/hello.txt",
+      "kind": "corrupt-data",
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_helpers.py"
+      ]
+    }
+  ],
+  "skipped_mutations": []
+}
