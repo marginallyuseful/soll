@@ -74,18 +74,20 @@ impl<'a> PythonResolver<'a> {
     ///
     /// `specifier` is the dotted module path with its leading dots. `names` are the names after
     /// `import` in a `from` import. A name that is a submodule adds the file of that submodule.
+    /// A name that is not a submodule of a namespace package is a miss, because it has no attributes.
     pub fn resolve(&self, importer: &str, specifier: &str, names: &[&str]) -> PythonResolution {
         let mut search = match self.search_module(importer, specifier) {
             Ok(search) => search,
             Err(resolution) => return resolution,
         };
         let target_has_code = search.target_has_code;
-        let mut found_submodule = false;
-        for name in names {
-            found_submodule |= search.probe(name).is_some();
-        }
-        match names.first() {
-            Some(name) if !found_submodule && !target_has_code => search.miss(
+        let missing_names: Vec<&str> = names
+            .iter()
+            .copied()
+            .filter(|name| search.probe(name).is_none())
+            .collect();
+        match missing_names.first() {
+            Some(name) if !target_has_code => search.miss(
                 importer,
                 qualify(specifier, name),
                 top_level_name(specifier),
@@ -119,8 +121,8 @@ impl<'a> PythonResolver<'a> {
         let mut search = if level == 0 {
             Search::from_roots(self.index, self.roots)
         } else {
-            match self.relative_base(importer, level) {
-                Some(base) => Search::from_package(self.index, base),
+            match self.relative_packages(importer, level) {
+                Some(packages) => Search::from_packages(self.index, self.roots, packages),
                 None => {
                     return Err(unresolved(
                         UnresolvedReason::BeyondTopLevelPackage,
@@ -162,20 +164,31 @@ impl<'a> PythonResolver<'a> {
         search.finish(importer, top_level)
     }
 
-    fn relative_base<'i>(&self, importer: &'i str, level: usize) -> Option<&'i str> {
+    fn relative_packages<'s>(&'s self, importer: &'s str, level: usize) -> Option<Vec<&'s str>> {
         let mut base = parent_directory(importer)?;
         for _ in 1..level {
             base = parent_directory(base)?;
         }
-        self.roots
-            .iter()
-            .any(|root| is_below(base, root))
-            .then_some(base)
+        let mut packages = vec![base];
+        let mut is_below_a_root = false;
+        for root in self.roots {
+            let Some(name) = path_below(base, root) else {
+                continue;
+            };
+            is_below_a_root = true;
+            for package in directories_named(self.index, self.roots, name) {
+                if !packages.contains(&package) {
+                    packages.push(package);
+                }
+            }
+        }
+        is_below_a_root.then_some(packages)
     }
 }
 
 struct Search<'s> {
     index: &'s PythonModuleIndex,
+    roots: &'s [String],
     packages: Vec<&'s str>,
     files: BTreeSet<&'s str>,
     compiled: BTreeSet<&'s str>,
@@ -193,6 +206,7 @@ impl<'s> Search<'s> {
     fn from_roots(index: &'s PythonModuleIndex, roots: &'s [String]) -> Self {
         Self {
             index,
+            roots,
             packages: roots.iter().map(String::as_str).collect(),
             files: BTreeSet::new(),
             compiled: BTreeSet::new(),
@@ -201,14 +215,22 @@ impl<'s> Search<'s> {
         }
     }
 
-    fn from_package(index: &'s PythonModuleIndex, package: &'s str) -> Self {
+    fn from_packages(
+        index: &'s PythonModuleIndex,
+        roots: &'s [String],
+        packages: Vec<&'s str>,
+    ) -> Self {
+        let target_has_code = packages
+            .iter()
+            .any(|package| is_regular_package(index, package));
         Self {
             index,
-            packages: vec![package],
+            roots,
+            packages,
             files: BTreeSet::new(),
             compiled: BTreeSet::new(),
             is_first_party: true,
-            target_has_code: is_regular_package(index, package),
+            target_has_code,
         }
     }
 
@@ -264,7 +286,7 @@ impl<'s> Search<'s> {
         if !self.is_first_party {
             return external(top_level);
         }
-        let importer_packages = package_chain(self.index, importer);
+        let importer_packages = package_chain(self.index, self.roots, importer);
         let files = after_importer(importer, &importer_packages, self.files);
         unresolved(UnresolvedReason::MissingModule { module }, files)
     }
@@ -273,7 +295,7 @@ impl<'s> Search<'s> {
         if !self.is_first_party {
             return external(top_level);
         }
-        let importer_packages = package_chain(self.index, importer);
+        let importer_packages = package_chain(self.index, self.roots, importer);
         let files = after_importer(importer, &importer_packages, self.files);
         let paths = after_importer(importer, &importer_packages, self.compiled);
         if paths.is_empty() {
@@ -302,12 +324,27 @@ fn runs_before(importer: &str, importer_packages: &[&str], path: &str) -> bool {
         || (module_name(file_name) == PACKAGE_INIT && importer_packages.contains(&package))
 }
 
-fn package_chain<'i>(index: &PythonModuleIndex, importer: &'i str) -> Vec<&'i str> {
+fn package_chain<'i>(
+    index: &PythonModuleIndex,
+    roots: &[String],
+    importer: &'i str,
+) -> Vec<&'i str> {
+    let Some(root) = deepest_root_containing(roots, importer) else {
+        return Vec::new();
+    };
     std::iter::successors(parent_directory(importer), |&directory| {
         parent_directory(directory)
     })
-    .take_while(|directory| is_regular_package(index, directory))
+    .take_while(|directory| is_below(directory, root) && is_regular_package(index, directory))
     .collect()
+}
+
+fn deepest_root_containing<'r>(roots: &'r [String], path: &str) -> Option<&'r str> {
+    roots
+        .iter()
+        .map(String::as_str)
+        .filter(|root| is_below(path, root))
+        .max_by_key(|root| root.len())
 }
 
 fn is_regular_package(index: &PythonModuleIndex, directory: &str) -> bool {
@@ -316,12 +353,32 @@ fn is_regular_package(index: &PythonModuleIndex, directory: &str) -> bool {
         .is_some_and(ModuleCandidates::has_code)
 }
 
-fn is_below(path: &str, directory: &str) -> bool {
-    match path.strip_prefix(directory) {
-        Some(rest) if directory.is_empty() => !rest.is_empty(),
-        Some(rest) => rest.starts_with('/'),
-        None => false,
+fn path_below<'p>(path: &'p str, root: &str) -> Option<&'p str> {
+    let rest = if root.is_empty() {
+        path
+    } else {
+        path.strip_prefix(root)?.strip_prefix('/')?
+    };
+    (!rest.is_empty()).then_some(rest)
+}
+
+fn is_below(path: &str, root: &str) -> bool {
+    path_below(path, root).is_some()
+}
+
+fn directories_named<'s>(
+    index: &'s PythonModuleIndex,
+    roots: &'s [String],
+    path: &str,
+) -> Vec<&'s str> {
+    let mut directories: Vec<&'s str> = roots.iter().map(String::as_str).collect();
+    for name in path.split('/') {
+        directories = directories
+            .iter()
+            .filter_map(|directory| index.lookup(directory, name)?.directory.as_deref())
+            .collect();
     }
+    directories
 }
 
 fn parent_directory(path: &str) -> Option<&str> {
