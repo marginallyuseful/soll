@@ -913,3 +913,180 @@ mod python_module_file_paths {
         assert_eq!(parsed.site_kinds(), vec![PythonSiteKind::ReaderUnresolved]);
     }
 }
+
+mod python_directory_and_archive_readers {
+    use super::*;
+
+    fn only_reference(source: &str) -> (PythonPathKind, PythonPathAnchor, String) {
+        let parsed = parse(source);
+        let references = parsed.path_refs();
+        assert_eq!(references.len(), 1, "{source}: {references:?}");
+        assert!(parsed.sites().is_empty(), "{source}");
+        references.into_iter().next().unwrap()
+    }
+
+    fn param_site(source: &str, function: &str, parameter: &str) {
+        assert_eq!(
+            parse(source).site_class(PythonSiteKind::ReaderUnresolved),
+            Some(PythonSiteClass::Param {
+                function: function.to_string(),
+                parameter: parameter.to_string()
+            }),
+            "{source}"
+        );
+    }
+
+    #[test]
+    fn glob_of_a_parametrized_directory_is_a_directory_reference() {
+        let source = "@pytest.mark.parametrize(\"c\", sorted((Path(__file__).parent / \"cases\").glob(\"*.json\")))\ndef test_it(c):\n    pass\n";
+        assert_eq!(
+            only_reference(source),
+            (FileRead, FileDir, "cases".to_string())
+        );
+    }
+
+    #[test]
+    fn rglob_iterdir_and_glob_on_a_path_are_directory_references() {
+        let cases = [
+            ("Path(__file__).parent.rglob(\"*.py\")", FileDir, "."),
+            ("(Path(__file__).parent / \"d\").iterdir()", FileDir, "d"),
+            ("Path(\"tests/data\").glob(\"*\")", Cwd, "tests/data"),
+        ];
+        for (call, anchor, path) in cases {
+            let source = format!("list({call})\n");
+            assert_eq!(
+                only_reference(&source),
+                (FileRead, anchor, path.to_string()),
+                "{call}"
+            );
+        }
+    }
+
+    #[test]
+    fn glob_on_an_unresolved_path_is_a_site_and_on_an_unknown_object_is_not() {
+        param_site(
+            "def f(d):\n    return list(Path(d).glob(\"*.json\"))\n",
+            "f",
+            "d",
+        );
+        let parsed = parse("def f(d):\n    return list(d.glob(\"*.json\"))\n");
+        assert!(parsed.sites().is_empty());
+        let temporary = parse("def test_x(tmp_path):\n    list(tmp_path.glob(\"*\"))\n");
+        assert!(temporary.sites().is_empty());
+        assert!(temporary.path_refs().is_empty());
+    }
+
+    #[test]
+    fn glob_module_functions_give_the_directory_of_the_pattern() {
+        let cases = [
+            ("import glob\nglob.glob(\"data/*.json\")\n", Cwd, "data"),
+            ("import glob\nglob.glob(\"*.json\")\n", Cwd, "."),
+            ("import glob\nglob.iglob(\"a/b/**/*.py\", recursive=True)\n", Cwd, "a/b"),
+            ("from glob import glob\nglob(\"data/*\")\n", Cwd, "data"),
+            (
+                "import glob, os\nglob.glob(os.path.join(os.path.dirname(__file__), \"cases\", \"*.json\"))\n",
+                FileDir,
+                "cases",
+            ),
+        ];
+        for (source, anchor, path) in cases {
+            assert_eq!(
+                only_reference(source),
+                (FileRead, anchor, path.to_string()),
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn glob_with_a_computed_pattern_is_a_site() {
+        param_site(
+            "import glob\ndef f(pattern):\n    return glob.glob(pattern)\n",
+            "f",
+            "pattern",
+        );
+    }
+
+    #[test]
+    fn listdir_scandir_and_walk_give_the_directory() {
+        let cases = [
+            ("import os\nos.listdir(\"data\")\n", Cwd, "data"),
+            ("import os\nos.listdir()\n", Cwd, "."),
+            ("import os\nos.scandir(\"data\")\n", Cwd, "data"),
+            (
+                "import os\nos.walk(Path(__file__).parent / \"d\")\n",
+                FileDir,
+                "d",
+            ),
+        ];
+        for (source, anchor, path) in cases {
+            assert_eq!(
+                only_reference(source),
+                (FileRead, anchor, path.to_string()),
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn listdir_with_a_computed_directory_is_a_site() {
+        param_site(
+            "import os\ndef f(top):\n    return os.walk(top)\n",
+            "f",
+            "top",
+        );
+        param_site(
+            "import os\ndef f(top):\n    return os.listdir(top)\n",
+            "f",
+            "top",
+        );
+    }
+
+    #[test]
+    fn archive_and_image_openers_give_the_path() {
+        let cases = [
+            (
+                "import gzip\ngzip.open(Path(__file__).parent / \"d.gz\")\n",
+                FileDir,
+                "d.gz",
+            ),
+            ("import gzip\ngzip.open(\"d.gz\")\n", Cwd, "d.gz"),
+            ("import bz2\nbz2.open(\"d.bz2\")\n", Cwd, "d.bz2"),
+            (
+                "import codecs\ncodecs.open(\"a.txt\", \"r\", \"utf-8\")\n",
+                Cwd,
+                "a.txt",
+            ),
+            ("import tarfile\ntarfile.open(\"x.tar\")\n", Cwd, "x.tar"),
+            ("import zipfile\nzipfile.ZipFile(\"x.zip\")\n", Cwd, "x.zip"),
+            (
+                "from PIL import Image\nImage.open(\"img/a.png\")\n",
+                Cwd,
+                "img/a.png",
+            ),
+        ];
+        for (source, anchor, path) in cases {
+            assert_eq!(
+                only_reference(source),
+                (FileRead, anchor, path.to_string()),
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn archive_opener_with_a_computed_path_is_a_site() {
+        param_site(
+            "import gzip\ndef f(name):\n    return gzip.open(name)\n",
+            "f",
+            "name",
+        );
+    }
+
+    #[test]
+    fn open_method_on_a_module_that_is_not_an_opener_is_not_a_reader() {
+        let parsed = parse("import webbrowser\nwebbrowser.open(url)\n");
+        assert!(parsed.sites().is_empty());
+        assert!(parsed.path_refs().is_empty());
+    }
+}
