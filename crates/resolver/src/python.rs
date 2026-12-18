@@ -91,7 +91,7 @@ impl<'a> PythonResolver<'a> {
     ///
     /// `specifier` is the dotted module path with its leading dots. `names` are the names after
     /// `import` in a `from` import. A name that is a submodule adds the file of that submodule.
-    /// A name that is not a submodule of a namespace package is a miss, because it has no attributes.
+    /// A namespace package has no attributes, so a name that is not a submodule is a miss.
     pub fn resolve(&self, importer: &str, specifier: &str, names: &[&str]) -> PythonResolution {
         let mut search = match self.search_module(importer, specifier) {
             Ok(search) => search,
