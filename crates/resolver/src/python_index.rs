@@ -24,8 +24,11 @@ const ROOT_DIRECTORY_LIST_KEYS: [&[&str]; 2] = [
 ];
 const PACKAGE_DIRECTORY_LIST_KEYS: [&[&str]; 2] = [
     &["tool", "hatch", "build", "targets", "wheel", "packages"],
-    &["tool", "scikit-build", "wheel", "packages"],
+    SCIKIT_BUILD_WHEEL_PACKAGES,
 ];
+const SCIKIT_BUILD_WHEEL_PACKAGES: &[&str] = &["tool", "scikit-build", "wheel", "packages"];
+const SCIKIT_BUILD_BACKEND: &str = "scikit_build_core.build";
+const SCIKIT_BUILD_DEFAULT_DIRECTORY: &str = "python";
 const BUILD_BACKENDS_THAT_SOLL_READS: [&str; 9] = [
     "setuptools.build_meta",
     "setuptools.build_meta:__legacy__",
@@ -246,14 +249,9 @@ impl RootDiscovery<'_> {
             }
         };
 
-        let mut package_directories: Vec<(&str, &str)> =
-            table_at(&manifest, &["tool", "setuptools", "package-dir"])
-                .into_iter()
-                .flatten()
-                .filter_map(|(package, directory)| Some((package.as_str(), directory.as_str()?)))
-                .collect();
-        package_directories.sort_unstable();
-        for (package, directory) in package_directories {
+        for (package, directory) in
+            string_entries_at(&manifest, &["tool", "setuptools", "package-dir"])
+        {
             self.add_package_directory(project, project_file, package, directory);
         }
 
@@ -282,11 +280,20 @@ impl RootDiscovery<'_> {
             }
         }
 
+        for (package, directory) in string_entries_at(&manifest, SCIKIT_BUILD_WHEEL_PACKAGES) {
+            self.add_package_directory(project, project_file, package, directory);
+        }
+
         for pattern in strings_at(&manifest, &["tool", "uv", "workspace", "members"]) {
             self.add_workspace_members(project, project_file, pattern);
         }
 
         let backend = string_at(&manifest, &["build-system", "build-backend"]);
+        if backend == Some(SCIKIT_BUILD_BACKEND)
+            && value_at(&manifest, SCIKIT_BUILD_WHEEL_PACKAGES).is_none()
+        {
+            self.add_subdirectory(project, SCIKIT_BUILD_DEFAULT_DIRECTORY);
+        }
         if let Some(backend) = backend.filter(|name| !BUILD_BACKENDS_THAT_SOLL_READS.contains(name))
         {
             self.report(
@@ -328,7 +335,7 @@ impl RootDiscovery<'_> {
                 ErrorCode::WorkspaceDiscoveryFailed,
                 project_file,
                 format!(
-                    "package_dir maps the package `{package}` to the directory `{directory}`. \
+                    "the project file maps the package `{package}` to the directory `{directory}`. \
                      soll cannot follow a package directory that has a different name."
                 ),
             ),
@@ -365,10 +372,13 @@ impl RootDiscovery<'_> {
     }
 
     fn add_project(&mut self, project: String) {
-        let src = join(&project, "src").filter(|src| self.directories.contains(src));
-        self.add_root(project);
-        if let Some(src) = src {
-            self.add_root(src);
+        self.add_root(project.clone());
+        self.add_subdirectory(&project, "src");
+    }
+
+    fn add_subdirectory(&mut self, base: &str, name: &str) {
+        if let Some(directory) = join(base, name).filter(|path| self.directories.contains(path)) {
+            self.add_root(directory);
         }
     }
 
@@ -449,19 +459,30 @@ fn table_at<'t>(manifest: &'t toml::Table, path: &[&str]) -> Option<&'t toml::Ta
         .try_fold(manifest, |table, key| table.get(*key)?.as_table())
 }
 
-fn string_at<'t>(manifest: &'t toml::Table, path: &[&str]) -> Option<&'t str> {
+fn value_at<'t>(manifest: &'t toml::Table, path: &[&str]) -> Option<&'t toml::Value> {
     let (key, parents) = path.split_last()?;
-    table_at(manifest, parents)?.get(*key)?.as_str()
+    table_at(manifest, parents)?.get(*key)
+}
+
+fn string_at<'t>(manifest: &'t toml::Table, path: &[&str]) -> Option<&'t str> {
+    value_at(manifest, path)?.as_str()
 }
 
 fn values_at<'t>(manifest: &'t toml::Table, path: &[&str]) -> &'t [toml::Value] {
-    let Some((key, parents)) = path.split_last() else {
-        return &[];
-    };
-    table_at(manifest, parents)
-        .and_then(|table| table.get(*key)?.as_array())
+    value_at(manifest, path)
+        .and_then(toml::Value::as_array)
         .map(Vec::as_slice)
         .unwrap_or_default()
+}
+
+fn string_entries_at<'t>(manifest: &'t toml::Table, path: &[&str]) -> Vec<(&'t str, &'t str)> {
+    let mut entries: Vec<(&str, &str)> = table_at(manifest, path)
+        .into_iter()
+        .flatten()
+        .filter_map(|(key, value)| Some((key.as_str(), value.as_str()?)))
+        .collect();
+    entries.sort_unstable();
+    entries
 }
 
 fn strings_at<'t>(manifest: &'t toml::Table, path: &[&str]) -> impl Iterator<Item = &'t str> {
