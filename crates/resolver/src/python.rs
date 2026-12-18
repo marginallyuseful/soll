@@ -136,6 +136,13 @@ impl<'a> PythonResolver<'a> {
         importer: &'s str,
         specifier: &str,
     ) -> Result<Search<'s>, PythonResolution> {
+        if specifier.is_empty() {
+            return Err(unresolved(
+                UnresolvedReason::EmptyModuleName,
+                Vec::new(),
+                Vec::new(),
+            ));
+        }
         let module_path = specifier.trim_start_matches('.');
         let level = specifier.len() - module_path.len();
         let mut search = if level == 0 {
@@ -197,7 +204,7 @@ impl<'a> PythonResolver<'a> {
     }
 
     fn resolve_attribute_target(&self, importer: &str, dotted: &str) -> PythonResolution {
-        if dotted.starts_with('.') {
+        if dotted.is_empty() || dotted.starts_with('.') {
             return self.resolve(importer, dotted, &[]);
         }
         if let Some((module, _attributes)) = dotted.split_once(':') {
