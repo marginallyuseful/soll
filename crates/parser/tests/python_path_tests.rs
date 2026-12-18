@@ -767,3 +767,152 @@ mod python_opaque_subprocess_calls {
         );
     }
 }
+
+mod python_module_file_paths {
+    use super::*;
+
+    fn module_file(module: &str) -> PythonPathAnchor {
+        PythonPathAnchor::ModuleFile(module.to_string())
+    }
+
+    fn only_reference(source: &str) -> (PythonPathKind, PythonPathAnchor, String) {
+        let references = parse(source).path_refs();
+        assert_eq!(references.len(), 1, "{source}: {references:?}");
+        references.into_iter().next().unwrap()
+    }
+
+    #[test]
+    fn path_of_the_file_of_a_from_imported_module_is_anchored_at_that_module() {
+        let source = "from pkg import mod\nopen(Path(mod.__file__))\n";
+        assert_eq!(
+            only_reference(source),
+            (FileRead, module_file("pkg.mod"), ".".to_string())
+        );
+    }
+
+    #[test]
+    fn dirname_of_the_module_file_is_the_directory_of_that_file() {
+        let source = "import os\nfrom pkg import mod\nopen(os.path.dirname(mod.__file__))\n";
+        assert_eq!(
+            only_reference(source),
+            (FileRead, module_file("pkg.mod"), "..".to_string())
+        );
+    }
+
+    #[test]
+    fn aliased_import_gives_the_full_module_name() {
+        let source = "import pkg.mod as m\nopen(m.__file__)\n";
+        assert_eq!(
+            only_reference(source),
+            (FileRead, module_file("pkg.mod"), ".".to_string())
+        );
+    }
+
+    #[test]
+    fn dotted_attribute_chain_after_a_plain_import_gives_the_full_module_name() {
+        let source = "import pkg.mod\nopen(pkg.mod.__file__)\n";
+        assert_eq!(
+            only_reference(source),
+            (FileRead, module_file("pkg.mod"), ".".to_string())
+        );
+    }
+
+    #[test]
+    fn forms_built_on_the_module_file_keep_the_anchor() {
+        let source = "import pkg\nopen(Path(pkg.__file__).parent / \"data\" / \"a.json\")\n";
+        assert_eq!(
+            only_reference(source),
+            (FileRead, module_file("pkg"), "../data/a.json".to_string())
+        );
+    }
+
+    #[test]
+    fn os_path_join_of_the_module_directory_keeps_the_anchor() {
+        let source = "import os\nimport pkg\nopen(os.path.join(os.path.dirname(os.path.abspath(pkg.__file__)), \"data\", \"a.json\"))\n";
+        assert_eq!(
+            only_reference(source),
+            (FileRead, module_file("pkg"), "../data/a.json".to_string())
+        );
+    }
+
+    #[test]
+    fn module_file_in_a_sys_path_insert_is_a_reference() {
+        let source =
+            "import os, sys\nimport pkg\nsys.path.insert(0, os.path.dirname(pkg.__file__))\n";
+        assert_eq!(
+            only_reference(source),
+            (SysPathInsert, module_file("pkg"), "..".to_string())
+        );
+    }
+
+    #[test]
+    fn module_file_held_in_a_constant_is_followed() {
+        let source = "import pkg\nDATA = Path(pkg.__file__).parent / \"data\"\ndef load():\n    return open(DATA / \"a.json\")\n";
+        assert_eq!(
+            only_reference(source),
+            (FileRead, module_file("pkg"), "../data/a.json".to_string())
+        );
+    }
+
+    #[test]
+    fn import_inside_a_function_binds_the_module() {
+        let source = "def load():\n    from pkg import mod\n    return open(mod.__file__)\n";
+        assert_eq!(
+            only_reference(source),
+            (FileRead, module_file("pkg.mod"), ".".to_string())
+        );
+    }
+
+    #[test]
+    fn relative_import_keeps_the_leading_dots_in_the_module_name() {
+        let cases = [
+            ("from . import mod", ".mod"),
+            ("from .a import mod", ".a.mod"),
+            ("from .. import mod", "..mod"),
+        ];
+        for (import, module) in cases {
+            let source = format!("{import}\nopen(mod.__file__)\n");
+            assert_eq!(
+                only_reference(&source),
+                (FileRead, module_file(module), ".".to_string()),
+                "{import}"
+            );
+        }
+    }
+
+    #[test]
+    fn parameter_named_like_an_import_is_not_a_module() {
+        let source = "import mod\ndef load(mod):\n    return open(mod.__file__)\n";
+        let parsed = parse(source);
+        assert!(parsed.path_refs().is_empty());
+        assert_eq!(
+            parsed.site_class(PythonSiteKind::ReaderUnresolved),
+            Some(PythonSiteClass::Param {
+                function: "load".to_string(),
+                parameter: "mod".to_string()
+            })
+        );
+    }
+
+    #[test]
+    fn import_name_that_the_file_assigns_again_is_not_a_module() {
+        let source = "import mod\nmod = pick()\nopen(mod.__file__)\n";
+        let parsed = parse(source);
+        assert!(parsed.path_refs().is_empty());
+        assert_eq!(parsed.site_kinds(), vec![PythonSiteKind::ReaderUnresolved]);
+    }
+
+    #[test]
+    fn name_without_an_import_is_not_a_module() {
+        let parsed = parse("open(mod.__file__)\n");
+        assert!(parsed.path_refs().is_empty());
+        assert_eq!(parsed.site_kinds(), vec![PythonSiteKind::ReaderUnresolved]);
+    }
+
+    #[test]
+    fn attribute_other_than_file_of_an_imported_module_is_not_a_path() {
+        let parsed = parse("import pkg\nopen(pkg.DATA_DIR)\n");
+        assert!(parsed.path_refs().is_empty());
+        assert_eq!(parsed.site_kinds(), vec![PythonSiteKind::ReaderUnresolved]);
+    }
+}
