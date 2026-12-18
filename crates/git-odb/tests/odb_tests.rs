@@ -337,3 +337,64 @@ fn read_object_size_matches_data_len() {
         );
     }
 }
+
+fn commit_empty(dir: &std::path::Path, message: &str) {
+    git(dir, &["commit", "--allow-empty", "-m", message]);
+}
+
+#[test]
+fn resolve_rev_matches_git_rev_parse_for_loose_and_packed_objects() {
+    let dir = make_repo();
+    for message in ["one", "two", "three", "four"] {
+        commit_empty(dir.path(), message);
+    }
+    git(dir.path(), &["checkout", "-b", "side", "HEAD~2"]);
+    commit_empty(dir.path(), "side");
+    git(dir.path(), &["merge", "--no-ff", "main", "-m", "merge"]);
+    let head = rev_parse(dir.path(), "HEAD");
+    let short = head[..10].to_string();
+
+    let specs = [
+        "HEAD".to_string(),
+        "HEAD^".to_string(),
+        "HEAD^1".to_string(),
+        "HEAD^2".to_string(),
+        "HEAD~2".to_string(),
+        "HEAD^2~1".to_string(),
+        "HEAD^2^".to_string(),
+        "HEAD^^".to_string(),
+        "HEAD^0".to_string(),
+        "main~3".to_string(),
+        short.clone(),
+        format!("{short}~2"),
+        format!("{short}^2"),
+    ];
+    let check = |label: &str| {
+        let odb = GitOdb::open(dir.path()).unwrap();
+        for spec in &specs {
+            let expected = rev_parse(dir.path(), spec);
+            let actual = bytes_to_hex(&odb.resolve_rev(spec).unwrap());
+            assert_eq!(actual, expected, "{label}: {spec}");
+        }
+    };
+    check("loose");
+    git(dir.path(), &["gc", "--quiet"]);
+    check("packed");
+}
+
+#[test]
+fn resolve_rev_errors_name_the_failing_part() {
+    let dir = make_repo();
+    commit_empty(dir.path(), "one");
+    commit_empty(dir.path(), "two");
+    let odb = GitOdb::open(dir.path()).unwrap();
+    let reason = |spec: &str| odb.resolve_rev(spec).unwrap_err().reason;
+
+    assert!(reason("HEAD~5").contains("'~5'"));
+    assert!(reason("HEAD^3").contains("'^3'"));
+    assert!(reason("HEAD~1~1").contains("'~1'"));
+    assert!(reason("HEAD^{commit}").contains("'^{commit}'"));
+    assert!(reason("HEAD~99999999999999999999").contains("invalid suffix"));
+    assert!(reason("missing^").contains("cannot resolve 'missing'"));
+    assert!(reason("^").contains("empty revision"));
+}

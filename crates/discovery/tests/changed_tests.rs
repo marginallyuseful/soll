@@ -227,3 +227,183 @@ fn changed_files_filtered_by_excludes() {
     assert_eq!(changed.len(), 1);
     assert!(changed[0].ends_with("b.ts"));
 }
+
+fn commit_file(root: &std::path::Path, name: &str) -> String {
+    fs::write(root.join(name), name).unwrap();
+    git(root, &["add", "."]);
+    git(root, &["commit", "-m", name]);
+    head_sha(root)
+}
+
+fn changed_names(root: &std::path::Path, base_ref: &str) -> Result<Vec<String>, DiscoveryError> {
+    let mut disco = GitSourceDiscovery::new();
+    let options = DiscoveryOptions {
+        mode: DiscoveryMode::GitTracked,
+        base_ref: Some(base_ref.to_string()),
+        ..Default::default()
+    };
+    let snapshot = disco.discover(root, &options)?;
+    let mut names: Vec<String> = snapshot
+        .changed_files
+        .unwrap()
+        .iter()
+        .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    Ok(names)
+}
+
+fn linear_repo() -> (TempDir, Vec<String>) {
+    let dir = setup_repo(&[("a.ts", "")]);
+    let root = dir.path();
+    let first = head_sha(root);
+    let shas = vec![
+        first,
+        commit_file(root, "b.ts"),
+        commit_file(root, "c.ts"),
+        commit_file(root, "d.ts"),
+    ];
+    (dir, shas)
+}
+
+#[test]
+fn base_ref_full_sha_with_caret_resolves_to_first_parent() {
+    let (dir, shas) = linear_repo();
+    let base = format!("{}^", shas[3]);
+    assert_eq!(changed_names(dir.path(), &base).unwrap(), vec!["d.ts"]);
+}
+
+#[test]
+fn base_ref_abbreviated_sha_with_caret_resolves() {
+    let (dir, shas) = linear_repo();
+    let base = format!("{}^", &shas[3][..8]);
+    assert_eq!(changed_names(dir.path(), &base).unwrap(), vec!["d.ts"]);
+}
+
+#[test]
+fn base_ref_abbreviated_sha_resolves() {
+    let (dir, shas) = linear_repo();
+    assert_eq!(
+        changed_names(dir.path(), &shas[2][..8]).unwrap(),
+        vec!["d.ts"]
+    );
+}
+
+#[test]
+fn base_ref_head_tilde_n_resolves() {
+    let (dir, _) = linear_repo();
+    assert_eq!(
+        changed_names(dir.path(), "HEAD~2").unwrap(),
+        vec!["c.ts", "d.ts"]
+    );
+}
+
+#[test]
+fn base_ref_chain_of_suffixes_resolves() {
+    let (dir, _) = linear_repo();
+    assert_eq!(
+        changed_names(dir.path(), "HEAD~2^").unwrap(),
+        vec!["b.ts", "c.ts", "d.ts"]
+    );
+    assert_eq!(
+        changed_names(dir.path(), "HEAD^^").unwrap(),
+        vec!["c.ts", "d.ts"]
+    );
+    assert_eq!(
+        changed_names(dir.path(), "HEAD~1~1").unwrap(),
+        vec!["c.ts", "d.ts"]
+    );
+}
+
+#[test]
+fn base_ref_branch_name_with_tilde_resolves() {
+    let (dir, _) = linear_repo();
+    let branch = String::from_utf8(git(dir.path(), &["branch", "--show-current"]).stdout)
+        .unwrap()
+        .trim()
+        .to_string();
+    assert_eq!(
+        changed_names(dir.path(), &format!("{branch}~1")).unwrap(),
+        vec!["d.ts"]
+    );
+}
+
+fn merge_repo() -> (TempDir, String) {
+    let dir = setup_repo(&[("a.ts", "")]);
+    let root = dir.path();
+    let trunk = String::from_utf8(git(root, &["branch", "--show-current"]).stdout)
+        .unwrap()
+        .trim()
+        .to_string();
+    git(root, &["checkout", "-b", "feature"]);
+    commit_file(root, "b.ts");
+    git(root, &["checkout", &trunk]);
+    commit_file(root, "c.ts");
+    git(root, &["merge", "--no-ff", "feature", "-m", "merge"]);
+    let merge = head_sha(root);
+    (dir, merge)
+}
+
+#[test]
+fn base_ref_second_parent_of_merge_resolves() {
+    let (dir, merge) = merge_repo();
+    assert_eq!(
+        changed_names(dir.path(), &format!("{merge}^2")).unwrap(),
+        vec!["c.ts"]
+    );
+    assert_eq!(
+        changed_names(dir.path(), &format!("{merge}^1")).unwrap(),
+        vec!["b.ts"]
+    );
+    assert_eq!(
+        changed_names(dir.path(), &format!("{merge}^")).unwrap(),
+        vec!["b.ts"]
+    );
+}
+
+#[test]
+fn base_ref_chain_through_second_parent_resolves() {
+    let (dir, _) = merge_repo();
+    assert_eq!(
+        changed_names(dir.path(), "HEAD^2^").unwrap(),
+        vec!["b.ts", "c.ts"]
+    );
+}
+
+fn reason_of(root: &std::path::Path, base_ref: &str) -> String {
+    match changed_names(root, base_ref) {
+        Err(DiscoveryError::InvalidBaseRef { reason, .. }) => reason,
+        other => panic!("expected InvalidBaseRef for {base_ref}, got {other:?}"),
+    }
+}
+
+#[test]
+fn base_ref_tilde_past_root_names_the_suffix() {
+    let (dir, _) = linear_repo();
+    assert!(reason_of(dir.path(), "HEAD~9").contains("'~9'"));
+}
+
+#[test]
+fn base_ref_missing_second_parent_names_the_suffix() {
+    let (dir, _) = linear_repo();
+    assert!(reason_of(dir.path(), "HEAD^2").contains("'^2'"));
+}
+
+#[test]
+fn base_ref_malformed_suffix_names_the_suffix() {
+    let (dir, _) = linear_repo();
+    assert!(reason_of(dir.path(), "HEAD^x").contains("'^x'"));
+    assert!(reason_of(dir.path(), "HEAD~x").contains("'~x'"));
+}
+
+#[test]
+fn base_ref_unknown_base_with_suffix_names_the_base() {
+    let (dir, _) = linear_repo();
+    assert!(reason_of(dir.path(), "nope~1").contains("cannot resolve 'nope'"));
+}
+
+#[test]
+fn base_ref_unknown_abbreviation_is_rejected() {
+    let (dir, _) = linear_repo();
+    assert!(reason_of(dir.path(), "abc").contains("cannot resolve 'abc'"));
+}
