@@ -4,7 +4,8 @@ use soll_annotations_json::decode_annotations;
 use soll_core::annotations::Annotations;
 use soll_parser::python::{
     PythonBound, PythonPathAnchor, PythonPathKind, PythonPathRef, PythonSite, PythonSiteClass,
-    PythonSiteKind, PythonStringTarget, PYTHON_PATH_REFS, PYTHON_SITES, PYTHON_STRING_TARGETS,
+    PythonSiteKind, PythonStringTarget, PythonTestLiteral, PYTHON_PATH_REFS, PYTHON_SITES,
+    PYTHON_STRING_TARGETS, PYTHON_TEST_LITERALS,
 };
 
 #[test]
@@ -23,6 +24,47 @@ fn decode_python_string_targets_to_a_json_array() {
     assert_eq!(
         map.get(PYTHON_STRING_TARGETS.name),
         Some(&serde_json::json!([{ "target": "a.b.f", "start": 3, "end": 10 }]))
+    );
+}
+
+#[test]
+fn decode_python_test_literals_to_a_json_array() {
+    let mut anns = Annotations::default();
+    anns.set(
+        &PYTHON_TEST_LITERALS,
+        &vec![PythonTestLiteral {
+            value: "data/a.json".to_string(),
+            start: 4,
+            end: 17,
+        }],
+    );
+
+    let map = decode_annotations(&anns);
+    assert_eq!(
+        map.get(PYTHON_TEST_LITERALS.name),
+        Some(&serde_json::json!([{ "value": "data/a.json", "start": 4, "end": 17 }]))
+    );
+}
+
+#[test]
+fn decode_python_module_file_anchor_to_a_json_object() {
+    let mut anns = Annotations::default();
+    anns.set(
+        &PYTHON_PATH_REFS,
+        &vec![PythonPathRef {
+            kind: PythonPathKind::FileRead,
+            anchor: PythonPathAnchor::ModuleFile("pkg.mod".to_string()),
+            path: "..".to_string(),
+            start: 1,
+            end: 2,
+        }],
+    );
+
+    let map = decode_annotations(&anns);
+    let value = map.get(PYTHON_PATH_REFS.name).expect("path refs present");
+    assert_eq!(
+        value[0]["anchor"],
+        serde_json::json!({ "ModuleFile": "pkg.mod" })
     );
 }
 
