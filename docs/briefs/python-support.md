@@ -1,0 +1,404 @@
+# Brief: Python Support
+
+## Problem Statement
+
+soll supports TypeScript and JavaScript, Kotlin, PHP and Rust. It cannot analyse Python projects. A Python team cannot use soll to select the pytest tests that a change affects.
+
+Python is harder to analyse than the current languages. An import runs code in each package on the path. pytest loads files that no import names, such as `conftest.py` files and plugins. Test code often uses computed imports, string mock targets and file reads. soll must find these dependencies, or it must report the sites that it cannot analyse.
+
+## Goal
+
+- Build a file-level import graph for Python projects.
+- Select the pytest test files that a change affects, with no false negatives.
+- Report each site that soll cannot analyse, with file, line, column, kind and help text.
+- Report Python import cycles as a soll check.
+- Give a list of code constraints that let soll select fewer tests, with measured numbers.
+
+## Background
+
+- A new language touches the core `Language` enum, the parser, the facts dispatch, the cache enum, a resolver, a graph reducer and a plugin. PHP and Kotlin use this path.
+- The safety work reports each unresolved import as `UnresolvedImport` in `errors`, with file, line and column. `--strict` fails on it. Python reports use the same channel.
+- `crates/graph/src/cycles.rs` has `detect_cycles` and `cycles_to_diagnostics`. The pipeline does not call them today.
+- `tree-sitter` 0.25 is already a parser dependency. `tree-sitter-python` is compatible with it.
+
+## Scope
+
+### In scope
+
+- Static import forms, imports at any depth, literal dynamic imports and string module targets.
+- Module resolution with packages, namespace packages, src layouts and several import roots.
+- pytest configuration, test file discovery, the `conftest.py` chain and plugins.
+- Diagnostics for code that soll cannot analyse, with taint rules.
+- A Python import cycle check.
+- A `soll affected pytest` projection for CI.
+
+### Out of scope
+
+- Symbol-level and fixture-level precision (see D4).
+- TypeScript import cycles.
+- Reads with an unresolved path in production code (documented gap, see section 4).
+- Runtime tracing.
+
+## Design
+
+### 1. Import forms (parser)
+
+**Location:** `crates/parser/src/python.rs`
+
+The parser makes an import record for each of these forms:
+
+| Form | Example |
+|---|---|
+| Plain import | `import a.b.c` |
+| Aliased import | `import a.b as x` |
+| From import | `from a.b import c` |
+| Star import | `from a import *` |
+| Relative import | `from . import x`, `from ..p import y` |
+
+Imports at any depth become records. This includes imports in functions, in `try`/`except ImportError` blocks and in `if TYPE_CHECKING` blocks.
+
+These literal dynamic forms become edges:
+
+- `importlib.import_module("a.b")`
+- `import_module(".c", package=__package__)`
+- `__import__("a")`
+- `pytest.importorskip("a")`
+- `python -m a.b` in a subprocess call
+
+These string module targets become edges:
+
+- `mock.patch("a.b.f")` and `mocker.patch(...)`
+- `monkeypatch.setattr("a.b.f", v)`
+- `pytest_plugins = [...]`
+
+On Python 3.12, `mock.patch("a.pk.K.f")` also imports `a/pk/K.py` when that file exists. soll adds an edge to each prefix of the target that is an existing module.
+
+A directory name with a dash is not valid in an `import` statement. String imports (`import_module`, `mock.patch`) can still import it. The resolver accepts these names for string targets.
+
+The parser also records path references and each unanalysable site of section 4.
+
+### 2. Module resolution
+
+**Location:** `crates/resolver/src/python.rs`, `crates/resolver/src/python_index.rs`
+
+#### Package chain
+
+- `import a.b.c` runs `a/__init__.py`, `a/b/__init__.py` and `a/b/c.py`. The importer gets an edge to each file.
+- Exception: the importer gets no edge to the `__init__.py` of a package that contains the importer. Python ran that file before the importer. Each test file and `conftest.py` gets edges to its own package chain. This rule prevents false cycles.
+- `from a.b import c` gives an edge to `a/b/c.py`, or to `a/b/c/__init__.py` if it exists. Else `c` is an attribute of `a/b/__init__.py`.
+- Namespace packages (no `__init__.py`) merge their portions over all roots.
+
+#### TYPE_CHECKING imports
+
+Imports in `if TYPE_CHECKING` blocks give no edge, because pytest does not run them. When `addopts` makes source files test items (`--mypy` and similar), these edges stay.
+
+#### Import roots
+
+Import roots come from these sources:
+
+- the repository root;
+- src layouts in `pyproject.toml` (setuptools, hatch, poetry, uv workspace members) and `package_dir` in `setup.cfg`;
+- pytest `pythonpath`, `rootdir` and the basedir rule of the `prepend` import mode;
+- `sys.path` edits that soll can evaluate;
+- `[plugins.python] roots` in `soll.toml`.
+
+pytest `pythonpath` entries are relative to the directory of the config file, not to the rootdir.
+
+#### Ambiguity and external names
+
+- A name that soll finds in two roots gets an edge to each candidate. The superset is safe.
+- A top-level name with no first-party match is external (standard library or third party).
+- A miss below a first-party name is `UnresolvedImport` with a reason.
+
+#### Stubs and compiled modules
+
+- `.pyi` stubs get no pytest edges.
+- A compiled extension with a matching suffix has priority over the `.py` file next to it. soll keeps the `.py` edge and reports the compiled candidate.
+- An import that resolves to a `.pyx` or `.so` file in the repository is reported.
+
+### 3. pytest semantics
+
+**Location:** new crate `crates/pytest-config/`, as `jest-config` and `vitest-config`.
+
+#### Config discovery
+
+- Config files: `pytest.toml` and `.pytest.toml` (pytest 9), `pytest.ini`, `pyproject.toml` (`[tool.pytest.ini_options]` and `[tool.pytest]`), `tox.ini`, `setup.cfg`.
+- The nearest directory wins first. The file-name order applies only inside one directory.
+- Ini files use iniconfig rules. An inline comment stays in the value.
+- soll then reads `rootdir`, `testpaths`, `python_files`, `norecursedirs` and `addopts` (`-p`, `--import-mode`, `--doctest-modules`).
+
+#### Test files
+
+- A test file matches `python_files` inside `testpaths`.
+- `test*.txt` files are doctest items by default, also without `--doctest-modules`.
+- With `--doctest-modules`, each module is a test file. `conftest.py` is also a doctest source.
+
+#### Edges for each test file
+
+- An edge to each `conftest.py` from its directory up to the repository root.
+- An edge to each `pytest_plugins` module and each `-p` module.
+- An edge to the config files.
+- `pytest_plugins` in a test module applies to the whole session. Autouse fixtures in a plugin also apply to the whole session. So each test file in the session gets an edge to these modules.
+
+#### Fixtures
+
+A fixture can come from the test module, a `conftest.py` in the chain, a plugin, any imported module or a base class. File-level import edges already cover all of these sources. Fixture-level precision comes later, after measurement.
+
+#### Projection
+
+`soll affected pytest` gives the selected test files, plus `runAll` and the reasons. CI passes the list to pytest.
+
+### 4. Unanalysable code
+
+soll reports one diagnostic per site in `errors`, with file, line, column, kind and help text. CI fails on a new site. A baseline of known sites keeps the old sites.
+
+#### Site classes (decision D1)
+
+Each site belongs to one of four classes. The class sets the taint rule. A tainted file makes each test that reaches it always selected.
+
+| Class | Sites | Rule |
+|---|---|---|
+| 1. Bounded computed import | A literal dotted prefix (f-string or `+`). A package-relative name with a literal or `__package__` anchor. A name from a literal table in the same module. | soll adds edges to each module in the bounded set. No taint. |
+| 2. Parameter-driven import or read | The name or path comes from a function parameter. | The library file gets no taint. soll adds edges from string literals in test files and `conftest.py` that resolve to a first-party module or a repository file. The site goes into the baseline of known sites. |
+| 3. In-memory execution | `exec` or `eval` of an in-memory string. Writes to `sys.modules`. | Reported. No taint. |
+| 4. All other sites | See the list below. | The site taints its file. |
+
+Class 4 sites:
+
+- an unbounded computed import (environment, config, user input);
+- `spec_from_file_location`, `runpy` or `exec` with a computed path;
+- a `sys.path` edit that soll cannot evaluate;
+- a `pkgutil` module scan;
+- an unresolved read in a test file or `conftest.py`;
+- a computed subprocess script path;
+- a computed mock target (`patch`, `mock.patch`, `mocker.patch`).
+
+Known gaps of this decision:
+
+- Class 2: a caller that passes a computed value.
+- Class 3: an import inside the executed string.
+
+The ground-truth corpus has mutations for these gaps. The mutation check measures them.
+
+#### File reads (decision D2)
+
+- soll turns an evaluable path into a file or directory edge. Evaluable means a literal, a path built from `__file__`, or a name assigned once to one of these.
+- Paths built from `tmp_path` or `tempfile` are not repository reads.
+- soll reports a reader call with an unresolved path only in test files and `conftest.py`.
+- Reads with an unresolved path in production code are a documented gap. The mutation check shows this gap.
+
+#### Subprocess calls
+
+A subprocess call of a repository script with a literal or `__file__` path becomes an edge. A computed path is a class 4 site.
+
+#### File size
+
+soll parses Python files up to 2 MiB, as for JS and TS. A larger file gets `OversizedFile`.
+
+### 5. Python import cycles
+
+**Rule:** an import cycle between Python files is a defect for soll.
+
+- The check reports one diagnostic per cycle, with the member files and the import site of each edge.
+- CI fails on a new cycle. CI also fails on a known cycle that gets a new member.
+- Edges in the check: each runtime import edge. D8 decides if imports inside functions are part of it.
+- Not in the check: `if TYPE_CHECKING` imports and the excluded `__init__.py` edges of section 2.
+- D7 decides how to handle existing cycles.
+- Cost of the check: one linear pass (Tarjan) over the Python part of the graph, with the existing `cycles.rs` code. S4 measures its time on the synthetic repositories and the public test repositories.
+- Cost for the code: each existing cycle needs a baseline entry or a refactor.
+- Scope: Python files only.
+
+### 6. Constraints for higher selection
+
+These rules let soll select fewer tests. Each rule has a gain, a cost, a check and a baseline.
+
+#### C1. A shared conftest.py imports no application code
+
+- **Rule:** a `conftest.py` imports only pytest, plugins and test-support modules. Tests import the application modules.
+- **Gain:** each test has an edge to each `conftest.py` above it. A module that the root `conftest.py` imports reaches every test. With the rule, a change in that module selects only its importers.
+- **Cost:** fixtures that build application objects move into the tests, or into a `conftest.py` next to the tests that use them.
+- **Check:** a soll check on the number of application files in the closure of each `conftest.py`. No ruff rule exists.
+- **Baseline:** the closure size of each `conftest.py` today. The check fails when a closure grows.
+
+#### C2. Test-support code that soll can analyse
+
+- **Rules:**
+  - no `sys.path` edits (use pytest `pythonpath` or a package);
+  - literal mock targets, or `patch.object`;
+  - data paths built from `__file__` or literals;
+  - no computed imports, no `exec` and no `eval`.
+- **Gain:** a class 4 site taints its file. A tainted test runs on every change. A tainted shared module makes each test that reaches it run on every change.
+- **Cost:** low. One local edit per site.
+- **Check:** the diagnostics of section 4. ruff S102 (`exec`) and S307 (`eval`) cover part of it.
+- **Baseline:** the baseline of known sites.
+
+#### C3. Tool configuration outside pyproject.toml
+
+- **Rule:** pytest config goes in `pytest.ini` (or `pytest.toml`), ruff config goes in `ruff.toml`, and the other `[tool.*]` tables go in their own files. `pyproject.toml` keeps the project metadata and the dependencies.
+- **Gain:** with D3 A, each `pyproject.toml` change selects all tests of the project. With the rule, a tool setting change does not. D3 B gives the same gain without the rule.
+- **Cost:** one move per project.
+- **Check:** a soll check for `[tool.*]` tables in `pyproject.toml`. No ruff rule exists.
+- **Baseline:** not necessary. The move is one change per project.
+
+#### C4. __init__.py files have no imports and no code
+
+- **Rule:** an `__init__.py` has only a docstring. No re-exports, no side effects.
+- **Gain:** importing `pkg.sub.mod` runs `pkg/__init__.py`. A re-export there makes each importer of any module in `pkg` depend on each re-exported module. With the rule, an importer depends only on the modules it names.
+- Symbol-level filtering through a re-exporting `__init__.py` is not safe. An import-time failure in any re-exported module breaks every importer. So this rule is the only safe way to remove that fan-out.
+- **Cost:** call sites change from `from pkg import X` to `from pkg.mod import X`. A codemod does most of it. Public library packages need a deprecation step.
+- **Check:** a soll check. ruff has no rule for it (F401 flags only unused imports).
+- **Baseline:** the list of `__init__.py` files with imports today.
+
+#### C5. No import cycles
+
+- **Gain:** in a cycle of n files, a change in one member selects the dependents of all n members.
+- **Cost:** one refactor per cycle (move the shared code into a new module).
+- **Check:** the cycle check of section 5. ruff has no cycle rule.
+- **Baseline:** see D7.
+
+#### C6. Each first-party package directory has an __init__.py
+
+- **Gain:** one resolution candidate instead of one per root, and an exact pytest basedir.
+- **Cost:** empty files. Test module names can change.
+- **Check:** ruff INP001.
+- **Baseline:** ruff per-file ignores.
+
+#### C7. No star imports, no module-level side effects, pytest_plugins and autouse fixtures only in the root conftest.py
+
+- **Gain with file-level edges (D4 A):** none. A star import or a `pytest_plugins` entry gives the same edges as other imports. An autouse fixture is in a `conftest.py` that is already an edge.
+- These rules are preconditions for later symbol-level or fixture-level precision. For fixture-level precision, an autouse fixture in the root `conftest.py` reaches every test. So the root-only rule lowers precision there.
+- **Check:** ruff F403 and F405 for star imports. The other rules get soll checks only when the precision work starts.
+
+#### Estimated rank
+
+The estimated rank by gain per unit of cost is: C2, C1, C3, C4, C5, C6, C7. The measurements below replace parts of this estimate.
+
+#### Measurements on public repositories
+
+A measurement script built an approximate graph for five public repositories. It used the Python commits of the last 90 days. For each commit, it computed the share of test files that soll selects. The table gives the mean share per commit. The measurement used the rule that each site taints its file (before the D1 classes).
+
+| Repository | Test files | Commits | Mean share | Best constraint | Without any taint |
+|---|---|---|---|---|---|
+| flask | 27 | 5 | 1.00 | C4: 0.85 | not measured |
+| httpx | 31 | 3 | 1.00 | C4: 0.68 | not measured |
+| poetry | 130 | 49 | 1.00 | none below 1.00 | 0.64 |
+| pydantic | 261 | 175 | 1.00 | none below 1.00 | 0.43 |
+| pytest | 123 | 92 | 0.99 | C1: 0.79 | 0.68 |
+
+Cause of the share of 1.00: one site in a module that every test reaches taints all tests. Examples:
+
+- a lazy loader `__getattr__` with `import_module` over a literal table (`pydantic/__init__.py`);
+- `import_module("poetry.console.commands." + name)`;
+- `__import__(name)` on a function parameter;
+- `exec` of an in-memory string;
+- `sys.modules` writes in a shared `conftest.py`.
+
+With the D1 classes, the tests that are always selected drop from 130 to 34 (poetry) and from 1 to 0 (httpx). pydantic, pytest and flask stay at 100%, because of class 4 sites in shared `conftest.py` files and core modules.
+
+These repositories are libraries, and each test imports the package root. The numbers do not predict application code or CI scripts (see D6).
+
+### 7. Crate changes
+
+| Crate | Change |
+|---|---|
+| `core` | `Language::Python` |
+| `store` | `CachedLanguage::Python`, appended to the enum |
+| `facts` | `extract.rs` dispatch (lines 122-131, plus a block next to the Kotlin block at lines 242-262). `cache_convert.rs` (2 match arms). |
+| `parser` | `python.rs` |
+| `resolver` | `python.rs` and `python_index.rs` |
+| `graph` | `reducer/builtins/python.rs`, one line in `builtins/mod.rs`, and the Python cycle check with `cycles.rs` |
+| `plugin` | `builtins/python.rs` and `builtins/pytest.rs` |
+| `pytest-config` | New crate |
+| `lockfile` | `manifest.rs` classifies the Python manifests |
+| `cli` | `diagnose` detects a Python project |
+
+The safety work also changes `facts` and `graph`. Coordinate the line ranges with it before a change in these crates.
+
+### 8. Test strategy
+
+#### Unit and CLI tests
+
+- Each slice writes failing tests first, then the code.
+- Unit tests use `MemoryFs` and synthetic sources.
+- CLI tests use synthetic git repositories, as `unresolved_evidence_cli_tests.rs` does.
+
+#### Ground-truth corpus and mutation check
+
+- The corpus is a synthetic project with a real pytest suite.
+- Each mutation breaks one file: function body, module top level, `__init__.py`, conftest fixture, plugin module, data file, mock target.
+- The corpus also has mutations for the known gaps: class 2 callers with a computed value, class 3 imports in an executed string, and production reads with an unresolved path.
+- The full pytest run gives the failed test files F. `soll affected` gives the selection S.
+- Pass: F is a subset of S for each mutation, or `runAll` is set.
+- Failure first: the check runs once without the conftest edges and the string-target edges. It must show misses.
+- The check runs in the soll CI with uv.
+
+#### Cycle check tests
+
+- A fixture with a cycle through a function-level import fails (if D8 A).
+- The same fixture with the cycle in the baseline passes (if D7 A).
+- A new member in that cycle fails.
+
+#### Public repositories
+
+The mutation check runs on 2 or 3 public Python repositories at pinned commits.
+
+### 9. Slices
+
+Each slice is a draft PR to `main`. There are no stacked PRs.
+
+| Slice | Content | Dependencies |
+|---|---|---|
+| S1 Language and parser | Import forms, literal dynamic forms, string targets, path references, diagnostic sites with their D1 class. | None |
+| S2 Resolver | Roots, packages, the `__init__.py` chain with the ancestor exception, namespace packages, src layout, relative imports, string names with dashes, compiled candidates. | None |
+| S3 pytest-config crate | Config discovery, test files, doctest files, conftest chain, plugins, session-wide plugins, basedir. | None |
+| S4 Wiring | Facts dispatch, graph reducer, pytest plugin, diagnostics with taint, cycle check, manifest deopt, CLI tests, mutation check. | S1 to S3 merged. D3 to D8 decided. |
+| S5 Proof | The mutation check on public repositories. | S4 |
+
+S1, S2 and S3 run in parallel and share no files. They do not depend on D3 to D8. Work on S4 can start on a local branch with S1 to S3. The S4 PR opens after S1 to S3 merge.
+
+## Decisions
+
+| ID | Topic | Decision |
+|---|---|---|
+| D1 | Which unanalysable sites taint their file | Classes 1 to 4 of section 4 |
+| D2 | Where soll reports reads with an unresolved path | Only in test files and `conftest.py`. Production reads are a documented gap. |
+
+## Open Questions
+
+### D3. Changes to Python manifests and config files
+
+Files: `pyproject.toml`, `setup.cfg`, `setup.py`, `requirements*.txt`, `uv.lock`, `poetry.lock`, `pytest.ini`, `pytest.toml`, `tox.ini`.
+
+- **A:** select all tests of that Python project. This is the deopt that `package.json` uses (see `f1-lockfile-deopt.md`).
+- **B:** a precise diff (distribution names to import names, pytest section diff).
+
+### D4. Precision
+
+- **A:** file-level edges only.
+- **B:** symbol-level edges through `__init__.py` re-exports, as for TypeScript barrels.
+
+Related facts: an import-time failure in any re-exported module breaks every importer (see C4). The TypeScript barrel filter dropped dependent tests in 7 synthetic cases.
+
+### D5. Consumer interface
+
+- **A:** the `soll affected pytest` projection.
+- **B:** a pytest plugin package on PyPI that calls soll.
+
+### D6. Measurement on application code
+
+The public measurements come from libraries. They do not predict application code or CI scripts.
+
+- **A:** run the read-only measurement script on an application codebase before S4. Use the numbers to rank section 6 and to set the S4 priorities.
+- **B:** start S4 with the public numbers only.
+
+### D7. Existing Python import cycles
+
+- **A:** a baseline with the member set of each cycle. CI fails on a new cycle or a new member. A cycle that loses members updates the baseline.
+- **B:** fix first. The Python cycle check starts after each cycle is removed.
+
+### D8. Edges in the cycle check
+
+- **A:** each runtime import, also imports inside functions.
+- **B:** module-level imports only, as pylint `cyclic-import` does.
+
+Impact of A: a function-level import that works around a cycle today also fails the check.
