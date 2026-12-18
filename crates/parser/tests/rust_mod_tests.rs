@@ -244,7 +244,7 @@ mod rust_mod {
     }
 
     /// `pub use foo::*;` produces one ImportRecord AND one ExportRecord.
-    /// ExportRecord: kind = ReExportWildcard { source: "foo" }.
+    /// ExportRecord: kind = ReExportWildcard { source: "foo::*" }.
     #[test]
     fn pub_use_wildcard_produces_import_and_export() {
         let source = "pub use foo::*;";
@@ -261,14 +261,14 @@ mod rust_mod {
         );
 
         let imp = &parsed.imports[0];
-        assert_eq!(imp.specifier.resolve(&interner), "foo");
+        assert_eq!(imp.specifier.resolve(&interner), "foo::*");
         assert_eq!(imp.namespace.unwrap().resolve(&interner), "*");
 
         let exp = &parsed.exports[0];
         use soll_parser::types::ExportKind;
         match &exp.kind {
             ExportKind::ReExportWildcard { source } => {
-                assert_eq!(source.resolve(&interner), "foo");
+                assert_eq!(source.resolve(&interner), "foo::*");
             }
             other => panic!("expected ReExportWildcard, got {:?}", other),
         }

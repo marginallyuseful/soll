@@ -47,6 +47,56 @@ const CRATE_AND_CHILD_MODULE_WITH_ONE_NAME: [(&str, &str); 7] = [
     ),
 ];
 
+const CRATE_MODULE_USED_BY_TWO_FILES: [(&str, &str); 9] = [
+    (
+        "Cargo.toml",
+        "[workspace]\nresolver = \"2\"\nmembers = [\"crates/*\"]\n",
+    ),
+    (
+        "crates/fixture/Cargo.toml",
+        "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    ),
+    (
+        "crates/fixture/src/lib.rs",
+        "pub mod a;\npub mod b;\npub mod x;\n",
+    ),
+    ("crates/fixture/src/x.rs", "pub struct RootThing;\n"),
+    (
+        "crates/fixture/src/a.rs",
+        "mod x;\nuse crate::x::*;\n\npub fn make() -> RootThing {\n    let _ = x::ChildThing;\n    RootThing\n}\n",
+    ),
+    ("crates/fixture/src/a/x.rs", "pub struct ChildThing;\n"),
+    (
+        "crates/fixture/src/b.rs",
+        "use crate::x::*;\n\npub fn other() -> RootThing {\n    RootThing\n}\n",
+    ),
+    ("crates/fixture/src/unrelated.rs", "pub struct Other;\n"),
+    (
+        "crates/fixture/tests/make_test.rs",
+        "use fixture::a::make;\n\n#[test]\nfn makes() {\n    let _ = make();\n}\n",
+    ),
+];
+
+const MODULE_WITH_A_PATH_ATTRIBUTE: [(&str, &str); 5] = [
+    (
+        "Cargo.toml",
+        "[workspace]\nresolver = \"2\"\nmembers = [\"crates/*\"]\n",
+    ),
+    (
+        "crates/fixture/Cargo.toml",
+        "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    ),
+    (
+        "crates/fixture/src/lib.rs",
+        "#[path = \"custom.rs\"]\npub mod types;\npub use types::*;\n",
+    ),
+    ("crates/fixture/src/custom.rs", "pub struct Thing;\n"),
+    (
+        "crates/fixture/tests/thing_test.rs",
+        "use fixture::Thing;\n\n#[test]\nfn thing_exists() {\n    let _ = Thing;\n}\n",
+    ),
+];
+
 fn git(root: &Path, args: &[&str]) {
     let output = Command::new("git")
         .args(args)
@@ -102,6 +152,61 @@ fn selection(root: &Path, changed: &str) -> BTreeSet<String> {
                 .to_string()
         })
         .collect()
+}
+
+fn paths(list: &[&str]) -> BTreeSet<String> {
+    list.iter().map(|path| path.to_string()).collect()
+}
+
+#[test]
+fn rust_glob_use_change_of_the_child_module_selects_the_declaring_file_and_its_tests() {
+    let repo = committed_crate(&CRATE_MODULE_USED_BY_TWO_FILES);
+
+    let selected = selection(repo.path(), "crates/fixture/src/a/x.rs");
+
+    assert_eq!(
+        selected,
+        paths(&[
+            "crates/fixture/src/a.rs",
+            "crates/fixture/src/a/x.rs",
+            "crates/fixture/src/lib.rs",
+            "crates/fixture/tests/make_test.rs",
+        ])
+    );
+}
+
+#[test]
+fn rust_glob_use_change_of_the_crate_module_selects_the_files_that_use_it() {
+    let repo = committed_crate(&CRATE_MODULE_USED_BY_TWO_FILES);
+
+    let selected = selection(repo.path(), "crates/fixture/src/x.rs");
+
+    assert_eq!(
+        selected,
+        paths(&[
+            "crates/fixture/src/a.rs",
+            "crates/fixture/src/b.rs",
+            "crates/fixture/src/lib.rs",
+            "crates/fixture/src/x.rs",
+            "crates/fixture/tests/make_test.rs",
+        ])
+    );
+}
+
+#[test]
+fn rust_glob_use_of_a_module_with_a_path_attribute_keeps_the_edge_to_that_file() {
+    let repo = committed_crate(&MODULE_WITH_A_PATH_ATTRIBUTE);
+
+    let selected = selection(repo.path(), "crates/fixture/src/custom.rs");
+
+    assert_eq!(
+        selected,
+        paths(&[
+            "crates/fixture/src/custom.rs",
+            "crates/fixture/src/lib.rs",
+            "crates/fixture/tests/thing_test.rs",
+        ])
+    );
 }
 
 #[test]

@@ -309,7 +309,7 @@ use super::helpers::Bar;
         let source = "use std::io::*;";
         let (parsed, interner, _) = parse_rust(source);
         assert_eq!(parsed.imports.len(), 1);
-        assert_eq!(parsed.imports[0].specifier.resolve(&interner), "std::io");
+        assert_eq!(parsed.imports[0].specifier.resolve(&interner), "std::io::*");
         assert_eq!(parsed.imports[0].namespace.unwrap().resolve(&interner), "*");
     }
 }
