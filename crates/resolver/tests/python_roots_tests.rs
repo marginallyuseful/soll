@@ -65,6 +65,21 @@ const SETUPTOOLS_PACKAGE_DIR_WITH_A_RENAMED_PACKAGE: &str = r#"
 pkg = "source"
 "#;
 
+const SETUPTOOLS_PACKAGE_DIR_WITH_A_PARENT_DIRECTORY: &str = r#"
+[tool.setuptools.package-dir]
+"" = "../shared/src"
+"#;
+
+const SETUPTOOLS_PACKAGE_DIR_FOR_A_NAMED_PACKAGE_IN_A_PARENT_DIRECTORY: &str = r#"
+[tool.setuptools.package-dir]
+pkg = "../shared/lib/pkg"
+"#;
+
+const SETUPTOOLS_PACKAGE_DIR_OUTSIDE_THE_REPOSITORY: &str = r#"
+[tool.setuptools.package-dir]
+"" = "../../../shared"
+"#;
+
 const SETUPTOOLS_PACKAGES_FIND_WHERE: &str = r#"
 [tool.setuptools.packages.find]
 where = ["python", "./tools/"]
@@ -258,6 +273,65 @@ mod python_roots {
         assert_eq!(diagnostic.file.as_deref(), Some("proj/pyproject.toml"));
         assert!(diagnostic.message.contains("pkg"));
         assert!(diagnostic.message.contains("source"));
+    }
+
+    #[test]
+    fn setuptools_package_dir_with_a_parent_directory_adds_that_directory() {
+        let layout = discover(
+            &[
+                (
+                    "libs/foo/pyproject.toml",
+                    SETUPTOOLS_PACKAGE_DIR_WITH_A_PARENT_DIRECTORY,
+                ),
+                ("libs/shared/src/pkg/__init__.py", ""),
+                ("libs/shared/src/pkg/mod.py", ""),
+            ],
+            NO_EXTRA_ROOTS,
+        );
+
+        assert_eq!(layout.roots(), ["", "libs/foo", "libs/shared/src"]);
+        assert!(layout.discovered.diagnostics.is_empty());
+        assert_eq!(
+            layout.resolve("app/main.py", "pkg.mod"),
+            files(&[
+                "libs/shared/src/pkg/__init__.py",
+                "libs/shared/src/pkg/mod.py"
+            ])
+        );
+    }
+
+    #[test]
+    fn setuptools_package_dir_for_a_named_package_in_a_parent_directory_adds_its_parent() {
+        let layout = discover(
+            &[
+                (
+                    "libs/foo/pyproject.toml",
+                    SETUPTOOLS_PACKAGE_DIR_FOR_A_NAMED_PACKAGE_IN_A_PARENT_DIRECTORY,
+                ),
+                ("libs/shared/lib/pkg/__init__.py", ""),
+            ],
+            NO_EXTRA_ROOTS,
+        );
+
+        assert_eq!(layout.roots(), ["", "libs/foo", "libs/shared/lib"]);
+        assert!(layout.discovered.diagnostics.is_empty());
+    }
+
+    #[test]
+    fn setuptools_package_dir_outside_the_repository_adds_no_root_and_no_diagnostic() {
+        let layout = discover(
+            &[
+                (
+                    "libs/foo/pyproject.toml",
+                    SETUPTOOLS_PACKAGE_DIR_OUTSIDE_THE_REPOSITORY,
+                ),
+                ("libs/foo/pkg/__init__.py", ""),
+            ],
+            NO_EXTRA_ROOTS,
+        );
+
+        assert_eq!(layout.roots(), ["", "libs/foo"]);
+        assert!(layout.discovered.diagnostics.is_empty());
     }
 
     #[test]
