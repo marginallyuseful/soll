@@ -254,7 +254,7 @@ impl GitSourceDiscovery {
         // rules, so the Watchman file list is reasonably close to what
         // gitignore would produce. Fall back to the ignore-crate parallel
         // walker when Watchman is not configured or the query fails.
-        let novel_untracked: Vec<(PathBuf, String)> = {
+        let mut novel_untracked: Vec<(PathBuf, String)> = {
             let tracked_set: HashSet<&str> = tracked_relatives.iter().map(|s| s.as_str()).collect();
 
             let watchman_result = if has_watchman_fsmonitor(&git_dir) {
@@ -284,6 +284,7 @@ impl GitSourceDiscovery {
                     .collect()
             }
         };
+        novel_untracked.sort_unstable_by(|left, right| left.1.cmp(&right.1));
 
         let mut files = tracked;
         let mut relatives = tracked_relatives;

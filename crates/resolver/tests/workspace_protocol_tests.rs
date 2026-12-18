@@ -80,8 +80,7 @@ fn workspace_protocol_resolve_package_no_main() {
     let mut fs = MemoryFs::new();
     let topology = make_topology(&mut fs);
     let result = resolve_workspace_package("@scope/no-main", &topology, &fs);
-    // Without a main entry, returns the package directory itself.
-    assert_eq!(result, Some(PathBuf::from("project/libs/no-main")));
+    assert_eq!(result, None);
 }
 
 #[test]
@@ -195,22 +194,18 @@ fn workspace_protocol_nonexistent_source_entry_falls_back_to_main() {
 }
 
 #[test]
-fn workspace_protocol_nonexistent_source_and_main_falls_back_to_dir() {
-    // When both source_entry and main_entry point to non-existent files,
-    // fall back to the package directory.
+fn workspace_protocol_nonexistent_source_and_main_resolves_to_no_file() {
     let mut fs = MemoryFs::new();
     fs.add_dir("project/packages/server");
     // Neither src/index.ts nor dist/index.cjs exist.
 
-    let pkg_dir = PathBuf::from("project/packages/server");
     let packages = vec![WorkspacePackage {
         name: "@trpc/server".to_string(),
-        path: pkg_dir.clone(),
+        path: PathBuf::from("project/packages/server"),
         main_entry: Some("dist/index.cjs".to_string()),
         source_entry: Some("src/index.ts".to_string()),
     }];
     let topology = WorkspaceTopology::new(PathBuf::from("project"), packages);
-    let result = resolve_workspace_package("@trpc/server", &topology, &fs).unwrap();
-    // Both entries missing -> falls back to package directory
-    assert_eq!(result, pkg_dir);
+    let result = resolve_workspace_package("@trpc/server", &topology, &fs);
+    assert_eq!(result, None);
 }

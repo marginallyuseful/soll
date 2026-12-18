@@ -431,7 +431,9 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
     // the untracked-file subprocess saves ~50-100ms.
     // The --include-untracked flag overrides this, forcing full discovery
     // even in CI-like mode (useful when local untracked files must be included).
-    let mode = if (args.base.is_some() || !args.changed.is_empty()) && !args.include_untracked {
+    let mode = if args.include_untracked {
+        soll_discovery::types::DiscoveryMode::GitAll
+    } else if args.base.is_some() || !args.changed.is_empty() {
         soll_discovery::types::DiscoveryMode::GitTracked
     } else {
         soll_discovery::types::DiscoveryMode::Auto
@@ -465,8 +467,12 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
         }
     }
 
-    let git_cache = open_git_cache(&cwd);
-    let pack_vfs = soll_discovery::GitPackVfs::from_head(&cwd);
+    let git_cache = open_git_cache(&cwd, args.no_cache);
+    let pack_vfs = if args.no_cache {
+        None
+    } else {
+        soll_discovery::GitPackVfs::from_head(&cwd)
+    };
     let vfs: &dyn Vfs = match &pack_vfs {
         Some(pv) => pv,
         None => &OsFs,
@@ -780,11 +786,7 @@ fn run_check(args: CheckArgs) -> Result<(), i32> {
     })?;
 
     // Build the full graph with auto-discovery (no files_override, no base_ref).
-    let git_cache = if args.no_cache {
-        None
-    } else {
-        open_git_cache(&cwd)
-    };
+    let git_cache = open_git_cache(&cwd, args.no_cache);
     let graph_input = build_graph(
         &cwd,
         None,
@@ -1049,16 +1051,26 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
     }
 
     // Build the full graph using auto-discovery (no files_override, no base_ref).
-    let git_cache = open_git_cache(&cwd);
-    let pack_vfs = soll_discovery::GitPackVfs::from_head(&cwd);
+    let git_cache = open_git_cache(&cwd, args.no_cache);
+    let pack_vfs = if args.no_cache {
+        None
+    } else {
+        soll_discovery::GitPackVfs::from_head(&cwd)
+    };
     let vfs: &dyn Vfs = match &pack_vfs {
         Some(pv) => pv,
         None => &OsFs,
     };
-    let graph_input = build_graph(
+    let mode = if args.include_untracked {
+        soll_discovery::types::DiscoveryMode::GitAll
+    } else {
+        soll_discovery::types::DiscoveryMode::Auto
+    };
+    let graph_input = build_graph_with_mode(
         &cwd,
         None,
         None,
+        mode,
         GraphBuildOptions {
             vfs,
             plugin_registry: &plugin_registry,
@@ -1163,8 +1175,8 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
             code: "DIAGNOSTIC".to_string(),
             message: d.message.clone(),
             file: d.file.clone(),
-            line: None,
-            column: None,
+            line: d.location.map(|l| l.line),
+            column: d.location.map(|l| l.column),
             help: None,
         });
     }
@@ -1468,11 +1480,7 @@ fn run_config_generated_status(
     plugin_registry =
         plugin_registry.replace(GeneratedPlugin::new().with_config(generated_config.clone()));
 
-    let git_cache = if args.no_cache {
-        None
-    } else {
-        open_git_cache(cwd)
-    };
+    let git_cache = open_git_cache(cwd, args.no_cache);
     let graph_input = build_graph(
         cwd,
         None,
@@ -1618,11 +1626,7 @@ fn run_config_generated_write(
     plugin_registry =
         plugin_registry.replace(GeneratedPlugin::new().with_config(generated_config.clone()));
 
-    let git_cache = if args.no_cache {
-        None
-    } else {
-        open_git_cache(cwd)
-    };
+    let git_cache = open_git_cache(cwd, args.no_cache);
     let graph_input = build_graph(
         cwd,
         None,
@@ -2338,8 +2342,12 @@ fn annotations_for_file(
 ///
 /// The cache lives inside `.git/soll/` (shared across worktrees) and
 /// provides content-addressed blob storage and per-commit manifests.
-/// Returns `None` if `root` is not inside a git repository or if any
-/// underlying store fails to initialize.
-fn open_git_cache(root: &std::path::Path) -> Option<Arc<GitCache>> {
+/// Returns `None` when `no_cache` is set, so the build neither reads nor
+/// writes the cache. Also returns `None` if `root` is not inside a git
+/// repository or if any underlying store fails to initialize.
+fn open_git_cache(root: &std::path::Path, no_cache: bool) -> Option<Arc<GitCache>> {
+    if no_cache {
+        return None;
+    }
     GitCache::open(root).map(Arc::new)
 }

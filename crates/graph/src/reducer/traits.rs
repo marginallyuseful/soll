@@ -35,6 +35,10 @@ pub trait SpecifierReducer: std::fmt::Debug {
         CacheScope::Global
     }
 
+    fn resolves_per_importing_file(&self, _from_file: &Path) -> bool {
+        false
+    }
+
     /// Attempt to resolve `specifier` imported from `from_file`.
     fn resolve_specifier(
         &self,

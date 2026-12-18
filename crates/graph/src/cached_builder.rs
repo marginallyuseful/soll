@@ -337,7 +337,7 @@ impl CachedGraphBuilder {
         let total_start = Instant::now();
 
         // Compute the config hash up front before `self.config` is moved into the pipeline.
-        let config_hash = self.config.content_hash();
+        let config_hash = manifest_config_hash(&self.config, self.source_hash.as_deref());
 
         // Phase 1: Discover source files.
         let snapshot = discover_sources(
@@ -550,9 +550,11 @@ impl CachedGraphBuilder {
 
                 // Build graph cache bytes for the manifest.
                 let manifest_graph_bytes = {
-                    let skip = cache_validator
-                        .as_ref()
-                        .is_some_and(|v| v.has_oid_changes());
+                    let cached_graph_would_drop_diagnostics = !result.diagnostics.is_empty();
+                    let skip = cached_graph_would_drop_diagnostics
+                        || cache_validator
+                            .as_ref()
+                            .is_some_and(|v| v.has_oid_changes());
                     if skip {
                         None
                     } else {
@@ -863,6 +865,18 @@ fn graph_invalidation_key(
         }
     }
     xxh3_64(&input).to_le_bytes()
+}
+
+fn manifest_config_hash(config: &SollConfig, source_hash: Option<&str>) -> u64 {
+    let config_hash = config.content_hash();
+    match source_hash.filter(|_| config.cache.source_versioned) {
+        Some(source_hash) => {
+            let mut input = config_hash.to_le_bytes().to_vec();
+            input.extend_from_slice(source_hash.as_bytes());
+            xxh3_64(&input)
+        }
+        None => config_hash,
+    }
 }
 
 /// Resolves the current HEAD revision without shelling out.

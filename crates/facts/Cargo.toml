@@ -15,6 +15,7 @@ soll-vitest-config = { path = "../vitest-config" }
 soll-parser = { path = "../parser" }
 oxc_allocator = "=0.123.0"
 oxc_ast = "=0.123.0"
+oxc_ast_visit = "=0.123.0"
 oxc_parser = "=0.123.0"
 oxc_span = "=0.123.0"
 soll-store = { path = "../store" }

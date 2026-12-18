@@ -6,16 +6,90 @@
 
 use std::path::{Path, PathBuf};
 
-use soll_core::error::{Diagnostic, ErrorCode};
+use soll_core::error::Diagnostic;
 use soll_core::ids::FileId;
 use soll_core::interner::Interner;
 use soll_core::path::{normalize_path, RootRelativePath};
 use soll_core::vfs::Vfs;
-use soll_core::workspace::WorkspaceTopology;
+use soll_core::workspace::{WorkspacePackage, WorkspaceTopology};
 
 use crate::extension_probing::probe_extensions;
+use crate::import_trace::{ImportSite, ImportTrace, UnresolvedImport, UnresolvedReason};
 use crate::tsconfig::TsconfigStore;
 use crate::types::{PackageJson, Resolve, ResolvedModule};
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum WorkspaceImport {
+    Source { file_id: FileId, path: PathBuf },
+    Missing(UnresolvedReason),
+}
+
+pub fn resolve_workspace_import(
+    specifier: &str,
+    topology: &WorkspaceTopology,
+    root: &Path,
+    interner: &mut Interner,
+    vfs: &dyn Vfs,
+) -> Option<WorkspaceImport> {
+    let (package, path, missing): (_, _, fn(String) -> UnresolvedReason) =
+        match topology.find_by_name(specifier) {
+            Some(package) => (
+                package,
+                resolve_workspace_package(specifier, topology, vfs),
+                |package| UnresolvedReason::WorkspaceEntryMissing { package },
+            ),
+            None => {
+                let (package_name, subpath) = split_package_subpath(specifier)?;
+                let package = topology.find_by_name(package_name)?;
+                (
+                    package,
+                    resolve_workspace_subpath(package, subpath, vfs),
+                    |package| UnresolvedReason::WorkspaceSubpathMissing { package },
+                )
+            }
+        };
+    let source = path.and_then(|path| {
+        let rel = RootRelativePath::from_absolute(&path, root)?;
+        let file_id = FileId::from_root_relative(&rel, interner);
+        Some(WorkspaceImport::Source { file_id, path })
+    });
+    Some(source.unwrap_or_else(|| WorkspaceImport::Missing(missing(package.name.clone()))))
+}
+
+/// Query parameters that Vite reads from an import specifier to select how
+/// the target file is loaded.
+const VITE_QUERY_PARAMETERS: &[&str] = &["url", "raw", "worker", "inline"];
+
+/// Removes a Vite query suffix (`?url`, `?raw`, `?worker`, `?inline`, or a
+/// `&`-joined combination such as `?worker&inline`) from an import specifier.
+///
+/// The query selects how the bundler loads the file; the import still
+/// depends on the file itself, so resolution must use the path without the
+/// query. A specifier with any other query is returned unchanged and stays
+/// subject to the normal unresolved-import report.
+pub fn strip_vite_query(specifier: &str) -> &str {
+    match specifier.split_once('?') {
+        Some((path, query))
+            if !path.is_empty()
+                && query
+                    .split('&')
+                    .all(|parameter| VITE_QUERY_PARAMETERS.contains(&parameter)) =>
+        {
+            path
+        }
+        _ => specifier,
+    }
+}
+
+/// Resolves an `exports` target path to an existing file.
+///
+/// Extension probing runs first so that a target with a source counterpart
+/// (`./lib/main.js` next to `lib/main.ts`) resolves to the source file. When
+/// probing finds nothing, a target that names an existing file exactly (a
+/// JSON file, a plain JavaScript module) resolves to that file.
+fn existing_export_target(target: &Path, vfs: &dyn Vfs) -> Option<PathBuf> {
+    probe_extensions(target, vfs).or_else(|| vfs.is_file(target).then(|| target.to_path_buf()))
+}
 
 /// Strips the `./` prefix from an entry point path if present.
 ///
@@ -46,10 +120,13 @@ pub fn resolve_workspace_specifier(
 /// within the workspace.
 ///
 /// Prefers `source_entry` (from `types`/`typings` or source probing) over
-/// `main_entry` (from `main` field). Falls back to the package directory
-/// when neither is available. Strips `./` prefix from entry values before
-/// joining. Verifies source_entry file existence and falls back to
-/// main_entry if the source file does not exist on disk.
+/// `main_entry` (from `main` field). Strips `./` prefix from entry values
+/// before joining. Verifies source_entry file existence and falls back to
+/// main_entry if the source file does not exist on disk. When neither names
+/// an existing file, the root target of the `exports` field is tried, which
+/// covers a plain-string `exports` and a root export without a `types`
+/// condition. Returns `None` when no entry file exists: a package directory
+/// is not a resolved file.
 pub fn resolve_workspace_package(
     specifier: &str,
     topology: &WorkspaceTopology,
@@ -75,8 +152,10 @@ pub fn resolve_workspace_package(
         }
     }
 
-    // Final fallback: package directory itself.
-    Some(pkg.path.clone())
+    let package_json = PackageJson::from_path(&pkg.path.join("package.json"), vfs).ok()?;
+    let exported = package_json.resolve_export(".")?;
+    existing_export_target(&pkg.path.join(strip_dot_slash(&exported)), vfs)
+        .map(|path| normalize_path(&path))
 }
 
 /// Full TypeScript module resolver.
@@ -136,6 +215,66 @@ impl TypeScriptResolver {
             tsconfig_store: Some(tsconfig_store),
         }
     }
+
+    pub fn trace(
+        &self,
+        site: &ImportSite<'_>,
+        interner: &mut Interner,
+        vfs: &dyn Vfs,
+    ) -> ImportTrace {
+        match self.resolve_module(site.specifier, site.file, interner, vfs) {
+            Ok(ResolvedModule::Source { file_id, path }) => ImportTrace::Traced { file_id, path },
+            Ok(ResolvedModule::External { package_name }) => ImportTrace::External { package_name },
+            Err(reason) => {
+                let source = site.span.and_then(|_| vfs.read_to_string(site.file).ok());
+                ImportTrace::Untraced(UnresolvedImport::at_site(site, source.as_deref(), reason))
+            }
+        }
+    }
+
+    fn resolve_module(
+        &self,
+        specifier: &str,
+        from_file: &Path,
+        interner: &mut Interner,
+        vfs: &dyn Vfs,
+    ) -> Result<ResolvedModule, UnresolvedReason> {
+        let specifier = strip_vite_query(specifier);
+        if specifier.starts_with("./") || specifier.starts_with("../") || specifier == "." {
+            let base_dir = from_file.parent().unwrap_or(Path::new("."));
+            let resolved_base = normalize_path(&base_dir.join(specifier));
+            let path = probe_extensions(&resolved_base, vfs)
+                .ok_or(UnresolvedReason::RelativeTargetMissing)?;
+            return Ok(self.source_module(normalize_path(&path), interner));
+        }
+
+        if let Some(store) = &self.tsconfig_store {
+            if let Some(config) = store.paths_for_file(from_file, vfs) {
+                for candidate in config.resolve_candidates(specifier) {
+                    if let Some(path) = probe_extensions(&candidate, vfs) {
+                        return Ok(self.source_module(normalize_path(&path), interner));
+                    }
+                }
+            }
+        }
+
+        match resolve_workspace_import(specifier, &self.topology, &self.root, interner, vfs) {
+            Some(WorkspaceImport::Source { file_id, path }) => {
+                Ok(ResolvedModule::Source { file_id, path })
+            }
+            Some(WorkspaceImport::Missing(reason)) => Err(reason),
+            None => Ok(ResolvedModule::External {
+                package_name: specifier.to_string(),
+            }),
+        }
+    }
+
+    fn source_module(&self, path: PathBuf, interner: &mut Interner) -> ResolvedModule {
+        let rel = RootRelativePath::from_absolute(&path, &self.root)
+            .expect("resolved path must be under root");
+        let file_id = FileId::from_root_relative(&rel, interner);
+        ResolvedModule::Source { file_id, path }
+    }
 }
 
 impl Resolve for TypeScriptResolver {
@@ -146,65 +285,15 @@ impl Resolve for TypeScriptResolver {
         interner: &mut Interner,
         vfs: &dyn Vfs,
     ) -> Result<ResolvedModule, Diagnostic> {
-        // 1. Relative specifier — extension probing.
-        // Bare `"."` (current directory) is treated the same as `"./"` and
-        // resolves to `index.ts` / `index.tsx` in the importing file's directory.
-        if specifier.starts_with("./") || specifier.starts_with("../") || specifier == "." {
-            let base_dir = from_file.parent().unwrap_or(Path::new("."));
-            let resolved_base = normalize_path(&base_dir.join(specifier));
-            if let Some(path) = probe_extensions(&resolved_base, vfs) {
-                let path = normalize_path(&path);
-                let rel = RootRelativePath::from_absolute(&path, &self.root)
-                    .expect("resolved path must be under root");
-                let file_id = FileId::from_root_relative(&rel, interner);
-                return Ok(ResolvedModule::Source { file_id, path });
-            }
-            return Err(Diagnostic::new(
-                ErrorCode::UnresolvedImport,
-                format!(
-                    "cannot resolve '{}' from '{}'",
+        self.resolve_module(specifier, from_file, interner, vfs)
+            .map_err(|reason| {
+                let site = ImportSite {
+                    file: from_file,
                     specifier,
-                    from_file.display()
-                ),
-            )
-            .with_file(from_file.display().to_string()));
-        }
-
-        // 1.5. tsconfig paths — alias expansion.
-        if let Some(store) = &self.tsconfig_store {
-            if let Some(config) = store.paths_for_file(from_file, vfs) {
-                let candidates = config.resolve_candidates(specifier);
-                for candidate in candidates {
-                    if let Some(path) = probe_extensions(&candidate, vfs) {
-                        let path = normalize_path(&path);
-                        let rel = RootRelativePath::from_absolute(&path, &self.root)
-                            .expect("resolved path must be under root");
-                        let file_id = FileId::from_root_relative(&rel, interner);
-                        return Ok(ResolvedModule::Source { file_id, path });
-                    }
-                }
-            }
-        }
-
-        // 2. Workspace package — exact name match.
-        if let Some(path) = resolve_workspace_package(specifier, &self.topology, vfs) {
-            let rel = RootRelativePath::from_absolute(&path, &self.root)
-                .expect("resolved path must be under root");
-            let file_id = FileId::from_root_relative(&rel, interner);
-            return Ok(ResolvedModule::Source { file_id, path });
-        }
-
-        // 3. Workspace package subpath — e.g. `@scope/pkg/sub/path`.
-        if let Some(resolved) =
-            resolve_workspace_subpath(specifier, &self.topology, &self.root, interner, vfs)
-        {
-            return Ok(resolved);
-        }
-
-        // 4. External package.
-        Ok(ResolvedModule::External {
-            package_name: specifier.to_string(),
-        })
+                    span: None,
+                };
+                UnresolvedImport::at_site(&site, None, reason).to_diagnostic()
+            })
     }
 }
 
@@ -231,57 +320,34 @@ fn split_package_subpath(specifier: &str) -> Option<(&str, &str)> {
     }
 }
 
-/// Resolves a workspace package subpath import like `@scope/pkg/adapters/fetch`.
+/// Resolves the subpath of a workspace package import like `@scope/pkg/adapters/fetch`.
 ///
-/// Splits the specifier into a package name prefix and subpath, then:
-/// 1. Looks up the package in the workspace topology.
-/// 2. Tries resolving via the package's `exports` field — types-only first,
-///    then general export resolution.
-/// 3. Falls back to filesystem probing relative to the package root.
-/// 4. Returns `None` if nothing resolves (caller falls through to External).
+/// 1. Tries the package's `exports` field: types-only first, then general
+///    export resolution. A target that names an existing file exactly (for
+///    example a JSON file) resolves to that file.
+/// 2. Falls back to filesystem probing relative to the package root.
+/// 3. Returns `None` if no file exists. The caller reports the import as
+///    unresolved, not as external.
 ///
-/// The `root` parameter is the workspace root used to derive root-relative
-/// [`FileId`]s from resolved paths. All filesystem access goes through the
-/// provided [`Vfs`] implementation.
+/// All filesystem access goes through the provided [`Vfs`] implementation.
 fn resolve_workspace_subpath(
-    specifier: &str,
-    topology: &WorkspaceTopology,
-    root: &Path,
-    interner: &mut Interner,
+    pkg: &WorkspacePackage,
+    subpath: &str,
     vfs: &dyn Vfs,
-) -> Option<ResolvedModule> {
-    let (pkg_name, subpath) = split_package_subpath(specifier)?;
-    let pkg = topology.find_by_name(pkg_name)?;
-
-    // Try exports map: look up `./subpath` (exports keys use `./` prefix).
+) -> Option<PathBuf> {
     let pkg_json_path = pkg.path.join("package.json");
     if let Ok(pkg_json) = PackageJson::from_path(&pkg_json_path, vfs) {
         let exports_key = format!("./{subpath}");
-        // Prefer types-only export (source), then fall back to general export.
         let exported = pkg_json
             .resolve_export_types_only(&exports_key)
             .or_else(|| pkg_json.resolve_export(&exports_key));
         if let Some(exported) = exported {
             let target = pkg.path.join(strip_dot_slash(&exported));
-            if let Some(path) = probe_extensions(&target, vfs) {
-                let path = normalize_path(&path);
-                let rel = RootRelativePath::from_absolute(&path, root)
-                    .expect("resolved path must be under root");
-                let file_id = FileId::from_root_relative(&rel, interner);
-                return Some(ResolvedModule::Source { file_id, path });
+            if let Some(path) = existing_export_target(&target, vfs) {
+                return Some(normalize_path(&path));
             }
         }
     }
 
-    // Fallback: filesystem probe relative to package root.
-    let target = pkg.path.join(subpath);
-    if let Some(path) = probe_extensions(&target, vfs) {
-        let path = normalize_path(&path);
-        let rel =
-            RootRelativePath::from_absolute(&path, root).expect("resolved path must be under root");
-        let file_id = FileId::from_root_relative(&rel, interner);
-        return Some(ResolvedModule::Source { file_id, path });
-    }
-
-    None
+    probe_extensions(&pkg.path.join(subpath), vfs).map(|path| normalize_path(&path))
 }

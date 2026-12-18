@@ -289,7 +289,8 @@ pub struct CachedResolution {
 /// so that the full `(directory, specifier)` identity is preserved on disk.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ResolutionCacheEntry {
-    /// Cache key in `directory_prefix\0specifier` format.
+    /// Cache key in `directory_prefix\0specifier` format, with a `\0file_name`
+    /// suffix when a reducer resolves per importing file.
     pub key: String,
     /// The cached resolution result.
     pub resolution: CachedResolution,

@@ -44,6 +44,14 @@ impl Span {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ErrorCode {
     ParseError,
+    /// The lightweight import scanner did not read every module statement
+    /// of a file.
+    ///
+    /// Emitted when a second pass with the full parser finds an import or a
+    /// re-export that the scanner left out, or when that pass cannot read the
+    /// file. The affected set of the file can be incomplete, so consumers
+    /// must not trust a narrow selection for it.
+    IncompleteParse,
     /// File exceeded the size threshold and was excluded from analysis entirely.
     OversizedFile,
     UnresolvedImport,

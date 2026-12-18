@@ -31,6 +31,7 @@ mod annotation_typetag {
             (20, TypeTag::VecSpringRoute),
             (21, TypeTag::VecKotlinDeclaration),
             (22, TypeTag::ContentHash8),
+            (23, TypeTag::VecNonLiteralSpecifier),
             (26, TypeTag::VecPythonStringTarget),
             (27, TypeTag::VecPythonPathRef),
             (28, TypeTag::VecPythonSite),
@@ -50,6 +51,7 @@ mod annotation_typetag {
     #[test]
     fn typetag_from_u8_returns_none_for_invalid_byte() {
         assert_eq!(TypeTag::from_u8(255), None);
+        assert_eq!(TypeTag::from_u8(24), None);
         assert_eq!(TypeTag::from_u8(30), None);
         assert_eq!(TypeTag::from_u8(100), None);
     }
