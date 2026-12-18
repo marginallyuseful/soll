@@ -3,7 +3,9 @@
 mod python_support;
 
 use python_support::parse;
-use soll_parser::python::{PythonBound, PythonSiteClass, PythonSiteKind};
+use soll_parser::python::{
+    PythonBound, PythonPathAnchor, PythonPathKind, PythonSiteClass, PythonSiteKind,
+};
 
 fn bounded_prefix(prefix: &str) -> Option<PythonSiteClass> {
     Some(PythonSiteClass::Bounded(PythonBound::Prefix(
@@ -524,5 +526,77 @@ mod python_param_class {
     fn loop_over_a_parameter_is_the_parameter() {
         let source = "def load(names):\n    for name in names:\n        import_module(name)\n";
         assert_eq!(computed_import_class(source), param("load", "names"));
+    }
+}
+
+mod python_path_and_hook_edits {
+    use super::*;
+
+    fn insert_reference(
+        anchor: PythonPathAnchor,
+        path: &str,
+    ) -> Vec<(PythonPathKind, PythonPathAnchor, String)> {
+        vec![(PythonPathKind::SysPathInsert, anchor, path.to_string())]
+    }
+
+    #[test]
+    fn syspath_prepend_with_an_evaluable_path_is_a_reference() {
+        let source = "def test_x(monkeypatch):\n    monkeypatch.syspath_prepend(str(Path(__file__).parent / \"lib\"))\n";
+        let parsed = parse(source);
+        assert_eq!(
+            parsed.path_refs(),
+            insert_reference(PythonPathAnchor::FileDir, "lib")
+        );
+        assert!(parsed.sites().is_empty());
+    }
+
+    #[test]
+    fn syspath_prepend_with_a_computed_path_is_a_site() {
+        let parsed = parse("def f(monkeypatch, path):\n    monkeypatch.syspath_prepend(path)\n");
+        assert_eq!(parsed.site_kinds(), vec![PythonSiteKind::SysPathEdit]);
+    }
+
+    #[test]
+    fn addsitedir_with_an_evaluable_path_is_a_reference() {
+        let parsed = parse("import site\nsite.addsitedir(\"lib\")\n");
+        assert_eq!(
+            parsed.path_refs(),
+            insert_reference(PythonPathAnchor::Cwd, "lib")
+        );
+        assert!(parsed.sites().is_empty());
+    }
+
+    #[test]
+    fn addsitedir_with_a_computed_path_is_a_site() {
+        let parsed = parse("import site\ndef f(path):\n    site.addsitedir(path)\n");
+        assert_eq!(parsed.site_kinds(), vec![PythonSiteKind::SysPathEdit]);
+    }
+
+    #[test]
+    fn import_hook_list_edits_are_sites() {
+        let sources = [
+            "import sys\nsys.meta_path.insert(0, Finder())\n",
+            "import sys\nsys.meta_path.append(finder)\n",
+            "import sys\nsys.meta_path.extend(finders)\n",
+            "import sys\nsys.meta_path.remove(finder)\n",
+            "import sys\nsys.meta_path = [finder]\n",
+            "import sys\nsys.meta_path += [finder]\n",
+            "import sys\nsys.path_hooks.append(hook)\n",
+            "import sys\nsys.path_hooks.insert(0, hook)\n",
+            "import sys\nsys.path_hooks[:] = []\n",
+        ];
+        for source in sources {
+            assert_eq!(
+                parse(source).site_kinds(),
+                vec![PythonSiteKind::SysPathEdit],
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn reading_the_import_hook_lists_is_not_a_site() {
+        let source = "import sys\nfor finder in sys.meta_path:\n    print(finder)\nhooks = list(sys.path_hooks)\n";
+        assert!(parse(source).sites().is_empty());
     }
 }
