@@ -1,0 +1,513 @@
+use std::path::Path;
+
+use soll_core::{ErrorCode, MemoryFs};
+use soll_resolver::python::{PythonResolution, PythonResolver};
+use soll_resolver::python_index::{PythonModuleIndex, PythonRoots};
+
+struct Layout {
+    index: PythonModuleIndex,
+    discovered: PythonRoots,
+}
+
+fn discover(tracked_files: &[(&str, &str)], extra_roots: &[&str]) -> Layout {
+    let mut fs = MemoryFs::new();
+    for (path, content) in tracked_files {
+        fs.add_file(path, content);
+    }
+    let tracked: Vec<&str> = tracked_files.iter().map(|(path, _)| *path).collect();
+    Layout {
+        index: PythonModuleIndex::build(&tracked),
+        discovered: PythonRoots::discover(Path::new(""), &tracked, &fs, extra_roots),
+    }
+}
+
+impl Layout {
+    fn roots(&self) -> Vec<&str> {
+        self.discovered.roots.iter().map(String::as_str).collect()
+    }
+
+    fn resolve(&self, importer: &str, specifier: &str) -> PythonResolution {
+        PythonResolver::new(&self.index, &self.discovered.roots).resolve(importer, specifier, &[])
+    }
+
+    fn diagnostic_messages(&self) -> Vec<&str> {
+        self.discovered
+            .diagnostics
+            .iter()
+            .map(|diagnostic| diagnostic.message.as_str())
+            .collect()
+    }
+}
+
+fn files(paths: &[&str]) -> PythonResolution {
+    PythonResolution::Files(paths.iter().map(|path| path.to_string()).collect())
+}
+
+const NO_EXTRA_ROOTS: &[&str] = &[];
+const EMPTY_PYPROJECT: &str = r#"
+[project]
+name = "example"
+"#;
+
+const SETUPTOOLS_PACKAGE_DIR_FOR_ALL_PACKAGES: &str = r#"
+[tool.setuptools.package-dir]
+"" = "lib"
+"#;
+
+const SETUPTOOLS_PACKAGE_DIR_FOR_NAMED_PACKAGES: &str = r#"
+[tool.setuptools.package-dir]
+pkg = "python/pkg"
+"other.sub" = "vendor/other/sub"
+"#;
+
+const SETUPTOOLS_PACKAGE_DIR_WITH_A_RENAMED_PACKAGE: &str = r#"
+[tool.setuptools.package-dir]
+pkg = "source"
+"#;
+
+const SETUPTOOLS_PACKAGES_FIND_WHERE: &str = r#"
+[tool.setuptools.packages.find]
+where = ["python", "./tools/"]
+"#;
+
+const SETUP_CFG_PACKAGE_DIR_ON_CONTINUATION_LINES: &str = "
+[metadata]
+name = example
+
+[options]
+package_dir =
+    = lib
+packages = find:
+
+[options.packages.find]
+where = lib
+";
+
+const POETRY_PACKAGES: &str = r#"
+[tool.poetry]
+name = "example"
+packages = [{ include = "pkg", from = "lib" }, { include = "flat" }]
+"#;
+
+const HATCH_WHEEL_PACKAGES: &str = r#"
+[tool.hatch.build.targets.wheel]
+packages = ["python/pkg", "flat"]
+"#;
+
+const UV_WORKSPACE_MEMBERS: &str = r#"
+[tool.uv.workspace]
+members = ["packages/*", "tools/cli"]
+"#;
+
+const UV_WORKSPACE_MEMBER_WITH_AN_INVALID_PATTERN: &str = r#"
+[tool.uv.workspace]
+members = ["packages/["]
+"#;
+
+const SETUP_PY_WITH_PACKAGE_DIR: &str = r#"
+from setuptools import setup
+setup(name="example", package_dir={"": "lib"})
+"#;
+
+const SETUP_PY_WITHOUT_PACKAGE_DIR: &str = r#"
+from setuptools import setup
+setup(name="two")
+"#;
+
+const SAME_ROOT_IN_TWO_SETUPTOOLS_TABLES: &str = r#"
+[tool.setuptools.package-dir]
+"" = "src"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+"#;
+
+const PACKAGES_FIND_WHERE_OUTSIDE_THE_REPOSITORY: &str = r#"
+[tool.setuptools.packages.find]
+where = ["../shared"]
+"#;
+
+mod python_roots {
+    use super::*;
+
+    #[test]
+    fn repository_root_is_the_only_root_without_a_project_file() {
+        let layout = discover(&[("app/main.py", "")], NO_EXTRA_ROOTS);
+
+        assert_eq!(layout.roots(), [""]);
+        assert!(layout.discovered.diagnostics.is_empty());
+    }
+
+    #[test]
+    fn src_layout_makes_the_project_directory_and_its_src_directory_roots() {
+        let layout = discover(
+            &[
+                ("proj/pyproject.toml", EMPTY_PYPROJECT),
+                ("proj/src/pkg/__init__.py", ""),
+                ("proj/src/pkg/mod.py", ""),
+            ],
+            NO_EXTRA_ROOTS,
+        );
+
+        assert_eq!(layout.roots(), ["", "proj", "proj/src"]);
+        assert_eq!(
+            layout.resolve("app/main.py", "pkg.mod"),
+            files(&["proj/src/pkg/__init__.py", "proj/src/pkg/mod.py"])
+        );
+        assert!(layout.discovered.diagnostics.is_empty());
+    }
+
+    #[test]
+    fn project_without_a_src_directory_adds_only_the_project_directory() {
+        let layout = discover(
+            &[
+                ("proj/pyproject.toml", EMPTY_PYPROJECT),
+                ("proj/pkg/__init__.py", ""),
+            ],
+            NO_EXTRA_ROOTS,
+        );
+
+        assert_eq!(layout.roots(), ["", "proj"]);
+    }
+
+    #[test]
+    fn setup_cfg_and_setup_py_mark_a_project_directory() {
+        let layout = discover(
+            &[
+                ("one/setup.cfg", "[metadata]\nname = one\n"),
+                ("one/src/first/__init__.py", ""),
+                ("two/setup.py", SETUP_PY_WITHOUT_PACKAGE_DIR),
+                ("two/second/__init__.py", ""),
+            ],
+            NO_EXTRA_ROOTS,
+        );
+
+        assert_eq!(layout.roots(), ["", "one", "one/src", "two"]);
+        assert!(layout.discovered.diagnostics.is_empty());
+    }
+
+    #[test]
+    fn project_file_in_the_repository_root_adds_the_src_directory() {
+        let layout = discover(
+            &[
+                ("pyproject.toml", EMPTY_PYPROJECT),
+                ("src/pkg/__init__.py", ""),
+            ],
+            NO_EXTRA_ROOTS,
+        );
+
+        assert_eq!(layout.roots(), ["", "src"]);
+    }
+
+    #[test]
+    fn setuptools_package_dir_for_all_packages_adds_that_directory() {
+        let layout = discover(
+            &[
+                (
+                    "proj/pyproject.toml",
+                    SETUPTOOLS_PACKAGE_DIR_FOR_ALL_PACKAGES,
+                ),
+                ("proj/lib/pkg/__init__.py", ""),
+                ("proj/lib/pkg/mod.py", ""),
+            ],
+            NO_EXTRA_ROOTS,
+        );
+
+        assert_eq!(layout.roots(), ["", "proj", "proj/lib"]);
+        assert_eq!(
+            layout.resolve("app/main.py", "pkg.mod"),
+            files(&["proj/lib/pkg/__init__.py", "proj/lib/pkg/mod.py"])
+        );
+    }
+
+    #[test]
+    fn setuptools_package_dir_for_one_package_adds_the_parent_of_the_package() {
+        let layout = discover(
+            &[
+                (
+                    "proj/pyproject.toml",
+                    SETUPTOOLS_PACKAGE_DIR_FOR_NAMED_PACKAGES,
+                ),
+                ("proj/python/pkg/__init__.py", ""),
+                ("proj/vendor/other/sub/__init__.py", ""),
+            ],
+            NO_EXTRA_ROOTS,
+        );
+
+        assert_eq!(layout.roots(), ["", "proj", "proj/vendor", "proj/python"]);
+        assert!(layout.discovered.diagnostics.is_empty());
+    }
+
+    #[test]
+    fn setuptools_package_dir_that_renames_a_package_gets_a_diagnostic() {
+        let layout = discover(
+            &[
+                (
+                    "proj/pyproject.toml",
+                    SETUPTOOLS_PACKAGE_DIR_WITH_A_RENAMED_PACKAGE,
+                ),
+                ("proj/source/__init__.py", ""),
+            ],
+            NO_EXTRA_ROOTS,
+        );
+
+        assert_eq!(layout.roots(), ["", "proj"]);
+        assert_eq!(layout.discovered.diagnostics.len(), 1);
+        let diagnostic = &layout.discovered.diagnostics[0];
+        assert_eq!(diagnostic.code, ErrorCode::WorkspaceDiscoveryFailed);
+        assert_eq!(diagnostic.file.as_deref(), Some("proj/pyproject.toml"));
+        assert!(diagnostic.message.contains("pkg"));
+        assert!(diagnostic.message.contains("source"));
+    }
+
+    #[test]
+    fn setuptools_packages_find_where_adds_each_directory() {
+        let layout = discover(
+            &[
+                ("proj/pyproject.toml", SETUPTOOLS_PACKAGES_FIND_WHERE),
+                ("proj/python/pkg/__init__.py", ""),
+                ("proj/python/pkg/mod.py", ""),
+            ],
+            NO_EXTRA_ROOTS,
+        );
+
+        assert_eq!(layout.roots(), ["", "proj", "proj/python", "proj/tools"]);
+        assert_eq!(
+            layout.resolve("app/main.py", "pkg.mod"),
+            files(&["proj/python/pkg/__init__.py", "proj/python/pkg/mod.py"])
+        );
+    }
+
+    #[test]
+    fn setup_cfg_package_dir_on_continuation_lines_adds_that_directory() {
+        let layout = discover(
+            &[
+                (
+                    "proj/setup.cfg",
+                    SETUP_CFG_PACKAGE_DIR_ON_CONTINUATION_LINES,
+                ),
+                ("proj/lib/pkg/__init__.py", ""),
+                ("proj/lib/pkg/mod.py", ""),
+            ],
+            NO_EXTRA_ROOTS,
+        );
+
+        assert_eq!(layout.roots(), ["", "proj", "proj/lib"]);
+        assert_eq!(
+            layout.resolve("app/main.py", "pkg.mod"),
+            files(&["proj/lib/pkg/__init__.py", "proj/lib/pkg/mod.py"])
+        );
+    }
+
+    #[test]
+    fn setup_cfg_package_dir_on_one_line_adds_that_directory() {
+        let layout = discover(
+            &[
+                ("proj/setup.cfg", "[options]\npackage_dir = =lib\n"),
+                ("proj/lib/pkg/__init__.py", ""),
+            ],
+            NO_EXTRA_ROOTS,
+        );
+
+        assert_eq!(layout.roots(), ["", "proj", "proj/lib"]);
+    }
+
+    #[test]
+    fn setup_cfg_package_dir_outside_the_options_section_adds_no_root() {
+        let layout = discover(
+            &[
+                ("proj/setup.cfg", "[other]\npackage_dir = =lib\n"),
+                ("proj/lib/pkg/__init__.py", ""),
+            ],
+            NO_EXTRA_ROOTS,
+        );
+
+        assert_eq!(layout.roots(), ["", "proj"]);
+    }
+
+    #[test]
+    fn poetry_packages_with_from_add_that_directory() {
+        let layout = discover(
+            &[
+                ("proj/pyproject.toml", POETRY_PACKAGES),
+                ("proj/lib/pkg/__init__.py", ""),
+                ("proj/lib/pkg/mod.py", ""),
+                ("proj/flat/__init__.py", ""),
+            ],
+            NO_EXTRA_ROOTS,
+        );
+
+        assert_eq!(layout.roots(), ["", "proj", "proj/lib"]);
+        assert_eq!(
+            layout.resolve("app/main.py", "pkg.mod"),
+            files(&["proj/lib/pkg/__init__.py", "proj/lib/pkg/mod.py"])
+        );
+    }
+
+    #[test]
+    fn hatch_wheel_packages_add_the_parent_of_each_package() {
+        let layout = discover(
+            &[
+                ("proj/pyproject.toml", HATCH_WHEEL_PACKAGES),
+                ("proj/python/pkg/__init__.py", ""),
+                ("proj/python/pkg/mod.py", ""),
+                ("proj/flat/__init__.py", ""),
+            ],
+            NO_EXTRA_ROOTS,
+        );
+
+        assert_eq!(layout.roots(), ["", "proj", "proj/python"]);
+        assert_eq!(
+            layout.resolve("app/main.py", "pkg.mod"),
+            files(&["proj/python/pkg/__init__.py", "proj/python/pkg/mod.py"])
+        );
+    }
+
+    #[test]
+    fn uv_workspace_members_add_each_member_and_its_src_directory() {
+        let layout = discover(
+            &[
+                ("pyproject.toml", UV_WORKSPACE_MEMBERS),
+                ("packages/api/apilib/__init__.py", ""),
+                ("packages/core/src/corelib/__init__.py", ""),
+                ("packages/core/src/corelib/mod.py", ""),
+                ("tools/cli/clilib/__init__.py", ""),
+                ("tools/other/otherlib/__init__.py", ""),
+            ],
+            NO_EXTRA_ROOTS,
+        );
+
+        assert_eq!(
+            layout.roots(),
+            [
+                "",
+                "packages/api",
+                "packages/core",
+                "packages/core/src",
+                "tools/cli"
+            ]
+        );
+        assert_eq!(
+            layout.resolve("app/main.py", "corelib.mod"),
+            files(&[
+                "packages/core/src/corelib/__init__.py",
+                "packages/core/src/corelib/mod.py"
+            ])
+        );
+    }
+
+    #[test]
+    fn setup_py_with_package_dir_gets_a_diagnostic() {
+        let layout = discover(
+            &[
+                ("proj/setup.py", SETUP_PY_WITH_PACKAGE_DIR),
+                ("proj/lib/pkg/__init__.py", ""),
+            ],
+            NO_EXTRA_ROOTS,
+        );
+
+        assert_eq!(layout.roots(), ["", "proj"]);
+        assert_eq!(layout.discovered.diagnostics.len(), 1);
+        let diagnostic = &layout.discovered.diagnostics[0];
+        assert_eq!(diagnostic.code, ErrorCode::WorkspaceDiscoveryFailed);
+        assert_eq!(diagnostic.file.as_deref(), Some("proj/setup.py"));
+        assert!(diagnostic.message.contains("package_dir"));
+    }
+
+    #[test]
+    fn pyproject_with_a_syntax_error_gets_a_diagnostic_and_keeps_the_default_roots() {
+        let layout = discover(
+            &[
+                ("proj/pyproject.toml", "[tool.setuptools\npackage-dir = "),
+                ("proj/src/pkg/__init__.py", ""),
+            ],
+            NO_EXTRA_ROOTS,
+        );
+
+        assert_eq!(layout.roots(), ["", "proj", "proj/src"]);
+        assert_eq!(layout.discovered.diagnostics.len(), 1);
+        let diagnostic = &layout.discovered.diagnostics[0];
+        assert_eq!(diagnostic.code, ErrorCode::WorkspaceDiscoveryFailed);
+        assert_eq!(diagnostic.file.as_deref(), Some("proj/pyproject.toml"));
+    }
+
+    #[test]
+    fn project_file_that_the_file_system_does_not_have_gets_a_diagnostic() {
+        let fs = MemoryFs::new();
+        let tracked = ["proj/pyproject.toml"];
+
+        let discovered = PythonRoots::discover(Path::new(""), &tracked, &fs, NO_EXTRA_ROOTS);
+
+        assert_eq!(discovered.roots, ["", "proj"]);
+        assert_eq!(discovered.diagnostics.len(), 1);
+        assert_eq!(discovered.diagnostics[0].code, ErrorCode::IoError);
+        assert_eq!(
+            discovered.diagnostics[0].file.as_deref(),
+            Some("proj/pyproject.toml")
+        );
+    }
+
+    #[test]
+    fn uv_workspace_member_with_an_invalid_pattern_gets_a_diagnostic() {
+        let layout = discover(
+            &[
+                (
+                    "pyproject.toml",
+                    UV_WORKSPACE_MEMBER_WITH_AN_INVALID_PATTERN,
+                ),
+                ("packages/api/apilib/__init__.py", ""),
+            ],
+            NO_EXTRA_ROOTS,
+        );
+
+        assert_eq!(layout.roots(), [""]);
+        assert_eq!(layout.diagnostic_messages().len(), 1);
+        assert!(layout.diagnostic_messages()[0].contains("packages/["));
+    }
+
+    #[test]
+    fn extra_roots_from_the_caller_resolve_like_the_other_roots() {
+        let layout = discover(
+            &[
+                ("tools/lib/helper.py", ""),
+                ("tools/lib/shared/__init__.py", ""),
+                ("tools/lib/shared/util.py", ""),
+            ],
+            &["./tools/lib/"],
+        );
+
+        assert_eq!(layout.roots(), ["", "tools/lib"]);
+        assert_eq!(
+            layout.resolve("app/main.py", "helper"),
+            files(&["tools/lib/helper.py"])
+        );
+        assert_eq!(
+            layout.resolve("app/main.py", "shared.util"),
+            files(&["tools/lib/shared/__init__.py", "tools/lib/shared/util.py"])
+        );
+    }
+
+    #[test]
+    fn each_root_is_listed_one_time() {
+        let layout = discover(
+            &[
+                ("proj/pyproject.toml", SAME_ROOT_IN_TWO_SETUPTOOLS_TABLES),
+                ("proj/setup.cfg", "[options]\npackage_dir =\n    = src\n"),
+                ("proj/src/pkg/__init__.py", ""),
+            ],
+            &["proj/src", "", "."],
+        );
+
+        assert_eq!(layout.roots(), ["", "proj", "proj/src"]);
+    }
+
+    #[test]
+    fn explicit_directory_outside_the_repository_adds_no_root() {
+        let layout = discover(
+            &[("pyproject.toml", PACKAGES_FIND_WHERE_OUTSIDE_THE_REPOSITORY)],
+            NO_EXTRA_ROOTS,
+        );
+
+        assert_eq!(layout.roots(), [""]);
+    }
+}
