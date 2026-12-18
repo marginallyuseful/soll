@@ -1262,6 +1262,36 @@ mod python_resolver {
         }
 
         #[test]
+        fn string_target_with_a_leading_dot_resolves_relative_to_the_importer() {
+            let repository = repository(&["a/__init__.py", "a/c.py", "a/m.py"], REPOSITORY_ROOT);
+
+            for kind in [StringTargetKind::Module, StringTargetKind::Attribute] {
+                assert_eq!(
+                    repository.resolve_target("a/m.py", ".c", kind),
+                    files(&["a/c.py"])
+                );
+                assert_eq!(
+                    repository.resolve_target("a/m.py", ".missing", kind),
+                    missing_module(".missing", &[])
+                );
+            }
+        }
+
+        #[test]
+        fn colon_target_resolves_the_module_before_the_colon() {
+            let repository = repository(&["a/__init__.py", "a/b.py"], REPOSITORY_ROOT);
+
+            assert_eq!(
+                repository.resolve_string_target("tests/t.py", "a.b:C.f"),
+                files(&["a/__init__.py", "a/b.py"])
+            );
+            assert_eq!(
+                repository.resolve_string_target("tests/t.py", "a.missing:C.f"),
+                missing_module("a.missing", &["a/__init__.py"])
+            );
+        }
+
+        #[test]
         fn reports_a_compiled_module_and_keeps_the_python_files() {
             let repository = repository(&["a/__init__.py", "a/fast.pyx"], REPOSITORY_ROOT);
 
