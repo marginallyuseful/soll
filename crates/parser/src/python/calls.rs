@@ -19,6 +19,18 @@ enum TargetCall {
     Monkeypatch,
 }
 
+#[derive(Default)]
+struct FromList {
+    names: Vec<String>,
+    computed: bool,
+}
+
+impl FromList {
+    fn is_empty(&self) -> bool {
+        self.names.is_empty() && !self.computed
+    }
+}
+
 enum Token<'t> {
     Literal(String),
     Expression(Node<'t>),
@@ -133,7 +145,8 @@ impl<'t> Extractor<'_, 't> {
                     );
                     return;
                 }
-                self.module_or_site(call, args.get(0, "name"), chain);
+                let from_list = self.from_list(args.get(3, "fromlist"), chain);
+                self.dunder_import(call, args.get(0, "name"), &from_list, chain);
             }
             Some("importorskip") => self.module_or_site(call, args.get(0, "modname"), chain),
             Some("run_module") => match args.get(0, "mod_name") {
@@ -151,6 +164,66 @@ impl<'t> Extractor<'_, 't> {
                 ),
             },
             _ => {}
+        }
+    }
+
+    fn from_list(&self, node: Option<Node<'t>>, chain: &[ScopeRef<'t>]) -> FromList {
+        let Some(node) = node.map(unwrap_parentheses) else {
+            return FromList::default();
+        };
+        if node.kind() == "none" {
+            return FromList::default();
+        }
+        let Some(items) = self.analysis.literal_items(node, chain, 0) else {
+            return FromList {
+                names: Vec::new(),
+                computed: true,
+            };
+        };
+        let mut from_list = FromList::default();
+        for item in items {
+            match self.analysis.const_string(item, chain, 0) {
+                Some(name) if name != "*" => from_list.names.push(name),
+                _ => from_list.computed = true,
+            }
+        }
+        from_list
+    }
+
+    fn dunder_import(
+        &mut self,
+        call: Node<'t>,
+        name: Option<Node<'t>>,
+        from_list: &FromList,
+        chain: &[ScopeRef<'t>],
+    ) {
+        let Some(name) = name else {
+            self.push_site(
+                call,
+                PythonSiteKind::ComputedImport,
+                Some(PythonSiteClass::Unbounded),
+            );
+            return;
+        };
+        let Some(module) = self.analysis.const_string(name, chain, 0) else {
+            let class = self.analysis.module_name_class(name, chain);
+            let keeps_bound = from_list.is_empty()
+                || matches!(class, PythonSiteClass::Bounded(PythonBound::Prefix(_)));
+            let class = if keeps_bound {
+                class
+            } else {
+                PythonSiteClass::Unbounded
+            };
+            self.push_site(call, PythonSiteKind::ComputedImport, Some(class));
+            return;
+        };
+        self.push_dynamic(&module, call);
+        for submodule in &from_list.names {
+            self.push_dynamic(&format!("{module}.{submodule}"), call);
+        }
+        if from_list.computed {
+            let class = PythonSiteClass::Bounded(PythonBound::Prefix(format!("{module}.")));
+            self.push_site(call, PythonSiteKind::ComputedImport, Some(class));
         }
     }
 
