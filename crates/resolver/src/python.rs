@@ -27,7 +27,11 @@ pub enum PythonResolution {
     /// No root has code for the top-level name, so an installed package supplies it.
     External { top_level: String },
     /// The import points into the repository, but no tracked module matches.
-    Unresolved { reason: UnresolvedReason },
+    /// `files` has the `.py` files that Python runs before the import fails.
+    Unresolved {
+        reason: UnresolvedReason,
+        files: Vec<String>,
+    },
 }
 
 /// Why an import that points into the repository has no result.
@@ -78,7 +82,7 @@ impl<'a> PythonResolver<'a> {
         } else {
             match self.relative_base(importer, level) {
                 Some(base) => Search::from_package(self.index, base),
-                None => return unresolved(UnresolvedReason::BeyondTopLevelPackage),
+                None => return unresolved(UnresolvedReason::BeyondTopLevelPackage, Vec::new()),
             }
         };
 
@@ -91,7 +95,7 @@ impl<'a> PythonResolver<'a> {
             if !search.descend(segment) {
                 let dots = &specifier[..level];
                 let module = format!("{dots}{}", segments[..=position].join("."));
-                return search.miss(module, top_level);
+                return search.miss(importer, module, top_level);
             }
         }
 
@@ -102,7 +106,7 @@ impl<'a> PythonResolver<'a> {
         }
         match names.first() {
             Some(name) if !found_submodule && !target_has_code => {
-                search.miss(qualify(specifier, name), top_level)
+                search.miss(importer, qualify(specifier, name), top_level)
             }
             _ => search.finish(importer, top_level),
         }
@@ -121,7 +125,7 @@ impl<'a> PythonResolver<'a> {
             .take_while(|segment| search.descend(segment))
             .count();
         if matched < segments.len() && !search.target_has_code {
-            return search.miss(segments[..=matched].join("."), top_level);
+            return search.miss(importer, segments[..=matched].join("."), top_level);
         }
         search.finish(importer, top_level)
     }
@@ -211,12 +215,13 @@ impl<'s> Search<'s> {
         matched
     }
 
-    fn miss(&self, module: String, top_level: &str) -> PythonResolution {
-        if self.is_first_party {
-            unresolved(UnresolvedReason::MissingModule { module })
-        } else {
-            external(top_level)
+    fn miss(self, importer: &str, module: String, top_level: &str) -> PythonResolution {
+        if !self.is_first_party {
+            return external(top_level);
         }
+        let importer_packages = package_chain(self.index, importer);
+        let files = after_importer(importer, &importer_packages, self.files);
+        unresolved(UnresolvedReason::MissingModule { module }, files)
     }
 
     fn finish(self, importer: &str, top_level: &str) -> PythonResolution {
@@ -286,8 +291,8 @@ fn qualify(specifier: &str, name: &str) -> String {
     }
 }
 
-fn unresolved(reason: UnresolvedReason) -> PythonResolution {
-    PythonResolution::Unresolved { reason }
+fn unresolved(reason: UnresolvedReason, files: Vec<String>) -> PythonResolution {
+    PythonResolution::Unresolved { reason, files }
 }
 
 fn external(top_level: &str) -> PythonResolution {
