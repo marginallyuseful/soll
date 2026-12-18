@@ -6,6 +6,7 @@
 mod addopts;
 mod config;
 mod fnmatch;
+mod glob;
 mod ini;
 mod paths;
 mod projects;

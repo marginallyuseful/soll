@@ -72,14 +72,30 @@ fn bracket(pattern: &[char], at: usize, c: char) -> Option<(bool, usize)> {
     Some((found != negated, end + 1))
 }
 
-pub(crate) fn path_matches(pattern: &str, path: &str) -> bool {
+pub(crate) fn path_surely_matches(pattern: &str, path: &str) -> bool {
     if !pattern.contains('/') {
         return fnmatch(pattern, path.rsplit('/').next().unwrap_or(path));
     }
-    let absolute_path = format!("/{path}");
-    if pattern.starts_with('/') {
-        fnmatch(pattern, &absolute_path)
-    } else {
-        fnmatch(&format!("*/{pattern}"), &absolute_path)
+    !pattern.starts_with('/') && fnmatch(&format!("*/{pattern}"), &format!("/{path}"))
+}
+
+pub(crate) fn path_may_match(pattern: &str, path: &str) -> bool {
+    if !pattern.contains('/') {
+        return path_surely_matches(pattern, path);
     }
+    let anchored = if pattern.starts_with('/') {
+        pattern.to_string()
+    } else {
+        format!("*/{pattern}")
+    };
+    fnmatch(&anchored, &format!("/{path}"))
+        || suffix_starts(&anchored).any(|start| fnmatch(&anchored[start..], path))
+}
+
+fn suffix_starts(pattern: &str) -> impl Iterator<Item = usize> + '_ {
+    pattern.char_indices().filter_map(|(index, c)| match c {
+        '*' => Some(index),
+        '/' => Some(index + 1),
+        _ => None,
+    })
 }

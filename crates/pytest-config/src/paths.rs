@@ -39,6 +39,14 @@ pub(crate) fn join_normalized(dir: &str, relative: &str) -> Option<String> {
     Some(parts.join("/"))
 }
 
+pub(crate) fn is_below(path: &str, dir: &str) -> bool {
+    if dir.is_empty() {
+        return !path.is_empty();
+    }
+    path.strip_prefix(dir)
+        .is_some_and(|rest| rest.starts_with('/'))
+}
+
 pub(crate) fn display_dir(dir: &str) -> String {
     if dir.is_empty() {
         ".".to_string()
