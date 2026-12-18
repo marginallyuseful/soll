@@ -5,46 +5,53 @@
 
 use soll_vitest_config::{
     AliasEntry, ConfigFileRef, ConfigOption, SkipReason, SkippedConfigKey, VitestConfig,
-    VitestWorkspace, DEFAULT_INCLUDE,
+    VitestWorkspace, DEFAULT_EXCLUDE, DEFAULT_INCLUDE,
 };
 
 // ── DEFAULT_INCLUDE ───────────────────────────────────────────────────────────
 
 #[test]
 fn vitest_config_types_default_include_contains_test_glob() {
-    // Both `.test.` and `.spec.` globs must be present so Vitest's default
-    // test file discovery is accurately reflected.
     assert!(
-        DEFAULT_INCLUDE.iter().any(|p| p.contains(".test.")),
-        "DEFAULT_INCLUDE must contain a .test. glob"
-    );
-    assert!(
-        DEFAULT_INCLUDE.iter().any(|p| p.contains(".spec.")),
-        "DEFAULT_INCLUDE must contain a .spec. glob"
+        DEFAULT_INCLUDE.iter().any(|p| p.contains("{test,spec}")),
+        "DEFAULT_INCLUDE must contain a {{test,spec}} glob"
     );
 }
 
 #[test]
-fn vitest_config_types_default_include_covers_ts_and_js() {
-    // Both TypeScript and JavaScript extensions must appear so that Vitest's
-    // default patterns are complete.
+fn vitest_config_types_default_include_covers_all_script_extensions() {
     let joined = DEFAULT_INCLUDE.join(",");
     assert!(
-        joined.contains("ts"),
-        "DEFAULT_INCLUDE must cover TypeScript files"
+        joined.contains("?(c|m)"),
+        "DEFAULT_INCLUDE must cover cjs, mjs, cts and mts files"
     );
     assert!(
-        joined.contains("js"),
-        "DEFAULT_INCLUDE must cover JavaScript files"
+        joined.contains("[jt]s"),
+        "DEFAULT_INCLUDE must cover JavaScript and TypeScript files"
+    );
+    assert!(
+        joined.contains("?(x)"),
+        "DEFAULT_INCLUDE must cover jsx and tsx files"
     );
 }
 
 #[test]
 fn vitest_config_types_default_include_exact_values() {
     // Pin the exact default patterns so accidental changes are caught.
+    assert_eq!(DEFAULT_INCLUDE, &["**/*.{test,spec}.?(c|m)[jt]s?(x)"]);
+}
+
+#[test]
+fn vitest_config_types_default_exclude_exact_values() {
     assert_eq!(
-        DEFAULT_INCLUDE,
-        &["**/*.test.{js,ts,mjs,mts}", "**/*.spec.{js,ts,mjs,mts}",]
+        DEFAULT_EXCLUDE,
+        &[
+            "**/node_modules/**",
+            "**/dist/**",
+            "**/cypress/**",
+            "**/.{idea,git,cache,output,temp}/**",
+            "**/{karma,rollup,webpack,vite,vitest,jest,ava,babel,nyc,cypress,tsup,build,eslint,prettier}.config.*",
+        ]
     );
 }
 
@@ -165,6 +172,7 @@ fn vitest_config_types_vitest_config_empty_roundtrip() {
         typecheck_exclude: vec![],
         resolve_aliases: vec![],
         test_aliases: vec![],
+        projects: vec![],
         skipped: vec![],
     };
     let json = serde_json::to_string(&cfg).expect("serialize empty VitestConfig");
@@ -201,9 +209,23 @@ fn vitest_config_types_vitest_config_populated_roundtrip() {
             find: "@test-utils".to_string(),
             replacement: "./test/utils".to_string(),
         }],
+        projects: vec![VitestConfig {
+            file_refs: vec![],
+            include: vec!["app/**/*.check.ts".to_string()],
+            exclude: vec!["scene/skip/**".to_string()],
+            include_source: vec![],
+            benchmark_include: vec![],
+            benchmark_exclude: vec![],
+            typecheck_include: vec![],
+            typecheck_exclude: vec![],
+            resolve_aliases: vec![],
+            test_aliases: vec![],
+            projects: vec![],
+            skipped: vec![],
+        }],
         skipped: vec![SkippedConfigKey {
-            option: "reporters".to_string(),
-            reason: SkipReason::ComputedValue,
+            option: "projects".to_string(),
+            reason: SkipReason::ProjectPath,
         }],
     };
     let json = serde_json::to_string(&cfg).expect("serialize populated VitestConfig");
@@ -244,6 +266,7 @@ fn vitest_config_types_vitest_workspace_with_globs_roundtrip() {
             typecheck_exclude: vec![],
             resolve_aliases: vec![],
             test_aliases: vec![],
+            projects: vec![],
             skipped: vec![],
         }],
         skipped: vec![SkippedConfigKey {

@@ -4,7 +4,8 @@
 //! `Program` to `parse_js`, then asserts on the returned `VitestConfig`.
 
 use soll_vitest_config::{
-    parse_js, AliasEntry, ConfigFileRef, ConfigOption, SkipReason, VitestConfig, DEFAULT_INCLUDE,
+    parse_js, AliasEntry, ConfigFileRef, ConfigOption, SkipReason, VitestConfig, DEFAULT_EXCLUDE,
+    DEFAULT_INCLUDE,
 };
 
 // ── helpers ──────────────────────────────────────────────────────────────────
@@ -22,6 +23,22 @@ fn parse_config(source: &str) -> VitestConfig {
 }
 
 /// Filter file_refs by a specific ConfigOption.
+fn default_include() -> Vec<String> {
+    DEFAULT_INCLUDE.iter().map(|s| s.to_string()).collect()
+}
+
+fn default_exclude() -> Vec<String> {
+    DEFAULT_EXCLUDE.iter().map(|s| s.to_string()).collect()
+}
+
+fn skipped_projects(cfg: &VitestConfig) -> Vec<&SkipReason> {
+    cfg.skipped
+        .iter()
+        .filter(|s| s.option == "projects")
+        .map(|s| &s.reason)
+        .collect()
+}
+
 fn refs_for(cfg: &VitestConfig, option: ConfigOption) -> Vec<&ConfigFileRef> {
     cfg.file_refs
         .iter()
@@ -278,6 +295,21 @@ fn vitest_js_parser_default_include_when_absent() {
         parse_config(r#"export default defineConfig({ test: { setupFiles: ["./setup.ts"] } });"#);
     let expected: Vec<String> = DEFAULT_INCLUDE.iter().map(|s| s.to_string()).collect();
     assert_eq!(cfg.include, expected);
+}
+
+#[test]
+fn vitest_js_parser_default_exclude_when_absent() {
+    let cfg =
+        parse_config(r#"export default defineConfig({ test: { setupFiles: ["./setup.ts"] } });"#);
+    assert_eq!(cfg.exclude, default_exclude());
+}
+
+#[test]
+fn vitest_js_parser_custom_include_keeps_default_exclude() {
+    let cfg = parse_config(
+        r#"export default defineConfig({ test: { include: ["src/**/*.test.ts"] } });"#,
+    );
+    assert_eq!(cfg.exclude, default_exclude());
 }
 
 #[test]
@@ -810,4 +842,97 @@ fn vitest_js_parser_full_config() {
     let refs = refs_for(&cfg, ConfigOption::BrowserProvider);
     assert_eq!(refs.len(), 1);
     assert_eq!(refs[0].specifier, "playwright");
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// test.projects
+// ═══════════════════════════════════════════════════════════════════════════════
+
+#[test]
+fn vitest_js_parser_projects_absent_gives_no_projects() {
+    let cfg = parse_config(r#"export default defineConfig({ test: { globals: true } });"#);
+    assert!(cfg.projects.is_empty());
+}
+
+#[test]
+fn vitest_js_parser_projects_inline_objects_keep_their_own_include_and_exclude() {
+    let cfg = parse_config(
+        r#"export default defineConfig({
+            test: {
+                projects: [
+                    { test: { include: ["app/**/*.check.ts"] } },
+                    { test: { exclude: ["scene/skip/**"] } },
+                ],
+            },
+        });"#,
+    );
+    assert_eq!(cfg.projects.len(), 2);
+    assert_eq!(
+        cfg.projects[0].include,
+        vec!["app/**/*.check.ts".to_string()]
+    );
+    assert_eq!(cfg.projects[0].exclude, default_exclude());
+    assert_eq!(cfg.projects[1].include, default_include());
+    assert_eq!(cfg.projects[1].exclude, vec!["scene/skip/**".to_string()]);
+    assert!(cfg.skipped.is_empty());
+}
+
+#[test]
+fn vitest_js_parser_projects_read_setup_files_of_each_project() {
+    let cfg = parse_config(
+        r#"export default defineConfig({
+            test: { projects: [{ test: { setupFiles: ["./scene/setup.ts"] } }] },
+        });"#,
+    );
+    let refs = refs_for(&cfg.projects[0], ConfigOption::SetupFiles);
+    assert_eq!(refs.len(), 1);
+    assert_eq!(refs[0].specifier, "./scene/setup.ts");
+}
+
+#[test]
+fn vitest_js_parser_projects_read_define_project_calls() {
+    let cfg = parse_config(
+        r#"export default defineConfig({
+            test: {
+                projects: [defineProject({ test: { include: ["app/**/*.check.ts"] } })],
+            },
+        });"#,
+    );
+    assert_eq!(cfg.projects.len(), 1);
+    assert_eq!(
+        cfg.projects[0].include,
+        vec!["app/**/*.check.ts".to_string()]
+    );
+    assert!(cfg.skipped.is_empty());
+}
+
+#[test]
+fn vitest_js_parser_projects_unreadable_entries_fall_back_to_default_include() {
+    let cfg = parse_config(
+        r#"export default defineConfig({
+            test: { projects: ["packages/*", ...shared, makeProject("scene")] },
+        });"#,
+    );
+    assert_eq!(cfg.projects.len(), 3);
+    for project in &cfg.projects {
+        assert_eq!(project.include, default_include());
+        assert_eq!(project.exclude, default_exclude());
+    }
+    assert_eq!(
+        skipped_projects(&cfg),
+        vec![
+            &SkipReason::ProjectPath,
+            &SkipReason::SpreadElement,
+            &SkipReason::ComputedValue,
+        ]
+    );
+}
+
+#[test]
+fn vitest_js_parser_projects_computed_value_falls_back_to_one_default_project() {
+    let cfg =
+        parse_config(r#"export default defineConfig({ test: { projects: buildProjects() } });"#);
+    assert_eq!(cfg.projects.len(), 1);
+    assert_eq!(cfg.projects[0].include, default_include());
+    assert_eq!(skipped_projects(&cfg), vec![&SkipReason::ComputedValue]);
 }

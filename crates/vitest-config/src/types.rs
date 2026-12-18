@@ -11,7 +11,15 @@ use serde::{Deserialize, Serialize};
 /// These are the patterns Vitest applies out-of-the-box when no `include` key
 /// is present. Keeping them as a constant avoids duplicating this knowledge
 /// across the codebase.
-pub const DEFAULT_INCLUDE: &[&str] = &["**/*.test.{js,ts,mjs,mts}", "**/*.spec.{js,ts,mjs,mts}"];
+pub const DEFAULT_INCLUDE: &[&str] = &["**/*.{test,spec}.?(c|m)[jt]s?(x)"];
+
+pub const DEFAULT_EXCLUDE: &[&str] = &[
+    "**/node_modules/**",
+    "**/dist/**",
+    "**/cypress/**",
+    "**/.{idea,git,cache,output,temp}/**",
+    "**/{karma,rollup,webpack,vite,vitest,jest,ava,babel,nyc,cypress,tsup,build,eslint,prettier}.config.*",
+];
 
 /// Structured extraction result from a Vitest configuration file.
 ///
@@ -80,6 +88,8 @@ pub struct VitestConfig {
     /// Vitest supports a separate alias table specifically for test resolution.
     /// These are separate from the Vite-level `resolve.alias` entries.
     pub test_aliases: Vec<AliasEntry>,
+
+    pub projects: Vec<VitestConfig>,
 
     /// Config keys that were present but could not be statically extracted.
     ///
@@ -219,4 +229,5 @@ pub enum SkipReason {
     TemplateLiteral,
     /// An array contained non-string elements that cannot be statically resolved.
     NonStaticArray,
+    ProjectPath,
 }

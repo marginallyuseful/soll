@@ -28,7 +28,7 @@ use oxc_ast::ast::{Argument, ArrayExpressionElement, Expression, ObjectPropertyK
 
 use crate::types::{
     AliasEntry, ConfigFileRef, ConfigOption, SkipReason, SkippedConfigKey, VitestConfig,
-    VitestWorkspace, DEFAULT_INCLUDE,
+    VitestWorkspace, DEFAULT_EXCLUDE, DEFAULT_INCLUDE,
 };
 
 /// Extract Vitest configuration metadata from a parsed JS/TS AST.
@@ -51,7 +51,7 @@ pub fn parse_js<'a>(program: &'a oxc_ast::ast::Program<'a>) -> Option<VitestConf
     let config_expr = find_config_expression(program)?;
 
     // Unwrap defineConfig() call if present, then peel TS type wrappers.
-    let unwrapped = unwrap_define_config(config_expr).unwrap_or(config_expr);
+    let unwrapped = unwrap_define_call(config_expr, "defineConfig").unwrap_or(config_expr);
 
     let obj = match unwrap_to_object(unwrapped) {
         Some(obj) => obj,
@@ -84,7 +84,7 @@ pub fn parse_workspace_js(program: &oxc_ast::ast::Program<'_>) -> Option<VitestW
     let config_expr = find_config_expression(program)?;
 
     // Unwrap defineWorkspace() call if present.
-    let unwrapped = unwrap_define_workspace(config_expr).unwrap_or(config_expr);
+    let unwrapped = unwrap_define_call(config_expr, "defineWorkspace").unwrap_or(config_expr);
 
     let arr = match unwrap_to_array(unwrapped) {
         Some(arr) => arr,
@@ -98,25 +98,6 @@ pub fn parse_workspace_js(program: &oxc_ast::ast::Program<'_>) -> Option<VitestW
     };
 
     Some(extract_workspace_from_array(arr))
-}
-
-/// Unwrap a `defineWorkspace(arr)` call expression to its first argument.
-///
-/// Vitest workspace files commonly use `defineWorkspace([...])` as a type-safe
-/// wrapper. If the expression is a `CallExpression` whose callee is the identifier
-/// `defineWorkspace` and there is at least one argument, returns a reference to
-/// that first argument expression. Returns `None` otherwise.
-fn unwrap_define_workspace<'a, 'b>(expr: &'b Expression<'a>) -> Option<&'b Expression<'a>> {
-    if let Expression::CallExpression(call) = expr {
-        if let Expression::Identifier(id) = &call.callee {
-            if id.name.as_str() == "defineWorkspace" {
-                if let Some(arg) = call.arguments.first() {
-                    return arg.as_expression();
-                }
-            }
-        }
-    }
-    None
 }
 
 /// Unwrap an expression to its inner `ArrayExpression`.
@@ -249,16 +230,15 @@ fn is_module_exports_lhs(target: &oxc_ast::ast::AssignmentTarget<'_>) -> bool {
     false
 }
 
-/// Unwrap a `defineConfig(obj)` call expression to its first argument.
+/// Unwrap a `<name>(arg)` call expression to its first argument.
 ///
-/// Vitest configs commonly use `defineConfig({ ... })` as a type-safe wrapper.
-/// If the expression is a `CallExpression` whose callee is the identifier
-/// `defineConfig` and there is at least one argument, returns a reference to
-/// that first argument expression. Returns `None` otherwise.
-fn unwrap_define_config<'a, 'b>(expr: &'b Expression<'a>) -> Option<&'b Expression<'a>> {
+/// Used for the type-safe wrappers `defineConfig`, `defineWorkspace` and
+/// `defineProject`. Returns `None` when the callee is not the identifier
+/// `name` or the call has no arguments.
+fn unwrap_define_call<'a, 'b>(expr: &'b Expression<'a>, name: &str) -> Option<&'b Expression<'a>> {
     if let Expression::CallExpression(call) = expr {
         if let Expression::Identifier(id) = &call.callee {
-            if id.name.as_str() == "defineConfig" {
+            if id.name.as_str() == name {
                 if let Some(arg) = call.arguments.first() {
                     return arg.as_expression();
                 }
@@ -318,7 +298,8 @@ fn extract_from_object(obj: &oxc_ast::ast::ObjectExpression<'_>) -> VitestConfig
     let mut file_refs: Vec<ConfigFileRef> = Vec::new();
     let mut skipped: Vec<SkippedConfigKey> = Vec::new();
     let mut include: Option<Vec<String>> = None;
-    let mut exclude: Vec<String> = Vec::new();
+    let mut exclude: Option<Vec<String>> = None;
+    let mut projects: Vec<VitestConfig> = Vec::new();
     let mut include_source: Vec<String> = Vec::new();
     let mut benchmark_include: Vec<String> = Vec::new();
     let mut benchmark_exclude: Vec<String> = Vec::new();
@@ -350,6 +331,7 @@ fn extract_from_object(obj: &oxc_ast::ast::ObjectExpression<'_>) -> VitestConfig
                                 &mut skipped,
                                 &mut include,
                                 &mut exclude,
+                                &mut projects,
                                 &mut include_source,
                                 &mut benchmark_include,
                                 &mut benchmark_exclude,
@@ -373,7 +355,7 @@ fn extract_from_object(obj: &oxc_ast::ast::ObjectExpression<'_>) -> VitestConfig
     VitestConfig {
         file_refs,
         include: include.unwrap_or_else(default_include),
-        exclude,
+        exclude: exclude.unwrap_or_else(default_exclude),
         include_source,
         benchmark_include,
         benchmark_exclude,
@@ -381,6 +363,7 @@ fn extract_from_object(obj: &oxc_ast::ast::ObjectExpression<'_>) -> VitestConfig
         typecheck_exclude,
         resolve_aliases,
         test_aliases,
+        projects,
         skipped,
     }
 }
@@ -396,7 +379,8 @@ fn extract_test_options(
     file_refs: &mut Vec<ConfigFileRef>,
     skipped: &mut Vec<SkippedConfigKey>,
     include: &mut Option<Vec<String>>,
-    exclude: &mut Vec<String>,
+    exclude: &mut Option<Vec<String>>,
+    projects: &mut Vec<VitestConfig>,
     include_source: &mut Vec<String>,
     benchmark_include: &mut Vec<String>,
     benchmark_exclude: &mut Vec<String>,
@@ -474,8 +458,9 @@ fn extract_test_options(
                         *include = Some(extract_plain_string_array(&p.value));
                     }
                     "exclude" => {
-                        *exclude = extract_plain_string_array(&p.value);
+                        *exclude = Some(extract_plain_string_array(&p.value));
                     }
+                    "projects" => extract_projects(&p.value, projects, skipped),
                     "includeSource" => {
                         *include_source = extract_plain_string_array(&p.value);
                     }
@@ -520,6 +505,50 @@ fn extract_test_options(
             }
         }
     }
+}
+
+fn extract_projects(
+    expr: &Expression<'_>,
+    projects: &mut Vec<VitestConfig>,
+    skipped: &mut Vec<SkippedConfigKey>,
+) {
+    let Some(arr) = unwrap_to_array(expr) else {
+        skip_project(classify_skip_reason(expr), projects, skipped);
+        return;
+    };
+
+    for elem in &arr.elements {
+        match elem {
+            ArrayExpressionElement::SpreadElement(_) => {
+                skip_project(SkipReason::SpreadElement, projects, skipped);
+            }
+            _ => {
+                let Some(entry) = elem.as_expression() else {
+                    continue;
+                };
+                let entry = unwrap_define_call(entry, "defineProject").unwrap_or(entry);
+                if let Some(obj) = unwrap_to_object(entry) {
+                    projects.push(extract_from_object(obj));
+                } else if try_extract_static_string(entry).is_some() {
+                    skip_project(SkipReason::ProjectPath, projects, skipped);
+                } else {
+                    skip_project(classify_skip_reason(entry), projects, skipped);
+                }
+            }
+        }
+    }
+}
+
+fn skip_project(
+    reason: SkipReason,
+    projects: &mut Vec<VitestConfig>,
+    skipped: &mut Vec<SkippedConfigKey>,
+) {
+    skipped.push(SkippedConfigKey {
+        option: "projects".to_string(),
+        reason,
+    });
+    projects.push(empty_config());
 }
 
 /// Extract `resolve.alias` from the `resolve` sub-object.
@@ -923,12 +952,16 @@ fn default_include() -> Vec<String> {
     DEFAULT_INCLUDE.iter().map(|s| s.to_string()).collect()
 }
 
-/// Return an empty `VitestConfig` with default `include` globs.
+fn default_exclude() -> Vec<String> {
+    DEFAULT_EXCLUDE.iter().map(|s| s.to_string()).collect()
+}
+
+/// Return an empty `VitestConfig` with default `include` and `exclude` globs.
 fn empty_config() -> VitestConfig {
     VitestConfig {
         file_refs: vec![],
         include: default_include(),
-        exclude: vec![],
+        exclude: default_exclude(),
         include_source: vec![],
         benchmark_include: vec![],
         benchmark_exclude: vec![],
@@ -936,6 +969,7 @@ fn empty_config() -> VitestConfig {
         typecheck_exclude: vec![],
         resolve_aliases: vec![],
         test_aliases: vec![],
+        projects: vec![],
         skipped: vec![],
     }
 }

@@ -119,6 +119,7 @@ fn default_vitest_config() -> VitestConfig {
         typecheck_exclude: vec![],
         resolve_aliases: vec![],
         test_aliases: vec![],
+        projects: vec![],
         skipped: vec![],
     }
 }
