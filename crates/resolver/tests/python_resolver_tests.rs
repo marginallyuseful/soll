@@ -1,4 +1,4 @@
-use soll_resolver::python::{PythonResolution, PythonResolver, UnresolvedReason};
+use soll_resolver::python::{PythonResolution, PythonResolver, StringTargetKind, UnresolvedReason};
 use soll_resolver::python_index::PythonModuleIndex;
 
 struct Repository {
@@ -23,7 +23,20 @@ impl Repository {
     }
 
     fn resolve_string_target(&self, importer: &str, dotted: &str) -> PythonResolution {
-        PythonResolver::new(&self.index, &self.roots).resolve_string_target(importer, dotted)
+        self.resolve_target(importer, dotted, StringTargetKind::Attribute)
+    }
+
+    fn resolve_module_target(&self, importer: &str, dotted: &str) -> PythonResolution {
+        self.resolve_target(importer, dotted, StringTargetKind::Module)
+    }
+
+    fn resolve_target(
+        &self,
+        importer: &str,
+        dotted: &str,
+        kind: StringTargetKind,
+    ) -> PythonResolution {
+        PythonResolver::new(&self.index, &self.roots).resolve_string_target(importer, dotted, kind)
     }
 }
 
@@ -1211,6 +1224,40 @@ mod python_resolver {
             assert_eq!(
                 repository.resolve_string_target("tests/test_a.py", "a.b.c"),
                 external("a")
+            );
+        }
+
+        #[test]
+        fn import_module_target_with_a_missing_tail_is_unresolved() {
+            let repository = repository(&["a/__init__.py"], REPOSITORY_ROOT);
+
+            assert_eq!(
+                repository.resolve_module_target("tests/test_a.py", "a.missing"),
+                missing_module("a.missing", &["a/__init__.py"])
+            );
+            assert_eq!(
+                repository.resolve_string_target("tests/test_a.py", "a.missing"),
+                files(&["a/__init__.py"])
+            );
+        }
+
+        #[test]
+        fn import_module_target_returns_the_files_of_the_module() {
+            let repository = repository(&["a/__init__.py", "a/b.py"], REPOSITORY_ROOT);
+
+            assert_eq!(
+                repository.resolve_module_target("tests/test_a.py", "a.b"),
+                files(&["a/__init__.py", "a/b.py"])
+            );
+        }
+
+        #[test]
+        fn import_module_target_below_a_module_file_is_unresolved() {
+            let repository = repository(&["a/__init__.py", "a/b.py"], REPOSITORY_ROOT);
+
+            assert_eq!(
+                repository.resolve_module_target("tests/test_a.py", "a.b.C"),
+                missing_module("a.b.C", &["a/__init__.py", "a/b.py"])
             );
         }
 
