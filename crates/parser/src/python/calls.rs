@@ -57,6 +57,7 @@ impl<'t> Extractor<'_, 't> {
             None => self.method_name(function),
         };
         self.dynamic_import_call(call, method.as_deref(), &args, chain);
+        self.named_import_call(call, names.as_deref(), &args, chain);
         self.string_target_call(call, function, names.as_deref(), &args, chain);
         self.reader_call(call, function, names.as_deref(), &args, chain);
         self.subprocess_call(call, names.as_deref(), &args, chain);
@@ -154,6 +155,83 @@ impl<'t> Extractor<'_, 't> {
             },
             _ => {}
         }
+    }
+
+    fn named_import_call(
+        &mut self,
+        call: Node<'t>,
+        names: Option<&[String]>,
+        args: &Args<'t>,
+        chain: &[ScopeRef<'t>],
+    ) {
+        let Some(names) = names else {
+            return;
+        };
+        if ends_with(names, &["util", "find_spec"]) {
+            self.import_module(call, args, chain);
+        } else if ends_with(names, &["pkgutil", "resolve_name"]) {
+            self.resolve_name(call, args.get(0, "name"), chain);
+        } else if ends_with(names, &["resources", "files"])
+            || ends_with(names, &["importlib_resources", "files"])
+        {
+            self.resource_package(call, args.get(0, "package"), chain);
+        } else if is_entry_point_lookup(names) {
+            self.push_site(
+                call,
+                PythonSiteKind::ComputedImport,
+                Some(PythonSiteClass::Unbounded),
+            );
+        }
+    }
+
+    fn resolve_name(&mut self, call: Node<'t>, name: Option<Node<'t>>, chain: &[ScopeRef<'t>]) {
+        let Some(name) = name else {
+            self.push_site(
+                call,
+                PythonSiteKind::ComputedImport,
+                Some(PythonSiteClass::Unbounded),
+            );
+            return;
+        };
+        match self.analysis.const_string(name, chain, 0) {
+            Some(target) => match target.split_once(':') {
+                Some((module, _)) => self.push_dynamic(module, call),
+                None => {
+                    for prefix in dotted_prefixes(&target) {
+                        self.push_dynamic(&prefix, call);
+                    }
+                }
+            },
+            None => {
+                let class = self.analysis.module_name_class(name, chain);
+                self.push_site(call, PythonSiteKind::ComputedImport, Some(class));
+            }
+        }
+    }
+
+    fn resource_package(
+        &mut self,
+        call: Node<'t>,
+        package: Option<Node<'t>>,
+        chain: &[ScopeRef<'t>],
+    ) {
+        let Some(package) = package else {
+            return;
+        };
+        match self.analysis.const_string(package, chain, 0) {
+            Some(module) => self.push_dynamic(&module, call),
+            None if self.is_module_reference(package, chain) => {}
+            None => {
+                let class = self.analysis.module_name_class(package, chain);
+                self.push_site(call, PythonSiteKind::ComputedImport, Some(class));
+            }
+        }
+    }
+
+    fn is_module_reference(&self, node: Node<'t>, chain: &[ScopeRef<'t>]) -> bool {
+        self.is_identifier(node, "__name__")
+            || self.is_identifier(node, "__package__")
+            || self.analysis.imported_module(node, chain).is_some()
     }
 
     fn fromlist_of(&self, node: Option<Node<'t>>, chain: &[ScopeRef<'t>]) -> FromList {
@@ -530,6 +608,7 @@ impl<'t> Extractor<'_, 't> {
                 args.get(1, "location"),
                 PythonPathKind::SpecFromFileLocation,
             ),
+            Some("SourceFileLoader") => (args.get(1, "path"), PythonPathKind::SpecFromFileLocation),
             Some("run_path") => (args.get(0, "path_name"), PythonPathKind::Runpy),
             _ => return,
         };
@@ -745,6 +824,21 @@ impl<'t> Extractor<'_, 't> {
     fn is_sys_modules_target(&self, node: Node<'t>) -> bool {
         self.is_sys_modules(node) || self.is_subscript_of(node, &["sys", "modules"])
     }
+}
+
+fn is_entry_point_lookup(names: &[String]) -> bool {
+    ends_with(names, &["metadata", "entry_points"])
+        || ends_with(names, &["importlib_metadata", "entry_points"])
+        || ends_with(names, &["pkg_resources", "iter_entry_points"])
+        || is_exactly(names, &["entry_points"])
+        || is_exactly(names, &["iter_entry_points"])
+}
+
+fn dotted_prefixes(name: &str) -> Vec<String> {
+    let segments: Vec<&str> = name.split('.').collect();
+    (1..=segments.len())
+        .map(|count| segments[..count].join("."))
+        .collect()
 }
 
 fn resolve_relative(module: &str, package: &str) -> Option<String> {
