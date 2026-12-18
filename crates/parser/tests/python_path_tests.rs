@@ -596,9 +596,7 @@ mod python_script_and_loader_paths {
 
     #[test]
     fn subprocess_without_python_in_the_command_is_not_recorded() {
-        let parsed = parse(
-            "import subprocess\nsubprocess.run([\"git\", \"status\"])\nsubprocess.run(cmd)\n",
-        );
+        let parsed = parse("import subprocess\nsubprocess.run([\"git\", \"status\"])\n");
         assert!(parsed.path_refs().is_empty());
         assert!(parsed.sites().is_empty());
     }
@@ -656,6 +654,116 @@ mod python_script_and_loader_paths {
         assert_eq!(
             parsed.site_kinds(),
             vec![PythonSiteKind::SubprocessUnresolved]
+        );
+    }
+}
+
+mod python_opaque_subprocess_calls {
+    use super::*;
+
+    fn param_class(function: &str, parameter: &str) -> Option<PythonSiteClass> {
+        Some(PythonSiteClass::Param {
+            function: function.to_string(),
+            parameter: parameter.to_string(),
+        })
+    }
+
+    #[test]
+    fn parameter_as_the_command_is_a_site_with_a_param_class() {
+        let source = "import subprocess\ndef run_it(cmd):\n    subprocess.run(cmd)\n";
+        assert_eq!(
+            parse(source).site_class(PythonSiteKind::SubprocessUnresolved),
+            param_class("run_it", "cmd")
+        );
+    }
+
+    #[test]
+    fn unbound_name_as_the_command_is_an_unbounded_site() {
+        let parsed = parse("import subprocess\nsubprocess.run(cmd)\n");
+        assert_eq!(
+            parsed.site_class(PythonSiteKind::SubprocessUnresolved),
+            Some(PythonSiteClass::Unbounded)
+        );
+    }
+
+    #[test]
+    fn name_bound_to_a_computed_value_is_an_unbounded_site() {
+        let source = "import subprocess\ncmd = build_command()\nsubprocess.check_output(cmd)\n";
+        assert_eq!(
+            parse(source).site_class(PythonSiteKind::SubprocessUnresolved),
+            Some(PythonSiteClass::Unbounded)
+        );
+    }
+
+    #[test]
+    fn every_subprocess_entry_point_reports_an_opaque_command() {
+        let calls = [
+            "subprocess.run(cmd)",
+            "subprocess.call(cmd)",
+            "subprocess.check_call(cmd)",
+            "subprocess.check_output(cmd)",
+            "subprocess.Popen(cmd)",
+            "os.system(cmd)",
+        ];
+        for call in calls {
+            let source = format!("import os, subprocess\ndef f(cmd):\n    {call}\n");
+            assert_eq!(
+                parse(&source).site_kinds(),
+                vec![PythonSiteKind::SubprocessUnresolved],
+                "{call}"
+            );
+        }
+    }
+
+    #[test]
+    fn command_given_as_a_keyword_is_checked() {
+        let source = "import subprocess\ndef f(cmd):\n    subprocess.run(args=cmd)\n";
+        assert_eq!(
+            parse(source).site_class(PythonSiteKind::SubprocessUnresolved),
+            param_class("f", "cmd")
+        );
+    }
+
+    #[test]
+    fn literal_program_other_than_python_has_no_record() {
+        let sources = [
+            "import subprocess\nsubprocess.run([\"git\", \"status\"])\n",
+            "import os\nos.system(\"make test\")\n",
+            "import subprocess\ncmd = [\"git\", \"log\"]\nsubprocess.run(cmd)\n",
+            "import subprocess\nsubprocess.run([\"git\", *extra])\n",
+        ];
+        for source in sources {
+            let parsed = parse(source);
+            assert!(parsed.sites().is_empty(), "{source}");
+            assert!(parsed.path_refs().is_empty(), "{source}");
+            assert!(parsed.imports().iter().all(|i| !i.is_dynamic), "{source}");
+        }
+    }
+
+    #[test]
+    fn program_given_as_a_parameter_is_a_site_with_a_param_class() {
+        let source = "import subprocess\ndef f(tool):\n    subprocess.run([tool, \"--x\"])\n";
+        assert_eq!(
+            parse(source).site_class(PythonSiteKind::SubprocessUnresolved),
+            param_class("f", "tool")
+        );
+    }
+
+    #[test]
+    fn splat_as_the_first_argument_is_an_unbounded_site() {
+        let parsed = parse("import subprocess\nsubprocess.run(*cmd)\n");
+        assert_eq!(
+            parsed.site_class(PythonSiteKind::SubprocessUnresolved),
+            Some(PythonSiteClass::Unbounded)
+        );
+    }
+
+    #[test]
+    fn f_string_without_a_literal_prefix_is_a_site_with_a_param_class() {
+        let source = "import os\ndef f(python):\n    os.system(f\"{python} tool.py\")\n";
+        assert_eq!(
+            parse(source).site_class(PythonSiteKind::SubprocessUnresolved),
+            param_class("f", "python")
         );
     }
 }
