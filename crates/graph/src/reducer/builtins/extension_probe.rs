@@ -12,6 +12,7 @@ use soll_resolver::extension_probing::{
     probe_extensions, probe_extensions_with_index, probe_extensions_with_index_parts,
     probe_extensions_with_set, probe_extensions_with_set_parts,
 };
+use soll_resolver::typescript::strip_vite_query;
 
 use super::resolve_utils::is_relative_specifier;
 use crate::reducer::traits::SpecifierReducer;
@@ -54,6 +55,7 @@ impl SpecifierReducer for ExtensionProbeReducer {
         from_file: &Path,
         ctx: &mut ReducerContext<'_>,
     ) -> SpecifierResolution {
+        let specifier = strip_vite_query(specifier);
         // Only handle relative specifiers — delegate bare specifiers to other reducers.
         if !is_relative_specifier(specifier) {
             return SpecifierResolution::Skip;

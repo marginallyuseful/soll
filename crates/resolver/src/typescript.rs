@@ -56,6 +56,41 @@ pub fn resolve_workspace_import(
     Some(source.unwrap_or_else(|| WorkspaceImport::Missing(missing(package.name.clone()))))
 }
 
+/// Query parameters that Vite reads from an import specifier to select how
+/// the target file is loaded.
+const VITE_QUERY_PARAMETERS: &[&str] = &["url", "raw", "worker", "inline"];
+
+/// Removes a Vite query suffix (`?url`, `?raw`, `?worker`, `?inline`, or a
+/// `&`-joined combination such as `?worker&inline`) from an import specifier.
+///
+/// The query selects how the bundler loads the file; the import still
+/// depends on the file itself, so resolution must use the path without the
+/// query. A specifier with any other query is returned unchanged and stays
+/// subject to the normal unresolved-import report.
+pub fn strip_vite_query(specifier: &str) -> &str {
+    match specifier.split_once('?') {
+        Some((path, query))
+            if !path.is_empty()
+                && query
+                    .split('&')
+                    .all(|parameter| VITE_QUERY_PARAMETERS.contains(&parameter)) =>
+        {
+            path
+        }
+        _ => specifier,
+    }
+}
+
+/// Resolves an `exports` target path to an existing file.
+///
+/// Extension probing runs first so that a target with a source counterpart
+/// (`./lib/main.js` next to `lib/main.ts`) resolves to the source file. When
+/// probing finds nothing, a target that names an existing file exactly (a
+/// JSON file, a plain JavaScript module) resolves to that file.
+fn existing_export_target(target: &Path, vfs: &dyn Vfs) -> Option<PathBuf> {
+    probe_extensions(target, vfs).or_else(|| vfs.is_file(target).then(|| target.to_path_buf()))
+}
+
 /// Strips the `./` prefix from an entry point path if present.
 ///
 /// Package.json `exports` fields commonly use `./` prefixes (e.g.
@@ -87,8 +122,11 @@ pub fn resolve_workspace_specifier(
 /// Prefers `source_entry` (from `types`/`typings` or source probing) over
 /// `main_entry` (from `main` field). Strips `./` prefix from entry values
 /// before joining. Verifies source_entry file existence and falls back to
-/// main_entry if the source file does not exist on disk. Returns `None` when
-/// no entry file exists: a package directory is not a resolved file.
+/// main_entry if the source file does not exist on disk. When neither names
+/// an existing file, the root target of the `exports` field is tried, which
+/// covers a plain-string `exports` and a root export without a `types`
+/// condition. Returns `None` when no entry file exists: a package directory
+/// is not a resolved file.
 pub fn resolve_workspace_package(
     specifier: &str,
     topology: &WorkspaceTopology,
@@ -114,7 +152,10 @@ pub fn resolve_workspace_package(
         }
     }
 
-    None
+    let package_json = PackageJson::from_path(&pkg.path.join("package.json"), vfs).ok()?;
+    let exported = package_json.resolve_export(".")?;
+    existing_export_target(&pkg.path.join(strip_dot_slash(&exported)), vfs)
+        .map(|path| normalize_path(&path))
 }
 
 /// Full TypeScript module resolver.
@@ -198,6 +239,7 @@ impl TypeScriptResolver {
         interner: &mut Interner,
         vfs: &dyn Vfs,
     ) -> Result<ResolvedModule, UnresolvedReason> {
+        let specifier = strip_vite_query(specifier);
         if specifier.starts_with("./") || specifier.starts_with("../") || specifier == "." {
             let base_dir = from_file.parent().unwrap_or(Path::new("."));
             let resolved_base = normalize_path(&base_dir.join(specifier));
@@ -281,7 +323,8 @@ fn split_package_subpath(specifier: &str) -> Option<(&str, &str)> {
 /// Resolves the subpath of a workspace package import like `@scope/pkg/adapters/fetch`.
 ///
 /// 1. Tries the package's `exports` field: types-only first, then general
-///    export resolution.
+///    export resolution. A target that names an existing file exactly (for
+///    example a JSON file) resolves to that file.
 /// 2. Falls back to filesystem probing relative to the package root.
 /// 3. Returns `None` if no file exists. The caller reports the import as
 ///    unresolved, not as external.
@@ -300,7 +343,7 @@ fn resolve_workspace_subpath(
             .or_else(|| pkg_json.resolve_export(&exports_key));
         if let Some(exported) = exported {
             let target = pkg.path.join(strip_dot_slash(&exported));
-            if let Some(path) = probe_extensions(&target, vfs) {
+            if let Some(path) = existing_export_target(&target, vfs) {
                 return Some(normalize_path(&path));
             }
         }

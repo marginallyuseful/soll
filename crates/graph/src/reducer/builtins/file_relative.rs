@@ -12,6 +12,7 @@ use super::resolve_utils::{is_relative_specifier, resolve_relative_base};
 use crate::reducer::traits::SpecifierReducer;
 use crate::reducer::types::{CacheScope, ReducerContext, SpecifierResolution};
 use soll_core::FileId;
+use soll_resolver::typescript::strip_vite_query;
 
 /// Resolves file-relative, fully-specified specifiers via path joining and file-set lookup.
 ///
@@ -40,6 +41,7 @@ impl SpecifierReducer for FileRelativeReducer {
         from_file: &Path,
         ctx: &mut ReducerContext<'_>,
     ) -> SpecifierResolution {
+        let specifier = strip_vite_query(specifier);
         if !is_relative_specifier(specifier) {
             return SpecifierResolution::Skip;
         }

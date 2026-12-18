@@ -11,15 +11,18 @@
 
 use std::path::Path;
 
+use oxc_ast::ast::Statement;
 use oxc_parser::Parser;
 use oxc_span::SourceType;
 use soll_core::annotations::Annotations;
 use soll_core::{
     category::{DataLanguage, Language},
-    Diagnostic, DiagnosticBag, ErrorCode, FileCategory, FileId, Interner, RootRelativePath, Vfs,
+    Diagnostic, DiagnosticBag, ErrorCode, FileCategory, FileId, Interner, ModuleSpecifier,
+    RootRelativePath, Span, Vfs,
 };
+use soll_parser::types::{ExportKind, ImportRecord};
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::custom::non_literal::report_non_literal_specifiers;
 use crate::custom::registry::FactCollectorRegistry;
@@ -484,7 +487,10 @@ pub fn extract_file_fact(
         language,
         Language::TypeScriptReact | Language::JavaScriptReact
     );
-    let is_dts = path.to_string_lossy().ends_with(".d.ts");
+    let is_dts = {
+        let name = path.to_string_lossy();
+        name.ends_with(".d.ts") || name.ends_with(".d.mts") || name.ends_with(".d.cts")
+    };
 
     // Step 7: parse the file for imports, exports, and dynamic imports.
     // Record the diagnostic count before parsing so that any diagnostics the
@@ -502,6 +508,17 @@ pub fn extract_file_fact(
         }
     }
 
+    if soll_parser::ts_parser::has_unscanned_module_statement(&content, &parsed) {
+        recover_unscanned_imports(
+            &content,
+            source_type(is_tsx, is_dts),
+            rel_path.as_str(),
+            &mut parsed,
+            interner,
+            diagnostics,
+        );
+    }
+
     // Step 8: run fact collectors if any registered collector needs deep AST
     // parsing for this specific file. Re-parse with oxc to get the Program AST
     // for collectors. parse_typescript allocates its own arena and drops it
@@ -513,14 +530,7 @@ pub fn extract_file_fact(
     let mut annotations = Annotations::new();
     if registry.needs_deep_parse(&rel_path, language) {
         let allocator = oxc_allocator::Allocator::default();
-        let source_type = if is_tsx {
-            SourceType::tsx()
-        } else if is_dts {
-            SourceType::d_ts()
-        } else {
-            SourceType::ts()
-        };
-        let parser_ret = Parser::new(&allocator, &content, source_type).parse();
+        let parser_ret = Parser::new(&allocator, &content, source_type(is_tsx, is_dts)).parse();
 
         let ctx = CollectorContext {
             ast: AstContext::TypeScript {
@@ -606,6 +616,127 @@ pub fn extract_file_fact(
         annotations,
     })
 }
+
+/// Selects the oxc source type for a JavaScript or TypeScript file.
+fn source_type(is_tsx: bool, is_dts: bool) -> SourceType {
+    if is_tsx {
+        SourceType::tsx()
+    } else if is_dts {
+        SourceType::d_ts()
+    } else {
+        SourceType::ts()
+    }
+}
+
+/// Adds the module statements that the import scanner left out of `parsed`
+/// and reports them with an [`ErrorCode::IncompleteParse`] diagnostic.
+///
+/// The full parser reads `content` and lists the source of each top-level
+/// static import and re-export. A source that `parsed` does not have is
+/// added as an import record, so the graph gets the edge. Text that only
+/// looks like an import (in a template literal or a comment) is not in the
+/// syntax tree and causes no change. When the full parser cannot read the
+/// file, nothing can be recovered and the diagnostic says so.
+fn recover_unscanned_imports(
+    content: &str,
+    source_type: SourceType,
+    rel_path: &str,
+    parsed: &mut soll_parser::ParsedFile,
+    interner: &mut Interner,
+    diagnostics: &mut DiagnosticBag,
+) {
+    let allocator = oxc_allocator::Allocator::default();
+    let parser_ret = Parser::new(&allocator, content, source_type).parse();
+    if parser_ret.panicked {
+        diagnostics.push(
+            Diagnostic::new(
+                ErrorCode::IncompleteParse,
+                "the import scanner did not read all module statements, and the full parser \
+                 could not read the file to recover them",
+            )
+            .with_file(rel_path.to_owned())
+            .with_help(INCOMPLETE_PARSE_HELP),
+        );
+        return;
+    }
+
+    let mut scanned: HashSet<ModuleSpecifier> = parsed
+        .imports
+        .iter()
+        .map(|import| import.specifier)
+        .collect();
+    for export in &parsed.exports {
+        match export.kind {
+            ExportKind::ReExportNamed { source }
+            | ExportKind::ReExportWildcard { source }
+            | ExportKind::ReExportNamespace { source, .. } => {
+                scanned.insert(source);
+            }
+            ExportKind::Named | ExportKind::Default => {}
+        }
+    }
+
+    let mut recovered: Vec<&str> = Vec::new();
+    let mut first_span: Option<Span> = None;
+    for statement in &parser_ret.program.body {
+        let (source, statement_span) = match statement {
+            Statement::ImportDeclaration(import) => (&import.source, import.span),
+            Statement::ExportAllDeclaration(export) => (&export.source, export.span),
+            Statement::ExportNamedDeclaration(export) => match &export.source {
+                Some(source) => (source, export.span),
+                None => continue,
+            },
+            _ => continue,
+        };
+        let specifier = ModuleSpecifier::new(interner.intern(source.value.as_str()));
+        if scanned.insert(specifier) {
+            let span = Span {
+                start: statement_span.start,
+                end: statement_span.end,
+            };
+            recovered.push(source.value.as_str());
+            first_span.get_or_insert(span);
+            parsed.imports.push(ImportRecord {
+                specifier,
+                names: vec![],
+                default: None,
+                namespace: None,
+                is_type_only: false,
+                is_side_effect: true,
+                is_dynamic: false,
+                span,
+            });
+        }
+    }
+
+    if let (Some(first), Some(span)) = (recovered.first(), first_span) {
+        let message = if recovered.len() == 1 {
+            format!(
+                "the import scanner did not read 1 module statement ('{first}'); \
+                 the full parser recovered it"
+            )
+        } else {
+            format!(
+                "the import scanner did not read {} module statements ('{}'); \
+                 the full parser recovered them",
+                recovered.len(),
+                recovered.join("', '")
+            )
+        };
+        diagnostics.push(
+            Diagnostic::new(ErrorCode::IncompleteParse, message)
+                .with_file(rel_path.to_owned())
+                .with_span(span)
+                .with_location(span.start_line_column(content))
+                .with_help(INCOMPLETE_PARSE_HELP),
+        );
+    }
+}
+
+/// Help text for an [`ErrorCode::IncompleteParse`] diagnostic.
+const INCOMPLETE_PARSE_HELP: &str =
+    "the import scanner lost its position in this file, so the affected set can be incomplete; \
+     run the full suite for a change to this file and report the source construct";
 
 /// Extracts a [`FileFact`] from a JSON or TOML data file by running matching collectors.
 ///
