@@ -28,9 +28,11 @@ pub enum PythonResolution {
     External { top_level: String },
     /// The import points into the repository, but no tracked module matches.
     /// `files` has the `.py` files that Python runs before the import fails.
+    /// `compiled` has the compiled candidates that Python can run before the import fails.
     Unresolved {
         reason: UnresolvedReason,
         files: Vec<String>,
+        compiled: Vec<String>,
     },
 }
 
@@ -126,6 +128,7 @@ impl<'a> PythonResolver<'a> {
                 None => {
                     return Err(unresolved(
                         UnresolvedReason::BeyondTopLevelPackage,
+                        Vec::new(),
                         Vec::new(),
                     ))
                 }
@@ -288,7 +291,8 @@ impl<'s> Search<'s> {
         }
         let importer_packages = package_chain(self.index, self.roots, importer);
         let files = after_importer(importer, &importer_packages, self.files);
-        unresolved(UnresolvedReason::MissingModule { module }, files)
+        let compiled = after_importer(importer, &importer_packages, self.compiled);
+        unresolved(UnresolvedReason::MissingModule { module }, files, compiled)
     }
 
     fn finish(self, importer: &str, top_level: &str) -> PythonResolution {
@@ -400,8 +404,16 @@ fn qualify(specifier: &str, name: &str) -> String {
     }
 }
 
-fn unresolved(reason: UnresolvedReason, files: Vec<String>) -> PythonResolution {
-    PythonResolution::Unresolved { reason, files }
+fn unresolved(
+    reason: UnresolvedReason,
+    files: Vec<String>,
+    compiled: Vec<String>,
+) -> PythonResolution {
+    PythonResolution::Unresolved {
+        reason,
+        files,
+        compiled,
+    }
 }
 
 fn external(top_level: &str) -> PythonResolution {
