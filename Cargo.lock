@@ -2448,6 +2448,7 @@ dependencies = [
  "soll-facts",
  "soll-lockfile",
  "soll-parser",
+ "toml 0.8.23",
  "xxhash-rust",
 ]
 
