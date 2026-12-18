@@ -10,6 +10,13 @@ use super::{
 };
 
 const SUBPROCESS_FUNCTIONS: &[&str] = &["run", "call", "check_call", "check_output", "Popen"];
+const MOCKER_FIXTURES: &[&str] = &[
+    "mocker",
+    "class_mocker",
+    "module_mocker",
+    "package_mocker",
+    "session_mocker",
+];
 const SYS_MODULES_WRITERS: &[&str] = &["update", "setdefault", "pop"];
 
 enum TargetCall {
@@ -353,7 +360,9 @@ impl<'t> Extractor<'_, 't> {
         if let Some(names) = names {
             if is_exactly(names, &["patch"])
                 || ends_with(names, &["mock", "patch"])
-                || ends_with(names, &["mocker", "patch"])
+                || MOCKER_FIXTURES
+                    .iter()
+                    .any(|fixture| ends_with(names, &[fixture, "patch"]))
             {
                 return Some(TargetCall::Always("target"));
             }
@@ -407,7 +416,27 @@ impl<'t> Extractor<'_, 't> {
             (Some(node), None) if matches!(kind, TargetCall::Dict) && self.is_sys_modules(node) => {
                 self.push_site(call, PythonSiteKind::SysModulesWrite, None);
             }
+            (Some(node), None)
+                if matches!(kind, TargetCall::Dict | TargetCall::Multiple)
+                    && self.analysis.is_string_shaped(node, chain, 0) =>
+            {
+                self.push_site(call, PythonSiteKind::ComputedTarget, None);
+            }
+            (Some(_), None)
+                if matches!(kind, TargetCall::Monkeypatch)
+                    && self.monkeypatch_takes_a_string_target(function, args) =>
+            {
+                self.push_site(call, PythonSiteKind::ComputedTarget, None);
+            }
             _ => {}
+        }
+    }
+
+    fn monkeypatch_takes_a_string_target(&self, function: Node<'t>, args: &Args<'t>) -> bool {
+        match self.method_name(function).as_deref() {
+            Some("setattr") => args.positional_count() == 2 && !args.has_keyword("value"),
+            Some("delattr") => args.positional_count() == 1 && !args.has_keyword("name"),
+            _ => false,
         }
     }
 

@@ -87,4 +87,8 @@ impl<'t> Args<'t> {
     pub(super) fn positional_count(&self) -> usize {
         self.positional.len()
     }
+
+    pub(super) fn has_keyword(&self, keyword: &str) -> bool {
+        self.keywords.iter().any(|(name, _)| name == keyword)
+    }
 }

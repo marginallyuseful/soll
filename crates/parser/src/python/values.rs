@@ -141,6 +141,48 @@ impl<'t> Analysis<'t> {
         }
     }
 
+    pub(super) fn is_string_shaped(
+        &self,
+        node: Node<'t>,
+        chain: &[ScopeRef<'t>],
+        depth: usize,
+    ) -> bool {
+        if depth > MAX_DEPTH {
+            return false;
+        }
+        let node = unwrap_parentheses(node);
+        match node.kind() {
+            "string" | "concatenated_string" => true,
+            "binary_operator" => {
+                (self.operator_is(node, "+") || self.operator_is(node, "%"))
+                    && ["left", "right"].iter().any(|side| {
+                        node.child_by_field_name(side)
+                            .is_some_and(|operand| self.is_string_shaped(operand, chain, depth + 1))
+                    })
+            }
+            "call" => node
+                .child_by_field_name("function")
+                .is_some_and(|function| match function.kind() {
+                    "attribute" => {
+                        self.attribute_is(function, "format")
+                            && function
+                                .child_by_field_name("object")
+                                .is_some_and(|object| {
+                                    self.is_string_shaped(object, chain, depth + 1)
+                                })
+                    }
+                    "identifier" => text(function, self.source) == "str",
+                    _ => false,
+                }),
+            "identifier" => self
+                .single_assignment(node, chain)
+                .is_some_and(|(found_at, value)| {
+                    self.is_string_shaped(value, &chain[..=found_at], depth + 1)
+                }),
+            _ => false,
+        }
+    }
+
     pub(super) fn operator_is(&self, node: Node<'t>, operator: &str) -> bool {
         node.child_by_field_name("operator")
             .is_some_and(|found| text(found, self.source) == operator)
