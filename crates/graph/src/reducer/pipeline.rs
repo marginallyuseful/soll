@@ -251,6 +251,7 @@ impl Pipeline {
             .flat_map(|(_fid, fact)| {
                 let from_file_id = fact.file_id;
                 let from_path = std::path::PathBuf::from(fact.path.as_str());
+                let importer_reexports = has_reexport(&fact.parsed.exports);
                 fact.parsed
                     .imports
                     .iter()
@@ -260,7 +261,7 @@ impl Pipeline {
                             from_path.clone(),
                             imp.specifier,
                             imp.is_type_only,
-                            imp.names.iter().map(|n| n.local).collect::<Vec<_>>(),
+                            EdgeSymbols::of_import(imp, importer_reexports),
                             imp.span,
                             imp.is_dynamic,
                         )
@@ -284,7 +285,7 @@ impl Pipeline {
                             from_path.clone(),
                             *source,
                             exp.is_type_only,
-                            exp.names.iter().map(|n| n.exported).collect::<Vec<_>>(),
+                            EdgeSymbols::of_named_reexport(&exp.names),
                             exp.span,
                             false,
                         )),
@@ -293,7 +294,7 @@ impl Pipeline {
                             from_path.clone(),
                             *source,
                             exp.is_type_only,
-                            vec![],
+                            EdgeSymbols::unknown(),
                             exp.span,
                             false,
                         )),
@@ -302,7 +303,7 @@ impl Pipeline {
                             from_path.clone(),
                             *source,
                             exp.is_type_only,
-                            vec![*namespace],
+                            EdgeSymbols::of_namespace_reexport(*namespace),
                             exp.span,
                             false,
                         )),
@@ -406,11 +407,15 @@ impl Pipeline {
                 }
             }
 
-            let symbol_flow = if symbols.is_empty() {
-                None
-            } else {
-                Some(SymbolFlow::named(symbols))
-            };
+            let target_reexports = symbols.renamed
+                && match &resolution {
+                    SpecifierResolution::Resolved { file_id, .. } => ctx
+                        .facts
+                        .get(*file_id)
+                        .is_some_and(|target| has_reexport(&target.parsed.exports)),
+                    _ => false,
+                };
+            let symbol_flow = symbols.flow(target_reexports);
 
             match resolution {
                 SpecifierResolution::Resolved { file_id, .. } => {
@@ -552,4 +557,61 @@ impl Pipeline {
         }
         (SpecifierResolution::Skip, None)
     }
+}
+
+struct EdgeSymbols {
+    names: Vec<soll_core::SymbolId>,
+    renamed: bool,
+}
+
+impl EdgeSymbols {
+    fn unknown() -> Self {
+        Self {
+            names: Vec::new(),
+            renamed: false,
+        }
+    }
+
+    fn of_import(import: &soll_parser::types::ImportRecord, importer_reexports: bool) -> Self {
+        if importer_reexports || import.default.is_some() {
+            return Self::unknown();
+        }
+        Self {
+            names: import.names.iter().map(|name| name.imported).collect(),
+            renamed: false,
+        }
+    }
+
+    fn of_named_reexport(names: &[soll_parser::types::ExportedName]) -> Self {
+        Self {
+            names: names.iter().map(|name| name.exported).collect(),
+            renamed: names.iter().any(|name| name.local != name.exported),
+        }
+    }
+
+    fn of_namespace_reexport(namespace: soll_core::SymbolId) -> Self {
+        Self {
+            names: vec![namespace],
+            renamed: true,
+        }
+    }
+
+    fn flow(self, target_reexports: bool) -> Option<SymbolFlow> {
+        if self.names.is_empty() || (self.renamed && target_reexports) {
+            None
+        } else {
+            Some(SymbolFlow::named(self.names))
+        }
+    }
+}
+
+fn has_reexport(exports: &[soll_parser::types::ExportRecord]) -> bool {
+    exports.iter().any(|export| {
+        matches!(
+            export.kind,
+            ExportKind::ReExportNamed { .. }
+                | ExportKind::ReExportWildcard { .. }
+                | ExportKind::ReExportNamespace { .. }
+        )
+    })
 }
