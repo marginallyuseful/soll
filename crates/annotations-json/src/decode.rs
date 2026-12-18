@@ -78,6 +78,7 @@ fn deserialize_by_tag(tag: TypeTag, bytes: &[u8]) -> Option<serde_json::Value> {
             let hex: String = v.iter().map(|b| format!("{b:02x}")).collect();
             serde_json::to_value(hex).ok()
         }
+        TypeTag::VecPythonStringTarget | TypeTag::VecPythonPathRef | TypeTag::VecPythonSite => None,
     }
 }
 
