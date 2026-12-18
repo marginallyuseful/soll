@@ -26,6 +26,10 @@ impl Repository {
         self.resolve_target(importer, dotted, StringTargetKind::Attribute)
     }
 
+    fn resolve_main_module(&self, importer: &str, dotted: &str) -> PythonResolution {
+        PythonResolver::new(&self.index, &self.roots).resolve_main_module(importer, dotted)
+    }
+
     fn resolve_module_target(&self, importer: &str, dotted: &str) -> PythonResolution {
         self.resolve_target(importer, dotted, StringTargetKind::Module)
     }
@@ -1298,6 +1302,82 @@ mod python_resolver {
             assert_eq!(
                 repository.resolve_string_target("tests/test_a.py", "a.fast.run"),
                 compiled(&["a/fast.pyx"], &["a/__init__.py"])
+            );
+        }
+    }
+
+    mod main_module {
+        use super::*;
+
+        #[test]
+        fn main_module_of_a_package_adds_its_main_file() {
+            let repository = repository(&["tool/__init__.py", "tool/__main__.py"], REPOSITORY_ROOT);
+
+            assert_eq!(
+                repository.resolve_main_module("tests/test_cli.py", "tool"),
+                files(&["tool/__init__.py", "tool/__main__.py"])
+            );
+        }
+
+        #[test]
+        fn of_a_subpackage_adds_only_the_main_file_of_the_subpackage() {
+            let repository = repository(
+                &[
+                    "a/__init__.py",
+                    "a/__main__.py",
+                    "a/b/__init__.py",
+                    "a/b/__main__.py",
+                ],
+                REPOSITORY_ROOT,
+            );
+
+            assert_eq!(
+                repository.resolve_main_module("tests/test_cli.py", "a.b"),
+                files(&["a/__init__.py", "a/b/__init__.py", "a/b/__main__.py"])
+            );
+        }
+
+        #[test]
+        fn of_a_module_file_adds_no_main_file() {
+            let repository = repository(
+                &["a/__init__.py", "a/__main__.py", "a/b.py"],
+                REPOSITORY_ROOT,
+            );
+
+            assert_eq!(
+                repository.resolve_main_module("tests/test_cli.py", "a.b"),
+                files(&["a/__init__.py", "a/b.py"])
+            );
+        }
+
+        #[test]
+        fn of_a_namespace_package_adds_its_main_file() {
+            let repository = repository(&["ns/__main__.py"], REPOSITORY_ROOT);
+
+            assert_eq!(
+                repository.resolve_main_module("tests/test_cli.py", "ns"),
+                files(&["ns/__main__.py"])
+            );
+        }
+
+        #[test]
+        fn of_a_compiled_main_file_is_reported() {
+            let repository =
+                repository(&["tool/__init__.py", "tool/__main__.pyx"], REPOSITORY_ROOT);
+
+            assert_eq!(
+                repository.resolve_main_module("tests/test_cli.py", "tool"),
+                compiled(&["tool/__main__.pyx"], &["tool/__init__.py"])
+            );
+        }
+
+        #[test]
+        fn of_a_missing_module_is_unresolved() {
+            let repository = repository(&["a/__init__.py", "a/__main__.py"], REPOSITORY_ROOT);
+
+            assert_eq!(
+                repository.resolve_main_module("tests/test_cli.py", "a.missing"),
+                missing_module("a.missing", &["a/__init__.py"])
             );
         }
     }
