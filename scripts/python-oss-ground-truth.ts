@@ -29,7 +29,7 @@ const MUTATION_MARK = 'raise RuntimeError("soll-mutation")';
 const BAD_DATA_LINE = "{% soll-mutation %}\n";
 const PYTEST_TIMEOUT_MS = 10 * 60 * 1000;
 
-interface RepoConfig {
+export interface RepoConfig {
   url: string;
   pkgDir: string;
   pythonPath: string;
@@ -40,7 +40,7 @@ interface RepoConfig {
   installPackages?: string[];
 }
 
-const REPOS: Record<string, RepoConfig> = {
+export const REPOS: Record<string, RepoConfig> = {
   flask: {
     url: "https://github.com/pallets/flask.git",
     pkgDir: "src/flask",
@@ -60,10 +60,10 @@ const REPOS: Record<string, RepoConfig> = {
   },
 };
 
-type Kind = "raise-at-import" | "break-function" | "corrupt-data";
-type Outcome = "failed" | "startup-failure" | "no-failure";
+export type Kind = "raise-at-import" | "break-function" | "corrupt-data";
+export type Outcome = "failed" | "startup-failure" | "no-failure";
 
-interface Mutation {
+export interface Mutation {
   id: string;
   file: string;
   kind: Kind;
@@ -72,7 +72,7 @@ interface Mutation {
   indent?: string;
 }
 
-interface MutationResult {
+export interface MutationResult {
   id: string;
   file: string;
   kind: Kind;
@@ -80,7 +80,7 @@ interface MutationResult {
   failing_test_files: string[];
 }
 
-interface RunSummary {
+export interface RunSummary {
   exit_code: number;
   tests: number;
   failures: number;
@@ -89,13 +89,13 @@ interface RunSummary {
   failing_files: string[];
 }
 
-interface Case {
+export interface Case {
   file: string;
   name: string;
   bad: boolean;
 }
 
-interface Report {
+export interface Report {
   cases: Case[];
   tests: number;
   failures: number;
@@ -103,7 +103,7 @@ interface Report {
   skipped: number;
 }
 
-interface Args {
+export interface Args {
   repo: string;
   write: boolean;
   rerun: number;
@@ -113,7 +113,7 @@ interface Args {
   work: string | null;
 }
 
-function parseArgs(argv: string[]): Args {
+export function parseArgs(argv: string[]): Args {
   const args: Args = { repo: "", write: false, rerun: 0, seed: 1, jobs: 2, budgetMinutes: 60, work: null };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -132,7 +132,7 @@ function parseArgs(argv: string[]): Args {
 }
 
 /** Run a command and return its output. Throws on a non-zero exit. */
-function sh(cmd: string[], cwd?: string, env?: Record<string, string>): string {
+export function sh(cmd: string[], cwd?: string, env?: Record<string, string>): string {
   const p = Bun.spawnSync(cmd, { cwd, env: { ...process.env, ...env } });
   const out = p.stdout.toString() + p.stderr.toString();
   if (p.exitCode !== 0) throw new Error(`command failed (${p.exitCode}): ${cmd.join(" ")}\n${out}`);
@@ -140,7 +140,7 @@ function sh(cmd: string[], cwd?: string, env?: Record<string, string>): string {
 }
 
 /** Return every file under `root` as sorted POSIX paths relative to `root`. */
-function walk(root: string): string[] {
+export function walk(root: string): string[] {
   const out: string[] = [];
   for (const rel of readdirSync(root, { recursive: true, withFileTypes: true })) {
     if (!rel.isFile()) continue;
@@ -182,12 +182,12 @@ print(json.dumps({"insertAfter": last, "functions": funcs}))
 `;
 
 /** Parse one Python file with the host Python and return the insert point and module-level functions. */
-function analyze(path: string): { insertAfter: number; functions: { name: string; line: number; endLine: number; indent: string }[] } {
+export function analyze(path: string): { insertAfter: number; functions: { name: string; line: number; endLine: number; indent: string }[] } {
   return JSON.parse(sh(["python3", "-I", "-c", ANALYZE_PY, path]));
 }
 
 /** List every mutation for the clean tree, in a fixed order. */
-function listMutations(root: string, cfg: RepoConfig): Mutation[] {
+export function listMutations(root: string, cfg: RepoConfig): Mutation[] {
   const all = walk(root);
   const out: Mutation[] = [];
   const pkgFiles = all.filter((f) => f.startsWith(`${cfg.pkgDir}/`) && f.endsWith(".py"));
@@ -216,7 +216,7 @@ function listMutations(root: string, cfg: RepoConfig): Mutation[] {
 }
 
 /** Apply one mutation in place in a copy of the clean tree. */
-function applyMutation(root: string, m: Mutation, insertAfter: number): void {
+export function applyMutation(root: string, m: Mutation, insertAfter: number): void {
   const path = join(root, m.file);
   if (m.kind === "corrupt-data") {
     writeFileSync(path, BAD_DATA_LINE);
@@ -236,7 +236,7 @@ function xmlDecode(s: string): string {
 }
 
 /** Parse a junit XML report (xunit1 family, which carries the `file` attribute). */
-function parseJunit(xml: string): Report {
+export function parseJunit(xml: string): Report {
   const cases: Case[] = [];
   for (const match of xml.matchAll(/<testcase\b([^>]*?)(?:\/>|>([\s\S]*?)<\/testcase>)/g)) {
     const attrs: Record<string, string> = {};
@@ -254,7 +254,7 @@ function parseJunit(xml: string): Report {
  * collection error has a path or a dotted module in `name`. A directory or a
  * conftest.py maps to every known test file under its directory.
  */
-function casePaths(c: Case, testFiles: string[]): string[] {
+export function casePaths(c: Case, testFiles: string[]): string[] {
   const raw = (c.file || c.name).split("::")[0];
   const candidates = [raw, raw.replace(/\.py$/, "").split(".").join("/") + ".py", raw.split(".").join("/")];
   for (const cand of candidates) {
@@ -267,21 +267,21 @@ function casePaths(c: Case, testFiles: string[]): string[] {
   return [...testFiles];
 }
 
-interface Env {
+export interface Env {
   root: string;
   cfg: RepoConfig;
   venv: string;
   clean: string;
 }
 
-interface RawRun {
+export interface RawRun {
   exitCode: number;
   report: Report | null;
   log: string;
 }
 
 /** Run the full suite in a tree. The tree comes first on PYTHONPATH, so it wins over the editable install. */
-async function runPytest(env: Env, tree: string, tag: string): Promise<RawRun> {
+export async function runPytest(env: Env, tree: string, tag: string): Promise<RawRun> {
   const xmlPath = join(env.root, "runs", `${tag}.junit.xml`);
   mkdirSync(dirname(xmlPath), { recursive: true });
   const cmd = [
@@ -311,7 +311,7 @@ async function runPytest(env: Env, tree: string, tag: string): Promise<RawRun> {
   return { exitCode, report: xml ? parseJunit(xml) : null, log: out + err };
 }
 
-function copyTree(env: Env, tag: string): string {
+export function copyTree(env: Env, tag: string): string {
   const dest = join(env.root, "copies", tag);
   rmSync(dest, { recursive: true, force: true });
   cpSync(env.clean, dest, { recursive: true, filter: (src) => basename(src) !== ".git" });
@@ -319,7 +319,7 @@ function copyTree(env: Env, tag: string): string {
 }
 
 /** Clone at the remote default branch head, create the venv, install the project and its test requirements. */
-function setup(root: string, cfg: RepoConfig, pinnedSha: string | null): { env: Env; sha: string; install: string[] } {
+export function setup(root: string, cfg: RepoConfig, pinnedSha: string | null): { env: Env; sha: string; install: string[] } {
   const clean = join(root, "clean");
   const venv = join(root, "venv");
   const install: string[] = [];
@@ -346,7 +346,7 @@ function setup(root: string, cfg: RepoConfig, pinnedSha: string | null): { env: 
   return { env: { root, cfg, venv, clean }, sha, install };
 }
 
-function summarize(report: Report, exitCode: number, testFiles: string[]): RunSummary {
+export function summarize(report: Report, exitCode: number, testFiles: string[]): RunSummary {
   const failing = new Set<string>();
   for (const c of report.cases) if (c.bad) for (const f of casePaths(c, testFiles)) failing.add(f);
   return {
@@ -360,7 +360,7 @@ function summarize(report: Report, exitCode: number, testFiles: string[]): RunSu
 }
 
 /** Run one mutation in a fresh copy and return failing test files, before baseline exclusion. */
-async function runMutation(env: Env, m: Mutation, testFiles: string[], tag: string): Promise<MutationResult> {
+export async function runMutation(env: Env, m: Mutation, testFiles: string[], tag: string): Promise<MutationResult> {
   const tree = copyTree(env, tag);
   try {
     const insertAfter = m.kind === "raise-at-import" ? analyze(join(tree, m.file)).insertAfter : 0;
@@ -391,14 +391,14 @@ async function runMutation(env: Env, m: Mutation, testFiles: string[], tag: stri
 }
 
 /** Apply the baseline exclusion to a raw result. */
-function exclude(r: MutationResult, excluded: Set<string>): MutationResult {
+export function exclude(r: MutationResult, excluded: Set<string>): MutationResult {
   const failing = r.failing_test_files.filter((f) => !excluded.has(f));
   const outcome: Outcome = r.outcome === "startup-failure" ? r.outcome : failing.length > 0 ? "failed" : "no-failure";
   return { ...r, outcome, failing_test_files: failing };
 }
 
 /** Run `items` through `fn` with at most `jobs` in flight, in input order. `fn` returns null to skip. */
-async function pool<T, R>(items: T[], jobs: number, fn: (item: T, i: number) => Promise<R | null>): Promise<(R | null)[]> {
+export async function pool<T, R>(items: T[], jobs: number, fn: (item: T, i: number) => Promise<R | null>): Promise<(R | null)[]> {
   const results = new Array<R | null>(items.length).fill(null);
   let next = 0;
   const worker = async () => {
@@ -412,7 +412,7 @@ async function pool<T, R>(items: T[], jobs: number, fn: (item: T, i: number) => 
 }
 
 /** Small seeded generator so a rerun picks the same mutations for the same seed. */
-function mulberry32(seed: number): () => number {
+export function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
   return () => {
     a = (a + 0x6d2b79f5) >>> 0;
@@ -424,7 +424,7 @@ function mulberry32(seed: number): () => number {
 }
 
 /** Run the baseline twice and return the summaries, the test files and the flaky files. */
-async function baseline(env: Env) {
+export async function baseline(env: Env) {
   const runs: RunSummary[] = [];
   const reports: Report[] = [];
   const logs: string[] = [];
@@ -531,7 +531,9 @@ async function main() {
   console.log(`wrote ${outPath}`);
 }
 
-main().catch((e) => {
-  console.error(`FAIL: ${e instanceof Error ? e.message : e}`);
-  process.exit(1);
-});
+if (import.meta.main) {
+  main().catch((e) => {
+    console.error(`FAIL: ${e instanceof Error ? e.message : e}`);
+    process.exit(1);
+  });
+}
