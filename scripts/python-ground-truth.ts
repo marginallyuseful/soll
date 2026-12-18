@@ -1,31 +1,15 @@
 #!/usr/bin/env bun
 /**
- * python-ground-truth.ts — build the pytest ground truth for the soll Python slice.
- *
- * Why: soll will select the pytest tests that a change can break. The
- * selection must miss no failing test file. This driver measures the truth:
- * it applies each mutation from `mutations.json` to a copy of the synthetic
- * repo, runs the full pytest suite, and records the test files that fail.
- *
- * How: for each mutation the driver
- *   1. copies `repo/` to a fresh temp directory,
- *   2. applies the `find`/`replace` edit (fails unless `find` occurs once),
- *   3. runs `uv run --with pytest==<pin> pytest` with a junit XML report,
- *   4. maps failed and errored testcases to test files. A collection error
- *      of a directory (a broken nested conftest.py) counts as a failure of
- *      each test file in that directory. A test file with no testcase at
- *      all also counts as failed, because the mutation hid it.
- *   5. If pytest writes no XML (a broken root conftest.py or a broken `-p`
- *      plugin), the whole session failed. Every test file counts as failed.
+ * Builds the pytest ground truth for the synthetic Python corpus: the test
+ * files that fail in a full pytest run for each mutation in mutations.json.
  *
  * Usage:
  *   bun scripts/python-ground-truth.ts --write            # regenerate expected.json
- *   bun scripts/python-ground-truth.ts --check            # exit 1 when result differs
- *   bun scripts/python-ground-truth.ts --check --only <id>[,<id>]   # debug subset
+ *   bun scripts/python-ground-truth.ts --check            # exit 1 when the result differs
+ *   bun scripts/python-ground-truth.ts --check --only <id>[,<id>]
  *   bun scripts/python-ground-truth.ts --check --jobs 2   # parallel runs (default 2)
  *
- * Requires `uv` on PATH. Each run uses a fresh copy, so no stale .pyc files
- * exist. The driver also sets PYTHONDONTWRITEBYTECODE=1.
+ * Requires uv on PATH.
  */
 
 import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -186,7 +170,6 @@ async function runPytest(cwd: string): Promise<RunOutput> {
     "-q",
     "-p",
     "no:cacheprovider",
-    // Without this flag one broken test module stops the whole run. Per-file results need it.
     "--continue-on-collection-errors",
     `--junitxml=${xmlPath}`,
   ];
@@ -227,7 +210,6 @@ async function runOne(m: Mutation | null, testFiles: string[]): Promise<Mutation
           if (c.bad) set.add(f);
         }
       }
-      // A test file with no testcase was hidden by the mutation. Count it as failed.
       for (const f of testFiles) if (!seen.has(f)) set.add(f);
       failing = [...set].sort();
       outcome = failing.length > 0 ? "failed" : "no-failure";
