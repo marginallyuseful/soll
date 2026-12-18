@@ -25,7 +25,6 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use xxhash_rust::xxh3::xxh3_64;
 
 use soll_core::config::SollConfig;
-use soll_core::error::ErrorCode;
 use soll_core::vfs::Vfs;
 use soll_core::DiagnosticBag;
 use soll_core::WorkspaceTopology;
@@ -551,12 +550,8 @@ impl CachedGraphBuilder {
 
                 // Build graph cache bytes for the manifest.
                 let manifest_graph_bytes = {
-                    let cached_graph_would_drop_unresolved_imports = result
-                        .diagnostics
-                        .diagnostics()
-                        .iter()
-                        .any(|diagnostic| diagnostic.code == ErrorCode::UnresolvedImport);
-                    let skip = cached_graph_would_drop_unresolved_imports
+                    let cached_graph_would_drop_diagnostics = !result.diagnostics.is_empty();
+                    let skip = cached_graph_would_drop_diagnostics
                         || cache_validator
                             .as_ref()
                             .is_some_and(|v| v.has_oid_changes());

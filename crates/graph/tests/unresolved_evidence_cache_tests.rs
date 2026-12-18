@@ -161,6 +161,22 @@ fn unresolved_evidence_cache_warm_run_reports_the_same_unresolved_imports() {
 }
 
 #[test]
+fn unresolved_evidence_cache_every_later_run_reports_the_same_unresolved_imports() {
+    let repository = synthetic_repository();
+    let root = repository
+        .path()
+        .canonicalize()
+        .expect("the repository path resolves");
+
+    let runs: Vec<Vec<String>> = (0..4).map(|_| unresolved_import_messages(&root)).collect();
+
+    assert_eq!(runs[0].len(), 3);
+    for (run, messages) in runs.iter().enumerate() {
+        assert_eq!(messages, &runs[0], "run {run}");
+    }
+}
+
+#[test]
 fn unresolved_evidence_cache_resolutions_of_another_soll_build_are_not_reused() {
     let repository = synthetic_repository();
     let root = repository
