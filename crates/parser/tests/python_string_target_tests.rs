@@ -189,9 +189,42 @@ mod python_computed_targets {
     }
 
     #[test]
-    fn monkeypatch_setattr_with_a_variable_is_not_a_site() {
+    fn monkeypatch_setattr_and_delattr_with_a_variable_target_are_computed_target_sites() {
         let parsed = parse("monkeypatch.setattr(target, 1)\nmonkeypatch.delattr(target)\n");
+        assert_eq!(parsed.site_kinds(), vec![PythonSiteKind::ComputedTarget; 2]);
+    }
+
+    #[test]
+    fn monkeypatch_setattr_with_an_f_string_target_is_a_computed_target_site() {
+        let parsed = parse("monkeypatch.setattr(f\"{PKG}.mod.f\", value)\n");
+        assert_eq!(parsed.site_kinds(), vec![PythonSiteKind::ComputedTarget]);
+        assert!(parsed.string_targets().is_empty());
+    }
+
+    #[test]
+    fn monkeypatch_with_an_object_target_is_not_a_site() {
+        let source = "monkeypatch.setattr(mod, \"name\", 1)\nmonkeypatch.setattr(mod, \"name\", value=1)\nmonkeypatch.delattr(mod, \"name\")\n";
+        let parsed = parse(source);
         assert!(parsed.sites().is_empty());
+    }
+
+    #[test]
+    fn patch_dict_with_a_computed_string_target_is_a_computed_target_site() {
+        let source = "patch.dict(f\"{PKG}.TABLE\", {})\npatch.dict(PREFIX + \".TABLE\", {})\n";
+        let parsed = parse(source);
+        assert_eq!(parsed.site_kinds(), vec![PythonSiteKind::ComputedTarget; 2]);
+    }
+
+    #[test]
+    fn patch_dict_with_a_name_bound_to_an_f_string_is_a_computed_target_site() {
+        let parsed = parse("TARGET = f\"{PKG}.TABLE\"\npatch.dict(TARGET, {})\n");
+        assert_eq!(parsed.site_kinds(), vec![PythonSiteKind::ComputedTarget]);
+    }
+
+    #[test]
+    fn patch_multiple_with_a_computed_string_target_is_a_computed_target_site() {
+        let parsed = parse("patch.multiple(\"{}.mod\".format(PKG), a=1)\n");
+        assert_eq!(parsed.site_kinds(), vec![PythonSiteKind::ComputedTarget]);
     }
 
     #[test]
@@ -240,5 +273,53 @@ mod python_sys_modules_patches {
     fn monkeypatch_setitem_on_another_mapping_is_not_a_site() {
         let parsed = parse("monkeypatch.setitem(os.environ, \"K\", \"v\")\n");
         assert!(parsed.sites().is_empty());
+    }
+}
+
+mod python_scoped_mocker_fixtures {
+    use super::*;
+
+    const FIXTURES: [&str; 4] = [
+        "class_mocker",
+        "module_mocker",
+        "package_mocker",
+        "session_mocker",
+    ];
+
+    #[test]
+    fn patch_with_a_literal_target_is_recorded() {
+        for fixture in FIXTURES {
+            let source = format!("def test_x({fixture}):\n    {fixture}.patch(\"a.b.f\")\n");
+            let targets: Vec<_> = parse(&source)
+                .string_targets()
+                .into_iter()
+                .map(|t| t.0)
+                .collect();
+            assert_eq!(targets, vec!["a.b.f"], "{fixture}");
+        }
+    }
+
+    #[test]
+    fn patch_with_a_computed_target_is_a_computed_target_site() {
+        for fixture in FIXTURES {
+            let source = format!("def test_x({fixture}, name):\n    {fixture}.patch(name)\n");
+            assert_eq!(
+                parse(&source).site_kinds(),
+                vec![PythonSiteKind::ComputedTarget],
+                "{fixture}"
+            );
+        }
+    }
+
+    #[test]
+    fn patch_dict_through_a_scoped_fixture_is_recorded() {
+        let source =
+            "def test_x(session_mocker):\n    session_mocker.patch.dict(\"a.b.TABLE\", {})\n";
+        let targets: Vec<_> = parse(source)
+            .string_targets()
+            .into_iter()
+            .map(|t| t.0)
+            .collect();
+        assert_eq!(targets, vec!["a.b.TABLE"]);
     }
 }
