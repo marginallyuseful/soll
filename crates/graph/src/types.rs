@@ -376,6 +376,27 @@ impl ImportGraph {
         removed
     }
 
+    pub fn remove_runtime_edges(&mut self, from: FileId, to: FileId) -> usize {
+        let edges = &self.edges;
+        let removes = |idx: u32| {
+            let edge = &edges[idx as usize];
+            edge.from == from
+                && edge.to == to
+                && !edge.is_type_only
+                && edge.kind != EdgeKind::TypeOnly
+        };
+        let mut removed = 0;
+        if let Some(indices) = self.imports.get_mut(&from) {
+            let before = indices.len();
+            indices.retain(|&idx| !removes(idx));
+            removed = before - indices.len();
+        }
+        if let Some(indices) = self.imported_by.get_mut(&to) {
+            indices.retain(|&idx| !removes(idx));
+        }
+        removed
+    }
+
     /// Returns the number of external nodes in the graph.
     pub fn external_node_count(&self) -> usize {
         self.external_nodes.len()

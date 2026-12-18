@@ -13,6 +13,7 @@ use soll_facts::custom::vitest_in_source::VitestInSourceCollector;
 use soll_facts::custom::vitest_mock::VitestMockCollector;
 use soll_graph::reducer::builtins::vitest_alias::VitestAliasReducer;
 use soll_graph::reducer::builtins::vitest_config::VitestConfigReducer;
+use soll_graph::reducer::builtins::vitest_factory_mock::VitestFactoryMockReducer;
 use soll_graph::reducer::traits::{EnrichmentReducer, GraphReducer, SpecifierReducer};
 
 use crate::traits::{Plugin, PluginFeature, ReducerPhase};
@@ -98,6 +99,9 @@ impl Plugin for VitestPlugin {
         if enabled.contains("config-resolution") {
             reducers.push(Box::new(VitestConfigReducer::new()));
         }
+        if enabled.contains("mock-detection") {
+            reducers.push(Box::new(VitestFactoryMockReducer::new()));
+        }
         reducers
     }
 
@@ -149,7 +153,7 @@ mod tests {
 
         assert_eq!(VitestPlugin.fact_collectors(&enabled).len(), 3);
         assert_eq!(VitestPlugin.specifier_reducers(&enabled).len(), 1);
-        assert_eq!(VitestPlugin.graph_reducers(&enabled).len(), 1);
+        assert_eq!(VitestPlugin.graph_reducers(&enabled).len(), 2);
         assert_eq!(VitestPlugin.enrichment_reducers(&enabled).len(), 0);
     }
 
@@ -182,7 +186,9 @@ mod tests {
 
         // VitestMockCollector + VitestInSourceCollector = 2
         assert_eq!(VitestPlugin.fact_collectors(&enabled).len(), 2);
-        assert_eq!(VitestPlugin.graph_reducers(&enabled).len(), 0);
+        let reducers = VitestPlugin.graph_reducers(&enabled);
+        let names: Vec<&str> = reducers.iter().map(|reducer| reducer.name()).collect();
+        assert_eq!(names, ["VitestFactoryMock"]);
     }
 
     #[test]

@@ -123,6 +123,23 @@ mod config_struct {
     }
 
     #[test]
+    fn vitest_factory_mock_exclusion_is_on_by_default() {
+        let config = SollConfig::from_toml("[analysis]\nbarrels = false\n").unwrap();
+
+        assert!(SollConfig::default().analysis.vitest_factory_mock_exclusion);
+        assert!(config.analysis.vitest_factory_mock_exclusion);
+    }
+
+    #[test]
+    fn vitest_factory_mock_exclusion_can_be_turned_off() {
+        let config =
+            SollConfig::from_toml("[analysis]\nvitest-factory-mock-exclusion = false\n").unwrap();
+
+        assert!(!config.analysis.vitest_factory_mock_exclusion);
+        assert_ne!(config.content_hash(), SollConfig::default().content_hash());
+    }
+
+    #[test]
     fn unknown_analysis_key_is_error() {
         let toml_str = "[analysis]\nunknown-key = true\n";
         let result: Result<SollConfig, _> = toml::from_str(toml_str);

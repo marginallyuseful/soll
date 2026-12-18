@@ -10,7 +10,7 @@ use std::collections::HashMap;
 
 use serde::Serialize;
 
-use crate::explain::AffectedReason;
+use crate::explain::{AffectedReason, ExcludedEdgeEntry};
 
 /// A single entry in the affected or changed file set.
 ///
@@ -59,6 +59,8 @@ pub struct AffectedData {
     /// diffed precisely (F-1). Empty when no changed path was a manifest,
     /// or every manifest change was diffed precisely.
     pub deopts: Vec<DeoptInfo>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub excluded_edges: Option<Vec<ExcludedEdgeEntry>>,
 }
 
 /// A JSON-serializable conservative-deopt record.

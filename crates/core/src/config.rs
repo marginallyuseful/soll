@@ -94,6 +94,7 @@ impl SollConfig {
                 rust_test_filters: false,
                 bundler: false,
                 browser_test: false,
+                vitest_factory_mock_exclusion: false,
             },
             cache: CacheConfig::default(),
             plugins: PluginConfig::default(),
@@ -119,6 +120,7 @@ impl SollConfig {
                 rust_test_filters: true,
                 bundler: true,
                 browser_test: true,
+                vitest_factory_mock_exclusion: true,
             },
             cache: CacheConfig::default(),
             plugins: PluginConfig::default(),
@@ -290,6 +292,9 @@ pub struct AnalysisConfig {
     /// Default: `false`.
     #[serde(default, rename = "browser-test")]
     pub browser_test: bool,
+
+    #[serde(default = "default_true")]
+    pub vitest_factory_mock_exclusion: bool,
 }
 
 impl Default for AnalysisConfig {
@@ -299,6 +304,7 @@ impl Default for AnalysisConfig {
             rust_test_filters: false,
             bundler: false,
             browser_test: false,
+            vitest_factory_mock_exclusion: true,
         }
     }
 }

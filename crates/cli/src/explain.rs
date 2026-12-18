@@ -15,6 +15,7 @@ use std::path::Path;
 use serde::Serialize;
 use soll_core::path::RootRelativePath;
 use soll_core::{FileId, Interner};
+use soll_graph::reducer::builtins::vitest_factory_mock::EXCLUDED_EDGES;
 use soll_graph::ImportGraph;
 
 /// The reason a file appears in the affected set.
@@ -213,4 +214,34 @@ fn apply_depth(via: Vec<String>, depth: Option<usize>) -> Vec<String> {
             }
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExcludedEdgeEntry {
+    pub from: String,
+    pub to: String,
+    pub specifier: String,
+    pub reason: String,
+}
+
+pub fn excluded_edges(graph: &ImportGraph, selected: &HashSet<&str>) -> Vec<ExcludedEdgeEntry> {
+    let mut entries: Vec<ExcludedEdgeEntry> = graph
+        .nodes()
+        .flat_map(|node| {
+            node.annotations
+                .get(&EXCLUDED_EDGES)
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|edge| selected.contains(edge.to.as_str()))
+                .map(|edge| ExcludedEdgeEntry {
+                    from: node.path.as_str().to_owned(),
+                    to: edge.to,
+                    specifier: edge.specifier,
+                    reason: edge.reason,
+                })
+        })
+        .collect();
+    entries.sort_unstable();
+    entries
 }

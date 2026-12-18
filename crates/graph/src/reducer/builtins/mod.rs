@@ -63,5 +63,7 @@ pub mod vitest_alias;
 /// Vitest configuration graph reduction — wires config files, setup files, and
 /// test files into the import graph.
 pub mod vitest_config;
+
+pub mod vitest_factory_mock;
 /// Workspace package specifier resolution.
 pub mod workspace;

@@ -6,7 +6,9 @@ use soll_facts::custom::bun_config::BunTestConfig;
 use soll_facts::custom::kotlin_spring_route::SpringRoute;
 use soll_facts::custom::non_literal::NonLiteralSpecifier;
 use soll_facts::custom::php_exports::PhpDeclaration;
+use soll_facts::custom::vitest_mock::VitestMockSites;
 use soll_graph::reducer::builtins::barrel_classifier::BarrelInfo;
+use soll_graph::reducer::builtins::vitest_factory_mock::ExcludedEdge;
 use soll_jest_config::types::JestConfig;
 use soll_plugin::builtins::generated::collector::GeneratedHeaderAnnotation;
 use soll_plugin::builtins::generated::reducer::GeneratedAnnotation;
@@ -75,6 +77,8 @@ fn deserialize_by_tag(tag: TypeTag, bytes: &[u8]) -> Option<serde_json::Value> {
         TypeTag::VecSpringRoute => try_deser::<Vec<SpringRoute>>(bytes),
         TypeTag::VecKotlinDeclaration => try_deser::<Vec<KotlinDeclaration>>(bytes),
         TypeTag::VecNonLiteralSpecifier => try_deser::<Vec<NonLiteralSpecifier>>(bytes),
+        TypeTag::VitestMockSites => try_deser::<VitestMockSites>(bytes),
+        TypeTag::VecExcludedEdge => try_deser::<Vec<ExcludedEdge>>(bytes),
         TypeTag::ContentHash8 => {
             let v: [u8; 8] = postcard::from_bytes(bytes).ok()?;
             let hex: String = v.iter().map(|b| format!("{b:02x}")).collect();

@@ -75,6 +75,8 @@ const MOCK_TARGETS: [&str; 5] = [
     "import-mock",
 ];
 
+const FACTORY_MOCK_TARGETS: [&str; 2] = ["src/mocks/with-factory.ts", "src/mocks/do-mock.ts"];
+
 const NON_LITERAL_SOURCE: &str = r#"import { vi } from "vitest";
 
 export const load = (name: string) => import(name);
@@ -260,24 +262,26 @@ fn literal_dynamic_import_cli_affected_selects_the_importer_for_each_position() 
 }
 
 #[test]
-fn literal_dynamic_import_cli_inspect_shows_an_edge_for_each_vitest_mock_target() {
+fn literal_dynamic_import_cli_inspect_shows_an_edge_for_each_vitest_mock_target_that_loads_the_module(
+) {
     let repository = synthetic_repository();
 
     let run = soll(repository.path(), &["inspect", WIDGET_TEST_TS]);
 
     assert_eq!(
         missing_edges(&run, WIDGET_TEST_TS, "mocks", &MOCK_TARGETS),
-        Vec::<String>::new()
+        FACTORY_MOCK_TARGETS
     );
 }
 
 #[test]
-fn literal_dynamic_import_cli_affected_selects_the_test_for_each_vitest_mock_target() {
+fn literal_dynamic_import_cli_affected_selects_the_test_for_each_vitest_mock_target_that_loads_the_module(
+) {
     let repository = synthetic_repository();
 
     assert_eq!(
         unselected_targets(repository.path(), WIDGET_TEST_TS, "mocks", &MOCK_TARGETS),
-        Vec::<String>::new()
+        FACTORY_MOCK_TARGETS
     );
 }
 

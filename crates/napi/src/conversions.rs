@@ -316,6 +316,7 @@ impl From<JsSollConfig> for soll_core::config::SollConfig {
                 rust_test_filters: defaults.analysis.rust_test_filters,
                 bundler: a.bundler.unwrap_or(defaults.analysis.bundler),
                 browser_test: a.browser_test.unwrap_or(defaults.analysis.browser_test),
+                vitest_factory_mock_exclusion: defaults.analysis.vitest_factory_mock_exclusion,
             }
         } else {
             defaults.analysis

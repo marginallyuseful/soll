@@ -40,7 +40,7 @@ use clap::{Args, Parser, Subcommand};
 
 use soll_cli::affected::{AffectedData, AffectedFileEntry, DeoptInfo};
 use soll_cli::diagnose::{generate_toml_recommendation, DiagnoseResult};
-use soll_cli::explain::{explain_affected, resolve_path};
+use soll_cli::explain::{excluded_edges, explain_affected, resolve_path};
 use soll_cli::graph_builder::{build_graph, build_graph_with_mode, GraphBuildOptions, GraphTiming};
 use soll_cli::output::{
     AnalysisData, CliError, CliResponse, ConfigData, FactsCacheTiming, FileTimingEntry,
@@ -710,6 +710,11 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
 
     let deopt_infos: Vec<DeoptInfo> = deopts.iter().map(DeoptInfo::from).collect();
 
+    let excluded = args.explain.then(|| {
+        let selected: HashSet<&str> = files.iter().map(|entry| entry.path.as_str()).collect();
+        excluded_edges(graph, &selected)
+    });
+
     let data = AffectedData {
         files,
         changed_files: changed_file_entries,
@@ -717,6 +722,7 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
         node_count: graph.node_count(),
         edge_count: graph.edge_count(),
         deopts: deopt_infos,
+        excluded_edges: excluded,
     };
 
     let has_errors = !errors.is_empty();

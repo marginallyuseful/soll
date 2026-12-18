@@ -62,6 +62,7 @@ mod napi_config {
                 rust_test_filters: false,
                 bundler: false,
                 browser_test: false,
+                vitest_factory_mock_exclusion: true,
             },
             cache: soll_core::config::CacheConfig::default(),
             plugins: soll_core::plugin_config::PluginConfig::default(),

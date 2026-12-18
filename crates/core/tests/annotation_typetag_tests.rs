@@ -32,6 +32,8 @@ mod annotation_typetag {
             (21, TypeTag::VecKotlinDeclaration),
             (22, TypeTag::ContentHash8),
             (23, TypeTag::VecNonLiteralSpecifier),
+            (24, TypeTag::VitestMockSites),
+            (25, TypeTag::VecExcludedEdge),
         ];
         for (byte, expected) in variants {
             let tag = TypeTag::from_u8(byte);
@@ -47,7 +49,7 @@ mod annotation_typetag {
     #[test]
     fn typetag_from_u8_returns_none_for_invalid_byte() {
         assert_eq!(TypeTag::from_u8(255), None);
-        assert_eq!(TypeTag::from_u8(24), None);
+        assert_eq!(TypeTag::from_u8(26), None);
         assert_eq!(TypeTag::from_u8(100), None);
     }
 

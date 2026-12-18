@@ -120,6 +120,59 @@ Notes:
 - `[plugins.generated]` is a different plugin: it checks the freshness of tracked generated files that have a `@soll-generated` header.
 - Limit: an import that only resolves through tsconfig `paths` to an untracked output is not covered.
 
+## `[analysis] vitest-factory-mock-exclusion` (Vitest factory mocks)
+
+Each `vi.mock`, `vi.doMock`, `vi.unmock`, `vi.doUnmock`, `vi.importActual` and `vi.importMock` call with a literal path gives an edge from the file to the module. For one form, Vitest never loads the real module in the test file: a mock with an inline factory that has no parameters. For this form soll removes the direct edge from the test file to the module, so a change of the module does not select the test through that edge.
+
+```toml
+[analysis]
+vitest-factory-mock-exclusion = true
+```
+
+| Value | Result |
+|-------|--------|
+| `true` (default) | soll removes the direct edge for a safe factory mock and adds an edge to a `__mocks__` file for an automock. |
+| `false` | soll changes no edge. Each Vitest call keeps its edge and no `__mocks__` edge is added. |
+
+`vi.mock("<path>", <factory>)` removes the direct edge when all these conditions are true:
+
+- The file is a test file: the file name contains `.test.` or `.spec.`, or the file matches the `include` patterns of a Vitest config.
+- The file is not a `setupFiles` module (or a different file reference) of a Vitest config, and no such module imports it.
+- The call is a statement at the top level of the file.
+- The path is a string literal.
+- The factory is an inline arrow function or function expression with no parameters.
+- The body of the factory has no `vi.importActual`, `vi.importMock` or `import()` of the same path, and no such call with a path that is not a literal.
+- The file has no `vi.unmock`, `vi.doUnmock`, `vi.importActual` or `vi.importMock` for that module, no second mock of that module in a different form, and no re-export of that module.
+- The file has a static import or a literal `import()` that resolves to the same file as the mock path. soll resolves the two specifiers and compares the files, so `./x` and an alias of `./x` are equal. If the mock path resolves to a different file, the two edges stay.
+
+`vi.doMock("<path>", <factory>)` uses the same factory and file conditions, but the call can be at any position. The direct edge is removed only when the file has no static import of the module and no literal `import()` of the module before the first `vi.doMock` call for that path. A type-only import does not count.
+
+What is removed and what stays:
+
+- Only the direct runtime edges from the test file to the module are removed: the static import, the literal `import()` and the mock edge.
+- A type-only import edge stays.
+- A path through a different module stays. If the test imports `a.ts` and `a.ts` imports the mocked module, a change of the mocked module selects the test.
+- If a specifier in a `vi.unmock`, `vi.doUnmock`, `vi.importActual` or `vi.importMock` call does not resolve, soll removes no edge in that file.
+
+These forms keep the edge:
+
+- An automock (`vi.mock("./x")` with no factory). If the file `__mocks__/<name>.<ext>` is adjacent to the module, soll also adds an edge from the file to that `__mocks__` file. soll looks for the same file name first, then for the same name with a different JavaScript or TypeScript extension.
+- A factory with a parameter (`importOriginal`) or a rest parameter.
+- `vi.mock(import("./x"), factory)`.
+- A factory that is not inline (a variable) and a second argument that is an options object.
+- A `vi.mock` call that is not at the top level.
+- A path that is not a literal. The `UnresolvedImport` diagnostic stays.
+- A mock in a `setupFiles` module.
+- `jest.mock` and Bun `mock.module` calls. This option does not change them.
+
+A removed edge is recorded on the test file in the `excluded_edges` annotation, with the reason `vitest-factory-mock`. `soll inspect` shows the annotation. `soll affected --explain` adds `data.excludedEdges`, one entry for each removed edge whose target is in the affected set:
+
+```json
+{ "from": "src/a.test.ts", "to": "src/x.ts", "specifier": "./x", "reason": "vitest-factory-mock" }
+```
+
+The option is part of the config hash. A change of the option invalidates the caches.
+
 ## Other config files
 
 | File | Purpose |
