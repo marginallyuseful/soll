@@ -18,11 +18,14 @@ const ROOT_DIRECTORY_KEYS: [&[&str]; 3] = [
     &["tool", "uv", "build-backend", "module-root"],
     &["tool", "pdm", "build", "package-dir"],
 ];
-const ROOT_DIRECTORY_LIST_KEYS: [&[&str]; 2] = [
-    &["tool", "setuptools", "packages", "find", "where"],
+const HATCH_SOURCES_KEYS: [&[&str]; 2] = [
+    &["tool", "hatch", "build", "sources"],
     &["tool", "hatch", "build", "targets", "wheel", "sources"],
 ];
-const PACKAGE_DIRECTORY_LIST_KEYS: [&[&str]; 2] = [
+const ROOT_DIRECTORY_LIST_KEYS: [&[&str]; 1] =
+    [&["tool", "setuptools", "packages", "find", "where"]];
+const PACKAGE_DIRECTORY_LIST_KEYS: [&[&str]; 3] = [
+    &["tool", "hatch", "build", "packages"],
     &["tool", "hatch", "build", "targets", "wheel", "packages"],
     SCIKIT_BUILD_WHEEL_PACKAGES,
 ];
@@ -260,9 +263,17 @@ impl RootDiscovery<'_> {
                 self.add_directory(project, directory);
             }
         }
-        for key in ROOT_DIRECTORY_LIST_KEYS {
+        for key in ROOT_DIRECTORY_LIST_KEYS
+            .into_iter()
+            .chain(HATCH_SOURCES_KEYS)
+        {
             for directory in strings_at(&manifest, key) {
                 self.add_directory(project, directory);
+            }
+        }
+        for key in HATCH_SOURCES_KEYS {
+            for (directory, prefix) in string_entries_at(&manifest, key) {
+                self.add_package_directory(project, project_file, prefix, directory);
             }
         }
 
