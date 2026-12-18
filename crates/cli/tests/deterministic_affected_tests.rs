@@ -7,6 +7,8 @@ use tempfile::TempDir;
 const GADGETS_PER_KIND: usize = 12;
 const RAYON_THREAD_COUNTS: [&str; 3] = ["1", "2", "8"];
 const COLD_RUNS_PER_THREAD_COUNT: usize = 3;
+const TRACKED_ONLY: &[&str] = &[];
+const WITH_UNTRACKED: &[&str] = &["--include-untracked"];
 
 fn git(root: &Path, args: &[&str]) {
     let output = Command::new("git")
@@ -22,14 +24,18 @@ fn git(root: &Path, args: &[&str]) {
     );
 }
 
-fn committed_repo(files: &[(String, String)]) -> TempDir {
-    let dir = TempDir::new().expect("create temp dir");
-    let root = dir.path();
+fn write_files(root: &Path, files: &[(String, String)]) {
     for (path, content) in files {
         let full = root.join(path);
         std::fs::create_dir_all(full.parent().expect("fixture path has a parent")).unwrap();
         std::fs::write(full, content).unwrap();
     }
+}
+
+fn committed_repo(files: &[(String, String)]) -> TempDir {
+    let dir = TempDir::new().expect("create temp dir");
+    let root = dir.path();
+    write_files(root, files);
     git(root, &["init", "--initial-branch=main"]);
     git(root, &["config", "user.email", "test@test.com"]);
     git(root, &["config", "user.name", "Test"]);
@@ -39,7 +45,12 @@ fn committed_repo(files: &[(String, String)]) -> TempDir {
     dir
 }
 
-fn cold_affected(root: &Path, rayon_threads: &str, changed: &[String]) -> serde_json::Value {
+fn cold_affected(
+    root: &Path,
+    rayon_threads: &str,
+    discovery_flags: &[&str],
+    changed: &[String],
+) -> serde_json::Value {
     match std::fs::remove_dir_all(root.join(".git/soll")) {
         Ok(()) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -47,6 +58,7 @@ fn cold_affected(root: &Path, rayon_threads: &str, changed: &[String]) -> serde_
     }
     let output = Command::new(env!("CARGO_BIN_EXE_soll"))
         .arg("affected")
+        .args(discovery_flags)
         .arg("--changed")
         .args(changed)
         .env("RAYON_NUM_THREADS", rayon_threads)
@@ -67,11 +79,12 @@ fn cold_affected(root: &Path, rayon_threads: &str, changed: &[String]) -> serde_
     envelope
 }
 
-fn cold_runs(root: &Path, changed: &[String]) -> Vec<serde_json::Value> {
+fn cold_runs(root: &Path, discovery_flags: &[&str], changed: &[String]) -> Vec<serde_json::Value> {
     RAYON_THREAD_COUNTS
         .iter()
         .flat_map(|threads| {
-            (0..COLD_RUNS_PER_THREAD_COUNT).map(move |_| cold_affected(root, threads, changed))
+            (0..COLD_RUNS_PER_THREAD_COUNT)
+                .map(move |_| cold_affected(root, threads, discovery_flags, changed))
         })
         .collect()
 }
@@ -104,7 +117,7 @@ fn paths(gadget: &str, files: &[&str]) -> BTreeSet<String> {
         .collect()
 }
 
-fn barrel_repo(barrels: bool) -> TempDir {
+fn barrel_fixture(barrels: bool) -> Vec<(String, String)> {
     let mut files = vec![(
         "soll.toml".to_string(),
         format!(
@@ -168,7 +181,26 @@ fn barrel_repo(barrels: bool) -> TempDir {
             }
         }
     }
-    committed_repo(&files)
+    files
+}
+
+fn barrel_repo(barrels: bool) -> TempDir {
+    committed_repo(&barrel_fixture(barrels))
+}
+
+fn barrel_repo_with_untracked_sources() -> TempDir {
+    let files = barrel_fixture(true);
+    let (config, sources) = files.split_at(1);
+    let repo = committed_repo(config);
+    write_files(repo.path(), sources);
+    repo
+}
+
+fn dependent_barrel_tests() -> BTreeSet<String> {
+    let mut tests = paths("late", &["use_x.test.ts", "use_y.test.ts"]);
+    tests.extend(paths("twopath", &["use_k.test.ts", "use_z.test.ts"]));
+    tests.extend(paths("star", &["use_q2.test.ts"]));
+    tests
 }
 
 fn changed_barrel_sources() -> Vec<String> {
@@ -232,7 +264,7 @@ fn fixture_crate_paths(files: &[&str]) -> BTreeSet<String> {
 fn deterministic_affected_output_over_cold_runs_with_barrels() {
     let repo = barrel_repo(true);
 
-    let envelopes = cold_runs(repo.path(), &changed_barrel_sources());
+    let envelopes = cold_runs(repo.path(), TRACKED_ONLY, &changed_barrel_sources());
 
     let distinct = distinct_path_sets(&envelopes);
     assert_eq!(
@@ -248,9 +280,26 @@ fn deterministic_affected_output_over_cold_runs_with_barrels() {
         "data or errors differ between cold runs"
     );
     let selected = affected_paths(&envelopes[0]);
-    let mut dependent_tests = paths("late", &["use_x.test.ts", "use_y.test.ts"]);
-    dependent_tests.extend(paths("twopath", &["use_k.test.ts", "use_z.test.ts"]));
-    dependent_tests.extend(paths("star", &["use_q2.test.ts"]));
+    let dependent_tests = dependent_barrel_tests();
+    let missed: Vec<&String> = dependent_tests.difference(&selected).collect();
+    assert!(
+        missed.is_empty(),
+        "dependent tests not selected: {missed:?}"
+    );
+}
+
+#[test]
+fn deterministic_affected_output_over_cold_runs_with_untracked_files() {
+    let repo = barrel_repo_with_untracked_sources();
+
+    let envelopes = cold_runs(repo.path(), WITH_UNTRACKED, &changed_barrel_sources());
+
+    assert!(
+        envelopes.iter().all(|envelope| envelope == &envelopes[0]),
+        "data or errors differ between cold runs"
+    );
+    let selected = affected_paths(&envelopes[0]);
+    let dependent_tests = dependent_barrel_tests();
     let missed: Vec<&String> = dependent_tests.difference(&selected).collect();
     assert!(
         missed.is_empty(),
@@ -264,8 +313,18 @@ fn deterministic_barrel_pruning_removes_only_consumers_of_unaffected_symbols() {
     let without_barrels = barrel_repo(false);
     let changed = changed_barrel_sources();
 
-    let pruned_selection = affected_paths(&cold_affected(with_barrels.path(), "2", &changed));
-    let full_selection = affected_paths(&cold_affected(without_barrels.path(), "2", &changed));
+    let pruned_selection = affected_paths(&cold_affected(
+        with_barrels.path(),
+        "2",
+        TRACKED_ONLY,
+        &changed,
+    ));
+    let full_selection = affected_paths(&cold_affected(
+        without_barrels.path(),
+        "2",
+        TRACKED_ONLY,
+        &changed,
+    ));
 
     let mut unaffected_symbol_consumers = paths("late", &["use_w.test.ts"]);
     unaffected_symbol_consumers.extend(paths("twopath", &["use_v.test.ts"]));
@@ -283,8 +342,8 @@ fn deterministic_rust_mod_declarations_resolve_per_importing_file() {
     let alpha_helpers = vec!["crates/fixture/src/alpha/helpers.rs".to_string()];
     let beta_helpers = vec!["crates/fixture/src/beta/helpers.rs".to_string()];
 
-    let alpha_runs = cold_runs(repo.path(), &alpha_helpers);
-    let beta_runs = cold_runs(repo.path(), &beta_helpers);
+    let alpha_runs = cold_runs(repo.path(), TRACKED_ONLY, &alpha_helpers);
+    let beta_runs = cold_runs(repo.path(), TRACKED_ONLY, &beta_helpers);
 
     let alpha_dependents = fixture_crate_paths(&[
         "src/alpha/helpers.rs",
