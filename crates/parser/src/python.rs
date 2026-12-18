@@ -7,6 +7,7 @@ mod analysis;
 mod calls;
 mod extract;
 mod imports;
+mod literals;
 mod paths;
 mod syntax;
 mod values;
@@ -25,6 +26,7 @@ use crate::traits::LanguageParser;
 use crate::types::{ImportRecord, ParsedFile};
 
 use analysis::Analysis;
+use literals::is_test_module;
 use syntax::{named_children, text};
 
 static PYTHON_LANGUAGES: &[Language] = &[Language::Python];
@@ -35,6 +37,16 @@ static PYTHON_LANGUAGES: &[Language] = &[Language::Python];
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PythonStringTarget {
     pub target: String,
+    pub start: u32,
+    pub end: u32,
+}
+
+/// A string literal of a test file or conftest.py that looks like a module name or a repository path.
+///
+/// The parser does not resolve it. A later step matches `value` against the file index.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PythonTestLiteral {
+    pub value: String,
     pub start: u32,
     pub end: u32,
 }
@@ -115,6 +127,10 @@ pub struct PythonSite {
 /// Annotation key for the string targets of mock and monkeypatch calls.
 pub const PYTHON_STRING_TARGETS: AnnotationKey<Vec<PythonStringTarget>> =
     AnnotationKey::new("python.string_targets", TypeTag::VecPythonStringTarget);
+
+/// Annotation key for the module and path literals of test files. Absent when the file has none.
+pub const PYTHON_TEST_LITERALS: AnnotationKey<Vec<PythonTestLiteral>> =
+    AnnotationKey::new("python.test_literals", TypeTag::VecPythonTestLiteral);
 
 /// Annotation key for the statically evaluated repository paths.
 pub const PYTHON_PATH_REFS: AnnotationKey<Vec<PythonPathRef>> =
@@ -200,6 +216,12 @@ impl LanguageParser for PythonParser {
         };
         extractor.run(root);
 
+        let test_literals = if is_test_module(file_name) {
+            let imported = imported_top_level_names(&extractor.imports, extractor.interner);
+            literals::test_literals(root, source, &imported)
+        } else {
+            Vec::new()
+        };
         let hooks = pytest_hooks(root, source);
         let is_script = has_main_guard(root, source);
         parsed.imports = extractor.imports;
@@ -214,6 +236,11 @@ impl LanguageParser for PythonParser {
             extractor.path_refs,
         );
         set_if_not_empty(&mut parsed.annotations, &PYTHON_SITES, extractor.sites);
+        set_if_not_empty(
+            &mut parsed.annotations,
+            &PYTHON_TEST_LITERALS,
+            test_literals,
+        );
         set_if_not_empty(&mut parsed.annotations, &PYTHON_HOOKS, hooks);
         if is_script {
             parsed.annotations.set(&PYTHON_SCRIPT, &true);
@@ -242,6 +269,16 @@ fn set_if_not_empty<T: Serialize>(
     if !values.is_empty() {
         annotations.set(key, &values);
     }
+}
+
+fn imported_top_level_names(imports: &[ImportRecord], interner: &Interner) -> HashSet<String> {
+    imports
+        .iter()
+        .map(|record| record.specifier.resolve(interner))
+        .filter(|specifier| !specifier.starts_with('.'))
+        .filter_map(|specifier| specifier.split('.').next())
+        .map(str::to_string)
+        .collect()
 }
 
 fn module_level_statements(root: Node<'_>) -> Vec<Node<'_>> {

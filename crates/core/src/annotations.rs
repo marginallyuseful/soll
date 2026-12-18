@@ -81,6 +81,8 @@ pub enum TypeTag {
     VecPythonPathRef = 27,
     /// `Vec<PythonSite>`
     VecPythonSite = 28,
+    /// `Vec<PythonTestLiteral>`
+    VecPythonTestLiteral = 29,
 }
 
 impl TypeTag {
@@ -116,6 +118,7 @@ impl TypeTag {
             26 => Some(TypeTag::VecPythonStringTarget),
             27 => Some(TypeTag::VecPythonPathRef),
             28 => Some(TypeTag::VecPythonSite),
+            29 => Some(TypeTag::VecPythonTestLiteral),
             _ => None,
         }
     }
