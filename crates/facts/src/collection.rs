@@ -528,7 +528,7 @@ pub fn collect_facts(
 ///
 /// Blobs are keyed by content hash. The source hash that protects them is absent
 /// when `source-versioned = false`.
-const FACTS_EXTRACTION_VERSION: u32 = 3;
+const FACTS_EXTRACTION_VERSION: u32 = 4;
 
 /// Mixes [`FACTS_EXTRACTION_VERSION`] into the fingerprint stored with each blob.
 fn blob_fingerprint(collector_fp: &[u8; 8]) -> [u8; 8] {

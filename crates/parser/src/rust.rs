@@ -758,7 +758,7 @@ fn extract_use_tree(
             let full_path = build_prefix(prefix, &wildcard_path);
             let (kind, specifier_str) = classify_and_strip(&full_path);
 
-            rust_kinds.insert(specifier_str.to_owned(), kind.as_str().to_owned());
+            record_use_kind(rust_kinds, specifier_str, kind);
             let specifier = ModuleSpecifier::new(interner.intern(specifier_str));
             let star = SymbolId::new(interner.intern("*"));
             out.push(ImportRecord {
@@ -780,7 +780,7 @@ fn extract_use_tree(
                 return;
             }
             let (kind, specifier_str) = classify_and_strip(prefix);
-            rust_kinds.insert(specifier_str.to_owned(), kind.as_str().to_owned());
+            record_use_kind(rust_kinds, specifier_str, kind);
             let specifier = ModuleSpecifier::new(interner.intern(specifier_str));
             out.push(ImportRecord {
                 specifier,
@@ -802,7 +802,7 @@ fn extract_use_tree(
             };
             let full_path = build_prefix(prefix, name);
             let (kind, specifier_str) = classify_and_strip(&full_path);
-            rust_kinds.insert(specifier_str.to_owned(), kind.as_str().to_owned());
+            record_use_kind(rust_kinds, specifier_str, kind);
             let specifier = ModuleSpecifier::new(interner.intern(specifier_str));
             out.push(ImportRecord {
                 specifier,
@@ -824,7 +824,7 @@ fn extract_use_tree(
             };
             let full_path = build_prefix(prefix, path_text);
             let (kind, specifier_str) = classify_and_strip(&full_path);
-            rust_kinds.insert(specifier_str.to_owned(), kind.as_str().to_owned());
+            record_use_kind(rust_kinds, specifier_str, kind);
             let specifier = ModuleSpecifier::new(interner.intern(specifier_str));
             out.push(ImportRecord {
                 specifier,
@@ -865,7 +865,7 @@ fn extract_use_tree(
             let full_path = build_prefix(prefix, path_text);
             let (kind, specifier_str) = classify_and_strip(&full_path);
 
-            rust_kinds.insert(specifier_str.to_owned(), kind.as_str().to_owned());
+            record_use_kind(rust_kinds, specifier_str, kind);
             let specifier = ModuleSpecifier::new(interner.intern(specifier_str));
             let local = SymbolId::new(interner.intern(alias_text));
             let imported = SymbolId::new(interner.intern(imported_name));
@@ -923,6 +923,16 @@ fn build_prefix(prefix: &str, segment: &str) -> String {
         segment.to_owned()
     } else {
         format!("{}::{}", prefix, segment)
+    }
+}
+
+fn record_use_kind(kinds: &mut HashMap<String, String>, specifier: &str, kind: RustKind) {
+    let names_the_declared_module = matches!(kind, RustKind::ExternCrate | RustKind::SelfRelative)
+        && kinds
+            .get(specifier)
+            .is_some_and(|known| known == RustKind::ModDeclaration.as_str());
+    if !names_the_declared_module {
+        kinds.insert(specifier.to_owned(), kind.as_str().to_owned());
     }
 }
 
