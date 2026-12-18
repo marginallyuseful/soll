@@ -109,6 +109,49 @@ const HATCH_WHEEL_PACKAGES: &str = r#"
 packages = ["python/pkg", "flat"]
 "#;
 
+const MATURIN_PYTHON_SOURCE: &str = r#"
+[tool.maturin]
+python-source = "python"
+"#;
+
+const UV_BUILD_BACKEND_MODULE_ROOT: &str = r#"
+[tool.uv.build-backend]
+module-root = "lib"
+"#;
+
+const PDM_BUILD_PACKAGE_DIR: &str = r#"
+[tool.pdm.build]
+package-dir = "lib"
+"#;
+
+const SCIKIT_BUILD_WHEEL_PACKAGES: &str = r#"
+[tool.scikit-build]
+wheel.packages = ["python/pkg", "flat"]
+"#;
+
+const HATCH_WHEEL_SOURCES: &str = r#"
+[tool.hatch.build.targets.wheel]
+sources = ["lib"]
+"#;
+
+const BUILD_BACKEND_THAT_SOLL_DOES_NOT_READ: &str = r#"
+[build-system]
+requires = ["meson-python"]
+build-backend = "mesonpy"
+"#;
+
+const BUILD_BACKENDS_THAT_SOLL_READS: &[&str] = &[
+    "setuptools.build_meta",
+    "setuptools.build_meta:__legacy__",
+    "poetry.core.masonry.api",
+    "hatchling.build",
+    "maturin",
+    "uv_build",
+    "pdm.backend",
+    "scikit_build_core.build",
+    "flit_core.buildapi",
+];
+
 const UV_WORKSPACE_MEMBERS: &str = r#"
 [tool.uv.workspace]
 members = ["packages/*", "tools/cli"]
@@ -435,6 +478,108 @@ mod python_roots {
             layout.resolve("app/main.py", "pkg.mod"),
             files(&["proj/python/pkg/__init__.py", "proj/python/pkg/mod.py"])
         );
+    }
+
+    #[test]
+    fn maturin_python_source_adds_that_directory() {
+        let layout = discover(
+            &[
+                ("pyproject.toml", MATURIN_PYTHON_SOURCE),
+                ("python/pkg/__init__.py", ""),
+                ("python/pkg/m.py", ""),
+            ],
+            NO_EXTRA_ROOTS,
+        );
+
+        assert_eq!(layout.roots(), ["", "python"]);
+        assert_eq!(
+            layout.resolve("tests/test_m.py", "pkg.m"),
+            files(&["python/pkg/__init__.py", "python/pkg/m.py"])
+        );
+    }
+
+    #[test]
+    fn uv_build_backend_module_root_adds_that_directory() {
+        let layout = discover(
+            &[
+                ("proj/pyproject.toml", UV_BUILD_BACKEND_MODULE_ROOT),
+                ("proj/lib/pkg/__init__.py", ""),
+            ],
+            NO_EXTRA_ROOTS,
+        );
+
+        assert_eq!(layout.roots(), ["", "proj", "proj/lib"]);
+    }
+
+    #[test]
+    fn pdm_build_package_dir_adds_that_directory() {
+        let layout = discover(
+            &[
+                ("proj/pyproject.toml", PDM_BUILD_PACKAGE_DIR),
+                ("proj/lib/pkg/__init__.py", ""),
+            ],
+            NO_EXTRA_ROOTS,
+        );
+
+        assert_eq!(layout.roots(), ["", "proj", "proj/lib"]);
+    }
+
+    #[test]
+    fn scikit_build_wheel_packages_add_the_parent_of_each_package() {
+        let layout = discover(
+            &[
+                ("proj/pyproject.toml", SCIKIT_BUILD_WHEEL_PACKAGES),
+                ("proj/python/pkg/__init__.py", ""),
+                ("proj/flat/__init__.py", ""),
+            ],
+            NO_EXTRA_ROOTS,
+        );
+
+        assert_eq!(layout.roots(), ["", "proj", "proj/python"]);
+    }
+
+    #[test]
+    fn hatch_wheel_sources_add_each_directory() {
+        let layout = discover(
+            &[
+                ("proj/pyproject.toml", HATCH_WHEEL_SOURCES),
+                ("proj/lib/pkg/__init__.py", ""),
+            ],
+            NO_EXTRA_ROOTS,
+        );
+
+        assert_eq!(layout.roots(), ["", "proj", "proj/lib"]);
+    }
+
+    #[test]
+    fn build_backend_that_soll_does_not_read_gets_a_diagnostic() {
+        let layout = discover(
+            &[
+                ("proj/pyproject.toml", BUILD_BACKEND_THAT_SOLL_DOES_NOT_READ),
+                ("proj/src/pkg/__init__.py", ""),
+            ],
+            NO_EXTRA_ROOTS,
+        );
+
+        assert_eq!(layout.roots(), ["", "proj", "proj/src"]);
+        assert_eq!(layout.discovered.diagnostics.len(), 1);
+        let diagnostic = &layout.discovered.diagnostics[0];
+        assert_eq!(diagnostic.code, ErrorCode::WorkspaceDiscoveryFailed);
+        assert_eq!(diagnostic.file.as_deref(), Some("proj/pyproject.toml"));
+        assert!(diagnostic.message.contains("mesonpy"));
+    }
+
+    #[test]
+    fn build_backend_that_soll_reads_gets_no_diagnostic() {
+        for backend in BUILD_BACKENDS_THAT_SOLL_READS {
+            let pyproject = format!("[build-system]\nbuild-backend = \"{backend}\"\n");
+            let layout = discover(&[("proj/pyproject.toml", &pyproject)], NO_EXTRA_ROOTS);
+
+            assert!(
+                layout.discovered.diagnostics.is_empty(),
+                "backend {backend} got a diagnostic"
+            );
+        }
     }
 
     #[test]
