@@ -9,6 +9,7 @@ pub mod bun;
 pub mod css_pipeline;
 pub mod dynamic_imports;
 pub mod generated;
+pub mod generated_sources;
 pub mod gha;
 pub mod jest;
 pub mod kotlin;
@@ -41,5 +42,6 @@ pub fn default_plugins() -> Vec<Box<dyn Plugin>> {
         Box::new(tsconfig_dep::TsconfigDepPlugin),
         Box::new(dynamic_imports::DynamicImportsPlugin),
         Box::new(generated::GeneratedPlugin::new()),
+        Box::new(generated_sources::GeneratedSourcesPlugin::new()),
     ]
 }

@@ -77,6 +77,49 @@ files = [".github/actions/*/dist/*.js"]
 - Source-versioned caching disabled (frequent source changes would invalidate cache)
 - Generated files (action dist bundles) excluded from analysis
 
+## `[plugins.generated-sources]` (untracked generator output)
+
+Some packages export files that a generator writes at install time. The output directory is gitignored, so soll finds no source file for the import and reports `UnresolvedImport`. A change of the generator input then selects nothing. A rule tells soll which tracked files an untracked output comes from.
+
+```toml
+[plugins.generated-sources]
+rules = [
+  { output = "packages/proto/src/generated/{path}_pb.ts", sources = ["proto/{path}.proto", "packages/proto/scripts/generate.mjs"] },
+]
+```
+
+| Key | Meaning |
+|-----|---------|
+| `output` | Root-relative pattern of a generated file. |
+| `sources` | Root-relative patterns of the tracked files that the generator reads. At least one is necessary. |
+
+Pattern rules:
+
+- `{name}` captures one or more characters. The captured text can contain `/`. A name uses letters, digits and `_`.
+- Text outside of `{name}` matches literally. There are no glob characters.
+- Two placeholders need literal text between them. A placeholder occurs one time at most in `output`.
+- A source can use each placeholder of `output` zero or more times. A source without a placeholder (the generator script) applies to each output of the rule.
+- A pattern is relative to the root. A leading `/` and a `..` component are not permitted.
+- An invalid rule stops soll with the message `invalid [plugins.generated-sources] in soll.toml: ...`.
+
+Resolution:
+
+1. The rule applies to a relative import and to an import of a workspace package (the `exports` map with the `types` condition first, then the default condition, then the plain subpath, and the entry fields for the package root). soll applies the usual extension candidates to each target (`file_pb.js` gives `file_pb.ts`).
+2. If a candidate is a discovered file, the usual resolution applies and the rule does nothing.
+3. If no candidate is a discovered file, the first candidate that matches an `output` pattern and has one or more discovered sources after substitution becomes a virtual graph node. The node has the annotation `generated-output = true` and no file on disk is necessary.
+4. The virtual node gets one edge to each discovered source. A change of a source selects each importer of the output and the tests of those importers.
+5. If no source is a discovered file, the import stays unresolved and the `UnresolvedImport` diagnostic stays.
+6. If an output matches two or more rules, the node gets the sources of all those rules.
+
+Notes:
+
+- "Discovered" means in the set of files that soll found (tracked files, plus untracked files that are not ignored in local mode). An ignored output that is on disk after an install does not change the result, so a local run and a CI run select the same files.
+- Each discovered file is a graph node, also a file that soll does not parse (`.proto`, `.yaml`). No more configuration is necessary for the sources.
+- The virtual output path is in `data.files` of `soll affected` when a source changes. Use the `generated-output` annotation to remove it from a list of files to run.
+- The rules are part of the config hash. A change of the rules invalidates the caches.
+- `[plugins.generated]` is a different plugin: it checks the freshness of tracked generated files that have a `@soll-generated` header.
+- Limit: an import that only resolves through tsconfig `paths` to an untracked output is not covered.
+
 ## Other config files
 
 | File | Purpose |

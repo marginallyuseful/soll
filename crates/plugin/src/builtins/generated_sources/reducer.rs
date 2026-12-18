@@ -1,0 +1,281 @@
+use std::path::Path;
+use std::sync::Arc;
+
+use rustc_hash::FxHashSet;
+use soll_core::annotations::{AnnotationKey, Annotations, TypeTag};
+use soll_core::path::{normalize_path, RootRelativePath};
+use soll_core::FileId;
+use soll_graph::reducer::builtins::resolve_utils::{
+    bare_package_name, is_relative_specifier, resolve_relative_base,
+};
+use soll_graph::reducer::traits::{GraphReducer, SpecifierReducer};
+use soll_graph::reducer::types::{CacheScope, ReducerContext, SpecifierResolution};
+use soll_graph::types::{EdgeKind, FileEdge, FileNode};
+use soll_resolver::extension_probing::{
+    INDEX_FILES, JS_REMAP, TS_EXTENSIONS, TYPESCRIPT_EXTENSIONS,
+};
+use soll_resolver::types::PackageJson;
+use soll_resolver::typescript::strip_vite_query;
+
+use super::config::GeneratedSourcesConfig;
+
+pub const GENERATED_OUTPUT: AnnotationKey<bool> =
+    AnnotationKey::new("generated-output", TypeTag::Bool);
+
+pub fn probe_candidates(base: &str) -> Vec<String> {
+    let mut candidates = vec![base.to_string()];
+    if TS_EXTENSIONS
+        .iter()
+        .any(|extension| base.ends_with(extension))
+    {
+        return candidates;
+    }
+    for &(js_extension, ts_extensions) in JS_REMAP {
+        if let Some(stem) = base.strip_suffix(js_extension) {
+            candidates.extend(
+                ts_extensions
+                    .iter()
+                    .map(|extension| format!("{stem}{extension}")),
+            );
+            if js_extension == ".js" {
+                candidates.extend(INDEX_FILES.iter().map(|index| format!("{stem}/{index}")));
+            }
+            return candidates;
+        }
+    }
+    candidates.extend(
+        TYPESCRIPT_EXTENSIONS
+            .iter()
+            .map(|extension| format!("{base}{extension}")),
+    );
+    candidates.extend(INDEX_FILES.iter().map(|index| format!("{base}/{index}")));
+    candidates
+}
+
+fn is_discovered(ctx: &ReducerContext<'_>, path: &str) -> bool {
+    match ctx.file_set {
+        Some(files) => files.contains(path),
+        None => ctx.vfs.is_file(&ctx.root.join(path)),
+    }
+}
+
+fn join_package_path(package_directory: &str, target: &str) -> String {
+    let target = target.strip_prefix("./").unwrap_or(target);
+    normalize_path(&Path::new(package_directory).join(target))
+        .to_string_lossy()
+        .into_owned()
+}
+
+#[derive(Debug)]
+pub struct GeneratedSourcesSpecifierReducer {
+    config: Arc<GeneratedSourcesConfig>,
+}
+
+impl GeneratedSourcesSpecifierReducer {
+    pub fn new(config: Arc<GeneratedSourcesConfig>) -> Self {
+        Self { config }
+    }
+
+    fn workspace_bases(&self, specifier: &str, ctx: &ReducerContext<'_>) -> Vec<String> {
+        let package_name = bare_package_name(specifier);
+        let Some(package) = ctx.topology.find_by_name(package_name) else {
+            return Vec::new();
+        };
+        let Some(directory) = RootRelativePath::from_absolute(&package.path, ctx.root) else {
+            return Vec::new();
+        };
+        let directory = directory.as_str();
+        if !self.config.can_match_below(directory) {
+            return Vec::new();
+        }
+        let subpath = specifier[package_name.len()..].trim_start_matches('/');
+        let package_json = PackageJson::from_path(&package.path.join("package.json"), ctx.vfs).ok();
+        let exports_key = if subpath.is_empty() {
+            ".".to_string()
+        } else {
+            format!("./{subpath}")
+        };
+
+        let mut targets: Vec<String> = Vec::new();
+        if subpath.is_empty() {
+            targets.extend(package.source_entry.clone());
+            targets.extend(package.main_entry.clone());
+        }
+        if let Some(package_json) = &package_json {
+            targets.extend(package_json.resolve_export_types_only(&exports_key));
+            targets.extend(package_json.resolve_export(&exports_key));
+        }
+        if !subpath.is_empty() {
+            targets.push(subpath.to_string());
+        }
+        targets
+            .iter()
+            .map(|target| join_package_path(directory, target))
+            .collect()
+    }
+}
+
+impl SpecifierReducer for GeneratedSourcesSpecifierReducer {
+    fn name(&self) -> &str {
+        "GeneratedSources"
+    }
+
+    fn cache_scope(&self) -> CacheScope {
+        CacheScope::TopologyDependent
+    }
+
+    fn resolve_specifier(
+        &self,
+        specifier: &str,
+        from_file: &Path,
+        ctx: &mut ReducerContext<'_>,
+    ) -> SpecifierResolution {
+        let specifier = strip_vite_query(specifier);
+        let bases: Vec<String> = if is_relative_specifier(specifier) {
+            resolve_relative_base(specifier, from_file)
+                .filter(|base| self.config.can_match_below(base))
+                .into_iter()
+                .collect()
+        } else {
+            self.workspace_bases(specifier, ctx)
+        };
+        if bases.is_empty() {
+            return SpecifierResolution::Skip;
+        }
+
+        let candidates: Vec<String> = bases
+            .iter()
+            .flat_map(|base| probe_candidates(base))
+            .collect();
+        if candidates
+            .iter()
+            .any(|candidate| is_discovered(ctx, candidate))
+        {
+            return SpecifierResolution::Skip;
+        }
+
+        let output = candidates.iter().find(|candidate| {
+            self.config
+                .sources_for(candidate)
+                .is_some_and(|sources| sources.iter().any(|source| is_discovered(ctx, source)))
+        });
+        match output {
+            Some(output) => SpecifierResolution::Resolved {
+                file_id: FileId::new(ctx.interner.intern(output)),
+            },
+            None => SpecifierResolution::Skip,
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct GeneratedSourcesGraphReducer {
+    config: Arc<GeneratedSourcesConfig>,
+}
+
+impl GeneratedSourcesGraphReducer {
+    pub fn new(config: Arc<GeneratedSourcesConfig>) -> Self {
+        Self { config }
+    }
+}
+
+impl GraphReducer for GeneratedSourcesGraphReducer {
+    fn name(&self) -> &str {
+        "GeneratedSources"
+    }
+
+    fn reduce(&self, ctx: &mut ReducerContext<'_>) {
+        let mut visited: FxHashSet<FileId> = FxHashSet::default();
+        let mut outputs: Vec<(FileId, String, Vec<String>)> = Vec::new();
+        for edge in ctx.graph.edge_arena() {
+            if edge.kind == EdgeKind::Unresolved
+                || ctx.graph.node(edge.to).is_some()
+                || !visited.insert(edge.to)
+            {
+                continue;
+            }
+            let path = ctx.interner.resolve(edge.to.0);
+            if let Some(sources) = self.config.sources_for(path) {
+                outputs.push((edge.to, path.to_string(), sources));
+            }
+        }
+
+        for (output_id, output_path, sources) in outputs {
+            let existing: Vec<String> = sources
+                .into_iter()
+                .filter(|source| is_discovered(ctx, source))
+                .collect();
+            if existing.is_empty() {
+                continue;
+            }
+            let mut annotations = Annotations::new();
+            annotations.set(&GENERATED_OUTPUT, &true);
+            ctx.graph.add_node(FileNode {
+                file_id: output_id,
+                path: RootRelativePath::new(output_path),
+                annotations,
+            });
+            for source in existing {
+                let source_id = FileId::new(ctx.interner.intern(&source));
+                if ctx.graph.node(source_id).is_none() {
+                    ctx.graph.add_node(FileNode {
+                        file_id: source_id,
+                        path: RootRelativePath::new(source),
+                        annotations: Annotations::new(),
+                    });
+                }
+                ctx.graph.add_edge(FileEdge {
+                    from: output_id,
+                    to: source_id,
+                    kind: EdgeKind::Resolved,
+                    is_type_only: false,
+                    symbol_flow: None,
+                    raw_specifier: None,
+                });
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn generated_sources_probe_candidates_of_an_extensionless_base() {
+        assert_eq!(
+            probe_candidates("src/generated/file_pb"),
+            [
+                "src/generated/file_pb",
+                "src/generated/file_pb.ts",
+                "src/generated/file_pb.tsx",
+                "src/generated/file_pb.d.ts",
+                "src/generated/file_pb/index.ts",
+                "src/generated/file_pb/index.tsx",
+            ]
+        );
+    }
+
+    #[test]
+    fn generated_sources_probe_candidates_of_a_javascript_base() {
+        assert_eq!(
+            probe_candidates("src/generated/file_pb.js"),
+            [
+                "src/generated/file_pb.js",
+                "src/generated/file_pb.ts",
+                "src/generated/file_pb.tsx",
+                "src/generated/file_pb.d.ts",
+                "src/generated/file_pb/index.ts",
+                "src/generated/file_pb/index.tsx",
+            ]
+        );
+    }
+
+    #[test]
+    fn generated_sources_probe_candidates_of_a_typescript_base() {
+        assert_eq!(
+            probe_candidates("src/generated/file_pb.ts"),
+            ["src/generated/file_pb.ts"]
+        );
+    }
+}
