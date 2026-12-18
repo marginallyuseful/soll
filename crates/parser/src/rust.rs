@@ -8,7 +8,8 @@
 //!
 //! 1. **`use` declarations** — represented as [`ImportRecord`] entries. Each
 //!    specifier has its leading `crate::`, `super::`, or `self::` prefix stripped,
-//!    and the kind is stored in the `"rust.kind"` annotation. Nested use trees
+//!    and the kind is stored in the `"rust.kind"` annotation. A glob use keeps a
+//!    `::*` suffix (`use crate::x::*` has the specifier `"x::*"`). Nested use trees
 //!    (`use std::{a, b}`) are recursively flattened. `pub use` additionally
 //!    produces [`ExportRecord`] entries with the appropriate [`ExportKind`].
 //!
@@ -226,6 +227,7 @@ impl LanguageParser for RustParser {
         let mut rust_cfg: HashMap<String, String> = HashMap::new();
         let mut rust_path_overrides: HashMap<String, String> = HashMap::new();
         let mut rust_visibility: HashMap<String, String> = HashMap::new();
+        let mut declared_modules: Vec<String> = Vec::new();
 
         // Collect top-level children into a Vec so we can look back at
         // preceding siblings when processing each annotated item.
@@ -311,6 +313,7 @@ impl LanguageParser for RustParser {
                             name.to_owned(),
                             RustKind::ModDeclaration.as_str().to_owned(),
                         );
+                        declared_modules.push(name.to_owned());
 
                         if let Some(vis) = &visibility_text {
                             rust_visibility.insert(name.to_owned(), vis.clone());
@@ -412,6 +415,10 @@ impl LanguageParser for RustParser {
                 }
                 _ => {}
             }
+        }
+
+        for module in &declared_modules {
+            mark_glob_use_of_declared_module(&mut rust_kinds, module);
         }
 
         if !rust_kinds.is_empty() {
@@ -749,16 +756,22 @@ fn extract_use_tree(
         }
 
         "use_wildcard" => {
-            // `<path>::*` — the prefix before `*` becomes the specifier.
+            // `<path>::*` — the path before `*` plus a `::*` suffix becomes the specifier.
             //
             // The path can be a `scoped_identifier`, an `identifier`, `crate`,
             // `super`, or `self`. Everything up to (but not including) the `*`
             // child is the path.
             let wildcard_path = build_wildcard_path(node, source);
-            let full_path = build_prefix(prefix, &wildcard_path);
-            let (kind, specifier_str) = classify_and_strip(&full_path);
+            let full_path = if wildcard_path.is_empty() {
+                prefix.to_owned()
+            } else {
+                build_prefix(prefix, &wildcard_path)
+            };
+            let (kind, module_path) = classify_and_strip(&full_path);
+            let glob_specifier = glob_specifier(module_path);
+            let specifier_str = glob_specifier.as_str();
 
-            record_use_kind(rust_kinds, specifier_str, kind);
+            rust_kinds.insert(specifier_str.to_owned(), kind.as_str().to_owned());
             let specifier = ModuleSpecifier::new(interner.intern(specifier_str));
             let star = SymbolId::new(interner.intern("*"));
             out.push(ImportRecord {
@@ -923,6 +936,24 @@ fn build_prefix(prefix: &str, segment: &str) -> String {
         segment.to_owned()
     } else {
         format!("{}::{}", prefix, segment)
+    }
+}
+
+pub const GLOB_SPECIFIER_SUFFIX: &str = "::*";
+
+fn glob_specifier(module_path: &str) -> String {
+    if module_path.is_empty() {
+        String::new()
+    } else {
+        format!("{module_path}{GLOB_SPECIFIER_SUFFIX}")
+    }
+}
+
+fn mark_glob_use_of_declared_module(kinds: &mut HashMap<String, String>, module: &str) {
+    if let Some(kind) = kinds.get_mut(&glob_specifier(module)) {
+        if kind == RustKind::ExternCrate.as_str() || kind == RustKind::SelfRelative.as_str() {
+            *kind = RustKind::ModDeclaration.as_str().to_owned();
+        }
     }
 }
 
