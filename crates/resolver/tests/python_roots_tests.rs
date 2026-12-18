@@ -98,6 +98,30 @@ packages = find:
 where = lib
 ";
 
+const SETUP_CFG_PACKAGES_FIND_WHERE_FORMS: [&str; 2] = [
+    "
+[options]
+packages = find:
+
+[options.packages.find]
+where =
+    lib
+    other
+",
+    "
+[options]
+packages = find:
+
+[options.packages.find]
+where = lib, other
+",
+];
+
+const SETUP_CFG_WHERE_OUTSIDE_THE_PACKAGES_FIND_SECTION: &str = "
+[options]
+where = lib
+";
+
 const POETRY_PACKAGES: &str = r#"
 [tool.poetry]
 name = "example"
@@ -483,6 +507,56 @@ mod python_roots {
         let layout = discover(
             &[
                 ("proj/setup.cfg", "[other]\npackage_dir = =lib\n"),
+                ("proj/lib/pkg/__init__.py", ""),
+            ],
+            NO_EXTRA_ROOTS,
+        );
+
+        assert_eq!(layout.roots(), ["", "proj"]);
+    }
+
+    #[test]
+    fn setup_cfg_packages_find_where_adds_each_directory() {
+        for setup_cfg in SETUP_CFG_PACKAGES_FIND_WHERE_FORMS {
+            let layout = discover(
+                &[
+                    ("setup.cfg", setup_cfg),
+                    ("lib/pkg/__init__.py", ""),
+                    ("other/second/__init__.py", ""),
+                ],
+                NO_EXTRA_ROOTS,
+            );
+
+            assert_eq!(layout.roots(), ["", "lib", "other"], "{setup_cfg}");
+            assert_eq!(
+                layout.resolve("tests/test_pkg.py", "pkg"),
+                files(&["lib/pkg/__init__.py"])
+            );
+            assert!(layout.discovered.diagnostics.is_empty());
+        }
+    }
+
+    #[test]
+    fn setup_cfg_packages_find_where_is_relative_to_the_project() {
+        let layout = discover(
+            &[
+                ("proj/setup.cfg", SETUP_CFG_PACKAGES_FIND_WHERE_FORMS[0]),
+                ("proj/lib/pkg/__init__.py", ""),
+            ],
+            NO_EXTRA_ROOTS,
+        );
+
+        assert_eq!(layout.roots(), ["", "proj", "proj/lib"]);
+    }
+
+    #[test]
+    fn setup_cfg_where_outside_the_packages_find_section_adds_no_root() {
+        let layout = discover(
+            &[
+                (
+                    "proj/setup.cfg",
+                    SETUP_CFG_WHERE_OUTSIDE_THE_PACKAGES_FIND_SECTION,
+                ),
                 ("proj/lib/pkg/__init__.py", ""),
             ],
             NO_EXTRA_ROOTS,
