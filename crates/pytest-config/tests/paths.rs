@@ -327,6 +327,79 @@ fn config_files_list_an_option_file_named_in_addopts() {
 }
 
 #[test]
+fn checker_config_files_are_config_files() {
+    for (flag, names) in [
+        ("--flake8", vec![".flake8"]),
+        ("--mypy", vec!["mypy.ini", ".mypy.ini"]),
+        ("--mypy-config-file=cfg.ini", vec!["mypy.ini", ".mypy.ini"]),
+        ("--ruff", vec!["ruff.toml", ".ruff.toml"]),
+        ("--pylint", vec![".pylintrc"]),
+        ("--isort", vec![".isort.cfg"]),
+    ] {
+        let mut files = vec![(
+            "pytest.ini".to_string(),
+            format!("[pytest]\naddopts = {flag}\n"),
+        )];
+        files.push(("pkg/a.py".to_string(), String::new()));
+        files.extend(names.iter().map(|name| (name.to_string(), String::new())));
+        let refs: Vec<(&str, &str)> = files
+            .iter()
+            .map(|(path, text)| (path.as_str(), text.as_str()))
+            .collect();
+        let listed = projects(&refs).config_files("pkg/a.py");
+        for name in &names {
+            assert!(listed.contains(&name.to_string()), "{flag}: {listed:?}");
+        }
+    }
+}
+
+#[test]
+fn checker_config_files_need_the_matching_flag() {
+    let tracked = [
+        (".flake8", ""),
+        ("mypy.ini", ""),
+        ("ruff.toml", ""),
+        (".pylintrc", ""),
+        (".isort.cfg", ""),
+        ("pkg/a.py", ""),
+    ];
+    let mut without_flags = vec![("pytest.ini", "[pytest]\n")];
+    without_flags.extend(tracked);
+    assert_eq!(
+        projects(&without_flags).config_files("pkg/a.py"),
+        vec!["pytest.ini"]
+    );
+    let mut flake8_only = vec![("pytest.ini", "[pytest]\naddopts = --flake8\n")];
+    flake8_only.extend(tracked);
+    assert_eq!(
+        projects(&flake8_only).config_files("pkg/a.py"),
+        vec!["pytest.ini", ".flake8"]
+    );
+}
+
+#[test]
+fn a_checker_config_file_in_an_ancestor_directory_is_listed() {
+    let p = projects(&[
+        ("pytest.ini", "[pytest]\naddopts = --ruff\n"),
+        ("pkg/.ruff.toml", ""),
+        ("pkg/sub/a.py", ""),
+    ]);
+    assert!(p
+        .config_files("pkg/sub/a.py")
+        .contains(&"pkg/.ruff.toml".to_string()));
+}
+
+#[test]
+fn a_plugin_named_in_an_option_file_is_not_a_plugin_module() {
+    let p = projects(&[
+        ("pytest.ini", "[pytest]\naddopts = @args.txt\n"),
+        ("args.txt", "-p tools.plug\n"),
+    ]);
+    assert!(p.plugin_modules().is_empty());
+    assert!(!p.config_for("x.py").unwrap().parsed);
+}
+
+#[test]
 fn an_option_file_is_read_from_the_directory_of_the_run() {
     let p = projects(&[
         ("a/pytest.ini", "[pytest]\naddopts = @args.txt\n"),
