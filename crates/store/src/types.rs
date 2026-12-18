@@ -224,6 +224,8 @@ pub enum CachedLanguage {
     Php,
     /// `.yml` and `.yaml` files under `.github/workflows/` and `.github/actions/*/`.
     GitHubActions,
+    /// `.py` files.
+    Python,
 }
 
 /// Structured data formats that Soll can inspect for dependency edges.
