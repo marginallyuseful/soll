@@ -44,17 +44,19 @@ fn external(top_level: &str) -> PythonResolution {
     }
 }
 
-fn missing_module(module: &str) -> PythonResolution {
+fn missing_module(module: &str, files: &[&str]) -> PythonResolution {
     PythonResolution::Unresolved {
         reason: UnresolvedReason::MissingModule {
             module: module.to_string(),
         },
+        files: owned(files),
     }
 }
 
 fn beyond_top_level_package() -> PythonResolution {
     PythonResolution::Unresolved {
         reason: UnresolvedReason::BeyondTopLevelPackage,
+        files: Vec::new(),
     }
 }
 
@@ -243,11 +245,11 @@ mod python_resolver {
 
             assert_eq!(
                 repository.resolve("x/main.py", "a.missing", &[]),
-                missing_module("a.missing")
+                missing_module("a.missing", &["a/__init__.py"])
             );
             assert_eq!(
                 repository.resolve("x/main.py", "a.missing.deeper", &[]),
-                missing_module("a.missing")
+                missing_module("a.missing", &["a/__init__.py"])
             );
         }
 
@@ -257,7 +259,33 @@ mod python_resolver {
 
             assert_eq!(
                 repository.resolve("x/main.py", "a.b.c", &[]),
-                missing_module("a.b.c")
+                missing_module("a.b.c", &["a/__init__.py", "a/b.py"])
+            );
+        }
+
+        #[test]
+        fn of_a_missing_submodule_from_inside_the_package_skips_the_init_of_that_package() {
+            let repository = repository(&["a/__init__.py", "a/other.py"], REPOSITORY_ROOT);
+
+            assert_eq!(
+                repository.resolve("a/other.py", "a.missing", &[]),
+                missing_module("a.missing", &[])
+            );
+        }
+
+        #[test]
+        fn of_a_missing_submodule_keeps_the_matched_files_of_each_root() {
+            let repository = repository(
+                &["first/pkg/__init__.py", "second/pkg/__init__.py"],
+                &["", "first", "second"],
+            );
+
+            assert_eq!(
+                repository.resolve("app/main.py", "pkg.missing", &[]),
+                missing_module(
+                    "pkg.missing",
+                    &["first/pkg/__init__.py", "second/pkg/__init__.py"]
+                )
             );
         }
 
@@ -275,11 +303,11 @@ mod python_resolver {
 
             assert_eq!(
                 repository.resolve("x/main.py", "a.data", &[]),
-                missing_module("a.data")
+                missing_module("a.data", &["a/__init__.py"])
             );
             assert_eq!(
                 repository.resolve("x/main.py", "a.typed", &[]),
-                missing_module("a.typed")
+                missing_module("a.typed", &["a/__init__.py"])
             );
             assert_eq!(
                 repository.resolve("x/main.py", "docs", &[]),
@@ -438,7 +466,7 @@ mod python_resolver {
 
             assert_eq!(
                 repository.resolve("app/main.py", "ns.sub.missing", &[]),
-                missing_module("ns.sub.missing")
+                missing_module("ns.sub.missing", &["ns/sub/__init__.py"])
             );
         }
 
@@ -448,7 +476,7 @@ mod python_resolver {
 
             assert_eq!(
                 repository.resolve("app/main.py", "a.ns", &["missing"]),
-                missing_module("a.ns.missing")
+                missing_module("a.ns.missing", &["a/__init__.py"])
             );
         }
 
@@ -626,11 +654,11 @@ mod python_resolver {
 
             assert_eq!(
                 repository.resolve("a/b/c/mod.py", ".missing", &["Thing"]),
-                missing_module(".missing")
+                missing_module(".missing", &[])
             );
             assert_eq!(
                 repository.resolve("a/b/c/mod.py", "..level_two.deeper", &["Thing"]),
-                missing_module("..level_two.deeper")
+                missing_module("..level_two.deeper", &["a/b/level_two.py"])
             );
         }
 
@@ -640,7 +668,7 @@ mod python_resolver {
 
             assert_eq!(
                 repository.resolve("scripts/tool.py", ".", &["helper"]),
-                missing_module(".helper")
+                missing_module(".helper", &[])
             );
         }
     }
@@ -760,7 +788,7 @@ mod python_resolver {
 
             assert_eq!(
                 repository.resolve("x/main.py", "a.fast.inner", &[]),
-                missing_module("a.fast.inner")
+                missing_module("a.fast.inner", &["a/__init__.py"])
             );
         }
 
@@ -770,7 +798,7 @@ mod python_resolver {
 
             assert_eq!(
                 repository.resolve("x/main.py", "a.fast", &[]),
-                missing_module("a.fast")
+                missing_module("a.fast", &["a/__init__.py"])
             );
         }
     }
@@ -850,7 +878,7 @@ mod python_resolver {
 
             assert_eq!(
                 repository.resolve_string_target("tests/test_a.py", "a.ns.Thing"),
-                missing_module("a.ns.Thing")
+                missing_module("a.ns.Thing", &["a/__init__.py"])
             );
         }
 
