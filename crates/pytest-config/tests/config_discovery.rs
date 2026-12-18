@@ -115,11 +115,106 @@ fn nested_projects_use_the_nearest_config_and_list_both_files() {
     ]);
     assert_eq!(chosen(&p, "a/b/inner_x.py"), "a/b/pytest.ini");
     assert!(p.is_test_file("a/b/inner_x.py"));
-    assert!(!p.is_test_file("a/b/outer_x.py"));
+    assert!(p.is_test_file("a/b/outer_x.py"));
     assert_eq!(
         p.config_files("a/b/inner_x.py"),
         vec!["a/pyproject.toml", "a/b/pytest.ini"]
     );
+}
+
+#[test]
+fn a_run_from_the_root_applies_the_root_config_to_nested_directories() {
+    let p = projects(&[
+        ("pytest.ini", "[pytest]\npython_files = outer_*.py\n"),
+        ("a/b/pytest.ini", "[pytest]\npython_files = inner_*.py\n"),
+    ]);
+    assert!(p.is_test_file("a/b/outer_x.py"));
+    assert!(p.is_test_file("a/b/inner_x.py"));
+    assert!(!p.is_test_file("a/b/test_x.py"));
+}
+
+#[test]
+fn a_run_from_a_root_without_config_applies_the_defaults_to_nested_directories() {
+    let p = projects(&[("a/pytest.ini", "[pytest]\npython_files = inner_*.py\n")]);
+    assert!(p.is_test_file("a/test_x.py"));
+    assert!(p.is_test_file("a/inner_x.py"));
+}
+
+#[test]
+fn pytest_toml_in_a_subdirectory_does_not_hide_the_parent_config() {
+    let p = projects(&[
+        ("pytest.ini", "[pytest]\npython_files = check_*.py\n"),
+        ("a/pytest.toml", "[pytest]\ntestpaths = [\"t\"]\n"),
+    ]);
+    assert!(p.is_test_file("a/check_x.py"));
+}
+
+#[test]
+fn native_pyproject_table_in_a_subdirectory_does_not_hide_the_parent_config() {
+    let p = projects(&[
+        ("pytest.ini", "[pytest]\npython_files = check_*.py\n"),
+        ("a/pyproject.toml", "[tool.pytest]\ntestpaths = [\"t\"]\n"),
+    ]);
+    assert!(p.is_test_file("a/check_x.py"));
+}
+
+#[test]
+fn pytest_8_and_9_choose_different_files_in_one_directory() {
+    let p = projects(&[
+        (
+            "pytest.toml",
+            "[pytest]\npython_files = [\"narrow_*.py\"]\n",
+        ),
+        ("pytest.ini", "[pytest]\npython_files = broad_*.py\n"),
+    ]);
+    assert!(p.is_test_file("narrow_x.py"));
+    assert!(p.is_test_file("broad_x.py"));
+}
+
+#[test]
+fn pytest_8_skips_a_native_pyproject_table_in_one_directory() {
+    let p = projects(&[
+        (
+            "pyproject.toml",
+            "[tool.pytest]\npython_files = [\"narrow_*.py\"]\n",
+        ),
+        ("tox.ini", "[pytest]\npython_files = broad_*.py\n"),
+    ]);
+    assert!(p.is_test_file("narrow_x.py"));
+    assert!(p.is_test_file("broad_x.py"));
+}
+
+#[test]
+fn config_files_list_a_pyproject_without_a_pytest_table() {
+    let p = projects(&[
+        ("pytest.ini", ""),
+        ("a/pyproject.toml", "[project]\nname = \"x\"\n"),
+    ]);
+    assert_eq!(
+        p.config_files("a/test_x.py"),
+        vec!["pytest.ini", "a/pyproject.toml"]
+    );
+}
+
+#[test]
+fn config_files_list_each_config_name_in_one_directory() {
+    let p = projects(&[
+        ("pyproject.toml", "[project]\nname = \"x\"\n"),
+        ("tox.ini", "[pytest]\n"),
+    ]);
+    assert_eq!(
+        p.config_files("test_x.py"),
+        vec!["pyproject.toml", "tox.ini"]
+    );
+}
+
+#[test]
+fn config_files_list_tox_ini_and_setup_cfg_without_a_pytest_section() {
+    let p = projects(&[
+        ("tox.ini", "[tox]\nenvlist = py\n"),
+        ("setup.cfg", "[metadata]\nname = x\n"),
+    ]);
+    assert_eq!(p.config_files("test_x.py"), vec!["tox.ini", "setup.cfg"]);
 }
 
 #[test]

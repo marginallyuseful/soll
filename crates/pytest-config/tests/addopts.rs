@@ -43,7 +43,21 @@ fn doctest_flags() {
 #[test]
 fn source_checker_flags() {
     for flag in [
-        "--mypy", "--ruff", "--flake8", "--pylint", "--black", "--isort",
+        "--mypy",
+        "--ruff",
+        "--flake8",
+        "--pylint",
+        "--black",
+        "--isort",
+        "--pycodestyle",
+        "--flakes",
+        "--mypy-ignore-missing-imports",
+        "--mypy-no-status-check",
+        "--mypy-xfail",
+        "--mypy-config-file=mypy.ini",
+        "--mypy-config-file mypy.ini",
+        "--mypy-report-style=mypy",
+        "--mypy-report-style mypy",
     ] {
         assert!(opts(flag).source_checkers, "{flag}");
     }
@@ -51,12 +65,19 @@ fn source_checker_flags() {
 }
 
 #[test]
-fn directory_and_config_options() {
-    let o = opts("--confcutdir=sub --rootdir other -c cfg.ini");
-    assert_eq!(o.confcutdir.as_deref(), Some("sub"));
-    assert_eq!(o.rootdir.as_deref(), Some("other"));
-    assert_eq!(o.config_file.as_deref(), Some("cfg.ini"));
-    assert_eq!(opts("-ccfg.ini").config_file.as_deref(), Some("cfg.ini"));
+fn plugin_value_is_trimmed() {
+    let o = opts("-p ' myplug ' -p ' no:other'");
+    assert_eq!(o.plugins, vec!["myplug"]);
+    assert_eq!(o.disabled_plugins, vec!["other"]);
+}
+
+#[test]
+fn a_toml_list_item_with_a_space_names_a_plugin_module() {
+    let p = support::projects(&[(
+        "pyproject.toml",
+        "[tool.pytest.ini_options]\naddopts = [\"-p myplug\"]\n",
+    )]);
+    assert_eq!(p.plugin_modules()[0].module, "myplug");
 }
 
 #[test]

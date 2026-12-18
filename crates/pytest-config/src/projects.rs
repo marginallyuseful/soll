@@ -230,6 +230,11 @@ impl PytestProjects {
             .collect()
     }
 
+    /// Returns the conftest.py files that a full pytest run loads for the session of `path`.
+    pub fn session_conftests(&self, path: &str) -> Vec<String> {
+        self.conftest_chain(path)
+    }
+
     /// Returns the plugin modules named by `-p` in addopts and by pytest11 entry points.
     /// Pytest loads them for the whole session, so every test of the project depends on them.
     pub fn plugin_modules(&self) -> &[PluginModule] {

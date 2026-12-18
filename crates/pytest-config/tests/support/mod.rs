@@ -17,3 +17,10 @@ pub fn projects(files: &[(&str, &str)]) -> PytestProjects {
 pub fn ini(body: &str) -> PytestProjects {
     projects(&[("pytest.ini", &format!("[pytest]\n{body}"))])
 }
+
+pub fn ini_with_files(body: &str, tracked: &[&str]) -> PytestProjects {
+    let config = format!("[pytest]\n{body}");
+    let mut files: Vec<(&str, &str)> = vec![("pytest.ini", config.as_str())];
+    files.extend(tracked.iter().map(|path| (*path, "")));
+    projects(&files)
+}

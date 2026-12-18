@@ -98,9 +98,51 @@ fn pythonpath_and_norecursedirs_split_like_a_shell() {
 }
 
 #[test]
-fn confcutdir_key_is_read() {
-    let p = ini("confcutdir = sub\n");
-    assert_eq!(settings(&p).confcutdir.as_deref(), Some("sub"));
+fn only_space_tab_and_line_breaks_separate_words() {
+    let p = ini("testpaths = a\u{a0}b c\n");
+    assert_eq!(settings(&p).testpaths, vec!["a\u{a0}b", "c"]);
+}
+
+#[test]
+fn byte_order_mark_is_ignored() {
+    let p = projects(&[(
+        "pytest.ini",
+        "\u{feff}[pytest]\npython_files = check_*.py\n",
+    )]);
+    assert!(p.diagnostics().is_empty());
+    assert!(p.is_test_file("check_a.py"));
+    assert!(!p.is_test_file("test_a.py"));
+}
+
+#[test]
+fn carriage_return_ends_a_line() {
+    let p = projects(&[("pytest.ini", "[pytest]\rpython_files = check_*.py\r")]);
+    assert!(p.diagnostics().is_empty());
+    assert!(p.is_test_file("check_a.py"));
+    assert!(!p.is_test_file("test_a.py"));
+}
+
+#[test]
+fn an_ini_file_that_does_not_parse_makes_every_file_a_test_file() {
+    let p = projects(&[("pytest.ini", "[pytest]\ngarbage\n")]);
+    assert_eq!(p.diagnostics().len(), 1);
+    assert!(p.is_test_file("tests/test_a.py"));
+    assert!(p.is_test_file("docs/data.json"));
+}
+
+#[test]
+fn a_toml_file_that_does_not_parse_makes_every_file_a_test_file() {
+    let p = projects(&[(
+        "pyproject.toml",
+        "[tool.pytest.ini_options]\naddopts = = 1\n",
+    )]);
+    assert!(p.is_test_file("docs/data.json"));
+}
+
+#[test]
+fn a_file_that_parses_keeps_its_own_patterns() {
+    let p = ini("python_files = check_*.py\n");
+    assert!(!p.is_test_file("docs/data.json"));
 }
 
 #[test]

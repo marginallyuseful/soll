@@ -1,6 +1,6 @@
 mod support;
 
-use support::{ini, projects};
+use support::{ini, ini_with_files, projects};
 
 #[test]
 fn default_python_files_patterns() {
@@ -23,7 +23,20 @@ fn pattern_with_slash_matches_the_path_with_a_star_in_front() {
     let p = ini("python_files = tests/*.py\n");
     assert!(p.is_test_file("tests/a.py"));
     assert!(p.is_test_file("pkg/tests/a.py"));
-    assert!(!p.is_test_file("pkg/other/a.py"));
+    assert!(!p.is_test_file("pkg/other/a.txt"));
+}
+
+#[test]
+fn pattern_with_slash_can_match_through_the_checkout_path() {
+    let p = ini("python_files = tests/*.py\n");
+    assert!(p.is_test_file("pkg/util.py"));
+}
+
+#[test]
+fn python_files_apply_only_to_python_sources() {
+    let p = ini("python_files = test_*\n");
+    assert!(p.is_test_file("test_a.py"));
+    assert!(!p.is_test_file("test_data.json"));
 }
 
 #[test]
@@ -84,7 +97,16 @@ fn virtualenv_directories_are_skipped() {
 
 #[test]
 fn testpaths_limit_the_test_files() {
-    let p = ini("testpaths = tests unit/*\n");
+    let p = ini_with_files(
+        "testpaths = tests unit/*\n",
+        &[
+            "tests/test_a.py",
+            "tests/deep/test_a.py",
+            "unit/one/test_a.py",
+            "src/test_a.py",
+            "testsX/test_a.py",
+        ],
+    );
     assert!(p.is_test_file("tests/test_a.py"));
     assert!(p.is_test_file("tests/deep/test_a.py"));
     assert!(p.is_test_file("unit/one/test_a.py"));
@@ -94,9 +116,103 @@ fn testpaths_limit_the_test_files() {
 
 #[test]
 fn testpaths_are_relative_to_the_config_directory() {
-    let p = projects(&[("pkg/pytest.ini", "[pytest]\ntestpaths = tests\n")]);
-    assert!(p.is_test_file("pkg/tests/test_a.py"));
-    assert!(!p.is_test_file("pkg/src/test_a.py"));
+    let p = projects(&[
+        ("pytest.ini", "[pytest]\npython_files = none_*.py\n"),
+        (
+            "pkg/pytest.ini",
+            "[pytest]\npython_files = check_*.py\ntestpaths = tests\n",
+        ),
+        ("pkg/tests/check_a.py", ""),
+        ("pkg/src/check_a.py", ""),
+    ]);
+    assert!(p.is_test_file("pkg/tests/check_a.py"));
+    assert!(!p.is_test_file("pkg/src/check_a.py"));
+}
+
+#[test]
+fn double_star_in_testpaths_matches_zero_or_more_directories() {
+    let p = ini_with_files(
+        "testpaths = **/tests\n",
+        &[
+            "tests/test_a.py",
+            "pkg/b/tests/test_b.py",
+            "src/test_s.py",
+            ".hidden/tests/test_h.py",
+        ],
+    );
+    assert!(p.is_test_file("tests/test_a.py"));
+    assert!(p.is_test_file("pkg/b/tests/test_b.py"));
+    assert!(!p.is_test_file("src/test_s.py"));
+    assert!(!p.is_test_file(".hidden/tests/test_h.py"));
+}
+
+#[test]
+fn a_testpaths_entry_can_be_a_file() {
+    let p = ini_with_files(
+        "testpaths = tests/check_suite.py\n",
+        &["tests/check_suite.py", "tests/test_x.py"],
+    );
+    assert!(p.is_test_file("tests/check_suite.py"));
+    assert!(!p.is_test_file("tests/test_x.py"));
+}
+
+#[test]
+fn a_testpaths_entry_with_a_doctest_suffix_is_a_doctest_item() {
+    let p = ini_with_files(
+        "testpaths = docs/notes.txt docs/page.rst\n",
+        &["docs/notes.txt", "docs/page.rst", "docs/other.txt"],
+    );
+    assert!(p.is_test_file("docs/notes.txt"));
+    assert!(p.is_test_file("docs/page.rst"));
+    assert!(!p.is_test_file("docs/other.txt"));
+}
+
+#[test]
+fn testpaths_without_a_match_fall_back_to_the_whole_directory() {
+    let p = ini_with_files("testpaths = tests\n", &["src/test_s.py"]);
+    assert!(p.is_test_file("src/test_s.py"));
+}
+
+#[test]
+fn norecursedirs_does_not_apply_to_a_testpaths_entry() {
+    let p = ini_with_files(
+        "testpaths = build/tests\n",
+        &["build/tests/test_b.py", "build/test_b.py"],
+    );
+    assert!(p.is_test_file("build/tests/test_b.py"));
+    assert!(!p.is_test_file("build/test_b.py"));
+}
+
+#[test]
+fn norecursedirs_applies_below_a_testpaths_entry() {
+    let p = ini_with_files(
+        "testpaths = build\n",
+        &[
+            "build/test_b.py",
+            "build/ok/test_o.py",
+            "build/dist/test_d.py",
+        ],
+    );
+    assert!(p.is_test_file("build/test_b.py"));
+    assert!(p.is_test_file("build/ok/test_o.py"));
+    assert!(!p.is_test_file("build/dist/test_d.py"));
+}
+
+#[test]
+fn a_virtualenv_as_a_testpaths_entry_is_collected() {
+    let p = ini_with_files(
+        "testpaths = env1\n",
+        &[
+            "env1/pyvenv.cfg",
+            "env1/test_v.py",
+            "env1/lib/test_w.py",
+            "env1/sub/pyvenv.cfg",
+            "env1/sub/test_x.py",
+        ],
+    );
+    assert!(p.is_test_file("env1/test_v.py"));
+    assert!(p.is_test_file("env1/lib/test_w.py"));
+    assert!(!p.is_test_file("env1/sub/test_x.py"));
 }
 
 #[test]
@@ -146,11 +262,34 @@ fn distutils_setup_py_is_skipped_for_doctests() {
 #[test]
 fn checker_flags_make_every_python_file_a_test_file() {
     for flag in [
-        "--mypy", "--ruff", "--flake8", "--pylint", "--black", "--isort",
+        "--mypy",
+        "--ruff",
+        "--flake8",
+        "--pylint",
+        "--black",
+        "--isort",
+        "--pycodestyle",
+        "--flakes",
+        "--mypy-ignore-missing-imports",
+        "--mypy-no-status-check",
+        "--mypy-xfail",
+        "--mypy-config-file=mypy.ini",
+        "--mypy-config-file mypy.ini",
+        "--mypy-report-style=mypy",
+        "--mypy-report-style no-path",
     ] {
         let p = ini(&format!("addopts = {flag}\n"));
         assert!(p.is_test_file("pkg/helpers.py"), "{flag}");
         assert!(!p.is_test_file("pkg/data.json"), "{flag}");
         assert!(!p.is_test_file("node_modules/x.py"), "{flag}");
     }
+}
+
+#[test]
+fn checker_flags_make_stub_files_test_files() {
+    for flag in ["--mypy", "--mypy-config-file=mypy.ini", "--black"] {
+        let p = ini(&format!("addopts = {flag}\n"));
+        assert!(p.is_test_file("pkg/types.pyi"), "{flag}");
+    }
+    assert!(!ini("").is_test_file("pkg/types.pyi"));
 }

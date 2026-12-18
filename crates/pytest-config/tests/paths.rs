@@ -24,7 +24,7 @@ fn conftest_chain_runs_from_the_root_to_the_file_directory() {
 #[test]
 fn conftest_chain_ignores_the_confcutdir() {
     let p = projects(&[
-        ("pytest.ini", "[pytest]\nconfcutdir = sub\n"),
+        ("pytest.ini", "[pytest]\naddopts = --confcutdir=sub\n"),
         ("conftest.py", ""),
         ("sub/test_x.py", ""),
     ]);
@@ -38,15 +38,106 @@ fn prepend_and_append_use_the_first_directory_without_init() {
         ("pkg/__init__.py", ""),
         ("pkg/sub/__init__.py", ""),
         ("pkg/sub/test_x.py", ""),
-        ("loose/test_y.py", ""),
     ]);
     assert_eq!(p.sys_path_roots("pkg/sub/test_x.py"), vec!["."]);
+    let p = projects(&[("pytest.ini", "[pytest]\n"), ("loose/test_y.py", "")]);
     assert_eq!(p.sys_path_roots("loose/test_y.py"), vec!["loose"]);
     let p = projects(&[
         ("pytest.ini", "[pytest]\naddopts = --import-mode=append\n"),
         ("loose/test_y.py", ""),
     ]);
     assert_eq!(p.sys_path_roots("loose/test_y.py"), vec!["loose"]);
+}
+
+#[test]
+fn sys_path_roots_include_the_directory_of_each_conftest() {
+    let p = projects(&[
+        ("pytest.ini", "[pytest]\n"),
+        ("tests/conftest.py", ""),
+        ("tests/helpers.py", ""),
+        ("tests/unit/test_a.py", ""),
+    ]);
+    let roots = p.sys_path_roots("tests/unit/test_a.py");
+    assert!(roots.contains(&"tests".to_string()), "{roots:?}");
+    assert!(roots.contains(&"tests/unit".to_string()), "{roots:?}");
+}
+
+#[test]
+fn sys_path_roots_include_the_directories_of_other_collected_files() {
+    let p = projects(&[
+        ("pytest.ini", "[pytest]\n"),
+        ("other/shared.py", ""),
+        ("other/test_o.py", ""),
+        ("other/conftest.py", ""),
+        ("tests/unit/test_z.py", ""),
+    ]);
+    let roots = p.sys_path_roots("tests/unit/test_z.py");
+    assert!(roots.contains(&"other".to_string()), "{roots:?}");
+}
+
+#[test]
+fn sys_path_roots_skip_directories_that_pytest_does_not_enter() {
+    let p = projects(&[
+        ("pytest.ini", "[pytest]\n"),
+        ("node_modules/pkg/test_n.py", ""),
+        ("tests/test_z.py", ""),
+    ]);
+    assert_eq!(p.sys_path_roots("tests/test_z.py"), vec!["tests"]);
+}
+
+#[test]
+fn importlib_mode_adds_no_collected_directories() {
+    let p = projects(&[
+        (
+            "pytest.ini",
+            "[pytest]\naddopts = --import-mode=importlib\n",
+        ),
+        ("tests/conftest.py", ""),
+        ("other/test_o.py", ""),
+        ("tests/test_a.py", ""),
+    ]);
+    assert!(p.sys_path_roots("tests/test_a.py").is_empty());
+}
+
+#[test]
+fn session_conftests_list_conftests_of_other_directories() {
+    let p = projects(&[
+        ("pytest.ini", "[pytest]\n"),
+        ("a/conftest.py", ""),
+        ("b/conftest.py", ""),
+        ("b/test_b.py", ""),
+    ]);
+    assert_eq!(
+        p.session_conftests("b/test_b.py"),
+        vec!["a/conftest.py", "b/conftest.py"]
+    );
+}
+
+#[test]
+fn session_conftests_skip_directories_that_pytest_does_not_enter() {
+    let p = projects(&[
+        ("pytest.ini", "[pytest]\n"),
+        ("node_modules/pkg/conftest.py", ""),
+        ("b/conftest.py", ""),
+        ("b/test_b.py", ""),
+    ]);
+    assert_eq!(p.session_conftests("b/test_b.py"), vec!["b/conftest.py"]);
+}
+
+#[test]
+fn session_conftests_follow_testpaths() {
+    let p = projects(&[
+        ("pytest.ini", "[pytest]\ntestpaths = tests\n"),
+        ("conftest.py", ""),
+        ("src/conftest.py", ""),
+        ("tests/conftest.py", ""),
+        ("tests/sub/conftest.py", ""),
+        ("tests/test_t.py", ""),
+    ]);
+    assert_eq!(
+        p.session_conftests("tests/test_t.py"),
+        vec!["conftest.py", "tests/conftest.py", "tests/sub/conftest.py"]
+    );
 }
 
 #[test]
@@ -94,6 +185,60 @@ fn plugin_modules_come_from_addopts_and_entry_points() {
         .map(|m| m.module.as_str())
         .collect();
     assert_eq!(modules, vec!["first.plugin", "second.mod", "third"]);
+}
+
+#[test]
+fn plugin_modules_come_from_setup_cfg_entry_points() {
+    let p = projects(&[
+        (
+            "setup.cfg",
+            "[options.entry_points]\npytest11 =\n    one = pkg.plug\n    two = pkg.other:hook [extra]\n",
+        ),
+        (
+            "tools/setup.cfg",
+            "[options.entry_points]\npytest11 = three = tools.plug\n",
+        ),
+    ]);
+    let modules: Vec<&str> = p
+        .plugin_modules()
+        .iter()
+        .map(|m| m.module.as_str())
+        .collect();
+    assert_eq!(modules, vec!["pkg.other", "pkg.plug", "tools.plug"]);
+}
+
+#[test]
+fn plugin_modules_come_from_poetry_plugins() {
+    let p = projects(&[(
+        "pyproject.toml",
+        "[tool.poetry.plugins.\"pytest11\"]\npoet = \"poet.plugin:hook\"\n",
+    )]);
+    assert_eq!(p.plugin_modules()[0].module, "poet.plugin");
+    assert_eq!(p.plugin_modules()[0].declared_in, "pyproject.toml");
+}
+
+#[test]
+fn setup_py_with_pytest11_gives_a_diagnostic() {
+    let p = projects(&[(
+        "setup.py",
+        "setup(entry_points={\"pytest11\": [\"p = pkg.plug\"]})\n",
+    )]);
+    assert_eq!(p.diagnostics()[0].file, "setup.py");
+    assert!(p.diagnostics()[0].reason.contains("pytest11"));
+}
+
+#[test]
+fn plugin_modules_keep_each_declaring_file() {
+    let p = projects(&[
+        ("pytest.ini", "[pytest]\naddopts = -p shared.plugin\n"),
+        ("a/pytest.ini", "[pytest]\naddopts = -p shared.plugin\n"),
+    ]);
+    let declared: Vec<&str> = p
+        .plugin_modules()
+        .iter()
+        .map(|m| m.declared_in.as_str())
+        .collect();
+    assert_eq!(declared, vec!["a/pytest.ini", "pytest.ini"]);
 }
 
 #[test]
