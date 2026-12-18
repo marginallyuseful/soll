@@ -62,8 +62,10 @@ fn non_literal_specifier_import_call_gives_an_unresolved_import_diagnostic() {
 
     assert_eq!(
         extraction.unresolved,
-        ["src/app.test.ts:2:3 cannot resolve 'import(name)' from 'src/app.test.ts': \
-          the specifier is not a string literal"]
+        [
+            "src/app.test.ts:2:3 cannot resolve 'import(name)' from 'src/app.test.ts': \
+          the specifier is not a string literal"
+        ]
     );
     assert!(extraction.dynamic_specifiers.is_empty());
 }
@@ -74,8 +76,10 @@ fn non_literal_specifier_template_with_substitution_gives_a_diagnostic() {
 
     assert_eq!(
         extraction.unresolved,
-        ["src/app.test.ts:1:39 cannot resolve 'import(`./${name}`)' from 'src/app.test.ts': \
-          the specifier is not a string literal"]
+        [
+            "src/app.test.ts:1:39 cannot resolve 'import(`./${name}`)' from 'src/app.test.ts': \
+          the specifier is not a string literal"
+        ]
     );
 }
 
@@ -100,7 +104,11 @@ fn non_literal_specifier_literal_calls_give_no_diagnostic() {
         "vi.mock(\"./a\", () => ({}));\nconst b = await import(\"./b\");\nconst c = await import(`./c`);\n",
     );
 
-    assert!(extraction.unresolved.is_empty(), "{:?}", extraction.unresolved);
+    assert!(
+        extraction.unresolved.is_empty(),
+        "{:?}",
+        extraction.unresolved
+    );
     assert_eq!(extraction.dynamic_specifiers, ["./a", "./b", "./c"]);
 }
 

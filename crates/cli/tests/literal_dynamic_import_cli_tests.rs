@@ -249,7 +249,12 @@ fn literal_dynamic_import_cli_affected_selects_the_importer_for_each_position() 
     let repository = synthetic_repository();
 
     assert_eq!(
-        unselected_targets(repository.path(), POSITIONS_TSX, "targets", &POSITION_TARGETS),
+        unselected_targets(
+            repository.path(),
+            POSITIONS_TSX,
+            "targets",
+            &POSITION_TARGETS
+        ),
         Vec::<String>::new()
     );
 }

@@ -4,6 +4,7 @@ use soll_core::annotations::{Annotations, TypeTag};
 use soll_core::{GhaJobInfo, SymbolFlow};
 use soll_facts::custom::bun_config::BunTestConfig;
 use soll_facts::custom::kotlin_spring_route::SpringRoute;
+use soll_facts::custom::non_literal::NonLiteralSpecifier;
 use soll_facts::custom::php_exports::PhpDeclaration;
 use soll_graph::reducer::builtins::barrel_classifier::BarrelInfo;
 use soll_jest_config::types::JestConfig;
@@ -73,6 +74,7 @@ fn deserialize_by_tag(tag: TypeTag, bytes: &[u8]) -> Option<serde_json::Value> {
         TypeTag::BunConfig => try_deser::<BunTestConfig>(bytes),
         TypeTag::VecSpringRoute => try_deser::<Vec<SpringRoute>>(bytes),
         TypeTag::VecKotlinDeclaration => try_deser::<Vec<KotlinDeclaration>>(bytes),
+        TypeTag::VecNonLiteralSpecifier => try_deser::<Vec<NonLiteralSpecifier>>(bytes),
         TypeTag::ContentHash8 => {
             let v: [u8; 8] = postcard::from_bytes(bytes).ok()?;
             let hex: String = v.iter().map(|b| format!("{b:02x}")).collect();

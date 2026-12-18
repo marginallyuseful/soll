@@ -73,8 +73,7 @@ vitest_mock_edge! {
     vitest_mock_edge_import_expression_path:
         r#"vi.mock(import("./x"), () => ({ load: vi.fn() }));"#,
     vitest_mock_edge_import_actual_in_factory:
-        r#"vi.mock("./y", async () => ({ ...(await vi.importActual("./x")) }));
-           vi.unmock("./y"); vi.doUnmock("./y");"#,
+        r#"vi.mock("./x", async () => ({ ...(await vi.importActual("./x")) }));"#,
     vitest_mock_edge_do_mock_in_test_callback:
         r#"describe("a", () => { it("b", async () => { vi.doMock("./x", () => ({})); }); });"#,
     vitest_mock_edge_mock_in_hook_array:
@@ -105,6 +104,14 @@ fn vitest_mock_edge_each_call_in_one_file_gives_an_edge() {
     "#;
     let (added, removed) = actions(source);
     assert_eq!(added, ["./a", "./b", "./c", "./d", "./e"]);
+    assert!(removed.is_empty(), "no edge is removed: {removed:?}");
+}
+
+#[test]
+fn vitest_mock_edge_import_actual_of_another_module_in_a_factory_gives_both_edges() {
+    let (added, removed) =
+        actions(r#"vi.mock("./y", async () => ({ ...(await vi.importActual("./x")) }));"#);
+    assert_eq!(added, ["./x", "./y"]);
     assert!(removed.is_empty(), "no edge is removed: {removed:?}");
 }
 
