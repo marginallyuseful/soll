@@ -49,6 +49,9 @@ pub enum UnresolvedReason {
     EmptyModuleName,
     /// The dots of a relative import go above each root that contains the importer.
     BeyondTopLevelPackage,
+    /// No root has the top-level name, but a package with that name is below a directory that
+    /// is not a root. A build setting that soll does not read can put that directory on `sys.path`.
+    PackageOutsideRoots,
 }
 
 impl fmt::Display for UnresolvedReason {
@@ -61,6 +64,9 @@ impl fmt::Display for UnresolvedReason {
             Self::BeyondTopLevelPackage => {
                 formatter.write_str("the relative import goes above the top-level package")
             }
+            Self::PackageOutsideRoots => formatter.write_str(
+                "the repository has a package with this name below a directory that is not a root",
+            ),
         }
     }
 }

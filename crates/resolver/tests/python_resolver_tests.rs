@@ -83,6 +83,18 @@ fn missing_module_with_compiled(
     }
 }
 
+fn package_outside_roots(files: &[&str]) -> PythonResolution {
+    package_outside_roots_with_compiled(files, &[])
+}
+
+fn package_outside_roots_with_compiled(files: &[&str], compiled: &[&str]) -> PythonResolution {
+    PythonResolution::Unresolved {
+        reason: UnresolvedReason::PackageOutsideRoots,
+        files: owned(files),
+        compiled: owned(compiled),
+    }
+}
+
 fn beyond_top_level_package() -> PythonResolution {
     PythonResolution::Unresolved {
         reason: UnresolvedReason::BeyondTopLevelPackage,
@@ -1504,6 +1516,237 @@ mod python_resolver {
         }
     }
 
+    mod package_outside_roots {
+        use super::*;
+
+        const PACKAGE_IN_A_LIBRARY_DIRECTORY: &[&str] = &[
+            "lib/pkg/__init__.py",
+            "lib/pkg/sub/__init__.py",
+            "lib/pkg/sub/m.py",
+            "lib/pkg/other.py",
+            "tests/t.py",
+        ];
+
+        #[test]
+        fn import_of_a_package_below_a_directory_that_is_not_a_root_is_unresolved() {
+            let repository = repository(&["lib/pkg/__init__.py", "tests/t.py"], REPOSITORY_ROOT);
+
+            assert_eq!(
+                repository.resolve("tests/t.py", "pkg", &[]),
+                package_outside_roots(&["lib/pkg/__init__.py"])
+            );
+        }
+
+        #[test]
+        fn returns_the_init_chain_and_the_leaf() {
+            let repository = repository(PACKAGE_IN_A_LIBRARY_DIRECTORY, REPOSITORY_ROOT);
+
+            assert_eq!(
+                repository.resolve("tests/t.py", "pkg.sub.m", &[]),
+                package_outside_roots(&[
+                    "lib/pkg/__init__.py",
+                    "lib/pkg/sub/__init__.py",
+                    "lib/pkg/sub/m.py"
+                ])
+            );
+        }
+
+        #[test]
+        fn returns_the_files_that_run_before_a_missing_module() {
+            let repository = repository(PACKAGE_IN_A_LIBRARY_DIRECTORY, REPOSITORY_ROOT);
+
+            assert_eq!(
+                repository.resolve("tests/t.py", "pkg.sub.missing", &[]),
+                package_outside_roots(&["lib/pkg/__init__.py", "lib/pkg/sub/__init__.py"])
+            );
+        }
+
+        #[test]
+        fn returns_the_files_of_each_candidate_directory() {
+            let repository = repository(
+                &[
+                    "lib/pkg/__init__.py",
+                    "vendor/pkg/__init__.py",
+                    "vendor/pkg/m.py",
+                ],
+                REPOSITORY_ROOT,
+            );
+
+            assert_eq!(
+                repository.resolve("tests/t.py", "pkg.m", &[]),
+                package_outside_roots(&[
+                    "lib/pkg/__init__.py",
+                    "vendor/pkg/__init__.py",
+                    "vendor/pkg/m.py"
+                ])
+            );
+        }
+
+        #[test]
+        fn returns_the_submodule_of_a_from_import_name() {
+            let repository = repository(PACKAGE_IN_A_LIBRARY_DIRECTORY, REPOSITORY_ROOT);
+
+            assert_eq!(
+                repository.resolve("tests/t.py", "pkg", &["other", "attribute"]),
+                package_outside_roots(&["lib/pkg/__init__.py", "lib/pkg/other.py"])
+            );
+        }
+
+        #[test]
+        fn returns_each_submodule_of_a_star_import() {
+            let repository = repository(PACKAGE_IN_A_LIBRARY_DIRECTORY, REPOSITORY_ROOT);
+
+            assert_eq!(
+                repository.resolve_star("tests/t.py", "pkg"),
+                package_outside_roots(&[
+                    "lib/pkg/__init__.py",
+                    "lib/pkg/other.py",
+                    "lib/pkg/sub/__init__.py"
+                ])
+            );
+        }
+
+        #[test]
+        fn applies_to_a_module_target_an_attribute_target_and_a_main_module() {
+            let repository = repository(PACKAGE_IN_A_LIBRARY_DIRECTORY, REPOSITORY_ROOT);
+
+            assert_eq!(
+                repository.resolve_module_target("tests/t.py", "pkg.other"),
+                package_outside_roots(&["lib/pkg/__init__.py", "lib/pkg/other.py"])
+            );
+            assert_eq!(
+                repository.resolve_string_target("tests/t.py", "pkg.other.function"),
+                package_outside_roots(&["lib/pkg/__init__.py", "lib/pkg/other.py"])
+            );
+            assert_eq!(
+                repository.resolve_main_module("tests/t.py", "pkg.sub"),
+                package_outside_roots(&["lib/pkg/__init__.py", "lib/pkg/sub/__init__.py"])
+            );
+        }
+
+        #[test]
+        fn returns_the_compiled_candidates_of_the_package() {
+            let repository = repository(
+                &["lib/pkg/__init__.py", "lib/pkg/fast.so", "lib/pkg/fast.py"],
+                REPOSITORY_ROOT,
+            );
+
+            assert_eq!(
+                repository.resolve("tests/t.py", "pkg.fast", &[]),
+                package_outside_roots_with_compiled(
+                    &["lib/pkg/__init__.py", "lib/pkg/fast.py"],
+                    &["lib/pkg/fast.so"]
+                )
+            );
+        }
+
+        #[test]
+        fn skips_the_init_of_the_package_chain_of_the_importer() {
+            let repository = repository(
+                &["lib/pkg/__init__.py", "lib/pkg/a.py", "lib/pkg/b.py"],
+                REPOSITORY_ROOT,
+            );
+
+            assert_eq!(
+                repository.resolve("lib/pkg/a.py", "pkg.b", &[]),
+                package_outside_roots(&["lib/pkg/b.py"])
+            );
+        }
+
+        #[test]
+        fn leaves_a_standard_library_name_external() {
+            let repository = repository(
+                &["tools/json/__init__.py", "tools/json/m.py"],
+                REPOSITORY_ROOT,
+            );
+
+            assert_eq!(
+                repository.resolve("tests/t.py", "json", &[]),
+                external("json")
+            );
+            assert_eq!(
+                repository.resolve("tests/t.py", "json.decoder", &["JSONDecoder"]),
+                external("json")
+            );
+        }
+
+        #[test]
+        fn leaves_a_package_in_a_skipped_directory_external() {
+            for tracked in [
+                ".venv/lib/python3.13/site-packages/pkg/__init__.py",
+                "env/lib/python3.13/site-packages/pkg/__init__.py",
+                "node_modules/tool/pkg/__init__.py",
+                ".hidden/pkg/__init__.py",
+                "tools/.cache/pkg/__init__.py",
+            ] {
+                let repository = repository(&[tracked], REPOSITORY_ROOT);
+
+                assert_eq!(
+                    repository.resolve("tests/t.py", "pkg", &[]),
+                    external("pkg"),
+                    "{tracked}"
+                );
+            }
+        }
+
+        #[test]
+        fn leaves_a_module_file_and_a_directory_without_init_external() {
+            let repository = repository(
+                &[
+                    "lib/single.py",
+                    "lib/namespace/part.py",
+                    "lib/pkg/__init__.pyi",
+                ],
+                REPOSITORY_ROOT,
+            );
+
+            for name in ["single", "namespace", "pkg"] {
+                assert_eq!(
+                    repository.resolve("tests/t.py", name, &[]),
+                    external(name),
+                    "{name}"
+                );
+            }
+        }
+
+        #[test]
+        fn does_not_change_an_import_that_a_root_resolves() {
+            let repository = repository(
+                &["lib/pkg/__init__.py", "vendor/pkg/__init__.py"],
+                &["", "lib"],
+            );
+
+            assert_eq!(
+                repository.resolve("tests/t.py", "pkg", &[]),
+                files(&["lib/pkg/__init__.py"])
+            );
+            assert_eq!(
+                repository.resolve("tests/t.py", "pkg.missing", &[]),
+                missing_module("pkg.missing", &["lib/pkg/__init__.py"])
+            );
+        }
+
+        #[test]
+        fn does_not_change_a_package_that_is_directly_below_a_root() {
+            let repository = repository(&["lib/pkg/__init__.py"], &["", "lib"]);
+
+            assert_eq!(
+                repository.resolve("tests/t.py", "pkg", &[]),
+                files(&["lib/pkg/__init__.py"])
+            );
+        }
+
+        #[test]
+        fn does_not_change_a_name_without_a_package() {
+            let repository = repository(PACKAGE_IN_A_LIBRARY_DIRECTORY, REPOSITORY_ROOT);
+
+            assert_eq!(
+                repository.resolve("tests/t.py", "requests", &[]),
+                external("requests")
+            );
+        }
+    }
+
     mod unresolved_reason {
         use super::*;
 
@@ -1524,6 +1767,14 @@ mod python_resolver {
             assert_eq!(
                 UnresolvedReason::EmptyModuleName.to_string(),
                 "the module name is empty"
+            );
+        }
+
+        #[test]
+        fn names_the_package_outside_the_roots() {
+            assert_eq!(
+                UnresolvedReason::PackageOutsideRoots.to_string(),
+                "the repository has a package with this name below a directory that is not a root"
             );
         }
 

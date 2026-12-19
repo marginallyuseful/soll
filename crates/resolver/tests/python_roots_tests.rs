@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use soll_core::{ErrorCode, MemoryFs};
-use soll_resolver::python::{PythonResolution, PythonResolver};
+use soll_resolver::python::{PythonResolution, PythonResolver, UnresolvedReason};
 use soll_resolver::python_index::{PythonModuleIndex, PythonRoots};
 
 struct Layout {
@@ -247,6 +247,16 @@ const HATCH_TABLE_PATHS: [&str; 2] = ["tool.hatch.build", "tool.hatch.build.targ
 
 const HATCH_SOURCES_WITH_A_NORMALIZED_PREFIX: [(&str, &str); 3] =
     [("lib", "."), ("lib/pkg", "pkg/"), ("lib/pkg", "./pkg")];
+
+const HATCHLING_PYPROJECT: &str = r#"
+[build-system]
+build-backend = "hatchling.build"
+"#;
+
+const HATCH_TOML_WHEEL_PACKAGES: &str = r#"
+[build.targets.wheel]
+packages = ["lib/pkg"]
+"#;
 
 const BUILD_BACKEND_THAT_SOLL_DOES_NOT_READ: &str = r#"
 [build-system]
@@ -1033,6 +1043,29 @@ mod python_roots {
                 assert!(layout.discovered.diagnostics.is_empty(), "{pyproject}");
             }
         }
+    }
+
+    #[test]
+    fn package_below_a_directory_that_is_not_a_root_is_unresolved() {
+        let layout = discover(
+            &[
+                ("pyproject.toml", HATCHLING_PYPROJECT),
+                ("hatch.toml", HATCH_TOML_WHEEL_PACKAGES),
+                ("lib/pkg/__init__.py", ""),
+                ("tests/t.py", ""),
+            ],
+            NO_EXTRA_ROOTS,
+        );
+
+        assert_eq!(layout.roots(), [""]);
+        assert_eq!(
+            layout.resolve("tests/t.py", "pkg"),
+            PythonResolution::Unresolved {
+                reason: UnresolvedReason::PackageOutsideRoots,
+                files: vec!["lib/pkg/__init__.py".to_string()],
+                compiled: Vec::new(),
+            }
+        );
     }
 
     #[test]
