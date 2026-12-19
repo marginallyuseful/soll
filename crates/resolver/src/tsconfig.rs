@@ -356,3 +356,98 @@ impl TsconfigStore {
         None
     }
 }
+
+#[derive(Default, Clone)]
+struct ImportElision {
+    verbatim_module_syntax: Option<bool>,
+    preserve_value_imports: Option<bool>,
+    preserve_unused_imports: Option<bool>,
+    unreadable: bool,
+}
+
+impl ImportElision {
+    fn over(self, parent: ImportElision) -> ImportElision {
+        ImportElision {
+            verbatim_module_syntax: self
+                .verbatim_module_syntax
+                .or(parent.verbatim_module_syntax),
+            preserve_value_imports: self
+                .preserve_value_imports
+                .or(parent.preserve_value_imports),
+            preserve_unused_imports: self
+                .preserve_unused_imports
+                .or(parent.preserve_unused_imports),
+            unreadable: self.unreadable || parent.unreadable,
+        }
+    }
+}
+
+fn read_import_elision(tsconfig_path: &Path, vfs: &dyn Vfs, depth: usize) -> ImportElision {
+    let unreadable = ImportElision {
+        unreadable: true,
+        ..ImportElision::default()
+    };
+    if depth >= MAX_EXTENDS_DEPTH {
+        return unreadable;
+    }
+    let Ok(content) = vfs.read_to_string(tsconfig_path) else {
+        return unreadable;
+    };
+    let Ok(raw) =
+        serde_json::from_str::<serde_json::Value>(&soll_core::jsonc::strip_jsonc(&content))
+    else {
+        return unreadable;
+    };
+    let dir = tsconfig_path.parent().unwrap_or(Path::new("."));
+
+    let extended: Vec<&str> = match raw.get("extends") {
+        Some(serde_json::Value::String(s)) => vec![s.as_str()],
+        Some(serde_json::Value::Array(items)) => items.iter().filter_map(|v| v.as_str()).collect(),
+        _ => Vec::new(),
+    };
+    let mut inherited = ImportElision::default();
+    for spec in extended {
+        let parent = if spec.starts_with('.') || spec.starts_with('/') {
+            let mut target = normalize_path(&dir.join(spec));
+            if target.extension().is_none_or(|e| e != "json") {
+                target.set_extension("json");
+            }
+            read_import_elision(&target, vfs, depth + 1)
+        } else {
+            unreadable.clone()
+        };
+        inherited = parent.over(inherited);
+    }
+
+    let options = raw.get("compilerOptions");
+    let flag = |name: &str| options.and_then(|o| o.get(name)).and_then(|v| v.as_bool());
+    let local = ImportElision {
+        verbatim_module_syntax: flag("verbatimModuleSyntax"),
+        preserve_value_imports: flag("preserveValueImports"),
+        preserve_unused_imports: options
+            .and_then(|o| o.get("importsNotUsedAsValues"))
+            .and_then(|v| v.as_str())
+            .map(|v| v.eq_ignore_ascii_case("preserve") || v.eq_ignore_ascii_case("error")),
+        unreadable: false,
+    };
+    local.over(inherited)
+}
+
+pub fn keeps_inline_type_imports(from_file: &Path, vfs: &dyn Vfs) -> bool {
+    let mut dir = from_file.parent().map(Path::to_path_buf);
+    while let Some(current) = dir {
+        let candidate = current.join("tsconfig.json");
+        if vfs.is_file(&candidate) {
+            let elision = read_import_elision(&candidate, vfs, 0);
+            return elision.unreadable
+                || elision.verbatim_module_syntax == Some(true)
+                || elision.preserve_value_imports == Some(true)
+                || elision.preserve_unused_imports == Some(true);
+        }
+        dir = match current.parent() {
+            Some(parent) if parent != current => Some(parent.to_path_buf()),
+            _ => None,
+        };
+    }
+    false
+}
