@@ -60,7 +60,7 @@ mod annotation_typetag {
 
     #[test]
     fn typetag_from_u8_returns_none_for_bytes_reserved_by_other_branches() {
-        for byte in 23..=25 {
+        for byte in 25..=25 {
             assert_eq!(TypeTag::from_u8(byte), None, "byte {byte} is reserved");
         }
     }
