@@ -776,3 +776,164 @@ mod a_shell_cd_segment {
         assert!(words.contains(&"examples".to_string()), "{words:?}");
     }
 }
+
+fn shell_refs(command: &str) -> Vec<(PythonPathKind, PythonPathAnchor, String)> {
+    parse(&format!(
+        "import subprocess\nsubprocess.run(\"{command}\", shell=True)\n"
+    ))
+    .path_refs()
+}
+
+fn assert_shell_refs(command: &str, expected: &[&str]) {
+    let refs = shell_refs(command);
+    for file in expected {
+        assert!(
+            refs.contains(&path(Subprocess, Cwd, file)),
+            "{command}: {file} missing in {refs:?}"
+        );
+    }
+}
+
+mod a_shell_cd_combination {
+    use super::*;
+
+    #[test]
+    fn after_a_failed_cd_runs_in_the_directory_before_it() {
+        assert_shell_refs(
+            "cd build || cd other && python run.py",
+            &["other/run.py", "run.py"],
+        );
+        assert_shell_refs(
+            "cd build 2>/dev/null || cd other; python run.py",
+            &["other/run.py", "run.py"],
+        );
+        assert_shell_refs(
+            "cd build || true; cd sub && python run.py",
+            &["sub/run.py", "run.py"],
+        );
+        assert_shell_refs("cd a && cd b || python run.py", &["a/run.py", "run.py"]);
+        assert_shell_refs(
+            "cd a || cd b || cd c; python run.py",
+            &["a/run.py", "b/run.py", "c/run.py", "run.py"],
+        );
+    }
+
+    #[test]
+    fn with_each_operator_runs_in_each_combination() {
+        for operator in ["&&", "||", ";", "|", "&", "\\n"] {
+            assert_shell_refs(
+                &format!("cd a {operator} cd b {operator} python run.py"),
+                &["a/run.py", "b/run.py", "a/b/run.py", "run.py"],
+            );
+        }
+    }
+
+    #[test]
+    fn with_more_than_four_cd_words_gives_an_unbounded_site() {
+        let parsed = parse(
+            "import subprocess\nsubprocess.run(\"cd a; cd b; cd c; cd d; cd e; python run.py\", shell=True)\n",
+        );
+        assert!(parsed
+            .path_refs()
+            .contains(&path(Subprocess, Cwd, "run.py")));
+        assert!(parsed
+            .sites()
+            .contains(&(SubprocessUnresolved, Some(PythonSiteClass::Unbounded))));
+    }
+}
+
+mod a_shell_redirection {
+    use super::*;
+
+    #[test]
+    fn skips_the_word_after_a_bare_operator() {
+        for command in [
+            "cd > /dev/null examples && python run.py",
+            "cd 2> /dev/null examples && python run.py",
+            "cd examples>/dev/null && python run.py",
+        ] {
+            assert_shell_refs(command, &["examples/run.py", "run.py"]);
+        }
+    }
+
+    #[test]
+    fn ends_the_word_before_it() {
+        assert_eq!(
+            shell_refs("python run.py>out"),
+            vec![path(Subprocess, Cwd, "run.py")]
+        );
+    }
+
+    #[test]
+    fn is_not_a_program_word() {
+        let parsed = parse(
+            "import subprocess\nsubprocess.run(\"cd examples 2>&1 && cd > /dev/null b &>/dev/null\", shell=True)\n",
+        );
+        let words = programs(&parsed);
+        for word in ["2>&1", ">", "&>/dev/null"] {
+            assert!(!words.contains(&word.to_string()), "{word}: {words:?}");
+        }
+    }
+}
+
+mod a_shell_cd_after_a_keyword {
+    use super::*;
+
+    #[test]
+    fn moves_the_script() {
+        for command in [
+            "{ cd examples; } && python run.py",
+            "if cd examples; then python run.py; fi",
+            "! cd examples || python run.py; python run.py",
+            "while true; do cd examples; python run.py; done",
+        ] {
+            assert_shell_refs(command, &["examples/run.py", "run.py"]);
+        }
+    }
+}
+
+mod a_command_substitution {
+    use super::*;
+
+    #[test]
+    fn runs_the_script() {
+        for command in ["echo $(python scripts/x.py)", "echo `python scripts/x.py`"] {
+            assert_shell_refs(command, &["scripts/x.py"]);
+        }
+    }
+}
+
+mod an_f_string_with_a_file_anchor {
+    use super::*;
+
+    const HERE: &str =
+        "from pathlib import Path\nimport subprocess, sys\nHERE = Path(__file__).parent\n";
+
+    #[test]
+    fn in_a_shell_string_is_recorded() {
+        let parsed = parse(&format!(
+            "{HERE}subprocess.run(f\"python scripts/x.py {{HERE}}/golden.txt\", shell=True)\n"
+        ));
+        let refs = parsed.path_refs();
+        assert!(
+            refs.contains(&path(Subprocess, FileDir, "golden.txt")),
+            "{refs:?}"
+        );
+        assert!(
+            refs.contains(&path(Subprocess, Cwd, "scripts/x.py")),
+            "{refs:?}"
+        );
+    }
+
+    #[test]
+    fn in_an_argv_list_is_recorded() {
+        let parsed = parse(&format!(
+            "{HERE}subprocess.run([\"diff\", f\"{{HERE}}/golden.txt\", \"out\"])\n"
+        ));
+        let refs = parsed.path_refs();
+        assert!(
+            refs.contains(&path(Subprocess, FileDir, "golden.txt")),
+            "{refs:?}"
+        );
+    }
+}
