@@ -236,14 +236,30 @@ mod python_computed_imports {
         );
     }
 
+    fn dynamic_imports(parsed: &python_support::Parsed) -> Vec<String> {
+        parsed
+            .imports()
+            .into_iter()
+            .filter(|import| import.is_dynamic)
+            .map(|import| import.specifier)
+            .collect()
+    }
+
     #[test]
-    fn name_from_a_tuple_literal_loop_is_bounded_by_the_table() {
+    fn name_from_a_tuple_literal_loop_gives_a_record_for_each_element() {
         let source = "def f():\n    for n in (\"x.a\", \"x.b\"):\n        import_module(n)\n";
         let parsed = parse(source);
-        assert_eq!(
-            parsed.site_class(PythonSiteKind::ComputedImport),
-            bounded_table(&["x.a", "x.b"])
-        );
+        assert_eq!(dynamic_imports(&parsed), vec!["x.a", "x.b"]);
+        assert!(parsed.sites().is_empty(), "{:?}", parsed.sites());
+    }
+
+    #[test]
+    fn name_bound_from_a_tuple_literal_loop_target_gives_a_record_for_each_element() {
+        let source =
+            "def f():\n    for n in (\"x.a\", \"x.b\"):\n        m = n\n        import_module(m)\n";
+        let parsed = parse(source);
+        assert_eq!(dynamic_imports(&parsed), vec!["x.a", "x.b"]);
+        assert!(parsed.sites().is_empty(), "{:?}", parsed.sites());
     }
 
     #[test]

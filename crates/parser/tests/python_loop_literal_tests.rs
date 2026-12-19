@@ -84,6 +84,33 @@ fn two_loops_with_the_same_target_give_records_for_each_loop() {
 }
 
 #[test]
+fn name_bound_from_the_target_in_the_body_gives_a_record_for_each_element() {
+    let parsed = parse(&format!(
+        "{ROOT}def test_x():\n    for name in (\"a.toml\", \"b.toml\"):\n        path = ROOT / name\n        path.read_text()\n"
+    ));
+    assert_eq!(reads(&parsed), vec!["a.toml", "b.toml"]);
+    assert_eq!(unbounded(&parsed), 0, "{:?}", parsed.sites());
+}
+
+#[test]
+fn name_bound_from_the_target_at_module_level_gives_a_record_for_each_element() {
+    let parsed = parse(&format!(
+        "{ROOT}for name in (\"a.toml\", \"b.toml\"):\n    path = ROOT / name\n    open(path)\n"
+    ));
+    assert_eq!(reads(&parsed), vec!["a.toml", "b.toml"]);
+    assert_eq!(unbounded(&parsed), 0, "{:?}", parsed.sites());
+}
+
+#[test]
+fn name_read_twice_in_the_body_keeps_a_record_for_each_element() {
+    let parsed = parse(&format!(
+        "{ROOT}def test_x():\n    for name in (\"a.toml\", \"b.toml\"):\n        path = ROOT / name\n        path.read_text()\n        open(path)\n"
+    ));
+    assert_eq!(reads(&parsed), vec!["a.toml", "b.toml"]);
+    assert_eq!(unbounded(&parsed), 0, "{:?}", parsed.sites());
+}
+
+#[test]
 fn element_from_the_environment_stays_unbounded() {
     let parsed = parse(&format!(
         "import os\n{ROOT}def test_x():\n    for name in (\"a.toml\", os.environ[\"NAME\"]):\n        (ROOT / name).read_text()\n"

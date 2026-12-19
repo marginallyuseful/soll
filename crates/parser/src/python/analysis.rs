@@ -194,25 +194,32 @@ impl<'t> Analysis<'t> {
     }
 
     /// Gives the stored result of a name or evaluates it once.
-    /// Inside a helper frame a parameter has a bound argument, so the memo is not used there.
+    /// A helper frame, a loop pass and a temporary fixture parameter change the value of a name,
+    /// so the memo is used only when none of them is active.
     pub(super) fn remembered<R: Clone>(
         &self,
         memo: &NameMemo<'t, R>,
         key: NameKey<'t>,
         evaluate: impl FnOnce() -> R,
     ) -> R {
-        let is_outside_frames = self.frames.borrow().is_empty();
-        if is_outside_frames {
+        let is_context_free = self.is_context_free();
+        if is_context_free {
             if let Some(result) = memo.results.borrow().get(&key) {
                 return result.clone();
             }
         }
         let cuts = self.cuts.get();
         let result = evaluate();
-        if is_outside_frames && self.cuts.get() == cuts {
+        if is_context_free && self.cuts.get() == cuts {
             memo.results.borrow_mut().insert(key, result.clone());
         }
         result
+    }
+
+    fn is_context_free(&self) -> bool {
+        self.frames.borrow().is_empty()
+            && self.loop_elements.borrow().is_empty()
+            && self.temporary_parameter.borrow().is_none()
     }
 
     /// Counts the visit of one binding and tells if the budget of the file allows it.
