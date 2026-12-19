@@ -461,7 +461,7 @@ impl CachedGraphBuilder {
             None
         };
         let collector_fp = effective_fingerprint(&registry_fp, versioned_source_hash);
-        let resolved_manifest = self.git_cache.as_ref().and_then(|gc| {
+        let mut resolved_manifest = self.git_cache.as_ref().and_then(|gc| {
             gc.resolve_manifest(100, CACHE_SCHEMA_VERSION, &collector_fp, config_hash)
         });
         phases.manifest_load_us = since_us(manifest_start);
@@ -521,7 +521,7 @@ impl CachedGraphBuilder {
         }
 
         if working_tree_matches_index == Some(true) {
-            if let Some(ref m) = resolved_manifest {
+            if let Some(m) = resolved_manifest.as_mut() {
                 if m.changed_since.is_none() {
                     if let Some(ref graph_bytes) = m.graph_bytes {
                         if let Ok(graph_cache) =
@@ -529,6 +529,7 @@ impl CachedGraphBuilder {
                         {
                             if graph_cache.invalidation_key == graph_inv_key {
                                 let (graph, interner) = graph_from_cached(&graph_cache);
+                                let content_hashes = std::mem::take(&mut m.entries);
                                 phases.graph_cache_us = since_us(graph_cache_start);
                                 let result = GraphBuildResult {
                                     graph,
@@ -536,7 +537,7 @@ impl CachedGraphBuilder {
                                     diagnostics: DiagnosticBag::new(),
                                     interner,
                                     parse_timing: ParseTimingProfile::default(),
-                                    content_hashes: Vec::new(),
+                                    content_hashes,
                                 };
                                 let total_ms = total_start.elapsed().as_millis() as u64;
                                 let total_us = since_us(total_start);
