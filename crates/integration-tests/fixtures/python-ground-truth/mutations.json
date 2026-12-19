@@ -1316,8 +1316,7 @@
     "kind": "raise-at-import",
     "find": "\"\"\"tests_support/extra.py module.\"\"\"",
     "replace": "\"\"\"tests_support/extra.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
-    "pattern": 37,
-    "gap": "test-order"
+    "pattern": 37
   },
   {
     "id": "rename-extra-fixture",
@@ -1325,8 +1324,7 @@
     "kind": "rename-symbol",
     "find": "def extra_value(",
     "replace": "def extra_value_renamed(",
-    "pattern": 37,
-    "gap": "test-order"
+    "pattern": 37
   },
   {
     "id": "rename-plugins-a-list",
@@ -1560,11 +1558,10 @@
   {
     "id": "raise-extra-autouse",
     "file": "tests_support/extra.py",
-    "kind": "raise-at-import",
+    "kind": "raise-at-call",
     "find": "def extra_session_guard():\n    return None",
     "replace": "def extra_session_guard():\n    raise RuntimeError(\"mutation: autouse fixture failure\")",
-    "pattern": 44,
-    "gap": "test-order"
+    "pattern": 44
   },
   {
     "id": "raise-src-opt-fast",
@@ -1630,5 +1627,119 @@
     "find": "\"\"\"src/prefixpkg/Worker.py module.\"\"\"",
     "replace": "\"\"\"src/prefixpkg/Worker.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
     "pattern": 51
+  },
+  {
+    "id": "raise-src-concat-plugins-p-two",
+    "file": "src/concat/plugins/p_two.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"src/concat/plugins/p_two.py module.\"\"\"",
+    "replace": "\"\"\"src/concat/plugins/p_two.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 48
+  },
+  {
+    "id": "break-helpers-doc-expected",
+    "file": "tests/helpers_doc.py",
+    "kind": "break-return",
+    "find": ">>> add(1, 2)\n3",
+    "replace": ">>> add(1, 2)\n4",
+    "pattern": 52
+  },
+  {
+    "id": "break-doc-tests-conftest-expected",
+    "file": "tests/doc_tests/conftest.py",
+    "kind": "break-return",
+    "find": ">>> add(1, 2)\n3",
+    "replace": ">>> add(1, 2)\n4",
+    "pattern": 52
+  },
+  {
+    "id": "raise-src-comppkg-mod",
+    "file": "src/comppkg/mod.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"src/comppkg/mod.py module.\"\"\"",
+    "replace": "\"\"\"src/comppkg/mod.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 53
+  },
+  {
+    "id": "raise-scripts-calc",
+    "file": "scripts/calc.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"scripts/calc.py module.\"\"\"",
+    "replace": "\"\"\"scripts/calc.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 54
+  },
+  {
+    "id": "raise-loadable-shout",
+    "file": "loadable/shout.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"loadable/shout.py module.\"\"\"",
+    "replace": "\"\"\"loadable/shout.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 55
+  },
+  {
+    "id": "raise-scripts-exec-body",
+    "file": "scripts/exec_body.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"scripts/exec_body.py module.\"\"\"",
+    "replace": "\"\"\"scripts/exec_body.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 56
+  },
+  {
+    "id": "raise-scripts-report",
+    "file": "scripts/report.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"scripts/report.py module.\"\"\"",
+    "replace": "\"\"\"scripts/report.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 57
+  },
+  {
+    "id": "raise-src-envimp-backend",
+    "file": "src/envimp/backend.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"src/envimp/backend.py module.\"\"\"",
+    "replace": "\"\"\"src/envimp/backend.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 58
+  },
+  {
+    "id": "corrupt-data-unresolved",
+    "file": "data/unresolved.json",
+    "kind": "corrupt-data",
+    "find": "{\"limit\": 9}",
+    "replace": "{\"limit\": 9",
+    "pattern": 59
+  },
+  {
+    "id": "raise-localplug-plugin",
+    "file": "localplug/src/localplug_mod/plugin.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"localplug/src/localplug_mod/plugin.py module.\"\"\"",
+    "replace": "\"\"\"localplug/src/localplug_mod/plugin.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 60
+  },
+  {
+    "id": "break-localplug-value",
+    "file": "localplug/src/localplug_mod/plugin.py",
+    "kind": "break-return",
+    "find": "return 7",
+    "replace": "return 8",
+    "pattern": 60
+  },
+  {
+    "id": "config-python-files-test-prefix",
+    "file": "pyproject.toml",
+    "kind": "break-return",
+    "find": "testpaths = [\"tests\", \"docs\"]",
+    "replace": "testpaths = [\"tests\", \"docs\"]\npython_files = [\"test_*.py\"]",
+    "pattern": 62,
+    "gap": "config-change"
+  },
+  {
+    "id": "config-norecursedirs-side-b",
+    "file": "pyproject.toml",
+    "kind": "break-return",
+    "find": "testpaths = [\"tests\", \"docs\"]",
+    "replace": "testpaths = [\"tests\", \"docs\"]\nnorecursedirs = [\"side_b_tests\"]",
+    "pattern": 62,
+    "gap": "config-change"
   }
 ]
