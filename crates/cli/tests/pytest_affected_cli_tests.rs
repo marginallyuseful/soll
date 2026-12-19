@@ -217,16 +217,14 @@ fn assert_each_project_runs_all(run: &PytestRun, rootdirs: &[&str], deleted: &st
     for project in projects {
         assert_eq!(project["runAll"], true, "{project}");
         assert_eq!(project["cwd"], project["rootdir"], "{project}");
+        let settings = if project["config"].is_null() {
+            json!(["--rootdir", ".", "--confcutdir", "."])
+        } else {
+            json!(["--rootdir", "."])
+        };
         assert_eq!(
             project["args"].as_array().map(|args| &args[2..]),
-            Some(
-                &[
-                    json!("--rootdir"),
-                    json!("."),
-                    json!("--confcutdir"),
-                    json!(".")
-                ][..]
-            ),
+            settings.as_array().map(Vec::as_slice),
             "{project}"
         );
         assert_eq!(
@@ -270,7 +268,7 @@ fn conftest_above_a_nested_config_selects_the_test_in_the_entry_of_each_config()
                     "cwd": ".",
                     "runAll": false,
                     "testFiles": ["sub/tests/test_x.py"],
-                    "args": ["-c","pytest.ini","--rootdir",".","--confcutdir",".","sub/tests/test_x.py"],
+                    "args": ["-c","pytest.ini","--rootdir",".","sub/tests/test_x.py"],
                     "reasons": [],
                 },
                 {
@@ -279,7 +277,7 @@ fn conftest_above_a_nested_config_selects_the_test_in_the_entry_of_each_config()
                     "cwd": "sub",
                     "runAll": false,
                     "testFiles": ["tests/test_x.py"],
-                    "args": ["-c","pytest.ini","--rootdir",".","--confcutdir",".","tests/test_x.py"],
+                    "args": ["-c","pytest.ini","--rootdir",".","tests/test_x.py"],
                     "reasons": [],
                 },
             ],
@@ -319,7 +317,7 @@ fn root_config_with_testpaths_lists_no_test_that_its_run_does_not_collect() {
                     "cwd": ".",
                     "runAll": false,
                     "testFiles": [],
-                    "args": ["-c","pytest.ini","--rootdir",".","--confcutdir","."],
+                    "args": ["-c","pytest.ini","--rootdir","."],
                     "reasons": [],
                 },
                 {
@@ -328,7 +326,7 @@ fn root_config_with_testpaths_lists_no_test_that_its_run_does_not_collect() {
                     "cwd": "services/api",
                     "runAll": false,
                     "testFiles": ["tests/test_orders.py"],
-                    "args": ["-c","pytest.ini","--rootdir",".","--confcutdir",".","tests/test_orders.py"],
+                    "args": ["-c","pytest.ini","--rootdir",".","tests/test_orders.py"],
                     "reasons": [],
                 },
             ],
@@ -371,7 +369,7 @@ fn default_session_at_the_root_has_its_own_entry_next_to_a_nested_config() {
                     "cwd": "sub",
                     "runAll": false,
                     "testFiles": [],
-                    "args": ["-c","pytest.ini","--rootdir",".","--confcutdir","."],
+                    "args": ["-c","pytest.ini","--rootdir","."],
                     "reasons": [],
                 },
             ],
@@ -412,7 +410,7 @@ fn root_conftest_change_selects_a_test_below_a_nested_pyproject_in_the_default_r
                     "cwd": "packages/a",
                     "runAll": false,
                     "testFiles": ["tests/test_a.py"],
-                    "args": ["-c","pyproject.toml","--rootdir",".","--confcutdir",".","tests/test_a.py"],
+                    "args": ["-c","pyproject.toml","--rootdir",".","tests/test_a.py"],
                     "reasons": [],
                 },
             ],
@@ -446,7 +444,7 @@ fn pytest_ini_change_selects_the_tests_of_its_project() {
                     "cwd": "services/api",
                     "runAll": false,
                     "testFiles": ["tests/test_orders.py","tests/unit/test_tax.py"],
-                    "args": ["-c","pytest.ini","--rootdir",".","--confcutdir",".","tests/test_orders.py","tests/unit/test_tax.py"],
+                    "args": ["-c","pytest.ini","--rootdir",".","tests/test_orders.py","tests/unit/test_tax.py"],
                     "reasons": [],
                 },
                 {
@@ -455,7 +453,7 @@ fn pytest_ini_change_selects_the_tests_of_its_project() {
                     "cwd": "services/web",
                     "runAll": false,
                     "testFiles": [],
-                    "args": ["-c","pyproject.toml","--rootdir",".","--confcutdir","."],
+                    "args": ["-c","pyproject.toml","--rootdir","."],
                     "reasons": [],
                 },
             ],
@@ -494,7 +492,7 @@ fn nested_config_with_testpaths_outside_its_rootdir_lists_the_test_in_its_entry(
                     "cwd": "services/api",
                     "runAll": false,
                     "testFiles": ["../lib/tests/test_lib.py"],
-                    "args": ["-c","pytest.ini","--rootdir",".","--confcutdir",".","../lib/tests/test_lib.py"],
+                    "args": ["-c","pytest.ini","--rootdir",".","../lib/tests/test_lib.py"],
                     "reasons": [],
                 },
             ],
@@ -533,7 +531,7 @@ fn run_all_args_have_no_file_argument() {
                     "cwd": "services/api",
                     "runAll": true,
                     "testFiles": [],
-                    "args": ["-c","pytest.ini","--rootdir",".","--confcutdir","."],
+                    "args": ["-c","pytest.ini","--rootdir","."],
                     "reasons": [{"kind": "deletedFile", "path": "services/api/gone.py"}],
                 },
             ],
@@ -645,6 +643,98 @@ fn repository_without_a_config_has_one_project_at_the_root() {
 }
 
 #[test]
+fn session_conftest_outside_the_chain_of_the_selected_test_is_an_argument() {
+    let repository = repository_with(&[
+        ("pytest.ini", EMPTY_PYTEST_INI),
+        (
+            "tools/conftest.py",
+            "import pytest\n\n\ndef pytest_collection_modifyitems(items):\n    for item in items:\n        item.add_marker(pytest.mark.filterwarnings(\"error\"))\n",
+        ),
+        (
+            "tests/test_root.py",
+            "import warnings\n\n\ndef test_root():\n    warnings.warn(\"old\", DeprecationWarning)\n",
+        ),
+    ]);
+
+    let run = affected_by(repository.path(), "tests/test_root.py");
+
+    assert_eq!(run.test_files(ROOT), ["tests/test_root.py"]);
+    assert_eq!(
+        run.project(ROOT)["args"],
+        json!([
+            "-c",
+            "pytest.ini",
+            "--rootdir",
+            ".",
+            "tests/test_root.py",
+            "tools/conftest.py"
+        ])
+    );
+}
+
+#[test]
+fn test_file_that_declares_pytest_plugins_runs_with_the_selected_test() {
+    let repository = repository_with(&[
+        ("pytest.ini", "[pytest]\npythonpath = .\n"),
+        (
+            "myplug.py",
+            "import os\n\nimport pytest\n\n\n@pytest.fixture(autouse=True)\ndef strict_mode():\n    os.environ[\"MODE\"] = \"strict\"\n",
+        ),
+        (
+            "tests/test_a.py",
+            "pytest_plugins = [\"myplug\"]\n\n\ndef test_a():\n    pass\n",
+        ),
+        (
+            "tests/test_b.py",
+            "import os\n\n\ndef test_b():\n    assert os.environ.get(\"MODE\") != \"strict\"\n",
+        ),
+    ]);
+
+    let run = affected_by(repository.path(), "tests/test_b.py");
+
+    assert_eq!(run.test_files(ROOT), ["tests/test_a.py", "tests/test_b.py"]);
+    assert_eq!(
+        run.project(ROOT)["args"],
+        json!([
+            "-c",
+            "pytest.ini",
+            "--rootdir",
+            ".",
+            "tests/test_a.py",
+            "tests/test_b.py"
+        ])
+    );
+}
+
+#[test]
+fn config_entry_takes_the_confcutdir_of_its_addopts() {
+    let repository = repository_with(&[
+        ("conftest.py", RAISING_CONFTEST),
+        ("pkg/pytest.ini", "[pytest]\naddopts = --confcutdir=..\n"),
+        ("pkg/tests/test_p.py", PASSING_TEST),
+    ]);
+
+    let run = affected_by(repository.path(), "conftest.py");
+
+    assert_eq!(
+        run.project("pkg")["args"],
+        json!(["-c", "pytest.ini", "--rootdir", ".", "tests/test_p.py"])
+    );
+    assert_eq!(
+        run.project(ROOT)["args"],
+        json!([
+            "-c",
+            "/dev/null",
+            "--rootdir",
+            ".",
+            "--confcutdir",
+            ".",
+            "pkg/tests/test_p.py"
+        ])
+    );
+}
+
+#[test]
 fn empty_selection_is_not_run_all() {
     let repository = repository_with(&SINGLE_PROJECT);
 
@@ -661,7 +751,7 @@ fn empty_selection_is_not_run_all() {
                     "cwd": ".",
                     "runAll": false,
                     "testFiles": [],
-                    "args": ["-c","pytest.ini","--rootdir",".","--confcutdir","."],
+                    "args": ["-c","pytest.ini","--rootdir","."],
                     "reasons": [],
                 },
             ],
@@ -685,7 +775,7 @@ fn unparsed_config_runs_all_tests_of_its_project() {
             "cwd": "services/api",
             "runAll": true,
             "testFiles": [],
-            "args": ["-c", "pytest.ini", "--rootdir", ".", "--confcutdir", "."],
+            "args": ["-c", "pytest.ini", "--rootdir", "."],
             "reasons": [{"kind": "unparsedConfig", "path": API_CONFIG}],
         })
     );

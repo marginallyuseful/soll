@@ -1,6 +1,6 @@
 //! GraphReducer for the files that pytest loads without an import statement.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use soll_core::annotations::Annotations;
 use soll_core::error::{Diagnostic, ErrorCode};
@@ -13,7 +13,10 @@ use soll_pytest_config::{ConfigFile, PytestProjects};
 use soll_resolver::python::{PythonResolution, PythonResolver};
 use soll_resolver::python_index::{PythonModuleIndex, PythonRoots};
 
-use super::{ancestors, parent, sys_path_of, PYTEST_CONFIG_PARSED, PYTEST_TEST};
+use super::{
+    ancestors, parent, sys_path_of, PYTEST_CONFIG_PARSED, PYTEST_DECLARES_PLUGINS,
+    PYTEST_SESSION_CONFTEST, PYTEST_TEST,
+};
 
 const PYTHON_SUFFIX: &str = ".py";
 const CONFTEST: &str = "conftest.py";
@@ -52,8 +55,10 @@ impl GraphReducer for PytestReducer {
         report_config_problems(ctx, &projects);
         mark_governing_configs(ctx, &governing);
 
+        let plugin_declarations = test_files_that_declare_plugins(ctx, &projects);
         let mut loaded_for_each_test = plugin_module_files(ctx, &projects, &tracked);
-        loaded_for_each_test.extend(test_files_that_declare_plugins(ctx, &projects));
+        loaded_for_each_test.extend(plugin_declarations.iter().cloned());
+        let mut rootdirs_of_conftest: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
 
         for path in &tracked {
             let rootdirs = rootdirs_of_test(&projects, &governing, &outer_runs, path);
@@ -63,7 +68,14 @@ impl GraphReducer for PytestReducer {
             }
             let mut loaded: BTreeSet<String> = package_init_files(&tracked, path).collect();
             if is_test {
-                loaded.extend(projects.session_conftests(path));
+                let session_conftests = projects.session_conftests(path);
+                for conftest in &session_conftests {
+                    rootdirs_of_conftest
+                        .entry(conftest.clone())
+                        .or_default()
+                        .extend(rootdirs.iter().cloned());
+                }
+                loaded.extend(session_conftests);
                 loaded.extend(projects.config_files(path));
                 loaded.extend(loaded_for_each_test.iter().cloned());
             }
@@ -72,6 +84,9 @@ impl GraphReducer for PytestReducer {
             let from = node_of(ctx, path);
             if let (true, Some(node)) = (is_test, ctx.graph.node_mut(from)) {
                 node.annotations.set(&PYTEST_TEST, &rootdirs);
+                if plugin_declarations.binary_search(path).is_ok() {
+                    node.annotations.set(&PYTEST_DECLARES_PLUGINS, &true);
+                }
             }
             for target in &loaded {
                 let to = node_of(ctx, target);
@@ -84,6 +99,20 @@ impl GraphReducer for PytestReducer {
                     raw_specifier: None,
                 });
             }
+        }
+        mark_session_conftests(ctx, rootdirs_of_conftest);
+    }
+}
+
+fn mark_session_conftests(
+    ctx: &mut ReducerContext<'_>,
+    rootdirs_of_conftest: BTreeMap<String, BTreeSet<String>>,
+) {
+    for (conftest, rootdirs) in rootdirs_of_conftest {
+        let rootdirs: Vec<String> = rootdirs.into_iter().collect();
+        let conftest_node = node_of(ctx, &conftest);
+        if let Some(node) = ctx.graph.node_mut(conftest_node) {
+            node.annotations.set(&PYTEST_SESSION_CONFTEST, &rootdirs);
         }
     }
 }

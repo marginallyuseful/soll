@@ -33,6 +33,18 @@ pub const PYTEST_TEST: AnnotationKey<Vec<String>> =
 pub const PYTEST_CONFIG_PARSED: AnnotationKey<bool> =
     AnnotationKey::new("python.pytest_config_parsed", TypeTag::Bool);
 
+/// Annotation key on each conftest.py that a full pytest run loads for its session.
+/// The value has the rootdir of each project entry whose run loads it.
+/// The projection names it in `args`, because a run of only the selected files skips it.
+pub const PYTEST_SESSION_CONFTEST: AnnotationKey<Vec<String>> =
+    AnnotationKey::new("python.pytest_session_conftest", TypeTag::VecString);
+
+/// Annotation key on each test file that assigns `pytest_plugins`.
+/// pytest loads these plugins only when it imports the file, and they act on each test of the session.
+/// The projection runs the file with each selection of its entry.
+pub const PYTEST_DECLARES_PLUGINS: AnnotationKey<bool> =
+    AnnotationKey::new("python.pytest_declares_plugins", TypeTag::Bool);
+
 /// Reads the pytest configuration and returns the lookup from a file to the directories that
 /// pytest puts on `sys.path` for it. The Python reducer uses these directories as import roots.
 pub fn sys_path_lookup(root: &Path, tracked: &[&str], vfs: &dyn Vfs) -> SysPathLookup {

@@ -1,17 +1,24 @@
 //! The `soll affected pytest` projection: the test files to run for each pytest project.
 //!
 //! One entry is one pytest run with one config. `args` has the arguments of that run for `cwd` as
-//! the working directory. It names the config, the rootdir and the confcutdir, because pytest
-//! takes them from the config that is nearest to a test file argument.
+//! the working directory. It names the config and the rootdir, because pytest takes them from the
+//! config that is nearest to a test file argument. An entry with a config keeps the confcutdir of
+//! the full run: the addopts value, else the directory of the config. An entry without a config
+//! sets the confcutdir to `cwd`. The selected files get each test file that assigns
+//! `pytest_plugins`, and `args` names each session conftest.py outside their directory chain.
+//! The narrowed run then loads the same conftest files and plugins as the full run.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
 use soll_core::FileId;
 use soll_graph::affected::AffectedSet;
 use soll_graph::types::FileNode;
 
-use super::{parent, PYTEST_CONFIG_PARSED, PYTEST_TEST};
+use super::{
+    ancestors, parent, PYTEST_CONFIG_PARSED, PYTEST_DECLARES_PLUGINS, PYTEST_SESSION_CONFTEST,
+    PYTEST_TEST,
+};
 use crate::traits::ProjectionContext;
 
 const CONFIG_OPTION: &str = "-c";
@@ -51,35 +58,78 @@ enum RunAllReason {
 struct Selection {
     config: Option<String>,
     affected_tests: Vec<String>,
+    plugin_declarations: Vec<String>,
+    session_conftests: BTreeSet<String>,
     reasons: Vec<RunAllReason>,
+}
+
+impl Selection {
+    fn tests_to_run(&self) -> Vec<String> {
+        let mut tests = self.affected_tests.clone();
+        if !tests.is_empty() {
+            tests.extend(self.plugin_declarations.iter().cloned());
+        }
+        tests.sort_unstable();
+        tests.dedup();
+        tests
+    }
+
+    fn conftests_outside_the_chain_of(&self, tests: &[String]) -> Vec<String> {
+        if tests.is_empty() {
+            return Vec::new();
+        }
+        let chain: BTreeSet<&str> = tests
+            .iter()
+            .flat_map(|test| ancestors(parent(test)))
+            .collect();
+        self.session_conftests
+            .iter()
+            .filter(|conftest| !chain.contains(parent(conftest)))
+            .cloned()
+            .collect()
+    }
+
+    fn settings_args(&self, rootdir: &str) -> Vec<String> {
+        match &self.config {
+            Some(config) => vec![
+                CONFIG_OPTION.to_string(),
+                relative_to(config, rootdir),
+                ROOTDIR_OPTION.to_string(),
+                WORKING_DIRECTORY.to_string(),
+            ],
+            None => [
+                CONFIG_OPTION,
+                EMPTY_CONFIG,
+                ROOTDIR_OPTION,
+                WORKING_DIRECTORY,
+                CONFCUTDIR_OPTION,
+                WORKING_DIRECTORY,
+            ]
+            .map(str::to_string)
+            .to_vec(),
+        }
+    }
 }
 
 impl From<(String, Selection)> for Project {
     fn from((rootdir, selection): (String, Selection)) -> Self {
         let run_all = !selection.reasons.is_empty();
-        let mut test_files: Vec<String> = selection
-            .affected_tests
+        let tests = selection.tests_to_run();
+        let mut test_files: Vec<String> = tests
             .iter()
             .map(|path| relative_to(path, &rootdir))
             .collect();
         test_files.sort_unstable();
 
-        let config_argument = match &selection.config {
-            Some(config) => relative_to(config, &rootdir),
-            None => EMPTY_CONFIG.to_string(),
-        };
-        let mut args: Vec<String> = [
-            CONFIG_OPTION,
-            &config_argument,
-            ROOTDIR_OPTION,
-            WORKING_DIRECTORY,
-            CONFCUTDIR_OPTION,
-            WORKING_DIRECTORY,
-        ]
-        .map(str::to_string)
-        .to_vec();
+        let mut args = selection.settings_args(&rootdir);
         if !run_all {
             args.extend(test_files.iter().cloned());
+            args.extend(
+                selection
+                    .conftests_outside_the_chain_of(&tests)
+                    .iter()
+                    .map(|conftest| relative_to(conftest, &rootdir)),
+            );
         }
 
         let cwd = if rootdir.is_empty() {
@@ -109,6 +159,7 @@ pub(super) fn affected_tests(
     for node in ctx.graph.nodes() {
         add_governing_config(&mut selections, node);
         add_test_file(&mut selections, node, affected);
+        add_session_conftest(&mut selections, node);
     }
     for path in changed_paths_without_a_node(ctx) {
         for selection in selections.values_mut() {
@@ -140,13 +191,33 @@ fn add_governing_config(selections: &mut Selections, node: &FileNode) {
 
 fn add_test_file(selections: &mut Selections, node: &FileNode, affected: &AffectedSet) {
     let rootdirs = node.annotations.get(&PYTEST_TEST).unwrap_or_default();
+    let declares_plugins = node
+        .annotations
+        .get(&PYTEST_DECLARES_PLUGINS)
+        .unwrap_or_default();
+    let path = node.path.as_str();
     for rootdir in rootdirs {
         let selection = selections.entry(rootdir).or_default();
         if affected.is_affected(node.file_id) {
-            selection
-                .affected_tests
-                .push(node.path.as_str().to_string());
+            selection.affected_tests.push(path.to_string());
         }
+        if declares_plugins {
+            selection.plugin_declarations.push(path.to_string());
+        }
+    }
+}
+
+fn add_session_conftest(selections: &mut Selections, node: &FileNode) {
+    let rootdirs = node
+        .annotations
+        .get(&PYTEST_SESSION_CONFTEST)
+        .unwrap_or_default();
+    for rootdir in rootdirs {
+        selections
+            .entry(rootdir)
+            .or_default()
+            .session_conftests
+            .insert(node.path.as_str().to_string());
     }
 }
 
