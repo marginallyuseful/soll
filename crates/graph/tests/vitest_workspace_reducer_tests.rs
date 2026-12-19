@@ -102,6 +102,7 @@ fn default_vitest_config() -> VitestConfig {
         typecheck_exclude: vec![],
         resolve_aliases: vec![],
         test_aliases: vec![],
+        projects: vec![],
         skipped: vec![],
     }
 }
@@ -298,6 +299,7 @@ fn vitest_workspace_reducer_inline_projects_as_standalone_configs() {
         typecheck_exclude: vec![],
         resolve_aliases: vec![],
         test_aliases: vec![],
+        projects: vec![],
         skipped: vec![],
     };
 
@@ -340,6 +342,65 @@ fn vitest_workspace_reducer_inline_projects_as_standalone_configs() {
     assert!(
         !test_imports.is_empty(),
         "test file should be assigned to the inline project config"
+    );
+}
+
+#[test]
+fn vitest_workspace_reducer_inline_projects_link_the_union_of_their_includes() {
+    let mut interner = Interner::new();
+    let mut facts = FactsMap::new();
+
+    let workspace = VitestWorkspace {
+        project_globs: vec![],
+        inline_projects: vec![
+            VitestConfig {
+                include: vec!["app/**/*.test.ts".to_owned()],
+                ..default_vitest_config()
+            },
+            VitestConfig {
+                include: vec!["scene/**/*.test.ts".to_owned()],
+                ..default_vitest_config()
+            },
+        ],
+        skipped: vec![],
+    };
+    let ws_fact = make_workspace_fact("vitest.workspace.ts", &mut interner, &workspace);
+    let ws_id = ws_fact.file_id;
+    facts.insert(ws_fact);
+
+    let app_fact = make_source_fact("app/format.test.ts", &mut interner);
+    let app_id = app_fact.file_id;
+    facts.insert(app_fact);
+    let scene_fact = make_source_fact("scene/loader.test.ts", &mut interner);
+    let scene_id = scene_fact.file_id;
+    facts.insert(scene_fact);
+    let other_fact = make_source_fact("other/format.test.ts", &mut interner);
+    let other_id = other_fact.file_id;
+    facts.insert(other_fact);
+
+    let mut graph = ImportGraph::new();
+    add_node(&mut graph, "vitest.workspace.ts", &mut interner);
+    add_node(&mut graph, "app/format.test.ts", &mut interner);
+    add_node(&mut graph, "scene/loader.test.ts", &mut interner);
+    add_node(&mut graph, "other/format.test.ts", &mut interner);
+
+    let file_set = FxHashSet::default();
+    let fs = MemoryFs::new();
+    let topology = WorkspaceTopology::empty();
+    run_reducer_with_file_set(&facts, &mut graph, &mut interner, &fs, &topology, &file_set);
+
+    let links_to_workspace = |id: FileId| graph.imports(id).any(|e| e.to == ws_id);
+    assert!(
+        links_to_workspace(app_id),
+        "app test matches the first project"
+    );
+    assert!(
+        links_to_workspace(scene_id),
+        "scene test matches the second project"
+    );
+    assert!(
+        !links_to_workspace(other_id),
+        "no project includes the other test"
     );
 }
 
