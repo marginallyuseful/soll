@@ -4,7 +4,8 @@
 //! When more than one file can match, it returns each candidate.
 
 use std::borrow::Cow;
-use std::collections::BTreeSet;
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 use std::path::Path;
 use std::slice;
@@ -99,6 +100,7 @@ pub struct PythonResolver<'a> {
     index: &'a PythonModuleIndex,
     roots: &'a [String],
     files: Option<RepositoryFiles<'a>>,
+    extending_directories: RefCell<HashMap<String, Vec<&'a str>>>,
 }
 
 #[derive(Clone, Copy)]
@@ -117,6 +119,7 @@ impl<'a> PythonResolver<'a> {
             index,
             roots,
             files: None,
+            extending_directories: RefCell::default(),
         }
     }
 
@@ -138,6 +141,7 @@ impl<'a> PythonResolver<'a> {
             index: self.index,
             roots,
             files: self.files,
+            extending_directories: RefCell::default(),
         }
     }
 
@@ -370,7 +374,8 @@ impl<'a> PythonResolver<'a> {
                         .iter()
                         .map(|module| absolute_name(&package, module))
                         .collect(),
-                    targets: target_modules(&absolute, specifier, names),
+                    specifier,
+                    names,
                     package,
                     absolute,
                 };
@@ -409,7 +414,8 @@ impl<'a> PythonResolver<'a> {
         };
         let mut directories = self.directories_outside_roots_with(top_level, &entry.required);
         if !roots_have_top_level {
-            directories.extend(self.directories_that_extend_the_path(top_level, entry));
+            let extending = self.directories_that_extend_the_path(top_level, entry, &directories);
+            directories.extend(extending);
             directories.sort_unstable();
             directories.dedup();
         }
@@ -430,25 +436,48 @@ impl<'a> PythonResolver<'a> {
             .collect()
     }
 
-    fn directories_that_extend_the_path(&self, top_level: &str, entry: &Entry<'_>) -> Vec<String> {
-        self.index
-            .directories_with(top_level)
-            .filter(|directory| *directory != entry.directory && !self.is_root(directory))
+    fn directories_that_extend_the_path(
+        &self,
+        top_level: &str,
+        entry: &Entry<'_>,
+        known: &[String],
+    ) -> Vec<String> {
+        let directories = self.directories_that_can_extend(top_level, &entry.package);
+        if directories.is_empty() {
+            return Vec::new();
+        }
+        let targets = target_modules(&entry.absolute, entry.specifier, entry.names);
+        directories
+            .into_iter()
+            .filter(|directory| *directory != entry.directory)
+            .filter(|directory| !known.iter().any(|known| known == directory))
             .filter(|directory| {
-                entry
-                    .targets
+                targets
                     .iter()
                     .any(|module| has_module(self.index, directory, module))
             })
-            .filter(|directory| self.can_extend_the_path(directory, &entry.package))
             .map(str::to_string)
             .collect()
     }
 
-    fn can_extend_the_path(&self, directory: &str, package: &str) -> bool {
-        package_inits(self.index, directory, package)
-            .into_iter()
-            .any(|init| self.mentions_a_path_extension(init))
+    fn directories_that_can_extend(&self, top_level: &str, package: &str) -> Vec<&'a str> {
+        if let Some(directories) = self.extending_directories.borrow().get(package) {
+            return directories.clone();
+        }
+        let directories: Vec<&'a str> = self
+            .index
+            .directories_with(top_level)
+            .filter(|directory| !self.is_root(directory))
+            .filter(|directory| {
+                package_inits(self.index, directory, package)
+                    .into_iter()
+                    .any(|init| self.mentions_a_path_extension(init))
+            })
+            .collect();
+        self.extending_directories
+            .borrow_mut()
+            .insert(package.to_string(), directories.clone());
+        directories
     }
 
     fn mentions_a_path_extension(&self, init: &ModuleCandidates) -> bool {
@@ -481,9 +510,6 @@ impl<'a> PythonResolver<'a> {
         portion_modules: &[String],
         resolve: impl Fn(&PythonResolver<'_>) -> Outcome,
     ) -> Option<PythonResolution> {
-        if portion_modules.is_empty() {
-            return None;
-        }
         let roots = self.directories_outside_roots_with(top_level, portion_modules);
         self.resolve_in_directories(&roots, resolve)
     }
@@ -510,6 +536,9 @@ impl<'a> PythonResolver<'a> {
         top_level: &str,
         portion_modules: &[String],
     ) -> Vec<String> {
+        if portion_modules.is_empty() {
+            return Vec::new();
+        }
         let mut roots: Vec<String> = self
             .index
             .directories_with(top_level)
@@ -560,7 +589,8 @@ struct Entry<'i> {
     package: String,
     absolute: String,
     required: Vec<String>,
-    targets: Vec<String>,
+    specifier: &'i str,
+    names: &'i [&'i str],
 }
 
 struct Outcome {
@@ -867,7 +897,7 @@ fn target_modules(absolute: &str, specifier: &str, names: &[&str]) -> Vec<String
 
 fn package_inits<'i>(
     index: &'i PythonModuleIndex,
-    directory: &'i str,
+    directory: &str,
     package: &str,
 ) -> Vec<&'i ModuleCandidates> {
     let mut current = directory;
