@@ -1,14 +1,66 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
 use soll_core::vfs::MemoryFs;
-use soll_resolver::python::{PythonResolution, PythonResolver, StringTargetKind, UnresolvedReason};
+use soll_resolver::python::{
+    FollowedFile, FollowedImport, PythonResolution, PythonResolver, StringTargetKind,
+    UnresolvedReason,
+};
 use soll_resolver::python_index::PythonModuleIndex;
+
+type RecordProvider = Box<dyn Fn(&str) -> Option<FollowedFile>>;
 
 struct Repository {
     index: PythonModuleIndex,
     roots: Vec<String>,
     contents: MemoryFs,
+    records: RecordProvider,
+}
+
+fn fake_records(texts: HashMap<String, String>) -> RecordProvider {
+    Box::new(move |path| {
+        texts.get(path).map(|text| FollowedFile {
+            imports: text
+                .lines()
+                .flat_map(|line| line.split(';'))
+                .filter_map(|statement| fake_import(statement.trim()))
+                .flatten()
+                .collect(),
+            repository_files: Vec::new(),
+            opaque: false,
+        })
+    })
+}
+
+fn fake_import(statement: &str) -> Option<Vec<FollowedImport>> {
+    if let Some(modules) = statement.strip_prefix("import ") {
+        return Some(
+            fake_names(modules)
+                .into_iter()
+                .map(|module| FollowedImport {
+                    level: 0,
+                    module,
+                    names: Vec::new(),
+                })
+                .collect(),
+        );
+    }
+    let (source, names) = statement.strip_prefix("from ")?.split_once(" import ")?;
+    let module = source.trim().trim_start_matches('.');
+    Some(vec![FollowedImport {
+        level: source.trim().len() - module.len(),
+        module: module.to_string(),
+        names: fake_names(names),
+    }])
+}
+
+fn fake_names(list: &str) -> Vec<String> {
+    list.replace(['(', ')'], " ")
+        .split(',')
+        .filter_map(|item| item.split_whitespace().next())
+        .filter(|name| *name != "*")
+        .map(str::to_string)
+        .collect()
 }
 
 fn repository(tracked: &[&str], roots: &[&str]) -> Repository {
@@ -21,22 +73,28 @@ fn repository_with_contents(
     roots: &[&str],
 ) -> Repository {
     let mut files = MemoryFs::new();
+    let mut texts = HashMap::new();
     for path in tracked {
         files.add_file(path, "");
+        texts.insert(path.to_string(), String::new());
     }
     for (path, content) in contents {
         files.add_file(path, content);
+        texts.insert(path.to_string(), content.to_string());
     }
     Repository {
         index: PythonModuleIndex::build(tracked),
         roots: owned(roots),
         contents: files,
+        records: fake_records(texts),
     }
 }
 
 impl Repository {
     fn resolver(&self) -> PythonResolver<'_> {
-        PythonResolver::new(&self.index, &self.roots).reading_files(Path::new(""), &self.contents)
+        PythonResolver::new(&self.index, &self.roots)
+            .reading_files(Path::new(""), &self.contents)
+            .with_import_records(&*self.records)
     }
 
     fn resolve(&self, importer: &str, specifier: &str, names: &[&str]) -> PythonResolution {

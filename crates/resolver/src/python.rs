@@ -101,14 +101,39 @@ pub struct PythonResolver<'a> {
     index: &'a PythonModuleIndex,
     roots: &'a [String],
     files: Option<RepositoryFiles<'a>>,
+    import_records: Option<ImportRecordProvider<'a>>,
     extending_packages: RefCell<HashMap<String, bool>>,
     sources: RefCell<HashMap<String, Option<SourceFacts>>>,
 }
 
+/// The module reference of one static or literal dynamic import in a followed file.
+///
+/// `level` is the count of leading dots. `names` are the names of a from-import.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FollowedImport {
+    pub level: usize,
+    pub module: String,
+    pub names: Vec<String>,
+}
+
+/// The import records of one repository file that the extension check follows.
+///
+/// `repository_files` are the repository-relative files that `runpy` or `exec` runs.
+/// `opaque` is true when soll cannot evaluate the file, so the file can extend `__path__`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FollowedFile {
+    pub imports: Vec<FollowedImport>,
+    pub repository_files: Vec<String>,
+    pub opaque: bool,
+}
+
+/// Gives the [`FollowedFile`] of a repository-relative path, or `None` when the caller has no record.
+pub type ImportRecordProvider<'a> = &'a dyn Fn(&str) -> Option<FollowedFile>;
+
 #[derive(Clone)]
 struct SourceFacts {
     mentions_a_path_extension: bool,
-    imports: Vec<ImportStatement>,
+    followed: FollowedFile,
 }
 
 #[derive(Clone, Copy)]
@@ -127,6 +152,7 @@ impl<'a> PythonResolver<'a> {
             index,
             roots,
             files: None,
+            import_records: None,
             extending_packages: RefCell::default(),
             sources: RefCell::default(),
         }
@@ -142,6 +168,16 @@ impl<'a> PythonResolver<'a> {
         }
     }
 
+    /// Lets the resolver follow the imports of a package `__init__.py` outside the roots.
+    ///
+    /// Without a provider, each such package can extend `__path__`. The resolver has no parser.
+    pub fn with_import_records(self, provider: ImportRecordProvider<'a>) -> Self {
+        Self {
+            import_records: Some(provider),
+            ..self
+        }
+    }
+
     fn with_roots<'r>(&self, roots: &'r [String]) -> PythonResolver<'r>
     where
         'a: 'r,
@@ -150,6 +186,7 @@ impl<'a> PythonResolver<'a> {
             index: self.index,
             roots,
             files: self.files,
+            import_records: self.import_records,
             extending_packages: RefCell::default(),
             sources: RefCell::default(),
         }
@@ -490,8 +527,9 @@ impl<'a> PythonResolver<'a> {
     }
 
     fn module_can_extend(&self, module: &ModuleCandidates) -> bool {
-        let (Some(files), Some(source), true) = (
+        let (Some(files), Some(provider), Some(source), true) = (
             self.files,
+            self.import_records,
             module.source.as_deref(),
             module.compiled.is_empty(),
         ) else {
@@ -502,16 +540,21 @@ impl<'a> PythonResolver<'a> {
         for depth in 0..=IMPORT_DEPTH_LIMIT {
             let mut next = Vec::new();
             for path in &layer {
-                let Some(facts) = self.source_facts(files, path) else {
+                let Some(facts) = self.source_facts(files, provider, path) else {
                     return true;
                 };
-                if facts.mentions_a_path_extension {
+                if facts.mentions_a_path_extension || facts.followed.opaque {
                     return true;
                 }
                 if depth == IMPORT_DEPTH_LIMIT {
                     continue;
                 }
-                for imported in self.imported_modules(path, &facts.imports) {
+                for file in &facts.followed.repository_files {
+                    if visited.insert(file.clone()) {
+                        next.push(file.clone());
+                    }
+                }
+                for imported in self.imported_modules(path, &facts.followed.imports) {
                     if imported.source.is_none() || !imported.compiled.is_empty() {
                         return true;
                     }
@@ -526,17 +569,21 @@ impl<'a> PythonResolver<'a> {
         false
     }
 
-    fn source_facts(&self, files: RepositoryFiles<'_>, path: &str) -> Option<SourceFacts> {
+    fn source_facts(
+        &self,
+        files: RepositoryFiles<'_>,
+        provider: ImportRecordProvider<'_>,
+        path: &str,
+    ) -> Option<SourceFacts> {
         if let Some(facts) = self.sources.borrow().get(path) {
             return facts.clone();
         }
-        let facts = files
-            .vfs
-            .read_to_string(&files.root.join(path))
-            .ok()
-            .map(|text| SourceFacts {
+        let text = files.vfs.read_to_string(&files.root.join(path)).ok();
+        let facts = text
+            .zip(provider(path))
+            .map(|(text, followed)| SourceFacts {
                 mentions_a_path_extension: PATH_EXTENSIONS.iter().any(|name| text.contains(name)),
-                imports: import_statements(&text),
+                followed,
             });
         self.sources
             .borrow_mut()
@@ -547,7 +594,7 @@ impl<'a> PythonResolver<'a> {
     fn imported_modules(
         &self,
         importer: &str,
-        imports: &[ImportStatement],
+        imports: &[FollowedImport],
     ) -> Vec<&'a ModuleCandidates> {
         let package = split_parent(importer).0;
         imports
@@ -668,14 +715,7 @@ impl<'a> PythonResolver<'a> {
     }
 }
 
-#[derive(Clone)]
-struct ImportStatement {
-    level: usize,
-    module: String,
-    names: Vec<String>,
-}
-
-impl ImportStatement {
+impl FollowedImport {
     fn modules(&self) -> Vec<(usize, String)> {
         let module = (!self.module.is_empty()).then(|| self.module.clone());
         module
@@ -688,70 +728,6 @@ impl ImportStatement {
             .map(|module| (self.level, module))
             .collect()
     }
-}
-
-fn import_statements(text: &str) -> Vec<ImportStatement> {
-    logical_lines(text)
-        .iter()
-        .flat_map(|line| line.split(';'))
-        .filter_map(|statement| parse_import(statement.trim()))
-        .flatten()
-        .collect()
-}
-
-fn logical_lines(text: &str) -> Vec<String> {
-    let mut lines = Vec::new();
-    let mut current = String::new();
-    let mut depth: i32 = 0;
-    for line in text.lines() {
-        let code = line.split('#').next().unwrap_or_default();
-        let (code, continues) = match code.trim_end().strip_suffix('\\') {
-            Some(code) => (code, true),
-            None => (code, false),
-        };
-        depth += code.matches(['(', '[', '{']).count() as i32;
-        depth -= code.matches([')', ']', '}']).count() as i32;
-        current.push(' ');
-        current.push_str(code);
-        if !continues && depth <= 0 {
-            lines.push(std::mem::take(&mut current));
-            depth = 0;
-        }
-    }
-    lines.push(current);
-    lines
-}
-
-fn parse_import(statement: &str) -> Option<Vec<ImportStatement>> {
-    if let Some(modules) = statement.strip_prefix("import ") {
-        return Some(
-            bound_names(modules)
-                .into_iter()
-                .map(|module| ImportStatement {
-                    level: 0,
-                    module,
-                    names: Vec::new(),
-                })
-                .collect(),
-        );
-    }
-    let (source, names) = statement.strip_prefix("from ")?.split_once(" import ")?;
-    let source = source.trim();
-    let module = source.trim_start_matches('.');
-    Some(vec![ImportStatement {
-        level: source.len() - module.len(),
-        module: module.to_string(),
-        names: bound_names(names),
-    }])
-}
-
-fn bound_names(list: &str) -> Vec<String> {
-    list.replace(['(', ')'], " ")
-        .split(',')
-        .filter_map(|item| item.split_whitespace().next())
-        .filter(|name| *name != "*")
-        .map(str::to_string)
-        .collect()
 }
 
 fn relative_base_of_package(package: &str, level: usize) -> Option<&str> {
