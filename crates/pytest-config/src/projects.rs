@@ -576,9 +576,21 @@ impl PytestProjects {
     /// Tells whether some full pytest run collects `path` as a test item file.
     /// A run from any ancestor directory uses one config for the whole session, and soll takes the union.
     pub fn is_test_file(&self, path: &str) -> bool {
-        self.scopes_of(path)
-            .iter()
-            .any(|scope| self.collects(scope, path))
+        self.may_be_item_file(path)
+            && self
+                .scopes_of(path)
+                .iter()
+                .any(|scope| self.collects(scope, path))
+    }
+
+    fn may_be_item_file(&self, path: &str) -> bool {
+        let mut configs = self.configs();
+        configs.any(|config| {
+            !config.parsed
+                || variants_of(config)
+                    .iter()
+                    .any(|(_, settings)| self.is_item_file(path, settings, true))
+        }) || self.is_item_file(path, &self.defaults, true)
     }
 
     fn is_item_file(&self, path: &str, settings: &Settings, initial: bool) -> bool {

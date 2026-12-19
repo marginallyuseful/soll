@@ -387,9 +387,10 @@ impl<'a> Repository<'a> {
             .runner_sys_path
             .iter()
             .flat_map(|sys_path_of| sys_path_of(importer));
+        let mut seen: FxHashSet<String> = self.roots.iter().cloned().collect();
         let mut own: Vec<String> = Vec::new();
         for directory in script_directories.chain(runner_directories) {
-            if !self.roots.contains(&directory) && !own.contains(&directory) {
+            if seen.insert(directory.clone()) {
                 own.push(directory);
             }
         }

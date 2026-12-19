@@ -219,10 +219,10 @@ fn rootdirs_of_test(
     path: &str,
 ) -> Vec<String> {
     let is_test = projects.is_test_file(path);
-    let nearest = match (is_test, projects.config_for(path)) {
-        (false, _) => None,
-        (true, None) => Some(REPOSITORY_ROOT.to_string()),
-        (true, Some(config)) => config.parsed.then(|| config.dir.clone()),
+    let nearest = match is_test.then(|| projects.config_for(path)) {
+        None => None,
+        Some(None) => Some(REPOSITORY_ROOT.to_string()),
+        Some(Some(config)) => config.parsed.then(|| config.dir.clone()),
     };
     let reached_from_outside = if is_test {
         rootdirs_that_reach_from_outside(projects, governing, path)
