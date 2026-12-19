@@ -512,7 +512,7 @@ fn projection_has_one_entry_per_project_with_paths_relative_to_the_rootdir() {
     assert_eq!(
         projection(&result, &[API_CONFIG]),
         json!({
-            "runAll": false,
+            "runAll": true,
             "projects": [
                 {
                     "rootdir": ".",
@@ -527,10 +527,10 @@ fn projection_has_one_entry_per_project_with_paths_relative_to_the_rootdir() {
                     "rootdir": "services/api",
                     "config": "services/api/pytest.ini",
                     "cwd": "services/api",
-                    "runAll": false,
+                    "runAll": true,
                     "testFiles": ["tests/test_orders.py","tests/unit/test_tax.py"],
-                    "args": ["-c","pytest.ini","--rootdir",".","tests/test_orders.py","tests/unit/test_tax.py"],
-                    "reasons": [],
+                    "args": ["-c","pytest.ini","--rootdir","."],
+                    "reasons": [{"kind": "manifestChanged", "path": API_CONFIG}],
                 },
                 {
                     "rootdir": "services/web",
