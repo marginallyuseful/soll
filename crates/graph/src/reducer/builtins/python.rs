@@ -15,8 +15,9 @@ use soll_core::error::{Diagnostic, ErrorCode};
 use soll_core::{FileId, Interner, ModuleSpecifier, RootRelativePath, Span, Vfs};
 use soll_facts::types::FileFact;
 use soll_parser::python::{
-    PythonBound, PythonPathAnchor, PythonPathKind, PythonPathRef, PythonSiteClass,
-    PYTHON_PATH_REFS, PYTHON_SCRIPT, PYTHON_SITES, PYTHON_STRING_TARGETS,
+    PythonBound, PythonModuleMark, PythonPathAnchor, PythonPathKind, PythonPathRef,
+    PythonSiteClass, PYTHON_MAIN_MODULES, PYTHON_PATH_REFS, PYTHON_SCRIPT, PYTHON_SITES,
+    PYTHON_STRING_TARGETS, PYTHON_TEST_LITERALS,
 };
 use soll_parser::types::ImportRecord;
 use soll_resolver::python::{PythonResolution, PythonResolver, StringTargetKind};
@@ -33,16 +34,33 @@ const UNRESOLVED_HELP: &str =
     "the import graph has no edge for this import, so the affected set is incomplete; \
      run the full suite, or add the module to the repository";
 
+/// Gives the directories that a test runner puts on `sys.path` for one file. `""` is the repository root.
+pub type SysPathLookup = Box<dyn Fn(&str) -> Vec<String>>;
+
+/// Reads the repository once and returns the [`SysPathLookup`] of its test runner.
+/// The arguments are the repository root, the sorted tracked paths and the file system.
+pub type SysPathDiscovery = fn(&Path, &[&str], &dyn Vfs) -> SysPathLookup;
+
 /// Adds one edge from a Python file to each file that its imports, patch targets, bounded
-/// computed imports and path references reach. Each edge is a file-level edge with no symbols.
+/// computed imports, test literals and path references reach. Each edge has no symbols.
 /// An import that points into the repository and has no module gets a diagnostic.
 #[derive(Debug, Default)]
-pub struct PythonReducer;
+pub struct PythonReducer {
+    runner_sys_path: Option<SysPathDiscovery>,
+}
 
 impl PythonReducer {
-    /// Creates the reducer. It has no state.
+    /// Creates the reducer for a repository without a test runner.
     pub fn new() -> Self {
-        Self
+        Self::default()
+    }
+
+    /// Creates the reducer for a repository with a test runner.
+    /// The `sys.path` directories of the runner become import roots of each file that they apply to.
+    pub fn with_sys_path(discover: SysPathDiscovery) -> Self {
+        Self {
+            runner_sys_path: Some(discover),
+        }
     }
 }
 
@@ -77,7 +95,7 @@ impl GraphReducer for PythonReducer {
             None => node_paths.iter().map(String::as_str).collect(),
         };
         let (repository, root_diagnostics) =
-            Repository::discover(tracked, &importers, ctx.root, ctx.vfs);
+            Repository::discover(tracked, &importers, ctx.root, ctx.vfs, self.runner_sys_path);
         for diagnostic in root_diagnostics {
             ctx.diagnostics.push(diagnostic);
         }
@@ -124,6 +142,7 @@ impl Origin<'_> {
 }
 
 const BOUNDED_IMPORT: Origin<'static> = Origin::unreported(EdgeKind::Dynamic);
+const REFERENCE: Origin<'static> = Origin::unreported(EdgeKind::Resolved);
 
 #[derive(Default)]
 struct Reach {
@@ -202,6 +221,7 @@ struct Repository<'a> {
     index: PythonModuleIndex,
     roots: Vec<String>,
     script_directories: FxHashSet<String>,
+    runner_sys_path: Option<SysPathLookup>,
 }
 
 impl<'a> Repository<'a> {
@@ -210,6 +230,7 @@ impl<'a> Repository<'a> {
         importers: &[&FileFact],
         root: &Path,
         vfs: &dyn Vfs,
+        runner_sys_path: Option<SysPathDiscovery>,
     ) -> (Self, Vec<Diagnostic>) {
         tracked.sort_unstable();
         let discovered = PythonRoots::discover(root, &tracked, vfs, &[] as &[&str]);
@@ -220,6 +241,7 @@ impl<'a> Repository<'a> {
             .collect();
         let mut repository = Self {
             index: PythonModuleIndex::build(&tracked),
+            runner_sys_path: runner_sys_path.map(|discover| discover(root, &tracked, vfs)),
             tracked,
             roots: discovered.roots,
             script_directories,
@@ -264,6 +286,10 @@ impl<'a> Repository<'a> {
         };
         let mut reach = Reach::default();
 
+        let main_modules = fact
+            .annotations
+            .get(&PYTHON_MAIN_MODULES)
+            .unwrap_or_default();
         for import in fact
             .parsed
             .imports
@@ -280,7 +306,12 @@ impl<'a> Repository<'a> {
                 raw_specifier: Some(import.specifier),
                 reported_as: Some((specifier, import.span)),
             };
-            reach.add(importer.resolve_import(import, interner), origin);
+            let resolution = if runs_as_main_module(&main_modules, specifier, import.span) {
+                importer.resolver.resolve_main_module(path, specifier)
+            } else {
+                importer.resolve_import(import, interner)
+            };
+            reach.add(resolution, origin);
         }
 
         let string_targets = fact
@@ -312,22 +343,53 @@ impl<'a> Repository<'a> {
             .filter(|reference| reference.kind != PythonPathKind::SysPathInsert)
         {
             for referenced in self.referenced_paths(path, reference, &roots) {
-                for file in self.files_at(&referenced) {
-                    reach.link(file.to_string(), Origin::unreported(EdgeKind::Resolved));
-                }
+                self.link_files_at(&mut reach, &referenced);
             }
+        }
+
+        let literals = fact
+            .annotations
+            .get(&PYTHON_TEST_LITERALS)
+            .unwrap_or_default();
+        for literal in &literals {
+            self.add_test_literal(&mut reach, &importer, &literal.value);
         }
 
         reach.links.retain(|link| link.to != path);
         reach
     }
 
+    fn add_test_literal(&self, reach: &mut Reach, importer: &Importer<'_>, literal: &str) {
+        if !literal.contains('/') {
+            reach.add(importer.resolve_dotted_string(literal), REFERENCE);
+        }
+        for directory in ancestors(parent(importer.path)) {
+            if let Some(referenced) = join(directory, literal) {
+                self.link_files_at(reach, &referenced);
+            }
+        }
+    }
+
+    fn link_files_at(&self, reach: &mut Reach, path: &str) {
+        for file in self.files_at(path) {
+            reach.link(file.to_string(), REFERENCE);
+        }
+    }
+
     fn roots_of(&self, importer: &str) -> Cow<'_, [String]> {
-        let own: Vec<String> = ancestors(parent(importer))
+        let script_directories = ancestors(parent(importer))
             .filter(|directory| self.script_directories.contains(*directory))
-            .filter(|directory| !self.roots.iter().any(|root| root == directory))
-            .map(str::to_string)
-            .collect();
+            .map(str::to_string);
+        let runner_directories = self
+            .runner_sys_path
+            .iter()
+            .flat_map(|sys_path_of| sys_path_of(importer));
+        let mut own: Vec<String> = Vec::new();
+        for directory in script_directories.chain(runner_directories) {
+            if !self.roots.contains(&directory) && !own.contains(&directory) {
+                own.push(directory);
+            }
+        }
         if own.is_empty() {
             Cow::Borrowed(&self.roots)
         } else {
@@ -518,6 +580,12 @@ fn report_misses(ctx: &mut ReducerContext<'_>, importer: &str, misses: &[Miss]) 
             None => diagnostic,
         });
     }
+}
+
+fn runs_as_main_module(main_modules: &[PythonModuleMark], specifier: &str, span: Span) -> bool {
+    main_modules
+        .iter()
+        .any(|mark| mark.module == specifier && mark.start == span.start && mark.end == span.end)
 }
 
 fn parent(path: &str) -> &str {

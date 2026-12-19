@@ -3,10 +3,10 @@
 use std::path::{Path, PathBuf};
 
 use rustc_hash::FxHashSet;
-use soll_core::{ErrorCode, FileId, MemoryFs, WorkspaceTopology};
+use soll_core::{ErrorCode, FileId, MemoryFs, Vfs, WorkspaceTopology};
 use soll_graph::compose::PluginReducers;
 use soll_graph::facts_pipeline::{FactsPipelineBuilder, GraphBuildResult, PipelineInput};
-use soll_graph::reducer::builtins::python::PythonReducer;
+use soll_graph::reducer::builtins::python::{PythonReducer, SysPathLookup};
 use soll_graph::reducer::cache::ReducerCache;
 use soll_graph::types::EdgeKind;
 
@@ -54,6 +54,27 @@ fn build_with(files: &[(&str, &str)], reducers: PluginReducers) -> GraphBuildRes
 
 fn build(files: &[(&str, &str)]) -> GraphBuildResult {
     build_with(files, python_reducers())
+}
+
+fn tests_directory_on_sys_path(_root: &Path, _tracked: &[&str], _vfs: &dyn Vfs) -> SysPathLookup {
+    Box::new(|path| {
+        if path.starts_with("tests/") {
+            vec!["tests".to_string()]
+        } else {
+            Vec::new()
+        }
+    })
+}
+
+fn build_with_tests_directory_on_sys_path(files: &[(&str, &str)]) -> GraphBuildResult {
+    let reducer = PythonReducer::with_sys_path(tests_directory_on_sys_path);
+    build_with(
+        files,
+        PluginReducers {
+            graph_reducers: vec![Box::new(reducer)],
+            ..PluginReducers::empty()
+        },
+    )
 }
 
 fn edges_of(result: &GraphBuildResult, importer: &str) -> Vec<(String, EdgeKind)> {
@@ -537,5 +558,115 @@ fn python_imports_stay_out_of_the_specifier_loop() {
 
     assert_eq!(result.graph.edge_count(), 0);
     assert_eq!(result.graph.external_node_count(), 0);
+    assert!(unresolved_reports(&result).is_empty());
+}
+
+#[test]
+fn runner_sys_path_directory_is_an_import_root_for_its_files() {
+    let files = [
+        ("tests/helpers.py", MODULE),
+        ("tests/test_x.py", "import helpers\n"),
+        ("service/main.py", "import helpers\n"),
+    ];
+
+    let without_runner = build(&files);
+    let with_runner = build_with_tests_directory_on_sys_path(&files);
+
+    assert!(targets_of(&without_runner, "tests/test_x.py").is_empty());
+    assert_eq!(
+        targets_of(&with_runner, "tests/test_x.py"),
+        ["tests/helpers.py"]
+    );
+    assert!(targets_of(&with_runner, "service/main.py").is_empty());
+}
+
+#[test]
+fn run_module_edges_to_the_main_module_of_the_package() {
+    let result = build(&[
+        ("tool/__init__.py", EMPTY),
+        ("tool/__main__.py", MODULE),
+        ("tool/other.py", MODULE),
+        ("run.py", "import runpy\n\nrunpy.run_module(\"tool\")\n"),
+        (
+            "spawn.py",
+            "import subprocess\nimport sys\n\nsubprocess.run([sys.executable, \"-m\", \"tool\"])\n",
+        ),
+        (
+            "load.py",
+            "import importlib\n\nimportlib.import_module(\"tool\")\n",
+        ),
+    ]);
+
+    let init_and_main = [
+        ("tool/__init__.py".to_string(), EdgeKind::Dynamic),
+        ("tool/__main__.py".to_string(), EdgeKind::Dynamic),
+    ];
+    assert_eq!(edges_of(&result, "run.py"), init_and_main);
+    assert_eq!(edges_of(&result, "spawn.py"), init_and_main);
+    assert_eq!(targets_of(&result, "load.py"), ["tool/__init__.py"]);
+}
+
+#[test]
+fn test_literal_that_names_a_module_edges_to_that_module() {
+    let result = build(&[
+        ("pkg/__init__.py", EMPTY),
+        ("pkg/jobs.py", MODULE),
+        (
+            "tests/test_jobs.py",
+            "def test_job(run):\n    assert run(\"pkg.jobs\")\n",
+        ),
+        ("tools/names.py", "JOB = \"pkg.jobs\"\n"),
+    ]);
+
+    assert_eq!(
+        targets_of(&result, "tests/test_jobs.py"),
+        ["pkg/__init__.py", "pkg/jobs.py"]
+    );
+    assert!(targets_of(&result, "tools/names.py").is_empty());
+}
+
+#[test]
+fn test_literal_that_names_a_repository_path_edges_to_each_file_at_that_path() {
+    let result = build(&[
+        ("tests/data/case.json", "{}"),
+        ("tests/data/cases/one.json", "{}"),
+        ("tests/data/cases/two.json", "{}"),
+        ("tests/conftest.py", "CASE = \"data/case.json\"\n"),
+        (
+            "tests/test_case.py",
+            "def test_case(load):\n    assert load(\"tests/data/case.json\")\n",
+        ),
+        (
+            "tests/unit/test_cases.py",
+            "def test_cases(load_each):\n    assert load_each(\"../data/cases\")\n",
+        ),
+    ]);
+
+    assert!(has_node(&result, "tests/data/case.json"));
+    assert_eq!(
+        targets_of(&result, "tests/conftest.py"),
+        ["tests/data/case.json"]
+    );
+    assert_eq!(
+        targets_of(&result, "tests/test_case.py"),
+        ["tests/data/case.json"]
+    );
+    assert_eq!(
+        targets_of(&result, "tests/unit/test_cases.py"),
+        ["tests/data/cases/one.json", "tests/data/cases/two.json"]
+    );
+}
+
+#[test]
+fn test_literal_that_names_nothing_in_the_repository_gets_no_edge_and_no_report() {
+    let result = build(&[
+        ("pkg/__init__.py", EMPTY),
+        (
+            "tests/test_text.py",
+            "MODULE_NAME = \"other.missing\"\nDATA = \"data/missing.json\"\n",
+        ),
+    ]);
+
+    assert!(targets_of(&result, "tests/test_text.py").is_empty());
     assert!(unresolved_reports(&result).is_empty());
 }
