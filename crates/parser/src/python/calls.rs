@@ -159,7 +159,7 @@ impl<'t> Extractor<'_, 't> {
             Some("importorskip") => self.module_or_site(call, args.get(0, "modname"), chain),
             Some("run_module") => match args.get(0, "mod_name") {
                 Some(name) => match self.analysis.const_string(name, chain, 0) {
-                    Some(module) => self.push_dynamic(&module, call),
+                    Some(module) => self.push_main_module(&module, call),
                     None => {
                         let class = self.param_class(name, chain);
                         self.push_site(call, PythonSiteKind::ComputedPath, Some(class));
@@ -459,7 +459,7 @@ impl<'t> Extractor<'_, 't> {
     fn pytest_plugins(&mut self, statement: Node<'t>, value: Node<'t>, chain: &[ScopeRef<'t>]) {
         if let Some(modules) = self.analysis.const_string(value, chain, 0) {
             for module in modules.split(',').filter(|module| !module.is_empty()) {
-                self.push_dynamic(module, statement);
+                self.push_session_plugin(module, statement);
             }
             return;
         }
@@ -469,7 +469,7 @@ impl<'t> Extractor<'_, 't> {
             .unwrap_or_else(|| vec![value]);
         for item in items {
             match self.analysis.const_string(item, chain, 0) {
-                Some(module) => self.push_dynamic(&module, statement),
+                Some(module) => self.push_session_plugin(&module, statement),
                 None => {
                     let class = self.analysis.module_name_class(item, chain);
                     self.push_site(statement, PythonSiteKind::ComputedImport, Some(class));

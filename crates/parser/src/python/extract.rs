@@ -7,7 +7,8 @@ use super::imports::{import_shapes, ImportShape};
 use super::paths::PathValue;
 use super::syntax::{is_comprehension, unwrap_parentheses};
 use super::{
-    Extractor, PythonPathKind, PythonPathRef, PythonSite, PythonSiteClass, PythonSiteKind,
+    Extractor, PythonModuleMark, PythonPathKind, PythonPathRef, PythonSite, PythonSiteClass,
+    PythonSiteKind,
 };
 use crate::types::{ImportRecord, ImportedName};
 
@@ -177,6 +178,18 @@ impl<'t> Extractor<'_, 't> {
         });
     }
 
+    pub(super) fn push_main_module(&mut self, module: &str, node: Node<'t>) {
+        self.push_dynamic(module, node);
+        let mark = module_mark(module, node);
+        self.main_modules.push(mark);
+    }
+
+    pub(super) fn push_session_plugin(&mut self, module: &str, node: Node<'t>) {
+        self.push_dynamic(module, node);
+        let mark = module_mark(module, node);
+        self.session_plugins.push(mark);
+    }
+
     pub(super) fn push_site(
         &mut self,
         node: Node<'t>,
@@ -252,6 +265,15 @@ fn first_clause_of(comprehension: Node<'_>) -> Option<Node<'_>> {
     children_of(comprehension)
         .into_iter()
         .find(|child| child.kind() == "for_in_clause")
+}
+
+fn module_mark(module: &str, node: Node<'_>) -> PythonModuleMark {
+    let span = span_of(node);
+    PythonModuleMark {
+        module: module.to_string(),
+        start: span.start,
+        end: span.end,
+    }
 }
 
 pub(super) fn span_of(node: Node<'_>) -> Span {
