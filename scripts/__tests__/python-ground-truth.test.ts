@@ -169,7 +169,7 @@ describe("listTestFiles: doctest globs", () => {
   });
 
   test("reads the globs of a value with a space", () => {
-    expect(driver.doctestGlobs('addopts = "--doctest-glob *.rst --doctest-glob=test*.txt"')).toEqual(
+    expect(driver.doctestGlobs('[tool.pytest.ini_options]\naddopts = "--doctest-glob *.rst --doctest-glob=test*.txt"')).toEqual(
       ["*.rst", "test*.txt"],
     );
   });
@@ -565,7 +565,7 @@ describe("pytestCommand", () => {
       "--python",
       (driver as { PYTHON_VERSION?: string }).PYTHON_VERSION as string,
     ]);
-    expect((driver as { PYTHON_VERSION?: string }).PYTHON_VERSION).toBe("3.12");
+    expect((driver as { PYTHON_VERSION?: string }).PYTHON_VERSION).toBe("3.12.3");
   });
 });
 
@@ -735,5 +735,166 @@ describe("diffExpected", () => {
 
   test("a partial run compares only the ids it ran", () => {
     expect(driver.diffExpected(base, { ...base, mutations: {} }, true)).toEqual([]);
+  });
+});
+
+describe("listTestFiles: python_files", () => {
+  test("follows python_files of the pytest config", () => {
+    const repo = tempDir();
+    writeTree(repo, {
+      "pyproject.toml": '[tool.pytest.ini_options]\npython_files = ["check_*.py"]\n',
+      "tests/check_a.py": "",
+      "tests/test_b.py": "",
+      "tests/c_test.py": "",
+    });
+    expect(driver.listTestFiles(repo)).toEqual(["tests/check_a.py"]);
+  });
+
+  test("reads a python_files string with many globs", () => {
+    const repo = tempDir();
+    writeTree(repo, {
+      "pyproject.toml": '[tool.pytest.ini_options]\npython_files = "check_*.py test_*.py"\n',
+      "tests/check_a.py": "",
+      "tests/test_b.py": "",
+      "tests/c_test.py": "",
+    });
+    expect(driver.listTestFiles(repo)).toEqual(["tests/check_a.py", "tests/test_b.py"]);
+  });
+});
+
+describe("listTestFiles: --doctest-modules", () => {
+  test("lists each .py file under the test roots, conftest.py included", () => {
+    const repo = tempDir();
+    writeTree(repo, {
+      "pyproject.toml": '[tool.pytest.ini_options]\naddopts = "--doctest-modules"\n',
+      "tests/test_a.py": "",
+      "tests/helpers.py": "",
+      "tests/sub/conftest.py": "",
+      "tests/sub/__init__.py": "",
+      "tests/data/x.json": "",
+      "src/pkg/mod.py": "",
+    });
+    expect(driver.listTestFiles(repo)).toEqual([
+      "tests/helpers.py",
+      "tests/sub/__init__.py",
+      "tests/sub/conftest.py",
+      "tests/test_a.py",
+    ]);
+  });
+});
+
+describe("doctestGlobs: addopts only", () => {
+  test("ignores a --doctest-glob outside addopts", () => {
+    const config =
+      '[tool.pytest.ini_options]\n# addopts = "--doctest-glob=*.md"\naddopts = "-p x"\n';
+    expect(driver.doctestGlobs(config)).toEqual(["test*.txt"]);
+  });
+
+  test("reads the list form of addopts", () => {
+    const config = '[tool.pytest.ini_options]\naddopts = ["--doctest-glob", "*.md", "--doctest-glob=*.rst"]\n';
+    expect(driver.doctestGlobs(config)).toEqual(["*.md", "*.rst"]);
+  });
+});
+
+describe("filesWithCases", () => {
+  test("returns the files that have a testcase in the report", () => {
+    const files = ["tests/test_a.py", "tests/helpers.py", "tests/conftest.py"];
+    const xml = junit([passed("tests.test_a"), passed("tests.helpers", "tests.helpers.add")]);
+    expect(driver.filesWithCases(xml, files)).toEqual(["tests/helpers.py", "tests/test_a.py"]);
+  });
+});
+
+describe("classifyRun: required files", () => {
+  const files = ["tests/test_a.py", "tests/helpers.py", "tests/conftest.py"];
+
+  test("a listed file outside the required files does not fail without a testcase", () => {
+    const xml = junit([passed("tests.test_a")]);
+    const report = driver.classifyRun(mutation({}), run({ xml }), files, ["tests/test_a.py"]);
+    expect(report.result.failing_test_files).toEqual([]);
+    expect(report.errors).toEqual([]);
+  });
+
+  test("a failing testcase of a listed file outside the required files fails that file", () => {
+    const xml = junit([passed("tests.test_a"), failed("", "tests.conftest")]);
+    const report = driver.classifyRun(mutation({}), run({ exitCode: 1, xml }), files, [
+      "tests/test_a.py",
+    ]);
+    expect(report.result.failing_test_files).toEqual(["tests/conftest.py"]);
+  });
+
+  test("a startup failure fails the required files", () => {
+    const log = "ImportError while loading conftest '/r/conftest.py'.";
+    const report = driver.classifyRun(mutation({}), run({ exitCode: 4, log }), files, [
+      "tests/test_a.py",
+    ]);
+    expect(report.result.failing_test_files).toEqual(["tests/test_a.py"]);
+  });
+});
+
+describe("loadMutations: raise-at-call", () => {
+  test("accepts the kind raise-at-call", () => {
+    const dir = tempDir();
+    const path = join(dir, "mutations.json");
+    writeFileSync(
+      path,
+      JSON.stringify([
+        { id: "a", file: "x.py", kind: "raise-at-call", find: "a", replace: "b", pattern: 1 },
+      ]),
+    );
+    expect(driver.loadMutations(path)).toHaveLength(1);
+  });
+});
+
+describe("copyTracked: working tree", () => {
+  function trackedRepo(): string {
+    const src = tempDir();
+    writeTree(src, { "tests/test_a.py": "A = 1\n", "tests/test_gone.py": "" });
+    expect(Bun.spawnSync(["git", "init", "-q"], { cwd: src }).exitCode).toBe(0);
+    expect(Bun.spawnSync(["git", "add", "."], { cwd: src }).exitCode).toBe(0);
+    return src;
+  }
+
+  test("skips a tracked file that the working tree deleted", () => {
+    const src = trackedRepo();
+    Bun.spawnSync(["rm", join(src, "tests/test_gone.py")]);
+    const dst = join(tempDir(), "repo");
+    driver.copyTracked(src, dst);
+    expect(driver.listTestFiles(dst)).toEqual(["tests/test_a.py"]);
+  });
+
+  test("ignores GIT_DIR and GIT_WORK_TREE of the host", () => {
+    const src = trackedRepo();
+    const saved = { dir: process.env.GIT_DIR, tree: process.env.GIT_WORK_TREE };
+    process.env.GIT_DIR = join(tempDir(), "elsewhere.git");
+    process.env.GIT_WORK_TREE = tempDir();
+    try {
+      const dst = join(tempDir(), "repo");
+      driver.copyTracked(src, dst);
+      expect(driver.listTestFiles(dst)).toEqual(["tests/test_a.py", "tests/test_gone.py"]);
+    } finally {
+      if (saved.dir === undefined) delete process.env.GIT_DIR;
+      else process.env.GIT_DIR = saved.dir;
+      if (saved.tree === undefined) delete process.env.GIT_WORK_TREE;
+      else process.env.GIT_WORK_TREE = saved.tree;
+    }
+  });
+});
+
+describe("pytestCommand: pins and plugins", () => {
+  test("pins pytest and its dependencies", () => {
+    const cmd = driver.pytestCommand("/x.xml");
+    for (const pin of ["pytest==8.4.2", "pluggy==1.7.0", "iniconfig==2.3.1", "packaging==26.4"])
+      expect(cmd[cmd.indexOf(pin) - 1]).toBe("--with");
+  });
+
+  test("installs the pytest11 plugin project as editable", () => {
+    const cmd = driver.pytestCommand("/x.xml");
+    expect(cmd[cmd.indexOf("--with-editable") + 1]).toBe("./localplug");
+  });
+});
+
+describe("gitEnv", () => {
+  test("drops GIT_DIR and GIT_WORK_TREE and keeps the rest", () => {
+    expect(driver.gitEnv({ GIT_DIR: "/a", GIT_WORK_TREE: "/b", HOME: "/h" })).toEqual({ HOME: "/h" });
   });
 });

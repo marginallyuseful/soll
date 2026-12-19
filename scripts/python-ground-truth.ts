@@ -30,7 +30,13 @@ import { dirname, join, resolve } from "node:path";
 export const PYTEST_VERSION = "8.4.2";
 
 /** The interpreter version passed to `uv run --python`. A newer default would change the results. */
-export const PYTHON_VERSION = "3.12";
+export const PYTHON_VERSION = "3.12.3";
+
+/** The pytest dependencies at the versions that uv resolved for pytest 8.4.2. A float would change the runs. */
+export const PYTEST_DEPENDENCY_PINS = ["pluggy==1.7.0", "iniconfig==2.3.1", "packaging==26.4"];
+
+/** The subproject with a `pytest11` entry point. uv installs it as editable, so a mutation of its source applies. */
+export const PYTEST11_PROJECT = "./localplug";
 
 const DEFAULT_TIMEOUT_SECONDS = 120;
 const FIXTURE_DIR = resolve(
@@ -52,15 +58,16 @@ const GAP_MARKERS = [
 const EXPECT_VALUES = ["no-failure"];
 const TEST_ROOTS = ["tests", "docs"];
 const PYTEST_DEFAULT_DOCTEST_GLOBS = ["test*.txt"];
+const PYTEST_DEFAULT_PYTHON_FILES = ["test_*.py", "*_test.py"];
 const KINDS = [
   "raise-at-import",
+  "raise-at-call",
   "break-return",
   "rename-symbol",
   "corrupt-data",
   "syntax-error",
   "add-file",
 ];
-const PYTEST_FILE = /(^|\/)(test_[^/]*|[^/]*_test)\.py$/;
 const STARTUP_LOG =
   /ImportError while loading conftest|Error importing plugin|_pytest[\\/]config[\\/]__init__\.py", line \d+, in (consider_\w+|import_plugin|_import_plugin_specs|_preparse|_prepareconfig)|^ERROR: |^usage: /m;
 
@@ -155,24 +162,52 @@ export function parseArgs(argv: string[]): Args {
   return args;
 }
 
-/** Return the `--doctest-glob` values of a pytest config text. Without one, pytest uses `test*.txt`. */
+type IniValue = string | string[] | undefined;
+
+function iniOptions(config: string): Record<string, IniValue> {
+  const parsed = Bun.TOML.parse(config) as {
+    tool?: { pytest?: { ini_options?: Record<string, IniValue> } };
+  };
+  return parsed.tool?.pytest?.ini_options ?? {};
+}
+
+function words(value: IniValue): string[] {
+  if (value === undefined) return [];
+  return Array.isArray(value) ? value : value.split(/\s+/).filter(Boolean);
+}
+
+function addopts(config: string): string[] {
+  return words(iniOptions(config).addopts);
+}
+
+/** Return the `--doctest-glob` values of `addopts` in a pyproject.toml text. Without one, pytest uses `test*.txt`. */
 export function doctestGlobs(config: string): string[] {
-  const globs = [...config.matchAll(/--doctest-glob(?:=|\s+)([^\s"']+)/g)].map((m) => m[1]);
+  const args = addopts(config);
+  const globs = args.flatMap((arg, i) => {
+    if (arg === "--doctest-glob") return args[i + 1] === undefined ? [] : [args[i + 1]];
+    return arg.startsWith("--doctest-glob=") ? [arg.slice("--doctest-glob=".length)] : [];
+  });
   return globs.length > 0 ? globs : PYTEST_DEFAULT_DOCTEST_GLOBS;
 }
 
+/** Return the `python_files` globs of a pyproject.toml text, or the pytest default. */
+export function pythonFiles(config: string): string[] {
+  const globs = words(iniOptions(config).python_files);
+  return globs.length > 0 ? globs : PYTEST_DEFAULT_PYTHON_FILES;
+}
+
 /**
- * Return the files that pytest runs, as sorted repo-relative POSIX paths, under `tests` and `docs`:
- * `test_*.py`, `*_test.py`, and each file whose name matches a doctest glob of `pyproject.toml`.
+ * Return the files that pytest can run, as sorted repo-relative POSIX paths under `tests` and `docs`:
+ * the `python_files` matches, the doctest glob matches, and with `--doctest-modules` each `.py` file.
  */
 export function listTestFiles(repo: string): string[] {
   const configPath = join(repo, "pyproject.toml");
-  const globs = doctestGlobs(existsSync(configPath) ? readFileSync(configPath, "utf8") : "").map(
-    (g) => new Bun.Glob(g),
-  );
+  const config = existsSync(configPath) ? readFileSync(configPath, "utf8") : "";
+  const globs = [...pythonFiles(config), ...doctestGlobs(config)].map((g) => new Bun.Glob(g));
+  const doctestModules = addopts(config).includes("--doctest-modules");
   const isTestFile = (posix: string) => {
     const name = posix.split("/").pop() ?? "";
-    return PYTEST_FILE.test(posix) || globs.some((g) => g.match(name));
+    return (doctestModules && name.endsWith(".py")) || globs.some((g) => g.match(name));
   };
   const out: string[] = [];
   for (const root of TEST_ROOTS) {
@@ -185,12 +220,26 @@ export function listTestFiles(repo: string): string[] {
   return out.sort();
 }
 
-/** Copy only the files that git tracks, so that a scratch test file or a `.venv` cannot change a result. */
+/** Drop the git location variables of the host, so that a git hook cannot point `git ls-files` at another repository. */
+export function gitEnv(env: Record<string, string | undefined>): Record<string, string | undefined> {
+  return Object.fromEntries(
+    Object.entries(env).filter(([key]) => key !== "GIT_DIR" && key !== "GIT_WORK_TREE"),
+  );
+}
+
+/**
+ * Copy the files that git tracks and that the working tree has, so that a scratch test file or a
+ * `.venv` cannot change a result, and a deleted file stays deleted.
+ */
 export function copyTracked(src: string, dst: string): void {
-  const listing = Bun.spawnSync(["git", "ls-files", "-z", "--cached"], { cwd: src });
+  const listing = Bun.spawnSync(["git", "ls-files", "-z", "--cached"], {
+    cwd: src,
+    env: gitEnv(process.env),
+  });
   if (listing.exitCode !== 0)
     throw new Error(`git ls-files failed in ${src}: ${listing.stderr.toString().trim()}`);
   for (const rel of listing.stdout.toString().split("\0").filter(Boolean)) {
+    if (!existsSync(join(src, rel))) continue;
     mkdirSync(dirname(join(dst, rel)), { recursive: true });
     cpSync(join(src, rel), join(dst, rel));
   }
@@ -314,12 +363,22 @@ function isStartupFailure(run: RunOutput): boolean {
   return run.exitCode >= 1 && run.exitCode <= 4 && STARTUP_LOG.test(run.log);
 }
 
+/** Return the files of `testFiles` that have at least one testcase in a junit report. */
+export function filesWithCases(xml: string, testFiles: string[]): string[] {
+  return [...new Set(parseJunit(xml).flatMap((c) => casePaths(c, testFiles)))].sort();
+}
+
 /**
- * Turn one pytest run into a result and a list of run errors. A run without a
- * report is a startup failure only with exit code 1 to 4 and a conftest, plugin
- * or usage error in the log. Any other run without a report is an infra error.
+ * Turn one pytest run into a result and run errors. A file of `requiredFiles` without a testcase fails.
+ * A run without a report is a startup failure only with exit code 1 to 4 and a conftest, plugin or
+ * usage error in the log. Any other run without a report is an infra error.
  */
-export function classifyRun(m: Mutation | null, run: RunOutput, testFiles: string[]): RunReport {
+export function classifyRun(
+  m: Mutation | null,
+  run: RunOutput,
+  testFiles: string[],
+  requiredFiles: string[] = testFiles,
+): RunReport {
   const errors: string[] = [];
   let outcome: Outcome;
   let failing: string[] = [];
@@ -330,7 +389,7 @@ export function classifyRun(m: Mutation | null, run: RunOutput, testFiles: strin
   } else if (run.xml === null) {
     if (isStartupFailure(run)) {
       outcome = "startup-failure";
-      failing = [...testFiles];
+      failing = [...requiredFiles];
       if (!m) errors.push(`baseline failed at startup (exit ${run.exitCode})`);
     } else {
       outcome = "infra-error";
@@ -356,7 +415,7 @@ export function classifyRun(m: Mutation | null, run: RunOutput, testFiles: strin
       }
     }
     errors.push(...unmapped);
-    for (const f of testFiles) if (!seen.has(f)) failed.add(f);
+    for (const f of requiredFiles) if (!seen.has(f)) failed.add(f);
     failing = [...failed].sort();
     skipped = [...skippedSet].filter((f) => !failed.has(f)).sort();
     outcome = failing.length > 0 ? "failed" : "no-failure";
@@ -397,6 +456,9 @@ export function pytestCommand(xmlPath: string): string[] {
     PYTHON_VERSION,
     "--with",
     `pytest==${PYTEST_VERSION}`,
+    ...PYTEST_DEPENDENCY_PINS.flatMap((pin) => ["--with", pin]),
+    "--with-editable",
+    PYTEST11_PROJECT,
     "pytest",
     "-q",
     "-p",
@@ -479,11 +541,7 @@ interface RunOptions {
 }
 
 /** Run one mutation (or the baseline when `m` is null) in a fresh copy of the tracked snapshot. Keeps the log in `logDir`. */
-async function runOne(
-  m: Mutation | null,
-  testFiles: string[],
-  options: RunOptions,
-): Promise<RunReport> {
+async function runOne(m: Mutation | null, options: RunOptions): Promise<RunOutput> {
   const tmp = mkdtempSync(join(tmpdir(), "soll-pygt-"));
   const root = join(tmp, "repo");
   try {
@@ -494,7 +552,7 @@ async function runOne(
       join(options.logDir, `${m?.id ?? "baseline"}.log`),
       `exit ${run.exitCode}${run.timedOut ? " (timed out)" : ""}\n${run.log}`,
     );
-    return classifyRun(m, run, testFiles);
+    return run;
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
@@ -550,39 +608,50 @@ function serialize(e: Expected): string {
 }
 
 async function main() {
+  const snapshot = mkdtempSync(join(tmpdir(), "soll-pygt-src-"));
+  const logDir = mkdtempSync(join(tmpdir(), "soll-pygt-logs-"));
+  let keepLogs = false;
+  try {
+    keepLogs = await checkOrWrite(snapshot, logDir);
+  } finally {
+    rmSync(snapshot, { recursive: true, force: true });
+    if (!keepLogs) rmSync(logDir, { recursive: true, force: true });
+  }
+  if (keepLogs) process.exit(1);
+}
+
+/** Run the baseline and the mutations, then write or compare expected.json. Returns true on a failure. */
+async function checkOrWrite(snapshot: string, logDir: string): Promise<boolean> {
   const args = parseArgs(process.argv.slice(2));
   if (args.check && !existsSync(EXPECTED_PATH)) {
-    console.error(`FAIL: ${EXPECTED_PATH} does not exist. Run with --write to create it.`);
-    process.exit(1);
+    throw new Error(`${EXPECTED_PATH} does not exist. Run with --write to create it.`);
   }
   if (Bun.spawnSync(["uv", "--version"]).exitCode !== 0)
     throw new Error("uv is not installed or not on PATH");
 
   const mutations = selectMutations(loadMutations(), args.only);
-  const snapshot = mkdtempSync(join(tmpdir(), "soll-pygt-src-"));
   const source = join(snapshot, "repo");
   copyTracked(REPO_DIR, source);
-  const testFiles = listTestFiles(source);
-  const logDir = mkdtempSync(join(tmpdir(), "soll-pygt-logs-"));
+  const candidates = listTestFiles(source);
   const options: RunOptions = { source, timeoutMs: args.timeout * 1000, logDir };
-  const cleanup = () => rmSync(snapshot, { recursive: true, force: true });
-  const stop = (message: string): never => {
-    cleanup();
+  const stop = (message: string): true => {
     console.error(`FAIL: ${message}\nlogs: ${logDir}`);
-    process.exit(1);
+    return true;
   };
 
   console.error(
-    `baseline: ${testFiles.length} test files, pytest ${PYTEST_VERSION}, python ${PYTHON_VERSION}`,
+    `baseline: ${candidates.length} candidate files, pytest ${PYTEST_VERSION}, python ${PYTHON_VERSION}`,
   );
-  const baseline = await runOne(null, testFiles, options);
+  const baselineRun = await runOne(null, options);
+  const testFiles = baselineRun.xml === null ? candidates : filesWithCases(baselineRun.xml, candidates);
+  const baseline = classifyRun(null, baselineRun, candidates, testFiles);
   if (baseline.errors.length > 0)
-    stop(`baseline has ${baseline.errors.length} error(s):\n${baseline.errors.join("\n")}`);
-  console.error("baseline: pass");
+    return stop(`baseline has ${baseline.errors.length} error(s):\n${baseline.errors.join("\n")}`);
+  console.error(`baseline: pass, ${testFiles.length} test files`);
 
   let done = 0;
   const reports = await pool(mutations, args.jobs, async (m) => {
-    const report = await runOne(m, testFiles, options);
+    const report = classifyRun(m, await runOne(m, options), candidates, testFiles);
     console.error(
       `[${++done}/${mutations.length}] ${m.id}: ${report.result.outcome} (${report.result.failing_test_files.length} files)`,
     );
@@ -621,22 +690,19 @@ async function main() {
     const skippedFiles = results[i].skipped_test_files;
     if (skippedFiles) console.log(`skip ${m.id}: ${skippedFiles.join(", ")}`);
   }
-  if (problems.length > 0) stop(`${problems.length} problem(s):\n${problems.join("\n")}`);
+  if (problems.length > 0) return stop(`${problems.length} problem(s):\n${problems.join("\n")}`);
 
   if (args.write) {
     writeFileSync(EXPECTED_PATH, serialize(actual));
     console.log(`wrote ${EXPECTED_PATH}`);
-    cleanup();
-    rmSync(logDir, { recursive: true, force: true });
-    return;
+    return false;
   }
 
   const expected = JSON.parse(readFileSync(EXPECTED_PATH, "utf8")) as Expected;
   const diffs = diffExpected(expected, actual, args.only !== null);
-  if (diffs.length > 0) stop(`result differs from expected.json:\n${diffs.join("\n")}`);
+  if (diffs.length > 0) return stop(`result differs from expected.json:\n${diffs.join("\n")}`);
   console.log("check: result matches expected.json");
-  cleanup();
-  rmSync(logDir, { recursive: true, force: true });
+  return false;
 }
 
 if (import.meta.main) {
