@@ -9,7 +9,7 @@
 use serde_json::json;
 use soll_vitest_config::{
     parse_workspace_js, parse_workspace_json, SkipReason, VitestConfig, VitestWorkspace,
-    DEFAULT_INCLUDE,
+    DEFAULT_EXCLUDE, DEFAULT_INCLUDE,
 };
 
 // ── helpers ──────────────────────────────────────────────────────────────────
@@ -31,7 +31,7 @@ fn empty_config() -> VitestConfig {
     VitestConfig {
         file_refs: vec![],
         include: DEFAULT_INCLUDE.iter().map(|s| s.to_string()).collect(),
-        exclude: vec![],
+        exclude: DEFAULT_EXCLUDE.iter().map(|s| s.to_string()).collect(),
         include_source: vec![],
         benchmark_include: vec![],
         benchmark_exclude: vec![],
@@ -39,6 +39,7 @@ fn empty_config() -> VitestConfig {
         typecheck_exclude: vec![],
         resolve_aliases: vec![],
         test_aliases: vec![],
+        projects: vec![],
         skipped: vec![],
     }
 }
@@ -386,4 +387,5 @@ fn vitest_workspace_parser_json_inline_config_default_include() {
     assert_eq!(ws.inline_projects.len(), 1);
     let expected: VitestConfig = empty_config();
     assert_eq!(ws.inline_projects[0].include, expected.include);
+    assert_eq!(ws.inline_projects[0].exclude, expected.exclude);
 }
