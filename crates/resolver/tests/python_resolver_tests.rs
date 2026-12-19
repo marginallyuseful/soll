@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use soll_resolver::python::{PythonResolution, PythonResolver, StringTargetKind, UnresolvedReason};
 use soll_resolver::python_index::PythonModuleIndex;
 
@@ -50,6 +52,17 @@ fn owned(paths: &[&str]) -> Vec<String> {
 
 fn files(paths: &[&str]) -> PythonResolution {
     PythonResolution::Files(owned(paths))
+}
+
+fn paths(resolution: &PythonResolution) -> BTreeSet<String> {
+    match resolution {
+        PythonResolution::Files(files) => files.iter().cloned().collect(),
+        PythonResolution::Compiled { paths, files } => files.iter().chain(paths).cloned().collect(),
+        PythonResolution::Unresolved {
+            files, compiled, ..
+        } => files.iter().chain(compiled).cloned().collect(),
+        PythonResolution::External { .. } => BTreeSet::new(),
+    }
 }
 
 fn compiled(paths: &[&str], files: &[&str]) -> PythonResolution {
@@ -2054,6 +2067,135 @@ mod python_resolver {
             assert_eq!(
                 repository.resolve("tests/t.py", "acme", &["core", "ext"]),
                 missing_module("acme.ext", &["plugins/acme/ext.py", "src/acme/core.py"])
+            );
+        }
+
+        #[test]
+        fn adds_a_portion_outside_the_roots_to_a_from_import_of_a_regular_package() {
+            let repository = repository(
+                &[
+                    "src/acme/__init__.py",
+                    "plugins/acme/__init__.py",
+                    "plugins/acme/ext.py",
+                ],
+                &["", "src"],
+            );
+            let expected = files(&[
+                "plugins/acme/__init__.py",
+                "plugins/acme/ext.py",
+                "src/acme/__init__.py",
+            ]);
+
+            assert_eq!(repository.resolve("tests/t.py", "acme", &["ext"]), expected);
+            assert_eq!(
+                repository.resolve_string_target("tests/t.py", "acme.ext.V"),
+                expected
+            );
+        }
+
+        #[test]
+        fn adds_a_portion_outside_the_roots_to_a_from_import_below_a_regular_package() {
+            let repository = repository(
+                &[
+                    "src/acme/__init__.py",
+                    "src/acme/sub/__init__.py",
+                    "plugins/acme/__init__.py",
+                    "plugins/acme/sub/__init__.py",
+                    "plugins/acme/sub/ext.py",
+                ],
+                &["", "src"],
+            );
+
+            assert_eq!(
+                repository.resolve("tests/t.py", "acme.sub", &["ext"]),
+                files(&[
+                    "plugins/acme/__init__.py",
+                    "plugins/acme/sub/__init__.py",
+                    "plugins/acme/sub/ext.py",
+                    "src/acme/__init__.py",
+                    "src/acme/sub/__init__.py",
+                ])
+            );
+        }
+
+        #[test]
+        fn leaves_a_from_import_of_a_regular_package_without_a_portion_that_has_the_name() {
+            let repository = repository(
+                &[
+                    "src/acme/__init__.py",
+                    "plugins/acme/__init__.py",
+                    "plugins/acme/other.py",
+                ],
+                &["", "src"],
+            );
+
+            assert_eq!(
+                repository.resolve("tests/t.py", "acme", &["ext"]),
+                files(&["src/acme/__init__.py"])
+            );
+            assert_eq!(
+                repository.resolve_string_target("tests/t.py", "acme.ext.V"),
+                files(&["src/acme/__init__.py"])
+            );
+        }
+
+        #[test]
+        fn relative_import_finds_a_portion_outside_the_roots() {
+            let repository = repository(&["src/acme/core.py", "plugins/acme/ext.py"], &["", "src"]);
+
+            assert!(
+                paths(&repository.resolve("plugins/acme/ext.py", ".core", &["V"]))
+                    .contains("src/acme/core.py")
+            );
+            assert!(
+                paths(&repository.resolve("src/acme/core.py", ".", &["ext"]))
+                    .contains("plugins/acme/ext.py")
+            );
+        }
+
+        #[test]
+        fn relative_import_in_a_regular_package_finds_a_portion_outside_the_roots() {
+            let repository = repository(
+                &[
+                    "src/acme/__init__.py",
+                    "src/acme/core.py",
+                    "plugins/acme/__init__.py",
+                    "plugins/acme/ext.py",
+                ],
+                &["", "src"],
+            );
+
+            assert!(
+                paths(&repository.resolve("src/acme/core.py", ".ext", &["V"]))
+                    .contains("plugins/acme/ext.py")
+            );
+        }
+
+        #[test]
+        fn relative_star_import_and_string_target_find_a_portion_outside_the_roots() {
+            let repository = repository(&["src/acme/core.py", "plugins/acme/ext.py"], &["", "src"]);
+
+            assert!(
+                paths(&repository.resolve_star("plugins/acme/ext.py", ".core"))
+                    .contains("src/acme/core.py")
+            );
+            assert!(
+                paths(&repository.resolve_module_target("plugins/acme/ext.py", ".core"))
+                    .contains("src/acme/core.py")
+            );
+            assert!(
+                paths(&repository.resolve_string_target("plugins/acme/ext.py", ".core.V"))
+                    .contains("src/acme/core.py")
+            );
+        }
+
+        #[test]
+        fn leaves_a_relative_miss_without_a_portion_outside_the_roots_unchanged() {
+            let repository = repository(&["src/acme/core.py", "plugins/acme/ext.py"], &["", "src"]);
+
+            assert_eq!(
+                repository.resolve("src/acme/core.py", ".missing", &[]),
+                missing_module(".missing", &[])
             );
         }
 
