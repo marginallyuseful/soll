@@ -15,7 +15,7 @@ const BINDING_VISIT_BUDGET: usize = 100_000;
 
 const LOOP_PASS_BUDGET: usize = 1_000;
 
-const FILE_LOOP_PASS_BUDGET: usize = 50_000;
+const FILE_LOOP_PASS_BUDGET: usize = 5_000;
 
 type NameKey<'t> = (usize, &'t str, usize);
 
