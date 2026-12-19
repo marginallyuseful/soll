@@ -2481,6 +2481,169 @@ mod python_resolver {
         }
 
         #[test]
+        fn relative_import_in_a_regular_package_outside_the_roots_adds_the_module_of_the_roots() {
+            let repository = repository(
+                &[
+                    "plugins/acme/__init__.py",
+                    "plugins/acme/core.py",
+                    "plugins/acme/ext.py",
+                    "src/acme/__init__.py",
+                    "src/acme/ext.py",
+                ],
+                &["", "src"],
+            );
+            let expected = files(&[
+                "plugins/acme/ext.py",
+                "src/acme/__init__.py",
+                "src/acme/ext.py",
+            ]);
+
+            assert_eq!(
+                repository.resolve("plugins/acme/core.py", ".", &["ext"]),
+                expected
+            );
+        }
+
+        #[test]
+        fn relative_star_import_in_a_regular_package_outside_the_roots_adds_the_module_of_the_roots(
+        ) {
+            let repository = repository(
+                &[
+                    "plugins/acme/__init__.py",
+                    "plugins/acme/core.py",
+                    "plugins/acme/ext.py",
+                    "src/acme/__init__.py",
+                    "src/acme/ext.py",
+                ],
+                &["", "src"],
+            );
+            let expected = files(&[
+                "plugins/acme/ext.py",
+                "src/acme/__init__.py",
+                "src/acme/ext.py",
+            ]);
+
+            assert_eq!(
+                repository.resolve_star("plugins/acme/core.py", ".ext"),
+                expected
+            );
+        }
+
+        #[test]
+        fn relative_import_in_a_regular_package_below_a_root_adds_the_module_of_the_roots() {
+            let repository = repository(
+                &[
+                    "src/x/acme/__init__.py",
+                    "src/x/acme/core.py",
+                    "src/x/acme/ext.py",
+                    "src/acme/__init__.py",
+                    "src/acme/ext.py",
+                ],
+                &["", "src"],
+            );
+            let expected = files(&[
+                "src/acme/__init__.py",
+                "src/acme/ext.py",
+                "src/x/acme/ext.py",
+            ]);
+
+            assert_eq!(
+                repository.resolve("src/x/acme/core.py", ".", &["ext"]),
+                expected
+            );
+        }
+
+        #[test]
+        fn relative_star_import_in_a_regular_package_below_a_root_adds_the_module_of_the_roots() {
+            let repository = repository(
+                &[
+                    "src/x/acme/__init__.py",
+                    "src/x/acme/core.py",
+                    "src/x/acme/ext.py",
+                    "src/acme/__init__.py",
+                    "src/acme/ext.py",
+                ],
+                &["", "src"],
+            );
+            let expected = files(&[
+                "src/acme/__init__.py",
+                "src/acme/ext.py",
+                "src/x/acme/ext.py",
+            ]);
+
+            assert_eq!(
+                repository.resolve_star("src/x/acme/core.py", ".ext"),
+                expected
+            );
+        }
+
+        #[test]
+        fn adds_a_regular_package_outside_the_roots_to_a_from_import_of_a_namespace_directory() {
+            let repository = repository(
+                &[
+                    "src/acme/__init__.py",
+                    "src/acme/core.py",
+                    "src/acme/sub/x.py",
+                    "plugins/acme/__init__.py",
+                    "plugins/acme/sub/__init__.py",
+                ],
+                &["", "src"],
+            );
+
+            assert_eq!(
+                repository.resolve("tests/t.py", "acme", &["sub"]),
+                files(&[
+                    "plugins/acme/__init__.py",
+                    "plugins/acme/sub/__init__.py",
+                    "src/acme/__init__.py",
+                ])
+            );
+        }
+
+        #[test]
+        fn relative_from_import_of_a_namespace_directory_adds_a_regular_package_outside_the_roots()
+        {
+            let repository = repository(
+                &[
+                    "src/acme/__init__.py",
+                    "src/acme/core.py",
+                    "src/acme/sub/x.py",
+                    "plugins/acme/__init__.py",
+                    "plugins/acme/sub/__init__.py",
+                ],
+                &["", "src"],
+            );
+
+            assert_eq!(
+                repository.resolve("src/acme/core.py", ".", &["sub"]),
+                files(&["plugins/acme/__init__.py", "plugins/acme/sub/__init__.py"])
+            );
+        }
+
+        #[test]
+        fn leaves_a_from_import_of_a_namespace_directory_without_a_portion_that_has_it() {
+            let repository = repository(
+                &[
+                    "src/acme/__init__.py",
+                    "src/acme/core.py",
+                    "src/acme/sub/x.py",
+                    "plugins/acme/__init__.py",
+                    "plugins/acme/other.py",
+                ],
+                &["", "src"],
+            );
+
+            assert_eq!(
+                repository.resolve("tests/t.py", "acme", &["sub"]),
+                files(&["src/acme/__init__.py"])
+            );
+            assert_eq!(
+                repository.resolve("src/acme/core.py", ".", &["sub"]),
+                files(&[])
+            );
+        }
+
+        #[test]
         fn leaves_a_relative_miss_unchanged_when_a_sibling_package_has_the_same_name() {
             let repository = repository(
                 &[

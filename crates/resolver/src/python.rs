@@ -130,21 +130,24 @@ impl<'a> PythonResolver<'a> {
             Err(outcome) => return outcome,
         };
         let target_has_code = search.target_has_code;
-        let missing_names: Vec<&str> = names
+        let probed: Vec<(&str, Option<bool>)> = names
             .iter()
-            .copied()
-            .filter(|name| search.probe(name).is_none())
+            .map(|name| (*name, search.probe(name).map(|module| module.has_code)))
             .collect();
-        match missing_names.first() {
-            Some(name) if !target_has_code => search.miss(
+        let first_missing = probed.iter().find(|(_, has_code)| has_code.is_none());
+        match first_missing {
+            Some((name, _)) if !target_has_code => search.miss(
                 importer,
                 || qualify(specifier, name),
                 top_level_name(specifier),
             ),
             _ => {
-                search
-                    .portion_modules
-                    .extend(missing_names.iter().map(|name| qualify(specifier, name)));
+                search.portion_modules.extend(
+                    probed
+                        .iter()
+                        .filter(|(_, has_code)| *has_code != Some(true))
+                        .map(|(name, _)| qualify(specifier, name)),
+                );
                 search.finish(importer, top_level_name(specifier))
             }
         }
@@ -322,7 +325,7 @@ impl<'a> PythonResolver<'a> {
             resolution,
             portion_modules,
         } = outcome;
-        if !specifier.starts_with('.') || portion_modules.is_empty() {
+        if !specifier.starts_with('.') {
             return resolution;
         }
         let candidates: Vec<PythonResolution> = entry_packages(importer, specifier)
