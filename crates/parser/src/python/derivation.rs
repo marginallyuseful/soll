@@ -129,23 +129,25 @@ impl<'t> Analysis<'t> {
             };
         };
         let scope = &chain[..=found_at];
-        bindings
-            .iter()
-            .fold(Derivation::Constant, |derived, binding| {
-                derived.combine(match binding {
-                    Binding::Param { function } => Derivation::Param {
-                        function: function.clone(),
-                        parameter: name.to_string(),
-                    },
-                    Binding::Assign(source) | Binding::Loop(source) | Binding::With(source) => {
-                        self.derive(*source, scope, depth + 1)
-                    }
-                    Binding::OuterLoop(source) => {
-                        self.derive(*source, &chain[..found_at], depth + 1)
-                    }
-                    Binding::Other | Binding::Import { .. } => Derivation::Opaque,
+        self.evaluate_name(chain[found_at], name, Derivation::Opaque, || {
+            bindings
+                .iter()
+                .fold(Derivation::Constant, |derived, binding| {
+                    derived.combine(match binding {
+                        Binding::Param { function } => Derivation::Param {
+                            function: function.clone(),
+                            parameter: name.to_string(),
+                        },
+                        Binding::Assign(source) | Binding::Loop(source) | Binding::With(source) => {
+                            self.derive(*source, scope, depth + 1)
+                        }
+                        Binding::OuterLoop(source) => {
+                            self.derive(*source, &chain[..found_at], depth + 1)
+                        }
+                        Binding::Other | Binding::Import { .. } => Derivation::Opaque,
+                    })
                 })
-            })
+        })
     }
 
     fn derive_operator(&self, node: Node<'t>, chain: &[ScopeRef<'t>], depth: usize) -> Derivation {

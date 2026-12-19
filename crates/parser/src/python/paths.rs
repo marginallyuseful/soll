@@ -154,16 +154,21 @@ impl<'t> Analysis<'t> {
             };
         };
         let scope = &chain[..=found_at];
-        let results: Vec<PathEval> = bindings
-            .iter()
-            .map(|binding| match binding {
-                Binding::Assign(value) | Binding::With(value) => {
-                    self.eval_path(*value, scope, depth + 1)
-                }
-                Binding::Param { .. } if TEMPORARY_NAMES.contains(&name) => PathEval::External,
-                _ => PathEval::Unknown,
-            })
-            .collect();
+        let results: Vec<PathEval> =
+            self.evaluate_name(chain[found_at], name, vec![PathEval::Unknown], || {
+                bindings
+                    .iter()
+                    .map(|binding| match binding {
+                        Binding::Assign(value) | Binding::With(value) => {
+                            self.eval_path(*value, scope, depth + 1)
+                        }
+                        Binding::Param { .. } if TEMPORARY_NAMES.contains(&name) => {
+                            PathEval::External
+                        }
+                        _ => PathEval::Unknown,
+                    })
+                    .collect()
+            });
         if results.iter().all(|result| *result == PathEval::External) {
             return PathEval::External;
         }

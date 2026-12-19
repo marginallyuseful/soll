@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
 use tree_sitter::Node;
@@ -86,6 +87,7 @@ pub(super) struct Analysis<'t> {
     reassigned: HashSet<String>,
     mutated: HashSet<String>,
     scopes: HashMap<usize, ScopeIndex<'t>>,
+    names_in_evaluation: RefCell<HashSet<(usize, &'t str)>>,
 }
 
 const TYPING_FLAGS: &[&str] = &["typing.TYPE_CHECKING", "typing_extensions.TYPE_CHECKING"];
@@ -112,6 +114,7 @@ impl<'t> Analysis<'t> {
             reassigned: HashSet::new(),
             mutated: HashSet::new(),
             scopes: HashMap::new(),
+            names_in_evaluation: RefCell::new(HashSet::new()),
         };
         let mut pending = vec![root];
         while let Some(node) = pending.pop() {
@@ -130,6 +133,25 @@ impl<'t> Analysis<'t> {
 
     pub(super) fn is_mutated(&self, name: &str) -> bool {
         self.mutated.contains(name)
+    }
+
+    /// Evaluates the bindings of a name once per evaluation path.
+    /// A binding that reads the same name again gets `on_cycle`, the value that the depth limit gives.
+    /// This stops the exponential walk of rebinding chains such as `url = url.copy_with()`.
+    pub(super) fn evaluate_name<R>(
+        &self,
+        scope: ScopeRef<'t>,
+        name: &'t str,
+        on_cycle: R,
+        evaluate: impl FnOnce() -> R,
+    ) -> R {
+        let key = (scope.node.id(), name);
+        if !self.names_in_evaluation.borrow_mut().insert(key) {
+            return on_cycle;
+        }
+        let result = evaluate();
+        self.names_in_evaluation.borrow_mut().remove(&key);
+        result
     }
 
     pub(super) fn lookup(
