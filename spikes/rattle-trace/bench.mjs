@@ -18,12 +18,31 @@ const outFile = path.resolve(get("--out"));
 const vitest = get("--vitest", "node_modules/.bin/vitest");
 const fullEvery = args.includes("--full-each");
 const ignore = (get("--ignore", "") || "").split(",").filter(Boolean);
-const patterns = ["packages/**/*.test.ts", "packages/**/*.test.tsx"];
+const scope = get("--scope", "packages");
+const vflags = get("--vflags", "");
+const memLimitKb = Number(get("--mem-limit-mb", "3200")) * 1024;
+const patterns = [`${scope}/**/*.test.ts`, `${scope}/**/*.test.tsx`];
+const rssKb = () =>
+  execFileSync("ps", ["-eo", "rss="], { encoding: "utf8" })
+    .split("\n")
+    .reduce((s, x) => s + (Number(x) || 0), 0);
+let peakKb = 0;
+const memTimer = setInterval(() => {
+  const k = rssKb();
+  if (k > peakKb) peakKb = k;
+  if (k > memLimitKb) {
+    console.error("memory limit reached", k / 1024, "MiB");
+    results.peakRssMb = peakKb / 1024;
+    results.abortedForMemory = true;
+    save();
+    process.exit(3);
+  }
+}, 1000);
 
 const git = (...a) => execFileSync("git", a, { cwd: root, encoding: "utf8", maxBuffer: 1 << 28 }).trim();
 const checkout = (rev) => git("checkout", "-q", "--detach", rev);
 const testsAt = () => git("ls-files", ...patterns).split("\n").filter(Boolean);
-const cmdFor = (t) => `${vitest} run ${t}`;
+const cmdFor = (t) => `${vitest} run ${vflags} ${t}`;
 const log = (...m) => console.error(new Date().toISOString().slice(11, 19), ...m);
 
 const results = fs.existsSync(outFile) ? JSON.parse(fs.readFileSync(outFile, "utf8")) : { commits: [] };
@@ -41,8 +60,8 @@ if (!results.baseline) {
   checkout(parent);
   log("baseline at", parent);
   const knownMs = get("--known-untraced-ms");
-  const full = knownMs ? { ms: Number(knownMs), code: 1 } : await timedRun(`${vitest} run --reporter=dot`, false);
-  const fullTraced = await timedRun(`${vitest} run --reporter=dot`, true);
+  const full = knownMs ? { ms: Number(knownMs), code: 1 } : await timedRun(`${vitest} run ${vflags} --reporter=dot ${scope}`, false);
+  const fullTraced = await timedRun(`${vitest} run ${vflags} --reporter=dot ${scope}`, true);
   const tests = testsAt();
   const r = await rattle(root, tests.map(cmdFor), store, { jobs });
   results.baseline = {
@@ -90,7 +109,7 @@ for (const c of commits) {
   let softMs = 0;
   let softExit = null;
   if (sel.selected.length) {
-    const r = await timedRun(`${vitest} run --reporter=dot ${sel.selected.join(" ")}`, false);
+    const r = await timedRun(`${vitest} run ${vflags} --reporter=dot ${sel.selected.join(" ")}`, false);
     softMs = r.ms;
     softExit = r.code;
   }
@@ -98,7 +117,7 @@ for (const c of commits) {
   let fullMs = null;
   let fullExit = null;
   if (fullEvery) {
-    const r = await timedRun(`${vitest} run --reporter=dot`, false);
+    const r = await timedRun(`${vitest} run ${vflags} --reporter=dot ${scope}`, false);
     fullMs = r.ms;
     fullExit = r.code;
   }
@@ -125,8 +144,8 @@ const last = commits[commits.length - 1];
 checkout(last);
 log("audit at", last);
 await rattle(root, testsAt().map(cmdFor), store, { jobs });
-const files = sourceFiles(root, ignore);
-const aff = await affectedClosure(soll, root, files, 8);
+const files = sourceFiles(root, ignore).filter((f) => f.startsWith(scope + "/"));
+const aff = await affectedClosure(soll, root, files, 3);
 const audit = [];
 for (const t of testsAt()) {
   const sp = storePath(store, cmdFor(t));
@@ -136,3 +155,6 @@ for (const t of testsAt()) {
 results.audit = { at: last, tests: audit };
 save();
 void isTest;
+results.peakRssMb = peakKb / 1024;
+save();
+clearInterval(memTimer);
