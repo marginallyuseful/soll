@@ -1577,10 +1577,14 @@ mod python_working_directory {
     }
 
     #[test]
-    fn computed_cwd_with_a_relative_script_is_a_site_with_the_class_of_the_cwd() {
+    fn computed_cwd_with_a_relative_script_keeps_the_script_and_adds_a_site_with_the_class_of_the_cwd(
+    ) {
         let source = "import subprocess, sys\ndef run(folder):\n    subprocess.run([sys.executable, \"helper.py\"], cwd=folder)\n";
         let parsed = parse(source);
-        assert!(parsed.path_refs().is_empty());
+        assert_eq!(
+            parsed.path_refs(),
+            vec![(Subprocess, Cwd, "helper.py".to_string())]
+        );
         assert_eq!(
             parsed.site_class(PythonSiteKind::SubprocessUnresolved),
             Some(PythonSiteClass::Param {
