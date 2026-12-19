@@ -40,6 +40,67 @@ fn parser_edge_cases_hashbang_only() {
     assert!(parsed.exports.is_empty());
 }
 
+fn import_specifiers(source: &str) -> Vec<String> {
+    let (parsed, interner) = parse(source);
+    parsed
+        .imports
+        .iter()
+        .map(|import| import.specifier.resolve(&interner).to_string())
+        .collect()
+}
+
+fn export_sources(source: &str) -> Vec<String> {
+    let (parsed, interner) = parse(source);
+    parsed
+        .exports
+        .iter()
+        .filter_map(|export| match export.kind {
+            ExportKind::ReExportNamed { source }
+            | ExportKind::ReExportWildcard { source }
+            | ExportKind::ReExportNamespace { source, .. } => {
+                Some(source.resolve(&interner).to_string())
+            }
+            ExportKind::Named | ExportKind::Default => None,
+        })
+        .collect()
+}
+
+// ── Unterminated strings ─────────────────────────────────────────────────────
+
+#[test]
+fn parser_edge_cases_unterminated_specifier_with_a_non_ascii_character_does_not_panic() {
+    assert_eq!(
+        import_specifiers("import x from 'é\nimport { b } from './b';\n"),
+        ["é", "./b"]
+    );
+    assert_eq!(
+        import_specifiers("import \"ü\nimport { b } from './b';\n"),
+        ["ü", "./b"]
+    );
+    assert_eq!(
+        export_sources("export * from 'é\nexport { b } from \"ü\nexport * as c from '日本"),
+        ["é", "ü", "日本"]
+    );
+}
+
+#[test]
+fn parser_edge_cases_unterminated_ascii_specifier_keeps_its_last_character() {
+    assert_eq!(
+        import_specifiers("import x from './abc\nimport { b } from './b';\n"),
+        ["./abc", "./b"]
+    );
+    assert_eq!(import_specifiers("import x from './abc"), ["./abc"]);
+    assert_eq!(import_specifiers("import '"), [""]);
+}
+
+#[test]
+fn parser_edge_cases_terminated_specifier_loses_both_quotes() {
+    assert_eq!(
+        import_specifiers("import x from 'é';\nimport \"./b\";\n"),
+        ["é", "./b"]
+    );
+}
+
 // ── Decorators ───────────────────────────────────────────────────────────────
 
 #[test]

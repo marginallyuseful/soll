@@ -457,12 +457,18 @@ fn parse_namespace_binding(
 // ── String helpers ───────────────────────────────────────────────────────────
 
 /// Intern a module specifier, stripping the surrounding quote characters.
+///
+/// A string that ends at a line break or at the end of the file has no
+/// closing quote. Only the opening quote is removed from it.
 fn strip_quotes_and_intern(source: &str, span: Span, interner: &mut Interner) -> ModuleSpecifier {
     let raw = &source[span.start as usize..span.end as usize];
-    let inner = if raw.len() >= 2 {
-        &raw[1..raw.len() - 1]
-    } else {
-        raw
+    let mut characters = raw.chars();
+    let inner = match characters.next() {
+        Some(quote) => {
+            let body = characters.as_str();
+            body.strip_suffix(quote).unwrap_or(body)
+        }
+        None => raw,
     };
     ModuleSpecifier::new(interner.intern(inner))
 }
