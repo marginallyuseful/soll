@@ -12,6 +12,8 @@ soll-core = { path = "../core" }
 soll-facts = { path = "../facts" }
 soll-graph = { path = "../graph" }
 soll-lockfile = { path = "../lockfile" }
+soll-resolver = { path = "../resolver" }
+rustc-hash = "2"
 erased-serde = "0.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

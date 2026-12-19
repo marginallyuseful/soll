@@ -287,7 +287,8 @@ pub struct CachedResolution {
 /// so that the full `(directory, specifier)` identity is preserved on disk.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ResolutionCacheEntry {
-    /// Cache key in `directory_prefix\0specifier` format.
+    /// Cache key in `directory_prefix\0specifier` format, with a `\0file_name`
+    /// suffix when a reducer resolves per importing file.
     pub key: String,
     /// The cached resolution result.
     pub resolution: CachedResolution,
@@ -392,6 +393,23 @@ pub struct GraphCacheFile {
     /// Captures which project files import each external package so that
     /// reverse queries across the package boundary remain fast after a warm load.
     pub external_imported_by: Vec<(String, Vec<u32>)>,
+    /// Diagnostics of the build that made this graph.
+    ///
+    /// The default applies only to a self-describing format such as JSON. A
+    /// postcard payload without this field does not decode, and the caller
+    /// then builds the graph again.
+    #[serde(default)]
+    pub diagnostics: Vec<CachedDiagnostic>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CachedDiagnostic {
+    pub code_name: String,
+    pub message: String,
+    pub file: Option<String>,
+    pub span_start_end: Option<(u32, u32)>,
+    pub line_column: Option<(u32, u32)>,
+    pub help: Option<String>,
 }
 
 /// A cached graph node representing a single file in the import graph.

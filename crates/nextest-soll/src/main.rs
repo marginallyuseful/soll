@@ -137,7 +137,7 @@ fn compute_filter(args: &Args) -> Result<FilterResult, String> {
     // Build the plugin registry with defaults and config-driven overrides.
     let plugin_registry = PluginRegistry::new()
         .with_defaults()
-        .with_config(&config.plugins);
+        .with_config(&config.plugins)?;
 
     let graph_input = build_graph_with_mode(
         &cwd,

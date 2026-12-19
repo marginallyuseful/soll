@@ -262,23 +262,23 @@ impl FactsPipelineBuilder {
     ) -> FxHashMap<String, (SpecifierResolution, String)> {
         entries
             .iter()
-            .map(|entry| {
+            .filter_map(|entry| {
                 let resolution = if entry.resolution.is_external {
                     SpecifierResolution::External {
                         package_name: entry.resolution.external_package.clone(),
                     }
                 } else if entry.resolution.resolved_path.is_empty() {
-                    SpecifierResolution::Unresolved
+                    return None;
                 } else {
                     let id = interner.intern(&entry.resolution.resolved_path);
                     SpecifierResolution::Resolved {
                         file_id: FileId::new(id),
                     }
                 };
-                (
+                Some((
                     entry.key.clone(),
                     (resolution, entry.resolution.reducer_name.clone()),
-                )
+                ))
             })
             .collect()
     }

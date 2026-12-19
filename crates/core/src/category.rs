@@ -151,9 +151,9 @@ impl FileCategory {
         };
 
         match ext {
-            "ts" => FileCategory::Source(Language::TypeScript),
+            "ts" | "mts" | "cts" => FileCategory::Source(Language::TypeScript),
             "tsx" => FileCategory::Source(Language::TypeScriptReact),
-            "js" => FileCategory::Source(Language::JavaScript),
+            "js" | "mjs" | "cjs" => FileCategory::Source(Language::JavaScript),
             "jsx" => FileCategory::Source(Language::JavaScriptReact),
             "rs" => FileCategory::Source(Language::Rust),
             "kt" | "kts" => FileCategory::Source(Language::Kotlin),

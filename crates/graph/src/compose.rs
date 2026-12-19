@@ -43,7 +43,7 @@ use crate::reducer::traits::{EnrichmentReducer, GraphReducer, SpecifierReducer};
 /// 8. Core: TsconfigPathsReducer (if tsconfig_paths)
 ///    8b. Core: TsconfigDepReducer (if tsconfig_paths)
 /// 9. Core: ExternalFallbackReducer (always) — tail; classifies any remaining
-///    bare specifier as external
+///    bare specifier as an unresolved workspace import or as external
 /// 10. Graph reducers (Jest/Vitest/Bun config wiring)
 ///     10b. Core: BundlerReducer (if bundler), BrowserTestReducer (if browser-test)
 /// 11. Core: BarrelClassifierReducer (if barrels)
@@ -87,7 +87,8 @@ impl PluginReducers {
 /// 8. Core: TsconfigPathsReducer (if tsconfig_paths)
 ///    8b. Core: TsconfigDepReducer (if tsconfig_paths)
 /// 9. Core: ExternalFallbackReducer (always) — tail; any bare specifier still
-///    unresolved at this point is classified as external
+///    unresolved at this point stays unresolved if it names a workspace
+///    package, and is classified as external otherwise
 /// 10. Plugin graph reducers (Jest/Vitest/Bun config wiring)
 ///     10b. Core: BundlerReducer (if bundler), BrowserTestReducer (if browser-test)
 /// 11. Core: BarrelClassifierReducer (if barrels)
@@ -133,7 +134,7 @@ pub fn compose_pipeline(config: &SollConfig, reducers: PluginReducers) -> Pipeli
         p = p.add_graph_reducer(TsconfigDepReducer::new());
     }
 
-    // 9. Tail reducer that classifies any remaining bare specifier as external.
+    // 9. Tail reducer that classifies any remaining bare specifier.
     // Always present so genuine third-party imports are still reported as
     // External even when WorkspaceReducer / PackageManagerReducer are off
     // (or skipped a particular specifier).
