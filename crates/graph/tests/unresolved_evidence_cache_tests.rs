@@ -184,6 +184,42 @@ fn unresolved_evidence_cache_resolutions_of_another_soll_build_are_not_reused() 
         .canonicalize()
         .expect("the repository path resolves");
     let cache = GitCache::open(&root).expect("the repository has a cache");
+    write_manifest_of_an_earlier_build(&cache, &SollConfig::default());
+
+    let built = cached_build(&root, cache, "the current soll build");
+
+    assert_eq!(
+        target_of(&built, "@acme/ui/extra"),
+        ("packages/ui/src/extra.ts".to_string(), EdgeKind::Resolved)
+    );
+}
+
+#[test]
+fn unresolved_evidence_cache_resolutions_of_an_earlier_build_are_not_reused_without_source_versioning(
+) {
+    let repository = synthetic_repository();
+    let root = repository
+        .path()
+        .canonicalize()
+        .expect("the repository path resolves");
+    let cache = GitCache::open(&root).expect("the repository has a cache");
+    let mut config = SollConfig::default();
+    config.cache.source_versioned = false;
+    write_manifest_of_an_earlier_build(&cache, &config);
+
+    let built = CachedGraphBuilder::new(&root, config)
+        .with_git_cache(Arc::new(cache))
+        .with_source_hash("the current soll build".to_string())
+        .build(&OsFs, &mut ReducerCache::new())
+        .expect("the graph builds");
+
+    assert_eq!(
+        target_of(&built, "@acme/ui/extra"),
+        ("packages/ui/src/extra.ts".to_string(), EdgeKind::Resolved)
+    );
+}
+
+fn write_manifest_of_an_earlier_build(cache: &GitCache, config: &SollConfig) {
     let subpath_dropped_by_an_earlier_build = ResolutionCacheEntry {
         key: "apps/web/src\0@acme/ui/extra".to_string(),
         resolution: CachedResolution {
@@ -199,7 +235,7 @@ fn unresolved_evidence_cache_resolutions_of_another_soll_build_are_not_reused() 
             &[],
             &FactCollectorRegistry::new().with_defaults().fingerprint(),
             ManifestWriteData {
-                config_hash: SollConfig::default().content_hash(),
+                config_hash: config.content_hash(),
                 resolutions: Some(vec![subpath_dropped_by_an_earlier_build]),
                 graph_bytes: None,
                 extension_index: None,
@@ -208,11 +244,4 @@ fn unresolved_evidence_cache_resolutions_of_another_soll_build_are_not_reused() 
             },
         )
         .expect("the manifest is written");
-
-    let built = cached_build(&root, cache, "the current soll build");
-
-    assert_eq!(
-        target_of(&built, "@acme/ui/extra"),
-        ("packages/ui/src/extra.ts".to_string(), EdgeKind::Resolved)
-    );
 }

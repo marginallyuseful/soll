@@ -30,6 +30,7 @@ use soll_core::DiagnosticBag;
 use soll_core::WorkspaceTopology;
 use soll_discovery::types::{DiscoveryMode, SourceSnapshot};
 use soll_discovery::{DiscoveryOptions, ExplicitSources, GitSourceDiscovery, SourceDiscovery};
+use soll_facts::collection::FACTS_EXTRACTION_VERSION;
 use soll_facts::custom::registry::FactCollectorRegistry;
 use soll_git_index::CacheValidator;
 
@@ -840,8 +841,8 @@ fn resolve_resolution_cache(
 /// Computes the invalidation key for the graph cache.
 ///
 /// The key is an xxHash3-64 digest of the HEAD revision (or a zero byte as
-/// fallback), the order-independent file set hash, the config hash, and
-/// optionally the soll source hash. Using `order_independent_hash` avoids
+/// fallback), the order-independent file set hash, the config hash, the
+/// facts extraction version, and optionally the soll source hash. Using `order_independent_hash` avoids
 /// the O(n log n) sort and Vec allocation of the previous approach.
 fn graph_invalidation_key(
     file_set: &FxHashSet<String>,
@@ -856,6 +857,7 @@ fn graph_invalidation_key(
     input.push(0);
     input.extend_from_slice(&order_independent_hash(file_set));
     input.extend_from_slice(&config.content_hash().to_le_bytes());
+    input.extend_from_slice(&FACTS_EXTRACTION_VERSION.to_le_bytes());
     // Include soll's own source hash so that upgrading soll invalidates
     // the graph cache. Opt out via `[cache] source-versioned = false`
     // in soll.toml.
@@ -868,15 +870,12 @@ fn graph_invalidation_key(
 }
 
 fn manifest_config_hash(config: &SollConfig, source_hash: Option<&str>) -> u64 {
-    let config_hash = config.content_hash();
-    match source_hash.filter(|_| config.cache.source_versioned) {
-        Some(source_hash) => {
-            let mut input = config_hash.to_le_bytes().to_vec();
-            input.extend_from_slice(source_hash.as_bytes());
-            xxh3_64(&input)
-        }
-        None => config_hash,
+    let mut input = config.content_hash().to_le_bytes().to_vec();
+    input.extend_from_slice(&FACTS_EXTRACTION_VERSION.to_le_bytes());
+    if let Some(source_hash) = source_hash.filter(|_| config.cache.source_versioned) {
+        input.extend_from_slice(source_hash.as_bytes());
     }
+    xxh3_64(&input)
 }
 
 /// Resolves the current HEAD revision without shelling out.

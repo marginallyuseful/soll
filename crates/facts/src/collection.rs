@@ -530,11 +530,13 @@ pub fn collect_facts(
     (map, profile, sub_timing)
 }
 
-/// Bump when extraction yields different facts for unchanged content.
+/// Bump when extraction or resolution yields a different result for unchanged content.
 ///
-/// Blobs are keyed by content hash. The source hash that protects them is absent
-/// when `source-versioned = false`.
-const FACTS_EXTRACTION_VERSION: u32 = 6;
+/// Blobs are keyed by content hash, and a manifest has the resolutions and the
+/// graph of its commit. The source hash that protects them is absent when
+/// `source-versioned = false`, so the blob fingerprint, the manifest config
+/// hash and the graph invalidation key include this version.
+pub const FACTS_EXTRACTION_VERSION: u32 = 6;
 
 /// Mixes [`FACTS_EXTRACTION_VERSION`] into the fingerprint stored with each blob.
 fn blob_fingerprint(collector_fp: &[u8; 8]) -> [u8; 8] {
