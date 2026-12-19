@@ -354,3 +354,13 @@ fn type_only_selection_test_task_drops_the_edges_through_the_deps_entry_point() 
         );
     }
 }
+
+#[test]
+fn type_only_selection_task_names_parse() {
+    assert_eq!("test".parse::<SelectionTask>(), Ok(SelectionTask::Test));
+    assert_eq!(
+        "typecheck".parse::<SelectionTask>(),
+        Ok(SelectionTask::Typecheck)
+    );
+    assert!("build".parse::<SelectionTask>().is_err());
+}

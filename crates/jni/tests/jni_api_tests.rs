@@ -5,6 +5,7 @@
 //! `SollInner` is tested independently of the napi runtime.
 
 use soll_core::vfs::MemoryFs;
+use soll_graph::SelectionTask;
 use soll_jni::SollJni;
 
 mod jni_api {
@@ -148,5 +149,91 @@ mod jni_api {
         let (fs, files) = build_kt_project();
         let (_inner, result) = SollJni::build("project", &files, &fs);
         assert_eq!(result.file_count, 2);
+    }
+
+    fn build_type_only_project() -> (MemoryFs, Vec<String>) {
+        let mut fs = MemoryFs::new();
+        fs.add_file("project/src/b.ts", "export type T = number;");
+        fs.add_file(
+            "project/src/a.ts",
+            "import type { T } from './b'; export const a: T = 1;",
+        );
+        fs.add_file("project/src/a.test.ts", "import { a } from './a'; a;");
+        let files = vec![
+            "project/src/b.ts".to_string(),
+            "project/src/a.ts".to_string(),
+            "project/src/a.test.ts".to_string(),
+        ];
+        (fs, files)
+    }
+
+    #[test]
+    fn affected_files_default_keeps_a_type_only_edge() {
+        let (fs, files) = build_type_only_project();
+        let (inner, _result) = SollJni::build("project", &files, &fs);
+        let affected = inner.get_affected_files(&["src/b.ts".to_string()]);
+        assert!(affected
+            .affected_files
+            .iter()
+            .any(|f| f.path == "src/a.test.ts"));
+    }
+
+    #[test]
+    fn affected_files_for_the_typecheck_task_keep_a_type_only_edge() {
+        let (fs, files) = build_type_only_project();
+        let (inner, _result) = SollJni::build("project", &files, &fs);
+        let affected =
+            inner.get_affected_files_for_task(&["src/b.ts".to_string()], SelectionTask::Typecheck);
+        assert!(affected
+            .affected_files
+            .iter()
+            .any(|f| f.path == "src/a.test.ts"));
+    }
+
+    #[test]
+    fn affected_files_for_the_test_task_drop_a_type_only_edge() {
+        let (fs, files) = build_type_only_project();
+        let (inner, _result) = SollJni::build("project", &files, &fs);
+        let affected =
+            inner.get_affected_files_for_task(&["src/b.ts".to_string()], SelectionTask::Test);
+        assert!(!affected
+            .affected_files
+            .iter()
+            .any(|f| f.path == "src/a.test.ts"));
+    }
+
+    #[test]
+    fn affected_tests_default_keep_a_type_only_edge() {
+        let (fs, files) = build_type_only_project();
+        let (inner, _result) = SollJni::build("project", &files, &fs);
+        let test_files = vec!["src/a.test.ts".to_string()];
+        let result = inner.get_affected_tests(&["src/b.ts".to_string()], &test_files);
+        assert_eq!(result.affected_tests, test_files);
+    }
+
+    #[test]
+    fn affected_tests_for_the_test_task_drop_a_type_only_edge() {
+        let (fs, files) = build_type_only_project();
+        let (inner, _result) = SollJni::build("project", &files, &fs);
+        let test_files = vec!["src/a.test.ts".to_string()];
+        let result = inner.get_affected_tests_for_task(
+            &["src/b.ts".to_string()],
+            &test_files,
+            SelectionTask::Test,
+        );
+        assert!(result.affected_tests.is_empty());
+    }
+
+    #[test]
+    fn affected_tests_for_the_typecheck_task_keep_a_type_only_edge() {
+        let (fs, files) = build_type_only_project();
+        let (inner, _result) = SollJni::build("project", &files, &fs);
+        let test_files = vec!["src/a.test.ts".to_string()];
+        let result = inner.get_affected_tests_for_task(
+            &["src/b.ts".to_string()],
+            &test_files,
+            SelectionTask::Typecheck,
+        );
+        assert_eq!(result.affected_tests, test_files);
     }
 }
