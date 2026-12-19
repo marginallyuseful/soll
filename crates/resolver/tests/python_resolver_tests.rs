@@ -1742,7 +1742,7 @@ mod python_resolver {
         }
 
         #[test]
-        fn does_not_search_a_regular_package_that_is_an_ancestor() {
+        fn searches_an_ancestor_directory_that_is_a_regular_package() {
             let repository = repository(
                 &["tests/__init__.py", "tests/helpers.py", "tests/test_a.py"],
                 REPOSITORY_ROOT,
@@ -1750,7 +1750,80 @@ mod python_resolver {
 
             assert_eq!(
                 repository.resolve("tests/test_a.py", "helpers", &[]),
-                external("helpers")
+                package_outside_roots(&["tests/helpers.py"])
+            );
+        }
+
+        #[test]
+        fn module_file_in_the_working_directory_package_is_unresolved() {
+            let repository = repository(
+                &[
+                    "backend/__init__.py",
+                    "backend/main.py",
+                    "backend/tests/test_api.py",
+                ],
+                REPOSITORY_ROOT,
+            );
+
+            assert_eq!(
+                repository.resolve("backend/tests/test_api.py", "main", &[]),
+                package_outside_roots(&["backend/main.py"])
+            );
+        }
+
+        #[test]
+        fn package_in_a_directory_with_init_outside_the_roots_is_unresolved() {
+            let repository = repository(
+                &[
+                    "apps/__init__.py",
+                    "apps/users/__init__.py",
+                    "apps/users/models.py",
+                    "tests/test_users.py",
+                ],
+                REPOSITORY_ROOT,
+            );
+
+            assert_eq!(
+                repository.resolve("tests/test_users.py", "users.models", &[]),
+                package_outside_roots(&["apps/users/__init__.py", "apps/users/models.py"])
+            );
+        }
+
+        #[test]
+        fn package_below_the_working_directory_package_of_the_importer_is_unresolved() {
+            let repository = repository(
+                &[
+                    "services/api/__init__.py",
+                    "services/api/app/__init__.py",
+                    "services/api/app/models.py",
+                    "services/api/tests/test_a.py",
+                ],
+                REPOSITORY_ROOT,
+            );
+
+            assert_eq!(
+                repository.resolve("services/api/tests/test_a.py", "app.models", &[]),
+                package_outside_roots(&[
+                    "services/api/app/__init__.py",
+                    "services/api/app/models.py"
+                ])
+            );
+        }
+
+        #[test]
+        fn keeps_the_package_outside_the_roots_when_an_ancestor_has_the_same_name() {
+            let repository = repository(
+                &[
+                    "libs/common/__init__.py",
+                    "services/a/common.py",
+                    "services/a/tests/test_x.py",
+                ],
+                REPOSITORY_ROOT,
+            );
+
+            assert_eq!(
+                repository.resolve("services/a/tests/test_x.py", "common", &[]),
+                package_outside_roots(&["libs/common/__init__.py", "services/a/common.py"])
             );
         }
 
@@ -1768,7 +1841,7 @@ mod python_resolver {
         }
 
         #[test]
-        fn subpackage_with_a_third_party_name_stays_external() {
+        fn subpackage_with_a_third_party_name_is_unresolved() {
             let repository = repository(
                 &[
                     "pkg/__init__.py",
@@ -1781,12 +1854,12 @@ mod python_resolver {
 
             assert_eq!(
                 repository.resolve("tests/test_tasks.py", "celery", &[]),
-                external("celery")
+                package_outside_roots(&["pkg/integrations/celery/__init__.py"])
             );
         }
 
         #[test]
-        fn import_inside_a_subpackage_with_a_third_party_name_stays_external() {
+        fn import_inside_a_subpackage_with_a_third_party_name_is_unresolved() {
             let repository = repository(
                 &[
                     "pkg/__init__.py",
@@ -1799,7 +1872,7 @@ mod python_resolver {
 
             assert_eq!(
                 repository.resolve("pkg/integrations/celery/tasks.py", "celery", &[]),
-                external("celery")
+                package_outside_roots(&[])
             );
         }
 
