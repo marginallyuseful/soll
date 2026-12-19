@@ -1,0 +1,159 @@
+{
+  "pytest": "8.4.2",
+  "python": "3.12.3",
+  "baseline_test_files": [
+    "cc/inner/tests/test_cc.py",
+    "ini_pytest/tests/chk_other.py",
+    "ini_pytest/tests/test_pytest_ini.py",
+    "ini_setup/tests/chk_other.py",
+    "ini_setup/tests/test_setup_cfg.py",
+    "ini_tox/tests/chk_other.py",
+    "ini_tox/tests/test_tox_ini.py",
+    "nested/tests/chk_nested.py",
+    "sub/tests/test_m.py",
+    "typed_proj/app/__init__.py",
+    "typed_proj/app/service.py",
+    "typed_proj/tests/test_service.py"
+  ],
+  "mutations": {
+    "break-mypy-only-name-type": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "typed_proj/app/__init__.py",
+        "typed_proj/app/service.py"
+      ],
+      "run": "checker-flag"
+    },
+    "config-ini-pytest-drop-inline-comment": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "ini_pytest/tests/test_pytest_ini.py"
+      ],
+      "run": "ini-pytest-ini"
+    },
+    "config-ini-setup-drop-inline-comment": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "ini_setup/tests/test_setup_cfg.py"
+      ],
+      "run": "ini-setup-cfg"
+    },
+    "config-ini-tox-drop-inline-comment": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "ini_tox/tests/test_tox_ini.py"
+      ],
+      "run": "ini-tox-ini"
+    },
+    "config-nested-python-files": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "nested/tests/chk_nested.py"
+      ],
+      "run": "nested-config"
+    },
+    "raise-cc-conftest": {
+      "outcome": "no-failure",
+      "failing_test_files": [],
+      "expect": "no-failure",
+      "run": "confcutdir"
+    },
+    "raise-cc-inner-conftest": {
+      "outcome": "startup-failure",
+      "failing_test_files": [
+        "cc/inner/tests/test_cc.py"
+      ],
+      "run": "confcutdir"
+    },
+    "raise-ini-pytest-lib": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "ini_pytest/tests/test_pytest_ini.py"
+      ],
+      "run": "ini-pytest-ini"
+    },
+    "raise-ini-setup-lib": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "ini_setup/tests/test_setup_cfg.py"
+      ],
+      "run": "ini-setup-cfg"
+    },
+    "raise-ini-tox-lib": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "ini_tox/tests/test_tox_ini.py"
+      ],
+      "run": "ini-tox-ini"
+    },
+    "raise-mypy-only-types": {
+      "outcome": "no-failure",
+      "failing_test_files": [],
+      "expect": "no-failure",
+      "run": "checker-flag"
+    },
+    "raise-nested-lib": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "nested/tests/chk_nested.py"
+      ],
+      "run": "nested-config"
+    },
+    "raise-root-lib-m": {
+      "outcome": "no-failure",
+      "failing_test_files": [],
+      "expect": "no-failure",
+      "run": "nested-pythonpath"
+    },
+    "raise-sub-lib-m": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "sub/tests/test_m.py"
+      ],
+      "run": "nested-pythonpath"
+    },
+    "rename-mypy-only-thing": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "typed_proj/app/__init__.py",
+        "typed_proj/app/service.py"
+      ],
+      "run": "checker-flag"
+    },
+    "syntax-mypy-only-types": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "typed_proj/app/__init__.py"
+      ],
+      "run": "checker-flag"
+    }
+  },
+  "runs": {
+    "ini-pytest-ini": [
+      "ini_pytest/tests/chk_other.py",
+      "ini_pytest/tests/test_pytest_ini.py"
+    ],
+    "ini-tox-ini": [
+      "ini_tox/tests/chk_other.py",
+      "ini_tox/tests/test_tox_ini.py"
+    ],
+    "ini-setup-cfg": [
+      "ini_setup/tests/chk_other.py",
+      "ini_setup/tests/test_setup_cfg.py"
+    ],
+    "nested-config": [
+      "nested/tests/chk_nested.py"
+    ],
+    "nested-pythonpath": [
+      "sub/tests/test_m.py"
+    ],
+    "confcutdir": [
+      "cc/inner/tests/test_cc.py"
+    ],
+    "checker-flag": [
+      "typed_proj/app/__init__.py",
+      "typed_proj/app/service.py",
+      "typed_proj/tests/test_service.py"
+    ]
+  }
+}

@@ -3,19 +3,31 @@
     "id": "ini-pytest-ini",
     "cwd": "ini_pytest",
     "rootdir": "ini_pytest",
-    "args": []
+    "args": [],
+    "candidates": [
+      "chk_*.py",
+      "test_*.py"
+    ]
   },
   {
     "id": "ini-tox-ini",
     "cwd": "ini_tox",
     "rootdir": "ini_tox",
-    "args": []
+    "args": [],
+    "candidates": [
+      "chk_*.py",
+      "test_*.py"
+    ]
   },
   {
     "id": "ini-setup-cfg",
     "cwd": "ini_setup",
     "rootdir": "ini_setup",
-    "args": []
+    "args": [],
+    "candidates": [
+      "chk_*.py",
+      "test_*.py"
+    ]
   },
   {
     "id": "nested-config",
@@ -27,7 +39,8 @@
       "nested/tests"
     ],
     "candidates": [
-      "chk_*.py"
+      "chk_*.py",
+      "test_*.py"
     ]
   },
   {
