@@ -888,3 +888,199 @@ fn warm_cache_gives_the_same_output() {
     assert_eq!(cold.data(), warm.data());
     assert_eq!(cold.envelope["errors"], warm.envelope["errors"]);
 }
+
+const STRICT_MODE_PLUGIN: &str = "import pytest\n\n\n@pytest.fixture(autouse=True)\ndef strict_mode(monkeypatch):\n    monkeypatch.setenv(\"MODE\", \"strict\")\n";
+const PLUGIN_DECLARING_TEST: &str = "pytest_plugins = [\"myplug\"]\n\n\ndef test_p():\n    pass\n";
+const NOT_STRICT_TEST: &str =
+    "import os\n\n\ndef test_b():\n    assert os.environ.get(\"MODE\") != \"strict\"\n";
+
+fn assert_runs_all_for(run: &PytestRun, reasons: Value) {
+    assert_eq!(run.data()["runAll"], true);
+    assert_eq!(run.project(ROOT)["runAll"], true);
+    assert_eq!(run.project(ROOT)["reasons"], reasons);
+}
+
+#[test]
+fn test_files_follow_the_testpaths_order_of_the_full_run() {
+    let repository = repository_with(&[
+        (
+            "pytest.ini",
+            "[pytest]\ntestpaths = tests2 tests1\npythonpath = .\n",
+        ),
+        ("myplug.py", STRICT_MODE_PLUGIN),
+        ("tests2/test_p.py", PLUGIN_DECLARING_TEST),
+        ("tests1/test_b.py", NOT_STRICT_TEST),
+    ]);
+
+    let run = affected_by(repository.path(), "tests1/test_b.py");
+
+    assert_eq!(
+        run.test_files(ROOT),
+        ["tests2/test_p.py", "tests1/test_b.py"]
+    );
+    assert_eq!(
+        run.project(ROOT)["args"],
+        json!([
+            "-c",
+            "pytest.ini",
+            "--rootdir",
+            ".",
+            "tests2/test_p.py",
+            "tests1/test_b.py"
+        ])
+    );
+}
+
+#[test]
+fn test_files_follow_the_directory_order_of_the_full_run() {
+    let repository = repository_with(&[
+        ("pytest.ini", "[pytest]\npythonpath = .\n"),
+        ("myplug.py", STRICT_MODE_PLUGIN),
+        ("tests/a/test_p.py", PLUGIN_DECLARING_TEST),
+        ("tests/a-b/test_b.py", NOT_STRICT_TEST),
+    ]);
+
+    let run = affected_by(repository.path(), "tests/a-b/test_b.py");
+
+    assert_eq!(
+        run.test_files(ROOT),
+        ["tests/a/test_p.py", "tests/a-b/test_b.py"]
+    );
+    assert_eq!(
+        run.project(ROOT)["args"],
+        json!([
+            "-c",
+            "pytest.ini",
+            "--rootdir",
+            ".",
+            "tests/a/test_p.py",
+            "tests/a-b/test_b.py"
+        ])
+    );
+}
+
+#[test]
+fn files_and_directories_take_one_name_order() {
+    let repository = repository_with(&[
+        ("pytest.ini", EMPTY_PYTEST_INI),
+        ("tests/u/test_y.py", PASSING_TEST),
+        ("tests/test_m.py", PASSING_TEST),
+        ("tests/a/test_x.py", PASSING_TEST),
+        ("tests/conftest.py", EMPTY),
+    ]);
+
+    let run = affected_by(repository.path(), "tests/conftest.py");
+
+    assert_eq!(
+        run.test_files(ROOT),
+        ["tests/a/test_x.py", "tests/test_m.py", "tests/u/test_y.py"]
+    );
+}
+
+#[test]
+fn plugins_in_a_conftest_that_the_full_run_collects_run_all() {
+    let repository = repository_with(&[
+        ("pytest.ini", "[pytest]\npythonpath = .\n"),
+        ("myplug.py", "def pytest_configure(config):\n    pass\n"),
+        (
+            "tools/conftest.py",
+            "pytest_plugins = ['myplug']\n\n\ndef pytest_collection_modifyitems(items):\n    pass\n",
+        ),
+        ("tests/test_root.py", PASSING_TEST),
+    ]);
+
+    let run = affected_by(repository.path(), "tools/conftest.py");
+
+    assert_runs_all_for(
+        &run,
+        json!([{"kind": "pluginsInNestedConftest", "path": "tools/conftest.py"}]),
+    );
+}
+
+#[test]
+fn plugins_in_a_collected_conftest_on_the_chain_run_all() {
+    let repository = repository_with(&[
+        (
+            "pytest.ini",
+            "[pytest]\ntestpaths = tests\npythonpath = .\n",
+        ),
+        ("myplug.py", "X = 1\n"),
+        ("tests/a/conftest.py", "pytest_plugins = ['myplug']\n"),
+        ("tests/a/test_x.py", PASSING_TEST),
+    ]);
+
+    let run = affected_by(repository.path(), "tests/a/test_x.py");
+
+    assert_runs_all_for(
+        &run,
+        json!([{"kind": "pluginsInNestedConftest", "path": "tests/a/conftest.py"}]),
+    );
+}
+
+#[test]
+fn pytest_configure_in_a_collected_conftest_outside_the_chain_runs_all() {
+    let repository = repository_with(&[
+        ("pytest.ini", EMPTY_PYTEST_INI),
+        (
+            "tools/conftest.py",
+            "import os\n\n\ndef pytest_configure(config):\n    os.environ[\"MODE\"] = \"strict\"\n",
+        ),
+        (
+            "tests/test_root.py",
+            "import os\n\nMODE = os.environ.get(\"MODE\")\n\n\ndef test_root():\n    assert MODE == \"strict\"\n",
+        ),
+    ]);
+
+    let run = affected_by(repository.path(), "tests/test_root.py");
+
+    assert_runs_all_for(
+        &run,
+        json!([{"kind": "hookInNestedConftest", "path": "tools/conftest.py", "hook": "pytest_configure"}]),
+    );
+}
+
+#[test]
+fn pytest_addoption_in_a_collected_conftest_outside_the_chain_runs_all() {
+    let repository = repository_with(&[
+        ("pytest.ini", "[pytest]\naddopts = --level=x\n"),
+        (
+            "tools/conftest.py",
+            "def pytest_addoption(parser):\n    parser.addoption(\"--level\", default=\"x\")\n",
+        ),
+        ("tests/test_root.py", PASSING_TEST),
+    ]);
+
+    let run = affected_by(repository.path(), "tests/test_root.py");
+
+    assert_runs_all_for(
+        &run,
+        json!([{"kind": "hookInNestedConftest", "path": "tools/conftest.py", "hook": "pytest_addoption"}]),
+    );
+}
+
+#[test]
+fn pytest_configure_in_an_initial_conftest_is_an_argument() {
+    let repository = repository_with(&[
+        ("pytest.ini", "[pytest]\ntestpaths = tests tools\n"),
+        (
+            "tools/conftest.py",
+            "def pytest_configure(config):\n    pass\n",
+        ),
+        ("tests/test_root.py", PASSING_TEST),
+    ]);
+
+    let run = affected_by(repository.path(), "tests/test_root.py");
+
+    assert_eq!(run.project(ROOT)["runAll"], false);
+    assert_eq!(
+        run.project(ROOT)["args"],
+        json!([
+            "-c",
+            "pytest.ini",
+            "--rootdir",
+            ".",
+            "tests/test_root.py",
+            "tools/conftest.py"
+        ])
+    );
+}

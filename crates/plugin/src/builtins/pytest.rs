@@ -39,11 +39,27 @@ pub const PYTEST_CONFIG_PARSED: AnnotationKey<bool> =
 pub const PYTEST_SESSION_CONFTEST: AnnotationKey<Vec<String>> =
     AnnotationKey::new("python.pytest_session_conftest", TypeTag::VecString);
 
-/// Annotation key on each test file that assigns `pytest_plugins`.
-/// pytest loads these plugins only when it imports the file, and they act on each test of the session.
-/// The projection runs the file with each selection of its entry.
+/// Annotation key on each test file and session conftest.py that assigns `pytest_plugins`.
+/// A plugin acts only on the tests that pytest collects after it imports the declaring module.
+/// The projection runs a declaring test file with each selection of its entry.
 pub const PYTEST_DECLARES_PLUGINS: AnnotationKey<bool> =
     AnnotationKey::new("python.pytest_declares_plugins", TypeTag::Bool);
+
+/// Annotation key on the config file that governs a pytest project.
+/// The value has the initial paths of its full run in pytest's order: addopts paths, else testpaths.
+/// The projection orders the test files like the collection of the full run.
+pub const PYTEST_COLLECTION_ROOTS: AnnotationKey<Vec<String>> =
+    AnnotationKey::new("python.pytest_collection_roots", TypeTag::VecString);
+
+/// Annotation key on each session conftest.py that a full run loads only during collection.
+/// The value has the rootdir of each such run. A path argument loads it earlier, at startup.
+pub const PYTEST_NESTED_CONFTEST: AnnotationKey<Vec<String>> =
+    AnnotationKey::new("python.pytest_nested_conftest", TypeTag::VecString);
+
+/// Annotation key on each session conftest.py with the startup hooks that it defines.
+/// pytest calls `pytest_addoption` and `pytest_configure` when it loads the conftest.
+pub const PYTEST_STARTUP_HOOKS: AnnotationKey<Vec<String>> =
+    AnnotationKey::new("python.pytest_startup_hooks", TypeTag::VecString);
 
 /// Reads the pytest configuration and returns the lookup from a file to the directories that
 /// pytest puts on `sys.path` for it. The Python reducer uses these directories as import roots.

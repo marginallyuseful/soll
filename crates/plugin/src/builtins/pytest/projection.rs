@@ -7,6 +7,9 @@
 //! sets the confcutdir to `cwd`. The selected files get each test file that assigns
 //! `pytest_plugins`, and `args` names each session conftest.py outside their directory chain.
 //! The narrowed run then loads the same conftest files and plugins as the full run.
+//! `args` lists the test files in the collection order of the full run, because a plugin acts only
+//! on the tests that pytest collects after the module that declares it. A path argument loads a
+//! conftest.py at startup. An entry runs all tests when that changes the result of the full run.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -16,8 +19,8 @@ use soll_graph::affected::AffectedSet;
 use soll_graph::types::FileNode;
 
 use super::{
-    ancestors, parent, PYTEST_CONFIG_PARSED, PYTEST_DECLARES_PLUGINS, PYTEST_SESSION_CONFTEST,
-    PYTEST_TEST,
+    ancestors, parent, PYTEST_COLLECTION_ROOTS, PYTEST_CONFIG_PARSED, PYTEST_DECLARES_PLUGINS,
+    PYTEST_NESTED_CONFTEST, PYTEST_SESSION_CONFTEST, PYTEST_STARTUP_HOOKS, PYTEST_TEST,
 };
 use crate::traits::ProjectionContext;
 
@@ -52,6 +55,14 @@ struct Project {
 enum RunAllReason {
     UnparsedConfig { path: String },
     DeletedFile { path: String },
+    PluginsInNestedConftest { path: String },
+    HookInNestedConftest { path: String, hook: String },
+}
+
+struct NestedConftest {
+    path: String,
+    declares_plugins: bool,
+    startup_hooks: Vec<String>,
 }
 
 #[derive(Default)]
@@ -60,6 +71,8 @@ struct Selection {
     affected_tests: Vec<String>,
     plugin_declarations: Vec<String>,
     session_conftests: BTreeSet<String>,
+    collection_roots: Vec<String>,
+    nested_conftests: Vec<NestedConftest>,
     reasons: Vec<RunAllReason>,
 }
 
@@ -69,9 +82,42 @@ impl Selection {
         if !tests.is_empty() {
             tests.extend(self.plugin_declarations.iter().cloned());
         }
-        tests.sort_unstable();
+        tests.sort_by(|left, right| {
+            self.collection_order_of(left)
+                .cmp(&self.collection_order_of(right))
+        });
         tests.dedup();
         tests
+    }
+
+    fn collection_order_of<'p>(&self, path: &'p str) -> (usize, Vec<&'p str>) {
+        let root_index = self
+            .collection_roots
+            .iter()
+            .position(|root| is_at_or_below(path, root))
+            .unwrap_or(self.collection_roots.len());
+        (root_index, path.split('/').collect())
+    }
+
+    fn nested_conftest_reasons(&self, tests: &[String]) -> Vec<RunAllReason> {
+        let outside_the_chain = self.conftests_outside_the_chain_of(tests);
+        let mut reasons = Vec::new();
+        for conftest in &self.nested_conftests {
+            if conftest.declares_plugins {
+                reasons.push(RunAllReason::PluginsInNestedConftest {
+                    path: conftest.path.clone(),
+                });
+            }
+            if outside_the_chain.contains(&conftest.path) {
+                reasons.extend(conftest.startup_hooks.iter().map(|hook| {
+                    RunAllReason::HookInNestedConftest {
+                        path: conftest.path.clone(),
+                        hook: hook.clone(),
+                    }
+                }));
+            }
+        }
+        reasons
     }
 
     fn conftests_outside_the_chain_of(&self, tests: &[String]) -> Vec<String> {
@@ -112,14 +158,15 @@ impl Selection {
 }
 
 impl From<(String, Selection)> for Project {
-    fn from((rootdir, selection): (String, Selection)) -> Self {
-        let run_all = !selection.reasons.is_empty();
+    fn from((rootdir, mut selection): (String, Selection)) -> Self {
         let tests = selection.tests_to_run();
-        let mut test_files: Vec<String> = tests
+        let nested_conftest_reasons = selection.nested_conftest_reasons(&tests);
+        selection.reasons.extend(nested_conftest_reasons);
+        let run_all = !selection.reasons.is_empty();
+        let test_files: Vec<String> = tests
             .iter()
             .map(|path| relative_to(path, &rootdir))
             .collect();
-        test_files.sort_unstable();
 
         let mut args = selection.settings_args(&rootdir);
         if !run_all {
@@ -160,6 +207,7 @@ pub(super) fn affected_tests(
         add_governing_config(&mut selections, node);
         add_test_file(&mut selections, node, affected);
         add_session_conftest(&mut selections, node);
+        add_nested_conftest(&mut selections, node);
     }
     for path in changed_paths_without_a_node(ctx) {
         for selection in selections.values_mut() {
@@ -182,6 +230,10 @@ fn add_governing_config(selections: &mut Selections, node: &FileNode) {
     let path = node.path.as_str();
     let selection = selections.entry(parent(path).to_string()).or_default();
     selection.config = Some(path.to_string());
+    selection.collection_roots = node
+        .annotations
+        .get(&PYTEST_COLLECTION_ROOTS)
+        .unwrap_or_default();
     if !parsed {
         selection.reasons.push(RunAllReason::UnparsedConfig {
             path: path.to_string(),
@@ -219,6 +271,38 @@ fn add_session_conftest(selections: &mut Selections, node: &FileNode) {
             .session_conftests
             .insert(node.path.as_str().to_string());
     }
+}
+
+fn add_nested_conftest(selections: &mut Selections, node: &FileNode) {
+    let rootdirs = node
+        .annotations
+        .get(&PYTEST_NESTED_CONFTEST)
+        .unwrap_or_default();
+    for rootdir in rootdirs {
+        selections
+            .entry(rootdir)
+            .or_default()
+            .nested_conftests
+            .push(NestedConftest {
+                path: node.path.as_str().to_string(),
+                declares_plugins: node
+                    .annotations
+                    .get(&PYTEST_DECLARES_PLUGINS)
+                    .unwrap_or_default(),
+                startup_hooks: node
+                    .annotations
+                    .get(&PYTEST_STARTUP_HOOKS)
+                    .unwrap_or_default(),
+            });
+    }
+}
+
+fn is_at_or_below(path: &str, directory: &str) -> bool {
+    directory.is_empty()
+        || path == directory
+        || path
+            .strip_prefix(directory)
+            .is_some_and(|rest| rest.starts_with('/'))
 }
 
 fn changed_paths_without_a_node<'c>(ctx: &'c ProjectionContext<'_>) -> Vec<&'c str> {

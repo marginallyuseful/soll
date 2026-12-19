@@ -8,14 +8,15 @@ use soll_core::{FileId, RootRelativePath};
 use soll_graph::reducer::traits::GraphReducer;
 use soll_graph::reducer::types::ReducerContext;
 use soll_graph::types::{EdgeKind, FileEdge, FileNode};
-use soll_parser::python::PYTHON_SESSION_PLUGINS;
-use soll_pytest_config::{ConfigFile, PytestProjects};
+use soll_parser::python::{PYTHON_HOOKS, PYTHON_SESSION_PLUGINS};
+use soll_pytest_config::{ConfigFile, PytestProjects, Settings};
 use soll_resolver::python::{PythonResolution, PythonResolver};
 use soll_resolver::python_index::{PythonModuleIndex, PythonRoots};
 
 use super::{
-    ancestors, parent, sys_path_of, PYTEST_CONFIG_PARSED, PYTEST_DECLARES_PLUGINS,
-    PYTEST_SESSION_CONFTEST, PYTEST_TEST,
+    ancestors, parent, sys_path_of, PYTEST_COLLECTION_ROOTS, PYTEST_CONFIG_PARSED,
+    PYTEST_DECLARES_PLUGINS, PYTEST_NESTED_CONFTEST, PYTEST_SESSION_CONFTEST, PYTEST_STARTUP_HOOKS,
+    PYTEST_TEST,
 };
 
 const PYTHON_SUFFIX: &str = ".py";
@@ -23,6 +24,10 @@ const CONFTEST: &str = "conftest.py";
 const PACKAGE_INIT: &str = "__init__.py";
 const NO_IMPORTER: &str = "";
 const REPOSITORY_ROOT: &str = "";
+const STARTUP_HOOKS: [&str; 2] = ["pytest_addoption", "pytest_configure"];
+const GLOB_CHARACTERS: [char; 3] = ['*', '?', '['];
+const NODE_ID_SEPARATOR: &str = "::";
+const TEST_DIRECTORY_PREFIX: &str = "test";
 const CONFIG_FILE_NAMES: [&str; 7] = [
     "pytest.toml",
     ".pytest.toml",
@@ -100,8 +105,159 @@ impl GraphReducer for PytestReducer {
                 });
             }
         }
+        mark_nested_conftests(ctx, &governing, &tracked, &rootdirs_of_conftest);
         mark_session_conftests(ctx, rootdirs_of_conftest);
     }
+}
+
+enum InitialPath {
+    Exact(String),
+    Glob { static_prefix: String },
+}
+
+impl InitialPath {
+    fn parse(config_dir: &str, entry: &str) -> Option<Self> {
+        let entry = entry.split(NODE_ID_SEPARATOR).next().unwrap_or(entry);
+        let path = normalized_join(config_dir, entry)?;
+        let names: Vec<&str> = path.split('/').filter(|name| !name.is_empty()).collect();
+        match names.iter().position(|name| name.contains(GLOB_CHARACTERS)) {
+            None => Some(Self::Exact(names.join("/"))),
+            Some(first_glob) => Some(Self::Glob {
+                static_prefix: names[..first_glob].join("/"),
+            }),
+        }
+    }
+
+    fn collection_root(&self) -> &str {
+        match self {
+            Self::Exact(path) => path,
+            Self::Glob { static_prefix } => static_prefix,
+        }
+    }
+
+    fn loads_at_startup(&self, tracked: &[String], conftest: &str) -> bool {
+        let directory = parent(conftest);
+        match self {
+            Self::Exact(path) if tracked.binary_search(path).is_ok() => {
+                ancestors(parent(path)).any(|ancestor| ancestor == directory)
+            }
+            Self::Exact(path) => {
+                ancestors(path).any(|ancestor| ancestor == directory)
+                    || (parent(directory) == path
+                        && !directory.is_empty()
+                        && file_name(directory).starts_with(TEST_DIRECTORY_PREFIX))
+            }
+            Self::Glob { static_prefix } => {
+                ancestors(static_prefix).any(|ancestor| ancestor == directory)
+            }
+        }
+    }
+}
+
+fn initial_paths_of_full_run(config_dir: &str, settings: Option<&Settings>) -> Vec<InitialPath> {
+    let entries = settings.map_or(&[][..], |settings| {
+        if settings.addopts.initial_paths.is_empty() {
+            &settings.testpaths[..]
+        } else {
+            &settings.addopts.initial_paths[..]
+        }
+    });
+    let paths: Vec<InitialPath> = entries
+        .iter()
+        .filter_map(|entry| InitialPath::parse(config_dir, entry))
+        .collect();
+    if paths.is_empty() {
+        vec![InitialPath::Exact(config_dir.to_string())]
+    } else {
+        paths
+    }
+}
+
+fn normalized_join(directory: &str, path: &str) -> Option<String> {
+    let mut names: Vec<&str> = directory
+        .split('/')
+        .filter(|name| !name.is_empty())
+        .collect();
+    for name in path.split('/') {
+        match name {
+            "" | "." => {}
+            ".." => {
+                names.pop()?;
+            }
+            name => names.push(name),
+        }
+    }
+    Some(names.join("/"))
+}
+
+fn initial_paths_of_rootdir(governing: &[&ConfigFile], rootdir: &str) -> Vec<InitialPath> {
+    let settings = governing
+        .iter()
+        .find(|config| config.dir == rootdir)
+        .map(|config| &config.settings);
+    initial_paths_of_full_run(rootdir, settings)
+}
+
+fn mark_nested_conftests(
+    ctx: &mut ReducerContext<'_>,
+    governing: &[&ConfigFile],
+    tracked: &[String],
+    rootdirs_of_conftest: &BTreeMap<String, BTreeSet<String>>,
+) {
+    let load_effects = conftest_load_effects(ctx);
+    for (conftest, rootdirs) in rootdirs_of_conftest {
+        let Some((declares_plugins, startup_hooks)) = load_effects.get(conftest.as_str()) else {
+            continue;
+        };
+        let nested_in: Vec<String> = rootdirs
+            .iter()
+            .filter(|rootdir| {
+                !initial_paths_of_rootdir(governing, rootdir)
+                    .iter()
+                    .any(|initial| initial.loads_at_startup(tracked, conftest))
+            })
+            .cloned()
+            .collect();
+        if nested_in.is_empty() {
+            continue;
+        }
+        let conftest_node = node_of(ctx, conftest);
+        if let Some(node) = ctx.graph.node_mut(conftest_node) {
+            node.annotations.set(&PYTEST_NESTED_CONFTEST, &nested_in);
+            if *declares_plugins {
+                node.annotations.set(&PYTEST_DECLARES_PLUGINS, &true);
+            }
+            if !startup_hooks.is_empty() {
+                node.annotations.set(&PYTEST_STARTUP_HOOKS, startup_hooks);
+            }
+        }
+    }
+}
+
+fn conftest_load_effects(ctx: &ReducerContext<'_>) -> BTreeMap<String, (bool, Vec<String>)> {
+    ctx.facts
+        .iter()
+        .map(|(_file_id, fact)| fact)
+        .filter(|fact| is_conftest(fact.path.as_str()))
+        .filter_map(|fact| {
+            let declares_plugins = fact.annotations.has(&PYTHON_SESSION_PLUGINS);
+            let mut startup_hooks: Vec<String> = fact
+                .annotations
+                .get(&PYTHON_HOOKS)
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|hook| STARTUP_HOOKS.contains(&hook.as_str()))
+                .collect();
+            startup_hooks.sort_unstable();
+            startup_hooks.dedup();
+            (declares_plugins || !startup_hooks.is_empty()).then(|| {
+                (
+                    fact.path.as_str().to_string(),
+                    (declares_plugins, startup_hooks),
+                )
+            })
+        })
+        .collect()
 }
 
 fn mark_session_conftests(
@@ -275,8 +431,15 @@ fn report_config_problems(ctx: &mut ReducerContext<'_>, projects: &PytestProject
 fn mark_governing_configs(ctx: &mut ReducerContext<'_>, governing: &[&ConfigFile]) {
     for config in governing {
         let config_node = node_of(ctx, &config.path);
+        let collection_roots: Vec<String> =
+            initial_paths_of_full_run(&config.dir, Some(&config.settings))
+                .iter()
+                .map(|initial| initial.collection_root().to_string())
+                .collect();
         if let Some(node) = ctx.graph.node_mut(config_node) {
             node.annotations.set(&PYTEST_CONFIG_PARSED, &config.parsed);
+            node.annotations
+                .set(&PYTEST_COLLECTION_ROOTS, &collection_roots);
         }
     }
 }
