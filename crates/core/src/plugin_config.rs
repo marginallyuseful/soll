@@ -11,9 +11,6 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct PluginConfig {
     /// Per-plugin settings keyed by plugin name.
-    ///
-    /// A `BTreeMap` keeps the iteration order sorted, so the canonical TOML
-    /// and the config hash do not depend on the hasher seed of the process.
     #[serde(flatten)]
     pub plugins: BTreeMap<String, PluginEntry>,
 }
