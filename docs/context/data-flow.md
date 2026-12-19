@@ -39,12 +39,15 @@ A cache read that does not hash the file (tier 1 by path, the graph cache) and e
 
 - the index OID of the path equals the stored snapshot, and the snapshot was written for a commit whose tree differs from HEAD only in the paths that the validator marks as changed;
 - the stat of the file (lstat) equals the stat in the index; `scan_working_tree` stats each index entry before the build for tier 1 and the graph cache, and again after the parse for the manifest write and the OID snapshot, so a file edited during the build never counts as clean;
+- an entry whose mtime second equals the mtime second of the index file is racily clean (an entry newer than the index is not hashed, so an index older than its files costs nothing): `scan_working_tree` hashes its content and compares the hash with the index OID, and the entry is dirty when they differ;
 - the path is not in the diff between the manifest commit and HEAD;
 - one fingerprint, `effective_fingerprint`, is used for the manifest write, the manifest lookup and the blob comparison.
 
 A path that fails any of these is read and hashed. A manifest or snapshot is written only when no tracked file fails them.
 
 A tracked path whose stat differs from the index, or whose index OID differs from HEAD, is read from the working tree and not from the HEAD pack. The cached workspace topology is not used while any such path exists.
+
+Every structure that a run derives from the HEAD tree or from the manifest of HEAD (directory answers, resolution entries, the extension index, the interner seed, the topology) must be checked against the discovered files or rebuilt while a dirty path exists. A directory with a dirty path is answered and listed from the working tree.
 
 ## Cache key rule
 
