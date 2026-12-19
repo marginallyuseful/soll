@@ -165,11 +165,15 @@ impl<'t> Analysis<'t> {
             };
         };
         let scope = &chain[..=found_at];
-        let results: Vec<PathEval> =
-            self.evaluate_name(chain[found_at], name, vec![PathEval::Unknown], || {
-                bindings
-                    .iter()
-                    .map(|binding| match binding {
+        let key = (chain[found_at].node.id(), name, depth);
+        self.remembered(&self.path_memo, key, || {
+            self.evaluate_name(chain[found_at], name, PathEval::Unknown, || {
+                let mut results = Vec::new();
+                for binding in bindings {
+                    if !self.visit_binding() {
+                        return PathEval::Unknown;
+                    }
+                    let result = match binding {
                         Binding::Assign(value) | Binding::With(value) => {
                             self.eval_path(*value, scope, depth + 1)
                         }
@@ -178,16 +182,22 @@ impl<'t> Analysis<'t> {
                         }
                         Binding::Param { .. } => self.eval_param(chain[found_at], name, depth + 1),
                         _ => PathEval::Unknown,
-                    })
-                    .collect()
-            });
-        if results.iter().all(|result| *result == PathEval::External) {
-            return PathEval::External;
-        }
-        match results.as_slice() {
-            [single] => single.clone(),
-            _ => PathEval::Unknown,
-        }
+                    };
+                    let decides_an_unknown = bindings.len() > 1 && result != PathEval::External;
+                    results.push(result);
+                    if decides_an_unknown {
+                        break;
+                    }
+                }
+                if results.iter().all(|result| *result == PathEval::External) {
+                    return PathEval::External;
+                }
+                match (bindings.len(), results.pop()) {
+                    (1, Some(single)) => single,
+                    _ => PathEval::Unknown,
+                }
+            })
+        })
     }
 
     fn eval_param(&self, function: ScopeRef<'t>, name: &str, depth: usize) -> PathEval {

@@ -31,13 +31,31 @@ const VALUE_METHODS: &[&str] = &[
 
 const VALUE_OPERATORS: &[&str] = &["+", "/", "%"];
 
-enum Derivation {
+#[derive(Clone)]
+pub(super) enum Derivation {
     Param { function: String, parameter: String },
     Constant,
     Opaque,
 }
 
 impl Derivation {
+    fn is_opaque(&self) -> bool {
+        matches!(self, Derivation::Opaque)
+    }
+
+    fn combine_until_opaque(
+        parts: impl IntoIterator<Item = impl FnOnce() -> Derivation>,
+    ) -> Derivation {
+        let mut derived = Derivation::Constant;
+        for part in parts {
+            derived = derived.combine(part());
+            if derived.is_opaque() {
+                break;
+            }
+        }
+        derived
+    }
+
     fn combine(self, other: Derivation) -> Derivation {
         match (self, other) {
             (Derivation::Opaque, _) | (_, Derivation::Opaque) => Derivation::Opaque,
@@ -53,9 +71,9 @@ impl<'t> Analysis<'t> {
         nodes: &[Node<'t>],
         chain: &[ScopeRef<'t>],
     ) -> PythonSiteClass {
-        let derivation = nodes.iter().fold(Derivation::Constant, |derived, node| {
-            derived.combine(self.derive(*node, chain, 0))
-        });
+        let derivation = Derivation::combine_until_opaque(
+            nodes.iter().map(|node| || self.derive(*node, chain, 0)),
+        );
         match derivation {
             Derivation::Param {
                 function,
@@ -111,11 +129,11 @@ impl<'t> Analysis<'t> {
         chain: &[ScopeRef<'t>],
         depth: usize,
     ) -> Derivation {
-        nodes
-            .into_iter()
-            .fold(Derivation::Constant, |derived, node| {
-                derived.combine(self.derive(node, chain, depth + 1))
-            })
+        Derivation::combine_until_opaque(
+            nodes
+                .into_iter()
+                .map(|node| move || self.derive(node, chain, depth + 1)),
+        )
     }
 
     fn derive_name(&self, node: Node<'t>, chain: &[ScopeRef<'t>], depth: usize) -> Derivation {
@@ -130,28 +148,34 @@ impl<'t> Analysis<'t> {
             };
         };
         let scope = &chain[..=found_at];
-        self.evaluate_name(chain[found_at], name, Derivation::Opaque, || {
-            bindings
-                .iter()
-                .fold(Derivation::Constant, |derived, binding| {
-                    derived.combine(match binding {
-                        Binding::Param { function } => {
-                            self.derive_param(chain[found_at], function, name, depth + 1)
+        let key = (chain[found_at].node.id(), name, depth);
+        self.remembered(&self.derivation_memo, key, || {
+            self.evaluate_name(chain[found_at], name, Derivation::Opaque, || {
+                Derivation::combine_until_opaque(bindings.iter().map(|binding| {
+                    move || {
+                        if !self.visit_binding() {
+                            return Derivation::Opaque;
                         }
-                        Binding::Unpack { value, index } => {
-                            self.derive_unpacked(*value, *index, scope, depth + 1)
+                        match binding {
+                            Binding::Param { function } => {
+                                self.derive_param(chain[found_at], function, name, depth + 1)
+                            }
+                            Binding::Unpack { value, index } => {
+                                self.derive_unpacked(*value, *index, scope, depth + 1)
+                            }
+                            Binding::Assign(source)
+                            | Binding::Loop(source)
+                            | Binding::With(source) => self.derive(*source, scope, depth + 1),
+                            Binding::OuterLoop(source) => {
+                                self.derive(*source, &chain[..found_at], depth + 1)
+                            }
+                            Binding::Function(_) | Binding::Other | Binding::Import { .. } => {
+                                Derivation::Opaque
+                            }
                         }
-                        Binding::Assign(source) | Binding::Loop(source) | Binding::With(source) => {
-                            self.derive(*source, scope, depth + 1)
-                        }
-                        Binding::OuterLoop(source) => {
-                            self.derive(*source, &chain[..found_at], depth + 1)
-                        }
-                        Binding::Function(_) | Binding::Other | Binding::Import { .. } => {
-                            Derivation::Opaque
-                        }
-                    })
-                })
+                    }
+                }))
+            })
         })
     }
 
@@ -198,15 +222,13 @@ impl<'t> Analysis<'t> {
         index: Option<usize>,
         depth: usize,
     ) -> Derivation {
-        call.returns
-            .iter()
-            .fold(Derivation::Constant, |derived, returned| {
-                derived.combine(
-                    returned_part(*returned, index).map_or(Derivation::Opaque, |part| {
-                        self.within(call, || self.derive(part, &call.chain, depth + 1))
-                    }),
-                )
-            })
+        Derivation::combine_until_opaque(call.returns.iter().map(|returned| {
+            move || {
+                returned_part(*returned, index).map_or(Derivation::Opaque, |part| {
+                    self.within(call, || self.derive(part, &call.chain, depth + 1))
+                })
+            }
+        }))
     }
 
     fn derive_operator(&self, node: Node<'t>, chain: &[ScopeRef<'t>], depth: usize) -> Derivation {

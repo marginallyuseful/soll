@@ -250,3 +250,46 @@ mod duplicates {
         assert_eq!(distinct.len(), sites.len(), "{sites:?}");
     }
 }
+
+mod branching_rebindings {
+    use super::*;
+    use std::sync::mpsc;
+    use std::thread;
+    use std::time::Duration;
+
+    const TIME_LIMIT: Duration = Duration::from_secs(10);
+
+    fn branching_source(choices: usize, names: usize) -> String {
+        let mut source = String::from(
+            "from pathlib import Path\ndef test_x(c):\n    a0 = Path(__file__).parent\n",
+        );
+        for name in 1..=names {
+            for choice in 0..choices {
+                source.push_str(&format!(
+                    "    if c == {choice}:\n        a{name} = a{previous} / 'p{choice}'\n",
+                    previous = name - 1
+                ));
+            }
+        }
+        source.push_str(&format!("    open(a{names})\n"));
+        source
+    }
+
+    #[test]
+    fn parse_in_linear_time() {
+        let source = branching_source(2, 22);
+        let (sender, receiver) = mpsc::channel();
+        thread::spawn(move || {
+            let _ = sender.send(parse_test(&source).sites());
+        });
+        let sites = receiver
+            .recv_timeout(TIME_LIMIT)
+            .expect("22 names with 2 bindings each parse within the limit");
+        assert!(
+            sites
+                .iter()
+                .any(|(_, class)| matches!(class, Some(PythonSiteClass::Unbounded))),
+            "{sites:?}"
+        );
+    }
+}

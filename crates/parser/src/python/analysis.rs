@@ -1,12 +1,33 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 
 use tree_sitter::Node;
 
+use super::derivation::Derivation;
 use super::helpers::Frame;
 use super::imports::compact;
+use super::paths::PathEval;
 use super::syntax::{field_children, named_children, text};
 use super::PythonPathAnchor;
+
+const BINDING_VISIT_BUDGET: usize = 100_000;
+
+type NameKey<'t> = (usize, &'t str, usize);
+
+/// Results of names keyed by scope, name and depth, for an evaluation outside helper frames.
+/// A result is stored only when no cycle cut and no budget cut happened below it.
+/// So a stored result equals the result of a new walk, and the walk stays linear in the bindings.
+pub(super) struct NameMemo<'t, R> {
+    results: RefCell<HashMap<NameKey<'t>, R>>,
+}
+
+impl<R> Default for NameMemo<'_, R> {
+    fn default() -> Self {
+        Self {
+            results: RefCell::new(HashMap::new()),
+        }
+    }
+}
 
 const TABLE_MUTATORS: &[&str] = &[
     "append",
@@ -92,6 +113,10 @@ pub(super) struct Analysis<'t> {
     scopes: HashMap<usize, ScopeIndex<'t>>,
     names_in_evaluation: RefCell<HashSet<(usize, &'t str)>>,
     pub(super) frames: RefCell<Vec<Frame<'t>>>,
+    pub(super) path_memo: NameMemo<'t, PathEval>,
+    pub(super) derivation_memo: NameMemo<'t, Derivation>,
+    cuts: Cell<usize>,
+    binding_visits: Cell<usize>,
 }
 
 const TYPING_FLAGS: &[&str] = &["typing.TYPE_CHECKING", "typing_extensions.TYPE_CHECKING"];
@@ -120,6 +145,10 @@ impl<'t> Analysis<'t> {
             scopes: HashMap::new(),
             names_in_evaluation: RefCell::new(HashSet::new()),
             frames: RefCell::new(Vec::new()),
+            path_memo: NameMemo::default(),
+            derivation_memo: NameMemo::default(),
+            cuts: Cell::new(0),
+            binding_visits: Cell::new(0),
         };
         let mut pending = vec![root];
         while let Some(node) = pending.pop() {
@@ -152,11 +181,46 @@ impl<'t> Analysis<'t> {
     ) -> R {
         let key = (scope.node.id(), name);
         if !self.names_in_evaluation.borrow_mut().insert(key) {
+            self.cuts.set(self.cuts.get() + 1);
             return on_cycle;
         }
         let result = evaluate();
         self.names_in_evaluation.borrow_mut().remove(&key);
         result
+    }
+
+    /// Gives the stored result of a name or evaluates it once.
+    /// Inside a helper frame a parameter has a bound argument, so the memo is not used there.
+    pub(super) fn remembered<R: Clone>(
+        &self,
+        memo: &NameMemo<'t, R>,
+        key: NameKey<'t>,
+        evaluate: impl FnOnce() -> R,
+    ) -> R {
+        let is_outside_frames = self.frames.borrow().is_empty();
+        if is_outside_frames {
+            if let Some(result) = memo.results.borrow().get(&key) {
+                return result.clone();
+            }
+        }
+        let cuts = self.cuts.get();
+        let result = evaluate();
+        if is_outside_frames && self.cuts.get() == cuts {
+            memo.results.borrow_mut().insert(key, result.clone());
+        }
+        result
+    }
+
+    /// Counts the visit of one binding and tells if the budget of the file allows it.
+    /// An exhausted budget is a cut, so a result below it is not stored.
+    pub(super) fn visit_binding(&self) -> bool {
+        let visits = self.binding_visits.get() + 1;
+        self.binding_visits.set(visits);
+        if visits > BINDING_VISIT_BUDGET {
+            self.cuts.set(self.cuts.get() + 1);
+            return false;
+        }
+        true
     }
 
     pub(super) fn lookup(
