@@ -7,7 +7,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use soll_core::error::Diagnostic;
 use soll_core::ids::FileId;
 use soll_core::interner::Interner;
@@ -27,6 +27,21 @@ pub enum WorkspaceImport {
     Missing(UnresolvedReason),
 }
 
+#[derive(Debug, Default)]
+pub struct PackageManifests {
+    parsed: FxHashMap<PathBuf, Option<PackageJson>>,
+}
+
+impl PackageManifests {
+    fn of(&mut self, package: &WorkspacePackage, vfs: &dyn Vfs) -> Option<&PackageJson> {
+        if !self.parsed.contains_key(&package.path) {
+            let manifest = PackageJson::from_path(&package.path.join("package.json"), vfs).ok();
+            self.parsed.insert(package.path.clone(), manifest);
+        }
+        self.parsed.get(&package.path)?.as_ref()
+    }
+}
+
 pub fn resolve_workspace_import(
     specifier: &str,
     topology: &WorkspaceTopology,
@@ -34,6 +49,26 @@ pub fn resolve_workspace_import(
     interner: &mut Interner,
     vfs: &dyn Vfs,
     discovered_files: Option<&FxHashSet<String>>,
+) -> Option<WorkspaceImport> {
+    resolve_workspace_import_with_manifests(
+        specifier,
+        topology,
+        root,
+        interner,
+        vfs,
+        discovered_files,
+        &mut PackageManifests::default(),
+    )
+}
+
+pub fn resolve_workspace_import_with_manifests(
+    specifier: &str,
+    topology: &WorkspaceTopology,
+    root: &Path,
+    interner: &mut Interner,
+    vfs: &dyn Vfs,
+    discovered_files: Option<&FxHashSet<String>>,
+    manifests: &mut PackageManifests,
 ) -> Option<WorkspaceImport> {
     let discovered_only = discovered_files.map(|discovered| DiscoveredFilesOnly {
         discovered,
@@ -46,15 +81,17 @@ pub fn resolve_workspace_import(
     };
     let (package, path, missing): (_, _, fn(String) -> UnresolvedReason) =
         match topology.find_by_name(specifier) {
-            Some(package) => (package, workspace_package_entry(package, vfs), |package| {
-                UnresolvedReason::WorkspaceEntryMissing { package }
-            }),
+            Some(package) => (
+                package,
+                workspace_package_entry(package, vfs, manifests),
+                |package| UnresolvedReason::WorkspaceEntryMissing { package },
+            ),
             None => {
                 let (package_name, subpath) = split_package_subpath(specifier)?;
                 let package = topology.find_by_name(package_name)?;
                 (
                     package,
-                    resolve_workspace_subpath(package, subpath, vfs),
+                    resolve_workspace_subpath(package, subpath, vfs, manifests),
                     |package| UnresolvedReason::WorkspaceSubpathMissing { package },
                 )
             }
@@ -182,10 +219,14 @@ pub fn resolve_workspace_package(
     vfs: &dyn Vfs,
 ) -> Option<PathBuf> {
     let pkg = topology.find_by_name(specifier)?;
-    workspace_package_entry(pkg, vfs)
+    workspace_package_entry(pkg, vfs, &mut PackageManifests::default())
 }
 
-fn workspace_package_entry(pkg: &WorkspacePackage, vfs: &dyn Vfs) -> Option<PathBuf> {
+fn workspace_package_entry(
+    pkg: &WorkspacePackage,
+    vfs: &dyn Vfs,
+    manifests: &mut PackageManifests,
+) -> Option<PathBuf> {
     let declared: Vec<PathBuf> = [&pkg.source_entry, &pkg.main_entry]
         .into_iter()
         .flatten()
@@ -196,7 +237,7 @@ fn workspace_package_entry(pkg: &WorkspacePackage, vfs: &dyn Vfs) -> Option<Path
         .iter()
         .find(|entry| vfs.is_file(entry))
         .cloned()
-        .or_else(|| exported_root_target(pkg, vfs))
+        .or_else(|| exported_root_target(pkg, vfs, manifests))
         .or_else(|| {
             declared
                 .iter()
@@ -206,9 +247,12 @@ fn workspace_package_entry(pkg: &WorkspacePackage, vfs: &dyn Vfs) -> Option<Path
         .or_else(|| probe_source_entry(&pkg.path, vfs).map(|entry| pkg.path.join(entry)))
 }
 
-fn exported_root_target(pkg: &WorkspacePackage, vfs: &dyn Vfs) -> Option<PathBuf> {
-    let package_json = PackageJson::from_path(&pkg.path.join("package.json"), vfs).ok()?;
-    let exported = package_json.resolve_export(".")?;
+fn exported_root_target(
+    pkg: &WorkspacePackage,
+    vfs: &dyn Vfs,
+    manifests: &mut PackageManifests,
+) -> Option<PathBuf> {
+    let exported = manifests.of(pkg, vfs)?.resolve_export(".")?;
     existing_export_target(&pkg.path.join(strip_dot_slash(&exported)), vfs)
         .map(|path| normalize_path(&path))
 }
@@ -391,9 +435,9 @@ fn resolve_workspace_subpath(
     pkg: &WorkspacePackage,
     subpath: &str,
     vfs: &dyn Vfs,
+    manifests: &mut PackageManifests,
 ) -> Option<PathBuf> {
-    let pkg_json_path = pkg.path.join("package.json");
-    if let Ok(pkg_json) = PackageJson::from_path(&pkg_json_path, vfs) {
+    if let Some(pkg_json) = manifests.of(pkg, vfs) {
         let exports_key = format!("./{subpath}");
         let exported = pkg_json
             .resolve_export_types_only(&exports_key)

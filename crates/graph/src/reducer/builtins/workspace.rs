@@ -13,9 +13,12 @@
 //! [`External`]: crate::reducer::types::SpecifierResolution::External
 //! [`ExternalFallbackReducer`]: crate::reducer::builtins::external_fallback::ExternalFallbackReducer
 
+use std::cell::RefCell;
 use std::path::Path;
 
-use soll_resolver::typescript::{resolve_workspace_import, WorkspaceImport};
+use soll_resolver::typescript::{
+    resolve_workspace_import_with_manifests, PackageManifests, WorkspaceImport,
+};
 
 use crate::reducer::traits::SpecifierReducer;
 use crate::reducer::types::{CacheScope, ReducerContext, SpecifierResolution};
@@ -28,19 +31,15 @@ use crate::reducer::types::{CacheScope, ReducerContext, SpecifierResolution};
 /// specifier doesn't resolve to a file of a workspace package, returns
 /// [`SpecifierResolution::Skip`] so downstream reducers (e.g. tsconfig `paths`)
 /// can still try to resolve it.
-#[derive(Debug)]
-pub struct WorkspaceReducer;
+#[derive(Debug, Default)]
+pub struct WorkspaceReducer {
+    manifests_of_this_run: RefCell<PackageManifests>,
+}
 
 impl WorkspaceReducer {
     /// Create a new instance.
     pub fn new() -> Self {
-        Self
-    }
-}
-
-impl Default for WorkspaceReducer {
-    fn default() -> Self {
-        Self::new()
+        Self::default()
     }
 }
 
@@ -69,13 +68,14 @@ impl SpecifierReducer for WorkspaceReducer {
             return SpecifierResolution::Skip;
         }
 
-        match resolve_workspace_import(
+        match resolve_workspace_import_with_manifests(
             specifier,
             ctx.topology,
             ctx.root,
             ctx.interner,
             ctx.vfs,
             ctx.file_set,
+            &mut self.manifests_of_this_run.borrow_mut(),
         ) {
             Some(WorkspaceImport::Source { file_id, .. }) => {
                 SpecifierResolution::Resolved { file_id }
