@@ -50,7 +50,7 @@ Each pattern has a number. A mutation names its pattern in the `pattern` field.
 | 26 | Class 3, `sys.modules` alias. `aliaspkg/installer.py` installs `aliaspkg.alias`. Mutations of `real_impl.py` and `installer.py` have the marker | `aliaspkg/` | `sys-modules-alias` |
 | 27 | Fixture imported from a helper module. Two forms: `from tests_support.fx import db` in a test file, and `from tests_support.fx_star import *` in a nested conftest | `tests_support/fx.py`, `tests_support/fx_star.py`, `tests/star_tests/` | |
 | 28 | Base test class in a file that pytest does not collect. The test file inherits `test_roundtrip` | `tests/codec_base.py`, `jsoncodec/` | |
-| 29 | Nested conftest with an effect on other directories. Form a: `pytest_collection_modifyitems` in `tests/hook_tests/conftest.py` runs for every item of the session. `break-hook-xfail-all` fails every test file. Form b: `tests/side_a_tests/conftest.py` changes `sys.path` for `tests/side_b_tests/` | `tests/hook_tests/`, `tests/side_a_tests/`, `tests/side_b_tests/`, `sidefx/` | `test-order` on form b |
+| 29 | Nested conftest with an effect on other directories. Form a: `pytest_collection_modifyitems` in `tests/hook_tests/conftest.py` runs for every item of the session. `break-hook-xfail-all` fails every test file. Form b: `tests/side_a_tests/conftest.py` changes `sys.path` for `tests/side_b_tests/`. Form b has no marker: soll gives `tests/side_b_tests/test_side_b.py` an edge to each conftest of the session, and the `sys.path.insert` makes `sidefx/` an import root | `tests/hook_tests/`, `tests/side_a_tests/`, `tests/side_b_tests/`, `sidefx/` | |
 | 30 | Doctest text file. Two forms: `--doctest-glob=*.rst` and `testpaths` with `docs` make pytest run `docs/usage.rst`, and `--doctest-glob=test*.txt` keeps the pytest default glob, so pytest runs `tests/test_notes.txt`. A change in `basic/` fails both | `docs/usage.rst`, `tests/test_notes.txt` | |
 | 31 | Test package `__init__.py` that imports application code. A raise in `apiinit/core.py` fails each test file in `tests/api_tests/`, also the file that imports nothing | `tests/api_tests/`, `apiinit/` | |
 | 32 | Parametrize data from a file at collection time. Two forms: a literal path from `__file__`, and a helper that returns the path (`data("rows.json")`) | `tests/data/cases.json`, `tests_support/paths.py`, `tests_support/rows.json` | |
@@ -60,7 +60,7 @@ Each pattern has a number. A mutation names its pattern in the `pattern` field.
 | 36 | Relative import above a namespace package (`from .. import shared`, no `__init__.py` in `nsrel/`) | `nsrel/` | |
 | 37 | `pytest_plugins` in a test module. The plugin is global, so a later test file uses its fixture. Only `rename-plugins-a-list` has the marker: no edge goes from `tests/test_plugins_b.py` to `tests/test_plugins_a.py`. The mutations of `tests_support/extra.py` have no marker, because soll gives each test file of the session an edge to a `pytest_plugins` module | `tests_support/extra.py`, `tests/test_plugins_a.py`, `tests/test_plugins_b.py` | `test-order` on `rename-plugins-a-list` |
 | 38 | Shared module state across test files. `test_state_a.py` sets `COUNTER`. `test_state_b.py` reads it | `sharedstate/`, `tests/test_state_a.py`, `tests/test_state_b.py` | `test-order` on the mutations of `test_state_a.py` |
-| 39 | Edit of the pytest config. `filterwarnings = ["error"]` and `--strict-markers` change the result of test files that have no import edge to `pyproject.toml`. `config-filterwarnings-error` also fails the two `tests/test_params_path_*.py` files, because `params/reader.py` does not close the file that it opens (a `ResourceWarning`) | `pyproject.toml`, `warnpkg/`, `tests/test_warns.py`, `tests/test_marks.py` | `config-change` |
+| 39 | Edit of the pytest config. `filterwarnings = ["error"]` and `--strict-markers` change the result of test files that import no changed module. No marker: soll gives each test file an edge to the config files, and a config change selects all tests. `config-filterwarnings-error` also fails the two `tests/test_params_path_*.py` files, because `params/reader.py` does not close the file that it opens (a `ResourceWarning`) | `pyproject.toml`, `warnpkg/`, `tests/test_warns.py`, `tests/test_marks.py` | |
 | 40 | Test runs a module with `subprocess` and `sys.executable -m`. The test has a module name, not a file path | `modrun/cli.py` | |
 | 41 | Module loaded by file path with `importlib.util.spec_from_file_location` | `loadable/greeter.py` | |
 | 42 | `import_module(".target", package="relimp.sub")` | `relimp/` | |
@@ -83,7 +83,7 @@ Each pattern has a number. A mutation names its pattern in the `pattern` field.
 | 59 | Class 4, unresolved read in a test file: the directory comes from the environment | `data/unresolved.json`, `tests/test_read_computed.py` | |
 | 60 | `pytest11` entry point. pytest loads the plugin for each run. A raise is a startup failure. A changed fixture value fails its user | `localplug/` | |
 | 61 | `*_test.py` file name, the second default of `python_files`. The `basic/` mutations fail it | `tests/sum_test.py` | |
-| 62 | Edit of `python_files` and `norecursedirs`. A narrowed `python_files` drops `tests/sum_test.py`. `norecursedirs` drops `tests/side_b_tests/` | `pyproject.toml` | `config-change` |
+| 62 | Edit of `python_files` and `norecursedirs`. A narrowed `python_files` drops `tests/sum_test.py`. `norecursedirs` drops `tests/side_b_tests/`. No marker, as for pattern 39 | `pyproject.toml` | |
 
 ## Markers
 
@@ -98,7 +98,6 @@ The class 4 patterns 53 to 59 have no marker. soll taints these test files, so i
 | `exec-import` | The import is in a string that `exec` runs |
 | `sys-modules-alias` | A module is installed in `sys.modules` under another name |
 | `test-order` | The result depends on the order of the test files. See the section on order dependence |
-| `config-change` | The mutation edits the pytest config. Soll handles a config change with a deopt |
 
 The driver rejects a `gap` value that is not in this table. The `expect` field has one value. `"expect": "no-failure"` marks a control: no test file may fail.
 
@@ -108,9 +107,12 @@ Failures:
 
 - A failed or errored testcase counts as a failure of its file. A strict XPASS counts as a failure.
 - A collection error counts as a failure of the affected test files. A broken nested `conftest.py` fails every test file in its directory.
+- With `--doctest-modules`, each `conftest.py` and `__init__.py` under the test roots is a candidate. A directory collection error maps to each candidate in that directory, so a failing set can contain a `conftest.py`. pytest does not name that conftest in the report. The file comes from the directory mapping of the driver. A failing test package `__init__.py` is different: pytest reports it by name.
 - A baseline test file that produces no testcase counts as failed.
 - The driver maps a testcase to a test file through the junit `classname`. Only a collection error with an empty `classname` can map to a directory.
 - The driver lists the candidate files under `tests` and `docs`: each match of `python_files` (default `test_*.py` and `*_test.py`), and each match of a `--doctest-glob` value. Without such a value, it uses the pytest default `test*.txt`. With `--doctest-modules`, each `.py` file is a candidate.
+- A glob without a `/` matches the file name. A glob with a `/` matches the end of the path, as in pytest `fnmatch_ex`. There, `*` also matches a `/`.
+- The driver reads the config of the baseline only. A mutation that adds a `python_files` glob and a new file gives an unmapped testcase, which is a run error.
 - The driver reads `python_files` and `addopts` of `repo/pyproject.toml` as TOML. `addopts` can be a string or a list.
 - The baseline test files are the candidates that have a testcase in the baseline run. A module without a doctest has no testcase, so it is not a baseline test file. A failure that pytest reports for such a module still counts.
 
@@ -141,7 +143,8 @@ The driver adds `--continue-on-collection-errors`. Without it, one collection er
 
 - pytest is pinned to 8.4.2 and Python to 3.12.3 (`uv run --python 3.12.3`). Both pins are in `expected.json`. A change of a pin fails `--check`.
 - The driver also pins the pytest dependencies: pluggy 1.7.0, iniconfig 2.3.1 and packaging 26.4.
-- The driver removes `PYTEST_*`, `PYTHON*`, `VIRTUAL_ENV` and `UV_*` from the environment of pytest. It sets `PYTHONPATH` to empty and `PYTHONDONTWRITEBYTECODE` to `1`.
+- `repo/localplug/pyproject.toml` pins the build backend to setuptools 84.2.1. uv builds the editable install with it. The first build needs network access to fetch it.
+- The driver removes `PYTEST_*`, `PYTHON*`, `VIRTUAL_ENV`, `UV_*` and `GT_*` from the environment of pytest. The fixture reads `GT_*` variables, so a host value could change a result. It sets `PYTHONPATH` to empty and `PYTHONDONTWRITEBYTECODE` to `1`.
 - The driver runs `uv run --no-config`, so a user or project `uv.toml` cannot change the run.
 - The driver copies only the files of `repo/` that git tracks and that the working tree has. A scratch file or a `.venv` does not go into a run. A deleted tracked file stays deleted. Run `git add` for a new fixture file before `--write`.
 - `git ls-files` runs without the host `GIT_DIR` and `GIT_WORK_TREE`, so a git hook cannot change the file list.
@@ -166,10 +169,10 @@ The driver fails when the baseline fails, when a control mutation fails a test, 
 
 ## Order dependence
 
-Pytest runs test files and directories in name order. The results with the marker `test-order` need this order. A run of the dependent file alone gives another result.
+Pytest runs test files and directories in name order. The results below need this order. A run of the dependent file alone gives another result. The marker `test-order` is only on the results where a static import graph has no edge from the dependent file to the mutated file.
 
 - Pattern 26: `tests/test_alias_b_only.py` imports `aliaspkg.alias` and does not import `aliaspkg.installer`. It passes only when `tests/test_alias_a_installs.py` ran first, because that file imports the installer and so writes the `sys.modules` entry. A run of the B file alone fails at collection. The gap marker on pattern 26 means: the B file fails, and a static import graph has no edge from the B file to `real_impl.py` or `installer.py`. The `__init__.py` mutation of `aliaspkg` has no marker, because the B file imports that package.
-- Pattern 29, form b: `tests/side_b_tests/test_side_b.py` imports `side_mod`. The directory `sidefx` is on `sys.path` only after pytest loads `tests/side_a_tests/conftest.py`.
+- Pattern 29, form b (no marker): `tests/side_b_tests/test_side_b.py` imports `side_mod`. The directory `sidefx` is on `sys.path` only after pytest loads `tests/side_a_tests/conftest.py`. The result needs this order, but soll has both edges: the conftest is a conftest of the session, and `sidefx/side_mod.py` is an import of the test file.
 - Pattern 37, `rename-plugins-a-list`: `tests/test_plugins_b.py` uses a fixture that `tests/test_plugins_a.py` declares in `pytest_plugins`. The plugin is global after pytest collects the A file.
 - Pattern 44 (no marker): the autouse fixture of `tests_support/extra.py` applies only to the test files that pytest collects after `tests/test_plugins_a.py`, and to `docs/usage.rst`. The files before it pass.
 - Pattern 38: `tests/test_state_b.py` asserts the value that `tests/test_state_a.py` sets. An edit of the A file fails the B file.

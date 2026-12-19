@@ -1065,8 +1065,7 @@
     "kind": "raise-at-import",
     "find": "\"\"\"sidefx/side_mod.py module.\"\"\"",
     "replace": "\"\"\"sidefx/side_mod.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
-    "pattern": 29,
-    "gap": "test-order"
+    "pattern": 29
   },
   {
     "id": "break-sidefx-side-mod",
@@ -1074,8 +1073,7 @@
     "kind": "break-return",
     "find": "return \"side\"",
     "replace": "return \"changed\"",
-    "pattern": 29,
-    "gap": "test-order"
+    "pattern": 29
   },
   {
     "id": "raise-tests-side-a-tests-conftest",
@@ -1083,8 +1081,7 @@
     "kind": "raise-at-import",
     "find": "\"\"\"tests/side_a_tests/conftest.py module.\"\"\"",
     "replace": "\"\"\"tests/side_a_tests/conftest.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
-    "pattern": 29,
-    "gap": "test-order"
+    "pattern": 29
   },
   {
     "id": "rename-side-path",
@@ -1092,8 +1089,7 @@
     "kind": "rename-symbol",
     "find": "/ \"sidefx\"",
     "replace": "/ \"sidefx_missing\"",
-    "pattern": 29,
-    "gap": "test-order"
+    "pattern": 29
   },
   {
     "id": "corrupt-docs-usage",
@@ -1399,8 +1395,7 @@
     "kind": "break-return",
     "find": "pythonpath = [\"src\", \"plugins_root\", \".\"]",
     "replace": "pythonpath = [\"src\", \"plugins_root\", \".\"]\nfilterwarnings = [\"error\"]",
-    "pattern": 39,
-    "gap": "config-change"
+    "pattern": 39
   },
   {
     "id": "config-strict-markers",
@@ -1408,8 +1403,7 @@
     "kind": "break-return",
     "find": "--doctest-glob=test*.txt\"",
     "replace": "--doctest-glob=test*.txt --strict-markers\"",
-    "pattern": 39,
-    "gap": "config-change"
+    "pattern": 39
   },
   {
     "id": "raise-src-modrun---init--",
@@ -1730,8 +1724,7 @@
     "kind": "break-return",
     "find": "testpaths = [\"tests\", \"docs\"]",
     "replace": "testpaths = [\"tests\", \"docs\"]\npython_files = [\"test_*.py\"]",
-    "pattern": 62,
-    "gap": "config-change"
+    "pattern": 62
   },
   {
     "id": "config-norecursedirs-side-b",
@@ -1739,7 +1732,6 @@
     "kind": "break-return",
     "find": "testpaths = [\"tests\", \"docs\"]",
     "replace": "testpaths = [\"tests\", \"docs\"]\nnorecursedirs = [\"side_b_tests\"]",
-    "pattern": 62,
-    "gap": "config-change"
+    "pattern": 62
   }
 ]

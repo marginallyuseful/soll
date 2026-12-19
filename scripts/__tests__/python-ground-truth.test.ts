@@ -906,6 +906,20 @@ describe("childEnv: GT_ variables", () => {
   });
 });
 
+describe("loadMutations: config-change", () => {
+  test("rejects config-change as a gap marker, because soll has the config edge", () => {
+    const dir = tempDir();
+    const path = join(dir, "mutations.json");
+    writeFileSync(
+      path,
+      JSON.stringify([
+        { id: "c", file: "pyproject.toml", kind: "break-return", find: "a", replace: "b", pattern: 39, gap: "config-change" },
+      ]),
+    );
+    expect(() => driver.loadMutations(path)).toThrow(/unknown gap marker config-change/);
+  });
+});
+
 describe("listTestFiles: python_files with a path", () => {
   function repoWith(glob: string): string {
     const repo = tempDir();

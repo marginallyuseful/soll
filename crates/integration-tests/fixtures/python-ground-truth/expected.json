@@ -415,8 +415,7 @@
       "outcome": "failed",
       "failing_test_files": [
         "tests/side_b_tests/test_side_b.py"
-      ],
-      "gap": "test-order"
+      ]
     },
     "break-typed-service": {
       "outcome": "failed",
@@ -437,29 +436,25 @@
         "tests/test_params_path_computed.py",
         "tests/test_params_path_literal.py",
         "tests/test_warns.py"
-      ],
-      "gap": "config-change"
+      ]
     },
     "config-norecursedirs-side-b": {
       "outcome": "failed",
       "failing_test_files": [
         "tests/side_b_tests/test_side_b.py"
-      ],
-      "gap": "config-change"
+      ]
     },
     "config-python-files-test-prefix": {
       "outcome": "failed",
       "failing_test_files": [
         "tests/sum_test.py"
-      ],
-      "gap": "config-change"
+      ]
     },
     "config-strict-markers": {
       "outcome": "failed",
       "failing_test_files": [
         "tests/test_marks.py"
-      ],
-      "gap": "config-change"
+      ]
     },
     "corrupt-data-unresolved": {
       "outcome": "failed",
@@ -811,8 +806,7 @@
       "outcome": "failed",
       "failing_test_files": [
         "tests/side_b_tests/test_side_b.py"
-      ],
-      "gap": "test-order"
+      ]
     },
     "raise-src-aliaspkg---init--": {
       "outcome": "failed",
@@ -1441,8 +1435,7 @@
         "tests/side_a_tests/conftest.py",
         "tests/side_a_tests/test_side_a.py",
         "tests/side_b_tests/test_side_b.py"
-      ],
-      "gap": "test-order"
+      ]
     },
     "raise-tests-star-tests-conftest": {
       "outcome": "failed",
@@ -2000,8 +1993,7 @@
       "failing_test_files": [
         "tests/side_a_tests/test_side_a.py",
         "tests/side_b_tests/test_side_b.py"
-      ],
-      "gap": "test-order"
+      ]
     },
     "rename-skippkg-ops": {
       "outcome": "failed",

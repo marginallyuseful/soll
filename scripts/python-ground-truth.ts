@@ -53,7 +53,6 @@ const GAP_MARKERS = [
   "exec-import",
   "sys-modules-alias",
   "test-order",
-  "config-change",
 ];
 const EXPECT_VALUES = ["no-failure"];
 const TEST_ROOTS = ["tests", "docs"];
