@@ -275,6 +275,10 @@ mod a_module_with_a_cwd {
             refs.contains(&path(Subprocess, FileDir, "examples/app/cli/__main__.py")),
             "{refs:?}"
         );
+        assert!(
+            refs.contains(&path(Subprocess, FileDir, "examples/app/__init__.py")),
+            "{refs:?}"
+        );
         assert_eq!(main_modules(&parsed), vec!["app.cli"]);
     }
 
@@ -307,5 +311,234 @@ mod a_module_flag_after_a_program {
             ));
             assert!(main_modules(&parsed).is_empty(), "{program}");
         }
+    }
+}
+
+mod an_interpreter_after_a_launcher {
+    use super::*;
+
+    #[test]
+    fn runs_the_script_in_a_list() {
+        for launcher in [
+            "\"timeout\", \"60\", sys.executable",
+            "\"xvfb-run\", \"-a\", \"python\"",
+            "\"mpirun\", \"-n\", \"2\", sys.executable",
+            "\"sudo\", \"python3\"",
+        ] {
+            let parsed = parse(&format!(
+                "import subprocess, sys\nsubprocess.run([{launcher}, \"scripts/x.py\"])\n"
+            ));
+            assert!(
+                parsed
+                    .path_refs()
+                    .contains(&path(Subprocess, Cwd, "scripts/x.py")),
+                "{launcher}: {:?}",
+                parsed.path_refs()
+            );
+        }
+    }
+
+    #[test]
+    fn runs_the_script_in_a_shell_string() {
+        for command in [
+            "subprocess.run(\"PYTHONPATH=. python scripts/x.py\", shell=True)",
+            "subprocess.run([\"bash\", \"-c\", \"FOO=1 python scripts/x.py\"])",
+            "subprocess.run(\"exec python scripts/x.py\", shell=True)",
+        ] {
+            let parsed = parse(&format!("import subprocess\n{command}\n"));
+            assert!(
+                parsed
+                    .path_refs()
+                    .contains(&path(Subprocess, Cwd, "scripts/x.py")),
+                "{command}: {:?}",
+                parsed.path_refs()
+            );
+        }
+    }
+
+    #[test]
+    fn with_computed_code_gives_an_unbounded_site() {
+        let parsed = parse(
+            "import subprocess, sys\ndef f(code):\n    subprocess.run([\"timeout\", \"60\", sys.executable, \"-c\", code])\n",
+        );
+        assert!(parsed
+            .sites()
+            .contains(&(SubprocessUnresolved, Some(PythonSiteClass::Unbounded))));
+    }
+
+    #[test]
+    fn with_a_script_parameter_gives_a_site() {
+        let parsed = parse(
+            "import subprocess, sys\ndef f(script):\n    subprocess.run([\"nice\", sys.executable, script])\n",
+        );
+        assert!(parsed
+            .sites()
+            .contains(&(SubprocessUnresolved, param("f", "script"))));
+    }
+
+    #[test]
+    fn with_a_module_parameter_gives_a_main_module_site() {
+        let parsed = parse(
+            "import subprocess, sys\ndef f(mod):\n    subprocess.run([\"timeout\", \"5\", sys.executable, \"-m\", mod])\n",
+        );
+        assert!(
+            parsed.sites().contains(&(ComputedMainModule, param("f", "mod"))),
+            "{:?}",
+            parsed.sites()
+        );
+    }
+}
+
+mod a_shell_cd_target {
+    use super::*;
+
+    #[test]
+    fn with_an_expansion_keeps_the_unmoved_script_and_adds_a_site() {
+        for target in ["$ROOT", "\\\"$(git rev-parse --show-toplevel)\\\"", "`pwd`", "~/src"] {
+            let parsed = parse(&format!(
+                "import subprocess\nsubprocess.run(\"cd {target} && python scripts/x.py\", shell=True)\n"
+            ));
+            let refs = parsed.path_refs();
+            assert!(
+                refs.contains(&path(Subprocess, Cwd, "scripts/x.py")),
+                "{target}: {refs:?}"
+            );
+            assert!(
+                refs.iter().all(|(_, _, file)| file == "scripts/x.py"),
+                "{target}: {refs:?}"
+            );
+            assert!(
+                parsed.site_kinds().contains(&SubprocessUnresolved),
+                "{target}"
+            );
+        }
+    }
+
+    #[test]
+    fn with_an_expansion_does_not_move_a_program_word() {
+        let parsed = parse(
+            "import subprocess\nsubprocess.run(\"cd $TMP && ./scripts/build.sh\", shell=True)\n",
+        );
+        assert!(parsed
+            .path_refs()
+            .iter()
+            .all(|(_, _, file)| !file.contains('$')));
+        assert!(programs(&parsed).iter().all(|word| !word.contains('$')));
+    }
+}
+
+mod a_shell_cd_separator {
+    use super::*;
+
+    #[test]
+    fn without_a_kept_directory_keeps_the_unmoved_script() {
+        for command in [
+            "cd examples | python run.py",
+            "cd examples & python run.py",
+            "cd build || python run.py",
+        ] {
+            let parsed = parse(&format!(
+                "import subprocess\nsubprocess.run(\"{command}\", shell=True)\n"
+            ));
+            assert_eq!(
+                parsed.path_refs(),
+                vec![path(Subprocess, Cwd, "run.py")],
+                "{command}"
+            );
+        }
+    }
+
+    #[test]
+    fn with_a_kept_directory_adds_the_moved_script_to_the_unmoved_script() {
+        for command in [
+            "cd examples && python run.py",
+            "cd examples; python run.py",
+            "cd examples\\npython run.py",
+        ] {
+            let parsed = parse(&format!(
+                "import subprocess\nsubprocess.run(\"{command}\", shell=True)\n"
+            ));
+            let refs = parsed.path_refs();
+            assert!(
+                refs.contains(&path(Subprocess, Cwd, "run.py")),
+                "{command}: {refs:?}"
+            );
+            assert!(
+                refs.contains(&path(Subprocess, Cwd, "examples/run.py")),
+                "{command}: {refs:?}"
+            );
+        }
+    }
+}
+
+mod an_argv_token_with_a_file_anchor {
+    use super::*;
+
+    #[test]
+    fn is_recorded() {
+        let parsed = parse(
+            "import subprocess\nfrom pathlib import Path\nHERE = Path(__file__).parent\ndef f(out):\n    subprocess.run([\"diff\", HERE / \"golden.txt\", out])\n",
+        );
+        assert!(
+            parsed
+                .path_refs()
+                .contains(&path(Subprocess, FileDir, "golden.txt")),
+            "{:?}",
+            parsed.path_refs()
+        );
+    }
+}
+
+mod a_computed_cwd_argument {
+    use super::*;
+
+    #[test]
+    fn with_a_slash_or_a_suffix_is_a_file_read() {
+        for argument in [
+            "DATA",
+            "Path(\"tests/data/x.parquet\")",
+            "os.path.join(\"tests\", \"data\", \"x.parquet\")",
+        ] {
+            let parsed = parse(&format!(
+                "import os\nimport pandas as pd\nfrom pathlib import Path\nDATA = \"tests/data/x.parquet\"\npd.read_parquet({argument})\n"
+            ));
+            assert!(
+                parsed
+                    .path_refs()
+                    .contains(&path(FileRead, Cwd, "tests/data/x.parquet")),
+                "{argument}: {:?}",
+                parsed.path_refs()
+            );
+        }
+    }
+
+    #[test]
+    fn naming_the_process_directory_is_not_recorded() {
+        let parsed = parse("import pandas as pd\nfrom pathlib import Path\npd.read_parquet(Path(\".\"))\n");
+        assert!(parsed.path_refs().is_empty(), "{:?}", parsed.path_refs());
+    }
+}
+
+mod a_combined_command_list {
+    use super::*;
+
+    #[test]
+    fn with_a_mutated_operand_gives_a_site() {
+        let parsed = parse(
+            "import subprocess, sys\ndef run(script):\n    cmd = [sys.executable]\n    extra = []\n    extra.append(script)\n    subprocess.run(cmd + extra)\n",
+        );
+        assert!(parsed
+            .sites()
+            .contains(&(SubprocessUnresolved, param("run", "script"))));
+    }
+
+    #[test]
+    fn with_a_mutated_splat_gives_a_site() {
+        let parsed = parse(
+            "import subprocess, sys\ndef run(script):\n    extra = []\n    extra.append(script)\n    subprocess.run([sys.executable, *extra])\n",
+        );
+        assert!(parsed
+            .sites()
+            .contains(&(SubprocessUnresolved, param("run", "script"))));
     }
 }
