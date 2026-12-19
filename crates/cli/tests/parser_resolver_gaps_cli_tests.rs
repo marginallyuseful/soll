@@ -324,6 +324,81 @@ fn parser_resolver_gaps_cli_exports_target_in_ignored_build_output_resolves_as_o
     assert_eq!(built.errors(), clean.errors());
 }
 
+const TYPED_TS: &str = "apps/web/src/typed.ts";
+const TYPED_INDEX_TS: &str = "packages/typed/src/index.ts";
+const DECLARATION_OUTPUT_FILES: [(&str, &str); 5] = [
+    (".gitignore", "packages/typed/dist/\n"),
+    (
+        "packages/typed/package.json",
+        r#"{
+            "name": "@acme/typed",
+            "main": "dist/index.js",
+            "types": "dist/index.d.ts",
+            "exports": {
+                ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
+                "./sub": "./dist/sub.js"
+            }
+        }"#,
+    ),
+    (TYPED_INDEX_TS, "export const typed = 1;\n"),
+    ("packages/typed/src/sub.ts", "export const sub = 1;\n"),
+    (
+        TYPED_TS,
+        "import { typed } from '@acme/typed';\nimport { sub } from '@acme/typed/sub';\n",
+    ),
+];
+const DECLARATION_OUTPUT: [(&str, &str); 4] = [
+    ("index.js", "export const typed = 1;\n"),
+    ("index.d.ts", "export declare const typed: number;\n"),
+    ("sub.js", "export const sub = 1;\n"),
+    ("sub.d.ts", "export declare const sub: number;\n"),
+];
+
+fn write_declaration_output(repository: &Path) {
+    let build_output = repository.join("packages/typed/dist");
+    std::fs::create_dir_all(&build_output).expect("a build directory");
+    for (name, content) in DECLARATION_OUTPUT {
+        std::fs::write(build_output.join(name), content).expect("build output");
+    }
+}
+
+fn assert_resolves_as_on_a_clean_checkout(clean: &SollRun, built: &SollRun) {
+    assert_eq!(clean.edge("@acme/typed"), (TYPED_INDEX_TS, "Resolved"));
+    assert_eq!(
+        clean.edge("@acme/typed/sub"),
+        ("@acme/typed/sub", "Unresolved")
+    );
+    assert_eq!(built.edge("@acme/typed"), clean.edge("@acme/typed"));
+    assert_eq!(built.edge("@acme/typed/sub"), clean.edge("@acme/typed/sub"));
+    assert_eq!(built.errors(), clean.errors());
+}
+
+#[test]
+fn parser_resolver_gaps_cli_ignored_declaration_output_resolves_as_on_a_clean_checkout() {
+    let repository = synthetic_repository_with(&DECLARATION_OUTPUT_FILES);
+    let inspect = ["inspect", TYPED_TS, "--no-cache"];
+
+    let clean = soll(repository.path(), &inspect);
+    write_declaration_output(repository.path());
+    let built = soll(repository.path(), &inspect);
+
+    assert_resolves_as_on_a_clean_checkout(&clean, &built);
+}
+
+#[test]
+fn parser_resolver_gaps_cli_ignored_declaration_output_resolves_as_on_a_clean_checkout_with_the_cache(
+) {
+    let clean_checkout = synthetic_repository_with(&DECLARATION_OUTPUT_FILES);
+    let built_checkout = synthetic_repository_with(&DECLARATION_OUTPUT_FILES);
+    write_declaration_output(built_checkout.path());
+    let inspect = ["inspect", TYPED_TS];
+
+    let clean = soll(clean_checkout.path(), &inspect);
+    let built = soll(built_checkout.path(), &inspect);
+
+    assert_resolves_as_on_a_clean_checkout(&clean, &built);
+}
+
 #[test]
 fn parser_resolver_gaps_cli_only_real_unresolved_imports_get_a_diagnostic() {
     let repository = synthetic_repository();

@@ -4,6 +4,7 @@
 //! TypeScript `bundler` resolution semantics: extension probing,
 //! `package.json` `exports`/`main`, and workspace protocol resolution.
 
+use std::io;
 use std::path::{Path, PathBuf};
 
 use rustc_hash::FxHashSet;
@@ -34,24 +35,26 @@ pub fn resolve_workspace_import(
     vfs: &dyn Vfs,
     discovered_files: Option<&FxHashSet<String>>,
 ) -> Option<WorkspaceImport> {
-    let is_exact_target = |target: &Path| match discovered_files {
-        Some(files) => RootRelativePath::from_absolute(&normalize_path(target), root)
-            .is_some_and(|relative| files.contains(relative.as_str())),
-        None => vfs.is_file(target),
+    let discovered = discovered_files.map(|files| DiscoveredFiles {
+        files,
+        root,
+        disk: vfs,
+    });
+    let vfs: &dyn Vfs = match &discovered {
+        Some(discovered) => discovered,
+        None => vfs,
     };
     let (package, path, missing): (_, _, fn(String) -> UnresolvedReason) =
         match topology.find_by_name(specifier) {
-            Some(package) => (
-                package,
-                workspace_package_entry(package, vfs, &is_exact_target),
-                |package| UnresolvedReason::WorkspaceEntryMissing { package },
-            ),
+            Some(package) => (package, workspace_package_entry(package, vfs), |package| {
+                UnresolvedReason::WorkspaceEntryMissing { package }
+            }),
             None => {
                 let (package_name, subpath) = split_package_subpath(specifier)?;
                 let package = topology.find_by_name(package_name)?;
                 (
                     package,
-                    resolve_workspace_subpath(package, subpath, vfs, &is_exact_target),
+                    resolve_workspace_subpath(package, subpath, vfs),
                     |package| UnresolvedReason::WorkspaceSubpathMissing { package },
                 )
             }
@@ -62,6 +65,46 @@ pub fn resolve_workspace_import(
         Some(WorkspaceImport::Source { file_id, path })
     });
     Some(source.unwrap_or_else(|| WorkspaceImport::Missing(missing(package.name.clone()))))
+}
+
+/// A view of the disk in which only the discovered files exist.
+///
+/// Workspace resolution asks `is_file` for each candidate: a declared entry,
+/// an `exports` target, a probed extension. Build output that git ignores is
+/// on the disk of a developer and absent on a clean checkout. This view
+/// answers from the discovered file set, so both machines get one result.
+/// File content (for example a `package.json`) is still read from `disk`.
+struct DiscoveredFiles<'a> {
+    files: &'a FxHashSet<String>,
+    root: &'a Path,
+    disk: &'a dyn Vfs,
+}
+
+impl Vfs for DiscoveredFiles<'_> {
+    fn read_to_string(&self, path: &Path) -> io::Result<String> {
+        self.disk.read_to_string(path)
+    }
+
+    fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
+        self.disk.read(path)
+    }
+
+    fn is_file(&self, path: &Path) -> bool {
+        RootRelativePath::from_absolute(&normalize_path(path), self.root)
+            .is_some_and(|relative| self.files.contains(relative.as_str()))
+    }
+
+    fn is_dir(&self, path: &Path) -> bool {
+        self.disk.is_dir(path)
+    }
+
+    fn read_dir(&self, dir: &Path) -> io::Result<Vec<PathBuf>> {
+        self.disk.read_dir(dir)
+    }
+
+    fn file_size(&self, path: &Path) -> io::Result<u64> {
+        self.disk.file_size(path)
+    }
 }
 
 /// Query parameters that Vite reads from an import specifier to select how
@@ -94,15 +137,11 @@ pub fn strip_vite_query(specifier: &str) -> &str {
 /// Extension probing runs first so that a target with a source counterpart
 /// (`./lib/main.js` next to `lib/main.ts`) resolves to the source file. When
 /// probing finds nothing, a target that names an existing file exactly (a
-/// JSON file, a plain JavaScript module) resolves to that file. The caller
-/// decides with `is_exact_target` which exact files count: with a discovered
-/// file set, build output that git ignores does not.
-fn existing_export_target(
-    target: &Path,
-    vfs: &dyn Vfs,
-    is_exact_target: &dyn Fn(&Path) -> bool,
-) -> Option<PathBuf> {
-    probe_extensions(target, vfs).or_else(|| is_exact_target(target).then(|| target.to_path_buf()))
+/// JSON file, a plain JavaScript module) resolves to that file. `vfs` decides
+/// which files exist: with a discovered file set, build output that git
+/// ignores does not.
+fn existing_export_target(target: &Path, vfs: &dyn Vfs) -> Option<PathBuf> {
+    probe_extensions(target, vfs).or_else(|| vfs.is_file(target).then(|| target.to_path_buf()))
 }
 
 /// Strips the `./` prefix from an entry point path if present.
@@ -150,14 +189,10 @@ pub fn resolve_workspace_package(
     vfs: &dyn Vfs,
 ) -> Option<PathBuf> {
     let pkg = topology.find_by_name(specifier)?;
-    workspace_package_entry(pkg, vfs, &|target: &Path| vfs.is_file(target))
+    workspace_package_entry(pkg, vfs)
 }
 
-fn workspace_package_entry(
-    pkg: &WorkspacePackage,
-    vfs: &dyn Vfs,
-    is_exact_target: &dyn Fn(&Path) -> bool,
-) -> Option<PathBuf> {
+fn workspace_package_entry(pkg: &WorkspacePackage, vfs: &dyn Vfs) -> Option<PathBuf> {
     let declared: Vec<PathBuf> = [&pkg.source_entry, &pkg.main_entry]
         .into_iter()
         .flatten()
@@ -168,7 +203,7 @@ fn workspace_package_entry(
         .iter()
         .find(|entry| vfs.is_file(entry))
         .cloned()
-        .or_else(|| exported_root_target(pkg, vfs, is_exact_target))
+        .or_else(|| exported_root_target(pkg, vfs))
         .or_else(|| {
             declared
                 .iter()
@@ -178,19 +213,11 @@ fn workspace_package_entry(
         .or_else(|| probe_source_entry(&pkg.path, vfs).map(|entry| pkg.path.join(entry)))
 }
 
-fn exported_root_target(
-    pkg: &WorkspacePackage,
-    vfs: &dyn Vfs,
-    is_exact_target: &dyn Fn(&Path) -> bool,
-) -> Option<PathBuf> {
+fn exported_root_target(pkg: &WorkspacePackage, vfs: &dyn Vfs) -> Option<PathBuf> {
     let package_json = PackageJson::from_path(&pkg.path.join("package.json"), vfs).ok()?;
     let exported = package_json.resolve_export(".")?;
-    existing_export_target(
-        &pkg.path.join(strip_dot_slash(&exported)),
-        vfs,
-        is_exact_target,
-    )
-    .map(|path| normalize_path(&path))
+    existing_export_target(&pkg.path.join(strip_dot_slash(&exported)), vfs)
+        .map(|path| normalize_path(&path))
 }
 
 /// Full TypeScript module resolver.
@@ -369,7 +396,6 @@ fn resolve_workspace_subpath(
     pkg: &WorkspacePackage,
     subpath: &str,
     vfs: &dyn Vfs,
-    is_exact_target: &dyn Fn(&Path) -> bool,
 ) -> Option<PathBuf> {
     let pkg_json_path = pkg.path.join("package.json");
     if let Ok(pkg_json) = PackageJson::from_path(&pkg_json_path, vfs) {
@@ -379,7 +405,7 @@ fn resolve_workspace_subpath(
             .or_else(|| pkg_json.resolve_export(&exports_key));
         if let Some(exported) = exported {
             let target = pkg.path.join(strip_dot_slash(&exported));
-            if let Some(path) = existing_export_target(&target, vfs, is_exact_target) {
+            if let Some(path) = existing_export_target(&target, vfs) {
                 return Some(normalize_path(&path));
             }
         }

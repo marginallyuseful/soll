@@ -187,6 +187,22 @@ fn resolve_with_discovered_files(
     discovered: &[&str],
     specifier: &str,
 ) -> Option<WorkspaceImport> {
+    resolve_with_declared_entries(
+        (None, None),
+        package_json,
+        files_on_disk,
+        discovered,
+        specifier,
+    )
+}
+
+fn resolve_with_declared_entries(
+    (types, main): (Option<&str>, Option<&str>),
+    package_json: &str,
+    files_on_disk: &[&str],
+    discovered: &[&str],
+    specifier: &str,
+) -> Option<WorkspaceImport> {
     let mut fs = MemoryFs::new();
     fs.add_file("project/packages/kit/package.json", package_json);
     for file in files_on_disk {
@@ -197,8 +213,8 @@ fn resolve_with_discovered_files(
         vec![WorkspacePackage {
             name: "@acme/kit".to_string(),
             path: PathBuf::from("project/packages/kit"),
-            main_entry: None,
-            source_entry: None,
+            main_entry: main.map(str::to_string),
+            source_entry: types.map(str::to_string),
         }],
     );
     let discovered: FxHashSet<String> = discovered.iter().map(|file| file.to_string()).collect();
@@ -260,4 +276,126 @@ fn exports_target_exact_file_in_the_discovered_files_resolves_to_the_file() {
         }
         other => panic!("expected a source file, got {other:?}"),
     }
+}
+
+const BUILT_PACKAGE_JSON: &str = r#"{
+    "name": "@acme/kit",
+    "main": "dist/index.js",
+    "types": "dist/index.d.ts",
+    "exports": {
+        ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
+        "./sub": "./dist/sub.js"
+    }
+}"#;
+const BUILD_OUTPUT: [&str; 5] = [
+    "packages/kit/src/index.ts",
+    "packages/kit/dist/index.js",
+    "packages/kit/dist/index.d.ts",
+    "packages/kit/dist/sub.js",
+    "packages/kit/dist/sub.d.ts",
+];
+const DECLARED_BUILD_ENTRIES: (Option<&str>, Option<&str>) =
+    (Some("dist/index.d.ts"), Some("dist/index.js"));
+
+fn source_path(resolved: Option<WorkspaceImport>) -> PathBuf {
+    match resolved {
+        Some(WorkspaceImport::Source { path, .. }) => path,
+        other => panic!("expected a source file, got {other:?}"),
+    }
+}
+
+#[test]
+fn exports_target_declaration_output_outside_the_discovered_files_does_not_take_the_subpath() {
+    let subpath = resolve_with_declared_entries(
+        DECLARED_BUILD_ENTRIES,
+        BUILT_PACKAGE_JSON,
+        &BUILD_OUTPUT,
+        &["packages/kit/src/index.ts"],
+        "@acme/kit/sub",
+    );
+
+    assert_eq!(
+        subpath,
+        Some(WorkspaceImport::Missing(
+            UnresolvedReason::WorkspaceSubpathMissing {
+                package: "@acme/kit".to_string(),
+            }
+        ))
+    );
+}
+
+#[test]
+fn exports_target_declared_entries_outside_the_discovered_files_give_the_discovered_source() {
+    let entry = resolve_with_declared_entries(
+        DECLARED_BUILD_ENTRIES,
+        BUILT_PACKAGE_JSON,
+        &BUILD_OUTPUT,
+        &["packages/kit/src/index.ts"],
+        "@acme/kit",
+    );
+
+    assert_eq!(
+        source_path(entry),
+        PathBuf::from("project/packages/kit/src/index.ts")
+    );
+}
+
+#[test]
+fn exports_target_source_entry_probe_reads_the_discovered_files_only() {
+    let entry = resolve_with_declared_entries(
+        (None, None),
+        r#"{ "name": "@acme/kit" }"#,
+        &["packages/kit/src/index.ts", "packages/kit/lib/index.ts"],
+        &["packages/kit/lib/index.ts"],
+        "@acme/kit",
+    );
+
+    assert_eq!(
+        source_path(entry),
+        PathBuf::from("project/packages/kit/lib/index.ts")
+    );
+}
+
+#[test]
+fn exports_target_subpath_probe_reads_the_discovered_files_only() {
+    let subpath = resolve_with_declared_entries(
+        (None, None),
+        r#"{ "name": "@acme/kit" }"#,
+        &["packages/kit/tool.d.ts", "packages/kit/tool/index.ts"],
+        &["packages/kit/tool/index.ts"],
+        "@acme/kit/tool",
+    );
+
+    assert_eq!(
+        source_path(subpath),
+        PathBuf::from("project/packages/kit/tool/index.ts")
+    );
+}
+
+#[test]
+fn exports_target_declared_entries_in_the_discovered_files_stay_the_package_entry() {
+    let discovered = BUILD_OUTPUT;
+    let entry = resolve_with_declared_entries(
+        DECLARED_BUILD_ENTRIES,
+        BUILT_PACKAGE_JSON,
+        &BUILD_OUTPUT,
+        &discovered,
+        "@acme/kit",
+    );
+    let subpath = resolve_with_declared_entries(
+        DECLARED_BUILD_ENTRIES,
+        BUILT_PACKAGE_JSON,
+        &BUILD_OUTPUT,
+        &discovered,
+        "@acme/kit/sub",
+    );
+
+    assert_eq!(
+        source_path(entry),
+        PathBuf::from("project/packages/kit/dist/index.d.ts")
+    );
+    assert_eq!(
+        source_path(subpath),
+        PathBuf::from("project/packages/kit/dist/sub.d.ts")
+    );
 }
