@@ -26,9 +26,12 @@ const SETUP_SCRIPT: &str = "setup.py";
 const ENTRY_POINT_GROUP: &str = "pytest11";
 const NO_IMPORTER: &str = "";
 const REPOSITORY_ROOT: &str = "";
-const AFTER_DESELECT_HOOKS: [&str; 3] = [
+const AFTER_DESELECT_HOOKS: [&str; 6] = [
+    "pytest_collection",
     "pytest_collection_finish",
     "pytest_collection_modifyitems",
+    "pytest_deselected",
+    "pytest_report_collectionfinish",
     "pytest_runtestloop",
 ];
 const CONFIG_FILE_NAMES: [&str; 7] = [

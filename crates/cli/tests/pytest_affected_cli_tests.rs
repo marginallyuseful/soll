@@ -1427,3 +1427,34 @@ fn hook_after_the_deselect_step_in_a_plugin_module_runs_all_tests_of_each_entry(
         json!([{"kind": "afterDeselectHook", "path": "myplug.py"}])
     );
 }
+
+const ITEM_LIST_READERS: [&str; 3] = [
+    "def pytest_deselected(items):\n    os.environ[\"N\"] = str(len(items))\n",
+    "def pytest_report_collectionfinish(config, start_path, items):\n    os.environ[\"N\"] = str(len(items))\n    return []\n",
+    "@pytest.hookimpl(hookwrapper=True)\ndef pytest_collection(session):\n    yield\n    os.environ[\"N\"] = str(len(session.items))\n",
+];
+
+#[test]
+fn hook_that_reads_the_item_list_or_the_deselected_items_runs_all_tests_of_its_entry() {
+    for hook in ITEM_LIST_READERS {
+        let conftest = format!("import os\n\nimport pytest\n\n\n{hook}");
+        let repository = repository_with(&[
+            ("pytest.ini", EMPTY_PYTEST_INI),
+            ("conftest.py", &conftest),
+            ("tests/test_n.py", ITEM_COUNT_TEST),
+            ("tests/test_other.py", PASSING_TEST),
+        ]);
+
+        let run = affected_by(repository.path(), "tests/test_n.py");
+
+        assert_eq!(run.project(ROOT)["runAll"], true, "{hook}: {}", run.data());
+        assert_eq!(
+            run.project(ROOT)["reasons"],
+            json!([{"kind": "afterDeselectHook", "path": "conftest.py"}])
+        );
+        assert_eq!(
+            run.project(ROOT)["args"],
+            json!(["-c", "pytest.ini", "--rootdir", "."])
+        );
+    }
+}
