@@ -47,12 +47,12 @@ Python is harder to analyse than the current languages. An import runs code in e
 
 The parser makes an import record for each of these forms:
 
-| Form | Example |
-|---|---|
-| Plain import | `import a.b.c` |
-| Aliased import | `import a.b as x` |
-| From import | `from a.b import c` |
-| Star import | `from a import *` |
+| Form            | Example                                |
+| --------------- | -------------------------------------- |
+| Plain import    | `import a.b.c`                         |
+| Aliased import  | `import a.b as x`                      |
+| From import     | `from a.b import c`                    |
+| Star import     | `from a import *`                      |
 | Relative import | `from . import x`, `from ..p import y` |
 
 Imports at any depth become records. This includes imports in functions, in `try`/`except ImportError` blocks and in `if TYPE_CHECKING` blocks.
@@ -117,11 +117,11 @@ soll cannot see each `sys.path` entry. So the resolver runs two more passes for 
 
 A pass keeps a candidate only when a module on the dotted path has code. The resolver merges the candidates into the first result:
 
-| First result | Result after the passes |
-|---|---|
-| `External` | `Unresolved` with the reason `PackageOutsideRoots`, with the candidate files and the compiled candidates. This is a reported superset. |
-| `Unresolved` (for example `MissingModule`) | The same reason, with the files of the first result and of the candidates. |
-| `Files` or `Compiled` | The files of the first result and of the candidates. A compiled candidate changes `Files` to `Compiled`. No diagnostic. |
+| First result                               | Result after the passes                                                                                                                |
+| ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `External`                                 | `Unresolved` with the reason `PackageOutsideRoots`, with the candidate files and the compiled candidates. This is a reported superset. |
+| `Unresolved` (for example `MissingModule`) | The same reason, with the files of the first result and of the candidates.                                                             |
+| `Files` or `Compiled`                      | The files of the first result and of the candidates. A compiled candidate changes `Files` to `Compiled`. No diagnostic.                |
 
 **Rule:** the resolver drops a candidate only when a Python or pytest run shows that the candidate cannot load. So the passes do not skip standard library names, hidden directories, `site-packages`, `node_modules` or directories with an `__init__.py`. Runs showed that a package in each of these places can load.
 
@@ -189,15 +189,15 @@ Examples:
 
 Each entry has these fields:
 
-| Field | Content |
-|---|---|
-| `rootdir` | The directory of the config, relative to the repository root. For the default run, `.`. |
-| `config` | The config file, relative to the repository root. For the default run, `null`. |
-| `cwd` | The working directory of the run. It is the same as `rootdir`. |
-| `runAll` | `true` when all tests of the run must run. |
-| `testFiles` | The selected test files, relative to `rootdir`. A file outside `rootdir` starts with `..`. |
-| `args` | The pytest arguments of the run, relative to `cwd`. |
-| `reasons` | The reasons for `runAll`: `unparsedConfig` (soll cannot read the config) or `deletedFile` (a changed file that is not in the graph). |
+| Field       | Content                                                                                                                              |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `rootdir`   | The directory of the config, relative to the repository root. For the default run, `.`.                                              |
+| `config`    | The config file, relative to the repository root. For the default run, `null`.                                                       |
+| `cwd`       | The working directory of the run. It is the same as `rootdir`.                                                                       |
+| `runAll`    | `true` when all tests of the run must run.                                                                                           |
+| `testFiles` | The selected test files, relative to `rootdir`. A file outside `rootdir` starts with `..`.                                           |
+| `args`      | The pytest arguments of the run, relative to `cwd`.                                                                                  |
+| `reasons`   | The reasons for `runAll`: `unparsedConfig` (soll cannot read the config) or `deletedFile` (a changed file that is not in the graph). |
 
 The output also has a top-level `runAll`. It is `true` when an entry has `runAll`.
 
@@ -225,12 +225,12 @@ soll reports one diagnostic per site in `errors`, with file, line, column, kind 
 
 Each site belongs to one of four classes. The class sets the taint rule. A tainted file makes each test that reaches it always selected.
 
-| Class | Sites | Rule |
-|---|---|---|
-| 1. Bounded computed import | A literal dotted prefix (f-string or `+`). A package-relative name with a literal or `__package__` anchor. A name from a literal table in the same module. | soll adds edges to each module in the bounded set. No taint. |
-| 2. Parameter-driven import or read | The name or path comes from a function parameter. | The library file gets no taint. soll adds edges from string literals in test files and `conftest.py` that resolve to a first-party module or a repository file. The site goes into the baseline of known sites. |
-| 3. In-memory execution | `exec` or `eval` of an in-memory string. Writes to `sys.modules`. | Reported. No taint. |
-| 4. All other sites | See the list below. | The site taints its file. |
+| Class                              | Sites                                                                                                                                                      | Rule                                                                                                                                                                                                            |
+| ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1. Bounded computed import         | A literal dotted prefix (f-string or `+`). A package-relative name with a literal or `__package__` anchor. A name from a literal table in the same module. | soll adds edges to each module in the bounded set. No taint.                                                                                                                                                    |
+| 2. Parameter-driven import or read | The name or path comes from a function parameter.                                                                                                          | The library file gets no taint. soll adds edges from string literals in test files and `conftest.py` that resolve to a first-party module or a repository file. The site goes into the baseline of known sites. |
+| 3. In-memory execution             | `exec` or `eval` of an in-memory string. Writes to `sys.modules`.                                                                                          | Reported. No taint.                                                                                                                                                                                             |
+| 4. All other sites                 | See the list below.                                                                                                                                        | The site taints its file.                                                                                                                                                                                       |
 
 Class 4 sites:
 
@@ -309,7 +309,7 @@ These rules let soll select fewer tests. Each rule has a gain, a cost, a check a
 - **Check:** a soll check for `[tool.*]` tables in `pyproject.toml`. No ruff rule exists.
 - **Baseline:** not necessary. The move is one change per project.
 
-#### C4. __init__.py files have no imports and no code
+#### C4. `__init__.py` files have no imports and no code
 
 - **Rule:** an `__init__.py` has only a docstring. No re-exports, no side effects.
 - **Gain:** importing `pkg.sub.mod` runs `pkg/__init__.py`. A re-export there makes each importer of any module in `pkg` depend on each re-exported module. With the rule, an importer depends only on the modules it names.
@@ -325,7 +325,7 @@ These rules let soll select fewer tests. Each rule has a gain, a cost, a check a
 - **Check:** the cycle check of section 5. ruff has no cycle rule.
 - **Baseline:** see D7.
 
-#### C6. Each first-party package directory has an __init__.py
+#### C6. Each first-party package directory has an `__init__.py`
 
 - **Gain:** one resolution candidate instead of one per root, and an exact pytest basedir.
 - **Cost:** empty files. Test module names can change.
@@ -347,12 +347,12 @@ The estimated rank by gain per unit of cost is: C2, C1, C3, C4, C5, C6, C7. The 
 A measurement script built an approximate graph for five public repositories. It used the Python commits of the last 90 days. For each commit, it computed the share of test files that soll selects. The table gives the mean share per commit. The measurement used the rule that each site taints its file (before the D1 classes).
 
 | Repository | Test files | Commits | Mean share | Best constraint | Without any taint |
-|---|---|---|---|---|---|
-| flask | 27 | 5 | 1.00 | C4: 0.85 | not measured |
-| httpx | 31 | 3 | 1.00 | C4: 0.68 | not measured |
-| poetry | 130 | 49 | 1.00 | none below 1.00 | 0.64 |
-| pydantic | 261 | 175 | 1.00 | none below 1.00 | 0.43 |
-| pytest | 123 | 92 | 0.99 | C1: 0.79 | 0.68 |
+| ---------- | ---------- | ------- | ---------- | --------------- | ----------------- |
+| flask      | 27         | 5       | 1.00       | C4: 0.85        | not measured      |
+| httpx      | 31         | 3       | 1.00       | C4: 0.68        | not measured      |
+| poetry     | 130        | 49      | 1.00       | none below 1.00 | 0.64              |
+| pydantic   | 261        | 175     | 1.00       | none below 1.00 | 0.43              |
+| pytest     | 123        | 92      | 0.99       | C1: 0.79        | 0.68              |
 
 Cause of the share of 1.00: one site in a module that every test reaches taints all tests. Examples:
 
@@ -368,18 +368,18 @@ These repositories are libraries, and each test imports the package root. The nu
 
 ### 7. Crate changes
 
-| Crate | Change |
-|---|---|
-| `core` | `Language::Python` |
-| `store` | `CachedLanguage::Python`, appended to the enum |
-| `facts` | `extract.rs` dispatch (lines 122-131, plus a block next to the Kotlin block at lines 242-262). `cache_convert.rs` (2 match arms). |
-| `parser` | `python.rs` |
-| `resolver` | `python.rs` and `python_index.rs` |
-| `graph` | `reducer/builtins/python.rs`, one line in `builtins/mod.rs`, and the Python cycle check with `cycles.rs` |
-| `plugin` | `builtins/python.rs` and `builtins/pytest.rs` |
-| `pytest-config` | New crate |
-| `lockfile` | `manifest.rs` classifies the Python manifests |
-| `cli` | `diagnose` detects a Python project |
+| Crate           | Change                                                                                                                            |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `core`          | `Language::Python`                                                                                                                |
+| `store`         | `CachedLanguage::Python`, appended to the enum                                                                                    |
+| `facts`         | `extract.rs` dispatch (lines 122-131, plus a block next to the Kotlin block at lines 242-262). `cache_convert.rs` (2 match arms). |
+| `parser`        | `python.rs`                                                                                                                       |
+| `resolver`      | `python.rs` and `python_index.rs`                                                                                                 |
+| `graph`         | `reducer/builtins/python.rs`, one line in `builtins/mod.rs`, and the Python cycle check with `cycles.rs`                          |
+| `plugin`        | `builtins/python.rs` and `builtins/pytest.rs`                                                                                     |
+| `pytest-config` | New crate                                                                                                                         |
+| `lockfile`      | `manifest.rs` classifies the Python manifests                                                                                     |
+| `cli`           | `diagnose` detects a Python project                                                                                               |
 
 The safety work also changes `facts` and `graph`. Coordinate the line ranges with it before a change in these crates.
 
@@ -417,38 +417,38 @@ Each slice is a draft PR to `main`. There are no stacked PRs.
 
 Status: the pytest-config crate (S3) is merged. The parser (S1) and the resolver (S2) are draft PRs.
 
-| Slice | Content | Dependencies |
-|---|---|---|
-| S1 Language and parser | Import forms, literal dynamic forms, string targets, path references, diagnostic sites with their D1 class. | None |
-| S2 Resolver | Roots, packages, the `__init__.py` chain with the ancestor exception, namespace packages, src layout, relative imports, string names with dashes, compiled candidates. | None |
-| S3 pytest-config crate | Config discovery, test files, doctest files, conftest chain, plugins, session-wide plugins, basedir. | None |
-| S4 Wiring | Facts dispatch, graph reducer, pytest plugin, diagnostics with taint, cycle check, manifest deopt, CLI tests, mutation check. | S1 to S3 merged. D3 to D8 decided. |
-| S5 Proof | The mutation check on public repositories. | S4 |
+| Slice                  | Content                                                                                                                                                                | Dependencies                       |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
+| S1 Language and parser | Import forms, literal dynamic forms, string targets, path references, diagnostic sites with their D1 class.                                                            | None                               |
+| S2 Resolver            | Roots, packages, the `__init__.py` chain with the ancestor exception, namespace packages, src layout, relative imports, string names with dashes, compiled candidates. | None                               |
+| S3 pytest-config crate | Config discovery, test files, doctest files, conftest chain, plugins, session-wide plugins, basedir.                                                                   | None                               |
+| S4 Wiring              | Facts dispatch, graph reducer, pytest plugin, diagnostics with taint, cycle check, manifest deopt, CLI tests, mutation check.                                          | S1 to S3 merged. D3 to D8 decided. |
+| S5 Proof               | The mutation check on public repositories.                                                                                                                             | S4                                 |
 
 S4 has these parts:
 
-| Part | Content |
-|---|---|
-| S4.1 | Facts dispatch and the Python import reducer. |
+| Part | Content                                                 |
+| ---- | ------------------------------------------------------- |
+| S4.1 | Facts dispatch and the Python import reducer.           |
 | S4.2 | pytest edges and the `soll affected pytest` projection. |
-| S4.3 | Manifest deopt (D3). |
-| S4.4 | Taint and the diagnostic reports. |
-| S4.5 | The cycle check and the mutation check. |
+| S4.3 | Manifest deopt (D3).                                    |
+| S4.4 | Taint and the diagnostic reports.                       |
+| S4.5 | The cycle check and the mutation check.                 |
 
 S1, S2 and S3 run in parallel and share no files. They do not depend on D3 to D8. Work on S4 can start on a local branch with S1 to S3. The S4 PR opens after S1 to S3 merge.
 
 ## Decisions
 
-| ID | Topic | Decision |
-|---|---|---|
-| D1 | Which unanalysable sites taint their file | Classes 1 to 4 of section 4 |
-| D2 | Where soll reports reads with an unresolved path | Only in test files and `conftest.py`. Production reads are a documented gap. |
-| D3 | Changes to Python manifests and config files | A. A change to `pyproject.toml`, `setup.cfg`, `setup.py`, `hatch.toml`, `requirements*.txt`, `*-requirements.txt` (for example `test-requirements.txt` and `dev-requirements.txt`), each `.txt` file in a directory named `requirements`, `requirements.in`, `requirements/*.in`, `constraints*.txt`, `uv.lock`, `poetry.lock`, `pdm.lock`, `Pipfile`, `Pipfile.lock`, `pylock.toml`, `pytest.toml`, `.pytest.toml`, `pytest.ini`, `.pytest.ini`, `tox.ini`, `environment.yml` or `.python-version` selects all tests of that Python project. |
-| D4 | Precision | A. File-level edges only. No symbol filter through `__init__.py` re-exports. |
-| D5 | Consumer interface | A. The consumer interface is `soll affected pytest`. No PyPI plugin package. |
-| D6 | Measurement on application code | A. A read-only measurement ran on private application code. Its numbers stay private. |
-| D7 | Existing Python import cycles | A. Existing cycles go into a baseline. CI fails on a new cycle or a new member. |
-| D8 | Edges in the cycle check | A. The cycle check counts each runtime import, also imports inside functions. |
+| ID  | Topic                                            | Decision                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| --- | ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| D1  | Which unanalysable sites taint their file        | Classes 1 to 4 of section 4                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| D2  | Where soll reports reads with an unresolved path | Only in test files and `conftest.py`. Production reads are a documented gap.                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| D3  | Changes to Python manifests and config files     | A. A change to `pyproject.toml`, `setup.cfg`, `setup.py`, `hatch.toml`, `requirements*.txt`, `*-requirements.txt` (for example `test-requirements.txt` and `dev-requirements.txt`), each `.txt` file in a directory named `requirements`, `requirements.in`, `requirements/*.in`, `constraints*.txt`, `uv.lock`, `poetry.lock`, `pdm.lock`, `Pipfile`, `Pipfile.lock`, `pylock.toml`, `pytest.toml`, `.pytest.toml`, `pytest.ini`, `.pytest.ini`, `tox.ini`, `environment.yml` or `.python-version` selects all tests of that Python project. |
+| D4  | Precision                                        | A. File-level edges only. No symbol filter through `__init__.py` re-exports.                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| D5  | Consumer interface                               | A. The consumer interface is `soll affected pytest`. No PyPI plugin package.                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| D6  | Measurement on application code                  | A. A read-only measurement ran on private application code. Its numbers stay private.                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| D7  | Existing Python import cycles                    | A. Existing cycles go into a baseline. CI fails on a new cycle or a new member.                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| D8  | Edges in the cycle check                         | A. The cycle check counts each runtime import, also imports inside functions.                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 
 ### D3. Changes to Python manifests and config files
 
