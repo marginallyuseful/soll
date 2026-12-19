@@ -159,6 +159,9 @@ impl SollConfig {
     /// the hash is computed from the *serialized* form, which has deterministic
     /// field ordering from serde.
     ///
+    /// Every map in `SollConfig` is a `BTreeMap` or a TOML table, so the serialized
+    /// order is sorted. Keep it so: a `HashMap` here changes the hash on each run.
+    ///
     /// Used by the graph crate to detect config changes for cache invalidation.
     pub fn content_hash(&self) -> u64 {
         let canonical = toml::to_string(self).expect("SollConfig always serializes to TOML");
