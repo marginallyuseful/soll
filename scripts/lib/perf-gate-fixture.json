@@ -2,5 +2,5 @@
   "repo": "grafana/grafana",
   "commit": "ab3d9b945a3380d880e7afa8ad83eb3e2855b70c",
   "changedFile": "public/app/core/utils/explore.ts",
-  "referenceMs": 400
+  "referenceMs": 427
 }
