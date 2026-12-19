@@ -24,6 +24,26 @@ pub(super) enum PathEval {
     Unknown,
 }
 
+enum Operand {
+    Known(PathEval),
+    RelativeComputed,
+}
+
+impl From<PathEval> for Operand {
+    fn from(value: PathEval) -> Self {
+        Operand::Known(value)
+    }
+}
+
+fn cannot_start_an_absolute_path(prefix: &str) -> bool {
+    let mut characters = prefix.chars();
+    let starts_a_drive = matches!(
+        (characters.next(), characters.next()),
+        (Some(letter), None | Some(':')) if letter.is_ascii_alphabetic()
+    );
+    !prefix.is_empty() && !prefix.starts_with(['/', '\\']) && !starts_a_drive
+}
+
 impl PathEval {
     pub(super) fn without_wildcards(self) -> Self {
         match self {
@@ -306,12 +326,34 @@ impl<'t> Analysis<'t> {
             return PathEval::Unknown;
         };
         let left = self.eval_path(left, chain, depth + 1);
-        let right = self.eval_path(right, chain, depth + 1);
+        let right = self.eval_operand(right, chain, depth + 1);
         self.join_values(left, std::iter::once(right))
     }
 
-    fn join_values(&self, first: PathEval, rest: impl Iterator<Item = PathEval>) -> PathEval {
+    fn eval_operand(&self, node: Node<'t>, chain: &[ScopeRef<'t>], depth: usize) -> Operand {
+        match self.eval_path(node, chain, depth) {
+            PathEval::Unknown if self.has_relative_literal_prefix(node, chain) => {
+                Operand::RelativeComputed
+            }
+            other => Operand::Known(other),
+        }
+    }
+
+    fn has_relative_literal_prefix(&self, node: Node<'t>, chain: &[ScopeRef<'t>]) -> bool {
+        self.string_prefix(node, chain, 0)
+            .is_some_and(|prefix| cannot_start_an_absolute_path(&prefix))
+    }
+
+    fn join_values(&self, first: PathEval, rest: impl Iterator<Item = Operand>) -> PathEval {
         rest.fold(first, |result, next| match (result, next) {
+            (PathEval::External, Operand::RelativeComputed) => PathEval::External,
+            (_, Operand::RelativeComputed) => PathEval::Unknown,
+            (result, Operand::Known(next)) => Self::join_known(result, next),
+        })
+    }
+
+    fn join_known(result: PathEval, next: PathEval) -> PathEval {
+        match (result, next) {
             (_, PathEval::External) => PathEval::External,
             (_, PathEval::Repo(part)) if part.anchor != PythonPathAnchor::Cwd => {
                 PathEval::Repo(part)
@@ -322,7 +364,7 @@ impl<'t> Analysis<'t> {
                 PathEval::Repo(base.joined(&part.segments.join("/")))
             }
             (PathEval::Unknown, PathEval::Repo(_)) => PathEval::Unknown,
-        })
+        }
     }
 
     fn eval_call(&self, node: Node<'t>, chain: &[ScopeRef<'t>], depth: usize) -> PathEval {
@@ -333,10 +375,10 @@ impl<'t> Analysis<'t> {
             return self.eval_returns(&call, None, depth + 1);
         }
         let args = Args::of(node, self.source);
-        let operands = |skip: usize| -> Vec<PathEval> {
+        let operands = |skip: usize| -> Vec<Operand> {
             (skip..args.positional_count())
                 .filter_map(|index| args.get(index, ""))
-                .map(|operand| self.eval_path(operand, chain, depth + 1))
+                .map(|operand| self.eval_operand(operand, chain, depth + 1))
                 .collect()
         };
         if let Some(names) = self.dotted_names(function) {
@@ -348,9 +390,11 @@ impl<'t> Analysis<'t> {
                     return PathEval::Unknown;
                 }
                 let mut parts = operands(0).into_iter();
-                let first = parts
-                    .next()
-                    .unwrap_or_else(|| PathEval::Repo(PathValue::new(PythonPathAnchor::Cwd)));
+                let first = match parts.next() {
+                    Some(Operand::Known(first)) => first,
+                    Some(Operand::RelativeComputed) => PathEval::Unknown,
+                    None => PathEval::Repo(PathValue::new(PythonPathAnchor::Cwd)),
+                };
                 return self.join_values(first, parts);
             }
             if ends_with(&names, &["path", "dirname"]) {
@@ -572,7 +616,7 @@ impl<'t> Analysis<'t> {
             return PathEval::Unknown;
         };
         let resource = self.eval_path(resource, chain, 1);
-        self.join_values(PathEval::Repo(directory), std::iter::once(resource))
+        self.join_values(PathEval::Repo(directory), std::iter::once(resource.into()))
     }
 
     pub(super) fn path_prefix(
