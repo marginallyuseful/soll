@@ -2259,6 +2259,27 @@ mod python_resolver {
         }
 
         #[test]
+        fn leaves_a_relative_from_import_unchanged_when_a_sibling_package_has_the_same_name() {
+            let repository = repository(
+                &[
+                    "src/app/pkg0/__init__.py",
+                    "src/app/pkg0/sub/__init__.py",
+                    "src/app/pkg0/sub/a.py",
+                    "src/app/pkg0/sub/b.py",
+                    "src/app/pkg1/__init__.py",
+                    "src/app/pkg1/sub/__init__.py",
+                    "src/app/pkg1/sub/a.py",
+                ],
+                &["", "src"],
+            );
+
+            assert_eq!(
+                repository.resolve("src/app/pkg0/sub/b.py", ".a", &["Name"]),
+                files(&["src/app/pkg0/sub/a.py"])
+            );
+        }
+
+        #[test]
         fn adds_a_portion_outside_the_roots_to_a_star_import_of_a_regular_package() {
             let repository = repository(
                 &[
