@@ -1235,7 +1235,10 @@ fn pytest_configure_in_a_collected_conftest_on_the_chain_runs_all_with_a_selecte
 
     assert_runs_all_for(
         &run,
-        json!([{"kind": "hookInNestedConftest", "path": "tests/unit/conftest.py", "hook": "pytest_configure"}]),
+        json!([
+            {"kind": "manifestChanged", "path": "pytest.ini"},
+            {"kind": "hookInNestedConftest", "path": "tests/unit/conftest.py", "hook": "pytest_configure"}
+        ]),
     );
 }
 
