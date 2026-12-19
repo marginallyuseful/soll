@@ -11,7 +11,7 @@ Groups related components (fact collectors, specifier/graph/enrichment reducers,
 - **`Plugin` trait** -- extension point that declares what a plugin contributes.
 - **`PluginRegistry`** -- owns all registered plugins, builds fact registries and reducer pipelines.
 - **`PluginConfig`** -- `soll.toml` `[plugins]` section, per-plugin enable/disable and feature overrides.
-- **Built-in plugins** -- jest, vitest, bun, rust, php, kotlin, gha, dynamic-imports.
+- **Built-in plugins** -- jest, vitest, bun, rust, php, kotlin, python, gha, dynamic-imports.
 - **`generated-sources` plugin** -- `[plugins.generated-sources]` rules map an untracked generator output to its tracked sources. An import of the output resolves to a virtual node with edges to the sources. See `docs/context/workspace-config.md`.
 
 ## Usage

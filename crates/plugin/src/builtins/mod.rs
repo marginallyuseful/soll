@@ -15,6 +15,7 @@ pub mod jest;
 pub mod kotlin;
 pub mod php;
 pub mod playwright_config;
+pub mod python;
 pub mod rust;
 pub mod tsconfig_dep;
 pub mod vite_config;
@@ -24,7 +25,7 @@ use crate::traits::Plugin;
 
 /// Returns all built-in plugins in the standard registration order.
 ///
-/// Language-specific plugins (kotlin, php, rust, gha) are registered first
+/// Language-specific plugins (kotlin, php, rust, gha, python) are registered first
 /// because their specifier reducers must run before framework-specific ones.
 /// This matches the previous `compose_pipeline()` ordering.
 pub fn default_plugins() -> Vec<Box<dyn Plugin>> {
@@ -33,6 +34,7 @@ pub fn default_plugins() -> Vec<Box<dyn Plugin>> {
         Box::new(php::PhpPlugin),
         Box::new(rust::RustPlugin),
         Box::new(gha::GhaPlugin),
+        Box::new(python::PythonPlugin),
         Box::new(jest::JestPlugin),
         Box::new(vitest::VitestPlugin),
         Box::new(bun::BunPlugin),
