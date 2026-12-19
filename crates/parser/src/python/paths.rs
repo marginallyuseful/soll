@@ -2,6 +2,7 @@ use tree_sitter::Node;
 
 use super::analysis::{ends_with, is_exactly, Analysis, Binding, ScopeRef};
 use super::helpers::{returned_part, unpacked_element, HelperCall};
+use super::resources::{files_anchor, is_as_file_function, is_files_function};
 use super::syntax::{named_children, text, unwrap_parentheses, Args};
 use super::{PythonPathAnchor, PythonPathBase};
 
@@ -404,6 +405,15 @@ impl<'t> Analysis<'t> {
                 };
                 return self.join_values(first, parts);
             }
+            if is_files_function(&names) {
+                return match files_anchor(&args) {
+                    Some(anchor) if !args.opaque => self.package_directory(anchor, chain),
+                    _ => PathEval::Unknown,
+                };
+            }
+            if is_as_file_function(&names) {
+                return self.single_operand(&args, chain, depth, |value| value);
+            }
             if ends_with(&names, &["path", "dirname"]) {
                 return self.single_operand(&args, chain, depth, |value| value.parent(1));
             }
@@ -484,10 +494,9 @@ impl<'t> Analysis<'t> {
                 let Some(function) = node.child_by_field_name("function") else {
                     return false;
                 };
-                if self
-                    .dotted_names(function)
-                    .is_some_and(|names| self.is_path_constructor(&names))
-                {
+                if self.dotted_names(function).is_some_and(|names| {
+                    self.is_path_constructor(&names) || is_files_function(&names)
+                }) {
                     return true;
                 }
                 function.kind() == "attribute"
@@ -532,15 +541,17 @@ impl<'t> Analysis<'t> {
                 let Some(function) = node.child_by_field_name("function") else {
                     return false;
                 };
-                let is_files = self.dotted_names(function).is_some_and(|names| {
-                    ends_with(&names, &["resources", "files"])
-                        || ends_with(&names, &["importlib_resources", "files"])
-                });
+                let is_files = self
+                    .dotted_names(function)
+                    .is_some_and(|names| is_files_function(&names));
                 is_files || self.is_resources_files(function, chain, depth + 1)
             }
             "attribute" => node
                 .child_by_field_name("object")
                 .is_some_and(|object| self.is_resources_files(object, chain, depth + 1)),
+            "binary_operator" if self.operator_is(node, "/") => node
+                .child_by_field_name("left")
+                .is_some_and(|left| self.is_resources_files(left, chain, depth + 1)),
             "identifier" => self
                 .single_assignment(node, chain)
                 .is_some_and(|(found_at, value)| {
@@ -610,6 +621,12 @@ impl<'t> Analysis<'t> {
         resource: Node<'t>,
         chain: &[ScopeRef<'t>],
     ) -> PathEval {
+        let directory = self.package_directory(package, chain);
+        let resource = self.eval_path(resource, chain, 1);
+        self.join_values(directory, std::iter::once(resource.into()))
+    }
+
+    pub(super) fn package_directory(&self, package: Node<'t>, chain: &[ScopeRef<'t>]) -> PathEval {
         let package = unwrap_parentheses(package);
         let is_current_module = package.kind() == "identifier"
             && matches!(text(package, self.source), "__name__" | "__package__");
@@ -622,8 +639,7 @@ impl<'t> Analysis<'t> {
         } else {
             return PathEval::Unknown;
         };
-        let resource = self.eval_path(resource, chain, 1);
-        self.join_values(PathEval::Repo(directory), std::iter::once(resource.into()))
+        PathEval::Repo(directory)
     }
 
     pub(super) fn path_prefix(

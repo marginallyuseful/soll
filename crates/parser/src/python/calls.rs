@@ -5,7 +5,7 @@ use super::extract::span_of;
 use super::imports::embedded_imports;
 use super::literals::has_file_suffix;
 use super::paths::{literal_path, PathEval, PathValue};
-use super::resources::is_package_reader;
+use super::resources::{files_anchor, is_as_file_function, is_files_function, is_package_reader};
 use super::syntax::{named_children, text, unwrap_parentheses, Args};
 use super::{
     Extractor, PythonBound, PythonPathAnchor, PythonPathKind, PythonSiteClass, PythonSiteKind,
@@ -243,10 +243,8 @@ impl<'t> Extractor<'_, 't> {
             self.import_module(call, args, chain);
         } else if ends_with(names, &["pkgutil", "resolve_name"]) {
             self.resolve_name(call, args.get(0, "name"), chain);
-        } else if ends_with(names, &["resources", "files"])
-            || ends_with(names, &["importlib_resources", "files"])
-        {
-            self.resource_package(call, args.get(0, "package"), chain);
+        } else if is_files_function(names) {
+            self.resource_package(call, files_anchor(args), chain);
         } else if is_entry_point_lookup(names) {
             self.push_site(
                 call,
@@ -738,6 +736,9 @@ impl<'t> Extractor<'_, 't> {
         if let Some(names) = names {
             if is_package_reader(names) {
                 return;
+            }
+            if is_as_file_function(names) {
+                return read(self, args.get(0, "path"));
             }
             if is_exactly(names, &["open"]) || ends_with(names, &["io", "open"]) {
                 return read(self, args.get(0, "file"));

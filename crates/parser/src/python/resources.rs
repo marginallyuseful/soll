@@ -22,6 +22,22 @@ const PACKAGE_DATA_CALLS: &[&[&str]] = &[
     &["pkg_resources", "resource_stream"],
 ];
 
+pub(super) fn is_files_function(names: &[String]) -> bool {
+    RESOURCE_MODULES
+        .iter()
+        .any(|module| ends_with(names, &[*module, "files"]))
+}
+
+pub(super) fn is_as_file_function(names: &[String]) -> bool {
+    RESOURCE_MODULES
+        .iter()
+        .any(|module| ends_with(names, &[*module, "as_file"]))
+}
+
+pub(super) fn files_anchor<'t>(args: &Args<'t>) -> Option<Node<'t>> {
+    args.get(0, "anchor").or_else(|| args.keyword("package"))
+}
+
 pub(super) fn is_package_reader(names: &[String]) -> bool {
     PACKAGE_DATA_CALLS.iter().any(|call| ends_with(names, call))
         || RESOURCE_MODULES.iter().any(|module| {

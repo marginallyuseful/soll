@@ -2,7 +2,9 @@ use tree_sitter::Node;
 
 use super::analysis::{is_exactly, Analysis, Binding, ScopeRef};
 use super::helpers::{returned_part, unpacked_element, HelperCall};
-use super::syntax::{named_children, text, unwrap_parentheses};
+use super::paths::PathEval;
+use super::resources::{files_anchor, is_as_file_function, is_files_function};
+use super::syntax::{named_children, text, unwrap_parentheses, Args};
 use super::PythonSiteClass;
 
 const MAX_DEPTH: usize = 64;
@@ -285,6 +287,21 @@ impl<'t> Analysis<'t> {
         }
     }
 
+    fn derive_files_anchor(
+        &self,
+        call: Node<'t>,
+        chain: &[ScopeRef<'t>],
+        depth: usize,
+    ) -> Derivation {
+        match files_anchor(&Args::of(call, self.source)) {
+            Some(anchor) if self.package_directory(anchor, chain) != PathEval::Unknown => {
+                Derivation::Constant
+            }
+            Some(anchor) => self.derive(anchor, chain, depth + 1),
+            None => Derivation::Opaque,
+        }
+    }
+
     fn derive_call(&self, node: Node<'t>, chain: &[ScopeRef<'t>], depth: usize) -> Derivation {
         let (Some(function), Some(list)) = (
             node.child_by_field_name("function"),
@@ -300,7 +317,11 @@ impl<'t> Analysis<'t> {
         }
         let arguments = named_children(list);
         if let Some(names) = self.dotted_names(function) {
+            if is_files_function(&names) {
+                return self.derive_files_anchor(node, chain, depth);
+            }
             let keeps_value = self.is_path_constructor(&names)
+                || is_as_file_function(&names)
                 || VALUE_FUNCTIONS
                     .iter()
                     .any(|expected| is_exactly(&names, expected));
