@@ -758,11 +758,8 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
         let _ = handle.join();
     }
 
-    if args.strict && has_errors {
-        Ok(1)
-    } else {
-        Ok(0)
-    }
+    let exit_code = if args.strict && has_errors { 1 } else { 0 };
+    process::exit(exit_code)
 }
 
 /// Runs the `check` sub-command.
