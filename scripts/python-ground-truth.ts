@@ -196,6 +196,32 @@ export function pythonFiles(config: string): string[] {
   return globs.length > 0 ? globs : PYTEST_DEFAULT_PYTHON_FILES;
 }
 
+/** Translate an fnmatch pattern to a regex. As in Python fnmatch, `*` and `?` also match a `/`. */
+export function fnmatchRegex(pattern: string): RegExp {
+  let out = "";
+  for (let i = 0; i < pattern.length; i++) {
+    const ch = pattern[i];
+    const close = ch === "[" ? pattern.indexOf("]", i + 2) : -1;
+    if (ch === "*") out += ".*";
+    else if (ch === "?") out += ".";
+    else if (close !== -1) {
+      const body = pattern.slice(i + 1, close).replace(/[\\\]^]/g, "\\$&");
+      out += body.startsWith("!") ? `[^${body.slice(1)}]` : `[${body}]`;
+      i = close;
+    } else out += ch.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+  }
+  return new RegExp(`^${out}$`, "s");
+}
+
+/**
+ * Match a `python_files` or `--doctest-glob` glob as pytest `fnmatch_ex` does.
+ * A glob without a slash matches the basename. A glob with a slash matches the end of the absolute path.
+ */
+export function matchesPytestGlob(glob: string, repoPath: string): boolean {
+  if (!glob.includes("/")) return new Bun.Glob(glob).match(repoPath.split("/").pop() ?? "");
+  return fnmatchRegex(`*/${glob}`).test(`/${repoPath}`);
+}
+
 /**
  * Return the files that pytest can run, as sorted repo-relative POSIX paths under `tests` and `docs`:
  * the `python_files` matches, the doctest glob matches, and with `--doctest-modules` each `.py` file.
@@ -203,18 +229,16 @@ export function pythonFiles(config: string): string[] {
 export function listTestFiles(repo: string): string[] {
   const configPath = join(repo, "pyproject.toml");
   const config = existsSync(configPath) ? readFileSync(configPath, "utf8") : "";
-  const globs = [...pythonFiles(config), ...doctestGlobs(config)].map((g) => new Bun.Glob(g));
+  const globs = [...pythonFiles(config), ...doctestGlobs(config)];
   const doctestModules = addopts(config).includes("--doctest-modules");
-  const isTestFile = (posix: string) => {
-    const name = posix.split("/").pop() ?? "";
-    return (doctestModules && name.endsWith(".py")) || globs.some((g) => g.match(name));
-  };
+  const isTestFile = (repoPath: string) =>
+    (doctestModules && repoPath.endsWith(".py")) || globs.some((g) => matchesPytestGlob(g, repoPath));
   const out: string[] = [];
   for (const root of TEST_ROOTS) {
     if (!existsSync(join(repo, root))) continue;
     for (const rel of readdirSync(join(repo, root), { recursive: true }) as string[]) {
       const posix = rel.split("\\").join("/");
-      if (isTestFile(posix)) out.push(`${root}/${posix}`);
+      if (isTestFile(`${root}/${posix}`)) out.push(`${root}/${posix}`);
     }
   }
   return out.sort();
@@ -468,12 +492,12 @@ export function pytestCommand(xmlPath: string): string[] {
   ];
 }
 
-/** Drop the host pytest, Python, virtualenv and uv settings so that the host cannot change a result. */
+/** Drop the host pytest, Python, virtualenv, uv and fixture `GT_*` settings so that the host cannot change a result. */
 export function childEnv(
   env: Record<string, string | undefined>,
 ): Record<string, string | undefined> {
   const kept = Object.entries(env).filter(
-    ([key]) => !/^(PYTEST_|PYTHON|UV_)/.test(key) && key !== "VIRTUAL_ENV",
+    ([key]) => !/^(PYTEST_|PYTHON|UV_|GT_)/.test(key) && key !== "VIRTUAL_ENV",
   );
   return { ...Object.fromEntries(kept), PYTHONDONTWRITEBYTECODE: "1", PYTHONPATH: "" };
 }

@@ -898,3 +898,40 @@ describe("gitEnv", () => {
     expect(driver.gitEnv({ GIT_DIR: "/a", GIT_WORK_TREE: "/b", HOME: "/h" })).toEqual({ HOME: "/h" });
   });
 });
+
+describe("childEnv: GT_ variables", () => {
+  test("removes the host GT_* variables that the fixture reads", () => {
+    const env = driver.childEnv({ PATH: "/bin", GT_BACKEND: "nope", GT_DATA_DIR: "/d" });
+    expect(Object.keys(env).sort()).toEqual(["PATH", "PYTHONDONTWRITEBYTECODE", "PYTHONPATH"]);
+  });
+});
+
+describe("listTestFiles: python_files with a path", () => {
+  function repoWith(glob: string): string {
+    const repo = tempDir();
+    writeTree(repo, {
+      "pyproject.toml": `[tool.pytest.ini_options]\npython_files = ["${glob}"]\n`,
+      "tests/unit/check_a.py": "",
+      "tests/unit/deep/check_d.py": "",
+      "tests/other/check_b.py": "",
+      "tests/test_c.py": "",
+    });
+    return repo;
+  }
+
+  test("matches the glob against the end of the path", () => {
+    expect(driver.listTestFiles(repoWith("unit/check_*.py"))).toEqual(["tests/unit/check_a.py"]);
+  });
+
+  test("matches a glob that starts at the test root", () => {
+    expect(driver.listTestFiles(repoWith("tests/unit/check_?.py"))).toEqual(["tests/unit/check_a.py"]);
+  });
+
+  test("lets * cross a path separator, as fnmatch does", () => {
+    expect(driver.listTestFiles(repoWith("tests/*/check_*.py"))).toEqual([
+      "tests/other/check_b.py",
+      "tests/unit/check_a.py",
+      "tests/unit/deep/check_d.py",
+    ]);
+  });
+});
