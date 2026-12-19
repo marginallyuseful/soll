@@ -18,7 +18,9 @@ use serde::{Deserialize, Serialize};
 ///   topology_bytes, and interner_strings for cache consolidation.
 /// - v3: Annotation values prefixed with 1-byte [`TypeTag`] discriminant.
 ///   Old caches without the tag byte are incompatible and discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 3;
+/// - v4: `CachedGraphEdge::raw_specifier` is always serialized. Older caches
+///   without the `None` tag byte do not decode and are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 4;
 
 /// A single key-value annotation entry in the cached format.
 ///
@@ -435,9 +437,10 @@ pub struct CachedGraphEdge {
     /// Raw import specifier as written in source (e.g. `"./utils"`, `"@/utils"`).
     ///
     /// `None` means the edge was not produced by an import statement
-    /// (synthetic config or structural edge). `#[serde(default)]` keeps
-    /// caches written by older binaries — which lack this field — readable.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// (synthetic config or structural edge). The field is always serialized
+    /// because postcard is not self-describing: a skipped field shifts the
+    /// bytes of every following field.
+    #[serde(default)]
     pub raw_specifier: Option<String>,
 }
 
