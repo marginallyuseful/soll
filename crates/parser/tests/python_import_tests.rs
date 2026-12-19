@@ -194,6 +194,63 @@ mod python_nested_imports {
         let parsed = parse("if not TYPE_CHECKING:\n    import a\n");
         assert!(!parsed.imports()[0].is_type_only);
     }
+
+    fn is_type_only(source: &str, specifier: &str) -> bool {
+        parse(source)
+            .imports()
+            .into_iter()
+            .find(|record| record.specifier == specifier)
+            .is_some_and(|record| record.is_type_only)
+    }
+
+    #[test]
+    fn attribute_named_type_checking_of_another_object_is_a_runtime_flag() {
+        assert!(!is_type_only("if cfg.TYPE_CHECKING:\n    import a\n", "a"));
+    }
+
+    #[test]
+    fn type_checking_imported_from_another_module_is_a_runtime_flag() {
+        let source = "from .compat import TYPE_CHECKING\nif TYPE_CHECKING:\n    import a\n";
+        assert!(!is_type_only(source, "a"));
+    }
+
+    #[test]
+    fn type_checking_assigned_a_computed_value_is_a_runtime_flag() {
+        let source =
+            "TYPE_CHECKING = bool(os.environ.get(\"X\"))\nif TYPE_CHECKING:\n    import a\n";
+        assert!(!is_type_only(source, "a"));
+    }
+
+    #[test]
+    fn type_checking_assigned_false_is_type_only() {
+        let source = "TYPE_CHECKING = False\nif TYPE_CHECKING:\n    import a\n";
+        assert!(is_type_only(source, "a"));
+    }
+
+    #[test]
+    fn type_checking_of_an_aliased_typing_module_is_type_only() {
+        let source = "import typing as t\nif t.TYPE_CHECKING:\n    import a\n";
+        assert!(is_type_only(source, "a"));
+    }
+
+    #[test]
+    fn type_checking_of_typing_extensions_is_type_only() {
+        let source =
+            "from typing_extensions import TYPE_CHECKING\nif TYPE_CHECKING:\n    import a\n";
+        assert!(is_type_only(source, "a"));
+    }
+
+    #[test]
+    fn typing_import_with_a_false_fallback_is_type_only() {
+        let source = "try:\n    from typing import TYPE_CHECKING\nexcept ImportError:\n    TYPE_CHECKING = False\nif TYPE_CHECKING:\n    import a\n";
+        assert!(is_type_only(source, "a"));
+    }
+
+    #[test]
+    fn type_checking_flag_inside_a_function_scope_is_checked_there() {
+        let source = "from typing import TYPE_CHECKING\ndef f(TYPE_CHECKING):\n    if TYPE_CHECKING:\n        import a\n";
+        assert!(!is_type_only(source, "a"));
+    }
 }
 
 mod python_dynamic_imports {
