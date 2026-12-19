@@ -294,6 +294,36 @@ fn parser_resolver_gaps_cli_exports_targets_resolve_to_existing_files() {
     );
 }
 
+const BUILT_TS: &str = "apps/web/src/built.ts";
+const BUILD_OUTPUT_FILES: [(&str, &str); 3] = [
+    (".gitignore", "packages/built/dist/\n"),
+    (
+        "packages/built/package.json",
+        r#"{ "name": "@acme/built", "exports": { "./sub": "./dist/sub.js" } }"#,
+    ),
+    (BUILT_TS, "import { sub } from '@acme/built/sub';\n"),
+];
+
+#[test]
+fn parser_resolver_gaps_cli_exports_target_in_ignored_build_output_resolves_as_on_a_clean_checkout()
+{
+    let repository = synthetic_repository_with(&BUILD_OUTPUT_FILES);
+    let inspect = ["inspect", BUILT_TS, "--no-cache"];
+
+    let clean = soll(repository.path(), &inspect);
+    let build_output = repository.path().join("packages/built/dist");
+    std::fs::create_dir_all(&build_output).expect("a build directory");
+    std::fs::write(build_output.join("sub.js"), "export const sub = 1;\n").expect("build output");
+    let built = soll(repository.path(), &inspect);
+
+    assert_eq!(
+        clean.edge("@acme/built/sub"),
+        ("@acme/built/sub", "Unresolved")
+    );
+    assert_eq!(built.edge("@acme/built/sub"), clean.edge("@acme/built/sub"));
+    assert_eq!(built.errors(), clean.errors());
+}
+
 #[test]
 fn parser_resolver_gaps_cli_only_real_unresolved_imports_get_a_diagnostic() {
     let repository = synthetic_repository();

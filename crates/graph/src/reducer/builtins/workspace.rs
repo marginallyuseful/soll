@@ -68,7 +68,14 @@ impl SpecifierReducer for WorkspaceReducer {
             return SpecifierResolution::Skip;
         }
 
-        match resolve_workspace_import(specifier, ctx.topology, ctx.root, ctx.interner, ctx.vfs) {
+        match resolve_workspace_import(
+            specifier,
+            ctx.topology,
+            ctx.root,
+            ctx.interner,
+            ctx.vfs,
+            ctx.file_set,
+        ) {
             Some(WorkspaceImport::Source { file_id, .. }) => {
                 SpecifierResolution::Resolved { file_id }
             }

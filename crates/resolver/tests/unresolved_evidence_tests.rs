@@ -386,11 +386,18 @@ fn unresolved_evidence_workspace_import_separates_miss_from_external() {
     let root = Path::new(ROOT);
 
     assert_eq!(
-        resolve_workspace_import("react", topology, root, &mut interner, &fs),
+        resolve_workspace_import("react", topology, root, &mut interner, &fs, None),
         None
     );
     assert_eq!(
-        resolve_workspace_import("@scope/unknown/sub", topology, root, &mut interner, &fs),
+        resolve_workspace_import(
+            "@scope/unknown/sub",
+            topology,
+            root,
+            &mut interner,
+            &fs,
+            None
+        ),
         None
     );
     assert_eq!(
@@ -399,7 +406,8 @@ fn unresolved_evidence_workspace_import_separates_miss_from_external() {
             topology,
             root,
             &mut interner,
-            &fs
+            &fs,
+            None
         ),
         Some(WorkspaceImport::Missing(
             UnresolvedReason::WorkspaceSubpathMissing {
@@ -408,14 +416,14 @@ fn unresolved_evidence_workspace_import_separates_miss_from_external() {
         ))
     );
     assert_eq!(
-        resolve_workspace_import(GENERATED_PACKAGE, topology, root, &mut interner, &fs),
+        resolve_workspace_import(GENERATED_PACKAGE, topology, root, &mut interner, &fs, None),
         Some(WorkspaceImport::Missing(
             UnresolvedReason::WorkspaceEntryMissing {
                 package: GENERATED_PACKAGE.to_string(),
             }
         ))
     );
-    match resolve_workspace_import("@acme/ui/extra", topology, root, &mut interner, &fs) {
+    match resolve_workspace_import("@acme/ui/extra", topology, root, &mut interner, &fs, None) {
         Some(WorkspaceImport::Source { path, file_id }) => {
             assert_eq!(path, PathBuf::from("project/packages/ui/src/extra.ts"));
             assert_eq!(

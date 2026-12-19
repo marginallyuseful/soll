@@ -1,10 +1,12 @@
 use std::path::{Path, PathBuf};
 
+use rustc_hash::FxHashSet;
 use soll_core::vfs::MemoryFs;
 use soll_core::workspace::{WorkspacePackage, WorkspaceTopology};
 use soll_core::Interner;
+use soll_resolver::import_trace::UnresolvedReason;
 use soll_resolver::types::{Resolve, ResolvedModule};
-use soll_resolver::typescript::TypeScriptResolver;
+use soll_resolver::typescript::{resolve_workspace_import, TypeScriptResolver, WorkspaceImport};
 
 const FROM_FILE: &str = "project/apps/web/src/main.ts";
 
@@ -176,5 +178,86 @@ fn exports_target_relative_import_with_a_query_and_no_file_stays_unresolved() {
                  no discovered source file matches the relative path"
             )
         );
+    }
+}
+
+fn resolve_with_discovered_files(
+    package_json: &str,
+    files_on_disk: &[&str],
+    discovered: &[&str],
+    specifier: &str,
+) -> Option<WorkspaceImport> {
+    let mut fs = MemoryFs::new();
+    fs.add_file("project/packages/kit/package.json", package_json);
+    for file in files_on_disk {
+        fs.add_file(&format!("project/{file}"), "");
+    }
+    let topology = WorkspaceTopology::new(
+        PathBuf::from("project"),
+        vec![WorkspacePackage {
+            name: "@acme/kit".to_string(),
+            path: PathBuf::from("project/packages/kit"),
+            main_entry: None,
+            source_entry: None,
+        }],
+    );
+    let discovered: FxHashSet<String> = discovered.iter().map(|file| file.to_string()).collect();
+    resolve_workspace_import(
+        specifier,
+        &topology,
+        Path::new("project"),
+        &mut Interner::new(),
+        &fs,
+        Some(&discovered),
+    )
+}
+
+#[test]
+fn exports_target_build_output_outside_the_discovered_files_stays_unresolved() {
+    let subpath = resolve_with_discovered_files(
+        r#"{ "name": "@acme/kit", "exports": { ".": "./dist/main.js", "./sub": "./dist/sub.js" } }"#,
+        &["packages/kit/dist/main.js", "packages/kit/dist/sub.js"],
+        &[],
+        "@acme/kit/sub",
+    );
+    let entry = resolve_with_discovered_files(
+        r#"{ "name": "@acme/kit", "exports": { ".": "./dist/main.js", "./sub": "./dist/sub.js" } }"#,
+        &["packages/kit/dist/main.js", "packages/kit/dist/sub.js"],
+        &[],
+        "@acme/kit",
+    );
+
+    assert_eq!(
+        subpath,
+        Some(WorkspaceImport::Missing(
+            UnresolvedReason::WorkspaceSubpathMissing {
+                package: "@acme/kit".to_string(),
+            }
+        ))
+    );
+    assert_eq!(
+        entry,
+        Some(WorkspaceImport::Missing(
+            UnresolvedReason::WorkspaceEntryMissing {
+                package: "@acme/kit".to_string(),
+            }
+        ))
+    );
+}
+
+#[test]
+fn exports_target_exact_file_in_the_discovered_files_resolves_to_the_file() {
+    let resolved = resolve_with_discovered_files(
+        r#"{ "name": "@acme/kit", "exports": { "./tool": "./tool.mjs" } }"#,
+        &["packages/kit/tool.mjs"],
+        &["packages/kit/tool.mjs"],
+        "@acme/kit/tool",
+    );
+
+    match resolved {
+        Some(WorkspaceImport::Source { path, .. }) => {
+            assert_eq!(path, PathBuf::from("project/packages/kit/tool.mjs"));
+        }
+        other => panic!("expected a source file, got {other:?}"),
     }
 }
