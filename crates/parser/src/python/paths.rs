@@ -1,6 +1,7 @@
 use tree_sitter::Node;
 
 use super::analysis::{ends_with, is_exactly, Analysis, Binding, ScopeRef};
+use super::helpers::{returned_part, unpacked_element, HelperCall};
 use super::syntax::{named_children, text, unwrap_parentheses, Args};
 use super::{PythonPathAnchor, PythonPathBase};
 
@@ -172,9 +173,10 @@ impl<'t> Analysis<'t> {
                         Binding::Assign(value) | Binding::With(value) => {
                             self.eval_path(*value, scope, depth + 1)
                         }
-                        Binding::Param { .. } if TEMPORARY_NAMES.contains(&name) => {
-                            PathEval::External
+                        Binding::Unpack { value, index } => {
+                            self.eval_unpacked(*value, *index, scope, depth + 1)
                         }
+                        Binding::Param { .. } => self.eval_param(chain[found_at], name, depth + 1),
                         _ => PathEval::Unknown,
                     })
                     .collect()
@@ -185,6 +187,52 @@ impl<'t> Analysis<'t> {
         match results.as_slice() {
             [single] => single.clone(),
             _ => PathEval::Unknown,
+        }
+    }
+
+    fn eval_param(&self, function: ScopeRef<'t>, name: &str, depth: usize) -> PathEval {
+        match self.bound_argument(function, name) {
+            Some(argument) => match argument.value {
+                Some(value) => self.at_caller(&argument, || {
+                    self.eval_path(value, &argument.caller, depth + 1)
+                }),
+                None => PathEval::Unknown,
+            },
+            None if TEMPORARY_NAMES.contains(&name) => PathEval::External,
+            None => PathEval::Unknown,
+        }
+    }
+
+    fn eval_unpacked(
+        &self,
+        value: Node<'t>,
+        index: usize,
+        chain: &[ScopeRef<'t>],
+        depth: usize,
+    ) -> PathEval {
+        if let Some(element) = unpacked_element(value, index) {
+            return self.eval_path(element, chain, depth + 1);
+        }
+        if let Some(call) = self.helper_call(value, chain) {
+            return self.eval_returns(&call, Some(index), depth + 1);
+        }
+        let is_call = unwrap_parentheses(value).kind() == "call";
+        match is_call && self.eval_path(value, chain, depth + 1) == PathEval::External {
+            true => PathEval::External,
+            false => PathEval::Unknown,
+        }
+    }
+
+    fn eval_returns(&self, call: &HelperCall<'t>, index: Option<usize>, depth: usize) -> PathEval {
+        let mut results = call.returns.iter().map(|returned| {
+            returned_part(*returned, index).map_or(PathEval::Unknown, |part| {
+                self.within(call, || self.eval_path(part, &call.chain, depth + 1))
+            })
+        });
+        let first = results.next().unwrap_or(PathEval::Unknown);
+        match results.all(|result| result == first) {
+            true => first,
+            false => PathEval::Unknown,
         }
     }
 
@@ -272,6 +320,9 @@ impl<'t> Analysis<'t> {
         let Some(function) = node.child_by_field_name("function") else {
             return PathEval::Unknown;
         };
+        if let Some(call) = self.helper_call(node, chain) {
+            return self.eval_returns(&call, None, depth + 1);
+        }
         let args = Args::of(node, self.source);
         let operands = |skip: usize| -> Vec<PathEval> {
             (skip..args.positional_count())

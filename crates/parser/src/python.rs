@@ -8,6 +8,7 @@ mod calls;
 mod commands;
 mod derivation;
 mod extract;
+mod helpers;
 mod imports;
 mod literals;
 mod paths;

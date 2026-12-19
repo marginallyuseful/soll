@@ -1,6 +1,7 @@
 use tree_sitter::Node;
 
 use super::analysis::{is_exactly, Analysis, Binding, ScopeRef};
+use super::helpers::{returned_part, unpacked_element, HelperCall};
 use super::syntax::{named_children, text, unwrap_parentheses};
 use super::PythonSiteClass;
 
@@ -134,20 +135,78 @@ impl<'t> Analysis<'t> {
                 .iter()
                 .fold(Derivation::Constant, |derived, binding| {
                     derived.combine(match binding {
-                        Binding::Param { function } => Derivation::Param {
-                            function: function.clone(),
-                            parameter: name.to_string(),
-                        },
+                        Binding::Param { function } => {
+                            self.derive_param(chain[found_at], function, name, depth + 1)
+                        }
+                        Binding::Unpack { value, index } => {
+                            self.derive_unpacked(*value, *index, scope, depth + 1)
+                        }
                         Binding::Assign(source) | Binding::Loop(source) | Binding::With(source) => {
                             self.derive(*source, scope, depth + 1)
                         }
                         Binding::OuterLoop(source) => {
                             self.derive(*source, &chain[..found_at], depth + 1)
                         }
-                        Binding::Other | Binding::Import { .. } => Derivation::Opaque,
+                        Binding::Function(_) | Binding::Other | Binding::Import { .. } => {
+                            Derivation::Opaque
+                        }
                     })
                 })
         })
+    }
+
+    fn derive_param(
+        &self,
+        scope: ScopeRef<'t>,
+        function: &str,
+        name: &str,
+        depth: usize,
+    ) -> Derivation {
+        match self.bound_argument(scope, name) {
+            Some(argument) => match argument.value {
+                Some(value) => self.at_caller(&argument, || {
+                    self.derive(value, &argument.caller, depth + 1)
+                }),
+                None => Derivation::Opaque,
+            },
+            None => Derivation::Param {
+                function: function.to_string(),
+                parameter: name.to_string(),
+            },
+        }
+    }
+
+    fn derive_unpacked(
+        &self,
+        value: Node<'t>,
+        index: usize,
+        chain: &[ScopeRef<'t>],
+        depth: usize,
+    ) -> Derivation {
+        if let Some(element) = unpacked_element(value, index) {
+            return self.derive(element, chain, depth + 1);
+        }
+        match self.helper_call(value, chain) {
+            Some(call) => self.derive_returns(&call, Some(index), depth + 1),
+            None => Derivation::Opaque,
+        }
+    }
+
+    fn derive_returns(
+        &self,
+        call: &HelperCall<'t>,
+        index: Option<usize>,
+        depth: usize,
+    ) -> Derivation {
+        call.returns
+            .iter()
+            .fold(Derivation::Constant, |derived, returned| {
+                derived.combine(
+                    returned_part(*returned, index).map_or(Derivation::Opaque, |part| {
+                        self.within(call, || self.derive(part, &call.chain, depth + 1))
+                    }),
+                )
+            })
     }
 
     fn derive_operator(&self, node: Node<'t>, chain: &[ScopeRef<'t>], depth: usize) -> Derivation {
@@ -213,6 +272,9 @@ impl<'t> Analysis<'t> {
         };
         if list.kind() != "argument_list" {
             return Derivation::Opaque;
+        }
+        if let Some(call) = self.helper_call(node, chain) {
+            return self.derive_returns(&call, None, depth + 1);
         }
         let arguments = named_children(list);
         if let Some(names) = self.dotted_names(function) {

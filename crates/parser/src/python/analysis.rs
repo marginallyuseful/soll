@@ -3,6 +3,7 @@ use std::collections::{HashMap, HashSet};
 
 use tree_sitter::Node;
 
+use super::helpers::Frame;
 use super::imports::compact;
 use super::syntax::{field_children, named_children, text};
 use super::PythonPathAnchor;
@@ -59,6 +60,8 @@ pub(super) enum Binding<'t> {
     Loop(Node<'t>),
     OuterLoop(Node<'t>),
     With(Node<'t>),
+    Unpack { value: Node<'t>, index: usize },
+    Function(Node<'t>),
     Other,
 }
 
@@ -88,6 +91,7 @@ pub(super) struct Analysis<'t> {
     mutated: HashSet<String>,
     scopes: HashMap<usize, ScopeIndex<'t>>,
     names_in_evaluation: RefCell<HashSet<(usize, &'t str)>>,
+    pub(super) frames: RefCell<Vec<Frame<'t>>>,
 }
 
 const TYPING_FLAGS: &[&str] = &["typing.TYPE_CHECKING", "typing_extensions.TYPE_CHECKING"];
@@ -115,6 +119,7 @@ impl<'t> Analysis<'t> {
             mutated: HashSet::new(),
             scopes: HashMap::new(),
             names_in_evaluation: RefCell::new(HashSet::new()),
+            frames: RefCell::new(Vec::new()),
         };
         let mut pending = vec![root];
         while let Some(node) = pending.pop() {
@@ -463,9 +468,11 @@ impl<'t> Analysis<'t> {
                         self.bind_expression(expression, index);
                     }
                 }
-                "function_definition" | "class_definition" => {
-                    self.bind_definition(statement, index)
-                }
+                "function_definition" => match statement.child_by_field_name("name") {
+                    Some(name) => self.bind(index, name, Binding::Function(statement)),
+                    None => self.bind_definition(statement, index),
+                },
+                "class_definition" => self.bind_definition(statement, index),
                 "decorated_definition" => {
                     if let Some(definition) = statement.child_by_field_name("definition") {
                         self.bind_definition(definition, index);
@@ -611,6 +618,14 @@ impl<'t> Analysis<'t> {
                 if left.kind() == "identifier" {
                     let binding = value.map_or(Binding::Other, Binding::Assign);
                     self.bind(index, left, binding);
+                } else if let (Some(value), Some(names)) = (value, plain_names(left)) {
+                    for (position, name) in names.into_iter().enumerate() {
+                        let binding = Binding::Unpack {
+                            value,
+                            index: position,
+                        };
+                        self.bind(index, name, binding);
+                    }
                 } else {
                     self.bind_other_targets(left, index);
                 }
@@ -745,6 +760,18 @@ fn capture_identifiers(pattern: Node<'_>) -> Vec<Node<'_>> {
         }
     }
     found
+}
+
+fn plain_names(target: Node<'_>) -> Option<Vec<Node<'_>>> {
+    let target = match target.kind() {
+        "pattern_list" | "tuple_pattern" | "list_pattern" => target,
+        _ => return None,
+    };
+    let names = named_children(target);
+    names
+        .iter()
+        .all(|name| name.kind() == "identifier")
+        .then_some(names)
 }
 
 fn pattern_identifiers(target: Node<'_>) -> Vec<Node<'_>> {
