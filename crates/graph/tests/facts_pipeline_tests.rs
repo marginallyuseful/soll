@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use soll_core::{MemoryFs, WorkspaceTopology};
-use soll_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
+use soll_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput, StampedResolutions};
 use soll_graph::reducer::cache::ReducerCache;
 
 #[test]
@@ -164,4 +164,79 @@ fn facts_pipeline_build_returns_timing() {
         enrich_names.contains(&"BarrelClassifier"),
         "BarrelClassifier must be in enrichment_reducers"
     );
+}
+
+fn edge_targets_of_b(
+    fs: &MemoryFs,
+    entries: Vec<soll_store::types::ResolutionCacheEntry>,
+    stamp: Option<[u8; 8]>,
+) -> ([u8; 8], Vec<String>) {
+    let topology = WorkspaceTopology::empty();
+    let files = vec![
+        "/p/src/a.ts".into(),
+        "/p/src/b.ts".into(),
+        "/p/src/c.ts".into(),
+    ];
+    let input = PipelineInput {
+        files: &files,
+        root: Path::new("/p"),
+        topology: &topology,
+        vfs: fs,
+        file_set: None,
+        extension_index: None,
+        cache_validator: None,
+        index_sizes: None,
+        blob_cache: None,
+        resolved_manifest: None,
+        source_hash: None,
+    };
+    let (result, timing) = FactsPipelineBuilder::new()
+        .with_pre_resolved(StampedResolutions { stamp, entries })
+        .build(&input, &mut ReducerCache::new());
+    let targets = result
+        .graph
+        .edge_arena()
+        .iter()
+        .filter(|e| e.from.resolve(&result.interner) == "src/b.ts")
+        .map(|e| e.to.resolve(&result.interner).to_owned())
+        .collect();
+    (timing.resolution_stamp, targets)
+}
+
+#[test]
+fn pre_resolved_entries_are_used_only_under_a_matching_stamp() {
+    let mut fs = MemoryFs::new();
+    fs.add_file("/p/src/a.ts", "export const a = 1;");
+    fs.add_file("/p/src/b.ts", "import { a } from './a';");
+    fs.add_file("/p/src/c.ts", "export const a = 2;");
+    let poisoned = vec![soll_store::types::ResolutionCacheEntry {
+        key: "src\0./a".to_owned(),
+        resolution: soll_store::types::CachedResolution {
+            resolved_path: "src/c.ts".to_owned(),
+            reducer_name: "ExtensionProbe".to_owned(),
+            is_external: false,
+            external_package: String::new(),
+            scope: soll_store::types::CachedCacheScope::FileLocal,
+        },
+    }];
+
+    let (stamp, fresh) = edge_targets_of_b(&fs, Vec::new(), None);
+    assert_eq!(fresh, vec!["src/a.ts"]);
+
+    let (_, with_stamp) = edge_targets_of_b(&fs, poisoned.clone(), Some(stamp));
+    assert_eq!(
+        with_stamp,
+        vec!["src/c.ts"],
+        "matching stamp reuses entries"
+    );
+
+    let (_, other_stamp) = edge_targets_of_b(&fs, poisoned.clone(), Some([0xAA; 8]));
+    assert_eq!(
+        other_stamp,
+        vec!["src/a.ts"],
+        "other stamp discards entries"
+    );
+
+    let (_, no_stamp) = edge_targets_of_b(&fs, poisoned, None);
+    assert_eq!(no_stamp, vec!["src/a.ts"], "missing stamp discards entries");
 }

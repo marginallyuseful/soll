@@ -37,13 +37,43 @@ impl Span {
     }
 }
 
-/// Classifies the kind of error a [`Diagnostic`] represents.
-///
-/// Each variant maps to a distinct failure mode so consumers can filter
-/// or handle specific categories programmatically.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum ErrorCode {
+macro_rules! error_codes {
+    ($($(#[$attribute:meta])* $variant:ident,)+) => {
+        /// Classifies the kind of error a [`Diagnostic`] represents.
+        ///
+        /// Each variant maps to a distinct failure mode so consumers can filter
+        /// or handle specific categories programmatically.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+        pub enum ErrorCode {
+            $($(#[$attribute])* $variant,)+
+        }
+
+        impl ErrorCode {
+            pub fn name(&self) -> &'static str {
+                match self {
+                    $(ErrorCode::$variant => stringify!($variant),)+
+                }
+            }
+
+            pub fn from_name(name: &str) -> Option<Self> {
+                [$(ErrorCode::$variant,)+]
+                    .into_iter()
+                    .find(|code| code.name() == name)
+            }
+        }
+    };
+}
+
+error_codes! {
     ParseError,
+    /// The lightweight import scanner did not read every module statement
+    /// of a file.
+    ///
+    /// Emitted when a second pass with the full parser finds an import or a
+    /// re-export that the scanner left out, or when that pass cannot read the
+    /// file. The affected set of the file can be incomplete, so consumers
+    /// must not trust a narrow selection for it.
+    IncompleteParse,
     /// File exceeded the size threshold and was excluded from analysis entirely.
     OversizedFile,
     UnresolvedImport,

@@ -8,7 +8,7 @@
 //! Performance-critical paths use `memchr` for bulk scanning and lookup tables
 //! for character classification, following OXC's design principles.
 
-use memchr::{memchr, memchr2};
+use memchr::{memchr, memchr3};
 use soll_core::Span;
 
 /// The kind of token produced by the lexer.
@@ -162,8 +162,6 @@ pub struct Lexer<'a> {
     peek_depth: Option<u32>,
     /// Cached peek token.
     peek_token: Option<Token>,
-    /// The kind of the most recently emitted token (for regex disambiguation).
-    prev_kind: Option<TokenKind>,
 }
 
 impl<'a> Lexer<'a> {
@@ -176,7 +174,6 @@ impl<'a> Lexer<'a> {
             peek_pos: None,
             peek_depth: None,
             peek_token: None,
-            prev_kind: None,
         }
     }
 
@@ -188,12 +185,9 @@ impl<'a> Lexer<'a> {
             self.peek_pos = None;
             self.brace_depth = self.peek_depth.unwrap();
             self.peek_depth = None;
-            self.prev_kind = Some(tok.kind);
             return tok;
         }
-        let tok = self.read_token();
-        self.prev_kind = Some(tok.kind);
-        tok
+        self.read_token()
     }
 
     /// Peek at the next token without consuming it.
@@ -285,7 +279,6 @@ impl<'a> Lexer<'a> {
                     {
                         let start = self.pos;
                         self.pos += 6;
-                        self.prev_kind = Some(TokenKind::Import);
                         return Token {
                             kind: TokenKind::Import,
                             span: Span {
@@ -303,7 +296,6 @@ impl<'a> Lexer<'a> {
                     {
                         let start = self.pos;
                         self.pos += 6;
-                        self.prev_kind = Some(TokenKind::Export);
                         return Token {
                             kind: TokenKind::Export,
                             span: Span {
@@ -318,7 +310,6 @@ impl<'a> Lexer<'a> {
             }
         }
 
-        self.prev_kind = Some(TokenKind::EOF);
         Token {
             kind: TokenKind::EOF,
             span: Span {
@@ -328,7 +319,13 @@ impl<'a> Lexer<'a> {
         }
     }
 
-    /// Handle `/` during skip mode: line comment, block comment, or skip.
+    /// Handle `/` during skip mode: line comment, block comment, regex
+    /// literal, or a lone slash (division, JSX closing tag).
+    ///
+    /// A regex literal must be skipped as one unit. Its body can hold a quote
+    /// or a backtick, and the scanner would otherwise read that byte as the
+    /// start of a string or of a template literal and lose every later
+    /// statement.
     #[inline]
     fn skip_slash_in_skip_mode(&mut self, len: usize) {
         if self.pos + 1 < len {
@@ -344,10 +341,65 @@ impl<'a> Lexer<'a> {
                     self.pos += 2;
                     self.skip_block_comment();
                 }
-                _ => self.pos += 1,
+                _ => self.skip_regex_or_slash(),
             }
         } else {
             self.pos += 1;
+        }
+    }
+
+    /// Skip a regex literal that starts at the current `/`, or only the slash
+    /// when the slash is a division operator or a part of a JSX tag.
+    fn skip_regex_or_slash(&mut self) {
+        let start = self.pos;
+        if !(self.slash_starts_regex(start) && self.skip_regex_literal()) {
+            self.pos = start + 1;
+        }
+    }
+
+    /// Decide from the bytes before the `/` at `slash` if a regex literal can
+    /// start there.
+    ///
+    /// A regex literal starts where an expression is expected: at the start
+    /// of the source, after an operator or an opening bracket, and after a
+    /// keyword such as `return`. After a value (identifier, number, string,
+    /// closing bracket, TypeScript non-null assertion `!`) the slash is a
+    /// division operator. After `<` the slash belongs to a JSX closing tag,
+    /// and after a `>` that is not part of `=>` it is JSX text.
+    fn slash_starts_regex(&self, slash: usize) -> bool {
+        let src = self.source;
+        let mut end = slash;
+        loop {
+            let mut crossed_line = false;
+            while end > 0 && WHITESPACE[src[end - 1] as usize] {
+                crossed_line |= src[end - 1] == b'\n';
+                end -= 1;
+            }
+            if end >= 2 && src[end - 1] == b'/' && src[end - 2] == b'*' {
+                match memchr::memmem::rfind(&src[..end - 2], b"/*") {
+                    Some(open) => end = open,
+                    None => return false,
+                }
+            } else {
+                match crossed_line.then(|| line_comment_start(src, end)).flatten() {
+                    Some(comment) => end = comment,
+                    None => break,
+                }
+            }
+        }
+        if end == 0 {
+            return true;
+        }
+        let prev = src[end - 1];
+        if IDENT_CONT[prev as usize] || prev >= 0x80 {
+            return ends_with_regex_prefix_keyword(src, end);
+        }
+        match prev {
+            b'!' => !is_non_null_assertion(src, end - 1),
+            b')' | b']' | b'}' | b'"' | b'\'' | b'`' | b'<' | b'/' | b'.' => false,
+            b'>' => end >= 2 && src[end - 2] == b'=',
+            b'+' | b'-' => !(end >= 2 && src[end - 2] == prev),
+            _ => true,
         }
     }
 
@@ -424,12 +476,7 @@ impl<'a> Lexer<'a> {
 
                 // Forward slash — regex or division, skip either way.
                 b'/' => {
-                    let is_division = self.prev_kind.is_some_and(is_expression_end);
-                    if is_division {
-                        self.pos += 1;
-                    } else {
-                        self.skip_regex_literal();
-                    }
+                    self.skip_regex_or_slash();
                     continue;
                 }
 
@@ -511,15 +558,17 @@ impl<'a> Lexer<'a> {
         self.pos += 1; // skip opening quote
 
         loop {
-            let remaining = &self.source[self.pos..];
-            match memchr2(quote, b'\\', remaining) {
+            let remaining = self.source.get(self.pos..).unwrap_or_default();
+            match memchr3(quote, b'\\', b'\n', remaining) {
                 Some(offset) => {
                     self.pos += offset;
-                    if self.source[self.pos] == b'\\' {
-                        self.pos += 2; // skip escape sequence
-                    } else {
-                        self.pos += 1; // skip closing quote
-                        break;
+                    match self.source[self.pos] {
+                        b'\\' => self.pos += 2, // skip escape sequence
+                        b'\n' => break,
+                        _ => {
+                            self.pos += 1; // skip closing quote
+                            break;
+                        }
                     }
                 }
                 None => {
@@ -529,6 +578,7 @@ impl<'a> Lexer<'a> {
                 }
             }
         }
+        self.pos = self.pos.min(self.source.len());
 
         Token {
             kind: TokenKind::StringLiteral,
@@ -603,84 +653,72 @@ impl<'a> Lexer<'a> {
                     self.skip_string(self.source[self.pos]);
                 }
                 b'\\' => self.pos += 2,
-                b'/' if self.pos + 1 < self.source.len() => match self.source[self.pos + 1] {
-                    b'/' => {
-                        self.pos += 2;
-                        let remaining = &self.source[self.pos..];
-                        match memchr(b'\n', remaining) {
-                            Some(offset) => self.pos += offset,
-                            None => self.pos = self.source.len(),
-                        }
-                    }
-                    b'*' => {
-                        self.pos += 2;
-                        self.skip_block_comment();
-                    }
-                    _ => self.pos += 1,
-                },
+                b'/' => self.skip_slash_in_skip_mode(self.source.len()),
                 _ => self.pos += 1,
             }
         }
     }
 
-    /// Skip a string literal (helper for use inside template expression skipping).
-    /// Uses memchr2 for bulk scanning.
+    /// Skip a string literal during skip mode.
+    ///
+    /// A quoted string cannot continue on the next line without a backslash.
+    /// A quote with no closing quote on its line is thus not a string start
+    /// (for example an apostrophe in JSX text), and only the quote is skipped.
     fn skip_string(&mut self, quote: u8) {
+        let start = self.pos;
         self.pos += 1; // skip opening quote
         loop {
-            let remaining = &self.source[self.pos..];
-            match memchr2(quote, b'\\', remaining) {
+            let remaining = self.source.get(self.pos..).unwrap_or_default();
+            match memchr3(quote, b'\\', b'\n', remaining) {
                 Some(offset) => {
                     self.pos += offset;
-                    if self.source[self.pos] == b'\\' {
-                        self.pos += 2;
-                    } else {
-                        self.pos += 1; // closing quote
-                        return;
+                    match self.source[self.pos] {
+                        b'\\' => self.pos += 2,
+                        b'\n' => break,
+                        _ => {
+                            self.pos += 1; // closing quote
+                            return;
+                        }
                     }
                 }
-                None => {
-                    self.pos = self.source.len();
-                    return;
-                }
+                None => break,
             }
         }
+        self.pos = start + 1;
     }
 
     /// Skip a regex literal including the body and optional flags.
-    fn skip_regex_literal(&mut self) {
+    ///
+    /// Returns `false` when the line ends before the closing `/`: a regex
+    /// literal cannot continue on the next line, so the slash did not start
+    /// one. The position is then unspecified and the caller must reset it.
+    fn skip_regex_literal(&mut self) -> bool {
+        let len = self.source.len();
         self.pos += 1; // skip opening /
-        while self.pos < self.source.len() {
+        let mut in_class = false;
+        while self.pos < len {
             match self.source[self.pos] {
+                b'\n' => return false,
                 b'\\' => self.pos += 2,
                 b'[' => {
+                    in_class = true;
                     self.pos += 1;
-                    while self.pos < self.source.len() {
-                        match self.source[self.pos] {
-                            b'\\' => self.pos += 2,
-                            b']' => {
-                                self.pos += 1;
-                                break;
-                            }
-                            _ => self.pos += 1,
-                        }
-                    }
                 }
-                b'/' => {
+                b']' => {
+                    in_class = false;
                     self.pos += 1;
-                    while self.pos < self.source.len()
-                        && matches!(
-                            self.source[self.pos],
-                            b'g' | b'i' | b'm' | b's' | b'u' | b'y' | b'd' | b'v'
-                        )
-                    {
+                }
+                b'/' if !in_class => {
+                    self.pos += 1;
+                    while self.pos < len && self.source[self.pos].is_ascii_alphabetic() {
                         self.pos += 1;
                     }
-                    return;
+                    return true;
                 }
                 _ => self.pos += 1,
             }
         }
+        false
     }
 
     /// Read an identifier or keyword starting at `start`.
@@ -767,14 +805,93 @@ fn match_keyword(text: &[u8]) -> TokenKind {
     }
 }
 
-/// Returns `true` if a token of this kind can end an expression.
+/// Finds the start of a `//` comment on the line that ends at `end`.
 ///
-/// Used for regex/division disambiguation: `/` after an expression-ending
-/// token is division; otherwise it starts a regex literal.
+/// Quoted strings on the line are stepped over, so a `//` inside a string
+/// (for example in a URL) is not a comment start.
+fn line_comment_start(src: &[u8], end: usize) -> Option<usize> {
+    let line_start = memchr::memrchr(b'\n', &src[..end]).map_or(0, |newline| newline + 1);
+    let mut pos = line_start;
+    while pos < end {
+        match src[pos] {
+            quote @ (b'"' | b'\'' | b'`') => {
+                let mut close = pos + 1;
+                while close < end && src[close] != quote {
+                    close += if src[close] == b'\\' { 2 } else { 1 };
+                }
+                pos = if close < end { close + 1 } else { pos + 1 };
+            }
+            b'/' if pos + 1 < end && src[pos + 1] == b'/' => return Some(pos),
+            _ => pos += 1,
+        }
+    }
+    None
+}
+
+fn ends_with_regex_prefix_keyword(src: &[u8], end: usize) -> bool {
+    let start = word_start(src, end);
+    let word = &src[start..end];
+    let after_member_access = start > 0 && src[start - 1] == b'.';
+    if after_member_access || !is_regex_prefix_keyword(word) {
+        return false;
+    }
+    word != b"of" || follows_loop_binding(src, start)
+}
+
+fn word_start(src: &[u8], end: usize) -> usize {
+    let mut start = end;
+    while start > 0 && IDENT_CONT[src[start - 1] as usize] {
+        start -= 1;
+    }
+    start
+}
+
+fn follows_loop_binding(src: &[u8], of_start: usize) -> bool {
+    let mut end = of_start;
+    while end > 0 && WHITESPACE[src[end - 1] as usize] {
+        end -= 1;
+    }
+    match end.checked_sub(1).map(|last| src[last]) {
+        Some(b']' | b'}') => true,
+        Some(last) if IDENT_CONT[last as usize] || last >= 0x80 => {
+            !is_regex_prefix_keyword(&src[word_start(src, end)..end])
+        }
+        _ => false,
+    }
+}
+
+fn is_non_null_assertion(src: &[u8], bang: usize) -> bool {
+    match bang.checked_sub(1).map(|last| src[last]) {
+        Some(b')' | b']') => true,
+        Some(last) if IDENT_CONT[last as usize] || last >= 0x80 => {
+            !is_regex_prefix_keyword(&src[word_start(src, bang)..bang])
+        }
+        _ => false,
+    }
+}
+
+/// Returns `true` for a keyword after which an expression, and thus a regex
+/// literal, can start.
+///
+/// Used for regex/division disambiguation: `/` after any other identifier or
+/// after a number is division.
 #[inline]
-fn is_expression_end(kind: TokenKind) -> bool {
+fn is_regex_prefix_keyword(word: &[u8]) -> bool {
     matches!(
-        kind,
-        TokenKind::RParen | TokenKind::RBrace | TokenKind::Ident | TokenKind::StringLiteral
+        word,
+        b"return"
+            | b"typeof"
+            | b"case"
+            | b"in"
+            | b"of"
+            | b"do"
+            | b"else"
+            | b"void"
+            | b"delete"
+            | b"throw"
+            | b"new"
+            | b"instanceof"
+            | b"yield"
+            | b"await"
     )
 }

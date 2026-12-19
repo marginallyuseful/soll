@@ -105,6 +105,26 @@ impl PackIndex {
         })
     }
 
+    fn oids_with_prefix(&self, hex_prefix: &str) -> Vec<[u8; 20]> {
+        let first_byte = u8::from_str_radix(&hex_prefix[..2], 16).unwrap_or(0) as usize;
+        let lo = if first_byte == 0 {
+            0
+        } else {
+            read_u32_be(&self.data, 8 + (first_byte - 1) * 4) as usize
+        };
+        let hi = read_u32_be(&self.data, 8 + first_byte * 4) as usize;
+        let oid_table_start = 8 + 256 * 4;
+        (lo..hi)
+            .filter_map(|i| {
+                let start = oid_table_start + i * 20;
+                let oid: [u8; 20] = self.data.get(start..start + 20)?.try_into().ok()?;
+                crate::util::bytes_to_hex(&oid)
+                    .starts_with(hex_prefix)
+                    .then_some(oid)
+            })
+            .collect()
+    }
+
     /// Look up an OID in the index and return its offset in the pack file.
     ///
     /// Uses the fanout table to narrow the binary search range, then does
@@ -542,6 +562,13 @@ pub(crate) fn load_all_packs(objects_dir: &Path) -> Vec<CachedPack> {
     }
 
     packs
+}
+
+pub(crate) fn pack_oids_with_prefix(packs: &[CachedPack], hex_prefix: &str) -> Vec<[u8; 20]> {
+    packs
+        .iter()
+        .flat_map(|pack| pack.index.oids_with_prefix(hex_prefix))
+        .collect()
 }
 
 /// Search pre-loaded packs for an object by OID.

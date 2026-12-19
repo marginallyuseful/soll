@@ -11,12 +11,14 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use crate::commit::parse_commit;
-use crate::loose::{read_loose_object, read_loose_object_size};
+use crate::loose::{loose_oids_with_prefix, read_loose_object, read_loose_object_size};
 use crate::merge_base::merge_base;
 use crate::pack::{
-    load_all_packs, read_object_from_packs, read_object_size_from_packs, CachedPack,
+    load_all_packs, pack_oids_with_prefix, read_object_from_packs, read_object_size_from_packs,
+    CachedPack,
 };
 use crate::refs::resolve_ref;
+use crate::rev::{resolve_rev, RevError};
 use crate::tree::{diff_trees, parse_tree};
 use crate::types::{GitObject, ObjectKind};
 
@@ -125,6 +127,23 @@ impl GitOdb {
     /// Follows symbolic refs and searches packed-refs as fallback.
     pub fn resolve_ref(&self, refname: &str) -> Option<[u8; 20]> {
         resolve_ref(&self.git_dir, refname)
+    }
+
+    /// Resolve a revision such as `main~2^`, `HEAD^2` or `1a2b3c4d^` to an OID.
+    ///
+    /// The base is a ref name, a full SHA or an abbreviated SHA of at least
+    /// four hex digits. It may be followed by any chain of `^`, `^N`, `~` and
+    /// `~N`. The error reason names the part that failed.
+    pub fn resolve_rev(&self, spec: &str) -> Result<[u8; 20], RevError> {
+        resolve_rev(self, spec)
+    }
+
+    pub(crate) fn find_oids_by_prefix(&self, hex_prefix: &str) -> Vec<[u8; 20]> {
+        let mut oids = loose_oids_with_prefix(&self.objects_dir, hex_prefix);
+        oids.extend(pack_oids_with_prefix(&self.packs, hex_prefix));
+        oids.sort_unstable();
+        oids.dedup();
+        oids
     }
 
     /// Compute the file paths that changed between two commits.

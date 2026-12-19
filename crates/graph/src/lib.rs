@@ -14,6 +14,7 @@ pub mod facts_pipeline;
 pub mod file_set_hash;
 pub mod graph_cache;
 pub mod reducer;
+pub mod resolution_stamp;
 pub mod types;
 
 pub use affected::AffectedSet;

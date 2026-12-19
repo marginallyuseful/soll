@@ -32,7 +32,7 @@ mod rust_use_tree {
     // Wildcard imports (use_wildcard)
     // -----------------------------------------------------------------------
 
-    /// `use foo::*` produces one ImportRecord with specifier "foo" and
+    /// `use foo::*` produces one ImportRecord with specifier "foo::*" and
     /// namespace = Some("*"), kind = ExternCrate.
     #[test]
     fn wildcard_extern_crate() {
@@ -40,15 +40,15 @@ mod rust_use_tree {
         let (parsed, interner, _) = parse_rust(source);
         assert_eq!(parsed.imports.len(), 1);
         let imp = &parsed.imports[0];
-        assert_eq!(imp.specifier.resolve(&interner), "foo");
+        assert_eq!(imp.specifier.resolve(&interner), "foo::*");
         assert_eq!(imp.namespace.unwrap().resolve(&interner), "*");
         assert!(imp.names.is_empty());
 
         let kinds: HashMap<String, String> = parsed.annotations.get(&RUST_KIND).unwrap();
-        assert_eq!(kinds["foo"], "ExternCrate");
+        assert_eq!(kinds["foo::*"], "ExternCrate");
     }
 
-    /// `use std::io::*` produces one ImportRecord with specifier "std::io" and
+    /// `use std::io::*` produces one ImportRecord with specifier "std::io::*" and
     /// namespace = Some("*"), kind = ExternCrate.
     #[test]
     fn wildcard_multi_segment_extern_crate() {
@@ -56,11 +56,11 @@ mod rust_use_tree {
         let (parsed, interner, _) = parse_rust(source);
         assert_eq!(parsed.imports.len(), 1);
         let imp = &parsed.imports[0];
-        assert_eq!(imp.specifier.resolve(&interner), "std::io");
+        assert_eq!(imp.specifier.resolve(&interner), "std::io::*");
         assert_eq!(imp.namespace.unwrap().resolve(&interner), "*");
 
         let kinds: HashMap<String, String> = parsed.annotations.get(&RUST_KIND).unwrap();
-        assert_eq!(kinds["std::io"], "ExternCrate");
+        assert_eq!(kinds["std::io::*"], "ExternCrate");
     }
 
     /// `use super::*` produces one ImportRecord with specifier "" and
@@ -444,7 +444,7 @@ use crate::types::Foo;
         let (parsed, interner, _) = parse_rust(source);
         assert_eq!(parsed.imports.len(), 1);
         let imp = &parsed.imports[0];
-        assert_eq!(imp.specifier.resolve(&interner), "std::io");
+        assert_eq!(imp.specifier.resolve(&interner), "std::io::*");
         assert_eq!(imp.namespace.unwrap().resolve(&interner), "*");
     }
 }

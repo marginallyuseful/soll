@@ -75,6 +75,8 @@ pub enum TypeTag {
     VecKotlinDeclaration = 21,
     /// `[u8; 8]` — fixed-size content hash for chunk overlay nodes.
     ContentHash8 = 22,
+    VecNonLiteralSpecifier = 23,
+    IncompleteParse = 24,
     /// `Vec<PythonStringTarget>`
     VecPythonStringTarget = 26,
     /// `Vec<PythonPathRef>`
@@ -117,6 +119,8 @@ impl TypeTag {
             20 => Some(TypeTag::VecSpringRoute),
             21 => Some(TypeTag::VecKotlinDeclaration),
             22 => Some(TypeTag::ContentHash8),
+            23 => Some(TypeTag::VecNonLiteralSpecifier),
+            24 => Some(TypeTag::IncompleteParse),
             26 => Some(TypeTag::VecPythonStringTarget),
             27 => Some(TypeTag::VecPythonPathRef),
             28 => Some(TypeTag::VecPythonSite),

@@ -33,6 +33,29 @@ All `FileId` values use **forward-slash, git-root-relative paths** throughout ev
 - Only re-process files with new hashes
 - One mmap + one parse + arena alloc per changed file (steady-state budget)
 
+## Cache validity rule
+
+A cache read that does not hash the file (tier 1 by path, the graph cache) and every cache write that other runs will trust (the manifest, the OID snapshot) must first show that the working tree equals the commit state it names:
+
+- the index OID of the path equals the stored snapshot, and the snapshot was written for a commit whose tree differs from HEAD only in the paths that the validator marks as changed;
+- the stat of the file (lstat) equals the stat in the index;
+- the path is not in the diff between the manifest commit and HEAD;
+- one fingerprint, `effective_fingerprint`, is used for the manifest write, the manifest lookup and the blob comparison.
+
+A path that fails any of these is read and hashed. A manifest or snapshot is written only when no tracked file fails them.
+
+## Cache key rule
+
+A cache answer must equal the answer of a fresh build. Each cache key covers every input that its builder reads:
+
+- the graph cache key covers HEAD, the file set, the config hash, the soll source hash and the bytes of each plugin snapshot that a graph reducer of the composed pipeline lists in `GraphReducer::input_snapshots`;
+- a graph reducer that reads a plugin snapshot lists its name in `input_snapshots`, and `Pipeline::input_snapshots` collects the names for the key;
+- a reducer that reads a new file adds that file to the key of every cache that stores its output;
+- a graph cache hit returns the same `content_hashes` as the build that wrote it;
+- a persisted encoding writes every field in every case, because postcard decodes by position.
+
+`crates/cli/tests/cache_equals_fresh_tests.rs` checks the class: random edit sequences, and after each step the warm `soll affected` result equals the result of a copy of the repository without the cache directories.
+
 ## Output contract (CLI)
 
 ```json

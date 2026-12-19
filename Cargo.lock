@@ -1446,6 +1446,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxc_ast_visit"
+version = "0.123.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ef6d2304cb25dbbd028440591bf289ef16e3df98517930e79dcc304be64b3045"
+dependencies = [
+ "oxc_allocator",
+ "oxc_ast",
+ "oxc_span",
+ "oxc_syntax",
+]
+
+[[package]]
 name = "oxc_data_structures"
 version = "0.123.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2265,6 +2277,7 @@ dependencies = [
  "glob",
  "oxc_allocator",
  "oxc_ast",
+ "oxc_ast_visit",
  "oxc_parser",
  "oxc_span",
  "php-ast",
@@ -2280,6 +2293,7 @@ dependencies = [
  "soll-parser",
  "soll-store",
  "soll-vitest-config",
+ "tempfile",
  "toml 0.8.23",
  "tree-sitter",
  "tree-sitter-json",
@@ -2313,6 +2327,7 @@ dependencies = [
  "globset",
  "postcard",
  "proptest",
+ "rayon",
  "rustc-hash",
  "serde",
  "serde_json",
@@ -2370,6 +2385,7 @@ dependencies = [
  "serde_json",
  "serde_yaml",
  "soll-core",
+ "tempfile",
  "thiserror 1.0.69",
 ]
 
@@ -2419,6 +2435,7 @@ name = "soll-plugin"
 version = "0.1.0"
 dependencies = [
  "erased-serde",
+ "rustc-hash",
  "serde",
  "serde_json",
  "soll-core",
@@ -2426,8 +2443,17 @@ dependencies = [
  "soll-graph",
  "soll-lockfile",
  "soll-parser",
+ "soll-resolver",
  "toml 0.8.23",
  "xxhash-rust",
+]
+
+[[package]]
+name = "soll-pytest-config"
+version = "0.1.0"
+dependencies = [
+ "soll-core",
+ "toml 0.8.23",
 ]
 
 [[package]]
@@ -2448,6 +2474,7 @@ dependencies = [
  "soll-facts",
  "soll-lockfile",
  "soll-parser",
+ "toml 0.8.23",
  "xxhash-rust",
 ]
 

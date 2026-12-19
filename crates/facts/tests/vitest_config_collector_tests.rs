@@ -274,6 +274,35 @@ export default {
     );
 }
 
+#[test]
+fn vitest_config_collector_ts_config_unreadable_project_entries_emit_diagnostics() {
+    let source = r#"
+export default {
+  test: {
+    projects: ['packages/*', ...shared, { test: { include: ['app/**/*.check.ts'] } }],
+  },
+};
+"#;
+    let (annotations, diagnostics) = collect_ts(source, "vitest.config.ts");
+
+    let config: VitestConfig = annotations
+        .get(&soll_facts::custom::vitest_config::VITEST_CONFIG)
+        .expect("vitest_config annotation");
+    assert_eq!(
+        config.projects.len(),
+        3,
+        "each unreadable entry falls back to one default project"
+    );
+
+    let messages: Vec<&str> = diagnostics
+        .diagnostics()
+        .iter()
+        .map(|d| d.message.as_str())
+        .collect();
+    assert_eq!(messages.len(), 2, "one diagnostic per unreadable entry");
+    assert!(messages.iter().all(|m| m.contains("'projects'")));
+}
+
 // ---------------------------------------------------------------------------
 // Section 5: vitest.workspace.* (JS/TS) stores vitest_workspace annotation
 // ---------------------------------------------------------------------------

@@ -1,0 +1,2070 @@
+{
+  "pytest": "8.4.2",
+  "python": "3.12.3",
+  "baseline_test_files": [
+    "docs/usage.rst",
+    "tests/api_tests/test_api_one.py",
+    "tests/api_tests/test_api_two.py",
+    "tests/auto_tests/test_autouse_a.py",
+    "tests/auto_tests/test_autouse_b.py",
+    "tests/chain_tests/test_conftest_nested_only.py",
+    "tests/chain_tests/test_conftest_override.py",
+    "tests/devtools_tests/test_devtools_calc.py",
+    "tests/doc_tests/conftest.py",
+    "tests/helpers_doc.py",
+    "tests/hook_tests/test_hook_target.py",
+    "tests/pkg_tests/test_in_pkg.py",
+    "tests/side_a_tests/test_side_a.py",
+    "tests/side_b_tests/test_side_b.py",
+    "tests/star_tests/test_star_plain.py",
+    "tests/star_tests/test_star_uses.py",
+    "tests/sum_test.py",
+    "tests/test_alias_a_installs.py",
+    "tests/test_alias_b_only.py",
+    "tests/test_basic_math.py",
+    "tests/test_chain_a.py",
+    "tests/test_chain_b.py",
+    "tests/test_cli_module.py",
+    "tests/test_conftest_root.py",
+    "tests/test_cycle.py",
+    "tests/test_cycle_import_time.py",
+    "tests/test_dash_dir.py",
+    "tests/test_data_file.py",
+    "tests/test_dunder_import.py",
+    "tests/test_early_plugin.py",
+    "tests/test_env_import.py",
+    "tests/test_exec_file_computed.py",
+    "tests/test_exec_import.py",
+    "tests/test_fixture_import.py",
+    "tests/test_import_module_package_anchor.py",
+    "tests/test_importlib_computed.py",
+    "tests/test_importlib_concat.py",
+    "tests/test_importlib_literal.py",
+    "tests/test_importorskip.py",
+    "tests/test_json_codec.py",
+    "tests/test_lazy.py",
+    "tests/test_localplug.py",
+    "tests/test_marks.py",
+    "tests/test_monkeypatch_string.py",
+    "tests/test_notes.txt",
+    "tests/test_ns_plugins.py",
+    "tests/test_ns_rel.py",
+    "tests/test_ns_src.py",
+    "tests/test_optional_import.py",
+    "tests/test_param_file.py",
+    "tests/test_param_helper.py",
+    "tests/test_params_computed.py",
+    "tests/test_params_literal.py",
+    "tests/test_params_path_computed.py",
+    "tests/test_params_path_literal.py",
+    "tests/test_patch_class.py",
+    "tests/test_patch_computed.py",
+    "tests/test_patch_prefix.py",
+    "tests/test_patch_string.py",
+    "tests/test_plugin_fixture.py",
+    "tests/test_plugins_a.py",
+    "tests/test_plugins_b.py",
+    "tests/test_prod_read_config.py",
+    "tests/test_prod_read_env.py",
+    "tests/test_prod_read_rates.py",
+    "tests/test_read_computed.py",
+    "tests/test_reexp_alpha.py",
+    "tests/test_reexp_beta.py",
+    "tests/test_rel_deep.py",
+    "tests/test_rel_import_module.py",
+    "tests/test_rel_sibling.py",
+    "tests/test_res_files.py",
+    "tests/test_res_pkgutil.py",
+    "tests/test_runpy_computed.py",
+    "tests/test_scan_discovery.py",
+    "tests/test_script_subprocess.py",
+    "tests/test_spec_computed.py",
+    "tests/test_spec_load.py",
+    "tests/test_state_a.py",
+    "tests/test_state_b.py",
+    "tests/test_subprocess_computed.py",
+    "tests/test_type_checking.py",
+    "tests/test_warns.py"
+  ],
+  "mutations": {
+    "add-scanpkg-plugin-syntax": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_scan_discovery.py"
+      ]
+    },
+    "break-aliaspkg-real-impl": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_alias_a_installs.py",
+        "tests/test_alias_b_only.py"
+      ],
+      "gap": "sys-modules-alias"
+    },
+    "break-apiinit-core": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/api_tests/test_api_one.py"
+      ]
+    },
+    "break-basic-add": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "docs/usage.rst",
+        "tests/doc_tests/conftest.py",
+        "tests/helpers_doc.py",
+        "tests/sum_test.py",
+        "tests/test_basic_math.py",
+        "tests/test_notes.txt"
+      ]
+    },
+    "break-chain-other": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_chain_b.py"
+      ]
+    },
+    "break-codec-base": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_json_codec.py"
+      ]
+    },
+    "break-conftest-autouse": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/auto_tests/test_autouse_a.py",
+        "tests/auto_tests/test_autouse_b.py"
+      ]
+    },
+    "break-conftest-override": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/chain_tests/test_conftest_override.py"
+      ]
+    },
+    "break-conftest-root": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/chain_tests/test_conftest_override.py",
+        "tests/test_conftest_root.py"
+      ]
+    },
+    "break-cyc-b": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_cycle.py"
+      ]
+    },
+    "break-cyc-d": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_cycle_import_time.py"
+      ]
+    },
+    "break-devtools-calc": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/devtools_tests/test_devtools_calc.py"
+      ]
+    },
+    "break-doc-tests-conftest-expected": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/doc_tests/conftest.py"
+      ]
+    },
+    "break-dyn-literal": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_importlib_literal.py"
+      ]
+    },
+    "break-dyn-p-two": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_importlib_computed.py"
+      ]
+    },
+    "break-early-hook": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_early_plugin.py"
+      ]
+    },
+    "break-fx-db": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_fixture_import.py"
+      ]
+    },
+    "break-helpers-doc-expected": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/helpers_doc.py"
+      ]
+    },
+    "break-hiddenpkg-hidden-mod": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_exec_import.py"
+      ],
+      "gap": "exec-import"
+    },
+    "break-hiddenpkg-runner": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_exec_import.py"
+      ]
+    },
+    "break-hook-xfail-all": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "docs/usage.rst",
+        "tests/api_tests/test_api_one.py",
+        "tests/api_tests/test_api_two.py",
+        "tests/auto_tests/test_autouse_a.py",
+        "tests/auto_tests/test_autouse_b.py",
+        "tests/chain_tests/test_conftest_nested_only.py",
+        "tests/chain_tests/test_conftest_override.py",
+        "tests/devtools_tests/test_devtools_calc.py",
+        "tests/doc_tests/conftest.py",
+        "tests/helpers_doc.py",
+        "tests/hook_tests/test_hook_target.py",
+        "tests/pkg_tests/test_in_pkg.py",
+        "tests/side_a_tests/test_side_a.py",
+        "tests/side_b_tests/test_side_b.py",
+        "tests/star_tests/test_star_plain.py",
+        "tests/star_tests/test_star_uses.py",
+        "tests/sum_test.py",
+        "tests/test_alias_a_installs.py",
+        "tests/test_alias_b_only.py",
+        "tests/test_basic_math.py",
+        "tests/test_chain_a.py",
+        "tests/test_chain_b.py",
+        "tests/test_cli_module.py",
+        "tests/test_conftest_root.py",
+        "tests/test_cycle.py",
+        "tests/test_cycle_import_time.py",
+        "tests/test_dash_dir.py",
+        "tests/test_data_file.py",
+        "tests/test_dunder_import.py",
+        "tests/test_early_plugin.py",
+        "tests/test_env_import.py",
+        "tests/test_exec_file_computed.py",
+        "tests/test_exec_import.py",
+        "tests/test_fixture_import.py",
+        "tests/test_import_module_package_anchor.py",
+        "tests/test_importlib_computed.py",
+        "tests/test_importlib_concat.py",
+        "tests/test_importlib_literal.py",
+        "tests/test_importorskip.py",
+        "tests/test_json_codec.py",
+        "tests/test_lazy.py",
+        "tests/test_localplug.py",
+        "tests/test_marks.py",
+        "tests/test_monkeypatch_string.py",
+        "tests/test_notes.txt",
+        "tests/test_ns_plugins.py",
+        "tests/test_ns_rel.py",
+        "tests/test_ns_src.py",
+        "tests/test_optional_import.py",
+        "tests/test_param_file.py",
+        "tests/test_param_helper.py",
+        "tests/test_params_computed.py",
+        "tests/test_params_literal.py",
+        "tests/test_params_path_computed.py",
+        "tests/test_params_path_literal.py",
+        "tests/test_patch_class.py",
+        "tests/test_patch_computed.py",
+        "tests/test_patch_prefix.py",
+        "tests/test_patch_string.py",
+        "tests/test_plugin_fixture.py",
+        "tests/test_plugins_a.py",
+        "tests/test_plugins_b.py",
+        "tests/test_prod_read_config.py",
+        "tests/test_prod_read_env.py",
+        "tests/test_prod_read_rates.py",
+        "tests/test_read_computed.py",
+        "tests/test_reexp_alpha.py",
+        "tests/test_reexp_beta.py",
+        "tests/test_rel_deep.py",
+        "tests/test_rel_import_module.py",
+        "tests/test_rel_sibling.py",
+        "tests/test_res_files.py",
+        "tests/test_res_pkgutil.py",
+        "tests/test_runpy_computed.py",
+        "tests/test_scan_discovery.py",
+        "tests/test_script_subprocess.py",
+        "tests/test_spec_computed.py",
+        "tests/test_spec_load.py",
+        "tests/test_state_a.py",
+        "tests/test_state_b.py",
+        "tests/test_subprocess_computed.py",
+        "tests/test_type_checking.py",
+        "tests/test_warns.py"
+      ]
+    },
+    "break-jsoncodec-dec": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_json_codec.py"
+      ]
+    },
+    "break-lazy-fast": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_lazy.py"
+      ]
+    },
+    "break-loadable-greeter": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_spec_load.py"
+      ]
+    },
+    "break-localplug-value": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_localplug.py"
+      ]
+    },
+    "break-modrun-cli": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_cli_module.py"
+      ]
+    },
+    "break-nsp-alpha": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_ns_src.py"
+      ]
+    },
+    "break-nsp-beta": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_ns_plugins.py"
+      ]
+    },
+    "break-nsrel-shared": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_ns_rel.py"
+      ]
+    },
+    "break-params-loader": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_params_computed.py",
+        "tests/test_params_literal.py"
+      ]
+    },
+    "break-params-reader": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_params_path_computed.py",
+        "tests/test_params_path_literal.py"
+      ]
+    },
+    "break-params-target-a": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_params_literal.py"
+      ]
+    },
+    "break-params-target-b": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_params_computed.py"
+      ],
+      "gap": "param-computed-caller"
+    },
+    "break-pkg-tests-init": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/pkg_tests/test_in_pkg.py"
+      ]
+    },
+    "break-reexp-alpha": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_reexp_alpha.py"
+      ]
+    },
+    "break-rel-base": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_rel_deep.py",
+        "tests/test_rel_sibling.py"
+      ]
+    },
+    "break-scanpkg-p-b": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_scan_discovery.py"
+      ]
+    },
+    "break-script-tool": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_script_subprocess.py"
+      ]
+    },
+    "break-sidefx-side-mod": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/side_b_tests/test_side_b.py"
+      ]
+    },
+    "break-typed-service": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_type_checking.py"
+      ]
+    },
+    "break-warnpkg-legacy": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_warns.py"
+      ]
+    },
+    "config-filterwarnings-error": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_marks.py",
+        "tests/test_params_path_computed.py",
+        "tests/test_params_path_literal.py",
+        "tests/test_warns.py"
+      ]
+    },
+    "config-norecursedirs-side-b": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/side_b_tests/test_side_b.py"
+      ]
+    },
+    "config-python-files-test-prefix": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/sum_test.py"
+      ]
+    },
+    "config-strict-markers": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_marks.py"
+      ]
+    },
+    "corrupt-data-unresolved": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_read_computed.py"
+      ]
+    },
+    "corrupt-docs-usage": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "docs/usage.rst"
+      ]
+    },
+    "corrupt-params-extra": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_params_path_computed.py"
+      ],
+      "gap": "param-computed-caller"
+    },
+    "corrupt-params-settings": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_params_path_literal.py"
+      ]
+    },
+    "corrupt-prod-config": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_prod_read_config.py"
+      ]
+    },
+    "corrupt-prod-limits": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_prod_read_env.py"
+      ],
+      "gap": "production-read"
+    },
+    "corrupt-prod-rates": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_prod_read_rates.py"
+      ]
+    },
+    "corrupt-resread-limits": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_res_pkgutil.py"
+      ]
+    },
+    "corrupt-resread-rates": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_res_files.py"
+      ]
+    },
+    "corrupt-test-data-x": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_data_file.py"
+      ]
+    },
+    "corrupt-tests-data-cases": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_param_file.py"
+      ]
+    },
+    "corrupt-tests-support-rows": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_param_helper.py"
+      ]
+    },
+    "edit-state-a-value": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_state_b.py"
+      ],
+      "gap": "test-order"
+    },
+    "importerror-src-opt-fast": {
+      "outcome": "no-failure",
+      "failing_test_files": [],
+      "expect": "no-failure"
+    },
+    "missing-dep-skippkg-ops": {
+      "outcome": "no-failure",
+      "failing_test_files": [],
+      "skipped_test_files": [
+        "tests/test_importorskip.py"
+      ]
+    },
+    "raise-conftest": {
+      "outcome": "startup-failure",
+      "failing_test_files": [
+        "docs/usage.rst",
+        "tests/api_tests/test_api_one.py",
+        "tests/api_tests/test_api_two.py",
+        "tests/auto_tests/test_autouse_a.py",
+        "tests/auto_tests/test_autouse_b.py",
+        "tests/chain_tests/test_conftest_nested_only.py",
+        "tests/chain_tests/test_conftest_override.py",
+        "tests/devtools_tests/test_devtools_calc.py",
+        "tests/doc_tests/conftest.py",
+        "tests/helpers_doc.py",
+        "tests/hook_tests/test_hook_target.py",
+        "tests/pkg_tests/test_in_pkg.py",
+        "tests/side_a_tests/test_side_a.py",
+        "tests/side_b_tests/test_side_b.py",
+        "tests/star_tests/test_star_plain.py",
+        "tests/star_tests/test_star_uses.py",
+        "tests/sum_test.py",
+        "tests/test_alias_a_installs.py",
+        "tests/test_alias_b_only.py",
+        "tests/test_basic_math.py",
+        "tests/test_chain_a.py",
+        "tests/test_chain_b.py",
+        "tests/test_cli_module.py",
+        "tests/test_conftest_root.py",
+        "tests/test_cycle.py",
+        "tests/test_cycle_import_time.py",
+        "tests/test_dash_dir.py",
+        "tests/test_data_file.py",
+        "tests/test_dunder_import.py",
+        "tests/test_early_plugin.py",
+        "tests/test_env_import.py",
+        "tests/test_exec_file_computed.py",
+        "tests/test_exec_import.py",
+        "tests/test_fixture_import.py",
+        "tests/test_import_module_package_anchor.py",
+        "tests/test_importlib_computed.py",
+        "tests/test_importlib_concat.py",
+        "tests/test_importlib_literal.py",
+        "tests/test_importorskip.py",
+        "tests/test_json_codec.py",
+        "tests/test_lazy.py",
+        "tests/test_localplug.py",
+        "tests/test_marks.py",
+        "tests/test_monkeypatch_string.py",
+        "tests/test_notes.txt",
+        "tests/test_ns_plugins.py",
+        "tests/test_ns_rel.py",
+        "tests/test_ns_src.py",
+        "tests/test_optional_import.py",
+        "tests/test_param_file.py",
+        "tests/test_param_helper.py",
+        "tests/test_params_computed.py",
+        "tests/test_params_literal.py",
+        "tests/test_params_path_computed.py",
+        "tests/test_params_path_literal.py",
+        "tests/test_patch_class.py",
+        "tests/test_patch_computed.py",
+        "tests/test_patch_prefix.py",
+        "tests/test_patch_string.py",
+        "tests/test_plugin_fixture.py",
+        "tests/test_plugins_a.py",
+        "tests/test_plugins_b.py",
+        "tests/test_prod_read_config.py",
+        "tests/test_prod_read_env.py",
+        "tests/test_prod_read_rates.py",
+        "tests/test_read_computed.py",
+        "tests/test_reexp_alpha.py",
+        "tests/test_reexp_beta.py",
+        "tests/test_rel_deep.py",
+        "tests/test_rel_import_module.py",
+        "tests/test_rel_sibling.py",
+        "tests/test_res_files.py",
+        "tests/test_res_pkgutil.py",
+        "tests/test_runpy_computed.py",
+        "tests/test_scan_discovery.py",
+        "tests/test_script_subprocess.py",
+        "tests/test_spec_computed.py",
+        "tests/test_spec_load.py",
+        "tests/test_state_a.py",
+        "tests/test_state_b.py",
+        "tests/test_subprocess_computed.py",
+        "tests/test_type_checking.py",
+        "tests/test_warns.py"
+      ]
+    },
+    "raise-devtools-calc": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/devtools_tests/test_devtools_calc.py"
+      ]
+    },
+    "raise-extra-autouse": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "docs/usage.rst",
+        "tests/test_plugins_a.py",
+        "tests/test_plugins_b.py",
+        "tests/test_prod_read_config.py",
+        "tests/test_prod_read_env.py",
+        "tests/test_prod_read_rates.py",
+        "tests/test_read_computed.py",
+        "tests/test_reexp_alpha.py",
+        "tests/test_reexp_beta.py",
+        "tests/test_rel_deep.py",
+        "tests/test_rel_import_module.py",
+        "tests/test_rel_sibling.py",
+        "tests/test_res_files.py",
+        "tests/test_res_pkgutil.py",
+        "tests/test_runpy_computed.py",
+        "tests/test_scan_discovery.py",
+        "tests/test_script_subprocess.py",
+        "tests/test_spec_computed.py",
+        "tests/test_spec_load.py",
+        "tests/test_state_a.py",
+        "tests/test_state_b.py",
+        "tests/test_subprocess_computed.py",
+        "tests/test_type_checking.py",
+        "tests/test_warns.py"
+      ]
+    },
+    "raise-loadable-greeter": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_spec_load.py"
+      ]
+    },
+    "raise-loadable-shout": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_spec_computed.py"
+      ]
+    },
+    "raise-localplug-plugin": {
+      "outcome": "startup-failure",
+      "failing_test_files": [
+        "docs/usage.rst",
+        "tests/api_tests/test_api_one.py",
+        "tests/api_tests/test_api_two.py",
+        "tests/auto_tests/test_autouse_a.py",
+        "tests/auto_tests/test_autouse_b.py",
+        "tests/chain_tests/test_conftest_nested_only.py",
+        "tests/chain_tests/test_conftest_override.py",
+        "tests/devtools_tests/test_devtools_calc.py",
+        "tests/doc_tests/conftest.py",
+        "tests/helpers_doc.py",
+        "tests/hook_tests/test_hook_target.py",
+        "tests/pkg_tests/test_in_pkg.py",
+        "tests/side_a_tests/test_side_a.py",
+        "tests/side_b_tests/test_side_b.py",
+        "tests/star_tests/test_star_plain.py",
+        "tests/star_tests/test_star_uses.py",
+        "tests/sum_test.py",
+        "tests/test_alias_a_installs.py",
+        "tests/test_alias_b_only.py",
+        "tests/test_basic_math.py",
+        "tests/test_chain_a.py",
+        "tests/test_chain_b.py",
+        "tests/test_cli_module.py",
+        "tests/test_conftest_root.py",
+        "tests/test_cycle.py",
+        "tests/test_cycle_import_time.py",
+        "tests/test_dash_dir.py",
+        "tests/test_data_file.py",
+        "tests/test_dunder_import.py",
+        "tests/test_early_plugin.py",
+        "tests/test_env_import.py",
+        "tests/test_exec_file_computed.py",
+        "tests/test_exec_import.py",
+        "tests/test_fixture_import.py",
+        "tests/test_import_module_package_anchor.py",
+        "tests/test_importlib_computed.py",
+        "tests/test_importlib_concat.py",
+        "tests/test_importlib_literal.py",
+        "tests/test_importorskip.py",
+        "tests/test_json_codec.py",
+        "tests/test_lazy.py",
+        "tests/test_localplug.py",
+        "tests/test_marks.py",
+        "tests/test_monkeypatch_string.py",
+        "tests/test_notes.txt",
+        "tests/test_ns_plugins.py",
+        "tests/test_ns_rel.py",
+        "tests/test_ns_src.py",
+        "tests/test_optional_import.py",
+        "tests/test_param_file.py",
+        "tests/test_param_helper.py",
+        "tests/test_params_computed.py",
+        "tests/test_params_literal.py",
+        "tests/test_params_path_computed.py",
+        "tests/test_params_path_literal.py",
+        "tests/test_patch_class.py",
+        "tests/test_patch_computed.py",
+        "tests/test_patch_prefix.py",
+        "tests/test_patch_string.py",
+        "tests/test_plugin_fixture.py",
+        "tests/test_plugins_a.py",
+        "tests/test_plugins_b.py",
+        "tests/test_prod_read_config.py",
+        "tests/test_prod_read_env.py",
+        "tests/test_prod_read_rates.py",
+        "tests/test_read_computed.py",
+        "tests/test_reexp_alpha.py",
+        "tests/test_reexp_beta.py",
+        "tests/test_rel_deep.py",
+        "tests/test_rel_import_module.py",
+        "tests/test_rel_sibling.py",
+        "tests/test_res_files.py",
+        "tests/test_res_pkgutil.py",
+        "tests/test_runpy_computed.py",
+        "tests/test_scan_discovery.py",
+        "tests/test_script_subprocess.py",
+        "tests/test_spec_computed.py",
+        "tests/test_spec_load.py",
+        "tests/test_state_a.py",
+        "tests/test_state_b.py",
+        "tests/test_subprocess_computed.py",
+        "tests/test_type_checking.py",
+        "tests/test_warns.py"
+      ]
+    },
+    "raise-plugins-root-nsp-beta": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_ns_plugins.py"
+      ]
+    },
+    "raise-scripts-calc": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_runpy_computed.py"
+      ]
+    },
+    "raise-scripts-exec-body": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_exec_file_computed.py"
+      ]
+    },
+    "raise-scripts-report": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_subprocess_computed.py"
+      ]
+    },
+    "raise-scripts-tool": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_script_subprocess.py"
+      ]
+    },
+    "raise-sidefx-side-mod": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/side_b_tests/test_side_b.py"
+      ]
+    },
+    "raise-src-aliaspkg---init--": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_alias_a_installs.py",
+        "tests/test_alias_b_only.py"
+      ]
+    },
+    "raise-src-aliaspkg-installer": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_alias_a_installs.py",
+        "tests/test_alias_b_only.py"
+      ],
+      "gap": "sys-modules-alias"
+    },
+    "raise-src-aliaspkg-real-impl": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_alias_a_installs.py",
+        "tests/test_alias_b_only.py"
+      ],
+      "gap": "sys-modules-alias"
+    },
+    "raise-src-apiinit---init--": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/api_tests/__init__.py",
+        "tests/api_tests/test_api_one.py",
+        "tests/api_tests/test_api_two.py"
+      ]
+    },
+    "raise-src-apiinit-core": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/api_tests/__init__.py",
+        "tests/api_tests/test_api_one.py",
+        "tests/api_tests/test_api_two.py"
+      ]
+    },
+    "raise-src-basic---init--": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "docs/usage.rst",
+        "tests/doc_tests/conftest.py",
+        "tests/helpers_doc.py",
+        "tests/sum_test.py",
+        "tests/test_basic_math.py",
+        "tests/test_notes.txt"
+      ]
+    },
+    "raise-src-basic-math-ops": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "docs/usage.rst",
+        "tests/doc_tests/conftest.py",
+        "tests/helpers_doc.py",
+        "tests/sum_test.py",
+        "tests/test_basic_math.py",
+        "tests/test_notes.txt"
+      ]
+    },
+    "raise-src-cfgpkg---init--": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_monkeypatch_string.py"
+      ]
+    },
+    "raise-src-cfgpkg-mod": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_monkeypatch_string.py"
+      ]
+    },
+    "raise-src-chain---init--": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_chain_a.py",
+        "tests/test_chain_b.py"
+      ]
+    },
+    "raise-src-chain-sub---init--": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_chain_a.py",
+        "tests/test_chain_b.py"
+      ]
+    },
+    "raise-src-chain-sub-mod": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_chain_a.py"
+      ]
+    },
+    "raise-src-chain-sub-other": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_chain_b.py"
+      ]
+    },
+    "raise-src-comppkg-mod": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_patch_computed.py"
+      ]
+    },
+    "raise-src-concat-plugins-p-one": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_importlib_concat.py"
+      ]
+    },
+    "raise-src-concat-plugins-p-two": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_importlib_concat.py"
+      ]
+    },
+    "raise-src-cyc---init--": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_cycle.py",
+        "tests/test_cycle_import_time.py"
+      ]
+    },
+    "raise-src-cyc-a": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_cycle.py"
+      ]
+    },
+    "raise-src-cyc-b": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_cycle.py"
+      ]
+    },
+    "raise-src-cyc-c": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_cycle_import_time.py"
+      ]
+    },
+    "raise-src-cyc-d": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_cycle_import_time.py"
+      ]
+    },
+    "raise-src-dunderimp-target": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_dunder_import.py"
+      ]
+    },
+    "raise-src-dyn---init--": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_importlib_computed.py",
+        "tests/test_importlib_literal.py"
+      ]
+    },
+    "raise-src-dyn-literal-target": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_importlib_literal.py"
+      ]
+    },
+    "raise-src-dyn-loader": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_importlib_literal.py"
+      ]
+    },
+    "raise-src-dyn-plugins---init--": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_importlib_computed.py"
+      ]
+    },
+    "raise-src-dyn-plugins-p-one": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_importlib_computed.py"
+      ]
+    },
+    "raise-src-dyn-plugins-p-two": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_importlib_computed.py"
+      ]
+    },
+    "raise-src-dyn-registry": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_importlib_computed.py"
+      ]
+    },
+    "raise-src-envimp-backend": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_env_import.py"
+      ]
+    },
+    "raise-src-hiddenpkg---init--": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_exec_import.py"
+      ]
+    },
+    "raise-src-hiddenpkg-hidden-mod": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_exec_import.py"
+      ],
+      "gap": "exec-import"
+    },
+    "raise-src-hiddenpkg-runner": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_exec_import.py"
+      ]
+    },
+    "raise-src-jsoncodec---init--": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_json_codec.py"
+      ]
+    },
+    "raise-src-jsoncodec-codec": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_json_codec.py"
+      ]
+    },
+    "raise-src-lazy---init--": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_lazy.py"
+      ]
+    },
+    "raise-src-lazy-fast": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_lazy.py"
+      ]
+    },
+    "raise-src-modrun---init--": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_cli_module.py"
+      ]
+    },
+    "raise-src-modrun-cli": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_cli_module.py"
+      ]
+    },
+    "raise-src-my-tools-helper": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_dash_dir.py"
+      ]
+    },
+    "raise-src-nsp-alpha": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_ns_src.py"
+      ]
+    },
+    "raise-src-nsrel-pkg---init--": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_ns_rel.py"
+      ]
+    },
+    "raise-src-nsrel-pkg-mod": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_ns_rel.py"
+      ]
+    },
+    "raise-src-nsrel-shared": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_ns_rel.py"
+      ]
+    },
+    "raise-src-opt-fast": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_optional_import.py"
+      ]
+    },
+    "raise-src-params---init--": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_params_computed.py",
+        "tests/test_params_literal.py",
+        "tests/test_params_path_computed.py",
+        "tests/test_params_path_literal.py"
+      ]
+    },
+    "raise-src-params-loader": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_params_computed.py",
+        "tests/test_params_literal.py"
+      ]
+    },
+    "raise-src-params-reader": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_params_path_computed.py",
+        "tests/test_params_path_literal.py"
+      ]
+    },
+    "raise-src-params-target-a": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_params_literal.py"
+      ]
+    },
+    "raise-src-params-target-b": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_params_computed.py"
+      ],
+      "gap": "param-computed-caller"
+    },
+    "raise-src-patchpkg---init--": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_patch_class.py",
+        "tests/test_patch_string.py"
+      ]
+    },
+    "raise-src-patchpkg-client": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_patch_class.py"
+      ]
+    },
+    "raise-src-patchpkg-mod": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_patch_string.py"
+      ]
+    },
+    "raise-src-pkgrel-c": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_import_module_package_anchor.py"
+      ]
+    },
+    "raise-src-prefixpkg-worker": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_patch_prefix.py"
+      ]
+    },
+    "raise-src-prodenv---init--": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_prod_read_env.py"
+      ]
+    },
+    "raise-src-prodenv-reader": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_prod_read_env.py"
+      ]
+    },
+    "raise-src-prodenv-settings": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_prod_read_env.py"
+      ]
+    },
+    "raise-src-prodread---init--": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_prod_read_config.py",
+        "tests/test_prod_read_rates.py"
+      ]
+    },
+    "raise-src-prodread-reader": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_prod_read_config.py",
+        "tests/test_prod_read_rates.py"
+      ]
+    },
+    "raise-src-reexp---init--": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_reexp_alpha.py",
+        "tests/test_reexp_beta.py"
+      ]
+    },
+    "raise-src-reexp-alpha": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_reexp_alpha.py",
+        "tests/test_reexp_beta.py"
+      ]
+    },
+    "raise-src-reexp-beta": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_reexp_alpha.py",
+        "tests/test_reexp_beta.py"
+      ]
+    },
+    "raise-src-rel---init--": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_rel_deep.py",
+        "tests/test_rel_sibling.py"
+      ]
+    },
+    "raise-src-rel-base": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_rel_deep.py",
+        "tests/test_rel_sibling.py"
+      ]
+    },
+    "raise-src-rel-inner---init--": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_rel_deep.py"
+      ]
+    },
+    "raise-src-rel-inner-deep": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_rel_deep.py"
+      ]
+    },
+    "raise-src-rel-inner-helper": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_rel_deep.py"
+      ]
+    },
+    "raise-src-rel-sibling": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_rel_sibling.py"
+      ]
+    },
+    "raise-src-relimp---init--": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_rel_import_module.py"
+      ]
+    },
+    "raise-src-relimp-loader": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_rel_import_module.py"
+      ]
+    },
+    "raise-src-relimp-sub---init--": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_rel_import_module.py"
+      ]
+    },
+    "raise-src-relimp-sub-target": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_rel_import_module.py"
+      ]
+    },
+    "raise-src-resread---init--": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_res_files.py",
+        "tests/test_res_pkgutil.py"
+      ]
+    },
+    "raise-src-resread-res": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_res_files.py",
+        "tests/test_res_pkgutil.py"
+      ]
+    },
+    "raise-src-scanpkg---init--": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_scan_discovery.py"
+      ]
+    },
+    "raise-src-scanpkg-discovery": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_scan_discovery.py"
+      ]
+    },
+    "raise-src-scanpkg-plugins---init--": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_scan_discovery.py"
+      ]
+    },
+    "raise-src-scanpkg-plugins-p-a": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_scan_discovery.py"
+      ]
+    },
+    "raise-src-sharedstate---init--": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_state_a.py",
+        "tests/test_state_b.py"
+      ]
+    },
+    "raise-src-sharedstate-state": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_state_a.py",
+        "tests/test_state_b.py"
+      ]
+    },
+    "raise-src-skippkg---init--": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_importorskip.py"
+      ]
+    },
+    "raise-src-skippkg-ops": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_importorskip.py"
+      ]
+    },
+    "raise-src-typed---init--": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_type_checking.py"
+      ]
+    },
+    "raise-src-typed-service": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_type_checking.py"
+      ]
+    },
+    "raise-src-typed-types-only": {
+      "outcome": "no-failure",
+      "failing_test_files": [],
+      "expect": "no-failure"
+    },
+    "raise-src-warnpkg---init--": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_warns.py"
+      ]
+    },
+    "raise-src-warnpkg-legacy": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_warns.py"
+      ]
+    },
+    "raise-tests-api-tests---init--": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/api_tests/__init__.py",
+        "tests/api_tests/test_api_one.py",
+        "tests/api_tests/test_api_two.py"
+      ]
+    },
+    "raise-tests-auto-tests-conftest": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/auto_tests/conftest.py",
+        "tests/auto_tests/test_autouse_a.py",
+        "tests/auto_tests/test_autouse_b.py"
+      ]
+    },
+    "raise-tests-chain-tests-conftest": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/chain_tests/conftest.py",
+        "tests/chain_tests/test_conftest_nested_only.py",
+        "tests/chain_tests/test_conftest_override.py"
+      ]
+    },
+    "raise-tests-codec-base": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/codec_base.py",
+        "tests/test_json_codec.py"
+      ]
+    },
+    "raise-tests-devtools-tests-conftest": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/devtools_tests/conftest.py",
+        "tests/devtools_tests/test_devtools_calc.py"
+      ]
+    },
+    "raise-tests-hook-tests-conftest": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/hook_tests/conftest.py",
+        "tests/hook_tests/test_hook_target.py"
+      ]
+    },
+    "raise-tests-pkg-tests---init--": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/pkg_tests/__init__.py",
+        "tests/pkg_tests/test_in_pkg.py"
+      ]
+    },
+    "raise-tests-side-a-tests-conftest": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/side_a_tests/conftest.py",
+        "tests/side_a_tests/test_side_a.py",
+        "tests/side_b_tests/test_side_b.py"
+      ]
+    },
+    "raise-tests-star-tests-conftest": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/star_tests/conftest.py",
+        "tests/star_tests/test_star_plain.py",
+        "tests/star_tests/test_star_uses.py"
+      ]
+    },
+    "raise-tests-support---init--": {
+      "outcome": "startup-failure",
+      "failing_test_files": [
+        "docs/usage.rst",
+        "tests/api_tests/test_api_one.py",
+        "tests/api_tests/test_api_two.py",
+        "tests/auto_tests/test_autouse_a.py",
+        "tests/auto_tests/test_autouse_b.py",
+        "tests/chain_tests/test_conftest_nested_only.py",
+        "tests/chain_tests/test_conftest_override.py",
+        "tests/devtools_tests/test_devtools_calc.py",
+        "tests/doc_tests/conftest.py",
+        "tests/helpers_doc.py",
+        "tests/hook_tests/test_hook_target.py",
+        "tests/pkg_tests/test_in_pkg.py",
+        "tests/side_a_tests/test_side_a.py",
+        "tests/side_b_tests/test_side_b.py",
+        "tests/star_tests/test_star_plain.py",
+        "tests/star_tests/test_star_uses.py",
+        "tests/sum_test.py",
+        "tests/test_alias_a_installs.py",
+        "tests/test_alias_b_only.py",
+        "tests/test_basic_math.py",
+        "tests/test_chain_a.py",
+        "tests/test_chain_b.py",
+        "tests/test_cli_module.py",
+        "tests/test_conftest_root.py",
+        "tests/test_cycle.py",
+        "tests/test_cycle_import_time.py",
+        "tests/test_dash_dir.py",
+        "tests/test_data_file.py",
+        "tests/test_dunder_import.py",
+        "tests/test_early_plugin.py",
+        "tests/test_env_import.py",
+        "tests/test_exec_file_computed.py",
+        "tests/test_exec_import.py",
+        "tests/test_fixture_import.py",
+        "tests/test_import_module_package_anchor.py",
+        "tests/test_importlib_computed.py",
+        "tests/test_importlib_concat.py",
+        "tests/test_importlib_literal.py",
+        "tests/test_importorskip.py",
+        "tests/test_json_codec.py",
+        "tests/test_lazy.py",
+        "tests/test_localplug.py",
+        "tests/test_marks.py",
+        "tests/test_monkeypatch_string.py",
+        "tests/test_notes.txt",
+        "tests/test_ns_plugins.py",
+        "tests/test_ns_rel.py",
+        "tests/test_ns_src.py",
+        "tests/test_optional_import.py",
+        "tests/test_param_file.py",
+        "tests/test_param_helper.py",
+        "tests/test_params_computed.py",
+        "tests/test_params_literal.py",
+        "tests/test_params_path_computed.py",
+        "tests/test_params_path_literal.py",
+        "tests/test_patch_class.py",
+        "tests/test_patch_computed.py",
+        "tests/test_patch_prefix.py",
+        "tests/test_patch_string.py",
+        "tests/test_plugin_fixture.py",
+        "tests/test_plugins_a.py",
+        "tests/test_plugins_b.py",
+        "tests/test_prod_read_config.py",
+        "tests/test_prod_read_env.py",
+        "tests/test_prod_read_rates.py",
+        "tests/test_read_computed.py",
+        "tests/test_reexp_alpha.py",
+        "tests/test_reexp_beta.py",
+        "tests/test_rel_deep.py",
+        "tests/test_rel_import_module.py",
+        "tests/test_rel_sibling.py",
+        "tests/test_res_files.py",
+        "tests/test_res_pkgutil.py",
+        "tests/test_runpy_computed.py",
+        "tests/test_scan_discovery.py",
+        "tests/test_script_subprocess.py",
+        "tests/test_spec_computed.py",
+        "tests/test_spec_load.py",
+        "tests/test_state_a.py",
+        "tests/test_state_b.py",
+        "tests/test_subprocess_computed.py",
+        "tests/test_type_checking.py",
+        "tests/test_warns.py"
+      ]
+    },
+    "raise-tests-support-early": {
+      "outcome": "startup-failure",
+      "failing_test_files": [
+        "docs/usage.rst",
+        "tests/api_tests/test_api_one.py",
+        "tests/api_tests/test_api_two.py",
+        "tests/auto_tests/test_autouse_a.py",
+        "tests/auto_tests/test_autouse_b.py",
+        "tests/chain_tests/test_conftest_nested_only.py",
+        "tests/chain_tests/test_conftest_override.py",
+        "tests/devtools_tests/test_devtools_calc.py",
+        "tests/doc_tests/conftest.py",
+        "tests/helpers_doc.py",
+        "tests/hook_tests/test_hook_target.py",
+        "tests/pkg_tests/test_in_pkg.py",
+        "tests/side_a_tests/test_side_a.py",
+        "tests/side_b_tests/test_side_b.py",
+        "tests/star_tests/test_star_plain.py",
+        "tests/star_tests/test_star_uses.py",
+        "tests/sum_test.py",
+        "tests/test_alias_a_installs.py",
+        "tests/test_alias_b_only.py",
+        "tests/test_basic_math.py",
+        "tests/test_chain_a.py",
+        "tests/test_chain_b.py",
+        "tests/test_cli_module.py",
+        "tests/test_conftest_root.py",
+        "tests/test_cycle.py",
+        "tests/test_cycle_import_time.py",
+        "tests/test_dash_dir.py",
+        "tests/test_data_file.py",
+        "tests/test_dunder_import.py",
+        "tests/test_early_plugin.py",
+        "tests/test_env_import.py",
+        "tests/test_exec_file_computed.py",
+        "tests/test_exec_import.py",
+        "tests/test_fixture_import.py",
+        "tests/test_import_module_package_anchor.py",
+        "tests/test_importlib_computed.py",
+        "tests/test_importlib_concat.py",
+        "tests/test_importlib_literal.py",
+        "tests/test_importorskip.py",
+        "tests/test_json_codec.py",
+        "tests/test_lazy.py",
+        "tests/test_localplug.py",
+        "tests/test_marks.py",
+        "tests/test_monkeypatch_string.py",
+        "tests/test_notes.txt",
+        "tests/test_ns_plugins.py",
+        "tests/test_ns_rel.py",
+        "tests/test_ns_src.py",
+        "tests/test_optional_import.py",
+        "tests/test_param_file.py",
+        "tests/test_param_helper.py",
+        "tests/test_params_computed.py",
+        "tests/test_params_literal.py",
+        "tests/test_params_path_computed.py",
+        "tests/test_params_path_literal.py",
+        "tests/test_patch_class.py",
+        "tests/test_patch_computed.py",
+        "tests/test_patch_prefix.py",
+        "tests/test_patch_string.py",
+        "tests/test_plugin_fixture.py",
+        "tests/test_plugins_a.py",
+        "tests/test_plugins_b.py",
+        "tests/test_prod_read_config.py",
+        "tests/test_prod_read_env.py",
+        "tests/test_prod_read_rates.py",
+        "tests/test_read_computed.py",
+        "tests/test_reexp_alpha.py",
+        "tests/test_reexp_beta.py",
+        "tests/test_rel_deep.py",
+        "tests/test_rel_import_module.py",
+        "tests/test_rel_sibling.py",
+        "tests/test_res_files.py",
+        "tests/test_res_pkgutil.py",
+        "tests/test_runpy_computed.py",
+        "tests/test_scan_discovery.py",
+        "tests/test_script_subprocess.py",
+        "tests/test_spec_computed.py",
+        "tests/test_spec_load.py",
+        "tests/test_state_a.py",
+        "tests/test_state_b.py",
+        "tests/test_subprocess_computed.py",
+        "tests/test_type_checking.py",
+        "tests/test_warns.py"
+      ]
+    },
+    "raise-tests-support-extra": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_plugins_a.py",
+        "tests/test_plugins_b.py"
+      ]
+    },
+    "raise-tests-support-fx": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_fixture_import.py"
+      ]
+    },
+    "raise-tests-support-fx-star": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/star_tests/conftest.py",
+        "tests/star_tests/test_star_plain.py",
+        "tests/star_tests/test_star_uses.py"
+      ]
+    },
+    "raise-tests-support-paths": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_param_helper.py"
+      ]
+    },
+    "raise-tests-support-plugin": {
+      "outcome": "startup-failure",
+      "failing_test_files": [
+        "docs/usage.rst",
+        "tests/api_tests/test_api_one.py",
+        "tests/api_tests/test_api_two.py",
+        "tests/auto_tests/test_autouse_a.py",
+        "tests/auto_tests/test_autouse_b.py",
+        "tests/chain_tests/test_conftest_nested_only.py",
+        "tests/chain_tests/test_conftest_override.py",
+        "tests/devtools_tests/test_devtools_calc.py",
+        "tests/doc_tests/conftest.py",
+        "tests/helpers_doc.py",
+        "tests/hook_tests/test_hook_target.py",
+        "tests/pkg_tests/test_in_pkg.py",
+        "tests/side_a_tests/test_side_a.py",
+        "tests/side_b_tests/test_side_b.py",
+        "tests/star_tests/test_star_plain.py",
+        "tests/star_tests/test_star_uses.py",
+        "tests/sum_test.py",
+        "tests/test_alias_a_installs.py",
+        "tests/test_alias_b_only.py",
+        "tests/test_basic_math.py",
+        "tests/test_chain_a.py",
+        "tests/test_chain_b.py",
+        "tests/test_cli_module.py",
+        "tests/test_conftest_root.py",
+        "tests/test_cycle.py",
+        "tests/test_cycle_import_time.py",
+        "tests/test_dash_dir.py",
+        "tests/test_data_file.py",
+        "tests/test_dunder_import.py",
+        "tests/test_early_plugin.py",
+        "tests/test_env_import.py",
+        "tests/test_exec_file_computed.py",
+        "tests/test_exec_import.py",
+        "tests/test_fixture_import.py",
+        "tests/test_import_module_package_anchor.py",
+        "tests/test_importlib_computed.py",
+        "tests/test_importlib_concat.py",
+        "tests/test_importlib_literal.py",
+        "tests/test_importorskip.py",
+        "tests/test_json_codec.py",
+        "tests/test_lazy.py",
+        "tests/test_localplug.py",
+        "tests/test_marks.py",
+        "tests/test_monkeypatch_string.py",
+        "tests/test_notes.txt",
+        "tests/test_ns_plugins.py",
+        "tests/test_ns_rel.py",
+        "tests/test_ns_src.py",
+        "tests/test_optional_import.py",
+        "tests/test_param_file.py",
+        "tests/test_param_helper.py",
+        "tests/test_params_computed.py",
+        "tests/test_params_literal.py",
+        "tests/test_params_path_computed.py",
+        "tests/test_params_path_literal.py",
+        "tests/test_patch_class.py",
+        "tests/test_patch_computed.py",
+        "tests/test_patch_prefix.py",
+        "tests/test_patch_string.py",
+        "tests/test_plugin_fixture.py",
+        "tests/test_plugins_a.py",
+        "tests/test_plugins_b.py",
+        "tests/test_prod_read_config.py",
+        "tests/test_prod_read_env.py",
+        "tests/test_prod_read_rates.py",
+        "tests/test_read_computed.py",
+        "tests/test_reexp_alpha.py",
+        "tests/test_reexp_beta.py",
+        "tests/test_rel_deep.py",
+        "tests/test_rel_import_module.py",
+        "tests/test_rel_sibling.py",
+        "tests/test_res_files.py",
+        "tests/test_res_pkgutil.py",
+        "tests/test_runpy_computed.py",
+        "tests/test_scan_discovery.py",
+        "tests/test_script_subprocess.py",
+        "tests/test_spec_computed.py",
+        "tests/test_spec_load.py",
+        "tests/test_state_a.py",
+        "tests/test_state_b.py",
+        "tests/test_subprocess_computed.py",
+        "tests/test_type_checking.py",
+        "tests/test_warns.py"
+      ]
+    },
+    "raise-tests-support-targets": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_params_computed.py"
+      ]
+    },
+    "raise-tests-test-state-a": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_state_a.py",
+        "tests/test_state_b.py"
+      ],
+      "gap": "test-order"
+    },
+    "rename-aliaspkg-installer": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_alias_a_installs.py",
+        "tests/test_alias_b_only.py"
+      ],
+      "gap": "sys-modules-alias"
+    },
+    "rename-basic-add": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "docs/usage.rst",
+        "tests/doc_tests/conftest.py",
+        "tests/helpers_doc.py",
+        "tests/sum_test.py",
+        "tests/test_basic_math.py",
+        "tests/test_notes.txt"
+      ]
+    },
+    "rename-cfg-const": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_monkeypatch_string.py"
+      ]
+    },
+    "rename-conftest-nested-only": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/chain_tests/test_conftest_nested_only.py"
+      ]
+    },
+    "rename-conftest-root-fixture": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/chain_tests/test_conftest_override.py",
+        "tests/test_conftest_root.py"
+      ]
+    },
+    "rename-cyc-a-leaf": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_cycle.py"
+      ]
+    },
+    "rename-cyc-c-leaf-c": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_cycle_import_time.py"
+      ]
+    },
+    "rename-devtools-path": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/devtools_tests/test_devtools_calc.py"
+      ]
+    },
+    "rename-dyn-loader-name": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_importlib_literal.py"
+      ]
+    },
+    "rename-dyn-registry-name": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_importlib_computed.py"
+      ]
+    },
+    "rename-early-fixture": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_early_plugin.py"
+      ]
+    },
+    "rename-extra-fixture": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_plugins_a.py",
+        "tests/test_plugins_b.py"
+      ]
+    },
+    "rename-fx-db": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_fixture_import.py"
+      ]
+    },
+    "rename-fx-star-value": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/star_tests/test_star_uses.py"
+      ]
+    },
+    "rename-lazy-map": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_lazy.py"
+      ]
+    },
+    "rename-patch-fetch": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_patch_string.py"
+      ]
+    },
+    "rename-plugin-fixture": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_plugin_fixture.py"
+      ]
+    },
+    "rename-plugins-a-list": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_plugins_a.py",
+        "tests/test_plugins_b.py"
+      ],
+      "gap": "test-order"
+    },
+    "rename-prodenv-data-dir": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_prod_read_env.py"
+      ]
+    },
+    "rename-reexp-beta": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_reexp_alpha.py",
+        "tests/test_reexp_beta.py"
+      ]
+    },
+    "rename-rel-helper": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_rel_deep.py"
+      ]
+    },
+    "rename-rel-sibling": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_rel_sibling.py"
+      ]
+    },
+    "rename-relimp-loader-name": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_rel_import_module.py"
+      ]
+    },
+    "rename-root-pytest-plugins": {
+      "outcome": "startup-failure",
+      "failing_test_files": [
+        "docs/usage.rst",
+        "tests/api_tests/test_api_one.py",
+        "tests/api_tests/test_api_two.py",
+        "tests/auto_tests/test_autouse_a.py",
+        "tests/auto_tests/test_autouse_b.py",
+        "tests/chain_tests/test_conftest_nested_only.py",
+        "tests/chain_tests/test_conftest_override.py",
+        "tests/devtools_tests/test_devtools_calc.py",
+        "tests/doc_tests/conftest.py",
+        "tests/helpers_doc.py",
+        "tests/hook_tests/test_hook_target.py",
+        "tests/pkg_tests/test_in_pkg.py",
+        "tests/side_a_tests/test_side_a.py",
+        "tests/side_b_tests/test_side_b.py",
+        "tests/star_tests/test_star_plain.py",
+        "tests/star_tests/test_star_uses.py",
+        "tests/sum_test.py",
+        "tests/test_alias_a_installs.py",
+        "tests/test_alias_b_only.py",
+        "tests/test_basic_math.py",
+        "tests/test_chain_a.py",
+        "tests/test_chain_b.py",
+        "tests/test_cli_module.py",
+        "tests/test_conftest_root.py",
+        "tests/test_cycle.py",
+        "tests/test_cycle_import_time.py",
+        "tests/test_dash_dir.py",
+        "tests/test_data_file.py",
+        "tests/test_dunder_import.py",
+        "tests/test_early_plugin.py",
+        "tests/test_env_import.py",
+        "tests/test_exec_file_computed.py",
+        "tests/test_exec_import.py",
+        "tests/test_fixture_import.py",
+        "tests/test_import_module_package_anchor.py",
+        "tests/test_importlib_computed.py",
+        "tests/test_importlib_concat.py",
+        "tests/test_importlib_literal.py",
+        "tests/test_importorskip.py",
+        "tests/test_json_codec.py",
+        "tests/test_lazy.py",
+        "tests/test_localplug.py",
+        "tests/test_marks.py",
+        "tests/test_monkeypatch_string.py",
+        "tests/test_notes.txt",
+        "tests/test_ns_plugins.py",
+        "tests/test_ns_rel.py",
+        "tests/test_ns_src.py",
+        "tests/test_optional_import.py",
+        "tests/test_param_file.py",
+        "tests/test_param_helper.py",
+        "tests/test_params_computed.py",
+        "tests/test_params_literal.py",
+        "tests/test_params_path_computed.py",
+        "tests/test_params_path_literal.py",
+        "tests/test_patch_class.py",
+        "tests/test_patch_computed.py",
+        "tests/test_patch_prefix.py",
+        "tests/test_patch_string.py",
+        "tests/test_plugin_fixture.py",
+        "tests/test_plugins_a.py",
+        "tests/test_plugins_b.py",
+        "tests/test_prod_read_config.py",
+        "tests/test_prod_read_env.py",
+        "tests/test_prod_read_rates.py",
+        "tests/test_read_computed.py",
+        "tests/test_reexp_alpha.py",
+        "tests/test_reexp_beta.py",
+        "tests/test_rel_deep.py",
+        "tests/test_rel_import_module.py",
+        "tests/test_rel_sibling.py",
+        "tests/test_res_files.py",
+        "tests/test_res_pkgutil.py",
+        "tests/test_runpy_computed.py",
+        "tests/test_scan_discovery.py",
+        "tests/test_script_subprocess.py",
+        "tests/test_spec_computed.py",
+        "tests/test_spec_load.py",
+        "tests/test_state_a.py",
+        "tests/test_state_b.py",
+        "tests/test_subprocess_computed.py",
+        "tests/test_type_checking.py",
+        "tests/test_warns.py"
+      ]
+    },
+    "rename-side-path": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/side_a_tests/test_side_a.py",
+        "tests/side_b_tests/test_side_b.py"
+      ]
+    },
+    "rename-skippkg-ops": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_importorskip.py"
+      ]
+    },
+    "rename-targets-default": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_params_computed.py"
+      ]
+    },
+    "rename-tests-support-paths": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_param_helper.py"
+      ]
+    },
+    "syntax-chain-mod": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_chain_a.py"
+      ]
+    },
+    "syntax-dyn-p-one": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_importlib_computed.py"
+      ]
+    },
+    "syntax-loadable-greeter": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_spec_load.py"
+      ]
+    },
+    "syntax-modrun-cli": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_cli_module.py"
+      ]
+    },
+    "syntax-patch-mod": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_patch_string.py"
+      ]
+    },
+    "syntax-relimp-sub-target": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_rel_import_module.py"
+      ]
+    },
+    "syntax-script-tool": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_script_subprocess.py"
+      ]
+    },
+    "syntax-skippkg-ops": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_importorskip.py"
+      ]
+    },
+    "syntax-typed-types-only": {
+      "outcome": "no-failure",
+      "failing_test_files": [],
+      "expect": "no-failure"
+    }
+  }
+}

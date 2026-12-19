@@ -15,7 +15,7 @@ use serde_json::Value;
 
 use crate::types::{
     AliasEntry, ConfigFileRef, ConfigOption, SkipReason, SkippedConfigKey, VitestConfig,
-    VitestWorkspace, DEFAULT_INCLUDE,
+    VitestWorkspace, DEFAULT_EXCLUDE, DEFAULT_INCLUDE,
 };
 
 /// Extract Vitest workspace configuration metadata from a pre-parsed JSON value.
@@ -87,7 +87,7 @@ fn extract_config_from_json_object(obj: &serde_json::Map<String, Value>) -> Vite
     let mut file_refs: Vec<ConfigFileRef> = Vec::new();
     let mut skipped: Vec<SkippedConfigKey> = Vec::new();
     let mut include: Option<Vec<String>> = None;
-    let mut exclude: Vec<String> = Vec::new();
+    let mut exclude: Option<Vec<String>> = None;
     let mut include_source: Vec<String> = Vec::new();
     let mut benchmark_include: Vec<String> = Vec::new();
     let mut benchmark_exclude: Vec<String> = Vec::new();
@@ -119,7 +119,7 @@ fn extract_config_from_json_object(obj: &serde_json::Map<String, Value>) -> Vite
     VitestConfig {
         file_refs,
         include: include.unwrap_or_else(default_include),
-        exclude,
+        exclude: exclude.unwrap_or_else(default_exclude),
         include_source,
         benchmark_include,
         benchmark_exclude,
@@ -127,6 +127,7 @@ fn extract_config_from_json_object(obj: &serde_json::Map<String, Value>) -> Vite
         typecheck_exclude,
         resolve_aliases,
         test_aliases,
+        projects: vec![],
         skipped,
     }
 }
@@ -143,7 +144,7 @@ fn extract_test_options_json(
     file_refs: &mut Vec<ConfigFileRef>,
     skipped: &mut Vec<SkippedConfigKey>,
     include: &mut Option<Vec<String>>,
-    exclude: &mut Vec<String>,
+    exclude: &mut Option<Vec<String>>,
     include_source: &mut Vec<String>,
     benchmark_include: &mut Vec<String>,
     benchmark_exclude: &mut Vec<String>,
@@ -179,7 +180,7 @@ fn extract_test_options_json(
         *include = Some(extract_string_array_json(v));
     }
     if let Some(v) = obj.get("exclude") {
-        *exclude = extract_string_array_json(v);
+        *exclude = Some(extract_string_array_json(v));
     }
     if let Some(v) = obj.get("includeSource") {
         *include_source = extract_string_array_json(v);
@@ -390,4 +391,8 @@ fn map_environment_json(s: &str) -> Option<String> {
 /// Return Vitest's default `include` globs as owned strings.
 fn default_include() -> Vec<String> {
     DEFAULT_INCLUDE.iter().map(|s| s.to_string()).collect()
+}
+
+fn default_exclude() -> Vec<String> {
+    DEFAULT_EXCLUDE.iter().map(|s| s.to_string()).collect()
 }

@@ -88,6 +88,12 @@ impl CacheValidator {
         }
     }
 
+    pub fn mark_changed<'a>(&mut self, paths: impl IntoIterator<Item = &'a str>) {
+        for path in paths {
+            self.changed_oids.insert(BString::from(path));
+        }
+    }
+
     /// Returns `true` if any file's git index OID differs from the stored snapshot.
     ///
     /// This is a fast O(1) check that avoids the full [`CacheValidator::is_unchanged`]
@@ -134,7 +140,7 @@ impl CacheValidator {
         };
 
         // Step 4: filesystem stat — deleted or unreadable files are stale.
-        let meta = match std::fs::metadata(abs_path) {
+        let meta = match std::fs::symlink_metadata(abs_path) {
             Ok(m) => m,
             Err(_) => return false,
         };
@@ -142,4 +148,30 @@ impl CacheValidator {
         // Step 5: compare size + mtime.
         index_stat.matches(&meta)
     }
+}
+
+pub fn working_tree_matches_index(index: &GitIndex, root: &Path) -> bool {
+    let entries = index.entries();
+    if entries.is_empty() {
+        return true;
+    }
+    let threads = std::thread::available_parallelism()
+        .map_or(1, |n| n.get())
+        .min(8);
+    let chunk = entries.len().div_ceil(threads);
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = entries
+            .chunks(chunk)
+            .map(|part| {
+                scope.spawn(move || {
+                    part.iter().all(|entry| {
+                        let rel = String::from_utf8_lossy(entry.path.as_slice());
+                        std::fs::symlink_metadata(root.join(rel.as_ref()))
+                            .is_ok_and(|meta| entry.stat.matches(&meta))
+                    })
+                })
+            })
+            .collect();
+        handles.into_iter().all(|h| h.join().unwrap_or(false))
+    })
 }

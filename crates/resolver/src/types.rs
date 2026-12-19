@@ -240,7 +240,9 @@ const CONDITION_PRIORITY: &[&str] = &[
 ///
 /// - `String`: matches only if `subpath == "."`.
 /// - `Map`: looks up `subpath` as an exact key first, then falls back to
-///   wildcard pattern keys (sorted longest-first for specificity).
+///   wildcard pattern keys (sorted longest-first for specificity). A map
+///   that has only condition keys (no key starts with `.`) describes the
+///   root entry.
 /// - `Array`: tries each entry in order, returning the first match.
 fn resolve_exports_value(field: &ExportsField, subpath: &str) -> Option<String> {
     match field {
@@ -251,6 +253,9 @@ fn resolve_exports_value(field: &ExportsField, subpath: &str) -> Option<String> 
             // Exact key lookup first.
             if let Some(entry) = map.get(subpath) {
                 return resolve_to_string(entry);
+            }
+            if subpath == "." && !map.is_empty() && map.keys().all(|key| !key.starts_with('.')) {
+                return resolve_to_string(field);
             }
             // Wildcard pattern fallback, longest pattern key wins.
             // A null entry for a matching pattern blocks resolution (returns None).

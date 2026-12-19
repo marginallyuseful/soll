@@ -9,8 +9,10 @@
 use soll_core::interner::Interner;
 use soll_core::path::RootRelativePath;
 use soll_core::symbol_flow::SymbolFlow;
-use soll_core::{FileId, SymbolId};
-use soll_graph::graph_cache::{graph_from_cached, graph_to_cached};
+use soll_core::{Diagnostic, DiagnosticBag, ErrorCode, FileId, LineColumn, Span, SymbolId};
+use soll_graph::graph_cache::{
+    diagnostics_from_cached, diagnostics_to_cached, graph_from_cached, graph_to_cached,
+};
 use soll_graph::types::{EdgeKind, ExternalNode, FileEdge, FileNode, ImportGraph};
 
 /// Helper that builds an `(ImportGraph, Interner)` pair with three nodes,
@@ -258,4 +260,38 @@ fn graph_cache_round_trip_type_only_edge() {
         EdgeKind::TypeOnly,
         "EdgeKind must survive round-trip"
     );
+}
+
+#[test]
+fn graph_cache_diagnostics_survive_the_round_trip() {
+    let mut diagnostics = DiagnosticBag::new();
+    diagnostics.push(
+        Diagnostic::new(ErrorCode::UnresolvedImport, "cannot resolve './gone'")
+            .with_file("src/a.ts")
+            .with_span(Span { start: 3, end: 27 })
+            .with_location(LineColumn { line: 2, column: 4 })
+            .with_help("check the path"),
+    );
+    diagnostics.push(Diagnostic::new(
+        ErrorCode::StarExportInBarrel,
+        "star export in barrel file",
+    ));
+
+    let restored =
+        diagnostics_from_cached(&diagnostics_to_cached(&diagnostics)).expect("each code is known");
+
+    assert_eq!(
+        format!("{:?}", restored.diagnostics()),
+        format!("{:?}", diagnostics.diagnostics())
+    );
+}
+
+#[test]
+fn graph_cache_diagnostic_with_an_unknown_code_is_not_restored() {
+    let mut diagnostics = DiagnosticBag::new();
+    diagnostics.push(Diagnostic::new(ErrorCode::ParseError, "unexpected token"));
+    let mut cached = diagnostics_to_cached(&diagnostics);
+    cached[0].code_name = "CodeOfANewerBuild".to_string();
+
+    assert!(diagnostics_from_cached(&cached).is_none());
 }

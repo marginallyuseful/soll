@@ -7,9 +7,11 @@
 
 pub mod alias;
 pub mod barrel;
+pub mod cargo_targets;
 pub mod composite_discovery;
 pub mod dependency_index;
 pub mod extension_probing;
+pub mod import_trace;
 pub mod kotlin;
 pub mod kotlin_index;
 pub mod lockfile;
