@@ -145,5 +145,24 @@
     "replace": "name: str = = 1",
     "pattern": 82,
     "run": "checker-flag"
+  },
+  {
+    "id": "syntax-status-types",
+    "file": "typed_status/status_only/shapes.py",
+    "kind": "syntax-error",
+    "find": "name: str = \"thing\"",
+    "replace": "name: str = = 1",
+    "pattern": 83,
+    "run": "checker-status"
+  },
+  {
+    "id": "raise-status-types",
+    "file": "typed_status/status_only/shapes.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"typed_status/status_only/shapes.py module.\"\"\"",
+    "replace": "\"\"\"typed_status/status_only/shapes.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 83,
+    "run": "checker-status",
+    "expect": "no-failure"
   }
 ]

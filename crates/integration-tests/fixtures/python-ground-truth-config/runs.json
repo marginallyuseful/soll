@@ -85,5 +85,24 @@
       "ast_serialize==0.13.1",
       "filelock==4.7.0"
     ]
+  },
+  {
+    "id": "checker-status",
+    "cwd": "typed_status",
+    "rootdir": "typed_status",
+    "args": [],
+    "candidates": [
+      "*.py"
+    ],
+    "with": [
+      "pytest-mypy==1.1.0",
+      "mypy==2.5.0",
+      "mypy_extensions==1.2.0",
+      "pathspec==1.1.1",
+      "typing_extensions==4.16.0",
+      "librt==0.17.0",
+      "ast_serialize==0.13.1",
+      "filelock==4.7.0"
+    ]
   }
 ]

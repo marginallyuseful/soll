@@ -13,7 +13,8 @@
     "sub/tests/test_m.py",
     "typed_proj/app/__init__.py",
     "typed_proj/app/service.py",
-    "typed_proj/tests/test_service.py"
+    "typed_proj/tests/test_service.py",
+    "typed_status/tests/test_status.py"
   ],
   "mutations": {
     "break-mypy-only-name-type": {
@@ -105,6 +106,12 @@
       "expect": "no-failure",
       "run": "nested-pythonpath"
     },
+    "raise-status-types": {
+      "outcome": "no-failure",
+      "failing_test_files": [],
+      "expect": "no-failure",
+      "run": "checker-status"
+    },
     "raise-sub-lib-m": {
       "outcome": "failed",
       "failing_test_files": [
@@ -126,6 +133,13 @@
         "typed_proj/app/__init__.py"
       ],
       "run": "checker-flag"
+    },
+    "syntax-status-types": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "typed_status/tests/test_status.py"
+      ],
+      "run": "checker-status"
     }
   },
   "runs": {
@@ -154,6 +168,9 @@
       "typed_proj/app/__init__.py",
       "typed_proj/app/service.py",
       "typed_proj/tests/test_service.py"
+    ],
+    "checker-status": [
+      "typed_status/tests/test_status.py"
     ]
   }
 }

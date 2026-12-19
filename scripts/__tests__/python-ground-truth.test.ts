@@ -1401,3 +1401,64 @@ describe("fixture bytecode", () => {
     }
   });
 });
+
+describe("config corpus: mypy status item on a test file", () => {
+  const config = driver.FIXTURES[1];
+  const project = join(config.repo, "typed_status");
+  const mutations = driver.loadMutations(config.mutationsPath).filter((m) => m.pattern === 83);
+  const expected = JSON.parse(readFileSync(config.expectedPath, "utf8")) as Expected;
+
+  test("has a session with the pins of the checker-flag session", () => {
+    const runs = driver.loadRuns(config.runsPath as string);
+    const status = runs.find((r) => r.id === "checker-status");
+    const flag = runs.find((r) => r.id === "checker-flag");
+    expect(status?.cwd).toBe("typed_status");
+    expect(status?.with).toEqual(flag?.with);
+  });
+
+  test("collects the test directory first, so the status item lands on a test file", () => {
+    const ini = readFileSync(join(project, "pytest.ini"), "utf8");
+    expect(ini).toMatch(/addopts\s*=\s*--mypy/);
+    expect(ini).toMatch(/testpaths\s*=\s*tests\s*$/m);
+  });
+
+  test("has no module file that shares a name with a standard library module", () => {
+    const files = (readdirSync(project, { recursive: true }) as string[]).filter((rel) => rel.endsWith(".py"));
+    const names = files.map((rel) => rel.split("/").pop());
+    expect(names.filter((name) => ["types.py", "typing.py", "enum.py"].includes(name as string))).toEqual([]);
+  });
+
+  test("names no module of the typed_proj project, so the import resolver finds one candidate", () => {
+    const modules = readdirSync(project).filter((name) => statSync(join(project, name)).isDirectory());
+    const other = readdirSync(join(config.repo, "typed_proj"));
+    expect(modules.filter((name) => other.includes(name))).toEqual(["tests"]);
+  });
+
+  test("imports the module that only mypy sees under TYPE_CHECKING", () => {
+    const service = readFileSync(join(project, "status_app/service.py"), "utf8");
+    expect(service).toMatch(/if TYPE_CHECKING:\n\s+from status_only\.shapes import Thing/);
+    expect(readFileSync(join(project, "tests/test_status.py"), "utf8")).not.toContain("status_only");
+  });
+
+  test("mutates only the module that only mypy sees, with no gap marker", () => {
+    expect(mutations.length).toBeGreaterThanOrEqual(2);
+    for (const m of mutations) {
+      expect(m.run).toBe("checker-status");
+      expect(m.file).toBe("typed_status/status_only/shapes.py");
+      expect(m.gap).toBeUndefined();
+    }
+  });
+
+  test("records a failure of only the status item on the test file", () => {
+    const failing = mutations.filter((m) => m.expect !== "no-failure");
+    expect(failing.length).toBeGreaterThanOrEqual(1);
+    for (const m of failing)
+      expect(expected.mutations[m.id].failing_test_files).toEqual(["typed_status/tests/test_status.py"]);
+  });
+
+  test("records a control that fails nothing", () => {
+    const controls = mutations.filter((m) => m.expect === "no-failure");
+    expect(controls.length).toBe(1);
+    expect(expected.mutations[controls[0].id].failing_test_files).toEqual([]);
+  });
+});
