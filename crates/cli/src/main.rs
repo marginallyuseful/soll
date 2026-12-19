@@ -40,7 +40,7 @@ use clap::{Args, Parser, Subcommand};
 
 use soll_cli::affected::{AffectedData, AffectedFileEntry, DeoptInfo};
 use soll_cli::diagnose::{generate_toml_recommendation, DiagnoseResult};
-use soll_cli::explain::{explain_affected, resolve_path};
+use soll_cli::explain::{explain_affected_for_task, resolve_path};
 use soll_cli::graph_builder::{build_graph, build_graph_with_mode, GraphBuildOptions, GraphTiming};
 use soll_cli::output::{
     AnalysisData, CliError, CliResponse, ConfigData, FactsCacheTiming, FileTimingEntry,
@@ -55,7 +55,7 @@ use soll_facts::custom::dynamic_require::DynamicRequireCollector;
 use soll_facts::custom::jest_mock::JestMockCollector;
 use soll_facts::custom::react_lazy::ReactLazyCollector;
 use soll_facts::custom::registry::FactCollectorRegistry;
-use soll_graph::affected::AffectedSet;
+use soll_graph::affected::{AffectedSet, SelectionTask};
 use soll_plugin::registry::PluginRegistry;
 use soll_store::git_cache::GitCache;
 
@@ -287,6 +287,29 @@ struct AffectedArgs {
     /// The resulting pipeline uses only ExactMatchReducer with no collectors.
     #[arg(long)]
     core_only: bool,
+
+    #[arg(
+        long,
+        value_enum,
+        default_value_t = TaskArg::Typecheck,
+        help = "Task the selection is for: typecheck follows every edge, test skips explicit type-only edges"
+    )]
+    task: TaskArg,
+}
+
+#[derive(clap::ValueEnum, Clone, Copy, Debug)]
+enum TaskArg {
+    Test,
+    Typecheck,
+}
+
+impl From<TaskArg> for SelectionTask {
+    fn from(task: TaskArg) -> Self {
+        match task {
+            TaskArg::Test => SelectionTask::Test,
+            TaskArg::Typecheck => SelectionTask::Typecheck,
+        }
+    }
 }
 
 /// Arguments for the `inspect` sub-command.
@@ -606,7 +629,12 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
     let changed_files_us = (affected_start - changed_files_start)
         .as_micros()
         .saturating_sub(deopts_us as u128) as u64;
-    let mut affected = AffectedSet::compute_with_deps(&changed_ids, &changed_packages, graph);
+    let mut affected = AffectedSet::compute_with_deps_for_task(
+        &changed_ids,
+        &changed_packages,
+        graph,
+        args.task.into(),
+    );
 
     // Conservative-deopt safety net (F-1): a manifest change that could not
     // be diffed precisely must never leave the affected set empty. Union in
@@ -678,13 +706,14 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
 
     // Build the files list — always annotated, with optional explain reason.
     let files: Vec<AffectedFileEntry> = if args.explain {
-        let explained = explain_affected(
+        let explained = explain_affected_for_task(
             &changed_ids,
             &changed_packages,
             graph,
             interner,
             &cwd,
             args.explain_depth,
+            args.task.into(),
         );
         let mut entries: Vec<AffectedFileEntry> = explained
             .into_iter()
