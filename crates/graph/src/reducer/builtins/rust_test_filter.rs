@@ -298,6 +298,30 @@ mod tests {
     }
 
     #[test]
+    fn integration_binary_crate_directory_target_main() {
+        assert_eq!(
+            derive_integration_test_binary("crates/foo/tests/bar/main.rs"),
+            Some("bar".to_string())
+        );
+    }
+
+    #[test]
+    fn integration_binary_top_level_directory_target_main() {
+        assert_eq!(
+            derive_integration_test_binary("tests/bar/main.rs"),
+            Some("bar".to_string())
+        );
+    }
+
+    #[test]
+    fn integration_binary_directory_target_helper_returns_none() {
+        assert_eq!(
+            derive_integration_test_binary("crates/foo/tests/bar/helper.rs"),
+            None
+        );
+    }
+
+    #[test]
     fn integration_binary_top_level_test() {
         assert_eq!(
             derive_integration_test_binary("tests/integration.rs"),
