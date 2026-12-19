@@ -562,3 +562,74 @@ fn a_same_size_edit_within_the_mtime_of_the_index_keeps_the_warm_result_equal_to
         );
     }
 }
+
+fn inspect_graph(root: &Path, file: &str, no_cache: bool) -> (Vec<String>, Vec<String>) {
+    let mut args = vec!["inspect", file];
+    if no_cache {
+        args.push("--no-cache");
+    }
+    let output = Command::new(env!("CARGO_BIN_EXE_soll"))
+        .args(&args)
+        .current_dir(root)
+        .output()
+        .expect("spawn soll binary");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let value: serde_json::Value = serde_json::from_str(&stdout).unwrap_or_else(|e| {
+        panic!(
+            "soll output was not valid JSON: {e}\nstdout: {stdout}\nstderr: {}",
+            String::from_utf8_lossy(&output.stderr)
+        )
+    });
+    let sorted = |key: &str| {
+        let mut items: Vec<String> = value["data"][key]
+            .as_array()
+            .unwrap_or_else(|| panic!("{key} must be an array: {value}"))
+            .iter()
+            .map(|item| item.to_string())
+            .collect();
+        items.sort();
+        items
+    };
+    (sorted("nodes"), sorted("edges"))
+}
+
+#[test]
+fn a_staged_deletion_of_the_last_file_of_a_directory_keeps_the_warm_result_equal_to_a_fresh_build()
+{
+    let dir = init_repo();
+    let root = dir.path();
+    write(root, "src/util/index.ts", "export const u = 1;\n");
+    write(
+        root,
+        "src/f0.ts",
+        "import { u } from './util';\nexport const v0 = u;\n",
+    );
+    git(root, &["add", "."]);
+    git(root, &["commit", "-m", "add util"]);
+    run_soll(root, QUERIES[0], false);
+    run_soll(root, QUERIES[0], false);
+    inspect_graph(root, "src/f0.ts", false);
+    git(root, &["rm", "-q", "src/util/index.ts"]);
+    assert!(!root.join("src/util").exists());
+    for query in QUERIES
+        .iter()
+        .chain(["src/util/index.ts", "src/f0.ts"].iter())
+    {
+        let warm = run_soll(root, query, false);
+        let copy = fresh_copy(root);
+        let fresh = run_soll(copy.path(), query, true);
+        assert!(
+            warm == fresh,
+            "query {query}: warm {:?} fresh {:?}",
+            paths(&warm),
+            paths(&fresh)
+        );
+    }
+    let warm = inspect_graph(root, "src/f0.ts", false);
+    let copy = fresh_copy(root);
+    let fresh = inspect_graph(copy.path(), "src/f0.ts", true);
+    assert!(
+        warm == fresh,
+        "inspect src/f0.ts: warm {warm:?} fresh {fresh:?}"
+    );
+}
