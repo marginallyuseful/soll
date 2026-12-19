@@ -2339,6 +2339,194 @@ mod python_resolver {
         }
 
         #[test]
+        fn adds_a_main_module_from_a_portion_outside_the_roots() {
+            let repository = repository(
+                &[
+                    "src/acme/__init__.py",
+                    "plugins/acme/__init__.py",
+                    "plugins/acme/__main__.py",
+                ],
+                &["", "src"],
+            );
+
+            assert_eq!(
+                repository.resolve_main_module("tests/t.py", "acme"),
+                files(&[
+                    "plugins/acme/__init__.py",
+                    "plugins/acme/__main__.py",
+                    "src/acme/__init__.py",
+                ])
+            );
+        }
+
+        #[test]
+        fn leaves_a_main_module_without_a_portion_that_has_the_main_file_unchanged() {
+            let repository = repository(
+                &[
+                    "src/acme/__init__.py",
+                    "plugins/acme/__init__.py",
+                    "plugins/acme/other.py",
+                ],
+                &["", "src"],
+            );
+
+            assert_eq!(
+                repository.resolve_main_module("tests/t.py", "acme"),
+                files(&["src/acme/__init__.py"])
+            );
+        }
+
+        #[test]
+        fn adds_a_regular_package_outside_the_roots_to_a_namespace_package_of_the_roots() {
+            let repository = repository(
+                &["src/acme/core.py", "plugins/acme/__init__.py"],
+                &["", "src"],
+            );
+
+            assert_eq!(
+                repository.resolve("tests/t.py", "acme.core", &[]),
+                files(&["plugins/acme/__init__.py", "src/acme/core.py"])
+            );
+        }
+
+        #[test]
+        fn adds_a_regular_package_outside_the_roots_for_each_form_of_a_namespace_import() {
+            let repository = repository(
+                &["src/acme/core.py", "plugins/acme/__init__.py"],
+                &["", "src"],
+            );
+            let expected = files(&["plugins/acme/__init__.py", "src/acme/core.py"]);
+
+            assert_eq!(
+                repository.resolve("tests/t.py", "acme", &["core"]),
+                expected
+            );
+            assert_eq!(repository.resolve_star("tests/t.py", "acme.core"), expected);
+            assert_eq!(
+                repository.resolve_module_target("tests/t.py", "acme.core"),
+                expected
+            );
+            assert_eq!(
+                repository.resolve_string_target("tests/t.py", "acme.core.C"),
+                expected
+            );
+            assert_eq!(
+                repository.resolve_main_module("tests/t.py", "acme.core"),
+                expected
+            );
+        }
+
+        #[test]
+        fn adds_a_regular_package_outside_the_roots_to_a_namespace_directory_in_a_regular_package()
+        {
+            let repository = repository(
+                &[
+                    "src/acme/__init__.py",
+                    "src/acme/sub/core.py",
+                    "plugins/acme/__init__.py",
+                    "plugins/acme/sub/__init__.py",
+                ],
+                &["", "src"],
+            );
+
+            assert_eq!(
+                repository.resolve("tests/t.py", "acme.sub.core", &[]),
+                files(&[
+                    "plugins/acme/__init__.py",
+                    "plugins/acme/sub/__init__.py",
+                    "src/acme/__init__.py",
+                    "src/acme/sub/core.py",
+                ])
+            );
+        }
+
+        #[test]
+        fn leaves_a_namespace_directory_in_a_regular_package_without_a_portion_that_has_it() {
+            let repository = repository(
+                &[
+                    "src/acme/__init__.py",
+                    "src/acme/sub/core.py",
+                    "plugins/acme/__init__.py",
+                    "plugins/acme/other.py",
+                ],
+                &["", "src"],
+            );
+
+            assert_eq!(
+                repository.resolve("tests/t.py", "acme.sub.core", &[]),
+                files(&["src/acme/__init__.py", "src/acme/sub/core.py"])
+            );
+        }
+
+        #[test]
+        fn relative_import_in_a_namespace_package_finds_a_regular_package_outside_the_roots() {
+            let repository = repository(
+                &[
+                    "src/acme/core.py",
+                    "src/acme/util.py",
+                    "plugins/acme/__init__.py",
+                    "plugins/acme/util.py",
+                ],
+                &["", "src"],
+            );
+
+            assert_eq!(
+                repository.resolve("src/acme/core.py", ".util", &["F"]),
+                files(&[
+                    "plugins/acme/__init__.py",
+                    "plugins/acme/util.py",
+                    "src/acme/util.py",
+                ])
+            );
+        }
+
+        #[test]
+        fn leaves_a_relative_miss_unchanged_when_a_sibling_package_has_the_same_name() {
+            let repository = repository(
+                &[
+                    "src/app/pkg0/__init__.py",
+                    "src/app/pkg0/sub/__init__.py",
+                    "src/app/pkg0/sub/b.py",
+                    "src/app/pkg1/__init__.py",
+                    "src/app/pkg1/sub/__init__.py",
+                    "src/app/pkg1/sub/a.py",
+                ],
+                &["", "src"],
+            );
+
+            assert_eq!(
+                repository.resolve("src/app/pkg0/sub/b.py", ".missing", &["Name"]),
+                missing_module(".missing", &[])
+            );
+        }
+
+        #[test]
+        fn relative_miss_keeps_a_sibling_package_that_has_the_first_module_of_the_path() {
+            let repository = repository(
+                &[
+                    "pkga/utils/__init__.py",
+                    "pkga/utils/m1.py",
+                    "pkga/utils/sub/__init__.py",
+                    "pkgb/utils/__init__.py",
+                    "pkgb/utils/sub/__init__.py",
+                ],
+                REPOSITORY_ROOT,
+            );
+
+            assert_eq!(
+                repository.resolve("pkga/utils/m1.py", ".sub.missing", &[]),
+                missing_module(
+                    ".sub.missing",
+                    &[
+                        "pkga/utils/sub/__init__.py",
+                        "pkgb/utils/__init__.py",
+                        "pkgb/utils/sub/__init__.py",
+                    ]
+                )
+            );
+        }
+
+        #[test]
         fn leaves_a_module_that_python_loads_at_startup_external() {
             for name in [
                 "sys",
