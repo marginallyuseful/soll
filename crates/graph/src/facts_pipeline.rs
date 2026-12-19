@@ -25,6 +25,7 @@ use soll_store::types::ResolvedManifest;
 
 use crate::base_build::BaseGraphBuilder;
 use crate::compose::{compose_pipeline, PluginReducers};
+use crate::resolution_stamp::{resolution_stamp, StampInputs};
 use crate::types::ImportGraph;
 
 /// The output of graph construction: the fully constructed graph plus
@@ -64,6 +65,16 @@ pub struct BuildTiming {
     pub facts_merge_ms: u64,
     /// Time spent in `BaseGraphBuilder::build` (constructing base graph nodes) in milliseconds.
     pub base_graph_ms: u64,
+    /// Microseconds spent in `collect_facts` plus preset discovery.
+    pub facts_us: u64,
+    /// Microseconds spent building the base graph.
+    pub base_graph_us: u64,
+    /// Microseconds spent materializing pre-resolved cache entries.
+    pub pre_resolved_us: u64,
+    /// Microseconds spent in `Pipeline::execute` (all reducers).
+    pub reducers_us: u64,
+    /// Microseconds spent assembling the result (parsed files, content hashes).
+    pub assembly_us: u64,
     /// Per-reducer timing from the [`Pipeline::execute`] call.
     pub pipeline: PipelineTiming,
     /// Per-collector wall-clock timing from fact collection.
@@ -81,6 +92,18 @@ pub struct BuildTiming {
     pub cache_read_us: u64,
     /// Cumulative microseconds spent writing to the cache in the merge phase.
     pub cache_write_us: u64,
+    /// Stamp of the resolution inputs of this run, stored next to the
+    /// resolution cache entries.
+    pub resolution_stamp: [u8; 8],
+}
+
+/// In-memory form of the persistent resolution cache: key to resolution and
+/// the name of the reducer that produced it.
+type PreResolvedMap = FxHashMap<String, (SpecifierResolution, String)>;
+
+pub struct StampedResolutions {
+    pub stamp: Option<[u8; 8]>,
+    pub entries: Vec<ResolutionCacheEntry>,
 }
 
 /// Convenience builder that wires up the full facts-based pipeline.
@@ -114,7 +137,7 @@ pub struct FactsPipelineBuilder {
     /// `FxHashMap<String, (SpecifierResolution, String)>` happens inside
     /// [`build`](Self::build) / [`build_with_attribution`](Self::build_with_attribution)
     /// where the interner can re-intern resolved paths.
-    pre_resolved: Option<Vec<ResolutionCacheEntry>>,
+    pre_resolved: Option<StampedResolutions>,
     /// Pre-populated interner loaded from a manifest's string table.
     ///
     /// When set, the parallel extraction phase in [`collect_facts`] seeds its
@@ -210,12 +233,16 @@ impl FactsPipelineBuilder {
     /// Seeds the resolve loop with pre-resolved entries from a persistent cache.
     ///
     /// Accepts serialization-stable [`ResolutionCacheEntry`] values that were
-    /// loaded from disk and filtered for invalidation by the caller. The builder
-    /// converts these to the in-memory `FxHashMap<String, (SpecifierResolution, String)>`
+    /// loaded from disk and filtered for invalidation by the caller, together
+    /// with the stamp they were stored under. The builder converts the entries
+    /// to the in-memory `FxHashMap<String, (SpecifierResolution, String)>`
     /// inside [`build`](Self::build) where the interner is available to re-intern
     /// resolved paths into fresh [`FileId`] handles.
-    pub fn with_pre_resolved(mut self, entries: Vec<ResolutionCacheEntry>) -> Self {
-        self.pre_resolved = Some(entries);
+    ///
+    /// Entries without a matching stamp are discarded, so a change of any
+    /// resolution input cannot be served from the persistent cache.
+    pub fn with_pre_resolved(mut self, resolutions: StampedResolutions) -> Self {
+        self.pre_resolved = Some(resolutions);
         self
     }
 
@@ -283,6 +310,35 @@ impl FactsPipelineBuilder {
             .collect()
     }
 
+    /// Computes the resolution stamp and materializes the persistent entries
+    /// when they were stored under the same stamp.
+    fn stamped_pre_resolved(
+        &mut self,
+        input: &PipelineInput<'_>,
+        facts: &soll_facts::types::FactsMap,
+        pipeline: &crate::reducer::pipeline::Pipeline,
+    ) -> (Option<PreResolvedMap>, [u8; 8]) {
+        let reducer_names: Vec<&str> = pipeline.specifier_reducer_names().collect();
+        let stamp = resolution_stamp(&StampInputs {
+            root: input.root,
+            files: input.files,
+            file_set: input.file_set,
+            topology: input.topology,
+            facts,
+            vfs: input.vfs,
+            reducer_names: &reducer_names,
+            source_hash: input.source_hash,
+        });
+        let map = self
+            .pre_resolved
+            .as_ref()
+            .filter(|resolutions| resolutions.stamp == Some(stamp))
+            .map(|resolutions| {
+                Self::materialize_pre_resolved(&resolutions.entries, &mut self.interner)
+            });
+        (map, stamp)
+    }
+
     /// Build the import graph from a set of source files.
     ///
     /// Runs the full pipeline: fact extraction → base graph → specifier
@@ -329,28 +385,30 @@ impl FactsPipelineBuilder {
         );
 
         let facts_ms = facts_start.elapsed().as_millis() as u64;
+        let facts_us = facts_start.elapsed().as_micros() as u64;
 
         // Phase 2: Build base graph (nodes only, no edges) — measure wall-clock time.
         let base_graph_start = Instant::now();
         let mut graph =
             BaseGraphBuilder::build(&facts, input.files, input.root, &mut self.interner);
         let base_graph_ms = base_graph_start.elapsed().as_millis() as u64;
+        let base_graph_us = base_graph_start.elapsed().as_micros() as u64;
+        let pre_resolved_start = Instant::now();
 
         // Phase 3: Run the reducer pipeline — returns per-reducer timing.
         // Convert pre-resolved cache entries to in-memory map before entering
         // the resolve loop. This must happen after interner is populated by
         // fact collection so that new strings don't collide.
-        let pre_resolved_map = self
-            .pre_resolved
-            .as_deref()
-            .map(|entries| Self::materialize_pre_resolved(entries, &mut self.interner));
-
         let plugin_reducers = self
             .plugin_reducers
             .take()
             .unwrap_or_else(PluginReducers::empty);
         let pipeline = compose_pipeline(&self.config, plugin_reducers);
+        let (pre_resolved_map, resolution_stamp) =
+            self.stamped_pre_resolved(input, &facts, &pipeline);
+        let pre_resolved_us = pre_resolved_start.elapsed().as_micros() as u64;
 
+        let reducers_start = Instant::now();
         let pipeline_timing = {
             let mut ctx = ReducerContext {
                 graph: &mut graph,
@@ -367,7 +425,9 @@ impl FactsPipelineBuilder {
             };
             pipeline.execute(&mut ctx, pre_resolved_map.as_ref())
         };
+        let reducers_us = reducers_start.elapsed().as_micros() as u64;
 
+        let assembly_start = Instant::now();
         // Collect parsed files and content hashes from facts before consuming.
         let parsed_files = facts
             .iter()
@@ -398,8 +458,14 @@ impl FactsPipelineBuilder {
             .iter()
             .map(|c| (c.name().to_owned(), 0u64))
             .collect();
+        let assembly_us = assembly_start.elapsed().as_micros() as u64;
 
         let timing = BuildTiming {
+            facts_us,
+            base_graph_us,
+            pre_resolved_us,
+            reducers_us,
+            assembly_us,
             facts_ms,
             facts_parallel_ms: collect_timing.parse_parallel_ms,
             facts_merge_ms: collect_timing.merge_sequential_ms,
@@ -411,6 +477,7 @@ impl FactsPipelineBuilder {
             cache_misses: collect_timing.cache_misses,
             cache_read_us: collect_timing.cache_read_us,
             cache_write_us: collect_timing.cache_write_us,
+            resolution_stamp,
         };
 
         (result, timing)
@@ -463,16 +530,13 @@ impl FactsPipelineBuilder {
             BaseGraphBuilder::build(&facts, input.files, input.root, &mut self.interner);
         let base_graph_ms = base_graph_start.elapsed().as_millis() as u64;
 
-        let pre_resolved_map = self
-            .pre_resolved
-            .as_deref()
-            .map(|entries| Self::materialize_pre_resolved(entries, &mut self.interner));
-
         let plugin_reducers = self
             .plugin_reducers
             .take()
             .unwrap_or_else(PluginReducers::empty);
         let pipeline = compose_pipeline(&self.config, plugin_reducers);
+        let (pre_resolved_map, resolution_stamp) =
+            self.stamped_pre_resolved(input, &facts, &pipeline);
 
         let (pipeline_timing, attribution) = {
             let mut ctx = ReducerContext {
@@ -529,6 +593,8 @@ impl FactsPipelineBuilder {
             cache_misses: collect_timing.cache_misses,
             cache_read_us: collect_timing.cache_read_us,
             cache_write_us: collect_timing.cache_write_us,
+            resolution_stamp,
+            ..BuildTiming::default()
         };
 
         (result, timing, attribution)

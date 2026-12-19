@@ -56,6 +56,7 @@ fn reachability_gc_removes_unreferenced_blobs() {
         extension_index: None,
         topology_bytes: None,
         interner_strings: None,
+        resolution_stamp: None,
     };
     write_manifest(&manifests_dir, &commit, &manifest).unwrap();
 
@@ -92,6 +93,7 @@ fn reachability_gc_no_orphans() {
         extension_index: None,
         topology_bytes: None,
         interner_strings: None,
+        resolution_stamp: None,
     };
     write_manifest(&manifests_dir, &commit, &manifest).unwrap();
 
@@ -131,6 +133,7 @@ fn collect_cache_info_reports_counts() {
         extension_index: None,
         topology_bytes: None,
         interner_strings: None,
+        resolution_stamp: None,
     };
     write_manifest(&manifests_dir, &commit, &manifest).unwrap();
 

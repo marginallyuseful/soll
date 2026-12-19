@@ -57,6 +57,7 @@ fn full_pack_round_trip() {
         extension_index: None,
         topology_bytes: None,
         interner_strings: None,
+        resolution_stamp: None,
     };
     write_manifest(&manifests_dir, &commit, &manifest).unwrap();
 
@@ -113,6 +114,7 @@ fn thin_pack_excludes_base_blobs() {
         extension_index: None,
         topology_bytes: None,
         interner_strings: None,
+        resolution_stamp: None,
     };
     write_manifest(&manifests_dir, &base_commit, &base_manifest).unwrap();
 
@@ -130,6 +132,7 @@ fn thin_pack_excludes_base_blobs() {
         extension_index: None,
         topology_bytes: None,
         interner_strings: None,
+        resolution_stamp: None,
     };
     write_manifest(&manifests_dir, &head_commit, &head_manifest).unwrap();
 

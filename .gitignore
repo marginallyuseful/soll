@@ -18,4 +18,6 @@ docs/plans/.mutants-watermark
 # Local tdd-guard / secrets
 .env
 
+.perf-gate/
+
 crates/integration-tests/fixtures/**/__pycache__/
