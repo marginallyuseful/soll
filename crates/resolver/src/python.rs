@@ -125,9 +125,9 @@ impl<'a> PythonResolver<'a> {
     }
 
     fn resolve_exact(&self, importer: &str, specifier: &str, names: &[&str]) -> Outcome {
-        let mut search = match self.search_module(importer, specifier) {
+        let mut search = match self.search_module(importer, specifier, names) {
             Ok(search) => search,
-            Err(resolution) => return resolution.into(),
+            Err(outcome) => return outcome,
         };
         let target_has_code = search.target_has_code;
         let missing_names: Vec<&str> = names
@@ -136,20 +136,17 @@ impl<'a> PythonResolver<'a> {
             .filter(|name| search.probe(name).is_none())
             .collect();
         match missing_names.first() {
-            Some(name) if !target_has_code => search
-                .miss(
-                    importer,
-                    qualify(specifier, name),
-                    top_level_name(specifier),
-                )
-                .into(),
-            _ => Outcome {
-                portion_modules: missing_names
-                    .iter()
-                    .map(|name| qualify(specifier, name))
-                    .collect(),
-                resolution: search.finish(importer, top_level_name(specifier)),
-            },
+            Some(name) if !target_has_code => search.miss(
+                importer,
+                || qualify(specifier, name),
+                top_level_name(specifier),
+            ),
+            _ => {
+                search
+                    .portion_modules
+                    .extend(missing_names.iter().map(|name| qualify(specifier, name)));
+                search.finish(importer, top_level_name(specifier))
+            }
         }
     }
 
@@ -169,49 +166,46 @@ impl<'a> PythonResolver<'a> {
     }
 
     fn resolve_star_exact(&self, importer: &str, specifier: &str) -> Outcome {
-        let mut search = match self.search_module(importer, specifier) {
+        let mut search = match self.search_module(importer, specifier, &[]) {
             Ok(search) => search,
-            Err(resolution) => return resolution.into(),
+            Err(outcome) => return outcome,
         };
-        let is_package_with_code = search.target_has_code && !search.packages.is_empty();
         if search.target_has_code {
+            if !search.packages.is_empty() {
+                search.portion_modules.push(specifier.to_string());
+            }
             search.add_each_submodule();
         }
-        Outcome {
-            portion_modules: if is_package_with_code {
-                vec![specifier.to_string()]
-            } else {
-                Vec::new()
-            },
-            resolution: search.finish(importer, top_level_name(specifier)),
-        }
+        search.finish(importer, top_level_name(specifier))
     }
 
     fn search_module<'s>(
         &'s self,
         importer: &'s str,
-        specifier: &str,
-    ) -> Result<Search<'s>, PythonResolution> {
+        specifier: &'s str,
+        names: &'s [&'s str],
+    ) -> Result<Search<'s>, Outcome> {
         if specifier.is_empty() {
-            return Err(unresolved(
-                UnresolvedReason::EmptyModuleName,
-                Vec::new(),
-                Vec::new(),
-            ));
+            return Err(
+                unresolved(UnresolvedReason::EmptyModuleName, Vec::new(), Vec::new()).into(),
+            );
         }
         let module_path = specifier.trim_start_matches('.');
         let level = specifier.len() - module_path.len();
         let mut search = if level == 0 {
-            Search::from_roots(self.index, self.roots)
+            Search::from_roots(self.index, self.roots, specifier, names)
         } else {
             match self.relative_packages(importer, level) {
-                Some(packages) => Search::from_packages(self.index, self.roots, packages),
+                Some(packages) => {
+                    Search::from_packages(self.index, self.roots, specifier, names, packages)
+                }
                 None => {
                     return Err(unresolved(
                         UnresolvedReason::BeyondTopLevelPackage,
                         Vec::new(),
                         Vec::new(),
-                    ))
+                    )
+                    .into())
                 }
             }
         };
@@ -220,12 +214,10 @@ impl<'a> PythonResolver<'a> {
             "" => Vec::new(),
             path => path.split('.').collect(),
         };
-        for (position, segment) in segments.iter().enumerate() {
-            if !search.descend(segment) {
-                let dots = &specifier[..level];
-                let module = format!("{dots}{}", segments[..=position].join("."));
-                return Err(search.miss(importer, module, top_level_name(specifier)));
-            }
+        let matched = search.descend_each(&segments);
+        if matched < segments.len() {
+            let module = || dotted_prefix(specifier, matched + 1).to_string();
+            return Err(search.miss(importer, module, top_level_name(specifier)));
         }
         Ok(search)
     }
@@ -256,17 +248,19 @@ impl<'a> PythonResolver<'a> {
     /// Both run the `__main__` module of a package, and an import does not.
     pub fn resolve_main_module(&self, importer: &str, dotted: &str) -> PythonResolution {
         self.or_outside_roots(importer, dotted, |resolver| {
-            resolver.resolve_main_module_exact(importer, dotted).into()
+            resolver.resolve_main_module_exact(importer, dotted)
         })
         .resolution
     }
 
-    fn resolve_main_module_exact(&self, importer: &str, dotted: &str) -> PythonResolution {
-        let mut search = match self.search_module(importer, dotted) {
+    fn resolve_main_module_exact(&self, importer: &str, dotted: &str) -> Outcome {
+        let mut search = match self.search_module(importer, dotted, &[]) {
             Ok(search) => search,
-            Err(resolution) => return resolution,
+            Err(outcome) => return outcome,
         };
-        search.probe(MAIN_MODULE);
+        if search.probe(MAIN_MODULE).is_none() && !search.packages.is_empty() {
+            search.portion_modules.push(qualify(dotted, MAIN_MODULE));
+        }
         search.finish(importer, top_level_name(dotted))
     }
 
@@ -279,23 +273,16 @@ impl<'a> PythonResolver<'a> {
         }
         let segments: Vec<&str> = dotted.split('.').collect();
         let top_level = segments[0];
-        let mut search = Search::from_roots(self.index, self.roots);
-        let matched = segments
-            .iter()
-            .take_while(|segment| search.descend(segment))
-            .count();
-        if matched < segments.len() && !search.target_has_code {
-            return search
-                .miss(importer, segments[..=matched].join("."), top_level)
-                .into();
+        let mut search = Search::from_roots(self.index, self.roots, dotted, &[]);
+        let matched = search.descend_each(&segments);
+        if matched < segments.len() {
+            let module = || dotted_prefix(dotted, matched + 1).to_string();
+            if !search.target_has_code {
+                return search.miss(importer, module, top_level);
+            }
+            search.portion_modules.push(module());
         }
-        Outcome {
-            portion_modules: (matched < segments.len())
-                .then(|| segments[..=matched].join("."))
-                .into_iter()
-                .collect(),
-            resolution: search.finish(importer, top_level),
-        }
+        search.finish(importer, top_level)
     }
 
     fn or_outside_roots(
@@ -304,38 +291,24 @@ impl<'a> PythonResolver<'a> {
         module: &str,
         resolve: impl Fn(&PythonResolver<'_>) -> Outcome,
     ) -> Outcome {
-        let (outcome, candidates) = self.with_outside_roots(importer, module, resolve);
-        if candidates.is_empty() {
-            return outcome;
-        }
-        merge_candidates(outcome.resolution, candidates).into()
-    }
-
-    fn with_outside_roots(
-        &self,
-        importer: &str,
-        module: &str,
-        resolve: impl Fn(&PythonResolver<'_>) -> Outcome,
-    ) -> (Outcome, Vec<PythonResolution>) {
         let outcome = resolve(self);
         let Some(top_level) = absolute_top_level(module).filter(|name| !is_startup_module(name))
         else {
-            return (outcome, Vec::new());
+            return outcome;
         };
-        let mut candidates: Vec<PythonResolution> = self
+        let candidates: Vec<PythonResolution> = self
             .ancestor_directories_with(importer, top_level)
             .iter()
             .map(|directory| {
                 resolve(&PythonResolver::new(self.index, slice::from_ref(directory))).resolution
             })
             .filter(|candidate| !matches!(candidate, PythonResolution::External { .. }))
+            .chain(self.resolve_anywhere(top_level, &outcome.portion_modules, &resolve))
             .collect();
-        if can_miss_a_portion_outside_roots(&outcome.resolution)
-            || !outcome.portion_modules.is_empty()
-        {
-            candidates.extend(self.resolve_anywhere(top_level, &outcome.portion_modules, &resolve));
+        if candidates.is_empty() {
+            return outcome;
         }
-        (outcome, candidates)
+        merge_candidates(outcome.resolution, candidates).into()
     }
 
     fn or_absolute_names(
@@ -349,21 +322,18 @@ impl<'a> PythonResolver<'a> {
             resolution,
             portion_modules,
         } = outcome;
-        if !specifier.starts_with('.')
-            || !(is_missing_module(&resolution) || !portion_modules.is_empty())
-        {
+        if !specifier.starts_with('.') || portion_modules.is_empty() {
             return resolution;
         }
-        let misses = is_missing_module(&resolution);
-        let candidates: Vec<PythonResolution> = absolute_names(importer, specifier)
+        let candidates: Vec<PythonResolution> = entry_packages(importer, specifier)
             .into_iter()
-            .flat_map(|(entry, absolute)| {
-                if misses {
-                    self.candidates_of_missing_name(importer, entry, &absolute, &resolve)
-                } else {
-                    let required = rebase_modules(&portion_modules, specifier, &absolute);
-                    self.candidates_of_portion(entry, &absolute, &required, &resolve)
-                }
+            .flat_map(|(entry, package)| {
+                let absolute = absolute_name(&package, specifier);
+                let required: Vec<String> = portion_modules
+                    .iter()
+                    .map(|module| absolute_name(&package, module))
+                    .collect();
+                self.candidates_of_entry(entry, &absolute, &required, &resolve)
             })
             .filter(|candidate| !matches!(candidate, PythonResolution::External { .. }))
             .collect();
@@ -373,7 +343,7 @@ impl<'a> PythonResolver<'a> {
         merge_candidates(resolution, candidates)
     }
 
-    fn candidates_of_portion(
+    fn candidates_of_entry(
         &self,
         entry: &str,
         absolute: &str,
@@ -384,32 +354,10 @@ impl<'a> PythonResolver<'a> {
         if is_startup_module(top_level) {
             return Vec::new();
         }
-        let own = (!self.is_root(entry)).then(|| resolve(self, absolute).resolution);
+        let own = (!self.is_root(entry) && self.roots_have(top_level))
+            .then(|| resolve(self, absolute).resolution);
         let outside_roots =
             self.resolve_anywhere(top_level, required, |resolver| resolve(resolver, absolute));
-        own.into_iter().chain(outside_roots).collect()
-    }
-
-    fn candidates_of_missing_name(
-        &self,
-        importer: &str,
-        entry: &str,
-        absolute: &str,
-        resolve: &impl Fn(&PythonResolver<'_>, &str) -> Outcome,
-    ) -> Vec<PythonResolution> {
-        let is_root = self.is_root(entry);
-        let top_level = top_level_name(absolute);
-        if is_root
-            && !self
-                .index
-                .directories_with(top_level)
-                .any(|directory| !self.is_root(directory))
-        {
-            return Vec::new();
-        }
-        let (outcome, outside_roots) =
-            self.with_outside_roots(importer, absolute, |resolver| resolve(resolver, absolute));
-        let own = (!is_root).then_some(outcome.resolution);
         own.into_iter().chain(outside_roots).collect()
     }
 
@@ -429,6 +377,9 @@ impl<'a> PythonResolver<'a> {
         portion_modules: &[String],
         resolve: impl Fn(&PythonResolver<'_>) -> Outcome,
     ) -> Option<PythonResolution> {
+        if portion_modules.is_empty() {
+            return None;
+        }
         let roots = self.directories_outside_roots_with(top_level, portion_modules);
         if roots.is_empty() {
             return None;
@@ -452,10 +403,9 @@ impl<'a> PythonResolver<'a> {
             .directories_with(top_level)
             .filter(|directory| !self.is_root(directory))
             .filter(|directory| {
-                portion_modules.is_empty()
-                    || portion_modules
-                        .iter()
-                        .any(|module| has_module(self.index, directory, module))
+                portion_modules
+                    .iter()
+                    .any(|module| has_module(self.index, directory, module))
             })
             .map(str::to_string)
             .collect();
@@ -466,6 +416,12 @@ impl<'a> PythonResolver<'a> {
 
     fn is_root(&self, directory: &str) -> bool {
         self.roots.iter().any(|root| root == directory)
+    }
+
+    fn roots_have(&self, name: &str) -> bool {
+        self.roots
+            .iter()
+            .any(|root| self.index.lookup(root, name).is_some())
     }
 
     fn relative_packages<'s>(&'s self, importer: &'s str, level: usize) -> Option<Vec<&'s str>> {
@@ -504,11 +460,14 @@ impl From<PythonResolution> for Outcome {
 struct Search<'s> {
     index: &'s PythonModuleIndex,
     roots: &'s [String],
+    specifier: &'s str,
+    names: &'s [&'s str],
     packages: Vec<&'s str>,
     files: BTreeSet<&'s str>,
     compiled: BTreeSet<&'s str>,
     is_first_party: bool,
     target_has_code: bool,
+    portion_modules: Vec<String>,
 }
 
 #[derive(Default)]
@@ -518,35 +477,79 @@ struct Matched<'s> {
 }
 
 impl<'s> Search<'s> {
-    fn from_roots(index: &'s PythonModuleIndex, roots: &'s [String]) -> Self {
+    fn from_roots(
+        index: &'s PythonModuleIndex,
+        roots: &'s [String],
+        specifier: &'s str,
+        names: &'s [&'s str],
+    ) -> Self {
         Self {
             index,
             roots,
+            specifier,
+            names,
             packages: roots.iter().map(String::as_str).collect(),
             files: BTreeSet::new(),
             compiled: BTreeSet::new(),
             is_first_party: false,
             target_has_code: false,
+            portion_modules: Vec::new(),
         }
     }
 
     fn from_packages(
         index: &'s PythonModuleIndex,
         roots: &'s [String],
+        specifier: &'s str,
+        names: &'s [&'s str],
         packages: Vec<&'s str>,
     ) -> Self {
         let target_has_code = packages
             .iter()
             .any(|package| is_regular_package(index, package));
-        Self {
+        let mut search = Self {
             index,
             roots,
+            specifier,
+            names,
             packages,
             files: BTreeSet::new(),
             compiled: BTreeSet::new(),
             is_first_party: true,
             target_has_code,
+            portion_modules: Vec::new(),
+        };
+        if !target_has_code {
+            search.portion_modules = search.first_modules(top_level_name(specifier));
         }
+        search
+    }
+
+    fn first_modules(&self, top_level: &str) -> Vec<String> {
+        if !self.specifier.starts_with('.') {
+            return vec![top_level.to_string()];
+        }
+        let is_only_dots = self.specifier.trim_start_matches('.').is_empty();
+        match (is_only_dots, self.names) {
+            (false, _) => vec![first_module(self.specifier).to_string()],
+            (true, []) => vec![self.specifier.to_string()],
+            (true, names) => names
+                .iter()
+                .map(|name| qualify(self.specifier, name))
+                .collect(),
+        }
+    }
+
+    fn descend_each(&mut self, segments: &[&str]) -> usize {
+        let mut matched = 0;
+        while matched < segments.len() && self.descend(segments[matched]) {
+            matched += 1;
+            if !self.target_has_code && self.portion_modules.is_empty() {
+                self.portion_modules
+                    .push(dotted_prefix(self.specifier, matched).to_string());
+            }
+        }
+        matched
     }
 
     fn descend(&mut self, name: &str) -> bool {
@@ -597,27 +600,43 @@ impl<'s> Search<'s> {
         }
     }
 
-    fn miss(self, importer: &str, module: String, top_level: &str) -> PythonResolution {
+    fn miss(self, importer: &str, module: impl FnOnce() -> String, top_level: &str) -> Outcome {
+        let portion_modules = self.first_modules(top_level);
         if !self.is_first_party {
-            return external(top_level);
+            return Outcome {
+                resolution: external(top_level),
+                portion_modules,
+            };
         }
         let importer_packages = package_chain(self.index, self.roots, importer);
         let files = after_importer(importer, &importer_packages, self.files);
         let compiled = after_importer(importer, &importer_packages, self.compiled);
-        unresolved(UnresolvedReason::MissingModule { module }, files, compiled)
+        let module = module();
+        Outcome {
+            resolution: unresolved(UnresolvedReason::MissingModule { module }, files, compiled),
+            portion_modules,
+        }
     }
 
-    fn finish(self, importer: &str, top_level: &str) -> PythonResolution {
+    fn finish(self, importer: &str, top_level: &str) -> Outcome {
+        let portion_modules = self.portion_modules;
         if !self.is_first_party {
-            return external(top_level);
+            return Outcome {
+                resolution: external(top_level),
+                portion_modules,
+            };
         }
         let importer_packages = package_chain(self.index, self.roots, importer);
         let files = after_importer(importer, &importer_packages, self.files);
         let paths = after_importer(importer, &importer_packages, self.compiled);
-        if paths.is_empty() {
+        let resolution = if paths.is_empty() {
             PythonResolution::Files(files)
         } else {
             PythonResolution::Compiled { paths, files }
+        };
+        Outcome {
+            resolution,
+            portion_modules,
         }
     }
 }
@@ -705,37 +724,40 @@ fn relative_base(importer: &str, level: usize) -> Option<&str> {
     Some(base)
 }
 
-fn rebase_modules(modules: &[String], specifier: &str, absolute: &str) -> Vec<String> {
-    modules
-        .iter()
-        .filter_map(|module| module.strip_prefix(specifier))
-        .map(|tail| match tail.trim_start_matches('.') {
-            "" => absolute.to_string(),
-            tail => format!("{absolute}.{tail}"),
-        })
-        .collect()
-}
-
-fn absolute_names<'i>(importer: &'i str, specifier: &str) -> Vec<(&'i str, String)> {
-    let module_path = specifier.trim_start_matches('.');
-    let level = specifier.len() - module_path.len();
+fn entry_packages<'i>(importer: &'i str, specifier: &str) -> Vec<(&'i str, String)> {
+    let level = specifier.len() - specifier.trim_start_matches('.').len();
     let Some(base) = relative_base(importer, level) else {
         return Vec::new();
     };
     std::iter::successors(parent_directory(base), |&directory| {
         parent_directory(directory)
     })
-    .filter_map(|entry| Some((entry, path_below(base, entry)?)))
-    .map(|(entry, package)| {
-        let package = package.replace('/', ".");
-        let name = if module_path.is_empty() {
-            package
-        } else {
-            format!("{package}.{module_path}")
-        };
-        (entry, name)
-    })
+    .filter_map(|entry| Some((entry, path_below(base, entry)?.replace('/', "."))))
     .collect()
+}
+
+fn absolute_name(package: &str, relative: &str) -> String {
+    match relative.trim_start_matches('.') {
+        "" => package.to_string(),
+        module_path => format!("{package}.{module_path}"),
+    }
+}
+
+fn first_module(specifier: &str) -> &str {
+    let dots = specifier.len() - specifier.trim_start_matches('.').len();
+    let end = specifier[dots..]
+        .find(['.', ':'])
+        .map_or(specifier.len(), |length| dots + length);
+    &specifier[..end]
+}
+
+fn dotted_prefix(specifier: &str, names: usize) -> &str {
+    let dots = specifier.len() - specifier.trim_start_matches('.').len();
+    let end = specifier[dots..]
+        .match_indices('.')
+        .nth(names.saturating_sub(1))
+        .map_or(specifier.len(), |(position, _)| dots + position);
+    &specifier[..end]
 }
 
 fn has_module(index: &PythonModuleIndex, directory: &str, module: &str) -> bool {
@@ -797,20 +819,6 @@ fn outside_roots(files: Vec<String>, compiled: Vec<String>) -> PythonResolution 
 
 fn absolute_top_level(module: &str) -> Option<&str> {
     (!module.starts_with('.')).then(|| top_level_name(module))
-}
-
-fn is_missing_module(resolution: &PythonResolution) -> bool {
-    matches!(
-        resolution,
-        PythonResolution::Unresolved {
-            reason: UnresolvedReason::MissingModule { .. },
-            ..
-        }
-    )
-}
-
-fn can_miss_a_portion_outside_roots(resolution: &PythonResolution) -> bool {
-    matches!(resolution, PythonResolution::External { .. }) || is_missing_module(resolution)
 }
 
 fn merge_candidates(
