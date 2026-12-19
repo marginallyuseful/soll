@@ -2643,6 +2643,110 @@ mod python_resolver {
             );
         }
 
+        fn repository_with_a_portion_in_two_directories_outside_the_roots(
+            extra: &[&str],
+        ) -> Repository {
+            let mut tracked = vec![
+                "plugins/acme/__init__.py",
+                "plugins/acme/core.py",
+                "plugins/acme/ext.py",
+                "src/acme/__init__.py",
+                "tools/acme/ext.py",
+            ];
+            tracked.extend_from_slice(extra);
+            repository(&tracked, &["", "src"])
+        }
+
+        fn each_form_of_a_relative_import_of_ext(
+            repository: &Repository,
+            importer: &str,
+        ) -> [PythonResolution; 4] {
+            [
+                repository.resolve(importer, ".", &["ext"]),
+                repository.resolve_star(importer, ".ext"),
+                repository.resolve(importer, ".ext", &["V"]),
+                repository.resolve_module_target(importer, ".ext"),
+            ]
+        }
+
+        #[test]
+        fn relative_import_outside_the_roots_adds_the_portion_that_the_absolute_import_finds() {
+            let repository = repository_with_a_portion_in_two_directories_outside_the_roots(&[]);
+            let expected = files(&[
+                "plugins/acme/ext.py",
+                "src/acme/__init__.py",
+                "tools/acme/ext.py",
+            ]);
+
+            for resolution in
+                each_form_of_a_relative_import_of_ext(&repository, "plugins/acme/core.py")
+            {
+                assert_eq!(resolution, expected);
+            }
+        }
+
+        #[test]
+        fn relative_import_outside_the_roots_keeps_out_a_portion_behind_the_module_of_the_roots() {
+            let repository = repository_with_a_portion_in_two_directories_outside_the_roots(&[
+                "src/acme/ext.py",
+            ]);
+            let expected = files(&[
+                "plugins/acme/ext.py",
+                "src/acme/__init__.py",
+                "src/acme/ext.py",
+            ]);
+
+            for resolution in
+                each_form_of_a_relative_import_of_ext(&repository, "plugins/acme/core.py")
+            {
+                assert_eq!(resolution, expected);
+            }
+        }
+
+        #[test]
+        fn relative_import_below_a_root_adds_the_portion_that_the_absolute_import_finds() {
+            let repository = repository(
+                &[
+                    "src/acme/__init__.py",
+                    "src/x/acme/__init__.py",
+                    "src/x/acme/core.py",
+                    "src/x/acme/ext.py",
+                    "tools/acme/ext.py",
+                ],
+                &["", "src"],
+            );
+
+            for resolution in
+                each_form_of_a_relative_import_of_ext(&repository, "src/x/acme/core.py")
+            {
+                assert!(
+                    paths(&resolution).contains("tools/acme/ext.py"),
+                    "{resolution:?}"
+                );
+            }
+        }
+
+        #[test]
+        fn relative_from_import_of_a_namespace_directory_adds_the_package_that_the_absolute_import_finds(
+        ) {
+            let repository = repository(
+                &[
+                    "plugins/acme/__init__.py",
+                    "plugins/acme/core.py",
+                    "plugins/acme/sub/__init__.py",
+                    "src/acme/__init__.py",
+                    "src/acme/sub/x.py",
+                    "tools/acme/sub/__init__.py",
+                ],
+                &["", "src"],
+            );
+
+            assert!(
+                paths(&repository.resolve("plugins/acme/core.py", ".", &["sub"]))
+                    .contains("tools/acme/sub/__init__.py")
+            );
+        }
+
         #[test]
         fn leaves_a_relative_miss_unchanged_when_a_sibling_package_has_the_same_name() {
             let repository = repository(
