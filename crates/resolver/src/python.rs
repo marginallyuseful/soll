@@ -10,9 +10,11 @@ use std::fmt;
 use icu_normalizer::ComposingNormalizerBorrowed;
 
 use crate::python_index::{module_name, split_parent, ModuleCandidates, PythonModuleIndex};
+use crate::python_stdlib::is_standard_library_module;
 
 const PACKAGE_INIT: &str = "__init__";
 const MAIN_MODULE: &str = "__main__";
+const SKIPPED_DIRECTORY_NAMES: [&str; 2] = ["site-packages", "node_modules"];
 
 /// The result of one Python import.
 ///
@@ -29,6 +31,7 @@ pub enum PythonResolution {
         files: Vec<String>,
     },
     /// No root has code for the top-level name, so an installed package supplies it.
+    /// A package of that name below a directory that is not a root gives `Unresolved` instead.
     External { top_level: String },
     /// The import points into the repository, but no tracked module matches.
     /// `files` has the `.py` files that Python runs before the import fails.
@@ -107,7 +110,8 @@ impl<'a> PythonResolver<'a> {
     pub fn resolve(&self, importer: &str, specifier: &str, names: &[&str]) -> PythonResolution {
         let names: Vec<Cow<'_, str>> = names.iter().map(|name| nfkc(name)).collect();
         let names: Vec<&str> = names.iter().map(AsRef::as_ref).collect();
-        self.resolve_exact(importer, &nfkc(specifier), &names)
+        let specifier = nfkc(specifier);
+        self.or_outside_roots(|resolver| resolver.resolve_exact(importer, &specifier, &names))
     }
 
     fn resolve_exact(&self, importer: &str, specifier: &str, names: &[&str]) -> PythonResolution {
@@ -137,14 +141,18 @@ impl<'a> PythonResolver<'a> {
     /// So the result also has each direct submodule of the package.
     pub fn resolve_star(&self, importer: &str, specifier: &str) -> PythonResolution {
         let specifier = nfkc(specifier);
-        let mut search = match self.search_module(importer, &specifier) {
+        self.or_outside_roots(|resolver| resolver.resolve_star_exact(importer, &specifier))
+    }
+
+    fn resolve_star_exact(&self, importer: &str, specifier: &str) -> PythonResolution {
+        let mut search = match self.search_module(importer, specifier) {
             Ok(search) => search,
             Err(resolution) => return resolution,
         };
         if search.target_has_code {
             search.add_each_submodule();
         }
-        search.finish(importer, top_level_name(&specifier))
+        search.finish(importer, top_level_name(specifier))
     }
 
     fn search_module<'s>(
@@ -201,16 +209,20 @@ impl<'a> PythonResolver<'a> {
         dotted: &str,
         kind: StringTargetKind,
     ) -> PythonResolution {
-        match kind {
-            StringTargetKind::Module => self.resolve_exact(importer, dotted, &[]),
-            StringTargetKind::Attribute => self.resolve_attribute_target(importer, dotted),
-        }
+        self.or_outside_roots(|resolver| match kind {
+            StringTargetKind::Module => resolver.resolve_exact(importer, dotted, &[]),
+            StringTargetKind::Attribute => resolver.resolve_attribute_target(importer, dotted),
+        })
     }
 
     /// Resolves the target of `python -m <dotted>` or `runpy.run_module(<dotted>)`.
     ///
     /// Both run the `__main__` module of a package, and an import does not.
     pub fn resolve_main_module(&self, importer: &str, dotted: &str) -> PythonResolution {
+        self.or_outside_roots(|resolver| resolver.resolve_main_module_exact(importer, dotted))
+    }
+
+    fn resolve_main_module_exact(&self, importer: &str, dotted: &str) -> PythonResolution {
         let mut search = match self.search_module(importer, dotted) {
             Ok(search) => search,
             Err(resolution) => return resolution,
@@ -237,6 +249,47 @@ impl<'a> PythonResolver<'a> {
             return search.miss(importer, segments[..=matched].join("."), top_level);
         }
         search.finish(importer, top_level)
+    }
+
+    fn or_outside_roots(
+        &self,
+        resolve: impl Fn(&PythonResolver<'_>) -> PythonResolution,
+    ) -> PythonResolution {
+        let resolution = resolve(self);
+        let PythonResolution::External { top_level } = &resolution else {
+            return resolution;
+        };
+        let roots = self.roots_of_packages_outside_roots(top_level);
+        if roots.is_empty() {
+            return resolution;
+        }
+        match resolve(&PythonResolver::new(self.index, &roots)) {
+            PythonResolution::Files(files) => outside_roots(files, Vec::new()),
+            PythonResolution::Compiled { paths, files } => outside_roots(files, paths),
+            PythonResolution::Unresolved {
+                files, compiled, ..
+            } => outside_roots(files, compiled),
+            PythonResolution::External { .. } => resolution,
+        }
+    }
+
+    fn roots_of_packages_outside_roots(&self, top_level: &str) -> Vec<String> {
+        if is_standard_library_module(top_level) {
+            return Vec::new();
+        }
+        let mut roots: Vec<String> = self
+            .index
+            .directories_named(top_level)
+            .filter(|directory| {
+                is_regular_package(self.index, directory) && !is_in_skipped_directory(directory)
+            })
+            .map(|directory| split_parent(directory).0)
+            .filter(|parent| !self.roots.iter().any(|root| root == parent))
+            .map(str::to_string)
+            .collect();
+        roots.sort_unstable();
+        roots.dedup();
+        roots
     }
 
     fn relative_packages<'s>(&'s self, importer: &'s str, level: usize) -> Option<Vec<&'s str>> {
@@ -490,6 +543,16 @@ fn unresolved(
         files,
         compiled,
     }
+}
+
+fn outside_roots(files: Vec<String>, compiled: Vec<String>) -> PythonResolution {
+    unresolved(UnresolvedReason::PackageOutsideRoots, files, compiled)
+}
+
+fn is_in_skipped_directory(directory: &str) -> bool {
+    directory
+        .split('/')
+        .any(|name| name.starts_with('.') || SKIPPED_DIRECTORY_NAMES.contains(&name))
 }
 
 fn external(top_level: &str) -> PythonResolution {

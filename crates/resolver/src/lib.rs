@@ -20,6 +20,7 @@ pub mod php_index;
 pub mod pnpm_discovery;
 pub mod python;
 pub mod python_index;
+mod python_stdlib;
 pub mod rust;
 pub mod tsconfig;
 pub mod types;

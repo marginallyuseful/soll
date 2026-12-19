@@ -88,6 +88,7 @@ impl ModuleCandidates {
 #[derive(Debug, Default)]
 pub struct PythonModuleIndex {
     directories: FxHashMap<String, FxHashMap<String, ModuleCandidates>>,
+    directories_by_name: FxHashMap<String, Vec<String>>,
 }
 
 impl PythonModuleIndex {
@@ -108,6 +109,14 @@ impl PythonModuleIndex {
 
     pub(crate) fn lookup(&self, directory: &str, name: &str) -> Option<&ModuleCandidates> {
         self.directories.get(directory)?.get(name)
+    }
+
+    pub(crate) fn directories_named(&self, name: &str) -> impl Iterator<Item = &str> {
+        self.directories_by_name
+            .get(name)
+            .into_iter()
+            .flatten()
+            .map(String::as_str)
     }
 
     pub(crate) fn module_names(&self, directory: &str) -> impl Iterator<Item = &str> {
@@ -141,6 +150,10 @@ impl PythonModuleIndex {
                 return;
             }
             candidates.directory = Some(current.to_string());
+            self.directories_by_name
+                .entry(name.to_string())
+                .or_default()
+                .push(current.to_string());
             current = parent;
         }
     }
