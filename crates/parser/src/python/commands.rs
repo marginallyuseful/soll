@@ -5,6 +5,7 @@ use super::extract::span_of;
 use super::literals::is_module_name;
 use super::paths::{literal_path, PathEval, PathValue};
 use super::syntax::{named_children, text, unwrap_parentheses, Args};
+use super::values::{python_escape, Escape};
 
 const LIST_MUTATORS: &[&str] = &["append", "extend", "insert"];
 use super::{
@@ -85,11 +86,7 @@ enum Directory<'t> {
 enum Token<'t> {
     Literal(String),
     Expression(Node<'t>),
-    Joined {
-        whole: Node<'t>,
-        base: Node<'t>,
-        suffix: String,
-    },
+    Word(Vec<Piece<'t>>),
     Separator(Operator),
 }
 
@@ -101,9 +98,17 @@ enum CdTarget {
 
 const MAX_CD_WORDS: usize = 4;
 
+const MAX_SHELL_DEPTH: usize = 8;
+
 const COMMAND_KEYWORDS: &[&str] = &[
     "{", "if", "then", "else", "elif", "do", "while", "until", "!",
 ];
+
+#[derive(Clone, Copy)]
+struct Nesting {
+    shell: bool,
+    depth: usize,
+}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Operator {
@@ -123,6 +128,7 @@ enum Command<'t> {
     Unknown,
 }
 
+#[derive(Clone)]
 enum Piece<'t> {
     Text(String),
     Expression(Node<'t>),
@@ -137,45 +143,50 @@ enum OptionCluster {
 #[derive(Default)]
 struct Word<'t> {
     text: String,
-    prefix: Option<String>,
-    expressions: Vec<Node<'t>>,
+    pieces: Vec<Piece<'t>>,
     started: bool,
 }
 
 impl<'t> Word<'t> {
     fn push_expression(&mut self, node: Node<'t>) {
-        if self.expressions.is_empty() {
-            self.prefix = Some(self.text.clone());
-        }
-        self.expressions.push(node);
+        self.pieces.push(Piece::Expression(node));
         self.started = true;
     }
 
-    fn finish(&mut self, whole: Node<'t>) -> Vec<Token<'t>> {
+    fn push_character(&mut self, character: char) {
+        self.text.push(character);
+        match self.pieces.last_mut() {
+            Some(Piece::Text(text)) => text.push(character),
+            _ => self.pieces.push(Piece::Text(character.to_string())),
+        }
+        self.started = true;
+    }
+
+    fn has_expressions(&self) -> bool {
+        self.pieces
+            .iter()
+            .any(|piece| matches!(piece, Piece::Expression(_)))
+    }
+
+    fn finish(&mut self) -> Vec<Token<'t>> {
         let mut word = std::mem::take(self);
         if !word.started {
             return Vec::new();
         }
-        let operator = word
-            .prefix
-            .take_if(|prefix| is_redirection_operator(prefix));
-        let mut tokens: Vec<Token<'t>> = operator.iter().cloned().map(Token::Literal).collect();
-        if let Some(operator) = operator {
-            word.text.drain(..operator.len());
-            word.prefix = Some(String::new());
+        if !word.has_expressions() {
+            return vec![Token::Literal(word.text)];
         }
-        tokens.push(match (word.expressions.as_slice(), word.prefix) {
-            ([], _) => Token::Literal(word.text),
-            ([single], _) if word.text.is_empty() => Token::Expression(*single),
-            ([single], Some(prefix)) if prefix.is_empty() && word.text.starts_with('/') => {
-                Token::Joined {
-                    whole,
-                    base: *single,
-                    suffix: word.text,
-                }
+        let mut tokens = Vec::new();
+        if let Some(Piece::Text(prefix)) = word.pieces.first() {
+            if is_redirection_operator(prefix) {
+                tokens.push(Token::Literal(prefix.clone()));
+                word.pieces.remove(0);
             }
-            (_, Some(prefix)) if is_python_name(&prefix) => Token::Literal(prefix),
-            _ => Token::Expression(whole),
+        }
+        tokens.push(match word.pieces.as_slice() {
+            [Piece::Expression(single)] => Token::Expression(*single),
+            [Piece::Text(prefix), ..] if is_python_name(prefix) => Token::Literal(prefix.clone()),
+            _ => Token::Word(word.pieces),
         });
         tokens
     }
@@ -207,25 +218,29 @@ impl<'t> Extractor<'_, 't> {
                     .get(0, "args")
                     .or_else(|| args.get(0, "command"))
                     .or_else(|| args.get(0, "cmd"));
-                self.scan_command_node(call, command, args.opaque, cwd, chain);
-                if let Some(script) =
-                    command.and_then(|command| self.shell_list_script(command, args))
+                self.scan_command_node(call, command, args.opaque, cwd, chain, 0);
+                if let Some((script, scope)) =
+                    command.and_then(|command| self.shell_list_script(command, args, chain))
                 {
-                    self.scan_command_node(call, Some(script), false, cwd, chain);
+                    self.scan_command_node(call, Some(script), false, cwd, &chain[..scope], 0);
                 }
             }
             CommandSource::ArgvList { index } => {
                 let argv = args
                     .get(*index, "args")
                     .or_else(|| args.get(*index, "argv"));
-                self.scan_command_node(call, argv, args.opaque, cwd, chain);
+                self.scan_command_node(call, argv, args.opaque, cwd, chain, 0);
             }
             CommandSource::Positional { skip } => {
                 let tokens: Vec<Token<'t>> = (*skip..args.positional_count())
                     .filter_map(|index| args.get(index, ""))
                     .map(|node| self.token_of(node, chain))
                     .collect();
-                self.scan_command(call, &tokens, args.opaque, false, cwd, chain);
+                let nesting = Nesting {
+                    shell: false,
+                    depth: 0,
+                };
+                self.scan_command(call, &tokens, args.opaque, nesting, cwd, chain);
             }
         }
     }
@@ -237,6 +252,7 @@ impl<'t> Extractor<'_, 't> {
         opaque: bool,
         cwd: &Directory<'t>,
         chain: &[ScopeRef<'t>],
+        depth: usize,
     ) {
         let Some(node) = node else {
             if opaque {
@@ -251,7 +267,8 @@ impl<'t> Extractor<'_, 't> {
                 opaque,
                 shell,
             } => {
-                self.scan_command(call, &tokens, opaque, shell, cwd, chain);
+                let nesting = Nesting { shell, depth };
+                self.scan_command(call, &tokens, opaque, nesting, cwd, chain);
                 shell
             }
             Command::Unknown => {
@@ -265,10 +282,11 @@ impl<'t> Extractor<'_, 't> {
         }
     }
 
-    fn has_subprocess_site(&self, call: Node<'t>) -> bool {
+    fn has_site_of_class(&self, call: Node<'t>, class: &PythonSiteClass) -> bool {
         let start = span_of(call).start;
         self.sites.iter().any(|site| {
             site.start == start
+                && site.class.as_ref() == Some(class)
                 && matches!(
                     site.kind,
                     PythonSiteKind::SubprocessUnresolved | PythonSiteKind::ComputedMainModule
@@ -276,27 +294,42 @@ impl<'t> Extractor<'_, 't> {
         })
     }
 
-    fn shell_list_script(&self, command: Node<'t>, args: &Args<'t>) -> Option<Node<'t>> {
+    fn shell_list_script(
+        &self,
+        command: Node<'t>,
+        args: &Args<'t>,
+        chain: &[ScopeRef<'t>],
+    ) -> Option<(Node<'t>, usize)> {
         let shell = args.keyword("shell")?;
         let is_false = ["False", "None", "0"].contains(&text(shell, self.analysis.source));
         let command = unwrap_parentheses(command);
+        let (command, scope) = match command.kind() {
+            "identifier" => self
+                .analysis
+                .single_assignment(command, chain)
+                .map(|(found_at, value)| (unwrap_parentheses(value), found_at + 1))?,
+            _ => (command, chain.len()),
+        };
         if is_false || !matches!(command.kind(), "list" | "tuple") {
             return None;
         }
-        named_children(command).into_iter().next()
+        let script = named_children(command).into_iter().next()?;
+        Some((script, scope))
     }
 
     fn computed_part_records(&mut self, call: Node<'t>, node: Node<'t>, chain: &[ScopeRef<'t>]) {
         for (part, scope) in self.computed_parts(node, chain.len(), chain, 0) {
             let chain = &chain[..scope];
-            let mut paths: Vec<PathValue> = self.f_string_path(part, chain).into_iter().collect();
+            let mut paths: Vec<PathValue> =
+                self.string_word_path(part, chain).into_iter().collect();
             match self.analysis.eval_path(part, chain, 0) {
                 PathEval::Repo(path) => paths.push(path),
                 PathEval::External => {}
                 PathEval::Unknown if paths.is_empty() => {
                     let is_computed = self.analysis.const_string(part, chain, 0).is_none();
-                    if is_computed && !self.has_subprocess_site(call) {
-                        self.unbounded_subprocess_site(call);
+                    let class = self.param_class(part, chain);
+                    if is_computed && !self.has_site_of_class(call, &class) {
+                        self.push_site(call, PythonSiteKind::SubprocessUnresolved, Some(class));
                     }
                 }
                 PathEval::Unknown => {}
@@ -457,7 +490,7 @@ impl<'t> Extractor<'_, 't> {
         let node = unwrap_parentheses(node);
         if let Some(literal) = self.analysis.const_string(node, chain, 0) {
             return Command::Tokens {
-                tokens: shell_tokens(vec![Piece::Text(literal)], node),
+                tokens: shell_tokens(vec![Piece::Text(literal)]),
                 opaque: false,
                 shell: true,
             };
@@ -472,7 +505,7 @@ impl<'t> Extractor<'_, 't> {
                 shell: false,
             },
             "string" => Command::Tokens {
-                tokens: shell_tokens(self.interpolation_pieces(node), node),
+                tokens: shell_tokens(self.interpolation_pieces(node)),
                 opaque: false,
                 shell: true,
             },
@@ -537,18 +570,17 @@ impl<'t> Extractor<'_, 't> {
             .is_some_and(|start| text(start, self.analysis.source).contains(['r', 'R']));
         named_children(node)
             .into_iter()
-            .filter_map(|part| match part.kind() {
-                "string_content" => Some(Piece::Text(decoded(
-                    text(part, self.analysis.source),
-                    is_raw,
-                ))),
-                "escape_interpolation" => Some(Piece::Text(
+            .flat_map(|part| match part.kind() {
+                "string_content" => decoded(text(part, self.analysis.source), is_raw, part),
+                "escape_interpolation" => vec![Piece::Text(
                     text(part, self.analysis.source).chars().take(1).collect(),
-                )),
+                )],
                 "interpolation" => part
                     .child_by_field_name("expression")
-                    .map(Piece::Expression),
-                _ => None,
+                    .map(Piece::Expression)
+                    .into_iter()
+                    .collect(),
+                _ => Vec::new(),
             })
             .collect()
     }
@@ -560,7 +592,7 @@ impl<'t> Extractor<'_, 't> {
                 .analysis
                 .dotted_names(*node)
                 .is_some_and(|names| is_exactly(&names, &["sys", "executable"])),
-            Token::Joined { .. } | Token::Separator(_) => false,
+            Token::Word(_) | Token::Separator(_) => false,
         }
     }
 
@@ -569,7 +601,7 @@ impl<'t> Extractor<'_, 't> {
         call: Node<'t>,
         tokens: &[Token<'t>],
         opaque: bool,
-        shell: bool,
+        nesting: Nesting,
         cwd: &Directory<'t>,
         chain: &[ScopeRef<'t>],
     ) {
@@ -577,8 +609,8 @@ impl<'t> Extractor<'_, 't> {
             self.unbounded_subprocess_site(call);
             return;
         }
-        if !shell {
-            return self.scan_segment(call, tokens, opaque, false, cwd, chain);
+        if !nesting.shell {
+            return self.scan_segment(call, tokens, opaque, nesting, cwd, chain);
         }
         let segments = segments(tokens);
         let last = segments
@@ -589,10 +621,7 @@ impl<'t> Extractor<'_, 't> {
         for (index, (segment, _)) in segments.into_iter().enumerate() {
             let is_opaque = opaque && index == last;
             let keywords = leading_keywords(segment);
-            let (command, redirection_targets) = match shell {
-                true => without_redirections(&segment[keywords..]),
-                false => (segment[keywords..].to_vec(), Vec::new()),
-            };
+            let (command, redirection_targets) = without_redirections(&segment[keywords..]);
             let taken: Vec<Token<'t>> = segment[..keywords]
                 .iter()
                 .cloned()
@@ -612,7 +641,7 @@ impl<'t> Extractor<'_, 't> {
                 targets.push(self.cd_target(call, arguments, chain));
             } else if !command.is_empty() {
                 for directory in self.directories(call, cwd, &targets) {
-                    self.scan_segment(call, &command, is_opaque, true, &directory, chain);
+                    self.scan_segment(call, &command, is_opaque, nesting, &directory, chain);
                 }
             }
         }
@@ -664,11 +693,19 @@ impl<'t> Extractor<'_, 't> {
                 PathEval::Repo(target) => CdTarget::Path(target),
                 _ => CdTarget::External,
             },
-            Some(Token::Expression(target) | Token::Joined { whole: target, .. }) => {
+            Some(Token::Expression(target)) => {
                 let class = self.param_class(*target, chain);
                 self.push_site(call, PythonSiteKind::SubprocessUnresolved, Some(class));
                 CdTarget::Unknown
             }
+            Some(Token::Word(pieces)) => match self.word_path(pieces, chain) {
+                PathEval::Repo(target) => CdTarget::Path(target),
+                PathEval::External => CdTarget::External,
+                PathEval::Unknown => {
+                    self.word_site(call, pieces, chain);
+                    CdTarget::Unknown
+                }
+            },
             _ => CdTarget::External,
         }
     }
@@ -678,13 +715,14 @@ impl<'t> Extractor<'_, 't> {
         call: Node<'t>,
         segment: &[Token<'t>],
         opaque: bool,
-        shell: bool,
+        nesting: Nesting,
         cwd: &Directory<'t>,
         chain: &[ScopeRef<'t>],
     ) {
-        if self.scan_shell_command(call, segment, cwd, chain) {
+        if self.scan_shell_command(call, segment, nesting.depth, cwd, chain) {
             return;
         }
+        let shell = nesting.shell;
         let positions = program_positions(segment);
         let program_interpreter = positions
             .possible
@@ -763,16 +801,7 @@ impl<'t> Extractor<'_, 't> {
                 Token::Expression(script) => {
                     return self.command_path_argument(call, *script, cwd, chain)
                 }
-                Token::Joined {
-                    whole,
-                    base,
-                    suffix,
-                } => {
-                    if let Some(script) = self.joined_path(*base, suffix, chain) {
-                        self.record_command_path(call, PathEval::Repo(script), None, cwd, chain);
-                    }
-                    return self.command_path_argument(call, *whole, cwd, chain);
-                }
+                Token::Word(pieces) => return self.word_script(call, pieces, cwd, chain),
                 Token::Separator(_) => break,
             }
         }
@@ -782,6 +811,7 @@ impl<'t> Extractor<'_, 't> {
         &mut self,
         call: Node<'t>,
         segment: &[Token<'t>],
+        depth: usize,
         cwd: &Directory<'t>,
         chain: &[ScopeRef<'t>],
     ) -> bool {
@@ -794,16 +824,27 @@ impl<'t> Extractor<'_, 't> {
             .position(|token| matches!(token, Token::Literal(option) if is_command_flag(option)));
         match command_flag {
             None => self.scan_shell_script(call, &segment[1..], cwd, chain),
-            Some(flag) => match segment.get(flag + 1) {
-                Some(Token::Literal(script)) => {
-                    let tokens = shell_tokens(vec![Piece::Text(script.clone())], call);
-                    self.scan_command(call, &tokens, false, true, cwd, chain);
+            Some(_) if depth >= MAX_SHELL_DEPTH => self.unbounded_subprocess_site(call),
+            Some(flag) => {
+                let nested = Nesting {
+                    shell: true,
+                    depth: depth + 1,
+                };
+                match segment.get(flag + 1) {
+                    Some(Token::Literal(script)) => {
+                        let tokens = shell_tokens(vec![Piece::Text(script.clone())]);
+                        self.scan_command(call, &tokens, false, nested, cwd, chain);
+                    }
+                    Some(Token::Word(pieces)) => {
+                        let tokens = shell_tokens(pieces.clone());
+                        self.scan_command(call, &tokens, false, nested, cwd, chain);
+                    }
+                    Some(Token::Expression(node)) => {
+                        self.scan_command_node(call, Some(*node), false, cwd, chain, depth + 1)
+                    }
+                    _ => {}
                 }
-                Some(Token::Expression(node) | Token::Joined { whole: node, .. }) => {
-                    self.scan_command_node(call, Some(*node), false, cwd, chain)
-                }
-                _ => {}
-            },
+            }
         }
         true
     }
@@ -819,9 +860,8 @@ impl<'t> Extractor<'_, 't> {
             Some(Token::Literal(path)) => {
                 self.record_command_path(call, literal_path(path), None, cwd, chain)
             }
-            Some(Token::Expression(node) | Token::Joined { whole: node, .. }) => {
-                self.command_path_argument(call, *node, cwd, chain)
-            }
+            Some(Token::Expression(node)) => self.command_path_argument(call, *node, cwd, chain),
+            Some(Token::Word(pieces)) => self.word_script(call, pieces, cwd, chain),
             _ => {}
         }
     }
@@ -834,10 +874,11 @@ impl<'t> Extractor<'_, 't> {
         chain: &[ScopeRef<'t>],
     ) {
         match segment.first() {
-            Some(Token::Expression(program) | Token::Joined { whole: program, .. }) => {
+            Some(Token::Expression(program)) => {
                 let class = self.param_class(*program, chain);
                 self.push_site(call, PythonSiteKind::SubprocessUnresolved, Some(class));
             }
+            Some(Token::Word(pieces)) => self.word_script(call, pieces, cwd, chain),
             Some(Token::Literal(_)) => {
                 self.record_program_words(call, segment, cwd);
                 self.record_module_flags(call, segment);
@@ -857,15 +898,20 @@ impl<'t> Extractor<'_, 't> {
             let paths = match argument {
                 Token::Expression(node) => {
                     let mut paths: Vec<PathValue> =
-                        self.f_string_path(*node, chain).into_iter().collect();
+                        self.string_word_path(*node, chain).into_iter().collect();
                     if let PathEval::Repo(path) = self.analysis.eval_path(*node, chain, 0) {
                         paths.push(path);
                     }
                     paths
                 }
-                Token::Joined { base, suffix, .. } => {
-                    self.joined_path(*base, suffix, chain).into_iter().collect()
-                }
+                Token::Word(pieces) => match self.word_path(&argument_value(pieces), chain) {
+                    PathEval::Repo(path) => vec![path],
+                    PathEval::External => Vec::new(),
+                    PathEval::Unknown => {
+                        self.word_site(call, pieces, chain);
+                        Vec::new()
+                    }
+                },
                 _ => continue,
             };
             for path in paths {
@@ -880,32 +926,67 @@ impl<'t> Extractor<'_, 't> {
         }
     }
 
-    fn f_string_path(&self, node: Node<'t>, chain: &[ScopeRef<'t>]) -> Option<PathValue> {
+    fn string_word_path(&self, node: Node<'t>, chain: &[ScopeRef<'t>]) -> Option<PathValue> {
         if node.kind() != "string" {
             return None;
         }
-        match self.interpolation_pieces(node).as_slice() {
-            [Piece::Expression(base), Piece::Text(suffix)] => {
-                self.joined_path(*base, suffix, chain)
-            }
+        let pieces = self.interpolation_pieces(node);
+        match self.word_path(&argument_value(&pieces), chain) {
+            PathEval::Repo(path) => Some(path),
             _ => None,
         }
     }
 
-    fn joined_path(
-        &self,
-        base: Node<'t>,
-        suffix: &str,
-        chain: &[ScopeRef<'t>],
-    ) -> Option<PathValue> {
-        let relative = suffix.strip_prefix('/')?;
-        match (
-            self.analysis.eval_path(base, chain, 0),
-            literal_path(relative),
-        ) {
-            (PathEval::Repo(base), PathEval::Repo(relative)) => Some(relative.under(base)),
-            _ => None,
+    fn word_path(&self, pieces: &[Piece<'t>], chain: &[ScopeRef<'t>]) -> PathEval {
+        let piece_text = |piece: &Piece<'t>| match piece {
+            Piece::Text(text) => Some(text.clone()),
+            Piece::Expression(node) => self.analysis.const_string(*node, chain, 0),
+        };
+        let pieces: Vec<&Piece<'t>> = pieces
+            .iter()
+            .filter(|piece| !matches!(piece, Piece::Text(text) if text.is_empty()))
+            .collect();
+        if let Some(literal) = pieces
+            .iter()
+            .map(|piece| piece_text(piece))
+            .collect::<Option<String>>()
+        {
+            return literal_path(&literal);
         }
+        let [Piece::Expression(base), rest @ ..] = pieces.as_slice() else {
+            return PathEval::Unknown;
+        };
+        let Some(suffix) = rest
+            .iter()
+            .map(|piece| piece_text(piece))
+            .collect::<Option<String>>()
+        else {
+            return PathEval::Unknown;
+        };
+        match self.analysis.eval_path(*base, chain, 0) {
+            PathEval::Repo(base) => base
+                .with_suffix(&suffix)
+                .map_or(PathEval::Unknown, PathEval::Repo),
+            evaluated => evaluated,
+        }
+    }
+
+    fn word_script(
+        &mut self,
+        call: Node<'t>,
+        pieces: &[Piece<'t>],
+        cwd: &Directory<'t>,
+        chain: &[ScopeRef<'t>],
+    ) {
+        match self.word_path(pieces, chain) {
+            PathEval::Unknown => self.word_site(call, pieces, chain),
+            evaluated => self.record_command_path(call, evaluated, None, cwd, chain),
+        }
+    }
+
+    fn word_site(&mut self, call: Node<'t>, pieces: &[Piece<'t>], chain: &[ScopeRef<'t>]) {
+        let class = self.analysis.param_class(&expressions_of(pieces), chain);
+        self.push_site(call, PythonSiteKind::SubprocessUnresolved, Some(class));
     }
 
     fn has_path_ref(&self, call: Node<'t>, path: &PathValue) -> bool {
@@ -1103,46 +1184,65 @@ impl<'t> Extractor<'_, 't> {
                 let class = self.analysis.module_name_class(*node, chain);
                 self.push_site(call, PythonSiteKind::ComputedMainModule, Some(class));
             }
+            Some(Token::Word(pieces)) => {
+                let class = self.analysis.param_class(&expressions_of(pieces), chain);
+                self.push_site(call, PythonSiteKind::ComputedMainModule, Some(class));
+            }
             _ => {}
         }
     }
 }
 
-fn decoded(raw: &str, is_raw: bool) -> String {
+fn decoded<'t>(raw: &str, is_raw: bool, part: Node<'t>) -> Vec<Piece<'t>> {
     if is_raw {
-        return raw.to_string();
+        return vec![Piece::Text(raw.to_string())];
     }
+    let mut pieces = Vec::new();
     let mut value = String::with_capacity(raw.len());
-    let mut characters = raw.chars();
+    let mut characters = raw.chars().peekable();
     while let Some(character) = characters.next() {
         if character != '\\' {
             value.push(character);
             continue;
         }
-        match characters.next() {
-            Some('\n') => {}
-            Some(escaped) => match python_escape(escaped) {
-                Some(decoded) => value.push(decoded),
-                None => value.extend(['\\', escaped]),
-            },
-            None => value.push('\\'),
+        let Some(escaped) = characters.next() else {
+            value.push('\\');
+            continue;
+        };
+        match python_escape(escaped, &mut characters) {
+            Escape::Decoded(decoded) => value.push(decoded),
+            Escape::LineContinuation => {}
+            Escape::Unknown => value.extend(['\\', escaped]),
+            Escape::Undecodable => {
+                pieces.push(Piece::Text(std::mem::take(&mut value)));
+                pieces.push(Piece::Expression(part));
+            }
         }
     }
-    value
+    pieces.push(Piece::Text(value));
+    pieces
 }
 
-fn python_escape(escaped: char) -> Option<char> {
-    Some(match escaped {
-        '\\' | '\'' | '"' => escaped,
-        'n' => '\n',
-        't' => '\t',
-        'r' => '\r',
-        'a' => '\u{7}',
-        'b' => '\u{8}',
-        'f' => '\u{c}',
-        'v' => '\u{b}',
-        _ => return None,
-    })
+fn expressions_of<'t>(pieces: &[Piece<'t>]) -> Vec<Node<'t>> {
+    pieces
+        .iter()
+        .filter_map(|piece| match piece {
+            Piece::Expression(node) => Some(*node),
+            Piece::Text(_) => None,
+        })
+        .collect()
+}
+
+fn argument_value<'a, 't>(pieces: &'a [Piece<'t>]) -> std::borrow::Cow<'a, [Piece<'t>]> {
+    match pieces.split_first() {
+        Some((Piece::Text(option), rest)) if option.starts_with('-') && option.contains('=') => {
+            let (_, value) = option.split_once('=').unwrap_or_default();
+            std::iter::once(Piece::Text(value.to_string()))
+                .chain(rest.iter().cloned())
+                .collect()
+        }
+        _ => std::borrow::Cow::Borrowed(pieces),
+    }
 }
 
 fn command_source(names: &[String]) -> Option<&'static CommandSource> {
@@ -1232,7 +1332,7 @@ impl<'t> SubstitutionScan<'t> {
     }
 }
 
-fn shell_tokens<'t>(pieces: Vec<Piece<'t>>, whole: Node<'t>) -> Vec<Token<'t>> {
+fn shell_tokens(pieces: Vec<Piece<'_>>) -> Vec<Token<'_>> {
     let mut tokens = Vec::new();
     let mut word = Word::default();
     let mut quote: Option<char> = None;
@@ -1258,33 +1358,32 @@ fn shell_tokens<'t>(pieces: Vec<Piece<'t>>, whole: Node<'t>) -> Vec<Token<'t>> {
                         push_separator(&mut tokens, &mut separator);
                     }
                     if let Some(closed) = scan.push_character(character, quote, &tokens) {
-                        let body = shell_tokens(closed.body, whole)
+                        let body = shell_tokens(closed.body)
                             .into_iter()
                             .chain([Token::Separator(Operator::Sequence)]);
                         tokens.splice(closed.insert_at..closed.insert_at, body);
                     }
                     match (quote, role) {
                         (Some(open), _) if open == character => quote = None,
-                        (Some(_), _) => word.text.push(character),
+                        (Some(_), _) => word.push_character(character),
                         (None, Role::Quote) => {
                             quote = Some(character);
                             word.started = true;
                         }
                         (None, Role::Operator) => {
-                            tokens.extend(word.finish(whole));
+                            tokens.extend(word.finish());
                             separator.push(character);
                         }
                         (None, Role::Subshell(operator)) => {
-                            tokens.extend(word.finish(whole));
+                            tokens.extend(word.finish());
                             tokens.push(Token::Separator(operator));
                         }
-                        (None, Role::Space) => tokens.extend(word.finish(whole)),
+                        (None, Role::Space) => tokens.extend(word.finish()),
                         (None, Role::Redirection) => {
                             if !is_redirection_prefix(&word) {
-                                tokens.extend(word.finish(whole));
+                                tokens.extend(word.finish());
                             }
-                            word.text.push(character);
-                            word.started = true;
+                            word.push_character(character);
                         }
                         (None, Role::Word) => {
                             substitutions = match character {
@@ -1292,15 +1391,14 @@ fn shell_tokens<'t>(pieces: Vec<Piece<'t>>, whole: Node<'t>) -> Vec<Token<'t>> {
                                 ')' => substitutions.saturating_sub(1),
                                 _ => substitutions,
                             };
-                            word.text.push(character);
-                            word.started = true;
+                            word.push_character(character);
                         }
                     }
                 }
             }
         }
     }
-    tokens.extend(word.finish(whole));
+    tokens.extend(word.finish());
     push_separator(&mut tokens, &mut separator);
     tokens
 }
@@ -1339,7 +1437,7 @@ fn unquoted_role(
 }
 
 fn is_redirection_prefix(word: &Word<'_>) -> bool {
-    word.expressions.is_empty()
+    !word.has_expressions()
         && word
             .text
             .chars()

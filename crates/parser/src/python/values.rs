@@ -1,3 +1,6 @@
+use std::iter::Peekable;
+use std::str::Chars;
+
 use tree_sitter::Node;
 
 use super::analysis::{Analysis, Binding, ScopeRef};
@@ -375,20 +378,70 @@ fn collect_literal_strings<'t>(
 
 fn unescape(raw: &str) -> Option<String> {
     let mut value = String::with_capacity(raw.len());
-    let mut characters = raw.chars();
+    let mut characters = raw.chars().peekable();
     while let Some(character) = characters.next() {
         if character != '\\' {
             value.push(character);
             continue;
         }
-        match characters.next()? {
-            '\\' => value.push('\\'),
-            '\'' => value.push('\''),
-            '"' => value.push('"'),
-            'n' => value.push('\n'),
-            't' => value.push('\t'),
-            _ => return None,
+        match python_escape(characters.next()?, &mut characters) {
+            Escape::Decoded(decoded) => value.push(decoded),
+            Escape::LineContinuation => {}
+            Escape::Unknown | Escape::Undecodable => return None,
         }
     }
     Some(value)
+}
+
+pub(super) enum Escape {
+    Decoded(char),
+    LineContinuation,
+    Unknown,
+    Undecodable,
+}
+
+pub(super) fn python_escape(escaped: char, rest: &mut Peekable<Chars<'_>>) -> Escape {
+    let decoded = match escaped {
+        '\n' => return Escape::LineContinuation,
+        '\\' | '\'' | '"' => escaped,
+        'n' => '\n',
+        't' => '\t',
+        'r' => '\r',
+        'a' => '\u{7}',
+        'b' => '\u{8}',
+        'f' => '\u{c}',
+        'v' => '\u{b}',
+        '0'..='7' => {
+            let digits: String = std::iter::once(escaped)
+                .chain(std::iter::from_fn(|| rest.next_if(|next| next.is_digit(8))).take(2))
+                .collect();
+            return code_point(&digits, 8);
+        }
+        'x' => return hex_escape(rest, 2),
+        'u' => return hex_escape(rest, 4),
+        'U' => return hex_escape(rest, 8),
+        'N' => {
+            rest.find(|next| *next == '}');
+            return Escape::Undecodable;
+        }
+        _ => return Escape::Unknown,
+    };
+    Escape::Decoded(decoded)
+}
+
+fn hex_escape(rest: &mut Peekable<Chars<'_>>, length: usize) -> Escape {
+    let digits: String = std::iter::from_fn(|| rest.next_if(char::is_ascii_hexdigit))
+        .take(length)
+        .collect();
+    match digits.len() == length {
+        true => code_point(&digits, 16),
+        false => Escape::Undecodable,
+    }
+}
+
+fn code_point(digits: &str, radix: u32) -> Escape {
+    u32::from_str_radix(digits, radix)
+        .ok()
+        .and_then(char::from_u32)
+        .map_or(Escape::Undecodable, Escape::Decoded)
 }

@@ -82,6 +82,16 @@ impl PathValue {
         }
     }
 
+    pub(super) fn with_suffix(mut self, suffix: &str) -> Option<PathValue> {
+        if suffix.is_empty() || suffix.starts_with('/') {
+            return Some(self.joined(suffix));
+        }
+        let (name, rest) = suffix.split_once('/').unwrap_or((suffix, ""));
+        let last = self.segments.last_mut().filter(|last| *last != "..")?;
+        last.push_str(name);
+        Some(self.joined(rest))
+    }
+
     pub(super) fn under(self, directory: PathValue) -> PathValue {
         directory.joined(&self.relative_path())
     }

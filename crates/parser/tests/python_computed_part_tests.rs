@@ -214,3 +214,59 @@ fn each_computed_part_gives_a_record_or_an_unbounded_site() {
     }
     assert!(missing.is_empty(), "{}", missing.join("\n"));
 }
+
+fn shell_wrapped(position: &str) -> String {
+    match position.contains('\'') {
+        true => format!("sh -c \"{}\"", position.replace('"', "\\\"")),
+        false => format!("sh -c '{position}'"),
+    }
+}
+
+fn word_spellings(position: &str) -> Vec<(String, &'static str)> {
+    vec![
+        (position.replace('@', "@.bak"), "golden.txt.bak"),
+        (position.replace('@', "@x"), "golden.txtx"),
+        (shell_wrapped(position), "golden.txt"),
+        (
+            shell_wrapped(&position.replace('@', "@.bak")),
+            "golden.txt.bak",
+        ),
+    ]
+}
+
+fn f_string_of(spelling: &str, part: &str) -> String {
+    let braces = spelling.replace('{', "{{").replace('}', "}}");
+    format!(
+        "f{}",
+        python_text(&braces.replace('@', &format!("{{{part}}}")))
+    )
+}
+
+#[test]
+fn each_word_with_a_computed_part_gives_its_path_or_an_unbounded_site() {
+    let mut missing = Vec::new();
+    for position in POSITIONS {
+        for (spelling, word) in word_spellings(position) {
+            for part in PARTS {
+                let command = f_string_of(&spelling, part);
+                let parsed = parse(&format!(
+                    "{SETUP}def f(arg):\n    subprocess.run({command}, shell=True)\n"
+                ));
+                let recorded = *part == "DATA"
+                    && parsed.path_refs().iter().any(|(kind, anchor, file)| {
+                        *kind == Subprocess
+                            && *anchor == FileDir
+                            && (file == word || file.starts_with(&format!("{word}/")))
+                    });
+                if !recorded && !has_unbounded_site(&parsed) {
+                    missing.push(format!(
+                        "{command}: {:?} {:?}",
+                        parsed.path_refs(),
+                        parsed.sites()
+                    ));
+                }
+            }
+        }
+    }
+    assert!(missing.is_empty(), "{}", missing.join("\n"));
+}
