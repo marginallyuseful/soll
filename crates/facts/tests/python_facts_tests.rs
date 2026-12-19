@@ -463,6 +463,40 @@ fn doctest_text_example_class4_site_is_non_literal_import_with_a_report() {
     );
 }
 
+const TEXT_UNRESOLVED_READ: &str =
+    "Reader\n======\n\n>>> import os\n>>> open(os.environ[\"F\"]).read()\n";
+const TEXT_UNRESOLVED_READ_REPORT: &str = "docs/reader.rst:5:5 cannot resolve \
+     'open(os.environ[\"F\"])' from 'docs/reader.rst': \
+     the specifier is not a string literal";
+
+#[test]
+fn doctest_text_example_unresolved_read_is_non_literal_import_with_a_report() {
+    for path in ["tests/test_notes.txt", "docs/reader.rst", "docs/guide.md"] {
+        let extraction = extract(path, TEXT_UNRESOLVED_READ);
+
+        assert_eq!(
+            extraction.non_literal_calls(),
+            ["open(os.environ[\"F\"])"],
+            "{path}"
+        );
+    }
+    let extraction = extract("docs/reader.rst", TEXT_UNRESOLVED_READ);
+    assert_eq!(
+        reports(&extraction.diagnostics, ErrorCode::UnresolvedImport),
+        [TEXT_UNRESOLVED_READ_REPORT]
+    );
+}
+
+#[test]
+fn unresolved_read_in_a_doctest_example_of_a_plain_python_file_is_not_reported() {
+    let extraction = extract(
+        "pkg/reader.py",
+        "def read():\n    \"\"\"Reads.\n\n    >>> import os\n    >>> open(os.environ[\"F\"]).read()\n    \"\"\"\n",
+    );
+
+    assert!(extraction.non_literal_calls().is_empty());
+}
+
 #[test]
 fn doctest_text_example_with_a_syntax_error_gives_no_path_ref_and_no_fact() {
     assert!(try_extract("docs/bad.txt", ">>> open(\"data/v.txt\"\n").is_none());

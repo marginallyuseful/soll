@@ -236,3 +236,112 @@ fn doctest_text_example_that_reads_a_file_selects_the_text_file() {
 
     assert_eq!(root_test_files(&envelope), [NOTES_TEXT]);
 }
+
+const TEXT_WITH_DYNAMIC_IMPORT_EXAMPLE: &str =
+    "Loader\n======\n\n    >>> import importlib, os\n    >>> importlib.import_module(os.environ[\"M\"])\n";
+const TEXT_WITH_UNRESOLVED_READ_EXAMPLE: &str =
+    "Reader\n======\n\n    >>> import os\n    >>> open(os.environ[\"F\"]).read()\n";
+const DOCTEST_GLOB_RST: &str = "[pytest]\naddopts = --doctest-glob=*.rst\n";
+
+fn reported_files(envelope: &Value) -> Vec<&str> {
+    envelope["errors"]
+        .as_array()
+        .expect("the envelope has errors")
+        .iter()
+        .filter_map(|error| error["file"].as_str())
+        .collect()
+}
+
+fn root_project_after_a_change_of_other(extra: &[(&str, &str)]) -> Value {
+    let mut files = vec![
+        ("app/__init__.py", EMPTY),
+        ("app/other.py", "VALUE = 1\n"),
+        ("tests/test_other.py", PASSING_TEST),
+    ];
+    files.extend_from_slice(extra);
+    root_project_after(&files, "app/other.py")
+}
+
+#[test]
+fn doctest_text_example_with_a_class4_site_taints_the_text_file_and_reports_it() {
+    let envelope =
+        root_project_after_a_change_of_other(&[(NOTES_TEXT, TEXT_WITH_DYNAMIC_IMPORT_EXAMPLE)]);
+
+    assert!(
+        root_test_files(&envelope).contains(&NOTES_TEXT),
+        "{envelope}"
+    );
+    assert!(
+        reported_files(&envelope).contains(&NOTES_TEXT),
+        "{envelope}"
+    );
+}
+
+#[test]
+fn doctest_text_example_with_an_unresolved_read_taints_the_text_file_and_reports_it() {
+    let envelope =
+        root_project_after_a_change_of_other(&[(NOTES_TEXT, TEXT_WITH_UNRESOLVED_READ_EXAMPLE)]);
+
+    assert!(
+        root_test_files(&envelope).contains(&NOTES_TEXT),
+        "{envelope}"
+    );
+    assert!(
+        reported_files(&envelope).contains(&NOTES_TEXT),
+        "{envelope}"
+    );
+}
+
+#[test]
+fn doctest_glob_text_example_with_an_unresolved_read_taints_the_text_file_and_reports_it() {
+    let envelope = root_project_after_a_change_of_other(&[
+        ("pytest.ini", DOCTEST_GLOB_RST),
+        ("docs/usage.rst", TEXT_WITH_UNRESOLVED_READ_EXAMPLE),
+    ]);
+
+    assert!(
+        root_test_files(&envelope).contains(&"docs/usage.rst"),
+        "{envelope}"
+    );
+    assert!(
+        reported_files(&envelope).contains(&"docs/usage.rst"),
+        "{envelope}"
+    );
+}
+
+#[test]
+fn text_file_without_examples_is_not_selected_by_a_change_elsewhere() {
+    let envelope =
+        root_project_after_a_change_of_other(&[(NOTES_TEXT, "Notes.\n"), ("README.md", "Hi.\n")]);
+
+    assert_eq!(root_test_files(&envelope), Vec::<&str>::new());
+    assert!(reported_files(&envelope).is_empty(), "{envelope}");
+}
+
+#[test]
+fn doctest_text_example_that_reads_a_file_selects_the_text_file_in_a_project_without_python_files()
+{
+    let envelope = root_project_after(
+        &[
+            (NOTES_TEXT, TEXT_WITH_READ_EXAMPLE),
+            ("data/v.txt", "1.0\n"),
+        ],
+        "data/v.txt",
+    );
+
+    assert_eq!(root_test_files(&envelope), [NOTES_TEXT]);
+}
+
+#[test]
+fn project_with_only_plain_text_files_has_no_pytest_project() {
+    let envelope = root_project_after(
+        &[("README.md", "Hi.\n"), ("notes.txt", "Hi.\n")],
+        "notes.txt",
+    );
+
+    assert_eq!(
+        envelope["data"]["projects"],
+        serde_json::json!([]),
+        "{envelope}"
+    );
+}

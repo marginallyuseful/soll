@@ -6,6 +6,7 @@ use soll_core::annotations::Annotations;
 use soll_core::error::{Diagnostic, ErrorCode};
 use soll_core::{FileId, RootRelativePath};
 use soll_core::{LineColumn, Span};
+use soll_facts::python::is_doctest_text;
 use soll_graph::reducer::traits::GraphReducer;
 use soll_graph::reducer::types::ReducerContext;
 use soll_graph::types::{EdgeKind, FileEdge, FileNode};
@@ -57,7 +58,7 @@ impl GraphReducer for PytestReducer {
 
     fn reduce(&self, ctx: &mut ReducerContext<'_>) {
         let tracked = tracked_paths(ctx);
-        if !tracked.iter().any(|path| path.ends_with(PYTHON_SUFFIX)) {
+        if !has_python_files(ctx, &tracked) {
             return;
         }
         let projects = PytestProjects::discover(ctx.vfs, ctx.root, &tracked);
@@ -152,6 +153,14 @@ fn package_init_files<'t>(
         .take_while(|directory| !directory.is_empty())
         .map(|directory| format!("{directory}/{PACKAGE_INIT}"))
         .take_while(|init| tracked.binary_search(init).is_ok())
+}
+
+fn has_python_files(ctx: &ReducerContext<'_>, tracked: &[String]) -> bool {
+    tracked.iter().any(|path| path.ends_with(PYTHON_SUFFIX))
+        || ctx
+            .facts
+            .iter()
+            .any(|(_file_id, fact)| is_doctest_text(fact.path.as_str()))
 }
 
 fn tracked_paths(ctx: &ReducerContext<'_>) -> Vec<String> {

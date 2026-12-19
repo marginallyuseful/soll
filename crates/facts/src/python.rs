@@ -53,7 +53,9 @@ fn has_unknown_reach(site: &PythonSite, file_name: &str) -> bool {
     match (site.kind, &site.class) {
         (PythonSiteKind::ExecOrEval | PythonSiteKind::SysModulesWrite, _) => false,
         (_, Some(PythonSiteClass::Bounded(_) | PythonSiteClass::Param { .. })) => false,
-        (PythonSiteKind::ReaderUnresolved, _) => is_test_module(file_name),
+        (PythonSiteKind::ReaderUnresolved, _) => {
+            is_test_module(file_name) || is_doctest_text(file_name)
+        }
         (_, Some(PythonSiteClass::Unbounded) | None) => true,
     }
 }
@@ -81,16 +83,23 @@ fn non_literal_specifier(site: &PythonSite, source: &str) -> NonLiteralSpecifier
     )
 }
 
+const PYTHON_SUFFIX: &str = ".py";
 const DOCTEST_PROMPT: &str = ">>>";
 const DOCTEST_CONTINUATION: &str = "...";
 const DOCTEST_TEXT_SUFFIXES: [&str; 3] = [".txt", ".rst", ".md"];
 
 /// Returns true for a text file that pytest can collect as a doctest file.
 /// soll reads its examples like the examples in the strings of a Python file.
-pub(crate) fn is_doctest_text(path: &str) -> bool {
+pub fn is_doctest_text(path: &str) -> bool {
     DOCTEST_TEXT_SUFFIXES
         .iter()
         .any(|suffix| path.ends_with(suffix))
+}
+
+/// Returns true for a file that soll reads as Python: a `.py` file or a doctest text file.
+/// Both can import modules, read files and hold sites of unknown reach.
+pub fn is_python_or_doctest_text(path: &str) -> bool {
+    path.ends_with(PYTHON_SUFFIX) || is_doctest_text(path)
 }
 
 fn add_doctest_path_refs_and_sites(annotations: &mut Annotations, source: &str, path: &str) {
