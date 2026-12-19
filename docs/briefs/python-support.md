@@ -142,11 +142,15 @@ A pass keeps a candidate only when a module on the dotted path has code. The res
 - Config files: `pytest.toml` and `.pytest.toml` (pytest 9), `pytest.ini`, `.pytest.ini`, `pyproject.toml` (`[tool.pytest.ini_options]` and `[tool.pytest]`), `tox.ini`, `setup.cfg`.
 - The nearest directory wins first. The file-name order applies only inside one directory.
 - Ini files use iniconfig rules. An inline comment stays in the value.
-- soll then reads `rootdir`, `testpaths`, `python_files`, `norecursedirs` and `addopts` (`-p`, `--import-mode`, `--doctest-modules`).
+- soll then reads the ini keys `testpaths`, `python_files`, `norecursedirs`, `pythonpath`, `flake8-extensions` and `addopts`.
+- In `addopts`, soll reads `-p` (also `-p no:<name>`), `--import-mode`, `--doctest-modules`, `--doctest-glob`, `-o` and `--override-ini`, `--pyargs`, `--collect-in-virtualenv`, the checker flags (such as `--mypy`, `--ruff` and `--flake8`) and path arguments.
+- soll does not read an option file that `addopts` names with `@file`. The config is then not parsed, and its entry gets `runAll`.
 
 #### Test files
 
-- A test file matches `python_files` inside `testpaths`.
+- A test file matches `python_files`. A run collects it only below an initial path of the run.
+- `testpaths` apply only to a run that starts in the config directory without path arguments. Path arguments in `addopts` replace `testpaths`.
+- A run that starts in a lower directory with a config file name collects from that directory, also when the config above sets `testpaths`. Example: a root `pytest.ini` sets `testpaths = tests`. A run in `packages/a`, which has a `pyproject.toml` without a pytest table, uses the root config and collects `packages/a/tests/test_a.py`.
 - `test*.txt` files are doctest items by default, also without `--doctest-modules`.
 - With `--doctest-modules`, each module is a test file. `conftest.py` is also a doctest source.
 
@@ -155,7 +159,8 @@ A pass keeps a candidate only when a module on the dotted path has code. The res
 - An edge to each `conftest.py` from its directory up to the repository root.
 - An edge to each `conftest.py` that a session of the config loads (`session_conftests`). Its session hooks can act on any test.
 - An edge to each `pytest_plugins` module and each `-p` module.
-- An edge to each module of a `pytest11` entry point of a project in the repository (`plugin_modules`). pytest loads these plugins automatically, also from an editable install.
+- An edge to each module of a `pytest11` entry point of a project in the repository (`plugin_modules`). pytest loads these plugins automatically, also from an editable install. soll reads these entry points in `pyproject.toml` (`[project.entry-points]` and `[tool.poetry.plugins]`) and in `setup.cfg` (`[options.entry_points]`).
+- Limit: soll does not parse `setup.py`. A `setup.py` that names `pytest11` gives the diagnostic "pytest11 entry points in setup.py are not read" and no edge. Planned, not done: S4.4 (taint and the diagnostic reports) sets `runAll` for each project that has this diagnostic.
 - An edge to the config files.
 - `pytest_plugins` in a test module applies to the whole session. Autouse fixtures in a plugin also apply to the whole session. So each test file in the session gets an edge to these modules.
 
@@ -165,23 +170,52 @@ A fixture can come from the test module, a `conftest.py` in the chain, a plugin,
 
 #### Projection
 
-`soll affected pytest` gives one entry for each pytest config. A repository without a pytest config gets one entry with the default settings. Each entry has these fields:
+`soll affected pytest` gives one entry for each pytest run. A run uses at most one config. Its rootdir is the directory of that config. These runs exist:
+
+- one run for each config that governs its directory;
+- a default run at the repository root when no config governs the root. This run uses the default settings. It exists also when nested configs exist, and in a repository without a pytest config.
+
+A test file is in the entry of each run that collects it:
+
+- the run of its nearest config;
+- the run of each config above it whose run collects it;
+- the run of each config whose `testpaths` reach it;
+- the default run at the repository root, when the root has no config and that run collects the file.
+
+Examples:
+
+- A root `pytest.ini`, a root `conftest.py`, `sub/pytest.ini` and `sub/tests/test_x.py`. A change in `conftest.py` puts `sub/tests/test_x.py` into the entry of `pytest.ini` and into the entry of `sub/pytest.ini`.
+- A root `conftest.py`, `tests/test_root.py` and `sub/pytest.ini`, with no root config. A change in `tests/test_root.py` gives the entry `{rootdir: ".", config: null, testFiles: ["tests/test_root.py"]}`.
+
+Each entry has these fields:
 
 | Field | Content |
 |---|---|
-| `rootdir` | The pytest rootdir of the config. For an entry without a config, the repository root. |
-| `config` | The config file. For an entry without a config, `null`. |
-| `runAll` | `true` when all tests of the config must run. |
-| `testFiles` | The selected test files, relative to `rootdir`. |
-| `reasons` | The reasons for the selection. |
+| `rootdir` | The directory of the config, relative to the repository root. For the default run, `.`. |
+| `config` | The config file, relative to the repository root. For the default run, `null`. |
+| `cwd` | The working directory of the run. It is the same as `rootdir`. |
+| `runAll` | `true` when all tests of the run must run. |
+| `testFiles` | The selected test files, relative to `rootdir`. A file outside `rootdir` starts with `..`. |
+| `args` | The pytest arguments of the run, relative to `cwd`. |
+| `reasons` | The reasons for `runAll`: `unparsedConfig` (soll cannot read the config) or `deletedFile` (a changed file that is not in the graph). |
 
-The output also has a top-level `runAll`.
+The output also has a top-level `runAll`. It is `true` when an entry has `runAll`.
 
-CI runs `pytest -c <config> --rootdir <rootdir> <testFiles>` for each entry. Reason: pytest finds the config from the arguments. Without `-c`, a nested config takes over, and the root `conftest.py` then does not load. For an entry without a config, CI omits `-c <config>`.
+`args` has these arguments, in this order:
 
-- When `runAll` is `true`, CI runs all tests of the config.
-- Else, CI passes `testFiles` to pytest.
-- When `testFiles` is empty and `runAll` is `false`, CI does not run pytest for the config.
+1. `-c <config file name>`. An entry without a config has `-c /dev/null`.
+2. `--rootdir .`
+3. `--confcutdir .`
+4. The test files, relative to `rootdir`. When `runAll` is `true`, `args` has no path, so the `testpaths` of the config apply.
+
+CI runs `cd <cwd> && pytest <args>` for each entry. Reasons:
+
+- pytest resolves path arguments against the working directory, and `testFiles` are relative to `rootdir`.
+- Without `-c`, pytest takes the config that is nearest to the path arguments. A nested `pyproject.toml` without a pytest table then becomes the config file.
+- Without `--confcutdir`, pytest takes the confcutdir from the location of the config file. When a nested config takes over, the `conftest.py` files above it do not load. `--confcutdir .` sets the confcutdir to `cwd` for each entry, also for `-c /dev/null`.
+- `-c /dev/null` gives the default run an empty config. So no nested config takes over.
+
+When `testFiles` is empty and `runAll` is `false`, CI does not run pytest for the entry.
 
 ### 4. Unanalysable code
 
@@ -381,7 +415,7 @@ The mutation check runs on 2 or 3 public Python repositories at pinned commits.
 
 Each slice is a draft PR to `main`. There are no stacked PRs.
 
-S1, S2 and S3 are draft PRs: parser, resolver and pytest-config. The pytest-config PR (S3) is merged.
+Status: the pytest-config crate (S3) is merged. The parser (S1) and the resolver (S2) are draft PRs.
 
 | Slice | Content | Dependencies |
 |---|---|---|
@@ -409,7 +443,7 @@ S1, S2 and S3 run in parallel and share no files. They do not depend on D3 to D8
 |---|---|---|
 | D1 | Which unanalysable sites taint their file | Classes 1 to 4 of section 4 |
 | D2 | Where soll reports reads with an unresolved path | Only in test files and `conftest.py`. Production reads are a documented gap. |
-| D3 | Changes to Python manifests and config files | A. A change to `pyproject.toml`, `setup.cfg`, `setup.py`, `hatch.toml`, `requirements*.txt`, each `.txt` file in a directory named `requirements`, `constraints*.txt`, `uv.lock`, `poetry.lock`, `pdm.lock`, `Pipfile`, `Pipfile.lock`, `pylock.toml`, `pytest.toml`, `.pytest.toml`, `pytest.ini`, `.pytest.ini` or `tox.ini` selects all tests of that Python project. |
+| D3 | Changes to Python manifests and config files | A. A change to `pyproject.toml`, `setup.cfg`, `setup.py`, `hatch.toml`, `requirements*.txt`, `*-requirements.txt` (for example `test-requirements.txt` and `dev-requirements.txt`), each `.txt` file in a directory named `requirements`, `requirements.in`, `requirements/*.in`, `constraints*.txt`, `uv.lock`, `poetry.lock`, `pdm.lock`, `Pipfile`, `Pipfile.lock`, `pylock.toml`, `pytest.toml`, `.pytest.toml`, `pytest.ini`, `.pytest.ini`, `tox.ini`, `environment.yml` or `.python-version` selects all tests of that Python project. |
 | D4 | Precision | A. File-level edges only. No symbol filter through `__init__.py` re-exports. |
 | D5 | Consumer interface | A. The consumer interface is `soll affected pytest`. No PyPI plugin package. |
 | D6 | Measurement on application code | A. A read-only measurement ran on private application code. Its numbers stay private. |
@@ -418,10 +452,10 @@ S1, S2 and S3 run in parallel and share no files. They do not depend on D3 to D8
 
 ### D3. Changes to Python manifests and config files
 
-- **Decision:** A. A change to `pyproject.toml`, `setup.cfg`, `setup.py`, `hatch.toml`, `requirements*.txt`, each `.txt` file in a directory named `requirements`, `constraints*.txt`, `uv.lock`, `poetry.lock`, `pdm.lock`, `Pipfile`, `Pipfile.lock`, `pylock.toml`, `pytest.toml`, `.pytest.toml`, `pytest.ini`, `.pytest.ini` or `tox.ini` selects all tests of that Python project.
+- **Decision:** A. A change to `pyproject.toml`, `setup.cfg`, `setup.py`, `hatch.toml`, `requirements*.txt`, `*-requirements.txt` (for example `test-requirements.txt` and `dev-requirements.txt`), each `.txt` file in a directory named `requirements`, `requirements.in`, `requirements/*.in`, `constraints*.txt`, `uv.lock`, `poetry.lock`, `pdm.lock`, `Pipfile`, `Pipfile.lock`, `pylock.toml`, `pytest.toml`, `.pytest.toml`, `pytest.ini`, `.pytest.ini`, `tox.ini`, `environment.yml` or `.python-version` selects all tests of that Python project.
 - **Reason:** A is safe and simple. A precise diff waits until a replay shows how often A fires.
 
-Files: `pyproject.toml`, `setup.cfg`, `setup.py`, `hatch.toml`, `requirements*.txt`, each `.txt` file in a directory named `requirements`, `constraints*.txt`, `uv.lock`, `poetry.lock`, `pdm.lock`, `Pipfile`, `Pipfile.lock`, `pylock.toml`, `pytest.toml`, `.pytest.toml`, `pytest.ini`, `.pytest.ini`, `tox.ini`.
+Files: `pyproject.toml`, `setup.cfg`, `setup.py`, `hatch.toml`, `requirements*.txt`, `*-requirements.txt` (for example `test-requirements.txt` and `dev-requirements.txt`), each `.txt` file in a directory named `requirements`, `requirements.in`, `requirements/*.in`, `constraints*.txt`, `uv.lock`, `poetry.lock`, `pdm.lock`, `Pipfile`, `Pipfile.lock`, `pylock.toml`, `pytest.toml`, `.pytest.toml`, `pytest.ini`, `.pytest.ini`, `tox.ini`, `environment.yml`, `.python-version`.
 
 - **A:** select all tests of that Python project. This is the deopt that `package.json` uses (see `f1-lockfile-deopt.md`).
 - **B:** a precise diff (distribution names to import names, pytest section diff).
