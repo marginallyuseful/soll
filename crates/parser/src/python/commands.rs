@@ -406,6 +406,9 @@ impl<'t> Extractor<'_, 't> {
             self.unbounded_subprocess_site(call);
             return;
         }
+        if !shell {
+            return self.scan_segment(call, tokens, opaque, false, cwd, chain);
+        }
         let segments = segments(tokens);
         let last = segments
             .iter()
@@ -438,7 +441,7 @@ impl<'t> Extractor<'_, 't> {
                 targets.push(self.cd_target(call, arguments, chain));
             } else if !command.is_empty() {
                 for directory in self.directories(call, cwd, &targets) {
-                    self.scan_segment(call, &command, is_opaque, &directory, chain);
+                    self.scan_segment(call, &command, is_opaque, true, &directory, chain);
                 }
             }
         }
@@ -504,6 +507,7 @@ impl<'t> Extractor<'_, 't> {
         call: Node<'t>,
         segment: &[Token<'t>],
         opaque: bool,
+        shell: bool,
         cwd: &Directory<'t>,
         chain: &[ScopeRef<'t>],
     ) {
@@ -518,19 +522,15 @@ impl<'t> Extractor<'_, 't> {
         match program_interpreter {
             Some(interpreter) => {
                 self.record_program_words(call, &segment[..interpreter], cwd);
-                self.interpreter_arguments(call, &segment[interpreter + 1..], opaque, cwd, chain);
+                let arguments = &segment[interpreter + 1..];
+                self.interpreter_arguments(call, arguments, opaque, shell, cwd, chain);
                 self.file_anchored_arguments(call, &segment[interpreter + 1..], chain);
             }
             None => {
                 self.scan_other_program(call, segment, cwd, chain);
                 if let Some(interpreter) = self.launched_interpreter(segment) {
-                    self.interpreter_arguments(
-                        call,
-                        &segment[interpreter + 1..],
-                        opaque,
-                        cwd,
-                        chain,
-                    );
+                    let arguments = &segment[interpreter + 1..];
+                    self.interpreter_arguments(call, arguments, opaque, shell, cwd, chain);
                 }
             }
         }
@@ -545,6 +545,7 @@ impl<'t> Extractor<'_, 't> {
         call: Node<'t>,
         arguments: &[Token<'t>],
         opaque: bool,
+        shell: bool,
         cwd: &Directory<'t>,
         chain: &[ScopeRef<'t>],
     ) {
@@ -568,7 +569,7 @@ impl<'t> Extractor<'_, 't> {
                         OptionCluster::Skip(count) => index += count,
                     }
                 }
-                Token::Literal(script) if script.contains("$(") || script.contains('`') => {
+                Token::Literal(script) if shell && has_command_substitution(script) => {
                     return self.unbounded_subprocess_site(call)
                 }
                 Token::Literal(script) => {
@@ -1233,6 +1234,10 @@ fn package_prefixes(module: &str) -> Vec<String> {
 fn is_redirection(word: &str) -> bool {
     word.trim_start_matches(|character: char| character.is_ascii_digit())
         .starts_with(['>', '<', '&'])
+}
+
+fn has_command_substitution(word: &str) -> bool {
+    word.contains("$(") || word.contains('`')
 }
 
 fn has_shell_expansion(word: &str) -> bool {
