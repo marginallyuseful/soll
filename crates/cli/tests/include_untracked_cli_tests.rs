@@ -140,6 +140,11 @@ fn write_untracked_file_with_a_missing_import(root: &Path) {
 }
 
 fn files_with_a_diagnostic(envelope: &Value) -> BTreeSet<String> {
+    assert_eq!(envelope["ok"], true, "the command failed: {envelope}");
+    assert!(
+        envelope["data"]["files"].is_array(),
+        "no data.files in {envelope}"
+    );
     envelope["errors"]
         .as_array()
         .unwrap_or_else(|| panic!("no errors in {envelope}"))
