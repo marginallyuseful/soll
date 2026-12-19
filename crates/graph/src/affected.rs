@@ -113,6 +113,8 @@ impl AffectedSet {
     /// reached named edges changes the names on those edges, and a file is
     /// processed again each time its value grows. An importer joins the set
     /// only when its edge reads a changed name or carries no name.
+    ///
+    /// Symbol-level filtering through barrels assumes that a re-exported module has no top-level side effects.
     pub fn compute(changed: &[FileId], graph: &ImportGraph) -> Self {
         let mut reached: HashMap<FileId, Changed> = HashMap::new();
         let mut queue: VecDeque<FileId> = VecDeque::new();
