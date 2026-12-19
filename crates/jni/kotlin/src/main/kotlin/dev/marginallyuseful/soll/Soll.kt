@@ -67,4 +67,14 @@ object Soll {
      */
     @JvmStatic
     external fun getAffectedTests(changedFilesJson: String, testFilesJson: String): String
+
+    @JvmStatic
+    external fun getAffectedFilesForTask(changedFilesJson: String, task: String): String
+
+    @JvmStatic
+    external fun getAffectedTestsForTask(
+        changedFilesJson: String,
+        testFilesJson: String,
+        task: String,
+    ): String
 }

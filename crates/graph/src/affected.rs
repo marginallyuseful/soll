@@ -24,6 +24,20 @@ pub enum SelectionTask {
     Typecheck,
 }
 
+impl std::str::FromStr for SelectionTask {
+    type Err = String;
+
+    fn from_str(name: &str) -> Result<Self, Self::Err> {
+        match name {
+            "test" => Ok(SelectionTask::Test),
+            "typecheck" => Ok(SelectionTask::Typecheck),
+            other => Err(format!(
+                "unknown task `{other}`, expected `test` or `typecheck`"
+            )),
+        }
+    }
+}
+
 impl SelectionTask {
     pub fn follows(self, edge: &FileEdge) -> bool {
         match self {

@@ -207,6 +207,14 @@ impl SollInner {
     /// are converted to root-relative before looking up in the interner,
     /// because FileIds are interned with root-relative keys.
     pub fn get_affected_files(&self, changed_files: &[String]) -> JsAffectedResult {
+        self.get_affected_files_for_task(changed_files, soll_graph::SelectionTask::default())
+    }
+
+    pub fn get_affected_files_for_task(
+        &self,
+        changed_files: &[String],
+        task: soll_graph::SelectionTask,
+    ) -> JsAffectedResult {
         let changed_ids: Vec<soll_core::FileId> = changed_files
             .iter()
             .filter_map(|path| {
@@ -225,10 +233,11 @@ impl SollInner {
         // actually call, so it needs the same F-1 handling as the CLI.
         let (changed_packages, deopts) = self.resolve_manifest_changes(changed_files);
 
-        let mut affected = soll_graph::affected::AffectedSet::compute_with_deps(
+        let mut affected = soll_graph::affected::AffectedSet::compute_with_deps_for_task(
             &changed_ids,
             &changed_packages,
             &self.result.graph,
+            task,
         );
         affected.apply_deopts_with_packages(&self.result.graph, &deopts, &|dir| {
             soll_lockfile::manifest::is_bazel_package_dir(&self.root, dir)
@@ -1009,8 +1018,14 @@ impl Soll {
 
     /// Returns all files transitively affected by the given changed files.
     #[napi]
-    pub fn get_affected_files(&self, changed_files: Vec<String>) -> JsAffectedResult {
-        self.inner.get_affected_files(&changed_files)
+    pub fn get_affected_files(
+        &self,
+        changed_files: Vec<String>,
+        options: Option<crate::conversions::JsAffectedOptions>,
+    ) -> napi::Result<JsAffectedResult> {
+        let task = crate::conversions::selection_task(options.as_ref())
+            .map_err(napi::Error::from_reason)?;
+        Ok(self.inner.get_affected_files_for_task(&changed_files, task))
     }
 
     /// Returns all file paths in the graph.
