@@ -6,6 +6,7 @@
 
 use std::path::Path;
 
+use rayon::prelude::*;
 use rustc_hash::FxHashSet;
 use soll_core::{Vfs, WorkspaceTopology};
 use soll_facts::types::FactsMap;
@@ -93,28 +94,10 @@ pub fn resolution_stamp(inputs: &StampInputs<'_>) -> [u8; 8] {
         }
         c.digest()
     };
-    let workers = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
-    let configs: u64 = if config_files.len() < 16 || workers == 1 {
-        config_files
-            .iter()
-            .fold(0u64, |acc, f| acc.wrapping_add(hash_config(f)))
-    } else {
-        let chunk = config_files.len().div_ceil(workers);
-        std::thread::scope(|scope| {
-            let handles: Vec<_> = config_files
-                .chunks(chunk)
-                .map(|part| {
-                    scope.spawn(|| {
-                        part.iter()
-                            .fold(0u64, |acc, f| acc.wrapping_add(hash_config(f)))
-                    })
-                })
-                .collect();
-            handles
-                .into_iter()
-                .fold(0u64, |acc, h| acc.wrapping_add(h.join().unwrap_or(0)))
-        })
-    };
+    let configs: u64 = config_files
+        .par_iter()
+        .map(hash_config)
+        .reduce(|| 0, u64::wrapping_add);
     hasher.update(&configs.to_le_bytes());
 
     let mut aliases: u64 = 0;
