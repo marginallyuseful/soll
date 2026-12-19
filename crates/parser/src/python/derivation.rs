@@ -62,6 +62,10 @@ impl<'t> Analysis<'t> {
             } => PythonSiteClass::Param {
                 function,
                 parameter,
+                prefix: match nodes {
+                    [node] => self.path_prefix(*node, chain),
+                    _ => None,
+                },
             },
             Derivation::Constant | Derivation::Opaque => PythonSiteClass::Unbounded,
         }

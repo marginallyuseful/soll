@@ -671,13 +671,42 @@ mod python_dunder_import_fromlist {
     }
 
     #[test]
+    fn empty_entry_in_the_fromlist_imports_only_the_module() {
+        for fromlist in ["[\"\"]", "(\"\",)", "[\"\", \"\"]"] {
+            let source = format!("__import__(\"a.b\", fromlist={fromlist})\n");
+            assert_eq!(dynamic_specifiers(&source), vec!["a.b"], "{fromlist}");
+            assert!(parse(&source).sites().is_empty(), "{fromlist}");
+        }
+    }
+
+    #[test]
+    fn empty_entry_in_the_fromlist_does_not_widen_a_computed_name() {
+        let source = "def load(name):\n    return __import__(name, fromlist=[\"\"])\n";
+        assert_eq!(
+            parse(source).site_class(PythonSiteKind::ComputedImport),
+            Some(PythonSiteClass::Param {
+                function: "load".to_string(),
+                parameter: "name".to_string(),
+                prefix: None,
+            })
+        );
+    }
+
+    #[test]
+    fn empty_entry_next_to_a_name_keeps_the_name() {
+        let source = "__import__(\"a.b\", fromlist=[\"\", \"c\"])\n";
+        assert_eq!(dynamic_specifiers(source), vec!["a.b", "a.b.c"]);
+    }
+
+    #[test]
     fn computed_name_without_a_fromlist_keeps_the_param_class() {
         let source = "def f(name):\n    __import__(name)\n";
         assert_eq!(
             parse(source).site_class(PythonSiteKind::ComputedImport),
             Some(PythonSiteClass::Param {
                 function: "f".to_string(),
-                parameter: "name".to_string()
+                parameter: "name".to_string(),
+                prefix: None,
             })
         );
     }
@@ -978,6 +1007,7 @@ mod python_other_importing_calls {
         Some(PythonSiteClass::Param {
             function: function.to_string(),
             parameter: parameter.to_string(),
+            prefix: None,
         })
     }
 
@@ -1056,6 +1086,21 @@ mod python_other_importing_calls {
         let parsed = parse(source);
         assert!(parsed.imports().iter().all(|i| !i.is_dynamic));
         assert!(parsed.sites().is_empty());
+    }
+
+    #[test]
+    fn resources_files_with_a_name_from_a_from_import_is_a_site() {
+        let sources = [
+            "from importlib.resources import files\nfrom app.cfg import RES_PKG\nfiles(RES_PKG)\n",
+            "from importlib.resources import files\nfrom app import sub\nfiles(sub)\n",
+        ];
+        for source in sources {
+            assert_eq!(
+                computed_import_class(source),
+                Some(PythonSiteClass::Unbounded),
+                "{source}"
+            );
+        }
     }
 
     #[test]

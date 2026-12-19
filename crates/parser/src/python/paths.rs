@@ -2,7 +2,7 @@ use tree_sitter::Node;
 
 use super::analysis::{ends_with, is_exactly, Analysis, Binding, ScopeRef};
 use super::syntax::{named_children, text, unwrap_parentheses, Args};
-use super::PythonPathAnchor;
+use super::{PythonPathAnchor, PythonPathBase};
 
 const MAX_DEPTH: usize = 24;
 
@@ -79,6 +79,24 @@ impl PathValue {
             ".".to_string()
         } else {
             self.segments.join("/")
+        }
+    }
+
+    pub(super) fn under(self, directory: PathValue) -> PathValue {
+        directory.joined(&self.relative_path())
+    }
+
+    pub(super) fn is_directory_of_the_file_or_an_ancestor(&self) -> bool {
+        matches!(
+            self.anchor,
+            PythonPathAnchor::FileDir | PythonPathAnchor::Cwd
+        ) && self.segments.iter().all(|segment| segment == "..")
+    }
+
+    pub(super) fn base(&self) -> PythonPathBase {
+        PythonPathBase {
+            anchor: self.anchor.clone(),
+            path: self.relative_path(),
         }
     }
 }
@@ -164,7 +182,7 @@ impl<'t> Analysis<'t> {
         };
         if text(attribute, self.source) == "__file__" {
             if let Some(module) = self.imported_module(object, chain) {
-                return PathEval::Repo(PathValue::new(PythonPathAnchor::ModuleFile(module)));
+                return PathEval::Repo(PathValue::new(module.anchor()));
             }
         }
         match self.eval_path(object, chain, depth + 1) {
@@ -407,7 +425,11 @@ impl<'t> Analysis<'t> {
         }
     }
 
-    pub(super) fn exec_source_path(&self, source: Node<'t>) -> Option<(Node<'t>, Node<'t>)> {
+    pub(super) fn exec_source_path(
+        &self,
+        source: Node<'t>,
+        chain: &[ScopeRef<'t>],
+    ) -> Option<(Node<'t>, Node<'t>)> {
         let call = unwrap_parentheses(source);
         if call.kind() != "call" {
             return None;
@@ -420,17 +442,153 @@ impl<'t> Analysis<'t> {
         let method = text(function.child_by_field_name("attribute")?, self.source);
         match method {
             "read_text" | "read_bytes" => Some((call, object)),
-            "read" if object.kind() == "call" => {
-                let opened = object.child_by_field_name("function")?;
-                if !is_exactly(&self.dotted_names(opened)?, &["open"]) {
-                    return None;
-                }
-                let path = named_children(object.child_by_field_name("arguments")?)
-                    .into_iter()
-                    .next()?;
-                Some((object, path))
-            }
+            "read" => self.opened_file(object, chain),
             _ => None,
         }
+    }
+
+    fn opened_file(
+        &self,
+        object: Node<'t>,
+        chain: &[ScopeRef<'t>],
+    ) -> Option<(Node<'t>, Node<'t>)> {
+        let opened = match object.kind() {
+            "call" => object,
+            "identifier" => {
+                let name = text(object, self.source);
+                if self.is_reassigned(name) {
+                    return None;
+                }
+                match self.lookup(name, chain)?.1 {
+                    [Binding::With(context)] => unwrap_parentheses(*context),
+                    _ => return None,
+                }
+            }
+            _ => return None,
+        };
+        if opened.kind() != "call" {
+            return None;
+        }
+        let function = opened.child_by_field_name("function")?;
+        if !is_exactly(&self.dotted_names(function)?, &["open"]) {
+            return None;
+        }
+        let path = named_children(opened.child_by_field_name("arguments")?)
+            .into_iter()
+            .next()?;
+        Some((opened, path))
+    }
+
+    pub(super) fn package_resource_path(
+        &self,
+        package: Node<'t>,
+        resource: Node<'t>,
+        chain: &[ScopeRef<'t>],
+    ) -> PathEval {
+        let package = unwrap_parentheses(package);
+        let is_current_module = package.kind() == "identifier"
+            && matches!(text(package, self.source), "__name__" | "__package__");
+        let directory = if let Some(module) = self.const_string(package, chain, 0) {
+            PathValue::new(PythonPathAnchor::ModuleFile(module)).parent(1)
+        } else if is_current_module {
+            PathValue::new(PythonPathAnchor::FileDir)
+        } else if let Some(module) = self.imported_module(package, chain) {
+            PathValue::new(module.anchor()).parent(1)
+        } else {
+            return PathEval::Unknown;
+        };
+        let resource = self.eval_path(resource, chain, 1);
+        self.join_values(PathEval::Repo(directory), std::iter::once(resource))
+    }
+
+    pub(super) fn path_prefix(
+        &self,
+        node: Node<'t>,
+        chain: &[ScopeRef<'t>],
+    ) -> Option<PythonPathBase> {
+        self.leading_path(node, chain, 0).map(|value| value.base())
+    }
+
+    fn leading_path(
+        &self,
+        node: Node<'t>,
+        chain: &[ScopeRef<'t>],
+        depth: usize,
+    ) -> Option<PathValue> {
+        if depth > MAX_DEPTH {
+            return None;
+        }
+        let node = unwrap_parentheses(node);
+        match node.kind() {
+            "identifier" => {
+                let (found_at, value) = self.single_assignment(node, chain)?;
+                self.leading_path(value, &chain[..=found_at], depth + 1)
+            }
+            "binary_operator" if self.operator_is(node, "/") => {
+                let left = node.child_by_field_name("left")?;
+                self.leading_operands(&[left], chain, depth)
+            }
+            "call" => self.leading_path_of_call(node, chain, depth),
+            _ => None,
+        }
+    }
+
+    fn leading_path_of_call(
+        &self,
+        call: Node<'t>,
+        chain: &[ScopeRef<'t>],
+        depth: usize,
+    ) -> Option<PathValue> {
+        let function = call.child_by_field_name("function")?;
+        let args = Args::of(call, self.source);
+        let operands: Vec<Node<'t>> = (0..args.positional_count())
+            .filter_map(|index| args.get(index, ""))
+            .collect();
+        if let Some(names) = self.dotted_names(function) {
+            if self.is_path_constructor(&names) || ends_with(&names, &["path", "join"]) {
+                return self.leading_operands(&operands, chain, depth);
+            }
+            let keeps_path = is_exactly(&names, &["str"])
+                || ends_with(&names, &["os", "fspath"])
+                || ends_with(&names, &["path", "abspath"]);
+            if keeps_path {
+                return self.leading_path(*operands.first()?, chain, depth + 1);
+            }
+        }
+        if function.kind() != "attribute" {
+            return None;
+        }
+        let object = function.child_by_field_name("object")?;
+        match text(function.child_by_field_name("attribute")?, self.source) {
+            "joinpath" => {
+                let mut parts = vec![object];
+                parts.extend(operands);
+                self.leading_operands(&parts, chain, depth)
+            }
+            "resolve" => self.leading_path(object, chain, depth + 1),
+            _ => None,
+        }
+    }
+
+    fn leading_operands(
+        &self,
+        operands: &[Node<'t>],
+        chain: &[ScopeRef<'t>],
+        depth: usize,
+    ) -> Option<PathValue> {
+        let (first, rest) = operands.split_first()?;
+        let mut base = match self.eval_path(*first, chain, depth + 1) {
+            PathEval::Repo(value) => value,
+            _ => return self.leading_path(*first, chain, depth + 1),
+        };
+        for operand in rest {
+            match self.eval_path(*operand, chain, depth + 1) {
+                PathEval::Repo(part) if part.anchor == PythonPathAnchor::Cwd => {
+                    base = base.joined(&part.relative_path());
+                }
+                _ => break,
+            }
+        }
+        Some(base)
     }
 }

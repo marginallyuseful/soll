@@ -4,7 +4,7 @@ mod python_support;
 
 use python_support::parse;
 use soll_parser::python::{
-    PythonBound, PythonPathAnchor, PythonPathKind, PythonSiteClass, PythonSiteKind,
+    PythonBound, PythonPathAnchor, PythonPathBase, PythonPathKind, PythonSiteClass, PythonSiteKind,
 };
 
 fn bounded_prefix(prefix: &str) -> Option<PythonSiteClass> {
@@ -29,6 +29,23 @@ fn param(function: &str, parameter: &str) -> Option<PythonSiteClass> {
     Some(PythonSiteClass::Param {
         function: function.to_string(),
         parameter: parameter.to_string(),
+        prefix: None,
+    })
+}
+
+fn param_under(
+    function: &str,
+    parameter: &str,
+    anchor: PythonPathAnchor,
+    path: &str,
+) -> Option<PythonSiteClass> {
+    Some(PythonSiteClass::Param {
+        function: function.to_string(),
+        parameter: parameter.to_string(),
+        prefix: Some(PythonPathBase {
+            anchor,
+            path: path.to_string(),
+        }),
     })
 }
 
@@ -593,7 +610,106 @@ mod python_param_class {
         let source = "import os\ndef read(name):\n    return open(os.path.join(\"data\", name))\n";
         assert_eq!(
             parse(source).site_class(PythonSiteKind::ReaderUnresolved),
-            param("read", "name")
+            param_under("read", "name", PythonPathAnchor::Cwd, "data")
+        );
+    }
+
+    #[test]
+    fn parameter_after_a_constant_directory_carries_the_directory_as_its_prefix() {
+        let fixtures =
+            "import os\nFIXTURES = os.path.join(os.path.dirname(__file__), \"fixtures\")\n";
+        let cases = [
+            (
+                "def load(name):\n    return open(os.path.join(FIXTURES, name))\n",
+                PythonPathAnchor::FileDir,
+                "fixtures",
+            ),
+            (
+                "def load(name):\n    return open(os.path.join(FIXTURES, \"sub\", name))\n",
+                PythonPathAnchor::FileDir,
+                "fixtures/sub",
+            ),
+        ];
+        for (body, anchor, path) in cases {
+            let source = format!("{fixtures}{body}");
+            assert_eq!(
+                parse(&source).site_class(PythonSiteKind::ReaderUnresolved),
+                param_under("load", "name", anchor, path),
+                "{body}"
+            );
+        }
+    }
+
+    #[test]
+    fn parameter_after_a_path_operator_or_joinpath_carries_the_directory() {
+        let cases = [
+            (
+                "def load(name):\n    return (Path(__file__).parent / \"data\" / name).read_text()\n",
+                PythonPathAnchor::FileDir,
+                "data",
+            ),
+            (
+                "def load(name):\n    return Path(__file__).parent.joinpath(\"d\", name).read_text()\n",
+                PythonPathAnchor::FileDir,
+                "d",
+            ),
+            (
+                "def load(name):\n    return open(Path(\"tests/data\") / name)\n",
+                PythonPathAnchor::Cwd,
+                "tests/data",
+            ),
+            (
+                "DATA = Path(__file__).parent / \"data\"\ndef load(name):\n    return open(str(DATA / name))\n",
+                PythonPathAnchor::FileDir,
+                "data",
+            ),
+            (
+                "def load(name):\n    p = os.path.join(\"tests/data\", name)\n    return open(p)\n",
+                PythonPathAnchor::Cwd,
+                "tests/data",
+            ),
+        ];
+        for (body, anchor, path) in cases {
+            let source = format!("import os\n{body}");
+            assert_eq!(
+                parse(&source).site_class(PythonSiteKind::ReaderUnresolved),
+                param_under("load", "name", anchor, path),
+                "{body}"
+            );
+        }
+    }
+
+    #[test]
+    fn parameter_without_a_constant_directory_in_front_has_no_prefix() {
+        let cases = [
+            (
+                "import os\ndef load(base, name):\n    return open(os.path.join(base, name))\n",
+                param("load", "base"),
+            ),
+            (
+                "import os\ndef load(name):\n    return open(os.path.join(os.environ[\"D\"], name))\n",
+                Some(PythonSiteClass::Unbounded),
+            ),
+            (
+                "def load(name):\n    return open(name)\n",
+                param("load", "name"),
+            ),
+        ];
+        for (source, expected) in cases {
+            assert_eq!(
+                parse(source).site_class(PythonSiteKind::ReaderUnresolved),
+                expected,
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn parameter_in_the_directory_part_has_no_prefix() {
+        let source = "import os\ndef load(base, name):\n    return open(os.path.join(os.path.join(base, \"x\"), name))\n";
+        assert_eq!(
+            parse(source).site_class(PythonSiteKind::ReaderUnresolved),
+            param("load", "base")
         );
     }
 
@@ -737,9 +853,26 @@ mod python_binding_visibility {
             "NAME = \"x.a\"\nmatch cmd:\n    case [NAME]:\n        import_module(NAME)\n",
             "NAME = \"x.a\"\nmatch cmd:\n    case str() as NAME:\n        import_module(NAME)\n",
             "NAME = \"x.a\"\nmatch cmd:\n    case NAME:\n        import_module(NAME)\n",
+            "NAME = \"x.a\"\nmatch cmd:\n    case [1, *NAME]:\n        import_module(NAME)\n",
+            "NAME = \"x.a\"\nmatch cmd:\n    case {\"k\": 1, **NAME}:\n        import_module(NAME)\n",
+            "NAME = \"x.a\"\nmatch cmd:\n    case Cls(attr=NAME):\n        import_module(NAME)\n",
         ];
         for source in sources {
             assert_unbounded_site(source);
+        }
+    }
+
+    #[test]
+    fn match_names_that_do_not_capture_keep_the_constant() {
+        let sources = [
+            "NAME = \"x.a\"\nmatch cmd:\n    case NAME.attr:\n        import_module(NAME)\n",
+            "NAME = \"x.a\"\nmatch cmd:\n    case NAME():\n        import_module(NAME)\n",
+            "NAME = \"x.a\"\nmatch cmd:\n    case Cls(NAME=1):\n        import_module(NAME)\n",
+            "NAME = \"x.a\"\nmatch cmd:\n    case Cls.K(NAME=1):\n        import_module(NAME)\n",
+            "NAME = \"x.a\"\nmatch cmd:\n    case {NAME.k: 1}:\n        import_module(NAME)\n",
+        ];
+        for source in sources {
+            assert_eq!(dynamic(source), vec!["x.a"], "{source}");
         }
     }
 

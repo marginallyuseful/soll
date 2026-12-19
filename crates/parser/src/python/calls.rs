@@ -3,10 +3,13 @@ use tree_sitter::Node;
 use super::analysis::{ends_with, is_exactly, ScopeRef};
 use super::extract::span_of;
 use super::imports::embedded_imports;
-use super::paths::{literal_path, PathEval};
+use super::literals::has_file_suffix;
+use super::paths::{literal_path, PathEval, PathValue};
+use super::resources::is_package_reader;
 use super::syntax::{named_children, text, unwrap_parentheses, Args};
 use super::{
-    Extractor, PythonBound, PythonPathKind, PythonSiteClass, PythonSiteKind, PythonStringTarget,
+    Extractor, PythonBound, PythonPathAnchor, PythonPathKind, PythonSiteClass, PythonSiteKind,
+    PythonStringTarget,
 };
 
 const OPENER_FUNCTIONS: &[(&[&str], &str)] = &[
@@ -17,6 +20,11 @@ const OPENER_FUNCTIONS: &[(&[&str], &str)] = &[
     (&["tarfile", "open"], "name"),
     (&["zipfile", "ZipFile"], "file"),
     (&["Image", "open"], "fp"),
+    (&["shutil", "copytree"], "src"),
+    (&["shutil", "copy"], "src"),
+    (&["shutil", "copy2"], "src"),
+    (&["shutil", "copyfile"], "src"),
+    (&["shutil", "unpack_archive"], "filename"),
 ];
 const MOCKER_FIXTURES: &[&str] = &[
     "mocker",
@@ -79,6 +87,52 @@ impl<'t> Extractor<'_, 't> {
         self.path_function_call(call, function, names.as_deref(), &args, chain);
         self.import_hook_call(call, function);
         self.sys_modules_call(call, function, &args);
+        self.package_reader_call(call, names.as_deref(), &args, chain);
+        self.chdir_call(call, function, &args, chain);
+        self.pytest_plugins_call(call, function, &args, chain);
+        self.path_arguments(call, &args, chain);
+    }
+
+    fn path_arguments(&mut self, call: Node<'t>, args: &Args<'t>, chain: &[ScopeRef<'t>]) {
+        let span = span_of(call);
+        let builds_a_path = self.analysis.eval_path(call, chain, 0) != PathEval::Unknown;
+        let is_handled = self
+            .path_refs
+            .iter()
+            .map(|reference| reference.start)
+            .chain(self.sites.iter().map(|site| site.start))
+            .any(|start| start == span.start);
+        if builds_a_path || is_handled {
+            return;
+        }
+        for argument in args.values() {
+            let Some(path) = self.argument_path(argument, chain) else {
+                continue;
+            };
+            self.push_path_ref(call, PythonPathKind::FileRead, &path);
+        }
+    }
+
+    fn argument_path(&self, argument: Node<'t>, chain: &[ScopeRef<'t>]) -> Option<PathValue> {
+        if argument.kind() == "string" {
+            let literal = self.analysis.const_string(argument, chain, 0)?;
+            let looks_like_a_path =
+                !literal.contains([' ', '\t', '\n', '*', '?', '[']) && names_a_file(&literal);
+            return match literal_path(&literal) {
+                PathEval::Repo(path) if looks_like_a_path => Some(path),
+                _ => None,
+            };
+        }
+        match self.analysis.eval_path(argument, chain, 0) {
+            PathEval::Repo(path)
+                if !path.is_directory_of_the_file_or_an_ancestor()
+                    && (path.anchor != PythonPathAnchor::Cwd
+                        || names_a_file(&path.relative_path())) =>
+            {
+                Some(path)
+            }
+            _ => None,
+        }
     }
 
     pub(super) fn assignment(&mut self, node: Node<'t>, chain: &[ScopeRef<'t>]) {
@@ -161,13 +215,13 @@ impl<'t> Extractor<'_, 't> {
                 Some(name) => match self.analysis.const_string(name, chain, 0) {
                     Some(module) => self.push_main_module(&module, call),
                     None => {
-                        let class = self.param_class(name, chain);
-                        self.push_site(call, PythonSiteKind::ComputedPath, Some(class));
+                        let class = self.analysis.module_name_class(name, chain);
+                        self.push_site(call, PythonSiteKind::ComputedMainModule, Some(class));
                     }
                 },
                 None => self.push_site(
                     call,
-                    PythonSiteKind::ComputedPath,
+                    PythonSiteKind::ComputedMainModule,
                     Some(PythonSiteClass::Unbounded),
                 ),
             },
@@ -227,7 +281,7 @@ impl<'t> Extractor<'_, 't> {
         }
     }
 
-    fn resource_package(
+    pub(super) fn resource_package(
         &mut self,
         call: Node<'t>,
         package: Option<Node<'t>>,
@@ -249,7 +303,10 @@ impl<'t> Extractor<'_, 't> {
     fn is_module_reference(&self, node: Node<'t>, chain: &[ScopeRef<'t>]) -> bool {
         self.is_identifier(node, "__name__")
             || self.is_identifier(node, "__package__")
-            || self.analysis.imported_module(node, chain).is_some()
+            || self
+                .analysis
+                .imported_module(node, chain)
+                .is_some_and(|module| !module.from_import)
     }
 
     fn fromlist_of(&self, node: Option<Node<'t>>, chain: &[ScopeRef<'t>]) -> FromList {
@@ -268,6 +325,7 @@ impl<'t> Extractor<'_, 't> {
         let mut from_list = FromList::default();
         for item in items {
             match self.analysis.const_string(item, chain, 0) {
+                Some(name) if name.is_empty() => {}
                 Some(name) if name != "*" => from_list.names.push(name),
                 _ => from_list.computed = true,
             }
@@ -467,14 +525,77 @@ impl<'t> Extractor<'_, 't> {
             .analysis
             .literal_items(value, chain, 0)
             .unwrap_or_else(|| vec![value]);
+        self.session_plugin_items(statement, &items, chain);
+    }
+
+    fn session_plugin_items(
+        &mut self,
+        statement: Node<'t>,
+        items: &[Node<'t>],
+        chain: &[ScopeRef<'t>],
+    ) {
         for item in items {
-            match self.analysis.const_string(item, chain, 0) {
+            match self.analysis.const_string(*item, chain, 0) {
                 Some(module) => self.push_session_plugin(&module, statement),
                 None => {
-                    let class = self.analysis.module_name_class(item, chain);
+                    let class = self.analysis.module_name_class(*item, chain);
                     self.push_site(statement, PythonSiteKind::ComputedImport, Some(class));
                 }
             }
+        }
+    }
+
+    fn pytest_plugins_call(
+        &mut self,
+        call: Node<'t>,
+        function: Node<'t>,
+        args: &Args<'t>,
+        chain: &[ScopeRef<'t>],
+    ) {
+        let edits_plugins = chain.len() == 1
+            && function.kind() == "attribute"
+            && function
+                .child_by_field_name("object")
+                .is_some_and(|object| self.is_identifier(object, "pytest_plugins"));
+        if !edits_plugins {
+            return;
+        }
+        let items = match self.method_name(function).as_deref() {
+            Some("append") => args.get(0, "object").map(|item| vec![item]),
+            Some("insert") => args.get(1, "object").map(|item| vec![item]),
+            Some("extend") => args.get(0, "iterable").map(|iterable| {
+                self.analysis
+                    .literal_items(iterable, chain, 0)
+                    .unwrap_or_else(|| vec![iterable])
+            }),
+            _ => None,
+        };
+        if let Some(items) = items {
+            self.session_plugin_items(call, &items, chain);
+        }
+    }
+
+    fn chdir_call(
+        &mut self,
+        call: Node<'t>,
+        function: Node<'t>,
+        args: &Args<'t>,
+        chain: &[ScopeRef<'t>],
+    ) {
+        if self.method_name(function).as_deref() != Some("chdir") {
+            return;
+        }
+        let Some(target) = args.get(0, "path") else {
+            return;
+        };
+        let keeps_reads_covered = match self.analysis.eval_path(target, chain, 0) {
+            PathEval::External => true,
+            PathEval::Repo(directory) => directory.is_directory_of_the_file_or_an_ancestor(),
+            PathEval::Unknown => false,
+        };
+        if !keeps_reads_covered {
+            let class = self.param_class(target, chain);
+            self.push_site(call, PythonSiteKind::ReaderUnresolved, Some(class));
         }
     }
 
@@ -615,6 +736,9 @@ impl<'t> Extractor<'_, 't> {
             );
         };
         if let Some(names) = names {
+            if is_package_reader(names) {
+                return;
+            }
             if is_exactly(names, &["open"]) || ends_with(names, &["io", "open"]) {
                 return read(self, args.get(0, "file"));
             }
@@ -749,9 +873,15 @@ impl<'t> Extractor<'_, 't> {
             return;
         };
         if builtin == "exec" {
-            if let Some((reader, path)) = self.analysis.exec_source_path(argument) {
+            let compiled = self.compiled_source(argument);
+            let source = compiled.map_or(argument, |(_, source)| source);
+            if let Some((reader, path)) = self.analysis.exec_source_path(source, chain) {
+                if let Some((compile, _)) = compiled {
+                    self.suppressed.insert(compile.id());
+                }
                 if self.analysis.eval_path(path, chain, 0) == PathEval::Unknown {
                     self.suppressed.insert(reader.id());
+                    self.discard_reader_site(reader);
                     let class = self.param_class(path, chain);
                     self.push_site(call, PythonSiteKind::ComputedPath, Some(class));
                 }
@@ -762,6 +892,30 @@ impl<'t> Extractor<'_, 't> {
             Some(code) => self.exec_literal(call, &code),
             None => self.push_site(call, PythonSiteKind::ExecOrEval, None),
         }
+    }
+
+    fn compiled_source(&self, node: Node<'t>) -> Option<(Node<'t>, Node<'t>)> {
+        let compile = unwrap_parentheses(node);
+        if compile.kind() != "call" {
+            return None;
+        }
+        let names = self
+            .analysis
+            .dotted_names(compile.child_by_field_name("function")?)?;
+        if !is_exactly(&names, &["compile"]) && !is_exactly(&names, &["builtins", "compile"]) {
+            return None;
+        }
+        let source = Args::of(compile, self.analysis.source).get(0, "source")?;
+        Some((compile, source))
+    }
+
+    fn discard_reader_site(&mut self, reader: Node<'t>) {
+        let span = span_of(reader);
+        self.sites.retain(|site| {
+            !(site.kind == PythonSiteKind::ReaderUnresolved
+                && site.start == span.start
+                && site.end == span.end)
+        });
     }
 
     fn exec_literal(&mut self, call: Node<'t>, code: &str) {
@@ -1011,4 +1165,8 @@ fn resolve_relative(module: &str, package: &str) -> Option<String> {
     } else {
         format!("{base}.{rest}")
     })
+}
+
+fn names_a_file(path: &str) -> bool {
+    path.contains('/') || has_file_suffix(path)
 }

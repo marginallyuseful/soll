@@ -11,6 +11,7 @@ mod extract;
 mod imports;
 mod literals;
 mod paths;
+mod resources;
 mod syntax;
 mod values;
 
@@ -28,7 +29,6 @@ use crate::traits::LanguageParser;
 use crate::types::{ImportRecord, ParsedFile};
 
 use analysis::Analysis;
-use literals::is_test_module;
 use syntax::{named_children, text};
 
 static PYTHON_LANGUAGES: &[Language] = &[Language::Python];
@@ -43,9 +43,10 @@ pub struct PythonStringTarget {
     pub end: u32,
 }
 
-/// A string literal of a test file or conftest.py that looks like a module name or a repository path.
+/// A string with its byte span that a later step matches against the file index.
 ///
-/// The parser does not resolve it. A later step matches `value` against the file index.
+/// Each Python file records the literals that look like a module name or a path. The parser does not resolve them.
+/// The key `python.programs` reuses this record for the literal words of a command.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PythonTestLiteral {
     pub value: String,
@@ -76,11 +77,14 @@ pub enum PythonPathKind {
 /// The base of a path reference: the directory of the file, the working directory or the file of an imported module.
 ///
 /// `ModuleFile` has the dotted module name. Its path is relative to that file: `.` is the file and `..` is its directory.
+/// `ImportedNameFile` has the dotted name that `from a import name` binds, as `a.name`.
+/// The name can be an attribute of `a` that refers to another module, so the file is only a candidate.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PythonPathAnchor {
     FileDir,
     Cwd,
     ModuleFile(String),
+    ImportedNameFile(String),
 }
 
 /// A repository path that the parser evaluated statically, normalised and relative to its anchor.
@@ -94,6 +98,9 @@ pub struct PythonPathRef {
 }
 
 /// The kind of code that static analysis cannot follow.
+///
+/// `ComputedMainModule` is the module name of `python -m X` or `runpy.run_module(X)` that the parser cannot evaluate.
+/// The class bounds X. A later step adds `X/__main__.py` for each module that X can name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PythonSiteKind {
     ComputedImport,
@@ -105,6 +112,7 @@ pub enum PythonSiteKind {
     SysModulesWrite,
     ReaderUnresolved,
     SubprocessUnresolved,
+    ComputedMainModule,
 }
 
 /// What limits the set of modules or paths that a site can reach.
@@ -115,11 +123,24 @@ pub enum PythonBound {
     Table(Vec<String>),
 }
 
+/// The constant directory in front of a path that a parameter completes, evaluated like a [`PythonPathRef`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PythonPathBase {
+    pub anchor: PythonPathAnchor,
+    pub path: String,
+}
+
 /// How far a site reaches: a known bound, a function parameter, or anything.
+///
+/// `prefix` is the constant directory that the path starts with: `os.path.join(FIXTURES, name)` has `FIXTURES`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PythonSiteClass {
     Bounded(PythonBound),
-    Param { function: String, parameter: String },
+    Param {
+        function: String,
+        parameter: String,
+        prefix: Option<PythonPathBase>,
+    },
     Unbounded,
 }
 
@@ -140,7 +161,7 @@ pub struct PythonSite {
 pub const PYTHON_STRING_TARGETS: AnnotationKey<Vec<PythonStringTarget>> =
     AnnotationKey::new("python.string_targets", TypeTag::VecPythonStringTarget);
 
-/// Annotation key for the module and path literals of test files. Absent when the file has none.
+/// Annotation key for the module and path literals of a Python file. Absent when the file has none.
 pub const PYTHON_TEST_LITERALS: AnnotationKey<Vec<PythonTestLiteral>> =
     AnnotationKey::new("python.test_literals", TypeTag::VecPythonTestLiteral);
 
@@ -151,6 +172,13 @@ pub const PYTHON_MAIN_MODULES: AnnotationKey<Vec<PythonModuleMark>> =
 /// Annotation key for the records of a module-level `pytest_plugins` assignment. pytest loads them for the whole session.
 pub const PYTHON_SESSION_PLUGINS: AnnotationKey<Vec<PythonModuleMark>> =
     AnnotationKey::new("python.session_plugins", TypeTag::VecPythonModuleMark);
+
+/// Annotation key for the literal words of the commands that run no Python interpreter. Absent when the file has none.
+///
+/// Each word that is no option has one record with the span of the call. `uv run tool` has `tool` too,
+/// so a later step can match the words against the console scripts of the repository.
+pub const PYTHON_PROGRAMS: AnnotationKey<Vec<PythonTestLiteral>> =
+    AnnotationKey::new("python.programs", TypeTag::VecPythonTestLiteral);
 
 /// Annotation key for the statically evaluated repository paths.
 pub const PYTHON_PATH_REFS: AnnotationKey<Vec<PythonPathRef>> =
@@ -233,17 +261,13 @@ impl LanguageParser for PythonParser {
             path_refs: Vec::new(),
             main_modules: Vec::new(),
             session_plugins: Vec::new(),
+            programs: Vec::new(),
             sites: Vec::new(),
             suppressed: HashSet::new(),
         };
         extractor.run(root);
 
-        let test_literals = if is_test_module(file_name) {
-            let imported = imported_top_level_names(&extractor.imports, extractor.interner);
-            literals::test_literals(root, source, &imported)
-        } else {
-            Vec::new()
-        };
+        let test_literals = literals::test_literals(root, source);
         let hooks = pytest_hooks(root, source);
         let is_script = has_main_guard(root, source);
         parsed.imports = extractor.imports;
@@ -266,6 +290,11 @@ impl LanguageParser for PythonParser {
             &mut parsed.annotations,
             &PYTHON_SESSION_PLUGINS,
             extractor.session_plugins,
+        );
+        set_if_not_empty(
+            &mut parsed.annotations,
+            &PYTHON_PROGRAMS,
+            extractor.programs,
         );
         set_if_not_empty(&mut parsed.annotations, &PYTHON_SITES, extractor.sites);
         set_if_not_empty(
@@ -291,6 +320,7 @@ struct Extractor<'a, 't> {
     path_refs: Vec<PythonPathRef>,
     main_modules: Vec<PythonModuleMark>,
     session_plugins: Vec<PythonModuleMark>,
+    programs: Vec<PythonTestLiteral>,
     sites: Vec<PythonSite>,
     suppressed: HashSet<usize>,
 }
@@ -303,16 +333,6 @@ fn set_if_not_empty<T: Serialize>(
     if !values.is_empty() {
         annotations.set(key, &values);
     }
-}
-
-fn imported_top_level_names(imports: &[ImportRecord], interner: &Interner) -> HashSet<String> {
-    imports
-        .iter()
-        .map(|record| record.specifier.resolve(interner))
-        .filter(|specifier| !specifier.starts_with('.'))
-        .filter_map(|specifier| specifier.split('.').next())
-        .map(str::to_string)
-        .collect()
 }
 
 fn module_level_statements(root: Node<'_>) -> Vec<Node<'_>> {

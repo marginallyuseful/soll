@@ -2,11 +2,25 @@
 
 mod python_support;
 
-use python_support::parse;
-use soll_parser::python::{PythonPathAnchor, PythonPathKind, PythonSiteClass, PythonSiteKind};
+use python_support::{parse, Parsed};
+use soll_parser::python::{
+    PythonPathAnchor, PythonPathBase, PythonPathKind, PythonSiteClass, PythonSiteKind,
+    PYTHON_PROGRAMS,
+};
 
 use PythonPathAnchor::{Cwd, FileDir};
 use PythonPathKind::{FileRead, Runpy, SpecFromFileLocation, Subprocess, SysPathInsert};
+
+fn programs(parsed: &Parsed) -> Vec<(String, String)> {
+    parsed
+        .file
+        .annotations
+        .get(&PYTHON_PROGRAMS)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|word| (word.value, parsed.text(word.start, word.end).to_string()))
+        .collect()
+}
 
 fn reference(
     kind: PythonPathKind,
@@ -340,7 +354,8 @@ mod python_reader_calls {
             parsed.site_class(PythonSiteKind::ReaderUnresolved),
             Some(PythonSiteClass::Param {
                 function: "read".to_string(),
-                parameter: "path".to_string()
+                parameter: "path".to_string(),
+                prefix: None,
             })
         );
     }
@@ -363,7 +378,11 @@ mod python_reader_calls {
             parsed.site_class(PythonSiteKind::ReaderUnresolved),
             Some(PythonSiteClass::Param {
                 function: "read".to_string(),
-                parameter: "name".to_string()
+                parameter: "name".to_string(),
+                prefix: Some(PythonPathBase {
+                    anchor: FileDir,
+                    path: ".".to_string(),
+                }),
             })
         );
     }
@@ -429,7 +448,8 @@ mod python_script_and_loader_paths {
             parsed.site_class(PythonSiteKind::ComputedPath),
             Some(PythonSiteClass::Param {
                 function: "load".to_string(),
-                parameter: "path".to_string()
+                parameter: "path".to_string(),
+                prefix: None,
             })
         );
     }
@@ -475,9 +495,12 @@ mod python_script_and_loader_paths {
     }
 
     #[test]
-    fn run_module_with_computed_name_is_a_computed_path_site() {
+    fn run_module_with_computed_name_is_a_computed_main_module_site() {
         let parsed = parse("import runpy\ndef f(name):\n    runpy.run_module(name)\n");
-        assert_eq!(parsed.site_kinds(), vec![PythonSiteKind::ComputedPath]);
+        assert_eq!(
+            parsed.site_kinds(),
+            vec![PythonSiteKind::ComputedMainModule]
+        );
     }
 
     #[test]
@@ -498,9 +521,87 @@ mod python_script_and_loader_paths {
             parsed.site_class(PythonSiteKind::ComputedPath),
             Some(PythonSiteClass::Param {
                 function: "f".to_string(),
-                parameter: "path".to_string()
+                parameter: "path".to_string(),
+                prefix: None,
             })
         );
+    }
+
+    fn param(function: &str, parameter: &str) -> Option<PythonSiteClass> {
+        Some(PythonSiteClass::Param {
+            function: function.to_string(),
+            parameter: parameter.to_string(),
+            prefix: None,
+        })
+    }
+
+    #[test]
+    fn exec_of_a_computed_file_read_through_a_with_block_is_one_computed_path_site() {
+        let source = "def load(p):\n    with open(p) as f:\n        exec(f.read())\n";
+        let parsed = parse(source);
+        assert_eq!(parsed.site_kinds(), vec![PythonSiteKind::ComputedPath]);
+        assert_eq!(
+            parsed.site_class(PythonSiteKind::ComputedPath),
+            param("load", "p")
+        );
+    }
+
+    #[test]
+    fn exec_of_a_compiled_computed_file_read_is_one_computed_path_site() {
+        let sources = [
+            "def load(p, ns):\n    with open(p) as f:\n        exec(compile(f.read(), p, \"exec\"), ns)\n",
+            "def load(p, ns):\n    exec(compile(open(p).read(), p, \"exec\"), ns)\n",
+            "def load(p, ns):\n    exec(compile(Path(p).read_text(), p, \"exec\"), ns)\n",
+        ];
+        for source in sources {
+            let parsed = parse(source);
+            assert_eq!(
+                parsed.site_kinds(),
+                vec![PythonSiteKind::ComputedPath],
+                "{source}"
+            );
+            assert_eq!(
+                parsed.site_class(PythonSiteKind::ComputedPath),
+                param("load", "p"),
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn exec_of_an_evaluable_file_read_through_a_with_block_is_a_file_read_reference_only() {
+        let sources = [
+            "with open(\"conf.py\") as f:\n    exec(f.read())\n",
+            "with open(\"conf.py\") as f:\n    exec(compile(f.read(), \"conf.py\", \"exec\"))\n",
+            "exec(compile(open(\"conf.py\").read(), \"conf.py\", \"exec\"))\n",
+        ];
+        for source in sources {
+            let parsed = parse(source);
+            assert_eq!(
+                parsed.path_refs(),
+                vec![reference(FileRead, Cwd, "conf.py")],
+                "{source}"
+            );
+            assert!(parsed.sites().is_empty(), "{source}");
+        }
+    }
+
+    #[test]
+    fn exec_of_a_read_from_a_name_that_is_not_an_opened_file_is_an_exec_site() {
+        let source = "def load(f):\n    exec(f.read())\n";
+        assert_eq!(parse(source).site_kinds(), vec![PythonSiteKind::ExecOrEval]);
+    }
+
+    #[test]
+    fn exec_of_a_compile_of_a_literal_keeps_the_embedded_imports() {
+        let parsed = parse("exec(compile(\"import a.b\", \"<s>\", \"exec\"))\n");
+        let dynamic: Vec<_> = parsed
+            .imports()
+            .into_iter()
+            .filter(|import| import.is_dynamic)
+            .map(|import| import.specifier)
+            .collect();
+        assert_eq!(dynamic, vec!["a.b"]);
     }
 
     #[test]
@@ -609,7 +710,8 @@ mod python_script_and_loader_paths {
             parsed.site_class(PythonSiteKind::SubprocessUnresolved),
             Some(PythonSiteClass::Param {
                 function: "run_tool".to_string(),
-                parameter: "script".to_string()
+                parameter: "script".to_string(),
+                prefix: None,
             })
         );
     }
@@ -653,7 +755,7 @@ mod python_script_and_loader_paths {
         assert!(parsed.imports().iter().all(|i| !i.is_dynamic));
         assert_eq!(
             parsed.site_kinds(),
-            vec![PythonSiteKind::SubprocessUnresolved]
+            vec![PythonSiteKind::ComputedMainModule]
         );
     }
 }
@@ -665,6 +767,7 @@ mod python_opaque_subprocess_calls {
         Some(PythonSiteClass::Param {
             function: function.to_string(),
             parameter: parameter.to_string(),
+            prefix: None,
         })
     }
 
@@ -775,6 +878,10 @@ mod python_module_file_paths {
         PythonPathAnchor::ModuleFile(module.to_string())
     }
 
+    fn imported_name_file(module: &str) -> PythonPathAnchor {
+        PythonPathAnchor::ImportedNameFile(module.to_string())
+    }
+
     fn only_reference(source: &str) -> (PythonPathKind, PythonPathAnchor, String) {
         let references = parse(source).path_refs();
         assert_eq!(references.len(), 1, "{source}: {references:?}");
@@ -786,7 +893,7 @@ mod python_module_file_paths {
         let source = "from pkg import mod\nopen(Path(mod.__file__))\n";
         assert_eq!(
             only_reference(source),
-            (FileRead, module_file("pkg.mod"), ".".to_string())
+            (FileRead, imported_name_file("pkg.mod"), ".".to_string())
         );
     }
 
@@ -795,7 +902,7 @@ mod python_module_file_paths {
         let source = "import os\nfrom pkg import mod\nopen(os.path.dirname(mod.__file__))\n";
         assert_eq!(
             only_reference(source),
-            (FileRead, module_file("pkg.mod"), "..".to_string())
+            (FileRead, imported_name_file("pkg.mod"), "..".to_string())
         );
     }
 
@@ -859,7 +966,7 @@ mod python_module_file_paths {
         let source = "def load():\n    from pkg import mod\n    return open(mod.__file__)\n";
         assert_eq!(
             only_reference(source),
-            (FileRead, module_file("pkg.mod"), ".".to_string())
+            (FileRead, imported_name_file("pkg.mod"), ".".to_string())
         );
     }
 
@@ -874,8 +981,78 @@ mod python_module_file_paths {
             let source = format!("{import}\nopen(mod.__file__)\n");
             assert_eq!(
                 only_reference(&source),
-                (FileRead, module_file(module), ".".to_string()),
+                (FileRead, imported_name_file(module), ".".to_string()),
                 "{import}"
+            );
+        }
+    }
+
+    #[test]
+    fn attribute_chain_after_a_from_import_keeps_the_flagged_anchor() {
+        let source = "from pkg import d\nopen(d.sub.__file__)\n";
+        assert_eq!(
+            only_reference(source),
+            (FileRead, imported_name_file("pkg.d.sub"), ".".to_string())
+        );
+    }
+
+    #[test]
+    fn plain_import_and_aliased_import_keep_the_module_anchor() {
+        let sources = [
+            "import pkg.d\nopen(pkg.d.__file__)\n",
+            "import pkg.d as d\nopen(d.__file__)\n",
+        ];
+        for source in sources {
+            assert_eq!(
+                only_reference(source),
+                (FileRead, module_file("pkg.d"), ".".to_string()),
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn names_that_a_match_pattern_reads_keep_their_import_binding() {
+        let sources = [
+            "import pkg\nmatch v:\n    case pkg.K:\n        pass\nopen(pkg.__file__)\n",
+            "import pkg\nmatch v:\n    case pkg.K(x=1):\n        pass\nopen(pkg.__file__)\n",
+            "import pkg\nmatch v:\n    case pkg():\n        pass\nopen(pkg.__file__)\n",
+            "import pkg\nmatch v:\n    case Cls(pkg=1):\n        pass\nopen(pkg.__file__)\n",
+            "import pkg\nmatch v:\n    case {pkg.K: 1}:\n        pass\nopen(pkg.__file__)\n",
+        ];
+        for source in sources {
+            assert_eq!(
+                only_reference(source),
+                (FileRead, module_file("pkg"), ".".to_string()),
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn module_directory_constant_survives_a_match_on_one_of_its_attributes() {
+        let source = "import os\nimport pkg\nmatch v:\n    case pkg.K:\n        pass\nD = os.path.dirname(pkg.__file__)\nopen(os.path.join(D, \"a.json\"))\n";
+        assert_eq!(
+            only_reference(source),
+            (FileRead, module_file("pkg"), "../a.json".to_string())
+        );
+    }
+
+    #[test]
+    fn match_capture_named_like_an_import_hides_the_module() {
+        let sources = [
+            "import pkg\nmatch v:\n    case [pkg]:\n        pass\nopen(pkg.__file__)\n",
+            "import pkg\nmatch v:\n    case [1, *pkg]:\n        pass\nopen(pkg.__file__)\n",
+            "import pkg\nmatch v:\n    case {\"k\": 1, **pkg}:\n        pass\nopen(pkg.__file__)\n",
+            "import pkg\nmatch v:\n    case str() as pkg:\n        pass\nopen(pkg.__file__)\n",
+        ];
+        for source in sources {
+            let parsed = parse(source);
+            assert!(parsed.path_refs().is_empty(), "{source}");
+            assert_eq!(
+                parsed.site_kinds(),
+                vec![PythonSiteKind::ReaderUnresolved],
+                "{source}"
             );
         }
     }
@@ -930,7 +1107,8 @@ mod python_directory_and_archive_readers {
             parse(source).site_class(PythonSiteKind::ReaderUnresolved),
             Some(PythonSiteClass::Param {
                 function: function.to_string(),
-                parameter: parameter.to_string()
+                parameter: parameter.to_string(),
+                prefix: None,
             }),
             "{source}"
         );
@@ -1084,9 +1262,551 @@ mod python_directory_and_archive_readers {
     }
 
     #[test]
+    fn copytree_source_is_a_directory_reference() {
+        let cases = [
+            (
+                "import shutil\nshutil.copytree(Path(__file__).parent / \"proj\", tmp_path / \"p\")\n",
+                FileDir,
+                "proj",
+            ),
+            ("import shutil\nshutil.copy(\"data/a.json\", dst)\n", Cwd, "data/a.json"),
+            (
+                "import shutil\nshutil.copy2(Path(__file__).parent / \"a.txt\", dst)\n",
+                FileDir,
+                "a.txt",
+            ),
+            ("import shutil\nshutil.copyfile(\"a.txt\", dst)\n", Cwd, "a.txt"),
+            (
+                "import shutil\nshutil.unpack_archive(\"data/a.zip\", dst)\n",
+                Cwd,
+                "data/a.zip",
+            ),
+            ("from shutil import copytree\ncopytree(\"fx\", dst)\n", Cwd, "fx"),
+            ("import shutil\nshutil.copytree(src=\"fx\", dst=out)\n", Cwd, "fx"),
+        ];
+        for (source, anchor, path) in cases {
+            assert_eq!(
+                only_reference(source),
+                (FileRead, anchor, path.to_string()),
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn copy_function_with_a_computed_source_is_a_site() {
+        let calls = [
+            "shutil.copytree(src, dst)",
+            "shutil.copy(src, dst)",
+            "shutil.copy2(src, dst)",
+            "shutil.copyfile(src, dst)",
+            "shutil.unpack_archive(src, dst)",
+        ];
+        for call in calls {
+            param_site(
+                &format!("import shutil\ndef f(src, dst):\n    {call}\n"),
+                "f",
+                "src",
+            );
+        }
+    }
+
+    #[test]
+    fn copy_of_a_temporary_source_is_neither_reference_nor_site() {
+        let parsed = parse(
+            "import shutil\ndef test_x(tmp_path):\n    shutil.copy(tmp_path / \"a\", \"b\")\n",
+        );
+        assert!(parsed.path_refs().is_empty());
+        assert!(parsed.sites().is_empty());
+    }
+
+    #[test]
     fn open_method_on_a_module_that_is_not_an_opener_is_not_a_reader() {
         let parsed = parse("import webbrowser\nwebbrowser.open(url)\n");
         assert!(parsed.sites().is_empty());
         assert!(parsed.path_refs().is_empty());
+    }
+}
+
+mod python_shell_scripts_and_programs {
+    use super::*;
+
+    fn only_reference(source: &str) -> (PythonPathKind, PythonPathAnchor, String) {
+        let parsed = parse(source);
+        let references = parsed.path_refs();
+        assert_eq!(references.len(), 1, "{source}: {references:?}");
+        assert!(parsed.sites().is_empty(), "{source}");
+        references.into_iter().next().unwrap()
+    }
+
+    #[test]
+    fn shell_script_argument_is_a_subprocess_reference() {
+        let cases = [
+            (
+                "import subprocess\nsubprocess.run([\"bash\", \"scripts/build.sh\"])\n",
+                Cwd,
+                "scripts/build.sh",
+            ),
+            ("import subprocess\nsubprocess.run([\"sh\", \"x.sh\"])\n", Cwd, "x.sh"),
+            (
+                "import subprocess\nsubprocess.run([\"/bin/bash\", \"-e\", \"-x\", \"x.sh\", \"arg\"])\n",
+                Cwd,
+                "x.sh",
+            ),
+            (
+                "import os\nos.system(\"bash scripts/build.sh --fast\")\n",
+                Cwd,
+                "scripts/build.sh",
+            ),
+            (
+                "import subprocess\nsubprocess.run([\"bash\", \"-euo\", \"pipefail\", \"x.sh\"])\n",
+                Cwd,
+                "x.sh",
+            ),
+            (
+                "import subprocess\nsubprocess.run([\"sh\", \"+o\", \"errexit\", \"-O\", \"extglob\", \"x.sh\"])\n",
+                Cwd,
+                "x.sh",
+            ),
+            (
+                "import subprocess\nsubprocess.run([\"zsh\", str(Path(__file__).parent / \"run.sh\")])\n",
+                FileDir,
+                "run.sh",
+            ),
+        ];
+        for (source, anchor, path) in cases {
+            assert_eq!(
+                only_reference(source),
+                (Subprocess, anchor, path.to_string()),
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn shell_with_a_computed_script_is_a_site_with_a_param_class() {
+        let source = "import subprocess\ndef f(script):\n    subprocess.run([\"bash\", script])\n";
+        assert_eq!(
+            parse(source).site_class(PythonSiteKind::SubprocessUnresolved),
+            Some(PythonSiteClass::Param {
+                function: "f".to_string(),
+                parameter: "script".to_string(),
+                prefix: None,
+            })
+        );
+    }
+
+    #[test]
+    fn shell_without_a_script_is_not_recorded() {
+        let parsed = parse("import subprocess\nsubprocess.run([\"bash\", \"-l\"])\n");
+        assert!(parsed.path_refs().is_empty());
+        assert!(parsed.sites().is_empty());
+    }
+
+    #[test]
+    fn literal_words_of_a_command_without_python_are_programs() {
+        let call = "subprocess.run([\"mytool\", \"--help\", \"sub\"])";
+        let parsed = parse(&format!("import subprocess\n{call}\n"));
+        assert_eq!(
+            programs(&parsed),
+            vec![
+                ("mytool".to_string(), call.to_string()),
+                ("sub".to_string(), call.to_string()),
+            ]
+        );
+        assert!(parsed.sites().is_empty());
+        assert!(parsed.path_refs().is_empty());
+    }
+
+    #[test]
+    fn wrapper_command_gives_the_wrapped_program() {
+        let parsed = parse("import subprocess\nsubprocess.run([\"uv\", \"run\", \"mytool\"])\n");
+        let words: Vec<_> = programs(&parsed)
+            .into_iter()
+            .map(|(word, _)| word)
+            .collect();
+        assert_eq!(words, vec!["uv", "run", "mytool"]);
+    }
+
+    #[test]
+    fn shell_string_gives_the_programs_of_each_command() {
+        let parsed = parse("import os\nos.system(\"mytool --x; other-tool y\")\n");
+        let words: Vec<_> = programs(&parsed)
+            .into_iter()
+            .map(|(word, _)| word)
+            .collect();
+        assert_eq!(words, vec!["mytool", "other-tool", "y"]);
+    }
+
+    #[test]
+    fn shell_dash_c_string_gives_the_programs_inside() {
+        let parsed =
+            parse("import subprocess\nsubprocess.run([\"bash\", \"-c\", \"mytool run\"])\n");
+        let words: Vec<_> = programs(&parsed)
+            .into_iter()
+            .map(|(word, _)| word)
+            .collect();
+        assert_eq!(words, vec!["mytool", "run"]);
+    }
+
+    #[test]
+    fn python_commands_and_computed_programs_give_no_program() {
+        let sources = [
+            "import subprocess, sys\nsubprocess.run([sys.executable, \"tool.py\"])\n",
+            "import subprocess\nsubprocess.run([\"python3\", \"-m\", \"a.b\"])\n",
+            "import subprocess\ndef f(tool):\n    subprocess.run([tool, \"x\"])\n",
+        ];
+        for source in sources {
+            assert!(programs(&parse(source)).is_empty(), "{source}");
+        }
+    }
+
+    #[test]
+    fn unknown_program_is_not_a_site() {
+        let sources = [
+            "import subprocess\nsubprocess.run([\"mytool\", \"--help\"])\n",
+            "import subprocess\nsubprocess.run([\"docker\", \"ps\"])\n",
+            "import os\nos.system(\"git status\")\n",
+        ];
+        for source in sources {
+            assert!(parse(source).sites().is_empty(), "{source}");
+        }
+    }
+
+    #[test]
+    fn py_launcher_and_pypy_are_python_interpreters() {
+        let cases = [
+            "subprocess.run([\"py\", \"-3\", \"tool.py\"])",
+            "subprocess.run([\"pypy3\", \"tool.py\"])",
+            "subprocess.run([\"pypy\", \"tool.py\"])",
+            "os.system(\"py -3.11 tool.py\")",
+        ];
+        for call in cases {
+            let source = format!("import os, subprocess\n{call}\n");
+            assert_eq!(
+                only_reference(&source),
+                (Subprocess, Cwd, "tool.py".to_string()),
+                "{call}"
+            );
+        }
+    }
+
+    #[test]
+    fn programs_that_only_start_like_python_are_not_interpreters() {
+        let parsed = parse("import subprocess\nsubprocess.run([\"pytest\", \"tool.py\"])\n");
+        assert!(parsed.path_refs().is_empty());
+        assert_eq!(programs(&parsed).len(), 2);
+    }
+}
+
+mod python_working_directory {
+    use super::*;
+
+    fn only_reference(source: &str) -> (PythonPathKind, PythonPathAnchor, String) {
+        let parsed = parse(source);
+        let references = parsed.path_refs();
+        assert_eq!(references.len(), 1, "{source}: {references:?}");
+        assert!(parsed.sites().is_empty(), "{source}");
+        references.into_iter().next().unwrap()
+    }
+
+    #[test]
+    fn cwd_keyword_moves_a_relative_script_to_the_working_directory() {
+        let cases = [
+            (
+                "subprocess.run([sys.executable, \"helper.py\"], cwd=Path(__file__).parent)",
+                FileDir,
+                "helper.py",
+            ),
+            (
+                "subprocess.run([sys.executable, \"helper.py\"], cwd=Path(__file__).parent.parent / \"tools\")",
+                FileDir,
+                "../tools/helper.py",
+            ),
+            (
+                "subprocess.run([sys.executable, \"x/helper.py\"], cwd=\"tests\")",
+                Cwd,
+                "tests/x/helper.py",
+            ),
+            (
+                "subprocess.run([sys.executable, \"../helper.py\"], cwd=\"tests/sub\")",
+                Cwd,
+                "tests/helper.py",
+            ),
+            (
+                "subprocess.Popen([\"bash\", \"run.sh\"], cwd=str(Path(__file__).parent))",
+                FileDir,
+                "run.sh",
+            ),
+            (
+                "subprocess.run(\"python helper.py\", shell=True, cwd=Path(__file__).parent)",
+                FileDir,
+                "helper.py",
+            ),
+            (
+                "subprocess.run([\"bash\", \"-c\", \"python helper.py\"], cwd=Path(__file__).parent)",
+                FileDir,
+                "helper.py",
+            ),
+        ];
+        for (call, anchor, path) in cases {
+            let source = format!("import subprocess, sys\nfrom pathlib import Path\n{call}\n");
+            assert_eq!(
+                only_reference(&source),
+                (Subprocess, anchor, path.to_string()),
+                "{call}"
+            );
+        }
+    }
+
+    #[test]
+    fn cwd_keyword_does_not_move_an_evaluated_script() {
+        let source = "import subprocess, sys\nsubprocess.run([sys.executable, str(Path(__file__).parent / \"tool.py\")], cwd=\"other\")\n";
+        assert_eq!(
+            only_reference(source),
+            (Subprocess, FileDir, "tool.py".to_string())
+        );
+    }
+
+    #[test]
+    fn cwd_in_a_temporary_directory_gives_no_reference() {
+        let source = "import subprocess, sys\ndef test_x(tmp_path):\n    subprocess.run([sys.executable, \"helper.py\"], cwd=tmp_path)\n";
+        let parsed = parse(source);
+        assert!(parsed.path_refs().is_empty());
+        assert!(parsed.sites().is_empty());
+    }
+
+    #[test]
+    fn computed_cwd_with_a_relative_script_keeps_the_script_and_adds_a_site_with_the_class_of_the_cwd(
+    ) {
+        let source = "import subprocess, sys\ndef run(folder):\n    subprocess.run([sys.executable, \"helper.py\"], cwd=folder)\n";
+        let parsed = parse(source);
+        assert_eq!(
+            parsed.path_refs(),
+            vec![(Subprocess, Cwd, "helper.py".to_string())]
+        );
+        assert_eq!(
+            parsed.site_class(PythonSiteKind::SubprocessUnresolved),
+            Some(PythonSiteClass::Param {
+                function: "run".to_string(),
+                parameter: "folder".to_string(),
+                prefix: None,
+            })
+        );
+    }
+
+    #[test]
+    fn computed_cwd_with_an_absolute_script_gives_nothing() {
+        let source = "import subprocess, sys\ndef run(folder):\n    subprocess.run([sys.executable, \"/opt/x.py\"], cwd=folder)\n";
+        let parsed = parse(source);
+        assert!(parsed.path_refs().is_empty());
+        assert!(parsed.sites().is_empty());
+    }
+
+    #[test]
+    fn chdir_to_the_file_directory_or_an_ancestor_changes_nothing() {
+        let calls = [
+            "os.chdir(os.path.dirname(__file__))",
+            "os.chdir(Path(__file__).parent)",
+            "os.chdir(Path(__file__).parents[1])",
+            "os.chdir(\"..\")",
+            "os.chdir(\".\")",
+            "monkeypatch.chdir(HERE)",
+            "monkeypatch.chdir(HERE.parent)",
+            "monkeypatch.chdir(tmp_path)",
+            "contextlib.chdir(HERE)",
+        ];
+        for call in calls {
+            let source = format!(
+                "import os, contextlib\nfrom pathlib import Path\nHERE = Path(__file__).parent\ndef test_x(monkeypatch, tmp_path):\n    {call}\n"
+            );
+            let parsed = parse(&source);
+            assert!(parsed.sites().is_empty(), "{call}");
+            assert!(parsed.path_refs().is_empty(), "{call}");
+        }
+    }
+
+    #[test]
+    fn relative_read_after_a_chdir_to_the_file_directory_keeps_the_working_directory_anchor() {
+        let source = "from pathlib import Path\nHERE = Path(__file__).parent\ndef test_x(monkeypatch):\n    monkeypatch.chdir(HERE)\n    open(\"data/a.json\")\n";
+        assert_eq!(
+            only_reference(source),
+            (FileRead, Cwd, "data/a.json".to_string())
+        );
+    }
+
+    #[test]
+    fn chdir_to_another_directory_is_a_reader_unresolved_site() {
+        let calls = [
+            "os.chdir(Path(__file__).parent / \"sub\")",
+            "os.chdir(\"sub\")",
+            "monkeypatch.chdir(os.environ[\"X\"])",
+            "monkeypatch.chdir(Path(pkg.__file__).parent)",
+        ];
+        for call in calls {
+            let source = format!(
+                "import os, pkg\nfrom pathlib import Path\ndef test_x(monkeypatch):\n    {call}\n"
+            );
+            let parsed = parse(&source);
+            assert_eq!(
+                parsed.site_class(PythonSiteKind::ReaderUnresolved),
+                Some(PythonSiteClass::Unbounded),
+                "{call}"
+            );
+        }
+    }
+
+    #[test]
+    fn chdir_to_a_parameter_is_a_site_with_a_param_class() {
+        let source = "def test_x(monkeypatch, folder):\n    monkeypatch.chdir(folder)\n";
+        assert_eq!(
+            parse(source).site_class(PythonSiteKind::ReaderUnresolved),
+            Some(PythonSiteClass::Param {
+                function: "test_x".to_string(),
+                parameter: "folder".to_string(),
+                prefix: None,
+            })
+        );
+    }
+
+    #[test]
+    fn chdir_without_an_argument_is_not_a_site() {
+        let parsed = parse("def test_x(tmpdir):\n    tmpdir.chdir()\n");
+        assert!(parsed.sites().is_empty());
+    }
+}
+
+mod python_package_resource_readers {
+    use super::*;
+
+    fn module_file(module: &str) -> PythonPathAnchor {
+        PythonPathAnchor::ModuleFile(module.to_string())
+    }
+
+    fn param(function: &str, parameter: &str) -> Option<PythonSiteClass> {
+        Some(PythonSiteClass::Param {
+            function: function.to_string(),
+            parameter: parameter.to_string(),
+            prefix: None,
+        })
+    }
+
+    fn dynamic(source: &str) -> Vec<String> {
+        parse(source)
+            .imports()
+            .into_iter()
+            .filter(|import| import.is_dynamic)
+            .map(|import| import.specifier)
+            .collect()
+    }
+
+    #[test]
+    fn each_package_reader_gives_a_file_read_in_the_package_directory() {
+        let calls = [
+            "pkgutil.get_data(\"pkg.sub\", \"data/x.json\")",
+            "importlib.resources.read_text(\"pkg.sub\", \"data/x.json\")",
+            "importlib.resources.open_text(\"pkg.sub\", \"data/x.json\")",
+            "importlib.resources.open_binary(\"pkg.sub\", \"data/x.json\")",
+            "importlib.resources.read_binary(\"pkg.sub\", \"data/x.json\")",
+            "importlib.resources.path(\"pkg.sub\", \"data/x.json\")",
+            "importlib_resources.read_text(\"pkg.sub\", \"data/x.json\")",
+            "pkg_resources.resource_filename(\"pkg.sub\", \"data/x.json\")",
+            "pkg_resources.resource_string(\"pkg.sub\", \"data/x.json\")",
+            "pkg_resources.resource_stream(\"pkg.sub\", \"data/x.json\")",
+        ];
+        for call in calls {
+            let source = format!(
+                "import pkgutil, importlib.resources, importlib_resources, pkg_resources\n{call}\n"
+            );
+            let parsed = parse(&source);
+            assert_eq!(
+                parsed.path_refs(),
+                vec![reference(
+                    FileRead,
+                    module_file("pkg.sub"),
+                    "../data/x.json"
+                )],
+                "{call}"
+            );
+            assert!(parsed.sites().is_empty(), "{call}");
+            assert_eq!(dynamic(&source), vec!["pkg.sub"], "{call}");
+        }
+    }
+
+    #[test]
+    fn package_reader_through_a_from_import_is_matched() {
+        let source = "from pkgutil import get_data\nget_data(\"pkg\", \"x.txt\")\n";
+        assert_eq!(
+            parse(source).path_refs(),
+            vec![reference(FileRead, module_file("pkg"), "../x.txt")]
+        );
+    }
+
+    #[test]
+    fn package_reader_of_the_current_module_is_relative_to_the_file_directory() {
+        let sources = [
+            "import pkgutil\npkgutil.get_data(__name__, \"data/x.json\")\n",
+            "import pkgutil\npkgutil.get_data(__package__, \"data/x.json\")\n",
+        ];
+        for source in sources {
+            let parsed = parse(source);
+            assert_eq!(
+                parsed.path_refs(),
+                vec![reference(FileRead, FileDir, "data/x.json")],
+                "{source}"
+            );
+            assert!(parsed.sites().is_empty(), "{source}");
+            assert!(dynamic(source).is_empty(), "{source}");
+        }
+    }
+
+    #[test]
+    fn package_reader_of_an_imported_module_is_relative_to_its_directory() {
+        let source = "import pkg\nimport pkgutil\nimport importlib.resources as resources\nresources.read_text(pkg, \"x.txt\")\n";
+        assert_eq!(
+            parse(source).path_refs(),
+            vec![reference(FileRead, module_file("pkg"), "../x.txt")]
+        );
+    }
+
+    #[test]
+    fn package_reader_with_a_computed_package_gives_a_import_site_and_a_reader_site() {
+        let source =
+            "import pkgutil\ndef f(package):\n    return pkgutil.get_data(package, \"x.json\")\n";
+        let parsed = parse(source);
+        assert!(parsed.path_refs().is_empty());
+        let sites = parsed.sites();
+        assert_eq!(sites.len(), 2, "{sites:?}");
+        assert!(sites.contains(&(PythonSiteKind::ComputedImport, param("f", "package"))));
+        assert!(sites.contains(&(PythonSiteKind::ReaderUnresolved, param("f", "package"))));
+    }
+
+    #[test]
+    fn package_reader_with_a_computed_resource_is_a_reader_site() {
+        let source = "import pkgutil\ndef f(name):\n    return pkgutil.get_data(\"pkg\", name)\n";
+        let parsed = parse(source);
+        assert!(parsed.path_refs().is_empty());
+        assert_eq!(
+            parsed.site_class(PythonSiteKind::ReaderUnresolved),
+            param("f", "name")
+        );
+        assert_eq!(dynamic(source), vec!["pkg"]);
+    }
+
+    #[test]
+    fn package_reader_with_an_absolute_resource_gives_no_reference() {
+        let parsed = parse("import pkgutil\npkgutil.get_data(\"pkg\", \"/etc/x\")\n");
+        assert!(parsed.path_refs().is_empty());
+        assert!(parsed.sites().is_empty());
+    }
+
+    #[test]
+    fn local_function_named_like_a_package_reader_is_not_a_reader() {
+        let parsed = parse("get_data(\"pkg\", \"x.json\")\nread_text(\"pkg\", \"x\")\n");
+        assert_eq!(
+            parsed.path_refs(),
+            vec![(FileRead, Cwd, "x.json".to_string())]
+        );
+        assert!(parsed.sites().is_empty());
     }
 }
