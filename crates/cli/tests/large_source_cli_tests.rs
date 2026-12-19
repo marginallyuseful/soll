@@ -2,11 +2,11 @@ use std::path::Path;
 use std::process::Command;
 
 use serde_json::Value;
+use soll_facts::extract::MAX_TYPESCRIPT_PARSE_SIZE;
 use tempfile::TempDir;
 
 const OVERSIZED_TS: &str = "src/generated.ts";
 const APP_TS: &str = "src/app.ts";
-const TYPESCRIPT_PARSE_LIMIT: usize = 2 * 1024 * 1024;
 const RUNS: usize = 4;
 
 fn git(repository: &Path, args: &[&str]) {
@@ -79,7 +79,7 @@ fn error_messages(repository: &Path, args: &[&str]) -> Vec<String> {
 
 #[test]
 fn large_source_cli_affected_reports_the_oversized_file_on_every_run() {
-    let oversized_len = TYPESCRIPT_PARSE_LIMIT + 1024;
+    let oversized_len = MAX_TYPESCRIPT_PARSE_SIZE + 1024;
     let repository = repository_with_an_oversized_file(oversized_len);
 
     let runs: Vec<Vec<String>> = (0..RUNS)
@@ -88,7 +88,7 @@ fn large_source_cli_affected_reports_the_oversized_file_on_every_run() {
 
     let expected = vec![format!(
         "{OVERSIZED_TS} included {OVERSIZED_TS} without parsing \
-         ({oversized_len} bytes exceeds {TYPESCRIPT_PARSE_LIMIT} byte parse threshold)"
+         ({oversized_len} bytes exceeds {MAX_TYPESCRIPT_PARSE_SIZE} byte parse threshold)"
     )];
     for (run, messages) in runs.iter().enumerate() {
         assert_eq!(messages, &expected, "run {run}");

@@ -23,7 +23,8 @@ use crate::traits::{Plugin, PluginFeature, ReducerPhase};
 /// in-source-testing support. All four features are enabled by default.
 ///
 /// - **mock-detection**: `VitestMockCollector` adds an edge to the target of
-///   each `vi.mock`/`vi.doMock`/`vi.unmock`/`vi.importActual`/`vi.importMock` call.
+///   each `vi.mock`/`vi.doMock`/`vi.unmock`/`vi.doUnmock`/`vi.importActual`/
+///   `vi.importMock` call.
 /// - **config-resolution**: `VitestConfigCollector` + `VitestConfigReducer`
 ///   wire `vitest.config.*` and `vitest.workspace.*` into the graph.
 /// - **alias-resolution**: `VitestAliasReducer` rewrites bare specifiers using
