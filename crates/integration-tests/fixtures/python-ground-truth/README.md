@@ -93,6 +93,7 @@ Each pattern has a number. A mutation names its pattern in the `pattern` field.
 | 68 | `mocker.patch("mockpkg.mod.fetch")` with pytest-mock pinned. The test has no other import of the module. A raise in `mockpkg/mod.py` fails the test | `mockpkg/`, `tests/test_mocker_patch.py` | |
 | 69 | A `.pyi` stub next to a `.py` file. Python does not load the stub, so a syntax error in `core.pyi` is a control. A raise in `core.py` fails its importer | `stubbed/` | `expect: no-failure` on `syntax-src-stubbed-core-pyi` |
 | 70 | `@opts.txt` in `addopts`. pytest reads the argument file, so an unknown flag in it is a startup failure. pytest does not load a `-p` plugin of the argument file: the early plugin scan sees only `@opts.txt`. So a raise in `tests_support/early2.py` is a control | `opts.txt`, `tests_support/early2.py` | `expect: no-failure` on `raise-tests-support-early2` |
+| 71 | A `python_files` mutation that adds the glob `check_*.py`. pytest then collects `tests/check_pending.py`, which fails. No marker, as for pattern 39 | `pyproject.toml`, `tests/check_pending.py` | |
 
 ## Markers
 
@@ -121,7 +122,7 @@ Failures:
 - The driver maps a testcase to a test file through the junit `classname`. Only a collection error with an empty `classname` can map to a directory.
 - The driver lists the candidate files under `tests` and `docs`: each match of `python_files` (default `test_*.py` and `*_test.py`), and each match of a `--doctest-glob` value. Without such a value, it uses the pytest default `test*.txt`. With `--doctest-modules`, each `.py` file is a candidate.
 - A glob without a `/` matches the file name. A glob with a `/` matches the end of the path, as in pytest `fnmatch_ex`. There, `*` also matches a `/`.
-- The driver reads the config of the baseline only. A mutation that adds a `python_files` glob and a new file gives an unmapped testcase, which is a run error.
+- The driver lists the candidates of each run from the config of that run. So a mutation that adds a `python_files` glob maps the files that the new glob collects. The required files stay the baseline test files.
 - The driver reads `python_files` and `addopts` of `repo/pyproject.toml` as TOML. `addopts` can be a string or a list.
 - The baseline test files are the candidates that have a testcase in the baseline run. A module without a doctest has no testcase, so it is not a baseline test file. A failure that pytest reports for such a module still counts.
 

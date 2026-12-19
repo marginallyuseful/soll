@@ -1822,5 +1822,13 @@
     "find": "-p tests_support.early2",
     "replace": "--gt-unknown-flag",
     "pattern": 70
+  },
+  {
+    "id": "config-python-files-add-check-glob",
+    "file": "pyproject.toml",
+    "kind": "break-return",
+    "find": "testpaths = [\"tests\", \"docs\"]",
+    "replace": "testpaths = [\"tests\", \"docs\"]\npython_files = [\"test_*.py\", \"*_test.py\", \"check_*.py\"]",
+    "pattern": 71
   }
 ]

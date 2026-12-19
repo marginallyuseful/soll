@@ -660,6 +660,28 @@ describe("applyEdit", () => {
   });
 });
 
+describe("prepareRun", () => {
+  test("lists the candidates of the mutated config", () => {
+    const source = tempDir();
+    writeTree(source, {
+      "pyproject.toml": '[tool.pytest.ini_options]\ntestpaths = ["tests"]\n',
+      "tests/test_a.py": "",
+      "tests/check_b.py": "",
+    });
+    const root = join(tempDir(), "repo");
+    const m = {
+      id: "glob",
+      file: "pyproject.toml",
+      kind: "break-return",
+      find: 'testpaths = ["tests"]',
+      replace: 'testpaths = ["tests"]\npython_files = ["test_*.py", "check_*.py"]',
+      pattern: 1,
+    } as Mutation;
+    expect(driver.prepareRun(source, root, m)).toEqual(["tests/check_b.py", "tests/test_a.py"]);
+    expect(driver.prepareRun(source, join(tempDir(), "repo"), null)).toEqual(["tests/test_a.py"]);
+  });
+});
+
 describe("loadMutations", () => {
   function load(entries: unknown[]): Mutation[] {
     const dir = tempDir();

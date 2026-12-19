@@ -553,6 +553,12 @@
         "tests/side_b_tests/test_side_b.py"
       ]
     },
+    "config-python-files-add-check-glob": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/check_pending.py"
+      ]
+    },
     "config-python-files-test-prefix": {
       "outcome": "failed",
       "failing_test_files": [
@@ -650,6 +656,7 @@
       "outcome": "failed",
       "failing_test_files": [
         "docs/usage.rst",
+        "tests/check_pending.py",
         "tests/doc_tests/conftest.py",
         "tests/helpers_doc.py",
         "tests/sum_test.py",
@@ -1099,6 +1106,7 @@
       "outcome": "failed",
       "failing_test_files": [
         "docs/usage.rst",
+        "tests/check_pending.py",
         "tests/doc_tests/conftest.py",
         "tests/helpers_doc.py",
         "tests/sum_test.py",
@@ -1110,6 +1118,7 @@
       "outcome": "failed",
       "failing_test_files": [
         "docs/usage.rst",
+        "tests/check_pending.py",
         "tests/doc_tests/conftest.py",
         "tests/helpers_doc.py",
         "tests/sum_test.py",
@@ -2054,6 +2063,7 @@
       "outcome": "failed",
       "failing_test_files": [
         "docs/usage.rst",
+        "tests/check_pending.py",
         "tests/doc_tests/conftest.py",
         "tests/helpers_doc.py",
         "tests/sum_test.py",

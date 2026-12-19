@@ -578,19 +578,33 @@ interface RunOptions {
   logDir: string;
 }
 
+/**
+ * Copy the snapshot to `root` and apply `m`. Return the candidate test files of the mutated copy,
+ * so that a mutation of `python_files` maps the files that its new glob collects.
+ */
+export function prepareRun(source: string, root: string, m: Mutation | null): string[] {
+  cpSync(source, root, { recursive: true });
+  if (m) applyEdit(root, m);
+  return listTestFiles(root);
+}
+
+interface MutationRun {
+  run: RunOutput;
+  candidates: string[];
+}
+
 /** Run one mutation (or the baseline when `m` is null) in a fresh copy of the tracked snapshot. Keeps the log in `logDir`. */
-async function runOne(m: Mutation | null, options: RunOptions): Promise<RunOutput> {
+async function runOne(m: Mutation | null, options: RunOptions): Promise<MutationRun> {
   const tmp = mkdtempSync(join(tmpdir(), "soll-pygt-"));
   const root = join(tmp, "repo");
   try {
-    cpSync(options.source, root, { recursive: true });
-    if (m) applyEdit(root, m);
+    const candidates = prepareRun(options.source, root, m);
     const run = await runPytest(root, options.timeoutMs);
     writeFileSync(
       join(options.logDir, `${m?.id ?? "baseline"}.log`),
       `exit ${run.exitCode}${run.timedOut ? " (timed out)" : ""}\n${run.log}`,
     );
-    return run;
+    return { run, candidates };
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
@@ -680,7 +694,7 @@ async function checkOrWrite(snapshot: string, logDir: string): Promise<boolean> 
   console.error(
     `baseline: ${candidates.length} candidate files, pytest ${PYTEST_VERSION}, python ${PYTHON_VERSION}`,
   );
-  const baselineRun = await runOne(null, options);
+  const { run: baselineRun } = await runOne(null, options);
   const testFiles = baselineRun.xml === null ? candidates : filesWithCases(baselineRun.xml, candidates);
   const baseline = classifyRun(null, baselineRun, candidates, testFiles);
   if (baseline.errors.length > 0)
@@ -689,7 +703,8 @@ async function checkOrWrite(snapshot: string, logDir: string): Promise<boolean> 
 
   let done = 0;
   const reports = await pool(mutations, args.jobs, async (m) => {
-    const report = classifyRun(m, await runOne(m, options), candidates, testFiles);
+    const mutated = await runOne(m, options);
+    const report = classifyRun(m, mutated.run, mutated.candidates, testFiles);
     console.error(
       `[${++done}/${mutations.length}] ${m.id}: ${report.result.outcome} (${report.result.failing_test_files.length} files)`,
     );
