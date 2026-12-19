@@ -45,6 +45,12 @@ pub const PYTEST_NODE_ID_OUTSIDE_ROOTDIR: AnnotationKey<HashMap<String, String>>
 pub const PYTEST_CONFIG_PARSED: AnnotationKey<bool> =
     AnnotationKey::new("python.pytest_config_parsed", TypeTag::Bool);
 
+/// Annotation key on the governing config file whose `addopts` enable pytest-mypy.
+/// The value is the option that enables it. pytest-mypy adds one status item that fails on a mypy error in any checked file.
+/// No selection below the full run is correct for such an entry, so the projection runs all tests of it.
+pub const PYTEST_CHECKER_PLUGIN: AnnotationKey<String> =
+    AnnotationKey::new("python.pytest_checker_plugin", TypeTag::String);
+
 /// Annotation key on each conftest.py that a full pytest run loads for its session.
 /// The value has the rootdir of each project entry whose run loads it.
 /// The projection reads it to find the entries that load an after-deselect hook.

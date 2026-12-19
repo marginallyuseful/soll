@@ -751,3 +751,30 @@ fn projection_runs_all_tests_of_a_project_with_an_unparsed_config() {
         })
     );
 }
+
+#[test]
+fn projection_runs_all_tests_of_a_project_whose_addopts_enable_pytest_mypy() {
+    let result = build(&[
+        ("pytest.ini", "[pytest]\naddopts = --mypy\n"),
+        ("tests/test_a.py", PASSING_TEST),
+        ("tests/test_b.py", PASSING_TEST),
+    ]);
+
+    assert_eq!(
+        projection(&result, &["tests/test_a.py"]),
+        json!({
+            "runAll": true,
+            "projects": [
+                {
+                    "rootdir": ".",
+                    "config": "pytest.ini",
+                    "cwd": ".",
+                    "runAll": true,
+                    "testFiles": ["tests/test_a.py"],
+                    "args": ["-c","pytest.ini","--rootdir","."],
+                    "reasons": [{"kind": "checkerPlugin", "option": "--mypy"}],
+                },
+            ],
+        })
+    );
+}

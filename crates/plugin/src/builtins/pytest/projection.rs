@@ -10,8 +10,8 @@
 //! pytest gives a test file outside the rootdir a node id relative to its initial path, so two files
 //! can share a node id. `args` deselects a node id only when no file with that node id is selected.
 //! After pytest's deselect step, each difference to the full run sets `runAll`: a hook that sees
-//! the item list, a test file outside the rootdir without a known node id, and a `pytest11` entry
-//! point of the environment.
+//! the item list, a test file outside the rootdir without a known node id, a `pytest11` entry
+//! point of the environment, and a config whose `addopts` enable pytest-mypy.
 //! A changed file that can declare `pytest11` entry points has the reach of an installed plugin.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -25,8 +25,8 @@ use super::manifest::is_python_manifest;
 use super::manifest::REQUIREMENTS_DIRECTORY;
 use super::{
     ancestors, parent, PYTEST_AFTER_DESELECT_HOOK, PYTEST_CHANGED_ENTRY_POINTS,
-    PYTEST_CONFIG_PARSED, PYTEST_NODE_ID_OUTSIDE_ROOTDIR, PYTEST_SESSION_CONFTEST, PYTEST_TEST,
-    PYTEST_UNREAD_ENTRY_POINTS,
+    PYTEST_CHECKER_PLUGIN, PYTEST_CONFIG_PARSED, PYTEST_NODE_ID_OUTSIDE_ROOTDIR,
+    PYTEST_SESSION_CONFTEST, PYTEST_TEST, PYTEST_UNREAD_ENTRY_POINTS,
 };
 use crate::traits::ProjectionContext;
 
@@ -69,6 +69,7 @@ enum RunAllReason {
     EntryPointsChanged { path: String },
     AfterDeselectHook { path: String },
     TestFilesOutsideRootdir { path: String },
+    CheckerPlugin { option: String },
 }
 
 #[derive(Default)]
@@ -248,6 +249,11 @@ fn add_governing_config(selections: &mut Selections, node: &FileNode) {
         selection.reasons.push(RunAllReason::UnparsedConfig {
             path: path.to_string(),
         });
+    }
+    if let Some(option) = node.annotations.get(&PYTEST_CHECKER_PLUGIN) {
+        selection
+            .reasons
+            .push(RunAllReason::CheckerPlugin { option });
     }
 }
 

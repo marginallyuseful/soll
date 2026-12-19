@@ -11,13 +11,13 @@ use soll_graph::reducer::traits::GraphReducer;
 use soll_graph::reducer::types::ReducerContext;
 use soll_graph::types::{EdgeKind, FileEdge, FileNode};
 use soll_parser::python::{PythonSiteKind, PYTHON_HOOKS, PYTHON_SESSION_PLUGINS, PYTHON_SITES};
-use soll_pytest_config::{ConfigFile, PytestProjects};
+use soll_pytest_config::{AddOpts, ConfigFile, PytestProjects};
 use soll_resolver::python::{PythonResolution, PythonResolver};
 use soll_resolver::python_index::{PythonModuleIndex, PythonRoots};
 
 use super::{
-    ancestors, parent, sys_path_of, PYTEST_AFTER_DESELECT_HOOK, PYTEST_CONFIG_PARSED,
-    PYTEST_NODE_ID_OUTSIDE_ROOTDIR, PYTEST_SESSION_CONFTEST, PYTEST_TEST,
+    ancestors, parent, sys_path_of, PYTEST_AFTER_DESELECT_HOOK, PYTEST_CHECKER_PLUGIN,
+    PYTEST_CONFIG_PARSED, PYTEST_NODE_ID_OUTSIDE_ROOTDIR, PYTEST_SESSION_CONFTEST, PYTEST_TEST,
     PYTEST_UNREAD_ENTRY_POINTS,
 };
 
@@ -28,6 +28,10 @@ const SETUP_SCRIPT: &str = "setup.py";
 const ENTRY_POINT_GROUP: &str = "pytest11";
 const NO_IMPORTER: &str = "";
 const REPOSITORY_ROOT: &str = "";
+const MYPY_CHECKER: &str = "mypy";
+const MYPY_FLAG_OPTION: &str = "--mypy";
+const MYPY_PLUGIN_MODULE: &str = "pytest_mypy";
+const MYPY_PLUGIN_OPTION: &str = "-p pytest_mypy";
 const AFTER_DESELECT_HOOKS: [&str; 6] = [
     "pytest_collection",
     "pytest_collection_finish",
@@ -382,8 +386,27 @@ fn mark_governing_configs(ctx: &mut ReducerContext<'_>, governing: &[&ConfigFile
         let config_node = node_of(ctx, &config.path);
         if let Some(node) = ctx.graph.node_mut(config_node) {
             node.annotations.set(&PYTEST_CONFIG_PARSED, &config.parsed);
+            if let Some(option) = checker_plugin_option(&config.settings.addopts) {
+                node.annotations
+                    .set(&PYTEST_CHECKER_PLUGIN, &option.to_string());
+            }
         }
     }
+}
+
+fn checker_plugin_option(addopts: &AddOpts) -> Option<&'static str> {
+    if addopts
+        .checkers
+        .iter()
+        .any(|checker| checker == MYPY_CHECKER)
+    {
+        return Some(MYPY_FLAG_OPTION);
+    }
+    addopts
+        .plugins
+        .iter()
+        .any(|plugin| plugin.trim_start_matches('=') == MYPY_PLUGIN_MODULE)
+        .then_some(MYPY_PLUGIN_OPTION)
 }
 
 fn mark_after_deselect_hooks(ctx: &mut ReducerContext<'_>) {
