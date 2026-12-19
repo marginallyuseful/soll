@@ -480,6 +480,7 @@ fn source_hash_change_invalidates_blob_cache() {
         extension_index: None,
         topology_bytes: None,
         interner_strings: None,
+        resolution_stamp: None,
     };
 
     // Run collect_facts with a NEW source hash (simulating soll rebuild).

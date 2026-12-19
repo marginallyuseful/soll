@@ -16,6 +16,7 @@ fn manifest_postcard_round_trip() {
         extension_index: None,
         topology_bytes: None,
         interner_strings: None,
+        resolution_stamp: None,
     };
     let bytes = postcard::to_allocvec(&manifest).unwrap();
     let decoded: Manifest = postcard::from_bytes(&bytes).unwrap();
@@ -36,6 +37,7 @@ fn manifest_zstd_round_trip() {
         extension_index: None,
         topology_bytes: None,
         interner_strings: None,
+        resolution_stamp: None,
     };
     let postcard_bytes = postcard::to_allocvec(&manifest).unwrap();
     let compressed = zstd::encode_all(postcard_bytes.as_slice(), 3).unwrap();
@@ -65,6 +67,7 @@ fn write_and_read_manifest() {
         extension_index: None,
         topology_bytes: None,
         interner_strings: None,
+        resolution_stamp: None,
     };
 
     write_manifest(&manifests_dir, &commit, &manifest).unwrap();
@@ -96,6 +99,7 @@ fn list_manifests_returns_commit_shas() {
         extension_index: None,
         topology_bytes: None,
         interner_strings: None,
+        resolution_stamp: None,
     };
     let c1 = [0x01; 20];
     let c2 = [0x02; 20];
@@ -125,6 +129,7 @@ fn delete_manifest_removes_file() {
         extension_index: None,
         topology_bytes: None,
         interner_strings: None,
+        resolution_stamp: None,
     };
     write_manifest(&manifests_dir, &commit, &m).unwrap();
     assert!(delete_manifest(&manifests_dir, &commit).unwrap());

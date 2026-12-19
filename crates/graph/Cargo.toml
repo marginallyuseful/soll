@@ -19,6 +19,7 @@ soll-store = { path = "../store" }
 soll-jest-config = { path = "../jest-config" }
 soll-vitest-config = { path = "../vitest-config" }
 globset = "0.4"
+rayon = "1"
 rustc-hash = "2"
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"
