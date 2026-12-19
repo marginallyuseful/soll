@@ -140,7 +140,7 @@ impl CacheValidator {
         };
 
         // Step 4: filesystem stat — deleted or unreadable files are stale.
-        let meta = match std::fs::metadata(abs_path) {
+        let meta = match std::fs::symlink_metadata(abs_path) {
             Ok(m) => m,
             Err(_) => return false,
         };
@@ -166,7 +166,7 @@ pub fn working_tree_matches_index(index: &GitIndex, root: &Path) -> bool {
                 scope.spawn(move || {
                     part.iter().all(|entry| {
                         let rel = String::from_utf8_lossy(entry.path.as_slice());
-                        std::fs::metadata(root.join(rel.as_ref()))
+                        std::fs::symlink_metadata(root.join(rel.as_ref()))
                             .is_ok_and(|meta| entry.stat.matches(&meta))
                     })
                 })
