@@ -220,3 +220,48 @@ fn inspect_no_cache_reads_uncommitted_edit_of_tracked_file() {
         vec![("t.ts".to_owned(), "c.ts".to_owned())]
     );
 }
+
+fn help_text(command: &str) -> String {
+    let output = Command::new(env!("CARGO_BIN_EXE_soll"))
+        .args([command, "--help"])
+        .output()
+        .expect("spawn soll binary");
+    String::from_utf8_lossy(&output.stdout)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[test]
+fn no_cache_help_names_each_cache_that_the_flag_turns_off() {
+    for command in ["affected", "inspect"] {
+        let help = help_text(command);
+
+        assert!(
+            help.contains(
+                "Disable each on-disk cache: the facts cache, the manifest with its graph and \
+                 resolution caches, the OID snapshot and the git pack reader."
+            ),
+            "{command}: {help}"
+        );
+        assert!(
+            help.contains("Each run with this flag is a cold run."),
+            "{command}: {help}"
+        );
+    }
+}
+
+#[test]
+fn no_cache_help_of_check_and_config_names_the_caches_without_a_pack_reader() {
+    for command in ["check", "config"] {
+        let help = help_text(command);
+
+        assert!(
+            help.contains(
+                "Disable each on-disk cache: the facts cache, the manifest with its graph and \
+                 resolution caches, and the OID snapshot."
+            ),
+            "{command}: {help}"
+        );
+    }
+}

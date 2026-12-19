@@ -119,7 +119,10 @@ struct CheckArgs {
     #[arg(long)]
     strict: bool,
 
-    /// Disable the on-disk facts cache.
+    /// Disable each on-disk cache: the facts cache, the manifest with its
+    /// graph and resolution caches, and the OID snapshot.
+    ///
+    /// The run parses each file fresh and writes no cache.
     #[arg(long)]
     no_cache: bool,
 }
@@ -165,7 +168,10 @@ struct ConfigArgs {
     #[arg(long)]
     core_only: bool,
 
-    /// Disable the on-disk facts cache.
+    /// Disable each on-disk cache: the facts cache, the manifest with its
+    /// graph and resolution caches, and the OID snapshot.
+    ///
+    /// The run parses each file fresh and writes no cache.
     #[arg(long)]
     no_cache: bool,
 }
@@ -201,11 +207,12 @@ struct AffectedArgs {
     #[arg(long)]
     base: Option<String>,
 
-    /// Include untracked files even when --base is provided.
+    /// Include untracked files that git does not ignore.
     ///
-    /// By default, when `--base` is specified, only git-tracked files are
-    /// discovered (skipping the ~1s untracked-file walk). Use this flag
-    /// to force full file discovery including untracked files.
+    /// Without this flag, discovery reads only git-tracked files when `--base`
+    /// or `--changed` is given, or when a CI environment is detected. That
+    /// skips the ~1s untracked-file walk. Use this flag to force full file
+    /// discovery in each of these cases.
     #[arg(long)]
     include_untracked: bool,
 
@@ -251,7 +258,12 @@ struct AffectedArgs {
     #[arg(long)]
     collectors: Option<String>,
 
-    /// Disable the on-disk facts cache. Every file will be parsed fresh.
+    /// Disable each on-disk cache: the facts cache, the manifest with its
+    /// graph and resolution caches, the OID snapshot and the git pack reader.
+    ///
+    /// The run reads each file from the working tree, parses it fresh and
+    /// writes no cache. Use this flag when the result must not depend on an
+    /// earlier run. Each run with this flag is a cold run.
     #[arg(long)]
     no_cache: bool,
 
@@ -302,7 +314,12 @@ struct InspectArgs {
     #[arg(long)]
     collectors: Option<String>,
 
-    /// Disable the on-disk facts cache. Every file will be parsed fresh.
+    /// Disable each on-disk cache: the facts cache, the manifest with its
+    /// graph and resolution caches, the OID snapshot and the git pack reader.
+    ///
+    /// The run reads each file from the working tree, parses it fresh and
+    /// writes no cache. Use this flag when the result must not depend on an
+    /// earlier run. Each run with this flag is a cold run.
     #[arg(long)]
     no_cache: bool,
 
@@ -318,7 +335,11 @@ struct InspectArgs {
     #[arg(long)]
     core_only: bool,
 
-    /// Include untracked files even when --base is provided.
+    /// Include untracked files that git does not ignore.
+    ///
+    /// Without this flag, discovery reads only git-tracked files when a CI
+    /// environment is detected. Use this flag to force full file discovery
+    /// there too.
     #[arg(long)]
     include_untracked: bool,
 

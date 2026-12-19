@@ -173,3 +173,41 @@ fn include_untracked_affected_discovers_untracked_files_on_a_ci_runner_without_a
         paths(&[UNTRACKED_WITH_A_MISSING_IMPORT])
     );
 }
+
+fn help_text(command: &str) -> String {
+    let output = Command::new(env!("CARGO_BIN_EXE_soll"))
+        .args([command, "--help"])
+        .output()
+        .expect("spawn soll binary");
+    String::from_utf8_lossy(&output.stdout)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[test]
+fn include_untracked_help_of_affected_names_each_case_that_reads_tracked_files_only() {
+    let help = help_text("affected");
+
+    assert!(
+        help.contains(
+            "Without this flag, discovery reads only git-tracked files when `--base` or \
+             `--changed` is given, or when a CI environment is detected."
+        ),
+        "{help}"
+    );
+}
+
+#[test]
+fn include_untracked_help_of_inspect_does_not_name_a_base_flag() {
+    let help = help_text("inspect");
+
+    assert!(
+        help.contains(
+            "Without this flag, discovery reads only git-tracked files when a CI environment \
+             is detected."
+        ),
+        "{help}"
+    );
+    assert!(!help.contains("--base"), "{help}");
+}
