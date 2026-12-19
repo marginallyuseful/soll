@@ -410,6 +410,9 @@ impl<'t> Extractor<'_, 't> {
             for target in redirection_targets {
                 self.push_program_word(call, target);
             }
+            if keywords > 0 {
+                self.record_keyword_command_words(call, &command);
+            }
             if let Some(arguments) = cd_arguments(&command) {
                 self.record_cd_words(call, &command);
                 targets.push(self.cd_target(call, arguments, chain));
@@ -428,16 +431,18 @@ impl<'t> Extractor<'_, 't> {
         targets: &[CdTarget],
     ) -> Vec<Directory<'t>> {
         let mut directories = vec![cwd.clone()];
-        if targets.len() > MAX_CD_WORDS {
+        let combinations: Vec<Vec<&CdTarget>> = if targets.len() > MAX_CD_WORDS {
             self.unbounded_subprocess_site(call);
-            return directories;
-        }
-        for combination in 1..(1usize << targets.len()) {
-            let moved = targets
-                .iter()
-                .enumerate()
-                .filter(|(position, _)| combination & (1 << position) != 0)
-                .try_fold(cwd.clone(), |base, (_, target)| moved_to(&base, target));
+            vec![targets.iter().collect()]
+        } else {
+            (1..(1usize << targets.len()))
+                .map(|combination| in_combination(targets, combination))
+                .collect()
+        };
+        for combination in combinations {
+            let moved = combination
+                .into_iter()
+                .try_fold(cwd.clone(), |base, target| moved_to(&base, target));
             if let Some(moved) = moved {
                 if !directories.iter().any(|known| is_same(known, &moved)) {
                     directories.push(moved);
@@ -706,6 +711,16 @@ impl<'t> Extractor<'_, 't> {
                 && reference.anchor == path.anchor
                 && reference.path == file
         })
+    }
+
+    fn record_keyword_command_words(&mut self, call: Node<'t>, command: &[Token<'t>]) {
+        for token in command {
+            if let Token::Literal(word) = token {
+                if !word.starts_with('-') {
+                    self.push_program_word(call, word.clone());
+                }
+            }
+        }
     }
 
     fn record_cd_words(&mut self, call: Node<'t>, segment: &[Token<'t>]) {
@@ -1005,6 +1020,15 @@ fn is_redirection_prefix(word: &Word<'_>) -> bool {
             .text
             .chars()
             .all(|character| character.is_ascii_digit() || matches!(character, '&' | '>' | '<'))
+}
+
+fn in_combination(targets: &[CdTarget], combination: usize) -> Vec<&CdTarget> {
+    targets
+        .iter()
+        .enumerate()
+        .filter(|(position, _)| combination & (1 << position) != 0)
+        .map(|(_, target)| target)
+        .collect()
 }
 
 fn moved_to<'t>(base: &Directory<'t>, target: &CdTarget) -> Option<Directory<'t>> {
