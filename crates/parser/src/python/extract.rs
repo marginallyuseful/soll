@@ -201,25 +201,31 @@ impl<'t> Extractor<'_, 't> {
     ) {
         let span = span_of(node);
         let position = node.start_position();
-        self.sites.push(PythonSite {
+        let site = PythonSite {
             kind,
             class,
             start: span.start,
             end: span.end,
             line: position.row as u32 + 1,
             column: position.column as u32 + 1,
-        });
+        };
+        if !self.sites.contains(&site) {
+            self.sites.push(site);
+        }
     }
 
     pub(super) fn push_path_ref(&mut self, node: Node<'t>, kind: PythonPathKind, path: &PathValue) {
         let span = span_of(node);
-        self.path_refs.push(PythonPathRef {
+        let reference = PythonPathRef {
             kind,
             anchor: path.anchor.clone(),
             path: path.relative_path(),
             start: span.start,
             end: span.end,
-        });
+        };
+        if !self.path_refs.contains(&reference) {
+            self.path_refs.push(reference);
+        }
     }
 }
 

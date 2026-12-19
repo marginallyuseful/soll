@@ -318,7 +318,7 @@ impl<'t> Extractor<'_, 't> {
     }
 
     fn computed_part_records(&mut self, call: Node<'t>, node: Node<'t>, chain: &[ScopeRef<'t>]) {
-        for (part, scope) in self.computed_parts(node, chain.len(), chain, 0) {
+        for (part, scope, bounded) in self.computed_parts(node, chain.len(), chain, 0) {
             let chain = &chain[..scope];
             let mut paths: Vec<PathValue> =
                 self.string_word_path(part, chain).into_iter().collect();
@@ -327,7 +327,10 @@ impl<'t> Extractor<'_, 't> {
                 PathEval::External => {}
                 PathEval::Unknown if paths.is_empty() => {
                     let is_computed = self.analysis.const_string(part, chain, 0).is_none();
-                    let class = self.param_class(part, chain);
+                    let class = match bounded {
+                        true => self.param_class(part, chain),
+                        false => PythonSiteClass::Unbounded,
+                    };
                     if is_computed && !self.has_site_of_class(call, &class) {
                         self.push_site(call, PythonSiteKind::SubprocessUnresolved, Some(class));
                     }
@@ -348,7 +351,7 @@ impl<'t> Extractor<'_, 't> {
         scope: usize,
         chain: &[ScopeRef<'t>],
         depth: usize,
-    ) -> Vec<(Node<'t>, usize)> {
+    ) -> Vec<(Node<'t>, usize, bool)> {
         let node = unwrap_parentheses(node);
         let chain = &chain[..scope];
         if depth > 8 || self.analysis.const_string(node, chain, 0).is_some() {
@@ -360,29 +363,45 @@ impl<'t> Extractor<'_, 't> {
                 .filter_map(|field| node.child_by_field_name(field))
                 .collect()
         };
-        let nested = |nodes: Vec<Node<'t>>| -> Vec<(Node<'t>, usize)> {
+        let nested = |nodes: Vec<Node<'t>>| -> Vec<(Node<'t>, usize, bool)> {
             nodes
                 .into_iter()
                 .flat_map(|inner| self.computed_parts(inner, scope, chain, depth + 1))
                 .collect()
         };
         match node.kind() {
-            "string" => self
-                .interpolation_pieces(node)
-                .into_iter()
-                .filter_map(|piece| match piece {
-                    Piece::Expression(expression) => Some((expression, scope)),
-                    Piece::Text(_) => None,
-                })
-                .collect(),
+            "string" => {
+                let pieces = merged_pieces(self.interpolation_pieces(node));
+                (0..pieces.len())
+                    .filter_map(|index| match pieces[index] {
+                        Piece::Expression(expression) => {
+                            Some((expression, scope, is_bounded_part(&pieces, index)))
+                        }
+                        Piece::Text(_) => None,
+                    })
+                    .collect()
+            }
             "identifier" => match self.analysis.single_assignment(node, chain) {
                 Some((found_at, value)) => {
                     self.computed_parts(value, found_at + 1, chain, depth + 1)
                 }
-                None => vec![(node, scope)],
+                None => vec![(node, scope, true)],
             },
             "binary_operator" if self.analysis.operator_is(node, "+") => {
+                let pieces = merged_pieces(self.concatenation_pieces(node, chain));
                 nested(operands(&["left", "right"]))
+                    .into_iter()
+                    .map(|(part, scope, bounded)| {
+                        let index = pieces.iter().position(
+                            |piece| matches!(piece, Piece::Expression(found) if *found == part),
+                        );
+                        let bounded = match index {
+                            Some(index) => bounded && is_bounded_part(&pieces, index),
+                            None => bounded,
+                        };
+                        (part, scope, bounded)
+                    })
+                    .collect()
             }
             "binary_operator" if self.analysis.operator_is(node, "%") => {
                 let mut parts = nested(operands(&["left"]));
@@ -401,10 +420,26 @@ impl<'t> Extractor<'_, 't> {
                     parts.extend(nested(arguments));
                     parts
                 }
-                None => vec![(node, scope)],
+                None => vec![(node, scope, true)],
             },
             "list" | "tuple" => nested(named_children(node)),
-            _ => vec![(node, scope)],
+            _ => vec![(node, scope, true)],
+        }
+    }
+
+    fn concatenation_pieces(&self, node: Node<'t>, chain: &[ScopeRef<'t>]) -> Vec<Piece<'t>> {
+        let node = unwrap_parentheses(node);
+        if let Some(literal) = self.analysis.const_string(node, chain, 0) {
+            return vec![Piece::Text(literal)];
+        }
+        match node.kind() {
+            "binary_operator" if self.analysis.operator_is(node, "+") => ["left", "right"]
+                .iter()
+                .filter_map(|field| node.child_by_field_name(field))
+                .flat_map(|operand| self.concatenation_pieces(operand, chain))
+                .collect(),
+            "string" => self.interpolation_pieces(node),
+            _ => vec![Piece::Expression(node)],
         }
     }
 
@@ -585,14 +620,18 @@ impl<'t> Extractor<'_, 't> {
             .collect()
     }
 
-    fn is_interpreter(&self, token: &Token<'t>) -> bool {
+    fn is_interpreter(&self, token: &Token<'t>, chain: &[ScopeRef<'t>]) -> bool {
         match token {
             Token::Literal(word) => is_python_name(word),
             Token::Expression(node) => self
                 .analysis
                 .dotted_names(*node)
                 .is_some_and(|names| is_exactly(&names, &["sys", "executable"])),
-            Token::Word(_) | Token::Separator(_) => false,
+            Token::Word(pieces) => match self.word_path(pieces, chain) {
+                PathEval::Repo(path) => is_python_name(&path.relative_path()),
+                _ => false,
+            },
+            Token::Separator(_) => false,
         }
     }
 
@@ -727,17 +766,20 @@ impl<'t> Extractor<'_, 't> {
         let program_interpreter = positions
             .possible
             .into_iter()
-            .find(|index| self.is_interpreter(&segment[*index]));
+            .find(|index| self.is_interpreter(&segment[*index], chain));
         match program_interpreter {
             Some(interpreter) => {
                 self.record_program_words(call, &segment[..interpreter], cwd);
+                if let Token::Word(pieces) = &segment[interpreter] {
+                    self.word_script(call, pieces, cwd, chain);
+                }
                 let arguments = &segment[interpreter + 1..];
                 self.interpreter_arguments(call, arguments, opaque, shell, cwd, chain);
                 self.file_anchored_arguments(call, &segment[interpreter + 1..], chain);
             }
             None => {
                 self.scan_other_program(call, segment, cwd, chain);
-                if let Some(interpreter) = self.launched_interpreter(segment) {
+                if let Some(interpreter) = self.launched_interpreter(segment, chain) {
                     let arguments = &segment[interpreter + 1..];
                     self.interpreter_arguments(call, arguments, opaque, shell, cwd, chain);
                 }
@@ -745,8 +787,8 @@ impl<'t> Extractor<'_, 't> {
         }
     }
 
-    fn launched_interpreter(&self, segment: &[Token<'t>]) -> Option<usize> {
-        (1..segment.len()).find(|index| self.is_interpreter(&segment[*index]))
+    fn launched_interpreter(&self, segment: &[Token<'t>], chain: &[ScopeRef<'t>]) -> Option<usize> {
+        (1..segment.len()).find(|index| self.is_interpreter(&segment[*index], chain))
     }
 
     fn interpreter_arguments(
@@ -985,7 +1027,15 @@ impl<'t> Extractor<'_, 't> {
     }
 
     fn word_site(&mut self, call: Node<'t>, pieces: &[Piece<'t>], chain: &[ScopeRef<'t>]) {
-        let class = self.analysis.param_class(&expressions_of(pieces), chain);
+        let pieces = merged_pieces(pieces.to_vec());
+        let class = match pieces.as_slice() {
+            [Piece::Expression(_)] | [Piece::Text(_), Piece::Expression(_)]
+                if is_bounded_part(&pieces, pieces.len() - 1) =>
+            {
+                self.analysis.param_class(&expressions_of(&pieces), chain)
+            }
+            _ => PythonSiteClass::Unbounded,
+        };
         self.push_site(call, PythonSiteKind::SubprocessUnresolved, Some(class));
     }
 
@@ -1221,6 +1271,40 @@ fn decoded<'t>(raw: &str, is_raw: bool, part: Node<'t>) -> Vec<Piece<'t>> {
     }
     pieces.push(Piece::Text(value));
     pieces
+}
+
+fn merged_pieces(pieces: Vec<Piece<'_>>) -> Vec<Piece<'_>> {
+    let mut merged: Vec<Piece<'_>> = Vec::new();
+    for piece in pieces {
+        match (merged.last_mut(), piece) {
+            (_, Piece::Text(text)) if text.is_empty() => {}
+            (Some(Piece::Text(last)), Piece::Text(text)) => last.push_str(&text),
+            (_, piece) => merged.push(piece),
+        }
+    }
+    merged
+}
+
+fn is_word_boundary(character: char) -> bool {
+    character.is_whitespace() || ";|&<>()".contains(character)
+}
+
+fn is_bounded_part(pieces: &[Piece<'_>], index: usize) -> bool {
+    let starts_a_word = match index.checked_sub(1).map(|before| &pieces[before]) {
+        None => true,
+        Some(Piece::Expression(_)) => false,
+        Some(Piece::Text(text)) => {
+            let prefix = text.rsplit(is_word_boundary).next().unwrap_or_default();
+            let is_literal = index == 1 || text.contains(is_word_boundary);
+            is_literal && (prefix.is_empty() || prefix.ends_with('/'))
+        }
+    };
+    let ends_a_word = match pieces.get(index + 1) {
+        None => true,
+        Some(Piece::Expression(_)) => false,
+        Some(Piece::Text(text)) => text.starts_with(is_word_boundary),
+    };
+    starts_a_word && ends_a_word
 }
 
 fn expressions_of<'t>(pieces: &[Piece<'t>]) -> Vec<Node<'t>> {

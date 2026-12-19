@@ -301,19 +301,18 @@ impl<'t> Analysis<'t> {
     }
 
     fn join_values(&self, first: PathEval, rest: impl Iterator<Item = PathEval>) -> PathEval {
-        let mut result = first;
-        for next in rest {
-            result = match (result, next) {
-                (PathEval::External, _) | (_, PathEval::External) => PathEval::External,
-                (PathEval::Repo(base), PathEval::Repo(part))
-                    if part.anchor == PythonPathAnchor::Cwd =>
-                {
-                    PathEval::Repo(base.joined(&part.segments.join("/")))
-                }
-                _ => return PathEval::Unknown,
-            };
-        }
-        result
+        rest.fold(first, |result, next| match (result, next) {
+            (_, PathEval::External) => PathEval::External,
+            (_, PathEval::Repo(part)) if part.anchor != PythonPathAnchor::Cwd => {
+                PathEval::Repo(part)
+            }
+            (_, PathEval::Unknown) => PathEval::Unknown,
+            (PathEval::External, PathEval::Repo(_)) => PathEval::External,
+            (PathEval::Repo(base), PathEval::Repo(part)) => {
+                PathEval::Repo(base.joined(&part.segments.join("/")))
+            }
+            (PathEval::Unknown, PathEval::Repo(_)) => PathEval::Unknown,
+        })
     }
 
     fn eval_call(&self, node: Node<'t>, chain: &[ScopeRef<'t>], depth: usize) -> PathEval {
@@ -367,11 +366,10 @@ impl<'t> Analysis<'t> {
             self.eval_path(object, chain, depth + 1),
             text(method, self.source),
         ) {
+            (_, "symlink_to" | "hardlink_to") => PathEval::Unknown,
+            (base, "joinpath") if !args.opaque => self.join_values(base, operands(0).into_iter()),
             (PathEval::External, _) => PathEval::External,
             (PathEval::Repo(value), "resolve") => PathEval::Repo(value),
-            (base @ PathEval::Repo(_), "joinpath") if !args.opaque => {
-                self.join_values(base, operands(0).into_iter())
-            }
             _ => PathEval::Unknown,
         }
     }

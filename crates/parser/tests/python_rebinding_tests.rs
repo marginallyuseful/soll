@@ -90,10 +90,10 @@ mod python_rebinding_records {
     }
 
     #[test]
-    fn temporary_directory_value_stays_external() {
+    fn temporary_directory_joined_with_an_unknown_value_keeps_the_unbounded_site() {
         let records = records("def test_url(tmp_path):", "tmp_path", "tmp_path / url");
         assert_eq!(records.path_refs, "[]");
-        assert_eq!(records.sites, "[]");
+        assert_eq!(records.sites, "[(ReaderUnresolved, Some(Unbounded))]");
     }
 
     #[test]
