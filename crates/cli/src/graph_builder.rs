@@ -31,7 +31,7 @@ use soll_discovery::types::{DiscoveryMode, SourceSnapshot};
 use soll_discovery::{DiscoveryOptions, ExplicitSources, GitSourceDiscovery, SourceDiscovery};
 use soll_facts::custom::registry::FactCollectorRegistry;
 use soll_git_index::CacheValidator;
-use soll_graph::cached_builder::CachedGraphBuilder;
+use soll_graph::cached_builder::{BuildPhases, CachedGraphBuilder};
 use soll_graph::facts_pipeline::{
     BuildTiming, FactsPipelineBuilder, GraphBuildResult, ParseTimingProfile, PipelineInput,
 };
@@ -105,6 +105,12 @@ pub struct GraphTiming {
     pub cache_flush_ms: u64,
     /// Granular timing from the facts pipeline phases.
     pub build: BuildTiming,
+    /// Non-overlapping build phases in microseconds.
+    pub phases: BuildPhases,
+    /// Microseconds spent deriving registries and the builder before the build call.
+    pub setup_us: u64,
+    /// Microseconds between the end of the build's own clock and its return (drops).
+    pub exit_us: u64,
     /// Per-file parse timing profile with p95 outliers.
     pub parse_timing: ParseTimingProfile,
     /// Number of files served from the path-only tier-1 cache (git-unchanged).
@@ -192,6 +198,7 @@ pub fn build_graph_with_mode(
     mode: DiscoveryMode,
     opts: GraphBuildOptions<'_>,
 ) -> Result<GraphInput, String> {
+    let setup_start = std::time::Instant::now();
     // Derive fact collector registry: use the legacy --collectors override if
     // present, otherwise build from the plugin registry.
     let fact_registry = opts
@@ -219,7 +226,10 @@ pub fn build_graph_with_mode(
         builder = builder.with_base_ref(base.to_owned());
     }
 
+    let setup_us = setup_start.elapsed().as_micros() as u64;
+    let build_start = std::time::Instant::now();
     let cached = builder.build(opts.vfs, &mut ReducerCache::new())?;
+    let exit_us = (build_start.elapsed().as_micros() as u64).saturating_sub(cached.timing.total_us);
 
     // Convert CachedBuildTiming → GraphTiming
     let timing = GraphTiming {
@@ -233,6 +243,9 @@ pub fn build_graph_with_mode(
         pipeline_ms: cached.timing.pipeline_ms,
         cache_flush_ms: cached.timing.cache_flush_ms,
         build: cached.timing.build,
+        phases: cached.timing.phases,
+        setup_us,
+        exit_us,
         parse_timing: cached.timing.parse_timing,
         cache_tier1_hits: cached.timing.cache_tier1_hits,
         cache_tier2_hits: cached.timing.cache_tier2_hits,
