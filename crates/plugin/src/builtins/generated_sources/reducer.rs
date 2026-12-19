@@ -121,7 +121,7 @@ impl SpecifierReducer for GeneratedSourcesSpecifierReducer {
     }
 
     fn cache_scope(&self) -> CacheScope {
-        CacheScope::TopologyDependent
+        CacheScope::Global
     }
 
     fn resolve_specifier(

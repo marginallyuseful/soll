@@ -318,3 +318,28 @@ fn generated_sources_cli_an_unrelated_change_does_not_select_the_importer() {
 
     assert_eq!(run.files(), [UNRELATED_TS]);
 }
+
+#[test]
+fn generated_sources_cli_a_deleted_source_makes_the_import_unresolved_on_a_warm_cache() {
+    let repository = synthetic_repository(&[("soll.toml", SCHEMA_ONLY_RULE)]);
+
+    let warm = soll(repository.path(), &["inspect", UPLOAD_TS]);
+    assert_eq!(warm.errors(), Vec::<String>::new());
+    assert_eq!(
+        warm.edge("@acme/proto/file/v1/file"),
+        (FILE_OUTPUT, "Resolved")
+    );
+
+    git(repository.path(), &["rm", "--quiet", FILE_PROTO]);
+    git(
+        repository.path(),
+        &["commit", "--quiet", "-m", "delete the schema"],
+    );
+    let after_delete = soll(repository.path(), &["inspect", UPLOAD_TS]);
+
+    assert_eq!(after_delete.errors(), [SUBPATH_DIAGNOSTIC]);
+    assert_eq!(
+        after_delete.edge("@acme/proto/file/v1/file"),
+        ("@acme/proto/file/v1/file", "Unresolved")
+    );
+}
