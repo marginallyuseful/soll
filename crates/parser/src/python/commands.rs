@@ -118,6 +118,7 @@ enum Command<'t> {
     Tokens {
         tokens: Vec<Token<'t>>,
         opaque: bool,
+        shell: bool,
     },
     Unknown,
 }
@@ -202,7 +203,7 @@ impl<'t> Extractor<'_, 't> {
                     .filter_map(|index| args.get(index, ""))
                     .map(|node| self.token_of(node, chain))
                     .collect();
-                self.scan_command(call, &tokens, args.opaque, cwd, chain);
+                self.scan_command(call, &tokens, args.opaque, false, cwd, chain);
             }
         }
     }
@@ -223,9 +224,11 @@ impl<'t> Extractor<'_, 't> {
         };
         self.mutation_sites(call, node, chain);
         match self.command(node, chain, 0) {
-            Command::Tokens { tokens, opaque } => {
-                self.scan_command(call, &tokens, opaque, cwd, chain)
-            }
+            Command::Tokens {
+                tokens,
+                opaque,
+                shell,
+            } => self.scan_command(call, &tokens, opaque, shell, cwd, chain),
             Command::Unknown => {
                 let class = self.param_class(node, chain);
                 self.push_site(call, PythonSiteKind::SubprocessUnresolved, Some(class));
@@ -300,6 +303,7 @@ impl<'t> Extractor<'_, 't> {
             return Command::Tokens {
                 tokens: shell_tokens(vec![Piece::Text(literal)], node),
                 opaque: false,
+                shell: true,
             };
         }
         match node.kind() {
@@ -309,10 +313,12 @@ impl<'t> Extractor<'_, 't> {
                     .map(|element| self.token_of(element, chain))
                     .collect(),
                 opaque: false,
+                shell: false,
             },
             "string" => Command::Tokens {
                 tokens: shell_tokens(self.interpolation_pieces(node), node),
                 opaque: false,
+                shell: true,
             },
             "identifier" => match self.analysis.single_assignment(node, chain) {
                 Some((found_at, value)) => self.command(value, &chain[..=found_at], depth + 1),
@@ -330,21 +336,28 @@ impl<'t> Extractor<'_, 't> {
                     self.command(right, chain, depth + 1),
                 ) {
                     (
-                        Command::Tokens { mut tokens, opaque },
+                        Command::Tokens {
+                            mut tokens,
+                            opaque,
+                            shell,
+                        },
                         Command::Tokens {
                             tokens: more,
                             opaque: more_opaque,
+                            shell: more_shell,
                         },
                     ) => {
                         tokens.extend(more);
                         Command::Tokens {
                             tokens,
                             opaque: opaque || more_opaque,
+                            shell: shell || more_shell,
                         }
                     }
-                    (Command::Tokens { tokens, .. }, _) => Command::Tokens {
+                    (Command::Tokens { tokens, shell, .. }, _) => Command::Tokens {
                         tokens,
                         opaque: true,
+                        shell,
                     },
                     _ => Command::Unknown,
                 }
@@ -385,6 +398,7 @@ impl<'t> Extractor<'_, 't> {
         call: Node<'t>,
         tokens: &[Token<'t>],
         opaque: bool,
+        shell: bool,
         cwd: &Directory<'t>,
         chain: &[ScopeRef<'t>],
     ) {
@@ -401,14 +415,20 @@ impl<'t> Extractor<'_, 't> {
         for (index, (segment, _)) in segments.into_iter().enumerate() {
             let is_opaque = opaque && index == last;
             let keywords = leading_keywords(segment);
-            for keyword in &segment[..keywords] {
-                if let Token::Literal(word) = keyword {
-                    self.push_program_word(call, word.clone());
+            let (command, redirection_targets) = match shell {
+                true => without_redirections(&segment[keywords..]),
+                false => (segment[keywords..].to_vec(), Vec::new()),
+            };
+            let taken: Vec<Token<'t>> = segment[..keywords]
+                .iter()
+                .cloned()
+                .chain(redirection_targets)
+                .collect();
+            if !taken.is_empty() {
+                for directory in self.directories(call, cwd, &targets) {
+                    self.record_program_words(call, &taken, &directory);
                 }
-            }
-            let (command, redirection_targets) = without_redirections(&segment[keywords..]);
-            for target in redirection_targets {
-                self.push_program_word(call, target);
+                self.file_anchored_arguments(call, &taken, chain);
             }
             if keywords > 0 {
                 self.record_keyword_command_words(call, &command);
@@ -548,6 +568,9 @@ impl<'t> Extractor<'_, 't> {
                         OptionCluster::Skip(count) => index += count,
                     }
                 }
+                Token::Literal(script) if script.contains("$(") || script.contains('`') => {
+                    return self.unbounded_subprocess_site(call)
+                }
                 Token::Literal(script) => {
                     return self.record_command_path(call, literal_path(script), None, cwd, chain)
                 }
@@ -591,7 +614,7 @@ impl<'t> Extractor<'_, 't> {
             Some(flag) => match segment.get(flag + 1) {
                 Some(Token::Literal(script)) => {
                     let tokens = shell_tokens(vec![Piece::Text(script.clone())], call);
-                    self.scan_command(call, &tokens, false, cwd, chain);
+                    self.scan_command(call, &tokens, false, true, cwd, chain);
                 }
                 Some(Token::Expression(node) | Token::Joined { whole: node, .. }) => {
                     self.scan_command_node(call, Some(*node), false, cwd, chain)
@@ -911,14 +934,6 @@ fn command_source(names: &[String]) -> Option<&'static CommandSource> {
 
 fn shell_tokens<'t>(pieces: Vec<Piece<'t>>, whole: Node<'t>) -> Vec<Token<'t>> {
     let mut tokens = Vec::new();
-    for piece in &pieces {
-        if let Piece::Text(content) = piece {
-            for substitution in substitutions_of(content) {
-                tokens.extend(shell_tokens(vec![Piece::Text(substitution)], whole));
-                tokens.push(Token::Separator(Operator::Sequence));
-            }
-        }
-    }
     let mut word = Word::default();
     let mut quote: Option<char> = None;
     let mut separator = String::new();
@@ -930,14 +945,22 @@ fn shell_tokens<'t>(pieces: Vec<Piece<'t>>, whole: Node<'t>) -> Vec<Token<'t>> {
                 word.push_expression(node)
             }
             Piece::Text(content) => {
-                let mut characters = content.chars().peekable();
-                while let Some(character) = characters.next() {
+                let mut bodies = substitutions_of(&content).into_iter().peekable();
+                let mut characters = content.chars().enumerate().peekable();
+                while let Some((position, character)) = characters.next() {
+                    let next = characters.peek().map(|(_, next)| next);
                     let role = match quote {
                         Some(_) => Role::Word,
-                        None => unquoted_role(&word, substitutions, character, characters.peek()),
+                        None => unquoted_role(&word, substitutions, character, next),
                     };
                     if role != Role::Operator {
                         push_separator(&mut tokens, &mut separator);
+                    }
+                    while let Some((_, body)) = bodies.next_if(|(start, _)| *start == position) {
+                        insert_before_segment(
+                            &mut tokens,
+                            shell_tokens(vec![Piece::Text(body)], whole),
+                        );
                     }
                     match (quote, role) {
                         (Some(open), _) if open == character => quote = None,
@@ -1057,7 +1080,7 @@ fn leading_keywords(segment: &[Token<'_>]) -> usize {
         .count()
 }
 
-fn without_redirections<'t>(segment: &[Token<'t>]) -> (Vec<Token<'t>>, Vec<String>) {
+fn without_redirections<'t>(segment: &[Token<'t>]) -> (Vec<Token<'t>>, Vec<Token<'t>>) {
     let mut command = Vec::new();
     let mut targets = Vec::new();
     let mut tokens = segment.iter();
@@ -1071,13 +1094,9 @@ fn without_redirections<'t>(segment: &[Token<'t>]) -> (Vec<Token<'t>>, Vec<Strin
             continue;
         }
         match redirection_target(word) {
-            RedirectionTarget::Attached(target) => targets.push(target.to_string()),
+            RedirectionTarget::Attached(target) => targets.push(Token::Literal(target.to_string())),
             RedirectionTarget::Duplicate => {}
-            RedirectionTarget::Next => {
-                if let Some(Token::Literal(next)) = tokens.next() {
-                    targets.push(next.clone());
-                }
-            }
+            RedirectionTarget::Next => targets.extend(tokens.next().cloned()),
         }
     }
     (command, targets)
@@ -1120,27 +1139,42 @@ fn push_separator(tokens: &mut Vec<Token<'_>>, separator: &mut String) {
     tokens.push(Token::Separator(operator));
 }
 
-fn substitutions_of(text: &str) -> Vec<String> {
+fn insert_before_segment<'t>(tokens: &mut Vec<Token<'t>>, body: Vec<Token<'t>>) {
+    let start = tokens
+        .iter()
+        .rposition(|token| matches!(token, Token::Separator(_)))
+        .map_or(0, |separator| separator + 1);
+    let inserted = body
+        .into_iter()
+        .chain([Token::Separator(Operator::Sequence)]);
+    tokens.splice(start..start, inserted);
+}
+
+fn substitutions_of(text: &str) -> Vec<(usize, String)> {
     let characters: Vec<char> = text.chars().collect();
     let mut found = Vec::new();
     let mut index = 0;
     let mut in_single_quote = false;
+    let mut in_double_quote = false;
     while index < characters.len() {
         let character = characters[index];
         let opens_dollar = character == '$' && characters.get(index + 1) == Some(&'(');
         match character {
-            '\'' => in_single_quote = !in_single_quote,
+            '"' if !in_single_quote => in_double_quote = !in_double_quote,
+            '\'' if !in_double_quote => in_single_quote = !in_single_quote,
             '\\' => index += 1,
             _ if in_single_quote => {}
             '`' => {
                 if let Some(length) = characters[index + 1..].iter().position(|c| *c == '`') {
-                    found.push(characters[index + 1..index + 1 + length].iter().collect());
+                    let body = characters[index + 1..index + 1 + length].iter().collect();
+                    found.push((index, body));
                     index += length + 1;
                 }
             }
             '$' if opens_dollar => {
                 if let Some(length) = closing_parenthesis(&characters[index + 2..]) {
-                    found.push(characters[index + 2..index + 2 + length].iter().collect());
+                    let body = characters[index + 2..index + 2 + length].iter().collect();
+                    found.push((index, body));
                     index += length + 2;
                 }
             }
@@ -1180,6 +1214,11 @@ fn segments<'a, 't>(tokens: &'a [Token<'t>]) -> Vec<(&'a [Token<'t>], Option<Ope
 fn cd_arguments<'a, 't>(segment: &'a [Token<'t>]) -> Option<&'a [Token<'t>]> {
     match segment {
         [Token::Literal(program), arguments @ ..] if program == "cd" => Some(arguments),
+        [Token::Literal(prefix), Token::Literal(program), arguments @ ..]
+            if ["builtin", "command"].contains(&prefix.as_str()) && program == "cd" =>
+        {
+            Some(arguments)
+        }
         _ => None,
     }
 }
