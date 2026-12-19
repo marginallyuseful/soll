@@ -14,10 +14,12 @@ Groups related components (fact collectors, specifier/graph/enrichment reducers,
 - **Built-in plugins** -- jest, vitest, bun, rust, php, kotlin, python, pytest, gha, dynamic-imports.
 - **`pytest` plugin** -- adds an edge from each pytest test file to the conftest.py files, config files and plugin modules of its session. `soll affected pytest` prints one entry for each pytest run (a project):
   - `rootdir` and `config`: the directory of a config file and its path, each relative to the repository root. The rootdir of the repository root is `.`. A repository root without a config has one entry with no config, for the run with the default settings.
-  - `testFiles`: the affected test files of the entry, relative to `rootdir`. A test file is in the entry of each run that collects it: the config that is nearest to it, each config above it whose run collects it, and the run with the default settings at the repository root.
-  - `args`: the arguments for pytest, with the repository root as the working directory: `-c <config>` when the entry has a config, `--rootdir <rootdir>`, `--confcutdir <rootdir>` and the test files. Each path is relative to the repository root. Without these options, pytest takes the config and the conftest.py files from the config that is nearest to a test file.
-  - `runAll` and `reasons`: `runAll` is true for a project with a config that soll cannot read, and for each project when a changed file has no node (a deleted file). `args` then has no test file. For a rootdir below the repository root it has the rootdir as the path to collect.
-  - CI rule: a job runs `pytest <args>` in the repository root when `runAll` is true or `testFiles` is not empty. In the other cases it does not run pytest, because `args` without a path runs each test.
+  - `cwd`: the working directory of the run, relative to the repository root. It is the rootdir.
+  - `testFiles`: the affected test files of the entry, relative to `rootdir`. A test file is in the entry of each run that collects it: the config that is nearest to it, each config above it whose run collects it, each config whose `testpaths` reach it from another directory, and the run with the default settings at the repository root.
+  - `args`: the arguments for pytest, relative to `cwd`: `-c <config>`, `--rootdir .`, `--confcutdir .` and the test files. Without these options, pytest takes the config and the conftest.py files from the config that is nearest to a test file. An entry without a config has `-c /dev/null`, an empty config, so pytest does not read a nested config.
+  - `runAll` and `reasons`: `runAll` is true for a project with a config that soll cannot read, and for each project when a changed file has no node (a deleted file). `args` then has no test file, so pytest applies the `testpaths` of the config.
+  - CI rule: a job runs `cd <cwd> && pytest <args>` from the repository root when `runAll` is true or `testFiles` is not empty. In the other cases it does not run pytest, because `args` without a file runs each test.
+  - Known limit: `/dev/null` exists only on POSIX systems.
 - **`generated-sources` plugin** -- `[plugins.generated-sources]` rules map an untracked generator output to its tracked sources. An import of the output resolves to a virtual node with edges to the sources. See `docs/context/workspace-config.md`.
 
 ## Usage

@@ -1,8 +1,8 @@
 //! The `soll affected pytest` projection: the test files to run for each pytest project.
 //!
-//! One entry is one pytest run with one config. `args` has the arguments of that run for the
-//! repository root as the working directory. It names the config, the rootdir and the confcutdir,
-//! because pytest takes them from the config that is nearest to a test file argument.
+//! One entry is one pytest run with one config. `args` has the arguments of that run for `cwd` as
+//! the working directory. It names the config, the rootdir and the confcutdir, because pytest
+//! takes them from the config that is nearest to a test file argument.
 
 use std::collections::BTreeMap;
 
@@ -15,9 +15,11 @@ use super::{parent, PYTEST_CONFIG_PARSED, PYTEST_TEST};
 use crate::traits::ProjectionContext;
 
 const CONFIG_OPTION: &str = "-c";
+const EMPTY_CONFIG: &str = "/dev/null";
 const ROOTDIR_OPTION: &str = "--rootdir";
 const CONFCUTDIR_OPTION: &str = "--confcutdir";
-const REPOSITORY_ROOT_ARGUMENT: &str = ".";
+const WORKING_DIRECTORY: &str = ".";
+const PARENT_DIRECTORY: &str = "..";
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -31,6 +33,7 @@ struct AffectedTests {
 struct Project {
     rootdir: String,
     config: Option<String>,
+    cwd: String,
     run_all: bool,
     test_files: Vec<String>,
     args: Vec<String>,
@@ -52,40 +55,44 @@ struct Selection {
 }
 
 impl From<(String, Selection)> for Project {
-    fn from((rootdir, mut selection): (String, Selection)) -> Self {
-        selection.affected_tests.sort_unstable();
+    fn from((rootdir, selection): (String, Selection)) -> Self {
         let run_all = !selection.reasons.is_empty();
-        let rootdir_argument = if rootdir.is_empty() {
-            REPOSITORY_ROOT_ARGUMENT.to_string()
-        } else {
-            rootdir.clone()
+        let mut test_files: Vec<String> = selection
+            .affected_tests
+            .iter()
+            .map(|path| relative_to(path, &rootdir))
+            .collect();
+        test_files.sort_unstable();
+
+        let config_argument = match &selection.config {
+            Some(config) => relative_to(config, &rootdir),
+            None => EMPTY_CONFIG.to_string(),
         };
-
-        let mut args = Vec::new();
-        if let Some(config) = &selection.config {
-            args.extend([CONFIG_OPTION.to_string(), config.clone()]);
-        }
-        args.extend([
-            ROOTDIR_OPTION.to_string(),
-            rootdir_argument.clone(),
-            CONFCUTDIR_OPTION.to_string(),
-            rootdir_argument.clone(),
-        ]);
+        let mut args: Vec<String> = [
+            CONFIG_OPTION,
+            &config_argument,
+            ROOTDIR_OPTION,
+            WORKING_DIRECTORY,
+            CONFCUTDIR_OPTION,
+            WORKING_DIRECTORY,
+        ]
+        .map(str::to_string)
+        .to_vec();
         if !run_all {
-            args.extend(selection.affected_tests.iter().cloned());
-        } else if !rootdir.is_empty() {
-            args.push(rootdir.clone());
+            args.extend(test_files.iter().cloned());
         }
 
+        let cwd = if rootdir.is_empty() {
+            WORKING_DIRECTORY.to_string()
+        } else {
+            rootdir
+        };
         Self {
-            test_files: selection
-                .affected_tests
-                .iter()
-                .map(|path| below(path, &rootdir).to_string())
-                .collect(),
-            rootdir: rootdir_argument,
+            rootdir: cwd.clone(),
             config: selection.config,
+            cwd,
             run_all,
+            test_files,
             args,
             reasons: selection.reasons,
         }
@@ -161,8 +168,20 @@ fn has_node(ctx: &ProjectionContext<'_>, path: &str) -> bool {
         .is_some_and(|id| ctx.graph.node(FileId::new(id)).is_some())
 }
 
-fn below<'p>(path: &'p str, directory: &str) -> &'p str {
-    path.strip_prefix(directory)
-        .and_then(|rest| rest.strip_prefix('/'))
-        .unwrap_or(path)
+fn relative_to(path: &str, directory: &str) -> String {
+    let directories: Vec<&str> = directory
+        .split('/')
+        .filter(|name| !name.is_empty())
+        .collect();
+    let names: Vec<&str> = path.split('/').collect();
+    let shared = directories
+        .iter()
+        .zip(&names)
+        .take_while(|(directory, name)| directory == name)
+        .count();
+    let upward = std::iter::repeat_n(PARENT_DIRECTORY, directories.len() - shared);
+    upward
+        .chain(names[shared..].iter().copied())
+        .collect::<Vec<&str>>()
+        .join("/")
 }

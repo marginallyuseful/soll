@@ -56,7 +56,7 @@ impl GraphReducer for PytestReducer {
         loaded_for_each_test.extend(test_files_that_declare_plugins(ctx, &projects));
 
         for path in &tracked {
-            let rootdirs = rootdirs_of_test(&projects, &outer_runs, path);
+            let rootdirs = rootdirs_of_test(&projects, &governing, &outer_runs, path);
             let is_test = !rootdirs.is_empty();
             if !is_test && !is_conftest(path) {
                 continue;
@@ -175,21 +175,47 @@ fn tracked_without_nested_configs(tracked: &[String], rootdir: &str) -> Vec<Stri
         .collect()
 }
 
-fn rootdirs_of_test(projects: &PytestProjects, outer_runs: &[OuterRun], path: &str) -> Vec<String> {
-    let nearest = match (projects.is_test_file(path), projects.config_for(path)) {
+fn rootdirs_of_test(
+    projects: &PytestProjects,
+    governing: &[&ConfigFile],
+    outer_runs: &[OuterRun],
+    path: &str,
+) -> Vec<String> {
+    let is_test = projects.is_test_file(path);
+    let nearest = match (is_test, projects.config_for(path)) {
         (false, _) => None,
         (true, None) => Some(REPOSITORY_ROOT.to_string()),
         (true, Some(config)) => config.parsed.then(|| config.dir.clone()),
+    };
+    let reached_from_outside = if is_test {
+        rootdirs_that_reach_from_outside(projects, governing, path)
+    } else {
+        Vec::new()
     };
     let mut rootdirs: Vec<String> = outer_runs
         .iter()
         .filter(|run| run.collects(path))
         .map(|run| run.rootdir.clone())
         .chain(nearest)
+        .chain(reached_from_outside)
         .collect();
     rootdirs.sort_unstable();
     rootdirs.dedup();
     rootdirs
+}
+
+fn rootdirs_that_reach_from_outside(
+    projects: &PytestProjects,
+    governing: &[&ConfigFile],
+    path: &str,
+) -> Vec<String> {
+    let config_files_of_each_run = projects.config_files(path);
+    governing
+        .iter()
+        .filter(|config| config.parsed && below(path, &config.dir).is_none())
+        .filter(|config| config_files_of_each_run.contains(&config.path))
+        .map(|config| config.dir.clone())
+        .collect()
 }
 
 fn below<'p>(path: &'p str, directory: &str) -> Option<&'p str> {
