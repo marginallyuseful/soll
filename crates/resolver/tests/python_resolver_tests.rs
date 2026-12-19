@@ -1828,7 +1828,7 @@ mod python_resolver {
         }
 
         #[test]
-        fn leaves_a_standard_library_name_in_an_ancestor_directory_external() {
+        fn searches_a_standard_library_name_in_an_ancestor_directory() {
             let repository = repository(
                 &["backend/json/__init__.py", "backend/tests/t.py"],
                 REPOSITORY_ROOT,
@@ -1836,7 +1836,7 @@ mod python_resolver {
 
             assert_eq!(
                 repository.resolve("backend/tests/t.py", "json", &[]),
-                external("json")
+                package_outside_roots(&["backend/json/__init__.py"])
             );
         }
 
@@ -1877,7 +1877,7 @@ mod python_resolver {
         }
 
         #[test]
-        fn leaves_a_standard_library_name_external() {
+        fn reports_a_package_with_a_standard_library_name() {
             let repository = repository(
                 &["tools/json/__init__.py", "tools/json/m.py"],
                 REPOSITORY_ROOT,
@@ -1885,11 +1885,11 @@ mod python_resolver {
 
             assert_eq!(
                 repository.resolve("tests/t.py", "json", &[]),
-                external("json")
+                package_outside_roots(&["tools/json/__init__.py"])
             );
             assert_eq!(
                 repository.resolve("tests/t.py", "json.decoder", &["JSONDecoder"]),
-                external("json")
+                package_outside_roots(&["tools/json/__init__.py"])
             );
         }
 
