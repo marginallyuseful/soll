@@ -68,7 +68,7 @@ function rewrite(scope, map) {
 }
 
 function affected(soll, changed) {
-  const r = spawnSync(soll, ["affected", "--changed", changed.join(",")], { cwd: root, encoding: "utf8", maxBuffer: 1 << 28 });
+  const r = spawnSync(soll, ["affected", "--changed", ...changed], { cwd: root, encoding: "utf8", maxBuffer: 1 << 28 });
   const j = JSON.parse(r.stdout);
   return new Set(j.data.files.map((x) => (typeof x === "string" ? x : x.path)));
 }
