@@ -210,6 +210,16 @@ impl Fixture {
         self.commits += 1;
     }
 
+    fn settle(&mut self, message: &str) {
+        match self.rng.below(4) {
+            0 => {}
+            1 => {
+                git(self.root(), &["add", "-A"]);
+            }
+            _ => self.commit_all(message),
+        }
+    }
+
     fn rewrite_source(&mut self) {
         let index = self.rng.below(SOURCE_FILES);
         let import = if index == 0 {
@@ -292,25 +302,19 @@ impl Fixture {
                     self.toggles.barrels = !self.toggles.barrels;
                 }
                 write(self.root(), "soll.toml", &soll_toml(self.toggles));
-                if self.rng.below(4) != 0 {
-                    self.commit_all("soll.toml");
-                }
+                self.settle("soll.toml");
                 "soll.toml edit"
             }
             7 => {
                 self.toggles.alias_to_lib = !self.toggles.alias_to_lib;
                 write(self.root(), "tsconfig.json", &tsconfig(self.toggles));
-                if self.rng.below(4) != 0 {
-                    self.commit_all("tsconfig.json");
-                }
+                self.settle("tsconfig.json");
                 "tsconfig.json edit"
             }
             _ => {
                 self.toggles.workspaces = !self.toggles.workspaces;
                 write(self.root(), "package.json", &package_json(self.toggles));
-                if self.rng.below(4) != 0 {
-                    self.commit_all("package.json");
-                }
+                self.settle("package.json");
                 "package.json edit"
             }
         }
@@ -358,7 +362,7 @@ fn paths(files: &[serde_json::Value]) -> Vec<&str> {
 fn check(fixture: &Fixture, seed: u64, step: usize, history: &[&str], query: &str) {
     let warm = run_soll(fixture.root(), query, false);
     let copy = fresh_copy(fixture.root());
-    let fresh = run_soll(copy.path(), query, false);
+    let fresh = run_soll(copy.path(), query, true);
     assert!(
         warm == fresh,
         "seed {seed} step {step} query {query}: warm result differs from a fresh build\nsteps: {history:?}\nwarm:  {:?}\nfresh: {:?}",
@@ -464,6 +468,62 @@ fn a_touched_file_with_the_same_content_keeps_the_warm_result_equal_to_a_fresh_b
                 paths(&warm),
                 paths(&fresh)
             );
+        }
+    }
+}
+
+const BASE_TOGGLES: Toggles = Toggles {
+    tsconfig_paths: true,
+    barrels: false,
+    alias_to_lib: false,
+    workspaces: true,
+};
+
+fn edit_without_commit(root: &Path, kind: &str) {
+    match kind {
+        "import" => write(root, "src/f3.ts", &source(3, Some(0))),
+        "package.json" => write(
+            root,
+            "package.json",
+            &package_json(Toggles {
+                workspaces: false,
+                ..BASE_TOGGLES
+            }),
+        ),
+        _ => write(
+            root,
+            "tsconfig.json",
+            &tsconfig(Toggles {
+                alias_to_lib: true,
+                ..BASE_TOGGLES
+            }),
+        ),
+    }
+}
+
+#[test]
+fn an_uncommitted_edit_keeps_the_warm_result_equal_to_a_fresh_build() {
+    for kind in ["import", "package.json", "tsconfig.json"] {
+        for staged in [false, true] {
+            let dir = init_repo();
+            let root = dir.path();
+            run_soll(root, QUERIES[0], false);
+            run_soll(root, QUERIES[0], false);
+            edit_without_commit(root, kind);
+            if staged {
+                git(root, &["add", "-A"]);
+            }
+            for query in QUERIES {
+                let warm = run_soll(root, query, false);
+                let copy = fresh_copy(root);
+                let fresh = run_soll(copy.path(), query, true);
+                assert!(
+                    warm == fresh,
+                    "{kind} edit, staged {staged}, query {query}: warm {:?} fresh {:?}",
+                    paths(&warm),
+                    paths(&fresh)
+                );
+            }
         }
     }
 }

@@ -115,7 +115,6 @@ fn uncommitted_edit_control_a_committed_import_edit_gives_the_new_edge() {
 }
 
 #[test]
-#[ignore = "dirty tracked files are read from HEAD: https://github.com/marginallyuseful/soll/issues/177"]
 fn uncommitted_edit_of_an_import_gives_the_edge_of_the_working_tree() {
     let repository = committed_repository_with_a_warm_cache();
     let root = repository.path();
@@ -126,7 +125,6 @@ fn uncommitted_edit_of_an_import_gives_the_edge_of_the_working_tree() {
 }
 
 #[test]
-#[ignore = "dirty tracked files are read from HEAD: https://github.com/marginallyuseful/soll/issues/177"]
 fn uncommitted_edit_of_package_json_gives_the_workspace_packages_of_the_working_tree() {
     let repository = committed_repository_with_a_warm_cache();
     let root = repository.path();
