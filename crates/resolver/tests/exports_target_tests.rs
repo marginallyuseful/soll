@@ -399,3 +399,52 @@ fn exports_target_declared_entries_in_the_discovered_files_stay_the_package_entr
         PathBuf::from("project/packages/kit/dist/sub.d.ts")
     );
 }
+
+#[test]
+fn exports_target_plain_subpath_to_an_existing_file_resolves_to_the_file() {
+    for (specifier, file) in [
+        ("@acme/kit/styles.css", "packages/kit/styles.css"),
+        ("@acme/kit/data/table.json", "packages/kit/data/table.json"),
+        ("@acme/kit/lib/tool.js", "packages/kit/lib/tool.js"),
+    ] {
+        let path = resolve(r#"{ "name": "@acme/kit" }"#, &[file], specifier);
+
+        assert_eq!(
+            path.unwrap_or_else(|error| panic!("{specifier}: {}", error.message)),
+            PathBuf::from(format!("project/{file}"))
+        );
+    }
+}
+
+#[test]
+fn exports_target_plain_subpath_prefers_the_source_next_to_a_javascript_file() {
+    let path = resolve(
+        r#"{ "name": "@acme/kit" }"#,
+        &["packages/kit/lib/tool.js", "packages/kit/lib/tool.ts"],
+        "@acme/kit/lib/tool.js",
+    );
+
+    assert_eq!(
+        path.expect("the subpath resolves"),
+        PathBuf::from("project/packages/kit/lib/tool.ts")
+    );
+}
+
+#[test]
+fn exports_target_plain_subpath_to_a_file_outside_the_discovered_files_stays_unresolved() {
+    let subpath = resolve_with_discovered_files(
+        r#"{ "name": "@acme/kit" }"#,
+        &["packages/kit/dist/styles.css"],
+        &[],
+        "@acme/kit/dist/styles.css",
+    );
+
+    assert_eq!(
+        subpath,
+        Some(WorkspaceImport::Missing(
+            UnresolvedReason::WorkspaceSubpathMissing {
+                package: "@acme/kit".to_string(),
+            }
+        ))
+    );
+}

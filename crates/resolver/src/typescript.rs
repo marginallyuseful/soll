@@ -387,7 +387,9 @@ fn split_package_subpath(specifier: &str) -> Option<(&str, &str)> {
 /// 1. Tries the package's `exports` field: types-only first, then general
 ///    export resolution. A target that names an existing file exactly (for
 ///    example a JSON file) resolves to that file.
-/// 2. Falls back to filesystem probing relative to the package root.
+/// 2. Falls back to filesystem probing relative to the package root. A
+///    subpath that names an existing file exactly (for example a CSS file)
+///    resolves to that file.
 /// 3. Returns `None` if no file exists. The caller reports the import as
 ///    unresolved, not as external.
 ///
@@ -411,5 +413,5 @@ fn resolve_workspace_subpath(
         }
     }
 
-    probe_extensions(&pkg.path.join(subpath), vfs).map(|path| normalize_path(&path))
+    existing_export_target(&pkg.path.join(subpath), vfs).map(|path| normalize_path(&path))
 }

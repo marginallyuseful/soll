@@ -461,3 +461,35 @@ fn parser_resolver_gaps_cli_unresolved_import_in_a_source_with_a_hashbang_has_it
         .collect();
     assert_eq!(reports, HASHBANG_REPORTS);
 }
+
+const ASSETS_TS: &str = "apps/web/src/assets.ts";
+const THEME_CSS: &str = "packages/assets/theme.css";
+const ASSET_FILES: [(&str, &str); 3] = [
+    (
+        "packages/assets/package.json",
+        r#"{ "name": "@acme/assets" }"#,
+    ),
+    (THEME_CSS, "body {}\n"),
+    (
+        ASSETS_TS,
+        "import '@acme/assets/theme.css';\nimport '@acme/assets/missing.css';\n",
+    ),
+];
+
+#[test]
+fn parser_resolver_gaps_cli_plain_subpath_to_a_tracked_asset_resolves_to_the_file() {
+    let repository = synthetic_repository_with(&ASSET_FILES);
+
+    let inspected = soll(repository.path(), &["inspect", ASSETS_TS]);
+    let affected = soll(repository.path(), &["affected", "--changed", THEME_CSS]);
+
+    assert_eq!(
+        inspected.edge("@acme/assets/theme.css"),
+        (THEME_CSS, "Resolved")
+    );
+    assert_eq!(
+        inspected.edge("@acme/assets/missing.css"),
+        ("@acme/assets/missing.css", "Unresolved")
+    );
+    assert_eq!(affected.files(), [ASSETS_TS, THEME_CSS]);
+}
