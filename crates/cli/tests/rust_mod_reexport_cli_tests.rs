@@ -97,6 +97,50 @@ const MODULE_WITH_A_PATH_ATTRIBUTE: [(&str, &str); 5] = [
     ),
 ];
 
+const PRIVATE_MODULES: [&str; 5] = ["alpha", "beta", "gamma", "delta", "epsilon"];
+
+fn crate_root_with_private_modules_reexported_by_glob() -> Vec<(String, String)> {
+    let declarations: String = PRIVATE_MODULES
+        .iter()
+        .map(|module| format!("mod {module};\n"))
+        .collect();
+    let reexports: String = PRIVATE_MODULES
+        .iter()
+        .map(|module| format!("pub use {module}::*;\n"))
+        .collect();
+    let mut files = vec![
+        (
+            "Cargo.toml".to_string(),
+            "[workspace]\nresolver = \"2\"\nmembers = [\"crates/*\"]\n".to_string(),
+        ),
+        (
+            "crates/fixture/Cargo.toml".to_string(),
+            "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\nedition = \"2021\"\n".to_string(),
+        ),
+        (
+            "crates/fixture/src/lib.rs".to_string(),
+            format!("{declarations}\n{reexports}"),
+        ),
+        (
+            "crates/fixture/src/unrelated.rs".to_string(),
+            "pub struct Other;\n".to_string(),
+        ),
+        (
+            "crates/fixture/tests/items_test.rs".to_string(),
+            "use fixture::{alpha_item, epsilon_item};\n\n#[test]\nfn items_exist() {\n    \
+             alpha_item();\n    epsilon_item();\n}\n"
+                .to_string(),
+        ),
+    ];
+    for module in PRIVATE_MODULES {
+        files.push((
+            format!("crates/fixture/src/{module}.rs"),
+            format!("pub fn {module}_item() {{}}\n"),
+        ));
+    }
+    files
+}
+
 fn git(root: &Path, args: &[&str]) {
     let output = Command::new("git")
         .args(args)
@@ -233,4 +277,44 @@ fn rust_mod_reexport_use_of_a_crate_module_keeps_its_edge_when_a_child_module_ha
     let selected = selection(repo.path(), "crates/fixture/src/x.rs");
 
     assert!(selected.contains("crates/fixture/src/a.rs"), "{selected:?}");
+}
+
+#[test]
+fn rust_mod_reexport_change_of_a_private_module_reexported_by_glob_selects_the_dependent_test() {
+    let files = crate_root_with_private_modules_reexported_by_glob();
+    let borrowed: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, content)| (path.as_str(), content.as_str()))
+        .collect();
+    let repo = committed_crate(&borrowed);
+
+    for module in PRIVATE_MODULES {
+        let module_file = format!("crates/fixture/src/{module}.rs");
+
+        let selected = selection(repo.path(), &module_file);
+
+        assert_eq!(
+            selected,
+            paths(&[
+                "crates/fixture/src/lib.rs",
+                module_file.as_str(),
+                "crates/fixture/tests/items_test.rs",
+            ]),
+            "change of {module_file}"
+        );
+    }
+}
+
+#[test]
+fn rust_mod_reexport_change_of_an_undeclared_file_does_not_select_the_dependent_test() {
+    let files = crate_root_with_private_modules_reexported_by_glob();
+    let borrowed: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, content)| (path.as_str(), content.as_str()))
+        .collect();
+    let repo = committed_crate(&borrowed);
+
+    let selected = selection(repo.path(), "crates/fixture/src/unrelated.rs");
+
+    assert_eq!(selected, paths(&["crates/fixture/src/unrelated.rs"]));
 }
