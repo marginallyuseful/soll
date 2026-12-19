@@ -37,12 +37,34 @@ impl Span {
     }
 }
 
-/// Classifies the kind of error a [`Diagnostic`] represents.
-///
-/// Each variant maps to a distinct failure mode so consumers can filter
-/// or handle specific categories programmatically.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum ErrorCode {
+macro_rules! error_codes {
+    ($($(#[$attribute:meta])* $variant:ident,)+) => {
+        /// Classifies the kind of error a [`Diagnostic`] represents.
+        ///
+        /// Each variant maps to a distinct failure mode so consumers can filter
+        /// or handle specific categories programmatically.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+        pub enum ErrorCode {
+            $($(#[$attribute])* $variant,)+
+        }
+
+        impl ErrorCode {
+            pub fn name(&self) -> &'static str {
+                match self {
+                    $(ErrorCode::$variant => stringify!($variant),)+
+                }
+            }
+
+            pub fn from_name(name: &str) -> Option<Self> {
+                [$(ErrorCode::$variant,)+]
+                    .into_iter()
+                    .find(|code| code.name() == name)
+            }
+        }
+    };
+}
+
+error_codes! {
     ParseError,
     /// The lightweight import scanner did not read every module statement
     /// of a file.
@@ -84,40 +106,6 @@ impl ErrorCode {
             self,
             ErrorCode::StarExportInBarrel | ErrorCode::ProvisionAvailable
         )
-    }
-
-    pub fn name(&self) -> &'static str {
-        match self {
-            ErrorCode::ParseError => "ParseError",
-            ErrorCode::IncompleteParse => "IncompleteParse",
-            ErrorCode::OversizedFile => "OversizedFile",
-            ErrorCode::UnresolvedImport => "UnresolvedImport",
-            ErrorCode::CycleDetected => "CycleDetected",
-            ErrorCode::MalformedPackageJson => "MalformedPackageJson",
-            ErrorCode::MalformedTsconfig => "MalformedTsconfig",
-            ErrorCode::WorkspaceDiscoveryFailed => "WorkspaceDiscoveryFailed",
-            ErrorCode::IoError => "IoError",
-            ErrorCode::StarExportInBarrel => "StarExportInBarrel",
-            ErrorCode::ProvisionAvailable => "ProvisionAvailable",
-        }
-    }
-
-    pub fn from_name(name: &str) -> Option<Self> {
-        [
-            ErrorCode::ParseError,
-            ErrorCode::IncompleteParse,
-            ErrorCode::OversizedFile,
-            ErrorCode::UnresolvedImport,
-            ErrorCode::CycleDetected,
-            ErrorCode::MalformedPackageJson,
-            ErrorCode::MalformedTsconfig,
-            ErrorCode::WorkspaceDiscoveryFailed,
-            ErrorCode::IoError,
-            ErrorCode::StarExportInBarrel,
-            ErrorCode::ProvisionAvailable,
-        ]
-        .into_iter()
-        .find(|code| code.name() == name)
     }
 }
 
