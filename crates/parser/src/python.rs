@@ -13,6 +13,7 @@ mod helpers;
 mod imports;
 mod literals;
 mod loops;
+mod objects;
 mod paths;
 mod resources;
 mod syntax;

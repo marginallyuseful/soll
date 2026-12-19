@@ -309,6 +309,9 @@ impl<'t> Analysis<'t> {
                 return PathEval::Repo(PathValue::new(module.anchor()));
             }
         }
+        if self.is_temporary_record(object, chain, depth) {
+            return PathEval::External;
+        }
         match self.eval_path(object, chain, depth + 1) {
             PathEval::External => PathEval::External,
             PathEval::Repo(value) if text(attribute, self.source) == "parent" => {

@@ -311,6 +311,26 @@ impl<'t> Analysis<'t> {
             .is_some_and(|index| index.kind() == "integer");
         match parents {
             Some(object) if index_is_literal => self.derive(object, chain, depth + 1),
+            _ => self.derive_param_item(node, chain, depth),
+        }
+    }
+
+    fn derive_param_item(
+        &self,
+        node: Node<'t>,
+        chain: &[ScopeRef<'t>],
+        depth: usize,
+    ) -> Derivation {
+        let key_is_literal = node
+            .child_by_field_name("subscript")
+            .is_some_and(|key| matches!(key.kind(), "integer" | "string"));
+        match node.child_by_field_name("value") {
+            Some(value) if key_is_literal && value.kind() == "identifier" => {
+                match self.derive(value, chain, depth + 1) {
+                    param @ Derivation::Param { .. } => param,
+                    Derivation::Constant | Derivation::Opaque => Derivation::Opaque,
+                }
+            }
             _ => Derivation::Opaque,
         }
     }
