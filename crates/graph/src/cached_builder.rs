@@ -660,7 +660,11 @@ impl CachedGraphBuilder {
 
         // Load and invalidate the resolution cache.
         let resolution_cache_start = Instant::now();
-        let pre_resolved = resolve_resolution_cache(resolved_manifest.as_ref(), &file_set);
+        let pre_resolved = resolve_resolution_cache(
+            resolved_manifest.as_ref(),
+            &file_set,
+            !dirty_tracked_paths.is_empty(),
+        );
         phases.resolution_cache_us = since_us(resolution_cache_start);
 
         let pipeline_input = PipelineInput {
@@ -1054,8 +1058,9 @@ fn resolve_extension_index(
 fn resolve_resolution_cache(
     manifest: Option<&ResolvedManifest>,
     file_set: &FxHashSet<String>,
+    dirty_tree: bool,
 ) -> Option<StampedResolutions> {
-    let entries = surviving_resolution_entries(manifest, file_set)?;
+    let entries = surviving_resolution_entries(manifest, file_set, dirty_tree)?;
     Some(StampedResolutions {
         stamp: manifest.and_then(|m| m.resolution_stamp),
         entries,
@@ -1065,12 +1070,24 @@ fn resolve_resolution_cache(
 fn surviving_resolution_entries(
     manifest: Option<&ResolvedManifest>,
     file_set: &FxHashSet<String>,
+    dirty_tree: bool,
 ) -> Option<Vec<ResolutionCacheEntry>> {
     let m = manifest?;
     let entries = m.resolutions.as_ref()?;
 
     if m.changed_since.is_none() {
-        // Exact hit: all entries are valid.
+        if dirty_tree {
+            return Some(
+                entries
+                    .iter()
+                    .filter(|entry| {
+                        let target = entry.resolution.resolved_path.as_str();
+                        target.is_empty() || file_set.contains(target)
+                    })
+                    .cloned()
+                    .collect(),
+            );
+        }
         return Some(entries.clone());
     }
 
