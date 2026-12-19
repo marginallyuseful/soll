@@ -332,3 +332,55 @@ fn python_file_between_the_two_parse_limits_is_parsed() {
     assert_eq!(extraction.fact.annotations.get(&OVERSIZED), None);
     assert!(extraction.diagnostics.diagnostics().is_empty());
 }
+
+const DOCSTRING_EXAMPLES: &str = "import os\n\n\ndef twice(value):\n    \"\"\"Doubles a value.\n\n    >>> from calc.ops import add\n    >>> if add(1, 1):\n    ...     import calc.extra\n    >>> import broken)\n    >>> add(2, 2)\n    4\n    \"\"\"\n    return value * 2\n";
+const TEXT_EXAMPLES: &str = "Usage\n=====\n\n>>> from calc.ops import add\n>>> add(1, 1)\n2\n";
+
+fn try_extract(path: &str, source: &str) -> Option<FileFact> {
+    let absolute = format!("{ROOT}/{path}");
+    let mut fs = MemoryFs::new();
+    fs.add_file(&absolute, source);
+    let mut interner = Interner::new();
+    let file_id = FileId::new(interner.intern(path));
+    extract_file_fact(
+        Path::new(&absolute),
+        Path::new(ROOT),
+        file_id,
+        &mut interner,
+        &fs,
+        &mut DiagnosticBag::new(),
+        &FactCollectorRegistry::new().with_defaults(),
+    )
+}
+
+#[test]
+fn doctest_example_imports_join_the_imports_of_the_python_file() {
+    let extraction = extract("pkg/helpers.py", DOCSTRING_EXAMPLES);
+
+    assert_eq!(
+        extraction.import_specifiers(),
+        ["os", "calc.ops", "calc.extra"]
+    );
+    assert!(extraction.diagnostics.is_empty());
+}
+
+#[test]
+fn doctest_text_file_gets_a_python_fact_with_the_example_imports() {
+    for path in ["tests/test_notes.txt", "docs/usage.rst", "docs/guide.md"] {
+        let extraction = extract(path, TEXT_EXAMPLES);
+
+        assert_eq!(extraction.import_specifiers(), ["calc.ops"], "{path}");
+        assert_eq!(
+            extraction.fact.category,
+            FileCategory::Source(Language::Python),
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn text_file_without_a_doctest_import_gets_no_fact() {
+    assert!(try_extract("docs/notes.txt", "Notes.\n").is_none());
+    assert!(try_extract("docs/sum.rst", ">>> 1 + 1\n2\n").is_none());
+    assert!(try_extract("data/values.csv", TEXT_EXAMPLES).is_none());
+}

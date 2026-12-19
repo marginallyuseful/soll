@@ -1,0 +1,140 @@
+//! `soll affected pytest` selects each doctest item whose example imports a changed module.
+
+use std::path::Path;
+use std::process::Command;
+
+use serde_json::Value;
+use tempfile::TempDir;
+
+const EMPTY: &str = "";
+const ROOT: &str = ".";
+const CHANGED_MODULE: &str = "calc/ops.py";
+const PASSING_TEST: &str = "def test_passes():\n    assert True\n";
+const DOCTEST_MODULES: &str = "[pytest]\naddopts = --doctest-modules\n";
+const MODULE_WITH_EXAMPLE: &str = "def twice(value):\n    \"\"\"Doubles a value.\n\n    >>> from calc.ops import add\n    >>> add(2, 2)\n    4\n    \"\"\"\n    return value * 2\n";
+const TEXT_WITH_EXAMPLE: &str =
+    "Usage\n=====\n\n    >>> from calc.ops import add\n    >>> add(1, 1)\n    2\n";
+
+fn library_with(files: &[(&'static str, &'static str)]) -> Vec<(&'static str, &'static str)> {
+    let mut all = vec![
+        ("conftest.py", EMPTY),
+        ("calc/__init__.py", EMPTY),
+        (
+            CHANGED_MODULE,
+            "def add(left, right):\n    return left + right\n",
+        ),
+        ("tests/test_plain.py", PASSING_TEST),
+    ];
+    all.extend_from_slice(files);
+    all
+}
+
+fn git(repository: &Path, args: &[&str]) {
+    let status = Command::new("git")
+        .args(args)
+        .current_dir(repository)
+        .env("GIT_CONFIG_COUNT", "1")
+        .env("GIT_CONFIG_KEY_0", "commit.gpgsign")
+        .env("GIT_CONFIG_VALUE_0", "false")
+        .env("GIT_AUTHOR_NAME", "Fixture")
+        .env("GIT_AUTHOR_EMAIL", "fixture@example.invalid")
+        .env("GIT_COMMITTER_NAME", "Fixture")
+        .env("GIT_COMMITTER_EMAIL", "fixture@example.invalid")
+        .output()
+        .expect("git runs")
+        .status;
+    assert!(status.success(), "git {args:?}");
+}
+
+fn repository_with(files: &[(&str, &str)]) -> TempDir {
+    let repository = TempDir::new_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
+    for (path, content) in files {
+        let file = repository.path().join(path);
+        std::fs::create_dir_all(file.parent().expect("a parent directory")).expect("directories");
+        std::fs::write(file, content).expect("a fixture file");
+    }
+    git(repository.path(), &["init", "-q"]);
+    git(repository.path(), &["add", "--all"]);
+    git(
+        repository.path(),
+        &["commit", "-q", "-m", "synthetic fixture"],
+    );
+    repository
+}
+
+fn selected_after_a_change_of_the_module(files: &[(&'static str, &'static str)]) -> Vec<String> {
+    let repository = repository_with(&library_with(files));
+    let output = Command::new(env!("CARGO_BIN_EXE_soll"))
+        .args(["affected", "pytest", "--changed", CHANGED_MODULE])
+        .current_dir(repository.path())
+        .output()
+        .expect("soll runs");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let envelope: Value = serde_json::from_str(&stdout)
+        .unwrap_or_else(|error| panic!("soll printed no JSON envelope: {error}: {stdout}"));
+    assert_eq!(envelope["ok"], true, "{envelope}");
+    let project = envelope["data"]["projects"]
+        .as_array()
+        .expect("the data has projects")
+        .iter()
+        .find(|project| project["rootdir"] == ROOT)
+        .unwrap_or_else(|| panic!("no root project in {envelope}"));
+    assert_eq!(project["runAll"], false, "{project}");
+    project["testFiles"]
+        .as_array()
+        .expect("the project has test files")
+        .iter()
+        .filter_map(Value::as_str)
+        .map(str::to_string)
+        .collect()
+}
+
+#[test]
+fn doctest_module_example_import_selects_the_module() {
+    let selected = selected_after_a_change_of_the_module(&[
+        ("pytest.ini", DOCTEST_MODULES),
+        ("tests/helpers_doc.py", MODULE_WITH_EXAMPLE),
+    ]);
+
+    assert!(
+        selected.iter().any(|path| path == "tests/helpers_doc.py"),
+        "{selected:?}"
+    );
+    assert!(
+        !selected.iter().any(|path| path == "tests/test_plain.py"),
+        "{selected:?}"
+    );
+}
+
+#[test]
+fn doctest_in_conftest_selects_it() {
+    let selected = selected_after_a_change_of_the_module(&[
+        ("pytest.ini", DOCTEST_MODULES),
+        ("tests/doc_tests/conftest.py", MODULE_WITH_EXAMPLE),
+    ]);
+
+    assert!(
+        selected
+            .iter()
+            .any(|path| path == "tests/doc_tests/conftest.py"),
+        "{selected:?}"
+    );
+}
+
+#[test]
+fn doctest_text_file_import_selects_it() {
+    let selected =
+        selected_after_a_change_of_the_module(&[("tests/test_notes.txt", TEXT_WITH_EXAMPLE)]);
+
+    assert_eq!(selected, ["tests/test_notes.txt"]);
+}
+
+#[test]
+fn doctest_glob_rst_import_selects_it() {
+    let selected = selected_after_a_change_of_the_module(&[
+        ("pytest.ini", "[pytest]\naddopts = --doctest-glob=*.rst\n"),
+        ("docs/usage.rst", TEXT_WITH_EXAMPLE),
+    ]);
+
+    assert_eq!(selected, ["docs/usage.rst"]);
+}

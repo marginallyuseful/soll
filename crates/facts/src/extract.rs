@@ -27,8 +27,42 @@ use std::collections::{HashMap, HashSet};
 use crate::custom::non_literal::report_non_literal_specifiers;
 use crate::custom::registry::FactCollectorRegistry;
 use crate::custom::traits::{AstContext, CollectorContext, ImportAction};
-use crate::python::{fact_annotations, PYTHON_OVERSIZED};
+use crate::python::{doctest_imports, fact_annotations, is_doctest_text, PYTHON_OVERSIZED};
 use crate::types::{ContentHash, FileFact};
+
+/// Gives a text file with doctest imports a Python fact, so the Python reducer adds its edges.
+/// A file above the Python parse limit, or without such an import, gets no fact, as before.
+fn extract_doctest_text(
+    path: &Path,
+    rel_path: RootRelativePath,
+    file_id: FileId,
+    interner: &mut Interner,
+    vfs: &dyn Vfs,
+    registry: &FactCollectorRegistry,
+) -> Option<FileFact> {
+    let limit = source_parse_limit(Language::Python, &rel_path, registry) as u64;
+    if vfs.file_size(path).ok()? > limit {
+        return None;
+    }
+    let content = vfs.read_to_string(path).ok()?;
+    let imports = doctest_imports(&content, &rel_path, file_id, interner);
+    if imports.is_empty() {
+        return None;
+    }
+    Some(FileFact {
+        file_id,
+        path: rel_path,
+        category: FileCategory::Source(Language::Python),
+        content_hash: ContentHash::from_bytes(content.as_bytes()),
+        parsed: soll_parser::types::ParsedFile {
+            file_id,
+            imports,
+            exports: Vec::new(),
+            annotations: Annotations::new(),
+        },
+        annotations: Annotations::new(),
+    })
+}
 
 /// Size in bytes above which a file is included without parsing.
 ///
@@ -159,6 +193,10 @@ pub fn extract_file_fact(
             registry,
             interner,
         );
+    }
+
+    if !matches!(category, FileCategory::Source(_)) && is_doctest_text(rel_path.as_str()) {
+        return extract_doctest_text(path, rel_path, file_id, interner, vfs, registry);
     }
 
     let language = match category {
@@ -293,7 +331,7 @@ pub fn extract_file_fact(
     }
 
     if matches!(language, Language::Python) {
-        let parsed = soll_parser::traits::LanguageParser::parse(
+        let mut parsed = soll_parser::traits::LanguageParser::parse(
             &soll_parser::PythonParser,
             &content,
             &rel_path,
@@ -301,6 +339,9 @@ pub fn extract_file_fact(
             interner,
             diagnostics,
         );
+        parsed
+            .imports
+            .extend(doctest_imports(&content, &rel_path, file_id, interner));
         let annotations = fact_annotations(&parsed.annotations, &content, rel_path.as_str());
         report_non_literal_specifiers(&annotations, rel_path.as_str(), diagnostics);
         return Some(FileFact {
