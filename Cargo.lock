@@ -2369,6 +2369,7 @@ dependencies = [
  "serde_json",
  "serde_yaml",
  "soll-core",
+ "tempfile",
  "thiserror 1.0.69",
 ]
 
@@ -2426,6 +2427,14 @@ dependencies = [
  "soll-parser",
  "toml 0.8.23",
  "xxhash-rust",
+]
+
+[[package]]
+name = "soll-pytest-config"
+version = "0.1.0"
+dependencies = [
+ "soll-core",
+ "toml 0.8.23",
 ]
 
 [[package]]
