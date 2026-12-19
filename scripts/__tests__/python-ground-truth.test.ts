@@ -1,5 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import * as driver from "../python-ground-truth";
@@ -999,7 +1007,6 @@ describe("pytestCommand: pins and plugins", () => {
     const editables = cmd.flatMap((arg, i) => (cmd[i - 1] === "--with-editable" ? [arg] : []));
     expect(editables).toEqual([
       "./localplug",
-      "./setuppy_plug",
       "./buildsrc",
       "./poetryplug",
       "./cfgplug",
@@ -1234,5 +1241,102 @@ describe("diffExpected: runs", () => {
 
   test("equal runs give no difference", () => {
     expect(driver.diffExpected(base, { ...base }, false)).toEqual([]);
+  });
+});
+
+describe("FIXTURES", () => {
+  test("lists the main, config and global corpora in this order", () => {
+    expect(driver.FIXTURES.map((f) => f.name)).toEqual([
+      "python-ground-truth",
+      "python-ground-truth-config",
+      "python-ground-truth-global",
+    ]);
+  });
+
+  test("gives the global corpus a runs file", () => {
+    const global = driver.FIXTURES[2];
+    expect(global.runsPath).toBe(join(dirname(global.repo), "runs.json"));
+    expect(existsSync(global.runsPath as string)).toBe(true);
+  });
+
+  test("keeps each mutation id unique across the corpora", () => {
+    const ids = driver.FIXTURES.flatMap((f) => driver.loadMutations(f.mutationsPath).map((m) => m.id));
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  test("names a known run for each mutation of the global corpus", () => {
+    const global = driver.FIXTURES[2];
+    const runs = driver.loadRuns(global.runsPath as string).map((r) => r.id);
+    for (const m of driver.loadMutations(global.mutationsPath)) expect(runs).toContain(m.run as string);
+  });
+});
+
+describe("main corpus: patterns that give runAll for the whole project", () => {
+  const repo = driver.FIXTURES[0].repo;
+  const files = (readdirSync(repo, { recursive: true }) as string[]).filter(
+    (rel) => existsSync(join(repo, rel)) && statSync(join(repo, rel)).isFile(),
+  );
+
+  test("has no argument file in addopts", () => {
+    const config = readFileSync(join(repo, "pyproject.toml"), "utf8");
+    expect(config).not.toMatch(/addopts\s*=.*@\S/);
+  });
+
+  test("has no setup.py with a pytest11 entry point", () => {
+    for (const rel of files.filter((f) => f.endsWith("setup.py")))
+      expect(readFileSync(join(repo, rel), "utf8")).not.toContain("pytest11");
+  });
+
+  test("defines no hook that runs after the deselection", () => {
+    const hook =
+      /def (pytest_collection_modifyitems|pytest_collection_finish|pytest_runtestloop|pytest_deselected|pytest_report_collectionfinish|pytest_collection)\b/;
+    const definers = files.filter(
+      (rel) => rel.endsWith(".py") && hook.test(readFileSync(join(repo, rel), "utf8")),
+    );
+    expect(definers).toEqual([]);
+  });
+});
+
+describe("global corpus", () => {
+  const repo = driver.FIXTURES[2].repo;
+
+  test("has an argument file in addopts", () => {
+    expect(readFileSync(join(repo, "pyproject.toml"), "utf8")).toMatch(/addopts\s*=.*@opts\.txt/);
+  });
+
+  test("has a setup.py with a pytest11 entry point", () => {
+    expect(readFileSync(join(repo, "setuppy_plug/setup.py"), "utf8")).toContain("pytest11");
+  });
+
+  test("has a collection hook in a conftest with a test file and in one without", () => {
+    for (const dir of ["tests/hook_tests", "tests/hooks_only"])
+      expect(readFileSync(join(repo, dir, "conftest.py"), "utf8")).toContain(
+        "def pytest_collection_modifyitems",
+      );
+  });
+});
+
+describe("sessionCommand: editable projects", () => {
+  test("installs each editable project of the run", () => {
+    const cmd = driver.sessionCommand("x.xml", { ...nestedRun, editable: ["./setuppy_plug"] });
+    expect(cmd[cmd.indexOf("./setuppy_plug") - 1]).toBe("--with-editable");
+  });
+});
+
+describe("loadRuns: editable", () => {
+  function loadRuns(list: unknown[]): driver.RunSpec[] {
+    const path = join(tempDir(), "runs.json");
+    writeFileSync(path, JSON.stringify(list));
+    return driver.loadRuns(path);
+  }
+
+  test("accepts a list of editable projects", () => {
+    expect(loadRuns([{ ...nestedRun, editable: ["./p"] }])[0].editable).toEqual(["./p"]);
+  });
+
+  test("rejects editable projects that are not a list of strings", () => {
+    expect(() => loadRuns([{ ...nestedRun, editable: "./p" }])).toThrow(
+      /editable must be a list of strings/,
+    );
   });
 });

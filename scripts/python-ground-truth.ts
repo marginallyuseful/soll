@@ -40,23 +40,18 @@ export const PYTEST_DEPENDENCY_PINS = ["pluggy==1.7.0", "iniconfig==2.3.1", "pac
 export const PYTEST_MOCK_PIN = "pytest-mock==3.15.1";
 
 /**
- * The subprojects that uv installs as editable, so a mutation of their source applies:
- * a `pytest11` entry point in `pyproject.toml`, in `setup.py`, in `[tool.poetry.plugins]` and in `setup.cfg`,
+ * The subprojects of the main corpus that uv installs as editable, so a mutation of their source applies:
+ * a `pytest11` entry point in `pyproject.toml`, in `[tool.poetry.plugins]` and in `setup.cfg`,
  * and a src layout that only the build config names.
  */
-export const EDITABLE_PROJECTS = [
-  "./localplug",
-  "./setuppy_plug",
-  "./buildsrc",
-  "./poetryplug",
-  "./cfgplug",
-];
+export const EDITABLE_PROJECTS = ["./localplug", "./buildsrc", "./poetryplug", "./cfgplug"];
 
 const DEFAULT_TIMEOUT_SECONDS = 120;
 const FIXTURES_ROOT = resolve(import.meta.dir, "../crates/integration-tests/fixtures");
 
 /** One fixture repository with its own mutations, expected results and, for a config fixture, its own pytest runs. */
 export interface Fixture {
+  name: string;
   repo: string;
   mutationsPath: string;
   expectedPath: string;
@@ -66,6 +61,7 @@ export interface Fixture {
 function fixtureAt(name: string, withRuns: boolean): Fixture {
   const dir = join(FIXTURES_ROOT, name);
   return {
+    name,
     repo: join(dir, "repo"),
     mutationsPath: join(dir, "mutations.json"),
     expectedPath: join(dir, "expected.json"),
@@ -73,10 +69,14 @@ function fixtureAt(name: string, withRuns: boolean): Fixture {
   };
 }
 
-/** The main corpus runs as one pytest session. The config corpus runs one session for each entry of its `runs.json`. */
+/**
+ * The main corpus runs as one pytest session. The config and global corpora run one session for each entry of their `runs.json`.
+ * The global corpus has the patterns that make soll run all tests of the project.
+ */
 export const FIXTURES: Fixture[] = [
   fixtureAt("python-ground-truth", false),
   fixtureAt("python-ground-truth-config", true),
+  fixtureAt("python-ground-truth-global", true),
 ];
 
 const GAP_MARKERS = [
@@ -119,6 +119,7 @@ export interface Mutation {
 /**
  * One pytest session of a config fixture. `cwd` and `rootdir` are repo-relative directories.
  * `candidates` are the file globs that can fail. `with` are extra pinned packages.
+ * `editable` are repo-relative projects that uv installs as editable, so a mutation of their source applies.
  */
 export interface RunSpec {
   id: string;
@@ -127,6 +128,7 @@ export interface RunSpec {
   args: string[];
   candidates?: string[];
   with?: string[];
+  editable?: string[];
 }
 
 export type Outcome = "failed" | "startup-failure" | "no-failure" | "infra-error";
@@ -365,7 +367,7 @@ export function loadRuns(path: string): RunSpec[] {
       if (typeof run[key] !== "string" || run[key] === "")
         throw new Error(`run ${run.id}: bad field ${key}`);
     if (!isTextList(run.args)) throw new Error(`run ${run.id}: args must be a list of strings`);
-    for (const key of ["candidates", "with"] as const)
+    for (const key of ["candidates", "with", "editable"] as const)
       if (run[key] !== undefined && !isTextList(run[key]))
         throw new Error(`run ${run.id}: ${key} must be a list of strings`);
     if (seen.has(run.id)) throw new Error(`duplicate run id: ${run.id}`);
@@ -580,7 +582,7 @@ function pytestOptions(xmlPath: string): string[] {
   ];
 }
 
-/** The uv command of one session of a config fixture. It installs pytest and the pins of the run, and no subproject. */
+/** The uv command of one session of a runs fixture. It installs pytest, the pins of the run and its editable projects. */
 export function sessionCommand(xmlPath: string, run: RunSpec): string[] {
   return [
     "uv",
@@ -593,6 +595,7 @@ export function sessionCommand(xmlPath: string, run: RunSpec): string[] {
     `pytest==${PYTEST_VERSION}`,
     ...PYTEST_DEPENDENCY_PINS.flatMap((pin) => ["--with", pin]),
     ...(run.with ?? []).flatMap((pin) => ["--with", pin]),
+    ...(run.editable ?? []).flatMap((project) => ["--with-editable", project]),
     "pytest",
     ...pytestOptions(xmlPath),
     ...run.args,

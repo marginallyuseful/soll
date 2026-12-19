@@ -4,13 +4,15 @@ A synthetic Python project with a pytest suite. It gives the ground truth for th
 
 All code here is synthetic.
 
-A second corpus with several pytest sessions is in `../python-ground-truth-config/`. The same driver runs both.
+A second corpus with several pytest sessions is in `../python-ground-truth-config/`. A third corpus has the patterns that make soll run all tests of the project, in `../python-ground-truth-global/`. The same driver runs all three.
+
+This corpus has none of those patterns. So the share of test files that soll selects for a mutation measures the precision of the selection.
 
 ## Files
 
 - `repo/`: the project. Pytest settings are in `repo/pyproject.toml`. `addopts` has `--doctest-modules`.
 - `repo/localplug/`: a small project with a `pytest11` entry point. The driver installs it with `uv run --with-editable ./localplug`.
-- `repo/setuppy_plug/`: a small project with a `pytest11` entry point in `setup.py`. `repo/poetryplug/`: the same in `[tool.poetry.plugins.pytest11]`. `repo/cfgplug/`: the same in `setup.cfg` `[options.entry_points]`. `repo/buildsrc/`: a small project with a src layout that only its build config names. The driver installs all of them as editable, as `localplug`.
+- `repo/poetryplug/`: a small project with a `pytest11` entry point in `[tool.poetry.plugins.pytest11]`. `repo/cfgplug/`: the same in `setup.cfg` `[options.entry_points]`. `repo/buildsrc/`: a small project with a src layout that only its build config names. The driver installs all of them as editable, as `localplug`.
 - `mutations.json`: one entry per mutation. Each entry has `id`, `file`, `kind`, `pattern`, optional `gap` and optional `expect`.
   - An edit mutation has `find` and `replace`. The `find` text occurs once in `file`.
   - A mutation of kind `add-file` has `content` and creates `file`. The file must not exist.
@@ -54,7 +56,7 @@ Each pattern has a number. A mutation names its pattern in the `pattern` field.
 | 26 | Class 3, `sys.modules` alias. `aliaspkg/installer.py` installs `aliaspkg.alias`. Mutations of `real_impl.py` and `installer.py` have the marker | `aliaspkg/` | `sys-modules-alias` |
 | 27 | Fixture imported from a helper module. Two forms: `from tests_support.fx import db` in a test file, and `from tests_support.fx_star import *` in a nested conftest | `tests_support/fx.py`, `tests_support/fx_star.py`, `tests/star_tests/` | |
 | 28 | Base test class in a file that pytest does not collect. The test file inherits `test_roundtrip` | `tests/codec_base.py`, `jsoncodec/` | |
-| 29 | Nested conftest with an effect on other directories. Form a: `pytest_collection_modifyitems` in `tests/hook_tests/conftest.py` runs for every item of the session. `break-hook-xfail-all` fails every test file. Form b: `tests/side_a_tests/conftest.py` changes `sys.path` for `tests/side_b_tests/`. Form b has no marker: soll gives `tests/side_b_tests/test_side_b.py` an edge to each conftest of the session, and the `sys.path.insert` makes `sidefx/` an import root | `tests/hook_tests/`, `tests/side_a_tests/`, `tests/side_b_tests/`, `sidefx/` | |
+| 29 | Nested conftest with an effect on other directories. Form a, a collection hook in a conftest, is in the global corpus. Form b: `tests/side_a_tests/conftest.py` changes `sys.path` for `tests/side_b_tests/`. Form b has no marker: soll gives `tests/side_b_tests/test_side_b.py` an edge to each conftest of the session, and the `sys.path.insert` makes `sidefx/` an import root | `tests/side_a_tests/`, `tests/side_b_tests/`, `sidefx/` | |
 | 30 | Doctest text file. Two forms: `--doctest-glob=*.rst` and `testpaths` with `docs` make pytest run `docs/usage.rst`, and `--doctest-glob=test*.txt` keeps the pytest default glob, so pytest runs `tests/test_notes.txt`. A change in `basic/` fails both | `docs/usage.rst`, `tests/test_notes.txt` | |
 | 31 | Test package `__init__.py` that imports application code. A raise in `apiinit/core.py` fails each test file in `tests/api_tests/`, also the file that imports nothing | `tests/api_tests/`, `apiinit/` | |
 | 32 | Parametrize data from a file at collection time. Two forms: a literal path from `__file__`, and a helper that returns the path (`data("rows.json")`) | `tests/data/cases.json`, `tests_support/paths.py`, `tests_support/rows.json` | |
@@ -91,13 +93,10 @@ Each pattern has a number. A mutation names its pattern in the `pattern` field.
 | 63 | Class 4, `sys.path` edit that soll cannot evaluate: a conftest inserts a directory from the environment with a default. A raise in `extra/extra_mod.py` fails its importer | `extra/`, `tests/syspath_tests/` | |
 | 64 | Class 4, unresolved read in a `conftest.py`: a fixture reads `c.json` from a directory that comes from the environment. A corrupt file fails each user of the fixture | `data/c.json`, `tests/cfgread_tests/` | |
 | 65 | Deleted module. `delete-src-basic-math-ops` deletes `basic/math_ops.py`. Each importer fails. soll sets `runAll` with the reason `deletedFile` | `basic/math_ops.py` | |
-| 66 | Session conftest in a directory without a test file. `tests/hooks_only/conftest.py` has a `pytest_collection_modifyitems` hook. `break-hooks-only-xfail-all` makes the hook mark each item as strict xfail, so each test file fails | `tests/hooks_only/` | |
 | 67 | The same regular package `dup` in two roots. `src` comes first on `sys.path`, so `src/dup/mod.py` wins. A raise in `plugins_root/dup/mod.py` is a control. soll gives an edge to each candidate, so it selects the importer for both | `src/dup/`, `plugins_root/dup/`, `tests/test_dup_package.py` | `expect: no-failure` on `raise-plugins-root-dup-mod` |
 | 68 | `mocker.patch("mockpkg.mod.fetch")` with pytest-mock pinned. The test has no other import of the module. A raise in `mockpkg/mod.py` fails the test | `mockpkg/`, `tests/test_mocker_patch.py` | |
 | 69 | A `.pyi` stub next to a `.py` file. Python does not load the stub, so a syntax error in `core.pyi` is a control. A raise in `core.py` fails its importer | `stubbed/` | `expect: no-failure` on `syntax-src-stubbed-core-pyi` |
-| 70 | `@opts.txt` in `addopts`. pytest reads the argument file, so an unknown flag in it is a startup failure. pytest does not load a `-p` plugin of the argument file: the early plugin scan sees only `@opts.txt`. So a raise in `tests_support/early2.py` is a control | `opts.txt`, `tests_support/early2.py` | `expect: no-failure` on `raise-tests-support-early2` |
 | 71 | A `python_files` mutation that adds the glob `check_*.py`. pytest then collects `tests/check_pending.py`, which fails. No marker, as for pattern 39 | `pyproject.toml`, `tests/check_pending.py` | |
-| 72 | `pytest11` entry point in `setup.py`. The driver installs `setuppy_plug/` as editable. A raise in the plugin is a startup failure. A changed fixture value fails its user. soll does not parse `setup.py`, but the design gives it `runAll` for each unread entry point (design brief line 163 and the pytest section of the plugin README). So the mutations have no marker | `setuppy_plug/` | |
 | 73 | src layout that only the build config names: `[tool.setuptools.packages.find] where = ["src"]` in an editable subproject that is not on `pythonpath`. A raise in the package fails its importer | `buildsrc/`, `tests/test_build_src.py` | |
 | 74 | Ancestor pass: `tests/anc_tests/anc_inner/` is a package, so pytest puts `tests/anc_tests/` on `sys.path`. The test imports the top-level module `anc_top` from that ancestor directory, which is not a root. With `--doctest-modules`, pytest also imports `anc_top.py` as a module, so a raise there fails that file too | `tests/anc_tests/` | |
 | 75 | Module over 2 MiB: the test imports `oversized.big`. The repository keeps only the small head of `big.py`. The driver appends a string constant in each copy, so the module is larger than 2 MiB when pytest runs. A raise in it fails its importer, so soll must select the test despite `OversizedFile` | `oversized/`, `tests/test_oversized.py` | |

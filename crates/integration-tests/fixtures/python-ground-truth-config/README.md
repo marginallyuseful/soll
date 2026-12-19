@@ -33,11 +33,11 @@ The corpus has no `gap` marker. A `no-failure` result with `"expect": "no-failur
 
 ## Regenerate and check
 
-Run from the repository root. The command covers both corpora.
+Run from the repository root. The command covers all corpora.
 
 ```bash
 bun scripts/python-ground-truth.ts --write
 bun scripts/python-ground-truth.ts --check
 ```
 
-`--only <id>` takes a mutation id of either corpus. A corpus without a selected mutation does not run.
+`--only <id>` takes a mutation id of any corpus. A corpus without a selected mutation does not run.

@@ -1,0 +1,68 @@
+{
+  "pytest": "8.4.2",
+  "python": "3.12.3",
+  "baseline_test_files": [
+    "tests/hook_tests/test_hook_target.py",
+    "tests/test_setuppy_plug.py"
+  ],
+  "mutations": {
+    "break-hook-xfail-all": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/hook_tests/test_hook_target.py",
+        "tests/test_setuppy_plug.py"
+      ],
+      "run": "global"
+    },
+    "break-hooks-only-xfail-all": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/hook_tests/test_hook_target.py",
+        "tests/test_setuppy_plug.py"
+      ],
+      "run": "global"
+    },
+    "break-setuppy-plug-fixture": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_setuppy_plug.py"
+      ],
+      "run": "global"
+    },
+    "edit-opts-txt-bogus-flag": {
+      "outcome": "startup-failure",
+      "failing_test_files": [
+        "tests/hook_tests/test_hook_target.py",
+        "tests/test_setuppy_plug.py"
+      ],
+      "run": "global"
+    },
+    "raise-setuppy-plug-plugin": {
+      "outcome": "startup-failure",
+      "failing_test_files": [
+        "tests/hook_tests/test_hook_target.py",
+        "tests/test_setuppy_plug.py"
+      ],
+      "run": "global"
+    },
+    "raise-tests-hook-tests-conftest": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/hook_tests/test_hook_target.py"
+      ],
+      "run": "global"
+    },
+    "raise-tests-support-early2": {
+      "outcome": "no-failure",
+      "failing_test_files": [],
+      "expect": "no-failure",
+      "run": "global"
+    }
+  },
+  "runs": {
+    "global": [
+      "tests/hook_tests/test_hook_target.py",
+      "tests/test_setuppy_plug.py"
+    ]
+  }
+}
