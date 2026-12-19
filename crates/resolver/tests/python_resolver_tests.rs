@@ -1894,7 +1894,7 @@ mod python_resolver {
         }
 
         #[test]
-        fn leaves_a_package_in_a_skipped_directory_external() {
+        fn reports_a_package_in_a_hidden_directory_site_packages_or_node_modules() {
             for tracked in [
                 ".venv/lib/python3.13/site-packages/pkg/__init__.py",
                 "env/lib/python3.13/site-packages/pkg/__init__.py",
@@ -1906,7 +1906,7 @@ mod python_resolver {
 
                 assert_eq!(
                     repository.resolve("tests/t.py", "pkg", &[]),
-                    external("pkg"),
+                    package_outside_roots(&[tracked]),
                     "{tracked}"
                 );
             }
