@@ -281,6 +281,11 @@ const HATCHLING_PYPROJECT: &str = r#"
 build-backend = "hatchling.build"
 "#;
 
+const PYTEST_PYTHONPATH: &str = r#"
+[tool.pytest.ini_options]
+pythonpath = ["lib"]
+"#;
+
 const HATCH_TOML_WHEEL_PACKAGES: &str = r#"
 [build.targets.wheel]
 packages = ["lib/pkg"]
@@ -1237,8 +1242,7 @@ mod python_roots {
     fn package_below_a_directory_that_is_not_a_root_is_unresolved() {
         let layout = discover(
             &[
-                ("pyproject.toml", HATCHLING_PYPROJECT),
-                ("hatch.toml", HATCH_TOML_WHEEL_PACKAGES),
+                ("pyproject.toml", PYTEST_PYTHONPATH),
                 ("lib/pkg/__init__.py", ""),
                 ("tests/t.py", ""),
             ],
