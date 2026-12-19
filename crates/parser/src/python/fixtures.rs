@@ -52,6 +52,8 @@ impl FixtureFacts {
     }
 }
 
+const NAMESPACE_FUNCTIONS: &[&str] = &["vars", "locals", "globals"];
+
 enum FixtureName {
     Literal(String),
     Computed,
@@ -107,9 +109,30 @@ impl<'t> Analysis<'t> {
                     .push(pseudo);
             }
         }
-        if has_a_star_import(root) {
+        if has_a_star_import(root) || self.calls_a_namespace_function(root) {
             facts.computed_names = true;
         }
+    }
+
+    fn calls_a_namespace_function(&self, root: Node<'t>) -> bool {
+        let mut pending = vec![root];
+        while let Some(node) = pending.pop() {
+            if NESTED_SCOPES.contains(&node.kind()) {
+                continue;
+            }
+            let is_namespace_call = node.kind() == "call"
+                && node
+                    .child_by_field_name("function")
+                    .filter(|function| function.kind() == "identifier")
+                    .is_some_and(|function| {
+                        NAMESPACE_FUNCTIONS.contains(&text(function, self.source))
+                    });
+            if is_namespace_call {
+                return true;
+            }
+            pending.extend(named_children(node));
+        }
+        false
     }
 
     fn module_fixture_function_names(&self, root: Node<'t>) -> Vec<&'t str> {
@@ -156,6 +179,37 @@ impl<'t> Analysis<'t> {
                 function: function_name.to_string(),
                 parameter: parameter.to_string(),
             })
+    }
+
+    /// Tells if pytest gives fixtures to the parameters of the function.
+    /// That holds for a fixture and for a test function that pytest can collect.
+    pub(super) fn requests_fixtures(&self, function: Node<'t>) -> bool {
+        function.kind() == "function_definition"
+            && (self.fixture_name(function).is_some() || self.is_collectable_test(function))
+    }
+
+    fn is_collectable_test(&self, function: Node<'t>) -> bool {
+        let is_test_name = function
+            .child_by_field_name("name")
+            .is_some_and(|name| text(name, self.source).starts_with("test"));
+        let owner = function
+            .parent()
+            .filter(|parent| parent.kind() == "decorated_definition")
+            .unwrap_or(function)
+            .parent()
+            .and_then(|block| block.parent());
+        let in_test_class = owner.is_some_and(|owner| {
+            owner.kind() == "class_definition"
+                && owner
+                    .child_by_field_name("name")
+                    .is_some_and(|name| text(name, self.source).starts_with("Test"))
+        });
+        let at_module_level = owner.is_none();
+        is_test_name && self.is_test_module() && (at_module_level || in_test_class)
+    }
+
+    fn is_test_module(&self) -> bool {
+        self.is_conftest_or_test_module() && self.file_name != "conftest.py"
     }
 
     fn is_conftest_or_test_module(&self) -> bool {

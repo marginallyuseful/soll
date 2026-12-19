@@ -1449,17 +1449,15 @@ impl<'t> Extractor<'_, 't> {
         chain: &[ScopeRef<'t>],
     ) {
         let evaluated = match (evaluated, cwd) {
-            (PathEval::Repo(script), directory) if script.anchor == PythonPathAnchor::Cwd => {
-                match directory {
-                    Directory::Inherited => PathEval::Repo(script),
-                    Directory::Known(base) => PathEval::Repo(script.under(base.clone())),
-                    Directory::External => PathEval::External,
-                    Directory::Computed(cwd) => {
-                        self.computed_directory_site(call, *cwd, chain);
-                        PathEval::Repo(script)
-                    }
+            (PathEval::Repo(script), directory) if script.is_proven_relative() => match directory {
+                Directory::Inherited => PathEval::Repo(script),
+                Directory::Known(base) => PathEval::Repo(script.under(base.clone())),
+                Directory::External => PathEval::External,
+                Directory::Computed(cwd) => {
+                    self.computed_directory_site(call, *cwd, chain);
+                    PathEval::Repo(script)
                 }
-            }
+            },
             (evaluated, _) => evaluated,
         };
         self.record_path(
@@ -1996,6 +1994,9 @@ fn data_path(word: &str, cwd: &Directory<'_>) -> Option<PathValue> {
 fn cwd_data_path(path: PathValue, cwd: &Directory<'_>) -> Option<PathValue> {
     if path.anchor != PythonPathAnchor::Cwd || path.is_directory_of_the_file_or_an_ancestor() {
         return None;
+    }
+    if !path.is_proven_relative() {
+        return Some(path);
     }
     match cwd {
         Directory::Inherited => Some(path),

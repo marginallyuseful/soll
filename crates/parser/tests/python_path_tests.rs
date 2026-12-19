@@ -2,7 +2,7 @@
 
 mod python_support;
 
-use python_support::{parse, Parsed};
+use python_support::{parse, parse_test_module, Parsed};
 use soll_parser::python::{
     PythonPathAnchor, PythonPathBase, PythonPathKind, PythonSiteClass, PythonSiteKind,
     PYTHON_PROGRAMS,
@@ -220,14 +220,16 @@ mod python_temporary_paths {
     #[test]
     fn tmp_path_derived_path_is_neither_reference_nor_site() {
         let source = "def test_x(tmp_path):\n    f = tmp_path / \"a.txt\"\n    f.write_text(\"x\")\n    open(f)\n    f.read_text()\n";
-        let parsed = parse(source);
+        let parsed = parse_test_module(source);
         assert!(parsed.path_refs().is_empty());
         assert!(parsed.sites().is_empty());
     }
 
     #[test]
     fn tmpdir_derived_path_is_neither_reference_nor_site() {
-        let parsed = parse("def test_x(tmpdir):\n    open(os.path.join(str(tmpdir), \"a.txt\"))\n");
+        let parsed = parse_test_module(
+            "def test_x(tmpdir):\n    open(os.path.join(str(tmpdir), \"a.txt\"))\n",
+        );
         assert!(parsed.path_refs().is_empty());
         assert!(parsed.sites().is_empty());
     }
@@ -235,7 +237,7 @@ mod python_temporary_paths {
     #[test]
     fn tmp_path_factory_derived_path_is_neither_reference_nor_site() {
         let source = "def test_x(tmp_path_factory):\n    d = tmp_path_factory.mktemp(\"d\")\n    open(d / \"a\")\n";
-        let parsed = parse(source);
+        let parsed = parse_test_module(source);
         assert!(parsed.path_refs().is_empty());
         assert!(parsed.sites().is_empty());
     }
@@ -243,7 +245,7 @@ mod python_temporary_paths {
     #[test]
     fn tmpdir_factory_derived_path_is_neither_reference_nor_site() {
         let source = "def test_x(tmpdir_factory):\n    d = tmpdir_factory.mktemp(\"d\")\n    open(str(d.join(\"a\")))\n";
-        let parsed = parse(source);
+        let parsed = parse_test_module(source);
         assert!(parsed.path_refs().is_empty());
         assert!(parsed.sites().is_empty());
     }
@@ -266,7 +268,8 @@ mod python_temporary_paths {
 
     #[test]
     fn sys_path_insert_of_a_tmp_path_is_neither_reference_nor_site() {
-        let parsed = parse("def test_x(tmp_path):\n    sys.path.insert(0, str(tmp_path))\n");
+        let parsed =
+            parse_test_module("def test_x(tmp_path):\n    sys.path.insert(0, str(tmp_path))\n");
         assert!(parsed.path_refs().is_empty());
         assert!(parsed.sites().is_empty());
     }
@@ -1312,7 +1315,7 @@ mod python_directory_and_archive_readers {
 
     #[test]
     fn copy_of_a_temporary_source_is_neither_reference_nor_site() {
-        let parsed = parse(
+        let parsed = parse_test_module(
             "import shutil\ndef test_x(tmp_path):\n    shutil.copy(tmp_path / \"a\", \"b\")\n",
         );
         assert!(parsed.path_refs().is_empty());
@@ -1570,7 +1573,7 @@ mod python_working_directory {
     #[test]
     fn cwd_in_a_temporary_directory_gives_no_reference() {
         let source = "import subprocess, sys\ndef test_x(tmp_path):\n    subprocess.run([sys.executable, \"helper.py\"], cwd=tmp_path)\n";
-        let parsed = parse(source);
+        let parsed = parse_test_module(source);
         assert!(parsed.path_refs().is_empty());
         assert!(parsed.sites().is_empty());
     }
@@ -1619,7 +1622,7 @@ mod python_working_directory {
             let source = format!(
                 "import os, contextlib\nfrom pathlib import Path\nHERE = Path(__file__).parent\ndef test_x(monkeypatch, tmp_path):\n    {call}\n"
             );
-            let parsed = parse(&source);
+            let parsed = parse_test_module(&source);
             assert!(parsed.sites().is_empty(), "{call}");
             assert!(parsed.path_refs().is_empty(), "{call}");
         }

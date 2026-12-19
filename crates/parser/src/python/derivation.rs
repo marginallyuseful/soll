@@ -242,8 +242,36 @@ impl<'t> Analysis<'t> {
             node.child_by_field_name("left"),
             node.child_by_field_name("right"),
         ) {
+            (true, Some(left), Some(right)) if self.operator_is(node, "/") => {
+                self.derive_join(&[left, right], chain, depth)
+            }
             (true, Some(left), Some(right)) => self.derive_all([left, right], chain, depth),
             _ => Derivation::Opaque,
+        }
+    }
+
+    fn derive_join(&self, parts: &[Node<'t>], chain: &[ScopeRef<'t>], depth: usize) -> Derivation {
+        let Some((first, rest)) = parts.split_first() else {
+            return Derivation::Opaque;
+        };
+        let mut derived = self.derive(*first, chain, depth + 1);
+        for part in rest {
+            if derived.is_opaque() {
+                break;
+            }
+            let operand = self.derive(*part, chain, depth + 1);
+            if self.is_unknown_operand(*part, chain) {
+                return Self::unknown_operand_derivation(operand);
+            }
+            derived = derived.combine(operand);
+        }
+        derived
+    }
+
+    fn unknown_operand_derivation(operand: Derivation) -> Derivation {
+        match operand {
+            param @ Derivation::Param { .. } => param,
+            Derivation::Constant | Derivation::Opaque => Derivation::Opaque,
         }
     }
 
@@ -325,6 +353,15 @@ impl<'t> Analysis<'t> {
                 || VALUE_FUNCTIONS
                     .iter()
                     .any(|expected| is_exactly(&names, expected));
+            let joins =
+                self.is_path_constructor(&names) || is_exactly(&names, &["os", "path", "join"]);
+            if joins
+                && arguments
+                    .iter()
+                    .all(|argument| argument.kind() != "keyword_argument")
+            {
+                return self.derive_join(&arguments, chain, depth);
+            }
             if keeps_value {
                 return self.derive_all(arguments, chain, depth);
             }
@@ -333,7 +370,17 @@ impl<'t> Analysis<'t> {
             && function
                 .child_by_field_name("attribute")
                 .is_some_and(|method| VALUE_METHODS.contains(&text(method, self.source)));
+        let is_joinpath = function
+            .child_by_field_name("attribute")
+            .is_some_and(|method| text(method, self.source) == "joinpath");
         match (is_value_method, function.child_by_field_name("object")) {
+            (true, Some(object)) if is_joinpath => self.derive_join(
+                &std::iter::once(unwrap_parentheses(object))
+                    .chain(arguments)
+                    .collect::<Vec<_>>(),
+                chain,
+                depth,
+            ),
             (true, Some(object)) => self.derive_all(
                 std::iter::once(unwrap_parentheses(object)).chain(arguments),
                 chain,

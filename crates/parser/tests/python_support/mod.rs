@@ -22,6 +22,10 @@ pub fn parse(source: &str) -> Parsed {
     parse_at(DEFAULT_PATH, source)
 }
 
+pub fn parse_test_module(source: &str) -> Parsed {
+    parse_at("tests/test_x.py", source)
+}
+
 pub fn parse_at(path: &str, source: &str) -> Parsed {
     let mut interner = Interner::new();
     let mut diagnostics = DiagnosticBag::new();

@@ -2,7 +2,7 @@
 
 mod python_support;
 
-use python_support::{parse, Parsed};
+use python_support::{parse, parse_test_module, Parsed};
 use soll_parser::python::{PythonPathKind, PythonSiteClass, PythonSiteKind, PYTHON_PROGRAMS};
 
 fn program_words(parsed: &Parsed) -> Vec<String> {
@@ -49,7 +49,7 @@ mod repository_programs {
 
     #[test]
     fn program_below_a_temporary_directory_is_neither_reference_nor_site() {
-        let parsed = parse("import subprocess\ndef test_x(tmp_path):\n    subprocess.run([tmp_path / \"tool\", \"--check\"])\n");
+        let parsed = parse_test_module("import subprocess\ndef test_x(tmp_path):\n    subprocess.run([tmp_path / \"tool\", \"--check\"])\n");
         assert!(subprocess_sites(&parsed).is_empty(), "{:?}", parsed.sites());
         assert!(subprocess_refs(&parsed).is_empty());
     }

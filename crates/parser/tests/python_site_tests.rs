@@ -700,7 +700,7 @@ mod python_param_class {
         let cases = [
             (
                 "import os\ndef load(base, name):\n    return open(os.path.join(base, name))\n",
-                param("load", "base"),
+                param("load", "name"),
             ),
             (
                 "import os\ndef load(name):\n    return open(os.path.join(os.environ[\"D\"], name))\n",
@@ -725,7 +725,7 @@ mod python_param_class {
         let source = "import os\ndef load(base, name):\n    return open(os.path.join(os.path.join(base, \"x\"), name))\n";
         assert_eq!(
             parse(source).site_class(PythonSiteKind::ReaderUnresolved),
-            param("load", "base")
+            param("load", "name")
         );
     }
 

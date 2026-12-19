@@ -69,8 +69,14 @@ impl PathValue {
         self
     }
 
+    /// Tells if a join base, a `cwd=` keyword, a shell `cd` or `under` can re-anchor the value.
+    /// Only a value at the Cwd anchor without the absolute flag is proven relative.
+    pub(super) fn is_proven_relative(&self) -> bool {
+        !self.absolute && self.anchor == PythonPathAnchor::Cwd
+    }
+
     fn replaces_a_join_base(&self) -> bool {
-        self.absolute || self.anchor != PythonPathAnchor::Cwd
+        !self.is_proven_relative()
     }
 
     fn joined(mut self, relative: &str) -> Self {
@@ -126,7 +132,10 @@ impl PathValue {
     }
 
     pub(super) fn under(self, directory: PathValue) -> PathValue {
-        directory.joined(&self.relative_path())
+        match self.is_proven_relative() {
+            true => directory.joined(&self.relative_path()),
+            false => self,
+        }
     }
 
     pub(super) fn is_directory_of_the_file_or_an_ancestor(&self) -> bool {
@@ -247,7 +256,7 @@ impl<'t> Analysis<'t> {
                 }),
                 None => PathEval::Unknown,
             },
-            None if TEMPORARY_NAMES.contains(&name) => {
+            None if TEMPORARY_NAMES.contains(&name) && self.requests_fixtures(function.node) => {
                 self.record_temp_param_use(name);
                 PathEval::External
             }
@@ -361,6 +370,14 @@ impl<'t> Analysis<'t> {
         }
     }
 
+    /// Tells if a join operand evaluates to Unknown, so that the operand decides the site class.
+    pub(super) fn is_unknown_operand(&self, node: Node<'t>, chain: &[ScopeRef<'t>]) -> bool {
+        matches!(
+            self.eval_operand(node, chain, 0),
+            Operand::Known(PathEval::Unknown)
+        )
+    }
+
     fn has_relative_literal_prefix(&self, node: Node<'t>, chain: &[ScopeRef<'t>]) -> bool {
         self.string_prefix(node, chain, 0)
             .is_some_and(|prefix| cannot_start_an_absolute_path(&prefix))
@@ -435,8 +452,11 @@ impl<'t> Analysis<'t> {
             {
                 return PathEval::Repo(PathValue::new(PythonPathAnchor::Cwd).made_absolute());
             }
-            if ends_with(&names, &["path", "abspath"]) {
+            if ends_with(&names, &["path", "abspath"]) || ends_with(&names, &["path", "realpath"]) {
                 return self.single_operand(&args, chain, depth, PathValue::made_absolute);
+            }
+            if ends_with(&names, &["path", "normpath"]) {
+                return self.single_operand(&args, chain, depth, |value| value);
             }
             if is_exactly(&names, &["str"]) || ends_with(&names, &["os", "fspath"]) {
                 return self.single_operand(&args, chain, depth, |value| value);
@@ -458,7 +478,9 @@ impl<'t> Analysis<'t> {
             (_, "symlink_to" | "hardlink_to") => PathEval::Unknown,
             (base, "joinpath") if !args.opaque => self.join_values(base, operands(0).into_iter()),
             (PathEval::External, _) => PathEval::External,
-            (PathEval::Repo(value), "resolve") => PathEval::Repo(value.made_absolute()),
+            (PathEval::Repo(value), "resolve" | "absolute") => {
+                PathEval::Repo(value.made_absolute())
+            }
             _ => PathEval::Unknown,
         }
     }
