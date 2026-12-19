@@ -3,7 +3,9 @@
 mod python_support;
 
 use python_support::parse;
-use soll_parser::python::{PythonBound, PythonSiteClass, PythonSiteKind};
+use soll_parser::python::{
+    PythonBound, PythonPathAnchor, PythonPathKind, PythonSiteClass, PythonSiteKind,
+};
 
 fn bounded_prefix(prefix: &str) -> Option<PythonSiteClass> {
     Some(PythonSiteClass::Bounded(PythonBound::Prefix(
@@ -103,6 +105,42 @@ mod python_computed_imports {
     }
 
     #[test]
+    fn leading_dots_of_a_computed_name_move_the_anchor_to_the_parent_package() {
+        let parsed = parse("def f(name):\n    return import_module(f\"..{name}\", \"a.b\")\n");
+        assert_eq!(
+            parsed.site_class(PythonSiteKind::ComputedImport),
+            bounded_anchor("a")
+        );
+    }
+
+    #[test]
+    fn three_leading_dots_move_the_anchor_two_packages_up() {
+        let source = "def f(name):\n    return import_module(\"...\" + name, package=\"a.b.c\")\n";
+        assert_eq!(
+            parse(source).site_class(PythonSiteKind::ComputedImport),
+            bounded_anchor("a")
+        );
+    }
+
+    #[test]
+    fn leading_dots_beyond_the_top_package_are_unbounded() {
+        let parsed = parse("def f(name):\n    return import_module(f\"...{name}\", \"a.b\")\n");
+        assert_eq!(
+            parsed.site_class(PythonSiteKind::ComputedImport),
+            Some(PythonSiteClass::Unbounded)
+        );
+    }
+
+    #[test]
+    fn two_leading_dots_over_dunder_package_are_unbounded() {
+        let source = "def f(name):\n    return import_module(f\"..{name}\", package=__package__)\n";
+        assert_eq!(
+            parse(source).site_class(PythonSiteKind::ComputedImport),
+            Some(PythonSiteClass::Unbounded)
+        );
+    }
+
+    #[test]
     fn relative_computed_name_with_computed_package_is_param() {
         let parsed =
             parse("def f(name, pkg):\n    return import_module(\".\" + name, package=pkg)\n");
@@ -139,6 +177,45 @@ mod python_computed_imports {
         assert_eq!(
             parsed.site_class(PythonSiteKind::ComputedImport),
             bounded_table(&["k", "x.a"])
+        );
+    }
+
+    #[test]
+    fn literal_default_of_a_dict_get_joins_the_table() {
+        let source =
+            "T = {\"k\": \"x.a\"}\ndef f(key):\n    return import_module(T.get(key, \"x.b\"))\n";
+        assert_eq!(
+            parse(source).site_class(PythonSiteKind::ComputedImport),
+            bounded_table(&["k", "x.a", "x.b"])
+        );
+    }
+
+    #[test]
+    fn constant_default_of_a_dict_get_joins_the_table() {
+        let source = "T = {\"k\": \"x.a\"}\nFALLBACK = \"x.z\"\ndef f(key):\n    return import_module(T.get(key, FALLBACK))\n";
+        assert_eq!(
+            parse(source).site_class(PythonSiteKind::ComputedImport),
+            bounded_table(&["k", "x.a", "x.z"])
+        );
+    }
+
+    #[test]
+    fn parameter_default_of_a_dict_get_is_unbounded() {
+        let source =
+            "T = {\"k\": \"x.a\"}\ndef f(key):\n    return import_module(T.get(key, key))\n";
+        assert_eq!(
+            parse(source).site_class(PythonSiteKind::ComputedImport),
+            Some(PythonSiteClass::Unbounded)
+        );
+    }
+
+    #[test]
+    fn splat_arguments_of_a_dict_get_are_not_a_bound() {
+        let source =
+            "T = {\"k\": \"x.a\"}\ndef f(*args):\n    return import_module(T.get(*args))\n";
+        assert_eq!(
+            parse(source).site_class(PythonSiteKind::ComputedImport),
+            Some(PythonSiteClass::Unbounded)
         );
     }
 
@@ -524,5 +601,172 @@ mod python_param_class {
     fn loop_over_a_parameter_is_the_parameter() {
         let source = "def load(names):\n    for name in names:\n        import_module(name)\n";
         assert_eq!(computed_import_class(source), param("load", "names"));
+    }
+}
+
+mod python_path_and_hook_edits {
+    use super::*;
+
+    fn insert_reference(
+        anchor: PythonPathAnchor,
+        path: &str,
+    ) -> Vec<(PythonPathKind, PythonPathAnchor, String)> {
+        vec![(PythonPathKind::SysPathInsert, anchor, path.to_string())]
+    }
+
+    #[test]
+    fn syspath_prepend_with_an_evaluable_path_is_a_reference() {
+        let source = "def test_x(monkeypatch):\n    monkeypatch.syspath_prepend(str(Path(__file__).parent / \"lib\"))\n";
+        let parsed = parse(source);
+        assert_eq!(
+            parsed.path_refs(),
+            insert_reference(PythonPathAnchor::FileDir, "lib")
+        );
+        assert!(parsed.sites().is_empty());
+    }
+
+    #[test]
+    fn syspath_prepend_with_a_computed_path_is_a_site() {
+        let parsed = parse("def f(monkeypatch, path):\n    monkeypatch.syspath_prepend(path)\n");
+        assert_eq!(parsed.site_kinds(), vec![PythonSiteKind::SysPathEdit]);
+    }
+
+    #[test]
+    fn addsitedir_with_an_evaluable_path_is_a_reference() {
+        let parsed = parse("import site\nsite.addsitedir(\"lib\")\n");
+        assert_eq!(
+            parsed.path_refs(),
+            insert_reference(PythonPathAnchor::Cwd, "lib")
+        );
+        assert!(parsed.sites().is_empty());
+    }
+
+    #[test]
+    fn addsitedir_with_a_computed_path_is_a_site() {
+        let parsed = parse("import site\ndef f(path):\n    site.addsitedir(path)\n");
+        assert_eq!(parsed.site_kinds(), vec![PythonSiteKind::SysPathEdit]);
+    }
+
+    #[test]
+    fn import_hook_list_edits_are_sites() {
+        let sources = [
+            "import sys\nsys.meta_path.insert(0, Finder())\n",
+            "import sys\nsys.meta_path.append(finder)\n",
+            "import sys\nsys.meta_path.extend(finders)\n",
+            "import sys\nsys.meta_path.remove(finder)\n",
+            "import sys\nsys.meta_path = [finder]\n",
+            "import sys\nsys.meta_path += [finder]\n",
+            "import sys\nsys.path_hooks.append(hook)\n",
+            "import sys\nsys.path_hooks.insert(0, hook)\n",
+            "import sys\nsys.path_hooks[:] = []\n",
+        ];
+        for source in sources {
+            assert_eq!(
+                parse(source).site_kinds(),
+                vec![PythonSiteKind::SysPathEdit],
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn reading_the_import_hook_lists_is_not_a_site() {
+        let source = "import sys\nfor finder in sys.meta_path:\n    print(finder)\nhooks = list(sys.path_hooks)\n";
+        assert!(parse(source).sites().is_empty());
+    }
+}
+
+mod python_binding_visibility {
+    use super::*;
+
+    fn dynamic(source: &str) -> Vec<String> {
+        parse(source)
+            .imports()
+            .into_iter()
+            .filter(|import| import.is_dynamic)
+            .map(|import| import.specifier)
+            .collect()
+    }
+
+    fn assert_unbounded_site(source: &str) {
+        let parsed = parse(source);
+        assert!(dynamic(source).is_empty(), "{source}");
+        assert_eq!(
+            parsed.site_class(PythonSiteKind::ComputedImport),
+            Some(PythonSiteClass::Unbounded),
+            "{source}"
+        );
+    }
+
+    #[test]
+    fn walrus_in_a_condition_hides_the_constant() {
+        assert_unbounded_site(
+            "import os\nNAME = \"x.a\"\nif (NAME := os.environ[\"X\"]):\n    import_module(NAME)\n",
+        );
+    }
+
+    #[test]
+    fn walrus_in_a_call_argument_hides_the_constant() {
+        assert_unbounded_site("NAME = \"x.a\"\nprint(NAME := get())\nimport_module(NAME)\n");
+    }
+
+    #[test]
+    fn walrus_in_a_comprehension_hides_the_constant_of_the_enclosing_scope() {
+        assert_unbounded_site(
+            "NAME = \"x.a\"\nitems = [NAME := v for v in values]\nimport_module(NAME)\n",
+        );
+    }
+
+    #[test]
+    fn walrus_in_a_function_hides_the_local_constant() {
+        assert_unbounded_site(
+            "def f():\n    name = \"x.a\"\n    if (name := lookup()):\n        import_module(name)\n",
+        );
+    }
+
+    #[test]
+    fn walrus_inside_a_nested_function_does_not_hide_the_outer_constant() {
+        let source = "NAME = \"x.a\"\ndef f():\n    if (NAME := lookup()):\n        pass\nimport_module(NAME)\n";
+        assert_eq!(dynamic(source), vec!["x.a"]);
+    }
+
+    #[test]
+    fn match_capture_hides_the_constant() {
+        let sources = [
+            "NAME = \"x.a\"\nmatch cmd:\n    case {\"mod\": NAME}:\n        import_module(NAME)\n",
+            "NAME = \"x.a\"\nmatch cmd:\n    case [NAME]:\n        import_module(NAME)\n",
+            "NAME = \"x.a\"\nmatch cmd:\n    case str() as NAME:\n        import_module(NAME)\n",
+            "NAME = \"x.a\"\nmatch cmd:\n    case NAME:\n        import_module(NAME)\n",
+        ];
+        for source in sources {
+            assert_unbounded_site(source);
+        }
+    }
+
+    #[test]
+    fn first_iterable_of_a_comprehension_is_read_in_the_class_scope() {
+        let source = "MODS = [\"a.b\"]\nclass C:\n    MODS = [\"a.m\"]\n    loaded = [import_module(x) for x in MODS]\n";
+        assert_eq!(
+            parse(source).site_class(PythonSiteKind::ComputedImport),
+            Some(PythonSiteClass::Unbounded)
+        );
+    }
+
+    #[test]
+    fn first_iterable_named_like_the_loop_variable_is_read_in_the_enclosing_scope() {
+        let source = "def f(x):\n    return [import_module(x) for x in x]\n";
+        assert_eq!(
+            parse(source).site_class(PythonSiteKind::ComputedImport),
+            param("f", "x")
+        );
+    }
+
+    #[test]
+    fn comprehension_over_a_module_table_keeps_the_table_bound() {
+        let source = "MODS = [\"a.b\"]\nloaded = [import_module(x) for x in MODS]\n";
+        assert_eq!(
+            parse(source).site_class(PythonSiteKind::ComputedImport),
+            bounded_table(&["a.b"])
+        );
     }
 }

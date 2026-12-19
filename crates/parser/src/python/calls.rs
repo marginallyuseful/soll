@@ -3,12 +3,21 @@ use tree_sitter::Node;
 use super::analysis::{ends_with, is_exactly, ScopeRef};
 use super::extract::span_of;
 use super::imports::embedded_imports;
-use super::paths::PathEval;
+use super::paths::{literal_path, PathEval};
 use super::syntax::{named_children, text, unwrap_parentheses, Args};
 use super::{
     Extractor, PythonBound, PythonPathKind, PythonSiteClass, PythonSiteKind, PythonStringTarget,
 };
 
+const OPENER_FUNCTIONS: &[(&[&str], &str)] = &[
+    (&["gzip", "open"], "filename"),
+    (&["bz2", "open"], "filename"),
+    (&["lzma", "open"], "filename"),
+    (&["codecs", "open"], "filename"),
+    (&["tarfile", "open"], "name"),
+    (&["zipfile", "ZipFile"], "file"),
+    (&["Image", "open"], "fp"),
+];
 const MOCKER_FIXTURES: &[&str] = &[
     "mocker",
     "class_mocker",
@@ -16,6 +25,7 @@ const MOCKER_FIXTURES: &[&str] = &[
     "package_mocker",
     "session_mocker",
 ];
+const HOOK_LIST_MUTATORS: &[&str] = &["insert", "append", "extend", "remove", "pop", "clear"];
 const SYS_MODULES_WRITERS: &[&str] = &["update", "setdefault", "pop"];
 
 enum TargetCall {
@@ -60,11 +70,14 @@ impl<'t> Extractor<'_, 't> {
         self.named_import_call(call, names.as_deref(), &args, chain);
         self.string_target_call(call, function, names.as_deref(), &args, chain);
         self.reader_call(call, function, names.as_deref(), &args, chain);
+        self.directory_scan_call(call, names.as_deref(), &args, chain);
         self.subprocess_call(call, names.as_deref(), &args, chain);
         self.exec_call(call, names.as_deref(), &args, chain);
         self.module_scan_call(call, function, names.as_deref(), chain);
         self.path_loader_call(call, method.as_deref(), &args, chain);
         self.sys_path_call(call, function, &args, chain);
+        self.path_function_call(call, function, names.as_deref(), &args, chain);
+        self.import_hook_call(call, function);
         self.sys_modules_call(call, function, &args);
     }
 
@@ -80,6 +93,9 @@ impl<'t> Extractor<'_, 't> {
         }
         if self.is_sys_modules_target(left) {
             self.push_site(node, PythonSiteKind::SysModulesWrite, None);
+        }
+        if self.is_import_hook_target(left) {
+            self.push_site(node, PythonSiteKind::SysPathEdit, None);
         }
         let declares_plugins = left.kind() == "identifier"
             && text(left, self.analysis.source) == "pytest_plugins"
@@ -98,6 +114,9 @@ impl<'t> Extractor<'_, 't> {
             for target in targets {
                 if self.is_sys_modules_target(target) {
                     self.push_site(node, PythonSiteKind::SysModulesWrite, None);
+                }
+                if self.is_import_hook_target(target) {
+                    self.push_site(node, PythonSiteKind::SysPathEdit, None);
                 }
             }
         }
@@ -126,22 +145,21 @@ impl<'t> Extractor<'_, 't> {
         match method {
             Some("import_module") => self.import_module(call, args, chain),
             Some("__import__") => {
-                let level = args.get(4, "level");
-                if level.is_some_and(|level| text(level, self.analysis.source) != "0") {
+                let Some(dots) = self.dunder_import_dots(args) else {
                     self.push_site(
                         call,
                         PythonSiteKind::ComputedImport,
                         Some(PythonSiteClass::Unbounded),
                     );
                     return;
-                }
+                };
                 let from_list = self.fromlist_of(args.get(3, "fromlist"), chain);
-                self.dunder_import(call, args.get(0, "name"), &from_list, chain);
+                self.dunder_import(call, args.get(0, "name"), &dots, &from_list, chain);
             }
             Some("importorskip") => self.module_or_site(call, args.get(0, "modname"), chain),
             Some("run_module") => match args.get(0, "mod_name") {
                 Some(name) => match self.analysis.const_string(name, chain, 0) {
-                    Some(module) => self.push_dynamic(&module, call),
+                    Some(module) => self.push_main_module(&module, call),
                     None => {
                         let class = self.param_class(name, chain);
                         self.push_site(call, PythonSiteKind::ComputedPath, Some(class));
@@ -257,10 +275,37 @@ impl<'t> Extractor<'_, 't> {
         from_list
     }
 
+    fn dunder_import_dots(&self, args: &Args<'t>) -> Option<String> {
+        let Some(level) = args.get(4, "level") else {
+            return Some(String::new());
+        };
+        let level: usize = text(unwrap_parentheses(level), self.analysis.source)
+            .parse()
+            .ok()?;
+        let module_globals = args
+            .get(1, "globals")
+            .is_some_and(|globals| self.is_globals_call(globals));
+        match level {
+            0 => Some(String::new()),
+            _ if module_globals => Some(".".repeat(level)),
+            _ => None,
+        }
+    }
+
+    fn is_globals_call(&self, node: Node<'t>) -> bool {
+        let node = unwrap_parentheses(node);
+        node.kind() == "call"
+            && node
+                .child_by_field_name("function")
+                .is_some_and(|function| self.is_identifier(function, "globals"))
+            && Args::of(node, self.analysis.source).positional_count() == 0
+    }
+
     fn dunder_import(
         &mut self,
         call: Node<'t>,
         name: Option<Node<'t>>,
+        dots: &str,
         from_list: &FromList,
         chain: &[ScopeRef<'t>],
     ) {
@@ -272,10 +317,11 @@ impl<'t> Extractor<'_, 't> {
             );
             return;
         };
-        let Some(module) = self.analysis.const_string(name, chain, 0) else {
+        let Some(literal) = self.analysis.const_string(name, chain, 0) else {
             let class = self.analysis.module_name_class(name, chain);
-            let keeps_bound = from_list.is_empty()
-                || matches!(class, PythonSiteClass::Bounded(PythonBound::Prefix(_)));
+            let keeps_bound = dots.is_empty()
+                && (from_list.is_empty()
+                    || matches!(class, PythonSiteClass::Bounded(PythonBound::Prefix(_))));
             let class = if keeps_bound {
                 class
             } else {
@@ -284,12 +330,15 @@ impl<'t> Extractor<'_, 't> {
             self.push_site(call, PythonSiteKind::ComputedImport, Some(class));
             return;
         };
+        let module = format!("{dots}{literal}");
+        let separator = if literal.is_empty() { "" } else { "." };
         self.push_dynamic(&module, call);
         for submodule in &from_list.names {
-            self.push_dynamic(&format!("{module}.{submodule}"), call);
+            self.push_dynamic(&format!("{module}{separator}{submodule}"), call);
         }
         if from_list.computed {
-            let class = PythonSiteClass::Bounded(PythonBound::Prefix(format!("{module}.")));
+            let class =
+                PythonSiteClass::Bounded(PythonBound::Prefix(format!("{module}{separator}")));
             self.push_site(call, PythonSiteKind::ComputedImport, Some(class));
         }
     }
@@ -351,6 +400,11 @@ impl<'t> Extractor<'_, 't> {
         } else if self.is_identifier(package, "__name__") {
             if self.analysis.is_init {
                 self.push_dynamic(module, call);
+            } else if let Some(sibling) = module
+                .strip_prefix('.')
+                .filter(|rest| rest.starts_with('.'))
+            {
+                self.push_dynamic(sibling, call);
             } else {
                 unresolved(self, PythonSiteClass::Unbounded);
             }
@@ -371,11 +425,11 @@ impl<'t> Extractor<'_, 't> {
         package: Option<Node<'t>>,
         chain: &[ScopeRef<'t>],
     ) -> PythonSiteClass {
-        let is_relative = self
+        let dots = self
             .analysis
             .string_prefix(name, chain, 0)
-            .is_some_and(|prefix| prefix.starts_with('.'));
-        if !is_relative {
+            .map_or(0, |prefix| prefix.chars().take_while(|c| *c == '.').count());
+        if dots == 0 {
             return self.analysis.module_name_class(name, chain);
         }
         let Some(package) = package.filter(|package| package.kind() != "none") else {
@@ -384,10 +438,16 @@ impl<'t> Extractor<'_, 't> {
         let anchored_here = self.is_identifier(package, "__package__")
             || (self.is_identifier(package, "__name__") && self.analysis.is_init);
         if anchored_here {
-            return PythonSiteClass::Bounded(PythonBound::Anchor("__package__".to_string()));
+            return match dots {
+                1 => PythonSiteClass::Bounded(PythonBound::Anchor("__package__".to_string())),
+                _ => PythonSiteClass::Unbounded,
+            };
         }
         match self.analysis.const_string(package, chain, 0) {
-            Some(anchor) => PythonSiteClass::Bounded(PythonBound::Anchor(anchor)),
+            Some(anchor) => resolve_relative(&".".repeat(dots), &anchor)
+                .map_or(PythonSiteClass::Unbounded, |parent| {
+                    PythonSiteClass::Bounded(PythonBound::Anchor(parent))
+                }),
             None => self.analysis.param_class(&[name, package], chain),
         }
     }
@@ -397,8 +457,10 @@ impl<'t> Extractor<'_, 't> {
     }
 
     fn pytest_plugins(&mut self, statement: Node<'t>, value: Node<'t>, chain: &[ScopeRef<'t>]) {
-        if let Some(module) = self.analysis.const_string(value, chain, 0) {
-            self.push_dynamic(&module, statement);
+        if let Some(modules) = self.analysis.const_string(value, chain, 0) {
+            for module in modules.split(',').filter(|module| !module.is_empty()) {
+                self.push_session_plugin(module, statement);
+            }
             return;
         }
         let items = self
@@ -407,7 +469,7 @@ impl<'t> Extractor<'_, 't> {
             .unwrap_or_else(|| vec![value]);
         for item in items {
             match self.analysis.const_string(item, chain, 0) {
-                Some(module) => self.push_dynamic(&module, statement),
+                Some(module) => self.push_session_plugin(&module, statement),
                 None => {
                     let class = self.analysis.module_name_class(item, chain);
                     self.push_site(statement, PythonSiteKind::ComputedImport, Some(class));
@@ -565,6 +627,12 @@ impl<'t> Extractor<'_, 't> {
             if ends_with(names, &["pandas", "read_csv"]) {
                 return read(self, args.get(0, "filepath_or_buffer"));
             }
+            if let Some((_, keyword)) = OPENER_FUNCTIONS
+                .iter()
+                .find(|(suffix, _)| ends_with(names, suffix))
+            {
+                return read(self, args.get(0, keyword));
+            }
         }
         if function.kind() != "attribute" {
             return;
@@ -577,7 +645,7 @@ impl<'t> Extractor<'_, 't> {
         };
         match text(method, self.analysis.source) {
             "read_text" | "read_bytes" => read(self, Some(receiver)),
-            "open" => {
+            "open" | "glob" | "rglob" | "iterdir" | "walk" => {
                 let evaluated = self.analysis.eval_path(receiver, chain, 0);
                 let is_unknown_object = evaluated == PathEval::Unknown
                     && !self.analysis.is_path_like(receiver, chain, 0);
@@ -594,6 +662,46 @@ impl<'t> Extractor<'_, 't> {
             }
             _ => {}
         }
+    }
+
+    fn directory_scan_call(
+        &mut self,
+        call: Node<'t>,
+        names: Option<&[String]>,
+        args: &Args<'t>,
+        chain: &[ScopeRef<'t>],
+    ) {
+        let Some(names) = names else {
+            return;
+        };
+        let is_pattern =
+            ends_with(names, &["glob", "glob"]) || ends_with(names, &["glob", "iglob"]);
+        let argument = if is_pattern {
+            args.keyword("root_dir").or_else(|| args.get(0, "pathname"))
+        } else if ends_with(names, &["os", "listdir"]) || ends_with(names, &["os", "scandir"]) {
+            args.get(0, "path")
+        } else if ends_with(names, &["os", "walk"]) {
+            args.get(0, "top")
+        } else {
+            return;
+        };
+        let evaluated = argument.map_or_else(
+            || literal_path("."),
+            |node| self.analysis.eval_path(node, chain, 0),
+        );
+        let evaluated = if is_pattern && args.keyword("root_dir").is_none() {
+            evaluated.without_wildcards()
+        } else {
+            evaluated
+        };
+        self.record_path(
+            call,
+            evaluated,
+            PythonPathKind::FileRead,
+            PythonSiteKind::ReaderUnresolved,
+            argument,
+            chain,
+        );
     }
 
     fn path_loader_call(
@@ -718,6 +826,54 @@ impl<'t> Extractor<'_, 't> {
             Some(value) => self.sys_path_edit(call, value, is_collection, chain),
             None => self.push_site(call, PythonSiteKind::SysPathEdit, None),
         }
+    }
+
+    fn path_function_call(
+        &mut self,
+        call: Node<'t>,
+        function: Node<'t>,
+        names: Option<&[String]>,
+        args: &Args<'t>,
+        chain: &[ScopeRef<'t>],
+    ) {
+        let value = if names.is_some_and(|names| ends_with(names, &["site", "addsitedir"])) {
+            args.get(0, "sitedir")
+        } else if function.kind() == "attribute"
+            && self.method_name(function).as_deref() == Some("syspath_prepend")
+        {
+            args.get(0, "path")
+        } else {
+            return;
+        };
+        match value {
+            Some(value) => self.sys_path_edit(call, value, false, chain),
+            None => self.push_site(call, PythonSiteKind::SysPathEdit, None),
+        }
+    }
+
+    fn import_hook_call(&mut self, call: Node<'t>, function: Node<'t>) {
+        let edits_hooks = function.kind() == "attribute"
+            && self
+                .method_name(function)
+                .is_some_and(|method| HOOK_LIST_MUTATORS.contains(&method.as_str()))
+            && function
+                .child_by_field_name("object")
+                .is_some_and(|object| self.is_import_hook_list(object));
+        if edits_hooks {
+            self.push_site(call, PythonSiteKind::SysPathEdit, None);
+        }
+    }
+
+    fn is_import_hook_list(&self, node: Node<'t>) -> bool {
+        self.is_dotted(node, &["sys", "meta_path"]) || self.is_dotted(node, &["sys", "path_hooks"])
+    }
+
+    fn is_import_hook_target(&self, node: Node<'t>) -> bool {
+        self.is_import_hook_list(node)
+            || (node.kind() == "subscript"
+                && node
+                    .child_by_field_name("value")
+                    .is_some_and(|value| self.is_import_hook_list(value)))
     }
 
     fn sys_path_edit(

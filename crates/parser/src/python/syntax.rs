@@ -88,6 +88,13 @@ impl<'t> Args<'t> {
         self.positional.len()
     }
 
+    pub(super) fn keyword(&self, keyword: &str) -> Option<Node<'t>> {
+        self.keywords
+            .iter()
+            .find(|(name, _)| name == keyword)
+            .map(|(_, value)| *value)
+    }
+
     pub(super) fn has_keyword(&self, keyword: &str) -> bool {
         self.keywords.iter().any(|(name, _)| name == keyword)
     }

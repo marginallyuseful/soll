@@ -53,6 +53,16 @@ pub struct PythonTestLiteral {
     pub end: u32,
 }
 
+/// The module of an import record with the byte span of the call or statement that made the record.
+///
+/// `module` and the span match the specifier and the span of that record, so a reader can pair them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PythonModuleMark {
+    pub module: String,
+    pub start: u32,
+    pub end: u32,
+}
+
 /// The call that reads a repository path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PythonPathKind {
@@ -134,6 +144,14 @@ pub const PYTHON_STRING_TARGETS: AnnotationKey<Vec<PythonStringTarget>> =
 pub const PYTHON_TEST_LITERALS: AnnotationKey<Vec<PythonTestLiteral>> =
     AnnotationKey::new("python.test_literals", TypeTag::VecPythonTestLiteral);
 
+/// Annotation key for the records of `python -m X` and `runpy.run_module(X)`. These also run `X/__main__.py`.
+pub const PYTHON_MAIN_MODULES: AnnotationKey<Vec<PythonModuleMark>> =
+    AnnotationKey::new("python.main_modules", TypeTag::VecPythonModuleMark);
+
+/// Annotation key for the records of a module-level `pytest_plugins` assignment. pytest loads them for the whole session.
+pub const PYTHON_SESSION_PLUGINS: AnnotationKey<Vec<PythonModuleMark>> =
+    AnnotationKey::new("python.session_plugins", TypeTag::VecPythonModuleMark);
+
 /// Annotation key for the statically evaluated repository paths.
 pub const PYTHON_PATH_REFS: AnnotationKey<Vec<PythonPathRef>> =
     AnnotationKey::new("python.path_refs", TypeTag::VecPythonPathRef);
@@ -213,6 +231,8 @@ impl LanguageParser for PythonParser {
             imports: Vec::new(),
             string_targets: Vec::new(),
             path_refs: Vec::new(),
+            main_modules: Vec::new(),
+            session_plugins: Vec::new(),
             sites: Vec::new(),
             suppressed: HashSet::new(),
         };
@@ -237,6 +257,16 @@ impl LanguageParser for PythonParser {
             &PYTHON_PATH_REFS,
             extractor.path_refs,
         );
+        set_if_not_empty(
+            &mut parsed.annotations,
+            &PYTHON_MAIN_MODULES,
+            extractor.main_modules,
+        );
+        set_if_not_empty(
+            &mut parsed.annotations,
+            &PYTHON_SESSION_PLUGINS,
+            extractor.session_plugins,
+        );
         set_if_not_empty(&mut parsed.annotations, &PYTHON_SITES, extractor.sites);
         set_if_not_empty(
             &mut parsed.annotations,
@@ -259,6 +289,8 @@ struct Extractor<'a, 't> {
     imports: Vec<ImportRecord>,
     string_targets: Vec<PythonStringTarget>,
     path_refs: Vec<PythonPathRef>,
+    main_modules: Vec<PythonModuleMark>,
+    session_plugins: Vec<PythonModuleMark>,
     sites: Vec<PythonSite>,
     suppressed: HashSet<usize>,
 }

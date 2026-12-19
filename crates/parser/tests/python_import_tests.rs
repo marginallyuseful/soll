@@ -194,6 +194,63 @@ mod python_nested_imports {
         let parsed = parse("if not TYPE_CHECKING:\n    import a\n");
         assert!(!parsed.imports()[0].is_type_only);
     }
+
+    fn is_type_only(source: &str, specifier: &str) -> bool {
+        parse(source)
+            .imports()
+            .into_iter()
+            .find(|record| record.specifier == specifier)
+            .is_some_and(|record| record.is_type_only)
+    }
+
+    #[test]
+    fn attribute_named_type_checking_of_another_object_is_a_runtime_flag() {
+        assert!(!is_type_only("if cfg.TYPE_CHECKING:\n    import a\n", "a"));
+    }
+
+    #[test]
+    fn type_checking_imported_from_another_module_is_a_runtime_flag() {
+        let source = "from .compat import TYPE_CHECKING\nif TYPE_CHECKING:\n    import a\n";
+        assert!(!is_type_only(source, "a"));
+    }
+
+    #[test]
+    fn type_checking_assigned_a_computed_value_is_a_runtime_flag() {
+        let source =
+            "TYPE_CHECKING = bool(os.environ.get(\"X\"))\nif TYPE_CHECKING:\n    import a\n";
+        assert!(!is_type_only(source, "a"));
+    }
+
+    #[test]
+    fn type_checking_assigned_false_is_type_only() {
+        let source = "TYPE_CHECKING = False\nif TYPE_CHECKING:\n    import a\n";
+        assert!(is_type_only(source, "a"));
+    }
+
+    #[test]
+    fn type_checking_of_an_aliased_typing_module_is_type_only() {
+        let source = "import typing as t\nif t.TYPE_CHECKING:\n    import a\n";
+        assert!(is_type_only(source, "a"));
+    }
+
+    #[test]
+    fn type_checking_of_typing_extensions_is_type_only() {
+        let source =
+            "from typing_extensions import TYPE_CHECKING\nif TYPE_CHECKING:\n    import a\n";
+        assert!(is_type_only(source, "a"));
+    }
+
+    #[test]
+    fn typing_import_with_a_false_fallback_is_type_only() {
+        let source = "try:\n    from typing import TYPE_CHECKING\nexcept ImportError:\n    TYPE_CHECKING = False\nif TYPE_CHECKING:\n    import a\n";
+        assert!(is_type_only(source, "a"));
+    }
+
+    #[test]
+    fn type_checking_flag_inside_a_function_scope_is_checked_there() {
+        let source = "from typing import TYPE_CHECKING\ndef f(TYPE_CHECKING):\n    if TYPE_CHECKING:\n        import a\n";
+        assert!(!is_type_only(source, "a"));
+    }
 }
 
 mod python_dynamic_imports {
@@ -626,6 +683,88 @@ mod python_dunder_import_fromlist {
     }
 }
 
+mod python_relative_dunder_import {
+    use super::*;
+
+    fn dynamic_specifiers(source: &str) -> Vec<String> {
+        parse(source)
+            .imports()
+            .into_iter()
+            .filter(|import| import.is_dynamic)
+            .map(|import| import.specifier)
+            .collect()
+    }
+
+    fn unbounded_site(source: &str) -> bool {
+        let parsed = parse(source);
+        parsed.imports().is_empty()
+            && parsed.site_class(PythonSiteKind::ComputedImport) == Some(PythonSiteClass::Unbounded)
+    }
+
+    #[test]
+    fn level_one_with_the_module_globals_is_a_relative_record() {
+        let source = "__import__(\"c\", globals(), None, [], 1)\n";
+        let parsed = parse(source);
+        assert_eq!(
+            parsed.imports(),
+            vec![ImportView::new(".c", "__import__(\"c\", globals(), None, [], 1)").dynamic()]
+        );
+        assert!(parsed.sites().is_empty());
+    }
+
+    #[test]
+    fn level_two_gives_two_leading_dots() {
+        let source = "__import__(\"c\", globals(), None, [], 2)\n";
+        assert_eq!(dynamic_specifiers(source), vec!["..c"]);
+    }
+
+    #[test]
+    fn level_and_globals_as_keywords_are_read() {
+        let source = "__import__(\"c.d\", globals=globals(), level=1)\n";
+        assert_eq!(dynamic_specifiers(source), vec![".c.d"]);
+    }
+
+    #[test]
+    fn fromlist_names_follow_the_relative_name() {
+        let source = "__import__(\"a\", globals(), None, [\"b\"], 1)\n";
+        assert_eq!(dynamic_specifiers(source), vec![".a", ".a.b"]);
+    }
+
+    #[test]
+    fn empty_name_with_a_fromlist_imports_the_package_and_its_submodule() {
+        let source = "__import__(\"\", globals(), None, [\"c\"], 1)\n";
+        assert_eq!(dynamic_specifiers(source), vec![".", ".c"]);
+    }
+
+    #[test]
+    fn globals_other_than_the_module_globals_stay_unbounded() {
+        let source = "__import__(\"c\", {\"__package__\": \"a.b\"}, None, [], 1)\n";
+        assert!(unbounded_site(source));
+    }
+
+    #[test]
+    fn computed_level_stays_unbounded() {
+        let source = "def f(n):\n    __import__(\"c\", globals(), None, [], n)\n";
+        assert!(unbounded_site(source));
+    }
+
+    #[test]
+    fn computed_name_with_a_level_stays_unbounded() {
+        let source = "def f(name):\n    __import__(name, globals(), None, [], 1)\n";
+        assert!(unbounded_site(source));
+    }
+
+    #[test]
+    fn import_module_with_dunder_name_in_a_plain_module_and_two_dots_names_a_sibling() {
+        let parsed = parse_at("pkg/mod.py", "import_module(\"..c\", package=__name__)\n");
+        assert_eq!(
+            parsed.imports(),
+            vec![ImportView::new(".c", "import_module(\"..c\", package=__name__)").dynamic()]
+        );
+        assert!(parsed.sites().is_empty());
+    }
+}
+
 mod python_subprocess_command_scan {
     use super::*;
     use soll_parser::python::{PythonPathAnchor, PythonPathKind};
@@ -970,5 +1109,47 @@ mod python_other_importing_calls {
                 "{source}"
             );
         }
+    }
+}
+
+mod python_pytest_plugins_string {
+    use super::*;
+
+    fn dynamic(source: &str) -> Vec<String> {
+        parse(source)
+            .imports()
+            .into_iter()
+            .filter(|import| import.is_dynamic)
+            .map(|import| import.specifier)
+            .collect()
+    }
+
+    #[test]
+    fn comma_separated_string_names_each_plugin() {
+        let source = "pytest_plugins = \"a.p1,b.p2\"\n";
+        assert_eq!(dynamic(source), vec!["a.p1", "b.p2"]);
+        assert!(parse(source)
+            .imports()
+            .iter()
+            .all(|import| import.span_text == "pytest_plugins = \"a.p1,b.p2\""));
+    }
+
+    #[test]
+    fn empty_entries_of_the_string_are_skipped() {
+        assert_eq!(
+            dynamic("pytest_plugins = \"a.p1,,b.p2,\"\n"),
+            vec!["a.p1", "b.p2"]
+        );
+    }
+
+    #[test]
+    fn string_without_a_comma_is_one_plugin() {
+        assert_eq!(dynamic("pytest_plugins = \"a.p1\"\n"), vec!["a.p1"]);
+    }
+
+    #[test]
+    fn entries_of_a_list_are_not_split() {
+        let source = "pytest_plugins = [\"a.p1\", \"b.p2,c.p3\"]\n";
+        assert_eq!(dynamic(source), vec!["a.p1", "b.p2,c.p3"]);
     }
 }

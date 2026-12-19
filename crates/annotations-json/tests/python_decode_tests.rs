@@ -3,9 +3,10 @@
 use soll_annotations_json::decode_annotations;
 use soll_core::annotations::Annotations;
 use soll_parser::python::{
-    PythonBound, PythonPathAnchor, PythonPathKind, PythonPathRef, PythonSite, PythonSiteClass,
-    PythonSiteKind, PythonStringTarget, PythonTestLiteral, PYTHON_PATH_REFS, PYTHON_SITES,
-    PYTHON_STRING_TARGETS, PYTHON_TEST_LITERALS,
+    PythonBound, PythonModuleMark, PythonPathAnchor, PythonPathKind, PythonPathRef, PythonSite,
+    PythonSiteClass, PythonSiteKind, PythonStringTarget, PythonTestLiteral, PYTHON_MAIN_MODULES,
+    PYTHON_PATH_REFS, PYTHON_SESSION_PLUGINS, PYTHON_SITES, PYTHON_STRING_TARGETS,
+    PYTHON_TEST_LITERALS,
 };
 
 #[test]
@@ -44,6 +45,23 @@ fn decode_python_test_literals_to_a_json_array() {
         map.get(PYTHON_TEST_LITERALS.name),
         Some(&serde_json::json!([{ "value": "data/a.json", "start": 4, "end": 17 }]))
     );
+}
+
+#[test]
+fn decode_python_main_modules_and_session_plugins_to_json_arrays() {
+    let mut anns = Annotations::default();
+    let marks = vec![PythonModuleMark {
+        module: "pkg.cli".to_string(),
+        start: 7,
+        end: 30,
+    }];
+    anns.set(&PYTHON_MAIN_MODULES, &marks);
+    anns.set(&PYTHON_SESSION_PLUGINS, &marks);
+
+    let map = decode_annotations(&anns);
+    let expected = serde_json::json!([{ "module": "pkg.cli", "start": 7, "end": 30 }]);
+    assert_eq!(map.get(PYTHON_MAIN_MODULES.name), Some(&expected));
+    assert_eq!(map.get(PYTHON_SESSION_PLUGINS.name), Some(&expected));
 }
 
 #[test]

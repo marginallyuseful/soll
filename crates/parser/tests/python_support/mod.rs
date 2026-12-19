@@ -2,8 +2,9 @@
 
 use soll_core::{DiagnosticBag, FileId, Interner, RootRelativePath};
 use soll_parser::python::{
-    PythonPathAnchor, PythonPathKind, PythonSiteClass, PythonSiteKind, PYTHON_HOOKS,
-    PYTHON_PATH_REFS, PYTHON_SCRIPT, PYTHON_SITES, PYTHON_STRING_TARGETS,
+    PythonModuleMark, PythonPathAnchor, PythonPathKind, PythonSiteClass, PythonSiteKind,
+    PYTHON_HOOKS, PYTHON_MAIN_MODULES, PYTHON_PATH_REFS, PYTHON_SCRIPT, PYTHON_SESSION_PLUGINS,
+    PYTHON_SITES, PYTHON_STRING_TARGETS,
 };
 use soll_parser::traits::LanguageParser;
 use soll_parser::{ParsedFile, PythonParser};
@@ -129,6 +130,25 @@ impl Parsed {
             .map(|target| {
                 let text = self.text(target.start, target.end).to_string();
                 (target.target, text)
+            })
+            .collect()
+    }
+
+    pub fn main_modules(&self) -> Vec<(String, String)> {
+        self.marks(self.file.annotations.get(&PYTHON_MAIN_MODULES))
+    }
+
+    pub fn session_plugins(&self) -> Vec<(String, String)> {
+        self.marks(self.file.annotations.get(&PYTHON_SESSION_PLUGINS))
+    }
+
+    fn marks(&self, marks: Option<Vec<PythonModuleMark>>) -> Vec<(String, String)> {
+        marks
+            .unwrap_or_default()
+            .into_iter()
+            .map(|mark| {
+                let text = self.text(mark.start, mark.end).to_string();
+                (mark.module, text)
             })
             .collect()
     }

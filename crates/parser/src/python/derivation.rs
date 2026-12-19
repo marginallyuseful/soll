@@ -136,6 +136,9 @@ impl<'t> Analysis<'t> {
                     Binding::Assign(source) | Binding::Loop(source) | Binding::With(source) => {
                         self.derive(*source, scope, depth + 1)
                     }
+                    Binding::OuterLoop(source) => {
+                        self.derive(*source, &chain[..found_at], depth + 1)
+                    }
                     Binding::Other | Binding::Import { .. } => Derivation::Opaque,
                 })
             })

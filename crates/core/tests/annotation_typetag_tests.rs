@@ -36,6 +36,7 @@ mod annotation_typetag {
             (27, TypeTag::VecPythonPathRef),
             (28, TypeTag::VecPythonSite),
             (29, TypeTag::VecPythonTestLiteral),
+            (30, TypeTag::VecPythonModuleMark),
         ];
         for (byte, expected) in variants {
             let tag = TypeTag::from_u8(byte);
@@ -52,7 +53,7 @@ mod annotation_typetag {
     fn typetag_from_u8_returns_none_for_invalid_byte() {
         assert_eq!(TypeTag::from_u8(255), None);
         assert_eq!(TypeTag::from_u8(24), None);
-        assert_eq!(TypeTag::from_u8(30), None);
+        assert_eq!(TypeTag::from_u8(31), None);
         assert_eq!(TypeTag::from_u8(100), None);
     }
 

@@ -5,9 +5,10 @@ use tree_sitter::Node;
 use super::analysis::{ScopeKind, ScopeRef};
 use super::imports::{import_shapes, ImportShape};
 use super::paths::PathValue;
-use super::syntax::{is_comprehension, text, unwrap_parentheses};
+use super::syntax::{is_comprehension, unwrap_parentheses};
 use super::{
-    Extractor, PythonPathKind, PythonPathRef, PythonSite, PythonSiteClass, PythonSiteKind,
+    Extractor, PythonModuleMark, PythonPathKind, PythonPathRef, PythonSite, PythonSiteClass,
+    PythonSiteKind,
 };
 use crate::types::{ImportRecord, ImportedName};
 
@@ -70,7 +71,9 @@ impl<'t> Extractor<'_, 't> {
                 self.static_import(node, visit.type_only);
                 return;
             }
-            "if_statement" | "elif_clause" => return self.schedule_conditional(node, visit, tasks),
+            "if_statement" | "elif_clause" => {
+                return self.schedule_conditional(node, chain, visit, tasks)
+            }
             "function_definition" | "lambda" => {
                 return schedule_scoped(node, ScopeKind::Function, visit, tasks)
             }
@@ -86,11 +89,20 @@ impl<'t> Extractor<'_, 't> {
         schedule_children(node, visit, tasks);
     }
 
-    fn schedule_conditional(&self, node: Node<'t>, visit: Visit, tasks: &mut Vec<Task<'t>>) {
+    fn schedule_conditional(
+        &self,
+        node: Node<'t>,
+        chain: &[ScopeRef<'t>],
+        visit: Visit,
+        tasks: &mut Vec<Task<'t>>,
+    ) {
         let consequence = node.child_by_field_name("consequence");
         let guarded = node
             .child_by_field_name("condition")
-            .is_some_and(|condition| self.is_type_checking(condition));
+            .is_some_and(|condition| {
+                self.analysis
+                    .is_typing_flag(unwrap_parentheses(condition), chain)
+            });
         for child in children_of(node).into_iter().rev() {
             let child_visit = Visit {
                 type_only: visit.type_only || (guarded && Some(child) == consequence),
@@ -98,16 +110,6 @@ impl<'t> Extractor<'_, 't> {
             };
             tasks.push(Task::Node(child, child_visit));
         }
-    }
-
-    fn is_type_checking(&self, condition: Node<'t>) -> bool {
-        let condition = unwrap_parentheses(condition);
-        let name = match condition.kind() {
-            "identifier" => Some(condition),
-            "attribute" => condition.child_by_field_name("attribute"),
-            _ => None,
-        };
-        name.is_some_and(|name| text(name, self.analysis.source) == "TYPE_CHECKING")
     }
 
     fn report(&mut self, node: Node<'t>, message: &str) {
@@ -176,6 +178,18 @@ impl<'t> Extractor<'_, 't> {
         });
     }
 
+    pub(super) fn push_main_module(&mut self, module: &str, node: Node<'t>) {
+        self.push_dynamic(module, node);
+        let mark = module_mark(module, node);
+        self.main_modules.push(mark);
+    }
+
+    pub(super) fn push_session_plugin(&mut self, module: &str, node: Node<'t>) {
+        self.push_dynamic(module, node);
+        let mark = module_mark(module, node);
+        self.session_plugins.push(mark);
+    }
+
     pub(super) fn push_site(
         &mut self,
         node: Node<'t>,
@@ -219,14 +233,46 @@ fn schedule_children<'t>(node: Node<'t>, visit: Visit, tasks: &mut Vec<Task<'t>>
 
 fn schedule_scoped<'t>(node: Node<'t>, kind: ScopeKind, visit: Visit, tasks: &mut Vec<Task<'t>>) {
     let body = node.child_by_field_name("body");
+    let scope = ScopeRef { node, kind };
+    let first_clause = if kind == ScopeKind::Comprehension {
+        first_clause_of(node)
+    } else {
+        None
+    };
+    let first_iterable = first_clause.and_then(|clause| clause.child_by_field_name("right"));
     for child in children_of(node).into_iter().rev() {
-        if kind == ScopeKind::Comprehension || Some(child) == body {
+        if Some(child) == first_clause {
+            for part in children_of(child).into_iter().rev() {
+                if Some(part) == first_iterable {
+                    tasks.push(Task::Node(part, visit));
+                } else {
+                    tasks.push(Task::PopScope);
+                    tasks.push(Task::Node(part, visit));
+                    tasks.push(Task::PushScope(scope));
+                }
+            }
+        } else if kind == ScopeKind::Comprehension || Some(child) == body {
             tasks.push(Task::PopScope);
             tasks.push(Task::Node(child, visit));
-            tasks.push(Task::PushScope(ScopeRef { node, kind }));
+            tasks.push(Task::PushScope(scope));
         } else {
             tasks.push(Task::Node(child, visit));
         }
+    }
+}
+
+fn first_clause_of(comprehension: Node<'_>) -> Option<Node<'_>> {
+    children_of(comprehension)
+        .into_iter()
+        .find(|child| child.kind() == "for_in_clause")
+}
+
+fn module_mark(module: &str, node: Node<'_>) -> PythonModuleMark {
+    let span = span_of(node);
+    PythonModuleMark {
+        module: module.to_string(),
+        start: span.start,
+        end: span.end,
     }
 }
 

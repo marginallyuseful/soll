@@ -55,6 +55,7 @@ pub(super) enum Binding<'t> {
     Param { function: String },
     Import { module: String },
     Loop(Node<'t>),
+    OuterLoop(Node<'t>),
     With(Node<'t>),
     Other,
 }
@@ -70,6 +71,8 @@ pub(super) struct Analysis<'t> {
     mutated: HashSet<String>,
     scopes: HashMap<usize, ScopeIndex<'t>>,
 }
+
+const TYPING_FLAGS: &[&str] = &["typing.TYPE_CHECKING", "typing_extensions.TYPE_CHECKING"];
 
 pub(super) fn ends_with(names: &[String], suffix: &[&str]) -> bool {
     names.len() >= suffix.len()
@@ -160,6 +163,25 @@ impl<'t> Analysis<'t> {
                     format!("{path}.{attribute}")
                 })
         })
+    }
+
+    pub(super) fn is_typing_flag(&self, condition: Node<'t>, chain: &[ScopeRef<'t>]) -> bool {
+        match condition.kind() {
+            "identifier" if text(condition, self.source) == "TYPE_CHECKING" => {
+                match self.lookup("TYPE_CHECKING", chain) {
+                    None => true,
+                    Some((_, bindings)) => bindings.iter().all(|binding| match binding {
+                        Binding::Import { module } => TYPING_FLAGS.contains(&module.as_str()),
+                        Binding::Assign(value) => value.kind() == "false",
+                        _ => false,
+                    }),
+                }
+            }
+            "attribute" => self
+                .imported_module(condition, chain)
+                .is_some_and(|module| TYPING_FLAGS.contains(&module.as_str())),
+            _ => false,
+        }
     }
 
     pub(super) fn dotted_names(&self, node: Node<'t>) -> Option<Vec<String>> {
@@ -310,7 +332,10 @@ impl<'t> Analysis<'t> {
     fn index_scope(&self, node: Node<'t>) -> Option<ScopeIndex<'t>> {
         let mut index = ScopeIndex::new();
         match node.kind() {
-            "module" => self.collect_statements(node, &mut index),
+            "module" => {
+                self.collect_statements(node, &mut index);
+                self.collect_inline_bindings(node, &mut index);
+            }
             "function_definition" => {
                 let function = node
                     .child_by_field_name("name")
@@ -321,6 +346,7 @@ impl<'t> Analysis<'t> {
                 }
                 if let Some(body) = node.child_by_field_name("body") {
                     self.collect_statements(body, &mut index);
+                    self.collect_inline_bindings(body, &mut index);
                 }
             }
             "lambda" => {
@@ -331,16 +357,19 @@ impl<'t> Analysis<'t> {
             "class_definition" => {
                 if let Some(body) = node.child_by_field_name("body") {
                     self.collect_statements(body, &mut index);
+                    self.collect_inline_bindings(body, &mut index);
                 }
             }
             "list_comprehension"
             | "set_comprehension"
             | "dictionary_comprehension"
             | "generator_expression" => {
-                for clause in named_children(node) {
-                    if clause.kind() == "for_in_clause" {
-                        self.bind_loop(clause, &mut index);
-                    }
+                let clauses = named_children(node)
+                    .into_iter()
+                    .filter(|clause| clause.kind() == "for_in_clause");
+                for (position, clause) in clauses.enumerate() {
+                    let outer = position == 0;
+                    self.bind_loop(clause, outer, &mut index);
                 }
             }
             _ => return None,
@@ -394,7 +423,7 @@ impl<'t> Analysis<'t> {
                     self.bind_imports(statement, index)
                 }
                 "for_statement" => {
-                    self.bind_loop(statement, index);
+                    self.bind_loop(statement, false, index);
                     self.collect_statements(statement, index);
                 }
                 "with_statement" => {
@@ -414,6 +443,40 @@ impl<'t> Analysis<'t> {
                 }
                 _ => {}
             }
+        }
+    }
+
+    fn collect_inline_bindings(&self, container: Node<'t>, index: &mut ScopeIndex<'t>) {
+        let mut pending = vec![container];
+        while let Some(node) = pending.pop() {
+            match node.kind() {
+                "named_expression" => {
+                    if let Some(name) = node.child_by_field_name("name") {
+                        self.bind(index, name, Binding::Other);
+                    }
+                }
+                "case_pattern" => {
+                    for identifier in descendant_identifiers(node) {
+                        self.bind(index, identifier, Binding::Other);
+                    }
+                    continue;
+                }
+                "lambda" => {
+                    pending.extend(node.child_by_field_name("parameters"));
+                    continue;
+                }
+                "function_definition" | "class_definition" => {
+                    let body = node.child_by_field_name("body");
+                    pending.extend(
+                        named_children(node)
+                            .into_iter()
+                            .filter(|child| Some(*child) != body),
+                    );
+                    continue;
+                }
+                _ => {}
+            }
+            pending.extend(named_children(node));
         }
     }
 
@@ -512,7 +575,7 @@ impl<'t> Analysis<'t> {
         }
     }
 
-    fn bind_loop(&self, loop_node: Node<'t>, index: &mut ScopeIndex<'t>) {
+    fn bind_loop(&self, loop_node: Node<'t>, outer: bool, index: &mut ScopeIndex<'t>) {
         let (Some(left), Some(right)) = (
             loop_node.child_by_field_name("left"),
             loop_node.child_by_field_name("right"),
@@ -520,7 +583,12 @@ impl<'t> Analysis<'t> {
             return;
         };
         for identifier in pattern_identifiers(left) {
-            self.bind(index, identifier, Binding::Loop(right));
+            let binding = if outer {
+                Binding::OuterLoop(right)
+            } else {
+                Binding::Loop(right)
+            };
+            self.bind(index, identifier, binding);
         }
     }
 
@@ -576,6 +644,18 @@ fn join_module(from: &str, imported: &str) -> String {
     } else {
         format!("{from}.{imported}")
     }
+}
+
+fn descendant_identifiers(node: Node<'_>) -> Vec<Node<'_>> {
+    let mut found = Vec::new();
+    let mut pending = vec![node];
+    while let Some(current) = pending.pop() {
+        if current.kind() == "identifier" {
+            found.push(current);
+        }
+        pending.extend(named_children(current));
+    }
+    found
 }
 
 fn pattern_identifiers(target: Node<'_>) -> Vec<Node<'_>> {

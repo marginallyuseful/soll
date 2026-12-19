@@ -1,7 +1,7 @@
 use tree_sitter::Node;
 
 use super::analysis::{Analysis, Binding, ScopeRef};
-use super::syntax::{named_children, text, unwrap_parentheses};
+use super::syntax::{named_children, text, unwrap_parentheses, Args};
 use super::{PythonBound, PythonSiteClass};
 
 const MAX_DEPTH: usize = 64;
@@ -219,13 +219,27 @@ impl<'t> Analysis<'t> {
                 if function.kind() != "attribute" || !self.attribute_is(function, "get") {
                     return None;
                 }
-                self.named_table(function.child_by_field_name("object")?, chain)
+                let mut table = self.named_table(function.child_by_field_name("object")?, chain)?;
+                let args = Args::of(node, self.source);
+                if args.opaque {
+                    return None;
+                }
+                if let Some(default) = args.get(1, "default").filter(|node| node.kind() != "none") {
+                    let default = self.const_string(default, chain, depth + 1)?;
+                    if !table.contains(&default) {
+                        table.push(default);
+                    }
+                }
+                Some(table)
             }
             "identifier" => {
                 let (found_at, bindings) = self.lookup(text(node, self.source), chain)?;
                 match bindings {
                     [Binding::Loop(iterable)] => {
                         self.iterable_table(*iterable, &chain[..=found_at], depth + 1)
+                    }
+                    [Binding::OuterLoop(iterable)] => {
+                        self.iterable_table(*iterable, &chain[..found_at], depth + 1)
                     }
                     _ => None,
                 }

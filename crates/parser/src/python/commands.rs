@@ -315,7 +315,7 @@ impl<'t> Extractor<'_, 't> {
                 Token::Literal(option) if option.starts_with('-') && option.len() > 1 => {
                     match option_cluster(option) {
                         OptionCluster::Module(Some(module)) => {
-                            return self.push_dynamic(&module, call)
+                            return self.push_main_module(&module, call)
                         }
                         OptionCluster::Module(None) => {
                             return self.python_module_option(call, segment.get(index + 1), chain)
@@ -387,7 +387,7 @@ impl<'t> Extractor<'_, 't> {
         chain: &[ScopeRef<'t>],
     ) {
         match module {
-            Some(Token::Literal(module)) => self.push_dynamic(module, call),
+            Some(Token::Literal(module)) => self.push_main_module(module, call),
             Some(Token::Expression(node)) => {
                 let class = self.param_class(*node, chain);
                 self.push_site(call, PythonSiteKind::SubprocessUnresolved, Some(class));
