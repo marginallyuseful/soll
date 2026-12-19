@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use rustc_hash::FxHashSet;
-use soll_core::annotations::Annotations;
+use soll_core::annotations::{AnnotationKey, Annotations, TypeTag};
 use soll_core::category::{FileCategory, Language};
 use soll_core::error::{Diagnostic, ErrorCode};
 use soll_core::{FileId, Interner, ModuleSpecifier, RootRelativePath, Span, Vfs};
@@ -33,6 +33,16 @@ const OWN_PACKAGE: &str = "__package__";
 const UNRESOLVED_HELP: &str =
     "the import graph has no edge for this import, so the affected set is incomplete; \
      run the full suite, or add the module to the repository";
+
+/// The sorted directories that a Python file reads as a whole, for example with `rglob`.
+/// A directory with more files than [`DIRECTORY_EDGE_LIMIT`] gets this annotation instead of one edge for each file.
+pub const PYTHON_DIRECTORY_DEPENDENCIES: AnnotationKey<Vec<String>> = AnnotationKey::new(
+    "python.directory_dependencies",
+    TypeTag::PythonDirectoryDependencies,
+);
+
+/// The largest number of files below a referenced directory that still gives one edge for each file.
+pub const DIRECTORY_EDGE_LIMIT: usize = 16;
 
 /// Gives the directories that a test runner puts on `sys.path` for one file. `""` is the repository root.
 pub type SysPathLookup = Box<dyn Fn(&str) -> Vec<String>>;
@@ -106,6 +116,7 @@ impl GraphReducer for PythonReducer {
             .collect();
         for (importer, reach) in importers.iter().zip(reaches) {
             add_edges(ctx, importer, reach.links);
+            annotate_directory_dependencies(ctx, importer, reach.directories);
             report_misses(ctx, importer.path.as_str(), &reach.misses);
         }
     }
@@ -148,6 +159,7 @@ const REFERENCE: Origin<'static> = Origin::unreported(EdgeKind::Resolved);
 struct Reach {
     links: Vec<Link>,
     known: FxHashSet<Link>,
+    directories: BTreeSet<String>,
     misses: Vec<Miss>,
 }
 
@@ -374,7 +386,12 @@ impl<'a> Repository<'a> {
     }
 
     fn link_files_at(&self, reach: &mut Reach, path: &str) {
-        for file in self.files_at(path) {
+        let files = self.files_at(path);
+        if files.len() > DIRECTORY_EDGE_LIMIT {
+            reach.directories.insert(path.to_string());
+            return;
+        }
+        for file in files {
             reach.link(file.to_string(), REFERENCE);
         }
     }
@@ -560,6 +577,21 @@ fn add_edges(ctx: &mut ReducerContext<'_>, importer: &FileFact, links: Vec<Link>
             symbol_flow: None,
             raw_specifier: link.raw_specifier,
         });
+    }
+}
+
+fn annotate_directory_dependencies(
+    ctx: &mut ReducerContext<'_>,
+    importer: &FileFact,
+    directories: BTreeSet<String>,
+) {
+    if directories.is_empty() {
+        return;
+    }
+    if let Some(node) = ctx.graph.node_mut(importer.file_id) {
+        let directories: Vec<String> = directories.into_iter().collect();
+        node.annotations
+            .set(&PYTHON_DIRECTORY_DEPENDENCIES, &directories);
     }
 }
 

@@ -10,7 +10,9 @@ use soll_core::{DiagnosticBag, ErrorCode, FileId, Interner, MemoryFs, Vfs, Works
 use soll_facts::types::{ContentHash, FactsMap, FileFact};
 use soll_graph::compose::PluginReducers;
 use soll_graph::facts_pipeline::{FactsPipelineBuilder, GraphBuildResult, PipelineInput};
-use soll_graph::reducer::builtins::python::{PythonReducer, SysPathLookup};
+use soll_graph::reducer::builtins::python::{
+    PythonReducer, SysPathLookup, DIRECTORY_EDGE_LIMIT, PYTHON_DIRECTORY_DEPENDENCIES,
+};
 use soll_graph::reducer::cache::ReducerCache;
 use soll_graph::reducer::traits::GraphReducer;
 use soll_graph::reducer::types::ReducerContext;
@@ -771,5 +773,102 @@ fn literal_in_a_production_file_gives_no_edge() {
             ("tests/conftest.py".to_string(), module.clone()),
             ("tests/test_jobs.py".to_string(), module),
         ]
+    );
+}
+
+fn directory_dependencies_of(result: &GraphBuildResult, importer: &str) -> Vec<String> {
+    result
+        .graph
+        .nodes()
+        .find(|node| node.path.as_str() == importer)
+        .expect("the importer is in the graph")
+        .annotations
+        .get(&PYTHON_DIRECTORY_DEPENDENCIES)
+        .unwrap_or_default()
+}
+
+fn files_in(directory: &str, count: usize) -> Vec<(String, &'static str)> {
+    (0..count)
+        .map(|index| (format!("{directory}/case_{index:02}.json"), "{}"))
+        .collect()
+}
+
+fn build_with_files(fixed: &[(&str, &str)], generated: &[(String, &str)]) -> GraphBuildResult {
+    let files: Vec<(&str, &str)> = fixed
+        .iter()
+        .copied()
+        .chain(
+            generated
+                .iter()
+                .map(|(path, content)| (path.as_str(), *content)),
+        )
+        .collect();
+    build(&files)
+}
+
+const TEST_THAT_READS_DATA: (&str, &str) = (
+    "tests/test_data.py",
+    "def test_data(read_all):\n    assert read_all(\"data\")\n",
+);
+
+#[test]
+fn test_literal_that_names_a_wide_directory_gives_a_directory_dependency_and_no_edges() {
+    let data = files_in("tests/data", DIRECTORY_EDGE_LIMIT + 1);
+
+    let result = build_with_files(&[TEST_THAT_READS_DATA], &data);
+
+    assert!(targets_of(&result, "tests/test_data.py").is_empty());
+    assert_eq!(
+        directory_dependencies_of(&result, "tests/test_data.py"),
+        ["tests/data"]
+    );
+    assert!(!has_node(&result, "tests/data/case_00.json"));
+}
+
+#[test]
+fn test_literal_that_names_a_narrow_directory_keeps_one_edge_for_each_file() {
+    let data = files_in("tests/data", DIRECTORY_EDGE_LIMIT);
+
+    let result = build_with_files(&[TEST_THAT_READS_DATA], &data);
+
+    let expected: Vec<String> = data.into_iter().map(|(path, _content)| path).collect();
+    assert_eq!(targets_of(&result, "tests/test_data.py"), expected);
+    assert!(directory_dependencies_of(&result, "tests/test_data.py").is_empty());
+}
+
+#[test]
+fn test_literal_dot_gives_the_repository_root_as_a_directory_dependency() {
+    let data = files_in("pkg/data", DIRECTORY_EDGE_LIMIT + 1);
+    let reads_the_root = (
+        "tests/test_tree.py",
+        "def test_tree(read_all):\n    assert read_all(\".\")\n",
+    );
+
+    let result = build_with_files(&[reads_the_root], &data);
+
+    assert!(targets_of(&result, "tests/test_tree.py").is_empty());
+    assert_eq!(
+        directory_dependencies_of(&result, "tests/test_tree.py"),
+        [""]
+    );
+}
+
+#[test]
+fn test_literal_that_names_a_file_keeps_its_edge_next_to_a_directory_dependency() {
+    let data = files_in("tests/data", DIRECTORY_EDGE_LIMIT + 1);
+    let reads_both = (
+        "tests/test_both.py",
+        "def test_both(read):\n    assert read(\"data\")\n    assert read(\"tests/data/case_03.json\")\n",
+    );
+
+    let result = build_with_files(&[reads_both], &data);
+
+    assert_eq!(
+        targets_of(&result, "tests/test_both.py"),
+        ["tests/data/case_03.json"]
+    );
+    assert_eq!(
+        directory_dependencies_of(&result, "tests/test_both.py"),
+        ["tests/data"]
     );
 }

@@ -6,6 +6,7 @@ use soll_core::FileId;
 use soll_facts::custom::non_literal::NON_LITERAL_IMPORTS;
 use soll_facts::python::{is_python_or_doctest_text, PYTHON_OVERSIZED};
 use soll_graph::affected::AffectedSet;
+use soll_graph::reducer::builtins::python::PYTHON_DIRECTORY_DEPENDENCIES;
 use soll_graph::types::FileNode;
 use soll_graph::ImportGraph;
 use soll_parser::python::{
@@ -42,6 +43,101 @@ pub fn add_files_that_reach_taint(affected: &mut AffectedSet, graph: &ImportGrap
     }
     let reaching = AffectedSet::compute(&tainted, graph);
     affected.union_extend(reaching.all_files().iter().copied());
+}
+
+/// The Python files that read a directory as a whole, by directory.
+/// The Python reducer records such a directory as an annotation instead of one edge for each file below it.
+pub struct DirectoryDependents {
+    readers_by_directory: HashMap<String, Vec<FileId>>,
+}
+
+impl DirectoryDependents {
+    /// Collects the directory dependencies of each graph node once.
+    pub fn of(graph: &ImportGraph) -> Self {
+        let mut readers_by_directory: HashMap<String, Vec<FileId>> = HashMap::new();
+        for node in graph.nodes() {
+            for directory in node
+                .annotations
+                .get(&PYTHON_DIRECTORY_DEPENDENCIES)
+                .unwrap_or_default()
+            {
+                readers_by_directory
+                    .entry(directory)
+                    .or_default()
+                    .push(node.file_id);
+            }
+        }
+        Self {
+            readers_by_directory,
+        }
+    }
+
+    /// Returns true when a file reads a directory above `path`.
+    pub fn covers(&self, path: &str) -> bool {
+        self.readers_of(path).next().is_some()
+    }
+
+    /// Adds each file that reads a directory above an affected file or above one of `paths_without_node`,
+    /// and the files that reach such a reader, to `affected`. It repeats until no reader is new.
+    pub fn add_readers(
+        &self,
+        affected: &mut AffectedSet,
+        graph: &ImportGraph,
+        paths_without_node: &[String],
+    ) {
+        if self.readers_by_directory.is_empty() {
+            return;
+        }
+        let affected_paths: Vec<String> = affected
+            .all_files()
+            .iter()
+            .filter_map(|file| graph.node(*file))
+            .map(|node| node.path.as_str().to_string())
+            .collect();
+        let mut pending: Vec<String> = paths_without_node
+            .iter()
+            .cloned()
+            .chain(affected_paths)
+            .collect();
+        loop {
+            let readers: Vec<FileId> = pending
+                .iter()
+                .flat_map(|path| self.readers_of(path))
+                .filter(|reader| !affected.is_affected(*reader))
+                .collect::<HashSet<FileId>>()
+                .into_iter()
+                .collect();
+            if readers.is_empty() {
+                return;
+            }
+            let reached: Vec<FileId> = AffectedSet::compute(&readers, graph)
+                .all_files()
+                .iter()
+                .copied()
+                .filter(|file| !affected.is_affected(*file))
+                .collect();
+            pending = reached
+                .iter()
+                .filter_map(|file| graph.node(*file))
+                .map(|node| node.path.as_str().to_string())
+                .collect();
+            affected.union_extend(reached);
+        }
+    }
+
+    fn readers_of<'d>(&'d self, path: &'d str) -> impl Iterator<Item = FileId> + 'd {
+        directories_above(path)
+            .filter_map(|directory| self.readers_by_directory.get(directory))
+            .flatten()
+            .copied()
+    }
+}
+
+fn directories_above(path: &str) -> impl Iterator<Item = &str> {
+    std::iter::successors(Some(path), |current| {
+        (!current.is_empty()).then(|| current.rsplit_once('/').map_or("", |(parent, _)| parent))
+    })
+    .skip(1)
 }
 
 fn is_collected_with_an_unresolved_read(node: &FileNode) -> bool {
