@@ -50,6 +50,7 @@
     "tests/test_lazy.py",
     "tests/test_localplug.py",
     "tests/test_marks.py",
+    "tests/test_mocker_patch.py",
     "tests/test_monkeypatch_string.py",
     "tests/test_notes.txt",
     "tests/test_ns_plugins.py",
@@ -87,6 +88,7 @@
     "tests/test_spec_load.py",
     "tests/test_state_a.py",
     "tests/test_state_b.py",
+    "tests/test_stubbed.py",
     "tests/test_subprocess_computed.py",
     "tests/test_type_checking.py",
     "tests/test_warns.py"
@@ -273,6 +275,7 @@
         "tests/test_lazy.py",
         "tests/test_localplug.py",
         "tests/test_marks.py",
+        "tests/test_mocker_patch.py",
         "tests/test_monkeypatch_string.py",
         "tests/test_notes.txt",
         "tests/test_ns_plugins.py",
@@ -310,6 +313,7 @@
         "tests/test_spec_load.py",
         "tests/test_state_a.py",
         "tests/test_state_b.py",
+        "tests/test_stubbed.py",
         "tests/test_subprocess_computed.py",
         "tests/test_type_checking.py",
         "tests/test_warns.py"
@@ -366,6 +370,7 @@
         "tests/test_lazy.py",
         "tests/test_localplug.py",
         "tests/test_marks.py",
+        "tests/test_mocker_patch.py",
         "tests/test_monkeypatch_string.py",
         "tests/test_notes.txt",
         "tests/test_ns_plugins.py",
@@ -403,6 +408,7 @@
         "tests/test_spec_load.py",
         "tests/test_state_a.py",
         "tests/test_state_b.py",
+        "tests/test_stubbed.py",
         "tests/test_subprocess_computed.py",
         "tests/test_type_checking.py",
         "tests/test_warns.py"
@@ -651,6 +657,101 @@
         "tests/test_notes.txt"
       ]
     },
+    "edit-opts-txt-bogus-flag": {
+      "outcome": "startup-failure",
+      "failing_test_files": [
+        "docs/usage.rst",
+        "tests/api_tests/test_api_one.py",
+        "tests/api_tests/test_api_two.py",
+        "tests/auto_tests/test_autouse_a.py",
+        "tests/auto_tests/test_autouse_b.py",
+        "tests/cfgread_tests/test_cfg_a.py",
+        "tests/cfgread_tests/test_cfg_b.py",
+        "tests/cfgread_tests/test_cfg_none.py",
+        "tests/chain_tests/test_conftest_nested_only.py",
+        "tests/chain_tests/test_conftest_override.py",
+        "tests/devtools_tests/test_devtools_calc.py",
+        "tests/doc_tests/conftest.py",
+        "tests/helpers_doc.py",
+        "tests/hook_tests/test_hook_target.py",
+        "tests/pkg_tests/test_in_pkg.py",
+        "tests/side_a_tests/test_side_a.py",
+        "tests/side_b_tests/test_side_b.py",
+        "tests/star_tests/test_star_plain.py",
+        "tests/star_tests/test_star_uses.py",
+        "tests/sum_test.py",
+        "tests/syspath_tests/test_extra_mod.py",
+        "tests/test_alias_a_installs.py",
+        "tests/test_alias_b_only.py",
+        "tests/test_basic_math.py",
+        "tests/test_chain_a.py",
+        "tests/test_chain_b.py",
+        "tests/test_cli_module.py",
+        "tests/test_conftest_root.py",
+        "tests/test_cycle.py",
+        "tests/test_cycle_import_time.py",
+        "tests/test_dash_dir.py",
+        "tests/test_data_file.py",
+        "tests/test_dunder_import.py",
+        "tests/test_dup_package.py",
+        "tests/test_early_plugin.py",
+        "tests/test_env_import.py",
+        "tests/test_exec_file_computed.py",
+        "tests/test_exec_import.py",
+        "tests/test_fixture_import.py",
+        "tests/test_import_module_package_anchor.py",
+        "tests/test_importlib_computed.py",
+        "tests/test_importlib_concat.py",
+        "tests/test_importlib_literal.py",
+        "tests/test_importorskip.py",
+        "tests/test_json_codec.py",
+        "tests/test_lazy.py",
+        "tests/test_localplug.py",
+        "tests/test_marks.py",
+        "tests/test_mocker_patch.py",
+        "tests/test_monkeypatch_string.py",
+        "tests/test_notes.txt",
+        "tests/test_ns_plugins.py",
+        "tests/test_ns_rel.py",
+        "tests/test_ns_src.py",
+        "tests/test_optional_import.py",
+        "tests/test_param_file.py",
+        "tests/test_param_helper.py",
+        "tests/test_params_computed.py",
+        "tests/test_params_literal.py",
+        "tests/test_params_path_computed.py",
+        "tests/test_params_path_literal.py",
+        "tests/test_patch_class.py",
+        "tests/test_patch_computed.py",
+        "tests/test_patch_prefix.py",
+        "tests/test_patch_string.py",
+        "tests/test_plugin_fixture.py",
+        "tests/test_plugins_a.py",
+        "tests/test_plugins_b.py",
+        "tests/test_prod_read_config.py",
+        "tests/test_prod_read_env.py",
+        "tests/test_prod_read_rates.py",
+        "tests/test_read_computed.py",
+        "tests/test_reexp_alpha.py",
+        "tests/test_reexp_beta.py",
+        "tests/test_rel_deep.py",
+        "tests/test_rel_import_module.py",
+        "tests/test_rel_sibling.py",
+        "tests/test_res_files.py",
+        "tests/test_res_pkgutil.py",
+        "tests/test_runpy_computed.py",
+        "tests/test_scan_discovery.py",
+        "tests/test_script_subprocess.py",
+        "tests/test_spec_computed.py",
+        "tests/test_spec_load.py",
+        "tests/test_state_a.py",
+        "tests/test_state_b.py",
+        "tests/test_stubbed.py",
+        "tests/test_subprocess_computed.py",
+        "tests/test_type_checking.py",
+        "tests/test_warns.py"
+      ]
+    },
     "edit-state-a-value": {
       "outcome": "failed",
       "failing_test_files": [
@@ -721,6 +822,7 @@
         "tests/test_lazy.py",
         "tests/test_localplug.py",
         "tests/test_marks.py",
+        "tests/test_mocker_patch.py",
         "tests/test_monkeypatch_string.py",
         "tests/test_notes.txt",
         "tests/test_ns_plugins.py",
@@ -758,6 +860,7 @@
         "tests/test_spec_load.py",
         "tests/test_state_a.py",
         "tests/test_state_b.py",
+        "tests/test_stubbed.py",
         "tests/test_subprocess_computed.py",
         "tests/test_type_checking.py",
         "tests/test_warns.py"
@@ -793,6 +896,7 @@
         "tests/test_spec_load.py",
         "tests/test_state_a.py",
         "tests/test_state_b.py",
+        "tests/test_stubbed.py",
         "tests/test_subprocess_computed.py",
         "tests/test_type_checking.py",
         "tests/test_warns.py"
@@ -867,6 +971,7 @@
         "tests/test_lazy.py",
         "tests/test_localplug.py",
         "tests/test_marks.py",
+        "tests/test_mocker_patch.py",
         "tests/test_monkeypatch_string.py",
         "tests/test_notes.txt",
         "tests/test_ns_plugins.py",
@@ -904,6 +1009,7 @@
         "tests/test_spec_load.py",
         "tests/test_state_a.py",
         "tests/test_state_b.py",
+        "tests/test_stubbed.py",
         "tests/test_subprocess_computed.py",
         "tests/test_type_checking.py",
         "tests/test_warns.py"
@@ -1202,6 +1308,12 @@
         "tests/test_lazy.py"
       ]
     },
+    "raise-src-mockpkg-mod": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_mocker_patch.py"
+      ]
+    },
     "raise-src-modrun---init--": {
       "outcome": "failed",
       "failing_test_files": [
@@ -1496,6 +1608,12 @@
         "tests/test_importorskip.py"
       ]
     },
+    "raise-src-stubbed-core": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_stubbed.py"
+      ]
+    },
     "raise-src-typed---init--": {
       "outcome": "failed",
       "failing_test_files": [
@@ -1644,6 +1762,7 @@
         "tests/test_lazy.py",
         "tests/test_localplug.py",
         "tests/test_marks.py",
+        "tests/test_mocker_patch.py",
         "tests/test_monkeypatch_string.py",
         "tests/test_notes.txt",
         "tests/test_ns_plugins.py",
@@ -1681,6 +1800,7 @@
         "tests/test_spec_load.py",
         "tests/test_state_a.py",
         "tests/test_state_b.py",
+        "tests/test_stubbed.py",
         "tests/test_subprocess_computed.py",
         "tests/test_type_checking.py",
         "tests/test_warns.py"
@@ -1737,6 +1857,7 @@
         "tests/test_lazy.py",
         "tests/test_localplug.py",
         "tests/test_marks.py",
+        "tests/test_mocker_patch.py",
         "tests/test_monkeypatch_string.py",
         "tests/test_notes.txt",
         "tests/test_ns_plugins.py",
@@ -1774,10 +1895,16 @@
         "tests/test_spec_load.py",
         "tests/test_state_a.py",
         "tests/test_state_b.py",
+        "tests/test_stubbed.py",
         "tests/test_subprocess_computed.py",
         "tests/test_type_checking.py",
         "tests/test_warns.py"
       ]
+    },
+    "raise-tests-support-early2": {
+      "outcome": "no-failure",
+      "failing_test_files": [],
+      "expect": "no-failure"
     },
     "raise-tests-support-extra": {
       "outcome": "failed",
@@ -1857,6 +1984,7 @@
         "tests/test_lazy.py",
         "tests/test_localplug.py",
         "tests/test_marks.py",
+        "tests/test_mocker_patch.py",
         "tests/test_monkeypatch_string.py",
         "tests/test_notes.txt",
         "tests/test_ns_plugins.py",
@@ -1894,6 +2022,7 @@
         "tests/test_spec_load.py",
         "tests/test_state_a.py",
         "tests/test_state_b.py",
+        "tests/test_stubbed.py",
         "tests/test_subprocess_computed.py",
         "tests/test_type_checking.py",
         "tests/test_warns.py"
@@ -2114,6 +2243,7 @@
         "tests/test_lazy.py",
         "tests/test_localplug.py",
         "tests/test_marks.py",
+        "tests/test_mocker_patch.py",
         "tests/test_monkeypatch_string.py",
         "tests/test_notes.txt",
         "tests/test_ns_plugins.py",
@@ -2151,6 +2281,7 @@
         "tests/test_spec_load.py",
         "tests/test_state_a.py",
         "tests/test_state_b.py",
+        "tests/test_stubbed.py",
         "tests/test_subprocess_computed.py",
         "tests/test_type_checking.py",
         "tests/test_warns.py"
@@ -2228,6 +2359,11 @@
       "failing_test_files": [
         "tests/test_importorskip.py"
       ]
+    },
+    "syntax-src-stubbed-core-pyi": {
+      "outcome": "no-failure",
+      "failing_test_files": [],
+      "expect": "no-failure"
     },
     "syntax-typed-types-only": {
       "outcome": "no-failure",

@@ -90,6 +90,9 @@ Each pattern has a number. A mutation names its pattern in the `pattern` field.
 | 65 | Deleted module. `delete-src-basic-math-ops` deletes `basic/math_ops.py`. Each importer fails. soll sets `runAll` with the reason `deletedFile` | `basic/math_ops.py` | |
 | 66 | Session conftest in a directory without a test file. `tests/hooks_only/conftest.py` has a `pytest_collection_modifyitems` hook. `break-hooks-only-xfail-all` makes the hook mark each item as strict xfail, so each test file fails | `tests/hooks_only/` | |
 | 67 | The same regular package `dup` in two roots. `src` comes first on `sys.path`, so `src/dup/mod.py` wins. A raise in `plugins_root/dup/mod.py` is a control. soll gives an edge to each candidate, so it selects the importer for both | `src/dup/`, `plugins_root/dup/`, `tests/test_dup_package.py` | `expect: no-failure` on `raise-plugins-root-dup-mod` |
+| 68 | `mocker.patch("mockpkg.mod.fetch")` with pytest-mock pinned. The test has no other import of the module. A raise in `mockpkg/mod.py` fails the test | `mockpkg/`, `tests/test_mocker_patch.py` | |
+| 69 | A `.pyi` stub next to a `.py` file. Python does not load the stub, so a syntax error in `core.pyi` is a control. A raise in `core.py` fails its importer | `stubbed/` | `expect: no-failure` on `syntax-src-stubbed-core-pyi` |
+| 70 | `@opts.txt` in `addopts`. pytest reads the argument file, so an unknown flag in it is a startup failure. pytest does not load a `-p` plugin of the argument file: the early plugin scan sees only `@opts.txt`. So a raise in `tests_support/early2.py` is a control | `opts.txt`, `tests_support/early2.py` | `expect: no-failure` on `raise-tests-support-early2` |
 
 ## Markers
 
@@ -149,6 +152,7 @@ The driver adds `--continue-on-collection-errors`. Without it, one collection er
 
 - pytest is pinned to 8.4.2 and Python to 3.12.3 (`uv run --python 3.12.3`). Both pins are in `expected.json`. A change of a pin fails `--check`.
 - The driver also pins the pytest dependencies: pluggy 1.7.0, iniconfig 2.3.1 and packaging 26.4.
+- The driver installs pytest-mock 3.15.1 for pattern 68. It depends only on pytest.
 - `repo/localplug/pyproject.toml` pins the build backend to setuptools 84.2.1. uv builds the editable install with it. The first build needs network access to fetch it.
 - The driver removes `PYTEST_*`, `PYTHON*`, `VIRTUAL_ENV`, `UV_*` and `GT_*` from the environment of pytest. The fixture reads `GT_*` variables, so a host value could change a result. It sets `PYTHONPATH` to empty and `PYTHONDONTWRITEBYTECODE` to `1`.
 - The driver runs `uv run --no-config`, so a user or project `uv.toml` cannot change the run.

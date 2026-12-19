@@ -35,6 +35,9 @@ export const PYTHON_VERSION = "3.12.3";
 /** The pytest dependencies at the versions that uv resolved for pytest 8.4.2. A float would change the runs. */
 export const PYTEST_DEPENDENCY_PINS = ["pluggy==1.7.0", "iniconfig==2.3.1", "packaging==26.4"];
 
+/** The pytest-mock pin for the `mocker.patch` pattern. It needs only pytest, so it adds no other float. */
+export const PYTEST_MOCK_PIN = "pytest-mock==3.15.1";
+
 /** The subproject with a `pytest11` entry point. uv installs it as editable, so a mutation of its source applies. */
 export const PYTEST11_PROJECT = "./localplug";
 
@@ -490,6 +493,8 @@ export function pytestCommand(xmlPath: string): string[] {
     "--with",
     `pytest==${PYTEST_VERSION}`,
     ...PYTEST_DEPENDENCY_PINS.flatMap((pin) => ["--with", pin]),
+    "--with",
+    PYTEST_MOCK_PIN,
     "--with-editable",
     PYTEST11_PROJECT,
     "pytest",

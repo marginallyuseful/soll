@@ -1,4 +1,4 @@
 [tool.pytest.ini_options]
 testpaths = ["tests", "docs"]
 pythonpath = ["src", "plugins_root", "."]
-addopts = "--doctest-modules -p tests_support.early --doctest-glob=*.rst --doctest-glob=test*.txt"
+addopts = "--doctest-modules -p tests_support.early @opts.txt --doctest-glob=*.rst --doctest-glob=test*.txt"

@@ -1780,5 +1780,47 @@
     "expect": "no-failure",
     "find": "\"\"\"plugins_root/dup/mod.py module.\"\"\"",
     "replace": "\"\"\"plugins_root/dup/mod.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")"
+  },
+  {
+    "id": "raise-src-mockpkg-mod",
+    "file": "src/mockpkg/mod.py",
+    "kind": "raise-at-import",
+    "pattern": 68,
+    "find": "\"\"\"src/mockpkg/mod.py module.\"\"\"",
+    "replace": "\"\"\"src/mockpkg/mod.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")"
+  },
+  {
+    "id": "raise-src-stubbed-core",
+    "file": "src/stubbed/core.py",
+    "kind": "raise-at-import",
+    "pattern": 69,
+    "find": "\"\"\"src/stubbed/core.py module.\"\"\"",
+    "replace": "\"\"\"src/stubbed/core.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")"
+  },
+  {
+    "id": "syntax-src-stubbed-core-pyi",
+    "file": "src/stubbed/core.pyi",
+    "kind": "syntax-error",
+    "find": "def scale(x: int) -> int: ...",
+    "replace": "def scale(x: int) -> int ...",
+    "pattern": 69,
+    "expect": "no-failure"
+  },
+  {
+    "id": "raise-tests-support-early2",
+    "file": "tests_support/early2.py",
+    "kind": "raise-at-import",
+    "pattern": 70,
+    "expect": "no-failure",
+    "find": "\"\"\"tests_support/early2.py module.\"\"\"",
+    "replace": "\"\"\"tests_support/early2.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")"
+  },
+  {
+    "id": "edit-opts-txt-bogus-flag",
+    "file": "opts.txt",
+    "kind": "break-return",
+    "find": "-p tests_support.early2",
+    "replace": "--gt-unknown-flag",
+    "pattern": 70
   }
 ]

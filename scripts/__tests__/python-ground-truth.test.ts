@@ -569,6 +569,15 @@ describe("pytestCommand", () => {
   });
 });
 
+describe("pytestCommand: pytest-mock", () => {
+  test("installs the pinned pytest-mock", () => {
+    const cmd = driver.pytestCommand("/x.xml");
+    const i = cmd.indexOf("pytest-mock==3.15.1");
+    expect(i).toBeGreaterThan(0);
+    expect(cmd[i - 1]).toBe("--with");
+  });
+});
+
 describe("pytestCommand: uv config", () => {
   test("does not read a user or project uv config", () => {
     expect(driver.pytestCommand("/x.xml").slice(0, 3)).toEqual(["uv", "run", "--no-config"]);
