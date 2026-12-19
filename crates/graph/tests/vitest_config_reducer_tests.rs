@@ -1056,8 +1056,6 @@ fn global_setup_relative_creates_edge() {
     );
 }
 
-// --- Test 18: Alias annotation follows the project that includes the file ---
-
 #[test]
 fn alias_annotation_uses_the_project_that_includes_the_file() {
     let mut interner = Interner::new();
