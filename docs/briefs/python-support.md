@@ -157,12 +157,12 @@ A pass keeps a candidate only when a module on the dotted path has code. The res
 #### Edges for each test file
 
 - An edge to each `conftest.py` from its directory up to the repository root.
-- An edge to each `conftest.py` that a session of the config loads (`session_conftests`). Its session hooks can act on any test. The CI run loads it through the directory chain of the test files in `args`, or through its own path in `args`. A path argument loads it at startup, and the full run can load it later, during collection (see Projection).
+- An edge to each `conftest.py` that a session of the config loads (`session_conftests`). Its session hooks can act on any test. The CI run collects like the full run, so it loads each of these files at the same time as the full run (see Projection).
 - An edge to each `pytest_plugins` module and each `-p` module.
 - An edge to each module of a `pytest11` entry point of a project in the repository (`plugin_modules`). pytest loads these plugins automatically, also from an editable install. soll reads these entry points in `pyproject.toml` (`[project.entry-points]` and `[tool.poetry.plugins]`) and in `setup.cfg` (`[options.entry_points]`).
-- Limit: soll does not parse `setup.py`. A `setup.py` that names `pytest11` gives the diagnostic "pytest11 entry points in setup.py are not read" and no edge. Planned, not done: S4.4 (taint and the diagnostic reports) sets `runAll` for each project that has this diagnostic.
+- Limit: soll does not parse `setup.py`. A `setup.py` that names `pytest11` gives the diagnostic "pytest11 entry points in setup.py are not read" and no edge. The projection then sets `runAll` with the reason `unreadEntryPoints` for the entries of its project (see "Reasons for `runAll`").
 - An edge to the config files.
-- pytest imports a `pytest_plugins` module of a test module when it collects that test module. An autouse fixture of the plugin then acts on each test that pytest collects after that test module. It does not act on the tests that pytest collected before. Each test file in the session gets an edge to these modules. This is a superset. The CI run loads these modules through `testFiles`, in the collection order of the full run (see Projection).
+- pytest imports a `pytest_plugins` module of a test module when it collects that test module. An autouse fixture of the plugin then acts on each test that pytest collects after that test module. It does not act on the tests that pytest collected before. Each test file of the run gets an edge to each test file that sets `pytest_plugins`, and through it to these modules. This is a superset. The CI run collects each test file of the run, also a deselected one, so pytest imports these modules in the same order as in the full run (see Projection).
 
 #### Fixtures
 
@@ -189,37 +189,47 @@ Examples:
 
 Each entry has these fields:
 
-| Field       | Content                                                                                                                                                                                                                                                                      |
-| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `rootdir`   | The directory of the config, relative to the repository root. For the default run, `.`.                                                                                                                                                                                      |
-| `config`    | The config file, relative to the repository root. For the default run, `null`.                                                                                                                                                                                               |
-| `cwd`       | The working directory of the run. It is the same as `rootdir`.                                                                                                                                                                                                               |
-| `runAll`    | `true` when all tests of the run must run.                                                                                                                                                                                                                                   |
-| `testFiles` | The selected test files, relative to `rootdir`. A file outside `rootdir` starts with `..`. When the entry has a selected file, `testFiles` also has each test file of the run that sets `pytest_plugins`. The files follow the collection order of the full run (see below). |
-| `args`      | The pytest arguments of the run, relative to `cwd`.                                                                                                                                                                                                                          |
-| `reasons`   | The reasons for `runAll`: `unparsedConfig`, `deletedFile`, `manifestChanged`, `pluginsInNestedConftest` or `hookInNestedConftest` (see "Reasons for `runAll`" below).                                                                                                        |
+| Field       | Content                                                                                                                                 |
+| ----------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `rootdir`   | The directory of the config, relative to the repository root. For the default run, `.`.                                                 |
+| `config`    | The config file, relative to the repository root. For the default run, `null`.                                                          |
+| `cwd`       | The working directory of the run. It is the same as `rootdir`.                                                                          |
+| `runAll`    | `true` when all tests of the run must run.                                                                                              |
+| `testFiles` | The selected test files, relative to `rootdir`, sorted by path. A file outside `rootdir` starts with `..`.                              |
+| `args`      | The pytest arguments of the run, relative to `cwd`. They have no path argument (see below).                                             |
+| `reasons`   | The reasons for `runAll`: `unparsedConfig`, `deletedFile`, `manifestChanged` or `unreadEntryPoints` (see "Reasons for `runAll`" below). |
 
 The output also has a top-level `runAll`. It is `true` when an entry has `runAll`.
+
+The output also has a `warnings` array next to `errors`. An unknown `addopts` option goes into `warnings`, not into `errors`, because it does not change the selection. So `--strict` does not fail on it. The other diagnostics stay in `errors`.
 
 `args` has these arguments, in this order:
 
 1. `-c <config file name>`. An entry without a config has `-c /dev/null`.
 2. `--rootdir .`
 3. `--confcutdir .`, only in the entry without a config.
-4. The test files of `testFiles`, in the order of `testFiles`. When `runAll` is `true`, `args` has no path, so the `testpaths` of the config apply.
-5. The path of each session `conftest.py` of the run that is not on the directory chain of the test files, relative to `cwd`. `args` has these paths only when it has a test file.
+4. `--deselect <file>::` for each test file of the run that is not in `testFiles`, in path order, relative to `cwd`. `args` has these arguments only when `runAll` is `false` and `testFiles` is not empty.
+
+`args` has no path argument. So pytest applies the `testpaths` or the path arguments of `addopts`, else the working directory, as in the full run.
 
 CI runs `cd <cwd> && pytest <args>` for each entry. Reasons:
 
-- pytest resolves path arguments against the working directory, and `testFiles` are relative to `rootdir`.
-- Without `-c`, pytest takes the config that is nearest to the path arguments. A nested `pyproject.toml` without a pytest table then becomes the config file.
+- Decision B of the CI command: the CI run has the same collection as the full run. pytest collects each test file of the run and loads the same `conftest.py` files, plugins and test modules at the same time and in the same order. Then `--deselect` removes the items of the files that are not selected. So the time when a `conftest.py` loads, the order of the `pytest_plugins` modules and the order of the test modules are the same as in the full run.
+- The prefix `<file>::` deselects each item of that file, also its doctest items, and no item of another file.
+- pytest gives a node id relative to the rootdir only to a file at or below the rootdir. So `args` does not deselect a test file outside `rootdir`, and that file runs. This is a superset. A test file that the run collects and soll does not list also runs.
+- `-c` and `--rootdir` name the config and the rootdir of the entry. So pytest uses the config of the entry and does not search for another config.
 - An entry with a config has no `--confcutdir`. pytest then uses the confcutdir of the full run: the `--confcutdir` of `addopts`, else the directory of the config, which is `cwd`. pytest puts `addopts` before the CLI arguments, so a `--confcutdir` in `args` overrides the `addopts` value. Example: `pkg/pytest.ini` has `addopts = --confcutdir=..`. The full run in `pkg` loads the root `conftest.py`, and the CI run of the entry also loads it.
 - The entry with `-c /dev/null` has `--confcutdir .`. The directory of `/dev/null` is not `cwd`, so pytest needs this argument to use `cwd` as the confcutdir.
-- pytest loads only the `conftest.py` files on the directory chain of its path arguments, and the `test*` subdirectories of a directory argument. A session `conftest.py` outside that chain does not load without its path in `args`. Example: `tools/conftest.py` has a `pytest_collection_modifyitems` hook that adds `filterwarnings("error")` to each test, and `tools/` has no test file. A change in `tests/test_root.py` gives the `args` `-c pytest.ini --rootdir . tests/test_root.py tools/conftest.py`. pytest loads a `conftest.py` that is a file argument at startup, its hooks act on the selected tests, and it adds no test. A directory argument also collects the tests of that directory, so `args` has the file path. The full run can load the same `conftest.py` later, during collection. The reasons `pluginsInNestedConftest` and `hookInNestedConftest` cover the cases where this changes the result.
-- pytest loads a `pytest_plugins` module only when it imports the test file that sets it. A plugin acts only on the tests that pytest collects after that test file, for example through an autouse fixture. So `testFiles` gets each test file of the run that sets `pytest_plugins` when the entry has a selected file. Example: `tests/test_a.py` sets `pytest_plugins = ["myplug"]`. A change in `tests/test_b.py` gives the `testFiles` `tests/test_a.py` and `tests/test_b.py`.
-- `testFiles` and `args` follow the collection order of the full run. The order is the order of the path arguments in `addopts`, else the order of `testpaths`. Inside each of these paths, the order is pytest's name order in each directory, with files and directories in one name order. pytest 8.4.2 and 9.2.0 use this order. Reason: a plugin acts only on the tests that pytest collects after the test file that declares it. So a different order can change the result of a test. A sort by string can give a different order than the full run. Example: `pytest.ini` has `testpaths = tests2 tests1`, and `tests2/test_p.py` sets `pytest_plugins = ["myplug"]`. `myplug` has an autouse fixture that sets `MODE=strict`. A change in `tests1/test_b.py` gives the `args` `-c pytest.ini --rootdir . tests2/test_p.py tests1/test_b.py`. Example: with no `testpaths`, pytest collects `tests/a/test_p.py` before `tests/a-b/test_b.py`, and `args` has the same order. A sort by string puts `tests/a-b/` first, because `-` sorts before `/`.
-- The plugin files stay in the collection order. They do not move to the front of `args`, because a plugin fixture can also make a test pass that fails in the full run.
 - `-c /dev/null` gives the default run an empty config. So no nested config takes over.
+- Example: `tests/test_a.py` sets `pytest_plugins = ["myplug"]`, and `myplug` has an autouse fixture. A change in `tests/test_b.py` gives the `testFiles` `tests/test_b.py` and the `args` `-c pytest.ini --rootdir . --deselect tests/test_a.py::`. pytest imports `tests/test_a.py` and loads `myplug` as in the full run, and runs only the items of `tests/test_b.py`.
+- Example: `tools/conftest.py` defines `pytest_sessionstart`, `tools/` has no test file, and the root `pytest.ini` has no `testpaths`. `tests/` has `test_root.py` and `test_other.py`. A change in `tests/test_root.py` gives the `args` `-c pytest.ini --rootdir . --deselect tests/test_other.py::`. The CI run loads `tools/conftest.py` during collection, as the full run does.
+
+The `--deselect` form has two limits:
+
+- Collection time. The CI run imports each test module of the entry during collection, also the deselected ones. So its collection time is the collection time of the full run. Measurement: pytest-dev/pytest at tag 8.4.2, CPython 3.12.3, Linux runner. `pytest --collect-only testing` took 4.30 s cold and 0.81 s warm for 3381 tests (5 collection errors from optional test dependencies). The full run took 173.9 s (3244 passed).
+- Test order. A test in a deselected file does not run. So it no longer runs before a selected test. A selected test that passes or fails only because of the state that such a test leaves gives another result than in the full run.
+
+The entry without a config also needs `/dev/null`, which exists only on POSIX systems.
 
 When `testFiles` is empty and `runAll` is `false`, CI does not run pytest for the entry.
 
@@ -228,25 +238,24 @@ When `testFiles` is empty and `runAll` is `false`, CI does not run pytest for th
 - `unparsedConfig`: soll cannot read the config of the run.
 - `deletedFile`: a changed file is not in the graph, for example a deleted file. Each entry gets each `deletedFile` reason, not only the entry of the deleted file. The graph has no node for that file, so soll cannot find the runs that load it.
 - `manifestChanged`: a file of the D3 list changed (see D3). No import edge points to these files, and a dependency bump can break any test of the project.
-- `pluginsInNestedConftest`: a session `conftest.py` that the full run loads during collection assigns `pytest_plugins`. The full run then fails at collection, because pytest does not support `pytest_plugins` in a non-top-level `conftest.py`. The CI run loads the file at startup and passes. This holds also for a `conftest.py` on the directory chain of a selected test file. The entry gets this reason for each change, also with no selected test file. Example: `tools/conftest.py` sets `pytest_plugins = ['myplug']`, and the root `pytest.ini` has no `testpaths`. A change in `tools/conftest.py` gives `runAll`.
-- `hookInNestedConftest`: a session `conftest.py` that the full run loads during collection defines `pytest_addoption` or `pytest_configure`. The CI run calls the hook at startup, and the full run calls it later. Each such `conftest.py` outside the directory chain of the test files gives this reason. A `conftest.py` on the chain gives this reason for `pytest_addoption`, because the full run cannot read an `addopts` option of that hook and exits 4. So the entry gets the `pytest_addoption` reason for each change, also with no selected test file. It gives this reason for `pytest_configure` when a test file of the entry is outside the directory of the `conftest.py`. The full run can collect that test file before it calls the hook, so a strict marker or a value that the test reads at import time can differ. This is a superset: a test file that the full run collects after the hook also gives the reason.
+- `unreadEntryPoints`: a `setup.py` declares `pytest11` entry points. soll does not read them, so it does not know the plugins that each run loads. The entries of its project get `runAll`, with the scope of a changed manifest in the directory of the `setup.py` (see D3). The entry gets this reason for each change.
 
-The full run loads a `conftest.py` at startup when it is on the directory chain of an initial path, or in a `test*` directory directly below an initial directory. The initial paths are the path arguments of `addopts`, else `testpaths`, else the directory of the config. A glob in `testpaths` gives only the chain of its static prefix. So soll can mark more `conftest.py` files as loaded during collection. This gives more `runAll` and no missed test. The full run loads each other session `conftest.py` during collection.
+Replaced rules: earlier rounds gave `args` the selected test files and the path of each session `conftest.py` outside their directory chain. They added each test file that sets `pytest_plugins` to `testFiles`, and they ordered the files like the collection of the full run. They also had the reasons `pluginsInNestedConftest` and `hookInNestedConftest`. The `--deselect` form replaces all of these rules. The CI run collects like the full run, so a `conftest.py`, a `pytest_plugins` module and a test module load at the same time and in the same order as in the full run. This also covers a glob in `testpaths`, a hook that runs before collection, such as `pytest_sessionstart`, and module-level code in a `conftest.py`.
 
 ### 4. Unanalysable code
 
-soll reports one diagnostic per site in `errors`, with file, line, column, kind and help text. CI fails on a new site. A baseline of known sites keeps the old sites.
+soll reports each class 3 and class 4 site as one `UnresolvedImport` diagnostic in `errors`, with file, line, column and a message. A class 4 report also has the site text and help text. `--strict` fails on these reports. Class 1 and class 2 sites give no report. Planned, not done: a baseline of known sites, so that CI fails only on a new site.
 
 #### Site classes (decision D1)
 
-Each site belongs to one of four classes. The class sets the taint rule. A tainted file makes each test that reaches it always selected.
+Each site belongs to one of four classes. The class sets the taint rule. A tainted file makes each test that reaches it always selected: for each non-empty change, the CLI adds each file that reaches a tainted Python file to the affected set. A file above the parse limit is also tainted (see "File size").
 
-| Class                              | Sites                                                                                                                                                      | Rule                                                                                                                                                                                                            |
-| ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1. Bounded computed import         | A literal dotted prefix (f-string or `+`). A package-relative name with a literal or `__package__` anchor. A name from a literal table in the same module. | soll adds edges to each module in the bounded set. No taint.                                                                                                                                                    |
-| 2. Parameter-driven import or read | The name or path comes from a function parameter.                                                                                                          | The library file gets no taint. soll adds edges from string literals in test files and `conftest.py` that resolve to a first-party module or a repository file. The site goes into the baseline of known sites. |
-| 3. In-memory execution             | `exec` or `eval` of an in-memory string. Writes to `sys.modules`.                                                                                          | Reported. No taint.                                                                                                                                                                                             |
-| 4. All other sites                 | See the list below.                                                                                                                                        | The site taints its file.                                                                                                                                                                                       |
+| Class                              | Sites                                                                                                                                                      | Rule                                                                                                                                                                                                |
+| ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1. Bounded computed import         | A literal dotted prefix (f-string or `+`). A package-relative name with a literal or `__package__` anchor. A name from a literal table in the same module. | soll adds edges to each module in the bounded set. No taint.                                                                                                                                        |
+| 2. Parameter-driven import or read | The name or path comes from a function parameter.                                                                                                          | The library file gets no taint. soll adds edges from string literals in test files and `conftest.py` that resolve to a first-party module or a repository file. No report (see the baseline above). |
+| 3. In-memory execution             | `exec` or `eval` of an in-memory string. Writes to `sys.modules`.                                                                                          | Reported in `errors`. No taint.                                                                                                                                                                     |
+| 4. All other sites                 | See the list below.                                                                                                                                        | The site taints its file.                                                                                                                                                                           |
 
 Class 4 sites:
 
@@ -269,7 +278,7 @@ The ground-truth corpus has mutations for these gaps. The mutation check measure
 
 - soll turns an evaluable path into a file or directory edge. Evaluable means a literal, a path built from `__file__`, or a name assigned once to one of these.
 - Paths built from `tmp_path` or `tempfile` are not repository reads.
-- soll reports a reader call with an unresolved path only in test files and `conftest.py`.
+- soll reports a reader call with an unresolved path only in test files and `conftest.py`. There it is a class 4 site and taints its file. In production code it gives no report and no taint.
 - Reads with an unresolved path in production code are a documented gap. The mutation check shows this gap.
 
 #### Subprocess calls
@@ -278,7 +287,7 @@ A subprocess call of a repository script with a literal or `__file__` path becom
 
 #### File size
 
-soll parses Python files up to 2 MiB, as for JS and TS. A larger file gets `OversizedFile`.
+soll parses Python files up to 2 MiB, as for JS and TS. A larger file gets `OversizedFile`, and it taints its file, because soll does not know its imports.
 
 ### 5. Python import cycles
 
@@ -475,7 +484,7 @@ Files: `pyproject.toml`, `setup.cfg`, `setup.py`, `hatch.toml`, `requirements*.t
 
 Code: the projection sets `runAll` with the reason `manifestChanged`. The file list is `PYTHON_MANIFESTS` in `crates/plugin/src/builtins/pytest/manifest.rs`. A `.txt` or `.in` file at any depth below a directory named `requirements` matches. This is a superset of a direct child, because no Python run shows that `pip -r` cannot read a nested file.
 
-Scope: a changed file of the list in directory D sets `runAll` for each entry whose rootdir is D or below D. It also sets `runAll` for the entry of the run that governs D, which is the entry with the nearest rootdir at or above D. When no entry matches these two rules, it sets `runAll` for each entry. A deleted file of the list has no node, so the `deletedFile` rule sets `runAll` for each entry.
+Scope: D is the directory of the changed file. For a file below a directory named `requirements`, D is the parent of the topmost such directory, because these files belong to the Python project that holds that directory. So root `requirements/dev.txt` has the same scope as root `requirements.txt`. A changed file of the list in directory D sets `runAll` for each entry whose rootdir is D or below D. It also sets `runAll` for the entry of the run that governs D, which is the entry with the nearest rootdir at or above D. When no entry matches these two rules, it sets `runAll` for each entry. A deleted file of the list has no node, so the `deletedFile` rule sets `runAll` for each entry.
 
 - **A:** select all tests of that Python project. This is the deopt that `package.json` uses (see `f1-lockfile-deopt.md`).
 - **B:** a precise diff (distribution names to import names, pytest section diff).
