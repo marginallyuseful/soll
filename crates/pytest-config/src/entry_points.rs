@@ -30,6 +30,7 @@ pub struct EntryPointDeclarations {
     pub unread: Option<String>,
     pub references: Vec<String>,
     flagged: bool,
+    read_declarations: usize,
 }
 
 impl EntryPointDeclarations {
@@ -59,6 +60,7 @@ pub fn is_entry_point_manifest(path: &str) -> bool {
 
 /// Classifies the `pytest11` declarations in the text of the root-relative manifest `path`.
 /// A text that soll cannot parse, or a form that it does not read, is flagged and unread.
+/// Each `pytest11` in the text that no read table accounts for flags the file as unread.
 pub fn classify_entry_points(path: &str, text: &str) -> EntryPointDeclarations {
     let directory = parent(path);
     let mut declarations = match file_name(path) {
@@ -67,7 +69,7 @@ pub fn classify_entry_points(path: &str, text: &str) -> EntryPointDeclarations {
         SETUP_SCRIPT => setup_script(text),
         _ => return EntryPointDeclarations::default(),
     };
-    if text.contains(GROUP) && !declarations.flagged {
+    if text.matches(GROUP).count() > declarations.read_declarations {
         declarations.flag_unread(format!("{GROUP} is named outside a table that soll reads"));
     }
     declarations
@@ -95,6 +97,7 @@ fn pyproject(directory: &str, text: &str) -> EntryPointDeclarations {
             Err(reason) => declarations.flag_unread(reason),
         }
     }
+    declarations.read_declarations = read_groups;
     if group_keys(&document) > read_groups {
         declarations.flag_unread(format!("a {GROUP} key outside a table that soll reads"));
     }
@@ -188,6 +191,7 @@ fn setup_cfg(directory: &str, text: &str) -> EntryPointDeclarations {
         .and_then(|section| section.value_ignoring_case(GROUP))
     {
         declarations.flagged = true;
+        declarations.read_declarations = 1;
         match setup_cfg_group_modules(value) {
             Ok(modules) => declarations.modules = modules,
             Err(reason) => declarations.flag_unread(reason),
