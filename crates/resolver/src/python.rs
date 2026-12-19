@@ -277,7 +277,7 @@ impl<'a> PythonResolver<'a> {
             .filter(|candidate| !matches!(candidate, PythonResolution::External { .. }))
             .collect();
         if matches!(resolution, PythonResolution::External { .. }) {
-            candidates.extend(self.resolve_in_packages_anywhere(top_level, &resolve));
+            candidates.extend(self.resolve_anywhere(top_level, &resolve));
         }
         if candidates.is_empty() {
             return resolution;
@@ -295,12 +295,12 @@ impl<'a> PythonResolver<'a> {
         .collect()
     }
 
-    fn resolve_in_packages_anywhere(
+    fn resolve_anywhere(
         &self,
         top_level: &str,
         resolve: impl Fn(&PythonResolver<'_>) -> PythonResolution,
     ) -> Option<PythonResolution> {
-        let roots = self.roots_of_packages_outside_roots(top_level);
+        let roots = self.directories_outside_roots_with(top_level);
         if roots.is_empty() {
             return None;
         }
@@ -313,13 +313,11 @@ impl<'a> PythonResolver<'a> {
         }
     }
 
-    fn roots_of_packages_outside_roots(&self, top_level: &str) -> Vec<String> {
+    fn directories_outside_roots_with(&self, top_level: &str) -> Vec<String> {
         let mut roots: Vec<String> = self
             .index
-            .directories_named(top_level)
-            .filter(|directory| is_regular_package(self.index, directory))
-            .map(|directory| split_parent(directory).0)
-            .filter(|parent| !self.is_root(parent))
+            .directories_with(top_level)
+            .filter(|directory| !self.is_root(directory))
             .map(str::to_string)
             .collect();
         roots.sort_unstable();

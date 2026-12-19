@@ -74,7 +74,7 @@ impl ModuleCandidates {
 #[derive(Debug, Default)]
 pub struct PythonModuleIndex {
     directories: FxHashMap<String, FxHashMap<String, ModuleCandidates>>,
-    directories_by_name: FxHashMap<String, Vec<String>>,
+    directories_with_name: FxHashMap<String, Vec<String>>,
 }
 
 impl PythonModuleIndex {
@@ -97,8 +97,8 @@ impl PythonModuleIndex {
         self.directories.get(directory)?.get(name)
     }
 
-    pub(crate) fn directories_named(&self, name: &str) -> impl Iterator<Item = &str> {
-        self.directories_by_name
+    pub(crate) fn directories_with(&self, name: &str) -> impl Iterator<Item = &str> {
+        self.directories_with_name
             .get(name)
             .into_iter()
             .flatten()
@@ -115,9 +115,11 @@ impl PythonModuleIndex {
     fn add(&mut self, path: &str) {
         let (directory, file_name) = split_parent(path);
         if let Some(name) = file_name.strip_suffix(SOURCE_SUFFIX) {
+            self.note_entry(directory, name);
             self.candidates(directory, name).source = Some(path.to_string());
         } else if is_compiled_module(file_name) {
             let name = module_name(file_name);
+            self.note_entry(directory, name);
             self.candidates(directory, name)
                 .compiled
                 .push(path.to_string());
@@ -136,12 +138,16 @@ impl PythonModuleIndex {
                 return;
             }
             candidates.directory = Some(current.to_string());
-            self.directories_by_name
-                .entry(name.to_string())
-                .or_default()
-                .push(current.to_string());
+            self.note_entry(parent, name);
             current = parent;
         }
+    }
+
+    fn note_entry(&mut self, directory: &str, name: &str) {
+        self.directories_with_name
+            .entry(name.to_string())
+            .or_default()
+            .push(directory.to_string());
     }
 
     fn candidates(&mut self, directory: &str, name: &str) -> &mut ModuleCandidates {
