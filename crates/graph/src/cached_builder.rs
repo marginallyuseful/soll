@@ -203,6 +203,8 @@ pub struct BuildPhases {
     pub head_rev_us: u64,
     /// Graph invalidation key and cached graph decode.
     pub graph_cache_us: u64,
+    /// Stat pass comparing the working tree with the git index.
+    pub working_tree_us: u64,
     /// Index size map construction.
     pub index_sizes_us: u64,
     /// Resolution cache load and invalidation.
@@ -225,8 +227,12 @@ pub struct BuildPhases {
     pub blob_flush_us: u64,
     /// OID snapshot write.
     pub oid_snapshot_us: u64,
+    /// Construction of the manifest entries and the graph encoding.
+    pub manifest_encode_us: u64,
     /// Manifest serialization and write.
     pub manifest_write_us: u64,
+    /// Check that the git index matches the HEAD tree before cache writes.
+    pub tree_clean_us: u64,
     /// Stale manifest pruning.
     pub prune_us: u64,
 }
@@ -242,6 +248,7 @@ impl BuildPhases {
             + self.extension_index_us
             + self.head_rev_us
             + self.graph_cache_us
+            + self.working_tree_us
             + self.index_sizes_us
             + self.resolution_cache_us
             + self.interner_seed_us
@@ -252,7 +259,9 @@ impl BuildPhases {
             + self.assembly_us
             + self.pipeline_other_us
             + self.blob_flush_us
+            + self.tree_clean_us
             + self.oid_snapshot_us
+            + self.manifest_encode_us
             + self.manifest_write_us
             + self.prune_us
     }
@@ -529,14 +538,17 @@ impl CachedGraphBuilder {
                 .as_ref()
                 .is_some_and(|m| m.changed_since.is_none() && m.graph_bytes.is_some());
         if graph_cache_candidate {
+            let working_tree_start = Instant::now();
             working_tree_matches_index = Some(check_working_tree(&snapshot, &self.root));
+            phases.working_tree_us = since_us(working_tree_start);
         }
 
         let cached_result = (working_tree_matches_index == Some(true))
             .then(|| cached_graph_result(resolved_manifest.as_mut(), graph_inv_key))
             .flatten();
         if let Some(result) = cached_result {
-            phases.graph_cache_us = since_us(graph_cache_start);
+            phases.graph_cache_us = since_us(graph_cache_start)
+                .saturating_sub(phases.working_tree_us);
             let total_ms = total_start.elapsed().as_millis() as u64;
             let total_us = since_us(total_start);
             let listing_ms = snapshot.listing_ms;
@@ -572,7 +584,7 @@ impl CachedGraphBuilder {
             });
         }
 
-        phases.graph_cache_us = since_us(graph_cache_start);
+        phases.graph_cache_us = since_us(graph_cache_start).saturating_sub(phases.working_tree_us);
 
         // Build a map of git index file sizes so the parallel extraction phase
         // can skip oversized files without a stat syscall.
@@ -660,10 +672,21 @@ impl CachedGraphBuilder {
             gc_ref.flush().ok();
             phases.blob_flush_us = since_us(blob_flush_start);
 
-            let tree_clean = (self.store_oid_snapshot || self.write_manifest)
-                && gc_ref.is_tree_clean()
-                && working_tree_matches_index
-                    .unwrap_or_else(|| check_working_tree(&snapshot, &self.root));
+            let tree_clean = (self.store_oid_snapshot || self.write_manifest) && {
+                let tree_clean_start = Instant::now();
+                let index_matches_head = gc_ref.is_tree_clean();
+                phases.tree_clean_us = since_us(tree_clean_start);
+                index_matches_head
+                    && match working_tree_matches_index {
+                        Some(matches) => matches,
+                        None => {
+                            let working_tree_start = Instant::now();
+                            let matches = check_working_tree(&snapshot, &self.root);
+                            phases.working_tree_us = since_us(working_tree_start);
+                            matches
+                        }
+                    }
+            };
 
             // Write OID snapshot via GitCache (worktree-specific git-dir).
             let oid_snapshot_start = Instant::now();
@@ -688,9 +711,8 @@ impl CachedGraphBuilder {
             }
             phases.oid_snapshot_us = since_us(oid_snapshot_start);
 
-            let manifest_write_start = Instant::now();
-
             if self.write_manifest && tree_clean {
+                let manifest_encode_start = Instant::now();
                 // Build resolution cache entries for the manifest.
                 let manifest_res_entries = build_resolution_cache_entries(
                     &build_timing.pipeline.resolution_entries,
@@ -733,6 +755,8 @@ impl CachedGraphBuilder {
                     })
                     .collect();
 
+                phases.manifest_encode_us = since_us(manifest_encode_start);
+                let manifest_write_start = Instant::now();
                 gc_ref
                     .write_manifest(
                         &result.content_hashes,
@@ -748,9 +772,8 @@ impl CachedGraphBuilder {
                         },
                     )
                     .ok();
+                phases.manifest_write_us = since_us(manifest_write_start);
             }
-
-            phases.manifest_write_us = since_us(manifest_write_start);
 
             // Opportunistic age-based pruning (30-day retention).
             let prune_start = Instant::now();
