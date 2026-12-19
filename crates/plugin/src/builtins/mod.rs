@@ -16,6 +16,7 @@ pub mod kotlin;
 pub mod php;
 pub mod playwright_config;
 pub mod python;
+pub mod python_cycles;
 pub mod rust;
 pub mod tsconfig_dep;
 pub mod vite_config;
@@ -45,5 +46,6 @@ pub fn default_plugins() -> Vec<Box<dyn Plugin>> {
         Box::new(dynamic_imports::DynamicImportsPlugin),
         Box::new(generated::GeneratedPlugin::new()),
         Box::new(generated_sources::GeneratedSourcesPlugin::new()),
+        Box::new(python_cycles::PythonCyclesPlugin),
     ]
 }
