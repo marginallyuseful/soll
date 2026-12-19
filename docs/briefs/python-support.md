@@ -77,17 +77,21 @@ A directory name with a dash is not valid in an `import` statement. String impor
 
 The parser also records path references and each unanalysable site of section 4.
 
-#### Doctest imports
+#### Doctest examples
 
 **Location:** `crates/facts/src/python.rs` and `crates/facts/src/extract.rs`
 
-pytest runs the examples of a doctest. An import in an example loads a module. So the facts read the imports of doctest examples:
+pytest runs the examples of a doctest. An example can load a module, read a file or run code that soll cannot analyse. So the facts read the imports, the path references and the sites of doctest examples:
 
 - Sources: each Python file, `conftest.py` included, and each `.txt`, `.rst` and `.md` file. An example is a `>>>` line with its `...` lines.
 - soll reads the examples of a Python file without a check of `--doctest-modules`. This is a superset.
 - Each import of an example resolves like an import of its file. A change of the imported module selects the doctest file.
-- A text file with at least one doctest import gets the Python category and a Python fact. A text file without a doctest import, or above the parse limit, gets no fact.
-- An example with a syntax error that the parser reports is skipped. It gives no import and no report.
+- In a Python file, the path references and the sites of the examples join those of the code. They get the same edge, taint and report rules as the code. A text file keeps the path references and the sites of its examples with the same rules.
+- A site of unknown reach in an example (section 4, class 4) taints the file and gives a report. The report has the line and column of the site in the file.
+- An unresolved reader call in a doctest text file counts as a site of unknown reach, as in a test-named `.py` file. pytest collects a text file as a test item. An unresolved reader call in an example of another `.py` file gives no report and no taint, as in the code of that file (see D2).
+- A text file with at least one doctest import, path reference or site gets the Python category and a Python fact. A text file without these, or above the parse limit, gets no fact.
+- A text file with a doctest fact counts as a Python file for the taint (see section 4). A repository with such a text file and no `.py` file has pytest projects.
+- An example with a syntax error that the parser reports is skipped. It gives no import, no path reference, no site and no report.
 - pytest collects `test*.txt` files and the `--doctest-glob` patterns as doctest files. A text file that pytest does not collect gets edges that select nothing.
 
 ### 2. Module resolution
@@ -123,22 +127,37 @@ pytest `pythonpath` entries are relative to the directory of the config file, no
 - A top-level name with no first-party match is external (standard library or third party). The resolver gives `External`.
 - A miss below a first-party name is `UnresolvedImport` with a reason. The resolver gives `Unresolved` with the reason `MissingModule`.
 
-soll cannot see each `sys.path` entry. So the resolver runs two more passes for an absolute import. A relative import skips them.
+soll cannot see each `sys.path` entry. So the resolver runs two more passes. The first pass is for an absolute import only. The second pass follows one rule for each import form.
 
 - **Ancestor pass.** It runs for each absolute import. It searches each ancestor directory of the importer that is not a root and that has a package, a namespace directory, a module file or a compiled module (`.so`, `.pyd`, `.pyx`) with the top-level name. Each such directory is a root for that import. Reason: the working directory of `python -m pytest` and the pytest basedir are ancestors of the test file.
-- **Repository-wide pass.** It runs only when the first result is `External`, or `Unresolved` with the reason `MissingModule`. It searches each directory of the repository that is not a root and that has a module file, a compiled module or a subdirectory with the top-level name. Reason: a build setting that soll does not read can put such a directory on `sys.path`.
+- **Repository-wide pass.** The walk of the dotted path in the roots records each module that the roots do not settle. A module is not settled when the roots give it no file with code: it is absent, or it is only a namespace directory. The pass searches each directory of the repository that is not a root. It keeps a directory only when the directory has one of the recorded modules. Reason: a build setting that soll does not read can put such a directory on `sys.path`.
 
-A pass keeps a candidate only when a module on the dotted path has code. The resolver merges the candidates into the first result:
+The walk records these modules:
 
-| First result                               | Result after the passes                                                                                                                |
-| ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
-| `External`                                 | `Unresolved` with the reason `PackageOutsideRoots`, with the candidate files and the compiled candidates. This is a reported superset. |
-| `Unresolved` (for example `MissingModule`) | The same reason, with the files of the first result and of the candidates.                                                             |
-| `Files` or `Compiled`                      | The files of the first result and of the candidates. A compiled candidate changes `Files` to `Compiled`. No diagnostic.                |
+- Absent module: the first module of the path. For an absolute import, this is the top-level name.
+- A level that the roots have only as a namespace directory: the dotted path to the first such level. A regular package at that level outside the roots loads first. A namespace directory there is one more portion.
+- A from-import name that the roots lack, or that they have without code: that submodule. This applies to a package with code.
+- A segment of an attribute target (`mock.patch` and similar), when the part before it has code: the dotted prefix up to the first segment that the roots lack.
+- `<package>.__main__` of `python -m` and `runpy.run_module`, when the package is a directory and the roots have no `__main__` in it.
+- A star import of a package with code: the package.
 
-**Rule:** the resolver drops a candidate only when a Python or pytest run shows that the candidate cannot load. So the passes do not skip standard library names, hidden directories, `site-packages`, `node_modules` or directories with an `__init__.py`. Runs showed that a package in each of these places can load.
+A relative import uses the same walk, from the package of the importer. Each ancestor directory of that package is a possible `sys.path` entry. For each ancestor that is not a root, the resolver treats the import as an absolute import of the same form. It resolves that import in the roots when a root has the top-level name. It also runs the repository-wide pass with the recorded modules as absolute names.
 
-**Documented limit:** an environment `sys.path` entry, such as `PYTHONPATH`, can shadow an import that a root resolves. The repository-wide pass does not run for that import. So soll gives no edge to a shadowing package in a directory that is not an ancestor of the importer.
+Neither step depends on the result of the walk in the directory of the importer. A module that the roots settle records nothing, so the repository-wide pass then adds no directory. For a relative import, a directory takes part only when it has the first module of the path below the package of the importer. A pytest run showed that the `__init__.py` of a sibling package with the same name does not run when the package of the importer is first on `sys.path`.
+
+Both passes skip a top-level name that Python loads at startup (for example `sys`, `time`, `builtins` and `__main__`). No directory of `sys.path` can replace them. Pytest runs and startup lists showed this.
+
+A candidate must resolve to at least one file or compiled module. The resolver merges the candidates into the first result:
+
+| First result                               | Result after the passes                                                                                                                                          |
+| ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `External`                                 | With a candidate file or compiled candidate: `Unresolved` with the reason `PackageOutsideRoots`, with these paths. This is a reported superset. Else `External`. |
+| `Unresolved` (for example `MissingModule`) | The same reason, with the files of the first result and of the candidates.                                                                                       |
+| `Files` or `Compiled`                      | The files of the first result and of the candidates. A compiled candidate changes `Files` to `Compiled`. No diagnostic.                                          |
+
+**Rule:** the resolver drops a candidate only when a Python or pytest run shows that the candidate cannot load. So the passes do not skip standard library names (except the startup names above), hidden directories, `site-packages`, `node_modules` or directories with an `__init__.py`. Runs showed that a package in each of these places can load.
+
+**Documented limit:** an environment `sys.path` entry, such as `PYTHONPATH`, can shadow a regular package or a module file that a root resolves. The roots settle that import, so the repository-wide pass records no module and adds no directory. soll then gives no edge to a shadowing package in a directory that is not an ancestor of the importer. A namespace package of the roots is not in this limit, because the roots do not settle it.
 
 #### Stubs and compiled modules
 
@@ -174,6 +193,7 @@ A pass keeps a candidate only when a module on the dotted path has code. The res
 - An edge to each `pytest_plugins` module and each `-p` module.
 - An edge to each module of a `pytest11` entry point of a project in the repository (`plugin_modules`). pytest loads these plugins automatically, also from an editable install, in each run of the environment. So each test file of each run gets an edge to these modules, also a test file of another project. soll reads these entry points in `pyproject.toml` (`[project.entry-points]` and `[tool.poetry.plugins]`) and in `setup.cfg` (`[options.entry_points]`).
 - Limit: soll does not parse `setup.py`. A `setup.py` that names `pytest11` gives the diagnostic "pytest11 entry points in setup.py are not read" and no edge. The projection then sets `runAll` with the reason `unreadEntryPoints` for each entry, not only for the entries of its project (rule B, see "Reasons for `runAll`"). Reason: soll does not model environments, and an installed plugin acts in each run of its environment.
+- A changed file that can declare `pytest11` entry points has the reach of an installed plugin (rule B). The file is a `pyproject.toml`, a `setup.cfg` or a `setup.py`. The change can add, retarget or remove an entry point, and no test file has an edge to the manifest. So the projection sets `runAll` with the reason `entryPointsChanged` for each entry, not only for the entries of its project. A text can declare entry points when it has the word `pytest11`, when a TOML key is `pytest11`, or when soll cannot parse the `pyproject.toml`. soll checks the old text and the new text, so a change that removes the group counts. It reads the old text from the base revision, as for D3. Limit: a `setup.py` that builds the group name at run time, or that reads its entry points from another file, is not detected.
 - An edge to the config files.
 - pytest imports a `pytest_plugins` module of a test module when it collects that test module. An autouse fixture of the plugin then acts on each test that pytest collects after that test module. It does not act on the tests that pytest collected before. Each test file of the run gets an edge to each test file that sets `pytest_plugins`, and through it to these modules. This is a superset. The CI run collects each test file of the run, also a deselected one, so pytest imports these modules in the same order as in the full run (see Projection).
 
@@ -202,15 +222,15 @@ Examples:
 
 Each entry has these fields:
 
-| Field       | Content                                                                                                                                                                                                                        |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `rootdir`   | The directory of the config, relative to the repository root. For the default run, `.`.                                                                                                                                        |
-| `config`    | The config file, relative to the repository root. For the default run, `null`.                                                                                                                                                 |
-| `cwd`       | The working directory of the run. It is the same as `rootdir`.                                                                                                                                                                 |
-| `runAll`    | `true` when all tests of the run must run.                                                                                                                                                                                     |
-| `testFiles` | The selected test files, relative to `rootdir`, sorted by path. A file outside `rootdir` starts with `..`.                                                                                                                     |
-| `args`      | The pytest arguments of the run, relative to `cwd`. They have no path argument (see below).                                                                                                                                    |
-| `reasons`   | The reasons for `runAll`. Each reason has a `kind` and a `path`: `unparsedConfig`, `deletedFile`, `manifestChanged`, `unreadEntryPoints`, `afterDeselectHook` or `testFilesOutsideRootdir` (see "Reasons for `runAll`" below). |
+| Field       | Content                                                                                                                                                                                                                                              |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `rootdir`   | The directory of the config, relative to the repository root. For the default run, `.`.                                                                                                                                                              |
+| `config`    | The config file, relative to the repository root. For the default run, `null`.                                                                                                                                                                       |
+| `cwd`       | The working directory of the run. It is the same as `rootdir`.                                                                                                                                                                                       |
+| `runAll`    | `true` when all tests of the run must run.                                                                                                                                                                                                           |
+| `testFiles` | The selected test files, relative to `rootdir`, sorted by path. A file outside `rootdir` starts with `..`.                                                                                                                                           |
+| `args`      | The pytest arguments of the run, relative to `cwd`. They have no path argument (see below).                                                                                                                                                          |
+| `reasons`   | The reasons for `runAll`. Each reason has a `kind` and a `path`: `unparsedConfig`, `deletedFile`, `manifestChanged`, `unreadEntryPoints`, `entryPointsChanged`, `afterDeselectHook` or `testFilesOutsideRootdir` (see "Reasons for `runAll`" below). |
 
 The output also has a top-level `runAll`. It is `true` when an entry has `runAll`.
 
@@ -240,11 +260,11 @@ Rule A: the selection equals the full run up to pytest's own deselect step. For 
 - Example: `tests/test_a.py` sets `pytest_plugins = ["myplug"]`, and `myplug` has an autouse fixture. A change in `tests/test_b.py` gives the `testFiles` `tests/test_b.py` and the `args` `-c pytest.ini --rootdir . --deselect tests/test_a.py::`. pytest imports `tests/test_a.py` and loads `myplug` as in the full run, and runs only the items of `tests/test_b.py`.
 - Example: `tools/conftest.py` defines `pytest_sessionstart`, `tools/` has no test file, and the root `pytest.ini` has no `testpaths`. `tests/` has `test_root.py` and `test_other.py`. A change in `tests/test_root.py` gives the `args` `-c pytest.ini --rootdir . --deselect tests/test_other.py::`. The CI run loads `tools/conftest.py` during collection, as the full run does.
 
-The `--deselect` form has four limits. Each one is an effect after the deselect step, and the projection does not set `runAll` for it:
+The `--deselect` form has four limits. Each one is an effect after the deselect step, and the projection does not set `runAll` for it. The third limit is one general limit for a class of effects:
 
 - Collection time. The CI run imports each test module of the entry during collection, also the deselected ones. So its collection time is the collection time of the full run. Measurement: pytest-dev/pytest at tag 8.4.2, CPython 3.12.3, Linux runner. `pytest --collect-only testing` took 4.30 s cold and 0.81 s warm for 3381 tests (5 collection errors from optional test dependencies). The full run took 173.9 s (3244 passed).
 - Test order. A test in a deselected file does not run. So it no longer runs before a selected test. A selected test that passes or fails only because of the state that such a test leaves gives another result than in the full run.
-- xdist scheduling. With pytest-xdist, the scheduler gets the item list after the deselect step. So it can put a test on another worker than in the full run.
+- Readers of the items after the deselect step. Code that reads the item list, the deselected items or the counts after the deselect step can see another list than in the full run. Examples: a test or fixture that reads `session.items` or `session.testscollected`, a hook method of a registered plugin object, and a hook of a plugin installed from outside the repository. soll does not detect it. With pytest-xdist, for example, the scheduler gets the item list after the deselect step. So it can put a test on another worker than in the full run. The reason `afterDeselectHook` covers only the module-level hook functions in the list below.
 - `--maxfail`. The deselected tests do not run, so the run stops after another count of failed tests than the full run.
 
 The entry without a config also needs `/dev/null`, which exists only on POSIX systems.
@@ -257,13 +277,15 @@ When `testFiles` is empty and `runAll` is `false`, CI does not run pytest for th
 - `deletedFile`: a changed file is not in the graph, for example a deleted file. Each entry gets each `deletedFile` reason, not only the entry of the deleted file. The graph has no node for that file, so soll cannot find the runs that load it.
 - `manifestChanged`: a file of the D3 list changed (see D3). No import edge points to these files, and a dependency bump can break any test of the project.
 - `unreadEntryPoints`: a `setup.py` declares `pytest11` entry points. soll does not read them, so it does not know the plugins that each run loads. pytest loads an installed plugin in each run of the environment. So each entry gets `runAll`, also an entry outside the project of the `setup.py` (rule B). Each `setup.py` adds one reason with its path. The entry gets this reason for each change, also when the change is not in the plugin.
-- `afterDeselectHook`: a Python file defines a module-level function named `pytest_collection_finish`, `pytest_runtestloop` or `pytest_collection_modifyitems`. These hooks see the item list after the deselect step, so they can act on a different list than in the full run. soll does not read the hook options, so each `pytest_collection_modifyitems` counts. soll does not check that pytest loads the file. A `conftest.py` gives `runAll` to each entry whose rootdir is at, above or below its directory, and to each entry whose run loads it as a session `conftest.py`. Another file, for example a plugin module, gives `runAll` to each entry. The reason has the path of the file.
+- `entryPointsChanged`: a changed `pyproject.toml`, `setup.cfg` or `setup.py` can declare `pytest11` entry points in its old or new text (see "Edges for each test file"). It has the reach of an installed plugin, so each entry gets `runAll` (rule B). Each such file adds one reason with its path. The entry gets this reason for each such change, also when the plugin module did not change. A `pyproject.toml` that soll cannot parse counts.
+- `afterDeselectHook`: a Python file defines a module-level function named `pytest_collection`, `pytest_collection_finish`, `pytest_collection_modifyitems`, `pytest_deselected`, `pytest_report_collectionfinish` or `pytest_runtestloop`. These hooks see the item list, the deselected items or the counts after the deselect step, so they can act on a different list than in the full run. soll does not read the hook options, so each `pytest_collection_modifyitems` counts. Each `pytest_collection` counts as a wrapper, because a wrapper reads `session.items` after the call. A hook method of a plugin object is not detected (see the limit above). soll does not check that pytest loads the file. A `conftest.py` gives `runAll` to each entry whose rootdir is at, above or below its directory, and to each entry whose run loads it as a session `conftest.py`. Another file, for example a plugin module, gives `runAll` to each entry. The reason has the path of the file.
 - `testFilesOutsideRootdir`: the run collects a test file outside its rootdir (see above).
 
 Replaced rules:
 
 - Earlier rounds gave `args` the selected test files and the path of each session `conftest.py` outside their directory chain. They added each test file that sets `pytest_plugins` to `testFiles`, and they ordered the files like the collection of the full run. They also had the reasons `pluginsInNestedConftest` and `hookInNestedConftest`. The `--deselect` form replaces all of these rules. The CI run collects like the full run, so a `conftest.py`, a `pytest_plugins` module and a test module load at the same time and in the same order as in the full run. This also covers a glob in `testpaths`, a hook that runs before collection, such as `pytest_sessionstart`, and module-level code in a `conftest.py`.
 - The claim that the CI run equals the full run is replaced by rule A. The equality holds up to the deselect step. The reasons `afterDeselectHook` and `testFilesOutsideRootdir` and the four limits cover the effects after it.
+- The earlier claim that the three hook names and the limits of xdist and `--maxfail` cover each effect after the deselect step is replaced. Code can read the item list without a hook of these names. The general limit for the readers of the items replaces the list of cases.
 - The scope of `unreadEntryPoints` (the entries of its project) is replaced by each entry.
 
 ### 4. Unanalysable code
@@ -272,7 +294,7 @@ soll reports each class 3 and class 4 site as one `UnresolvedImport` diagnostic.
 
 #### Site classes (decision D1)
 
-Each site belongs to one of four classes. The class sets the taint rule. A tainted file makes each test that reaches it always selected: for each non-empty change, the CLI adds each file that reaches a tainted Python file to the affected set. A file above the parse limit is also tainted (see "File size").
+Each site belongs to one of four classes. The class sets the taint rule. A tainted file makes each test that reaches it always selected: for each non-empty change, the CLI adds each file that reaches a tainted Python file to the affected set. A text file with a doctest fact counts as a Python file here. A file above the parse limit is also tainted (see "File size").
 
 | Class                              | Sites                                                                                                                                                      | Rule                                                                                                                                                                                                                         |
 | ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -287,7 +309,7 @@ Class 4 sites:
 - `spec_from_file_location`, `runpy` or `exec` with a computed path;
 - a `sys.path` edit that soll cannot evaluate;
 - a `pkgutil` module scan;
-- an unresolved read in a file named `test_*.py`, `*_test.py` or `conftest.py`, or in a file that a pytest run collects (see D2);
+- an unresolved read in a file named `test_*.py`, `*_test.py` or `conftest.py`, in a doctest text file, or in a file that a pytest run collects (see D2);
 - a computed subprocess script path;
 - a computed mock target (`patch`, `mock.patch`, `mocker.patch`).
 
@@ -300,17 +322,23 @@ The ground-truth corpus has mutations for these gaps. The mutation check measure
 
 #### File reads (decision D2)
 
-- soll turns an evaluable path into a file or directory edge. Evaluable means a literal, a path built from `__file__`, or a name assigned once to one of these.
-- Paths built from `tmp_path` or `tempfile` are not repository reads.
+- soll turns an evaluable path into a file or directory edge. Evaluable means a string literal (soll decodes the Python escapes), or a path built from a literal or from `__file__` with `os.path.join`, `os.path.dirname`, `Path`, `/`, `.parent`, `.resolve()` or `.joinpath()`. A name assigned once to one of these is evaluable. So is a tuple target of such a value, and the return value of a helper function of the same file (two calls deep).
+- A path below `tmp_path`, `tmp_path_factory`, `tmpdir`, `tmpdir_factory` or a `tempfile` function is not a repository read. It gives no record and no site. This holds also when the path passes through a tuple target, a helper return value or a `with` target. A copy from a repository file into such a path keeps the record of the source.
 - soll reports a reader call with an unresolved path only in files named `test_*.py`, `*_test.py` or `conftest.py`. There it is a class 4 site and taints its file. These names are fixed. They do not follow `python_files`.
 - The taint also applies to each file that a pytest run collects, for example a file that a `python_files` pattern such as `check_*.py` matches. The taint step reads the test mark of the pytest reducer (`python_taint.rs`). Such a file gets the taint and no report.
 - In another file, such as production code, a reader call with an unresolved path gives no report and no taint.
 - A file that only a custom `python_files` pattern collects gets no class 2 literal edges. These edges come only from the three file names above.
+- The examples of a doctest follow the same rules as the code of their file (see "Doctest examples"). An unresolved read in a doctest text file is a class 4 site. It taints the file and gives a report.
 - Reads with an unresolved path in production code are a documented gap. The mutation check shows this gap.
 
 #### Subprocess calls
 
-A subprocess call of a repository script with a literal or `__file__` path becomes an edge. A computed path is a class 4 site.
+A subprocess call of a repository script with a literal or `__file__` path becomes an edge. soll reads command strings (`shell=True`), argv lists and `sh -c` scripts.
+
+- A shell word is a list of pieces. A piece is text or an expression. Each consumer of a word evaluates the whole word. The consumers are the script path, the program, a `cd` target, a file argument and a redirection target.
+- A word that evaluates gives a path record. A word that does not evaluate gives a site of the class of its expressions: class 2 when they come from a function parameter, else class 4.
+- A `sh -c` script is scanned from its pieces. The scan follows nested `-c` scripts up to depth 8. A `-c` script at the limit gives a class 4 site. A `python -c` script gives a class 4 site.
+- soll decodes the full Python escapes of a string before the shell reads it. A `\N{name}` escape gives a class 4 site, because soll does not decode names.
 
 #### File size
 
@@ -494,7 +522,7 @@ S1, S2 and S3 run in parallel and share no files. They do not depend on D3 to D8
 | ID  | Topic                                            | Decision                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | --- | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | D1  | Which unanalysable sites taint their file        | Classes 1 to 4 of section 4                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| D2  | Where soll reports reads with an unresolved path | Only in files named `test_*.py`, `*_test.py` and `conftest.py`. A file that a pytest run collects also gets the taint, without a report. Production reads are a documented gap.                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| D2  | Where soll reports reads with an unresolved path | Only in files named `test_*.py`, `*_test.py` and `conftest.py`, and in doctest text files. A file that a pytest run collects also gets the taint, without a report. The examples of a doctest follow the rules of their file. Production reads are a documented gap.                                                                                                                                                                                                                                                                                                                                                                              |
 | D3  | Changes to Python manifests and config files     | A. A change to `pyproject.toml`, `setup.cfg`, `setup.py`, `hatch.toml`, `requirements*.txt`, `*-requirements.txt` (for example `test-requirements.txt` and `dev-requirements.txt`), each `.txt` and `.in` file at any depth below a directory named `requirements`, `requirements.in`, `constraints*.txt`, `uv.lock`, `poetry.lock`, `pdm.lock`, `Pipfile`, `Pipfile.lock`, `pylock.toml`, `pytest.toml`, `.pytest.toml`, `pytest.ini`, `.pytest.ini`, `tox.ini`, `environment.yml`, `environment.yaml`, `conda-lock.yml`, `pixi.toml`, `pixi.lock`, `.python-version`, `.tool-versions` or `mise.toml` selects all tests of that Python project. |
 | D4  | Precision                                        | A. File-level edges only. No symbol filter through `__init__.py` re-exports.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | D5  | Consumer interface                               | A. The consumer interface is `soll affected pytest`. No PyPI plugin package.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
