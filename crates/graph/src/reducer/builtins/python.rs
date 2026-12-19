@@ -478,7 +478,9 @@ impl<'a> Repository<'a> {
         let bases: Vec<String> = match &reference.anchor {
             PythonPathAnchor::FileDir => vec![parent(importer).to_string()],
             PythonPathAnchor::Cwd => ancestors(parent(importer)).map(str::to_string).collect(),
-            PythonPathAnchor::ModuleFile(module) => self.module_files(importer, module, roots),
+            PythonPathAnchor::ModuleFile(module) | PythonPathAnchor::ImportedNameFile(module) => {
+                self.module_files(importer, module, roots)
+            }
         };
         bases
             .iter()
