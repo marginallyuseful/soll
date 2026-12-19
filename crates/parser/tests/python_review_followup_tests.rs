@@ -840,6 +840,9 @@ mod a_shell_cd_combination {
         assert!(parsed
             .sites()
             .contains(&(SubprocessUnresolved, Some(PythonSiteClass::Unbounded))));
+        assert!(parsed
+            .path_refs()
+            .contains(&path(Subprocess, Cwd, "a/b/c/d/e/run.py")));
     }
 }
 
@@ -889,6 +892,17 @@ mod a_shell_cd_after_a_keyword {
             "while true; do cd examples; python run.py; done",
         ] {
             assert_shell_refs(command, &["examples/run.py", "run.py"]);
+        }
+    }
+
+    #[test]
+    fn keeps_the_command_words_as_program_words() {
+        let parsed = parse(
+            "import subprocess\nsubprocess.run(\"if cd examples; then python run.py; fi\", shell=True)\n",
+        );
+        let words = programs(&parsed);
+        for word in ["then", "python", "run.py"] {
+            assert!(words.contains(&word.to_string()), "{word}: {words:?}");
         }
     }
 }
