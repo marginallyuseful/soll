@@ -116,8 +116,8 @@ impl<'t> Extractor<'_, 't> {
     fn argument_path(&self, argument: Node<'t>, chain: &[ScopeRef<'t>]) -> Option<PathValue> {
         if argument.kind() == "string" {
             let literal = self.analysis.const_string(argument, chain, 0)?;
-            let looks_like_a_path = !literal.contains([' ', '\t', '\n', '*', '?', '['])
-                && (literal.contains('/') || has_file_suffix(&literal));
+            let looks_like_a_path =
+                !literal.contains([' ', '\t', '\n', '*', '?', '[']) && names_a_file(&literal);
             return match literal_path(&literal) {
                 PathEval::Repo(path) if looks_like_a_path => Some(path),
                 _ => None,
@@ -125,8 +125,9 @@ impl<'t> Extractor<'_, 't> {
         }
         match self.analysis.eval_path(argument, chain, 0) {
             PathEval::Repo(path)
-                if path.anchor != PythonPathAnchor::Cwd
-                    && !path.is_directory_of_the_file_or_an_ancestor() =>
+                if !path.is_directory_of_the_file_or_an_ancestor()
+                    && (path.anchor != PythonPathAnchor::Cwd
+                        || names_a_file(&path.relative_path())) =>
             {
                 Some(path)
             }
@@ -1164,4 +1165,8 @@ fn resolve_relative(module: &str, package: &str) -> Option<String> {
     } else {
         format!("{base}.{rest}")
     })
+}
+
+fn names_a_file(path: &str) -> bool {
+    path.contains('/') || has_file_suffix(path)
 }

@@ -382,7 +382,9 @@ mod an_interpreter_after_a_launcher {
             "import subprocess, sys\ndef f(mod):\n    subprocess.run([\"timeout\", \"5\", sys.executable, \"-m\", mod])\n",
         );
         assert!(
-            parsed.sites().contains(&(ComputedMainModule, param("f", "mod"))),
+            parsed
+                .sites()
+                .contains(&(ComputedMainModule, param("f", "mod"))),
             "{:?}",
             parsed.sites()
         );
@@ -394,7 +396,12 @@ mod a_shell_cd_target {
 
     #[test]
     fn with_an_expansion_keeps_the_unmoved_script_and_adds_a_site() {
-        for target in ["$ROOT", "\\\"$(git rev-parse --show-toplevel)\\\"", "`pwd`", "~/src"] {
+        for target in [
+            "$ROOT",
+            "\\\"$(git rev-parse --show-toplevel)\\\"",
+            "`pwd`",
+            "~/src",
+        ] {
             let parsed = parse(&format!(
                 "import subprocess\nsubprocess.run(\"cd {target} && python scripts/x.py\", shell=True)\n"
             ));
@@ -514,7 +521,8 @@ mod a_computed_cwd_argument {
 
     #[test]
     fn naming_the_process_directory_is_not_recorded() {
-        let parsed = parse("import pandas as pd\nfrom pathlib import Path\npd.read_parquet(Path(\".\"))\n");
+        let parsed =
+            parse("import pandas as pd\nfrom pathlib import Path\npd.read_parquet(Path(\".\"))\n");
         assert!(parsed.path_refs().is_empty(), "{:?}", parsed.path_refs());
     }
 }

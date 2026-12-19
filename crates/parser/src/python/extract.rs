@@ -179,8 +179,11 @@ impl<'t> Extractor<'_, 't> {
     }
 
     pub(super) fn push_main_module(&mut self, module: &str, node: Node<'t>) {
-        self.push_dynamic(module, node);
         let mark = module_mark(module, node);
+        if self.main_modules.contains(&mark) {
+            return;
+        }
+        self.push_dynamic(module, node);
         self.main_modules.push(mark);
     }
 
