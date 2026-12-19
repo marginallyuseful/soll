@@ -1,0 +1,238 @@
+use tree_sitter::Node;
+
+use super::analysis::{is_exactly, Analysis, Binding, ScopeRef};
+use super::syntax::{named_children, text, unwrap_parentheses};
+use super::PythonSiteClass;
+
+const MAX_DEPTH: usize = 64;
+
+const INSTANCE_NAMES: &[&str] = &["self", "cls"];
+
+const VALUE_FUNCTIONS: &[&[&str]] = &[
+    &["str"],
+    &["os", "fspath"],
+    &["os", "path", "join"],
+    &["os", "path", "abspath"],
+    &["os", "path", "normpath"],
+    &["os", "path", "realpath"],
+    &["os", "path", "dirname"],
+];
+
+const VALUE_METHODS: &[&str] = &[
+    "joinpath",
+    "resolve",
+    "absolute",
+    "as_posix",
+    "format",
+    "with_name",
+    "with_suffix",
+];
+
+const VALUE_OPERATORS: &[&str] = &["+", "/", "%"];
+
+enum Derivation {
+    Param { function: String, parameter: String },
+    Constant,
+    Opaque,
+}
+
+impl Derivation {
+    fn combine(self, other: Derivation) -> Derivation {
+        match (self, other) {
+            (Derivation::Opaque, _) | (_, Derivation::Opaque) => Derivation::Opaque,
+            (param @ Derivation::Param { .. }, _) | (_, param @ Derivation::Param { .. }) => param,
+            _ => Derivation::Constant,
+        }
+    }
+}
+
+impl<'t> Analysis<'t> {
+    pub(super) fn param_class(
+        &self,
+        nodes: &[Node<'t>],
+        chain: &[ScopeRef<'t>],
+    ) -> PythonSiteClass {
+        let derivation = nodes.iter().fold(Derivation::Constant, |derived, node| {
+            derived.combine(self.derive(*node, chain, 0))
+        });
+        match derivation {
+            Derivation::Param {
+                function,
+                parameter,
+            } => PythonSiteClass::Param {
+                function,
+                parameter,
+                prefix: match nodes {
+                    [node] => self.path_prefix(*node, chain),
+                    _ => None,
+                },
+            },
+            Derivation::Constant | Derivation::Opaque => PythonSiteClass::Unbounded,
+        }
+    }
+
+    fn derive(&self, node: Node<'t>, chain: &[ScopeRef<'t>], depth: usize) -> Derivation {
+        if depth > MAX_DEPTH {
+            return Derivation::Opaque;
+        }
+        match node.kind() {
+            "identifier" => self.derive_name(node, chain, depth),
+            "string" => self.derive_all(
+                named_children(node)
+                    .into_iter()
+                    .filter(|part| part.kind() == "interpolation")
+                    .filter_map(|part| part.child_by_field_name("expression")),
+                chain,
+                depth,
+            ),
+            "integer" | "float" | "true" | "false" | "none" => Derivation::Constant,
+            "concatenated_string"
+            | "parenthesized_expression"
+            | "list"
+            | "tuple"
+            | "list_splat" => self.derive_all(named_children(node), chain, depth),
+            "keyword_argument" => node
+                .child_by_field_name("value")
+                .map_or(Derivation::Opaque, |value| {
+                    self.derive(value, chain, depth + 1)
+                }),
+            "binary_operator" => self.derive_operator(node, chain, depth),
+            "attribute" => self.derive_attribute(node, chain, depth),
+            "subscript" => self.derive_parents_item(node, chain, depth),
+            "call" => self.derive_call(node, chain, depth),
+            _ => Derivation::Opaque,
+        }
+    }
+
+    fn derive_all(
+        &self,
+        nodes: impl IntoIterator<Item = Node<'t>>,
+        chain: &[ScopeRef<'t>],
+        depth: usize,
+    ) -> Derivation {
+        nodes
+            .into_iter()
+            .fold(Derivation::Constant, |derived, node| {
+                derived.combine(self.derive(node, chain, depth + 1))
+            })
+    }
+
+    fn derive_name(&self, node: Node<'t>, chain: &[ScopeRef<'t>], depth: usize) -> Derivation {
+        let name = text(node, self.source);
+        if INSTANCE_NAMES.contains(&name) || self.is_reassigned(name) {
+            return Derivation::Opaque;
+        }
+        let Some((found_at, bindings)) = self.lookup(name, chain) else {
+            return match name {
+                "__file__" => Derivation::Constant,
+                _ => Derivation::Opaque,
+            };
+        };
+        let scope = &chain[..=found_at];
+        bindings
+            .iter()
+            .fold(Derivation::Constant, |derived, binding| {
+                derived.combine(match binding {
+                    Binding::Param { function } => Derivation::Param {
+                        function: function.clone(),
+                        parameter: name.to_string(),
+                    },
+                    Binding::Assign(source) | Binding::Loop(source) | Binding::With(source) => {
+                        self.derive(*source, scope, depth + 1)
+                    }
+                    Binding::OuterLoop(source) => {
+                        self.derive(*source, &chain[..found_at], depth + 1)
+                    }
+                    Binding::Other | Binding::Import { .. } => Derivation::Opaque,
+                })
+            })
+    }
+
+    fn derive_operator(&self, node: Node<'t>, chain: &[ScopeRef<'t>], depth: usize) -> Derivation {
+        let keeps_value = VALUE_OPERATORS
+            .iter()
+            .any(|operator| self.operator_is(node, operator));
+        match (
+            keeps_value,
+            node.child_by_field_name("left"),
+            node.child_by_field_name("right"),
+        ) {
+            (true, Some(left), Some(right)) => self.derive_all([left, right], chain, depth),
+            _ => Derivation::Opaque,
+        }
+    }
+
+    fn derive_attribute(&self, node: Node<'t>, chain: &[ScopeRef<'t>], depth: usize) -> Derivation {
+        if self
+            .dotted_names(node)
+            .is_some_and(|names| is_exactly(&names, &["sys", "executable"]))
+        {
+            return Derivation::Constant;
+        }
+        let is_parent = node
+            .child_by_field_name("attribute")
+            .is_some_and(|attribute| text(attribute, self.source) == "parent");
+        match node.child_by_field_name("object") {
+            Some(object) if is_parent => self.derive(object, chain, depth + 1),
+            _ => Derivation::Opaque,
+        }
+    }
+
+    fn derive_parents_item(
+        &self,
+        node: Node<'t>,
+        chain: &[ScopeRef<'t>],
+        depth: usize,
+    ) -> Derivation {
+        let parents = node
+            .child_by_field_name("value")
+            .filter(|value| value.kind() == "attribute")
+            .filter(|value| {
+                value
+                    .child_by_field_name("attribute")
+                    .is_some_and(|attribute| text(attribute, self.source) == "parents")
+            })
+            .and_then(|value| value.child_by_field_name("object"));
+        let index_is_literal = node
+            .child_by_field_name("subscript")
+            .is_some_and(|index| index.kind() == "integer");
+        match parents {
+            Some(object) if index_is_literal => self.derive(object, chain, depth + 1),
+            _ => Derivation::Opaque,
+        }
+    }
+
+    fn derive_call(&self, node: Node<'t>, chain: &[ScopeRef<'t>], depth: usize) -> Derivation {
+        let (Some(function), Some(list)) = (
+            node.child_by_field_name("function"),
+            node.child_by_field_name("arguments"),
+        ) else {
+            return Derivation::Opaque;
+        };
+        if list.kind() != "argument_list" {
+            return Derivation::Opaque;
+        }
+        let arguments = named_children(list);
+        if let Some(names) = self.dotted_names(function) {
+            let keeps_value = self.is_path_constructor(&names)
+                || VALUE_FUNCTIONS
+                    .iter()
+                    .any(|expected| is_exactly(&names, expected));
+            if keeps_value {
+                return self.derive_all(arguments, chain, depth);
+            }
+        }
+        let is_value_method = function.kind() == "attribute"
+            && function
+                .child_by_field_name("attribute")
+                .is_some_and(|method| VALUE_METHODS.contains(&text(method, self.source)));
+        match (is_value_method, function.child_by_field_name("object")) {
+            (true, Some(object)) => self.derive_all(
+                std::iter::once(unwrap_parentheses(object)).chain(arguments),
+                chain,
+                depth,
+            ),
+            _ => Derivation::Opaque,
+        }
+    }
+}

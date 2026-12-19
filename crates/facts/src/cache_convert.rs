@@ -341,6 +341,7 @@ fn convert_language_to_cached(lang: Language) -> CachedLanguage {
         Language::Kotlin => CachedLanguage::Kotlin,
         Language::Php => CachedLanguage::Php,
         Language::GitHubActions => CachedLanguage::GitHubActions,
+        Language::Python => CachedLanguage::Python,
     }
 }
 
@@ -354,6 +355,7 @@ fn convert_language_from_cached(lang: CachedLanguage) -> Language {
         CachedLanguage::Kotlin => Language::Kotlin,
         CachedLanguage::Php => Language::Php,
         CachedLanguage::GitHubActions => Language::GitHubActions,
+        CachedLanguage::Python => Language::Python,
     }
 }
 
