@@ -21,10 +21,11 @@ use crate::traits::{Plugin, ProjectionContext, ReducerPhase};
 
 const REPOSITORY_ROOT_ON_SYS_PATH: &str = ".";
 
-/// Annotation key on each file that a pytest run collects. The value is the rootdir of its project.
-///
+/// Annotation key on each file that a pytest run collects.
+/// The value has the rootdir of each project entry that lists the file.
 /// The projection reads it, because a graph from the cache has no pytest configuration.
-pub const PYTEST_TEST: AnnotationKey<String> = AnnotationKey::new("python.test", TypeTag::String);
+pub const PYTEST_TEST: AnnotationKey<Vec<String>> =
+    AnnotationKey::new("python.test", TypeTag::VecString);
 
 /// Annotation key on the config file that governs a pytest project.
 ///

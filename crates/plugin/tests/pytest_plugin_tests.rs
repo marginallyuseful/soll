@@ -22,6 +22,13 @@ const EMPTY_PYTEST_INI: &str = "[pytest]\n";
 const API_CONFIG: &str = "services/api/pytest.ini";
 const API_TEST: &str = "services/api/tests/test_orders.py";
 const WEB_CONFIG: &str = "services/web/pyproject.toml";
+const NESTED_CONFIGS: [(&str, &str); 5] = [
+    ("pytest.ini", EMPTY_PYTEST_INI),
+    ("conftest.py", EMPTY),
+    ("tests/test_root.py", PASSING_TEST),
+    ("sub/pytest.ini", EMPTY_PYTEST_INI),
+    ("sub/tests/test_x.py", PASSING_TEST),
+];
 const TWO_PROJECTS: [(&str, &str); 5] = [
     (API_CONFIG, EMPTY_PYTEST_INI),
     (API_TEST, PASSING_TEST),
@@ -81,7 +88,7 @@ fn targets_of(result: &GraphBuildResult, importer: &str) -> Vec<String> {
     targets
 }
 
-fn test_mark(result: &GraphBuildResult, path: &str) -> Option<String> {
+fn test_mark(result: &GraphBuildResult, path: &str) -> Option<Vec<String>> {
     result
         .graph
         .nodes()
@@ -331,7 +338,7 @@ fn doctest_txt_is_test_node() {
 
     assert_eq!(
         test_mark(&result, "docs/test_usage.txt"),
-        Some(String::new())
+        Some(vec![String::new()])
     );
     assert_eq!(targets_of(&result, "docs/test_usage.txt"), ["conftest.py"]);
     assert_eq!(test_mark(&result, "docs/notes.txt"), None);
@@ -349,16 +356,94 @@ fn test_imports_a_module_next_to_it_without_an_init_file() {
 }
 
 #[test]
-fn test_mark_is_the_rootdir_of_the_project() {
+fn test_mark_has_the_rootdir_of_each_run_that_collects_the_test() {
     let result = build(&TWO_PROJECTS);
 
     assert_eq!(
         test_mark(&result, API_TEST),
-        Some("services/api".to_string())
+        Some(vec![String::new(), "services/api".to_string()])
     );
     assert_eq!(config_mark(&result, API_CONFIG), Some(true));
     assert_eq!(config_mark(&result, WEB_CONFIG), Some(true));
     assert_eq!(targets_of(&result, API_TEST), [API_CONFIG]);
+}
+
+#[test]
+fn test_mark_has_the_rootdir_of_each_config_above_the_test() {
+    let result = build(&NESTED_CONFIGS);
+
+    assert_eq!(
+        test_mark(&result, "sub/tests/test_x.py"),
+        Some(vec![String::new(), "sub".to_string()])
+    );
+    assert_eq!(
+        test_mark(&result, "tests/test_root.py"),
+        Some(vec![String::new()])
+    );
+}
+
+#[test]
+fn test_mark_has_no_rootdir_of_a_config_above_whose_run_does_not_collect_the_test() {
+    let result = build(&[
+        ("pytest.ini", "[pytest]\ntestpaths = tests\n"),
+        ("tests/test_root.py", PASSING_TEST),
+        ("sub/pytest.ini", EMPTY_PYTEST_INI),
+        ("sub/tests/test_x.py", PASSING_TEST),
+    ]);
+
+    assert_eq!(
+        test_mark(&result, "sub/tests/test_x.py"),
+        Some(vec!["sub".to_string()])
+    );
+    assert_eq!(
+        test_mark(&result, "tests/test_root.py"),
+        Some(vec![String::new()])
+    );
+}
+
+#[test]
+fn test_mark_has_no_root_rootdir_for_a_file_that_only_a_nested_config_collects() {
+    let result = build(&[
+        ("sub/pytest.ini", "[pytest]\npython_files = check_*.py\n"),
+        ("sub/check_x.py", PASSING_TEST),
+    ]);
+
+    assert_eq!(
+        test_mark(&result, "sub/check_x.py"),
+        Some(vec!["sub".to_string()])
+    );
+}
+
+#[test]
+fn test_mark_has_no_rootdir_of_an_unparsed_config() {
+    let result = build(&[
+        ("pytest.ini", "addopts = -q\n"),
+        ("sub/pytest.ini", EMPTY_PYTEST_INI),
+        ("sub/tests/test_x.py", PASSING_TEST),
+    ]);
+
+    assert_eq!(config_mark(&result, "pytest.ini"), Some(false));
+    assert_eq!(
+        test_mark(&result, "sub/tests/test_x.py"),
+        Some(vec!["sub".to_string()])
+    );
+}
+
+#[test]
+fn test_below_an_unparsed_config_keeps_the_rootdir_of_a_parsed_config_above_it() {
+    let result = build(&[
+        ("pytest.ini", EMPTY_PYTEST_INI),
+        ("sub/pytest.ini", "addopts = -q\n"),
+        ("sub/tests/test_x.py", PASSING_TEST),
+        ("sub/app.py", MODULE),
+    ]);
+
+    assert_eq!(config_mark(&result, "sub/pytest.ini"), Some(false));
+    assert_eq!(
+        test_mark(&result, "sub/tests/test_x.py"),
+        Some(vec![String::new()])
+    );
+    assert_eq!(test_mark(&result, "sub/app.py"), None);
 }
 
 #[test]
@@ -412,17 +497,79 @@ fn projection_has_one_entry_per_project_with_paths_relative_to_the_rootdir() {
             "runAll": false,
             "projects": [
                 {
-                    "rootdir": "services/api",
-                    "config": API_CONFIG,
+                    "rootdir": ".",
+                    "config": null,
                     "runAll": false,
-                    "testFiles": ["tests/test_orders.py", "tests/unit/test_tax.py"],
+                    "testFiles": ["services/api/tests/test_orders.py","services/api/tests/unit/test_tax.py"],
+                    "args": ["--rootdir",".","--confcutdir",".","services/api/tests/test_orders.py","services/api/tests/unit/test_tax.py"],
+                    "reasons": [],
+                },
+                {
+                    "rootdir": "services/api",
+                    "config": "services/api/pytest.ini",
+                    "runAll": false,
+                    "testFiles": ["tests/test_orders.py","tests/unit/test_tax.py"],
+                    "args": ["-c","services/api/pytest.ini","--rootdir","services/api","--confcutdir","services/api","services/api/tests/test_orders.py","services/api/tests/unit/test_tax.py"],
                     "reasons": [],
                 },
                 {
                     "rootdir": "services/web",
-                    "config": WEB_CONFIG,
+                    "config": "services/web/pyproject.toml",
                     "runAll": false,
                     "testFiles": [],
+                    "args": ["-c","services/web/pyproject.toml","--rootdir","services/web","--confcutdir","services/web"],
+                    "reasons": [],
+                },
+            ],
+        })
+    );
+}
+
+#[test]
+fn projection_lists_a_test_in_the_entry_of_each_config_above_it() {
+    let result = build(&NESTED_CONFIGS);
+
+    assert_eq!(
+        projection(&result, &["conftest.py"]),
+        json!({
+            "runAll": false,
+            "projects": [
+                {
+                    "rootdir": ".",
+                    "config": "pytest.ini",
+                    "runAll": false,
+                    "testFiles": ["sub/tests/test_x.py","tests/test_root.py"],
+                    "args": ["-c","pytest.ini","--rootdir",".","--confcutdir",".","sub/tests/test_x.py","tests/test_root.py"],
+                    "reasons": [],
+                },
+                {
+                    "rootdir": "sub",
+                    "config": "sub/pytest.ini",
+                    "runAll": false,
+                    "testFiles": ["tests/test_x.py"],
+                    "args": ["-c","sub/pytest.ini","--rootdir","sub","--confcutdir","sub","sub/tests/test_x.py"],
+                    "reasons": [],
+                },
+            ],
+        })
+    );
+}
+
+#[test]
+fn projection_without_a_config_has_no_config_argument() {
+    let result = build(&[("tests/test_a.py", PASSING_TEST)]);
+
+    assert_eq!(
+        projection(&result, &["tests/test_a.py"]),
+        json!({
+            "runAll": false,
+            "projects": [
+                {
+                    "rootdir": ".",
+                    "config": null,
+                    "runAll": false,
+                    "testFiles": ["tests/test_a.py"],
+                    "args": ["--rootdir",".","--confcutdir",".","tests/test_a.py"],
                     "reasons": [],
                 },
             ],
@@ -447,10 +594,10 @@ fn projection_runs_all_tests_of_each_project_for_each_changed_path_without_a_nod
         assert_eq!(data["runAll"], true, "{deleted}");
         assert_eq!(
             rootdirs(&data),
-            ["services/api", "services/web"],
+            [".", "services/api", "services/web"],
             "{deleted}"
         );
-        for rootdir in ["services/api", "services/web"] {
+        for rootdir in [".", "services/api", "services/web"] {
             assert_eq!(project(&data, rootdir)["runAll"], true, "{deleted}");
             assert_eq!(project(&data, rootdir)["reasons"], reasons, "{deleted}");
         }
@@ -476,10 +623,19 @@ fn projection_lists_each_changed_path_without_a_node_in_each_project() {
             "runAll": true,
             "projects": [
                 {
+                    "rootdir": ".",
+                    "config": null,
+                    "runAll": true,
+                    "testFiles": ["services/api/tests/test_orders.py"],
+                    "args": ["--rootdir",".","--confcutdir","."],
+                    "reasons": reasons,
+                },
+                {
                     "rootdir": "services/api",
                     "config": API_CONFIG,
                     "runAll": true,
                     "testFiles": ["tests/test_orders.py"],
+                    "args": ["-c","services/api/pytest.ini","--rootdir","services/api","--confcutdir","services/api","services/api"],
                     "reasons": reasons,
                 },
                 {
@@ -487,6 +643,7 @@ fn projection_lists_each_changed_path_without_a_node_in_each_project() {
                     "config": WEB_CONFIG,
                     "runAll": true,
                     "testFiles": [],
+                    "args": ["-c","services/web/pyproject.toml","--rootdir","services/web","--confcutdir","services/web","services/web"],
                     "reasons": reasons,
                 },
             ],
@@ -515,13 +672,16 @@ fn projection_runs_all_tests_of_a_project_with_an_unparsed_config() {
         projection(&result, &[]),
         json!({
             "runAll": true,
-            "projects": [{
-                "rootdir": "",
-                "config": "pytest.ini",
-                "runAll": true,
-                "testFiles": [],
-                "reasons": [{"kind": "unparsedConfig", "path": "pytest.ini"}],
-            }],
+            "projects": [
+                {
+                    "rootdir": ".",
+                    "config": "pytest.ini",
+                    "runAll": true,
+                    "testFiles": [],
+                    "args": ["-c","pytest.ini","--rootdir",".","--confcutdir","."],
+                    "reasons": [{"kind": "unparsedConfig", "path": "pytest.ini"}],
+                },
+            ],
         })
     );
 }

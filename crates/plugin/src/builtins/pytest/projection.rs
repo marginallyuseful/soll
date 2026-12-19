@@ -1,4 +1,8 @@
 //! The `soll affected pytest` projection: the test files to run for each pytest project.
+//!
+//! One entry is one pytest run with one config. `args` has the arguments of that run for the
+//! repository root as the working directory. It names the config, the rootdir and the confcutdir,
+//! because pytest takes them from the config that is nearest to a test file argument.
 
 use std::collections::BTreeMap;
 
@@ -9,6 +13,11 @@ use soll_graph::types::FileNode;
 
 use super::{parent, PYTEST_CONFIG_PARSED, PYTEST_TEST};
 use crate::traits::ProjectionContext;
+
+const CONFIG_OPTION: &str = "-c";
+const ROOTDIR_OPTION: &str = "--rootdir";
+const CONFCUTDIR_OPTION: &str = "--confcutdir";
+const REPOSITORY_ROOT_ARGUMENT: &str = ".";
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -24,6 +33,7 @@ struct Project {
     config: Option<String>,
     run_all: bool,
     test_files: Vec<String>,
+    args: Vec<String>,
     reasons: Vec<RunAllReason>,
 }
 
@@ -37,18 +47,46 @@ enum RunAllReason {
 #[derive(Default)]
 struct Selection {
     config: Option<String>,
-    test_files: Vec<String>,
+    affected_tests: Vec<String>,
     reasons: Vec<RunAllReason>,
 }
 
 impl From<(String, Selection)> for Project {
     fn from((rootdir, mut selection): (String, Selection)) -> Self {
-        selection.test_files.sort_unstable();
+        selection.affected_tests.sort_unstable();
+        let run_all = !selection.reasons.is_empty();
+        let rootdir_argument = if rootdir.is_empty() {
+            REPOSITORY_ROOT_ARGUMENT.to_string()
+        } else {
+            rootdir.clone()
+        };
+
+        let mut args = Vec::new();
+        if let Some(config) = &selection.config {
+            args.extend([CONFIG_OPTION.to_string(), config.clone()]);
+        }
+        args.extend([
+            ROOTDIR_OPTION.to_string(),
+            rootdir_argument.clone(),
+            CONFCUTDIR_OPTION.to_string(),
+            rootdir_argument.clone(),
+        ]);
+        if !run_all {
+            args.extend(selection.affected_tests.iter().cloned());
+        } else if !rootdir.is_empty() {
+            args.push(rootdir.clone());
+        }
+
         Self {
-            rootdir,
+            test_files: selection
+                .affected_tests
+                .iter()
+                .map(|path| below(path, &rootdir).to_string())
+                .collect(),
+            rootdir: rootdir_argument,
             config: selection.config,
-            run_all: !selection.reasons.is_empty(),
-            test_files: selection.test_files,
+            run_all,
+            args,
             reasons: selection.reasons,
         }
     }
@@ -94,13 +132,14 @@ fn add_governing_config(selections: &mut Selections, node: &FileNode) {
 }
 
 fn add_test_file(selections: &mut Selections, node: &FileNode, affected: &AffectedSet) {
-    let Some(rootdir) = node.annotations.get(&PYTEST_TEST) else {
-        return;
-    };
-    let test_file = below(node.path.as_str(), &rootdir).to_string();
-    let selection = selections.entry(rootdir).or_default();
-    if affected.is_affected(node.file_id) {
-        selection.test_files.push(test_file);
+    let rootdirs = node.annotations.get(&PYTEST_TEST).unwrap_or_default();
+    for rootdir in rootdirs {
+        let selection = selections.entry(rootdir).or_default();
+        if affected.is_affected(node.file_id) {
+            selection
+                .affected_tests
+                .push(node.path.as_str().to_string());
+        }
     }
 }
 
