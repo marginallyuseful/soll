@@ -51,7 +51,7 @@ impl SpecifierReducer for ExternalFallbackReducer {
     /// This reducer runs only when no earlier reducer found a file. A commit
     /// that adds the file must give an earlier reducer the chance to resolve
     /// the specifier, so a cached classification is valid only while no file
-    /// changed.
+    /// changed. An exact manifest hit with a dirty tree is the exception.
     fn cache_scope(&self) -> CacheScope {
         CacheScope::Global
     }

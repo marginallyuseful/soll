@@ -52,7 +52,8 @@ impl SpecifierReducer for WorkspaceReducer {
     /// the discovered file set: subpath probing, the exact-target rule and the
     /// source-entry fallbacks all ask which files exist. A commit that adds,
     /// moves or deletes a file can change the result without a `package.json`
-    /// change, so a cached result is valid only while no file changed.
+    /// change, so a cached result is valid only while no file changed. An exact
+    /// manifest hit with a dirty tree is the exception.
     fn cache_scope(&self) -> CacheScope {
         CacheScope::Global
     }
