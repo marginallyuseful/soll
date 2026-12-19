@@ -41,9 +41,16 @@ export const PYTEST_MOCK_PIN = "pytest-mock==3.15.1";
 
 /**
  * The subprojects that uv installs as editable, so a mutation of their source applies:
- * a `pytest11` entry point in `pyproject.toml`, one in `setup.py`, and a src layout that only the build config names.
+ * a `pytest11` entry point in `pyproject.toml`, in `setup.py`, in `[tool.poetry.plugins]` and in `setup.cfg`,
+ * and a src layout that only the build config names.
  */
-export const EDITABLE_PROJECTS = ["./localplug", "./setuppy_plug", "./buildsrc"];
+export const EDITABLE_PROJECTS = [
+  "./localplug",
+  "./setuppy_plug",
+  "./buildsrc",
+  "./poetryplug",
+  "./cfgplug",
+];
 
 const DEFAULT_TIMEOUT_SECONDS = 120;
 const FIXTURE_DIR = resolve(

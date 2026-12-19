@@ -856,6 +856,19 @@ describe("listTestFiles: python_files", () => {
   });
 });
 
+describe("listTestFiles: -o python_files in addopts", () => {
+  test("pytest ignores an -o override in addopts, so python_files of the config stays", () => {
+    const repo = tempDir();
+    writeTree(repo, {
+      "pyproject.toml":
+        '[tool.pytest.ini_options]\npython_files = ["test_*.py"]\naddopts = "-q -o python_files=check_*.py"\n',
+      "tests/check_a.py": "",
+      "tests/test_b.py": "",
+    });
+    expect(driver.listTestFiles(repo)).toEqual(["tests/test_b.py"]);
+  });
+});
+
 describe("listTestFiles: --doctest-modules", () => {
   test("lists each .py file under the test roots, conftest.py included", () => {
     const repo = tempDir();
@@ -984,7 +997,13 @@ describe("pytestCommand: pins and plugins", () => {
   test("installs each subproject as editable", () => {
     const cmd = driver.pytestCommand("/x.xml");
     const editables = cmd.flatMap((arg, i) => (cmd[i - 1] === "--with-editable" ? [arg] : []));
-    expect(editables).toEqual(["./localplug", "./setuppy_plug", "./buildsrc"]);
+    expect(editables).toEqual([
+      "./localplug",
+      "./setuppy_plug",
+      "./buildsrc",
+      "./poetryplug",
+      "./cfgplug",
+    ]);
   });
 });
 
