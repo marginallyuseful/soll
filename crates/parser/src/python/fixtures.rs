@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use soll_core::Annotations;
 use tree_sitter::Node;
 
-use super::analysis::{Analysis, Binding, ScopeKind, ScopeRef};
+use super::analysis::{is_exactly, Analysis, Binding, ScopeKind, ScopeRef};
 use super::paths::PathEval;
 use super::syntax::{is_comprehension, named_children, text, unwrap_parentheses, Args};
 use super::{
@@ -13,12 +13,16 @@ use super::{
 
 const FIXTURE_DECORATORS: &[&str] = &["fixture", "yield_fixture"];
 
+const LINK_METHODS: &[&str] = &["symlink_to", "hardlink_to"];
+
+const LINK_FUNCTIONS: &[&[&str]] = &[&["os", "symlink"], &["os", "link"]];
+
 const NESTED_SCOPES: &[&str] = &["function_definition", "lambda", "class_definition"];
 
 /// The fixture definitions and parametrize names of one file.
 /// The taint step joins them over all files to decide on [`PythonSiteClass::FixtureParam`] sites.
 pub(super) struct FixtureFacts {
-    definitions: HashMap<String, Vec<PythonFixtureValue>>,
+    definitions: HashMap<String, Vec<(usize, PythonFixtureValue)>>,
     parametrized: Vec<String>,
     computed_names: bool,
 }
@@ -29,7 +33,13 @@ impl FixtureFacts {
             let encoded: HashMap<String, Vec<String>> = self
                 .definitions
                 .into_iter()
-                .map(|(name, values)| (name, values.iter().map(|value| value.encode()).collect()))
+                .map(|(name, mut values)| {
+                    values.sort_by_key(|(start, _)| *start);
+                    (
+                        name,
+                        values.iter().map(|(_, value)| value.encode()).collect(),
+                    )
+                })
                 .collect();
             annotations.set(&PYTHON_FIXTURES, &encoded);
         }
@@ -61,7 +71,8 @@ impl<'t> Analysis<'t> {
                 "function_definition" => match self.fixture_name(node) {
                     Some(FixtureName::Literal(name)) => {
                         let value = self.fixture_value(node);
-                        facts.definitions.entry(name).or_default().push(value);
+                        let definition = (node.start_byte(), value);
+                        facts.definitions.entry(name).or_default().push(definition);
                     }
                     Some(FixtureName::Computed) => facts.computed_names = true,
                     None => {}
@@ -93,7 +104,10 @@ impl<'t> Analysis<'t> {
             return None;
         }
         self.fixture_name(function.node)?;
-        let module_fixtures = self.module_fixture_names(chain.first()?.node);
+        let module = chain.first()?.node;
+        let module_fixtures = self
+            .module_fixture_names
+            .get_or_init(|| self.scan_module_fixture_names(module));
         let function_name = text(function.node.child_by_field_name("name")?, self.source);
         self.requested_parameters(function.node)
             .into_iter()
@@ -168,6 +182,9 @@ impl<'t> Analysis<'t> {
     }
 
     fn fixture_value(&self, function: Node<'t>) -> PythonFixtureValue {
+        if creates_a_link(function, self) {
+            return PythonFixtureValue::Other;
+        }
         let chain = scope_chain(function);
         let requested = self.requested_parameters(function);
         let values: Vec<PythonFixtureValue> = produced_values(function)
@@ -209,6 +226,22 @@ impl<'t> Analysis<'t> {
         }
     }
 
+    fn is_link_call(&self, call: Node<'t>) -> bool {
+        let Some(function) = call.child_by_field_name("function") else {
+            return false;
+        };
+        let is_link_method = function.kind() == "attribute"
+            && function
+                .child_by_field_name("attribute")
+                .is_some_and(|method| LINK_METHODS.contains(&text(method, self.source)));
+        is_link_method
+            || self.dotted_names(function).is_some_and(|names| {
+                LINK_FUNCTIONS
+                    .iter()
+                    .any(|expected| is_exactly(&names, expected))
+            })
+    }
+
     fn with_temporary_parameter<R>(
         &self,
         function: Node<'t>,
@@ -247,7 +280,7 @@ impl<'t> Analysis<'t> {
             .collect()
     }
 
-    fn module_fixture_names(&self, root: Node<'t>) -> HashSet<String> {
+    fn scan_module_fixture_names(&self, root: Node<'t>) -> HashSet<String> {
         named_children(root)
             .into_iter()
             .filter(|statement| statement.kind() == "decorated_definition")
@@ -324,6 +357,20 @@ fn produced_values(function: Node<'_>) -> Vec<Option<Node<'_>>> {
         values.push(None);
     }
     values
+}
+
+fn creates_a_link<'t>(function: Node<'t>, analysis: &Analysis<'t>) -> bool {
+    let mut pending: Vec<Node<'t>> = function.child_by_field_name("body").into_iter().collect();
+    while let Some(node) = pending.pop() {
+        if NESTED_SCOPES.contains(&node.kind()) {
+            continue;
+        }
+        if node.kind() == "call" && analysis.is_link_call(node) {
+            return true;
+        }
+        pending.extend(named_children(node));
+    }
+    false
 }
 
 fn root_of(node: Node<'_>) -> Node<'_> {

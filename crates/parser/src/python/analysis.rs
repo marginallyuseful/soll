@@ -1,4 +1,4 @@
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{HashMap, HashSet};
 
 use tree_sitter::Node;
@@ -117,6 +117,7 @@ pub(super) struct Analysis<'t> {
     pub(super) frames: RefCell<Vec<Frame<'t>>>,
     pub(super) path_memo: NameMemo<'t, PathEval>,
     pub(super) derivation_memo: NameMemo<'t, Derivation>,
+    pub(super) module_fixture_names: OnceCell<HashSet<String>>,
     cuts: Cell<usize>,
     binding_visits: Cell<usize>,
 }
@@ -151,6 +152,7 @@ impl<'t> Analysis<'t> {
             frames: RefCell::new(Vec::new()),
             path_memo: NameMemo::default(),
             derivation_memo: NameMemo::default(),
+            module_fixture_names: OnceCell::new(),
             cuts: Cell::new(0),
             binding_visits: Cell::new(0),
         };

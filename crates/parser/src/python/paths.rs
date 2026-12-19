@@ -16,6 +16,7 @@ const PATH_CONSTRUCTORS: &[&str] = &["Path", "PurePath", "PosixPath", "PurePosix
 pub(super) struct PathValue {
     pub(super) anchor: PythonPathAnchor,
     segments: Vec<String>,
+    absolute: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,7 +60,17 @@ impl PathValue {
         Self {
             anchor,
             segments: Vec::new(),
+            absolute: false,
         }
+    }
+
+    fn made_absolute(mut self) -> Self {
+        self.absolute = true;
+        self
+    }
+
+    fn replaces_a_join_base(&self) -> bool {
+        self.absolute || self.anchor != PythonPathAnchor::Cwd
     }
 
     fn joined(mut self, relative: &str) -> Self {
@@ -363,9 +374,7 @@ impl<'t> Analysis<'t> {
     fn join_known(result: PathEval, next: PathEval) -> PathEval {
         match (result, next) {
             (_, PathEval::External) => PathEval::External,
-            (_, PathEval::Repo(part)) if part.anchor != PythonPathAnchor::Cwd => {
-                PathEval::Repo(part)
-            }
+            (_, PathEval::Repo(part)) if part.replaces_a_join_base() => PathEval::Repo(part),
             (_, PathEval::Unknown) => PathEval::Unknown,
             (PathEval::External, PathEval::Repo(_)) => PathEval::External,
             (PathEval::Repo(base), PathEval::Repo(part)) => {
@@ -417,10 +426,16 @@ impl<'t> Analysis<'t> {
             if ends_with(&names, &["path", "dirname"]) {
                 return self.single_operand(&args, chain, depth, |value| value.parent(1));
             }
-            if ends_with(&names, &["path", "abspath"])
-                || is_exactly(&names, &["str"])
-                || ends_with(&names, &["os", "fspath"])
+            if self.is_working_directory_call(&names)
+                && !args.opaque
+                && args.positional_count() == 0
             {
+                return PathEval::Repo(PathValue::new(PythonPathAnchor::Cwd).made_absolute());
+            }
+            if ends_with(&names, &["path", "abspath"]) {
+                return self.single_operand(&args, chain, depth, PathValue::made_absolute);
+            }
+            if is_exactly(&names, &["str"]) || ends_with(&names, &["os", "fspath"]) {
                 return self.single_operand(&args, chain, depth, |value| value);
             }
         }
@@ -440,7 +455,7 @@ impl<'t> Analysis<'t> {
             (_, "symlink_to" | "hardlink_to") => PathEval::Unknown,
             (base, "joinpath") if !args.opaque => self.join_values(base, operands(0).into_iter()),
             (PathEval::External, _) => PathEval::External,
-            (PathEval::Repo(value), "resolve") => PathEval::Repo(value),
+            (PathEval::Repo(value), "resolve") => PathEval::Repo(value.made_absolute()),
             _ => PathEval::Unknown,
         }
     }
@@ -467,6 +482,14 @@ impl<'t> Analysis<'t> {
         };
         PATH_CONSTRUCTORS.contains(&last.as_str())
             && (names.len() == 1 || ends_with(names, &["pathlib", last.as_str()]))
+    }
+
+    fn is_working_directory_call(&self, names: &[String]) -> bool {
+        match names.split_last() {
+            Some((last, receiver)) if last == "cwd" => self.is_path_constructor(receiver),
+            Some((last, receiver)) if last == "getcwd" => is_exactly(receiver, &["os"]),
+            _ => false,
+        }
     }
 
     pub(super) fn is_path_like(
@@ -724,6 +747,7 @@ impl<'t> Analysis<'t> {
         };
         for operand in rest {
             match self.eval_path(*operand, chain, depth + 1) {
+                PathEval::Repo(part) if part.absolute => base = part,
                 PathEval::Repo(part) if part.anchor == PythonPathAnchor::Cwd => {
                     base = base.joined(&part.relative_path());
                 }
