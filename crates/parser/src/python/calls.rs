@@ -1042,7 +1042,7 @@ impl<'t> Extractor<'_, 't> {
         } else {
             vec![PathItem::Expression(value)]
         };
-        let mut has_unknown = false;
+        let mut unknown_classes = Vec::new();
         for item in items {
             match item {
                 PathItem::Expression(expression) => {
@@ -1051,14 +1051,20 @@ impl<'t> Extractor<'_, 't> {
                             self.push_path_ref(node, PythonPathKind::SysPathInsert, &path)
                         }
                         PathEval::External => {}
-                        PathEval::Unknown => has_unknown = true,
+                        PathEval::Unknown => unknown_classes
+                            .push(self.analysis.fixture_param_class(expression, chain)),
                     }
                 }
-                PathItem::Opaque => has_unknown = true,
+                PathItem::Opaque => unknown_classes.push(None),
             }
         }
-        if has_unknown {
+        if unknown_classes.contains(&None) {
             self.push_site(node, PythonSiteKind::SysPathEdit, None);
+            return;
+        }
+        unknown_classes.dedup();
+        for class in unknown_classes {
+            self.push_site(node, PythonSiteKind::SysPathEdit, class);
         }
     }
 

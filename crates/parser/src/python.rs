@@ -8,6 +8,7 @@ mod calls;
 mod commands;
 mod derivation;
 mod extract;
+mod fixtures;
 mod helpers;
 mod imports;
 mod literals;
@@ -17,7 +18,7 @@ mod resources;
 mod syntax;
 mod values;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use soll_core::annotations::{AnnotationKey, TypeTag};
@@ -144,6 +145,40 @@ pub enum PythonSiteClass {
         prefix: Option<PythonPathBase>,
     },
     Unbounded,
+    FixtureParam {
+        function: String,
+        parameter: String,
+    },
+}
+
+/// The value that one fixture definition gives, as stored in [`PYTHON_FIXTURES`].
+///
+/// `Parameter` names a parameter of the fixture that pytest fills with the fixture of that name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PythonFixtureValue {
+    Temporary,
+    Parameter(String),
+    Other,
+}
+
+const FIXTURE_PARAMETER_PREFIX: &str = "parameter:";
+
+impl PythonFixtureValue {
+    pub fn encode(&self) -> String {
+        match self {
+            PythonFixtureValue::Temporary => "temporary".to_string(),
+            PythonFixtureValue::Parameter(name) => format!("{FIXTURE_PARAMETER_PREFIX}{name}"),
+            PythonFixtureValue::Other => "other".to_string(),
+        }
+    }
+
+    pub fn decode(encoded: &str) -> Self {
+        match encoded.strip_prefix(FIXTURE_PARAMETER_PREFIX) {
+            Some(name) => PythonFixtureValue::Parameter(name.to_string()),
+            None if encoded == "temporary" => PythonFixtureValue::Temporary,
+            None => PythonFixtureValue::Other,
+        }
+    }
 }
 
 /// One unanalysable site with its span and 1-based line and column.
@@ -193,6 +228,18 @@ pub const PYTHON_SITES: AnnotationKey<Vec<PythonSite>> =
 /// Annotation key for the module-level `pytest_*` function names. Absent when the file has none.
 pub const PYTHON_HOOKS: AnnotationKey<Vec<String>> =
     AnnotationKey::new("python.hooks", TypeTag::VecString);
+
+/// Annotation key for the fixture definitions: each fixture name with the encoded [`PythonFixtureValue`] of each definition.
+pub const PYTHON_FIXTURES: AnnotationKey<HashMap<String, Vec<String>>> =
+    AnnotationKey::new("python.fixtures", TypeTag::HashMapStringVecString);
+
+/// Annotation key for the argument names of the parametrize calls and marks. Absent when the file has none.
+pub const PYTHON_PARAMETRIZED: AnnotationKey<Vec<String>> =
+    AnnotationKey::new("python.parametrized", TypeTag::VecString);
+
+/// Annotation key set to `true` when a parametrize call or a fixture `name=` argument is computed.
+pub const PYTHON_COMPUTED_FIXTURE_NAMES: AnnotationKey<bool> =
+    AnnotationKey::new("python.computed_fixture_names", TypeTag::Bool);
 
 /// Annotation key set to `true` when the module has a top-level `if __name__ == "__main__":` block.
 pub const PYTHON_SCRIPT: AnnotationKey<bool> = AnnotationKey::new("python.script", TypeTag::Bool);
@@ -272,6 +319,7 @@ impl LanguageParser for PythonParser {
         let test_literals = literals::test_literals(root, source);
         let hooks = pytest_hooks(root, source);
         let is_script = has_main_guard(root, source);
+        let fixture_facts = extractor.analysis.fixture_facts(root);
         parsed.imports = extractor.imports;
         set_if_not_empty(
             &mut parsed.annotations,
@@ -308,6 +356,7 @@ impl LanguageParser for PythonParser {
         if is_script {
             parsed.annotations.set(&PYTHON_SCRIPT, &true);
         }
+        fixture_facts.annotate(&mut parsed.annotations);
         parsed
     }
 }

@@ -1,0 +1,355 @@
+use std::collections::{HashMap, HashSet};
+
+use soll_core::Annotations;
+use tree_sitter::Node;
+
+use super::analysis::{Analysis, Binding, ScopeKind, ScopeRef};
+use super::paths::PathEval;
+use super::syntax::{is_comprehension, named_children, text, unwrap_parentheses, Args};
+use super::{
+    PythonFixtureValue, PythonSiteClass, PYTHON_COMPUTED_FIXTURE_NAMES, PYTHON_FIXTURES,
+    PYTHON_PARAMETRIZED,
+};
+
+const FIXTURE_DECORATORS: &[&str] = &["fixture", "yield_fixture"];
+
+const NESTED_SCOPES: &[&str] = &["function_definition", "lambda", "class_definition"];
+
+/// The fixture definitions and parametrize names of one file.
+/// The taint step joins them over all files to decide on [`PythonSiteClass::FixtureParam`] sites.
+pub(super) struct FixtureFacts {
+    definitions: HashMap<String, Vec<PythonFixtureValue>>,
+    parametrized: Vec<String>,
+    computed_names: bool,
+}
+
+impl FixtureFacts {
+    pub(super) fn annotate(self, annotations: &mut Annotations) {
+        if !self.definitions.is_empty() {
+            let encoded: HashMap<String, Vec<String>> = self
+                .definitions
+                .into_iter()
+                .map(|(name, values)| (name, values.iter().map(|value| value.encode()).collect()))
+                .collect();
+            annotations.set(&PYTHON_FIXTURES, &encoded);
+        }
+        if !self.parametrized.is_empty() {
+            annotations.set(&PYTHON_PARAMETRIZED, &self.parametrized);
+        }
+        if self.computed_names {
+            annotations.set(&PYTHON_COMPUTED_FIXTURE_NAMES, &true);
+        }
+    }
+}
+
+enum FixtureName {
+    Literal(String),
+    Computed,
+}
+
+impl<'t> Analysis<'t> {
+    pub(super) fn fixture_facts(&self, root: Node<'t>) -> FixtureFacts {
+        let mut facts = FixtureFacts {
+            definitions: HashMap::new(),
+            parametrized: Vec::new(),
+            computed_names: false,
+        };
+        let mut pending = vec![root];
+        while let Some(node) = pending.pop() {
+            pending.extend(named_children(node));
+            match node.kind() {
+                "function_definition" => match self.fixture_name(node) {
+                    Some(FixtureName::Literal(name)) => {
+                        let value = self.fixture_value(node);
+                        facts.definitions.entry(name).or_default().push(value);
+                    }
+                    Some(FixtureName::Computed) => facts.computed_names = true,
+                    None => {}
+                },
+                "call" if self.is_parametrize_call(node) => match self.parametrize_names(node) {
+                    Some(names) => facts.parametrized.extend(names),
+                    None => facts.computed_names = true,
+                },
+                "call" if self.is_undecorated_fixture_call(node) => facts.computed_names = true,
+                _ => {}
+            }
+        }
+        facts
+    }
+
+    /// Gives the site class of a path that is temporary when one fixture parameter is a temporary path.
+    /// The module must be a conftest.py or a test module, because a later plugin can override a plugin fixture.
+    /// The parameter must have no default, and a module-level fixture of the same name must exist.
+    pub(super) fn fixture_param_class(
+        &self,
+        expression: Node<'t>,
+        chain: &[ScopeRef<'t>],
+    ) -> Option<PythonSiteClass> {
+        if !self.is_conftest_or_test_module() {
+            return None;
+        }
+        let function = *chain.last()?;
+        if function.kind != ScopeKind::Function || function.node.kind() != "function_definition" {
+            return None;
+        }
+        self.fixture_name(function.node)?;
+        let module_fixtures = self.module_fixture_names(chain.first()?.node);
+        let function_name = text(function.node.child_by_field_name("name")?, self.source);
+        self.requested_parameters(function.node)
+            .into_iter()
+            .filter(|parameter| module_fixtures.contains(*parameter))
+            .find(|parameter| {
+                self.with_temporary_parameter(function.node, parameter, || {
+                    self.eval_path(expression, chain, 0) == PathEval::External
+                })
+            })
+            .map(|parameter| PythonSiteClass::FixtureParam {
+                function: function_name.to_string(),
+                parameter: parameter.to_string(),
+            })
+    }
+
+    fn is_conftest_or_test_module(&self) -> bool {
+        let name = self.file_name.as_str();
+        name == "conftest.py"
+            || (name.starts_with("test_") && name.ends_with(".py"))
+            || name.ends_with("_test.py")
+    }
+
+    fn fixture_name(&self, function: Node<'t>) -> Option<FixtureName> {
+        let decorated = function
+            .parent()
+            .filter(|parent| parent.kind() == "decorated_definition")?;
+        let decorator = named_children(decorated)
+            .into_iter()
+            .filter(|child| child.kind() == "decorator")
+            .filter_map(|decorator| named_children(decorator).into_iter().next())
+            .find(|expression| self.is_fixture_decorator(*expression))?;
+        let default_name = || {
+            let name = function.child_by_field_name("name")?;
+            Some(FixtureName::Literal(text(name, self.source).to_string()))
+        };
+        if decorator.kind() != "call" {
+            return default_name();
+        }
+        let args = Args::of(decorator, self.source);
+        if args.opaque {
+            return Some(FixtureName::Computed);
+        }
+        let Some(name) = args.get(usize::MAX, "name") else {
+            return default_name();
+        };
+        let chain = [ScopeRef {
+            node: root_of(function),
+            kind: ScopeKind::Module,
+        }];
+        match self.const_string(name, &chain, 0) {
+            Some(name) => Some(FixtureName::Literal(name)),
+            None => Some(FixtureName::Computed),
+        }
+    }
+
+    fn is_undecorated_fixture_call(&self, call: Node<'t>) -> bool {
+        let is_decorator = call
+            .parent()
+            .is_some_and(|parent| parent.kind() == "decorator");
+        !is_decorator && self.is_fixture_decorator(call)
+    }
+
+    fn is_fixture_decorator(&self, expression: Node<'t>) -> bool {
+        let callee = match expression.kind() {
+            "call" => expression.child_by_field_name("function"),
+            _ => Some(expression),
+        };
+        callee
+            .and_then(|callee| self.dotted_names(callee))
+            .and_then(|names| names.last().cloned())
+            .is_some_and(|last| FIXTURE_DECORATORS.contains(&last.as_str()))
+    }
+
+    fn fixture_value(&self, function: Node<'t>) -> PythonFixtureValue {
+        let chain = scope_chain(function);
+        let requested = self.requested_parameters(function);
+        let values: Vec<PythonFixtureValue> = produced_values(function)
+            .into_iter()
+            .map(|value| match value {
+                Some(value) => self.produced_value(value, &chain, &requested),
+                None => PythonFixtureValue::Other,
+            })
+            .collect();
+        match values.split_first() {
+            Some((first, rest)) if rest.iter().all(|value| value == first) => first.clone(),
+            _ => PythonFixtureValue::Other,
+        }
+    }
+
+    fn produced_value(
+        &self,
+        value: Node<'t>,
+        chain: &[ScopeRef<'t>],
+        requested: &[&'t str],
+    ) -> PythonFixtureValue {
+        let value = unwrap_parentheses(value);
+        if value.kind() == "identifier" {
+            let name = text(value, self.source);
+            let is_parameter = matches!(
+                self.lookup(name, chain),
+                Some((depth, [Binding::Param { .. }])) if depth + 1 == chain.len()
+            );
+            if is_parameter && !self.is_reassigned(name) {
+                return match requested.contains(&name) {
+                    true => PythonFixtureValue::Parameter(name.to_string()),
+                    false => PythonFixtureValue::Other,
+                };
+            }
+        }
+        match self.eval_path(value, chain, 0) {
+            PathEval::External => PythonFixtureValue::Temporary,
+            _ => PythonFixtureValue::Other,
+        }
+    }
+
+    fn with_temporary_parameter<R>(
+        &self,
+        function: Node<'t>,
+        parameter: &str,
+        evaluate: impl FnOnce() -> R,
+    ) -> R {
+        let previous = self
+            .temporary_parameter
+            .replace(Some((function.id(), parameter.to_string())));
+        let result = evaluate();
+        self.temporary_parameter.replace(previous);
+        result
+    }
+
+    pub(super) fn is_temporary_parameter(&self, function: Node<'t>, parameter: &str) -> bool {
+        self.temporary_parameter
+            .borrow()
+            .as_ref()
+            .is_some_and(|(id, name)| *id == function.id() && name == parameter)
+    }
+
+    fn requested_parameters(&self, function: Node<'t>) -> Vec<&'t str> {
+        let Some(parameters) = function.child_by_field_name("parameters") else {
+            return Vec::new();
+        };
+        named_children(parameters)
+            .into_iter()
+            .filter_map(|parameter| match parameter.kind() {
+                "identifier" => Some(parameter),
+                "typed_parameter" => named_children(parameter)
+                    .into_iter()
+                    .find(|child| child.kind() == "identifier"),
+                _ => None,
+            })
+            .map(|name| text(name, self.source))
+            .collect()
+    }
+
+    fn module_fixture_names(&self, root: Node<'t>) -> HashSet<String> {
+        named_children(root)
+            .into_iter()
+            .filter(|statement| statement.kind() == "decorated_definition")
+            .filter_map(|statement| statement.child_by_field_name("definition"))
+            .filter_map(|definition| match self.fixture_name(definition) {
+                Some(FixtureName::Literal(name)) => Some(name),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn is_parametrize_call(&self, call: Node<'t>) -> bool {
+        call.child_by_field_name("function")
+            .filter(|function| function.kind() == "attribute")
+            .and_then(|function| function.child_by_field_name("attribute"))
+            .is_some_and(|attribute| text(attribute, self.source) == "parametrize")
+    }
+
+    fn parametrize_names(&self, call: Node<'t>) -> Option<Vec<String>> {
+        let args = Args::of(call, self.source);
+        if args.opaque {
+            return None;
+        }
+        let argnames = unwrap_parentheses(args.get(0, "argnames")?);
+        let chain = [ScopeRef {
+            node: root_of(call),
+            kind: ScopeKind::Module,
+        }];
+        let strings = match argnames.kind() {
+            "list" | "tuple" => named_children(argnames)
+                .into_iter()
+                .map(|name| self.const_string(name, &chain, 0))
+                .collect::<Option<Vec<_>>>()?,
+            _ => vec![self.const_string(argnames, &chain, 0)?],
+        };
+        Some(
+            strings
+                .iter()
+                .flat_map(|names| names.split(','))
+                .map(|name| name.trim().to_string())
+                .filter(|name| !name.is_empty())
+                .collect(),
+        )
+    }
+}
+
+fn produced_values(function: Node<'_>) -> Vec<Option<Node<'_>>> {
+    let mut values = Vec::new();
+    let mut pending = function
+        .child_by_field_name("body")
+        .into_iter()
+        .collect::<Vec<_>>();
+    while let Some(node) = pending.pop() {
+        match node.kind() {
+            kind if NESTED_SCOPES.contains(&kind) => continue,
+            "return_statement" => values.push(named_children(node).into_iter().next()),
+            "yield" => {
+                let is_delegation = node
+                    .child(1)
+                    .is_some_and(|keyword| keyword.kind() == "from");
+                values.push(
+                    named_children(node)
+                        .into_iter()
+                        .next()
+                        .filter(|_| !is_delegation),
+                );
+                continue;
+            }
+            _ => {}
+        }
+        pending.extend(named_children(node));
+    }
+    if values.is_empty() {
+        values.push(None);
+    }
+    values
+}
+
+fn root_of(node: Node<'_>) -> Node<'_> {
+    let mut current = node;
+    while let Some(parent) = current.parent() {
+        current = parent;
+    }
+    current
+}
+
+fn scope_chain(node: Node<'_>) -> Vec<ScopeRef<'_>> {
+    let mut chain = Vec::new();
+    let mut current = Some(node);
+    while let Some(scope) = current {
+        let kind = match scope.kind() {
+            "module" => Some(ScopeKind::Module),
+            "function_definition" | "lambda" => Some(ScopeKind::Function),
+            "class_definition" => Some(ScopeKind::Class),
+            _ if is_comprehension(scope) => Some(ScopeKind::Comprehension),
+            _ => None,
+        };
+        if let Some(kind) = kind {
+            chain.push(ScopeRef { node: scope, kind });
+        }
+        current = scope.parent();
+    }
+    chain.reverse();
+    chain
+}

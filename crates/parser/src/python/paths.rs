@@ -225,6 +225,9 @@ impl<'t> Analysis<'t> {
     }
 
     fn eval_param(&self, function: ScopeRef<'t>, name: &str, depth: usize) -> PathEval {
+        if self.is_temporary_parameter(function.node, name) {
+            return PathEval::External;
+        }
         match self.bound_argument(function, name) {
             Some(argument) => match argument.value {
                 Some(value) => self.at_caller(&argument, || {
