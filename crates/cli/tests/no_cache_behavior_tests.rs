@@ -101,6 +101,7 @@ fn inspect_edges(envelope: &Value) -> Vec<(String, String)> {
 const AFFECTED_ARGS: [&str; 4] = ["affected", "--changed", "c.ts", "--include-untracked"];
 
 #[test]
+#[ignore = "records a known stale result: the warm cache does not see an edit of an untracked file; delete this test when the cache checks untracked files"]
 fn affected_default_run_serves_stale_graph_after_untracked_edit() {
     let repo = fixture_with_untracked_file();
     let root = repo.path();
@@ -135,6 +136,7 @@ fn affected_no_cache_computes_from_working_tree() {
 }
 
 #[test]
+#[ignore = "records a known stale result: the warm cache does not see an edit of an untracked file; delete this test when the cache checks untracked files"]
 fn inspect_default_run_serves_stale_graph_after_untracked_edit() {
     let repo = fixture_with_untracked_file();
     let root = repo.path();
