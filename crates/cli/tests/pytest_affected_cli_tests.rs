@@ -1858,6 +1858,73 @@ fn setup_cfg_change_that_adds_an_entry_points_file_runs_all_tests_of_each_entry(
     assert_each_entry_runs_all_for_the_declaration(&run, manifest);
 }
 
+const MYPLUG_SETUP_CFG_WITH_A_SECOND_PYTEST11: &str = "[metadata]\nname = myplug\n\n[options.entry_points]\npytest11 =\n    myplug = myplug.plugin\n\n[entry_points]\npytest11 =\n    other = other.plugin\n";
+const MYPLUG_SETUP_CFG_WITH_A_CHANGED_SECOND_PYTEST11: &str = "[metadata]\nname = myplug\n\n[options.entry_points]\npytest11 =\n    myplug = myplug.plugin\n\n[entry_points]\npytest11 =\n    other = another.plugin\n";
+const MYPLUG_PYPROJECT_WITH_A_SECOND_PYTEST11: &str = "[project]\nname = \"myplug\"\nversion = \"0.1\"\n\n[project.entry-points.pytest11]\nmyplug = \"myplug.plugin\"\n\n[tool.other]\ngroup = \"pytest11\"\n";
+
+#[test]
+fn setup_cfg_with_a_second_pytest11_runs_all_tests_of_each_entry_for_a_plugin_change() {
+    let manifest = "plugins/myplug/setup.cfg";
+    let repository = plugin_tree_with((manifest, MYPLUG_SETUP_CFG_WITH_A_SECOND_PYTEST11));
+
+    let run = affected_by(repository.path(), PLUGIN_MODULE);
+
+    assert_each_entry_runs_all_with(
+        &run,
+        &json!({"kind": "unreadEntryPoints", "path": manifest}),
+    );
+}
+
+#[test]
+fn pyproject_with_a_second_pytest11_runs_all_tests_of_each_entry_for_a_plugin_change() {
+    let manifest = "plugins/myplug/pyproject.toml";
+    let repository = plugin_tree_with((manifest, MYPLUG_PYPROJECT_WITH_A_SECOND_PYTEST11));
+
+    let run = affected_by(repository.path(), PLUGIN_MODULE);
+
+    assert_each_entry_runs_all_with(
+        &run,
+        &json!({"kind": "unreadEntryPoints", "path": manifest}),
+    );
+}
+
+#[test]
+fn setup_cfg_with_one_read_pytest11_gives_each_entry_the_tests_that_load_the_plugin() {
+    let repository = plugin_tree_with((
+        "plugins/myplug/setup.cfg",
+        MYPLUG_SETUP_CFG_WITH_ENTRY_POINT,
+    ));
+
+    let run = affected_by(repository.path(), PLUGIN_MODULE);
+
+    assert_eq!(run.data()["runAll"], false, "{}", run.data());
+    assert_eq!(
+        run.test_files(ROOT),
+        ["services/api/tests/test_api.py", "tests/test_root.py"],
+        "{}",
+        run.data()
+    );
+    assert_eq!(
+        run.test_files("services/api"),
+        ["tests/test_api.py"],
+        "{}",
+        run.data()
+    );
+}
+
+#[test]
+fn change_to_a_second_pytest11_runs_all_tests_of_each_entry() {
+    let manifest = "plugins/myplug/setup.cfg";
+
+    let run = affected_by_a_manifest_edit(
+        manifest,
+        MYPLUG_SETUP_CFG_WITH_A_SECOND_PYTEST11,
+        MYPLUG_SETUP_CFG_WITH_A_CHANGED_SECOND_PYTEST11,
+    );
+
+    assert_each_entry_runs_all_for_the_declaration(&run, manifest);
+}
+
 #[test]
 fn flit_entry_points_give_each_entry_the_tests_that_load_the_plugin() {
     let repository = plugin_tree_with((

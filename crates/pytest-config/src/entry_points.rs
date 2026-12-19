@@ -342,6 +342,56 @@ mod tests {
     }
 
     #[test]
+    fn a_read_declaration_does_not_hide_a_second_pytest11() {
+        let forms = [
+            (
+                "setup.cfg",
+                "[options.entry_points]\npytest11 =\n    x = a.b\n\n[entry_points]\npytest11 =\n    y = c.d\n",
+            ),
+            (
+                "setup.cfg",
+                "[options.entry_points]\npytest11 =\n    x = a.b\n\n[metadata]\n# pytest11\n",
+            ),
+            (
+                "pyproject.toml",
+                "[project.entry-points.pytest11]\nx = \"a.b\"\n\n[tool.other]\ngroup = \"pytest11\"\n",
+            ),
+            (
+                "pyproject.toml",
+                "[project.entry-points.pytest11]\nx = \"a.b\"\n\n[tool.other.plugins.pytest11]\ny = \"c.d\"\n",
+            ),
+            (
+                "pyproject.toml",
+                "[project.entry-points.pytest11]\nx = \"a.b\"\n\n# pytest11\n",
+            ),
+            (
+                "setup.py",
+                "setup(entry_points={\"pytest11\": [\"x = a\"], \"other\": [\"pytest11 = b\"]})\n",
+            ),
+        ];
+        for (path, text) in forms {
+            unread(path, text);
+        }
+    }
+
+    #[test]
+    fn a_second_pytest11_keeps_the_modules_of_the_read_declaration() {
+        let declarations = unread(
+            "setup.cfg",
+            "[options.entry_points]\npytest11 =\n    x = a.b\n\n[entry_points]\npytest11 =\n    y = c.d\n",
+        );
+
+        assert_eq!(declarations.modules, ["a.b"]);
+    }
+
+    #[test]
+    fn several_read_declarations_are_not_flagged_as_unread() {
+        let read = "[project.entry-points.pytest11]\nx = \"a.b\"\n\n[tool.poetry.plugins.pytest11]\ny = \"c.d\"\n\n[tool.flit.entrypoints.pytest11]\nz = \"e.f\"\n";
+
+        assert_eq!(modules("pyproject.toml", read), ["a.b", "c.d", "e.f"]);
+    }
+
+    #[test]
     fn texts_without_a_declaration_are_not_flagged() {
         let other = [
             ("pyproject.toml", "[project]\nname = \"p\"\n"),
