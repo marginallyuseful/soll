@@ -753,6 +753,15 @@ mod python_binding_visibility {
     }
 
     #[test]
+    fn first_iterable_named_like_the_loop_variable_is_read_in_the_enclosing_scope() {
+        let source = "def f(x):\n    return [import_module(x) for x in x]\n";
+        assert_eq!(
+            parse(source).site_class(PythonSiteKind::ComputedImport),
+            param("f", "x")
+        );
+    }
+
+    #[test]
     fn comprehension_over_a_module_table_keeps_the_table_bound() {
         let source = "MODS = [\"a.b\"]\nloaded = [import_module(x) for x in MODS]\n";
         assert_eq!(
