@@ -6,6 +6,7 @@ use std::sync::Mutex;
 use soll_core::workspace::{WorkspacePackage, WorkspaceTopology};
 use soll_core::{DiagnosticBag, Interner, MemoryFs, Vfs};
 use soll_facts::types::FactsMap;
+use soll_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
 use soll_graph::reducer::builtins::workspace::WorkspaceReducer;
 use soll_graph::reducer::cache::ReducerCache;
 use soll_graph::reducer::traits::SpecifierReducer;
@@ -208,6 +209,65 @@ fn workspace_manifest_reads_a_new_reducer_reads_a_changed_manifest_again() {
         &files_with_exports_to("lib"),
         &["@acme/kit/a"],
     );
+
+    assert_eq!(first_build, ["packages/kit/src/a.ts"]);
+    assert_eq!(second_build, ["packages/kit/lib/a.ts"]);
+}
+
+fn imports_of_the_main_file_from_a_pipeline_build(
+    exports_directory: &str,
+    reducer_cache: &mut ReducerCache,
+) -> Vec<String> {
+    let manifest = format!(
+        r#"{{ "name": "@acme/kit", "exports": {{ "./*": "./{exports_directory}/*.ts" }} }}"#
+    );
+    let main_file = "/project/apps/web/main.ts";
+    let kit_files = [
+        "/project/packages/kit/src/a.ts",
+        "/project/packages/kit/lib/a.ts",
+    ];
+    let mut fs = MemoryFs::new();
+    fs.add_file(KIT_MANIFEST, &manifest);
+    fs.add_file(main_file, r#"import { a } from "@acme/kit/a";"#);
+    for kit_file in kit_files {
+        fs.add_file(kit_file, "export const a = 1;");
+    }
+    let files: Vec<PathBuf> = std::iter::once(main_file)
+        .chain(kit_files)
+        .map(PathBuf::from)
+        .collect();
+    let topology = topology();
+    let input = PipelineInput {
+        files: &files,
+        root: Path::new(ROOT),
+        topology: &topology,
+        vfs: &fs,
+        file_set: None,
+        extension_index: None,
+        cache_validator: None,
+        index_sizes: None,
+        blob_cache: None,
+        resolved_manifest: None,
+        source_hash: None,
+    };
+
+    let (result, _timing) = FactsPipelineBuilder::new().build(&input, reducer_cache);
+
+    result
+        .graph
+        .edge_arena()
+        .iter()
+        .filter(|edge| edge.from.resolve(&result.interner) == "apps/web/main.ts")
+        .map(|edge| edge.to.resolve(&result.interner).to_owned())
+        .collect()
+}
+
+#[test]
+fn workspace_manifest_reads_a_second_pipeline_build_reads_a_changed_manifest_again() {
+    let mut reducer_cache = ReducerCache::new();
+
+    let first_build = imports_of_the_main_file_from_a_pipeline_build("src", &mut reducer_cache);
+    let second_build = imports_of_the_main_file_from_a_pipeline_build("lib", &mut reducer_cache);
 
     assert_eq!(first_build, ["packages/kit/src/a.ts"]);
     assert_eq!(second_build, ["packages/kit/lib/a.ts"]);
