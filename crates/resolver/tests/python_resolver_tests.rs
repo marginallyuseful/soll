@@ -1,27 +1,50 @@
 use std::collections::BTreeSet;
+use std::path::Path;
 
+use soll_core::vfs::MemoryFs;
 use soll_resolver::python::{PythonResolution, PythonResolver, StringTargetKind, UnresolvedReason};
 use soll_resolver::python_index::PythonModuleIndex;
 
 struct Repository {
     index: PythonModuleIndex,
     roots: Vec<String>,
+    contents: MemoryFs,
 }
 
 fn repository(tracked: &[&str], roots: &[&str]) -> Repository {
+    repository_with_contents(tracked, &[], roots)
+}
+
+fn repository_with_contents(
+    tracked: &[&str],
+    contents: &[(&str, &str)],
+    roots: &[&str],
+) -> Repository {
+    let mut files = MemoryFs::new();
+    for path in tracked {
+        files.add_file(path, "");
+    }
+    for (path, content) in contents {
+        files.add_file(path, content);
+    }
     Repository {
         index: PythonModuleIndex::build(tracked),
         roots: owned(roots),
+        contents: files,
     }
 }
 
 impl Repository {
+    fn resolver(&self) -> PythonResolver<'_> {
+        PythonResolver::new(&self.index, &self.roots).reading_files(Path::new(""), &self.contents)
+    }
+
     fn resolve(&self, importer: &str, specifier: &str, names: &[&str]) -> PythonResolution {
-        PythonResolver::new(&self.index, &self.roots).resolve(importer, specifier, names)
+        self.resolver().resolve(importer, specifier, names)
     }
 
     fn resolve_star(&self, importer: &str, specifier: &str) -> PythonResolution {
-        PythonResolver::new(&self.index, &self.roots).resolve_star(importer, specifier)
+        self.resolver().resolve_star(importer, specifier)
     }
 
     fn resolve_string_target(&self, importer: &str, dotted: &str) -> PythonResolution {
@@ -29,7 +52,7 @@ impl Repository {
     }
 
     fn resolve_main_module(&self, importer: &str, dotted: &str) -> PythonResolution {
-        PythonResolver::new(&self.index, &self.roots).resolve_main_module(importer, dotted)
+        self.resolver().resolve_main_module(importer, dotted)
     }
 
     fn resolve_module_target(&self, importer: &str, dotted: &str) -> PythonResolution {
@@ -42,8 +65,15 @@ impl Repository {
         dotted: &str,
         kind: StringTargetKind,
     ) -> PythonResolution {
-        PythonResolver::new(&self.index, &self.roots).resolve_string_target(importer, dotted, kind)
+        self.resolver()
+            .resolve_string_target(importer, dotted, kind)
     }
+}
+
+const EXTEND_PATH: &str = "__path__ = __import__('pkgutil').extend_path(__path__, __name__)";
+
+fn path_set(paths: &[&str]) -> BTreeSet<String> {
+    paths.iter().map(|path| path.to_string()).collect()
 }
 
 fn owned(paths: &[&str]) -> Vec<String> {
@@ -2259,8 +2289,8 @@ mod python_resolver {
         }
 
         #[test]
-        fn leaves_a_relative_from_import_unchanged_when_a_sibling_package_has_the_same_name() {
-            let repository = repository(
+        fn adds_the_module_of_a_sibling_package_with_the_same_name_that_extends_its_path() {
+            let repository = repository_with_contents(
                 &[
                     "src/app/pkg0/__init__.py",
                     "src/app/pkg0/sub/__init__.py",
@@ -2270,12 +2300,133 @@ mod python_resolver {
                     "src/app/pkg1/sub/__init__.py",
                     "src/app/pkg1/sub/a.py",
                 ],
+                &[("src/app/pkg1/sub/__init__.py", EXTEND_PATH)],
                 &["", "src"],
             );
 
             assert_eq!(
-                repository.resolve("src/app/pkg0/sub/b.py", ".a", &["Name"]),
-                files(&["src/app/pkg0/sub/a.py"])
+                paths(&repository.resolve("src/app/pkg0/sub/b.py", ".a", &["Name"])),
+                path_set(&[
+                    "src/app/pkg0/sub/a.py",
+                    "src/app/pkg1/sub/__init__.py",
+                    "src/app/pkg1/sub/a.py",
+                ])
+            );
+        }
+
+        fn repository_with_an_extending_package_before_the_importer(
+            tools_init: &str,
+            vendor_init: &str,
+        ) -> Repository {
+            repository_with_contents(
+                &[
+                    "plugins/acme/__init__.py",
+                    "plugins/acme/core.py",
+                    "plugins/acme/ext.py",
+                    "src/other.py",
+                    "tools/acme/__init__.py",
+                    "tools/acme/ext.py",
+                    "vendor/acme/__init__.py",
+                    "vendor/acme/ext.py",
+                ],
+                &[
+                    ("tools/acme/__init__.py", tools_init),
+                    ("vendor/acme/__init__.py", vendor_init),
+                ],
+                &["", "src"],
+            )
+        }
+
+        #[test]
+        fn relative_import_adds_the_module_of_a_package_outside_the_roots_that_extends_its_path() {
+            let repository = repository_with_contents(
+                &[
+                    "plugins/acme/__init__.py",
+                    "plugins/acme/core.py",
+                    "plugins/acme/ext.py",
+                    "src/other.py",
+                    "tools/acme/__init__.py",
+                    "tools/acme/ext.py",
+                ],
+                &[("tools/acme/__init__.py", EXTEND_PATH)],
+                &["", "src"],
+            );
+
+            assert!(
+                paths(&repository.resolve("plugins/acme/core.py", ".", &["ext"]))
+                    .contains("tools/acme/ext.py")
+            );
+            assert!(
+                paths(&repository.resolve_star("plugins/acme/core.py", ".ext"))
+                    .contains("tools/acme/ext.py")
+            );
+            assert!(
+                paths(&repository.resolve("plugins/acme/core.py", ".ext", &["V"]))
+                    .contains("tools/acme/ext.py")
+            );
+            assert!(
+                paths(&repository.resolve_module_target("plugins/acme/core.py", ".ext"))
+                    .contains("tools/acme/ext.py")
+            );
+        }
+
+        #[test]
+        fn relative_import_adds_only_the_package_outside_the_roots_that_extends_its_path() {
+            let repository = repository_with_an_extending_package_before_the_importer(
+                "from pkgutil import extend_path",
+                "V = 0",
+            );
+
+            let found = paths(&repository.resolve("plugins/acme/core.py", ".", &["ext"]));
+
+            assert!(found.contains("tools/acme/ext.py"));
+            assert!(!found.contains("vendor/acme/ext.py"));
+        }
+
+        #[test]
+        fn relative_import_counts_each_mention_of_a_path_extension() {
+            for mention in ["# __path__", "'declare_namespace'", "x = extend_path"] {
+                let repository =
+                    repository_with_an_extending_package_before_the_importer(mention, mention);
+
+                let found = paths(&repository.resolve("plugins/acme/core.py", ".", &["ext"]));
+
+                assert!(found.contains("tools/acme/ext.py"), "{mention}");
+                assert!(found.contains("vendor/acme/ext.py"), "{mention}");
+            }
+        }
+
+        #[test]
+        fn relative_import_without_readable_files_adds_each_package_outside_the_roots() {
+            let repository = repository_with_an_extending_package_before_the_importer("", "");
+            let resolver = PythonResolver::new(&repository.index, &repository.roots);
+
+            let found = paths(&resolver.resolve("plugins/acme/core.py", ".", &["ext"]));
+
+            assert!(found.contains("tools/acme/ext.py"));
+            assert!(found.contains("vendor/acme/ext.py"));
+        }
+
+        #[test]
+        fn relative_import_below_a_root_adds_the_module_that_an_ancestor_directory_has() {
+            let repository = repository(
+                &[
+                    "x/acme/__init__.py",
+                    "x/acme/ext.py",
+                    "x/src/acme/__init__.py",
+                    "x/src/acme/core.py",
+                    "x/src/acme/ext.py",
+                ],
+                &["", "x/src"],
+            );
+
+            assert!(
+                paths(&repository.resolve("x/src/acme/core.py", ".", &["ext"]))
+                    .contains("x/acme/ext.py")
+            );
+            assert!(
+                paths(&repository.resolve_star("x/src/acme/core.py", ".ext"))
+                    .contains("x/acme/ext.py")
             );
         }
 
