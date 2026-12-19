@@ -15,7 +15,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use soll_core::{FileId, SymbolId};
 
 use crate::reducer::builtins::barrel_classifier::BARREL;
-use crate::types::{FileEdge, ImportGraph};
+use crate::types::{EdgeKind, FileEdge, ImportGraph};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SelectionTask {
@@ -25,8 +25,11 @@ pub enum SelectionTask {
 }
 
 impl SelectionTask {
-    pub fn follows(self, _edge: &FileEdge) -> bool {
-        true
+    pub fn follows(self, edge: &FileEdge) -> bool {
+        match self {
+            SelectionTask::Typecheck => true,
+            SelectionTask::Test => !(edge.is_type_only || edge.kind == EdgeKind::InlineTypeOnly),
+        }
     }
 }
 

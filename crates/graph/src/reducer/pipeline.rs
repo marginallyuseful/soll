@@ -20,6 +20,7 @@ use soll_core::error::{Diagnostic, ErrorCode};
 use soll_core::symbol_flow::SymbolFlow;
 use soll_core::{FileId, SymbolId, Vfs, WorkspaceTopology};
 use soll_parser::types::{ExportKind, ImportRecord};
+use soll_parser::TS_INLINE_TYPE_ONLY;
 use soll_resolver::import_trace::{ImportSite, UnresolvedImport, UnresolvedReason};
 
 fn unresolved_reason(specifier: &str, topology: &WorkspaceTopology) -> Option<UnresolvedReason> {
@@ -286,6 +287,7 @@ impl Pipeline {
                 let from_path = std::path::PathBuf::from(fact.path.as_str());
                 let local_exports_depend_on_imports =
                     mixes_local_exports_and_reexports(&fact.parsed.exports);
+                let inline_starts = inline_type_only_starts(fact);
                 fact.parsed
                     .imports
                     .iter()
@@ -298,6 +300,7 @@ impl Pipeline {
                             import_flow(imp, default_symbol, local_exports_depend_on_imports),
                             imp.span,
                             imp.is_dynamic,
+                            inline_starts.contains(&imp.span.start),
                         )
                     })
                     .collect::<Vec<_>>()
@@ -310,6 +313,7 @@ impl Pipeline {
             .flat_map(|(_fid, fact)| {
                 let from_file_id = fact.file_id;
                 let from_path = std::path::PathBuf::from(fact.path.as_str());
+                let inline_starts = inline_type_only_starts(fact);
                 fact.parsed
                     .exports
                     .iter()
@@ -330,6 +334,7 @@ impl Pipeline {
                             ),
                             exp.span,
                             false,
+                            inline_starts.contains(&exp.span.start),
                         )),
                         ExportKind::ReExportWildcard { source } => Some((
                             from_file_id,
@@ -338,6 +343,7 @@ impl Pipeline {
                             exp.is_type_only,
                             None,
                             exp.span,
+                            false,
                             false,
                         )),
                         ExportKind::ReExportNamespace { source, namespace } => Some((
@@ -351,6 +357,7 @@ impl Pipeline {
                             }),
                             exp.span,
                             false,
+                            false,
                         )),
                         ExportKind::Named | ExportKind::Default => None,
                     })
@@ -363,7 +370,7 @@ impl Pipeline {
         let resolved_work: Vec<_> = import_work
             .into_iter()
             .map(
-                |(from_id, from_path, spec_id, is_type_only, flow, span, is_dynamic)| {
+                |(from_id, from_path, spec_id, is_type_only, flow, span, is_dynamic, inline)| {
                     let specifier_str = spec_id.resolve(ctx.interner).to_owned();
                     (
                         from_id,
@@ -374,6 +381,7 @@ impl Pipeline {
                         flow,
                         span,
                         is_dynamic,
+                        inline,
                     )
                 },
             )
@@ -396,6 +404,7 @@ impl Pipeline {
             FxHashMap::with_capacity_and_hasher(resolved_work.len(), Default::default());
 
         let mut importer_source = ImporterSource::default();
+        let mut inline_kept_by_dir: HashMap<PathBuf, bool> = HashMap::new();
 
         let resolve_loop_start = Instant::now();
         for (
@@ -404,9 +413,10 @@ impl Pipeline {
             spec_id,
             specifier,
             is_type_only,
-            symbol_flow,
+            mut symbol_flow,
             span,
             is_dynamic,
+            inline_type_only,
         ) in resolved_work
         {
             let from_str = from_path.to_str().unwrap_or("");
@@ -458,15 +468,32 @@ impl Pipeline {
 
             match resolution {
                 SpecifierResolution::Resolved { file_id, .. } => {
+                    let kind = if is_dynamic {
+                        EdgeKind::Dynamic
+                    } else if inline_type_only && !is_type_only {
+                        let dir = from_path.parent().map(Path::to_path_buf);
+                        let keeps = *inline_kept_by_dir
+                            .entry(dir.unwrap_or_default())
+                            .or_insert_with(|| {
+                                soll_resolver::tsconfig::keeps_inline_type_imports(
+                                    &ctx.root.join(&from_path),
+                                    ctx.vfs,
+                                )
+                            });
+                        if keeps {
+                            symbol_flow = None;
+                            EdgeKind::SideEffect
+                        } else {
+                            EdgeKind::InlineTypeOnly
+                        }
+                    } else {
+                        EdgeKind::Resolved
+                    };
                     ctx.graph.add_edge(FileEdge {
                         from: from_file_id,
                         to: file_id,
                         is_type_only,
-                        kind: if is_dynamic {
-                            EdgeKind::Dynamic
-                        } else {
-                            EdgeKind::Resolved
-                        },
+                        kind,
                         symbol_flow,
                         raw_specifier: Some(spec_id),
                     });
@@ -654,4 +681,13 @@ impl ImporterSource {
         }
         self.text.as_deref()
     }
+}
+
+fn inline_type_only_starts(fact: &soll_facts::types::FileFact) -> std::collections::HashSet<u32> {
+    fact.annotations
+        .get(&TS_INLINE_TYPE_ONLY)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|start| start.parse().ok())
+        .collect()
 }

@@ -347,6 +347,7 @@ fn edge_kind_to_str(kind: EdgeKind) -> &'static str {
         EdgeKind::Resolved => "Resolved",
         EdgeKind::Unresolved => "Unresolved",
         EdgeKind::TypeOnly => "TypeOnly",
+        EdgeKind::InlineTypeOnly => "InlineTypeOnly",
         EdgeKind::Dynamic => "Dynamic",
         EdgeKind::SideEffect => "SideEffect",
     }
@@ -361,6 +362,7 @@ fn str_to_edge_kind(s: &str) -> EdgeKind {
         "Resolved" => EdgeKind::Resolved,
         "Unresolved" => EdgeKind::Unresolved,
         "TypeOnly" => EdgeKind::TypeOnly,
+        "InlineTypeOnly" => EdgeKind::InlineTypeOnly,
         "Dynamic" => EdgeKind::Dynamic,
         "SideEffect" => EdgeKind::SideEffect,
         _ => EdgeKind::Resolved,
