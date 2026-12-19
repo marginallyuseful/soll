@@ -702,16 +702,9 @@ impl CachedGraphBuilder {
 
                 // Build graph cache bytes for the manifest.
                 let manifest_graph_bytes = {
-                    let skip = cache_validator
-                        .as_ref()
-                        .is_some_and(|v| v.has_oid_changes());
-                    if skip {
-                        None
-                    } else {
-                        let mut gcd = graph_to_cached(&result.graph, &result.interner);
-                        gcd.invalidation_key = graph_inv_key;
-                        postcard::to_allocvec(&gcd).ok()
-                    }
+                    let mut gcd = graph_to_cached(&result.graph, &result.interner);
+                    gcd.invalidation_key = graph_inv_key;
+                    postcard::to_allocvec(&gcd).ok()
                 };
 
                 // Build extension index entries for the manifest.
