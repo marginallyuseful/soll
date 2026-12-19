@@ -445,9 +445,10 @@ mod a_shell_cd_separator {
             let parsed = parse(&format!(
                 "import subprocess\nsubprocess.run(\"{command}\", shell=True)\n"
             ));
-            assert_eq!(
-                parsed.path_refs(),
-                vec![path(Subprocess, Cwd, "run.py")],
+            assert!(
+                parsed
+                    .path_refs()
+                    .contains(&path(Subprocess, Cwd, "run.py")),
                 "{command}"
             );
         }

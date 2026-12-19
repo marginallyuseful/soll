@@ -81,11 +81,29 @@ enum Directory<'t> {
     Computed(Node<'t>),
 }
 
+#[derive(Clone)]
 enum Token<'t> {
     Literal(String),
     Expression(Node<'t>),
+    Joined {
+        whole: Node<'t>,
+        base: Node<'t>,
+        suffix: String,
+    },
     Separator(Operator),
 }
+
+enum CdTarget {
+    Path(PathValue),
+    External,
+    Unknown,
+}
+
+const MAX_CD_WORDS: usize = 4;
+
+const COMMAND_KEYWORDS: &[&str] = &[
+    "{", "if", "then", "else", "elif", "do", "while", "until", "!",
+];
 
 #[derive(Clone, Copy, PartialEq)]
 enum Operator {
@@ -140,6 +158,13 @@ impl<'t> Word<'t> {
         Some(match (word.expressions.as_slice(), word.prefix) {
             ([], _) => Token::Literal(word.text),
             ([single], _) if word.text.is_empty() => Token::Expression(*single),
+            ([single], Some(prefix)) if prefix.is_empty() && word.text.starts_with('/') => {
+                Token::Joined {
+                    whole,
+                    base: *single,
+                    suffix: word.text,
+                }
+            }
             (_, Some(prefix)) if is_python_name(&prefix) => Token::Literal(prefix),
             _ => Token::Expression(whole),
         })
@@ -351,7 +376,7 @@ impl<'t> Extractor<'_, 't> {
                 .analysis
                 .dotted_names(*node)
                 .is_some_and(|names| is_exactly(&names, &["sys", "executable"])),
-            Token::Separator(_) => false,
+            Token::Joined { .. } | Token::Separator(_) => false,
         }
     }
 
@@ -372,70 +397,80 @@ impl<'t> Extractor<'_, 't> {
             .iter()
             .rposition(|(segment, _)| !segment.is_empty())
             .unwrap_or_default();
-        let mut moved: Option<Directory<'t>> = None;
-        let mut subshells: Vec<Option<Directory<'t>>> = Vec::new();
-        let mut is_alternative_operand = false;
-        for (index, (segment, operator)) in segments.into_iter().enumerate() {
+        let mut targets: Vec<CdTarget> = Vec::new();
+        for (index, (segment, _)) in segments.into_iter().enumerate() {
             let is_opaque = opaque && index == last;
-            if let Some(arguments) = cd_arguments(segment) {
-                self.record_cd_words(call, segment);
-                let base = moved.as_ref().unwrap_or(cwd).clone();
-                let changed = self.moved_directory(call, arguments, &base, chain);
-                if operator != Some(Operator::Concurrent) {
-                    moved = changed.or(moved);
+            let keywords = leading_keywords(segment);
+            for keyword in &segment[..keywords] {
+                if let Token::Literal(word) = keyword {
+                    self.push_program_word(call, word.clone());
                 }
-                is_alternative_operand = operator == Some(Operator::Alternative);
-            } else if !segment.is_empty() {
-                match &moved {
-                    Some(directory) if !is_alternative_operand => {
-                        self.scan_segment(call, segment, is_opaque, directory, chain)
-                    }
-                    _ => {}
-                }
-                self.scan_segment(call, segment, is_opaque, cwd, chain);
-                is_alternative_operand = false;
             }
-            match operator {
-                Some(Operator::OpenSubshell) => subshells.push(moved.clone()),
-                Some(Operator::CloseSubshell) => {
-                    if let Some(outer) = subshells.pop() {
-                        moved = outer;
-                    }
+            let (command, redirection_targets) = without_redirections(&segment[keywords..]);
+            for target in redirection_targets {
+                self.push_program_word(call, target);
+            }
+            if let Some(arguments) = cd_arguments(&command) {
+                self.record_cd_words(call, &command);
+                targets.push(self.cd_target(call, arguments, chain));
+            } else if !command.is_empty() {
+                for directory in self.directories(call, cwd, &targets) {
+                    self.scan_segment(call, &command, is_opaque, &directory, chain);
                 }
-                _ => {}
             }
         }
     }
 
-    fn moved_directory(
+    fn directories(
+        &mut self,
+        call: Node<'t>,
+        cwd: &Directory<'t>,
+        targets: &[CdTarget],
+    ) -> Vec<Directory<'t>> {
+        let mut directories = vec![cwd.clone()];
+        if targets.len() > MAX_CD_WORDS {
+            self.unbounded_subprocess_site(call);
+            return directories;
+        }
+        for combination in 1..(1usize << targets.len()) {
+            let moved = targets
+                .iter()
+                .enumerate()
+                .filter(|(position, _)| combination & (1 << position) != 0)
+                .try_fold(cwd.clone(), |base, (_, target)| moved_to(&base, target));
+            if let Some(moved) = moved {
+                if !directories.iter().any(|known| is_same(known, &moved)) {
+                    directories.push(moved);
+                }
+            }
+        }
+        directories
+    }
+
+    fn cd_target(
         &mut self,
         call: Node<'t>,
         arguments: &[Token<'t>],
-        directory: &Directory<'t>,
         chain: &[ScopeRef<'t>],
-    ) -> Option<Directory<'t>> {
-        let target = arguments.iter().find(|token| {
-            !matches!(token, Token::Literal(word) if word.starts_with('-') || is_redirection(word))
-        });
+    ) -> CdTarget {
+        let target = arguments
+            .iter()
+            .find(|token| !matches!(token, Token::Literal(word) if word.starts_with('-')));
         match target {
             Some(Token::Literal(target)) if has_shell_expansion(target) => {
                 self.unbounded_subprocess_site(call);
-                None
+                CdTarget::Unknown
             }
-            Some(Token::Literal(target)) => match (literal_path(target), directory) {
-                (PathEval::Repo(target), Directory::Known(base)) => {
-                    Some(Directory::Known(target.under(base.clone())))
-                }
-                (PathEval::Repo(target), Directory::Inherited) => Some(Directory::Known(target)),
-                (PathEval::Repo(_), _) => None,
-                _ => Some(Directory::External),
+            Some(Token::Literal(target)) => match literal_path(target) {
+                PathEval::Repo(target) => CdTarget::Path(target),
+                _ => CdTarget::External,
             },
-            Some(Token::Expression(target)) => {
+            Some(Token::Expression(target) | Token::Joined { whole: target, .. }) => {
                 let class = self.param_class(*target, chain);
                 self.push_site(call, PythonSiteKind::SubprocessUnresolved, Some(class));
-                None
+                CdTarget::Unknown
             }
-            _ => Some(Directory::External),
+            _ => CdTarget::External,
         }
     }
 
@@ -514,6 +549,16 @@ impl<'t> Extractor<'_, 't> {
                 Token::Expression(script) => {
                     return self.command_path_argument(call, *script, cwd, chain)
                 }
+                Token::Joined {
+                    whole,
+                    base,
+                    suffix,
+                } => {
+                    if let Some(script) = self.joined_path(*base, suffix, chain) {
+                        self.record_command_path(call, PathEval::Repo(script), None, cwd, chain);
+                    }
+                    return self.command_path_argument(call, *whole, cwd, chain);
+                }
                 Token::Separator(_) => break,
             }
         }
@@ -543,7 +588,7 @@ impl<'t> Extractor<'_, 't> {
                     let tokens = shell_tokens(vec![Piece::Text(script.clone())], call);
                     self.scan_command(call, &tokens, false, cwd, chain);
                 }
-                Some(Token::Expression(node)) => {
+                Some(Token::Expression(node) | Token::Joined { whole: node, .. }) => {
                     self.scan_command_node(call, Some(*node), false, cwd, chain)
                 }
                 _ => {}
@@ -563,7 +608,9 @@ impl<'t> Extractor<'_, 't> {
             Some(Token::Literal(path)) => {
                 self.record_command_path(call, literal_path(path), None, cwd, chain)
             }
-            Some(Token::Expression(node)) => self.command_path_argument(call, *node, cwd, chain),
+            Some(Token::Expression(node) | Token::Joined { whole: node, .. }) => {
+                self.command_path_argument(call, *node, cwd, chain)
+            }
             _ => {}
         }
     }
@@ -576,7 +623,7 @@ impl<'t> Extractor<'_, 't> {
         chain: &[ScopeRef<'t>],
     ) {
         match segment.first() {
-            Some(Token::Expression(program)) => {
+            Some(Token::Expression(program) | Token::Joined { whole: program, .. }) => {
                 let class = self.param_class(*program, chain);
                 self.push_site(call, PythonSiteKind::SubprocessUnresolved, Some(class));
             }
@@ -596,10 +643,21 @@ impl<'t> Extractor<'_, 't> {
         chain: &[ScopeRef<'t>],
     ) {
         for argument in arguments {
-            let Token::Expression(node) = argument else {
-                continue;
+            let paths = match argument {
+                Token::Expression(node) => {
+                    let mut paths: Vec<PathValue> =
+                        self.f_string_path(*node, chain).into_iter().collect();
+                    if let PathEval::Repo(path) = self.analysis.eval_path(*node, chain, 0) {
+                        paths.push(path);
+                    }
+                    paths
+                }
+                Token::Joined { base, suffix, .. } => {
+                    self.joined_path(*base, suffix, chain).into_iter().collect()
+                }
+                _ => continue,
             };
-            if let PathEval::Repo(path) = self.analysis.eval_path(*node, chain, 0) {
+            for path in paths {
                 let is_file_anchored = matches!(
                     path.anchor,
                     PythonPathAnchor::FileDir | PythonPathAnchor::ModuleFile(_)
@@ -608,6 +666,34 @@ impl<'t> Extractor<'_, 't> {
                     self.push_path_ref(call, PythonPathKind::Subprocess, &path);
                 }
             }
+        }
+    }
+
+    fn f_string_path(&self, node: Node<'t>, chain: &[ScopeRef<'t>]) -> Option<PathValue> {
+        if node.kind() != "string" {
+            return None;
+        }
+        match self.interpolation_pieces(node).as_slice() {
+            [Piece::Expression(base), Piece::Text(suffix)] => {
+                self.joined_path(*base, suffix, chain)
+            }
+            _ => None,
+        }
+    }
+
+    fn joined_path(
+        &self,
+        base: Node<'t>,
+        suffix: &str,
+        chain: &[ScopeRef<'t>],
+    ) -> Option<PathValue> {
+        let relative = suffix.strip_prefix('/')?;
+        match (
+            self.analysis.eval_path(base, chain, 0),
+            literal_path(relative),
+        ) {
+            (PathEval::Repo(base), PathEval::Repo(relative)) => Some(relative.under(base)),
+            _ => None,
         }
     }
 
@@ -625,7 +711,7 @@ impl<'t> Extractor<'_, 't> {
     fn record_cd_words(&mut self, call: Node<'t>, segment: &[Token<'t>]) {
         for token in segment {
             if let Token::Literal(word) = token {
-                if !word.starts_with('-') && !word.contains(['$', '`']) {
+                if !word.starts_with('-') && !word.contains(['$', '`']) && !is_redirection(word) {
                     self.push_program_word(call, word.clone());
                 }
             }
@@ -810,6 +896,14 @@ fn command_source(names: &[String]) -> Option<&'static CommandSource> {
 
 fn shell_tokens<'t>(pieces: Vec<Piece<'t>>, whole: Node<'t>) -> Vec<Token<'t>> {
     let mut tokens = Vec::new();
+    for piece in &pieces {
+        if let Piece::Text(content) = piece {
+            for substitution in substitutions_of(content) {
+                tokens.extend(shell_tokens(vec![Piece::Text(substitution)], whole));
+                tokens.push(Token::Separator(Operator::Sequence));
+            }
+        }
+    }
     let mut word = Word::default();
     let mut quote: Option<char> = None;
     let mut separator = String::new();
@@ -846,6 +940,13 @@ fn shell_tokens<'t>(pieces: Vec<Piece<'t>>, whole: Node<'t>) -> Vec<Token<'t>> {
                             tokens.push(Token::Separator(operator));
                         }
                         (None, Role::Space) => tokens.extend(word.finish(whole)),
+                        (None, Role::Redirection) => {
+                            if !is_redirection_prefix(&word) {
+                                tokens.extend(word.finish(whole));
+                            }
+                            word.text.push(character);
+                            word.started = true;
+                        }
                         (None, Role::Word) => {
                             substitutions = match character {
                                 '(' => substitutions + 1,
@@ -871,6 +972,7 @@ enum Role {
     Quote,
     Space,
     Operator,
+    Redirection,
     Subshell(Operator),
 }
 
@@ -891,8 +993,90 @@ fn unquoted_role(
         '(' => Role::Subshell(Operator::OpenSubshell),
         ')' => Role::Subshell(Operator::CloseSubshell),
         ';' | '&' | '|' | '\n' => Role::Operator,
+        '>' | '<' if substitutions == 0 => Role::Redirection,
         space if space.is_whitespace() => Role::Space,
         _ => Role::Word,
+    }
+}
+
+fn is_redirection_prefix(word: &Word<'_>) -> bool {
+    word.expressions.is_empty()
+        && word
+            .text
+            .chars()
+            .all(|character| character.is_ascii_digit() || matches!(character, '&' | '>' | '<'))
+}
+
+fn moved_to<'t>(base: &Directory<'t>, target: &CdTarget) -> Option<Directory<'t>> {
+    match (target, base) {
+        (CdTarget::Path(target), Directory::Known(base)) => {
+            Some(Directory::Known(target.clone().under(base.clone())))
+        }
+        (CdTarget::Path(target), Directory::Inherited) => Some(Directory::Known(target.clone())),
+        (CdTarget::External, _) => Some(Directory::External),
+        _ => None,
+    }
+}
+
+fn is_same(left: &Directory<'_>, right: &Directory<'_>) -> bool {
+    match (left, right) {
+        (Directory::Known(left), Directory::Known(right)) => left == right,
+        (Directory::External, Directory::External) => true,
+        _ => false,
+    }
+}
+
+fn leading_keywords(segment: &[Token<'_>]) -> usize {
+    segment
+        .iter()
+        .take_while(|token| matches!(token, Token::Literal(word) if COMMAND_KEYWORDS.contains(&word.as_str())))
+        .count()
+}
+
+fn without_redirections<'t>(segment: &[Token<'t>]) -> (Vec<Token<'t>>, Vec<String>) {
+    let mut command = Vec::new();
+    let mut targets = Vec::new();
+    let mut tokens = segment.iter();
+    while let Some(token) = tokens.next() {
+        let Token::Literal(word) = token else {
+            command.push(token.clone());
+            continue;
+        };
+        if !is_redirection(word) {
+            command.push(token.clone());
+            continue;
+        }
+        match redirection_target(word) {
+            RedirectionTarget::Attached(target) => targets.push(target.to_string()),
+            RedirectionTarget::Duplicate => {}
+            RedirectionTarget::Next => {
+                if let Some(Token::Literal(next)) = tokens.next() {
+                    targets.push(next.clone());
+                }
+            }
+        }
+    }
+    (command, targets)
+}
+
+enum RedirectionTarget<'a> {
+    Attached(&'a str),
+    Duplicate,
+    Next,
+}
+
+fn redirection_target(word: &str) -> RedirectionTarget<'_> {
+    let operator = word
+        .trim_start_matches(|character: char| character.is_ascii_digit())
+        .trim_start_matches('&')
+        .trim_start_matches(['>', '<']);
+    let duplicates = operator.starts_with('&');
+    let target = operator.trim_start_matches(['&', '|']);
+    let is_descriptor = target == "-" || target.chars().all(|character| character.is_ascii_digit());
+    match target {
+        "" => RedirectionTarget::Next,
+        _ if duplicates && is_descriptor => RedirectionTarget::Duplicate,
+        target => RedirectionTarget::Attached(target),
     }
 }
 
@@ -910,6 +1094,50 @@ fn push_separator(tokens: &mut Vec<Token<'_>>, separator: &mut String) {
         Operator::Sequence
     };
     tokens.push(Token::Separator(operator));
+}
+
+fn substitutions_of(text: &str) -> Vec<String> {
+    let characters: Vec<char> = text.chars().collect();
+    let mut found = Vec::new();
+    let mut index = 0;
+    let mut in_single_quote = false;
+    while index < characters.len() {
+        let character = characters[index];
+        let opens_dollar = character == '$' && characters.get(index + 1) == Some(&'(');
+        match character {
+            '\'' => in_single_quote = !in_single_quote,
+            '\\' => index += 1,
+            _ if in_single_quote => {}
+            '`' => {
+                if let Some(length) = characters[index + 1..].iter().position(|c| *c == '`') {
+                    found.push(characters[index + 1..index + 1 + length].iter().collect());
+                    index += length + 1;
+                }
+            }
+            '$' if opens_dollar => {
+                if let Some(length) = closing_parenthesis(&characters[index + 2..]) {
+                    found.push(characters[index + 2..index + 2 + length].iter().collect());
+                    index += length + 2;
+                }
+            }
+            _ => {}
+        }
+        index += 1;
+    }
+    found
+}
+
+fn closing_parenthesis(characters: &[char]) -> Option<usize> {
+    let mut depth = 0usize;
+    for (position, character) in characters.iter().enumerate() {
+        match character {
+            '(' => depth += 1,
+            ')' if depth == 0 => return Some(position),
+            ')' => depth -= 1,
+            _ => {}
+        }
+    }
+    None
 }
 
 fn segments<'a, 't>(tokens: &'a [Token<'t>]) -> Vec<(&'a [Token<'t>], Option<Operator>)> {
