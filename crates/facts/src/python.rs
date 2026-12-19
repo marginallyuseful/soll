@@ -53,6 +53,7 @@ fn has_unknown_reach(site: &PythonSite, file_name: &str) -> bool {
     match (site.kind, &site.class) {
         (PythonSiteKind::ExecOrEval | PythonSiteKind::SysModulesWrite, _) => false,
         (_, Some(PythonSiteClass::Bounded(_) | PythonSiteClass::Param { .. })) => false,
+        (_, Some(PythonSiteClass::FixtureParam { .. })) => false,
         (PythonSiteKind::ReaderUnresolved, _) => {
             is_test_module(file_name) || is_doctest_text(file_name)
         }

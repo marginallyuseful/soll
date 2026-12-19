@@ -501,3 +501,21 @@ fn unresolved_read_in_a_doctest_example_of_a_plain_python_file_is_not_reported()
 fn doctest_text_example_with_a_syntax_error_gives_no_path_ref_and_no_fact() {
     assert!(try_extract("docs/bad.txt", ">>> open(\"data/v.txt\"\n").is_none());
 }
+
+mod fixture_parameter_sites {
+    use super::*;
+
+    const TEMP_FIXTURES: &str = "import os\nimport pytest\n\n@pytest.fixture\ndef modules_tmp_path(tmp_path):\n    return tmp_path / \"modules_tmp\"\n\n@pytest.fixture\ndef site_packages(modules_tmp_path, monkeypatch):\n    monkeypatch.syspath_prepend(os.fspath(modules_tmp_path / \"lib\"))\n";
+
+    #[test]
+    fn sys_path_edit_from_a_fixture_parameter_is_left_to_the_taint_step() {
+        let extraction = extract("tests/conftest.py", TEMP_FIXTURES);
+
+        assert!(extraction.non_literal_calls().is_empty());
+        assert!(extraction
+            .fact
+            .annotations
+            .get(&soll_parser::python::PYTHON_FIXTURES)
+            .is_some_and(|fixtures| fixtures.contains_key("modules_tmp_path")));
+    }
+}
