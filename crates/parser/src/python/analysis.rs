@@ -4,6 +4,7 @@ use tree_sitter::Node;
 
 use super::imports::compact;
 use super::syntax::{field_children, named_children, text};
+use super::PythonPathAnchor;
 
 const TABLE_MUTATORS: &[&str] = &[
     "append",
@@ -53,7 +54,7 @@ pub(super) struct ScopeRef<'t> {
 pub(super) enum Binding<'t> {
     Assign(Node<'t>),
     Param { function: String },
-    Import { module: String },
+    Import { module: String, from_import: bool },
     Loop(Node<'t>),
     OuterLoop(Node<'t>),
     With(Node<'t>),
@@ -61,6 +62,21 @@ pub(super) enum Binding<'t> {
 }
 
 type ScopeIndex<'t> = HashMap<String, Vec<Binding<'t>>>;
+
+pub(super) struct ImportedModule {
+    pub(super) name: String,
+    pub(super) from_import: bool,
+}
+
+impl ImportedModule {
+    pub(super) fn anchor(self) -> PythonPathAnchor {
+        if self.from_import {
+            PythonPathAnchor::ImportedNameFile(self.name)
+        } else {
+            PythonPathAnchor::ModuleFile(self.name)
+        }
+    }
+}
 
 pub(super) struct Analysis<'t> {
     pub(super) source: &'t str,
@@ -138,7 +154,11 @@ impl<'t> Analysis<'t> {
         None
     }
 
-    pub(super) fn imported_module(&self, node: Node<'t>, chain: &[ScopeRef<'t>]) -> Option<String> {
+    pub(super) fn imported_module(
+        &self,
+        node: Node<'t>,
+        chain: &[ScopeRef<'t>],
+    ) -> Option<ImportedModule> {
         let mut attributes = Vec::new();
         let mut root = node;
         while root.kind() == "attribute" {
@@ -149,19 +169,29 @@ impl<'t> Analysis<'t> {
             return None;
         }
         let (_, bindings) = self.lookup(text(root, self.source), chain)?;
-        let Some(Binding::Import { module }) = bindings.first() else {
+        let Some(Binding::Import { module, .. }) = bindings.first() else {
             return None;
         };
-        let same_module = bindings
-            .iter()
-            .all(|binding| matches!(binding, Binding::Import { module: other } if other == module));
-        same_module.then(|| {
-            attributes
+        let same_module = bindings.iter().all(
+            |binding| matches!(binding, Binding::Import { module: other, .. } if other == module),
+        );
+        let from_import = bindings.iter().any(|binding| {
+            matches!(
+                binding,
+                Binding::Import {
+                    from_import: true,
+                    ..
+                }
+            )
+        });
+        same_module.then(|| ImportedModule {
+            name: attributes
                 .iter()
                 .rev()
                 .fold(module.clone(), |path, attribute| {
                     format!("{path}.{attribute}")
-                })
+                }),
+            from_import,
         })
     }
 
@@ -171,7 +201,7 @@ impl<'t> Analysis<'t> {
                 match self.lookup("TYPE_CHECKING", chain) {
                     None => true,
                     Some((_, bindings)) => bindings.iter().all(|binding| match binding {
-                        Binding::Import { module } => TYPING_FLAGS.contains(&module.as_str()),
+                        Binding::Import { module, .. } => TYPING_FLAGS.contains(&module.as_str()),
                         Binding::Assign(value) => value.kind() == "false",
                         _ => false,
                     }),
@@ -179,7 +209,7 @@ impl<'t> Analysis<'t> {
             }
             "attribute" => self
                 .imported_module(condition, chain)
-                .is_some_and(|module| TYPING_FLAGS.contains(&module.as_str())),
+                .is_some_and(|module| TYPING_FLAGS.contains(&module.name.as_str())),
             _ => false,
         }
     }
@@ -456,7 +486,7 @@ impl<'t> Analysis<'t> {
                     }
                 }
                 "case_pattern" => {
-                    for identifier in descendant_identifiers(node) {
+                    for identifier in capture_identifiers(node) {
                         self.bind(index, identifier, Binding::Other);
                     }
                     continue;
@@ -529,7 +559,15 @@ impl<'t> Analysis<'t> {
                 _ => continue,
             };
             if let (Some(bound), Some(module)) = (bound, module) {
-                self.bind(index, bound, Binding::Import { module });
+                let from_import = from_module.is_some();
+                self.bind(
+                    index,
+                    bound,
+                    Binding::Import {
+                        module,
+                        from_import,
+                    },
+                );
             }
         }
     }
@@ -646,14 +684,43 @@ fn join_module(from: &str, imported: &str) -> String {
     }
 }
 
-fn descendant_identifiers(node: Node<'_>) -> Vec<Node<'_>> {
+fn capture_identifiers(pattern: Node<'_>) -> Vec<Node<'_>> {
     let mut found = Vec::new();
-    let mut pending = vec![node];
-    while let Some(current) = pending.pop() {
-        if current.kind() == "identifier" {
-            found.push(current);
+    let mut pending = vec![pattern];
+    while let Some(node) = pending.pop() {
+        let children = named_children(node);
+        match node.kind() {
+            "dotted_name" => {
+                if let [name] = children.as_slice() {
+                    found.push(*name);
+                }
+            }
+            "splat_pattern" => {
+                found.extend(
+                    children
+                        .into_iter()
+                        .filter(|child| child.kind() == "identifier"),
+                );
+            }
+            "as_pattern" => {
+                for child in children {
+                    if child.kind() == "identifier" {
+                        found.push(child);
+                    } else {
+                        pending.push(child);
+                    }
+                }
+            }
+            "keyword_pattern" => {
+                pending.extend(
+                    children
+                        .into_iter()
+                        .filter(|child| child.kind() != "identifier"),
+                );
+            }
+            "class_pattern" => pending.extend(children.into_iter().skip(1)),
+            _ => pending.extend(children),
         }
-        pending.extend(named_children(current));
     }
     found
 }

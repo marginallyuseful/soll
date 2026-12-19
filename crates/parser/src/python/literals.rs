@@ -6,37 +6,34 @@ use super::paths::{literal_path, PathEval};
 use super::syntax::{named_children, text};
 use super::PythonTestLiteral;
 
-const PATH_SUFFIXES: &[&str] = &[
-    ".py", ".json", ".yaml", ".yml", ".toml", ".txt", ".csv", ".cfg", ".ini",
-];
+const UNSUPPORTED_PREFIXES: &[char] = &['b', 't'];
 
-const UNSUPPORTED_PREFIXES: &[char] = &['f', 'b', 't'];
+const MAX_SUFFIX_LENGTH: usize = 5;
 
-pub(super) fn is_test_module(file_name: &str) -> bool {
-    file_name == "conftest.py"
-        || (file_name.starts_with("test_") && file_name.ends_with(".py"))
-        || file_name.ends_with("_test.py")
-}
-
-pub(super) fn test_literals(
-    root: Node<'_>,
-    source: &str,
-    imported: &HashSet<String>,
-) -> Vec<PythonTestLiteral> {
+pub(super) fn test_literals(root: Node<'_>, source: &str) -> Vec<PythonTestLiteral> {
     let mut found = Vec::new();
+    let mut docstrings = HashSet::new();
     let mut pending = vec![root];
     while let Some(node) = pending.pop() {
+        match node.kind() {
+            "module" => docstrings.extend(docstring_of(node)),
+            "function_definition" | "class_definition" => {
+                let body = node.child_by_field_name("body");
+                docstrings.extend(body.and_then(docstring_of));
+            }
+            _ => {}
+        }
         let nested = match node.kind() {
-            "string" => named_children(node),
             "concatenated_string" => named_children(node)
                 .into_iter()
                 .flat_map(named_children)
                 .collect(),
             _ => named_children(node),
         };
-        if matches!(node.kind(), "string" | "concatenated_string") && !is_docstring(node) {
+        let is_literal = matches!(node.kind(), "string" | "concatenated_string");
+        if is_literal && !docstrings.contains(&node.id()) {
             if let Some(value) = literal_value(node, source) {
-                if names_a_module(&value, imported) || names_a_path(&value) {
+                if is_module_name(&value) || names_a_path(&value) {
                     found.push(PythonTestLiteral {
                         value,
                         start: node.start_byte() as u32,
@@ -76,33 +73,28 @@ fn plain_string_content(node: Node<'_>, source: &str) -> Option<String> {
     if prefix.contains(UNSUPPORTED_PREFIXES) {
         return None;
     }
-    Some(source[start.end_byte()..end.start_byte()].to_string())
+    let content = &source[start.end_byte()..end.start_byte()];
+    let has_placeholder = children
+        .iter()
+        .any(|child| matches!(child.kind(), "interpolation" | "escape_interpolation"))
+        || content.contains(['{', '}']);
+    if prefix.contains('f') && has_placeholder {
+        return None;
+    }
+    Some(content.to_string())
 }
 
-fn is_docstring(node: Node<'_>) -> bool {
-    let Some(statement) = node
-        .parent()
-        .filter(|parent| parent.kind() == "expression_statement")
-    else {
-        return false;
-    };
-    let Some(container) = statement.parent() else {
-        return false;
-    };
-    let is_body = match container.kind() {
-        "module" => true,
-        "block" => container.parent().is_some_and(|owner| {
-            matches!(owner.kind(), "function_definition" | "class_definition")
-        }),
-        _ => false,
-    };
-    is_body && named_children(container).first() == Some(&statement)
+fn docstring_of(container: Node<'_>) -> Option<usize> {
+    let statement = named_children(container)
+        .into_iter()
+        .next()
+        .filter(|first| first.kind() == "expression_statement")?;
+    let [expression] = named_children(statement).try_into().ok()?;
+    matches!(expression.kind(), "string" | "concatenated_string").then(|| expression.id())
 }
 
-fn names_a_module(value: &str, imported: &HashSet<String>) -> bool {
-    let segments: Vec<&str> = value.split('.').collect();
-    segments.iter().all(|segment| is_identifier(segment))
-        && (segments.len() >= 2 || imported.contains(value))
+pub(super) fn is_module_name(value: &str) -> bool {
+    value.split('.').all(is_identifier)
 }
 
 fn is_identifier(segment: &str) -> bool {
@@ -114,8 +106,13 @@ fn is_identifier(segment: &str) -> bool {
 }
 
 fn names_a_path(value: &str) -> bool {
-    let lower = value.to_ascii_lowercase();
-    let looks_like_a_path =
-        value.contains('/') || PATH_SUFFIXES.iter().any(|suffix| lower.ends_with(suffix));
+    let looks_like_a_path = value.contains('/') || has_file_suffix(value);
     looks_like_a_path && matches!(literal_path(value), PathEval::Repo(_))
+}
+
+fn has_file_suffix(value: &str) -> bool {
+    value.rsplit_once('.').is_some_and(|(_, suffix)| {
+        (1..=MAX_SUFFIX_LENGTH).contains(&suffix.len())
+            && suffix.bytes().all(|byte| byte.is_ascii_alphanumeric())
+    })
 }

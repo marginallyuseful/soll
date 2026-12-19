@@ -1,9 +1,13 @@
 use tree_sitter::Node;
 
 use super::analysis::{ends_with, is_exactly, ScopeRef};
-use super::paths::literal_path;
+use super::extract::span_of;
+use super::literals::is_module_name;
+use super::paths::{literal_path, PathEval};
 use super::syntax::{named_children, text, unwrap_parentheses, Args};
-use super::{Extractor, PythonPathKind, PythonSiteClass, PythonSiteKind};
+use super::{
+    Extractor, PythonPathAnchor, PythonPathKind, PythonSiteClass, PythonSiteKind, PythonTestLiteral,
+};
 
 enum CommandSource {
     Single,
@@ -53,6 +57,8 @@ const PROCESS_CALLS: &[(&[&str], CommandSource)] = &[
 ];
 
 const SHELLS: &[&str] = &["sh", "bash", "zsh", "dash", "ksh"];
+
+const PROGRAMS_WITH_ANOTHER_MODULE_FLAG: &[&str] = &["git", "pytest", "py.test"];
 
 enum Token<'t> {
     Literal(String),
@@ -121,26 +127,27 @@ impl<'t> Extractor<'_, 't> {
         let Some(source) = names.and_then(command_source) else {
             return;
         };
+        let cwd = args.keyword("cwd");
         match source {
             CommandSource::Single => {
                 let command = args
                     .get(0, "args")
                     .or_else(|| args.get(0, "command"))
                     .or_else(|| args.get(0, "cmd"));
-                self.scan_command_node(call, command, args.opaque, chain);
+                self.scan_command_node(call, command, args.opaque, cwd, chain);
             }
             CommandSource::ArgvList { index } => {
                 let argv = args
                     .get(*index, "args")
                     .or_else(|| args.get(*index, "argv"));
-                self.scan_command_node(call, argv, args.opaque, chain);
+                self.scan_command_node(call, argv, args.opaque, cwd, chain);
             }
             CommandSource::Positional { skip } => {
                 let tokens: Vec<Token<'t>> = (*skip..args.positional_count())
                     .filter_map(|index| args.get(index, ""))
                     .map(|node| self.token_of(node, chain))
                     .collect();
-                self.scan_command(call, &tokens, args.opaque, chain);
+                self.scan_command(call, &tokens, args.opaque, cwd, chain);
             }
         }
     }
@@ -150,6 +157,7 @@ impl<'t> Extractor<'_, 't> {
         call: Node<'t>,
         node: Option<Node<'t>>,
         opaque: bool,
+        cwd: Option<Node<'t>>,
         chain: &[ScopeRef<'t>],
     ) {
         let Some(node) = node else {
@@ -159,7 +167,9 @@ impl<'t> Extractor<'_, 't> {
             return;
         };
         match self.command(node, chain, 0) {
-            Command::Tokens { tokens, opaque } => self.scan_command(call, &tokens, opaque, chain),
+            Command::Tokens { tokens, opaque } => {
+                self.scan_command(call, &tokens, opaque, cwd, chain)
+            }
             Command::Unknown => {
                 let class = self.param_class(node, chain);
                 self.push_site(call, PythonSiteKind::SubprocessUnresolved, Some(class));
@@ -276,6 +286,7 @@ impl<'t> Extractor<'_, 't> {
         call: Node<'t>,
         tokens: &[Token<'t>],
         opaque: bool,
+        cwd: Option<Node<'t>>,
         chain: &[ScopeRef<'t>],
     ) {
         if opaque && tokens.is_empty() {
@@ -288,7 +299,7 @@ impl<'t> Extractor<'_, 't> {
             .collect();
         let last = segments.len().saturating_sub(1);
         for (index, segment) in segments.into_iter().enumerate() {
-            self.scan_segment(call, segment, opaque && index == last, chain);
+            self.scan_segment(call, segment, opaque && index == last, cwd, chain);
         }
     }
 
@@ -297,16 +308,14 @@ impl<'t> Extractor<'_, 't> {
         call: Node<'t>,
         segment: &[Token<'t>],
         opaque: bool,
+        cwd: Option<Node<'t>>,
         chain: &[ScopeRef<'t>],
     ) {
-        if self.scan_shell_command(call, segment, chain) {
+        if self.scan_shell_command(call, segment, cwd, chain) {
             return;
         }
         let Some(interpreter) = segment.iter().position(|token| self.is_interpreter(token)) else {
-            if let Some(Token::Expression(program)) = segment.first() {
-                let class = self.param_class(*program, chain);
-                self.push_site(call, PythonSiteKind::SubprocessUnresolved, Some(class));
-            }
+            self.scan_other_program(call, segment, chain);
             return;
         };
         let mut index = interpreter + 1;
@@ -325,23 +334,10 @@ impl<'t> Extractor<'_, 't> {
                     }
                 }
                 Token::Literal(script) => {
-                    return self.record_path(
-                        call,
-                        literal_path(script),
-                        PythonPathKind::Subprocess,
-                        PythonSiteKind::SubprocessUnresolved,
-                        None,
-                        chain,
-                    )
+                    return self.record_command_path(call, literal_path(script), None, cwd, chain)
                 }
                 Token::Expression(script) => {
-                    return self.path_argument(
-                        call,
-                        Some(*script),
-                        PythonPathKind::Subprocess,
-                        PythonSiteKind::SubprocessUnresolved,
-                        chain,
-                    )
+                    return self.command_path_argument(call, *script, cwd, chain)
                 }
                 Token::Separator => break,
             }
@@ -355,29 +351,133 @@ impl<'t> Extractor<'_, 't> {
         &mut self,
         call: Node<'t>,
         segment: &[Token<'t>],
+        cwd: Option<Node<'t>>,
         chain: &[ScopeRef<'t>],
     ) -> bool {
         let is_shell = matches!(segment.first(), Some(Token::Literal(program)) if SHELLS.contains(&basename(program)));
         if !is_shell {
             return false;
         }
-        let Some(flag) = segment
+        let command_flag = segment
             .iter()
-            .position(|token| matches!(token, Token::Literal(option) if is_command_flag(option)))
-        else {
-            return false;
-        };
-        match segment.get(flag + 1) {
-            Some(Token::Literal(script)) => {
-                let tokens = shell_tokens(vec![Piece::Text(script.clone())], call);
-                self.scan_command(call, &tokens, false, chain);
+            .position(|token| matches!(token, Token::Literal(option) if is_command_flag(option)));
+        match command_flag {
+            None => self.scan_shell_script(call, &segment[1..], cwd, chain),
+            Some(flag) => match segment.get(flag + 1) {
+                Some(Token::Literal(script)) => {
+                    let tokens = shell_tokens(vec![Piece::Text(script.clone())], call);
+                    self.scan_command(call, &tokens, false, cwd, chain);
+                }
+                Some(Token::Expression(node)) => {
+                    self.scan_command_node(call, Some(*node), false, cwd, chain)
+                }
+                _ => {}
+            },
+        }
+        true
+    }
+
+    fn scan_shell_script(
+        &mut self,
+        call: Node<'t>,
+        arguments: &[Token<'t>],
+        cwd: Option<Node<'t>>,
+        chain: &[ScopeRef<'t>],
+    ) {
+        let script = arguments
+            .iter()
+            .find(|token| !matches!(token, Token::Literal(word) if word.starts_with('-')));
+        match script {
+            Some(Token::Literal(path)) => {
+                self.record_command_path(call, literal_path(path), None, cwd, chain)
             }
-            Some(Token::Expression(node)) => {
-                self.scan_command_node(call, Some(*node), false, chain)
+            Some(Token::Expression(node)) => self.command_path_argument(call, *node, cwd, chain),
+            _ => {}
+        }
+    }
+
+    fn scan_other_program(
+        &mut self,
+        call: Node<'t>,
+        segment: &[Token<'t>],
+        chain: &[ScopeRef<'t>],
+    ) {
+        match segment.first() {
+            Some(Token::Expression(program)) => {
+                let class = self.param_class(*program, chain);
+                self.push_site(call, PythonSiteKind::SubprocessUnresolved, Some(class));
+            }
+            Some(Token::Literal(program)) => {
+                self.record_program_words(call, segment);
+                if !PROGRAMS_WITH_ANOTHER_MODULE_FLAG.contains(&basename(program)) {
+                    self.record_module_flags(call, segment);
+                }
             }
             _ => {}
         }
-        true
+    }
+
+    fn record_program_words(&mut self, call: Node<'t>, segment: &[Token<'t>]) {
+        let span = span_of(call);
+        for token in segment {
+            if let Token::Literal(word) = token {
+                if !word.starts_with('-') {
+                    self.programs.push(PythonTestLiteral {
+                        value: word.clone(),
+                        start: span.start,
+                        end: span.end,
+                    });
+                }
+            }
+        }
+    }
+
+    fn record_module_flags(&mut self, call: Node<'t>, segment: &[Token<'t>]) {
+        for pair in segment.windows(2) {
+            if let [Token::Literal(flag), Token::Literal(module)] = pair {
+                if flag == "-m" && is_module_name(module) {
+                    self.push_main_module(module, call);
+                }
+            }
+        }
+    }
+
+    fn record_command_path(
+        &mut self,
+        call: Node<'t>,
+        evaluated: PathEval,
+        source: Option<Node<'t>>,
+        cwd: Option<Node<'t>>,
+        chain: &[ScopeRef<'t>],
+    ) {
+        let (evaluated, source) = match (evaluated, cwd) {
+            (PathEval::Repo(script), Some(cwd)) if script.anchor == PythonPathAnchor::Cwd => {
+                match self.analysis.eval_path(cwd, chain, 0) {
+                    PathEval::Repo(directory) => (PathEval::Repo(script.under(directory)), source),
+                    other => (other, Some(cwd)),
+                }
+            }
+            (evaluated, _) => (evaluated, source),
+        };
+        self.record_path(
+            call,
+            evaluated,
+            PythonPathKind::Subprocess,
+            PythonSiteKind::SubprocessUnresolved,
+            source,
+            chain,
+        );
+    }
+
+    fn command_path_argument(
+        &mut self,
+        call: Node<'t>,
+        script: Node<'t>,
+        cwd: Option<Node<'t>>,
+        chain: &[ScopeRef<'t>],
+    ) {
+        let evaluated = self.analysis.eval_path(script, chain, 0);
+        self.record_command_path(call, evaluated, Some(script), cwd, chain);
     }
 
     fn python_module_option(
@@ -390,7 +490,7 @@ impl<'t> Extractor<'_, 't> {
             Some(Token::Literal(module)) => self.push_main_module(module, call),
             Some(Token::Expression(node)) => {
                 let class = self.param_class(*node, chain);
-                self.push_site(call, PythonSiteKind::SubprocessUnresolved, Some(class));
+                self.push_site(call, PythonSiteKind::ComputedMainModule, Some(class));
             }
             _ => {}
         }
@@ -468,7 +568,9 @@ fn basename(program: &str) -> &str {
 }
 
 fn is_python_name(word: &str) -> bool {
-    basename(word)
-        .strip_prefix("python")
-        .is_some_and(|rest| rest.chars().all(|c| c.is_ascii_digit() || c == '.'))
+    let name = basename(word);
+    let is_version = |rest: &str| rest.chars().all(|c| c.is_ascii_digit() || c == '.');
+    name == "py"
+        || name.strip_prefix("python").is_some_and(is_version)
+        || name.strip_prefix("pypy").is_some_and(is_version)
 }
