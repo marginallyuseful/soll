@@ -330,3 +330,34 @@ fn barrel_affected_seed_barrel_propagates_unconditionally() {
         "source file should not be affected when only the barrel changed"
     );
 }
+
+#[test]
+fn barrel_affected_reprocesses_barrel_when_a_source_joins_late() {
+    let mut graph = ImportGraph::new();
+    let mut interner = Interner::new();
+
+    let c = add_node(&mut graph, &mut interner, "c.ts", false);
+    let v = add_node(&mut graph, &mut interner, "v.ts", false);
+    let w = add_node(&mut graph, &mut interner, "w.ts", false);
+    let barrel = add_node(&mut graph, &mut interner, "barrel.ts", true);
+    let consumer_a = add_node(&mut graph, &mut interner, "consumer_a.ts", false);
+    let consumer_b = add_node(&mut graph, &mut interner, "consumer_b.ts", false);
+
+    let a = sym(&mut interner, "a");
+    let b = sym(&mut interner, "b");
+
+    add_edge_with_symbols(&mut graph, barrel, c, vec![a]);
+    add_edge_with_symbols(&mut graph, v, c, vec![a]);
+    add_edge_wildcard(&mut graph, w, v);
+    add_edge_with_symbols(&mut graph, barrel, w, vec![b]);
+    add_edge_with_symbols(&mut graph, consumer_a, barrel, vec![a]);
+    add_edge_with_symbols(&mut graph, consumer_b, barrel, vec![b]);
+
+    let affected = AffectedSet::compute(&[c], &graph);
+
+    assert!(affected.is_affected(consumer_a), "a is re-exported from c");
+    assert!(
+        affected.is_affected(consumer_b),
+        "b is re-exported from w, which joins the set after the barrel was processed"
+    );
+}
