@@ -165,7 +165,7 @@ impl AffectedSet {
     fn is_barrel(graph: &ImportGraph, file_id: FileId) -> bool {
         graph
             .node(file_id)
-            .is_some_and(|n| n.annotations.get(&BARREL).is_some())
+            .is_some_and(|n| n.annotations.has(&BARREL))
     }
 
     /// Returns what a changed file passes to the importer on `edge`, or `None`

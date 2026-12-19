@@ -10,9 +10,10 @@ use soll_core::ids::SymbolId;
 use soll_core::interner::{InternId, Interner};
 use soll_core::path::RootRelativePath;
 use soll_core::symbol_flow::SymbolFlow;
-use soll_core::FileId;
+use soll_core::{Diagnostic, DiagnosticBag, ErrorCode, FileId, LineColumn, Span};
 use soll_store::types::{
-    CachedAnnotation, CachedExternalNode, CachedGraphEdge, CachedGraphNode, GraphCacheFile,
+    CachedAnnotation, CachedDiagnostic, CachedExternalNode, CachedGraphEdge, CachedGraphNode,
+    GraphCacheFile,
 };
 use std::collections::HashMap;
 
@@ -163,7 +164,43 @@ pub fn graph_to_cached(graph: &ImportGraph, interner: &Interner) -> GraphCacheFi
         reverse,
         external_nodes,
         external_imported_by,
+        diagnostics: Vec::new(),
     }
+}
+
+pub fn diagnostics_to_cached(diagnostics: &DiagnosticBag) -> Vec<CachedDiagnostic> {
+    diagnostics
+        .diagnostics()
+        .iter()
+        .map(|diagnostic| CachedDiagnostic {
+            code_name: diagnostic.code.name().to_owned(),
+            message: diagnostic.message.clone(),
+            file: diagnostic.file.clone(),
+            span_start_end: diagnostic.span.map(|span| (span.start, span.end)),
+            line_column: diagnostic
+                .location
+                .map(|location| (location.line, location.column)),
+            help: diagnostic.help.clone(),
+        })
+        .collect()
+}
+
+pub fn diagnostics_from_cached(cached: &[CachedDiagnostic]) -> Option<DiagnosticBag> {
+    let mut diagnostics = DiagnosticBag::new();
+    for entry in cached {
+        let mut diagnostic = Diagnostic::new(
+            ErrorCode::from_name(&entry.code_name)?,
+            entry.message.clone(),
+        );
+        diagnostic.file = entry.file.clone();
+        diagnostic.span = entry.span_start_end.map(|(start, end)| Span { start, end });
+        diagnostic.location = entry
+            .line_column
+            .map(|(line, column)| LineColumn { line, column });
+        diagnostic.help = entry.help.clone();
+        diagnostics.push(diagnostic);
+    }
+    Some(diagnostics)
 }
 
 /// Restores an `ImportGraph` and a fresh `Interner` from a `GraphCacheFile`.

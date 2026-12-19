@@ -22,6 +22,7 @@ fn graph_cache_with_edges(edges: Vec<CachedGraphEdge>) -> GraphCacheFile {
         reverse: vec![(1, vec![0])],
         external_nodes: Vec::new(),
         external_imported_by: Vec::new(),
+        diagnostics: Vec::new(),
     }
 }
 

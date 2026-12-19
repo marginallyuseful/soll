@@ -13,6 +13,7 @@
 //! happens here. Other modules (`extract`, `collection`) build and populate
 //! these types; consumers (reducers, graph builders) read from them.
 
+use std::collections::hash_map::Entry;
 use std::collections::HashMap;
 
 use soll_core::annotations::Annotations;
@@ -117,15 +118,17 @@ pub struct FileFact {
 /// merged into a single `FactsMap` that reducers can query by `FileId` or
 /// iterate in full.
 ///
-/// Backed by a `HashMap` for O(1) lookup. The map owns its facts; consumers
-/// that need temporary subsets can use `select` to borrow slices.
+/// Backed by a `Vec` in insertion order, with a `HashMap` of positions for
+/// O(1) lookup. The map owns its facts; consumers that need temporary subsets
+/// can use `select` to borrow slices.
 #[derive(Debug, Default)]
 pub struct FactsMap {
-    /// Internal storage: each `FileId` maps to exactly one `FileFact`.
+    /// Internal storage: each `FileId` has exactly one `FileFact`.
     ///
     /// Duplicate inserts for the same `FileId` overwrite the previous entry,
     /// which allows incremental updates to refresh stale facts.
-    facts: HashMap<FileId, FileFact>,
+    facts: Vec<FileFact>,
+    positions: HashMap<FileId, usize>,
 }
 
 impl FactsMap {
@@ -143,7 +146,13 @@ impl FactsMap {
     /// This is intentional: incremental extraction re-extracts only changed
     /// files and calls `insert` to overwrite stale entries.
     pub fn insert(&mut self, fact: FileFact) {
-        self.facts.insert(fact.file_id, fact);
+        match self.positions.entry(fact.file_id) {
+            Entry::Occupied(position) => self.facts[*position.get()] = fact,
+            Entry::Vacant(position) => {
+                position.insert(self.facts.len());
+                self.facts.push(fact);
+            }
+        }
     }
 
     /// Returns a reference to the fact for `file_id`, or `None` if absent.
@@ -151,16 +160,18 @@ impl FactsMap {
     /// O(1) lookup via the underlying `HashMap`. Returns `None` for any
     /// `FileId` that has not been inserted, rather than panicking.
     pub fn get(&self, file_id: FileId) -> Option<&FileFact> {
-        self.facts.get(&file_id)
+        self.positions
+            .get(&file_id)
+            .map(|&position| &self.facts[position])
     }
 
-    /// Iterates over all `(FileId, FileFact)` pairs in unspecified order.
+    /// Iterates over all `(FileId, FileFact)` pairs in insertion order.
     ///
     /// Use this when you need to process every fact — for example when
     /// building the import graph from scratch. For filtered views, prefer
     /// `select` to avoid allocating a Vec for the full set.
     pub fn iter(&self) -> impl Iterator<Item = (&FileId, &FileFact)> {
-        self.facts.iter()
+        self.facts.iter().map(|fact| (&fact.file_id, fact))
     }
 
     /// Returns the number of facts in the map.
@@ -182,9 +193,7 @@ impl FactsMap {
     /// Returns all facts whose `category` satisfies `selector`.
     ///
     /// Filters in a single pass over the map and collects matching references
-    /// into a `Vec`. The order of results is unspecified (HashMap iteration
-    /// order is not stable). Callers that need a deterministic order should
-    /// sort the returned vec.
+    /// into a `Vec`. The results keep the insertion order.
     ///
     /// # Example
     ///
@@ -195,7 +204,7 @@ impl FactsMap {
     /// ```
     pub fn select(&self, selector: &FactSelector) -> Vec<&FileFact> {
         self.facts
-            .values()
+            .iter()
             .filter(|fact| selector.matches(fact.category))
             .collect()
     }

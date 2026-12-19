@@ -358,7 +358,7 @@ fn paths(files: &[serde_json::Value]) -> Vec<&str> {
 fn check(fixture: &Fixture, seed: u64, step: usize, history: &[&str], query: &str) {
     let warm = run_soll(fixture.root(), query, false);
     let copy = fresh_copy(fixture.root());
-    let fresh = run_soll(copy.path(), query, true);
+    let fresh = run_soll(copy.path(), query, false);
     assert!(
         warm == fresh,
         "seed {seed} step {step} query {query}: warm result differs from a fresh build\nsteps: {history:?}\nwarm:  {:?}\nfresh: {:?}",
