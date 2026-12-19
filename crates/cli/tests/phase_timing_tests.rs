@@ -6,6 +6,7 @@ use tempfile::TempDir;
 
 const PHASE_KEYS: &[&str] = &[
     "startupUs",
+    "argParseUs",
     "configLoadUs",
     "gitCacheOpenUs",
     "packVfsUs",

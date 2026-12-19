@@ -44,7 +44,7 @@ use soll_cli::explain::{explain_affected, resolve_path};
 use soll_cli::graph_builder::{build_graph, build_graph_with_mode, GraphBuildOptions, GraphTiming};
 use soll_cli::output::{
     AnalysisData, CliError, CliResponse, ConfigData, FactsCacheTiming, FileTimingEntry,
-    ParseProfile, ReducerGroupTiming, ReducerTiming, ResolveData, Timing,
+    ParseProfile, PhaseTiming, ReducerGroupTiming, ReducerTiming, ResolveData, Timing,
 };
 use soll_cli_inspect::output::{
     DisplayFilter, InspectData, InspectOptions, OutputFormat, StructuralFilter,
@@ -348,6 +348,7 @@ struct InspectArgs {
 }
 
 fn main() {
+    let startup_us = soll_cli::phase_clock::mark_main();
     // One-time migration: remove legacy `.soll/` directory if it exists.
     // All cache data now lives in `.git/soll/` (shared across worktrees).
     if let Ok(cwd) = std::env::current_dir() {
@@ -358,8 +359,9 @@ fn main() {
     }
 
     let cli = Cli::parse();
+    let arg_parse_us = soll_cli::phase_clock::since_main_us();
     match cli.command {
-        Command::Affected(args) => match run_affected(args) {
+        Command::Affected(args) => match run_affected(args, startup_us, arg_parse_us) {
             Ok(exit_code) => process::exit(exit_code),
             Err(e) => {
                 let response: CliResponse<AffectedData> = CliResponse::err(vec![CliError {
@@ -402,7 +404,8 @@ fn main() {
 /// Returns `Ok(0)` on success (even when the affected set is empty).
 /// Returns `Ok(1)` when `--strict` is set and soft errors are present.
 /// Returns `Err(msg)` on a hard failure that prevented graph construction.
-fn run_affected(args: AffectedArgs) -> Result<i32, String> {
+fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Result<i32, String> {
+    let config_start = Instant::now();
     let cwd = std::env::current_dir().map_err(|e| format!("cannot determine cwd: {e}"))?;
 
     // Determine files_override from --files flag.
@@ -465,8 +468,13 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
         }
     }
 
+    let config_load_us = config_start.elapsed().as_micros() as u64;
+    let git_cache_start = Instant::now();
     let git_cache = open_git_cache(&cwd);
+    let git_cache_open_us = git_cache_start.elapsed().as_micros() as u64;
+    let pack_vfs_start = Instant::now();
     let pack_vfs = soll_discovery::GitPackVfs::from_head(&cwd);
+    let pack_vfs_us = pack_vfs_start.elapsed().as_micros() as u64;
     let vfs: &dyn Vfs = match &pack_vfs {
         Some(pv) => pv,
         None => &OsFs,
@@ -491,6 +499,7 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
     let graph = &build_result.graph;
     let interner = &build_result.interner;
     let timing = graph_input.timing;
+    let changed_files_start = Instant::now();
 
     // Determine the changed files (seed set for affected-set BFS).
     let changed_file_paths: Vec<PathBuf> = if !args.changed.is_empty() {
@@ -503,6 +512,7 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
     // set (either explicit --changed paths or git-discovered files from --base).
     // Manifest auto-detection (F-1) is gated solely by `[affected] manifest-deopt`
     // in soll.toml — there is no CLI flag.
+    let deopts_start = Instant::now();
     let (changed_packages, deopts) = resolve_changed_packages(
         &changed_file_paths,
         args.base.as_deref(),
@@ -510,6 +520,7 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
         &graph_input.root,
         &cwd,
     );
+    let deopts_us = deopts_start.elapsed().as_micros() as u64;
 
     // Collect soft errors from the graph build diagnostics.
     let mut errors: Vec<CliError> = build_result
@@ -565,6 +576,9 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
 
     // Compute the affected set from changed files and changed packages — time it.
     let affected_start = Instant::now();
+    let changed_files_us = (affected_start - changed_files_start)
+        .as_micros()
+        .saturating_sub(deopts_us as u128) as u64;
     let mut affected = AffectedSet::compute_with_deps(&changed_ids, &changed_packages, graph);
 
     // Conservative-deopt safety net (F-1): a manifest change that could not
@@ -576,6 +590,19 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
         soll_lockfile::manifest::is_bazel_package_dir(&graph_input.root, dir)
     });
     let affected_ms = affected_start.elapsed().as_millis() as u64;
+    let affected_us = affected_start.elapsed().as_micros() as u64;
+
+    let phase_timing = move |mut t: Timing| -> Timing {
+        t.phases.startup_us = startup_us;
+        t.phases.arg_parse_us = arg_parse_us;
+        t.phases.config_load_us = config_load_us;
+        t.phases.git_cache_open_us = git_cache_open_us;
+        t.phases.pack_vfs_us = pack_vfs_us;
+        t.phases.changed_files_us = changed_files_us;
+        t.phases.deopts_us = deopts_us;
+        t.phases.affected_us = affected_us;
+        t
+    };
 
     // Plugin projection dispatch: when a plugin name is provided, delegate to
     // the plugin's affected projection instead of building the standard file list.
@@ -603,7 +630,7 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
                     "ok": true,
                     "data": json_value,
                     "errors": errors.iter().map(|e| serde_json::to_value(e).unwrap()).collect::<Vec<_>>(),
-                    "timing": serde_json::to_value(timing_to_output(&timing, affected_ms)).unwrap(),
+                    "timing": serde_json::to_value(phase_timing(timing_to_output(&timing, affected_ms))).unwrap(),
                 });
                 println!("{}", serde_json::to_string(&envelope).unwrap());
             }
@@ -619,6 +646,8 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
         }
         return Ok(0);
     }
+
+    let output_start = Instant::now();
 
     // Build the files list — always annotated, with optional explain reason.
     let files: Vec<AffectedFileEntry> = if args.explain {
@@ -717,8 +746,12 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
 
     let has_errors = !errors.is_empty();
 
-    let response = CliResponse::ok(data, errors, timing_to_output(&timing, affected_ms));
-    response.print();
+    let response = CliResponse::ok(
+        data,
+        errors,
+        phase_timing(timing_to_output(&timing, affected_ms)),
+    );
+    response.print_timed(output_start);
 
     // Wait for the background cache flush to finish before the process exits.
     if let Some(handle) = flush_handle {
@@ -2010,6 +2043,10 @@ fn timing_to_output(gt: &GraphTiming, affected_ms: u64) -> Timing {
         facts_parallel_ms: gt.build.facts_parallel_ms,
         facts_merge_ms: gt.build.facts_merge_ms,
         base_graph_ms: gt.build.base_graph_ms,
+        phases: PhaseTiming {
+            build: gt.phases,
+            ..PhaseTiming::default()
+        },
         specifier_reducers: spec_reducers,
         graph_reducers,
         enrichment_reducers,

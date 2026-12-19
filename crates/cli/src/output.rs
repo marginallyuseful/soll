@@ -5,6 +5,7 @@
 //! output predictably regardless of whether the command succeeded or failed.
 
 use serde::Serialize;
+use soll_graph::cached_builder::BuildPhases;
 
 /// Structured error entry in the JSON envelope.
 ///
@@ -109,6 +110,68 @@ pub struct FactsCacheTiming {
     pub write_us: u64,
 }
 
+/// Non-overlapping wall-clock phases of one CLI invocation in microseconds.
+///
+/// The phase fields cover the time from process start to the moment the JSON
+/// envelope is assembled. [`PhaseTiming::seal`] stores the measured wall time
+/// next to their sum so consumers can see how much is unaccounted for. Writing
+/// the envelope and process teardown happen after the measurement and stay in
+/// `unaccountedUs`.
+#[derive(Debug, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PhaseTiming {
+    /// Process start to the entry of `main` (10 ms resolution).
+    pub startup_us: u64,
+    /// Entry of `main` to the start of the command (argument parsing).
+    pub arg_parse_us: u64,
+    /// `soll.toml` load, flag merge and plugin registry construction.
+    pub config_load_us: u64,
+    /// Opening the git cache (git object database, blob store).
+    pub git_cache_open_us: u64,
+    /// `GitPackVfs::from_head` (HEAD tree walk and pack index setup).
+    pub pack_vfs_us: u64,
+    /// Phases of the graph build, from discovery to cache write.
+    #[serde(flatten)]
+    pub build: BuildPhases,
+    /// Diagnostics collection and changed-file resolution.
+    pub changed_files_us: u64,
+    /// Changed-package and deopt resolution.
+    pub deopts_us: u64,
+    /// Affected-set computation including deopt application.
+    pub affected_us: u64,
+    /// Entry construction and serialization of the `data` payload.
+    pub output_us: u64,
+    /// Measured wall time from process start to envelope assembly.
+    pub wall_us: u64,
+    /// Sum of all phase fields.
+    pub accounted_us: u64,
+    /// `wallUs` minus `accountedUs`, zero when the phases exceed the wall time.
+    pub unaccounted_us: u64,
+}
+
+impl PhaseTiming {
+    /// Sum of all phase fields in microseconds.
+    pub fn sum_us(&self) -> u64 {
+        self.startup_us
+            + self.arg_parse_us
+            + self.config_load_us
+            + self.git_cache_open_us
+            + self.pack_vfs_us
+            + self.build.sum_us()
+            + self.changed_files_us
+            + self.deopts_us
+            + self.affected_us
+            + self.output_us
+    }
+
+    /// Stores the wall time and derives `accountedUs` and `unaccountedUs`.
+    pub fn seal(&mut self, wall_us: u64) {
+        self.wall_us = wall_us;
+        self.accounted_us = self.sum_us();
+        self.unaccounted_us = wall_us.saturating_sub(self.accounted_us);
+    }
+}
+
 /// Hierarchical performance breakdown for a single CLI invocation.
 ///
 /// Replaces the former flat `Timing` struct with a per-phase breakdown.
@@ -172,6 +235,8 @@ pub struct Timing {
     /// Facts cache performance. `None` when caching is disabled (`--no-cache`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub facts_cache: Option<FactsCacheTiming>,
+    /// Non-overlapping wall-clock phases covering the whole invocation.
+    pub phases: PhaseTiming,
 }
 
 /// Output data for the `soll config` subcommand.
@@ -275,5 +340,24 @@ impl<T: Serialize> CliResponse<T> {
     pub fn print(&self) {
         let json = serde_json::to_string(self).expect("CliResponse serialisation must not fail");
         println!("{json}");
+    }
+
+    /// Serializes `data`, seals the phase timing and prints the envelope.
+    ///
+    /// `output_start` marks the start of the output phase, so `outputUs`
+    /// covers entry construction and the serialization of `data`.
+    /// The envelope is composed in the same key order as [`CliResponse::print`].
+    pub fn print_timed(mut self, output_start: std::time::Instant) {
+        let data = serde_json::to_string(&self.data).expect("data serialisation must not fail");
+        self.timing.phases.output_us = output_start.elapsed().as_micros() as u64;
+        self.timing.phases.seal(crate::phase_clock::wall_us());
+        let errors =
+            serde_json::to_string(&self.errors).expect("errors serialisation must not fail");
+        let timing =
+            serde_json::to_string(&self.timing).expect("timing serialisation must not fail");
+        println!(
+            "{{\"ok\":{},\"data\":{data},\"errors\":{errors},\"timing\":{timing}}}",
+            self.ok
+        );
     }
 }

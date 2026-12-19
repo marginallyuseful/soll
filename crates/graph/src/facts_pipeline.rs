@@ -64,6 +64,16 @@ pub struct BuildTiming {
     pub facts_merge_ms: u64,
     /// Time spent in `BaseGraphBuilder::build` (constructing base graph nodes) in milliseconds.
     pub base_graph_ms: u64,
+    /// Microseconds spent in `collect_facts` plus preset discovery.
+    pub facts_us: u64,
+    /// Microseconds spent building the base graph.
+    pub base_graph_us: u64,
+    /// Microseconds spent materializing pre-resolved cache entries.
+    pub pre_resolved_us: u64,
+    /// Microseconds spent in `Pipeline::execute` (all reducers).
+    pub reducers_us: u64,
+    /// Microseconds spent assembling the result (parsed files, content hashes).
+    pub assembly_us: u64,
     /// Per-reducer timing from the [`Pipeline::execute`] call.
     pub pipeline: PipelineTiming,
     /// Per-collector wall-clock timing from fact collection.
@@ -329,12 +339,15 @@ impl FactsPipelineBuilder {
         );
 
         let facts_ms = facts_start.elapsed().as_millis() as u64;
+        let facts_us = facts_start.elapsed().as_micros() as u64;
 
         // Phase 2: Build base graph (nodes only, no edges) — measure wall-clock time.
         let base_graph_start = Instant::now();
         let mut graph =
             BaseGraphBuilder::build(&facts, input.files, input.root, &mut self.interner);
         let base_graph_ms = base_graph_start.elapsed().as_millis() as u64;
+        let base_graph_us = base_graph_start.elapsed().as_micros() as u64;
+        let pre_resolved_start = Instant::now();
 
         // Phase 3: Run the reducer pipeline — returns per-reducer timing.
         // Convert pre-resolved cache entries to in-memory map before entering
@@ -350,7 +363,9 @@ impl FactsPipelineBuilder {
             .take()
             .unwrap_or_else(PluginReducers::empty);
         let pipeline = compose_pipeline(&self.config, plugin_reducers);
+        let pre_resolved_us = pre_resolved_start.elapsed().as_micros() as u64;
 
+        let reducers_start = Instant::now();
         let pipeline_timing = {
             let mut ctx = ReducerContext {
                 graph: &mut graph,
@@ -367,7 +382,9 @@ impl FactsPipelineBuilder {
             };
             pipeline.execute(&mut ctx, pre_resolved_map.as_ref())
         };
+        let reducers_us = reducers_start.elapsed().as_micros() as u64;
 
+        let assembly_start = Instant::now();
         // Collect parsed files and content hashes from facts before consuming.
         let parsed_files = facts
             .iter()
@@ -398,8 +415,14 @@ impl FactsPipelineBuilder {
             .iter()
             .map(|c| (c.name().to_owned(), 0u64))
             .collect();
+        let assembly_us = assembly_start.elapsed().as_micros() as u64;
 
         let timing = BuildTiming {
+            facts_us,
+            base_graph_us,
+            pre_resolved_us,
+            reducers_us,
+            assembly_us,
             facts_ms,
             facts_parallel_ms: collect_timing.parse_parallel_ms,
             facts_merge_ms: collect_timing.merge_sequential_ms,
@@ -529,6 +552,7 @@ impl FactsPipelineBuilder {
             cache_misses: collect_timing.cache_misses,
             cache_read_us: collect_timing.cache_read_us,
             cache_write_us: collect_timing.cache_write_us,
+            ..BuildTiming::default()
         };
 
         (result, timing, attribution)
