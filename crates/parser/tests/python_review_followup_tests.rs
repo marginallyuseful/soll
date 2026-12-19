@@ -952,3 +952,123 @@ mod an_f_string_with_a_file_anchor {
         );
     }
 }
+
+const DATA_SETUP: &str = "import os, subprocess\nHERE = os.path.dirname(os.path.abspath(__file__))\nDATA = os.path.join(HERE, \"golden.txt\")\nSCRIPT = os.path.join(HERE, \"scripts\", \"x.py\")\n";
+
+fn data_refs(call: &str) -> Vec<(PythonPathKind, PythonPathAnchor, String)> {
+    parse(&format!("{DATA_SETUP}{call}\n")).path_refs()
+}
+
+mod a_computed_redirection_target {
+    use super::*;
+
+    #[test]
+    fn is_scanned_as_a_path_argument() {
+        for call in [
+            "subprocess.run(f\"python scripts/x.py < {DATA}\", shell=True)",
+            "subprocess.run(f\"python scripts/x.py 0< {DATA}\", shell=True)",
+            "subprocess.run(f\"python scripts/x.py <<< {DATA}\", shell=True)",
+            "subprocess.run(f\"python scripts/x.py > {DATA}\", shell=True)",
+            "subprocess.run(f\"python scripts/x.py 2> {DATA}\", shell=True)",
+            "subprocess.run([\"sh\", \"-c\", f\"python scripts/x.py < {DATA}\"])",
+            "subprocess.run(f\"cd examples && python run.py < {DATA}\", shell=True)",
+            "subprocess.run(f\"python {SCRIPT} < {DATA}\", shell=True)",
+        ] {
+            let refs = data_refs(call);
+            assert!(
+                refs.contains(&path(Subprocess, FileDir, "golden.txt")),
+                "{call}: {refs:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn of_python_stdin_is_the_script() {
+        let refs = data_refs("subprocess.run(f\"python - < {SCRIPT}\", shell=True)");
+        assert!(
+            refs.contains(&path(Subprocess, FileDir, "scripts/x.py")),
+            "{refs:?}"
+        );
+    }
+}
+
+mod a_less_than_word_in_an_argv_list {
+    use super::*;
+
+    #[test]
+    fn is_a_plain_argument() {
+        let refs = data_refs("subprocess.run([\"python\", \"scripts/x.py\", \"<\", DATA])");
+        assert!(
+            refs.contains(&path(Subprocess, FileDir, "golden.txt")),
+            "{refs:?}"
+        );
+    }
+}
+
+mod a_command_substitution_after_a_cd {
+    use super::*;
+
+    #[test]
+    fn runs_in_the_directory_of_its_segment() {
+        for command in [
+            "cd examples && echo $(python run.py)",
+            "cd examples && X=`python run.py`",
+            "cd examples && echo \\\"$(python run.py)\\\"",
+        ] {
+            assert_shell_refs(command, &["examples/run.py", "run.py"]);
+        }
+    }
+}
+
+mod a_single_quote_in_double_quotes {
+    use super::*;
+
+    #[test]
+    fn does_not_hide_a_substitution() {
+        assert_shell_refs(
+            "echo \\\"it's $(python scripts/x.py)\\\"",
+            &["scripts/x.py"],
+        );
+    }
+}
+
+mod a_cd_after_builtin_or_command {
+    use super::*;
+
+    #[test]
+    fn moves_the_script() {
+        for command in [
+            "builtin cd examples && python run.py",
+            "command cd examples && python run.py",
+        ] {
+            assert_shell_refs(command, &["examples/run.py", "run.py"]);
+        }
+    }
+}
+
+mod a_script_word_with_a_substitution {
+    use super::*;
+
+    #[test]
+    fn gives_an_unbounded_site_and_no_path() {
+        for command in [
+            "python $(echo run.py)",
+            "cd examples && python $(echo run.py)",
+        ] {
+            let parsed = parse(&format!(
+                "import subprocess\nsubprocess.run(\"{command}\", shell=True)\n"
+            ));
+            let refs = parsed.path_refs();
+            assert!(
+                !refs.iter().any(|(_, _, file)| file.contains("$(")),
+                "{command}: {refs:?}"
+            );
+            assert!(
+                parsed
+                    .sites()
+                    .contains(&(SubprocessUnresolved, Some(PythonSiteClass::Unbounded))),
+                "{command}"
+            );
+        }
+    }
+}
