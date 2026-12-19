@@ -691,6 +691,16 @@ impl PytestProjects {
         found.into_iter().collect()
     }
 
+    /// Returns the initial paths outside `dir` of each full run with a config file in `dir`.
+    /// pytest gives a test file outside the rootdir a node id relative to the nearest initial path above it.
+    pub fn initial_paths_outside(&self, dir: &str) -> BTreeSet<String> {
+        self.outside_sessions
+            .iter()
+            .filter(|session| session.dir == dir)
+            .flat_map(|session| session.roots.iter().cloned())
+            .collect()
+    }
+
     /// Returns the plugin modules named by `-p` in addopts and by pytest11 entry points.
     /// Pytest loads them for the whole session, so every test of the project depends on them.
     pub fn plugin_modules(&self) -> &[PluginModule] {

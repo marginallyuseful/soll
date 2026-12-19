@@ -1,6 +1,6 @@
 //! GraphReducer for the files that pytest loads without an import statement.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use soll_core::annotations::Annotations;
 use soll_core::error::{Diagnostic, ErrorCode};
@@ -17,7 +17,8 @@ use soll_resolver::python_index::{PythonModuleIndex, PythonRoots};
 
 use super::{
     ancestors, parent, sys_path_of, PYTEST_AFTER_DESELECT_HOOK, PYTEST_CONFIG_PARSED,
-    PYTEST_SESSION_CONFTEST, PYTEST_TEST, PYTEST_UNREAD_ENTRY_POINTS,
+    PYTEST_NODE_ID_OUTSIDE_ROOTDIR, PYTEST_SESSION_CONFTEST, PYTEST_TEST,
+    PYTEST_UNREAD_ENTRY_POINTS,
 };
 
 const PYTHON_SUFFIX: &str = ".py";
@@ -99,6 +100,11 @@ impl GraphReducer for PytestReducer {
             let from = node_of(ctx, path);
             if let (true, Some(node)) = (is_test, ctx.graph.node_mut(from)) {
                 node.annotations.set(&PYTEST_TEST, &rootdirs);
+                let node_ids = node_ids_outside_rootdirs(&projects, &rootdirs, path);
+                if !node_ids.is_empty() {
+                    node.annotations
+                        .set(&PYTEST_NODE_ID_OUTSIDE_ROOTDIR, &node_ids);
+                }
             }
             for target in &loaded {
                 let to = node_of(ctx, target);
@@ -265,6 +271,33 @@ fn rootdirs_that_reach_from_outside(
         .filter(|config| config_files_of_each_run.contains(&config.path))
         .map(|config| config.dir.clone())
         .collect()
+}
+
+fn node_ids_outside_rootdirs(
+    projects: &PytestProjects,
+    rootdirs: &[String],
+    path: &str,
+) -> HashMap<String, String> {
+    rootdirs
+        .iter()
+        .filter(|rootdir| below(path, rootdir).is_none())
+        .filter_map(|rootdir| {
+            let initial_paths = projects.initial_paths_outside(rootdir);
+            Some((rootdir.clone(), node_id_below(&initial_paths, path)?))
+        })
+        .collect()
+}
+
+fn node_id_below(initial_paths: &BTreeSet<String>, path: &str) -> Option<String> {
+    let mut node_ids = initial_paths.iter().filter_map(|initial_path| {
+        if initial_path == path {
+            Some("")
+        } else {
+            below(path, initial_path)
+        }
+    });
+    let node_id = node_ids.next()?;
+    node_ids.next().is_none().then(|| node_id.to_string())
 }
 
 fn below<'p>(path: &'p str, directory: &str) -> Option<&'p str> {

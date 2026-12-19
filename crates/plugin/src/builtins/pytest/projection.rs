@@ -6,12 +6,15 @@
 //! the full run: the addopts value, else the directory of the config. An entry without a config
 //! sets the confcutdir to `cwd`. `args` has no path argument, so pytest collects like the full run
 //! and loads the same conftest files, plugins and test modules at the same time and in the same
-//! order. `args` deselects each test file of the run that is not selected.
+//! order. `args` deselects each test file of the run that is not selected, by its node id.
+//! pytest gives a test file outside the rootdir a node id relative to its initial path, so two files
+//! can share a node id. `args` deselects a node id only when no file with that node id is selected.
 //! After pytest's deselect step, each difference to the full run sets `runAll`: a hook that sees
-//! the item list, a test file outside the rootdir, and a `pytest11` entry point of the environment.
+//! the item list, a test file outside the rootdir without a known node id, and a `pytest11` entry
+//! point of the environment.
 //! A changed file that can declare `pytest11` entry points has the reach of an installed plugin.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use serde::Serialize;
 use soll_core::FileId;
@@ -22,7 +25,8 @@ use super::manifest::is_python_manifest;
 use super::manifest::REQUIREMENTS_DIRECTORY;
 use super::{
     ancestors, parent, PYTEST_AFTER_DESELECT_HOOK, PYTEST_CHANGED_ENTRY_POINTS,
-    PYTEST_CONFIG_PARSED, PYTEST_SESSION_CONFTEST, PYTEST_TEST, PYTEST_UNREAD_ENTRY_POINTS,
+    PYTEST_CONFIG_PARSED, PYTEST_NODE_ID_OUTSIDE_ROOTDIR, PYTEST_SESSION_CONFTEST, PYTEST_TEST,
+    PYTEST_UNREAD_ENTRY_POINTS,
 };
 use crate::traits::ProjectionContext;
 
@@ -70,23 +74,32 @@ enum RunAllReason {
 #[derive(Default)]
 struct Selection {
     config: Option<String>,
-    test_files: BTreeSet<String>,
+    node_ids: BTreeMap<String, Option<String>>,
     affected_tests: BTreeSet<String>,
     reasons: Vec<RunAllReason>,
 }
 
 impl Selection {
-    fn deselected_files(&self, rootdir: &str) -> Vec<String> {
-        self.test_files
-            .difference(&self.affected_tests)
-            .map(|path| relative_to(path, rootdir))
+    fn deselected_node_ids(&self) -> Vec<&str> {
+        let mut has_a_selected_file: BTreeMap<&str, bool> = BTreeMap::new();
+        for (path, node_id) in &self.node_ids {
+            if let Some(node_id) = node_id {
+                *has_a_selected_file.entry(node_id).or_default() |=
+                    self.affected_tests.contains(path);
+            }
+        }
+        has_a_selected_file
+            .into_iter()
+            .filter(|(_, selected)| !selected)
+            .map(|(node_id, _)| node_id)
             .collect()
     }
 
-    fn first_test_file_outside(&self, rootdir: &str) -> Option<&String> {
-        self.test_files
+    fn first_test_file_without_a_node_id(&self) -> Option<&String> {
+        self.node_ids
             .iter()
-            .find(|path| relative_to(path, rootdir).starts_with(PARENT_DIRECTORY))
+            .find(|(_, node_id)| node_id.is_none())
+            .map(|(path, _)| path)
     }
 
     fn settings_args(&self, rootdir: &str) -> Vec<String> {
@@ -122,9 +135,9 @@ impl From<(String, Selection)> for Project {
 
         let mut args = selection.settings_args(&rootdir);
         if !run_all && !test_files.is_empty() {
-            for file in selection.deselected_files(&rootdir) {
+            for node_id in selection.deselected_node_ids() {
                 args.push(DESELECT_OPTION.to_string());
-                args.push(format!("{file}{ALL_ITEMS_OF_A_FILE}"));
+                args.push(format!("{node_id}{ALL_ITEMS_OF_A_FILE}"));
             }
         }
 
@@ -210,8 +223,8 @@ pub(super) fn affected_tests(
             });
         }
     }
-    for (rootdir, selection) in selections.iter_mut() {
-        if let Some(path) = selection.first_test_file_outside(rootdir).cloned() {
+    for selection in selections.values_mut() {
+        if let Some(path) = selection.first_test_file_without_a_node_id().cloned() {
             selection
                 .reasons
                 .push(RunAllReason::TestFilesOutsideRootdir { path });
@@ -240,13 +253,31 @@ fn add_governing_config(selections: &mut Selections, node: &FileNode) {
 
 fn add_test_file(selections: &mut Selections, node: &FileNode, affected: &AffectedSet) {
     let rootdirs = node.annotations.get(&PYTEST_TEST).unwrap_or_default();
+    let node_ids_outside = node
+        .annotations
+        .get(&PYTEST_NODE_ID_OUTSIDE_ROOTDIR)
+        .unwrap_or_default();
     let path = node.path.as_str();
     for rootdir in rootdirs {
+        let node_id = node_id(path, &rootdir, &node_ids_outside);
         let selection = selections.entry(rootdir).or_default();
-        selection.test_files.insert(path.to_string());
+        selection.node_ids.insert(path.to_string(), node_id);
         if affected.is_affected(node.file_id) {
             selection.affected_tests.insert(path.to_string());
         }
+    }
+}
+
+fn node_id(
+    path: &str,
+    rootdir: &str,
+    node_ids_outside: &HashMap<String, String>,
+) -> Option<String> {
+    let relative = relative_to(path, rootdir);
+    if relative.starts_with(PARENT_DIRECTORY) {
+        node_ids_outside.get(rootdir).cloned()
+    } else {
+        Some(relative)
     }
 }
 

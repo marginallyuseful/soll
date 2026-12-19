@@ -8,7 +8,7 @@ mod manifest;
 mod projection;
 mod reducer;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use soll_core::annotations::{AnnotationKey, TypeTag};
@@ -29,6 +29,15 @@ const REPOSITORY_ROOT_ON_SYS_PATH: &str = ".";
 /// The projection reads it, because a graph from the cache has no pytest configuration.
 pub const PYTEST_TEST: AnnotationKey<Vec<String>> =
     AnnotationKey::new("python.test", TypeTag::VecString);
+
+/// Annotation key on each test file that a run collects from outside its rootdir.
+/// The value maps the rootdir of the entry to the node id of the file in that run.
+/// A file below more than one initial path of the run has no node id, because pytest 8 and 9 differ there.
+pub const PYTEST_NODE_ID_OUTSIDE_ROOTDIR: AnnotationKey<HashMap<String, String>> =
+    AnnotationKey::new(
+        "python.pytest_node_id_outside_rootdir",
+        TypeTag::HashMapStringString,
+    );
 
 /// Annotation key on the config file that governs a pytest project.
 ///
