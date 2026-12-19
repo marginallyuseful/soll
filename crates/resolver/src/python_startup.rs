@@ -37,8 +37,8 @@ const STARTUP_MODULES: [&str; 33] = [
 ];
 
 /// Tells if `import name` gives the same module when a directory on `sys.path` has `name`.
-/// Each name is built in or loaded before Python reads `sys.path`, in pytest runs with a local
-/// package or module that raises, on Python 3.9 to 3.15 from three builds, on macOS.
+/// Python builds in or loads each name before it reads `sys.path`. Pytest runs and startup lists
+/// showed this on macOS (3.9 to 3.15). Startup lists showed it on Linux (3.9, 3.10, 3.12 to 3.14).
 pub(crate) fn is_startup_module(name: &str) -> bool {
     STARTUP_MODULES.contains(&name)
 }
