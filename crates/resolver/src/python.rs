@@ -336,7 +336,7 @@ impl<'a> PythonResolver<'a> {
                     .iter()
                     .map(|module| absolute_name(&package, module))
                     .collect();
-                self.candidates_of_entry(entry, &absolute, &required, &resolve)
+                self.candidates_of_entry(importer, entry, &absolute, &required, &resolve)
             })
             .filter(|candidate| !matches!(candidate, PythonResolution::External { .. }))
             .collect();
@@ -348,6 +348,7 @@ impl<'a> PythonResolver<'a> {
 
     fn candidates_of_entry(
         &self,
+        importer: &str,
         entry: &str,
         absolute: &str,
         required: &[String],
@@ -357,11 +358,13 @@ impl<'a> PythonResolver<'a> {
         if is_startup_module(top_level) {
             return Vec::new();
         }
-        let own = (!self.is_root(entry) && self.roots_have(top_level))
-            .then(|| resolve(self, absolute).resolution);
+        let absolute_import = (!self.is_root(entry) && self.roots_have(top_level)).then(|| {
+            self.or_outside_roots(importer, absolute, |resolver| resolve(resolver, absolute))
+                .resolution
+        });
         let outside_roots =
             self.resolve_anywhere(top_level, required, |resolver| resolve(resolver, absolute));
-        own.into_iter().chain(outside_roots).collect()
+        absolute_import.into_iter().chain(outside_roots).collect()
     }
 
     fn ancestor_directories_with(&self, importer: &str, name: &str) -> Vec<String> {
