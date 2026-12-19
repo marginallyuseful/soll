@@ -11,6 +11,7 @@ use std::slice;
 use icu_normalizer::ComposingNormalizerBorrowed;
 
 use crate::python_index::{module_name, split_parent, ModuleCandidates, PythonModuleIndex};
+use crate::python_startup::is_startup_module;
 
 const PACKAGE_INIT: &str = "__init__";
 const MAIN_MODULE: &str = "__main__";
@@ -31,6 +32,7 @@ pub enum PythonResolution {
     },
     /// No root has code for the top-level name, so an installed package supplies it.
     /// A package or module of that name in a directory that is not a root gives `Unresolved`.
+    /// A startup name, or only the importer and the `__init__` of its packages, stays `External`.
     External { top_level: String },
     /// The import points into the repository, but no tracked module matches.
     /// `files` has the `.py` files that Python runs before the import fails.
@@ -88,7 +90,7 @@ pub enum StringTargetKind {
 /// Resolves Python imports against a [`PythonModuleIndex`] and a list of roots.
 ///
 /// A missed file is a missed test, so the resolver searches each root and keeps each match.
-/// It also searches each ancestor directory of the importer that is neither a root nor a package.
+/// It also searches each ancestor directory of the importer that is not a root.
 /// The working directory of a test run is such a directory, and soll cannot see it.
 pub struct PythonResolver<'a> {
     index: &'a PythonModuleIndex,
@@ -270,13 +272,16 @@ impl<'a> PythonResolver<'a> {
         let Some(top_level) = absolute_top_level(module) else {
             return resolution;
         };
+        if is_startup_module(top_level) {
+            return resolution;
+        }
         let mut candidates: Vec<PythonResolution> = self
             .ancestor_directories_with(importer, top_level)
             .iter()
             .map(|directory| resolve(&PythonResolver::new(self.index, slice::from_ref(directory))))
             .filter(|candidate| !matches!(candidate, PythonResolution::External { .. }))
             .collect();
-        if matches!(resolution, PythonResolution::External { .. }) {
+        if can_miss_a_portion_outside_roots(&resolution) {
             candidates.extend(self.resolve_anywhere(top_level, &resolve));
         }
         if candidates.is_empty() {
@@ -590,6 +595,17 @@ fn absolute_top_level(module: &str) -> Option<&str> {
     (!module.starts_with('.')).then(|| top_level_name(module))
 }
 
+fn can_miss_a_portion_outside_roots(resolution: &PythonResolution) -> bool {
+    matches!(
+        resolution,
+        PythonResolution::External { .. }
+            | PythonResolution::Unresolved {
+                reason: UnresolvedReason::MissingModule { .. },
+                ..
+            }
+    )
+}
+
 fn merge_candidates(
     resolution: PythonResolution,
     candidates: Vec<PythonResolution>,
@@ -605,6 +621,7 @@ fn merge_candidates(
     let compiled: Vec<String> = compiled.into_iter().collect();
     match resolution {
         PythonResolution::Unresolved { reason, .. } => unresolved(reason, files, compiled),
+        PythonResolution::External { .. } if files.is_empty() && compiled.is_empty() => resolution,
         PythonResolution::External { .. } => outside_roots(files, compiled),
         PythonResolution::Files(_) | PythonResolution::Compiled { .. } if compiled.is_empty() => {
             PythonResolution::Files(files)
