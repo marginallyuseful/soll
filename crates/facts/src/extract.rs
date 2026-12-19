@@ -11,32 +11,71 @@
 
 use std::path::Path;
 
+use oxc_ast::ast::Statement;
 use oxc_parser::Parser;
 use oxc_span::SourceType;
 use soll_core::annotations::Annotations;
 use soll_core::{
     category::{DataLanguage, Language},
-    Diagnostic, DiagnosticBag, ErrorCode, FileCategory, FileId, Interner, RootRelativePath, Vfs,
+    Diagnostic, DiagnosticBag, ErrorCode, FileCategory, FileId, Interner, ModuleSpecifier,
+    RootRelativePath, Span, Vfs,
 };
+use soll_parser::types::{ExportKind, ImportRecord};
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
+use crate::custom::non_literal::report_non_literal_specifiers;
 use crate::custom::registry::FactCollectorRegistry;
 use crate::custom::traits::{AstContext, CollectorContext, ImportAction};
+use crate::incomplete_parse::{report_incomplete_parse, IncompleteParse, INCOMPLETE_PARSE};
 use crate::types::{ContentHash, FileFact};
 
-/// Maximum file size in bytes before a file is included without parsing.
+/// Size in bytes above which a file is included without parsing.
 ///
-/// Files above this threshold are included as leaf nodes with a content hash
-/// but are not parsed for imports or exports. This preserves change detection
-/// (the hash changes when the file is rebuilt) while avoiding the I/O and CPU
-/// cost of parsing bundled output files (e.g. `dist/index.js`) that will
-/// never have meaningful import edges.
-///
-/// 100 KiB is chosen to include all hand-written source and test files
-/// (the largest observed test file is ~81 KiB) while still skipping the
-/// parse phase for bundled output which is typically hundreds of KiB or more.
+/// Files above this limit are leaf nodes with a content hash but no imports or
+/// exports. JavaScript and TypeScript sources use [`MAX_TYPESCRIPT_PARSE_SIZE`]
+/// unless a collector claims them as bundled output.
 pub(crate) const MAX_PARSE_SIZE: usize = 100 * 1024;
+
+/// Size in bytes above which a JavaScript or TypeScript source is not parsed.
+pub const MAX_TYPESCRIPT_PARSE_SIZE: usize = 2 * 1024 * 1024;
+
+fn source_parse_limit(
+    language: Language,
+    rel_path: &RootRelativePath,
+    registry: &FactCollectorRegistry,
+) -> usize {
+    if language.is_typescript_family() && !registry.needs_oversized_file_collect(rel_path) {
+        MAX_TYPESCRIPT_PARSE_SIZE
+    } else {
+        MAX_PARSE_SIZE
+    }
+}
+
+/// Pushes an [`ErrorCode::OversizedFile`] diagnostic when `size` is above the parse limit.
+///
+/// Files that a collector claims through `oversized_file_filter` get no diagnostic.
+pub(crate) fn report_oversized_file(
+    language: Language,
+    rel_path: &RootRelativePath,
+    size: u64,
+    registry: &FactCollectorRegistry,
+    diagnostics: &mut DiagnosticBag,
+) {
+    let parse_limit = source_parse_limit(language, rel_path, registry);
+    if size > parse_limit as u64 && !registry.needs_oversized_file_collect(rel_path) {
+        let rel_str = rel_path.as_str();
+        diagnostics.push(
+            Diagnostic::new(
+                ErrorCode::OversizedFile,
+                format!(
+                    "included {rel_str} without parsing ({size} bytes exceeds {parse_limit} byte parse threshold)"
+                ),
+            )
+            .with_file(rel_str.to_owned()),
+        );
+    }
+}
 
 /// Extracts a [`FileFact`] from a single file.
 ///
@@ -45,8 +84,10 @@ pub(crate) const MAX_PARSE_SIZE: usize = 100 * 1024;
 /// is outside the project root, or the VFS cannot read it (in the last case an
 /// [`ErrorCode::IoError`] diagnostic is also pushed).
 ///
-/// Files exceeding [`MAX_PARSE_SIZE`] are included as leaf nodes: they get a
-/// content hash for change detection but have empty `imports` and `exports`.
+/// Files above their parse limit ([`MAX_PARSE_SIZE`], or
+/// [`MAX_TYPESCRIPT_PARSE_SIZE`] for JavaScript and TypeScript sources) are
+/// included as leaf nodes: they get a content hash for change detection but
+/// have empty `imports` and `exports`.
 /// An [`ErrorCode::OversizedFile`] diagnostic is pushed and `Some(FileFact)`
 /// is returned.
 ///
@@ -139,24 +180,9 @@ pub fn extract_file_fact(
     // are not parsed for imports. This lets them participate in change detection
     // (their hash changes when the file changes) without spending CPU on parsing.
     match vfs.file_size(path) {
-        Ok(size) if size > MAX_PARSE_SIZE as u64 => {
-            let rel_str = rel_path.as_str();
-            // Suppress the diagnostic for files that a collector explicitly
-            // opted into via oversized_file_filter (e.g. generated dist files).
-            // These are expected to be large and the warning is noise.
+        Ok(size) if size > source_parse_limit(language, &rel_path, registry) as u64 => {
+            report_oversized_file(language, &rel_path, size, registry, diagnostics);
             let collector_expects_oversized = registry.needs_oversized_file_collect(&rel_path);
-            if !collector_expects_oversized {
-                diagnostics.push(
-                    Diagnostic::new(
-                        ErrorCode::OversizedFile,
-                        format!(
-                            "included {} without parsing ({} bytes exceeds {} byte parse threshold)",
-                            rel_str, size, MAX_PARSE_SIZE,
-                        ),
-                    )
-                    .with_file(rel_str.to_owned()),
-                );
-            }
             // Read the file to compute a content hash for change detection.
             // Even though we skip parsing, the hash allows BFS propagation to
             // fire when this file's content changes (e.g. a rebuilt dist/index.js).
@@ -316,25 +342,7 @@ pub fn extract_file_fact(
                 annotations.merge(output.annotations);
             }
 
-            for (specifier, action) in merged_actions {
-                match action {
-                    ImportAction::Add { span } => {
-                        parsed.imports.push(soll_parser::types::ImportRecord {
-                            specifier,
-                            names: vec![],
-                            default: None,
-                            namespace: None,
-                            is_type_only: false,
-                            is_side_effect: false,
-                            is_dynamic: true,
-                            span,
-                        });
-                    }
-                    ImportAction::Remove => {
-                        parsed.imports.retain(|imp| imp.specifier != specifier);
-                    }
-                }
-            }
+            apply_import_actions(merged_actions, &mut parsed.imports, interner);
         }
 
         return Some(FileFact {
@@ -400,25 +408,7 @@ pub fn extract_file_fact(
                 annotations.merge(output.annotations);
             }
 
-            for (specifier, action) in merged_actions {
-                match action {
-                    ImportAction::Add { span } => {
-                        parsed.imports.push(soll_parser::types::ImportRecord {
-                            specifier,
-                            names: vec![],
-                            default: None,
-                            namespace: None,
-                            is_type_only: false,
-                            is_side_effect: false,
-                            is_dynamic: true,
-                            span,
-                        });
-                    }
-                    ImportAction::Remove => {
-                        parsed.imports.retain(|imp| imp.specifier != specifier);
-                    }
-                }
-            }
+            apply_import_actions(merged_actions, &mut parsed.imports, interner);
         }
 
         return Some(FileFact {
@@ -462,7 +452,10 @@ pub fn extract_file_fact(
         language,
         Language::TypeScriptReact | Language::JavaScriptReact
     );
-    let is_dts = path.to_string_lossy().ends_with(".d.ts");
+    let is_dts = {
+        let name = path.to_string_lossy();
+        name.ends_with(".d.ts") || name.ends_with(".d.mts") || name.ends_with(".d.cts")
+    };
 
     // Step 7: parse the file for imports, exports, and dynamic imports.
     // Record the diagnostic count before parsing so that any diagnostics the
@@ -480,6 +473,16 @@ pub fn extract_file_fact(
         }
     }
 
+    let mut annotations = Annotations::new();
+    if soll_parser::ts_parser::has_unscanned_module_statement(&content, &parsed) {
+        if let Some(report) =
+            recover_unscanned_imports(&content, source_type(is_tsx, is_dts), &mut parsed, interner)
+        {
+            annotations.set(&INCOMPLETE_PARSE, &report);
+            report_incomplete_parse(&annotations, rel_path.as_str(), diagnostics);
+        }
+    }
+
     // Step 8: run fact collectors if any registered collector needs deep AST
     // parsing for this specific file. Re-parse with oxc to get the Program AST
     // for collectors. parse_typescript allocates its own arena and drops it
@@ -488,17 +491,9 @@ pub fn extract_file_fact(
     //
     // needs_deep_parse() checks each collector's language scope, AST requirement,
     // and optional file filter to decide per-file whether deep parsing is needed.
-    let mut annotations = Annotations::new();
     if registry.needs_deep_parse(&rel_path, language) {
         let allocator = oxc_allocator::Allocator::default();
-        let source_type = if is_tsx {
-            SourceType::tsx()
-        } else if is_dts {
-            SourceType::d_ts()
-        } else {
-            SourceType::ts()
-        };
-        let parser_ret = Parser::new(&allocator, &content, source_type).parse();
+        let parser_ret = Parser::new(&allocator, &content, source_type(is_tsx, is_dts)).parse();
 
         let ctx = CollectorContext {
             ast: AstContext::TypeScript {
@@ -529,26 +524,8 @@ pub fn extract_file_fact(
             annotations.merge(output.annotations);
         }
 
-        // Apply merged actions to the parsed file.
-        for (specifier, action) in merged_actions {
-            match action {
-                ImportAction::Add { span } => {
-                    parsed.imports.push(soll_parser::types::ImportRecord {
-                        specifier,
-                        names: vec![],
-                        default: None,
-                        namespace: None,
-                        is_type_only: false,
-                        is_side_effect: false,
-                        is_dynamic: true,
-                        span,
-                    });
-                }
-                ImportAction::Remove => {
-                    parsed.imports.retain(|imp| imp.specifier != specifier);
-                }
-            }
-        }
+        apply_import_actions(merged_actions, &mut parsed.imports, interner);
+        report_non_literal_specifiers(&annotations, rel_path.as_str(), diagnostics);
     }
 
     // Step 9: run collectors whose data_file_filter matches this source file.
@@ -582,6 +559,120 @@ pub fn extract_file_fact(
         parsed,
         annotations,
     })
+}
+
+fn apply_import_actions(
+    actions: HashMap<ModuleSpecifier, ImportAction>,
+    imports: &mut Vec<ImportRecord>,
+    interner: &Interner,
+) {
+    let mut added: Vec<(Span, ModuleSpecifier)> = Vec::new();
+    for (specifier, action) in actions {
+        match action {
+            ImportAction::Add { span } => added.push((span, specifier)),
+            ImportAction::Remove => imports.retain(|import| import.specifier != specifier),
+        }
+    }
+    added.sort_unstable_by(|(left_span, left), (right_span, right)| {
+        (left_span.start, left_span.end)
+            .cmp(&(right_span.start, right_span.end))
+            .then_with(|| left.resolve(interner).cmp(right.resolve(interner)))
+    });
+    imports.extend(added.into_iter().map(|(span, specifier)| ImportRecord {
+        specifier,
+        names: vec![],
+        default: None,
+        namespace: None,
+        is_type_only: false,
+        is_side_effect: false,
+        is_dynamic: true,
+        span,
+    }));
+}
+
+/// Selects the oxc source type for a JavaScript or TypeScript file.
+fn source_type(is_tsx: bool, is_dts: bool) -> SourceType {
+    if is_tsx {
+        SourceType::tsx()
+    } else if is_dts {
+        SourceType::d_ts()
+    } else {
+        SourceType::ts()
+    }
+}
+
+/// Adds the module statements that the import scanner left out of `parsed`
+/// and returns what an [`ErrorCode::IncompleteParse`] diagnostic reports.
+///
+/// The full parser reads `content` and lists the source of each top-level
+/// static import and re-export. A statement that `parsed` does not have at
+/// the same start offset with the same source is added as an import record,
+/// so the graph gets the edge. Text that only looks like an import (in a
+/// template literal or a comment) is not in the syntax tree and causes no
+/// change. When the full parser cannot read the file, nothing can be
+/// recovered and the report says so.
+fn recover_unscanned_imports(
+    content: &str,
+    source_type: SourceType,
+    parsed: &mut soll_parser::ParsedFile,
+    interner: &mut Interner,
+) -> Option<IncompleteParse> {
+    let allocator = oxc_allocator::Allocator::default();
+    let parser_ret = Parser::new(&allocator, content, source_type).parse();
+    if parser_ret.panicked {
+        return Some(IncompleteParse::Unreadable);
+    }
+
+    let mut scanned: HashSet<(u32, ModuleSpecifier)> = parsed
+        .imports
+        .iter()
+        .map(|import| (import.span.start, import.specifier))
+        .collect();
+    for export in &parsed.exports {
+        match export.kind {
+            ExportKind::ReExportNamed { source }
+            | ExportKind::ReExportWildcard { source }
+            | ExportKind::ReExportNamespace { source, .. } => {
+                scanned.insert((export.span.start, source));
+            }
+            ExportKind::Named | ExportKind::Default => {}
+        }
+    }
+
+    let mut recovered: Vec<String> = Vec::new();
+    let mut first_span: Option<Span> = None;
+    for statement in &parser_ret.program.body {
+        let (source, statement_span) = match statement {
+            Statement::ImportDeclaration(import) => (&import.source, import.span),
+            Statement::ExportAllDeclaration(export) => (&export.source, export.span),
+            Statement::ExportNamedDeclaration(export) => match &export.source {
+                Some(source) => (source, export.span),
+                None => continue,
+            },
+            _ => continue,
+        };
+        let specifier = ModuleSpecifier::new(interner.intern(source.value.as_str()));
+        if scanned.insert((statement_span.start, specifier)) {
+            let span = Span {
+                start: statement_span.start,
+                end: statement_span.end,
+            };
+            recovered.push(source.value.to_string());
+            first_span.get_or_insert(span);
+            parsed.imports.push(ImportRecord {
+                specifier,
+                names: vec![],
+                default: None,
+                namespace: None,
+                is_type_only: false,
+                is_side_effect: true,
+                is_dynamic: false,
+                span,
+            });
+        }
+    }
+
+    first_span.map(|first| IncompleteParse::recovered(recovered, first, content))
 }
 
 /// Extracts a [`FileFact`] from a JSON or TOML data file by running matching collectors.
@@ -701,7 +792,16 @@ fn extract_data_file(
             }
         }
     } else {
-        match serde_json::from_str(&content) {
+        let json_text = if path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(soll_core::jsonc::is_jsonc_file_name)
+        {
+            soll_core::jsonc::strip_jsonc(&content)
+        } else {
+            std::borrow::Cow::Borrowed(content.as_str())
+        };
+        match serde_json::from_str(&json_text) {
             Ok(v) => v,
             Err(err) => {
                 diagnostics.push(

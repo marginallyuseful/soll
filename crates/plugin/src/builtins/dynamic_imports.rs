@@ -20,8 +20,8 @@ use crate::traits::{Plugin, PluginFeature, ReducerPhase};
 ///
 /// - **require-detection**: `DynamicRequireCollector` finds `require()` calls
 ///   with non-literal arguments.
-/// - **lazy-detection**: `ReactLazyCollector` finds `React.lazy(() => import(...))`
-///   and similar lazy-loading patterns.
+/// - **lazy-detection**: `ReactLazyCollector` finds each `import(...)` expression
+///   in every syntactic position.
 ///
 /// Both features are enabled by default. This plugin contributes no reducers
 /// or projections.

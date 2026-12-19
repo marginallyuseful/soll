@@ -23,4 +23,4 @@ pub mod parse;
 pub mod validator;
 
 pub use parse::{GitIndex, IndexEntry, IndexStat};
-pub use validator::CacheValidator;
+pub use validator::{scan_working_tree, CacheValidator, WorkingTreeScan};

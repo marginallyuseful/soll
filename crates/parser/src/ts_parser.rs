@@ -7,6 +7,7 @@
 //! The entry point is [`parse_typescript`], which has the same signature as the
 //! OXC-backed version so callers can swap between them without changes.
 
+use soll_core::annotations::{AnnotationKey, Annotations, TypeTag};
 use soll_core::{DiagnosticBag, FileId, Interner, ModuleSpecifier, Span, SymbolId};
 
 use crate::token::{Lexer, TokenKind};
@@ -14,13 +15,59 @@ use crate::types::{
     ExportKind, ExportRecord, ExportedName, ImportRecord, ImportedName, ParsedFile,
 };
 
+/// `true` when a TypeScript or JavaScript file has top-level code other than imports and
+/// re-exports. Barrel narrowing reads this flag. Local code in a barrel runs for every importer,
+/// so only a barrel with `false` is safe to narrow.
+pub const TS_HAS_OTHER_STATEMENTS: AnnotationKey<bool> =
+    AnnotationKey::new("ts.has_other_statements", TypeTag::Bool);
+
+#[derive(Default)]
+struct TopLevelStatements {
+    imports: Vec<ImportRecord>,
+    exports: Vec<ExportRecord>,
+    has_other_statements: bool,
+}
+
+impl TopLevelStatements {
+    fn add_import(&mut self, record: Option<ImportRecord>) {
+        match record {
+            Some(record) => self.imports.push(record),
+            None => self.has_other_statements = true,
+        }
+    }
+
+    fn add_export(&mut self, record: Option<ExportRecord>) {
+        match record {
+            Some(record) => {
+                if matches!(record.kind, ExportKind::Named | ExportKind::Default) {
+                    self.has_other_statements = true;
+                }
+                self.exports.push(record);
+            }
+            None => self.has_other_statements = true,
+        }
+    }
+
+    fn into_parsed_file(self, file_id: FileId) -> ParsedFile {
+        let mut annotations = Annotations::new();
+        annotations.set(&TS_HAS_OTHER_STATEMENTS, &self.has_other_statements);
+        ParsedFile {
+            file_id,
+            imports: self.imports,
+            exports: self.exports,
+            annotations,
+        }
+    }
+}
+
 /// Parses a TypeScript/TSX source string into a [`ParsedFile`] using the
 /// lightweight custom lexer.
 ///
 /// Extracts static import and export declarations. Does NOT extract dynamic
 /// `import()` calls — no `ImportRecord` with `is_dynamic = true` is produced.
 /// The `is_tsx` and `is_dts` flags are accepted for API compatibility but have
-/// no effect.
+/// no effect. Each span is a byte range of `source`, also when `source` starts
+/// with a hashbang line. Always sets [`TS_HAS_OTHER_STATEMENTS`] in the annotations.
 pub fn parse_typescript(
     source: &str,
     file_id: FileId,
@@ -29,37 +76,26 @@ pub fn parse_typescript(
     interner: &mut Interner,
     _diagnostics: &mut DiagnosticBag,
 ) -> ParsedFile {
-    // Skip hashbang line if present (e.g. `#!/usr/bin/env node`).
-    let effective_source = if source.starts_with("#!") {
-        match source.find('\n') {
-            Some(pos) => &source[pos + 1..],
-            None => "",
-        }
-    } else {
-        source
-    };
+    let effective_source = strip_hashbang(source);
 
     let mut lexer = Lexer::new(effective_source);
-    let mut imports: Vec<ImportRecord> = Vec::new();
-    let mut exports: Vec<ExportRecord> = Vec::new();
+    let mut statements = TopLevelStatements::default();
 
     loop {
         let tok = lexer.next_token();
         match tok.kind {
-            TokenKind::Import => {
-                if let Some(record) =
-                    parse_import(&mut lexer, effective_source, tok.span.start, interner)
-                {
-                    imports.push(record);
-                }
-            }
-            TokenKind::Export => {
-                if let Some(record) =
-                    parse_export(&mut lexer, effective_source, tok.span.start, interner)
-                {
-                    exports.push(record);
-                }
-            }
+            TokenKind::Import => statements.add_import(parse_import(
+                &mut lexer,
+                effective_source,
+                tok.span.start,
+                interner,
+            )),
+            TokenKind::Export => statements.add_export(parse_export(
+                &mut lexer,
+                effective_source,
+                tok.span.start,
+                interner,
+            )),
             // Decorator before export: `@decorator export class …`
             TokenKind::At => {
                 skip_decorator(&mut lexer);
@@ -67,38 +103,36 @@ pub fn parse_typescript(
                 let next = lexer.peek();
                 if next.kind == TokenKind::Export {
                     let export_tok = lexer.next_token();
-                    if let Some(record) = parse_export(
+                    statements.add_export(parse_export(
                         &mut lexer,
                         effective_source,
                         export_tok.span.start,
                         interner,
-                    ) {
-                        exports.push(record);
-                    }
+                    ));
                 } else if next.kind == TokenKind::At {
                     // Stacked decorators — the main loop will handle the next @.
                     continue;
                 }
                 // Otherwise: not export after decorator, main loop continues.
             }
+            TokenKind::Semicolon => {}
             TokenKind::EOF => break,
             _ => {
+                statements.has_other_statements = true;
                 let next = lexer.skip_to_next_top_level_import_export();
                 match next.kind {
-                    TokenKind::Import => {
-                        if let Some(record) =
-                            parse_import(&mut lexer, effective_source, next.span.start, interner)
-                        {
-                            imports.push(record);
-                        }
-                    }
-                    TokenKind::Export => {
-                        if let Some(record) =
-                            parse_export(&mut lexer, effective_source, next.span.start, interner)
-                        {
-                            exports.push(record);
-                        }
-                    }
+                    TokenKind::Import => statements.add_import(parse_import(
+                        &mut lexer,
+                        effective_source,
+                        next.span.start,
+                        interner,
+                    )),
+                    TokenKind::Export => statements.add_export(parse_export(
+                        &mut lexer,
+                        effective_source,
+                        next.span.start,
+                        interner,
+                    )),
                     TokenKind::EOF => break,
                     _ => {}
                 }
@@ -106,12 +140,122 @@ pub fn parse_typescript(
         }
     }
 
-    ParsedFile {
-        file_id,
-        imports,
-        exports,
-        annotations: soll_core::annotations::Annotations::new(),
+    let hashbang_length = (source.len() - effective_source.len()) as u32;
+    if hashbang_length > 0 {
+        let import_spans = statements.imports.iter_mut().map(|import| &mut import.span);
+        let export_spans = statements.exports.iter_mut().map(|export| &mut export.span);
+        for span in import_spans.chain(export_spans) {
+            span.start += hashbang_length;
+            span.end += hashbang_length;
+        }
     }
+
+    statements.into_parsed_file(file_id)
+}
+
+/// Skip hashbang line if present (e.g. `#!/usr/bin/env node`).
+fn strip_hashbang(source: &str) -> &str {
+    if source.starts_with("#!") {
+        match source.find('\n') {
+            Some(pos) => &source[pos + 1..],
+            None => "",
+        }
+    } else {
+        source
+    }
+}
+
+/// Reports whether `source` has a line that starts like a static `import`
+/// or a re-export and that [`parse_typescript`] did not read into `parsed`.
+///
+/// The scanner skips such a line for a valid reason (the text is inside a
+/// template literal, a comment, or a nested block) or because it lost its
+/// position, for example after a construct it read as a string start. This
+/// check cannot tell the two apart; it is a cheap trigger for a second pass
+/// with a full parser, which can. `parsed` must be the direct result of
+/// [`parse_typescript`] for the same `source`.
+pub fn has_unscanned_module_statement(source: &str, parsed: &ParsedFile) -> bool {
+    let source = source.as_bytes();
+    let mut scanned: Vec<u32> = parsed
+        .imports
+        .iter()
+        .map(|import| import.span.start)
+        .chain(parsed.exports.iter().map(|export| export.span.start))
+        .collect();
+    scanned.sort_unstable();
+    let is_unscanned = |keyword: usize, opens_statement: fn(&[u8]) -> bool| {
+        starts_line(source, keyword)
+            && opens_statement(&source[keyword + 6..])
+            && scanned.binary_search(&(keyword as u32)).is_err()
+    };
+    memchr::memmem::find_iter(source, b"import")
+        .any(|keyword| is_unscanned(keyword, opens_static_import))
+        || memchr::memmem::find_iter(source, b"export")
+            .any(|keyword| is_unscanned(keyword, opens_export_clause))
+}
+
+/// Returns `true` when only spaces and tabs come before `pos` on its line.
+fn starts_line(source: &[u8], pos: usize) -> bool {
+    source[..pos]
+        .iter()
+        .rev()
+        .take_while(|&&byte| byte != b'\n')
+        .all(|&byte| byte == b' ' || byte == b'\t')
+}
+
+/// Returns `true` when the text after an `import` keyword can open a static
+/// import: a binding, a `{`, a `*`, or a specifier string on the same line.
+/// A binding with `=` after it opens an `import x = require(...)` declaration,
+/// which is not a static import.
+fn opens_static_import(rest: &[u8]) -> bool {
+    match rest.first() {
+        Some(b'{' | b'*' | b'"' | b'\'') => true,
+        Some(b' ' | b'\t') => {
+            let clause = skip_blanks(rest);
+            match clause.first() {
+                Some(b'{' | b'*' | b'"' | b'\'') => true,
+                Some(&byte) if is_binding_byte(byte) && !byte.is_ascii_digit() => {
+                    !opens_import_equals(clause)
+                }
+                _ => false,
+            }
+        }
+        _ => false,
+    }
+}
+
+fn is_binding_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'$')
+}
+
+fn opens_import_equals(clause: &[u8]) -> bool {
+    let binding = clause
+        .iter()
+        .take_while(|&&byte| is_binding_byte(byte))
+        .count();
+    skip_blanks(&clause[binding..]).first() == Some(&b'=')
+}
+
+/// Returns `true` when the text after an `export` keyword opens an export
+/// clause that can name a source module: `{`, `*`, `type {` or `type *`.
+fn opens_export_clause(rest: &[u8]) -> bool {
+    let rest = skip_blanks(rest);
+    match rest.first() {
+        Some(b'{' | b'*') => true,
+        Some(b't') if rest.starts_with(b"type") => {
+            matches!(skip_blanks(&rest[4..]).first(), Some(b'{' | b'*'))
+        }
+        _ => false,
+    }
+}
+
+/// Returns `text` without its leading spaces and tabs.
+fn skip_blanks(text: &[u8]) -> &[u8] {
+    let blanks = text
+        .iter()
+        .take_while(|&&byte| byte == b' ' || byte == b'\t')
+        .count();
+    &text[blanks..]
 }
 
 /// Skip a decorator expression: `@ident.chain(args)`.
@@ -362,10 +506,13 @@ fn parse_namespace_binding(
 /// Intern a module specifier, stripping the surrounding quote characters.
 fn strip_quotes_and_intern(source: &str, span: Span, interner: &mut Interner) -> ModuleSpecifier {
     let raw = &source[span.start as usize..span.end as usize];
-    let inner = if raw.len() >= 2 {
-        &raw[1..raw.len() - 1]
-    } else {
-        raw
+    let mut characters = raw.chars();
+    let inner = match characters.next() {
+        Some(quote) => {
+            let body = characters.as_str();
+            body.strip_suffix(quote).unwrap_or(body)
+        }
+        None => raw,
     };
     ModuleSpecifier::new(interner.intern(inner))
 }

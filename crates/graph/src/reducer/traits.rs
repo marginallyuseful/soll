@@ -35,6 +35,10 @@ pub trait SpecifierReducer: std::fmt::Debug {
         CacheScope::Global
     }
 
+    fn resolves_per_importing_file(&self, _from_file: &Path) -> bool {
+        false
+    }
+
     /// Attempt to resolve `specifier` imported from `from_file`.
     fn resolve_specifier(
         &self,
@@ -54,6 +58,10 @@ pub trait GraphReducer: std::fmt::Debug {
     /// The name appears in the `graphReducers.items[].name` field of the
     /// JSON timing envelope. Use a short PascalCase identifier.
     fn name(&self) -> &str;
+
+    fn input_snapshots(&self) -> &'static [&'static str] {
+        &[]
+    }
 
     /// Apply this reducer's transformation to the graph.
     fn reduce(&self, ctx: &mut ReducerContext<'_>);

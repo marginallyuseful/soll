@@ -158,3 +158,21 @@ fn from_path_uppercase_extension_is_unknown() {
         FileCategory::Unknown
     );
 }
+
+#[test]
+fn from_path_module_extensions_are_parsed_like_js_and_ts() {
+    for (path, language) in [
+        ("src/tool.mjs", Language::JavaScript),
+        ("src/tool.cjs", Language::JavaScript),
+        ("src/tool.mts", Language::TypeScript),
+        ("src/tool.cts", Language::TypeScript),
+        ("src/tool.d.mts", Language::TypeScript),
+        ("src/tool.d.cts", Language::TypeScript),
+    ] {
+        assert_eq!(
+            FileCategory::from_path(Path::new(path)),
+            FileCategory::Source(language),
+            "{path}"
+        );
+    }
+}

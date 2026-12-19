@@ -19,6 +19,9 @@ use soll_store::types::{CachedFileCategory, CachedFileFact, CachedLanguage};
 // Helpers
 // ---------------------------------------------------------------------------
 
+/// Smallest size in bytes at which a JavaScript or TypeScript file is no longer parsed.
+const OVERSIZED_TYPESCRIPT_BYTES: usize = 2 * 1024 * 1024 + 1;
+
 /// Builds a `MemoryFs` pre-loaded with all provided `(path, content)` pairs.
 fn make_fs(entries: &[(&str, &str)]) -> MemoryFs {
     let mut fs = MemoryFs::new();
@@ -161,7 +164,7 @@ fn collect_facts_nonexistent_file_adds_diagnostic_and_returns_other_facts() {
 fn collect_facts_oversized_file_included_with_hash_and_diagnostic() {
     // Files exceeding MAX_PARSE_SIZE are included as leaf nodes with a content
     // hash for change detection but without parsed imports or exports.
-    let big_content = "x".repeat(101 * 1024);
+    let big_content = "x".repeat(OVERSIZED_TYPESCRIPT_BYTES);
     let mut fs = MemoryFs::new();
     fs.add_file("/project/src/small.ts", "export const x = 1;");
     fs.add_file("/project/dist/bundle.js", &big_content);
@@ -261,7 +264,7 @@ fn oversized_file_included_via_index_sizes() {
     // Note: the actual file content is small (the index size entry is what
     // matters for the classification). extract_file_fact will stat the real
     // file via vfs.file_size() and use that to decide the code path.
-    let big_content = "x".repeat(101 * 1024);
+    let big_content = "x".repeat(OVERSIZED_TYPESCRIPT_BYTES);
     fs.add_file("/project/src/big.ts", &big_content);
 
     let mut interner = Interner::new();
@@ -269,7 +272,7 @@ fn oversized_file_included_via_index_sizes() {
     let registry = FactCollectorRegistry::new();
 
     let mut index_sizes = rustc_hash::FxHashMap::default();
-    index_sizes.insert("src/big.ts".to_owned(), 200 * 1024);
+    index_sizes.insert("src/big.ts".to_owned(), OVERSIZED_TYPESCRIPT_BYTES as u32);
 
     let ctx = CollectFactsContext {
         root,
@@ -480,6 +483,7 @@ fn source_hash_change_invalidates_blob_cache() {
         extension_index: None,
         topology_bytes: None,
         interner_strings: None,
+        resolution_stamp: None,
     };
 
     // Run collect_facts with a NEW source hash (simulating soll rebuild).

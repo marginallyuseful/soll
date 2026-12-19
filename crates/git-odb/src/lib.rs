@@ -29,10 +29,13 @@ mod merge_base;
 mod odb;
 mod pack;
 mod refs;
+mod rev;
 mod tree;
 mod types;
 mod util;
 
 pub use odb::GitOdb;
+pub use rev::RevError;
+pub use tree::TreeEntry;
 pub use types::{GitObject, ObjectKind};
 pub use util::{bytes_to_hex, hex_to_bytes};

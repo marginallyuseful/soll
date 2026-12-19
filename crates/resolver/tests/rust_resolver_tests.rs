@@ -537,3 +537,83 @@ mod rust_resolver {
         assert_eq!(resolved_path(result), PathBuf::from("/repo/src/cli.rs"));
     }
 }
+
+mod rust_resolver_target_roots {
+    use super::*;
+
+    fn resolver_with_roots(roots: &[&str]) -> RustResolver {
+        RustResolver::new(
+            PathBuf::from("/repo/src/lib.rs"),
+            PathBuf::from("/repo/src"),
+            HashMap::new(),
+            DepScope::Prod,
+        )
+        .with_target_roots(roots.iter().map(PathBuf::from).collect())
+    }
+
+    fn resolve_mod(resolver: &RustResolver, vfs: &MemoryFs, from: &str, name: &str) -> PathBuf {
+        let mut interner = Interner::new();
+        match resolver
+            .resolve_with_kind(
+                name,
+                Path::new(from),
+                RustImportKind::ModDeclaration,
+                None,
+                &mut interner,
+                vfs,
+            )
+            .expect("should resolve")
+        {
+            ResolvedModule::Source { path, .. } => path,
+            other => panic!("Expected Source, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn mod_decl_from_flat_test_target_probes_tests_dir() {
+        let mut vfs = MemoryFs::new();
+        vfs.add_file("/repo/tests/paths.rs", "mod support;");
+        vfs.add_file("/repo/tests/support/mod.rs", "");
+        let resolver = resolver_with_roots(&["/repo/tests/paths.rs"]);
+        assert_eq!(
+            resolve_mod(&resolver, &vfs, "/repo/tests/paths.rs", "support"),
+            PathBuf::from("/repo/tests/support/mod.rs")
+        );
+    }
+
+    #[test]
+    fn mod_decl_from_directory_test_target_probes_its_dir() {
+        let mut vfs = MemoryFs::new();
+        vfs.add_file("/repo/tests/suite/main.rs", "mod shared;");
+        vfs.add_file("/repo/tests/suite/shared.rs", "");
+        let resolver = resolver_with_roots(&["/repo/tests/suite/main.rs"]);
+        assert_eq!(
+            resolve_mod(&resolver, &vfs, "/repo/tests/suite/main.rs", "shared"),
+            PathBuf::from("/repo/tests/suite/shared.rs")
+        );
+    }
+
+    #[test]
+    fn mod_decl_from_extra_bin_root_probes_its_dir() {
+        let mut vfs = MemoryFs::new();
+        vfs.add_file("/repo/src/bin/tool.rs", "mod util;");
+        vfs.add_file("/repo/src/bin/util.rs", "");
+        let resolver = resolver_with_roots(&["/repo/src/bin/tool.rs"]);
+        assert_eq!(
+            resolve_mod(&resolver, &vfs, "/repo/src/bin/tool.rs", "util"),
+            PathBuf::from("/repo/src/bin/util.rs")
+        );
+    }
+
+    #[test]
+    fn mod_decl_from_non_root_file_still_probes_stem_dir() {
+        let mut vfs = MemoryFs::new();
+        vfs.add_file("/repo/tests/paths.rs", "");
+        vfs.add_file("/repo/tests/paths/support.rs", "");
+        let resolver = resolver_with_roots(&[]);
+        assert_eq!(
+            resolve_mod(&resolver, &vfs, "/repo/tests/paths.rs", "support"),
+            PathBuf::from("/repo/tests/paths/support.rs")
+        );
+    }
+}

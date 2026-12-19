@@ -40,6 +40,109 @@ fn parser_edge_cases_hashbang_only() {
     assert!(parsed.exports.is_empty());
 }
 
+fn import_specifiers(source: &str) -> Vec<String> {
+    let (parsed, interner) = parse(source);
+    parsed
+        .imports
+        .iter()
+        .map(|import| import.specifier.resolve(&interner).to_string())
+        .collect()
+}
+
+fn export_sources(source: &str) -> Vec<String> {
+    let (parsed, interner) = parse(source);
+    parsed
+        .exports
+        .iter()
+        .filter_map(|export| match export.kind {
+            ExportKind::ReExportNamed { source }
+            | ExportKind::ReExportWildcard { source }
+            | ExportKind::ReExportNamespace { source, .. } => {
+                Some(source.resolve(&interner).to_string())
+            }
+            ExportKind::Named | ExportKind::Default => None,
+        })
+        .collect()
+}
+
+fn span_text(source: &str, span: soll_core::Span) -> &str {
+    &source[span.start as usize..span.end as usize]
+}
+
+#[test]
+fn parser_edge_cases_hashbang_spans_are_offsets_in_the_full_source() {
+    let source =
+        "#!/usr/bin/env node\nimport { foo } from './mod';\nexport * from './all';\nexport const one = 1;\n";
+    let (parsed, _) = parse(source);
+
+    assert_eq!(
+        span_text(source, parsed.imports[0].span),
+        "import { foo } from './mod'"
+    );
+    assert_eq!(
+        span_text(source, parsed.exports[0].span),
+        "export * from './all'"
+    );
+    assert_eq!(
+        span_text(source, parsed.exports[1].span),
+        "export const one"
+    );
+}
+
+#[test]
+fn parser_edge_cases_hashbang_without_a_newline_has_no_statement() {
+    let (parsed, _) = parse("#!/usr/bin/env node import { foo } from './mod';");
+
+    assert!(parsed.imports.is_empty());
+    assert!(parsed.exports.is_empty());
+}
+
+#[test]
+fn parser_edge_cases_hashbang_source_has_no_unscanned_statement() {
+    let source = "#!/usr/bin/env node\nimport { foo } from './mod';\nexport * from './all';\n";
+    let (parsed, _) = parse(source);
+
+    assert!(!soll_parser::ts_parser::has_unscanned_module_statement(
+        source, &parsed
+    ));
+}
+
+// ── Unterminated strings ─────────────────────────────────────────────────────
+
+#[test]
+fn parser_edge_cases_unterminated_specifier_with_a_non_ascii_character_does_not_panic() {
+    assert_eq!(
+        import_specifiers("import x from 'é\nimport { b } from './b';\n"),
+        ["é", "./b"]
+    );
+    assert_eq!(
+        import_specifiers("import \"ü\nimport { b } from './b';\n"),
+        ["ü", "./b"]
+    );
+    assert_eq!(
+        export_sources("export * from 'é\nexport { b } from \"ü\nexport * as c from '日本"),
+        ["é", "ü", "日本"]
+    );
+}
+
+#[test]
+fn parser_edge_cases_unterminated_ascii_specifier_keeps_its_last_character() {
+    assert_eq!(
+        import_specifiers("import x from './abc\nimport { b } from './b';\n"),
+        ["./abc", "./b"]
+    );
+    assert_eq!(import_specifiers("import x from './abc"), ["./abc"]);
+    assert_eq!(import_specifiers("import '"), [""]);
+}
+
+#[test]
+fn parser_edge_cases_terminated_specifier_loses_both_quotes() {
+    assert_eq!(
+        import_specifiers("import x from 'é';\nimport \"./b\";\n"),
+        ["é", "./b"]
+    );
+}
+
 // ── Decorators ───────────────────────────────────────────────────────────────
 
 #[test]

@@ -6,18 +6,36 @@
 //! is stable before metadata is attached.
 
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use rustc_hash::FxHashMap;
 
 use super::traits::{EnrichmentReducer, GraphReducer, SpecifierReducer};
 use super::types::{CacheScope, ReducerContext, SpecifierResolution};
-use crate::reducer::builtins::resolve_utils::is_relative_specifier;
+use crate::reducer::builtins::barrel_classifier::mixes_local_exports_and_reexports;
+use crate::reducer::builtins::resolve_utils::{bare_package_name, is_relative_specifier};
 use crate::types::{EdgeKind, FileEdge};
 use soll_core::error::{Diagnostic, ErrorCode};
 use soll_core::symbol_flow::SymbolFlow;
-use soll_core::FileId;
-use soll_parser::types::ExportKind;
+use soll_core::{FileId, SymbolId, Vfs, WorkspaceTopology};
+use soll_parser::types::{ExportKind, ImportRecord};
+use soll_resolver::import_trace::{ImportSite, UnresolvedImport, UnresolvedReason};
+
+fn unresolved_reason(specifier: &str, topology: &WorkspaceTopology) -> Option<UnresolvedReason> {
+    if is_relative_specifier(specifier) {
+        return Some(UnresolvedReason::RelativeTargetMissing);
+    }
+    let package = topology
+        .find_by_name(bare_package_name(specifier))?
+        .name
+        .clone();
+    Some(if specifier == package {
+        UnresolvedReason::WorkspaceEntryMissing { package }
+    } else {
+        UnresolvedReason::WorkspaceSubpathMissing { package }
+    })
+}
 
 /// Tracks which reducer resolved each specifier during pipeline execution.
 ///
@@ -185,6 +203,20 @@ impl Pipeline {
         self.specifier_reducers.iter().map(|r| r.name())
     }
 
+    pub fn input_snapshots(&self) -> Vec<&'static str> {
+        let mut names: Vec<&'static str> = Vec::new();
+        for name in self
+            .graph_reducers
+            .iter()
+            .flat_map(|r| r.input_snapshots().iter().copied())
+        {
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        names
+    }
+
     /// Execute all reducers in order: specifier → graph → enrichment.
     ///
     /// **Specifier phase**: for each file in the facts map, for each import
@@ -243,6 +275,7 @@ impl Pipeline {
         // Build the import work list from file-level imports in the facts map,
         // then append re-export work items.
         let work_build_start = Instant::now();
+        let default_symbol = SymbolId::new(ctx.interner.intern("default"));
 
         // Collect file-level imports from all facts.
         let import_work: Vec<_> = ctx
@@ -251,6 +284,8 @@ impl Pipeline {
             .flat_map(|(_fid, fact)| {
                 let from_file_id = fact.file_id;
                 let from_path = std::path::PathBuf::from(fact.path.as_str());
+                let local_exports_depend_on_imports =
+                    mixes_local_exports_and_reexports(&fact.parsed.exports);
                 fact.parsed
                     .imports
                     .iter()
@@ -260,7 +295,7 @@ impl Pipeline {
                             from_path.clone(),
                             imp.specifier,
                             imp.is_type_only,
-                            imp.names.iter().map(|n| n.local).collect::<Vec<_>>(),
+                            import_flow(imp, default_symbol, local_exports_depend_on_imports),
                             imp.span,
                             imp.is_dynamic,
                         )
@@ -284,7 +319,15 @@ impl Pipeline {
                             from_path.clone(),
                             *source,
                             exp.is_type_only,
-                            exp.names.iter().map(|n| n.exported).collect::<Vec<_>>(),
+                            named_flow(
+                                exp.names
+                                    .iter()
+                                    .flat_map(|n| {
+                                        std::iter::once(n.exported)
+                                            .chain((n.local != n.exported).then_some(n.local))
+                                    })
+                                    .collect(),
+                            ),
                             exp.span,
                             false,
                         )),
@@ -293,7 +336,7 @@ impl Pipeline {
                             from_path.clone(),
                             *source,
                             exp.is_type_only,
-                            vec![],
+                            None,
                             exp.span,
                             false,
                         )),
@@ -302,7 +345,10 @@ impl Pipeline {
                             from_path.clone(),
                             *source,
                             exp.is_type_only,
-                            vec![*namespace],
+                            Some(SymbolFlow {
+                                names: vec![*namespace],
+                                is_wildcard: true,
+                            }),
                             exp.span,
                             false,
                         )),
@@ -317,7 +363,7 @@ impl Pipeline {
         let resolved_work: Vec<_> = import_work
             .into_iter()
             .map(
-                |(from_id, from_path, spec_id, is_type_only, symbols, span, is_dynamic)| {
+                |(from_id, from_path, spec_id, is_type_only, flow, span, is_dynamic)| {
                     let specifier_str = spec_id.resolve(ctx.interner).to_owned();
                     (
                         from_id,
@@ -325,7 +371,7 @@ impl Pipeline {
                         spec_id,
                         specifier_str,
                         is_type_only,
-                        symbols,
+                        flow,
                         span,
                         is_dynamic,
                     )
@@ -349,6 +395,8 @@ impl Pipeline {
         let mut winner_cache: FxHashMap<String, Option<String>> =
             FxHashMap::with_capacity_and_hasher(resolved_work.len(), Default::default());
 
+        let mut importer_source = ImporterSource::default();
+
         let resolve_loop_start = Instant::now();
         for (
             from_file_id,
@@ -356,7 +404,7 @@ impl Pipeline {
             spec_id,
             specifier,
             is_type_only,
-            symbols,
+            symbol_flow,
             span,
             is_dynamic,
         ) in resolved_work
@@ -367,6 +415,14 @@ impl Pipeline {
             key_buf.push_str(&from_str[..dir_end]);
             key_buf.push('\0');
             key_buf.push_str(&specifier);
+            if self
+                .specifier_reducers
+                .iter()
+                .any(|reducer| reducer.resolves_per_importing_file(&from_path))
+            {
+                key_buf.push('\0');
+                key_buf.push_str(from_str[dir_end..].trim_start_matches('/'));
+            }
 
             let (resolution, winner_name) =
                 if let Some(cached) = resolution_cache.get(key_buf.as_str()) {
@@ -394,15 +450,11 @@ impl Pipeline {
             // Record attribution if tracking.
             if let Some(ref mut attr) = attribution {
                 if let Some(winner_name) = &winner_name {
-                    attr.record(winner_name, from_str, &specifier);
+                    if resolution != SpecifierResolution::Unresolved {
+                        attr.record(winner_name, from_str, &specifier);
+                    }
                 }
             }
-
-            let symbol_flow = if symbols.is_empty() {
-                None
-            } else {
-                Some(SymbolFlow::named(symbols))
-            };
 
             match resolution {
                 SpecifierResolution::Resolved { file_id, .. } => {
@@ -434,30 +486,40 @@ impl Pipeline {
                         raw_specifier: Some(spec_id),
                     });
 
-                    if let Some(config) = ctx.config {
-                        if is_relative_specifier(&specifier) && !config.resolve.file_relative {
-                            let mut diag = Diagnostic::new(
-                                ErrorCode::ProvisionAvailable,
-                                format!(
-                                    "unresolved relative specifier '{}' — enable file-relative resolution to resolve this import",
-                                    specifier
-                                ),
-                            )
-                            .with_file(from_path.to_string_lossy().into_owned())
-                            .with_span(span)
-                            .with_help(
-                                "set `resolve.file-relative = true` in soll.toml"
-                                    .to_string(),
-                            );
+                    let provision_is_off = ctx.config.is_some_and(|config| {
+                        is_relative_specifier(&specifier) && !config.resolve.file_relative
+                    });
+                    if provision_is_off {
+                        let mut diag = Diagnostic::new(
+                            ErrorCode::ProvisionAvailable,
+                            format!(
+                                "unresolved relative specifier '{}' — enable file-relative resolution to resolve this import",
+                                specifier
+                            ),
+                        )
+                        .with_file(from_path.to_string_lossy().into_owned())
+                        .with_span(span)
+                        .with_help(
+                            "set `resolve.file-relative = true` in soll.toml"
+                                .to_string(),
+                        );
 
-                            // Compute 1-based line/column from byte offset if the
-                            // source is still readable (OS page cache makes this cheap).
-                            if let Ok(source) = ctx.vfs.read_to_string(&ctx.root.join(&from_path)) {
-                                diag = diag.with_location(span.start_line_column(&source));
-                            }
-
-                            ctx.diagnostics.push(diag);
+                        // Compute 1-based line/column from byte offset if the
+                        // source is still readable.
+                        if let Some(source) = importer_source.read(&from_path, ctx.root, ctx.vfs) {
+                            diag = diag.with_location(span.start_line_column(source));
                         }
+
+                        ctx.diagnostics.push(diag);
+                    } else if let Some(reason) = unresolved_reason(&specifier, ctx.topology) {
+                        let site = ImportSite {
+                            file: &from_path,
+                            specifier: &specifier,
+                            span: Some(span),
+                        };
+                        let source = importer_source.read(&from_path, ctx.root, ctx.vfs);
+                        ctx.diagnostics
+                            .push(UnresolvedImport::at_site(&site, source, reason).to_diagnostic());
                     }
                 }
             }
@@ -543,5 +605,53 @@ impl Pipeline {
             }
         }
         (SpecifierResolution::Skip, None)
+    }
+}
+
+/// Creates a named symbol flow, or `None` when no name is tracked.
+fn named_flow(names: Vec<SymbolId>) -> Option<SymbolFlow> {
+    if names.is_empty() {
+        None
+    } else {
+        Some(SymbolFlow::named(names))
+    }
+}
+
+/// Symbol flow of an import edge, in the name space of the imported file.
+///
+/// A default import reads the `default` export. A namespace import reads every
+/// export, so it tracks no name. The local exports of a file that also
+/// re-exports depend on all of its imports, so its import edges track no name.
+fn import_flow(
+    import: &ImportRecord,
+    default_symbol: SymbolId,
+    local_exports_depend_on_imports: bool,
+) -> Option<SymbolFlow> {
+    if local_exports_depend_on_imports || import.namespace.is_some() {
+        return None;
+    }
+    named_flow(
+        import
+            .default
+            .map(|_| default_symbol)
+            .into_iter()
+            .chain(import.names.iter().map(|n| n.imported))
+            .collect(),
+    )
+}
+
+#[derive(Default)]
+struct ImporterSource {
+    path: Option<PathBuf>,
+    text: Option<String>,
+}
+
+impl ImporterSource {
+    fn read(&mut self, importer: &Path, root: &Path, vfs: &dyn Vfs) -> Option<&str> {
+        if self.path.as_deref() != Some(importer) {
+            self.text = vfs.read_to_string(&root.join(importer)).ok();
+            self.path = Some(importer.to_path_buf());
+        }
+        self.text.as_deref()
     }
 }

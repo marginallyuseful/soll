@@ -1,0 +1,221 @@
+#!/usr/bin/env bun
+/**
+ * Perf gate: `soll affected` on a pinned public TypeScript monorepo must not
+ * get slower.
+ *
+ * Steps (same in CI and locally):
+ *   1. Fetch the pinned fixture commit shallowly (or reuse `--fixture-dir`).
+ *   2. Give each binary its own copy of the checkout so their on-disk caches
+ *      cannot interfere.
+ *   3. Run `diagnose --write` with each binary, then one warm-up
+ *      `affected --changed <file>` run.
+ *   4. Time `--runs` runs per binary, alternating main and PR, and take the
+ *      median of each.
+ *   5. Fail when the PR median exceeds main by more than 10 % and 30 ms, or
+ *      exceeds 500 ms times the runner factor.
+ *
+ * Usage:
+ *   bun scripts/perf-gate.ts --main-bin <soll> --pr-bin <soll> [--work <dir>]
+ *     [--fixture-dir <dir>] [--changed <file>] [--runs 7] [--reference-ms <n>]
+ *     [--summary <file>]
+ *
+ * Exit codes: 0 pass, 1 gate failed, 2 setup or measurement error.
+ */
+
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+
+import fixture from "./lib/perf-gate-fixture.json";
+import {
+  DEFAULT_THRESHOLDS,
+  evaluate,
+  median,
+  renderSummary,
+  type Thresholds,
+} from "./lib/perf-gate";
+
+interface Options {
+  work: string;
+  fixtureDir: string | null;
+  mainBin: string;
+  prBin: string;
+  changed: string;
+  runs: number;
+  referenceMs: number;
+  summary: string | null;
+}
+
+class SetupError extends Error {}
+
+function parseArgs(argv: string[]): Options {
+  const opts: Options = {
+    work: path.resolve(".perf-gate"),
+    fixtureDir: null,
+    mainBin: "",
+    prBin: "",
+    changed: fixture.changedFile,
+    runs: 7,
+    referenceMs: fixture.referenceMs,
+    summary: process.env.GITHUB_STEP_SUMMARY ?? null,
+  };
+  for (let i = 0; i < argv.length; i++) {
+    const flag = argv[i];
+    const value = argv[++i];
+    if (value === undefined) throw new SetupError(`missing value for ${flag}`);
+    switch (flag) {
+      case "--work":
+        opts.work = path.resolve(value);
+        break;
+      case "--fixture-dir":
+        opts.fixtureDir = path.resolve(value);
+        break;
+      case "--main-bin":
+        opts.mainBin = path.resolve(value);
+        break;
+      case "--pr-bin":
+        opts.prBin = path.resolve(value);
+        break;
+      case "--changed":
+        opts.changed = value;
+        break;
+      case "--runs":
+        opts.runs = Number(value);
+        break;
+      case "--reference-ms":
+        opts.referenceMs = Number(value);
+        break;
+      case "--summary":
+        opts.summary = path.resolve(value);
+        break;
+      default:
+        throw new SetupError(`unknown flag ${flag}`);
+    }
+  }
+  if (!opts.mainBin || !opts.prBin) throw new SetupError("--main-bin and --pr-bin are required");
+  if (!Number.isInteger(opts.runs) || opts.runs < 1) throw new SetupError("--runs must be >= 1");
+  return opts;
+}
+
+function run(cmd: string, args: string[], cwd?: string): string {
+  const r = spawnSync(cmd, args, { cwd, encoding: "utf8", maxBuffer: 1 << 30 });
+  if (r.status !== 0) {
+    throw new SetupError(
+      `${cmd} ${args.join(" ")} failed (${r.status}): ${(r.stderr ?? "").slice(-500)}`,
+    );
+  }
+  return r.stdout;
+}
+
+/** Shallow-fetch the pinned commit into `dir` unless it is already checked out. */
+function ensureFixture(dir: string): string {
+  const url = `https://github.com/${fixture.repo}.git`;
+  if (fs.existsSync(path.join(dir, ".git"))) {
+    const head = spawnSync("git", ["rev-parse", "HEAD"], { cwd: dir, encoding: "utf8" });
+    if (head.status === 0 && head.stdout.trim() === fixture.commit) return fixture.commit;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+  fs.mkdirSync(dir, { recursive: true });
+  run("git", ["init", "-q"], dir);
+  run("git", ["remote", "add", "origin", url], dir);
+  run("git", ["fetch", "-q", "--depth", "1", "origin", fixture.commit], dir);
+  run("git", ["checkout", "-q", "FETCH_HEAD"], dir);
+  return fixture.commit;
+}
+
+function copyCheckout(from: string, to: string): void {
+  fs.rmSync(to, { recursive: true, force: true });
+  fs.mkdirSync(path.dirname(to), { recursive: true });
+  run("cp", ["-a", from, to]);
+}
+
+interface Affected {
+  data?: { files?: unknown[] };
+}
+
+/** One `soll affected --changed <file>` run; returns wall time in ms and the output when asked. */
+function timeAffected(bin: string, cwd: string, changed: string, capture: boolean) {
+  const start = process.hrtime.bigint();
+  const r = spawnSync(bin, ["affected", "--changed", changed], {
+    cwd,
+    encoding: "utf8",
+    maxBuffer: 1 << 30,
+    stdio: ["ignore", capture ? "pipe" : "ignore", "ignore"],
+  });
+  const elapsed = Number(process.hrtime.bigint() - start) / 1e6;
+  if (r.status !== 0) throw new SetupError(`${bin} affected exited with ${r.status}`);
+  return { ms: elapsed, stdout: r.stdout as string | null };
+}
+
+function dependentCount(stdout: string | null): number {
+  try {
+    const parsed = JSON.parse(stdout ?? "") as Affected;
+    return parsed.data?.files?.length ?? 0;
+  } catch {
+    return 0;
+  }
+}
+
+function prepare(label: string, bin: string, cwd: string, changed: string): void {
+  run(bin, ["diagnose", "--write"], cwd);
+  const warm = timeAffected(bin, cwd, changed, true);
+  const files = dependentCount(warm.stdout);
+  if (files < 2) {
+    throw new SetupError(
+      `${label}: affected output for ${changed} lists ${files} files; the gate needs a file with dependents`,
+    );
+  }
+  console.error(`${label}: warm-up ${warm.ms.toFixed(1)} ms, ${files} affected files`);
+}
+
+function main(): number {
+  const opts = parseArgs(process.argv.slice(2));
+  fs.mkdirSync(opts.work, { recursive: true });
+  const source = opts.fixtureDir ?? path.join(opts.work, "fixture");
+  const commit = opts.fixtureDir
+    ? run("git", ["rev-parse", "--short", "HEAD"], source).trim()
+    : ensureFixture(source);
+
+  const mainDir = path.join(opts.work, "main");
+  const prDir = path.join(opts.work, "pr");
+  copyCheckout(source, mainDir);
+  copyCheckout(source, prDir);
+
+  prepare("main", opts.mainBin, mainDir, opts.changed);
+  prepare("pr", opts.prBin, prDir, opts.changed);
+
+  const mainRuns: number[] = [];
+  const prRuns: number[] = [];
+  for (let i = 0; i < opts.runs; i++) {
+    const order = i % 2 === 0 ? ["main", "pr"] : ["pr", "main"];
+    for (const which of order) {
+      if (which === "main") {
+        mainRuns.push(timeAffected(opts.mainBin, mainDir, opts.changed, false).ms);
+      } else {
+        prRuns.push(timeAffected(opts.prBin, prDir, opts.changed, false).ms);
+      }
+    }
+  }
+
+  const thresholds: Thresholds = { ...DEFAULT_THRESHOLDS, referenceMs: opts.referenceMs };
+  const result = evaluate(median(mainRuns), median(prRuns), thresholds);
+  const markdown = renderSummary(result, {
+    mainRuns,
+    prRuns,
+    file: opts.changed,
+    commit: commit.slice(0, 12),
+  });
+  console.log(markdown);
+  if (opts.summary) fs.appendFileSync(opts.summary, markdown + "\n");
+  return result.pass ? 0 : 1;
+}
+
+try {
+  process.exit(main());
+} catch (err) {
+  if (err instanceof SetupError) {
+    console.error(`perf-gate: ${err.message}`);
+    process.exit(2);
+  }
+  throw err;
+}

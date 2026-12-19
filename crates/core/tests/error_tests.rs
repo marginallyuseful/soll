@@ -154,3 +154,25 @@ fn error_code_debug_and_clone() {
     let cloned = code;
     assert_eq!(format!("{:?}", cloned), "ParseError");
 }
+
+#[test]
+fn error_code_name_reads_back_as_the_same_code() {
+    let codes = [
+        ErrorCode::ParseError,
+        ErrorCode::IncompleteParse,
+        ErrorCode::OversizedFile,
+        ErrorCode::UnresolvedImport,
+        ErrorCode::CycleDetected,
+        ErrorCode::MalformedPackageJson,
+        ErrorCode::MalformedTsconfig,
+        ErrorCode::WorkspaceDiscoveryFailed,
+        ErrorCode::IoError,
+        ErrorCode::StarExportInBarrel,
+        ErrorCode::ProvisionAvailable,
+    ];
+    for code in codes {
+        assert_eq!(code.name(), format!("{code:?}"));
+        assert_eq!(ErrorCode::from_name(code.name()), Some(code));
+    }
+    assert_eq!(ErrorCode::from_name("NotACode"), None);
+}

@@ -15,6 +15,7 @@ soll-parser (raw import specifiers)
 soll-resolver
     ├── typescript  — tsconfig paths, node_modules, extension probing
     ├── rust        — Cargo.toml, workspace members, mod paths
+    ├── cargo_targets — lib, bin, test, bench, example and build script roots of a package
     ├── kotlin      — package/class mapping
     └── php         — namespace resolution
     │

@@ -9,7 +9,7 @@
 /// `crates/graph/tests/relative_import_graph_tests.rs`.
 use soll_core::vfs::MemoryFs;
 use soll_core::workspace::{WorkspacePackage, WorkspaceTopology};
-use soll_core::Interner;
+use soll_core::{ErrorCode, Interner};
 use soll_resolver::extension_probing::probe_extensions;
 use soll_resolver::types::{Resolve, ResolvedModule};
 use soll_resolver::typescript::TypeScriptResolver;
@@ -205,7 +205,7 @@ fn workspace_subpath_via_filesystem_probe() {
 }
 
 #[test]
-fn workspace_subpath_not_found_falls_back_to_external() {
+fn workspace_subpath_not_found_is_unresolved_not_external() {
     let mut fs = MemoryFs::new();
     let topology = make_subpath_workspace(&mut fs);
     let resolver = TypeScriptResolver::new(topology, PathBuf::from("project"));
@@ -213,15 +213,20 @@ fn workspace_subpath_not_found_falls_back_to_external() {
 
     // @scope/server/nonexistent — subpath doesn't exist in exports or filesystem.
     let from = PathBuf::from("project/apps/web/src/main.ts");
-    let result = resolver
+    let diagnostic = resolver
         .resolve("@scope/server/nonexistent", &from, &mut interner, &fs)
-        .unwrap();
+        .expect_err("a missing workspace subpath is not an external package");
 
-    assert_eq!(
-        result,
-        ResolvedModule::External {
-            package_name: "@scope/server/nonexistent".to_string()
-        }
+    assert_eq!(diagnostic.code, ErrorCode::UnresolvedImport);
+    assert!(
+        diagnostic.message.contains("'@scope/server/nonexistent'"),
+        "{}",
+        diagnostic.message
+    );
+    assert!(
+        diagnostic.message.contains("'@scope/server'"),
+        "{}",
+        diagnostic.message
     );
 }
 

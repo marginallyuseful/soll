@@ -27,7 +27,7 @@
 use soll_core::annotations::{AnnotationKey, Annotations, TypeTag};
 use soll_core::path::RootRelativePath;
 use soll_core::{Annotation, FileId};
-use soll_store::plugin_store::read_snapshot;
+use soll_store::plugin_store::{read_snapshot, BUNDLER_SNAPSHOT};
 
 use crate::reducer::traits::GraphReducer;
 use crate::reducer::types::ReducerContext;
@@ -85,6 +85,10 @@ impl GraphReducer for BundlerReducer {
         "Bundler"
     }
 
+    fn input_snapshots(&self) -> &'static [&'static str] {
+        &[BUNDLER_SNAPSHOT]
+    }
+
     /// Read the bundler plugin snapshot and apply it to the graph.
     ///
     /// Steps:
@@ -99,7 +103,7 @@ impl GraphReducer for BundlerReducer {
     ///    paths are silently skipped.
     fn reduce(&self, ctx: &mut ReducerContext<'_>) {
         // Step 1: Read snapshot. A missing file is a valid first-run state.
-        let snapshot = match read_snapshot(ctx.root, "bundler") {
+        let snapshot = match read_snapshot(ctx.root, BUNDLER_SNAPSHOT) {
             Ok(Some(s)) => s,
             Ok(None) => return,
             Err(_) => return,

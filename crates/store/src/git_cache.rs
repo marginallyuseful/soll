@@ -19,7 +19,7 @@
 
 use std::path::{Path, PathBuf};
 
-use soll_git_index::GitIndex;
+use soll_git_index::{GitIndex, WorkingTreeScan};
 use soll_git_odb::GitOdb;
 
 use crate::blob_store::BlobStore;
@@ -47,6 +47,8 @@ pub struct ManifestWriteData {
     pub topology_bytes: Option<Vec<u8>>,
     /// Persisted interner string table ordered by `InternId`.
     pub interner_strings: Option<Vec<String>>,
+    /// Hash of every resolution input at write time.
+    pub resolution_stamp: Option<[u8; 8]>,
 }
 
 /// Git-aware cache orchestrator combining blob store, manifests, and git ODB.
@@ -146,6 +148,7 @@ impl GitCache {
                     extension_index: manifest.extension_index,
                     topology_bytes: manifest.topology_bytes,
                     interner_strings: manifest.interner_strings,
+                    resolution_stamp: manifest.resolution_stamp,
                 });
             }
         }
@@ -170,6 +173,7 @@ impl GitCache {
                         extension_index: manifest.extension_index,
                         topology_bytes: manifest.topology_bytes,
                         interner_strings: manifest.interner_strings,
+                        resolution_stamp: manifest.resolution_stamp,
                     });
                 }
             }
@@ -216,6 +220,7 @@ impl GitCache {
             extension_index: data.extension_index,
             topology_bytes: data.topology_bytes,
             interner_strings: data.interner_strings,
+            resolution_stamp: data.resolution_stamp,
         };
 
         write_manifest(&self.manifests_dir, &head, &manifest)
@@ -233,20 +238,36 @@ impl GitCache {
     /// detects staged changes (the kind `git diff --cached` would show) but
     /// not unstaged modifications in the working directory.
     pub fn is_tree_clean(&self) -> bool {
-        let Some(head) = self.odb.resolve_ref("HEAD") else {
-            return false;
-        };
-
-        let Some(tree_oids) = self.odb.collect_tree_oids(&head) else {
-            return false;
-        };
-
         let index_path = self.git_dir.join("index");
         let Ok(index_data) = std::fs::read(&index_path) else {
             return false;
         };
 
         let Some(index) = GitIndex::parse(&index_data) else {
+            return false;
+        };
+
+        self.is_tree_clean_for(&index)
+    }
+
+    /// Like [`is_tree_clean`](Self::is_tree_clean) for an index the caller already parsed.
+    ///
+    /// When the index carries a valid cache tree, comparing its root OID with
+    /// the tree of HEAD decides the question without walking HEAD's trees.
+    /// Without a usable cache tree, every index entry is compared with the
+    /// flattened HEAD tree.
+    pub fn is_tree_clean_for(&self, index: &GitIndex) -> bool {
+        let Some(head) = self.odb.resolve_ref("HEAD") else {
+            return false;
+        };
+
+        if let Some(root) = index.cache_tree_root() {
+            if self.odb.commit_tree_oid(&head) == Some(root) {
+                return true;
+            }
+        }
+
+        let Some(tree_oids) = self.odb.collect_tree_oids(&head) else {
             return false;
         };
 
@@ -267,6 +288,10 @@ impl GitCache {
         }
 
         true
+    }
+
+    pub fn working_tree_matches_commit(&self, index: &GitIndex, scan: &WorkingTreeScan) -> bool {
+        self.is_tree_clean_for(index) && scan.all_match()
     }
 
     /// Borrow the inner content-addressed blob store.
@@ -303,12 +328,15 @@ impl GitCache {
     ///
     /// The snapshot captures the git index state of a specific worktree so the
     /// next run can build a [`CacheValidator`](soll_git_index::CacheValidator)
-    /// without re-reading the HEAD tree.
+    /// without re-reading the HEAD tree. The commit that HEAD points to is
+    /// stored behind the entries, so that a later run can diff the tree of that
+    /// commit against its own HEAD. Callers must store a snapshot only when the
+    /// index equals the tree of HEAD.
     ///
     /// Written atomically (temp + rename) to `<git-dir>/soll/oid-snapshot.bin`.
     /// The parent `soll/` directory is created if it does not exist.
     ///
-    /// Binary format: `[4-byte count LE] [per entry: 2-byte path_len LE, path bytes, 20-byte OID]`
+    /// Binary format: `[4-byte count LE] [per entry: 2-byte path_len LE, path bytes, 20-byte OID] [20-byte HEAD commit, 4-byte "HEAD"]`
     pub fn store_oid_snapshot(&self, entries: &[(&str, &[u8; 20])]) {
         let dir = self.git_dir.join("soll");
         if std::fs::create_dir_all(&dir).is_err() {
@@ -318,7 +346,12 @@ impl GitCache {
         let final_path = dir.join("oid-snapshot.bin");
         let tmp_path = dir.join("oid-snapshot.bin.tmp");
 
-        let encoded = encode_oid_snapshot(entries);
+        let Some(head) = self.odb.resolve_ref("HEAD") else {
+            return;
+        };
+        let mut encoded = encode_oid_snapshot(entries);
+        encoded.extend_from_slice(&head);
+        encoded.extend_from_slice(SNAPSHOT_HEAD_MAGIC);
 
         if std::fs::write(&tmp_path, &encoded).is_ok() {
             let _ = std::fs::rename(&tmp_path, &final_path);
@@ -331,9 +364,20 @@ impl GitCache {
     /// file is malformed. The snapshot maps workspace-relative paths to their
     /// 20-byte git object IDs as recorded at the last flush.
     pub fn load_oid_snapshot(&self) -> Option<std::collections::HashMap<String, [u8; 20]>> {
+        self.load_oid_snapshot_with_head().map(|(map, _)| map)
+    }
+
+    pub fn load_oid_snapshot_with_head(&self) -> Option<OidSnapshotWithHead> {
         let path = self.git_dir.join("soll").join("oid-snapshot.bin");
         let data = std::fs::read(&path).ok()?;
-        decode_oid_snapshot(&data)
+        let (map, end) = decode_oid_snapshot(&data)?;
+        let trailer = data.get(end..)?;
+        if trailer.len() != 24 || &trailer[20..] != SNAPSHOT_HEAD_MAGIC {
+            return None;
+        }
+        let mut head = [0u8; 20];
+        head.copy_from_slice(&trailer[..20]);
+        Some((map, head))
     }
 }
 
@@ -358,6 +402,10 @@ impl BlobCache for GitCache {
     }
 }
 
+pub type OidSnapshotWithHead = (std::collections::HashMap<String, [u8; 20]>, [u8; 20]);
+
+const SNAPSHOT_HEAD_MAGIC: &[u8; 4] = b"HEAD";
+
 /// Encodes OID snapshot entries into a compact binary format.
 ///
 /// Format: `[4-byte count LE] [per entry: 2-byte path_len LE, path bytes, 20-byte OID]`
@@ -380,8 +428,11 @@ fn encode_oid_snapshot(entries: &[(&str, &[u8; 20])]) -> Vec<u8> {
 /// Decodes OID snapshot entries from the compact binary format.
 ///
 /// Returns `None` if the bytes are too short or malformed. On success returns
-/// a `HashMap` mapping path strings to 20-byte OIDs.
-fn decode_oid_snapshot(data: &[u8]) -> Option<std::collections::HashMap<String, [u8; 20]>> {
+/// a `HashMap` mapping path strings to 20-byte OIDs and the offset after the
+/// last entry.
+fn decode_oid_snapshot(
+    data: &[u8],
+) -> Option<(std::collections::HashMap<String, [u8; 20]>, usize)> {
     if data.len() < 4 {
         return None;
     }
@@ -406,7 +457,7 @@ fn decode_oid_snapshot(data: &[u8]) -> Option<std::collections::HashMap<String, 
         pos += 20;
         map.insert(path, oid);
     }
-    Some(map)
+    Some((map, pos))
 }
 
 /// Resolve the per-worktree git directory for a repository root.

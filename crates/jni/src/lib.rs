@@ -33,6 +33,7 @@ use soll_core::vfs::Vfs;
 use soll_core::FileId;
 use soll_discovery::GitSourceDiscovery;
 use soll_graph::affected::AffectedSet;
+use soll_graph::compose::compose_pipeline;
 use soll_graph::facts_pipeline::{FactsPipelineBuilder, GraphBuildResult, PipelineInput};
 use soll_graph::reducer::cache::ReducerCache;
 use soll_plugin::registry::PluginRegistry;
@@ -131,12 +132,12 @@ impl SollJni {
 
         let plugin_registry = PluginRegistry::new().with_defaults();
         let fact_registry = plugin_registry.build_fact_registry();
-        let plugin_reducers = plugin_registry.build_reducers();
+        let pipeline = compose_pipeline(&SollConfig::default(), plugin_registry.build_reducers());
 
         let mut reducer_cache = ReducerCache::new();
         let builder = FactsPipelineBuilder::new()
             .with_registry(fact_registry)
-            .with_plugin_reducers(plugin_reducers);
+            .with_pipeline(pipeline);
 
         let input = PipelineInput {
             files: &file_paths,
@@ -237,7 +238,9 @@ impl SollJni {
         let (changed_packages, deopts) = self.resolve_manifest_changes(changed_files);
         let mut affected =
             AffectedSet::compute_with_deps(&changed_ids, &changed_packages, &self.result.graph);
-        affected.apply_deopts(&self.result.graph, &deopts);
+        affected.apply_deopts_with_packages(&self.result.graph, &deopts, &|dir| {
+            soll_lockfile::manifest::is_bazel_package_dir(&self.root, dir)
+        });
         affected
     }
 
