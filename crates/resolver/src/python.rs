@@ -15,7 +15,6 @@ use crate::python_stdlib::is_standard_library_module;
 
 const PACKAGE_INIT: &str = "__init__";
 const MAIN_MODULE: &str = "__main__";
-const SKIPPED_DIRECTORY_NAMES: [&str; 2] = ["site-packages", "node_modules"];
 
 /// The result of one Python import.
 ///
@@ -322,9 +321,7 @@ impl<'a> PythonResolver<'a> {
         let mut roots: Vec<String> = self
             .index
             .directories_named(top_level)
-            .filter(|directory| {
-                is_regular_package(self.index, directory) && !is_in_skipped_directory(directory)
-            })
+            .filter(|directory| is_regular_package(self.index, directory))
             .map(|directory| split_parent(directory).0)
             .filter(|parent| !self.is_root(parent))
             .map(str::to_string)
@@ -636,12 +633,6 @@ fn paths_of(resolution: &PythonResolution) -> (&[String], &[String]) {
         } => (files, compiled),
         PythonResolution::External { .. } => (&[], &[]),
     }
-}
-
-fn is_in_skipped_directory(directory: &str) -> bool {
-    directory
-        .split('/')
-        .any(|name| name.starts_with('.') || SKIPPED_DIRECTORY_NAMES.contains(&name))
 }
 
 fn external(top_level: &str) -> PythonResolution {
