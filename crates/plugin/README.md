@@ -25,6 +25,7 @@ Groups related components (fact collectors, specifier/graph/enrichment reducers,
   - CI rule: a job runs `cd <cwd> && pytest <args>` from the repository root when `runAll` is true or `testFiles` is not empty. In the other cases it does not run pytest, because `args` without a file runs each test.
   - Known limits: `/dev/null` exists only on POSIX systems. The CI run imports each test module of the entry during collection, also the deselected ones, so its collection time is the collection time of the full run. A test in a deselected file does not run, so it no longer runs before a selected test. A selected test that passes or fails only because of the state that such a test leaves gives another result than in the full run.
 - **`generated-sources` plugin** -- `[plugins.generated-sources]` rules map an untracked generator output to its tracked sources. An import of the output resolves to a virtual node with edges to the sources. See `docs/context/workspace-config.md`.
+- **`python-cycles` plugin** -- `soll check python-cycles [--strict]` lists the import cycles of Python files, including imports inside functions. `--strict` fails on a cycle or cycle member that `python-cycles.baseline.json` at the repository root does not list. The baseline is a JSON list of cycles, each a list of paths.
 
 ## Usage
 
