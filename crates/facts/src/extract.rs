@@ -607,11 +607,10 @@ fn source_type(is_tsx: bool, is_dts: bool) -> SourceType {
 /// The full parser reads `content` and lists the source of each top-level
 /// static import and re-export. A statement that `parsed` does not have at
 /// the same start offset with the same source is added as an import record,
-/// so the graph gets the edge. A second statement for a source that the
-/// scanner read one time is a different statement. Text that only
-/// looks like an import (in a template literal or a comment) is not in the
-/// syntax tree and causes no change. When the full parser cannot read the
-/// file, nothing can be recovered and the report says so.
+/// so the graph gets the edge. Text that only looks like an import (in a
+/// template literal or a comment) is not in the syntax tree and causes no
+/// change. When the full parser cannot read the file, nothing can be
+/// recovered and the report says so.
 fn recover_unscanned_imports(
     content: &str,
     source_type: SourceType,

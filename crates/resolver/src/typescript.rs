@@ -35,13 +35,13 @@ pub fn resolve_workspace_import(
     vfs: &dyn Vfs,
     discovered_files: Option<&FxHashSet<String>>,
 ) -> Option<WorkspaceImport> {
-    let discovered = discovered_files.map(|files| DiscoveredFiles {
-        files,
+    let discovered_only = discovered_files.map(|discovered| DiscoveredFilesOnly {
+        discovered,
         root,
         disk: vfs,
     });
-    let vfs: &dyn Vfs = match &discovered {
-        Some(discovered) => discovered,
+    let vfs: &dyn Vfs = match &discovered_only {
+        Some(discovered_only) => discovered_only,
         None => vfs,
     };
     let (package, path, missing): (_, _, fn(String) -> UnresolvedReason) =
@@ -67,20 +67,13 @@ pub fn resolve_workspace_import(
     Some(source.unwrap_or_else(|| WorkspaceImport::Missing(missing(package.name.clone()))))
 }
 
-/// A view of the disk in which only the discovered files exist.
-///
-/// Workspace resolution asks `is_file` for each candidate: a declared entry,
-/// an `exports` target, a probed extension. Build output that git ignores is
-/// on the disk of a developer and absent on a clean checkout. This view
-/// answers from the discovered file set, so both machines get one result.
-/// File content (for example a `package.json`) is still read from `disk`.
-struct DiscoveredFiles<'a> {
-    files: &'a FxHashSet<String>,
+struct DiscoveredFilesOnly<'a> {
+    discovered: &'a FxHashSet<String>,
     root: &'a Path,
     disk: &'a dyn Vfs,
 }
 
-impl Vfs for DiscoveredFiles<'_> {
+impl Vfs for DiscoveredFilesOnly<'_> {
     fn read_to_string(&self, path: &Path) -> io::Result<String> {
         self.disk.read_to_string(path)
     }
@@ -91,7 +84,7 @@ impl Vfs for DiscoveredFiles<'_> {
 
     fn is_file(&self, path: &Path) -> bool {
         RootRelativePath::from_absolute(&normalize_path(path), self.root)
-            .is_some_and(|relative| self.files.contains(relative.as_str()))
+            .is_some_and(|relative| self.discovered.contains(relative.as_str()))
     }
 
     fn is_dir(&self, path: &Path) -> bool {

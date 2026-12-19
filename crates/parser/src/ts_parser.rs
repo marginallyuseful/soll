@@ -20,8 +20,7 @@ use crate::types::{
 /// Extracts static import and export declarations. Does NOT extract dynamic
 /// `import()` calls — no `ImportRecord` with `is_dynamic = true` is produced.
 /// The `is_tsx` and `is_dts` flags are accepted for API compatibility but have
-/// no effect. Each span is a byte range of `source`, also when `source` starts
-/// with a hashbang line.
+/// no effect.
 pub fn parse_typescript(
     source: &str,
     file_id: FileId,
@@ -468,9 +467,6 @@ fn parse_namespace_binding(
 // ── String helpers ───────────────────────────────────────────────────────────
 
 /// Intern a module specifier, stripping the surrounding quote characters.
-///
-/// A string that ends at a line break or at the end of the file has no
-/// closing quote. Only the opening quote is removed from it.
 fn strip_quotes_and_intern(source: &str, span: Span, interner: &mut Interner) -> ModuleSpecifier {
     let raw = &source[span.start as usize..span.end as usize];
     let mut characters = raw.chars();
