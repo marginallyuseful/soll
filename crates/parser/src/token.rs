@@ -363,9 +363,9 @@ impl<'a> Lexer<'a> {
     /// A regex literal starts where an expression is expected: at the start
     /// of the source, after an operator or an opening bracket, and after a
     /// keyword such as `return`. After a value (identifier, number, string,
-    /// closing bracket) the slash is a division operator. After `<` the slash
-    /// belongs to a JSX closing tag, and after a `>` that is not part of `=>`
-    /// it is JSX text.
+    /// closing bracket, TypeScript non-null assertion `!`) the slash is a
+    /// division operator. After `<` the slash belongs to a JSX closing tag,
+    /// and after a `>` that is not part of `=>` it is JSX text.
     fn slash_starts_regex(&self, slash: usize) -> bool {
         let src = self.source;
         let mut end = slash;
@@ -392,14 +392,10 @@ impl<'a> Lexer<'a> {
         }
         let prev = src[end - 1];
         if IDENT_CONT[prev as usize] || prev >= 0x80 {
-            let mut word_start = end;
-            while word_start > 0 && IDENT_CONT[src[word_start - 1] as usize] {
-                word_start -= 1;
-            }
-            let after_member_access = word_start > 0 && src[word_start - 1] == b'.';
-            return !after_member_access && is_regex_prefix_keyword(&src[word_start..end]);
+            return ends_with_regex_prefix_keyword(src, end);
         }
         match prev {
+            b'!' => !is_non_null_assertion(src, end - 1),
             b')' | b']' | b'}' | b'"' | b'\'' | b'`' | b'<' | b'/' | b'.' => false,
             b'>' => end >= 2 && src[end - 2] == b'=',
             b'+' | b'-' => !(end >= 2 && src[end - 2] == prev),
@@ -830,6 +826,48 @@ fn line_comment_start(src: &[u8], end: usize) -> Option<usize> {
         }
     }
     None
+}
+
+fn ends_with_regex_prefix_keyword(src: &[u8], end: usize) -> bool {
+    let start = word_start(src, end);
+    let word = &src[start..end];
+    let after_member_access = start > 0 && src[start - 1] == b'.';
+    if after_member_access || !is_regex_prefix_keyword(word) {
+        return false;
+    }
+    word != b"of" || follows_loop_binding(src, start)
+}
+
+fn word_start(src: &[u8], end: usize) -> usize {
+    let mut start = end;
+    while start > 0 && IDENT_CONT[src[start - 1] as usize] {
+        start -= 1;
+    }
+    start
+}
+
+fn follows_loop_binding(src: &[u8], of_start: usize) -> bool {
+    let mut end = of_start;
+    while end > 0 && WHITESPACE[src[end - 1] as usize] {
+        end -= 1;
+    }
+    match end.checked_sub(1).map(|last| src[last]) {
+        Some(b']' | b'}') => true,
+        Some(last) if IDENT_CONT[last as usize] || last >= 0x80 => {
+            !is_regex_prefix_keyword(&src[word_start(src, end)..end])
+        }
+        _ => false,
+    }
+}
+
+fn is_non_null_assertion(src: &[u8], bang: usize) -> bool {
+    match bang.checked_sub(1).map(|last| src[last]) {
+        Some(b')' | b']') => true,
+        Some(last) if IDENT_CONT[last as usize] || last >= 0x80 => {
+            !is_regex_prefix_keyword(&src[word_start(src, bang)..bang])
+        }
+        _ => false,
+    }
 }
 
 /// Returns `true` for a keyword after which an expression, and thus a regex

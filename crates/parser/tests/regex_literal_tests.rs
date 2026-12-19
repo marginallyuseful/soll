@@ -123,6 +123,66 @@ fn regex_literal_division_after_a_line_with_a_url_string_is_not_a_regex() {
     assert_later_import_is_kept("const rate = total\n  / 2; const s = 'a/b';");
 }
 
+#[test]
+fn regex_literal_division_after_a_non_null_assertion_is_not_a_regex() {
+    assert_later_import_is_kept(
+        "function half(a?: number) { return a! / 2; } const g = (c: number) => c / 2;",
+    );
+    assert_later_import_is_kept("const r = { x: list[0]! / 2 }; const s = 1 / 2;");
+    assert_later_import_is_kept("const r = { x: load()! / 2 }; const s = 1 / 2;");
+}
+
+#[test]
+fn regex_literal_negation_after_a_keyword_or_an_operator_is_still_a_regex() {
+    assert_later_import_is_kept("function f(s: string) { return!/'/.test(s); }");
+    assert_later_import_is_kept("const ok = (s: string) => !/`/.test(s);");
+    assert_later_import_is_kept("const ok = a !== /'/.source;");
+}
+
+#[test]
+fn regex_literal_tsx_division_after_a_non_null_assertion_keeps_the_later_statements() {
+    let source = "import { a } from './a';\n\
+                  export const Row = () => <td>{count! / total}</td>;\n\
+                  export const later = 1;\n\
+                  import { b } from './b';\n";
+    assert_eq!(import_specifiers(source, true), ["./a", "./b"]);
+    assert_eq!(export_names(source, true), ["Row", "later"]);
+}
+
+#[test]
+fn regex_literal_division_after_an_identifier_named_of_is_not_a_regex() {
+    assert_later_import_is_kept(
+        "const of = 4; function f() { return { half: of / 2 }; } const s = 1 / 2;",
+    );
+    assert_later_import_is_kept("function f(of: number) { return of / 2; } const s = 1 / 2;");
+}
+
+#[test]
+fn regex_literal_after_the_of_keyword_of_a_loop_keeps_the_later_import() {
+    assert_later_import_is_kept("for (const part of /'/[Symbol.split]('a')) { use(part); }");
+    assert_later_import_is_kept("for (const [part] of /`/[Symbol.matchAll]('a')) { use(part); }");
+}
+
+fn export_names(source: &str, is_tsx: bool) -> Vec<String> {
+    let mut interner = Interner::new();
+    let mut diagnostics = DiagnosticBag::new();
+    let file_id = FileId::new(interner.intern("test.ts"));
+    let parsed = parse_typescript(
+        source,
+        file_id,
+        is_tsx,
+        false,
+        &mut interner,
+        &mut diagnostics,
+    );
+    parsed
+        .exports
+        .iter()
+        .flat_map(|export| export.names.iter())
+        .map(|name| interner.resolve(name.exported.0).to_string())
+        .collect()
+}
+
 fn unscanned(source: &str) -> bool {
     let mut interner = Interner::new();
     let mut diagnostics = DiagnosticBag::new();
