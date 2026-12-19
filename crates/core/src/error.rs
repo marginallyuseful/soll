@@ -85,6 +85,40 @@ impl ErrorCode {
             ErrorCode::StarExportInBarrel | ErrorCode::ProvisionAvailable
         )
     }
+
+    pub fn name(&self) -> &'static str {
+        match self {
+            ErrorCode::ParseError => "ParseError",
+            ErrorCode::IncompleteParse => "IncompleteParse",
+            ErrorCode::OversizedFile => "OversizedFile",
+            ErrorCode::UnresolvedImport => "UnresolvedImport",
+            ErrorCode::CycleDetected => "CycleDetected",
+            ErrorCode::MalformedPackageJson => "MalformedPackageJson",
+            ErrorCode::MalformedTsconfig => "MalformedTsconfig",
+            ErrorCode::WorkspaceDiscoveryFailed => "WorkspaceDiscoveryFailed",
+            ErrorCode::IoError => "IoError",
+            ErrorCode::StarExportInBarrel => "StarExportInBarrel",
+            ErrorCode::ProvisionAvailable => "ProvisionAvailable",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        [
+            ErrorCode::ParseError,
+            ErrorCode::IncompleteParse,
+            ErrorCode::OversizedFile,
+            ErrorCode::UnresolvedImport,
+            ErrorCode::CycleDetected,
+            ErrorCode::MalformedPackageJson,
+            ErrorCode::MalformedTsconfig,
+            ErrorCode::WorkspaceDiscoveryFailed,
+            ErrorCode::IoError,
+            ErrorCode::StarExportInBarrel,
+            ErrorCode::ProvisionAvailable,
+        ]
+        .into_iter()
+        .find(|code| code.name() == name)
+    }
 }
 
 /// A single structured error or warning produced during analysis.

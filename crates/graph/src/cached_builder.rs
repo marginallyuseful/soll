@@ -26,8 +26,8 @@ use xxhash_rust::xxh3::xxh3_64;
 
 use soll_core::config::SollConfig;
 use soll_core::vfs::Vfs;
-use soll_core::DiagnosticBag;
 use soll_core::WorkspaceTopology;
+use soll_core::{DiagnosticBag, ErrorCode};
 use soll_discovery::types::{DiscoveryMode, SourceSnapshot};
 use soll_discovery::{DiscoveryOptions, ExplicitSources, GitSourceDiscovery, SourceDiscovery};
 use soll_facts::collection::FACTS_EXTRACTION_VERSION;
@@ -39,7 +39,9 @@ use crate::facts_pipeline::{
     BuildTiming, FactsPipelineBuilder, GraphBuildResult, ParseTimingProfile, PipelineInput,
 };
 use crate::file_set_hash::order_independent_hash;
-use crate::graph_cache::{graph_from_cached, graph_to_cached};
+use crate::graph_cache::{
+    diagnostics_from_cached, diagnostics_to_cached, graph_from_cached, graph_to_cached,
+};
 use crate::reducer::cache::ReducerCache;
 use crate::reducer::types::{CacheScope, SpecifierResolution};
 
@@ -49,7 +51,7 @@ use soll_store::gc;
 use soll_store::git_cache::{GitCache, ManifestWriteData};
 use soll_store::traits::BlobCache;
 use soll_store::types::{
-    CachedCacheScope, CachedResolution, ResolutionCacheEntry, ResolvedManifest,
+    CachedCacheScope, CachedResolution, GraphCacheFile, ResolutionCacheEntry, ResolvedManifest,
     CACHE_SCHEMA_VERSION,
 };
 
@@ -400,58 +402,40 @@ impl CachedGraphBuilder {
         );
         let has_oid_changes = cache_validator.as_ref().is_none_or(|v| v.has_oid_changes());
 
-        if !has_oid_changes {
-            if let Some(ref m) = resolved_manifest {
-                if m.changed_since.is_none() {
-                    if let Some(ref graph_bytes) = m.graph_bytes {
-                        if let Ok(graph_cache) =
-                            postcard::from_bytes::<soll_store::types::GraphCacheFile>(graph_bytes)
-                        {
-                            if graph_cache.invalidation_key == graph_inv_key {
-                                let (graph, interner) = graph_from_cached(&graph_cache);
-                                let result = GraphBuildResult {
-                                    graph,
-                                    parsed_files: HashMap::new(),
-                                    diagnostics: DiagnosticBag::new(),
-                                    interner,
-                                    parse_timing: ParseTimingProfile::default(),
-                                    content_hashes: Vec::new(),
-                                };
-                                let total_ms = total_start.elapsed().as_millis() as u64;
-                                let listing_ms = snapshot.listing_ms;
-                                let diff_ms = snapshot.diff_ms;
-                                return Ok(CachedBuildResult {
-                                    result,
-                                    root: self.root,
-                                    snapshot,
-                                    topology,
-                                    file_set,
-                                    extension_index,
-                                    timing: CachedBuildTiming {
-                                        total_ms,
-                                        listing_ms,
-                                        diff_ms,
-                                        topology_ms,
-                                        file_set_ms,
-                                        extension_index_ms,
-                                        cache_validator_ms,
-                                        pipeline_ms: 0,
-                                        cache_flush_ms: 0,
-                                        build: BuildTiming::default(),
-                                        parse_timing: ParseTimingProfile::default(),
-                                        cache_tier1_hits: 0,
-                                        cache_tier2_hits: 0,
-                                        cache_misses: 0,
-                                        cache_read_us: 0,
-                                        cache_write_us: 0,
-                                    },
-                                    flush_handle: None,
-                                });
-                            }
-                        }
-                    }
-                }
-            }
+        let cached_result = (!has_oid_changes)
+            .then(|| cached_graph_result(resolved_manifest.as_ref(), graph_inv_key))
+            .flatten();
+        if let Some(result) = cached_result {
+            let total_ms = total_start.elapsed().as_millis() as u64;
+            let listing_ms = snapshot.listing_ms;
+            let diff_ms = snapshot.diff_ms;
+            return Ok(CachedBuildResult {
+                result,
+                root: self.root,
+                snapshot,
+                topology,
+                file_set,
+                extension_index,
+                timing: CachedBuildTiming {
+                    total_ms,
+                    listing_ms,
+                    diff_ms,
+                    topology_ms,
+                    file_set_ms,
+                    extension_index_ms,
+                    cache_validator_ms,
+                    pipeline_ms: 0,
+                    cache_flush_ms: 0,
+                    build: BuildTiming::default(),
+                    parse_timing: ParseTimingProfile::default(),
+                    cache_tier1_hits: 0,
+                    cache_tier2_hits: 0,
+                    cache_misses: 0,
+                    cache_read_us: 0,
+                    cache_write_us: 0,
+                },
+                flush_handle: None,
+            });
         }
 
         // Build a map of git index file sizes so the parallel extraction phase
@@ -551,8 +535,12 @@ impl CachedGraphBuilder {
 
                 // Build graph cache bytes for the manifest.
                 let manifest_graph_bytes = {
-                    let cached_graph_would_drop_diagnostics = !result.diagnostics.is_empty();
-                    let skip = cached_graph_would_drop_diagnostics
+                    let has_environment_error = result
+                        .diagnostics
+                        .diagnostics()
+                        .iter()
+                        .any(|diagnostic| diagnostic.code == ErrorCode::IoError);
+                    let skip = has_environment_error
                         || cache_validator
                             .as_ref()
                             .is_some_and(|v| v.has_oid_changes());
@@ -561,6 +549,7 @@ impl CachedGraphBuilder {
                     } else {
                         let mut gcd = graph_to_cached(&result.graph, &result.interner);
                         gcd.invalidation_key = graph_inv_key;
+                        gcd.diagnostics = diagnostics_to_cached(&result.diagnostics);
                         postcard::to_allocvec(&gcd).ok()
                     }
                 };
@@ -836,6 +825,27 @@ fn resolve_resolution_cache(
     }
 
     None
+}
+
+fn cached_graph_result(
+    manifest: Option<&ResolvedManifest>,
+    invalidation_key: [u8; 8],
+) -> Option<GraphBuildResult> {
+    let manifest = manifest.filter(|manifest| manifest.changed_since.is_none())?;
+    let graph_cache: GraphCacheFile = postcard::from_bytes(manifest.graph_bytes.as_ref()?).ok()?;
+    if graph_cache.invalidation_key != invalidation_key {
+        return None;
+    }
+    let diagnostics = diagnostics_from_cached(&graph_cache.diagnostics)?;
+    let (graph, interner) = graph_from_cached(&graph_cache);
+    Some(GraphBuildResult {
+        graph,
+        parsed_files: HashMap::new(),
+        diagnostics,
+        interner,
+        parse_timing: ParseTimingProfile::default(),
+        content_hashes: Vec::new(),
+    })
 }
 
 /// Computes the invalidation key for the graph cache.

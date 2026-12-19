@@ -393,6 +393,18 @@ pub struct GraphCacheFile {
     /// Captures which project files import each external package so that
     /// reverse queries across the package boundary remain fast after a warm load.
     pub external_imported_by: Vec<(String, Vec<u32>)>,
+    #[serde(default)]
+    pub diagnostics: Vec<CachedDiagnostic>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CachedDiagnostic {
+    pub code_name: String,
+    pub message: String,
+    pub file: Option<String>,
+    pub span_start_end: Option<(u32, u32)>,
+    pub line_column: Option<(u32, u32)>,
+    pub help: Option<String>,
 }
 
 /// A cached graph node representing a single file in the import graph.

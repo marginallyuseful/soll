@@ -131,3 +131,35 @@ fn large_source_manifest_hit_still_serves_a_repository_without_diagnostics() {
         assert_eq!(diagnostics_of(built), Vec::<String>::new());
     }
 }
+
+#[test]
+fn large_source_manifest_hit_serves_a_star_export_barrel_with_its_warning() {
+    let repository = repository_with(&[
+        ("src/value.ts", "export const value = 1;\n".to_string()),
+        ("src/index.ts", "export * from \"./value\";\n".to_string()),
+        ("src/app.ts", app_importing("./index")),
+    ]);
+    let root = repository
+        .path()
+        .canonicalize()
+        .expect("the repository path resolves");
+
+    let runs: Vec<CachedBuildResult> = (0..RUNS).map(|_| build(&root)).collect();
+
+    let cold = diagnostics_of(&runs[0]);
+    assert_eq!(
+        cold,
+        [
+            "StarExportInBarrel src/index.ts star export in barrel file prevents symbol-level \
+          affected analysis: export * from './value'"
+        ]
+    );
+    assert!(!served_from_the_manifest_graph(&runs[0]));
+    assert!(
+        served_from_the_manifest_graph(&runs[RUNS - 1]),
+        "a warning must not stop the manifest graph cache"
+    );
+    for (run, built) in runs.iter().enumerate() {
+        assert_eq!(diagnostics_of(built), cold, "run {run}");
+    }
+}
