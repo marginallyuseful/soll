@@ -378,6 +378,7 @@ impl<'t> Extractor<'_, 't> {
         for (index, (segment, operator)) in segments.into_iter().enumerate() {
             let is_opaque = opaque && index == last;
             if let Some(arguments) = cd_arguments(segment) {
+                self.record_cd_words(call, segment);
                 let base = moved.as_ref().unwrap_or(cwd).clone();
                 let changed = self.moved_directory(call, arguments, &base, chain);
                 if operator != Some(Operator::Concurrent) {
@@ -413,9 +414,9 @@ impl<'t> Extractor<'_, 't> {
         directory: &Directory<'t>,
         chain: &[ScopeRef<'t>],
     ) -> Option<Directory<'t>> {
-        let target = arguments
-            .iter()
-            .find(|token| !matches!(token, Token::Literal(option) if option.starts_with('-')));
+        let target = arguments.iter().find(|token| {
+            !matches!(token, Token::Literal(word) if word.starts_with('-') || is_redirection(word))
+        });
         match target {
             Some(Token::Literal(target)) if has_shell_expansion(target) => {
                 self.unbounded_subprocess_site(call);
@@ -619,6 +620,16 @@ impl<'t> Extractor<'_, 't> {
                 && reference.anchor == path.anchor
                 && reference.path == file
         })
+    }
+
+    fn record_cd_words(&mut self, call: Node<'t>, segment: &[Token<'t>]) {
+        for token in segment {
+            if let Token::Literal(word) = token {
+                if !word.starts_with('-') && !word.contains(['$', '`']) {
+                    self.push_program_word(call, word.clone());
+                }
+            }
+        }
     }
 
     fn record_program_words(
@@ -926,6 +937,11 @@ fn package_prefixes(module: &str) -> Vec<String> {
     (1..=parts.len())
         .map(|count| parts[..count].join("/"))
         .collect()
+}
+
+fn is_redirection(word: &str) -> bool {
+    word.trim_start_matches(|character: char| character.is_ascii_digit())
+        .starts_with(['>', '<', '&'])
 }
 
 fn has_shell_expansion(word: &str) -> bool {
